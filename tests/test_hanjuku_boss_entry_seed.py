@@ -48,6 +48,9 @@ def test_complete_panel_replaces_the_seed_by_explicit_handoff_once():
     mem = {'chapter': 1, 'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
     assert policy.message_step(entry(), mem) == [policy.pad('a')]
     panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
+    assert policy.battle_step(panel, mem) == []
+    assert 'battle' not in mem
+    assert mem['battle_seen'] == ['クイーン', 'ゼウス']
     assert policy.battle_step(panel, mem) is not None
     cur = mem['battle']
     assert cur['panel'] == 'boss_entry_measured' and cur['precombat'] is False
@@ -57,6 +60,30 @@ def test_complete_panel_replaces_the_seed_by_explicit_handoff_once():
     assert sum(1 for r in mem['_records'] if r['decision'] == 'battle_start') == 1
     assert mem['tally']['battles_started'] == 1
     assert sum(1 for r in mem['_records'] if r['decision'] == 'boss_battle_seed_handoff') == 1
+
+
+def test_a_reading_latch_from_before_the_seed_does_not_open_the_first_panel():
+    mem = {'chapter': 1, 'battle': seed_record(),
+           'battle_seen': ['クイーン', 'ゼウス'], 'melee_opening_candidate': ['run', 'ゼウス', 'クイーン']}
+    panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
+    assert policy.battle_step(panel, mem) == []
+    assert 'battle' not in mem
+    assert mem['battle_seen'] == ['クイーン', 'ゼウス']
+    assert policy.battle_step(panel, mem) is not None
+    assert mem['battle']['panel'] == 'boss_entry_measured'
+
+
+def test_mismatched_complete_panel_closes_the_seed_instead_of_absorbing_it():
+    mem = {'chapter': 1, 'battle': seed_record()}
+    panel = Screen([], None, '', battle=Battle('ゴブリン', 12, 'ヘラ', 30), kind='battle')
+    assert policy.battle_step(panel, mem) == []
+    assert 'battle' not in mem
+    assert mem['battle_seen'] == ['ゴブリン', 'ヘラ']
+    assert mem['_records'][-1]['decision'] == 'boss_battle_seed_closed'
+    assert policy.battle_step(panel, mem) == []
+    cur = mem['battle']
+    assert cur['enemy'] == 'ゴブリン' and cur['ally'] == 'ヘラ'
+    assert 'panel' not in cur
 
 
 def test_seed_end_emits_no_battle_result_or_card_miss():

@@ -1769,8 +1769,7 @@ def _boss_entry_confirmed_cards(mem, general, step):
         row = launched.get(step)
         snapshots = [row] if isinstance(row, dict) else []
     else:
-        snapshots = [row for row in launched.values()
-                     if isinstance(row, dict) and row.get('general') == general]
+        snapshots = []
     cards = []
     for snapshot in snapshots:
         binding = snapshot.get('departure_binding')
