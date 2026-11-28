@@ -447,16 +447,21 @@ def unbindable_summon_memory(**battle):
 
 
 def test_unconfirmed_summon_menu_scrolls_down_bounded_then_falls_back():
+    # owner 2026-11-29: 数えるのは「おくのて行の探索スクロール」だけ。上限に達した後は
+    # 救済メニューの移動などで down が出ることがあり、それは別の操作。
     mem = unbindable_summon_memory()
     s = summon_menu_screen(mem)
-    downs = 0
     for _ in range(8):
         actions = p.battle_menu_step(s, mem)
-        if actions == [p.pad('down')]:
-            downs += 1
-        else:
+        if actions != [p.pad('down')]:
             break
-    assert downs == p.OKUNOTE_SUMMON_UNCONFIRMED_LIMIT
+    scrolls = [r for r in mem['_records']
+               if r['decision'] == 'battle_okunote_summon_unconfirmed']
+    # down を送った回数は上限と同じ。上限を超えた観測が1件だけ exhausted を記録する。
+    sent = [r for r in scrolls
+            if r['observed_metric']['attempts'] <= p.OKUNOTE_SUMMON_UNCONFIRMED_LIMIT]
+    assert len(sent) == p.OKUNOTE_SUMMON_UNCONFIRMED_LIMIT
+    assert len(scrolls) == p.OKUNOTE_SUMMON_UNCONFIRMED_LIMIT + 1
     # 尽きた後は B の打ち続けではなく通常のコマンド判定が走る
     assert any(r['decision'] == 'battle_okunote_summon_unconfirmed_exhausted'
                for r in mem['_records'])
