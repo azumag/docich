@@ -74,6 +74,18 @@ BLIND_A_BATTLE_PHASES = frozenset({'battle', 'battle_intro'})
 BLIND_A_THRESHOLD = 6
 BLIND_A_BATTLE_THRESHOLD = 3
 BLIND_A_GAP_SECONDS = 30
+# Frames of unreadable screens while a boss window / blind-A streak is open.
+# g1373 2026-11-29: the boss command panel was on the stream while the log said
+# text/A, and no frame of it was kept, so the reader gap could not be reproduced.
+# Names carry time, screen kind and the buttons sent; incidents copy a bounded
+# subset into a private per-incident directory (never uploaded to the issue).
+DIAG_FRAME_DIR = 'hanjuku_frames/diag'
+DIAG_FRAME_KEEP = 800
+DIAG_FRAME_KINDS = frozenset({'text', 'unknown', 'boss_attack_started'})
+DIAG_PRESERVE_DIR = 'hanjuku_month_audit_frames'
+DIAG_PRESERVE_FRAMES = 60
+DIAG_PRESERVE_KEEP_DIRS = 5
+_DIAG_NAME = re.compile(r'(\d{13})-([a-z_]{1,24})-([a-z_+]{1,16})\.png')
 BOSS_ENTRY_EGG_USE_DECISIONS = frozenset({
     'egg_choice_select', 'monster_menu_choice', 'monster_menu_wait',
     'summon_dialogue_paced'})
@@ -1677,6 +1689,12 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
     record['signature'] = event['kind']
     record['fingerprint'] = _fingerprint(mem.get('chapter'), event['kind'], [event['kind']])
     record['auto_file'] = True
+    if event['kind'] in ('boss_entry_eggs_unused', 'blind_a_streak'):
+        diag = _preserve_diag_frames(
+            runtime, record['incident_id'],
+            since=event.get('entered_at'), newest=event['kind'] == 'blind_a_streak',
+            limit=DIAG_PRESERVE_FRAMES if event['kind'] == 'boss_entry_eggs_unused' else 30)
+        record['evidence']['diag_frames'] = diag
     return _shrink(record)
 
 
@@ -1826,6 +1844,96 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
         state.pop('boss_entry_eggs', None)
     else:
         state['boss_entry_eggs'] = active
+
+
+def _diag_buttons(actions):
+    if not isinstance(actions, (list, tuple)):
+        return 'unknown'
+    if not actions:
+        return 'hold'
+    names = []
+    for item in actions:
+        buttons = item.get('buttons') if isinstance(item, dict) else None
+        if isinstance(buttons, (list, tuple)):
+            names += [str(x)[:6] for x in buttons if isinstance(x, str)]
+    return re.sub(r'[^a-z+]', '', '+'.join(names).lower())[:16] or 'other'
+
+
+def _diag_frame_wanted(state, after):
+    if after.get('screen_kind') not in DIAG_FRAME_KINDS:
+        return False
+    return bool(state.get('boss_entry_eggs')) or bool(state.get('blind_a'))
+
+
+def _save_diag_frame(runtime, state, after, actions, frame, now):
+    """Keep the pixels of an unreadable screen during a boss window (bounded)."""
+    if frame is None or not _diag_frame_wanted(state, after):
+        return
+    directory = Path(runtime) / DIAG_FRAME_DIR
+    parent = directory.parent
+    if parent.is_symlink() or directory.is_symlink():
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    name = f"{int(float(now) * 1000):013d}-{after.get('screen_kind')}-{_diag_buttons(actions)}.png"
+    if _DIAG_NAME.fullmatch(name) is None:
+        return
+    target = directory / name
+    if target.is_symlink():
+        return
+    target.write_bytes(frame.png_bytes())
+    names = sorted(entry.name for entry in os.scandir(directory)
+                   if _DIAG_NAME.fullmatch(entry.name))
+    for stale in names[:-DIAG_FRAME_KEEP]:
+        try:
+            (directory / stale).unlink()
+        except OSError:
+            pass
+
+
+def _preserve_diag_frames(runtime, incident_id, *, since=None, newest=False,
+                          limit=DIAG_PRESERVE_FRAMES):
+    """Copy a bounded subset of the diag frames next to the incident.
+
+    Returns the evidence dict (names are time-ordered; nothing is uploaded).
+    """
+    source = Path(runtime) / DIAG_FRAME_DIR
+    try:
+        if source.is_symlink() or not source.is_dir():
+            return None
+        names = sorted(entry.name for entry in os.scandir(source)
+                       if _DIAG_NAME.fullmatch(entry.name))
+    except OSError:
+        return None
+    if since is not None:
+        floor = int(float(since) * 1000) - 2000
+        names = [name for name in names if int(name[:13]) >= floor]
+    if not names:
+        return None
+    chosen = names[-limit:] if newest else names[:limit]
+    base = Path(runtime) / DIAG_PRESERVE_DIR
+    target = base / str(incident_id)
+    try:
+        if base.is_symlink() or target.is_symlink():
+            return None
+        target.mkdir(parents=True, exist_ok=True)
+        kept = []
+        for name in chosen:
+            link = source / name
+            if link.is_symlink():
+                continue
+            shutil.copyfile(link, target / name)
+            kept.append(name)
+        dirs = sorted((d for d in os.scandir(base) if d.is_dir(follow_symlinks=False)),
+                      key=lambda d: d.stat().st_mtime)
+        for stale in dirs[:-DIAG_PRESERVE_KEEP_DIRS]:
+            shutil.rmtree(stale.path, ignore_errors=True)
+    except OSError:
+        return None
+    if not kept:
+        return None
+    return {'dir': f'{DIAG_PRESERVE_DIR}/{incident_id}', 'count': len(kept),
+            'first': kept[0], 'last': kept[-1],
+            'name_format': '<epoch_ms>-<screen_kind>-<buttons>.png'}
 
 
 def _only_a_press(actions):
@@ -4561,7 +4669,8 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
     state['_next_started_clean'] = not chapter_changed and not irregular
 
 
-def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, actions=None):
+def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, actions=None,
+            frame=None):
     """Update the audit for one observation; never raises into the game loop."""
     runtime = Path(runtime)
     now = time.time() if now is None else float(now)
@@ -4598,6 +4707,10 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
     _track_battle_resources(runtime, state, after, records, now, on_sealed)
     _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed)
     _track_blind_a(runtime, state, after, actions, now, on_sealed)
+    try:
+        _save_diag_frame(runtime, state, after, actions, frame, now)
+    except (OSError, ValueError, AttributeError):
+        pass    # diagnostics must never stop the audit
     _track_card_at_hp1(runtime, state, after, records, now, on_sealed)
     _track_camp_abandon(runtime, state, after, now, on_sealed)
     _track_chikujou(runtime, state, before, after, records, now, on_sealed)
@@ -5126,6 +5239,14 @@ def _render_game_over(record):
     return '\n'.join(lines)
 
 
+def _diag_frames_line(record):
+    diag = (record.get('evidence') or {}).get('diag_frames')
+    if not isinstance(diag, dict):
+        return '- 診断フレーム: 保存なし(該当画面のフレームが残っていない)'
+    return (f"- 診断フレーム: VM の run ディレクトリ {BT}{diag.get('dir')}{BT} に"
+            f" {diag.get('count')}枚 (非公開・{diag.get('name_format')})")
+
+
 def render(record):
     """Deterministic Markdown for one incident."""
     if not isinstance(record, dict):
@@ -5308,6 +5429,7 @@ def render(record):
             f"- 将軍: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
             f" ({battle.get('egg_source') or '不明'})",
             f"- 卵使用の決定なしで {battle.get('observed_seconds')}秒 / 勝敗は未観測",
+            _diag_frames_line(record),
             '',
         ]
     elif battle and kind == 'blind_a_streak':
@@ -5317,6 +5439,7 @@ def render(record):
             f"- phase: {battle.get('phase')} / 画面: {battle.get('screen_kind')}"
             f" / A {battle.get('a_presses')}回 {battle.get('streak_seconds')}秒"
             f" / 画面の種類は未特定",
+            _diag_frames_line(record),
             '',
         ]
     elif battle:

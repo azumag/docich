@@ -1416,6 +1416,86 @@ def test_blind_a_streak_without_actions_is_not_evaluated_and_is_cooled_down(runt
     assert _blind_kinds(runtime_dir) == ['blind_a_streak']
 
 
+class _DiagFrame:
+    def __init__(self, tag=b'x'):
+        self.tag = tag
+
+    def png_bytes(self):
+        return b'\x89PNG-' + self.tag
+
+
+def _diag_names(runtime_dir):
+    directory = runtime_dir / audit.DIAG_FRAME_DIR
+    return sorted(p.name for p in directory.iterdir()) if directory.is_dir() else []
+
+
+def test_diag_frames_are_kept_only_for_unreadable_screens_in_a_boss_window(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    value['screen_kind'] = 'text'
+    # no boss window yet: nothing is kept
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=900,
+                  actions=[{'type': 'pad', 'buttons': ['a']}], frame=_DiagFrame())
+    assert _diag_names(runtime_dir) == []
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('ブカティーニ')],
+                  now=1000, actions=[{'type': 'pad', 'buttons': ['a']}], frame=_DiagFrame())
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1001.5, actions=[],
+                  frame=_DiagFrame(b'y'))
+    value['screen_kind'] = 'egg_battle_menu'      # readable: the bot already keeps it
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1003,
+                  actions=[{'type': 'pad', 'buttons': ['a']}], frame=_DiagFrame())
+    assert _diag_names(runtime_dir) == [f'{1000000:013d}-text-a.png',
+                                        f'{1001500:013d}-text-hold.png']
+
+
+def test_diag_frames_are_bounded(runtime_dir, monkeypatch):
+    monkeypatch.setattr(audit, 'DIAG_FRAME_KEEP', 5)
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    value['screen_kind'] = 'unknown'
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')],
+                  now=1000, actions=[], frame=_DiagFrame())
+    for i in range(1, 12):
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1000 + i,
+                      actions=[], frame=_DiagFrame())
+    assert len(_diag_names(runtime_dir)) == 5
+
+
+def test_boss_entry_incident_preserves_the_fight_frames_and_says_where(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    value['screen_kind'] = 'text'
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('ブカティーニ')],
+                  now=1000, actions=[{'type': 'pad', 'buttons': ['a']}], frame=_DiagFrame())
+    for i in range(1, 4):
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1000 + i * 2,
+                      actions=[{'type': 'pad', 'buttons': ['a']}], frame=_DiagFrame())
+    value['policy']['tick'] = 20
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1, actions=[])
+    record = [r for r in audit.load_incidents(runtime_dir)
+              if r.get('kind') == 'boss_entry_eggs_unused'][0]
+    diag = record['evidence']['diag_frames']
+    assert diag['count'] == 4 and diag['dir'].startswith(audit.DIAG_PRESERVE_DIR + '/')
+    saved = sorted(p.name for p in (runtime_dir / diag['dir']).iterdir())
+    assert len(saved) == 4 and saved[0] == diag['first']
+    body = audit.render(record)
+    assert diag['dir'] in body and '診断フレーム' in body
+
+
+def test_incident_without_kept_frames_says_so(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    value['policy']['tick'] = 20
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    record = [r for r in audit.load_incidents(runtime_dir)
+              if r.get('kind') == 'boss_entry_eggs_unused'][0]
+    assert record['evidence']['diag_frames'] is None
+    assert '保存なし' in audit.render(record)
+
+
 def _camp_state(month, start, tick, *, general='カシュー', first_tick=None):
     value = state(10, month, tick)
     mem = value['policy']
