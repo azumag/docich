@@ -3488,8 +3488,7 @@ def _dying_with_egg(mem, battle):
     # owner 2026-11-28: 卵の残数が未読でも、実メニューで「たまごをつかう」の白行を
     # 観測していれば卵は撃てる。負けているボス戦で攻撃を続けて卵を使わずに落ちる
     # 事例（第4話 7 vs 82 など）があるため、ボス戦に限って実測の白行を根拠に認める。
-    if not (battle.get('enemy') in chart.BOSSES.values()
-            or chart.is_boss_castle(battle.get('enemy'))):
+    if not _boss_battle(battle):
         return False
     return bool(battle.get('own_egg_positive_observed') or battle.get('egg_white_seen')
                 or battle.get('egg_available_unused'))
@@ -3519,7 +3518,9 @@ def _own_egg_needed(mem, battle, general_reading=None):
     combat_known = all(type(balance[side + '_combat']) is int for side in ('ally', 'enemy'))
     strong, strong_evidence = (_strong_enemy(mem, battle) if combat_known else
                                (False, {'rule': 'unknown'}))
-    if battle.get('enemy') in chart.BOSSES.values():
+    attack_castle = ((_plan_region(mem).get('attack') or {}).get('castle')
+                     if isinstance(mem, dict) else None)
+    if _boss_battle(battle) or (isinstance(attack_castle, str) and chart.is_boss_castle(attack_castle)):
         strong, strong_evidence = True, {**strong_evidence, 'rule': 'boss'}
     reading = general_reading if isinstance(general_reading, (tuple, list)) else None
     healthy = (bool(reading) and len(reading) == 2
