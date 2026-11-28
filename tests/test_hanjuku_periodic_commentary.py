@@ -660,3 +660,11 @@ def test_prompt_bans_detail_numbers_and_excuses_and_asks_for_strategy(live):
     assert 'エクスキューズや留保は書かない' in prompt
     assert '戦略の言葉で添えてください' in prompt
 
+
+
+def test_prompt_bans_the_order_dispatch_metaphor(live):
+    # owner 2026-11-29: 「指示を配ってから動きを…」のような定型句を入れない。
+    value = periodic.situation(live.runtime, RUN, _state(live), live.now)
+    prompt = periodic.build_prompt(value)
+    assert '「指示を配ってから」' in prompt
+    assert '手順を説明する抽象的な前置きは' in prompt
