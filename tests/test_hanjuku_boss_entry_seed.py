@@ -49,7 +49,8 @@ def test_complete_panel_replaces_the_seed_by_explicit_handoff_once():
     assert policy.message_step(entry(), mem) == [policy.pad('a')]
     panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
     assert policy.battle_step(panel, mem) == []
-    assert 'battle' not in mem
+    assert mem['battle']['panel'] == 'boss_entry_seed'
+    assert mem['battle']['precombat'] is True
     assert mem['battle_seen'] == ['クイーン', 'ゼウス']
     assert policy.battle_step(panel, mem) is not None
     cur = mem['battle']
@@ -67,10 +68,42 @@ def test_a_reading_latch_from_before_the_seed_does_not_open_the_first_panel():
            'battle_seen': ['クイーン', 'ゼウス'], 'melee_opening_candidate': ['run', 'ゼウス', 'クイーン']}
     panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
     assert policy.battle_step(panel, mem) == []
-    assert 'battle' not in mem
+    assert mem['battle']['panel'] == 'boss_entry_seed'
     assert mem['battle_seen'] == ['クイーン', 'ゼウス']
     assert policy.battle_step(panel, mem) is not None
     assert mem['battle']['panel'] == 'boss_entry_measured'
+
+
+def test_seed_survives_until_the_second_handoff_reading_while_the_latch_advances():
+    seed = seed_record(planned_cards=['イッテツーン'])
+    mem = {'chapter': 1, 'battle': seed}
+    panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
+    assert policy.battle_step(panel, mem) == []
+    assert mem['battle'] is seed
+    assert mem['battle']['summon_scene'] is True
+    assert mem['battle']['planned_cards'] == ['イッテツーン']
+    assert mem['battle_seen'] == ['クイーン', 'ゼウス']
+    assert isinstance(mem.get('boss_seed_handoff'), dict)
+    assert policy.battle_step(panel, mem) is not None
+    assert mem['battle'] is not seed
+    assert mem['battle']['panel'] == 'boss_entry_measured'
+    assert mem['battle']['summon_scene'] is True
+    assert 'boss_seed_handoff' not in mem
+
+
+def test_a_consecutive_entry_replacement_closes_the_old_seed_once():
+    mem = {'chapter': 1, 'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
+    assert policy.message_step(entry(), mem) == [policy.pad('a')]
+    assert mem['battle']['ally'] == 'ゼウス'
+    second_text = 'ヘラしょうぐんがボスじょうにせめこんだ!!'
+    mem['boss_entry_hold'] = {'text': second_text, 'n': battle_flow.BOSS_ENTRY_HOLD_LIMIT - 1}
+    assert policy.message_step(entry(second_text), mem) == [policy.pad('a')]
+    assert mem['battle']['ally'] == 'ヘラ' and mem['battle']['panel'] == 'boss_entry_seed'
+    assert _plan_region(mem)['attack']['general'] == 'ヘラ'
+    closed = [r for r in mem['_records'] if r['decision'] == 'boss_battle_seed_closed']
+    assert len(closed) == 1
+    assert closed[0]['ally'] == 'ゼウス'
+    assert closed[0]['screen_kind'] == 'boss_attack_started'
 
 
 def test_mismatched_complete_panel_closes_the_seed_instead_of_absorbing_it():
