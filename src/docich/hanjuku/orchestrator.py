@@ -987,28 +987,21 @@ UNKNOWN_BATTLE_ADVANCE = 10   # any unreadable frames inside a battle before one
 UNKNOWN_HOLD_BURST_MAX = 3
 
 
-# A sortie in flight keeps the field for this many ticks before the camp
-# recall may re-open its own picker.
-RECALL_YIELD_TO_SORTIE = 300
+# Backward-compatible name for the sortie freshness window used by the
+# shared recall/sortie ownership predicate.
+RECALL_YIELD_TO_SORTIE = recall_flow.DISPATCH_OWNER_SORTIE_TICKS
 
 
 def _sortie_owns_the_field(mem) -> bool:
     """A march/departure is being steered right now.
 
-    g1190 2026-11-17 20:27: `y_jump_open/confirm` (the sortie flow) and
-    `camp_recall_picker_step` alternated every observation, so the ring was
-    steered at two different castles and looked aimless on screen. One owner
-    at a time: the sortie is the committed action, the recall waits.
+    docich#5860 keeps this router predicate identical to the recall flow's
+    dispatch-owner test: a fresh sortie attempt, a departure request, a
+    foreign target Y jump, or the start-to-launch priority lane all own the
+    field. One owner at a time: the sortie is the committed action, the
+    recall waits.
     """
-    from .state.regions import flow as _flow
-    attempt = _flow(mem).get('sortie_attempt')
-    if not isinstance(attempt, dict):
-        return False
-    tick = attempt.get('confirmation_tick')
-    if type(tick) is not int:
-        tick = attempt.get('tick')
-    now = mem.get('tick')
-    return type(tick) is int and type(now) is int and 0 <= now - tick <= RECALL_YIELD_TO_SORTIE
+    return recall_flow._dispatch_owner_foreign(mem)
 
 
 def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
@@ -1022,7 +1015,15 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
     if not (recall and phase != 'concert'):
         return False
     if _sortie_owns_the_field(mem):
-        return False
+        if recall.get('stage') in ('await_dispatch', 'await_dispatch_stale'):
+            # Coverage outside the window is stopped, not consumed.  Let one
+            # frame through only after the bounded hold so the dispatch head
+            # can file the bounded preemption terminal.
+            blocked = recall_flow._note_dispatch_owner_block(mem, recall)
+            if blocked < recall_flow.RECALL_HOLD_TICK_LIMIT:
+                return False
+        else:
+            return False
     from .flows import camp_recheck as hanjuku_camp_recheck
     if hanjuku_camp_recheck.owns_dialog(screen, mem):
         return True
@@ -1032,7 +1033,7 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
                  or (recall.get('stage') == 'dest' and kind == 'map_target'))
             and (kind in ('map', 'map_target', 'text')
                  or (recall.get('stage') in ('await_dispatch', 'await_dispatch_stale')
-                     and kind in ('unknown', 'yes_no'))
+                     and kind in ('world_map', 'unknown', 'yes_no'))
                  # docich#5452: a castle menu during destination steering is
                  # mode-loss evidence only the recall's own mis-fired input
                  # could open; route it back so the recall can close it and
@@ -2381,8 +2382,16 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # 178836 camp_enter -> 178838 castle_jump_confirm).
         field_picker = ((stage in ('to_camp', 'dest', 'menu')
                          and kind in ('map', 'map_target') and phase != 'concert'))
+        # At the coverage-timeout frame the recall deliberately outranks the
+        # foreign jump/launch owner for one observation; otherwise that owner
+        # would consume every frame forever and the bounded preemption terminal
+        # required by docich#5860 could never be written.
+        coverage_terminal = (recall_dialog
+                             and stage in ('await_dispatch', 'await_dispatch_stale')
+                             and _sortie_owns_the_field(mem))
         if (recall_y_transition is None
-                and (camp_menu or fort_route or fort_picker or field_picker)):
+                and (camp_menu or fort_route or fort_picker or field_picker
+                     or coverage_terminal)):
             actions = recall_flow.camp_recall_step(screen, mem, frame)
     if actions is None:
         actions = map_flow.general_jump_step(screen, mem, frame)

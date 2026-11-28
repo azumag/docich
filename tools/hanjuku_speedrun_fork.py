@@ -364,6 +364,8 @@ TEST_SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
     'tests/test_hanjuku_layers.py': (
         ("import_module(f'docich.{old}')",
          "import_module(f'docich.hanjuku_speedrun.{old}')", 1),
+        ("import_module(f'docich.hanjuku.{new}')",
+         "import_module(f'docich.hanjuku_speedrun.hanjuku.{new}')", 1),
         ("PACKAGE = ROOT / 'src' / 'docich' / 'hanjuku'",
          "PACKAGE = ROOT / 'src' / 'docich' / 'hanjuku_speedrun' / 'hanjuku'", 1),
         ("here = ['docich', 'hanjuku', *name.split('.')] "
@@ -888,13 +890,18 @@ def _rewrite_strings(
 
         module_target = _module_reference_target(node.value, module_map)
         if module_target is not None:
+            if id(node) in fstring_constants:
+                # A dynamic f-string is not an exact module-name literal.  In
+                # particular Python 3.10 spans the constant over the whole
+                # f-string, so replacing only this node deletes the quotes and
+                # formatted value.  Dynamic names need an exact source patch or
+                # a review diagnostic, never a partial rewrite.
+                continue
             segment = view.segment(node)
-            replacement = (module_target if id(node) in fstring_constants
-                           else _string_literal_like(segment, module_target))
             edits.append(_Edit(
                 view.pos(node.lineno, node.col_offset),
                 view.pos(node.end_lineno, node.end_col_offset),
-                replacement,
+                _string_literal_like(segment, module_target),
             ))
             continue
 

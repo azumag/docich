@@ -13,7 +13,7 @@ from ..os_layer.readers import (_canonical_general, _current, _cursor, _options,
                                 fort_list_open, is_camp_menu, is_fort_menu)
 from ..os_layer.world import NAME, _owned
 from ..strategy.orders import (_fort_recall_goal, _recall_goal, _recall_owned,
-                               order_dispatch_starved)
+                               active_sortie_launch_priority, order_dispatch_starved)
 from ..state.regions import flow as _flow, journal as _journal, sorties as _sorties
 
 
@@ -25,6 +25,7 @@ RECALL_OCCLUDED_PX = 8         # cursor sprite covering the last confirmed tent
 RECALL_CONFIRM_PX = 4          # marker onto the own castle's selecting cell
 RECALL_SKIP_TICKS = 400        # observations before retrying the same failed camp
 RECALL_READ_DELAY = 180        # ticks before the destination roster is read (march time)
+DISPATCH_OWNER_SORTIE_TICKS = 300  # a fresh sortie confirmation owns the field
 RECALL_SKIP_RADIUS = 48        # screen pixels: cover the measured camera shift for the same camp
 RECALL_SKIP_HISTORY = 6        # other failed camps whose hold is still running
 LOST_CAMP_RETRY_TICKS = 60     # first wait after a tent only went out of sight, doubling up to the skip
@@ -412,8 +413,13 @@ def _recall_hold_or_abort(mem, state, screen):
     _arm_recall_skip(mem, state)
     # Mirrors the step-limit abort: only menus and pickers get a closing B; a
     # text or battle frame is left to its real owner.
-    if (is_camp_menu(screen) or is_fort_menu(screen) or screen.kind in ('map_target', 'world_map')
+    if (is_camp_menu(screen) or is_fort_menu(screen)
             or str(state.get('stage')).startswith('fort_')):
+        return [pad('b')]
+    # docich#5860: an unproven picker may belong to a foreign sortie.  Only a
+    # marker that still matches this recall's target cell may be closed here;
+    # world_map has no such proof and is left to its owner.
+    if screen.kind == 'map_target' and _resend_picker_identity_confirmed(state, screen):
         return [pad('b')]
     return []
 
@@ -2765,6 +2771,9 @@ def _request_recall(mem, state, goal, actions, **fields):
     state.pop('stale_since_tick', None)
     state.pop('stale_steps', None)
     state.pop('resends', None)
+    state.pop('dispatch_owner_blocked_since', None)
+    state.pop('coverage_preempt_timeout', None)
+    state.pop('coverage_blocked_ticks', None)
     escape_move = fields.get('escape_move') is True
     if goal and not escape_move:
         # The destination's own list is the arrival receipt for a recalled
@@ -2821,52 +2830,108 @@ def _resend_picker_identity_confirmed(state, screen):
             and abs(target[1] - marker[1]) <= RECALL_CONFIRM_PX)
 
 
-def _dispatch_owner_foreign(mem):
-    """A sortie procedure owns the field frames right now.
+def dispatch_owner_signals(mem):
+    """Names of the live procedures that own field/picker frames right now.
 
-    The recall's own await_dispatch screens are the destination picker
-    ('map_target'), the field after it closes ('map') and fades. While a
-    departure request or a live sortie confirmation is in flight, map frames
-    belong to that procedure instead, so a picker that died under it is
-    preemption evidence — not the recall's refused dispatch. The tick bound
-    mirrors orchestrator.RECALL_YIELD_TO_SORTIE: a sortie attempt only owns
-    the field while its yield is fresh.
+    This is the single recall/sortie ownership predicate.  A signal is present
+    only while its owner is still live; nothing here latches a past owner.
+    ``y_jump`` means a target-mode jump that is not the recall flow's own
+    ``RECALL`` route, and ``launch_priority`` is the start-to-launch lane armed
+    for an enemy-directed sortie.
     """
-    if _flow(mem).get('departure_request') is not None:
-        return True
-    attempt = _flow(mem).get('sortie_attempt')
-    if not isinstance(attempt, dict) or attempt.get('interrupted'):
-        return False
-    tick = attempt.get('confirmation_tick')
-    if type(tick) is not int:
-        tick = attempt.get('tick')
+    signals = []
+    flow_state = _flow(mem)
+    if flow_state.get('departure_request') is not None:
+        signals.append('departure_request')
+    attempt = flow_state.get('sortie_attempt')
+    if isinstance(attempt, dict) and not attempt.get('interrupted'):
+        tick = attempt.get('confirmation_tick')
+        if type(tick) is not int:
+            tick = attempt.get('tick')
+        now = mem.get('tick')
+        if (type(tick) is int and type(now) is int
+                and 0 <= now - tick <= DISPATCH_OWNER_SORTIE_TICKS):
+            signals.append('sortie_attempt')
+    jump = mem.get('y_jump')
+    if (isinstance(jump, dict) and jump.get('mode') == 'target'
+            and jump.get('step') != 'RECALL'):
+        signals.append('y_jump')
+    if active_sortie_launch_priority(mem):
+        signals.append('launch_priority')
+    return signals
+
+
+def _dispatch_owner_foreign(mem):
+    return bool(dispatch_owner_signals(mem))
+
+
+def _note_dispatch_owner_block(mem, state):
+    """Return how long the dispatch window has been coverage-blocked."""
     now = mem.get('tick')
-    return type(tick) is int and type(now) is int and 0 <= now - tick <= 300
+    if type(now) is not int:
+        return 0
+    since = state.get('dispatch_owner_blocked_since')
+    if type(since) is not int:
+        state['dispatch_owner_blocked_since'] = now
+        return 0
+    return max(0, now - since)
+
+
+def _clear_dispatch_owner_block(state):
+    state.pop('dispatch_owner_blocked_since', None)
+    state.pop('coverage_preempt_timeout', None)
+
+
+def _terminal_picker_identity_mismatch(mem, state, screen):
+    """Terminal picker evidence that cannot belong to this recall."""
+    if screen.kind == 'map_target' and not _resend_picker_identity_confirmed(state, screen):
+        return True
+    jump = mem.get('y_jump')
+    return (isinstance(jump, dict) and jump.get('step') == 'RECALL'
+            and isinstance(jump.get('goal'), str) and isinstance(state.get('goal'), str)
+            and jump.get('goal') != state.get('goal'))
 
 
 def _recall_dispatch_step(screen, mem, state):
+    # docich#5860: while any foreign field owner is live, this frame is
+    # coverage outside the recall's proof window.  Do not count it, match a
+    # receipt against it, or treat a foreign bare map as picker closure.  The
+    # window stays armed but bounded; after the hold limit it ends as a
+    # preemption instead of waiting forever behind another procedure.
+    owner_signals = dispatch_owner_signals(mem)
+    if owner_signals:
+        blocked_ticks = _note_dispatch_owner_block(mem, state)
+        if blocked_ticks < RECALL_HOLD_TICK_LIMIT:
+            return None
+        state['coverage_preempt_timeout'] = True
+        state['coverage_blocked_ticks'] = blocked_ticks
+    else:
+        _clear_dispatch_owner_block(state)
     # Once a scene covered the sent A, only field/picker observations can
     # advance the bounded check. Text and transition frames belong to their
     # normal owner and cannot prove that the destination picker closed.
-    if state.get('scene_covered') and screen.kind not in ('map', 'map_target', 'world_map'):
+    if (state.get('scene_covered') and not state.get('coverage_preempt_timeout')
+            and screen.kind not in ('map', 'map_target', 'world_map')):
         return None
     stale = state.get('stage') == 'await_dispatch_stale'
-    state['last_dispatch_screen_kind'] = screen.kind
-    state['steps'] = int(state.get('steps') or 0) + 1
-    if stale:
-        state['stale_steps'] = int(state.get('stale_steps') or 0) + 1
-    # docich#5452: keep the screens this wait actually saw. A terminal that
-    # ends on a menu the recall's own inputs opened by mistake (a view-mode
-    # world map's A opens castle_menu) is mode-loss evidence, not a
-    # (camp, castle) refusal.
-    recent = state.get('dispatch_screens')
-    if not isinstance(recent, list):
-        recent = []
-    recent.append(screen.kind)
-    state['dispatch_screens'] = recent[-6:]
+    coverage_timeout = state.get('coverage_preempt_timeout') is True
+    if not coverage_timeout:
+        state['last_dispatch_screen_kind'] = screen.kind
+        state['steps'] = int(state.get('steps') or 0) + 1
+        if stale:
+            state['stale_steps'] = int(state.get('stale_steps') or 0) + 1
+        # docich#5452: keep the screens this wait actually saw. A terminal that
+        # ends on a menu the recall's own inputs opened by mistake (a view-mode
+        # world map's A opens castle_menu) is mode-loss evidence, not a
+        # (camp, castle) refusal.
+        recent = state.get('dispatch_screens')
+        if not isinstance(recent, list):
+            recent = []
+        recent.append(screen.kind)
+        state['dispatch_screens'] = recent[-6:]
     receipt = _journal(mem).get('_recall_inputs') or {}
     trace = state.get('request_trace') or {}
-    if (trace and receipt.get('request_trace') == trace
+    if (not coverage_timeout and trace and receipt.get('request_trace') == trace
             and receipt.get('a_inputs', 0) >= state.get('a_inputs', 1)):
         if not state.get('input_sent'):
             state['input_sent'] = True
@@ -2896,7 +2961,8 @@ def _recall_dispatch_step(screen, mem, state):
         state['scene_covered'] = True
         state.setdefault('scene_covered_tick', interrupted_tick)
     if (state.get('input_sent') and screen.kind == 'map'
-            and not state.get('scene_covered')):
+            and not state.get('scene_covered')
+            and not state.get('coverage_preempt_timeout')):
         state['picker_closed'] = True
     # docich#5665: exhausting the six-observation proof window without a send
     # receipt is not yet a defect — the window counts only screens this wait
@@ -2908,10 +2974,12 @@ def _recall_dispatch_step(screen, mem, state):
     # a field move, not a picker confirm, so resending it is unsafe.
     stale_done = False
     unsent_proven = False
-    if not state.get('input_sent') and not state.get('picker_closed'):
+    if (not coverage_timeout and not state.get('input_sent')
+            and not state.get('picker_closed')):
         unsent_proven = _dispatch_unsent_proven(state, receipt, trace)
         if not stale:
-            if (state['steps'] >= 6 and state.get('escape_move') is not True):
+            if (state['steps'] >= 6 and state.get('escape_move') is not True
+                    and not state.get('coverage_preempt_timeout')):
                 state['stage'] = 'await_dispatch_stale'
                 state.setdefault('stale_since_tick', int(mem.get('tick') or 0))
                 _record(mem, 'camp_recall_dispatch_stale', chart_step=None,
@@ -2926,6 +2994,7 @@ def _recall_dispatch_step(screen, mem, state):
             resends = int(state.get('resends') or 0)
             resend_rejected = False
             if (unsent_proven and resends < DISPATCH_RESEND_MAX
+                    and not state.get('coverage_preempt_timeout')
                     and screen.kind in ('map_target', 'world_map')):
                 # The sender journaled other inputs after this request while
                 # our A is absent, so the batch provably never left. The
@@ -2967,13 +3036,15 @@ def _recall_dispatch_step(screen, mem, state):
             now = mem.get('tick')
             stale_done = (
                 resend_rejected
+                or state.get('coverage_preempt_timeout') is True
                 or int(state.get('stale_steps') or 0) >= DISPATCH_STALE_STEP_LIMIT
                 or (unsent_proven and screen.kind == 'map')
                 or (type(stale_since) is int and type(now) is int
                     and now - stale_since >= DISPATCH_STALE_TICK_LIMIT))
             if not stale_done:
                 return []
-    if state.get('picker_closed') or (not stale and state['steps'] >= 6) or stale_done:
+    if (state.get('picker_closed') or coverage_timeout
+            or (not stale and state['steps'] >= 6) or stale_done):
         interrupted_at = _flow(mem).pop('recall_interrupted', None)
         interrupted = interrupted_at is not None
         # docich#4978: the destination picker dropping back to the field map is
@@ -2996,11 +3067,19 @@ def _recall_dispatch_step(screen, mem, state):
         # preemption, not a refusal: keep the recall retryable like an
         # interruption and do not block the castle on evidence that was never
         # the recall's to read.
-        preempted = (not interrupted and not state.get('input_sent')
-                     and _dispatch_owner_foreign(mem))
+        terminal_owner_signals = dispatch_owner_signals(mem)
+        identity_mismatch = _terminal_picker_identity_mismatch(mem, state, screen)
+        preempt_signals = list(terminal_owner_signals)
+        if identity_mismatch:
+            preempt_signals.append('identity_mismatch')
+        # docich#5860: a send receipt does not make foreign ownership clean.
+        # Preemption is classification evidence only — never permission to
+        # input on the foreign screen — and it must not poison (camp, castle).
+        preempted = bool(not interrupted and (preempt_signals
+                                              or state.get('coverage_preempt_timeout')))
         status = ('dispatched' if accepted
-                  else 'arrival_unconfirmed' if state.get('input_sent')
                   else 'dispatch_preempted' if preempted
+                  else 'arrival_unconfirmed' if state.get('input_sent')
                   else 'dispatch_unconfirmed')
         goal = state.get('goal')
         escape_move = state.get('escape_move') is True
@@ -3077,6 +3156,9 @@ def _recall_dispatch_step(screen, mem, state):
             'last_screen_kind': state.get('last_dispatch_screen_kind'),
             'mode_lost': mode_lost,
             'recent_screens': foreign_screens,
+            'owner_signals': preempt_signals,
+            'identity_mismatch': identity_mismatch,
+            'coverage_blocked_ticks': state.get('coverage_blocked_ticks'),
             'general': state.get('general') if state.get('fort') else None,
         }
         if accepted:
@@ -3116,7 +3198,7 @@ def _recall_dispatch_step(screen, mem, state):
                 _record(mem, 'camp_recall_unconfirmed', chart_step=None,
                         observed_metric=terminal_metric, resulting_event=status,
                         reason=reason)
-        if (not escape_move and status == 'arrival_unconfirmed'
+        if (not escape_move and status in ('arrival_unconfirmed', 'dispatch_preempted')
                 and isinstance(goal, str) and state.get('input_sent')):
             # docich#5127 (owner 2026-11-23): an input that was sent but whose
             # picker did not close inside the window may still be walking. Give
@@ -3160,6 +3242,10 @@ def _recall_dispatch_step(screen, mem, state):
                 _record(mem, 'camp_recall_goal_failed', observed_metric={
                     'camp': list(camp), 'goal': goal, 'count': pair[goal]},
                     reason='同じ野営から同じ城への帰還が未確認のまま繰り返されるため、次回は別の城を試す')
-        return [pad('b')] if screen.kind in ('world_map', 'map_target', 'castle_menu',
-                                             'general_list', 'castle_info', 'main_menu') else []
+        if (mode_lost and screen.kind in ('castle_menu', 'general_list',
+                                          'castle_info', 'main_menu')):
+            return [pad('b')]
+        if screen.kind == 'map_target' and _resend_picker_identity_confirmed(state, screen):
+            return [pad('b')]
+        return []
     return []
