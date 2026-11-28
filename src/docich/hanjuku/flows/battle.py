@@ -739,7 +739,7 @@ def battle_step(screen: Screen, mem):
     _migrate_card_evidence(mem)
     cur = mem.get('battle')
     seed_handoff = _prepare_boss_seed_handoff(mem, cur, b)
-    if seed_handoff is not None or _is_boss_entry_seed(cur) and 'battle' not in mem:
+    if seed_handoff is not None or _is_boss_entry_seed(cur):
         cur = None
     if cur:
         cur.pop('defeat_owner', None)  # a later complete combat panel invalidates the post-combat flag
@@ -1896,12 +1896,13 @@ def _boss_card_left_unused(mem, cur):
     return carried[0] if carried else None
 
 
-def _close_boss_entry_seed(mem, cur, screen_kind, reason):
+def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=False):
     mem['battle_seen'] = None
     mem.pop('melee_opening_candidate', None)
     mem.pop('boss_seed_handoff', None)
     mem.pop('battle', None)
-    _plan_region(mem)['attack'] = None
+    if not preserve_attack:
+        _plan_region(mem)['attack'] = None
     _record(mem, 'boss_battle_seed_closed', **_battle_labels(cur),
             ally=cur.get('ally'), castle=cur.get('castle'), side=cur.get('side'),
             screen_kind=screen_kind,
@@ -2503,6 +2504,11 @@ def _boss_entry_seed(mem, general, castle, step):
     if (isinstance(current, dict) and current.get('panel') == 'boss_entry_seed'
             and current.get('ally') == general and current.get('castle') == castle):
         return current
+    if isinstance(current, dict) and current.get('panel') == 'boss_entry_seed':
+        _close_boss_entry_seed(
+            mem, current, 'boss_attack_started',
+            '連続したボス突入文で戦闘前記録を置き換えるため、旧seedを未実測のまま閉じる',
+            preserve_attack=True)
     enemy_expected = chart.BOSSES.get(mem.get('chapter') or 0)
     cur = mem['battle'] = {
         'enemy': None, 'enemy_expected': enemy_expected, 'ally': general,
@@ -2536,9 +2542,11 @@ def _prepare_boss_seed_handoff(mem, cur, b):
     """Explicitly carry seed context through the standard two-reading opening.
 
     The first complete panel is only the first reading: never pre-approve
-    ``battle_seen`` or ``melee_opening_candidate``.  The seed itself is parked
-    outside the live battle record, and the second identical measured reading
-    is what lets the normal opening builder own HP bookkeeping and battle_start.
+    ``battle_seen`` or ``melee_opening_candidate``.  The seed stays in
+    ``mem['battle']`` until the second identical measured reading, so its
+    summon pacing and card context remain live while only the standard latch
+    advances; that second reading is what lets the normal opening builder own
+    HP bookkeeping and battle_start.
     """
     reading = [b.enemy, b.ally]
     if _is_boss_entry_seed(cur):
@@ -2547,12 +2555,17 @@ def _prepare_boss_seed_handoff(mem, cur, b):
                 mem, cur, 'battle',
                 'ボス突入の戦闘前記録と別将軍の完全パネルが観測されたため、seedを吸収せず閉じて標準の2回同一読みへ戻す')
             return None
-        seed = dict(cur)
-        mem.pop('battle', None)
+        pending = mem.get('boss_seed_handoff')
+        if isinstance(pending, dict) and mem.get('battle_seen') == reading:
+            mem.pop('boss_seed_handoff', None)
+            seed = dict(cur)
+            mem.pop('battle', None)
+            return seed
+        if not isinstance(pending, dict):
+            mem['boss_seed_handoff'] = {'seed': dict(cur)}
         mem['battle_seen'] = None
         mem.pop('melee_opening_candidate', None)
-        mem['boss_seed_handoff'] = {'seed': seed}
-        return seed
+        return None
     pending = mem.get('boss_seed_handoff')
     if cur is None and isinstance(pending, dict):
         seed = pending.get('seed')

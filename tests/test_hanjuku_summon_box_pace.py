@@ -15,11 +15,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from docich import hanjuku_bot
+from docich.hanjuku.flows import battle as battle_flow
 from docich.hanjuku.flows import battle_menus as menus
 from docich.hanjuku.judgment.akematsu import akematsu_assessment
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku.os_layer.pixels import read_png
-from docich.hanjuku.os_layer.screen import parse
+from docich.hanjuku.os_layer.screen import Battle, Screen, parse
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'tests' / 'fixtures' / 'hanjuku'
 PAN_EDGE = FIXTURES / 'g1075-dionysus-command-pan-edge.png'   # 19:16:32, こ/も/た at x248
@@ -42,6 +43,16 @@ def state(ally='デュオニソス', enemy='キャンディー'):
            'cards_used': [], 'cards_selected': [], 'cards_missing': [],
            'card_evidence_version': 1, 'card_consumption_complete': True}
     return {'chapter': 4, 'policy': {'chapter': 4, 'battle': cur}, 'screen_kind': 'text'}
+
+
+def seed_state():
+    st = state('ゼウス', 'クイーン')
+    mem = st['policy']
+    mem.pop('battle', None)
+    st['chapter'] = 1
+    mem['chapter'] = 1
+    battle_flow._boss_entry_seed(mem, 'ゼウス', 'けっかい', '1-B1')
+    return st
 
 
 def run(st, *paths):
@@ -72,6 +83,18 @@ def test_a_summon_dialogue_page_is_acknowledged_only_once_it_stays():
     st, decisions, buttons = run(state(), PAN, KYUU, KYUU, ATTACK, ATTACK, *[KYUU] * 5)
     assert buttons[1:] == [[], [], [], [], [], [], [], ['a'], []]
     assert decisions.count('summon_dialogue_paced') == 1
+
+
+def test_a_boss_entry_seed_dialogue_uses_the_paced_a():
+    st = seed_state()
+    panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
+    assert battle_flow.battle_step(panel, st['policy']) == []
+    assert st['policy']['battle']['panel'] == 'boss_entry_seed'
+    st, decisions, buttons = run(st, KYUU, KYUU, KYUU, KYUU)
+    assert buttons == [[], [], [], ['a']]
+    assert decisions.count('summon_dialogue_paced') == 1
+    assert st['policy']['battle']['panel'] == 'boss_entry_seed'
+    assert st['policy']['battle']['summon_scene'] is True
 
 
 def test_dialogue_outside_a_summon_battle_keeps_its_immediate_a():
