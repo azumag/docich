@@ -118,7 +118,7 @@ BATTLE_DRAW_HOLD_MAX = 3
 # foreground. A 'text' conversation or an unreadable frame never qualifies.
 BATTLE_OWNED_KINDS = frozenset({'battle', 'battle_menu', 'battle_menu_pending',
                                 'okunote_menu', 'egg_battle_menu', 'egg_choice_menu',
-                                'monster_menu', 'monster_menu_pending'})
+                                'monster_menu', 'monster_menu_pending', 'egg_battle_menu_pending'})
 # The concert's optional music picker is closed with B, but a stale gold-
 # cursor match can keep the picker test true on a screen B never changes. On
 # 2026-10-10 17:45 UTC exactly that sent B 128 times until the 300 s
@@ -2235,6 +2235,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         mem.pop('battle_menu_pending_ticks', None)
     if kind != 'monster_menu_pending':
         mem.pop('monster_menu_pending_ticks', None)
+    if kind != 'egg_battle_menu_pending':
+        mem.pop('egg_battle_menu_pending_ticks', None)
     if (mem.get('monster_unchosen') and kind not in ('monster_menu', 'monster_menu_pending', 'unknown')
             and (kind != 'text' or screen.text)):
         # The turn moved on (a message, the enemy's menu, the battle field).
@@ -2261,7 +2263,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # A spinning reel can be unreadable between full glyphs. Such a frame
     # must not refill its bounded stop allowance or lose proven slot mode.
     slot_drawing = ((mem.get('egg_choice') or {}).get('mode') == 'slot'
-                    and kind in {'unknown', 'text', 'battle_menu_pending', 'monster_menu_pending'})
+                    and kind in {'unknown', 'text', 'battle_menu_pending', 'monster_menu_pending', 'egg_battle_menu_pending'})
     if kind != 'egg_choice_menu' and not slot_drawing:
         mem.pop('egg_choice', None)
     if kind != 'egg_battle_menu':
@@ -2537,6 +2539,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         actions=battle_menus_flow.monster_menu_step(screen,mem)
     elif kind=='monster_menu_pending':
         actions=battle_menus_flow.monster_menu_pending_step(screen,mem)
+    elif kind=='egg_battle_menu_pending':
+        actions=battle_menus_flow.egg_battle_menu_pending_step(screen,mem)
     elif kind=='egg_battle_menu' or (mem.get('egg_battle') and kind=='text'):
         actions=battle_menus_flow.egg_battle_step(screen,mem)
     elif kind=='okunote_menu':

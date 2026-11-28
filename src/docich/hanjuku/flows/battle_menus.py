@@ -1172,6 +1172,29 @@ def battle_menu_pending_step(mem):
     return [pad('b')]
 
 
+EGG_BATTLE_MENU_PENDING_MAX = 8
+
+
+def egg_battle_menu_pending_step(screen, mem):
+    """Hold a sliding human summon-battle command box, then release ownership.
+
+    Unlike the ordinary battle-menu draw wait, the exhausted path must not send
+    B: this box can already accept input, and B may close the only command the
+    general needs.  Returning None hands the frame back to the normal route.
+    """
+    _summon_scene(mem)
+    ticks = mem['egg_battle_menu_pending_ticks'] = mem.get('egg_battle_menu_pending_ticks', 0) + 1
+    if ticks == 1:
+        _record(mem, 'egg_battle_menu_drawing',
+                reason='縦積みHP欄とコマンド断片が揃い、卵戦コマンド欄の表示途中と分かるため既定のAを保留')
+    if ticks <= EGG_BATTLE_MENU_PENDING_MAX:
+        return []
+    mem.pop('egg_battle_menu_pending_ticks', None)
+    _record(mem, 'egg_battle_menu_incomplete', observed_metric={'held': ticks - 1},
+            reason='卵戦コマンド欄が観測上限まで表示途中のままのため、Bを送らず通常経路へ戻す')
+    return None
+
+
 def _disabled_defense_probe(screen, mem, cur):
     """Inspect below an observed disabled two-row box, without accepting a lottery.
 

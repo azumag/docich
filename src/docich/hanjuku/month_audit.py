@@ -1758,16 +1758,48 @@ def _boss_entry_eggs(mem, general):
     return None, None
 
 
+def _boss_entry_confirmed_cards(mem, general, step):
+    """Cards proven carried by a departure binding, never plan/stock inference."""
+    if not isinstance(mem, dict) or not isinstance(general, str) or not general:
+        return []
+    world = mem.get('world') if isinstance(mem.get('world'), dict) else {}
+    launched = world.get('launched_orders') if isinstance(world.get('launched_orders'), dict) else {}
+    snapshots = []
+    if isinstance(step, str) and step:
+        row = launched.get(step)
+        snapshots = [row] if isinstance(row, dict) else []
+    else:
+        snapshots = [row for row in launched.values()
+                     if isinstance(row, dict) and row.get('general') == general]
+    cards = []
+    for snapshot in snapshots:
+        binding = snapshot.get('departure_binding')
+        binding = binding if isinstance(binding, dict) else {}
+        if binding.get('general') != general:
+            continue
+        for card in binding.get('cards') or []:
+            if isinstance(card, str) and card and card not in cards:
+                cards.append(card)
+    return cards[:3]
+
+
 def _boss_entry_event(entry, now):
+    used = set(entry.get('used_resources') or ())
+    resources = [name for name in (entry.get('resources') or ['egg']) if name not in used]
+    if not resources:
+        return None
+    cards = list(entry.get('confirmed_cards') or []) if 'card' in resources else []
+    labels = {'egg': '卵', 'card': '切り札'}
     return {
         'kind': 'boss_entry_eggs_unused',
         'outcome': 'ended_unobserved',
         'decision': 'attack_observed',
-        'resources': ['egg'],
-        'egg_uses': entry['egg_uses'],
-        'egg_source': entry['egg_source'],
-        'egg_ledger_only': entry['egg_source'] == 'egg_uses_ledger',
-        'cards_selected': [], 'cards_used': [], 'cards_remaining': [],
+        'resources': resources,
+        'egg_uses': entry.get('egg_uses'),
+        'egg_source': entry.get('egg_source'),
+        'egg_ledger_only': entry.get('egg_source') == 'egg_uses_ledger',
+        'cards_selected': [], 'cards_used': [], 'cards_remaining': cards,
+        'confirmed_cards': list(entry.get('confirmed_cards') or []),
         'card_pending': None,
         'general': entry['general'],
         'enemy': None,
@@ -1779,8 +1811,8 @@ def _boss_entry_event(entry, now):
         'retreat_selected': False,
         'entered_at': entry['at'],
         'observed_seconds': round(max(0.0, float(now) - float(entry['at'])), 1),
-        'reason': ('ボス城へ突入した卵保有の将軍について、卵使用の決定が記録されないまま'
-                   '観測窓が終わった。敗北・HP0は観測していない'),
+        'reason': ('ボス城へ突入した将軍について、' + 'と'.join(labels.get(name, name) for name in resources) +
+                   'の使用決定が記録されないまま観測窓が終わった。敗北・HP0は観測していない'),
         'at': entry['at'],
     }
 
@@ -1803,6 +1835,8 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
         if entry.get('chapter') != chapter:
             return
         event = _boss_entry_event(entry, end_at)
+        if event is None:
+            return
         key = '|'.join(str(part or '') for part in (
             chapter, event['kind'], event.get('general'), event.get('step')))
         table = state.setdefault('boss_entry_egg_events', {})
@@ -1835,13 +1869,31 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
             finish(active, at)
             active = None
             uses, source = _boss_entry_eggs(mem, general)
+            step = _bounded_text(record.get('chart_step'), 64) or None
+            cards = _boss_entry_confirmed_cards(mem, general, step)
+            resources = []
             if uses:
+                resources.append('egg')
+            if cards:
+                resources.append('card')
+            if resources:
                 active = {'general': _bounded_text(general, 48), 'castle': _bounded_text(castle, 48),
-                          'step': _bounded_text(record.get('chart_step'), 64) or None,
-                          'chapter': chapter, 'at': float(at),
+                          'step': step, 'chapter': chapter, 'at': float(at),
+                          'resources': resources, 'used_resources': [],
+                          'confirmed_cards': cards,
                           'egg_uses': uses, 'egg_source': source}
         elif active is not None and decision in BOSS_ENTRY_EGG_USE_DECISIONS:
-            active = None
+            used = active.setdefault('used_resources', [])
+            if 'egg' in (active.get('resources') or []) and 'egg' not in used:
+                used.append('egg')
+            if all(name in used for name in (active.get('resources') or [])):
+                active = None
+        elif active is not None and decision in {'battle_card', 'battle_card_selected', 'battle_card_effect_confirmed'}:
+            used = active.setdefault('used_resources', [])
+            if 'card' in (active.get('resources') or []) and 'card' not in used:
+                used.append('card')
+            if all(name in used for name in (active.get('resources') or [])):
+                active = None
         elif active is not None and decision in BOSS_ENTRY_EGG_CLEARED_DECISIONS:
             active = None
     if active is not None and float(now) - float(active['at']) >= BOSS_ENTRY_EGG_WINDOW_SECONDS:
