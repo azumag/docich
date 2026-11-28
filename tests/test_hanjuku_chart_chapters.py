@@ -342,8 +342,11 @@ def test_chapter_5_boss_cell_uses_its_wram_record_and_the_ordinary_anchor():
                 for record in CH5_ORDINARY_RECORDS}
     assert ordinary == {cell for name, cell in chart.CASTLES[5].items()
                         if name != chart.boss_castle(5)}
-    assert chart.CASTLES[5]['ボス'] == tuple(
-        8 * (v + d) for v, d in zip(CH5_BOSS_RECORD, anchor)) == (744, 288)
+    # The WRAM record + anchor still gives the measured centre (744, 288).
+    assert tuple(8 * (v + d) for v, d in zip(CH5_BOSS_RECORD, anchor)) == (744, 288)
+    # owner 2026-11-29: ミニマップ上でボスセルが進軍先の点より約1タイル下だったため、
+    # Y だけ 8 下げる（X は WRAM のまま。過去の (746, 271) は北西キャンプ）。
+    assert chart.CASTLES[5]['ボス'] == (744, 280)
 
 
 def test_source_flags_are_the_games_own_castle_tiles_so_later_chapters_use_them():

@@ -5,6 +5,7 @@ selects the option the judgment layer chose.
 """
 from __future__ import annotations
 
+from collections import Counter
 from types import SimpleNamespace
 
 from ..os_layer.screen import OKUNOTE_CHOICES, Screen
@@ -16,10 +17,11 @@ from ..state.regions import plan as _plan_region
 from . import egg_bait
 from .battle import _card_battle_reading, _card_gate_close, _hero_retreat_open, _remember_general_for_summon
 from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CARD_LIST_CURSOR_LIMIT,
-                               CARD_SPEND_ATTEMPT_LIMIT, _card_spend_attempts, _note_card_spend_attempt,
+                               CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_spend_attempts, _note_card_spend_attempt,
                                OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels,
-                               _card_usable_here,
-                               _behind, _boss_tactics_allowed, _card_damage_gate,
+                               _begin_card_flow, _card_miss_evidence, _card_usable_here,
+                               _note_card_flow_event,
+                               _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
                                _card_gate_alternatives, _card_gate_choice,
                                _card_gate_refused, _card_use_unclassified, _command_open_wait, _confirmed_carried_kit, _critical_safe_card,
                                _release_interrupted_card_flow,
@@ -726,6 +728,7 @@ def _survival_menu(screen, mem, cur):
         if rescue['egg_wait'] <= 3:
             return []  # allow the accepted summon to leave its menu
         rescue['egg_pending'] = False
+        rescue['egg_wait_timed_out'] = True
     labels = {word for _, _, word in _options(screen)}
     critical = _critical_survival_needed(cur)
     safe_card = critical and _critical_safe_card(mem, cur, rescue)
@@ -812,19 +815,24 @@ def _survival_menu(screen, mem, cur):
     if ('きりふだ' in labels and not rescue.get('cards_exhausted')
             and not rescue.get('listed_cards')):
         confirmed_kit = _confirmed_carried_kit(mem, cur)
+        confirmed_gates = ({c: _card_damage_gate(mem, cur, c, listed_cards=confirmed_kit)
+                            for c in confirmed_kit}
+                           if confirmed_kit is not None else {})
         if confirmed_kit is not None and all(
-                not _card_damage_gate(mem, cur, c, listed_cards=confirmed_kit)['allowed']
-                and not _card_damage_gate(mem, cur, c, listed_cards=confirmed_kit)['needs_live_list']
+                not confirmed_gates[c]['allowed']
+                and not confirmed_gates[c]['needs_live_list']
+                and not _card_refusal_retired(confirmed_gates[c].get('role'), cur, survival=True)
                 for c in confirmed_kit):
             rescue['cards_exhausted'] = True
             _record(mem, 'battle_card_menu_skipped_confirmed_kit', **_battle_labels(cur),
                     observed_metric={'confirmed_kit': list(confirmed_kit),
                                      'melee_balance': _melee_balance(cur)},
                     reason='出撃確定の携行札と確定使用の差分から使える切り札が無いと分かるため、携行確認のためだけの実メニュー開放を省く')
+    card_check_limit = 6 if critical else 3
     if (critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority')) and egg_ready and not safe_card:
         label = 'たまごをつかう'
     elif ('きりふだ' in labels and (safe_card or not rescue.get('cards_exhausted'))
-            and rescue['cards_checked'] < 3) or final_read:
+            and rescue['cards_checked'] < card_check_limit) or final_read:
         label = 'きりふだ'
     elif egg_ready:
         label = 'たまごをつかう'
@@ -857,7 +865,8 @@ def _survival_menu(screen, mem, cur):
         if rescue['cards_checked'] >= 3:
             rescue['final_card_read'] = True
         rescue['cards_checked'] += 1
-        cur['card_flow'] = {'card': None, 'stage': 'list', 'survival': True, 'list_ticks': 0}
+        _begin_card_flow(mem, cur, {'card': None, 'stage': 'list', 'survival': True,
+                                    'list_ticks': 0}, source='survival_menu')
     else:
         _egg_recheck(mem)
         rescue['egg_attempted'] = True
@@ -907,9 +916,12 @@ def _survival_card_list(screen, mem, cur, flow, names):
     # proceeds instead of staying on the audit's remaining list. The same
     # two-reading settle applies: a flickering list is not a re-pick.
     retry = []
-    if uncertain and (egg_bait.retreat_due(mem, cur) or _hero_retreat_needed(cur)):
+    if uncertain and (egg_bait.retreat_due(mem, cur) or _hero_retreat_needed(cur)
+                      or _critical_survival_needed(cur)):
         attempts = _card_spend_attempts(cur)
         remaining = set(_retreat_remaining_cards(cur))
+        if _critical_survival_needed(cur):
+            remaining |= set(counts)
         retry = [c for c in uncertain if c in remaining
                  and attempts.get(c, 0) < CARD_SPEND_ATTEMPT_LIMIT]
         if retry:
@@ -927,7 +939,8 @@ def _survival_card_list(screen, mem, cur, flow, names):
             return []
         rescue['cards_exhausted'] = True
         cur.pop('card_damage_list_blocked', None)  # absence/uncertain copies, not damage refusal
-        cur['card_flow'] = None
+        _release_interrupted_card_flow(
+            mem, cur, '選択済み・消費未確認のまま救済切り札一覧を閉じたため中断')
         if flow['list_ticks'] > 10 and counts:
             rescue['cards_uncertain'] = True
         if uncertain:
@@ -950,7 +963,7 @@ def _survival_card_list(screen, mem, cur, flow, names):
     eligible = []
     for candidate in candidates:
         gate = _card_damage_gate(mem, cur, candidate, listed_cards=names)
-        if gate['allowed']:
+        if gate['allowed'] or _card_refusal_retired(gate.get('role'), cur, survival=True):
             eligible.append(candidate)
         else:
             _card_gate_refused(mem, cur, candidate, gate, listed_cards=names)
@@ -965,11 +978,12 @@ def _survival_card_list(screen, mem, cur, flow, names):
             rescue['cards_exhausted'] = True
             rescue['cards_uncertain'] = bool(counts)
             cur.pop('card_damage_list_blocked', None)
-            cur['card_flow'] = None
+            _release_interrupted_card_flow(
+                mem, cur, '選択済み・消費未確認のまま救済切り札一覧のカーソル確認が尽きたため中断')
             return [pad('b')]
         return _emit_moves(move)
     gate = _card_damage_gate(mem, cur, card, listed_cards=names)
-    if not gate['allowed']:
+    if not gate['allowed'] and not _card_refusal_retired(gate.get('role'), cur, survival=True):
         _card_gate_refused(mem, cur, card, gate, listed_cards=names)
         return _card_gate_close(mem, cur, names)
     flow.update(card=card, stage='announce', selection_planned=True)
@@ -986,6 +1000,9 @@ def _survival_card_list(screen, mem, cur, flow, names):
     rescue['cards_uncertain'] = False
     cur['card_consumption_complete'] = False
     cur.setdefault('cards_selected', []).append(card)
+    _note_card_flow_event(mem, cur, 'select', card=card, allowed=gate.get('allowed'),
+                          role=gate.get('role'), ally_hp=cur.get('ally_hp'),
+                          enemy_hp=cur.get('enemy_hp'))
     _watch_card_melee(mem, cur, gate)
     egg_drop = _egg_drop_evidence(cur, card)
     _watch_egg_drop(cur, card, cur.get('enemy_hp'), egg_drop)
@@ -1268,22 +1285,45 @@ def _card_usable_in_battle(mem, cur, card):
     return card not in reference.BOSS_ONLY_CARDS or _boss_tactics_allowed(mem, cur)
 
 
+def _remaining_carried_cards(mem, cur):
+    """Carried usable cards remaining after subtracting confirmed/attempted copies."""
+    missing = set(cur.get('cards_missing') or ())
+    used_counts = Counter(c for c in (cur.get('cards_used') or []) if isinstance(c, str))
+    selected_counts = Counter(c for c in (cur.get('cards_selected') or []) if isinstance(c, str))
+    unclassified_counts = Counter(c for c in (cur.get('cards_unclassified') or []) if isinstance(c, str))
+
+    def _left_from(source):
+        spent = {
+            c: max(used_counts[c], selected_counts[c], unclassified_counts[c])
+            for c in set(used_counts) | set(selected_counts) | set(unclassified_counts)
+        }
+        remaining = []
+        for card in source:
+            if not isinstance(card, str) or card in missing:
+                continue
+            if spent.get(card, 0) > 0:
+                spent[card] -= 1
+                continue
+            if _card_usable_in_battle(mem, cur, card):
+                remaining.append(card)
+        return remaining
+
+    planned = [c for c in (cur.get('planned_cards') or []) if isinstance(c, str)]
+    left = _left_from(planned) if planned else []
+    if not left:
+        kit = _confirmed_carried_kit(mem, cur) or []
+        left = _left_from(kit)
+    return left
+
+
 def _carried_card_left(mem, cur):
     """A card the general actually carries and has not spent yet.
 
     Castle stock alone is not "holding" a card for the miss audit; only the
     planned sortie kit or a confirmed carried kit counts.
     """
-    attempted = {*(cur.get('cards_selected') or []), *(cur.get('cards_used') or []),
-                 *(cur.get('cards_unclassified') or []), *(cur.get('cards_missing') or [])}
-    planned = [c for c in (cur.get('planned_cards') or [])
-               if isinstance(c, str) and c not in attempted
-               and _card_usable_in_battle(mem, cur, c)]
-    if planned:
-        return planned[0]
-    kit = _confirmed_carried_kit(mem, cur) or []
-    return next((c for c in kit if isinstance(c, str) and c not in attempted
-                 and _card_usable_in_battle(mem, cur, c)), None)
+    left = _remaining_carried_cards(mem, cur)
+    return left[0] if left else None
 
 
 def _card_row_walk(flow, screen, ticks):
@@ -1341,6 +1381,12 @@ def battle_menu_step(screen: Screen, mem):
         # 「卵を残して敗北」を検出できなかった（ビシソワーズ）。
         if isinstance(cur, dict):
             cur['egg_white_seen'] = True
+            rescue = cur.get('survival')
+            if (isinstance(rescue, dict) and rescue.get('exhausted')
+                    and not _egg_attempt_spent(rescue, cur.get('ally_hp'))
+                    and not rescue.get('egg_wait_timed_out')
+                    and not rescue.get('white_egg_rearmed')):
+                rescue.update(exhausted=False, menu_ticks=0, white_egg_rearmed=True)
         if isinstance(ally, str) and ally in (mem.get('egg_zero_owners') or []):
             mem['egg_zero_owners'] = [n for n in mem['egg_zero_owners'] if n != ally]
             _record(mem, 'battle_egg_white_available', **_battle_labels(cur),
@@ -1449,7 +1495,8 @@ def battle_menu_step(screen: Screen, mem):
             _card_use_unclassified(mem, cur, '実使用告知を確認できないまま戦闘メニューへ復帰')
         else:
             cur['survival']['cards_exhausted'] = True
-            cur['card_flow'] = None
+            _release_interrupted_card_flow(
+                mem, cur, '選択済み・消費未確認のまま救済メニューへ巻き戻ったため中断')
         return _survival_menu(screen, mem, cur)
     if flow:
         flow['command_menu_ticks'] = flow.get('command_menu_ticks', 0) + 1
@@ -1494,9 +1541,10 @@ def battle_menu_step(screen: Screen, mem):
                 cur.setdefault('tactics_done', []).append(tid)
             else:
                 card, tid = carried, None
-            cur['card_flow'] = {'card': card, 'stage': 'list' if move == 'here' else 'down',
-                                'tactic_id': tid, 'enemy_hp_at_open': cur.get('enemy_hp'),
-                                'enemy_soldiers_at_open': cur.get('enemy_soldiers')}
+            _begin_card_flow(mem, cur, {'card': card, 'stage': 'list' if move == 'here' else 'down',
+                                        'tactic_id': tid, 'enemy_hp_at_open': cur.get('enemy_hp'),
+                                        'enemy_soldiers_at_open': cur.get('enemy_soldiers')},
+                             source='battle_menu_carried')
             _record(mem, 'battle_card', **_battle_labels(cur), card=card,
                     observed_metric={'enemy_hp': cur.get('enemy_hp'), 'egg_battle': True},
                     reason=('実携行のキャトルミューをボスへ使用し90ダメージを狙う'
@@ -2131,27 +2179,9 @@ def card_list_step(screen: Screen, mem):
         return [pad('b')]  # an unselected list closes unused: the next push wins
     names = [w for _, _, w in _options(screen) if w in ALL_CARD_NAMES]
     rescue = {**(cur.get('survival') or {}), 'listed_cards': names}
-    if (cur.get('side') != 'defense' and _hero_retreat_needed(cur)
-            and flow and flow.get('stage') == 'list'
-            and not flow.get('announce_retried')
-            # docich#4999: retreat now defers to any listed card the gate
-            # permits (for_retreat) and to a survival list still spending
-            # the remaining selections; the immediate-loss floor keeps the
-            # g460 emergency close inside both rules.
-            and not _critical_safe_card(mem, cur, rescue, for_retreat=True)
-            and not (flow.get('survival') and not _retreat_immediate_loss(cur)
-                     and _retreat_cards_to_spend(cur))
-            and not (cur.get('hero_retreat') or {}).get('unavailable')
-            and not (cur.get('hero_retreat') or {}).get('exhausted')):
-        selected_interrupted = (isinstance(flow.get('card'), str)
-                                and flow.get('card') in (cur.get('cards_selected') or []))
-        _release_interrupted_card_flow(
-            mem, cur, '選択済み・消費未確認のまま緊急退却へ切り替えるため一覧を閉じる')
-        cur['card_retreat_cancels'] = int(cur.get('card_retreat_cancels') or 0) + 1
-        _record(mem, 'battle_hero_retreat_cancel_card', **_battle_labels(cur),
-                reason=('選択済み・消費未確認の切り札一覧を閉じ、どうしの緊急退却を優先'
-                        if selected_interrupted else '未選択の切り札一覧を閉じ、どうしの緊急退却を優先'))
-        return [pad('b')]
+    # owner 2026-11-28: 退却は完全に廃止したため、退却のために切り札一覧を閉じる
+    # 分岐（battle_hero_retreat_cancel_card）は不要。一覧は札を選ぶために開いたまま
+    # 使い切る（持ったまま負ける方が悪い）。
     # Recognition follows the real catalogue; tactic/rescue selection retains
     # its own planning and damage gates. A held event card must be visible.
     if not flow:
@@ -2223,7 +2253,7 @@ def card_list_step(screen: Screen, mem):
             cur['card_flow'] = None
             return [pad('b'), pad('b')]
         gate = _card_damage_gate(mem, cur, flow['card'], listed_cards=names)
-        if not gate['allowed']:
+        if not gate['allowed'] and not _card_refusal_retired(gate.get('role'), cur):
             rejected = flow['card']
             _card_gate_refused(mem, cur, rejected, gate, listed_cards=names)
             alternate = _card_gate_choice(mem, cur,
@@ -2262,6 +2292,9 @@ def card_list_step(screen: Screen, mem):
         cur['card_damage_rescue_needed'] = False
         cur['card_consumption_complete'] = False
         cur.setdefault('cards_selected', []).append(flow['card'])
+        _note_card_flow_event(mem, cur, 'select', card=flow['card'],
+                              allowed=gate.get('allowed'), role=gate.get('role'),
+                              ally_hp=cur.get('ally_hp'), enemy_hp=cur.get('enemy_hp'))
         _watch_card_melee(mem, cur, gate)
         _watch_egg_drop(cur, flow['card'], cur.get('enemy_hp'),
                         _egg_drop_evidence(cur, flow['card']))
@@ -3116,10 +3149,18 @@ def egg_battle_step(screen: Screen, mem):
     # while the actual opponent was ダークエルフ HP240. A live monster
     # panel owns this comparison; the general's old HP/army do not. Its
     # instant-death skill is dangerous even at a low remaining monster HP.
+    attack = _plan_region(mem).get('attack') or {}
     enemy_rows = [r for r in screen.egg_rows if r.side == 'enemy']
     enemy_monsters = [r for r in enemy_rows
                       if r.name in reference.MONSTER_SKILLS
                       and type(r.hp) is int and r.hp > 0]
+    boss_fight = (
+        _boss_battle(battle)
+        or chart.is_boss_castle(attack.get('castle'))
+        or any(isinstance(r.name, str)
+               and (r.name in chart.BOSSES.values() or reference.is_boss_target(r.name))
+               for r in enemy_rows)
+    )
     # Owner 2026-11-24: 相手がゾンビなら卵を使わず白兵で対処する。HP比や
     # 経験則より優先するが、実画面で敵召喚獣が1体だけ読めて名前が一致した
     # ときだけ適用する (未知・複数・未読の敵へは広げない)。
@@ -3144,6 +3185,9 @@ def egg_battle_step(screen: Screen, mem):
         egg_evidence = {**egg_evidence, 'rule': 'melee_only_summon',
                         'enemy_monster': enemy_monsters[0].name,
                         'enemy_monster_hp': enemy_monsters[0].hp}
+    elif boss_fight and not wants_egg:
+        wants_egg = True
+        egg_evidence = {**egg_evidence, 'rule': 'boss_battle'}
     empty_egg = _screen_egg_empty(screen, mem, battle)
     hero_summon = isinstance(battle, dict) and battle.get('ally') == NAME
     if hero_summon and not wants_egg and not melee_only:
@@ -3171,8 +3215,8 @@ def egg_battle_step(screen: Screen, mem):
         # ⑥の写像: HP不利ならたまご、勝てそうなら温存 (attack) から始める。
         action = experience.preferred(exp, key, default='use_egg' if wants_egg and not empty_egg else 'attack',
                                       kind='egg_summon')
-        if (hero_summon or summon_threat or combat_danger) and not empty_egg and not melee_only:
-            action = 'use_egg'  # learned attacks cannot overrule a measured summon threat
+        if (boss_fight or hero_summon or summon_threat or combat_danger) and not empty_egg and not melee_only:
+            action = 'use_egg'  # learned attacks cannot overrule a boss or measured summon threat
         if melee_only:
             action = 'attack'   # owner 2026-11-24: zombie is met by melee, never by our egg
         if action == 'use_egg' and empty_egg:
@@ -3196,7 +3240,6 @@ def egg_battle_step(screen: Screen, mem):
                         '自軍が健在でHP・兵士数・戦闘力から白兵を続けられそうならたまごを温存）'
                         if not wants_egg else
                         'チャートに召喚戦の指示がないための独自判断（原典戦術⑥、既定はたまご）'))
-    attack = _plan_region(mem).get('attack') or {}
     # g514: the hero was 34/90 against the boss's Hydra, with both planned
     # cards unused. Available eggs/cards must not bypass his retreat check.
     # A current named general panel and the same attack receipt are required;
@@ -3222,7 +3265,7 @@ def egg_battle_step(screen: Screen, mem):
     # 使う判断へ切り替える。回復しても温存へは戻さない (一方向だけ)。
     # 相手がゾンビのときはこの昇格も行わない (owner 2026-11-24)。
     if (not melee_only
-            and (mem.get('egg_needed') is False or summon_threat or combat_danger)
+            and (boss_fight or mem.get('egg_needed') is False or summon_threat or combat_danger)
             and wants_egg and not empty_egg
             and mem.get('egg_action') == 'attack'):
         mem['egg_action'] = 'use_egg'
@@ -3232,7 +3275,9 @@ def egg_battle_step(screen: Screen, mem):
                 deviation_reason='チャート外: 敵の卵召喚戦',
                 expected_metric='召喚獣への対処と戦闘結果',
                 observed_metric={'egg_need': egg_evidence}, source_pattern='⑥',
-                reason=('実画面の敵召喚獣が将軍より強いか即死攻撃を持つため、卵の温存を取り消す'
+                reason=('ボス戦では卵を使わずにこうげきを選ばず、たまごを使う判断へ切り替える'
+                        if boss_fight else
+                        '実画面の敵召喚獣が将軍より強いか即死攻撃を持つため、卵の温存を取り消す'
                         if summon_threat else
                         '両軍の戦闘力比較が不利または未確認のため、既存の卵温存判断を取り消す'
                         if combat_danger else '温存していたが、自軍のHPが最大の7割以下になるか、'
@@ -3361,24 +3406,29 @@ def egg_battle_step(screen: Screen, mem):
                         observed_metric={'cancels': battle.get('card_retreat_cancels'),
                                          'abandoned': abandoned},
                         reason='退却禁止のため切り札一覧の再オープンが空転する。札は使えないものとして攻撃へ切り替える')
-        attempted = {*(battle.get('cards_selected') or []), *(battle.get('cards_used') or []),
-                     *(battle.get('cards_unclassified') or []), *(battle.get('cards_missing') or [])}
-        cards_left = [c for c in (battle.get('planned_cards') or [])
-                      if c not in attempted and _card_usable_in_battle(mem, battle, c)]
-        if not cards_left:
-            # The summon battle's battle context often has no planned_cards,
-            # even though the sortie confirmation carried a card.  Use the
-            # measured carried kit (departure binding minus spent) so a held
-            # card is not silently treated as absent.
-            carried = _confirmed_carried_kit(mem, battle) or []
-            cards_left = [c for c in carried
-                          if c not in attempted and _card_usable_in_battle(mem, battle, c)]
+        cards_left = _remaining_carried_cards(mem, battle)
         # Owner 2026-11-22: enemy summon + our general was going straight to
         # こうげき while a carried card was still in planned_cards.  In a
         # summon fight the きりふだ row sits BELOW たまごをつかう and is not in
         # the visible command text until the box scrolls down; open it first.
-        if _summon_card_row_hidden(screen, battle, cards_left=cards_left,
-                                   empty_egg=empty_egg):
+        # A grey/omitted egg row is not proof that the summon command box has
+        # no lower card row. Only a live own-general panel, our attack command,
+        # one recognized enemy summon, and a confirmed carried card license a
+        # navigation-only down press; selection still needs the visible row.
+        enemy_summon_menu = (chart.is_boss_castle(battle.get('castle'))
+                              and len(enemy_rows) == len(enemy_monsters) == 1)
+        own_attack_menu = (general_reading is not None
+                           and battle.get('side') == 'attack'
+                           and enemy_summon_menu
+                           and 'こうげき' in (screen.text or ''))
+        # owner 2026-11-27 (#5322): 卵行が OCR から消えても、攻撃コマンド＋召喚獣1体＋
+        # 携行札が確認できれば下スクロールで切り札行を探す。main 側の helper と同義。
+        if ((cards_left and 'きりふだ' not in (screen.text or '')
+                and ('たまごをつかう' in (screen.text or '') or empty_egg
+                     or own_attack_menu)
+                and not battle.get('card_flow'))
+                or _summon_card_row_hidden(screen, battle, cards_left=cards_left,
+                                           empty_egg=empty_egg)):
             scrolls = int(battle.get('summon_card_scroll') or 0)
             rearm_pending = False
             if scrolls >= SUMMON_CARD_SCROLL_LIMIT:
@@ -3396,11 +3446,17 @@ def egg_battle_step(screen: Screen, mem):
                 _record(mem, 'battle_summon_card_scroll', **_battle_labels(battle),
                         observed_metric={'scrolls': scrolls + 1, 'cards_left': list(cards_left),
                                          'text': (screen.text or '')[:60],
+                                         'egg_row_visible': 'たまごをつかう' in (screen.text or ''),
+                                         'own_attack_menu': own_attack_menu,
                                          'cursor_y': screen.menu_cursor,
                                          'visible': sorted({w for _, _, w in _options(screen)}),
                                          'screen_kind': screen.kind,
                                          'empty_egg': bool(empty_egg)},
-                        reason='召喚獣戦の切り札行はたまごをつかうの下にあるため、下へスクロールして表示する')
+                        reason=('実将軍の攻撃コマンドを確認したが卵行がOCRに現れないため、'
+                                '携行札の行を探して下へスクロールする'
+                                if own_attack_menu and 'たまごをつかう' not in (screen.text or '')
+                                and not empty_egg else
+                                '召喚獣戦の切り札行はたまごをつかうの下にあるため、下へスクロールして表示する'))
                 return [pad('down')]
             if not battle.get('summon_card_scroll_out'):
                 # The reveal scroll spent its whole budget and re-arms; the
@@ -3446,16 +3502,20 @@ def egg_battle_step(screen: Screen, mem):
         if not isinstance(resume, dict) or resume.get('card') not in cards_left:
             resume = None
             battle.pop('summon_card_resume', None)
-        if (cards_left and 'きりふだ' in (screen.text or '')
-                and not battle.get('card_flow')):
+        card_row_gate = (cards_left and 'きりふだ' in (screen.text or '')
+                         and not battle.get('card_flow'))
+        if not card_row_gate:
+            battle.pop('summon_card_row_unread_stall', None)
+        if card_row_gate:
             target = _battle_menu_to(screen, 'きりふだ')
             move = _menu_move_batch(screen, 'きりふだ', target) if target is not None else None
             if move == 'here':
                 card = resume['card'] if resume else cards_left[0]
-                battle['card_flow'] = {'card': card, 'stage': 'list',
-                                       'note': ('召喚会話で中断された携行切り札を再開'
-                                                if resume else '敵召喚獣戦の携行切り札を開幕使用'),
-                                       'enemy_hp_at_open': battle.get('enemy_hp')}
+                _begin_card_flow(mem, battle, {'card': card, 'stage': 'list',
+                                               'note': ('召喚会話で中断された携行切り札を再開'
+                                                        if resume else '敵召喚獣戦の携行切り札を開幕使用'),
+                                               'enemy_hp_at_open': battle.get('enemy_hp')},
+                                 source='summon_menu')
                 # A later card in the same fight needs its own bounded look at
                 # the box, which returns to the top page after the list closes
                 # (owner 2026-11-24: 2枚目以降の切り札も開く).
@@ -3464,6 +3524,8 @@ def egg_battle_step(screen: Screen, mem):
                 battle.pop('summon_card_exhausted_tick', None)
                 battle.pop('summon_card_scroll_out', None)
                 battle.pop('summon_card_reveal_failed', None)
+                battle.pop('summon_card_row_unread_stall', None)
+                battle.pop('summon_card_row_unread', None)
                 battle['summon_card_opens'] = int(battle.get('summon_card_opens') or 0) + 1
                 battle.pop('summon_card_resume', None)
                 _record(mem, 'battle_summon_card_open', **_battle_labels(battle),
@@ -3476,7 +3538,41 @@ def egg_battle_step(screen: Screen, mem):
                                 if resume else '敵が召喚獣でこちらが将軍のため、通常攻撃より先に切り札を開く'))
                 return [pad('a')]
             if move is not None:
+                battle.pop('summon_card_row_unread_stall', None)
+                battle.pop('summon_card_row_unread', None)
                 return _emit_moves(move)
+            if not battle.get('summon_card_row_unread'):
+                card = resume['card'] if resume else cards_left[0]
+                scope = [card]
+                stall = battle.get('summon_card_row_unread_stall')
+                observations = (int(stall.get('observations') or 0) + 1
+                                if isinstance(stall, dict)
+                                and stall.get('scope') == scope else 1)
+                battle['summon_card_row_unread_stall'] = {'scope': scope,
+                                                          'observations': observations}
+                if observations >= SUMMON_CARD_ROW_UNREAD_LIMIT:
+                    battle.pop('summon_card_row_unread_stall', None)
+                    battle['summon_card_row_unread'] = True
+                    release_flow = {'card': card, 'stage': 'menu',
+                                    'tactic_id': f'summon_row_unread:{card}'}
+                    if resume and resume.get('tactic_id'):
+                        release_flow['tactic_id'] = resume['tactic_id']
+                    battle['card_flow'] = release_flow
+                    _card_use_unclassified(
+                        mem, battle,
+                        'きりふだ行への移動を再観測上限まで解決できないため、未選択の開札操作を解放する')
+                    _record(mem, 'battle_summon_card_row_unread', **_battle_labels(battle),
+                            card=card,
+                            observed_metric={'observations': observations,
+                                             'limit': SUMMON_CARD_ROW_UNREAD_LIMIT,
+                                             'cards_left': list(cards_left),
+                                             'cursor_y': screen.menu_cursor,
+                                             'visible': sorted({w for _, _, w in _options(screen)}),
+                                             'screen_kind': screen.kind,
+                                             'text': (screen.text or '')[:60]},
+                            reason='きりふだ行が表示文言にあるのにカーソル/対象行を上限まで解決できないため、攻撃への復帰を切り札不使用の起票ではなく行未読の証拠として記録する')
+                else:
+                    return []
         # g498: B did not leave the turn menu, yet the next observation
         # immediately chose A and Venus lost. Require a bounded return flow,
         # and actually request retreat if the normal command menu is reached.
@@ -3592,7 +3688,8 @@ def egg_battle_step(screen: Screen, mem):
             # duplicates (live: ミックミー used, ノリウツール left, 3 issues).
             if (missed and cards_left and not battle.get('cards_used')
                     and not battle.get('boss_card_missed_noted')
-                    and not battle.get('summon_card_reveal_failed')):
+                    and not battle.get('summon_card_reveal_failed')
+                    and not battle.get('summon_card_row_unread')):
                 battle['boss_card_missed_noted'] = True
                 parked_flow = battle.get('card_flow')
                 _record(mem, 'battle_boss_card_missed', **_battle_labels(battle), card=missed,
@@ -3630,13 +3727,16 @@ def egg_battle_step(screen: Screen, mem):
                                          'enemy_summon_observed': bool(
                                              battle.get('enemy_summon_observed')
                                              or battle.get('card_summon_observed')),
-                                         'cursor': screen.menu_cursor},
+                                         'cursor': screen.menu_cursor,
+                                         **_card_miss_evidence(mem, battle, missed,
+                                                               outcome='in_progress')},
                         reason='敵召喚獣戦で携行切り札を開けず、こうげきへ進んだ')
         return [pad('a')] if move == 'here' else _emit_moves(move)
     _egg_recheck(mem)
     if screen.hand:
         move = menu_to(screen, 'たまごをつかう')
         if move == 'here':
+            mem.pop('egg_menu_stage', None)
             return [pad('a')]
         if move:
             return _emit_moves(move)
@@ -3645,13 +3745,24 @@ def egg_battle_step(screen: Screen, mem):
     # command rows into menu_rows and leaves the knight on the grey きりふだ
     # row. Walk from that measured cursor to the egg row and confirm only when
     # actually there; an unreadable cursor/target is held, never blind-A'd.
-    # A normal egg battle box keeps its reviewed down/down walk.
     if screen.mixed_item_box:
         move = _command_rows_to(screen, 'たまごをつかう')
         if move == 'here':
+            mem.pop('egg_menu_stage', None)
             return [pad('a')]
         return _emit_moves(move)
-    # No hand (or unreadable hand): walk down twice from こうげき to たまご.
+    if screen.menu_cursor is not None:
+        move = _battle_menu_to(screen, 'たまごをつかう')
+        if move is None:
+            move = _command_rows_to(screen, 'たまごをつかう')
+        if move == 'here':
+            mem.pop('egg_menu_stage', None)
+            return [pad('a')]
+        if move is not None:
+            return _emit_moves(move)
+        if _cursor_exact_label(screen) in ('こうげき', 'もうこうげき'):
+            return [pad('down')]
+    # No hand/cursor (or unreadable row): walk down twice from こうげき to たまご.
     stage = int(mem.get('egg_menu_stage') or 0)
     if stage < 2:
         mem['egg_menu_stage'] = stage + 1
@@ -3707,6 +3818,7 @@ SUMMON_CARD_OPEN_LIMIT = 2      # reopen attempts per battle before giving up   
 # the remaining carried cards (card_miss #5612).  The bound only rides out a
 # misread frame; the attack is held rather than confirmed during the look.
 SUMMON_CARD_FLOW_STALL_LIMIT = 3
+SUMMON_CARD_ROW_UNREAD_LIMIT = 3
 # Owner 2026-11-22: do not return a summon that is finishing a nearly-dead
 # enemy (or is far ahead in HP).  The bounded stall was returning at 6 turns
 # even at enemy HP 27 with the summon at 515, which looked like throwing a
@@ -3854,6 +3966,15 @@ def monster_menu_step(screen: Screen, mem):
     cur_battle = mem.get('battle')
     if not isinstance(cur_battle, dict):
         cur_battle = None
+    if cur_battle is not None:
+        interrupted_flow = cur_battle.get('card_flow')
+        interrupted_card = (interrupted_flow.get('card')
+                            if isinstance(interrupted_flow, dict) else None)
+        if (isinstance(interrupted_card, str)
+                and interrupted_card in (cur_battle.get('cards_selected') or [])):
+            _release_interrupted_card_flow(
+                mem, cur_battle,
+                '選択済み・消費未確認のまま召喚獣の技メニューへ置き換わったため中断')
     choices = 0
     if cur_battle is not None:
         try:

@@ -144,9 +144,72 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
   退却選択・理由・直前120秒の決定・計画/在城/flow/statsを1件32KB以内で保存する。
 - `battle_egg_before_retreat` は「退却より先に卵を確認する」 proactiveな記録なので
   単独ではissue化しない。実際の退却選択または敗北だけを対象にする。
+- `battle_result` の `egg_uses` は本人の最終観測台帳値であり、召喚選択だけでは減算されない。卵だけが残る敗北は当該戦闘で使用可能だった証拠ではないため、イベントは保存するが `confidence=medium` (`egg_count_not_current_battle_proof`) とする。独立して確認できる通常切り札が残る場合は、従来どおりカード証拠を優先する。
 - 同じ `(chapter, kind, resources, general, step)` は900秒cooldown。
 - 題名は `[半熟英雄] 卵/切り札を残して退却/敗北: ch<章> <将軍またはstep>`。
-- 卵・切り札の残数はbattle結果/退却metricへ追加し、実測値だけを使う。
+- 切り札の残数は出撃時の確定携行キットと戦闘内の使用記録から評価する。卵は最終観測台帳値のため、卵のみの敗北を high-confidence の「資源を残した敗北」とは扱わない。
+
+## ボス突入で卵を使わず終了（v1615）
+
+ボス戦は `mem['battle']` が作られず、`battle_start` / `battle_result` が一件も出ないまま
+終わることがある（g1373 第5話・完熟大魔王戦のアテナ: スーパーエッグ4個を持って突入したが、
+戦闘パネルも卵メニューも読めず、events は `battle_started=False` →
+`battle_ended=True, outcome=unclassified`）。上の `battle_*_with_resources` はこの戦闘を
+見ない。そこで **ボス城の `attack_observed` を起点**に `boss_entry_eggs_unused` を保存する。
+
+- 起点: `attack_observed` の城がボス城（`chart.is_boss_castle`）で、突入将軍の卵残数が正。
+  卵残数は突入時に `mem['egg_uses']` 台帳→`general_statuses`→`post_month_status_last` の順で
+  読み、どれを使ったかを `egg_source` に残す（台帳は不安定なため。台帳のみは
+  `egg_ledger_only=true`）。測れない将軍・卵なし/灰色行の将軍（ピスタチオ・マンゴスチン）は
+  起点にしない。
+- 終了: `egg_choice_select` / `monster_menu_choice` / `monster_menu_wait` /
+  `summon_dialogue_paced`（召喚の決定）が出たら卵を使ったとみなして終わり。
+  `victory_menu_advance` / `chapter_end_save_accept` / `password_entry_seen` /
+  `chapter_scope_cleared`、章の変化、が出たらボス撃破として終わり（起票しない）。
+- 起票: 召喚の決定が出ないまま 600 秒（`BOSS_ENTRY_EGG_WINDOW_SECONDS`）経つか、次のボス
+  突入が来たとき。同じ `(chapter, kind, general, step)` は900秒cooldown。
+- **勝敗は測れない**ので題名に「敗北」を使わない。HP0は観測していないと本文に書く。
+  題名は `[半熟英雄] ボス戦で卵を使わず終了: ch<章> <将軍>`。
+
+## 読めない画面でAを連打（v1615）
+
+`screen_kind` が `unknown` / `text`（文字・カーソルを読めない）の観測に、既定のAだけを
+送り続ける状態を `blind_a_streak` として保存する。`brains/hanjuku/bot.py` が
+`month_audit.observe(..., actions=actions)` でその観測の入力を渡す（`actions=None` の
+呼び出しは評価しない）。
+
+- **会話・イベント系 phase は対象外**: `dialogue` / `event` / `concert` / `title_or_intro` /
+  `title` / `transition` / `shop` / `month_menu`。g1373 の約2.5時間では、unknown/text で
+  Aを送った約1,060件のほぼ全てがこれらの phase の文字送りで、それ以外の phase で3回以上
+  続いたのは field_menu の3件だけだった。
+- 連続回数: 通常 phase は **6回**（`BLIND_A_THRESHOLD`）、戦闘 phase
+  （`battle` / `battle_intro`）はコマンド欄の「こうげき」を盲目に確定しうるので **3回**
+  （`BLIND_A_BATTLE_THRESHOLD`）。画面が読める種類に変わる、A以外のボタン、phase 変化、
+  30秒の空白で連続は切れる。入力なしの保留（`actions=[]`）は連続を保つが数えない。
+- 1回の連続につき1件。同じ `(chapter, phase, screen_kind)` は900秒cooldown。
+- 記録: phase・画面種別・A回数・継続秒数・直前120秒の決定。**画面の種類は特定しない**。
+  題名は `[半熟英雄] 読めない画面でAを連打: ch<章> <phase>`。
+- **ボス窓は別扱い**: 卵保有の将軍がボスへ突入して卵の決定がまだ無い間（`boss_entry_eggs`
+  が有効）は、phase に関わらず `unknown`/`text` へのA連続を数え、連続は phase ではなく窓
+  （`phase=boss_window`）で数える。g1373 ブカティーニでは戦闘メッセージ（「…のこうげき」）が
+  `dialogue` と分類され、phase が dialogue / field / transition を行き来したため、phase 単位の
+  連続は積み上がらない。突入の会話だけでAが6回ほど要るので閾値は **20回**
+  （`BLIND_A_BOSS_THRESHOLD`）。卵の決定が出て窓が閉じれば通常の判定に戻る。
+- **Aは止めない**: unknown/text は会話・文字送りでも出るため、判定中にAを止めると
+  読めない場面で進行が止まる。検出と診断だけを入れ、入力は変えない。
+
+### 診断フレーム（画面の種類を後から特定するため）
+
+g1373 2026-11-29 のブカティーニでは、ボス戦のコマンド欄が配信に出ている時刻に記録は
+`text`/A だった。コマンド欄が完全に出たフレームが保存されておらず、判定の再現ができなかった。
+
+- ボス突入（`boss_entry_eggs`）か `blind_a` 連続の間、`text` / `unknown` /
+  `boss_attack_started` の観測のフレームを `hanjuku_frames/diag/<epoch_ms>-<画面種別>-<ボタン>.png`
+  に残す（新しい800枚に有界。読める画面は既存の `decision-NNN.png` が担当）。
+- 起票時に、ボスは突入以降の先頭60枚、A連打は直近30枚を
+  `hanjuku_month_audit_frames/<incident_id>/` へコピーし（新しい5件分に有界）、issue 本文には
+  VM上の場所と枚数だけを書く。**画像は issue に載せない**。
+- フレームが残っていない場合は本文に「保存なし」と書く。
 
 ## 野営放置（3ヶ月以上連続）（v1410）
 
@@ -183,6 +246,8 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
   terminal declined/leftover は「キャンセル」として1回だけ保存。
 - 同じ章・月は1回だけ。所持金・必要残し・候補・試行済み・増築済み・
   flow/計画/在城/統計を1件32KB以内で残す。
+- 所持金または必要予約が未読なら、`CHIKUJOU_AFFORDABILITY_WAIT` 回だけ入力せず再観測する。読み直せた場合は通常判定へ戻り、上限後は支出せず `chikujou='unverified'` で月を閉じる。
+- 終端の `chikujou_affordability_unverified` がある月は、築城可能条件を後から満たして見えても confidence を `medium` にし、資金確認未完了として表示する。途中の wait 記録だけでは降格しない。
 - 題名は `[半熟英雄] 築城可能なまま月一終了: ch<章> <月>` または
   `築城可能なのにキャンセル: ...`。
 
