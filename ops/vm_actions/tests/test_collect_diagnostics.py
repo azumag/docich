@@ -2007,6 +2007,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                  "hanjuku-chart-v1614-boss-last-general-escape",
                  "hanjuku-chart-v1615-boss-egg-audit",
                  "hanjuku-chart-v1616-fort-deferral-requeue",
+                 "hanjuku-chart-v1617-frontline-refill",
                  "hanjuku-chart-v1608-recall-y-recovery",
                  "hanjuku-chart-v1610-general-list-recovery",
                  "hanjuku-chart-v1611-sortie-floor-priority",
