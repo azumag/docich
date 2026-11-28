@@ -186,7 +186,10 @@ CASTLES[4].update(SEASON_SITE_CELLS)
 # drawn about (4.5, 5.5) view px below-right of its record, which is why the
 # skull centre overshoots; the older (746, 271) sat above the building and
 # camped north-west.
-DEMON_CASTLE_CELLS = {5: {'ボス': (744, 288)}}
+# owner 2026-11-29: the minimap shows the chapter 5 boss cell about one tile
+# (8 units) below the march dot, while the ordinary castles sit on their dots,
+# so Y moves 288 -> 280. X stays 744: (746, 271) camped north-west before.
+DEMON_CASTLE_CELLS = {5: {'ボス': (744, 280)}}
 for _chapter, _cells in DEMON_CASTLE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells
