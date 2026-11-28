@@ -73,6 +73,13 @@ BLIND_A_SAFE_PHASES = frozenset({
 BLIND_A_BATTLE_PHASES = frozenset({'battle', 'battle_intro'})
 BLIND_A_THRESHOLD = 6
 BLIND_A_BATTLE_THRESHOLD = 3
+# Boss window (a boss entry by a general with eggs, no egg decision yet): g1373
+# ブカティーニ sent 52 A in ~95 s on text/unknown screens whose phase flipped
+# between dialogue / field / transition (battle messages count as dialogue), so a
+# phase-keyed streak never builds. In the window the streak is keyed on the window
+# itself and needs a long run (the entry dialogue alone takes ~6 A).
+BLIND_A_BOSS_WINDOW = 'boss_window'
+BLIND_A_BOSS_THRESHOLD = 20
 BLIND_A_GAP_SECONDS = 30
 # Frames of unreadable screens while a boss window / blind-A streak is open.
 # g1373 2026-11-29: the boss command panel was on the stream while the log said
@@ -1958,8 +1965,13 @@ def _track_blind_a(runtime, state, after, actions, now, on_sealed=None):
     mem = after.get('policy') or {}
     kind = after.get('screen_kind')
     phase = after.get('phase')
-    eligible = (kind in ('unknown', 'text') and isinstance(phase, str) and phase
-                and phase not in BLIND_A_SAFE_PHASES)
+    last_phase = phase
+    if kind in ('unknown', 'text') and state.get('boss_entry_eggs'):
+        phase = BLIND_A_BOSS_WINDOW
+        eligible = True
+    else:
+        eligible = (kind in ('unknown', 'text') and isinstance(phase, str) and phase
+                    and phase not in BLIND_A_SAFE_PHASES)
     streak = state.get('blind_a')
     streak = streak if isinstance(streak, dict) else None
     if streak is not None and float(now) - float(streak.get('last_at') or 0) > BLIND_A_GAP_SECONDS:
@@ -1983,7 +1995,10 @@ def _track_blind_a(runtime, state, after, actions, now, on_sealed=None):
         state.pop('blind_a', None)
         return
     state['blind_a'] = streak
-    threshold = BLIND_A_BATTLE_THRESHOLD if phase in BLIND_A_BATTLE_PHASES else BLIND_A_THRESHOLD
+    if phase == BLIND_A_BOSS_WINDOW:
+        threshold = BLIND_A_BOSS_THRESHOLD
+    else:
+        threshold = BLIND_A_BATTLE_THRESHOLD if phase in BLIND_A_BATTLE_PHASES else BLIND_A_THRESHOLD
     if streak.get('filed') or streak['n'] < threshold:
         return
     streak['filed'] = True
@@ -1993,7 +2008,7 @@ def _track_blind_a(runtime, state, after, actions, now, on_sealed=None):
         'card_pending': None, 'general': None, 'enemy': None, 'castle': None,
         'side': None, 'step': phase, 'ally_hp': None, 'enemy_hp': None,
         'retreat_selected': False,
-        'phase': phase, 'screen_kind': kind, 'a_presses': streak['n'],
+        'phase': phase, 'last_phase': last_phase, 'screen_kind': kind, 'a_presses': streak['n'],
         'streak_seconds': round(float(now) - float(streak['first_at']), 1),
         'reason': ('文字・カーソルを読めない画面で、会話・イベント以外の phase に'
                    '既定のAだけを送り続けた。画面の種類は未特定'),

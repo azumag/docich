@@ -1416,6 +1416,52 @@ def test_blind_a_streak_without_actions_is_not_evaluated_and_is_cooled_down(runt
     assert _blind_kinds(runtime_dir) == ['blind_a_streak']
 
 
+def test_blind_a_in_boss_window_counts_across_flipping_dialogue_phases(runtime_dir):
+    # g1373 ブカティーニ: 卵4個でボス突入後、phase が dialogue / field / transition を
+    # 行き来する text/unknown 画面へ A を52回。phase 単位の連続では積み上がらなかった。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    seen = []
+    a = [{'type': 'pad', 'buttons': ['a']}]
+    phases = ['dialogue', 'field', 'transition', 'dialogue']
+    value['screen_kind'] = 'text'
+    value['phase'] = 'dialogue'
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('ブカティーニ')],
+                  now=1000, actions=a, on_sealed=seen.append)
+    for i in range(1, audit.BLIND_A_BOSS_THRESHOLD - 1):
+        value['phase'] = phases[i % len(phases)]
+        value['screen_kind'] = 'text' if i % 3 else 'unknown'
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1000 + i * 1.5,
+                      actions=a if i % 7 else [], on_sealed=seen.append)
+    assert _blind_kinds(runtime_dir) == []
+    for i in range(audit.BLIND_A_BOSS_THRESHOLD, audit.BLIND_A_BOSS_THRESHOLD + 12):
+        value['phase'] = phases[i % len(phases)]
+        value['screen_kind'] = 'text'
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1000 + i * 1.5,
+                      actions=a, on_sealed=seen.append)
+    records = [r for r in audit.load_incidents(runtime_dir) if r.get('kind') == 'blind_a_streak']
+    assert len(records) == 1
+    event = records[0]['battle_event']
+    assert event['phase'] == audit.BLIND_A_BOSS_WINDOW
+    assert event['a_presses'] >= audit.BLIND_A_BOSS_THRESHOLD
+
+
+def test_blind_a_boss_window_ends_when_an_egg_decision_closes_it(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    a = [{'type': 'pad', 'buttons': ['a']}]
+    value['screen_kind'] = 'text'
+    value['phase'] = 'dialogue'
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('ブカティーニ')],
+                  now=1000, actions=a)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [{'decision': sorted(audit.BOSS_ENTRY_EGG_USE_DECISIONS)[0], 'at': 1001}],
+                  now=1001, actions=a)
+    for i in range(2, audit.BLIND_A_BOSS_THRESHOLD + 6):
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1000 + i, actions=a)
+    assert _blind_kinds(runtime_dir) == []
+
+
 class _DiagFrame:
     def __init__(self, tag=b'x'):
         self.tag = tag

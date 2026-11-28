@@ -189,6 +189,12 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 - 1回の連続につき1件。同じ `(chapter, phase, screen_kind)` は900秒cooldown。
 - 記録: phase・画面種別・A回数・継続秒数・直前120秒の決定。**画面の種類は特定しない**。
   題名は `[半熟英雄] 読めない画面でAを連打: ch<章> <phase>`。
+- **ボス窓は別扱い**: 卵保有の将軍がボスへ突入して卵の決定がまだ無い間（`boss_entry_eggs`
+  が有効）は、phase に関わらず `unknown`/`text` へのA連続を数え、連続は phase ではなく窓
+  （`phase=boss_window`）で数える。g1373 ブカティーニでは戦闘メッセージ（「…のこうげき」）が
+  `dialogue` と分類され、phase が dialogue / field / transition を行き来したため、phase 単位の
+  連続は積み上がらない。突入の会話だけでAが6回ほど要るので閾値は **20回**
+  （`BLIND_A_BOSS_THRESHOLD`）。卵の決定が出て窓が閉じれば通常の判定に戻る。
 - **Aは止めない**: unknown/text は会話・文字送りでも出るため、判定中にAを止めると
   読めない場面で進行が止まる。検出と診断だけを入れ、入力は変えない。
 
