@@ -54,15 +54,15 @@ def run(st, *paths):
 
 
 def test_the_fixtures_read_as_measured():
-    assert kind(PAN_EDGE) == 'monster_menu_pending'
-    assert kind(PAN) == 'monster_menu_pending'
+    assert kind(PAN_EDGE) == 'egg_battle_menu_pending'
+    assert kind(PAN) == 'egg_battle_menu_pending'
     assert kind(ATTACK) == 'text'
 
 
 def test_our_generals_box_panning_in_is_not_confirmed():
     st, decisions, buttons = run(state(), PAN_EDGE, PAN)
     assert buttons == [[], []]
-    assert 'monster_menu_drawing' in decisions
+    assert 'egg_battle_menu_drawing' in decisions
     assert st['policy']['battle']['summon_scene'] is True
 
 

@@ -1,0 +1,116 @@
+"""Boss-entry pre-combat seed, explicit measured handoff, and narrow draw wait."""
+from types import SimpleNamespace
+
+from docich import hanjuku_policy as policy
+from docich.hanjuku.flows import battle as battle_flow
+from docich.hanjuku.flows import battle_menus
+from docich.hanjuku.os_layer.font import TextLine
+from docich.hanjuku.os_layer.screen import Battle, EggRow, Screen, _partial_egg_battle_menu, classify_text
+from docich.hanjuku.state.regions import plan as _plan_region
+
+MESSAGE = 'ゼウスしょうぐんがボスじょうにせめこんだ!!'
+
+
+def entry(text=MESSAGE):
+    screen = Screen(lines=[], hand=None, text=text, kind='boss_attack_started')
+    return screen
+
+
+def seed_record(**extra):
+    row = {
+        'enemy': None, 'enemy_expected': 'クイーン', 'ally': 'ゼウス',
+        'start_enemy_hp': None, 'start_ally_hp': None, 'enemy_hp': None, 'ally_hp': None,
+        'cards_used': [], 'plan': None, 'cards_selected': [], 'cards_missing': [],
+        'cards_unclassified': [], 'card_consumption_complete': True,
+        'card_evidence_version': 1, 'card_hp_unread': True,
+        'panel': 'boss_entry_seed', 'precombat': True, 'summon_scene': True,
+        'castle': 'けっかい', 'side': 'attack', 'step': '1-B1',
+        'entry_evidence': 'measured_boss_entry',
+    }
+    row.update(extra)
+    return row
+
+
+def test_measured_entry_opens_a_precombat_seed_without_start_hp_or_battle_start():
+    mem = {'chapter': 1, 'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
+    assert policy.message_step(entry(), mem) == [policy.pad('a')]
+    cur = mem['battle']
+    assert cur['panel'] == 'boss_entry_seed' and cur['precombat'] is True
+    assert cur['enemy'] is None and cur['enemy_expected'] == 'クイーン'
+    assert cur['start_enemy_hp'] is None and cur['start_ally_hp'] is None
+    assert cur['summon_scene'] is True and cur['card_hp_unread'] is True
+    assert cur['entry_evidence'] == 'measured_boss_entry'
+    assert not any(r['decision'] == 'battle_start' for r in mem['_records'])
+    assert 'battles_started' not in mem.get('tally', {})
+
+
+def test_complete_panel_replaces_the_seed_by_explicit_handoff_once():
+    mem = {'chapter': 1, 'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
+    assert policy.message_step(entry(), mem) == [policy.pad('a')]
+    panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
+    assert policy.battle_step(panel, mem) is not None
+    cur = mem['battle']
+    assert cur['panel'] == 'boss_entry_measured' and cur['precombat'] is False
+    assert cur['enemy'] == 'クイーン' and cur['enemy_expected'] == 'クイーン'
+    assert cur['start_enemy_hp'] == 70 and cur['start_ally_hp'] == 74
+    assert cur['summon_scene'] is True
+    assert sum(1 for r in mem['_records'] if r['decision'] == 'battle_start') == 1
+    assert mem['tally']['battles_started'] == 1
+    assert sum(1 for r in mem['_records'] if r['decision'] == 'boss_battle_seed_handoff') == 1
+
+
+def test_seed_end_emits_no_battle_result_or_card_miss():
+    mem = {'chapter': 1, 'battle': seed_record()}
+    policy.battle_end(mem, 'main_menu')
+    assert mem.get('battle')
+    policy.battle_end(mem, 'main_menu')
+    assert 'battle' not in mem
+    decisions = [r['decision'] for r in mem['_records']]
+    assert 'boss_battle_seed_closed' in decisions
+    assert 'battle_result' not in decisions
+    assert 'battle_boss_card_missed' not in decisions
+    assert 'stats' not in mem
+
+
+def test_chapter_four_season_king_panel_replaces_the_seed(monkeypatch):
+    mem = {'chapter': 4, 'battle': seed_record(enemy_expected='サマカンテ', castle='四季王城(南東)')}
+    _plan_region(mem)['attack'] = {'general': 'ゼウス', 'castle': '四季王城(南東)', 'side': 'attack',
+                                   'step': '4-B1', 'entry_evidence': 'measured_boss_entry'}
+    rows = [SimpleNamespace(name='ゼウス', hp=74), SimpleNamespace(name='サマカンテ', hp=614)]
+    monkeypatch.setattr(battle_flow, '_season_king_rows', lambda screen: rows)
+    screen = Screen([], None, '', kind='text')
+    battle_flow.observe_season_king_panel(screen, mem)
+    assert mem['battle']['panel'] == 'boss_entry_seed'
+    battle_flow.observe_season_king_panel(screen, mem)
+    cur = mem['battle']
+    assert cur['panel'] == 'season_king_stack' and cur['precombat'] is False
+    assert cur['start_enemy_hp'] == 614 and cur['start_ally_hp'] == 74
+    assert cur['summon_scene'] is True and cur['enemy_expected'] == 'サマカンテ'
+    assert sum(1 for r in mem['_records'] if r['decision'] == 'battle_start') == 1
+
+
+def line(y, x, text):
+    return TextLine(y, tuple((x + i * 8, ch) for i, ch in enumerate(text)))
+
+
+def test_egg_battle_pending_requires_stacked_hp_rows_and_a_command_fragment(monkeypatch):
+    monkeypatch.setattr('docich.hanjuku.os_layer.screen._egg_rows', lambda frame: [])
+    row = line(192, 176, 'たまごをつかう')
+    base = {'lines': [row], 'menu_rows': [row], 'hand': None, 'text': ''}
+    without_hp = Screen(**base)
+    assert _partial_egg_battle_menu(None, without_hp) is False
+    with_hp = Screen(**base, egg_rows=[EggRow('ゼウス', 74, 'ally', 32), EggRow('クイーン', 70, 'enemy', 48)])
+    assert _partial_egg_battle_menu(None, with_hp) is True
+    with_hp.egg_battle_menu_drawing = True
+    with_hp.kind = classify_text(with_hp)
+    assert with_hp.kind == 'egg_battle_menu_pending'
+
+
+def test_egg_battle_pending_cap_returns_to_the_normal_path_without_b():
+    screen = Screen([], None, '')
+    mem = {}
+    for _ in range(battle_menus.EGG_BATTLE_MENU_PENDING_MAX):
+        assert battle_menus.egg_battle_menu_pending_step(screen, mem) == []
+    assert battle_menus.egg_battle_menu_pending_step(screen, mem) is None
+    assert 'egg_battle_menu_pending_ticks' not in mem
+    assert mem['_records'][-1]['decision'] == 'egg_battle_menu_incomplete'

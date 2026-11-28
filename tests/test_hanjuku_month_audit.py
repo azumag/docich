@@ -1331,6 +1331,50 @@ def test_boss_entry_inside_the_window_waits_and_a_new_entry_closes_the_old_one(r
     assert audit.load_incidents(runtime_dir)[0]['battle_event']['general'] == 'アテナ'
 
 
+def _confirmed_card_boss_state(value, cards=('クースカン',)):
+    value['policy']['world']['launched_orders']['A:1:boss'] = {
+        'general': 'アテナ',
+        'departure_binding': {'general': 'アテナ', 'cards': list(cards)}}
+    return value
+
+
+def test_boss_entry_with_confirmed_carried_card_and_no_use_is_recorded(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    event = records[0]['battle_event']
+    assert event['resources'] == ['card']
+    assert event['confirmed_cards'] == ['クースカン']
+    assert event['cards_remaining'] == ['クースカン']
+
+
+def test_boss_entry_confirmed_card_use_closes_the_card_window(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    use = {'decision': 'battle_card', 'at': 1030.0, 'observed_metric': {'card': 'クースカン'}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ'), use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_egg_use_does_not_close_a_confirmed_card_window(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    egg_use = {'decision': 'egg_choice_select', 'at': 1030.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ'), egg_use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['resources'] == ['card']
+
+
+
 _A = [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
 
 
