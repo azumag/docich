@@ -61,6 +61,7 @@ KEY_OWNERSHIP = {
     # --- 帰還 FlowSession (段階2へ宣言) ---
     'recall':               {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
     'recall_verification':  {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
+    'recall_deferral':      {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
     'recall_retry':         {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
     'recall_skip':          {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
     'recall_skip_target':   {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
