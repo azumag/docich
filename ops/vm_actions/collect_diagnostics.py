@@ -8307,6 +8307,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1619-boss-entry-seed",
             "hanjuku-chart-v1620-boss-entry-seed-review",
             "hanjuku-chart-v1621-boss-entry-seed-survival",
+            "hanjuku-chart-v1622-recall-dispatch-owner",
             "hanjuku-chart-v1555-spend-eggs-and-cards",
             "hanjuku-chart-v1606-ch4-boss-source-reach",
             "hanjuku-chart-v1607-chikujou-noncontiguous",

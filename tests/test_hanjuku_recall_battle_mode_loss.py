@@ -183,9 +183,11 @@ def test_a_castle_menu_terminal_is_mode_loss_not_a_pair_refusal():
 
 def test_an_ordinary_unconfirmed_terminal_still_counts_the_pair():
     """picker screens are not foreign: the old refusal counting stays."""
-    state = _dispatch_state()
+    state = _dispatch_state(target_cell=[10, 10])
     mem = {'chapter': 5, 'tick': 100, '_records': [], 'flow': {'recall': state}}
-    screen = SimpleNamespace(kind='map_target')
+    # Identity-clean picker evidence: the marker still proves this recall's
+    # target cell, so #5860 does not reclassify the terminal as preemption.
+    screen = SimpleNamespace(kind='map_target', marker=(10, 10))
     for _ in range(6):
         recall_flow._recall_dispatch_step(screen, mem, state)
     assert (_flow(mem).get('recall_goal_failures') or {}).get('139,113') == {'カルーン': 1}

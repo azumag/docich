@@ -183,7 +183,9 @@ def test_missing_dispatch_receipt_demotes_to_stale_then_bounds_itself():
     assert stale['observed_metric']['steps'] == 6
     for _ in range(11):
         assert p.world_map_step(view, mem, frame) == []
-    assert p.world_map_step(view, mem, frame) == [p.pad('b')]
+    # docich#5860: a world_map picker has no marker identity proof, so the
+    # bounded terminal leaves it untouched instead of risking a foreign B.
+    assert p.world_map_step(view, mem, frame) == []
     assert not _flow(mem).get('recall')
     assert not _flow(mem)['recall_verification'].get('input_sent')
     assert _flow(mem)['recall_verification']['status'] == 'dispatch_unconfirmed'
@@ -251,7 +253,7 @@ def test_a_proven_unsent_dispatch_resends_once_then_still_bounds_itself():
         assert p.world_map_step(view, mem, frame) == []
     for _ in range(10):
         assert p.world_map_step(view, mem, frame) == []
-    assert p.world_map_step(view, mem, frame) == [p.pad('b')]
+    assert p.world_map_step(view, mem, frame) == []
     assert _flow(mem)['recall_verification']['status'] == 'dispatch_unconfirmed'
     assert sum(r['decision'] == 'camp_recall_dispatch_resent'
                for r in mem['_records']) == 1
@@ -310,7 +312,7 @@ def test_scene_interrupted_resend_is_a_fresh_request_and_accepts_picker_close():
 def test_scene_interrupted_resend_is_rejected_when_picker_identity_is_unconfirmed(target_cell, marker):
     mem, recall = scene_interrupted_stale_recall(target_cell=target_cell)
     picker_screen = Screen([], None, '', kind='map_target', marker=marker)
-    assert recall_flow._recall_dispatch_step(picker_screen, mem, recall) == [p.pad('b')]
+    assert recall_flow._recall_dispatch_step(picker_screen, mem, recall) == []
     assert 'recall' not in _flow(mem)
     assert not any(row['decision'] == 'camp_recall_dispatch_resent' for row in mem['_records'])
     rejected = next(row for row in mem['_records']
