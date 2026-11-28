@@ -1479,9 +1479,9 @@ def test_diag_frames_are_kept_only_for_unreadable_screens_in_a_boss_window(runti
     value = state(5, '3-4', 10)
     value['policy']['egg_uses'] = {'ブカティーニ': 4}
     value['screen_kind'] = 'text'
-    # no boss window yet: nothing is kept
+    # no boss window and no A streak yet (a held observation): nothing is kept
     audit.observe(runtime_dir, audit.capture(value), value, [], now=900,
-                  actions=[{'type': 'pad', 'buttons': ['a']}], frame=_DiagFrame())
+                  actions=[], frame=_DiagFrame())
     assert _diag_names(runtime_dir) == []
     audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('ブカティーニ')],
                   now=1000, actions=[{'type': 'pad', 'buttons': ['a']}], frame=_DiagFrame())
