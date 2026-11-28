@@ -2508,6 +2508,16 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         job = state.get('job') or {}
         name = job.get('name') if isinstance(job, dict) else None
         if job.get('kind') in ('recall', 'boss_move') and isinstance(name, str) and name:
+            deferral = _flow(mem).get('recall_deferral')
+            if (isinstance(deferral, dict)
+                    and deferral.get('kind') == 'month_end_fort_sortie'):
+                if deferral.get('chapter') != mem.get('chapter') or deferral.get('month') != mem.get('month'):
+                    _flow(mem).pop('recall_deferral', None)
+                    deferral = None
+                elif deferral.get('general') == name:
+                    _flow(mem).pop('recall_deferral', None)
+                    _task_complete(mem, state, result='recall_deferred_month_end')
+                    return []
             retries = state.get('recall_task_retries')
             retries = retries if isinstance(retries, dict) else {}
             used = retries.get(name)

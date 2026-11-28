@@ -2595,10 +2595,18 @@ def _hold_after_picker(mem, state):
         _arm_recall_skip(mem, state, FORT_RETRY_TICKS if state.get('fort') else LOST_CAMP_RETRY_TICKS)
 
 
-def _leave_fort(mem, state, reason, actions):
+def _leave_fort(mem, state, reason, actions, *, month_end_deferred=False):
     _flow(mem).pop('recall', None)
     mem['uncertain'] = True
     _arm_recall_skip(mem, state, FORT_RETRY_TICKS)
+    if month_end_deferred:
+        _flow(mem)['recall_deferral'] = {
+            'kind': 'month_end_fort_sortie',
+            'general': state.get('general') or state.get('fort_actor'),
+            'chapter': mem.get('chapter'),
+            'month': mem.get('month'),
+            'camp': list(state.get('target') or ()),
+        }
     _record(mem, 'camp_group_screen', resulting_event='fort_route_left',
             observed_metric={'camp': state.get('target'), 'stage': state.get('stage')}, reason=reason)
     return actions
@@ -2631,7 +2639,7 @@ def _fort_step(screen, mem, state):
             return _leave_fort(
                 mem, state,
                 '月末場面までの猶予が短いため、砦しゅつげきを次月へ延期',
-                [pad('b')])
+                [pad('b')], month_end_deferred=True)
     if stage != 'fort_status' and screen.kind == 'map':
         return _leave_fort(mem, state, '砦のメニューが閉じてマップへ戻ったためこのしゅつげきを見送る', [])
     if stage == 'fort_menu':

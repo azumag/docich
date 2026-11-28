@@ -1812,6 +1812,46 @@ def test_boss_move_task_retry_is_bounded():
     assert state['stage'] == 'process'
 
 
+def test_month_end_fort_deferral_is_not_requeued():
+    # docich#5846: the deliberate month-end fort deferral pops the recall flow
+    # before dispatch, but it is not an interrupted send to retry in the same
+    # month — even when the monthly job is boss_move.
+    from docich.hanjuku.flows import recall as recall_flow
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12')
+    state = _wait_recall_state(mem, kind='boss_move')
+    state['job']['goal'] = 'ボス'
+    recall_state = {'target': [139, 119], 'stage': 'fort_menu',
+                    'fort_actor': 'ヴィーナス'}
+    recall_flow._leave_fort(mem, recall_state,
+                            '月末場面までの猶予が短いため、砦しゅつげきを次月へ延期',
+                            [], month_end_deferred=True)
+    assert _flow(mem)['recall_deferral']['general'] == 'ヴィーナス'
+
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['tasks'] == []
+    assert 'recall_task_retries' not in state
+    assert 'recall_deferral' not in _flow(mem)
+    assert not any(r['decision'] == 'post_month_recall_requeued'
+                   for r in mem['_records'])
+    assert any(r['decision'] == 'post_month_task_result'
+               and r.get('resulting_event') == 'recall_deferred_month_end'
+               for r in mem['_records'])
+
+
+def test_a_prior_month_fort_deferral_does_not_suppress_the_retry():
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12')
+    state = _wait_recall_state(mem, kind='boss_move')
+    _flow(mem)['recall_deferral'] = {
+        'kind': 'month_end_fort_sortie', 'general': 'ヴィーナス',
+        'chapter': 1, 'month': '2-11', 'camp': [139, 119],
+    }
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['tasks'] == [{'kind': 'boss_move', 'name': 'ヴィーナス'}]
+    assert 'recall_deferral' not in _flow(mem)
+
+
 def test_interrupted_boss_move_retry_does_not_spend_the_bounded_budget():
     # A battle/scene interruption is not the boss_move flow's own failed
     # attempt: even at the ordinary retry cap it receives the same free retry
