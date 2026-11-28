@@ -63,6 +63,17 @@ BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS = 900
 # 読めないまま終わり battle_start/battle_result が一件も出なかった)。勝敗は測れない
 # ので、突入から一定時間のうちに卵使用の決定が出なかったことだけを根拠にする。
 BOSS_ENTRY_EGG_WINDOW_SECONDS = 600
+# 読めない画面(unknown/text)で既定のAだけを連打し続ける状態。会話・イベント・ショップ
+# 等の文字送りは正常なAなので対象外(g1373 実測: unknown/text でAを送った1,100件超の
+# ほぼ全てがその phase。それ以外の phase で3回以上続いたのは field_menu の3件だけ)。
+# 戦闘の phase ではコマンド欄の「こうげき」を盲目に確定しうるので、閾値を下げる。
+BLIND_A_SAFE_PHASES = frozenset({
+    'dialogue', 'event', 'concert', 'title_or_intro', 'title', 'transition',
+    'shop', 'month_menu'})
+BLIND_A_BATTLE_PHASES = frozenset({'battle', 'battle_intro'})
+BLIND_A_THRESHOLD = 6
+BLIND_A_BATTLE_THRESHOLD = 3
+BLIND_A_GAP_SECONDS = 30
 BOSS_ENTRY_EGG_USE_DECISIONS = frozenset({
     'egg_choice_select', 'monster_menu_choice', 'monster_menu_wait',
     'summon_dialogue_paced'})
@@ -121,6 +132,7 @@ COMMENT_COOLDOWN_BY_KIND = {
     'battle_retreat_with_resources': 900,
     'battle_card_at_hp1': 900,
     'boss_entry_eggs_unused': 900,
+    'blind_a_streak': 900,
 }
 MAX_ISSUES = 200
 DEFAULT_REPO = 'azumag/docich'
@@ -185,6 +197,7 @@ SIGNAL_LABELS = {
     'battle_retreat_with_resources': '卵/切り札を残して退却',
     'battle_loss_with_resources': '卵/切り札を残して敗北',
     'boss_entry_eggs_unused': 'ボス戦で卵を使わず終了',
+    'blind_a_streak': '読めない画面でAを連打',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
     'battle_loss_with_egg': '卵を残して敗北',
@@ -256,6 +269,7 @@ PRIMARY_LABELS = {
     'battle_retreat_with_resources': '卵/切り札を残して退却',
     'battle_loss_with_resources': '卵/切り札を残して敗北',
     'boss_entry_eggs_unused': 'ボス戦で卵を使わず終了',
+    'blind_a_streak': '読めない画面でAを連打',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
     'battle_loss_with_egg': '卵を残して敗北',
@@ -291,6 +305,7 @@ PRIMARY_SIGNALS = (
     ('battle_retreat_with_resources', ('battle_retreat_with_resources',)),
     ('battle_loss_with_resources', ('battle_loss_with_resources',)),
     ('boss_entry_eggs_unused', ('boss_entry_eggs_unused',)),
+    ('blind_a_streak', ('blind_a_streak',)),
     ('sortie_failed', ('sortie_failed',)),
     ('sortie_cancelled', ('sortie_cancelled',)),
     ('camp_recall_failed', ('camp_recall_failed',)),
@@ -1811,6 +1826,87 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
         state.pop('boss_entry_eggs', None)
     else:
         state['boss_entry_eggs'] = active
+
+
+def _only_a_press(actions):
+    """True when ``actions`` is nothing but plain A presses."""
+    if not isinstance(actions, (list, tuple)) or not actions:
+        return False
+    return all(isinstance(item, dict) and item.get('type', 'pad') == 'pad'
+               and item.get('buttons') == ['a'] for item in actions)
+
+
+def _track_blind_a(runtime, state, after, actions, now, on_sealed=None):
+    """Plain A sent again and again while the screen is unreadable.
+
+    g1373 2026-11-29: the bot pressed A on unknown/text screens around a boss
+    entry and the audit could not say whether that was dialogue or a blind
+    command confirm. Dialogue-like phases are normal; any other phase that keeps
+    getting a blind A (or a battle phase after a few) is recorded with the phase
+    and the recent decisions so the screen can be identified.
+    """
+    if actions is None:
+        return
+    mem = after.get('policy') or {}
+    kind = after.get('screen_kind')
+    phase = after.get('phase')
+    eligible = (kind in ('unknown', 'text') and isinstance(phase, str) and phase
+                and phase not in BLIND_A_SAFE_PHASES)
+    streak = state.get('blind_a')
+    streak = streak if isinstance(streak, dict) else None
+    if streak is not None and float(now) - float(streak.get('last_at') or 0) > BLIND_A_GAP_SECONDS:
+        streak = None
+    if not eligible:
+        state.pop('blind_a', None)
+        return
+    if _only_a_press(actions):
+        if streak is None or streak.get('phase') != phase:
+            streak = {'phase': phase, 'screen_kind': kind, 'n': 0, 'first_at': float(now),
+                      'filed': False}
+        streak['n'] = int(streak.get('n') or 0) + 1
+        streak['last_at'] = float(now)
+        streak['screen_kind'] = kind
+    elif isinstance(actions, (list, tuple)) and not actions:
+        if streak is not None:
+            streak['last_at'] = float(now)      # held: still unreadable, no input
+    else:
+        streak = None
+    if streak is None:
+        state.pop('blind_a', None)
+        return
+    state['blind_a'] = streak
+    threshold = BLIND_A_BATTLE_THRESHOLD if phase in BLIND_A_BATTLE_PHASES else BLIND_A_THRESHOLD
+    if streak.get('filed') or streak['n'] < threshold:
+        return
+    streak['filed'] = True
+    event = {
+        'kind': 'blind_a_streak', 'outcome': 'streak', 'decision': None,
+        'resources': [], 'cards_selected': [], 'cards_used': [], 'cards_remaining': [],
+        'card_pending': None, 'general': None, 'enemy': None, 'castle': None,
+        'side': None, 'step': phase, 'ally_hp': None, 'enemy_hp': None,
+        'retreat_selected': False,
+        'phase': phase, 'screen_kind': kind, 'a_presses': streak['n'],
+        'streak_seconds': round(float(now) - float(streak['first_at']), 1),
+        'reason': ('文字・カーソルを読めない画面で、会話・イベント以外の phase に'
+                   '既定のAだけを送り続けた。画面の種類は未特定'),
+        'at': float(now),
+    }
+    chapter = mem.get('chapter')
+    key = f'{chapter}|blind_a_streak|{phase}|{kind}'
+    table = state.setdefault('blind_a_events', {})
+    if not isinstance(table, dict):
+        table = state['blind_a_events'] = {}
+    last = table.get(key)
+    if isinstance(last, dict) and float(now) - float(last.get('at') or 0) < BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS:
+        last['count'] = int(last.get('count') or 1) + 1
+        last['last_at'] = float(now)
+        return
+    incident = _build_battle_resource_incident(runtime, state, after, event, now)
+    _append_incident(runtime, incident, on_sealed)
+    table[key] = {'at': float(now), 'kind': 'blind_a_streak', 'count': 1}
+    if len(table) > 30:
+        for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
+            table.pop(stale, None)
 
 
 def _track_sortie(runtime, state, after, records, now, on_sealed=None):
@@ -4465,7 +4561,7 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
     state['_next_started_clean'] = not chapter_changed and not irregular
 
 
-def observe(runtime, before, after, records=None, *, now=None, on_sealed=None):
+def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, actions=None):
     """Update the audit for one observation; never raises into the game loop."""
     runtime = Path(runtime)
     now = time.time() if now is None else float(now)
@@ -4501,6 +4597,7 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None):
     _track_sortie(runtime, state, after, records, now, on_sealed)
     _track_battle_resources(runtime, state, after, records, now, on_sealed)
     _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed)
+    _track_blind_a(runtime, state, after, actions, now, on_sealed)
     _track_card_at_hp1(runtime, state, after, records, now, on_sealed)
     _track_camp_abandon(runtime, state, after, now, on_sealed)
     _track_chikujou(runtime, state, before, after, records, now, on_sealed)
@@ -5465,6 +5562,10 @@ def render_comment(record):
     elif record.get('kind') == 'camp_abandoned':
         lines.insert(5, f"- 野営: {stay.get('months')}ヶ月 / {stay.get('general')}"
                         f" / first {stay.get('first_tick')}")
+    elif record.get('kind') == 'blind_a_streak':
+        lines.insert(5, f"- 読めない画面でA連打: phase {battle.get('phase')} / 画面 {battle.get('screen_kind')}"
+                        f" / {battle.get('a_presses')}回 {battle.get('streak_seconds')}秒"
+                        f" / 画面の種類は未特定")
     elif record.get('kind') == 'boss_entry_eggs_unused':
         lines.insert(5, f"- ボス突入: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
                         f" ({battle.get('egg_source')}) / 卵使用の決定なし"
@@ -5548,6 +5649,10 @@ def _issue_title(record):
         stay = record.get('camp_stay') or {}
         return (f"[半熟英雄] 野営放置: ch{record.get('chapter')} "
                 f"{stay.get('general') or '将軍不明'} ({stay.get('months')}ヶ月)")[:100]
+    if kind == 'blind_a_streak':
+        battle = record.get('battle_event') or {}
+        return (f"[半熟英雄] 読めない画面でAを連打: ch{record.get('chapter')} "
+                f"{battle.get('phase') or '不明'}")[:100]
     if kind == 'boss_entry_eggs_unused':
         battle = record.get('battle_event') or {}
         who = battle.get('general') or battle.get('step') or '不明'
