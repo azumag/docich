@@ -1331,6 +1331,91 @@ def test_boss_entry_inside_the_window_waits_and_a_new_entry_closes_the_old_one(r
     assert audit.load_incidents(runtime_dir)[0]['battle_event']['general'] == 'アテナ'
 
 
+_A = [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+
+
+def _blind_state(kind, phase, tick=10):
+    value = state(5, '3-4', tick)
+    value['screen_kind'] = kind
+    value['phase'] = phase
+    return value
+
+
+def _blind_kinds(runtime_dir):
+    return [r['kind'] for r in audit.load_incidents(runtime_dir)
+            if r.get('kind') == 'blind_a_streak']
+
+
+def _press(runtime_dir, kind, phase, count, *, start=1000.0, actions=_A, step=2.0):
+    for index in range(count):
+        value = _blind_state(kind, phase, 10 + index)
+        audit.observe(runtime_dir, audit.capture(value), value, [],
+                      now=start + index * step, actions=actions)
+
+
+def test_blind_a_streak_outside_dialogue_phases_is_recorded(runtime_dir):
+    # g1373: unknown/text でAを送った1,100件超はほぼ全て会話・イベント系 phase。
+    # それ以外の phase で盲目のAが続いたときだけ起票する。
+    seen = []
+    for index in range(audit.BLIND_A_THRESHOLD):
+        value = _blind_state('unknown', 'field_menu', 10 + index)
+        audit.observe(runtime_dir, audit.capture(value), value, [],
+                      now=1000.0 + index * 2, actions=_A, on_sealed=seen.append)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'blind_a_streak']
+    assert len(records) == 1 and len(seen) == 1
+    record = records[0]
+    assert record['auto_file'] is True
+    event = record['battle_event']
+    assert (event['phase'], event['screen_kind'], event['a_presses']) == (
+        'field_menu', 'unknown', audit.BLIND_A_THRESHOLD)
+    title = audit._issue_title(record)
+    assert '読めない画面でAを連打' in title and 'field_menu' in title
+    assert '画面の種類は未特定' in audit.render(record)
+
+
+def test_blind_a_streak_ignores_dialogue_like_phases(runtime_dir):
+    for phase in ('dialogue', 'event', 'concert', 'shop', 'month_menu', 'transition'):
+        _press(runtime_dir, 'text', phase, audit.BLIND_A_THRESHOLD + 10)
+    assert _blind_kinds(runtime_dir) == []
+
+
+def test_blind_a_streak_battle_phase_uses_the_lower_threshold(runtime_dir):
+    _press(runtime_dir, 'text', 'battle_intro', audit.BLIND_A_BATTLE_THRESHOLD - 1)
+    assert _blind_kinds(runtime_dir) == []
+    _press(runtime_dir, 'text', 'battle_intro', audit.BLIND_A_BATTLE_THRESHOLD)
+    assert _blind_kinds(runtime_dir) == ['blind_a_streak']
+
+
+def test_blind_a_streak_is_broken_by_a_readable_screen_or_other_buttons(runtime_dir):
+    half = audit.BLIND_A_THRESHOLD - 1
+    _press(runtime_dir, 'unknown', 'field_menu', half, start=1000.0)
+    value = _blind_state('castle_menu', 'field_menu', 50)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1020.0, actions=_A)
+    _press(runtime_dir, 'unknown', 'field_menu', half, start=1030.0)
+    _press(runtime_dir, 'unknown', 'field_menu', 1, start=1050.0,
+           actions=[{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}])
+    _press(runtime_dir, 'unknown', 'field_menu', half, start=1060.0)
+    assert _blind_kinds(runtime_dir) == []
+
+
+def test_blind_a_streak_held_observations_keep_the_streak_but_do_not_count(runtime_dir):
+    half = audit.BLIND_A_THRESHOLD - 1
+    _press(runtime_dir, 'unknown', 'field_menu', half, start=1000.0)
+    _press(runtime_dir, 'unknown', 'field_menu', 3, start=1012.0, actions=[])
+    assert _blind_kinds(runtime_dir) == []
+    _press(runtime_dir, 'unknown', 'field_menu', 1, start=1020.0)
+    assert _blind_kinds(runtime_dir) == ['blind_a_streak']
+
+
+def test_blind_a_streak_without_actions_is_not_evaluated_and_is_cooled_down(runtime_dir):
+    _press(runtime_dir, 'unknown', 'field_menu', audit.BLIND_A_THRESHOLD + 5, actions=None)
+    assert _blind_kinds(runtime_dir) == []
+    _press(runtime_dir, 'unknown', 'field_menu', audit.BLIND_A_THRESHOLD, start=1000.0)
+    _press(runtime_dir, 'unknown', 'field_menu', audit.BLIND_A_THRESHOLD, start=1200.0)
+    assert _blind_kinds(runtime_dir) == ['blind_a_streak']
+
+
 def _camp_state(month, start, tick, *, general='カシュー', first_tick=None):
     value = state(10, month, tick)
     mem = value['policy']

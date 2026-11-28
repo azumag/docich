@@ -171,6 +171,25 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 - **勝敗は測れない**ので題名に「敗北」を使わない。HP0は観測していないと本文に書く。
   題名は `[半熟英雄] ボス戦で卵を使わず終了: ch<章> <将軍>`。
 
+## 読めない画面でAを連打（v1615）
+
+`screen_kind` が `unknown` / `text`（文字・カーソルを読めない）の観測に、既定のAだけを
+送り続ける状態を `blind_a_streak` として保存する。`brains/hanjuku/bot.py` が
+`month_audit.observe(..., actions=actions)` でその観測の入力を渡す（`actions=None` の
+呼び出しは評価しない）。
+
+- **会話・イベント系 phase は対象外**: `dialogue` / `event` / `concert` / `title_or_intro` /
+  `title` / `transition` / `shop` / `month_menu`。g1373 の約2.5時間では、unknown/text で
+  Aを送った1,100件超のほぼ全てがこれらの phase の文字送りで、それ以外の phase で3回以上
+  続いたのは field_menu の3件だけだった。
+- 連続回数: 通常 phase は **6回**（`BLIND_A_THRESHOLD`）、戦闘 phase
+  （`battle` / `battle_intro`）はコマンド欄の「こうげき」を盲目に確定しうるので **3回**
+  （`BLIND_A_BATTLE_THRESHOLD`）。画面が読める種類に変わる、A以外のボタン、phase 変化、
+  30秒の空白で連続は切れる。入力なしの保留（`actions=[]`）は連続を保つが数えない。
+- 1回の連続につき1件。同じ `(chapter, phase, screen_kind)` は900秒cooldown。
+- 記録: phase・画面種別・A回数・継続秒数・直前120秒の決定。**画面の種類は特定しない**。
+  題名は `[半熟英雄] 読めない画面でAを連打: ch<章> <phase>`。
+
 ## 野営放置（3ヶ月以上連続）（v1410）
 
 `general_statuses.statuses` で `location=camp` の将軍を月ごとに追跡し、
