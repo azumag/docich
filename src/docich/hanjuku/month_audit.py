@@ -64,7 +64,7 @@ BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS = 900
 # ので、突入から一定時間のうちに卵使用の決定が出なかったことだけを根拠にする。
 BOSS_ENTRY_EGG_WINDOW_SECONDS = 600
 # 読めない画面(unknown/text)で既定のAだけを連打し続ける状態。会話・イベント・ショップ
-# 等の文字送りは正常なAなので対象外(g1373 実測: unknown/text でAを送った1,100件超の
+# 等の文字送りは正常なAなので対象外(g1373 実測: unknown/text でAを送った約1,060件の
 # ほぼ全てがその phase。それ以外の phase で3回以上続いたのは field_menu の3件だけ)。
 # 戦闘の phase ではコマンド欄の「こうげき」を盲目に確定しうるので、閾値を下げる。
 BLIND_A_SAFE_PHASES = frozenset({

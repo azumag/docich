@@ -180,7 +180,7 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 
 - **会話・イベント系 phase は対象外**: `dialogue` / `event` / `concert` / `title_or_intro` /
   `title` / `transition` / `shop` / `month_menu`。g1373 の約2.5時間では、unknown/text で
-  Aを送った1,100件超のほぼ全てがこれらの phase の文字送りで、それ以外の phase で3回以上
+  Aを送った約1,060件のほぼ全てがこれらの phase の文字送りで、それ以外の phase で3回以上
   続いたのは field_menu の3件だけだった。
 - 連続回数: 通常 phase は **6回**（`BLIND_A_THRESHOLD`）、戦闘 phase
   （`battle` / `battle_intro`）はコマンド欄の「こうげき」を盲目に確定しうるので **3回**

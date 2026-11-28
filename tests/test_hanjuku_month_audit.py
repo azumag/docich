@@ -1354,7 +1354,7 @@ def _press(runtime_dir, kind, phase, count, *, start=1000.0, actions=_A, step=2.
 
 
 def test_blind_a_streak_outside_dialogue_phases_is_recorded(runtime_dir):
-    # g1373: unknown/text でAを送った1,100件超はほぼ全て会話・イベント系 phase。
+    # g1373: unknown/text でAを送った約1,060件はほぼ全て会話・イベント系 phase。
     # それ以外の phase で盲目のAが続いたときだけ起票する。
     seen = []
     for index in range(audit.BLIND_A_THRESHOLD):
