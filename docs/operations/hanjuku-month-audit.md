@@ -149,6 +149,28 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 - 題名は `[半熟英雄] 卵/切り札を残して退却/敗北: ch<章> <将軍またはstep>`。
 - 切り札の残数は出撃時の確定携行キットと戦闘内の使用記録から評価する。卵は最終観測台帳値のため、卵のみの敗北を high-confidence の「資源を残した敗北」とは扱わない。
 
+## ボス突入で卵を使わず終了（v1615）
+
+ボス戦は `mem['battle']` が作られず、`battle_start` / `battle_result` が一件も出ないまま
+終わることがある（g1373 第5話・完熟大魔王戦のアテナ: スーパーエッグ4個を持って突入したが、
+戦闘パネルも卵メニューも読めず、events は `battle_started=False` →
+`battle_ended=True, outcome=unclassified`）。上の `battle_*_with_resources` はこの戦闘を
+見ない。そこで **ボス城の `attack_observed` を起点**に `boss_entry_eggs_unused` を保存する。
+
+- 起点: `attack_observed` の城がボス城（`chart.is_boss_castle`）で、突入将軍の卵残数が正。
+  卵残数は突入時に `mem['egg_uses']` 台帳→`general_statuses`→`post_month_status_last` の順で
+  読み、どれを使ったかを `egg_source` に残す（台帳は不安定なため。台帳のみは
+  `egg_ledger_only=true`）。測れない将軍・卵なし/灰色行の将軍（ピスタチオ・マンゴスチン）は
+  起点にしない。
+- 終了: `egg_choice_select` / `monster_menu_choice` / `monster_menu_wait` /
+  `summon_dialogue_paced`（召喚の決定）が出たら卵を使ったとみなして終わり。
+  `victory_menu_advance` / `chapter_end_save_accept` / `password_entry_seen` /
+  `chapter_scope_cleared`、章の変化、が出たらボス撃破として終わり（起票しない）。
+- 起票: 召喚の決定が出ないまま 600 秒（`BOSS_ENTRY_EGG_WINDOW_SECONDS`）経つか、次のボス
+  突入が来たとき。同じ `(chapter, kind, general, step)` は900秒cooldown。
+- **勝敗は測れない**ので題名に「敗北」を使わない。HP0は観測していないと本文に書く。
+  題名は `[半熟英雄] ボス戦で卵を使わず終了: ch<章> <将軍>`。
+
 ## 野営放置（3ヶ月以上連続）（v1410）
 
 `general_statuses.statuses` で `location=camp` の将軍を月ごとに追跡し、

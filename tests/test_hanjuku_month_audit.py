@@ -1226,6 +1226,111 @@ def test_battle_resource_repeat_is_cooled_down(runtime_dir):
     assert len(audit.load_incidents(runtime_dir)) == 2
 
 
+def _boss_entry(general, *, at=1000.0, castle='ボス'):
+    return {'decision': 'attack_observed', 'general': general, 'castle': castle,
+            'chart_step': 'A:1:boss', 'at': at,
+            'observed_metric': {'general': general,
+                                'message': f'{general}しょうぐんがボスじょうにせめこんだ!!'},
+            'reason': '実測済みのボス城突入文と出撃将軍が一致'}
+
+
+def _boss_kinds(runtime_dir):
+    return [r['kind'] for r in audit.load_incidents(runtime_dir)
+            if r.get('kind') == 'boss_entry_eggs_unused']
+
+
+def test_boss_entry_with_eggs_and_no_summon_decision_is_recorded(runtime_dir):
+    # g1373 2026-11-29 アテナ: スーパーエッグ4個でボスへ突入したが battle_start /
+    # battle_result が一件も出ず、卵使用の決定もないまま終わった。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    seen = []
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')],
+                  now=1000, on_sealed=seen.append)
+    assert _boss_kinds(runtime_dir) == []
+    value['policy']['tick'] = 20
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1,
+                  on_sealed=seen.append)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    record = records[0]
+    assert record['auto_file'] is True
+    event = record['battle_event']
+    assert (event['general'], event['egg_uses'], event['egg_source']) == (
+        'アテナ', 4, 'egg_uses_ledger')
+    assert event['ally_hp'] is None and event['outcome'] == 'ended_unobserved'
+    title = audit._issue_title(record)
+    assert 'ボス戦で卵を使わず終了' in title and 'アテナ' in title
+    assert '敗北' not in title
+    assert '勝敗は未観測' in audit.render(record)
+
+
+def test_boss_entry_reads_eggs_from_status_when_the_ledger_lost_them(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    value['policy']['post_month_status_last'] = {'statuses': {
+        'アテナ': {'egg': 'スーパーエッグ', 'uses': 4, 'broken': False}}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS)
+    record = [r for r in audit.load_incidents(runtime_dir)
+              if r.get('kind') == 'boss_entry_eggs_unused'][0]
+    assert record['battle_event']['egg_source'] == 'post_month_status_last'
+
+
+def test_boss_entry_without_measured_eggs_is_not_recorded(runtime_dir):
+    # ピスタチオ / マンゴスチン: egg None と灰色の卵行。卵なしを「使わなかった」と
+    # 数えない。台帳にもステータスにも卵がない将軍も同じ。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    value['policy']['post_month_status_last'] = {'statuses': {
+        'ピスタチオ': {'egg': None, 'uses': None, 'broken': False}}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('ピスタチオ'), _boss_entry('マンゴスチン', at=1001.0)], now=1001)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_with_a_summon_decision_is_not_recorded(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    use = {'decision': 'egg_choice_select', 'at': 1030.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_non_boss_castle_and_cleared_boss_are_ignored(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    cleared = {'decision': 'victory_menu_advance', 'at': 1100.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ', castle='カルーン')], now=1001)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ', at=1002.0), cleared], now=1101)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_inside_the_window_waits_and_a_new_entry_closes_the_old_one(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4, 'リーキ': 4}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS - 10)
+    assert _boss_kinds(runtime_dir) == []
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('リーキ', at=1300.0)], now=1300)
+    assert _boss_kinds(runtime_dir) == ['boss_entry_eggs_unused']
+    assert audit.load_incidents(runtime_dir)[0]['battle_event']['general'] == 'アテナ'
+
+
 def _camp_state(month, start, tick, *, general='カシュー', first_tick=None):
     value = state(10, month, tick)
     mem = value['policy']

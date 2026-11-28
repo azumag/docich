@@ -58,6 +58,18 @@ BOSS_LIVE_SORTIE_STATUSES = frozenset({'en_route', 'launched', 'launched_unconfi
 CAMP_ISSUE_COOLDOWN_SECONDS = 900
 SORTIE_ISSUE_COOLDOWN_SECONDS = 900
 BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS = 900
+# Boss entry that an egg holder leaves without any summon decision (g1373
+# 2026-11-29 アテナ: スーパーエッグ4個でボスに突入したが、戦闘パネルも卵メニューも
+# 読めないまま終わり battle_start/battle_result が一件も出なかった)。勝敗は測れない
+# ので、突入から一定時間のうちに卵使用の決定が出なかったことだけを根拠にする。
+BOSS_ENTRY_EGG_WINDOW_SECONDS = 600
+BOSS_ENTRY_EGG_USE_DECISIONS = frozenset({
+    'egg_choice_select', 'monster_menu_choice', 'monster_menu_wait',
+    'summon_dialogue_paced'})
+# The boss is down or the chapter moved on: an egg left unused is not a defect.
+BOSS_ENTRY_EGG_CLEARED_DECISIONS = frozenset({
+    'victory_menu_advance', 'chapter_end_save_accept', 'password_entry_seen',
+    'chapter_scope_cleared'})
 CAMP_ABANDON_MONTHS = 3
 RECALL_KIKAN_COOLDOWN_SECONDS = 900
 BATTLE_MENU_ACTIONS = frozenset({
@@ -108,6 +120,7 @@ COMMENT_COOLDOWN_BY_KIND = {
     'battle_loss_with_resources': 900,
     'battle_retreat_with_resources': 900,
     'battle_card_at_hp1': 900,
+    'boss_entry_eggs_unused': 900,
 }
 MAX_ISSUES = 200
 DEFAULT_REPO = 'azumag/docich'
@@ -171,6 +184,7 @@ SIGNAL_LABELS = {
     'sortie_order_failed': '指示が失敗',
     'battle_retreat_with_resources': '卵/切り札を残して退却',
     'battle_loss_with_resources': '卵/切り札を残して敗北',
+    'boss_entry_eggs_unused': 'ボス戦で卵を使わず終了',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
     'battle_loss_with_egg': '卵を残して敗北',
@@ -241,6 +255,7 @@ PRIMARY_LABELS = {
     'sortie_order_failed': '指示が失敗',
     'battle_retreat_with_resources': '卵/切り札を残して退却',
     'battle_loss_with_resources': '卵/切り札を残して敗北',
+    'boss_entry_eggs_unused': 'ボス戦で卵を使わず終了',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
     'battle_loss_with_egg': '卵を残して敗北',
@@ -275,6 +290,7 @@ PRIMARY_SIGNALS = (
     ('camp_abandoned', ('camp_abandoned',)),
     ('battle_retreat_with_resources', ('battle_retreat_with_resources',)),
     ('battle_loss_with_resources', ('battle_loss_with_resources',)),
+    ('boss_entry_eggs_unused', ('boss_entry_eggs_unused',)),
     ('sortie_failed', ('sortie_failed',)),
     ('sortie_cancelled', ('sortie_cancelled',)),
     ('camp_recall_failed', ('camp_recall_failed',)),
@@ -1675,6 +1691,126 @@ def _track_battle_resources(runtime, state, after, records, now, on_sealed=None)
     if len(table) > 30:
         for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
             table.pop(stale, None)
+
+
+def _boss_entry_eggs(mem, general):
+    """(remaining egg uses, source) the bot had measured for ``general``, or (None, None).
+
+    ``mem['egg_uses']`` is the ledger but it is not stable (g1373 2026-11-29: it
+    held only one general at the end although アテナ's 4 uses were read twice),
+    so the status reads are the fallback. Unknown stays unknown: a general with
+    no measured egg (ピスタチオ/マンゴスチン: egg None, grey egg row) never fires.
+    """
+    if not isinstance(mem, dict) or not isinstance(general, str) or not general:
+        return None, None
+    ledger = mem.get('egg_uses')
+    if isinstance(ledger, dict):
+        uses = ledger.get(general)
+        if type(uses) is int and uses > 0:
+            return uses, 'egg_uses_ledger'
+    for key in ('general_statuses', 'post_month_status_last'):
+        block = mem.get(key)
+        statuses = block.get('statuses') if isinstance(block, dict) else None
+        row = statuses.get(general) if isinstance(statuses, dict) else None
+        if (isinstance(row, dict) and row.get('egg') and row.get('broken') is not True
+                and type(row.get('uses')) is int and row['uses'] > 0):
+            return row['uses'], key
+    return None, None
+
+
+def _boss_entry_event(entry, now):
+    return {
+        'kind': 'boss_entry_eggs_unused',
+        'outcome': 'ended_unobserved',
+        'decision': 'attack_observed',
+        'resources': ['egg'],
+        'egg_uses': entry['egg_uses'],
+        'egg_source': entry['egg_source'],
+        'egg_ledger_only': entry['egg_source'] == 'egg_uses_ledger',
+        'cards_selected': [], 'cards_used': [], 'cards_remaining': [],
+        'card_pending': None,
+        'general': entry['general'],
+        'enemy': None,
+        'castle': entry.get('castle'),
+        'side': 'attack',
+        'step': entry.get('step'),
+        'ally_hp': None,
+        'enemy_hp': None,
+        'retreat_selected': False,
+        'entered_at': entry['at'],
+        'observed_seconds': round(max(0.0, float(now) - float(entry['at'])), 1),
+        'reason': ('ボス城へ突入した卵保有の将軍について、卵使用の決定が記録されないまま'
+                   '観測窓が終わった。敗北・HP0は観測していない'),
+        'at': entry['at'],
+    }
+
+
+def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
+    """Boss entry by a general with eggs that never produced a summon decision.
+
+    Anchored on the boss ``attack_observed`` row, not on ``mem['battle']`` or
+    ``battle_result``: the boss fight can run without either (g1373 アテナ).
+    """
+    from .. import hanjuku_chart as chart
+    mem = after.get('policy') or {}
+    chapter = mem.get('chapter')
+    active = state.get('boss_entry_eggs')
+    active = active if isinstance(active, dict) else None
+
+    def finish(entry, end_at):
+        if entry is None:
+            return
+        if entry.get('chapter') != chapter:
+            return
+        event = _boss_entry_event(entry, end_at)
+        key = '|'.join(str(part or '') for part in (
+            chapter, event['kind'], event.get('general'), event.get('step')))
+        table = state.setdefault('boss_entry_egg_events', {})
+        if not isinstance(table, dict):
+            table = state['boss_entry_egg_events'] = {}
+        last = table.get(key)
+        if isinstance(last, dict) and float(now) - float(last.get('at') or 0) < BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS:
+            last['count'] = int(last.get('count') or 1) + 1
+            last['last_at'] = float(now)
+            return
+        incident = _build_battle_resource_incident(runtime, state, after, event, now)
+        _append_incident(runtime, incident, on_sealed)
+        table[key] = {'at': float(now), 'kind': event['kind'], 'count': 1}
+        if len(table) > 30:
+            for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
+                table.pop(stale, None)
+
+    for record in records or ():
+        if not isinstance(record, dict):
+            continue
+        decision = record.get('decision')
+        at = record.get('at') if type(record.get('at')) in (int, float) else float(now)
+        if decision == 'attack_observed':
+            metric = record.get('observed_metric')
+            metric = metric if isinstance(metric, dict) else {}
+            castle = record.get('castle')
+            general = record.get('general') or metric.get('general')
+            if not (isinstance(castle, str) and castle and chart.is_boss_castle(castle)):
+                continue
+            finish(active, at)
+            active = None
+            uses, source = _boss_entry_eggs(mem, general)
+            if uses:
+                active = {'general': _bounded_text(general, 48), 'castle': _bounded_text(castle, 48),
+                          'step': _bounded_text(record.get('chart_step'), 64) or None,
+                          'chapter': chapter, 'at': float(at),
+                          'egg_uses': uses, 'egg_source': source}
+        elif active is not None and decision in BOSS_ENTRY_EGG_USE_DECISIONS:
+            active = None
+        elif active is not None and decision in BOSS_ENTRY_EGG_CLEARED_DECISIONS:
+            active = None
+    if active is not None and float(now) - float(active['at']) >= BOSS_ENTRY_EGG_WINDOW_SECONDS:
+        finish(active, now)
+        active = None
+    if active is None:
+        state.pop('boss_entry_eggs', None)
+    else:
+        state['boss_entry_eggs'] = active
 
 
 def _track_sortie(runtime, state, after, records, now, on_sealed=None):
@@ -4364,6 +4500,7 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None):
     _track_camp(runtime, state, after, records, now, on_sealed)
     _track_sortie(runtime, state, after, records, now, on_sealed)
     _track_battle_resources(runtime, state, after, records, now, on_sealed)
+    _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed)
     _track_card_at_hp1(runtime, state, after, records, now, on_sealed)
     _track_camp_abandon(runtime, state, after, now, on_sealed)
     _track_chikujou(runtime, state, before, after, records, now, on_sealed)
@@ -5328,6 +5465,10 @@ def render_comment(record):
     elif record.get('kind') == 'camp_abandoned':
         lines.insert(5, f"- 野営: {stay.get('months')}ヶ月 / {stay.get('general')}"
                         f" / first {stay.get('first_tick')}")
+    elif record.get('kind') == 'boss_entry_eggs_unused':
+        lines.insert(5, f"- ボス突入: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
+                        f" ({battle.get('egg_source')}) / 卵使用の決定なし"
+                        f" {battle.get('observed_seconds')}秒 / 勝敗は未観測")
     elif record.get('kind') in ('battle_retreat_with_resources', 'battle_loss_with_resources'):
         lines.insert(5, f"- 戦闘: {battle.get('outcome')} / 資源 {battle.get('resources')}"
                         f" / {battle.get('general') or '不明'}")
@@ -5407,6 +5548,10 @@ def _issue_title(record):
         stay = record.get('camp_stay') or {}
         return (f"[半熟英雄] 野営放置: ch{record.get('chapter')} "
                 f"{stay.get('general') or '将軍不明'} ({stay.get('months')}ヶ月)")[:100]
+    if kind == 'boss_entry_eggs_unused':
+        battle = record.get('battle_event') or {}
+        who = battle.get('general') or battle.get('step') or '不明'
+        return f"[半熟英雄] ボス戦で卵を使わず終了: ch{record.get('chapter')} {who}"[:100]
     if kind in ('battle_retreat_with_resources', 'battle_loss_with_resources'):
         battle = record.get('battle_event') or {}
         resources = battle.get('resources') or []
