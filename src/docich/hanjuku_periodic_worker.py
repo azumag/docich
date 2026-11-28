@@ -50,7 +50,7 @@ def checked_request(runtime, identity, now):
             or not 0 < value['expires_at'] - value['at'] <= periodic.REQUEST_TTL_S
             or not isinstance(value.get('recent_texts'), list)
             or len(value['recent_texts']) > periodic.RECENT
-            or any(not isinstance(text, str) or len(text) > periodic.MAX_TEXT
+            or any(not isinstance(text, str) or len(text) > periodic.MAX_RECENT_TEXT
                    for text in value['recent_texts'])
             or not isinstance(value.get('situation'), dict)
             or not periodic.flatten(value['situation'])):
