@@ -1537,6 +1537,7 @@ def _chikujou_scroll(screen, mem, sub, names=None):
         mem['chikujou_defer'] = defer_state
         sub['declined'] = True
         sub['aborted'] = True
+        sub['sortie_deferred'] = True
         _record(mem, 'chikujou_deferred_sortie', month=sub.get('key'),
                 observed_metric={'visible': [r[2] for r in rows],
                                  'scrolls': int(state.get('presses') or 0),
@@ -2249,9 +2250,11 @@ def _finish_month_sub(screen, mem, shop) -> bool:
                 # A castle refused only on its own read price leaves the
                 # others: each castle's price follows its own general's 内政.
                 reserve = _chikujou_reserve(mem, shop)
-                more = (sub.get('cost_declined') and chosen
+                retryable = ((sub.get('cost_declined') and chosen and not sub.get('aborted'))
+                             or sub.get('sortie_deferred'))
+                more = (retryable
                         and sub.get('key') is not None and sub.get('key') == shop.get('key')
-                        and not sub.get('aborted') and _chikujou_affordable(gold, reserve)
+                        and _chikujou_affordable(gold, reserve)
                         and any(c not in tried for c in _chikujou_candidates(mem)))
                 shop['chikujou'] = ('check' if more else
                                     'done' if shop.get('chikujou_upgrades') else 'skipped')
