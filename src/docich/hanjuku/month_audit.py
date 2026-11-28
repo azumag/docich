@@ -5301,7 +5301,25 @@ def render(record):
             f" / 理由: {battle_menu.get('close_reason') or '不明'}",
             '',
         ]
-    if battle:
+    if battle and kind == 'boss_entry_eggs_unused':
+        body += [
+            '### ボス突入で卵を使わず終了',
+            '',
+            f"- 将軍: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
+            f" ({battle.get('egg_source') or '不明'})",
+            f"- 卵使用の決定なしで {battle.get('observed_seconds')}秒 / 勝敗は未観測",
+            '',
+        ]
+    elif battle and kind == 'blind_a_streak':
+        body += [
+            '### 読めない画面でAを連打',
+            '',
+            f"- phase: {battle.get('phase')} / 画面: {battle.get('screen_kind')}"
+            f" / A {battle.get('a_presses')}回 {battle.get('streak_seconds')}秒"
+            f" / 画面の種類は未特定",
+            '',
+        ]
+    elif battle:
         body += [
             '### 戦闘結果',
             '',
