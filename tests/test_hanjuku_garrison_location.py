@@ -71,11 +71,14 @@ def orders(mem):
         return corridor.orders(mem)
 
 
-def test_unaccounted_generals_probe_the_oldest_drained_castle():
-    # ハヤク drained long ago, タオ drained just now: the tour starts at ハヤク.
+def test_unaccounted_generals_probe_the_castle_nearest_the_front():
+    # owner 指示 2026-11-29: 第9話の道中では、無関係な後方城のプローブより
+    # 前線に近い城の補充・観測を先に回す（PR #5692 の設計変更）。
+    # 旧設計は「最古に drained になった城」から巡回を始めていた（A = アルマムーン）。
     mem = memory([A, B, C], {A: 1000, B: 4000})
     out = orders(mem)
-    assert out and out[0]['source'] == A
+    assert out and out[0]['source'] != A
+    assert out[0]['source'] == B
 
 
 def test_the_tour_rotates_as_marks_are_rewritten():
