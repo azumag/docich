@@ -58,6 +58,48 @@ BOSS_LIVE_SORTIE_STATUSES = frozenset({'en_route', 'launched', 'launched_unconfi
 CAMP_ISSUE_COOLDOWN_SECONDS = 900
 SORTIE_ISSUE_COOLDOWN_SECONDS = 900
 BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS = 900
+# Boss entry that an egg holder leaves without any summon decision (g1373
+# 2026-11-29 アテナ: スーパーエッグ4個でボスに突入したが、戦闘パネルも卵メニューも
+# 読めないまま終わり battle_start/battle_result が一件も出なかった)。勝敗は測れない
+# ので、突入から一定時間のうちに卵使用の決定が出なかったことだけを根拠にする。
+BOSS_ENTRY_EGG_WINDOW_SECONDS = 600
+# 読めない画面(unknown/text)で既定のAだけを連打し続ける状態。会話・イベント・ショップ
+# 等の文字送りは正常なAなので対象外(g1373 実測: unknown/text でAを送った約1,060件の
+# ほぼ全てがその phase。それ以外の phase で3回以上続いたのは field_menu の3件だけ)。
+# 戦闘の phase ではコマンド欄の「こうげき」を盲目に確定しうるので、閾値を下げる。
+BLIND_A_SAFE_PHASES = frozenset({
+    'dialogue', 'event', 'concert', 'title_or_intro', 'title', 'transition',
+    'shop', 'month_menu'})
+BLIND_A_BATTLE_PHASES = frozenset({'battle', 'battle_intro'})
+BLIND_A_THRESHOLD = 6
+BLIND_A_BATTLE_THRESHOLD = 3
+# Boss window (a boss entry by a general with eggs, no egg decision yet): g1373
+# ブカティーニ sent 52 A in ~95 s on text/unknown screens whose phase flipped
+# between dialogue / field / transition (battle messages count as dialogue), so a
+# phase-keyed streak never builds. In the window the streak is keyed on the window
+# itself and needs a long run (the entry dialogue alone takes ~6 A).
+BLIND_A_BOSS_WINDOW = 'boss_window'
+BLIND_A_BOSS_THRESHOLD = 20
+BLIND_A_GAP_SECONDS = 30
+# Frames of unreadable screens while a boss window / blind-A streak is open.
+# g1373 2026-11-29: the boss command panel was on the stream while the log said
+# text/A, and no frame of it was kept, so the reader gap could not be reproduced.
+# Names carry time, screen kind and the buttons sent; incidents copy a bounded
+# subset into a private per-incident directory (never uploaded to the issue).
+DIAG_FRAME_DIR = 'hanjuku_frames/diag'
+DIAG_FRAME_KEEP = 800
+DIAG_FRAME_KINDS = frozenset({'text', 'unknown', 'boss_attack_started'})
+DIAG_PRESERVE_DIR = 'hanjuku_month_audit_frames'
+DIAG_PRESERVE_FRAMES = 60
+DIAG_PRESERVE_KEEP_DIRS = 5
+_DIAG_NAME = re.compile(r'(\d{13})-([a-z_]{1,24})-([a-z_+]{1,16})\.png')
+BOSS_ENTRY_EGG_USE_DECISIONS = frozenset({
+    'egg_choice_select', 'monster_menu_choice', 'monster_menu_wait',
+    'summon_dialogue_paced'})
+# The boss is down or the chapter moved on: an egg left unused is not a defect.
+BOSS_ENTRY_EGG_CLEARED_DECISIONS = frozenset({
+    'victory_menu_advance', 'chapter_end_save_accept', 'password_entry_seen',
+    'chapter_scope_cleared'})
 CAMP_ABANDON_MONTHS = 3
 RECALL_KIKAN_COOLDOWN_SECONDS = 900
 BATTLE_MENU_ACTIONS = frozenset({
@@ -108,6 +150,8 @@ COMMENT_COOLDOWN_BY_KIND = {
     'battle_loss_with_resources': 900,
     'battle_retreat_with_resources': 900,
     'battle_card_at_hp1': 900,
+    'boss_entry_eggs_unused': 900,
+    'blind_a_streak': 900,
 }
 MAX_ISSUES = 200
 DEFAULT_REPO = 'azumag/docich'
@@ -171,6 +215,8 @@ SIGNAL_LABELS = {
     'sortie_order_failed': '指示が失敗',
     'battle_retreat_with_resources': '卵/切り札を残して退却',
     'battle_loss_with_resources': '卵/切り札を残して敗北',
+    'boss_entry_eggs_unused': 'ボス戦で卵を使わず終了',
+    'blind_a_streak': '読めない画面でAを連打',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
     'battle_loss_with_egg': '卵を残して敗北',
@@ -241,6 +287,8 @@ PRIMARY_LABELS = {
     'sortie_order_failed': '指示が失敗',
     'battle_retreat_with_resources': '卵/切り札を残して退却',
     'battle_loss_with_resources': '卵/切り札を残して敗北',
+    'boss_entry_eggs_unused': 'ボス戦で卵を使わず終了',
+    'blind_a_streak': '読めない画面でAを連打',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
     'battle_loss_with_egg': '卵を残して敗北',
@@ -275,6 +323,8 @@ PRIMARY_SIGNALS = (
     ('camp_abandoned', ('camp_abandoned',)),
     ('battle_retreat_with_resources', ('battle_retreat_with_resources',)),
     ('battle_loss_with_resources', ('battle_loss_with_resources',)),
+    ('boss_entry_eggs_unused', ('boss_entry_eggs_unused',)),
+    ('blind_a_streak', ('blind_a_streak',)),
     ('sortie_failed', ('sortie_failed',)),
     ('sortie_cancelled', ('sortie_cancelled',)),
     ('camp_recall_failed', ('camp_recall_failed',)),
@@ -1646,6 +1696,12 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
     record['signature'] = event['kind']
     record['fingerprint'] = _fingerprint(mem.get('chapter'), event['kind'], [event['kind']])
     record['auto_file'] = True
+    if event['kind'] in ('boss_entry_eggs_unused', 'blind_a_streak'):
+        diag = _preserve_diag_frames(
+            runtime, record['incident_id'],
+            since=event.get('entered_at'), newest=event['kind'] == 'blind_a_streak',
+            limit=DIAG_PRESERVE_FRAMES if event['kind'] == 'boss_entry_eggs_unused' else 30)
+        record['evidence']['diag_frames'] = diag
     return _shrink(record)
 
 
@@ -1672,6 +1728,305 @@ def _track_battle_resources(runtime, state, after, records, now, on_sealed=None)
     _append_incident(runtime, incident, on_sealed)
     table[key] = {'at': float(now), 'kind': event['kind'],
                   'resources': list(event['resources']), 'count': 1}
+    if len(table) > 30:
+        for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
+            table.pop(stale, None)
+
+
+def _boss_entry_eggs(mem, general):
+    """(remaining egg uses, source) the bot had measured for ``general``, or (None, None).
+
+    ``mem['egg_uses']`` is the ledger but it is not stable (g1373 2026-11-29: it
+    held only one general at the end although アテナ's 4 uses were read twice),
+    so the status reads are the fallback. Unknown stays unknown: a general with
+    no measured egg (ピスタチオ/マンゴスチン: egg None, grey egg row) never fires.
+    """
+    if not isinstance(mem, dict) or not isinstance(general, str) or not general:
+        return None, None
+    ledger = mem.get('egg_uses')
+    if isinstance(ledger, dict):
+        uses = ledger.get(general)
+        if type(uses) is int and uses > 0:
+            return uses, 'egg_uses_ledger'
+    for key in ('general_statuses', 'post_month_status_last'):
+        block = mem.get(key)
+        statuses = block.get('statuses') if isinstance(block, dict) else None
+        row = statuses.get(general) if isinstance(statuses, dict) else None
+        if (isinstance(row, dict) and row.get('egg') and row.get('broken') is not True
+                and type(row.get('uses')) is int and row['uses'] > 0):
+            return row['uses'], key
+    return None, None
+
+
+def _boss_entry_event(entry, now):
+    return {
+        'kind': 'boss_entry_eggs_unused',
+        'outcome': 'ended_unobserved',
+        'decision': 'attack_observed',
+        'resources': ['egg'],
+        'egg_uses': entry['egg_uses'],
+        'egg_source': entry['egg_source'],
+        'egg_ledger_only': entry['egg_source'] == 'egg_uses_ledger',
+        'cards_selected': [], 'cards_used': [], 'cards_remaining': [],
+        'card_pending': None,
+        'general': entry['general'],
+        'enemy': None,
+        'castle': entry.get('castle'),
+        'side': 'attack',
+        'step': entry.get('step'),
+        'ally_hp': None,
+        'enemy_hp': None,
+        'retreat_selected': False,
+        'entered_at': entry['at'],
+        'observed_seconds': round(max(0.0, float(now) - float(entry['at'])), 1),
+        'reason': ('ボス城へ突入した卵保有の将軍について、卵使用の決定が記録されないまま'
+                   '観測窓が終わった。敗北・HP0は観測していない'),
+        'at': entry['at'],
+    }
+
+
+def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
+    """Boss entry by a general with eggs that never produced a summon decision.
+
+    Anchored on the boss ``attack_observed`` row, not on ``mem['battle']`` or
+    ``battle_result``: the boss fight can run without either (g1373 アテナ).
+    """
+    from .. import hanjuku_chart as chart
+    mem = after.get('policy') or {}
+    chapter = mem.get('chapter')
+    active = state.get('boss_entry_eggs')
+    active = active if isinstance(active, dict) else None
+
+    def finish(entry, end_at):
+        if entry is None:
+            return
+        if entry.get('chapter') != chapter:
+            return
+        event = _boss_entry_event(entry, end_at)
+        key = '|'.join(str(part or '') for part in (
+            chapter, event['kind'], event.get('general'), event.get('step')))
+        table = state.setdefault('boss_entry_egg_events', {})
+        if not isinstance(table, dict):
+            table = state['boss_entry_egg_events'] = {}
+        last = table.get(key)
+        if isinstance(last, dict) and float(now) - float(last.get('at') or 0) < BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS:
+            last['count'] = int(last.get('count') or 1) + 1
+            last['last_at'] = float(now)
+            return
+        incident = _build_battle_resource_incident(runtime, state, after, event, now)
+        _append_incident(runtime, incident, on_sealed)
+        table[key] = {'at': float(now), 'kind': event['kind'], 'count': 1}
+        if len(table) > 30:
+            for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
+                table.pop(stale, None)
+
+    for record in records or ():
+        if not isinstance(record, dict):
+            continue
+        decision = record.get('decision')
+        at = record.get('at') if type(record.get('at')) in (int, float) else float(now)
+        if decision == 'attack_observed':
+            metric = record.get('observed_metric')
+            metric = metric if isinstance(metric, dict) else {}
+            castle = record.get('castle')
+            general = record.get('general') or metric.get('general')
+            if not (isinstance(castle, str) and castle and chart.is_boss_castle(castle)):
+                continue
+            finish(active, at)
+            active = None
+            uses, source = _boss_entry_eggs(mem, general)
+            if uses:
+                active = {'general': _bounded_text(general, 48), 'castle': _bounded_text(castle, 48),
+                          'step': _bounded_text(record.get('chart_step'), 64) or None,
+                          'chapter': chapter, 'at': float(at),
+                          'egg_uses': uses, 'egg_source': source}
+        elif active is not None and decision in BOSS_ENTRY_EGG_USE_DECISIONS:
+            active = None
+        elif active is not None and decision in BOSS_ENTRY_EGG_CLEARED_DECISIONS:
+            active = None
+    if active is not None and float(now) - float(active['at']) >= BOSS_ENTRY_EGG_WINDOW_SECONDS:
+        finish(active, now)
+        active = None
+    if active is None:
+        state.pop('boss_entry_eggs', None)
+    else:
+        state['boss_entry_eggs'] = active
+
+
+def _diag_buttons(actions):
+    if not isinstance(actions, (list, tuple)):
+        return 'unknown'
+    if not actions:
+        return 'hold'
+    names = []
+    for item in actions:
+        buttons = item.get('buttons') if isinstance(item, dict) else None
+        if isinstance(buttons, (list, tuple)):
+            names += [str(x)[:6] for x in buttons if isinstance(x, str)]
+    return re.sub(r'[^a-z+]', '', '+'.join(names).lower())[:16] or 'other'
+
+
+def _diag_frame_wanted(state, after):
+    if after.get('screen_kind') not in DIAG_FRAME_KINDS:
+        return False
+    return bool(state.get('boss_entry_eggs')) or bool(state.get('blind_a'))
+
+
+def _save_diag_frame(runtime, state, after, actions, frame, now):
+    """Keep the pixels of an unreadable screen during a boss window (bounded)."""
+    if frame is None or not _diag_frame_wanted(state, after):
+        return
+    directory = Path(runtime) / DIAG_FRAME_DIR
+    parent = directory.parent
+    if parent.is_symlink() or directory.is_symlink():
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    name = f"{int(float(now) * 1000):013d}-{after.get('screen_kind')}-{_diag_buttons(actions)}.png"
+    if _DIAG_NAME.fullmatch(name) is None:
+        return
+    target = directory / name
+    if target.is_symlink():
+        return
+    target.write_bytes(frame.png_bytes())
+    names = sorted(entry.name for entry in os.scandir(directory)
+                   if _DIAG_NAME.fullmatch(entry.name))
+    for stale in names[:-DIAG_FRAME_KEEP]:
+        try:
+            (directory / stale).unlink()
+        except OSError:
+            pass
+
+
+def _preserve_diag_frames(runtime, incident_id, *, since=None, newest=False,
+                          limit=DIAG_PRESERVE_FRAMES):
+    """Copy a bounded subset of the diag frames next to the incident.
+
+    Returns the evidence dict (names are time-ordered; nothing is uploaded).
+    """
+    source = Path(runtime) / DIAG_FRAME_DIR
+    try:
+        if source.is_symlink() or not source.is_dir():
+            return None
+        names = sorted(entry.name for entry in os.scandir(source)
+                       if _DIAG_NAME.fullmatch(entry.name))
+    except OSError:
+        return None
+    if since is not None:
+        floor = int(float(since) * 1000) - 2000
+        names = [name for name in names if int(name[:13]) >= floor]
+    if not names:
+        return None
+    chosen = names[-limit:] if newest else names[:limit]
+    base = Path(runtime) / DIAG_PRESERVE_DIR
+    target = base / str(incident_id)
+    try:
+        if base.is_symlink() or target.is_symlink():
+            return None
+        target.mkdir(parents=True, exist_ok=True)
+        kept = []
+        for name in chosen:
+            link = source / name
+            if link.is_symlink():
+                continue
+            shutil.copyfile(link, target / name)
+            kept.append(name)
+        dirs = sorted((d for d in os.scandir(base) if d.is_dir(follow_symlinks=False)),
+                      key=lambda d: d.stat().st_mtime)
+        for stale in dirs[:-DIAG_PRESERVE_KEEP_DIRS]:
+            shutil.rmtree(stale.path, ignore_errors=True)
+    except OSError:
+        return None
+    if not kept:
+        return None
+    return {'dir': f'{DIAG_PRESERVE_DIR}/{incident_id}', 'count': len(kept),
+            'first': kept[0], 'last': kept[-1],
+            'name_format': '<epoch_ms>-<screen_kind>-<buttons>.png'}
+
+
+def _only_a_press(actions):
+    """True when ``actions`` is nothing but plain A presses."""
+    if not isinstance(actions, (list, tuple)) or not actions:
+        return False
+    return all(isinstance(item, dict) and item.get('type', 'pad') == 'pad'
+               and item.get('buttons') == ['a'] for item in actions)
+
+
+def _track_blind_a(runtime, state, after, actions, now, on_sealed=None):
+    """Plain A sent again and again while the screen is unreadable.
+
+    g1373 2026-11-29: the bot pressed A on unknown/text screens around a boss
+    entry and the audit could not say whether that was dialogue or a blind
+    command confirm. Dialogue-like phases are normal; any other phase that keeps
+    getting a blind A (or a battle phase after a few) is recorded with the phase
+    and the recent decisions so the screen can be identified.
+    """
+    if actions is None:
+        return
+    mem = after.get('policy') or {}
+    kind = after.get('screen_kind')
+    phase = after.get('phase')
+    last_phase = phase
+    if kind in ('unknown', 'text') and state.get('boss_entry_eggs'):
+        phase = BLIND_A_BOSS_WINDOW
+        eligible = True
+    else:
+        eligible = (kind in ('unknown', 'text') and isinstance(phase, str) and phase
+                    and phase not in BLIND_A_SAFE_PHASES)
+    streak = state.get('blind_a')
+    streak = streak if isinstance(streak, dict) else None
+    if streak is not None and float(now) - float(streak.get('last_at') or 0) > BLIND_A_GAP_SECONDS:
+        streak = None
+    if not eligible:
+        state.pop('blind_a', None)
+        return
+    if _only_a_press(actions):
+        if streak is None or streak.get('phase') != phase:
+            streak = {'phase': phase, 'screen_kind': kind, 'n': 0, 'first_at': float(now),
+                      'filed': False}
+        streak['n'] = int(streak.get('n') or 0) + 1
+        streak['last_at'] = float(now)
+        streak['screen_kind'] = kind
+    elif isinstance(actions, (list, tuple)) and not actions:
+        if streak is not None:
+            streak['last_at'] = float(now)      # held: still unreadable, no input
+    else:
+        streak = None
+    if streak is None:
+        state.pop('blind_a', None)
+        return
+    state['blind_a'] = streak
+    if phase == BLIND_A_BOSS_WINDOW:
+        threshold = BLIND_A_BOSS_THRESHOLD
+    else:
+        threshold = BLIND_A_BATTLE_THRESHOLD if phase in BLIND_A_BATTLE_PHASES else BLIND_A_THRESHOLD
+    if streak.get('filed') or streak['n'] < threshold:
+        return
+    streak['filed'] = True
+    event = {
+        'kind': 'blind_a_streak', 'outcome': 'streak', 'decision': None,
+        'resources': [], 'cards_selected': [], 'cards_used': [], 'cards_remaining': [],
+        'card_pending': None, 'general': None, 'enemy': None, 'castle': None,
+        'side': None, 'step': phase, 'ally_hp': None, 'enemy_hp': None,
+        'retreat_selected': False,
+        'phase': phase, 'last_phase': last_phase, 'screen_kind': kind, 'a_presses': streak['n'],
+        'streak_seconds': round(float(now) - float(streak['first_at']), 1),
+        'reason': ('文字・カーソルを読めない画面で、会話・イベント以外の phase に'
+                   '既定のAだけを送り続けた。画面の種類は未特定'),
+        'at': float(now),
+    }
+    chapter = mem.get('chapter')
+    key = f'{chapter}|blind_a_streak|{phase}|{kind}'
+    table = state.setdefault('blind_a_events', {})
+    if not isinstance(table, dict):
+        table = state['blind_a_events'] = {}
+    last = table.get(key)
+    if isinstance(last, dict) and float(now) - float(last.get('at') or 0) < BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS:
+        last['count'] = int(last.get('count') or 1) + 1
+        last['last_at'] = float(now)
+        return
+    incident = _build_battle_resource_incident(runtime, state, after, event, now)
+    _append_incident(runtime, incident, on_sealed)
+    table[key] = {'at': float(now), 'kind': 'blind_a_streak', 'count': 1}
     if len(table) > 30:
         for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
             table.pop(stale, None)
@@ -4329,7 +4684,8 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
     state['_next_started_clean'] = not chapter_changed and not irregular
 
 
-def observe(runtime, before, after, records=None, *, now=None, on_sealed=None):
+def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, actions=None,
+            frame=None):
     """Update the audit for one observation; never raises into the game loop."""
     runtime = Path(runtime)
     now = time.time() if now is None else float(now)
@@ -4364,6 +4720,12 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None):
     _track_camp(runtime, state, after, records, now, on_sealed)
     _track_sortie(runtime, state, after, records, now, on_sealed)
     _track_battle_resources(runtime, state, after, records, now, on_sealed)
+    _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed)
+    _track_blind_a(runtime, state, after, actions, now, on_sealed)
+    try:
+        _save_diag_frame(runtime, state, after, actions, frame, now)
+    except (OSError, ValueError, AttributeError):
+        pass    # diagnostics must never stop the audit
     _track_card_at_hp1(runtime, state, after, records, now, on_sealed)
     _track_camp_abandon(runtime, state, after, now, on_sealed)
     _track_chikujou(runtime, state, before, after, records, now, on_sealed)
@@ -4892,6 +5254,14 @@ def _render_game_over(record):
     return '\n'.join(lines)
 
 
+def _diag_frames_line(record):
+    diag = (record.get('evidence') or {}).get('diag_frames')
+    if not isinstance(diag, dict):
+        return '- 診断フレーム: 保存なし(該当画面のフレームが残っていない)'
+    return (f"- 診断フレーム: VM の run ディレクトリ {BT}{diag.get('dir')}{BT} に"
+            f" {diag.get('count')}枚 (非公開・{diag.get('name_format')})")
+
+
 def render(record):
     """Deterministic Markdown for one incident."""
     if not isinstance(record, dict):
@@ -5067,7 +5437,27 @@ def render(record):
             f" / 理由: {battle_menu.get('close_reason') or '不明'}",
             '',
         ]
-    if battle:
+    if battle and kind == 'boss_entry_eggs_unused':
+        body += [
+            '### ボス突入で卵を使わず終了',
+            '',
+            f"- 将軍: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
+            f" ({battle.get('egg_source') or '不明'})",
+            f"- 卵使用の決定なしで {battle.get('observed_seconds')}秒 / 勝敗は未観測",
+            _diag_frames_line(record),
+            '',
+        ]
+    elif battle and kind == 'blind_a_streak':
+        body += [
+            '### 読めない画面でAを連打',
+            '',
+            f"- phase: {battle.get('phase')} / 画面: {battle.get('screen_kind')}"
+            f" / A {battle.get('a_presses')}回 {battle.get('streak_seconds')}秒"
+            f" / 画面の種類は未特定",
+            _diag_frames_line(record),
+            '',
+        ]
+    elif battle:
         body += [
             '### 戦闘結果',
             '',
@@ -5328,6 +5718,14 @@ def render_comment(record):
     elif record.get('kind') == 'camp_abandoned':
         lines.insert(5, f"- 野営: {stay.get('months')}ヶ月 / {stay.get('general')}"
                         f" / first {stay.get('first_tick')}")
+    elif record.get('kind') == 'blind_a_streak':
+        lines.insert(5, f"- 読めない画面でA連打: phase {battle.get('phase')} / 画面 {battle.get('screen_kind')}"
+                        f" / {battle.get('a_presses')}回 {battle.get('streak_seconds')}秒"
+                        f" / 画面の種類は未特定")
+    elif record.get('kind') == 'boss_entry_eggs_unused':
+        lines.insert(5, f"- ボス突入: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
+                        f" ({battle.get('egg_source')}) / 卵使用の決定なし"
+                        f" {battle.get('observed_seconds')}秒 / 勝敗は未観測")
     elif record.get('kind') in ('battle_retreat_with_resources', 'battle_loss_with_resources'):
         lines.insert(5, f"- 戦闘: {battle.get('outcome')} / 資源 {battle.get('resources')}"
                         f" / {battle.get('general') or '不明'}")
@@ -5407,6 +5805,14 @@ def _issue_title(record):
         stay = record.get('camp_stay') or {}
         return (f"[半熟英雄] 野営放置: ch{record.get('chapter')} "
                 f"{stay.get('general') or '将軍不明'} ({stay.get('months')}ヶ月)")[:100]
+    if kind == 'blind_a_streak':
+        battle = record.get('battle_event') or {}
+        return (f"[半熟英雄] 読めない画面でAを連打: ch{record.get('chapter')} "
+                f"{battle.get('phase') or '不明'}")[:100]
+    if kind == 'boss_entry_eggs_unused':
+        battle = record.get('battle_event') or {}
+        who = battle.get('general') or battle.get('step') or '不明'
+        return f"[半熟英雄] ボス戦で卵を使わず終了: ch{record.get('chapter')} {who}"[:100]
     if kind in ('battle_retreat_with_resources', 'battle_loss_with_resources'):
         battle = record.get('battle_event') or {}
         resources = battle.get('resources') or []

@@ -21,7 +21,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels,
                                _begin_card_flow, _card_miss_evidence, _card_usable_here,
                                _note_card_flow_event,
-                               _behind, _boss_tactics_allowed, _card_damage_gate,
+                               _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
                                _card_gate_alternatives, _card_gate_choice,
                                _card_gate_refused, _card_use_unclassified, _command_open_wait, _confirmed_carried_kit, _critical_safe_card,
                                _release_interrupted_card_flow,
@@ -3149,10 +3149,18 @@ def egg_battle_step(screen: Screen, mem):
     # while the actual opponent was ダークエルフ HP240. A live monster
     # panel owns this comparison; the general's old HP/army do not. Its
     # instant-death skill is dangerous even at a low remaining monster HP.
+    attack = _plan_region(mem).get('attack') or {}
     enemy_rows = [r for r in screen.egg_rows if r.side == 'enemy']
     enemy_monsters = [r for r in enemy_rows
                       if r.name in reference.MONSTER_SKILLS
                       and type(r.hp) is int and r.hp > 0]
+    boss_fight = (
+        _boss_battle(battle)
+        or chart.is_boss_castle(attack.get('castle'))
+        or any(isinstance(r.name, str)
+               and (r.name in chart.BOSSES.values() or reference.is_boss_target(r.name))
+               for r in enemy_rows)
+    )
     # Owner 2026-11-24: 相手がゾンビなら卵を使わず白兵で対処する。HP比や
     # 経験則より優先するが、実画面で敵召喚獣が1体だけ読めて名前が一致した
     # ときだけ適用する (未知・複数・未読の敵へは広げない)。
@@ -3177,6 +3185,9 @@ def egg_battle_step(screen: Screen, mem):
         egg_evidence = {**egg_evidence, 'rule': 'melee_only_summon',
                         'enemy_monster': enemy_monsters[0].name,
                         'enemy_monster_hp': enemy_monsters[0].hp}
+    elif boss_fight and not wants_egg:
+        wants_egg = True
+        egg_evidence = {**egg_evidence, 'rule': 'boss_battle'}
     empty_egg = _screen_egg_empty(screen, mem, battle)
     hero_summon = isinstance(battle, dict) and battle.get('ally') == NAME
     if hero_summon and not wants_egg and not melee_only:
@@ -3204,8 +3215,8 @@ def egg_battle_step(screen: Screen, mem):
         # ⑥の写像: HP不利ならたまご、勝てそうなら温存 (attack) から始める。
         action = experience.preferred(exp, key, default='use_egg' if wants_egg and not empty_egg else 'attack',
                                       kind='egg_summon')
-        if (hero_summon or summon_threat or combat_danger) and not empty_egg and not melee_only:
-            action = 'use_egg'  # learned attacks cannot overrule a measured summon threat
+        if (boss_fight or hero_summon or summon_threat or combat_danger) and not empty_egg and not melee_only:
+            action = 'use_egg'  # learned attacks cannot overrule a boss or measured summon threat
         if melee_only:
             action = 'attack'   # owner 2026-11-24: zombie is met by melee, never by our egg
         if action == 'use_egg' and empty_egg:
@@ -3229,7 +3240,6 @@ def egg_battle_step(screen: Screen, mem):
                         '自軍が健在でHP・兵士数・戦闘力から白兵を続けられそうならたまごを温存）'
                         if not wants_egg else
                         'チャートに召喚戦の指示がないための独自判断（原典戦術⑥、既定はたまご）'))
-    attack = _plan_region(mem).get('attack') or {}
     # g514: the hero was 34/90 against the boss's Hydra, with both planned
     # cards unused. Available eggs/cards must not bypass his retreat check.
     # A current named general panel and the same attack receipt are required;
@@ -3255,7 +3265,7 @@ def egg_battle_step(screen: Screen, mem):
     # 使う判断へ切り替える。回復しても温存へは戻さない (一方向だけ)。
     # 相手がゾンビのときはこの昇格も行わない (owner 2026-11-24)。
     if (not melee_only
-            and (mem.get('egg_needed') is False or summon_threat or combat_danger)
+            and (boss_fight or mem.get('egg_needed') is False or summon_threat or combat_danger)
             and wants_egg and not empty_egg
             and mem.get('egg_action') == 'attack'):
         mem['egg_action'] = 'use_egg'
@@ -3265,7 +3275,9 @@ def egg_battle_step(screen: Screen, mem):
                 deviation_reason='チャート外: 敵の卵召喚戦',
                 expected_metric='召喚獣への対処と戦闘結果',
                 observed_metric={'egg_need': egg_evidence}, source_pattern='⑥',
-                reason=('実画面の敵召喚獣が将軍より強いか即死攻撃を持つため、卵の温存を取り消す'
+                reason=('ボス戦では卵を使わずにこうげきを選ばず、たまごを使う判断へ切り替える'
+                        if boss_fight else
+                        '実画面の敵召喚獣が将軍より強いか即死攻撃を持つため、卵の温存を取り消す'
                         if summon_threat else
                         '両軍の戦闘力比較が不利または未確認のため、既存の卵温存判断を取り消す'
                         if combat_danger else '温存していたが、自軍のHPが最大の7割以下になるか、'
@@ -3724,6 +3736,7 @@ def egg_battle_step(screen: Screen, mem):
     if screen.hand:
         move = menu_to(screen, 'たまごをつかう')
         if move == 'here':
+            mem.pop('egg_menu_stage', None)
             return [pad('a')]
         if move:
             return _emit_moves(move)
@@ -3732,13 +3745,24 @@ def egg_battle_step(screen: Screen, mem):
     # command rows into menu_rows and leaves the knight on the grey きりふだ
     # row. Walk from that measured cursor to the egg row and confirm only when
     # actually there; an unreadable cursor/target is held, never blind-A'd.
-    # A normal egg battle box keeps its reviewed down/down walk.
     if screen.mixed_item_box:
         move = _command_rows_to(screen, 'たまごをつかう')
         if move == 'here':
+            mem.pop('egg_menu_stage', None)
             return [pad('a')]
         return _emit_moves(move)
-    # No hand (or unreadable hand): walk down twice from こうげき to たまご.
+    if screen.menu_cursor is not None:
+        move = _battle_menu_to(screen, 'たまごをつかう')
+        if move is None:
+            move = _command_rows_to(screen, 'たまごをつかう')
+        if move == 'here':
+            mem.pop('egg_menu_stage', None)
+            return [pad('a')]
+        if move is not None:
+            return _emit_moves(move)
+        if _cursor_exact_label(screen) in ('こうげき', 'もうこうげき'):
+            return [pad('down')]
+    # No hand/cursor (or unreadable row): walk down twice from こうげき to たまご.
     stage = int(mem.get('egg_menu_stage') or 0)
     if stage < 2:
         mem['egg_menu_stage'] = stage + 1
