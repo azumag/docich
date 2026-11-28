@@ -2010,6 +2010,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                  "hanjuku-chart-v1617-frontline-refill",
                  "hanjuku-chart-v1618-chikujou-defer-resume",
                  "hanjuku-chart-v1619-boss-entry-seed",
+                 "hanjuku-chart-v1620-boss-entry-seed-review",
                  "hanjuku-chart-v1608-recall-y-recovery",
                  "hanjuku-chart-v1610-general-list-recovery",
                  "hanjuku-chart-v1611-sortie-floor-priority",

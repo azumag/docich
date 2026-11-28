@@ -1375,6 +1375,16 @@ def test_egg_use_does_not_close_a_confirmed_card_window(runtime_dir):
 
 
 
+def test_boss_entry_without_chart_step_does_not_infer_cards_from_other_sorties(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    entry = _boss_entry('アテナ')
+    entry['chart_step'] = None
+    audit.observe(runtime_dir, audit.capture(value), value, [entry], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    assert _boss_kinds(runtime_dir) == []
+
+
 _A = [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
 
 

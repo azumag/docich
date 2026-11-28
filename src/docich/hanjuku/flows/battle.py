@@ -739,7 +739,7 @@ def battle_step(screen: Screen, mem):
     _migrate_card_evidence(mem)
     cur = mem.get('battle')
     seed_handoff = _prepare_boss_seed_handoff(mem, cur, b)
-    if seed_handoff is not None:
+    if seed_handoff is not None or _is_boss_entry_seed(cur) and 'battle' not in mem:
         cur = None
     if cur:
         cur.pop('defeat_owner', None)  # a later complete combat panel invalidates the post-combat flag
@@ -1896,12 +1896,29 @@ def _boss_card_left_unused(mem, cur):
     return carried[0] if carried else None
 
 
+def _close_boss_entry_seed(mem, cur, screen_kind, reason):
+    mem['battle_seen'] = None
+    mem.pop('melee_opening_candidate', None)
+    mem.pop('boss_seed_handoff', None)
+    mem.pop('battle', None)
+    _plan_region(mem)['attack'] = None
+    _record(mem, 'boss_battle_seed_closed', **_battle_labels(cur),
+            ally=cur.get('ally'), castle=cur.get('castle'), side=cur.get('side'),
+            screen_kind=screen_kind,
+            observed_metric={'panel': cur.get('panel'), 'precombat': True,
+                             'enemy': cur.get('enemy'), 'enemy_expected': cur.get('enemy_expected'),
+                             'start_ally_hp': cur.get('start_ally_hp'),
+                             'start_enemy_hp': cur.get('start_enemy_hp')},
+            reason=reason)
+
+
 def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False,
                attack_continues=False, panel_changed=False):
     _hold_general_loss_metric(mem)
     _migrate_card_evidence(mem)
     cur = mem.get('battle')
     if not cur:
+        mem.pop('boss_seed_handoff', None)
         return
     # A panel can blink during the melee; end only on the second
     # consecutive observation without it.
@@ -1909,17 +1926,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     if cur['away'] < 2 and not (defense_continues or actor_continues or attack_continues or panel_changed):
         return
     if _is_boss_entry_seed(cur):
-        mem['battle_seen'] = None
-        mem.pop('battle', None)
-        _plan_region(mem)['attack'] = None
-        _record(mem, 'boss_battle_seed_closed', **_battle_labels(cur),
-                ally=cur.get('ally'), castle=cur.get('castle'), side=cur.get('side'),
-                screen_kind=next_kind,
-                observed_metric={'panel': cur.get('panel'), 'precombat': True,
-                                 'enemy': cur.get('enemy'), 'enemy_expected': cur.get('enemy_expected'),
-                                 'start_ally_hp': cur.get('start_ally_hp'),
-                                 'start_enemy_hp': cur.get('start_enemy_hp')},
-                reason='実測戦闘パネルへ移行しないままボス突入の戦闘前記録が終わったため、勝敗と切り札未使用は記録しない')
+        _close_boss_entry_seed(mem, cur, next_kind,
+                               '実測戦闘パネルへ移行しないままボス突入の戦闘前記録が終わったため、勝敗と切り札未使用は記録しない')
         return
     from ..os_layer.roster import dirty_status
     dirty_status(mem, [cur.get('ally')])
@@ -2525,23 +2533,36 @@ def _is_boss_entry_seed(cur):
 
 
 def _prepare_boss_seed_handoff(mem, cur, b):
-    """Let one complete panel replace the pre-combat seed, never merge into it.
+    """Explicitly carry seed context through the standard two-reading opening.
 
-    The normal measured-opening builder owns HP bookkeeping and battle_start.
-    This handoff only pre-approves the two-reading latch because the boss-entry
-    message already measured the actor/context; it does not copy HP or absorb
-    the panel through ``_card_battle_reading``.
+    The first complete panel is only the first reading: never pre-approve
+    ``battle_seen`` or ``melee_opening_candidate``.  The seed itself is parked
+    outside the live battle record, and the second identical measured reading
+    is what lets the normal opening builder own HP bookkeeping and battle_start.
     """
-    if not (_is_boss_entry_seed(cur) and b.ally == cur.get('ally')):
-        return None
-    seed = dict(cur)
-    mem.pop('battle', None)
-    mem['battle_seen'] = [b.enemy, b.ally]
-    from ..os_layer.roster import run_identity
-    identity = run_identity(mem.get('_run_identity'))
-    if identity is not None:
-        mem['melee_opening_candidate'] = [identity, b.ally, b.enemy]
-    return seed
+    reading = [b.enemy, b.ally]
+    if _is_boss_entry_seed(cur):
+        if b.ally != cur.get('ally'):
+            _close_boss_entry_seed(
+                mem, cur, 'battle',
+                'ボス突入の戦闘前記録と別将軍の完全パネルが観測されたため、seedを吸収せず閉じて標準の2回同一読みへ戻す')
+            return None
+        seed = dict(cur)
+        mem.pop('battle', None)
+        mem['battle_seen'] = None
+        mem.pop('melee_opening_candidate', None)
+        mem['boss_seed_handoff'] = {'seed': seed}
+        return seed
+    pending = mem.get('boss_seed_handoff')
+    if cur is None and isinstance(pending, dict):
+        seed = pending.get('seed')
+        if not isinstance(seed, dict) or b.ally != seed.get('ally'):
+            mem.pop('boss_seed_handoff', None)
+            return None
+        if mem.get('battle_seen') == reading:
+            mem.pop('boss_seed_handoff', None)
+            return dict(seed)
+    return None
 
 
 def message_step(screen: Screen, mem):
