@@ -31,9 +31,6 @@ from ..state.recall_phases import CampRecheckStage
 # camp_recheck.py reads the named status card in these two stages
 # (flow['recall'].stage; ``_owner_shape`` also validates the camp identity).
 CAMP_RECHECK_STATUS_STAGES = frozenset({CampRecheckStage.RECHECK_READ, CampRecheckStage.RECHECK_CLOSE})
-# house.py opens the individual status card from the roster walk (status) and
-# from the post-purchase verification (verify_status).
-HOUSE_STATUS_PHASES = frozenset({'status', 'verify_status'})
 
 
 def status_panel_owner_active(mem, screen):
@@ -68,9 +65,9 @@ def status_panel_owner_active(mem, screen):
                 return False
             return visible_general == target
 
-    house_state = mem.get('house')
+    house_state = house.house_state(mem)
     if (isinstance(house_state, dict)
-            and house_state.get('phase') in HOUSE_STATUS_PHASES
+            and house.is_status_phase(mem)
             and house_state.get('chapter') == mem.get('chapter')):
         # #5403 read the full card through house.general_status.  Keep that
         # exact rule and add the name-only row on top: a readable name that
@@ -78,7 +75,7 @@ def status_panel_owner_active(mem, screen):
         # If neither reader can identify this page, the house walk keeps its
         # measured false (the orphan B closes it).
         target = (house_state.get('selected')
-                  if house_state.get('phase') == 'status'
+                  if house_state.get('phase') == house.HousePhase.STATUS
                   else house_state.get('general'))
         info = house.general_status(screen, expected=target)
         if (info is not None and isinstance(target, str)

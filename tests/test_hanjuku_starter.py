@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Synthetic measured glyphs; web/manual layout, native acceptance pending."""
 import json
 
@@ -129,7 +130,7 @@ def test_previous_repair_monthly_and_recall_transactions_do_not_own_the_party():
     actions, s = decide(picture().frame(), s)
     assert keys(actions) == ['a']
     assert s['_records'][-1]['decision'] == 'starter_select'
-    assert s['policy']['house'] == {'phase': 'close'}
+    assert _state_flow(s['policy'])['house'] == {'phase': 'close'}
 
 
 def test_partial_prompt_after_selection_stays_owned_and_never_exits_zero():

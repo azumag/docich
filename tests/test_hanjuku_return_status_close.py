@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """A status-close request is not proof that the unit menu is visible yet.
 
 Native-glyph synthetic frames exercise public decide(); no live incident
@@ -174,4 +175,4 @@ def test_house_return_owner_also_waits_for_the_actual_menu_after_b():
                             (panel_over_map(selected=3), [p.pad('a')])]:
         actions, state = decide(frame, json.loads(json.dumps(state)), run_identity=ID)
         assert actions == expected
-    assert state['policy']['house']['phase'] == 'return_view'
+    assert _state_flow(state['policy'])['house']['phase'] == 'return_view'

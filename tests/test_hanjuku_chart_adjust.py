@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Off-chart detection and runtime-adjusted chart adoption (issue #1085)."""
 from pathlib import Path
 import copy
@@ -1432,7 +1433,7 @@ def test_g514_adopted_self_locked_plan_reopens_existing_retake_candidates(monkey
     for castle in ('カストーラ', 'キカンドン', 'ジョンリギ'):
         assert _world(mem)['garrison'][castle] == []
     assert {'ココット', 'ビーツ', 'チコリ'} <= set(_world(mem)['general_location_unknown'])
-    assert mem.get('house') == before.get('house')  # an in-progress scan remains owned by house
+    assert _state_flow(mem).get('house') == _state_flow(before).get('house')  # an in-progress scan remains owned by house
     assert not decisions(mem, 'chart_adjust_applied')  # no duplicate adoption
 
 

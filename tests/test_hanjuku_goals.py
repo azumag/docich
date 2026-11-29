@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Deferred-goal ledger: observed needs stay queued until a receipt closes them."""
 import pytest
 
@@ -155,7 +156,7 @@ def test_repair_goal_bypasses_the_field_scan_budget_when_idle():
     goals.refresh(m)
     goals.note_map_idle(m)
     assert house.step(Screen([], None, '', kind='map'), m, None) is not None
-    assert m['house']['phase'] == 'open_roster'
+    assert _state_flow(m)['house']['phase'] == 'open_roster'
     assert records(m, 'house_goal_dispatch')
 
 

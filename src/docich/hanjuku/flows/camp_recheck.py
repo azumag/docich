@@ -411,7 +411,7 @@ def observe_camp_status(screen, mem):
             or not _clean_name(info['general'])):
         return
     actor = info['general']
-    owner = _flow(mem).get('recall') or mem.get('house') or {}
+    owner = _flow(mem).get('recall') or _flow(mem).get('house') or {}
     if isinstance(owner, dict) and owner.get('general') not in (None, actor):
         return  # another actor's requested status cannot adopt this page
     house.observe_hero_repair_status(info, mem)
@@ -1059,7 +1059,8 @@ def _step_flow(screen, mem, frame, existing):
         # on every map frame, so boss_pursuit never owned the field).
         return None
     if (not state and screen.kind == 'map' and frame is not None
-            and not any(mem.get(key) for key in ('battle', 'month_sub', 'house', 'y_jump'))
+            and not any(mem.get(key) for key in ('battle', 'month_sub', 'y_jump'))
+            and not _flow(mem).get('house')
             and not _plan_region(mem).get('attack')
             and not _flow(mem).get('sortie_attempt')):
         arrival_actor = next((name for name, row in queue.items()
