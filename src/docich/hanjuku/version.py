@@ -4,4 +4,4 @@ Bump it with every behaviour change so production logs show which policy
 produced a decision (the bot is hot-loaded per observation).
 """
 
-BOT_VERSION = 'hanjuku-chart-v1651-sortie-lifecycle-enum'
+BOT_VERSION = 'hanjuku-chart-v1652-recall-receipt-preempt'

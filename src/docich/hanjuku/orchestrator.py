@@ -1064,6 +1064,7 @@ def _recall_after_scene(mem, recall, kind, phase):
         return recall
     _flow(mem).pop('recall_interrupted', None)
     for key in ('dest', 'dest_target', 'marker', 'picker_closed', 'input_sent',
+                'input_receipt_confirmed', 'input_receipt_recorded',
                 'request_trace', 'a_inputs', 'requested_tick'):
         recall.pop(key, None)
     resumes = int(recall.get('scene_resumes') or 0) + 1

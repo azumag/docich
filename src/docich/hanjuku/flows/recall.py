@@ -459,6 +459,21 @@ def camp_recall_step(screen: Screen, mem, frame):
     return hanjuku_camp_recheck.step(screen, mem, frame, _camp_recall_step)
 
 
+def _confirm_recall_input_sent(mem, state, trace):
+    """Persist a matching send receipt and record its projection once."""
+    state['input_sent'] = True
+    state['input_receipt_confirmed'] = True
+    if state.get('input_receipt_recorded'):
+        return
+    state['input_receipt_recorded'] = True
+    from ..os_layer.roster import dirty_status
+    general = state.get('general') or (NAME if state.get('hero') else None)
+    dirty_status(mem, [general] if general else None, fields=('hp', 'location'))
+    _record(mem, 'camp_recall_input_sent', observed_metric={'castle': state.get('goal'),
+            'request_trace': trace}, resulting_event='sent_not_yet_accepted',
+            reason='同じラン・判断ID・実画面の帰還A送信記録を確認、受理と到着は未確認')
+
+
 def _mark_recall_interrupted(mem):
     """Record a foreground scene that covers a pending recall dispatch.
 
@@ -479,6 +494,8 @@ def _mark_recall_interrupted(mem):
         and receipt.get('a_inputs', 0) >= state.get('a_inputs', 1)
     )
     if state.get('input_sent') or receipt_sent:
+        if receipt_sent:
+            _confirm_recall_input_sent(mem, state, trace)
         state['scene_covered'] = True
         state.setdefault('scene_covered_tick', int(mem.get('tick') or 0))
         return
@@ -2761,6 +2778,8 @@ def _request_recall(mem, state, goal, actions, **fields):
                  requested_tick=int(mem.get('tick') or 0), **fields)
     state.pop('request_trace', None)
     state.pop('input_sent', None)
+    state.pop('input_receipt_confirmed', None)
+    state.pop('input_receipt_recorded', None)
     state.pop('picker_closed', None)
     state.pop('scene_covered', None)
     state.pop('scene_covered_tick', None)
@@ -2932,14 +2951,7 @@ def _recall_dispatch_step(screen, mem, state):
     trace = state.get('request_trace') or {}
     if (not coverage_timeout and trace and receipt.get('request_trace') == trace
             and receipt.get('a_inputs', 0) >= state.get('a_inputs', 1)):
-        if not state.get('input_sent'):
-            state['input_sent'] = True
-            from ..os_layer.roster import dirty_status
-            general = state.get('general') or (NAME if state.get('hero') else None)
-            dirty_status(mem, [general] if general else None, fields=('hp', 'location'))
-            _record(mem, 'camp_recall_input_sent', observed_metric={'castle': state.get('goal'),
-                    'request_trace': trace}, resulting_event='sent_not_yet_accepted',
-                    reason='同じラン・判断ID・実画面の帰還A送信記録を確認、受理と到着は未確認')
+        _confirm_recall_input_sent(mem, state, trace)
         if stale:
             # The receipt reached the sender journal after the bounded window
             # had already demoted the wait: the send is proven, so the normal
@@ -3020,7 +3032,8 @@ def _recall_dispatch_step(screen, mem, state):
                     state.update(stage='await_dispatch', steps=0, a_inputs=1,
                                  requested_tick=int(mem.get('tick') or 0),
                                  resends=resends + 1)
-                    for key in ('request_trace', 'input_sent', 'picker_closed',
+                    for key in ('request_trace', 'input_sent', 'input_receipt_confirmed',
+                                'input_receipt_recorded', 'picker_closed',
                                 'scene_covered', 'scene_covered_tick', 'scene_pending'):
                         state.pop(key, None)
                     _flow(mem).pop('recall_interrupted', None)
@@ -3074,8 +3087,7 @@ def _recall_dispatch_step(screen, mem, state):
         # docich#5860: a send receipt does not make foreign ownership clean.
         # Preemption is classification evidence only — never permission to
         # input on the foreign screen — and it must not poison (camp, castle).
-        preempted = bool(not interrupted and (preempt_signals
-                                              or state.get('coverage_preempt_timeout')))
+        preempted = bool(preempt_signals or state.get('coverage_preempt_timeout'))
         status = ('dispatched' if accepted
                   else 'dispatch_preempted' if preempted
                   else 'arrival_unconfirmed' if state.get('input_sent')
@@ -3143,7 +3155,8 @@ def _recall_dispatch_step(screen, mem, state):
             'steps': state.get('steps'),
             'status': status,
             'escape_move': escape_move,
-            'input_receipt_confirmed': bool(state.get('input_sent')),
+            'input_receipt_confirmed': bool(state.get('input_receipt_confirmed')
+                                            or state.get('input_sent')),
             'input_sent': bool(state.get('input_sent')),
             'unsent_proven': unsent_proven,
             'stale_steps': state.get('stale_steps'),
