@@ -1777,6 +1777,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1640-summon-egg-reselect",
                 "hanjuku-chart-v1639-soldier-wait-plan",
                 "hanjuku-chart-v1634-broken-egg-not-loss",
+                "hanjuku-chart-v1648-corridor-cardless-wave",
                 "hanjuku-chart-v1633-empty-card-select-zero-stock",
                 "hanjuku-chart-v1645-chikujou-sortie-deferred",
                 "hanjuku-chart-v163-recruit-dialog-eligibility",

@@ -121,6 +121,8 @@ def _auto_carry_safe_card(mem, order):
     cannot hand the enemy an egg. Stock, spent and dropped copies are honoured;
     the choice is deterministic (name order) and bounded to one card.
     """
+    if order.get('corridor') is True and order.get('purpose') == 'move':
+        return None                      # chapter 9 transfers explicitly carry no cards
     stock = mem.get('card_stock')
     if not isinstance(stock, dict):
         return None

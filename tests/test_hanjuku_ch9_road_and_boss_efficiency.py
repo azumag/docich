@@ -90,7 +90,7 @@ def test_routes_moves_into_accepts_probe_binding_and_substitute_moves():
 
 
 # ------------------------------------------------------------------ Step 2
-def test_corridor_attack_equips_strong_kit_and_keeps_moves_cursor_ordered():
+def test_corridor_attack_equips_strong_kit_and_moves_carry_no_cards():
     mem = {
         'chapter': 9,
         'tick': 5000,
@@ -114,7 +114,7 @@ def test_corridor_attack_equips_strong_kit_and_keeps_moves_cursor_ordered():
 
     assert deploy._cursor_order_cards(atk, mem) is False
     assert deploy._cursor_order_cards(rtk, mem) is False
-    assert deploy._cursor_order_cards(mv, mem) is True
+    assert deploy._cursor_order_cards(mv, mem) is False
 
     corridor._remember_probe(mem, atk)
     assert mem[corridor.PROBE]['mint_order'].get('corridor_strong_kit') is True
