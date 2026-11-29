@@ -456,6 +456,37 @@ def _collect_kick_oauth(now):
     return _collect_oauth_status(now, "kick_oauth", KICK_OAUTH_STATUSES, KICK_OAUTH_SCOPES)
 
 
+def _collect_soren_deadline_audit(soren, now):
+    """Tiny liveness projection for the #5725 scanner; no paths or event text."""
+    path = (Path(soren) / "tmp" / "state" / "soren_deadline_audit"
+            / "soren_deadline_audit.json")
+    present, readable, data = _load_state_file(path)
+    result = {"present": present, "readable": readable}
+    if not readable:
+        return result
+    seen = data.get("seen")
+    if isinstance(seen, list):
+        result["tracked_events"] = min(len(seen), 500)
+    last = data.get("last_scan")
+    if not isinstance(last, dict):
+        return result
+    scan = {}
+    at = _finite_number(last.get("at"))
+    if at is not None and 0 <= at <= now + 60:
+        scan["at"] = int(at)
+        scan["age_sec"] = max(0, int(now - at))
+    status = last.get("status")
+    if status in {"ok", "missing_log", "unreadable_log", "scan_error"}:
+        scan["status"] = status
+    for key in ("confirmed", "recorded", "reported", "duplicates", "ignored", "errors"):
+        value = last.get(key)
+        if type(value) is int and 0 < value <= 100000:
+            scan[key] = value
+    if scan:
+        result["last_scan"] = scan
+    return result
+
+
 def _collect_opencode_retention(soren, now):
     """Project only bounded enums/numbers; never forward exception or DB text."""
     OPENCODE_RETENTION_TIMER = _REG.OPENCODE_RETENTION_TIMER
@@ -8310,9 +8341,11 @@ def _project_corner_state(data):
             "hanjuku-chart-v1629-general-jump-confirmed-absence",
             "hanjuku-chart-v1632-merchant-unbought-issue-body",
             "hanjuku-chart-v1640-summon-egg-reselect",
+            "hanjuku-chart-v1648-menu-and-egg-loss-review",
             "hanjuku-chart-v1646-blind-a-reviewed-decision",
             "hanjuku-chart-v1639-soldier-wait-plan",
             "hanjuku-chart-v1634-broken-egg-not-loss",
+            "hanjuku-chart-v1647-egg-unavailable-menu-proof",
             "hanjuku-chart-v1633-empty-card-select-zero-stock",
             "hanjuku-chart-v1645-chikujou-sortie-deferred",
             "hanjuku-chart-v1621-boss-entry-seed-survival",
@@ -18093,6 +18126,7 @@ def main(argv):
             now,
         ),
         "opencode_retention": _collect_opencode_retention(soren, now),
+        "soren_deadline_audit": _collect_soren_deadline_audit(soren, now),
         "opencode_session_file": _collect_opencode_session_file(soren, now),
         "storage_artifacts": _collect_tmp_shared_objects(now),
         "soren91_drop_profile": _collect_soren91_drop_profile(soren),

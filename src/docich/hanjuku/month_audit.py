@@ -154,6 +154,9 @@ COMMENT_COOLDOWN_BY_KIND = {
     'blind_a_streak': 900,
     # owner 2026-11-29 (#5884): 30分無進捗は同じ章で1時間に1件まで
     'progress_stall': 3600,
+    # Soren misplacements can recur every drop while a bad high-stack policy
+    # persists; keep one rolling issue but rate-limit occurrence comments.
+    'soren_deadline_misplacement': 3600,
 }
 MAX_ISSUES = 200
 DEFAULT_REPO = 'azumag/docich'
@@ -1484,7 +1487,8 @@ def _battle_resources(record):
         measured = metric.get('egg_available_unused') is True
         unavailable_proven = (metric.get('egg_white_seen') is not True
                               and (metric.get('egg_menu_unavailable_seen') is True
-                                   or metric.get('egg_broken_known') is True))
+                                   or metric.get('egg_broken_known') is True
+                                   or metric.get('egg_absent_known') is True))
         if unavailable_proven:
             ledger_only = False
             egg = 0
@@ -1654,6 +1658,7 @@ def _battle_resource_event(record):
         'egg_white_seen': metric.get('egg_white_seen') is True,
         'egg_menu_unavailable_seen': metric.get('egg_menu_unavailable_seen') is True,
         'egg_broken_known': metric.get('egg_broken_known') is True,
+        'egg_absent_known': metric.get('egg_absent_known') is True,
         'cards_selected': resources['cards_selected'],
         'cards_used': resources['cards_used'],
         'cards_remaining': resources['cards_remaining'],
