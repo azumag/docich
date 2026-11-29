@@ -836,10 +836,11 @@ def _observe_status(screen, mem, *, expected=None):
             **info, 'month': mem.get('month'), 'observed_chapter': mem.get('chapter'),
             'observed_tick': mem.get('tick'),
             'observed_run_identity': receipts.run_identity(mem.get('_run_identity'))}
-        if info['uses'] is not None:
+        if info['uses'] is not None and info.get('egg') != egg_memory.ROTTEN:
             mem.setdefault('egg_uses', {})[name] = info['uses']
             mem.setdefault('egg_types', {})[name] = info['egg']
-        elif info.get('broken') is True or (info.get('egg') is None and info.get('uses') is None):
+        elif (info.get('broken') is True or info.get('egg') == egg_memory.ROTTEN
+              or (info.get('egg') is None and info.get('uses') is None)):
             # A broken/no-egg row is a newer measurement, not an unknown one.
             # Clear the stale positive count without writing 0: zero remains the
             # distinct spent-egg state (never equate zero with broken).
