@@ -396,6 +396,12 @@ def _battle_menu_to(screen, label):
     if screen.hand:
         return menu_to(screen, label)
     target = [y for x, y, word in _options(screen) if word == label]
+    if not target:
+        # Self-review (#5919): a substring match would also accept もうこうげき
+        # for こうげき. Require the compact row text to start with the label.
+        compact = label.replace(' ', '')
+        target = [line.y for line in screen.lines
+                  if compact and line.text.replace(' ', '').startswith(compact)]
     if screen.menu_cursor is None or not target:
         return None
     y = min(target, key=lambda y: abs(y - screen.menu_cursor))
