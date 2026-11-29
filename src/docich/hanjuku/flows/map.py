@@ -2142,12 +2142,38 @@ def castle_jump_step(screen, mem, frame):
 
 GENERAL_JUMP_LIMIT = 96          # observations across the whole roster trip
 GENERAL_JUMP_SCROLL_LIMIT = 40   # the all-general roster outgrows the castle list's 16
+# A roster jump used to re-arm per general as soon as that general's 200-tick
+# skip expired; two or three overdue generals then rotated forever. Bound the
+# starts across generals and the trips per sortie as well.
+GENERAL_JUMP_GLOBAL_GAP = 600          # one jump start per 600 ticks, any general
+GENERAL_JUMP_TRIPS_PER_SORTIE = 3      # successes and failures both count
+# A sortie whose tick/status never changes would keep its spent trips until the
+# chapter ends. Re-arm the counter on a month change or after this many ticks,
+# and keep only the most recent rows so old steps cannot grow the table.
+GENERAL_JUMP_BUDGET_TTL = 3600
+GENERAL_JUMP_BUDGET_STEPS = 8
+# The per-sortie trip rows are rebuilt when the month advances, but the start
+# order must survive that rebuild: otherwise the first overdue march in the
+# roster takes every 600-tick slot again. Keep one bounded integer tick per
+# chart step; no general name is stored or reported.
+GENERAL_JUMP_LAST_START_STEPS = 16
+
+
+def _global_roster_text(screen):
+    """Whether this text screen is the X -> しょうぐん all-generals roster."""
+    if screen.kind != 'text':
+        return False
+    reading = menu_feedback.reading(screen)
+    if isinstance(reading, dict) and reading.get('menu') == 'global_roster':
+        return True
+    return sum(1 for x, _y, _w in _options(screen) if x == 168) >= 3
 
 
 def _end_general_jump(screen, mem, why):
     jump = mem.pop('general_jump', None)
     if not isinstance(jump, dict):
         return []
+    mem['general_jump_last'] = {'why': why, 'tick': int(mem.get('tick') or 0)}
     # docich#4752: for general_missing distinguish "target absent from the
     # roster" from "target visible but selected never matched" — record the
     # highlighted name and the visible roster rows (x=168 column).
@@ -2181,9 +2207,191 @@ def _end_general_jump(screen, mem, why):
                              'target_seen': target_seen,
                              'text': (screen.text or '')[:48]},
             reason='しょうぐん一覧から将軍へSELECTで飛べないため、野営探索へ戻る')
+    if screen.kind == 'text' and _global_roster_text(screen):
+        # The all-generals roster is the screen this jump opened. Failing on
+        # it used to return no input, so the field stayed owned until the
+        # ~150 s no-input fallback (5878: 65 s walk + 152 s hold). Close only
+        # the roster; another text panel remains untouched.
+        return [pad('b')]
     if screen.kind in ('main_menu', 'general_list', 'castle_menu'):
         return [pad('b')]
     return []
+
+
+def _general_jump_skip_active(mem, general, tick):
+    skips = mem.get('general_jump_skip')
+    if not isinstance(skips, dict) or 'general' in skips:
+        return False
+    row = skips.get(_canonical_general(general))
+    if not isinstance(row, dict):
+        return False
+    limit = 3600 if row.get('absent') else 200
+    since = row.get('tick')
+    return type(since) is int and 0 <= tick - since < limit
+
+
+def _jump_month_ordinal(key):
+    """Month ordinal used only to tell a real advance from header flicker.
+
+    Real memory stores a 'year-month' string, but tests and old saves may carry
+    a plain integer. Both are ordered; an unreadable key has no ordinal.
+    """
+    if type(key) is int:
+        return key
+    from .prompts import _month_ordinal
+    return _month_ordinal(key)
+
+
+def _general_jump_budget(mem):
+    budget = mem.get('general_jump_budget')
+    if not isinstance(budget, dict):
+        budget = {}
+    tick = int(mem.get('tick') or 0)
+    month = mem.get('month')
+    if budget.get('month') != month:
+        # A month lasts about MONTH_DEFAULT_TICKS (~320), shorter than
+        # GENERAL_JUMP_GLOBAL_GAP (600), so re-creating the whole budget on
+        # every month reading released the cross-general start gap and reset
+        # every per-sortie trip count at each month boundary; both limits then
+        # failed to bound a month-spanning loop. Keep last_start across the
+        # boundary and rebuild the per-sortie rows only when the month ordinal
+        # reaches a new high: a backward read or an A/B header flicker must not
+        # re-arm the marches it did not really advance past.
+        last_start = budget.get('last_start')
+        sorties = budget.get('sorties')
+        if not isinstance(sorties, dict):
+            sorties = {}
+        high = budget.get('month_ordinal')
+        if type(high) is not int:
+            high = _jump_month_ordinal(budget.get('month'))
+        after = _jump_month_ordinal(month)
+        if after is not None and (high is None or after > high):
+            sorties = {}
+            high = after
+        budget = {'month': month,
+                  'last_start': last_start if type(last_start) is int else None,
+                  'month_ordinal': high if type(high) is int else None,
+                  'sorties': sorties}
+    sorties = budget.get('sorties')
+    if not isinstance(sorties, dict):
+        sorties = {}
+    live = _sorties(mem)
+    for step, row in list(sorties.items()):
+        if (not isinstance(row, dict) or type(row.get('tick')) is not int
+                or tick - row['tick'] >= GENERAL_JUMP_BUDGET_TTL
+                or not isinstance(live.get(step), dict)):
+            # Expired or orphaned rows hand the same sortie a fresh window;
+            # bounded this way a march whose tick/status never changes cannot
+            # keep the roster jump closed for the rest of the chapter.
+            sorties.pop(step, None)
+    if len(sorties) > GENERAL_JUMP_BUDGET_STEPS:
+        oldest = sorted(sorties, key=lambda step: int(sorties[step].get('tick') or 0))
+        for step in oldest[:len(sorties) - GENERAL_JUMP_BUDGET_STEPS]:
+            sorties.pop(step, None)
+    budget['sorties'] = sorties
+    mem['general_jump_budget'] = budget
+    return budget
+
+
+def _general_jump_last_starts(mem):
+    """Last jump start tick per chart step, kept across month changes.
+
+    ``_general_jump_budget`` rebuilds the per-sortie trip rows when the month
+    advances (a march gets a fresh window). The start order is separate: with
+    a static roster order the first overdue march returned to the candidate
+    list after its 200-tick skip and took every 600-tick slot again, so the
+    other starved marches never got a turn. Keys are chart steps (never a
+    general name), values are plain ticks, and the table is bounded so a
+    long chapter cannot grow it without limit.
+    """
+    table = mem.get('general_jump_last_starts')
+    if not isinstance(table, dict):
+        table = {}
+    live = _sorties(mem)
+    cleaned = {}
+    for step, seen in table.items():
+        if (isinstance(step, str) and isinstance(live.get(step), dict)
+                and type(seen) is int and seen >= 0):
+            cleaned[step] = seen
+    if len(cleaned) > GENERAL_JUMP_LAST_START_STEPS:
+        newest = sorted(cleaned.items(), key=lambda item: item[1],
+                        reverse=True)
+        cleaned = dict(newest[:GENERAL_JUMP_LAST_START_STEPS])
+    mem['general_jump_last_starts'] = cleaned
+    return cleaned
+
+
+def general_jump_candidate(mem):
+    """The next sortie/general a roster jump may start, or None.
+
+    Shared by the map self-arm and the recall camp-revisit arm so both obey
+    the same rules: no jump while another jump or boss_pursuit owns the field,
+    no arming a starved dispatch, the least-recently started non-skipped
+    overdue boss sortie (untried marches first), and a total budget (one start
+    per GENERAL_JUMP_GLOBAL_GAP ticks, at most
+    GENERAL_JUMP_TRIPS_PER_SORTIE starts per sortie until its tick/status
+    changes). Returns ``(step, general)``; callers create the jump state.
+    """
+    if isinstance(mem.get('general_jump'), dict):
+        return None
+    if isinstance(mem.get('boss_pursuit'), dict):
+        return None
+    if order_dispatch_starved(mem):
+        return None
+    if (mem.get('chapter') or 0) == 9:
+        from . import boss_pursuit as _boss_pursuit
+        if _boss_pursuit.wave_active(mem) and _boss_pursuit._candidate(mem) is not None:
+            return None
+    boss_castle = getattr(chart, 'boss_castle', None)
+    boss_target = boss_castle(mem.get('chapter') or 0) if boss_castle else None
+    if boss_target is None:
+        return None
+    tick = int(mem.get('tick') or 0)
+    candidates = []
+    for step, sortie in _sorties(mem).items():
+        if (not isinstance(sortie, dict) or sortie.get('target') != boss_target
+                or sortie.get('status') != 'overdue' or not sortie.get('general')):
+            continue
+        general = _canonical_general(sortie['general'])
+        if _general_jump_skip_active(mem, general, tick):
+            continue
+        candidates.append((str(step), general, sortie))
+    if not candidates:
+        return None
+    budget = _general_jump_budget(mem)
+    rows = budget['sorties']
+    last_start = budget.get('last_start')
+    if type(last_start) is int and 0 <= tick - last_start < GENERAL_JUMP_GLOBAL_GAP:
+        return None
+    # Untried marches first, then the one whose last start is oldest. Ties
+    # keep the roster order, so a fresh table behaves like before. The order
+    # is recorded per step and survives the month-boundary row rebuild.
+    last_starts = _general_jump_last_starts(mem)
+    candidates.sort(key=lambda candidate: (candidate[0] in last_starts,
+                                           last_starts.get(candidate[0], -1)))
+    for step, general, sortie in candidates:
+        marker_tick = sortie.get('tick')
+        marker_tick = marker_tick if type(marker_tick) is int else None
+        marker_status = sortie.get('status')
+        row = rows.get(step)
+        if (not isinstance(row, dict) or row.get('tick0') != marker_tick
+                or row.get('status') != marker_status):
+            row = {'tick0': marker_tick, 'status': marker_status,
+                   'count': 0, 'reported': False, 'tick': tick}
+            rows[step] = row
+        if int(row.get('count') or 0) >= GENERAL_JUMP_TRIPS_PER_SORTIE:
+            if not row.get('reported'):
+                row['reported'] = True
+                _record(mem, 'general_jump_budget_spent', chart_step=step,
+                        observed_metric={'trips': GENERAL_JUMP_TRIPS_PER_SORTIE,
+                                         'status': row.get('status')},
+                        reason='同じ行軍への名簿ジャンプが上限に達したため、その行軍のtick/statusが変わるまで開始しない')
+            continue
+        row['count'] = int(row.get('count') or 0) + 1
+        budget['last_start'] = tick
+        last_starts[step] = tick
+        return step, general
+    return None
 
 
 def general_jump_step(screen, mem, frame):
@@ -2207,41 +2415,13 @@ def general_jump_step(screen, mem, frame):
         # 'unexpected_menu' and retries every observation.
         if screen.kind != 'map' or isinstance(mem.get('boss_pursuit'), dict):
             return None
-        if order_dispatch_starved(mem):
-            # A starved boss-phase order owns the next free map frame. The
-            # jump is useful recovery work, but arming it here repeatedly kept
-            # that order behind a multi-menu roster trip (#5155).
+        candidate = general_jump_candidate(mem)
+        if candidate is None:
             return None
-        if (mem.get('chapter') or 0) == 9:
-            from . import boss_pursuit as _boss_pursuit
-            if _boss_pursuit.wave_active(mem) and _boss_pursuit._candidate(mem) is not None:
-                return None
-        boss_castle = getattr(chart, 'boss_castle', None)
-        boss_target = boss_castle(mem.get('chapter') or 0) if boss_castle else None
-        if boss_target is None:
-            return None
-        tick = int(mem.get('tick') or 0)
-        skips = mem.get('general_jump_skip')
-        if not isinstance(skips, dict) or 'general' in skips:
-            skips = {}                       # legacy single-slot shape
-
-        def _skipped(name):
-            row = skips.get(_canonical_general(name))
-            if not isinstance(row, dict):
-                return False
-            limit = 3600 if row.get('absent') else 200
-            return tick - int(row.get('tick') or 0) < limit
-
-        general = next((_canonical_general(s['general'])
-                        for s in _sorties(mem).values()
-                        if isinstance(s, dict) and s.get('target') == boss_target
-                        and s.get('status') == 'overdue' and s.get('general')
-                        and not _skipped(s['general'])), None)
-        if general is None:
-            return None
+        step, general = candidate
         mem['general_jump'] = jump = {'general': general, 'phase': 'menu',
                                       'age': 0, 'total': 0, 'scrolls': 0,
-                                      'menu_presses': 0}
+                                      'menu_presses': 0, 'step': step}
         _record(mem, 'general_jump_open', target=general,
                 observed_metric={'cursor': mem.get('cursor')},
                 reason='期限切れボス行軍の将軍がカーソル圏外に野営したため、しょうぐん一覧からSELECTでその野営へ飛ぶ')
@@ -2367,6 +2547,8 @@ def general_jump_step(screen, mem, frame):
             # cooldown so the same overdue sortie does not immediately re-arm
             # general_jump on the next map frame (#4857).
             mem.pop('general_jump', None)
+            mem['general_jump_last'] = {'why': 'confirm',
+                                        'tick': int(mem.get('tick') or 0)}
             if target:
                 skips = mem.get('general_jump_skip')
                 if not isinstance(skips, dict) or 'general' in skips:

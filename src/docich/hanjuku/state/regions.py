@@ -359,6 +359,10 @@ KEY_OWNERSHIP = {
     'castle_jump_stall_failures': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # #5275/#5276 城ジャンプ再開ループの停滞回数(step別)
     'general_jump': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # しょうぐん一覧SELECTジャンプ状態
     'general_jump_skip': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上スキップ
+    'general_jump_budget': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍横断ジャンプ総予算
+    # 月替わりで行の作り直しをしても消さない、step別の最終開始tick (開始順の公平化)
+    'general_jump_last_starts': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    'general_jump_last': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上直近の失敗分類とtick
     'castle_status_as_list': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城ステータスをリストとして読む手順状態
     'chapter_end_save': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 章末セーブ手順状態
     'chapter_probe': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 章確認プローブ手順状態
@@ -397,6 +401,7 @@ KEY_OWNERSHIP = {
     'general_list_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト画面ホールド
     'general_list_scan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト走査手順状態
     'general_list_scan_recovery': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト走査証拠による確認回復の記録状態
+    'general_select_watch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城将軍一覧の選択予算(論理注文キー別・最大4)
     'held_phase': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 保留フェーズ記録の自己消去型
     'status_panel_holds': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城メニューのステータスパネル連続保留数
     'hero_broken_sortie_cancel': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 主人公破損出撃キャンセル手順状態
