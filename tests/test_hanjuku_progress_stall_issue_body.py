@@ -66,3 +66,18 @@ def test_a_stall_across_a_month_change_shows_the_span(tmp_path):
         started_month='16-4')
     text = audit.render(record)
     assert 'ch7 16-4 → 16-5' in text
+
+
+
+
+def test_the_first_stall_observation_keeps_its_start_month(tmp_path):
+    """#5906 review: the first play sample records where the stall started."""
+    from test_hanjuku_progress_stall import _mem, _sample, _state
+    mem = _mem(chapter=7, month='16-4')
+    _sample(tmp_path, mem, now=1000.0)
+    assert _state(tmp_path).get('started_month') == '16-4'
+
+
+def test_a_resumed_run_carries_the_start_month():
+    """#5906 review: checkpoint resume must keep started_month."""
+    assert "started_month" in audit._PROGRESS_CARRY_KEYS

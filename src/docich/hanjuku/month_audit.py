@@ -4578,7 +4578,8 @@ PROGRESS_STALL_RECEIPT = 'hanjuku_resume.json'
 # receipt cannot name a directory outside the runtimes root.
 _PROGRESS_RUNTIME_ID = re.compile(r'^g([1-9][0-9]*)-([a-f0-9]{6,32})$')
 _PROGRESS_CARRY_KEYS = (
-    'accum', 'cleared_max', 'chapters', 'reported_at', 'last_progress', 'key')
+    'accum', 'cleared_max', 'chapters', 'reported_at', 'last_progress', 'key',
+    'started_month')
 
 
 def _progress_key(mem):
@@ -4854,6 +4855,10 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
         state['last_at'] = float(now)
         state['started_month'] = mem.get('month')
     else:
+        if not isinstance(state.get('started_month'), str):
+            # First observation of a fresh window (no progress baseline yet):
+            # the month read now is where the stall starts (review of #5906).
+            state['started_month'] = mem.get('month')
         last_at = state.get('last_at')
         accum = state.get('accum')
         accum = float(accum) if type(accum) in (int, float) and accum >= 0 else 0.0
