@@ -116,7 +116,8 @@ def _state(live):
 
 def test_config_is_opt_in_and_bounded():
     assert periodic.settings({})['enabled'] is False
-    assert periodic.settings({'enabled': True})['interval_s'] == 900.0
+    # owner 2026-11-29: 実況は15分ではなく30分ごと。
+    assert periodic.settings({'enabled': True})['interval_s'] == 1800.0
     with pytest.raises(ValueError):
         periodic.settings({'enabled': 'yes'})
     with pytest.raises(ValueError):
@@ -241,7 +242,7 @@ def test_prompt_contains_situation_and_avoid_list(live):
     assert '同じ書き出し' in prompt
     assert '3〜4文' in prompt and '180〜280' in prompt
     assert '戦況の結論' in prompt and '戦略意図' in prompt
-    assert 'なぜボットがその判断' in prompt
+    assert 'なぜ司令部がその判断' in prompt
     assert 'focus' in prompt and 'current.order' in prompt
     assert '乾いた' in prompt and '同志' in prompt and '五カ年計画' in prompt
     assert '例1（準備・戦略判断）' in prompt
