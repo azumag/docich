@@ -44,6 +44,8 @@ X→「きりふだ」一覧を末尾まで読む予約を置く (owner 2026-11-
 """
 from __future__ import annotations
 
+from ..decision_log import _record
+
 # The ledger semantics this policy writes: purchases and carried cards move
 # the field stock, a complete field-list read overwrites it, and an unknown
 # kind is never bought. A policy written before this version kept the stock
@@ -133,6 +135,39 @@ def book(mem, reason, *, month=None, tick=None):
     if not isinstance(current.get('tick'), int):
         current['tick'] = tick if type(tick) is int else mem.get('tick')
     return current
+
+
+def _chapter_disabled(mem):
+    value = mem.get('card_census_disabled')
+    return isinstance(value, dict) and value.get('chapter') == mem.get('chapter')
+
+
+def demand(mem, reason='unknown_priority_stock'):
+    """Book a full read because a planner cannot know a usable kind's stock.
+
+    Owner 2026-11-29: a priority card with no ledger key must not stay unknown
+    for a whole chapter. The existing census is the cheapest proven read (X →
+    「きりふだ」, one full scroll), so this only asks for it earlier/again.
+
+    A chapter disabled by two aborted reads is re-armed at most once per
+    measured month: the same-month no-retry marker (``card_census_abort``)
+    still stands, and the read's own observation/menu bounds are unchanged,
+    so this cannot become an every-observation loop. A successful read clears
+    the reservation; the next unknown kind books a new one.
+    """
+    if not isinstance(reason, str) or not reason:
+        return None
+    disabled = mem.get('card_census_disabled')
+    if _chapter_disabled(mem):
+        month = mem.get('month')
+        if mem.get('card_census_rearm') != month:
+            mem.pop('card_census_disabled', None)
+            mem.pop('card_census_abort_prev', None)
+            mem['card_census_rearm'] = month
+            _record(mem, 'card_census_rearmed', observed_metric={
+                'reason': reason, 'month': month, 'disabled': dict(disabled)},
+                reason='未観測の優先札が残るため、章で無効になったきりふだ全量読みを同じ月に一度だけ再武装する')
+    return book(mem, reason)
 
 
 def clear(mem):

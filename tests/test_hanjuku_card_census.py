@@ -444,13 +444,15 @@ def test_a_new_chapter_clears_the_ledger_and_books_the_read():
     assert mem['card_census_due']['reason'] == 'chapter_start'
 
 
-def test_a_holding_limit_refusal_unknowns_the_kind_and_books_the_read():
+def test_a_holding_limit_refusal_marks_the_kind_full_and_books_the_read():
     screen = Screen(lines=[], hand=None, header={'gold': 100}, kind='text',
                     text='う〜ん それいじょうもてないようですな!')
-    mem = {'chapter': 9, 'month': '9-1', 'card_stock': {'イッテツーン': 99}}
+    mem = {'chapter': 9, 'month': '9-1', 'card_stock': {'イッテツーン': 60}}
     shop = {'want': ['イッテツーン', 2, 5], 'items': [['イッテツーン', 2]], 'bought': []}
     _holding_limit_step(screen, mem, shop)
-    assert 'イッテツーン' not in mem['card_stock']
+    # 2026-11-29: full until a read says otherwise, so the next visit cannot
+    # repeat the same small-lot refusal; the read overwrites it.
+    assert mem['card_stock']['イッテツーン'] == 99
     assert mem['card_census_due']['reason'] == 'holding_limit_refusal'
 
 
@@ -759,3 +761,44 @@ def test_a_save_load_is_the_second_game_over_signal():
     assert 'card_stock' not in out['policy']
     assert 'card_census' not in out['policy']
     assert out['policy']['card_census_due']['reason'] == 'game_over'
+
+
+def test_an_unknown_priority_kind_books_the_full_read():
+    from docich.hanjuku.strategy import bargains
+    mem = {'chapter': 9, 'month': '9-2', 'card_stock': {'ノリウツール': 5}}
+    bargains._rearm_observation(mem, ['エンジェリン'])
+    assert booking.due(mem)['reason'] == 'unknown_priority_stock'
+
+
+def test_a_chapter_disabled_read_is_rearmed_once_per_month():
+    """Unknown priority stock must not disable the read for the whole chapter."""
+    mem = {'chapter': 9, 'month': '9-2',
+           'card_census_disabled': {'chapter': 9, 'reason': 'observation_limit',
+                                    'streak': 2}}
+    booking.demand(mem, 'unknown_priority_stock')
+    assert 'card_census_disabled' not in mem
+    assert mem['card_census_rearm'] == '9-2'
+    assert booking.due(mem)['reason'] == 'unknown_priority_stock'
+    rearm = [r for r in mem['_records'] if r['decision'] == 'card_census_rearmed']
+    assert len(rearm) == 1 and rearm[0]['observed_metric']['reason'] == 'unknown_priority_stock'
+    # The same month still refuses a second re-arm (the read's own bounds and
+    # the same-month no-retry stay in charge).
+    mem['card_census_disabled'] = {'chapter': 9, 'reason': 'observation_limit', 'streak': 2}
+    booking.demand(mem, 'unknown_priority_stock')
+    assert mem['card_census_disabled']['reason'] == 'observation_limit'
+    assert len([r for r in mem['_records']
+                if r['decision'] == 'card_census_rearmed']) == 1
+    # The next measured month may re-arm once again.
+    mem['month'] = '9-3'
+    booking.demand(mem, 'unknown_priority_stock')
+    assert 'card_census_disabled' not in mem
+    assert mem['card_census_rearm'] == '9-3'
+
+
+def test_a_cancelled_sortie_books_a_read_for_its_priority_cards():
+    from docich.hanjuku.strategy import bargains
+    mem = {'chapter': 9, 'month': '9-2', 'card_stock': {'イッテツーン': 40},
+           'picked': ['イッテツーン', 'イッテツーン']}
+    assert bargains.forget_picked(mem) == 1
+    assert 'イッテツーン' not in mem['card_stock']
+    assert booking.due(mem)['reason'] == 'forget_picked'
