@@ -39,6 +39,8 @@ CENSUS_DUE = {'reason': 'checkpoint_restore', 'reasons': ['checkpoint_restore'],
 def checkpoint_policy(policy):
     policy = dict(policy)
     assert _flow(policy).pop('card_census_due') == CENSUS_DUE
+    if not policy.get('flow'):
+        policy.pop('flow', None)
     return policy
 
 
