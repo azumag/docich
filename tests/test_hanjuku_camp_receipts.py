@@ -310,6 +310,11 @@ def test_scene_interrupted_resend_is_a_fresh_request_and_accepts_picker_close():
     ((144, 127), (152, 127)),
 ])
 def test_scene_interrupted_resend_is_rejected_when_picker_identity_is_unconfirmed(target_cell, marker):
+    # docich#5946: when the coverage timeout fires with recall_interrupted
+    # remaining, the terminal is dispatch_preempted (short retry hold), not
+    # dispatch_unconfirmed — the scene preempted the dispatch window. The
+    # resend rejection itself is still recorded separately, and unsent_proven
+    # still holds because the input was never sent.
     mem, recall = scene_interrupted_stale_recall(target_cell=target_cell)
     picker_screen = Screen([], None, '', kind='map_target', marker=marker)
     assert recall_flow._recall_dispatch_step(picker_screen, mem, recall) == []
@@ -319,10 +324,10 @@ def test_scene_interrupted_resend_is_rejected_when_picker_identity_is_unconfirme
                     if row['decision'] == 'camp_recall_dispatch_resend_rejected')
     assert rejected['resulting_event'] == 'picker_identity_unconfirmed'
     verification = _flow(mem)['recall_verification']
-    assert verification['status'] == 'dispatch_unconfirmed'
+    assert verification['status'] == 'dispatch_preempted'
     assert verification['interrupted'] is True
     terminal = next(row for row in mem['_records']
-                    if row['decision'] == 'camp_recall_unconfirmed')
+                    if row['decision'] == 'camp_recall_preempted')
     assert terminal['observed_metric']['unsent_proven'] is True
     assert terminal['observed_metric']['interrupted'] is True
 
