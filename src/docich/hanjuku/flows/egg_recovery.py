@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from ..state.session_phases import MonthSubStage
+
 from ...hanjuku_egg_reference import general_max_hp
 from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record

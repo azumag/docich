@@ -32,7 +32,7 @@ def test_unread_header_after_payment_does_not_abort():
     screen = text_frame(None, ('それではこうこくをうたせていただきます。',))
     assert screen.kind == 'text'
     assert policy.month_sub_step(screen, mem) == [policy.pad('a')]
-    assert not mem['month_sub'].get('aborted')
+    assert not _flow(mem)['month_sub'].get('aborted')
     assert mem['shop']['recruit'] == 'opened'
 
 
@@ -48,7 +48,7 @@ def test_hotloaded_g662_state_recovers_from_the_abort():
     mem = recruit_memory(aborted=True, presses=206)
     mem['shop']['recruit'] = 'deferred_cash'
     assert policy.month_sub_step(text_frame(94), mem) == [policy.pad('a')]
-    assert not mem['month_sub'].get('aborted')
+    assert not _flow(mem)['month_sub'].get('aborted')
     assert mem['shop']['recruit'] == 'opened'
     assert any(r['decision'] == 'recruit_paid_receipt' for r in mem['_records'])
 
@@ -83,3 +83,5 @@ def test_abort_never_escalates_on_a_yes_no():
     assert all(policy.month_sub_step(screen, mem) == [policy.pad('b')]
                for _ in range(MONTH_SUB_ABANDON_BACKS))
     assert 'month_sub' not in mem
+
+from docich.hanjuku.state.regions import flow as _flow
