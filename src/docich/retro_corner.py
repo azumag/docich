@@ -2959,6 +2959,23 @@ class RetroCornerManager:
                     self.g, hanjuku_game, runtime_dir, run, owned_identity)
             except Exception:
                 print('[hanjuku-periodic] status=tick_failed', file=sys.stderr)
+            # Read the bot snapshot once, outside the state lock, and hand the
+            # same bounded view to the progress clock and the corner panel.
+            try:
+                from .retroarch_boundary import read_record
+                bot = read_record(runtime_dir / 'hanjuku_bot.json', limit=256 * 1024)
+            except Exception:
+                bot = None
+            # The progress clock is original-corner-only and corner-owned: the
+            # agent observer shares the input gate and the brain is a
+            # per-observation subprocess, so neither may take this measurement.
+            if is_original(game):
+                try:
+                    from . import hanjuku_progress_stall
+                    hanjuku_progress_stall.tick(
+                        self.g, game, runtime_dir, run, owned_identity, bot)
+                except Exception:
+                    print('[hanjuku-progress-stall] status=tick_failed', file=sys.stderr)
             # Network side channel runs only AFTER shared_section has released
             # the input gate. It re-verifies durable terminal evidence itself.
             # Both are original-corner-only features: the new-record clip and
@@ -2985,14 +3002,14 @@ class RetroCornerManager:
                 latest['screen_unchanged_seconds'] = run.get('unchanged_seconds', 0)
                 latest['bot_runtime_id'] = active['runtime_id']
                 latest['bot_identity'] = dict(owned_identity)
-                try:
-                    from .retroarch_boundary import read_record
-                    bot = read_record(runtime_directory(self.g.state_dir, active['runtime_id'])
-                                      / 'hanjuku_bot.json', limit=256 * 1024)
-                    latest['bot_chart'] = module(game, 'hanjuku_policy').summary(
-                        bot.get('policy'))
-                    latest['bot_version'] = bot.get('bot_version')
-                except Exception:
+                if isinstance(bot, dict):
+                    try:
+                        latest['bot_chart'] = module(game, 'hanjuku_policy').summary(
+                            bot.get('policy'))
+                        latest['bot_version'] = bot.get('bot_version')
+                    except Exception:
+                        latest['bot_chart'] = None
+                else:
                     latest['bot_chart'] = None
                 try:
                     from .retroarch_boundary import read_record

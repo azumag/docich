@@ -152,6 +152,9 @@ COMMENT_COOLDOWN_BY_KIND = {
     'battle_card_at_hp1': 900,
     'boss_entry_eggs_unused': 900,
     'blind_a_streak': 900,
+    # The corner-owned progress clock already latches one alert per episode;
+    # the repeat notification for a continued stall is every six hours of play.
+    'progress_stall': 21600,
 }
 MAX_ISSUES = 200
 DEFAULT_REPO = 'azumag/docich'
@@ -5333,12 +5336,66 @@ def _diag_frames_line(record):
             f" {diag.get('count')}枚 (非公開・{diag.get('name_format')})")
 
 
+def _render_progress_stall(record):
+    """One stalled episode: the play clock, the last progress and diagnostics."""
+    progress = record.get('progress') if isinstance(record.get('progress'), dict) else {}
+    last = progress.get('last_progress') if isinstance(progress.get('last_progress'), dict) else {}
+    captured = progress.get('captured') if isinstance(progress.get('captured'), list) else []
+    generations = progress.get('generations') if isinstance(progress.get('generations'), list) else []
+    evidence = record.get('evidence') if isinstance(record.get('evidence'), dict) else {}
+    chapter = record.get('chapter') if record.get('chapter') is not None else progress.get('chapter')
+    month = record.get('month') or progress.get('month')
+    body = [
+        *_issue_markers(record),
+        f"## {_issue_title(record)}",
+        '',
+        f"- 判定: **progress_stall** (confidence: {BT}{record.get('confidence')}{BT})",
+        f"- 実プレイ累積: {progress.get('accumulated_s')}秒"
+        f" / 閾値 {progress.get('threshold_s')}秒",
+        f"- 詳細: {_md((record.get('fault') or {}).get('detail'))}",
+        f"- 章/月: ch{chapter if chapter is not None else '?'} {month or ''}"
+        f" / phase {progress.get('phase') or '不明'}",
+        f"- 最後の前進: {last.get('kind') or 'なし'}"
+        f" ({_clock(last.get('at')) or '時刻不明'})",
+        f"- 保持した城: {len(captured)}件"
+        + (f" / {', '.join(str(name) for name in captured[:20])}" if captured else ''),
+        f"- チャート: step {progress.get('chart_step') or '不明'}"
+        f" / launched {progress.get('orders_launched')}",
+        f"- 戦績: wins {progress.get('wins')} / losses {progress.get('losses')}"
+        f" / unclassified {progress.get('unclassified')}",
+        f"- 跨いだ generation: "
+        f"{', '.join('g' + str(value) for value in generations) or '不明'}",
+        '',
+        '### 診断',
+        '',
+        '- 月・所持金・戦闘数・ボスHP・summary()[\'chart_step\']・orders_launched の変化は'
+        '前進に含めない（診断情報のみ）。',
+        '- チャートが廃止された章では、機械 step ID の増加も前進に数えない。',
+        '',
+        '### 証拠',
+        '',
+        f"- runtime: {BT}{evidence.get('runtime_dir')}{BT}",
+        f"- decisions: {BT}{evidence.get('decisions')}{BT}"
+        f" / events: {BT}{evidence.get('events')}{BT}",
+        f"- frames: {BT}{evidence.get('frames')}{BT}",
+        f"- bot: {BT}{evidence.get('bot_version')}{BT}",
+        f"- incident_id: {BT}{record.get('incident_id')}{BT}",
+        '', '<details><summary>JSON</summary>', '',
+        f"{BT * 3}json",
+        json.dumps(record, ensure_ascii=False, sort_keys=True, indent=1)[:24000],
+        f"{BT * 3}", '', '</details>',
+    ]
+    return '\n'.join(body)
+
+
 def render(record):
     """Deterministic Markdown for one incident."""
     if not isinstance(record, dict):
         raise AuditError('invalid_incident')
     if record.get('kind') == 'game_over':
         return _render_game_over(record)
+    if record.get('kind') == 'progress_stall':
+        return _render_progress_stall(record)
     if record.get('kind') == 'soren_deadline_misplacement':
         return _render_soren_deadline_misplacement(record)
     if record.get('kind') == 'card_miss':
@@ -5673,6 +5730,32 @@ def render(record):
 
 def render_comment(record):
     """Compact recurrence comment for an existing open issue."""
+    if record.get('kind') == 'progress_stall':
+        progress = record.get('progress') if isinstance(record.get('progress'), dict) else {}
+        last = progress.get('last_progress') if isinstance(progress.get('last_progress'), dict) else {}
+        captured = progress.get('captured') if isinstance(progress.get('captured'), list) else []
+        generations = progress.get('generations') if isinstance(progress.get('generations'), list) else []
+        chapter = record.get('chapter') if record.get('chapter') is not None else progress.get('chapter')
+        month = record.get('month') or progress.get('month')
+        return '\n'.join([
+            *_issue_markers(record),
+            '### 再発: 実プレイ30分間進捗なし',
+            '',
+            f"- 章/月: ch{chapter if chapter is not None else '?'} {month or ''}"
+            f" / phase {progress.get('phase') or '不明'}",
+            f"- 実プレイ累積: {progress.get('accumulated_s')}秒",
+            f"- 最後の前進: {last.get('kind') or 'なし'}"
+            f" ({_clock(last.get('at')) or '時刻不明'})",
+            f"- 保持した城: {len(captured)}件"
+            + (f" / {', '.join(str(name) for name in captured[:20])}" if captured else ''),
+            f"- チャート: step {progress.get('chart_step') or '不明'}"
+            f" / launched {progress.get('orders_launched')}",
+            f"- 戦績: wins {progress.get('wins')} / losses {progress.get('losses')}"
+            f" / unclassified {progress.get('unclassified')}",
+            f"- 跨いだ generation: "
+            f"{', '.join('g' + str(value) for value in generations) or '不明'}",
+            f"- incident_id: {BT}{record.get('incident_id')}{BT}",
+        ])
     if record.get('kind') == 'soren_deadline_misplacement':
         event = record.get('soren_event') or {}
         actual = event.get('actual_new_piece') or {}
@@ -5820,6 +5903,12 @@ def render_comment(record):
 
 def _issue_title(record):
     kind = record.get('kind')
+    if kind == 'progress_stall':
+        progress = record.get('progress') if isinstance(record.get('progress'), dict) else {}
+        chapter = record.get('chapter') if record.get('chapter') is not None else progress.get('chapter')
+        month = record.get('month') or progress.get('month')
+        where = f"ch{chapter}" if type(chapter) is int else 'ch?'
+        return (f"[半熟英雄] 実プレイ30分間進捗なし: {where} {month or ''}").rstrip()[:100]
     if kind == 'soren_deadline_misplacement':
         event = record.get('soren_event') or {}
         turn = event.get('turn')
