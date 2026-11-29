@@ -590,3 +590,73 @@ def test_one_incident_is_recorded_and_renderable(tmp_path, monkeypatch):
     assert record['progress']['last_progress'] is None
     rendered = audit.render(record)
     assert '30分間の進捗なし' in rendered
+
+
+# --- Devin review (#5899): month gate and double filer start ---------------
+
+def _run(identity=_DEFAULT_IDENTITY, **extra):
+    return {**identity, 'playing': True, 'gameplay_seen': True, 'phase': 'field', **extra}
+
+
+def _observe(runtime, mem, *, now, on_sealed=None, run=None):
+    after = {'policy': mem, 'bot_version': 'test', 'decision_trace': dict(_DEFAULT_IDENTITY)}
+    return audit.observe(runtime, {}, after, [], now=now, on_sealed=on_sealed,
+                         run=run if run is not None else _run())
+
+
+def test_the_monitor_runs_when_the_month_is_unreadable(tmp_path, monkeypatch):
+    # A checkpoint resume can leave the month unset until a header is read. The
+    # progress clock does not use the month, so it must still advance.
+    monkeypatch.setenv('DOCICH_DISABLE_ISSUE_FILER', '1')
+    runtime = _runtime(tmp_path, 'g1-aaaaaa')
+    mem = _mem(month=None)
+    for step in range(20):
+        _observe(runtime, mem, now=1000.0 + step * 120)
+    assert _state(runtime)['accum'] >= audit.PROGRESS_STALL_ALERT_SECONDS
+    assert len(audit.load_incidents(runtime)) == 1
+
+
+def test_the_monitor_carries_a_resumed_run_without_a_month(tmp_path, monkeypatch):
+    monkeypatch.setenv('DOCICH_DISABLE_ISSUE_FILER', '1')
+    source = _runtime(tmp_path, 'g1-aaaaaa')
+    mem = _mem(month=None)
+    for step in range(8):
+        _observe(source, mem, now=1000.0 + step * 120)
+    carried = _state(source)['accum']
+    assert carried > 0
+    identity = {'game': 'hanjuku-hero', 'runtime_id': 'g2-bbbbbb',
+                'generation': 2, 'lease_id': 'lease-2'}
+    target = _runtime(tmp_path, identity['runtime_id'])
+    (target / 'hanjuku_resume.json').write_text(json.dumps({
+        'start_mode': 'resume', 'status': 'claimed', 'runtime_id': identity['runtime_id'],
+        'source_boundary': {'runtime_id': 'g1-aaaaaa', 'generation': 1}}), encoding='utf-8')
+    after = {'policy': mem, 'bot_version': 'test', 'decision_trace': dict(identity)}
+    audit.observe(target, {}, after, [], now=5000.0, run=_run(identity))
+    assert _state(target)['carried_from'] == 'g1-aaaaaa'
+    assert _state(target)['accum'] == carried
+
+
+def test_one_stall_starts_the_filer_once_with_the_bot_callback(tmp_path, monkeypatch):
+    # The bot passes on_sealed=spawn_issue_filer; the monitor must not start a
+    # second filer for the same record.
+    spawned = []
+    monkeypatch.setattr(audit, 'spawn_issue_filer',
+                        lambda runtime, record: spawned.append(record['incident_id']) or True)
+    runtime = _runtime(tmp_path, 'g1-aaaaaa')
+    mem = _mem()
+    for step in range(20):
+        _observe(runtime, mem, now=1000.0 + step * 120,
+                 on_sealed=lambda record: audit.spawn_issue_filer(runtime, record))
+    assert len(audit.load_incidents(runtime)) == 1
+    assert len(spawned) == 1
+
+
+def test_one_stall_starts_the_filer_once_without_a_callback(tmp_path, monkeypatch):
+    spawned = []
+    monkeypatch.setattr(audit, 'spawn_issue_filer',
+                        lambda runtime, record: spawned.append(record['incident_id']) or True)
+    runtime = _runtime(tmp_path, 'g1-aaaaaa')
+    mem = _mem()
+    for step in range(20):
+        _observe(runtime, mem, now=1000.0 + step * 120)
+    assert len(spawned) == 1

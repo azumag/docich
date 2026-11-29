@@ -86,6 +86,12 @@ incident の `progress.last_progress` には最後に前進した種別
   `_progress_stall_observe` は run が dict ならその `playing` / `gameplay_seen` / `phase` を使う。
   `terminal_reason` または `terminal_candidate` が真の run は非プレイ扱い。run が無い呼び出しだけ、
   後方互換で bot 状態の同キーへフォールバックする。incident の `phase` も run を優先する。
+- 無進捗監視は `month_audit.observe` の「章・月が読める」必須チェックより前に、他の tracker とは別に
+  例外を隔離して1回だけ呼ぶ。前進の判定に月は使わないので、チェックポイント再開直後など月が読めない観測でも
+  時計を進め・resume 引き継ぎを行う（月が読めるまで止まらない）。
+- 起票の起動は1記録につき1回。`record_incident` の `on_sealed`（bot が `spawn_issue_filer` を渡す）がある場合は
+  そのコールバックに任せ、監視本体は直接起動しない。コールバックが無い呼び出しだけ直接 `spawn_issue_filer` を呼ぶ。
+  二重に起動すると、既存 Issue の確認と投稿が直列化されず重複投稿になりうる。
 - identity が不完全（`runtime_id` が str でない、または `generation` が int でない）な観測では、
   状態を読まず・書かず・resume 引き継ぎもせず `None` を返す。次の観測でやり直せる。
 - 非プレイの観測では、状態ファイルに `last_at` が残っていれば `last_at=None` へ書き戻す。

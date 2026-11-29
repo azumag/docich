@@ -4864,7 +4864,11 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
     record = _progress_stall_incident(
         runtime, mem, after, key, accum, now, state.get('last_progress'), phase)
     record_incident(runtime, record, on_sealed)
-    spawn_issue_filer(runtime, record)
+    if not callable(on_sealed):
+        # With a callback (the bot passes spawn_issue_filer) the sealed record
+        # already started the filer; starting a second one for the same record
+        # races on the existing-issue check and posts twice.
+        spawn_issue_filer(runtime, record)
     return key
 
 
@@ -5201,12 +5205,19 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
     if not isinstance(mem, dict):
         return None
     chapter, month = mem.get('chapter'), mem.get('month')
+    # owner 2026-11-29 (#5884): 画面停滞とは別に「進捗が進まない」30分を監視する。
+    # 実プレイ中だけ積算し、状態は runtime 配下の JSON に残すのでラン再起動を跨ぐ。
+    # 前進の判定に月は使わない。チェックポイント再開直後など月が読めない観測でも
+    # 時計を進め・引き継ぐため、月の必須チェックより前に、他の監視とは別に
+    # 例外を隔離して1回だけ実行する。
+    try:
+        _progress_stall_observe(runtime, mem, after, now, on_sealed, run)
+    except Exception as exc:  # noqa: BLE001 - must not stop the rest of the audit
+        print(f"hanjuku-month-audit: tracker_failed _progress_stall_observe "
+              f"{type(exc).__name__}", file=sys.stderr)
     if type(chapter) is not int or not isinstance(month, str) or not month:
         return None
     identity = _identity(after, mem)
-    # owner 2026-11-29 (#5884): 画面停滞とは別に「進捗が進まない」30分を監視する。
-    # 実プレイ中だけ積算し、状態は runtime 配下の JSON に残すのでラン再起動を跨ぐ。
-    # 個別 try/except は下の trackers ループで行う（他の監視を止めない）。
     state = _read_state(runtime)
     if (not isinstance(state, dict) or state.get('schema') != SCHEMA
             or _identity_key(state.get('identity')) != _identity_key(identity)):
@@ -5235,8 +5246,6 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
             pass    # diagnostics must never stop the audit
 
     trackers = (
-        ('_progress_stall_observe', lambda: _progress_stall_observe(
-            runtime, mem, after, now, on_sealed, run)),
         ('_track_boss', lambda: _track_boss(runtime, state, after, records, now, on_sealed)),
         ('_track_camp', lambda: _track_camp(runtime, state, after, records, now, on_sealed)),
         ('_track_sortie', lambda: _track_sortie(runtime, state, after, records, now, on_sealed)),
