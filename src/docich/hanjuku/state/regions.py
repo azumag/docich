@@ -405,6 +405,9 @@ KEY_OWNERSHIP = {
     'general_list_scan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト走査手順状態
     'general_list_scan_recovery': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト走査証拠による確認回復の記録状態
     'general_select_watch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城将軍一覧の選択予算(論理注文キー別・最大4)
+    # 同じ論理出撃の将軍選択が章内で何度も復活しないための打撃数(最大16キー)。
+    # 選択成功・出撃確定・章替わりで消える。
+    'general_select_strikes': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     'held_phase': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 保留フェーズ記録の自己消去型
     'status_panel_holds': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城メニューのステータスパネル連続保留数
     'hero_broken_sortie_cancel': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 主人公破損出撃キャンセル手順状態

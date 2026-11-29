@@ -2152,6 +2152,12 @@ GENERAL_JUMP_TRIPS_PER_SORTIE = 3      # successes and failures both count
 # and keep only the most recent rows so old steps cannot grow the table.
 GENERAL_JUMP_BUDGET_TTL = 3600
 GENERAL_JUMP_BUDGET_STEPS = 8
+# An absent target walked twice in a row is locked out of the roster jump
+# until it is observed back in a garrison: the 3600-tick absent skip still
+# re-armed the same walk every hour for the whole chapter, while a one-off
+# absence (the general is marching) must keep retrying. Two full rosters
+# without the name is the evidence; a reappearance anywhere unlocks it.
+GENERAL_JUMP_ABSENT_LOCK_STRIKES = 2
 # The per-sortie trip rows are rebuilt when the month advances, but the start
 # order must survive that rebuild: otherwise the first overdue march in the
 # roster takes every 600-tick slot again. Keep one integer tick per live chart
@@ -2169,6 +2175,26 @@ def _global_roster_text(screen):
     if isinstance(reading, dict) and reading.get('menu') == 'global_roster':
         return True
     return sum(1 for x, _y, _w in _options(screen) if x == 168) >= 3
+
+
+def _record_absent_lock(mem, name, strikes):
+    """Emit ``general_jump_absent_locked`` once when a row reaches the lock.
+
+    A locked general cannot start another roster walk, so the strike
+    transition is the only place that can emit it. The ``_records`` buffer is
+    flushed every observation, so a locked row restored from a saved policy is
+    not recorded a second time later.
+    """
+    records = mem.get('_records')
+    if isinstance(records, list):
+        for rec in records:
+            if (isinstance(rec, dict)
+                    and rec.get('decision') == 'general_jump_absent_locked'
+                    and _canonical_general(str(rec.get('target') or '')) == name):
+                return
+    _record(mem, 'general_jump_absent_locked', target=name,
+            observed_metric={'strikes': strikes},
+            reason='将軍一覧を2回歩いても不在だったため、その将軍がどこかの城の在城一覧に現れるまで名簿ジャンプを再開しない')
 
 
 def _end_general_jump(screen, mem, why):
@@ -2194,10 +2220,25 @@ def _end_general_jump(screen, mem, why):
         skips = mem.get('general_jump_skip')
         if not isinstance(skips, dict) or 'general' in skips:
             skips = {}                       # legacy single-slot shape
+        absent = bool(not target_seen
+                      and jump.get('scrolls', 0) >= GENERAL_JUMP_SCROLL_LIMIT)
+        previous = skips.get(target_name)
+        # Only an absence before this walk may raise the strike count: a
+        # seen target (or its successful confirm row) starts a fresh count.
+        # We keep the field on the row we already own; no new memory key.
+        if absent and isinstance(previous, dict) and previous.get('absent'):
+            prior = previous.get('strikes')
+            strikes = prior + 1 if type(prior) is int and prior >= 0 else 1
+        else:
+            strikes = 1 if absent else 0
         skips[target_name] = {'tick': int(mem.get('tick') or 0),
-                              'absent': bool(not target_seen
-                                             and jump.get('scrolls', 0) >= GENERAL_JUMP_SCROLL_LIMIT)}
+                              'absent': absent,
+                              'strikes': strikes}
         mem['general_jump_skip'] = skips
+        if strikes == GENERAL_JUMP_ABSENT_LOCK_STRIKES:
+            # Record only when the row first reaches the lock, not on every
+            # later failure (a locked general cannot start another jump).
+            _record_absent_lock(mem, target_name, strikes)
     _record(mem, 'general_jump_failed', target=jump.get('general'),
             screen=screen.kind,
             observed_metric={'why': why, 'total': jump.get('total'),
@@ -2220,14 +2261,41 @@ def _end_general_jump(screen, mem, why):
     return []
 
 
+def _general_in_garrison(mem, name):
+    """Whether ``name`` is listed in any observed castle garrison.
+
+    A reappearance is the only evidence that unlocks an absent target, so a
+    malformed garrison record must read as "no evidence" instead of raising.
+    """
+    if not name:
+        return False
+    garrison = _world(mem).get('garrison')
+    if not isinstance(garrison, dict):
+        return False
+    for residents in garrison.values():
+        if isinstance(residents, list) and name in residents:
+            return True
+    return False
+
+
 def _general_jump_skip_active(mem, general, tick):
     skips = mem.get('general_jump_skip')
     if not isinstance(skips, dict) or 'general' in skips:
         return False
-    row = skips.get(_canonical_general(general))
+    name = _canonical_general(general)
+    row = skips.get(name)
     if not isinstance(row, dict):
         return False
-    limit = 3600 if row.get('absent') else 200
+    absent = bool(row.get('absent'))
+    if absent and _general_in_garrison(mem, name):
+        # The general is back in a castle roster: drop the absence row so the
+        # normal 600-tick start gap (never a permanent stop) governs again.
+        skips.pop(name, None)
+        return False
+    strikes = row.get('strikes')
+    if absent and type(strikes) is int and strikes >= GENERAL_JUMP_ABSENT_LOCK_STRIKES:
+        return True                       # locked: no time-based re-arm
+    limit = 3600 if absent else 200
     since = row.get('tick')
     return type(since) is int and 0 <= tick - since < limit
 

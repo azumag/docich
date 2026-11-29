@@ -2018,6 +2018,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                  "hanjuku-chart-v1625-bounded-roster-retry",
                  "hanjuku-chart-v1626-card-purchase-path",
                  "hanjuku-chart-v1627-general-loop-diag",
+                 "hanjuku-chart-v1628-general-select-backoff",
                  "hanjuku-chart-v1608-recall-y-recovery",
                  "hanjuku-chart-v1610-general-list-recovery",
                  "hanjuku-chart-v1611-sortie-floor-priority",
@@ -5875,15 +5876,18 @@ def test_hanjuku_selection_policy_is_fixed_shape_and_nameless():
                 'step': 'A:bf8c3dee:Mbe5689', 'obs': 41, 'limit': 40,
                 'roster_size': 2, 'target_slot': 1, 'target_switches': 7,
                 'direction_flips': 6, 'confirm_miss': 3, 'last_action': 'a',
-                'unconfirmed_visits': 4,
+                'unconfirmed_visits': 4, 'visit_sent_a': True,
                 'last_target': 'マスカット', 'last_cursor': 'シナモン',
                 'state': 'exhausted', 'chapter': 6, 'last_tick': 990,
                 'first_tick': 950}},
+        'general_select_strikes': {
+            'A:bf8c3dee:Mbe5689': {'count': 3, 'tick': 700, 'chapter': 6},
+            'A:zzzzzzzz:Mzzzzzzzz': {'count': 1, 'tick': 900, 'chapter': 6}},
         'general_jump': {'general': 'マスカット', 'phase': 'list', 'age': 5,
                          'total': 10, 'scrolls': 20, 'menu_presses': 0},
         'general_jump_skip': {
             'シナモン': {'tick': 900, 'absent': False},
-            'マスカット': {'tick': 0, 'absent': True}},
+            'マスカット': {'tick': 0, 'absent': True, 'strikes': 2}},
         'general_jump_last': {'why': 'select_opens_status', 'tick': 950},
         'general_jump_budget': {'last_start': 800, 'sorties': {
             'A:bf8c3dee:Mbe5689': {'tick0': 1, 'status': 'overdue',
@@ -5904,10 +5908,12 @@ def test_hanjuku_selection_policy_is_fixed_shape_and_nameless():
         'state': 'exhausted', 'obs': 41, 'limit': 40, 'roster_size': 2,
         'target_slot': 1, 'target_switches': 7, 'direction_flips': 6,
         'confirm_without_transition': 3, 'unconfirmed_visits': 4,
+        'strikes_max': 3, 'backoff_active': 1, 'visit_sent_a': True,
         'last_action': 'a', 'age_ticks': 10}
     jump = policy['general_jump']
     assert jump['phase'] == 'list' and jump['skips_active'] == 2
     assert jump['absent_active'] == 1 and jump['budget_spent_sorties'] == 1
+    assert jump['absent_locked'] == 1
     assert jump['last_why'] == 'select_opens_status' and jump['last_age_ticks'] == 50
     assert policy['orders_duplicates'] == {
         'orders_total': 4, 'local_steps': 3, 'duplicated_local_steps': 1,
@@ -5923,8 +5929,13 @@ def test_hanjuku_selection_policy_is_fixed_shape_and_nameless():
     assert set(loop) == {
         'state', 'obs', 'limit', 'roster_size', 'target_slot',
         'target_switches', 'direction_flips', 'confirm_without_transition',
-        'last_action', 'age_ticks', 'unconfirmed_visits'}
-    assert all(type(value) in (int, str, type(None)) for value in loop.values())
+        'last_action', 'age_ticks', 'unconfirmed_visits',
+        'strikes_max', 'backoff_active', 'visit_sent_a'}
+    assert all(type(value) in (int, str, bool, type(None)) for value in loop.values())
+    assert type(loop['strikes_max']) is int
+    assert type(loop['backoff_active']) is int
+    assert type(loop['visit_sent_a']) is bool
+    assert type(jump['absent_locked']) is int
 
 
 def test_hanjuku_selection_policy_malformed_values_collapse_to_fixed_tokens():
@@ -5936,8 +5947,13 @@ def test_hanjuku_selection_policy_malformed_values_collapse_to_fixed_tokens():
             'target_switches': 10 ** 9, 'direction_flips': 'x',
             'confirm_miss': -2, 'unconfirmed_visits': 10 ** 9,
             'last_action': '自由文', 'state': 'PRIVATE',
+            'visit_sent_a': 'yes',
             'last_tick': 90}},
-        'general_jump_skip': {'秘密': {'tick': 'yesterday', 'absent': True}},
+        'general_select_strikes': {
+            '秘密': {'count': '2', 'tick': 'yesterday'},
+            'k2': {'count': 10 ** 9, 'tick': 0}},
+        'general_jump_skip': {'秘密': {'tick': 'yesterday', 'absent': True,
+                                      'strikes': '2'}},
         'general_jump_last': {'why': '自由文', 'tick': 'yesterday'},
         'orders': {'A:秘密': 'pending'},
     }, plan_repeats={'top_signature': {'screen_kind': 'PRIVATE',
@@ -5950,11 +5966,46 @@ def test_hanjuku_selection_policy_malformed_values_collapse_to_fixed_tokens():
     assert policy['selection_loop']['obs'] is None
     assert policy['selection_loop']['roster_size'] is None
     assert policy['selection_loop']['unconfirmed_visits'] is None
+    assert policy['selection_loop']['visit_sent_a'] is False
+    # A malformed count is ignored but the bounded 10**9 count stays capped.
+    assert policy['selection_loop']['strikes_max'] == 64
+    assert policy['selection_loop']['backoff_active'] == 1
     assert policy['general_jump']['last_why'] == 'other'
+    assert policy['general_jump']['absent_locked'] == 0
     assert policy['plan_repeats']['top_signature']['screen_kind'] == 'other'
     assert policy['plan_repeats']['top_signature']['buttons'] == ['other', 'a']
     assert policy['plan_repeats']['trailing_repeat']['period'] is None
     assert 'PRIVATE' not in json.dumps(policy) and '秘密' not in json.dumps(policy)
+
+
+def test_hanjuku_selection_strike_and_jump_lock_fields_are_bounded():
+    module = load_collector()
+    mem = {
+        'tick': 1000,
+        'general_select_watch': {'x': {
+            'last_tick': 999, 'last_action': 'a', 'state': 'watching',
+            'visit_sent_a': True}},
+        'general_select_strikes': {
+            f'k{i}': {'count': 10 ** 9 if i == 0 else 2,
+                      'tick': 990, 'chapter': 6}
+            for i in range(64)},
+        'general_jump_skip': {
+            f'g{i}': {'tick': 0, 'absent': True, 'strikes': 2}
+            for i in range(64)},
+    }
+    policy = module._compact_hanjuku_policy(mem)
+    loop = policy['selection_loop']
+    assert loop['strikes_max'] == 64
+    assert loop['backoff_active'] == 16
+    assert loop['visit_sent_a'] is True
+    assert policy['general_jump']['absent_locked'] == 64
+    # A bot without the new counters reports bounded defaults, not None.
+    empty = module._compact_hanjuku_policy(
+        {'tick': 10, 'general_select_watch': {'x': {'last_tick': 9}}})
+    assert empty['selection_loop']['strikes_max'] == 0
+    assert empty['selection_loop']['backoff_active'] == 0
+    assert empty['selection_loop']['visit_sent_a'] is False
+    assert empty['general_jump']['absent_locked'] == 0
 
 
 def test_hanjuku_selection_policy_stays_under_the_soft_budget_and_survives_it():
@@ -6031,6 +6082,58 @@ def test_hanjuku_decision_buttons_skip_release_waits_and_stay_bounded():
         [{'type': 'pad', 'buttons': ['down', 'down', 'down', 'down']},
          {'type': 'wait', 'ms': 60},
          {'type': 'pad', 'buttons': ['a', 'a', 'a', 'a']}]) is not None
+    # Extra release waits keep the reviewed pad actions readable.
+    assert module._hanjuku_decision_buttons_skipping_wait([
+        {'type': 'pad', 'buttons': ['a']},
+        {'type': 'wait', 'ms': 60},
+        {'type': 'pad', 'buttons': ['down']},
+        {'type': 'wait', 'ms': 60},
+        {'type': 'pad', 'buttons': ['down']},
+        {'type': 'wait', 'ms': 60},
+        {'type': 'pad', 'buttons': ['a']}]) == ['a', 'down', 'down', 'a']
+    assert module._hanjuku_decision_plan_shape([
+        {'type': 'pad', 'buttons': ['a']},
+        {'type': 'wait', 'ms': 60},
+        {'type': 'pad', 'buttons': ['a']}]) == (['a', 'a'], True)
+
+
+def test_hanjuku_decision_wait_plans_keep_a_distinct_signature(tmp_path):
+    module = load_collector()
+    identity = {'game': 'hanjuku-hero', 'runtime_id': 'g1-abcdef12',
+                'generation': 3, 'lease_id': 'lease-1'}
+    runtime = tmp_path / 'runtimes' / identity['runtime_id']
+    runtime.mkdir(parents=True)
+    (tmp_path / 'game_switch.json').write_text(
+        json.dumps({'phase': 'ready', 'active': identity}))
+    (runtime / 'hanjuku_run.json').write_text(
+        json.dumps({**identity, 'playing': True}))
+    rows = []
+    for at, waited in ((96, False), (97, True), (98, False), (99, True)):
+        actions = [{'type': 'pad', 'buttons': ['a']}]
+        if waited:
+            actions += [{'type': 'wait', 'ms': 60},
+                        {'type': 'pad', 'buttons': ['a']}]
+        rows.append({'schema': 1, 'event': 'action_plan', 'at': at,
+                     'screen_kind': 'general_list', **identity,
+                     'planned_actions': actions})
+    (runtime / 'hanjuku_decisions.jsonl').write_text(
+        '\n'.join(json.dumps(row) for row in rows) + '\n')
+    output = module._collect_hanjuku_decision_plans(tmp_path, 100)
+    assert output['distinct_signatures'] == 2
+    assert output['trailing_repeat']['period'] == 2
+    signatures = output['trailing_repeat']['signatures']
+    assert {'screen_kind': 'general_list', 'buttons': ['a', 'a'],
+            'with_wait': True} in signatures
+    assert {'screen_kind': 'general_list', 'buttons': ['a']} in signatures
+    # 16 raw actions are readable when only 4 are pad actions; 17 are not.
+    assert module._hanjuku_decision_plan_shape(
+        [{'type': 'pad', 'buttons': ['a']}] * 4
+        + [{'type': 'wait', 'ms': 60}] * 12) == (['a'] * 4, True)
+    assert module._hanjuku_decision_plan_shape(
+        [{'type': 'pad', 'buttons': ['a']}] * 4
+        + [{'type': 'wait', 'ms': 60}] * 13) is None
+    assert module._hanjuku_decision_plan_shape(
+        [{'type': 'pad', 'buttons': ['a']}] * 5) is None
 
 
 def test_hanjuku_decision_rows_carry_planned_buttons(tmp_path):
