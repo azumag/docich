@@ -8312,7 +8312,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1639-soldier-wait-plan",
             "hanjuku-chart-v1634-broken-egg-not-loss",
             "hanjuku-chart-v1633-empty-card-select-zero-stock",
-            "hanjuku-chart-v1637-chikujou-sortie-deferred",
+            "hanjuku-chart-v1645-chikujou-sortie-deferred",
             "hanjuku-chart-v1621-boss-entry-seed-survival",
             "hanjuku-chart-v1622-recall-dispatch-owner",
             "hanjuku-chart-v1623-recall-y-jump-no-resend",
