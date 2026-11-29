@@ -173,8 +173,8 @@ class HanjukuRefillSummaryTests(unittest.TestCase):
                                'observed_chapter': 2, 'observed_tick': 95, 'broken': False}}}
         cases = [dict(recruit_roster=receipt), dict(roster_survey=survey),
                  dict(roster_survey=survey, tick=1000),
-                 dict(roster_survey=survey, house={'roster_started': 99}),
-                 dict(roster_survey=survey, house={'roster_started': 99}, recruit_roster=receipt)]
+                 dict(roster_survey=survey, flow={'house': {'roster_started': 99}}),
+                 dict(roster_survey=survey, flow={'house': {'roster_started': 99}}, recruit_roster=receipt)]
         for field, value in (('schema', 2), ('scope', [2, '3-2']),
                              ('identity', {**OWNER, 'generation': 888}),
                              ('statuses', {}), ('dirty', {'PRIVATE-other': []}),
