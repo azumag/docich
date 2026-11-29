@@ -529,6 +529,17 @@ def test_camp_terminal_decisions_are_classified():
         metric={'stage': 'menu', 'steps': 91}))
     assert failed['kind'] == 'camp_recall_failed'
     assert failed['reason_code'] == 'camp_recall_limit'
+    redirect = audit._camp_event(_camp_record(
+        'camp_boss_redirect_aborted', event='boss_jump_failed',
+        reason='ボスのセルへマーカーを合わせられないため再出撃を取り消す',
+        metric={'camp': [60, 60], 'target_cell': [70, 70], 'camp_world': [500, 500],
+                'boss_cell': [500, 300], 'castle': 'ボス', 'stage': 'dest', 'steps': 1,
+                'screen_kind': 'map_target',
+                'y_jump': {'attempt': 2, 'active': False, 'seen': None,
+                           'moves': 0, 'wait': 0, 'age': 1, 'last_result': 'view_closed'}}))
+    assert redirect['reason_code'] == 'camp_boss_redirect'
+    assert redirect['camp_world'] == [500, 500] and redirect['boss_cell'] == [500, 300]
+    assert redirect['y_jump']['attempt'] == 2 and redirect['y_jump']['last_result'] == 'view_closed'
     cancelled = audit._camp_event(_camp_record(
         'camp_recall_skipped', reason='可視範囲に自軍城の屋根がなく帰還先を選べない'))
     assert cancelled['kind'] == 'camp_recall_cancelled'
@@ -798,6 +809,31 @@ def test_exhausted_battle_retry_stays_high_even_if_month_launched(runtime_dir):
     record = audit.load_incidents(runtime_dir)[0]
     assert record['confidence'] == 'high'
     assert record['confidence_reasons'] == []
+
+
+def test_retry_exhausted_identity_is_backfilled_from_launched_order(runtime_dir):
+    step = 'A:3d1e5d29:Mc7fc03'
+    value = state(11, '15-10', 0, launches=2)
+    value['policy']['plan']['chart_plan'] = {
+        'request_id': '53c04353b1719ad7',
+        'orders': [{'step': 'A:53c04353:M9ba530', 'purpose': 'attack',
+                    'general': '別将', 'source': '別城', 'target': '別目標'}],
+    }
+    value['policy']['world']['launched_orders'] = {step: {
+        'general': 'フェデリーニ', 'source': 'タタール', 'target': 'クラボニア',
+        'purpose': 'attack'}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_sortie_record('situation_held', step=step,
+                                  variant='attack_retry_exhausted')],
+                  now=1000)
+    record = audit.load_incidents(runtime_dir)[0]
+    event = record['sortie_event']
+    assert event['step'] == step
+    assert event['general'] == 'フェデリーニ'
+    assert event['source'] == 'タタール'
+    assert event['target'] == 'クラボニア'
+    assert event['purpose'] == 'attack'
+    assert (event['general'], event['target']) != (None, None)
 
 
 def test_other_order_failure_stays_high_even_if_month_launched(runtime_dir):
@@ -1190,6 +1226,376 @@ def test_battle_resource_repeat_is_cooled_down(runtime_dir):
     assert len(audit.load_incidents(runtime_dir)) == 2
 
 
+def _boss_entry(general, *, at=1000.0, castle='ボス'):
+    return {'decision': 'attack_observed', 'general': general, 'castle': castle,
+            'chart_step': 'A:1:boss', 'at': at,
+            'observed_metric': {'general': general,
+                                'message': f'{general}しょうぐんがボスじょうにせめこんだ!!'},
+            'reason': '実測済みのボス城突入文と出撃将軍が一致'}
+
+
+def _boss_kinds(runtime_dir):
+    return [r['kind'] for r in audit.load_incidents(runtime_dir)
+            if r.get('kind') == 'boss_entry_eggs_unused']
+
+
+def test_boss_entry_with_eggs_and_no_summon_decision_is_recorded(runtime_dir):
+    # g1373 2026-11-29 アテナ: スーパーエッグ4個でボスへ突入したが battle_start /
+    # battle_result が一件も出ず、卵使用の決定もないまま終わった。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    seen = []
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')],
+                  now=1000, on_sealed=seen.append)
+    assert _boss_kinds(runtime_dir) == []
+    value['policy']['tick'] = 20
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1,
+                  on_sealed=seen.append)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    record = records[0]
+    assert record['auto_file'] is True
+    event = record['battle_event']
+    assert (event['general'], event['egg_uses'], event['egg_source']) == (
+        'アテナ', 4, 'egg_uses_ledger')
+    assert event['ally_hp'] is None and event['outcome'] == 'ended_unobserved'
+    title = audit._issue_title(record)
+    assert 'ボス戦で卵を使わず終了' in title and 'アテナ' in title
+    assert '敗北' not in title
+    assert '勝敗は未観測' in audit.render(record)
+
+
+def test_boss_entry_reads_eggs_from_status_when_the_ledger_lost_them(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    value['policy']['post_month_status_last'] = {'statuses': {
+        'アテナ': {'egg': 'スーパーエッグ', 'uses': 4, 'broken': False}}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS)
+    record = [r for r in audit.load_incidents(runtime_dir)
+              if r.get('kind') == 'boss_entry_eggs_unused'][0]
+    assert record['battle_event']['egg_source'] == 'post_month_status_last'
+
+
+def test_boss_entry_without_measured_eggs_is_not_recorded(runtime_dir):
+    # ピスタチオ / マンゴスチン: egg None と灰色の卵行。卵なしを「使わなかった」と
+    # 数えない。台帳にもステータスにも卵がない将軍も同じ。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    value['policy']['post_month_status_last'] = {'statuses': {
+        'ピスタチオ': {'egg': None, 'uses': None, 'broken': False}}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('ピスタチオ'), _boss_entry('マンゴスチン', at=1001.0)], now=1001)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_with_a_summon_decision_is_not_recorded(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    use = {'decision': 'egg_choice_select', 'at': 1030.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_non_boss_castle_and_cleared_boss_are_ignored(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    cleared = {'decision': 'victory_menu_advance', 'at': 1100.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ', castle='カルーン')], now=1001)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ', at=1002.0), cleared], now=1101)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_inside_the_window_waits_and_a_new_entry_closes_the_old_one(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4, 'リーキ': 4}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS - 10)
+    assert _boss_kinds(runtime_dir) == []
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('リーキ', at=1300.0)], now=1300)
+    assert _boss_kinds(runtime_dir) == ['boss_entry_eggs_unused']
+    assert audit.load_incidents(runtime_dir)[0]['battle_event']['general'] == 'アテナ'
+
+
+def _confirmed_card_boss_state(value, cards=('クースカン',)):
+    value['policy']['world']['launched_orders']['A:1:boss'] = {
+        'general': 'アテナ',
+        'departure_binding': {'general': 'アテナ', 'cards': list(cards)}}
+    return value
+
+
+def test_boss_entry_with_confirmed_carried_card_and_no_use_is_recorded(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    event = records[0]['battle_event']
+    assert event['resources'] == ['card']
+    assert event['confirmed_cards'] == ['クースカン']
+    assert event['cards_remaining'] == ['クースカン']
+
+
+def test_boss_entry_confirmed_card_use_closes_the_card_window(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    use = {'decision': 'battle_card', 'at': 1030.0, 'observed_metric': {'card': 'クースカン'}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ'), use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_egg_use_does_not_close_a_confirmed_card_window(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    egg_use = {'decision': 'egg_choice_select', 'at': 1030.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ'), egg_use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['resources'] == ['card']
+
+
+
+def test_boss_entry_without_chart_step_does_not_infer_cards_from_other_sorties(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    entry = _boss_entry('アテナ')
+    entry['chart_step'] = None
+    audit.observe(runtime_dir, audit.capture(value), value, [entry], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    assert _boss_kinds(runtime_dir) == []
+
+
+_A = [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
+
+
+def _blind_state(kind, phase, tick=10):
+    value = state(5, '3-4', tick)
+    value['screen_kind'] = kind
+    value['phase'] = phase
+    return value
+
+
+def _blind_kinds(runtime_dir):
+    return [r['kind'] for r in audit.load_incidents(runtime_dir)
+            if r.get('kind') == 'blind_a_streak']
+
+
+def _press(runtime_dir, kind, phase, count, *, start=1000.0, actions=_A, step=2.0):
+    for index in range(count):
+        value = _blind_state(kind, phase, 10 + index)
+        audit.observe(runtime_dir, audit.capture(value), value, [],
+                      now=start + index * step, actions=actions)
+
+
+def test_blind_a_streak_outside_dialogue_phases_is_recorded(runtime_dir):
+    # g1373: unknown/text でAを送った約1,060件はほぼ全て会話・イベント系 phase。
+    # それ以外の phase で盲目のAが続いたときだけ起票する。
+    seen = []
+    for index in range(audit.BLIND_A_THRESHOLD):
+        value = _blind_state('unknown', 'field_menu', 10 + index)
+        audit.observe(runtime_dir, audit.capture(value), value, [],
+                      now=1000.0 + index * 2, actions=_A, on_sealed=seen.append)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'blind_a_streak']
+    assert len(records) == 1 and len(seen) == 1
+    record = records[0]
+    assert record['auto_file'] is True
+    event = record['battle_event']
+    assert (event['phase'], event['screen_kind'], event['a_presses']) == (
+        'field_menu', 'unknown', audit.BLIND_A_THRESHOLD)
+    title = audit._issue_title(record)
+    assert '読めない画面でAを連打' in title and 'field_menu' in title
+    assert '画面の種類は未特定' in audit.render(record)
+
+
+def test_blind_a_streak_ignores_dialogue_like_phases(runtime_dir):
+    for phase in ('dialogue', 'event', 'concert', 'shop', 'month_menu', 'transition'):
+        _press(runtime_dir, 'text', phase, audit.BLIND_A_THRESHOLD + 10)
+    assert _blind_kinds(runtime_dir) == []
+
+
+def test_blind_a_streak_battle_phase_uses_the_lower_threshold(runtime_dir):
+    _press(runtime_dir, 'text', 'battle_intro', audit.BLIND_A_BATTLE_THRESHOLD - 1)
+    assert _blind_kinds(runtime_dir) == []
+    _press(runtime_dir, 'text', 'battle_intro', audit.BLIND_A_BATTLE_THRESHOLD)
+    assert _blind_kinds(runtime_dir) == ['blind_a_streak']
+
+
+def test_blind_a_streak_is_broken_by_a_readable_screen_or_other_buttons(runtime_dir):
+    half = audit.BLIND_A_THRESHOLD - 1
+    _press(runtime_dir, 'unknown', 'field_menu', half, start=1000.0)
+    value = _blind_state('castle_menu', 'field_menu', 50)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1020.0, actions=_A)
+    _press(runtime_dir, 'unknown', 'field_menu', half, start=1030.0)
+    _press(runtime_dir, 'unknown', 'field_menu', 1, start=1050.0,
+           actions=[{'type': 'pad', 'buttons': ['b'], 'hold_ms': 100}])
+    _press(runtime_dir, 'unknown', 'field_menu', half, start=1060.0)
+    assert _blind_kinds(runtime_dir) == []
+
+
+def test_blind_a_streak_held_observations_keep_the_streak_but_do_not_count(runtime_dir):
+    half = audit.BLIND_A_THRESHOLD - 1
+    _press(runtime_dir, 'unknown', 'field_menu', half, start=1000.0)
+    _press(runtime_dir, 'unknown', 'field_menu', 3, start=1012.0, actions=[])
+    assert _blind_kinds(runtime_dir) == []
+    _press(runtime_dir, 'unknown', 'field_menu', 1, start=1020.0)
+    assert _blind_kinds(runtime_dir) == ['blind_a_streak']
+
+
+def test_blind_a_streak_without_actions_is_not_evaluated_and_is_cooled_down(runtime_dir):
+    _press(runtime_dir, 'unknown', 'field_menu', audit.BLIND_A_THRESHOLD + 5, actions=None)
+    assert _blind_kinds(runtime_dir) == []
+    _press(runtime_dir, 'unknown', 'field_menu', audit.BLIND_A_THRESHOLD, start=1000.0)
+    _press(runtime_dir, 'unknown', 'field_menu', audit.BLIND_A_THRESHOLD, start=1200.0)
+    assert _blind_kinds(runtime_dir) == ['blind_a_streak']
+
+
+def test_blind_a_in_boss_window_counts_across_flipping_dialogue_phases(runtime_dir):
+    # g1373 ブカティーニ: 卵4個でボス突入後、phase が dialogue / field / transition を
+    # 行き来する text/unknown 画面へ A を52回。phase 単位の連続では積み上がらなかった。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    seen = []
+    a = [{'type': 'pad', 'buttons': ['a']}]
+    phases = ['dialogue', 'field', 'transition', 'dialogue']
+    value['screen_kind'] = 'text'
+    value['phase'] = 'dialogue'
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('ブカティーニ')],
+                  now=1000, actions=a, on_sealed=seen.append)
+    for i in range(1, audit.BLIND_A_BOSS_THRESHOLD - 1):
+        value['phase'] = phases[i % len(phases)]
+        value['screen_kind'] = 'text' if i % 3 else 'unknown'
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1000 + i * 1.5,
+                      actions=a if i % 7 else [], on_sealed=seen.append)
+    assert _blind_kinds(runtime_dir) == []
+    for i in range(audit.BLIND_A_BOSS_THRESHOLD, audit.BLIND_A_BOSS_THRESHOLD + 12):
+        value['phase'] = phases[i % len(phases)]
+        value['screen_kind'] = 'text'
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1000 + i * 1.5,
+                      actions=a, on_sealed=seen.append)
+    records = [r for r in audit.load_incidents(runtime_dir) if r.get('kind') == 'blind_a_streak']
+    assert len(records) == 1
+    event = records[0]['battle_event']
+    assert event['phase'] == audit.BLIND_A_BOSS_WINDOW
+    assert event['a_presses'] >= audit.BLIND_A_BOSS_THRESHOLD
+
+
+def test_blind_a_boss_window_ends_when_an_egg_decision_closes_it(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    a = [{'type': 'pad', 'buttons': ['a']}]
+    value['screen_kind'] = 'text'
+    value['phase'] = 'dialogue'
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('ブカティーニ')],
+                  now=1000, actions=a)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [{'decision': sorted(audit.BOSS_ENTRY_EGG_USE_DECISIONS)[0], 'at': 1001}],
+                  now=1001, actions=a)
+    for i in range(2, audit.BLIND_A_BOSS_THRESHOLD + 6):
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1000 + i, actions=a)
+    assert _blind_kinds(runtime_dir) == []
+
+
+class _DiagFrame:
+    def __init__(self, tag=b'x'):
+        self.tag = tag
+
+    def png_bytes(self):
+        return b'\x89PNG-' + self.tag
+
+
+def _diag_names(runtime_dir):
+    directory = runtime_dir / audit.DIAG_FRAME_DIR
+    return sorted(p.name for p in directory.iterdir()) if directory.is_dir() else []
+
+
+def test_diag_frames_are_kept_only_for_unreadable_screens_in_a_boss_window(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    value['screen_kind'] = 'text'
+    # no boss window and no A streak yet (a held observation): nothing is kept
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=900,
+                  actions=[], frame=_DiagFrame())
+    assert _diag_names(runtime_dir) == []
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('ブカティーニ')],
+                  now=1000, actions=[{'type': 'pad', 'buttons': ['a']}], frame=_DiagFrame())
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1001.5, actions=[],
+                  frame=_DiagFrame(b'y'))
+    value['screen_kind'] = 'egg_battle_menu'      # readable: the bot already keeps it
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1003,
+                  actions=[{'type': 'pad', 'buttons': ['a']}], frame=_DiagFrame())
+    assert _diag_names(runtime_dir) == [f'{1000000:013d}-text-a.png',
+                                        f'{1001500:013d}-text-hold.png']
+
+
+def test_diag_frames_are_bounded(runtime_dir, monkeypatch):
+    monkeypatch.setattr(audit, 'DIAG_FRAME_KEEP', 5)
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    value['screen_kind'] = 'unknown'
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')],
+                  now=1000, actions=[], frame=_DiagFrame())
+    for i in range(1, 12):
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1000 + i,
+                      actions=[], frame=_DiagFrame())
+    assert len(_diag_names(runtime_dir)) == 5
+
+
+def test_boss_entry_incident_preserves_the_fight_frames_and_says_where(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'ブカティーニ': 4}
+    value['screen_kind'] = 'text'
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('ブカティーニ')],
+                  now=1000, actions=[{'type': 'pad', 'buttons': ['a']}], frame=_DiagFrame())
+    for i in range(1, 4):
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1000 + i * 2,
+                      actions=[{'type': 'pad', 'buttons': ['a']}], frame=_DiagFrame())
+    value['policy']['tick'] = 20
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1, actions=[])
+    record = [r for r in audit.load_incidents(runtime_dir)
+              if r.get('kind') == 'boss_entry_eggs_unused'][0]
+    diag = record['evidence']['diag_frames']
+    assert diag['count'] == 4 and diag['dir'].startswith(audit.DIAG_PRESERVE_DIR + '/')
+    saved = sorted(p.name for p in (runtime_dir / diag['dir']).iterdir())
+    assert len(saved) == 4 and saved[0] == diag['first']
+    body = audit.render(record)
+    assert diag['dir'] in body and '診断フレーム' in body
+
+
+def test_incident_without_kept_frames_says_so(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    value['policy']['tick'] = 20
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    record = [r for r in audit.load_incidents(runtime_dir)
+              if r.get('kind') == 'boss_entry_eggs_unused'][0]
+    assert record['evidence']['diag_frames'] is None
+    assert '保存なし' in audit.render(record)
+
+
 def _camp_state(month, start, tick, *, general='カシュー', first_tick=None):
     value = state(10, month, tick)
     mem = value['policy']
@@ -1300,6 +1706,51 @@ def test_chikujou_month_end_with_resources_is_recorded(runtime_dir):
     assert '### 築城' in audit.render(record)
     assert len(seen) == 1
 
+
+def test_chikujou_same_month_maxed_evidence_survives_the_history_filter(runtime_dir):
+    value = _chikujou_state()
+    mem = value['policy']
+    home = chart.home_castle(10)
+    other = mem['captured'][0]
+    third = next(c for c in chart.CASTLE_NAMES[10] if c not in (home, other))
+    mem['captured'].append(third)
+    mem['world']['garrison'][third] = ['C']
+    mem['general_statuses']['statuses'][third] = {'location': 'castle', 'castle': third}
+    note(runtime_dir, 999, decision='chikujou_max_level_seen', month='1-1',
+         observed_metric={'castles': [other], 'level': 5},
+         reason='実一覧でレベル5を確認した城は当月の選択を省く')
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [{'decision': 'month_done', 'month': '1-1',
+                    'reason': '月一の購入を終了', 'at': 1000}],
+                  now=1000)
+    record = audit.load_incidents(runtime_dir)[0]
+    event = record['chikujou_event']
+    assert event['maxed'] == [other]
+    assert other not in event['candidates']
+    assert third in event['staffed_candidates']
+
+
+def test_chikujou_month_end_renders_last_held_visible_rows(runtime_dir):
+    value = _chikujou_state()
+    note(runtime_dir, 999, decision='chikujou_held', month='1-1',
+         deviation_reason='castle_scan_exhausted',
+         observed_metric={'visible': ['アトランチス', 'ファルゲ', 'リグア', 'アルマムーン'],
+                          'scrolls': 9, 'stalled': 3},
+         reason='築城一覧を往復しても候補行を確認できないためBで戻る')
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [{'decision': 'month_done', 'month': '1-1',
+                    'reason': '月一の購入を終了', 'at': 1000}],
+                  now=1000)
+    record = audit.load_incidents(runtime_dir)[0]
+    diagnostic = record['chikujou_event']['terminal_diagnostic']
+    assert diagnostic['deviation_reason'] == 'castle_scan_exhausted'
+    assert diagnostic['visible'] == ['アトランチス', 'ファルゲ', 'リグア', 'アルマムーン']
+    assert diagnostic['scrolls'] == 9
+    assert diagnostic['stalled'] == 3
+    rendered = audit.render(record)
+    assert '最終保留理由: castle_scan_exhausted' in rendered
+    assert 'ファルゲ' in rendered
+    assert 'scrolls: 9 / stalled: 3' in rendered
 
 
 def test_chikujou_month_end_uses_live_policy_gold_over_stale_outer_gold(runtime_dir):
@@ -1645,6 +2096,34 @@ def test_chikujou_month_end_with_unreadable_menu_row_is_medium_confidence(runtim
     assert record['confidence_reasons'] == ['chikujou_menu_unreadable']
     assert record['chikujou_menu_unreadable'] is True
     assert '築城行の読取り: 不可' in audit.render(record)
+
+def test_chikujou_month_end_after_unread_affordability_is_medium_confidence(runtime_dir):
+    """docich#5186: a terminal unknown gold/reserve read is named, not high confidence."""
+    value = _chikujou_state()
+    note(runtime_dir, 999, 'chikujou_affordability_unverified', month='1-1',
+         chapter=10, observed_metric={'skipped': True, 'waits': 4,
+                                      'gold_readable': False, 'reserve_readable': False})
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [{'decision': 'month_done', 'month': '1-1',
+                    'reason': '月一の購入を終了', 'at': 1000}], now=1000)
+    record = audit.load_incidents(runtime_dir)[0]
+    assert record['confidence'] == 'medium'
+    assert record['confidence_reasons'] == ['chikujou_affordability_unverified']
+    assert record['chikujou_affordability_unverified'] is True
+    assert '築城資金の確認: 未完了' in audit.render(record)
+    assert '資金確認未完了' in audit.render_comment(record)
+
+
+def test_chikujou_affordability_wait_without_terminal_skip_stays_high(runtime_dir):
+    value = _chikujou_state()
+    note(runtime_dir, 999, 'chikujou_affordability_wait', month='1-1',
+         chapter=10, observed_metric={'waits': 1, 'skipped': False})
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [{'decision': 'month_done', 'month': '1-1',
+                    'reason': '月一の購入を終了', 'at': 1000}], now=1000)
+    record = audit.load_incidents(runtime_dir)[0]
+    assert record['confidence'] == 'high'
+    assert record['chikujou_affordability_unverified'] is False
 
 
 def test_chikujou_cost_decline_in_prior_observation_suppresses_alarm(runtime_dir):
@@ -2332,8 +2811,10 @@ def test_render_puts_the_noise_note_before_the_table(runtime_dir):
 def test_render_contains_markers_and_evidence(runtime_dir):
     record = sealed_zero(runtime_dir)
     text = audit.render(record)
+    key = audit._month_key(record)
     assert 'hanjuku-month-audit fingerprint=' in text
     assert f'occurrence={record["incident_id"]}' in text
+    assert f'hanjuku-month-audit key={key[0]}/{key[1]}/{key[2]}' in text
     assert audit.TITLE_PREFIX in text
     assert '月内の決定' in text
     assert record['incident_id'] in text
@@ -2349,8 +2830,10 @@ def test_issue_title_uses_the_primary_signal():
 def test_render_comment_is_compact(runtime_dir):
     record = sealed_zero(runtime_dir)
     text = audit.render_comment(record)
+    key = audit._month_key(record)
     assert '### 再発' in text
     assert f'occurrence={record["incident_id"]}' in text
+    assert f'hanjuku-month-audit key={key[0]}/{key[1]}/{key[2]}' in text
     assert len(text) < 4000
 
 
@@ -2371,7 +2854,15 @@ class FakeGh:
         if args[:2] == ['auth', 'status']:
             return 0, '', ''
         if args[:2] == ['issue', 'list']:
-            return 0, json.dumps(self.issues), ''
+            state = args[args.index('--state') + 1] if '--state' in args else 'open'
+            issues = list(self.issues)
+            if state != 'all':
+                issues = [issue for issue in issues
+                          if str(issue.get('state') or 'open').lower() == state]
+            if '--search' in args:
+                query = args[args.index('--search') + 1]
+                issues = [issue for issue in issues if query in (issue.get('body') or '')]
+            return 0, json.dumps(issues), ''
         if args[:2] == ['issue', 'view']:
             return 0, json.dumps({'comments': self.comments}), ''
         if args[:2] == ['issue', 'create']:
@@ -2412,6 +2903,82 @@ def test_file_does_not_repeat_the_same_occurrence(runtime_dir):
     gh = FakeGh(issues=[issue], comments=comments)
     result = audit.file_issue(runtime_dir, gh=gh, scanner=lambda path: True, now=time.time())
     assert result['status'] == 'already_commented'
+
+
+def test_file_suppresses_same_month_key_in_a_closed_issue(runtime_dir):
+    record = sealed_zero(runtime_dir)
+    key = audit._month_key(record)
+    issue = {'number': 12, 'state': 'CLOSED', 'body': audit.render(record)}
+    gh = FakeGh(issues=[issue])
+    result = audit.file_issue(runtime_dir, gh=gh, scanner=lambda path: True, now=time.time())
+    assert result['status'] == 'duplicate_month'
+    assert result['issue'] == 12
+    assert result['month'] == key[1]
+    assert result['first_tick'] == key[2]
+    assert not any(call[:2] == ['issue', 'create'] for call in gh.calls)
+    assert not any(call[:2] == ['issue', 'comment'] for call in gh.calls)
+    searches = [call for call in gh.calls
+                if call[:2] == ['issue', 'list'] and '--search' in call]
+    assert len(searches) == 1
+    assert 'all' in searches[0]
+    assert record['fingerprint'] in searches[0]
+
+
+def test_file_suppresses_same_month_key_in_legacy_issue_json(runtime_dir):
+    record = sealed_zero(runtime_dir)
+    body = '\n'.join(line for line in audit.render(record).splitlines()
+                     if 'hanjuku-month-audit key=' not in line)
+    assert 'hanjuku-month-audit key=' not in body
+    issue = {'number': 13, 'state': 'CLOSED', 'body': body}
+    gh = FakeGh(issues=[issue])
+    result = audit.file_issue(runtime_dir, gh=gh, scanner=lambda path: True, now=time.time())
+    assert result['status'] == 'duplicate_month'
+    assert result['issue'] == 13
+    assert not any(call[:2] == ['issue', 'create'] for call in gh.calls)
+
+
+def test_file_still_comments_on_open_issue_with_same_month_key(runtime_dir):
+    record = sealed_zero(runtime_dir)
+    key = audit._month_key(record)
+    body = '\n'.join([
+        f"<!-- hanjuku-month-audit fingerprint={record['fingerprint']} -->",
+        audit._month_key_marker(key),
+    ])
+    gh = FakeGh(issues=[{'number': 7, 'state': 'OPEN', 'body': body}], comments=[])
+    result = audit.file_issue(runtime_dir, gh=gh, scanner=lambda path: True, now=time.time())
+    assert result['status'] == 'commented'
+    assert result['issue'] == 7
+    assert '### 再発' in gh.comment_body
+
+
+def test_file_does_not_suppress_a_different_first_tick(runtime_dir):
+    record = sealed_zero(runtime_dir)
+    other = json.loads(json.dumps(record))
+    other['month_summary']['first_tick'] += 1
+    issue = {'number': 14, 'state': 'CLOSED', 'body': audit.render(other)}
+    gh = FakeGh(issues=[issue])
+    result = audit.file_issue(runtime_dir, gh=gh, scanner=lambda path: True, now=time.time())
+    assert result['status'] == 'created'
+
+
+def test_file_does_not_suppress_a_different_month(runtime_dir):
+    record = sealed_zero(runtime_dir)
+    other = json.loads(json.dumps(record))
+    other['month'] = '1-3'
+    other['month_summary']['month'] = '1-3'
+    issue = {'number': 15, 'state': 'CLOSED', 'body': audit.render(other)}
+    gh = FakeGh(issues=[issue])
+    result = audit.file_issue(runtime_dir, gh=gh, scanner=lambda path: True, now=time.time())
+    assert result['status'] == 'created'
+
+
+def test_month_key_match_requires_the_same_fingerprint(runtime_dir):
+    record = sealed_zero(runtime_dir)
+    other = json.loads(json.dumps(record))
+    other['fingerprint'] = '0' * len(record['fingerprint'])
+    if other['fingerprint'] == record['fingerprint']:
+        other['fingerprint'] = '1' * len(record['fingerprint'])
+    assert not audit._body_has_month_key(audit.render(other), audit._month_key(record))
 
 
 def test_file_respects_comment_cooldown(runtime_dir):
@@ -2563,6 +3130,35 @@ def test_card_miss_decision_seals_an_auto_file_incident(runtime_dir):
                 'summon_card_exhausted_tick': 900,
                 'card_flow': {'card': 'ミックミー', 'stage': 'announce',
                               'selection_planned': True},
+                'outcome': 'loss',
+                'ally_hp_at_open': 70, 'enemy_hp_at_open': 80,
+                'ally_hp_at_end': 0, 'enemy_hp_at_end': 30,
+                'start_ally_hp': 90, 'start_enemy_hp': 90,
+                'card_opened': True, 'card_open_card': 'ノリウツール',
+                'card_open_stage': 'list', 'card_open_source': 'summon_menu',
+                'critical_survival': {
+                    'needed': True, 'needed_now': False, 'needed_observed': True,
+                    'ally_critical_hp': False, 'enemy_summon': True, 'boss': True,
+                    'behind': True, 'behind_now': False, 'card_hp_unread': False,
+                    'card_damage_rescue_needed': False, 'melee_balance': {}},
+                'carried_cards': [{
+                    'card': 'ノリウツール', 'provenance': ['sortie_record'],
+                    'state': 'leftover', 'remaining': True,
+                    'usable_in_battle': True}],
+                'damage_gate': {
+                    'card': 'ノリウツール', 'allowed': True,
+                    'role': 'single_card_lethal', 'source': 'evaluation',
+                    'ally_hp': 10, 'enemy_hp': 30, 'tick': 990, 'seq': 2},
+                'card_flow_opens': [{
+                    'card': 'ノリウツール', 'stage': 'list', 'source': 'summon_menu',
+                    'tick': 980, 'ally_hp': 70, 'enemy_hp': 80}],
+                'card_flow_history': [
+                    {'seq': 1, 'tick': 980, 'event': 'open', 'card': 'ノリウツール',
+                     'stage': 'list', 'source': 'summon_menu',
+                     'ally_hp': 70, 'enemy_hp': 80},
+                    {'seq': 2, 'tick': 990, 'event': 'gate_evaluation',
+                     'card': 'ノリウツール', 'stage': 'announce', 'allowed': True,
+                     'role': 'single_card_lethal', 'ally_hp': 10, 'enemy_hp': 30}],
             }, **IDENTITY}
     audit.observe(runtime_dir, audit.capture(first), second, [miss], now=1001,
                   on_sealed=sealed.append)
@@ -2581,6 +3177,14 @@ def test_card_miss_decision_seals_an_auto_file_incident(runtime_dir):
     assert battle['cards_left'] == ['ノリウツール']
     assert battle['card_flow'] == {'card': 'ミックミー', 'stage': 'announce',
                                    'selection_planned': True}
+    assert battle['outcome'] == 'loss'
+    assert battle['ally_hp_at_open'] == 70 and battle['enemy_hp_at_open'] == 80
+    assert battle['ally_hp_at_end'] == 0 and battle['enemy_hp_at_end'] == 30
+    assert battle['critical_survival']['needed'] is True
+    assert battle['carried_cards'][0]['provenance'] == ['sortie_record']
+    assert battle['damage_gate']['role'] == 'single_card_lethal'
+    assert [row['event'] for row in battle['card_flow_history']] == [
+        'open', 'gate_evaluation']
     # docich#5632: the re-arm state is projected so a first exhaustion, a
     # re-arm wait and a final exhaustion are distinguishable in the issue.
     assert battle['rearms'] == 1
@@ -2624,7 +3228,11 @@ def test_card_miss_projection_bounds_malformed_diagnostics(runtime_dir):
     sealed = []
     audit.observe(runtime_dir, audit.capture(first), second, [miss], now=1001,
                   on_sealed=sealed.append)
-    battle = sealed[0]['battle_event']
+    incident = sealed[0]
+    assert incident['confidence'] == 'low'
+    assert incident['auto_file'] is False
+    assert incident['confidence_reasons'][0].startswith('missing_evidence:')
+    battle = incident['battle_event']
     assert battle['side'] is None
     assert battle['cards_left'] is None
     assert battle['scrolls'] is None and battle['cursor'] is None

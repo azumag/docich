@@ -58,6 +58,48 @@ BOSS_LIVE_SORTIE_STATUSES = frozenset({'en_route', 'launched', 'launched_unconfi
 CAMP_ISSUE_COOLDOWN_SECONDS = 900
 SORTIE_ISSUE_COOLDOWN_SECONDS = 900
 BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS = 900
+# Boss entry that an egg holder leaves without any summon decision (g1373
+# 2026-11-29 アテナ: スーパーエッグ4個でボスに突入したが、戦闘パネルも卵メニューも
+# 読めないまま終わり battle_start/battle_result が一件も出なかった)。勝敗は測れない
+# ので、突入から一定時間のうちに卵使用の決定が出なかったことだけを根拠にする。
+BOSS_ENTRY_EGG_WINDOW_SECONDS = 600
+# 読めない画面(unknown/text)で既定のAだけを連打し続ける状態。会話・イベント・ショップ
+# 等の文字送りは正常なAなので対象外(g1373 実測: unknown/text でAを送った約1,060件の
+# ほぼ全てがその phase。それ以外の phase で3回以上続いたのは field_menu の3件だけ)。
+# 戦闘の phase ではコマンド欄の「こうげき」を盲目に確定しうるので、閾値を下げる。
+BLIND_A_SAFE_PHASES = frozenset({
+    'dialogue', 'event', 'concert', 'title_or_intro', 'title', 'transition',
+    'shop', 'month_menu'})
+BLIND_A_BATTLE_PHASES = frozenset({'battle', 'battle_intro'})
+BLIND_A_THRESHOLD = 6
+BLIND_A_BATTLE_THRESHOLD = 3
+# Boss window (a boss entry by a general with eggs, no egg decision yet): g1373
+# ブカティーニ sent 52 A in ~95 s on text/unknown screens whose phase flipped
+# between dialogue / field / transition (battle messages count as dialogue), so a
+# phase-keyed streak never builds. In the window the streak is keyed on the window
+# itself and needs a long run (the entry dialogue alone takes ~6 A).
+BLIND_A_BOSS_WINDOW = 'boss_window'
+BLIND_A_BOSS_THRESHOLD = 20
+BLIND_A_GAP_SECONDS = 30
+# Frames of unreadable screens while a boss window / blind-A streak is open.
+# g1373 2026-11-29: the boss command panel was on the stream while the log said
+# text/A, and no frame of it was kept, so the reader gap could not be reproduced.
+# Names carry time, screen kind and the buttons sent; incidents copy a bounded
+# subset into a private per-incident directory (never uploaded to the issue).
+DIAG_FRAME_DIR = 'hanjuku_frames/diag'
+DIAG_FRAME_KEEP = 800
+DIAG_FRAME_KINDS = frozenset({'text', 'unknown', 'boss_attack_started'})
+DIAG_PRESERVE_DIR = 'hanjuku_month_audit_frames'
+DIAG_PRESERVE_FRAMES = 60
+DIAG_PRESERVE_KEEP_DIRS = 5
+_DIAG_NAME = re.compile(r'(\d{13})-([a-z_]{1,24})-([a-z_+]{1,16})\.png')
+BOSS_ENTRY_EGG_USE_DECISIONS = frozenset({
+    'egg_choice_select', 'monster_menu_choice', 'monster_menu_wait',
+    'summon_dialogue_paced'})
+# The boss is down or the chapter moved on: an egg left unused is not a defect.
+BOSS_ENTRY_EGG_CLEARED_DECISIONS = frozenset({
+    'victory_menu_advance', 'chapter_end_save_accept', 'password_entry_seen',
+    'chapter_scope_cleared'})
 CAMP_ABANDON_MONTHS = 3
 RECALL_KIKAN_COOLDOWN_SECONDS = 900
 BATTLE_MENU_ACTIONS = frozenset({
@@ -108,6 +150,8 @@ COMMENT_COOLDOWN_BY_KIND = {
     'battle_loss_with_resources': 900,
     'battle_retreat_with_resources': 900,
     'battle_card_at_hp1': 900,
+    'boss_entry_eggs_unused': 900,
+    'blind_a_streak': 900,
 }
 MAX_ISSUES = 200
 DEFAULT_REPO = 'azumag/docich'
@@ -126,6 +170,8 @@ SIGNAL_LABELS = {
     'launch_confirmation_missing': '出撃成立を確認できない',
     'departure_cancelled': '出撃が取り消される',
     'monthly_scan_hold': '月次処理がマップを占有',
+    # owner 2026-11-29 (#5872): 当月内に月次処理が完了している月は「占有」と書かない。
+    'monthly_scan_after_done': '月次処理が完了後に挟まる',
     'monthly_scan_yield': '月次処理を出撃へ譲ったが発射なし',
     'camp_recall_loop': '野営帰還を繰り返す',
     'battle_grind': '戦闘が長引く',
@@ -175,6 +221,8 @@ SIGNAL_LABELS = {
     'battle_retreat_with_resources_with_card': '切り札を残して退却',
     'battle_loss_with_resources_with_egg': '卵を残して敗北',
     'battle_loss_with_resources_with_card': '切り札を残して敗北',
+    'boss_entry_eggs_unused': 'ボス戦で卵を使わず終了',
+    'blind_a_streak': '読めない画面でAを連打',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
     'battle_loss_with_egg': '卵を残して敗北',
@@ -249,6 +297,8 @@ PRIMARY_LABELS = {
     'battle_retreat_with_resources_with_card': '切り札を残して退却',
     'battle_loss_with_resources_with_egg': '卵を残して敗北',
     'battle_loss_with_resources_with_card': '切り札を残して敗北',
+    'boss_entry_eggs_unused': 'ボス戦で卵を使わず終了',
+    'blind_a_streak': '読めない画面でAを連打',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
     'battle_loss_with_egg': '卵を残して敗北',
@@ -283,6 +333,8 @@ PRIMARY_SIGNALS = (
     ('camp_abandoned', ('camp_abandoned',)),
     ('battle_retreat_with_resources', ('battle_retreat_with_resources',)),
     ('battle_loss_with_resources', ('battle_loss_with_resources',)),
+    ('boss_entry_eggs_unused', ('boss_entry_eggs_unused',)),
+    ('blind_a_streak', ('blind_a_streak',)),
     ('sortie_failed', ('sortie_failed',)),
     ('sortie_cancelled', ('sortie_cancelled',)),
     ('camp_recall_failed', ('camp_recall_failed',)),
@@ -293,11 +345,15 @@ PRIMARY_SIGNALS = (
     ('plan_starved', ('plan_all_settled', 'no_orders')),
     ('departure_failure', ('order_start_without_launch', 'launch_confirmation_missing',
                            'departure_cancelled')),
-    ('monthly_scan', ('monthly_scan_hold', 'monthly_scan_yield')),
+    # owner 2026-11-29 (#5872): 「合法出撃源が無い」ことが確定できる月は、
+    # 月次処理の占有より no_source を primary にする。monthly_scan_hold は
+    # 月次処理の決定が1件でもあれば立ち、真因を隠して同型タイトルを量産していた。
+    ('no_source', ('no_source',)),
+    ('monthly_scan', ('monthly_scan_hold', 'monthly_scan_after_done',
+                      'monthly_scan_yield')),
     ('camp_recall', ('camp_recall_loop',)),
     ('battle', ('battle_grind',)),
     ('unread', ('unread_hold',)),
-    ('no_source', ('no_source',)),
     ('stuck_march', ('stuck_march',)),
     ('ledger_unknown', ('ledger_unknown',)),
 )
@@ -332,6 +388,78 @@ def _bounded_card_flow(value):
     return {'card': _bounded_text(value.get('card'), 48),
             'stage': _bounded_text(value.get('stage'), 16),
             'selection_planned': planned if type(planned) is bool else None}
+
+
+def _bounded_bool(value):
+    return value if type(value) is bool else None
+
+
+def _bounded_card_gate(value):
+    if not isinstance(value, dict):
+        return None
+    return {'card': _bounded_text(value.get('card'), 48),
+            'allowed': _bounded_bool(value.get('allowed')),
+            'role': _bounded_text(value.get('role'), 80),
+            'source': _bounded_text(value.get('source'), 32),
+            'ally_hp': _bounded_int(value.get('ally_hp'), 0, 10 ** 6),
+            'enemy_hp': _bounded_int(value.get('enemy_hp'), 0, 10 ** 6),
+            'tick': _bounded_int(value.get('tick'), 0, 10 ** 9),
+            'seq': _bounded_int(value.get('seq'), 0, 10 ** 6)}
+
+
+def _bounded_carried_cards(value):
+    if not isinstance(value, list):
+        return None
+    rows = []
+    for row in value[:8]:
+        if not isinstance(row, dict):
+            continue
+        rows.append({'card': _bounded_text(row.get('card'), 48),
+                     'provenance': _names(row.get('provenance'), limit=6),
+                     'state': _bounded_text(row.get('state'), 24),
+                     'remaining': _bounded_bool(row.get('remaining')),
+                     'usable_in_battle': _bounded_bool(row.get('usable_in_battle'))})
+    return rows
+
+
+def _bounded_flow_events(value, limit=16):
+    if not isinstance(value, list):
+        return None
+    rows = []
+    for row in value[-limit:]:
+        if not isinstance(row, dict):
+            continue
+        out = {}
+        for key in ('seq', 'tick'):
+            out[key] = _bounded_int(row.get(key), 0, 10 ** 9)
+        for key in ('event', 'card', 'stage', 'source', 'role', 'cause', 'note'):
+            out[key] = _bounded_text(row.get(key), 80)
+        for key in ('allowed', 'selection_planned', 'needs_live_list', 'lethal'):
+            out[key] = _bounded_bool(row.get(key))
+        for key in ('ally_hp', 'enemy_hp', 'enemy_soldiers'):
+            out[key] = _bounded_int(row.get(key), 0, 10 ** 6)
+        rows.append({key: value for key, value in out.items() if value is not None})
+    return rows
+
+
+def _bounded_critical_survival(value):
+    if not isinstance(value, dict):
+        return None
+    balance = value.get('melee_balance') if isinstance(value.get('melee_balance'), dict) else {}
+    return {'needed': _bounded_bool(value.get('needed')),
+            'needed_now': _bounded_bool(value.get('needed_now')),
+            'needed_observed': _bounded_bool(value.get('needed_observed')),
+            'ally_critical_hp': _bounded_bool(value.get('ally_critical_hp')),
+            'enemy_summon': _bounded_bool(value.get('enemy_summon')),
+            'boss': _bounded_bool(value.get('boss')),
+            'behind': _bounded_bool(value.get('behind')),
+            'behind_now': _bounded_bool(value.get('behind_now')),
+            'card_hp_unread': _bounded_bool(value.get('card_hp_unread')),
+            'card_damage_rescue_needed': _bounded_bool(value.get('card_damage_rescue_needed')),
+            'melee_balance': {key: _bounded_int(balance.get(key), 0, 10 ** 9)
+                              if key != 'soldiers_current' else _bounded_bool(balance.get(key))
+                              for key in ('ally_combat', 'enemy_combat', 'ally_melee_score',
+                                          'enemy_melee_score', 'soldiers_current')}}
 
 
 def _text_map(value, limit=12):
@@ -917,6 +1045,25 @@ def _camp_reason_code(decision, event, reason):
     return 'other'
 
 
+def _bounded_cell(value):
+    return list(value) if (isinstance(value, (list, tuple)) and len(value) == 2
+                           and all(type(item) is int for item in value)) else None
+
+
+def _bounded_jump_evidence(value):
+    if not isinstance(value, dict):
+        return None
+    active, seen = value.get('active'), value.get('seen')
+    evidence = {'attempt': _bounded_int(value.get('attempt'), 0, 10 ** 6),
+                'active': active if type(active) is bool else None,
+                'seen': seen if type(seen) is bool else None,
+                'moves': _bounded_int(value.get('moves'), 0, 10 ** 6),
+                'wait': _bounded_int(value.get('wait'), 0, 10 ** 6),
+                'age': _bounded_int(value.get('age'), 0, 10 ** 6),
+                'last_result': _bounded_text(value.get('last_result'), 64)}
+    return evidence if any(item is not None for item in evidence.values()) else None
+
+
 def _camp_event(record):
     """One terminal camp-recall or cliff-escape incident, or None."""
     if not isinstance(record, dict):
@@ -940,12 +1087,11 @@ def _camp_event(record):
     else:
         kind, outcome = 'camp_recall_cancelled', 'cancelled'
     reason = record.get('reason') if isinstance(record.get('reason'), str) else None
-    camp = metric.get('camp')
-    camp = list(camp) if (isinstance(camp, list) and len(camp) == 2
-                          and all(type(value) is int for value in camp)) else None
-    target_cell = metric.get('target_cell')
-    target_cell = list(target_cell) if (isinstance(target_cell, list) and len(target_cell) == 2
-                                        and all(type(value) is int for value in target_cell)) else None
+    camp = _bounded_cell(metric.get('camp'))
+    target_cell = _bounded_cell(metric.get('target_cell'))
+    camp_world = _bounded_cell(metric.get('camp_world'))
+    boss_cell = _bounded_cell(metric.get('boss_cell'))
+    y_jump = _bounded_jump_evidence(metric.get('y_jump'))
     castle = _bounded_text(metric.get('castle'), 48)
     general = _bounded_text(record.get('general') or metric.get('general'), 48)
     return {
@@ -958,6 +1104,9 @@ def _camp_event(record):
         'general': general,
         'camp': camp,
         'target_cell': target_cell,
+        'camp_world': camp_world,
+        'boss_cell': boss_cell,
+        'y_jump': y_jump,
         'castle': castle,
         'stage': _bounded_text(metric.get('stage'), 32),
         'steps': _bounded_int(metric.get('steps'), 0, 10 ** 6),
@@ -1019,12 +1168,23 @@ def _build_camp_incident(runtime, state, after, event, now):
     month_sorties = (context or {}).get('month_sorties') or {}
     confirmed = month_sorties.get('launches') if isinstance(month_sorties, dict) else None
     identity = state.get('identity') or {}
+    # owner 2026-11-29 (#5869): dispatch の待機が設計上の上限（6 steps）に達して
+    # 「未確認のまま保持」した終端は、詰まりではなく設計どおり。入力の受理は
+    # 確認できている（input_receipt_confirmed）のに picker が閉じない場合、
+    # 毎月 high confidence で起票され続けるため confidence を下げる。
+    confidence, camp_reasons = 'high', []
+    if (event['kind'] == 'camp_recall_unconfirmed'
+            and event.get('input_receipt_confirmed') is True
+            and event.get('picker_closed') is not True
+            and type(event.get('steps')) is int and event['steps'] >= 6):
+        confidence = 'medium'
+        camp_reasons = ['dispatch_bound_reached']
     record = {
         'schema': SCHEMA,
         'event': event['kind'],
         'kind': event['kind'],
-        'confidence': 'high',
-        'confidence_reasons': [],
+        'confidence': confidence,
+        'confidence_reasons': camp_reasons,
         'chapter': mem.get('chapter'),
         'month': mem.get('month'),
         'month_summary': month,
@@ -1256,7 +1416,9 @@ def _context_order(after, step):
     for order in orders:
         if isinstance(order, dict) and order.get('step') == step:
             return order
-    return {}
+    launched = (((context or {}).get('world') or {}).get('launched_orders') or {})
+    order = launched.get(step) if isinstance(launched, dict) else None
+    return order if isinstance(order, dict) else {}
 
 
 
@@ -1602,6 +1764,12 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
     record['fingerprint'] = _fingerprint(mem.get('chapter'), event['kind'],
                                          fingerprint_signals)
     record['auto_file'] = True
+    if event['kind'] in ('boss_entry_eggs_unused', 'blind_a_streak'):
+        diag = _preserve_diag_frames(
+            runtime, record['incident_id'],
+            since=event.get('entered_at'), newest=event['kind'] == 'blind_a_streak',
+            limit=DIAG_PRESERVE_FRAMES if event['kind'] == 'boss_entry_eggs_unused' else 30)
+        record['evidence']['diag_frames'] = diag
     return _shrink(record)
 
 
@@ -1628,6 +1796,356 @@ def _track_battle_resources(runtime, state, after, records, now, on_sealed=None)
     _append_incident(runtime, incident, on_sealed)
     table[key] = {'at': float(now), 'kind': event['kind'],
                   'resources': list(event['resources']), 'count': 1}
+    if len(table) > 30:
+        for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
+            table.pop(stale, None)
+
+
+def _boss_entry_eggs(mem, general):
+    """(remaining egg uses, source) the bot had measured for ``general``, or (None, None).
+
+    ``mem['egg_uses']`` is the ledger but it is not stable (g1373 2026-11-29: it
+    held only one general at the end although アテナ's 4 uses were read twice),
+    so the status reads are the fallback. Unknown stays unknown: a general with
+    no measured egg (ピスタチオ/マンゴスチン: egg None, grey egg row) never fires.
+    """
+    if not isinstance(mem, dict) or not isinstance(general, str) or not general:
+        return None, None
+    ledger = mem.get('egg_uses')
+    if isinstance(ledger, dict):
+        uses = ledger.get(general)
+        if type(uses) is int and uses > 0:
+            return uses, 'egg_uses_ledger'
+    for key in ('general_statuses', 'post_month_status_last'):
+        block = mem.get(key)
+        statuses = block.get('statuses') if isinstance(block, dict) else None
+        row = statuses.get(general) if isinstance(statuses, dict) else None
+        if (isinstance(row, dict) and row.get('egg') and row.get('broken') is not True
+                and type(row.get('uses')) is int and row['uses'] > 0):
+            return row['uses'], key
+    return None, None
+
+
+def _boss_entry_confirmed_cards(mem, general, step):
+    """Cards proven carried by a departure binding, never plan/stock inference."""
+    if not isinstance(mem, dict) or not isinstance(general, str) or not general:
+        return []
+    world = mem.get('world') if isinstance(mem.get('world'), dict) else {}
+    launched = world.get('launched_orders') if isinstance(world.get('launched_orders'), dict) else {}
+    snapshots = []
+    if isinstance(step, str) and step:
+        row = launched.get(step)
+        snapshots = [row] if isinstance(row, dict) else []
+    else:
+        snapshots = []
+    cards = []
+    for snapshot in snapshots:
+        binding = snapshot.get('departure_binding')
+        binding = binding if isinstance(binding, dict) else {}
+        if binding.get('general') != general:
+            continue
+        for card in binding.get('cards') or []:
+            if isinstance(card, str) and card and card not in cards:
+                cards.append(card)
+    return cards[:3]
+
+
+def _boss_entry_event(entry, now):
+    used = set(entry.get('used_resources') or ())
+    resources = [name for name in (entry.get('resources') or ['egg']) if name not in used]
+    if not resources:
+        return None
+    cards = list(entry.get('confirmed_cards') or []) if 'card' in resources else []
+    labels = {'egg': '卵', 'card': '切り札'}
+    return {
+        'kind': 'boss_entry_eggs_unused',
+        'outcome': 'ended_unobserved',
+        'decision': 'attack_observed',
+        'resources': resources,
+        'egg_uses': entry.get('egg_uses'),
+        'egg_source': entry.get('egg_source'),
+        'egg_ledger_only': entry.get('egg_source') == 'egg_uses_ledger',
+        'cards_selected': [], 'cards_used': [], 'cards_remaining': cards,
+        'confirmed_cards': list(entry.get('confirmed_cards') or []),
+        'card_pending': None,
+        'general': entry['general'],
+        'enemy': None,
+        'castle': entry.get('castle'),
+        'side': 'attack',
+        'step': entry.get('step'),
+        'ally_hp': None,
+        'enemy_hp': None,
+        'retreat_selected': False,
+        'entered_at': entry['at'],
+        'observed_seconds': round(max(0.0, float(now) - float(entry['at'])), 1),
+        'reason': ('ボス城へ突入した将軍について、' + 'と'.join(labels.get(name, name) for name in resources) +
+                   'の使用決定が記録されないまま観測窓が終わった。敗北・HP0は観測していない'),
+        'at': entry['at'],
+    }
+
+
+def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
+    """Boss entry by a general with eggs that never produced a summon decision.
+
+    Anchored on the boss ``attack_observed`` row, not on ``mem['battle']`` or
+    ``battle_result``: the boss fight can run without either (g1373 アテナ).
+    """
+    from .. import hanjuku_chart as chart
+    mem = after.get('policy') or {}
+    chapter = mem.get('chapter')
+    active = state.get('boss_entry_eggs')
+    active = active if isinstance(active, dict) else None
+
+    def finish(entry, end_at):
+        if entry is None:
+            return
+        if entry.get('chapter') != chapter:
+            return
+        event = _boss_entry_event(entry, end_at)
+        if event is None:
+            return
+        key = '|'.join(str(part or '') for part in (
+            chapter, event['kind'], event.get('general'), event.get('step')))
+        table = state.setdefault('boss_entry_egg_events', {})
+        if not isinstance(table, dict):
+            table = state['boss_entry_egg_events'] = {}
+        last = table.get(key)
+        if isinstance(last, dict) and float(now) - float(last.get('at') or 0) < BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS:
+            last['count'] = int(last.get('count') or 1) + 1
+            last['last_at'] = float(now)
+            return
+        incident = _build_battle_resource_incident(runtime, state, after, event, now)
+        _append_incident(runtime, incident, on_sealed)
+        table[key] = {'at': float(now), 'kind': event['kind'], 'count': 1}
+        if len(table) > 30:
+            for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
+                table.pop(stale, None)
+
+    for record in records or ():
+        if not isinstance(record, dict):
+            continue
+        decision = record.get('decision')
+        at = record.get('at') if type(record.get('at')) in (int, float) else float(now)
+        if decision == 'attack_observed':
+            metric = record.get('observed_metric')
+            metric = metric if isinstance(metric, dict) else {}
+            castle = record.get('castle')
+            general = record.get('general') or metric.get('general')
+            if not (isinstance(castle, str) and castle and chart.is_boss_castle(castle)):
+                continue
+            finish(active, at)
+            active = None
+            uses, source = _boss_entry_eggs(mem, general)
+            step = _bounded_text(record.get('chart_step'), 64) or None
+            cards = _boss_entry_confirmed_cards(mem, general, step)
+            resources = []
+            if uses:
+                resources.append('egg')
+            if cards:
+                resources.append('card')
+            if resources:
+                active = {'general': _bounded_text(general, 48), 'castle': _bounded_text(castle, 48),
+                          'step': step, 'chapter': chapter, 'at': float(at),
+                          'resources': resources, 'used_resources': [],
+                          'confirmed_cards': cards,
+                          'egg_uses': uses, 'egg_source': source}
+        elif active is not None and decision in BOSS_ENTRY_EGG_USE_DECISIONS:
+            used = active.setdefault('used_resources', [])
+            if 'egg' in (active.get('resources') or []) and 'egg' not in used:
+                used.append('egg')
+            if all(name in used for name in (active.get('resources') or [])):
+                active = None
+        elif active is not None and decision in {'battle_card', 'battle_card_selected', 'battle_card_effect_confirmed'}:
+            used = active.setdefault('used_resources', [])
+            if 'card' in (active.get('resources') or []) and 'card' not in used:
+                used.append('card')
+            if all(name in used for name in (active.get('resources') or [])):
+                active = None
+        elif active is not None and decision in BOSS_ENTRY_EGG_CLEARED_DECISIONS:
+            active = None
+    if active is not None and float(now) - float(active['at']) >= BOSS_ENTRY_EGG_WINDOW_SECONDS:
+        finish(active, now)
+        active = None
+    if active is None:
+        state.pop('boss_entry_eggs', None)
+    else:
+        state['boss_entry_eggs'] = active
+
+
+def _diag_buttons(actions):
+    if not isinstance(actions, (list, tuple)):
+        return 'unknown'
+    if not actions:
+        return 'hold'
+    names = []
+    for item in actions:
+        buttons = item.get('buttons') if isinstance(item, dict) else None
+        if isinstance(buttons, (list, tuple)):
+            names += [str(x)[:6] for x in buttons if isinstance(x, str)]
+    return re.sub(r'[^a-z+]', '', '+'.join(names).lower())[:16] or 'other'
+
+
+def _diag_frame_wanted(state, after):
+    if after.get('screen_kind') not in DIAG_FRAME_KINDS:
+        return False
+    return bool(state.get('boss_entry_eggs')) or bool(state.get('blind_a'))
+
+
+def _save_diag_frame(runtime, state, after, actions, frame, now):
+    """Keep the pixels of an unreadable screen during a boss window (bounded)."""
+    if frame is None or not _diag_frame_wanted(state, after):
+        return
+    directory = Path(runtime) / DIAG_FRAME_DIR
+    parent = directory.parent
+    if parent.is_symlink() or directory.is_symlink():
+        return
+    directory.mkdir(parents=True, exist_ok=True)
+    name = f"{int(float(now) * 1000):013d}-{after.get('screen_kind')}-{_diag_buttons(actions)}.png"
+    if _DIAG_NAME.fullmatch(name) is None:
+        return
+    target = directory / name
+    if target.is_symlink():
+        return
+    target.write_bytes(frame.png_bytes())
+    names = sorted(entry.name for entry in os.scandir(directory)
+                   if _DIAG_NAME.fullmatch(entry.name))
+    for stale in names[:-DIAG_FRAME_KEEP]:
+        try:
+            (directory / stale).unlink()
+        except OSError:
+            pass
+
+
+def _preserve_diag_frames(runtime, incident_id, *, since=None, newest=False,
+                          limit=DIAG_PRESERVE_FRAMES):
+    """Copy a bounded subset of the diag frames next to the incident.
+
+    Returns the evidence dict (names are time-ordered; nothing is uploaded).
+    """
+    source = Path(runtime) / DIAG_FRAME_DIR
+    try:
+        if source.is_symlink() or not source.is_dir():
+            return None
+        names = sorted(entry.name for entry in os.scandir(source)
+                       if _DIAG_NAME.fullmatch(entry.name))
+    except OSError:
+        return None
+    if since is not None:
+        floor = int(float(since) * 1000) - 2000
+        names = [name for name in names if int(name[:13]) >= floor]
+    if not names:
+        return None
+    chosen = names[-limit:] if newest else names[:limit]
+    base = Path(runtime) / DIAG_PRESERVE_DIR
+    target = base / str(incident_id)
+    try:
+        if base.is_symlink() or target.is_symlink():
+            return None
+        target.mkdir(parents=True, exist_ok=True)
+        kept = []
+        for name in chosen:
+            link = source / name
+            if link.is_symlink():
+                continue
+            shutil.copyfile(link, target / name)
+            kept.append(name)
+        dirs = sorted((d for d in os.scandir(base) if d.is_dir(follow_symlinks=False)),
+                      key=lambda d: d.stat().st_mtime)
+        for stale in dirs[:-DIAG_PRESERVE_KEEP_DIRS]:
+            shutil.rmtree(stale.path, ignore_errors=True)
+    except OSError:
+        return None
+    if not kept:
+        return None
+    return {'dir': f'{DIAG_PRESERVE_DIR}/{incident_id}', 'count': len(kept),
+            'first': kept[0], 'last': kept[-1],
+            'name_format': '<epoch_ms>-<screen_kind>-<buttons>.png'}
+
+
+def _only_a_press(actions):
+    """True when ``actions`` is nothing but plain A presses."""
+    if not isinstance(actions, (list, tuple)) or not actions:
+        return False
+    return all(isinstance(item, dict) and item.get('type', 'pad') == 'pad'
+               and item.get('buttons') == ['a'] for item in actions)
+
+
+def _track_blind_a(runtime, state, after, actions, now, on_sealed=None):
+    """Plain A sent again and again while the screen is unreadable.
+
+    g1373 2026-11-29: the bot pressed A on unknown/text screens around a boss
+    entry and the audit could not say whether that was dialogue or a blind
+    command confirm. Dialogue-like phases are normal; any other phase that keeps
+    getting a blind A (or a battle phase after a few) is recorded with the phase
+    and the recent decisions so the screen can be identified.
+    """
+    if actions is None:
+        return
+    mem = after.get('policy') or {}
+    kind = after.get('screen_kind')
+    phase = after.get('phase')
+    last_phase = phase
+    if kind in ('unknown', 'text') and state.get('boss_entry_eggs'):
+        phase = BLIND_A_BOSS_WINDOW
+        eligible = True
+    else:
+        eligible = (kind in ('unknown', 'text') and isinstance(phase, str) and phase
+                    and phase not in BLIND_A_SAFE_PHASES)
+    streak = state.get('blind_a')
+    streak = streak if isinstance(streak, dict) else None
+    if streak is not None and float(now) - float(streak.get('last_at') or 0) > BLIND_A_GAP_SECONDS:
+        streak = None
+    if not eligible:
+        state.pop('blind_a', None)
+        return
+    if _only_a_press(actions):
+        if streak is None or streak.get('phase') != phase:
+            streak = {'phase': phase, 'screen_kind': kind, 'n': 0, 'first_at': float(now),
+                      'filed': False}
+        streak['n'] = int(streak.get('n') or 0) + 1
+        streak['last_at'] = float(now)
+        streak['screen_kind'] = kind
+    elif isinstance(actions, (list, tuple)) and not actions:
+        if streak is not None:
+            streak['last_at'] = float(now)      # held: still unreadable, no input
+    else:
+        streak = None
+    if streak is None:
+        state.pop('blind_a', None)
+        return
+    state['blind_a'] = streak
+    if phase == BLIND_A_BOSS_WINDOW:
+        threshold = BLIND_A_BOSS_THRESHOLD
+    else:
+        threshold = BLIND_A_BATTLE_THRESHOLD if phase in BLIND_A_BATTLE_PHASES else BLIND_A_THRESHOLD
+    if streak.get('filed') or streak['n'] < threshold:
+        return
+    streak['filed'] = True
+    event = {
+        'kind': 'blind_a_streak', 'outcome': 'streak', 'decision': None,
+        'resources': [], 'cards_selected': [], 'cards_used': [], 'cards_remaining': [],
+        'card_pending': None, 'general': None, 'enemy': None, 'castle': None,
+        'side': None, 'step': phase, 'ally_hp': None, 'enemy_hp': None,
+        'retreat_selected': False,
+        'phase': phase, 'last_phase': last_phase, 'screen_kind': kind, 'a_presses': streak['n'],
+        'streak_seconds': round(float(now) - float(streak['first_at']), 1),
+        'reason': ('文字・カーソルを読めない画面で、会話・イベント以外の phase に'
+                   '既定のAだけを送り続けた。画面の種類は未特定'),
+        'at': float(now),
+    }
+    chapter = mem.get('chapter')
+    key = f'{chapter}|blind_a_streak|{phase}|{kind}'
+    table = state.setdefault('blind_a_events', {})
+    if not isinstance(table, dict):
+        table = state['blind_a_events'] = {}
+    last = table.get(key)
+    if isinstance(last, dict) and float(now) - float(last.get('at') or 0) < BATTLE_RESOURCE_ISSUE_COOLDOWN_SECONDS:
+        last['count'] = int(last.get('count') or 1) + 1
+        last['last_at'] = float(now)
+        return
+    incident = _build_battle_resource_incident(runtime, state, after, event, now)
+    _append_incident(runtime, incident, on_sealed)
+    table[key] = {'at': float(now), 'kind': 'blind_a_streak', 'count': 1}
     if len(table) > 30:
         for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
             table.pop(stale, None)
@@ -1931,6 +2449,19 @@ def _chikujou_menu_unreadable(records, month):
     return False
 
 
+def _chikujou_affordability_unverified(records, month):
+    """A terminal affordability read failure is a named, non-high-confidence hold."""
+    for row in records or ():
+        if not isinstance(row, dict) or row.get('decision') != 'chikujou_affordability_unverified':
+            continue
+        if month is not None and row.get('month') not in (None, month):
+            continue
+        metric = row.get('observed_metric')
+        if isinstance(metric, dict) and metric.get('skipped') is True:
+            return True
+    return False
+
+
 def _chikujou_snapshot(after, before, record, records):
     from .strategy import economy
     month = record.get('month') if isinstance(record.get('month'), str) else None
@@ -2045,6 +2576,7 @@ def _chikujou_snapshot(after, before, record, records):
         'cost_declined': cost_declined,
         'reserve_skipped': reserve_skipped,
         'menu_unreadable': _chikujou_menu_unreadable(records, month),
+        'affordability_unverified': _chikujou_affordability_unverified(records, month),
         'held_for': _chikujou_hold(shop, records, month),
         'buildable': bool(affordable and staffed_candidates and not refusal_covered
                           and not cost_declined),
@@ -2078,12 +2610,46 @@ def _chikujou_event(record, after, before, records):
     return snapshot
 
 
+def _chikujou_terminal_diagnostic(rows, month):
+    """Keep the last bounded build-list hold that explains an untried candidate."""
+    for row in reversed(rows):
+        if not isinstance(row, dict) or row.get('decision') != 'chikujou_held':
+            continue
+        if month is not None and row.get('month') not in (None, month):
+            continue
+        metric = row.get('observed_metric')
+        if not isinstance(metric, dict):
+            metric = {}
+        visible = metric.get('visible')
+        if not isinstance(visible, list):
+            visible = []
+        diagnostic = {
+            'deviation_reason': _bounded_text(row.get('deviation_reason'), 80),
+            'reason': _bounded_text(row.get('reason'), 200),
+            'visible': [_bounded_text(item, 48) for item in visible
+                        if isinstance(item, str)][:4],
+            'scrolls': metric.get('scrolls') if type(metric.get('scrolls')) is int else None,
+            'stalled': metric.get('stalled') if type(metric.get('stalled')) is int else None,
+            'castle': _bounded_text(metric.get('castle'), 48),
+            'text': _bounded_text(metric.get('text'), 120),
+            'stage': _bounded_text(metric.get('stage'), 32),
+            'screen_kind': _bounded_text(metric.get('screen_kind'), 32),
+        }
+        return {key: value for key, value in diagnostic.items()
+                if value is not None and value != []}
+    return None
+
+
 def _build_chikujou_incident(runtime, state, after, event, now):
     mem = after.get('policy') or {}
     context = _context(after)
     rows = _read_decisions(runtime, max(0.0, float(now) - 120), now,
                            state.get('identity'))
     counts = _decision_counts(rows)
+    terminal_diagnostic = _chikujou_terminal_diagnostic(rows, event.get('month'))
+    if terminal_diagnostic:
+        event = dict(event)
+        event['terminal_diagnostic'] = terminal_diagnostic
     departures, launch_events = _departures(rows)
     month_sorties = (context or {}).get('month_sorties') or {}
     confirmed = month_sorties.get('launches') if isinstance(month_sorties, dict) else None
@@ -2099,6 +2665,8 @@ def _build_chikujou_incident(runtime, state, after, event, now):
     held_for = event.get('held_for') if event.get('outcome') == 'ended' else None
     menu_unreadable = (event.get('menu_unreadable')
                        if event.get('outcome') == 'ended' else None)
+    affordability_unverified = (event.get('affordability_unverified')
+                                if event.get('outcome') == 'ended' else None)
     # docich#5186: the flow's reserve math held the build money all month.
     # The hold is now recorded, so count it like the other explained holds
     # instead of filing a reason-less chikujou_available_at_end.
@@ -2112,6 +2680,11 @@ def _build_chikujou_incident(runtime, state, after, event, now):
         # docich#5097: the row was unreadable, not a reason-less missed build.
         confidence = 'medium'
         confidence_reasons = ['chikujou_menu_unreadable']
+    elif affordability_unverified:
+        # docich#5186: a transient unread balance/reserve is not proof that
+        # optional construction was affordable at the decision point.
+        confidence = 'medium'
+        confidence_reasons = ['chikujou_affordability_unverified']
     elif reserve_skipped:
         confidence = 'medium'
         confidence_reasons = ['chikujou_reserve_skipped']
@@ -2138,6 +2711,7 @@ def _build_chikujou_incident(runtime, state, after, event, now):
         'confidence_reasons': confidence_reasons,
         'chikujou_held_for': held_for,
         'chikujou_menu_unreadable': menu_unreadable,
+        'chikujou_affordability_unverified': affordability_unverified,
         'chikujou_reserve_skipped': reserve_skipped,
         'chikujou_refused_skips': event.get('refused_skips'),
         'chikujou_refused_castles': list(event.get('refused_castles') or []),
@@ -3336,7 +3910,10 @@ def _signals(context, counts, confirmed, departures, battle_count):
         out.append('monthly_scan_yield')
     if counts.get('post_month_status') or counts.get('post_month_status_close_probe') \
             or counts.get('month_sub_step') or flow.get('post_month_status') or flow.get('month_sub'):
-        out.append('monthly_scan_hold')
+        # owner 2026-11-29 (#5872): 当月内に month_done まで終えている月は
+        # 「占有」ではなく「完了後に挟まった」として記録する（事実は残す）。
+        out.append('monthly_scan_after_done' if counts.get('month_done')
+                   else 'monthly_scan_hold')
     camp = sum(counts.get(name, 0) for name in counts if 'camp' in name or name.startswith('recall'))
     if camp >= 10:
         out.append('camp_recall_loop')
@@ -3445,6 +4022,81 @@ def _incident_id(identity, chapter, month):
 def _fingerprint(chapter, kind, signals):
     raw = f"{chapter}|{kind}|{'+'.join(signals)}"
     return hashlib.sha256(raw.encode('utf-8')).hexdigest()[:16]
+
+
+def _month_key(record):
+    """The exact game-month instance used for cross-issue duplicate suppression."""
+    if not isinstance(record, dict):
+        return None
+    summary = record.get('month_summary')
+    summary = summary if isinstance(summary, dict) else {}
+    fingerprint = record.get('fingerprint')
+    month = record.get('month') or summary.get('month')
+    first_tick = summary.get('first_tick')
+    if (not isinstance(fingerprint, str) or not fingerprint
+            or not isinstance(month, str) or not month
+            or type(first_tick) is not int):
+        return None
+    return (fingerprint, month, first_tick)
+
+
+def _month_key_marker(key):
+    if key is None:
+        return None
+    fingerprint, month, first_tick = key
+    if not re.fullmatch(r'[0-9a-f]{8,64}', fingerprint):
+        return None
+    if not re.fullmatch(r'[0-9]+-[0-9]+', month):
+        return None
+    return f'<!-- hanjuku-month-audit key={fingerprint}/{month}/{first_tick} -->'
+
+
+def _issue_markers(record):
+    lines = [
+        f"<!-- hanjuku-month-audit fingerprint={record.get('fingerprint')} -->",
+        f"<!-- hanjuku-month-audit occurrence={record.get('incident_id')} -->",
+    ]
+    marker = _month_key_marker(_month_key(record))
+    if marker:
+        lines.append(marker)
+    return lines
+
+
+def _body_has_month_key(body, key):
+    """True when an issue body records this exact fingerprint/month/first_tick.
+
+    New bodies carry a compact marker. Bodies filed before that marker existed
+    still embed the incident JSON, so fall back to the bounded month_summary
+    fields instead of treating every same-fingerprint issue as a duplicate.
+    """
+    if not isinstance(body, str) or key is None:
+        return False
+    marker = _month_key_marker(key)
+    if marker and marker in body:
+        return True
+    fingerprint, month, first_tick = key
+    if f'hanjuku-month-audit fingerprint={fingerprint}' not in body:
+        return False
+    match = re.search(r'"month_summary"\s*:\s*\{(.*?)\n\s*\}', body, re.S)
+    if match is None:
+        return False
+    summary = match.group(1)
+    tick_match = re.search(r'"first_tick"\s*:\s*(-?[0-9]+)', summary)
+    month_match = re.search(r'"month"\s*:\s*"((?:\\.|[^"\\])*)"', summary)
+    if tick_match is None or month_match is None:
+        return False
+    try:
+        body_month = json.loads(f'"{month_match.group(1)}"')
+    except ValueError:
+        return False
+    return body_month == month and int(tick_match.group(1)) == first_tick
+
+
+def _find_month_key_issue(issues, key):
+    for issue in issues:
+        if _body_has_month_key(issue.get('body'), key):
+            return issue
+    return None
 
 
 def _shrink(record):
@@ -3573,6 +4225,62 @@ def _after_summary(rows, close_at, window_end):
     }
 
 
+def _card_miss_confidence(card, battle):
+    """Evidence-aware confidence for a carried-card-miss incident.
+
+    `high` is reserved for rows whose self-contained battle evidence both is
+    complete enough to audit and independently shows that use was needed: the
+    fight was lost, the damage gate had allowed this card, and a measured
+    critical/behind survival state existed.  Rows that merely prove a leftover
+    card are detection-limit or design signals, not high-confidence defects.
+    """
+    missing = []
+    if battle.get('outcome') not in ('win', 'loss', 'in_progress', 'unclassified'):
+        missing.append('outcome')
+    if type(battle.get('ally_hp_at_end')) is not int or type(battle.get('enemy_hp_at_end')) is not int:
+        missing.append('end_hp')
+    if type(battle.get('card_opened')) is not bool:
+        missing.append('card_opened')
+    elif (battle.get('card_opened')
+          and (type(battle.get('ally_hp_at_open')) is not int
+               or type(battle.get('enemy_hp_at_open')) is not int)):
+        missing.append('open_hp')
+    if type(battle.get('enemy_summon_observed')) is not bool:
+        missing.append('enemy_summon_observed')
+    critical = battle.get('critical_survival') if isinstance(battle.get('critical_survival'), dict) else {}
+    if any(type(critical.get(key)) is not bool
+           for key in ('needed', 'enemy_summon', 'boss', 'behind')):
+        missing.append('critical_survival')
+    carried = battle.get('carried_cards') if isinstance(battle.get('carried_cards'), list) else []
+    carried_row = next((row for row in carried
+                        if isinstance(row, dict) and row.get('card') == card), None)
+    if not (carried_row and carried_row.get('provenance')):
+        missing.append('carried_card_provenance')
+    elif not any(source not in ('planned_cards', 'order_plan')
+                 for source in carried_row.get('provenance')):
+        missing.append('carried_card_actual_provenance')
+    gate = battle.get('damage_gate') if isinstance(battle.get('damage_gate'), dict) else {}
+    if type(gate.get('allowed')) is not bool or not gate.get('role'):
+        missing.append('damage_gate')
+    history = battle.get('card_flow_history')
+    if not isinstance(history, list) or (battle.get('card_opened') is True and not history):
+        missing.append('card_flow_history')
+    if missing:
+        return 'low', ['missing_evidence:' + ','.join(missing)]
+
+    outcome = battle.get('outcome')
+    allowed = gate.get('allowed') is True
+    need = bool(critical.get('needed_observed') or critical.get('needed')
+                or critical.get('behind'))
+    if outcome != 'loss':
+        return 'medium', ['evidence_complete_but_outcome_not_loss']
+    if not allowed:
+        return 'medium', ['evidence_complete_but_damage_gate_not_allowed']
+    if not need:
+        return 'medium', ['evidence_complete_but_survival_need_unproven']
+    return 'high', ['loss_with_allowed_card_and_survival_need']
+
+
 def _track_card_miss(runtime, state, after, records, now, on_sealed):
     """Seal a card_miss incident when a carried card was left unused.
 
@@ -3624,6 +4332,23 @@ def _track_card_miss(runtime, state, after, records, now, on_sealed):
             'summon_card_exhausted_tick': _bounded_int(
                 metric.get('summon_card_exhausted_tick'), 0, 10 ** 9),
             'card_flow': _bounded_card_flow(metric.get('card_flow')),
+            'outcome': _bounded_text(metric.get('outcome'), 24),
+            'ally_hp_at_open': _bounded_int(metric.get('ally_hp_at_open'), 0, 10 ** 6),
+            'enemy_hp_at_open': _bounded_int(metric.get('enemy_hp_at_open'), 0, 10 ** 6),
+            'ally_hp_at_end': _bounded_int(metric.get('ally_hp_at_end'), 0, 10 ** 6),
+            'enemy_hp_at_end': _bounded_int(metric.get('enemy_hp_at_end'), 0, 10 ** 6),
+            'start_ally_hp': _bounded_int(metric.get('start_ally_hp'), 0, 10 ** 6),
+            'start_enemy_hp': _bounded_int(metric.get('start_enemy_hp'), 0, 10 ** 6),
+            'card_opened': _bounded_bool(metric.get('card_opened')),
+            'any_card_opened': _bounded_bool(metric.get('any_card_opened')),
+            'card_open_card': _bounded_text(metric.get('card_open_card'), 48),
+            'card_open_stage': _bounded_text(metric.get('card_open_stage'), 24),
+            'card_open_source': _bounded_text(metric.get('card_open_source'), 48),
+            'critical_survival': _bounded_critical_survival(metric.get('critical_survival')),
+            'carried_cards': _bounded_carried_cards(metric.get('carried_cards')),
+            'damage_gate': _bounded_card_gate(metric.get('damage_gate')),
+            'card_flow_opens': _bounded_flow_events(metric.get('card_flow_opens'), limit=8),
+            'card_flow_history': _bounded_flow_events(metric.get('card_flow_history')),
             'cursor': _bounded_int(metric.get('cursor'), 0, 224),
             'empty_egg': metric.get('empty_egg') if type(metric.get('empty_egg')) is bool else None,
             'summon_egg_unavailable': (metric.get('summon_egg_unavailable')
@@ -3633,11 +4358,12 @@ def _track_card_miss(runtime, state, after, records, now, on_sealed):
                                       if type(metric.get('enemy_summon_observed')) is bool
                                       else None),
         }
+        confidence, confidence_reasons = _card_miss_confidence(card, battle)
         record = {
             'schema': SCHEMA,
             'kind': 'card_miss',
-            'confidence': 'high',
-            'confidence_reasons': ['carried_card_unused_in_boss_or_summon_battle'],
+            'confidence': confidence,
+            'confidence_reasons': confidence_reasons,
             'chapter': mem.get('chapter'),
             'month': mem.get('month'),
             'card': card,
@@ -3655,7 +4381,7 @@ def _track_card_miss(runtime, state, after, records, now, on_sealed):
         record['signature'] = 'card_miss'
         record['fingerprint'] = _fingerprint(mem.get('chapter'), 'card_miss',
                                              [card, str(row.get('castle') or '')])
-        record['auto_file'] = True
+        record['auto_file'] = confidence == 'high'
         _append_incident(runtime, record, on_sealed)
         sealed = True
     return sealed
@@ -4080,7 +4806,8 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
     state['_next_started_clean'] = not chapter_changed and not irregular
 
 
-def observe(runtime, before, after, records=None, *, now=None, on_sealed=None):
+def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, actions=None,
+            frame=None):
     """Update the audit for one observation; never raises into the game loop."""
     runtime = Path(runtime)
     now = time.time() if now is None else float(now)
@@ -4114,12 +4841,23 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None):
     # A broken tracker must not hide the other incidents or skip the state
     # write. Each tracker is isolated and the failure is named on stderr (the
     # bot's log captures it); the observation continues.
+    def _diag_tracker():
+        try:
+            _save_diag_frame(runtime, state, after, actions, frame, now)
+        except (OSError, ValueError, AttributeError):
+            pass    # diagnostics must never stop the audit
+
     trackers = (
         ('_track_boss', lambda: _track_boss(runtime, state, after, records, now, on_sealed)),
         ('_track_camp', lambda: _track_camp(runtime, state, after, records, now, on_sealed)),
         ('_track_sortie', lambda: _track_sortie(runtime, state, after, records, now, on_sealed)),
         ('_track_battle_resources', lambda: _track_battle_resources(
             runtime, state, after, records, now, on_sealed)),
+        ('_track_boss_entry_eggs', lambda: _track_boss_entry_eggs(
+            runtime, state, after, records, now, on_sealed)),
+        ('_track_blind_a', lambda: _track_blind_a(
+            runtime, state, after, actions, now, on_sealed)),
+        ('_save_diag_frame', _diag_tracker),
         ('_track_card_at_hp1', lambda: _track_card_at_hp1(
             runtime, state, after, records, now, on_sealed)),
         ('_track_camp_abandon', lambda: _track_camp_abandon(
@@ -4466,8 +5204,7 @@ def _render_card_at_hp1(record):
     soldiers = (battle.get('enemy_soldiers')
                 if type(battle.get('enemy_soldiers')) is int else '不明')
     return '\n'.join([
-        f"<!-- hanjuku-month-audit fingerprint={record.get('fingerprint')} -->",
-        f"<!-- hanjuku-month-audit occurrence={record.get('incident_id')} -->",
+        *_issue_markers(record),
         f"## {_issue_title(record)}",
         '',
         f"- 判定: **battle_card_at_hp1** (confidence: {BT}{record.get('confidence')}{BT})",
@@ -4494,9 +5231,21 @@ def _render_card_miss(record):
     battle = record.get('battle_event') or {}
     evidence = record.get('evidence') or {}
     identity = evidence.get('identity') or {}
+    critical = battle.get('critical_survival') if isinstance(battle.get('critical_survival'), dict) else {}
+    gate = battle.get('damage_gate') if isinstance(battle.get('damage_gate'), dict) else {}
+    carried = next((row for row in (battle.get('carried_cards') or [])
+                    if isinstance(row, dict) and row.get('card') == record.get('card')), {})
+    provenance = ','.join(carried.get('provenance') or []) or '不明'
+    events = []
+    for row in (battle.get('card_flow_history') or [])[-6:]:
+        if not isinstance(row, dict):
+            continue
+        detail = row.get('role') or row.get('cause') or row.get('source') or ''
+        events.append(f"{row.get('seq')}:{row.get('event')}:{row.get('card') or '-'}"
+                      f"{'/' + detail if detail else ''}")
+    flow_history = ' / '.join(events) or '未記録'
     return '\n'.join([
-        f"<!-- hanjuku-month-audit fingerprint={record.get('fingerprint')} -->",
-        f"<!-- hanjuku-month-audit occurrence={record.get('incident_id')} -->",
+        *_issue_markers(record),
         f"## {_issue_title(record)}",
         '',
         f"- 判定: **card_miss** (confidence: {BT}{record.get('confidence')}{BT})",
@@ -4513,6 +5262,21 @@ def _render_card_miss(record):
         f" / summon_egg_unavailable={_card_miss_bool(battle.get('summon_egg_unavailable'))}"
         f" / enemy_summon_observed={_card_miss_bool(battle.get('enemy_summon_observed'))}",
         f"- card_flow: {_card_miss_flow(battle.get('card_flow'))}",
+        f"- 戦闘結果: {battle.get('outcome') or '不明'}"
+        f" / 開封HP: 自 {battle.get('ally_hp_at_open') if type(battle.get('ally_hp_at_open')) is int else '不明'}"
+        f" vs 敵 {battle.get('enemy_hp_at_open') if type(battle.get('enemy_hp_at_open')) is int else '不明'}"
+        f" / 終了HP: 自 {battle.get('ally_hp_at_end') if type(battle.get('ally_hp_at_end')) is int else '不明'}"
+        f" vs 敵 {battle.get('enemy_hp_at_end') if type(battle.get('enemy_hp_at_end')) is int else '不明'}",
+        f"- 瀕死/劣勢: needed={_card_miss_bool(critical.get('needed'))}"
+        f" / observed={_card_miss_bool(critical.get('needed_observed'))}"
+        f" / behind={_card_miss_bool(critical.get('behind'))}"
+        f" / enemy_summon={_card_miss_bool(critical.get('enemy_summon'))}"
+        f" / boss={_card_miss_bool(critical.get('boss'))}",
+        f"- damage gate: allowed={_card_miss_bool(gate.get('allowed'))}"
+        f" / role={BT}{gate.get('role') or '不明'}{BT}"
+        f" / source={BT}{gate.get('source') or '不明'}{BT}",
+        f"- 携行 provenance: {BT}{provenance}{BT} / state={BT}{carried.get('state') or '不明'}{BT}",
+        f"- card_flow履歴: {BT}{flow_history}{BT}",
         f"- 切り札行揭示: rearms={battle.get('rearms') if type(battle.get('rearms')) is int else '不明'}"
         f" / scroll_out={_card_miss_bool(battle.get('summon_card_scroll_out'))}"
         f" / exhausted_tick={battle.get('summon_card_exhausted_tick') if type(battle.get('summon_card_exhausted_tick')) is int else '不明'}",
@@ -4525,6 +5289,60 @@ def _render_card_miss(record):
     ])
 
 
+def _render_soren_deadline_misplacement(record):
+    """Compact deterministic body for a Soren deadline misplacement."""
+    event = record.get('soren_event') or {}
+    actual = event.get('actual_new_piece') or {}
+    chosen = event.get('chosen_estimate') or {}
+    lower = event.get('best_lower_alternative') or {}
+    merge = event.get('best_merge_alternative') or {}
+    evidence = record.get('evidence') or {}
+    lines = [
+        *_issue_markers(record),
+        f"## {_issue_title(record)}",
+        '',
+        f"- 判定: **{record.get('kind')}** (confidence: {BT}{record.get('confidence')}{BT})",
+        f"- turn: {event.get('turn')} → {event.get('next_turn')} / score {event.get('score')}",
+        f"- ドロップ: x={event.get('decision_x')} / piece type={actual.get('type')}"
+        f" / 実着地 top={actual.get('top_y')} / deadline={event.get('deadline_y')}",
+        f"- 選択位置の独立推定: x={chosen.get('x')} / top={chosen.get('top_y')}",
+        f"- 検証: {BT}{event.get('verification') or '不明'}{BT}"
+        f" / candidates={event.get('candidate_count')}"
+        f" / lower={event.get('lower_candidate_count')}",
+    ]
+    if event.get('decision_reason'):
+        lines.append(f"- 戦略理由: {_md(event.get('decision_reason'))}")
+    lines += ['', '### 安全だった代替', '']
+    if lower:
+        lines.append(f"- デッドライン内: x={lower.get('x')} / top={lower.get('top_y')}"
+                     f" / support={lower.get('support_id')}")
+    if merge:
+        lines.append(f"- 同type併合候補: x={merge.get('x')} / top={merge.get('top_y')}"
+                     f" / target={merge.get('target_id')} / gap={merge.get('contact_gap')}")
+    if not lower and not merge:
+        lines.append('- 代替候補の内訳は JSON 証拠を参照')
+    lines += [
+        '',
+        '### 証拠',
+        '',
+        f"- monitor: {BT}{evidence.get('events')}{BT} / history: {BT}{evidence.get('frames')}{BT}",
+        f"- 盤面: prev {event.get('prev_piece_count')} pieces / curr {event.get('curr_piece_count')} pieces",
+        f"- incident_id: {BT}{record.get('incident_id')}{BT}",
+        '',
+        '<details><summary>JSON</summary>',
+        '',
+        f"{BT * 3}json",
+        json.dumps(record, ensure_ascii=False, sort_keys=True, indent=1)[:24000],
+        f"{BT * 3}",
+        '',
+        '</details>',
+        '',
+        '実着地したピースがデッドラインを超え、前盤面に安全な代替配置または有効な同type併合候補があった場合だけ記録しています。'
+        '代替がない局面は対象外です。strategy_runner / enforce_deadline_safety が安全候補を実行前に退避できなかった経路を調べてください。',
+    ]
+    return '\n'.join(lines)
+
+
 def _render_game_over(record):
     over = record.get('game_over') or {}
     evidence = record.get('evidence') or {}
@@ -4533,8 +5351,7 @@ def _render_game_over(record):
     counts = ((record.get('decisions') or {}).get('counts') or {})
     rows = ((record.get('decisions') or {}).get('before') or [])[-8:]
     lines = [
-        f"<!-- hanjuku-month-audit fingerprint={record.get('fingerprint')} -->",
-        f"<!-- hanjuku-month-audit occurrence={record.get('incident_id')} -->",
+        *_issue_markers(record),
         f"## {_issue_title(record)}",
         '',
         f"- 判定: **game_over** (confidence: {BT}{record.get('confidence')}{BT})",
@@ -4583,12 +5400,22 @@ def _render_game_over(record):
     return '\n'.join(lines)
 
 
+def _diag_frames_line(record):
+    diag = (record.get('evidence') or {}).get('diag_frames')
+    if not isinstance(diag, dict):
+        return '- 診断フレーム: 保存なし(該当画面のフレームが残っていない)'
+    return (f"- 診断フレーム: VM の run ディレクトリ {BT}{diag.get('dir')}{BT} に"
+            f" {diag.get('count')}枚 (非公開・{diag.get('name_format')})")
+
+
 def render(record):
     """Deterministic Markdown for one incident."""
     if not isinstance(record, dict):
         raise AuditError('invalid_incident')
     if record.get('kind') == 'game_over':
         return _render_game_over(record)
+    if record.get('kind') == 'soren_deadline_misplacement':
+        return _render_soren_deadline_misplacement(record)
     if record.get('kind') == 'card_miss':
         return _render_card_miss(record)
     if record.get('kind') == 'battle_card_at_hp1':
@@ -4614,8 +5441,7 @@ def render(record):
     battle_menu = record.get('battle_menu') or {}
     sortie_cards = record.get('sortie_event') or {}
     body = [
-        f"<!-- hanjuku-month-audit fingerprint={record.get('fingerprint')} -->",
-        f"<!-- hanjuku-month-audit occurrence={record.get('incident_id')} -->",
+        *_issue_markers(record),
         f"## {_issue_title(record)}",
         '',
         f"- 判定: **{kind}** (confidence: {BT}{confidence}{BT})",
@@ -4695,8 +5521,24 @@ def render(record):
                if chikujou.get('held_for') else []),
             *(['- 築城行の読取り: 不可（有限回の再観測後も未読・docich#5079/#5097）']
                if chikujou.get('menu_unreadable') else []),
+            *(['- 築城資金の確認: 未完了（所持金または必要予約を有限回待っても未読・docich#5186）']
+               if chikujou.get('affordability_unverified') else []),
             '',
         ]
+        terminal = chikujou.get('terminal_diagnostic')
+        if terminal:
+            visible = ' / '.join(terminal.get('visible') or []) or '不明'
+            scrolls = terminal.get('scrolls')
+            stalled = terminal.get('stalled')
+            body += [
+                f"- 最終保留理由: {terminal.get('deviation_reason') or '不明'}"
+                f" / {terminal.get('reason') or '不明'}",
+                f"- 最終可視行: {visible} / scrolls: {scrolls if scrolls is not None else '不明'}"
+                f" / stalled: {stalled if stalled is not None else '不明'}",
+                f"- 最終画面: {terminal.get('screen_kind') or '不明'}"
+                f" / {terminal.get('text') or '文言なし'}",
+            ]
+        body.append('')
     if stay:
         body += [
             '### 野営放置',
@@ -4741,7 +5583,27 @@ def render(record):
             f" / 理由: {battle_menu.get('close_reason') or '不明'}",
             '',
         ]
-    if battle:
+    if battle and kind == 'boss_entry_eggs_unused':
+        body += [
+            '### ボス突入で卵を使わず終了',
+            '',
+            f"- 将軍: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
+            f" ({battle.get('egg_source') or '不明'})",
+            f"- 卵使用の決定なしで {battle.get('observed_seconds')}秒 / 勝敗は未観測",
+            _diag_frames_line(record),
+            '',
+        ]
+    elif battle and kind == 'blind_a_streak':
+        body += [
+            '### 読めない画面でAを連打',
+            '',
+            f"- phase: {battle.get('phase')} / 画面: {battle.get('screen_kind')}"
+            f" / A {battle.get('a_presses')}回 {battle.get('streak_seconds')}秒"
+            f" / 画面の種類は未特定",
+            _diag_frames_line(record),
+            '',
+        ]
+    elif battle:
         body += [
             '### 戦闘結果',
             '',
@@ -4791,9 +5653,17 @@ def render(record):
             f" / status: {camp.get('resulting_event') or '不明'}"
             f" / escape_move: {bool(camp.get('escape_move'))}"
             f" / target_cell: {camp.get('target_cell')}"
+            f" / camp_world: {camp.get('camp_world')}"
+            f" / boss_cell: {camp.get('boss_cell')}"
+            f" / screen: {camp.get('screen') or '不明'}"
             f" / input_receipt_confirmed: {bool(camp.get('input_receipt_confirmed'))}"
             f" / picker_closed: {bool(camp.get('picker_closed'))}"
             f" / interrupted: {bool(camp.get('interrupted'))}",
+            *([f"- Yジャンプ: attempt {camp['y_jump'].get('attempt')} / active {camp['y_jump'].get('active')}"
+               f" / seen {camp['y_jump'].get('seen')} / moves {camp['y_jump'].get('moves')}"
+               f" / wait {camp['y_jump'].get('wait')} / age {camp['y_jump'].get('age')}"
+               f" / last_result {camp['y_jump'].get('last_result') or 'なし'}"]
+              if isinstance(camp.get('y_jump'), dict) else []),
             *([f"- 砦観測: menu {camp.get('fort_menu_observations') or 0} / list {camp.get('fort_list_observations') or 0}"
                f" / status {camp.get('fort_status_observations') or 0} / status一致 {camp.get('fort_status_reads') or 0}",
                f"- 最終画面: {camp.get('screen') or '不明'} / 将軍照合 {camp.get('general') or '不明'} → {camp.get('observed_general') or '不明'}"
@@ -4883,11 +5753,32 @@ def render(record):
 
 def render_comment(record):
     """Compact recurrence comment for an existing open issue."""
+    if record.get('kind') == 'soren_deadline_misplacement':
+        event = record.get('soren_event') or {}
+        actual = event.get('actual_new_piece') or {}
+        lower = event.get('best_lower_alternative') or {}
+        merge = event.get('best_merge_alternative') or {}
+        alternative = ''
+        if lower:
+            alternative = f"安全x={lower.get('x')} top={lower.get('top_y')}"
+        elif merge:
+            alternative = f"併合x={merge.get('x')} top={merge.get('top_y')}"
+        else:
+            alternative = '代替詳細は本文JSON参照'
+        return '\n'.join([
+            *_issue_markers(record),
+            '### 再発: 安全な配置先があるのにデッドライン超過へドロップ',
+            '',
+            f"- turn: {event.get('turn')} / x={event.get('decision_x')}"
+            f" / piece type={actual.get('type')} / top={actual.get('top_y')}",
+            f"- 代替: {alternative}",
+            f"- 検証: {event.get('verification') or '不明'}",
+            f"- incident_id: {BT}{record.get('incident_id')}{BT}",
+        ])
     if record.get('kind') == 'battle_card_at_hp1':
         battle = record.get('battle_event') or {}
         return '\n'.join([
-            f"<!-- hanjuku-month-audit fingerprint={record.get('fingerprint')} -->",
-            f"<!-- hanjuku-month-audit occurrence={record.get('incident_id')} -->",
+            *_issue_markers(record),
             '### 再発: ボス戦以外の相手HP1で切り札を使用',
             '',
             f"- 札: {record.get('card')}",
@@ -4900,8 +5791,7 @@ def render_comment(record):
     if record.get('kind') == 'card_miss':
         battle = record.get('battle_event') or {}
         return '\n'.join([
-            f"<!-- hanjuku-month-audit fingerprint={record.get('fingerprint')} -->",
-            f"<!-- hanjuku-month-audit occurrence={record.get('incident_id')} -->",
+            *_issue_markers(record),
             f"### 再発: 敵召喚獣戦/ボス戦で切り札未使用",
             '',
             f"- 札: {record.get('card')}",
@@ -4916,8 +5806,7 @@ def render_comment(record):
         label = ('brain例外' if record.get('kind') == 'brain_error'
                  else '帰還Yジャンプ失敗')
         return '\n'.join([
-            f"<!-- hanjuku-month-audit fingerprint={record.get('fingerprint')} -->",
-            f"<!-- hanjuku-month-audit occurrence={record.get('incident_id')} -->",
+            *_issue_markers(record),
             f"### 再発: {label}",
             '',
             f"- 署名: {fault.get('signature') or '不明'}",
@@ -4933,8 +5822,7 @@ def render_comment(record):
     after = record.get('after') or {}
     boss = record.get('boss_phase') or {}
     lines = [
-        f"<!-- hanjuku-month-audit fingerprint={record.get('fingerprint')} -->",
-        f"<!-- hanjuku-month-audit occurrence={record.get('incident_id')} -->",
+        *_issue_markers(record),
         f"### 再発: ch{record.get('chapter')} {record.get('month')}",
         '',
         f"- 判定: **{record.get('kind')}** ({BT}{record.get('confidence')}{BT})",
@@ -4976,10 +5864,19 @@ def render_comment(record):
         lines.insert(5, f"- 築城: {chikujou.get('outcome')} / gold {chikujou.get('gold')}"
                         f" / reserve {chikujou.get('reserve')}"
                         f" / 候補 {chikujou.get('staffed_candidates')}"
-                        + (f" / 保留 {chikujou.get('held_for')}" if chikujou.get('held_for') else ''))
+                        + (f" / 保留 {chikujou.get('held_for')}" if chikujou.get('held_for') else '')
+                        + (' / 資金確認未完了' if chikujou.get('affordability_unverified') else ''))
     elif record.get('kind') == 'camp_abandoned':
         lines.insert(5, f"- 野営: {stay.get('months')}ヶ月 / {stay.get('general')}"
                         f" / first {stay.get('first_tick')}")
+    elif record.get('kind') == 'blind_a_streak':
+        lines.insert(5, f"- 読めない画面でA連打: phase {battle.get('phase')} / 画面 {battle.get('screen_kind')}"
+                        f" / {battle.get('a_presses')}回 {battle.get('streak_seconds')}秒"
+                        f" / 画面の種類は未特定")
+    elif record.get('kind') == 'boss_entry_eggs_unused':
+        lines.insert(5, f"- ボス突入: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
+                        f" ({battle.get('egg_source')}) / 卵使用の決定なし"
+                        f" {battle.get('observed_seconds')}秒 / 勝敗は未観測")
     elif record.get('kind') in ('battle_retreat_with_resources', 'battle_loss_with_resources'):
         lines.insert(5, f"- 戦闘: {battle.get('outcome')} / 資源 {battle.get('resources')}"
                         f" / {battle.get('general') or '不明'}")
@@ -5008,6 +5905,11 @@ def render_comment(record):
 
 def _issue_title(record):
     kind = record.get('kind')
+    if kind == 'soren_deadline_misplacement':
+        event = record.get('soren_event') or {}
+        turn = event.get('turn')
+        where = f"turn{turn}" if turn is not None else 'turn不明'
+        return f"[ソ連ゲーム] 安全な配置先があるのにデッドライン超過へドロップ ({where})"[:100]
     if kind == 'battle_card_at_hp1':
         battle = record.get('battle_event') or {}
         where = battle.get('enemy') or battle.get('castle') or '戦闘'
@@ -5059,6 +5961,14 @@ def _issue_title(record):
         stay = record.get('camp_stay') or {}
         return (f"[半熟英雄] 野営放置: ch{record.get('chapter')} "
                 f"{stay.get('general') or '将軍不明'} ({stay.get('months')}ヶ月)")[:100]
+    if kind == 'blind_a_streak':
+        battle = record.get('battle_event') or {}
+        return (f"[半熟英雄] 読めない画面でAを連打: ch{record.get('chapter')} "
+                f"{battle.get('phase') or '不明'}")[:100]
+    if kind == 'boss_entry_eggs_unused':
+        battle = record.get('battle_event') or {}
+        who = battle.get('general') or battle.get('step') or '不明'
+        return f"[半熟英雄] ボス戦で卵を使わず終了: ch{record.get('chapter')} {who}"[:100]
     if kind in ('battle_retreat_with_resources', 'battle_loss_with_resources'):
         battle = record.get('battle_event') or {}
         resources = battle.get('resources') or []
@@ -5166,13 +6076,97 @@ def _scan_clean(path, *, scanner=None):
     raise AuditError('secret_scan_failed')
 
 
+
+STALE_ISSUE_MARKER = 'hanjuku-month-audit fingerprint='
+STALE_RUN_RE = re.compile(r'ラン: `([^`]+)`')
+STALE_CLOSE_COMMENT = (
+    'この issue は旧ラン（{run}）の観測に基づくものです。'
+    '現行ラン（{current}）では再現していないため、陳腐化として自動クローズしました。'
+    '現行ランで同じ症状が出た場合は、新しい fingerprint で再度起票されます。'
+)
+
+
+def _issue_run(body):
+    match = STALE_RUN_RE.search(body or '')
+    return match.group(1) if match else None
+
+
+def _issue_age_hours(created_at, now):
+    if not isinstance(created_at, str):
+        return None
+    try:
+        stamp = dt.datetime.fromisoformat(created_at.replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if stamp.tzinfo is None:
+        return None
+    delta = dt.datetime.fromtimestamp(now, dt.timezone.utc) - stamp
+    return delta.total_seconds() / 3600
+
+
+def current_run_id(runtime):
+    path = Path(runtime) / 'hanjuku_decisions.jsonl'
+    try:
+        with path.open(encoding='utf-8', errors='ignore') as stream:
+            last = None
+            for line in stream:
+                if line.strip():
+                    last = line
+    except OSError:
+        return None
+    if not last:
+        return None
+    try:
+        record = json.loads(last)
+    except ValueError:
+        return None
+    decision_id = record.get('decision_id')
+    if not isinstance(decision_id, str) or ':' not in decision_id:
+        return None
+    return decision_id.split(':', 1)[0]
+
+
+def close_stale_issues(runtime, *, repo=DEFAULT_REPO, hours=24, limit=20, now=None, gh=None, dry_run=False):
+    now = time.time() if now is None else float(now)
+    current = current_run_id(runtime)
+    if not current:
+        return {'status': 'no_run'}
+    issues = _issues(repo, gh=gh, state='open', fields='number,title,body,createdAt')
+    closed = []
+    for issue in issues:
+        if len(closed) >= limit:
+            break
+        body = issue.get('body') or ''
+        if STALE_ISSUE_MARKER not in body:
+            continue
+        run = _issue_run(body)
+        if not run or run == current:
+            continue
+        age = _issue_age_hours(issue.get('createdAt'), now)
+        if age is None or age < hours:
+            continue
+        number = issue.get('number')
+        comment = STALE_CLOSE_COMMENT.format(run=run, current=current)
+        if dry_run:
+            closed.append({'number': number, 'run': run, 'dry_run': True})
+            continue
+        _run_gh(['issue', 'comment', str(number), '--repo', repo, '--body', comment], gh=gh)
+        _run_gh(['issue', 'close', str(number), '--repo', repo], gh=gh)
+        closed.append({'number': number, 'run': run})
+    return {'status': 'closed' if closed else 'nothing', 'current_run': current, 'closed': closed}
+
+
 def _gh_auth(gh=None):
     _run_gh(['auth', 'status'], gh=gh)
 
 
-def _issues(repo, *, gh=None):
-    data = _gh_json(['issue', 'list', '--repo', repo, '--state', 'open',
-                     '--limit', str(MAX_ISSUES), '--json', 'number,title,body'], gh=gh)
+def _issues(repo, *, gh=None, state='open', search=None, fields=None):
+    fields = fields or ('number,title,body' + (',state' if state != 'open' else ''))
+    args = ['issue', 'list', '--repo', repo, '--state', state,
+            '--limit', str(MAX_ISSUES), '--json', fields]
+    if search:
+        args += ['--search', search]
+    data = _gh_json(args, gh=gh)
     return data if isinstance(data, list) else []
 
 
@@ -5245,6 +6239,15 @@ def file_issue(runtime, *, repo=DEFAULT_REPO, incident_id=None, dry_run=False,
                                                      COMMENT_COOLDOWN_SECONDS)
             if age is not None and 0 <= age < cooldown:
                 return {**result, 'status': 'cooldown', 'issue': number}
+    else:
+        key = _month_key(record)
+        if key is not None:
+            candidates = _issues(repo, gh=gh, state='all', search=str(fingerprint))
+            duplicate = _find_month_key_issue(candidates, key)
+            if duplicate is not None:
+                return {**result, 'status': 'duplicate_month',
+                        'issue': duplicate.get('number'),
+                        'month': key[1], 'first_tick': key[2]}
     with tempfile.NamedTemporaryFile('w', suffix='.md', delete=False,
                                      encoding='utf-8') as stream:
         stream.write(text)
@@ -5346,6 +6349,11 @@ def main(argv=None):
     watch_cmd.add_argument('--interval', type=float, default=60.0)
     watch_cmd.add_argument('--once', action='store_true')
     watch_cmd.add_argument('--dry-run', action='store_true')
+    stale_cmd = sub.add_parser('stale-issues')
+    stale_cmd.add_argument('--repo', default=DEFAULT_REPO)
+    stale_cmd.add_argument('--hours', type=float, default=24.0)
+    stale_cmd.add_argument('--limit', type=int, default=20)
+    stale_cmd.add_argument('--dry-run', action='store_true')
     args = parser.parse_args(argv)
     if args.command == 'watch':
         state_dir = args.state_dir
@@ -5361,6 +6369,18 @@ def main(argv=None):
         except (AuditError, GhError) as exc:
             print(json.dumps({'status': 'error', 'error': str(exc)}, ensure_ascii=False))
             return 2
+    if args.command == 'stale-issues':
+        if not args.runtime:
+            parser.error('--runtime or HANJUKU_RUNTIME is required')
+        try:
+            result = close_stale_issues(Path(args.runtime), repo=args.repo,
+                                       hours=args.hours, limit=args.limit,
+                                       dry_run=args.dry_run)
+        except (AuditError, GhError) as exc:
+            print(json.dumps({'status': 'error', 'error': str(exc)}, ensure_ascii=False))
+            return 2
+        print(json.dumps(result, ensure_ascii=False))
+        return 0
     if not args.runtime:
         parser.error('--runtime or HANJUKU_RUNTIME is required')
     runtime = Path(args.runtime)

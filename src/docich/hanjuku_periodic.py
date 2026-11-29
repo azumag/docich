@@ -37,8 +37,11 @@ LOCK = 'hanjuku_periodic.lock'
 ERR_FILE = 'hanjuku_periodic_worker.err'
 LOG = 'hanjuku_periodic_commentary'
 
-MAX_TEXT = 500
-MIN_TEXT = 300
+MAX_TEXT = 320
+MIN_TEXT = 150
+#: Recent lines stored by an older format may exceed MAX_TEXT.  Accept them
+#: until they rotate out instead of discarding the whole scheduling state.
+MAX_RECENT_TEXT = 500
 MAX_CANDIDATES = 2
 RECENT = 24
 MAX_EVENTS = 3
@@ -63,34 +66,10 @@ INTERESTING = frozenset({
 })
 MONTH_RE = re.compile(r'([1-9][0-9]{0,2})-(1[0-2]|[1-9])')
 NAME_RE = re.compile(r'[ぁ-ゖァ-ヺ一-龯々ー・]{1,24}')
-KATAKANA_RE = re.compile(r'[ァ-ヺ][ァ-ヺー・]+')
-# Only terms that are unavoidable in a short Japanese recap.  General
-# katakana is deliberately not free-form: proper nouns must come from the
-# snapshot so an invented general or castle cannot be spoken.
-KATAKANA_ALLOWED = frozenset({
-    'エッグ', 'モンスター', 'ダメージ', 'ゴールド', 'メニュー', 'チャンス',
-    'ピンチ', 'バトル', 'レベル', 'タイミング', 'コスト', 'チャート', 'ボス',
-    'ステージ', 'マップ', 'フィールド', 'イベント', 'ゲーム', 'プレイ',
-    'データ', 'チェック', 'ルート', 'メンバー', 'パーティー', 'カード',
-    'アイテム', 'ショップ', 'ゴール', 'リトライ', 'ヒーロー', 'モード',
-    'ペース', 'バランス', 'スタート', 'クリア', 'ミス', 'チャレンジ',
-    'ランキング', 'スコア', 'タイトル', 'セーブ', 'ロード', 'リセット',
-    'プラン', 'ポイント', 'ボーナス', 'テンポ', 'リズム', 'ピンチ',
-    'ドラマ', 'ストーリー', 'ハプニング', 'シーン', 'プレイヤー', 'ユーモア',
-    'ジョーク', 'ギャグ', 'ツッコミ', 'ナイス', 'ファイト', 'ラスト',
-    'クライマックス', 'リカバリー', 'モチベーション', 'チーム', 'メンタル',
-    'テンション', 'ムード', 'エモ', 'ロマン', 'ドキドキ', 'ワクワク',
-    'ハラハラ', 'ホッ', 'ウケ', 'ノリ', 'キレ', 'センス', 'スタイル',
-    'ポジション', 'スキル', 'ミステリー', 'サプライズ', 'メッセージ', 'エール',
-    'シーズン', 'エピソード', 'クエスト', 'ミッション', 'ケア', 'フォロー', 'サポート',
-    'ボット', 'リスク', 'メリット', 'デメリット', 'ロジック',
-    'ソビエト', 'ソ連', 'ペレストロイカ', 'グラスノスチ', 'コルホーズ', 'ソフホーズ',
-    'クレムリン', 'スプートニク', 'バラライカ', 'トロイカ', 'ボルシチ', 'ウォッカ',
-    'プロレタリア', 'コミンテルン', 'モスクワ', 'レニングラード', 'スターリングラード',
-    'ウラル', 'シベリア', '冬将軍', 'スターリン', 'レーニン', 'フルシチョフ',
-    'ブレジネフ', 'ゴルバチョフ', 'チェルノブイリ', 'アフガニスタン', 'ホロドモール',
-    'グラーグ',
-})
+# Only proper nouns need grounding.  General katakana vocabulary (ボス、ピンチ、
+# ペース、ライン etc.) is ordinary Japanese and is allowed freely.  A katakana
+# word used as a general or card name still has to come from the snapshot.
+UNKNOWN_KATAKANA_NAME = re.compile(r'([ァ-ヺ][ァ-ヺー・]{1,})(?:将軍|札|カード)')
 
 FOCUS_CATEGORIES = ('card', 'sortie', 'defense', 'economy', 'chart', 'battle')
 FOCUS_ROLES = {
@@ -101,10 +80,10 @@ FOCUS_ROLES = {
     'inspect_live_inventory_before_selection': '使用前に実際の手持ち札を確認する判断',
 }
 DEFAULT_PERSONA = (
-    'ソ連の放送局の現場担当。淡々と事実を伝え、時々乾いた官僚ジョークを一つだけ挟む。'
-    '将軍を「同志」、城を「人民の拠点」、兵站を「五カ年計画」と呼ぶが、比喩を重ねない。'
-    '感傷的な決め台詞や「〜でしょう」「〜てやりましょう」を言わず、短い文で結果と次の一点だけを話す。'
-    'ソ連史の事実を一つ、現在の判断に重ねる。明るい/暗いを問わず、史実として正確に。'
+    'ソ連の放送局の現場解説員。淡々とした「です・ます」調の報道スタイルで、'
+    '半熟ボットの戦況と戦略意図を視聴者にわかりやすく解説する。'
+    '将軍を「同志」、兵站を「五カ年計画」、城を「人民の拠点」と呼ぶ乾いた官僚ジョークは、'
+    '戦況に自然にハマるときだけ、文末や合間に軽く1回添える。'
 )
 
 PERSONA_MARKERS = re.compile(
@@ -223,7 +202,7 @@ def _state(runtime_dir, identity):
              and row['seq'] >= 0 and type(row.get('failures')) is int
              and row['failures'] >= 0
              and isinstance(row.get('recent_texts'), list)
-             and all(isinstance(text, str) and len(text) <= MAX_TEXT
+             and all(isinstance(text, str) and len(text) <= MAX_RECENT_TEXT
                      for text in row['recent_texts']))
     if not valid:
         row = {}
@@ -930,67 +909,63 @@ def build_prompt(situation_value, recent=(), avoid=(), persona=None):
     avoid = [text for text in [*recent, *avoid] if isinstance(text, str)][-8:]
     persona = persona or DEFAULT_PERSONA
     return '\n'.join([
-        'あなたはSFC「半熟英雄」の長期戦を一緒に見守る実況者です。',
+        'あなたはSFC「半熟英雄」の長期戦を観戦する、ソ連の放送局の現場解説員です。',
         'ペルソナ: ' + persona,
-        '直近の出来事（window.minutes 分、通常は15分）を、現場からの短い報告として'
-        '3〜5文、320〜450文字で実況してください。',
-        '最初の文で焦点（誰が何をどう判断したか）、2文目で結果、3文目で意味、'
-        '最後に軽いオチか次の一点を置いてください。',
-        'focus.outcome があれば結果を短く断言し、未確認なら「まだ分からない」と一度だけ書く。',
-        '修飾語と比喩は最小限。感情は控えめにし、事実と結果を短い文でつないでください。'
-        '1文は40〜60文字、長くても80文字。読点は1文に1〜2個まで。'
-        '長い一文に複数の話題を詰め込まないでください。',
-        '「静かに」「穏やかに」「深い余韻」「長く残る」「心を定め」「区切りをつけ」'
-        '「帳面」「土台」「足元」などの装飾語を使わない。同じ語を繰り返さない。',
-        'ソ連・共産主義ネタは1つだけ、乾いた言い方で。focus.humor の方向を参考にしてください。',
-        '「〜でしょう」「〜ですね」「〜てやりましょう」「〜のようです」「〜と感じます」は使わない。',
-        '背景は最大1件。名前（将軍・城・札）はfocusと背景で最大4つ、数字は1〜2個。',
-        '「評価したいのは」「課題は」「見どころです」「楽しみです」「応援しましょう」を定型で'
-        '並べないでください。抽象的な評価より、誰が何をしてどうなったかを優先します。',
-        '「切り分けられません」「急いで結びつけない」「宿題です」「次の観測で」「答え合わせ」'
-        'のような分析口調を避けてください。',
-        '焦点の判断を説明するときも、focusに書かれた材料だけを使い、実行結果と計画を混同しないでください。'
-        '結果がまだ観測されていないなら「まだ分からない」と明言してください。',
-        '名前（将軍・城・札）はfocusと背景を合わせて最大4つまで。1文1話題にしてください。',
-        '比喩は焦点の理解に役立つ場合だけ1つまで。日常の例えや、状況と関係の薄い比喩は使わないでください。',
-        'ソ連・共産主義の言葉は1つだけ。同志・人民・五カ年計画などを、乾いた冗談として'
-        '一度だけ使ってください。連発しない。',
-        'ソ連・共産主義の歴史的事実は、明るい/暗いを問わず引用してよい。年号・人名・出来事は'
-        '正確にし、現在のゲームの事実と混同しない。史実は1つだけ、現在の判断への乾いた比喩として使う。',
-        '暗い歴史（大粛清、飢餓、収容所、戦争など）は、犠牲者を嘲笑・侮辱するためではなく、'
-        '事実の否認・矮小化・美化もしない。実在の人物・民族・国への攻撃や政治的主張には使わない。',
-        '結論→理由→課題→展望の順で、同じ段落に複数の話題を混ぜないでください。',
-        '事実と評価を区別してください。評価は「〜に見えます」「〜が課題です」「〜は見事でした」のように話し、'
-        '事実を曲げないでください。',
-        '下の「状況」に書かれた事実だけを使います。書かれていない数値・将軍名・城名・札名・勝敗・'
-        '出来事を作ってはいけません。',
-        '勝敗を話せるのはeventsのbattle_resultだけです。勝利は城の占領ではありません。'
-        '敗北は将軍の死亡ではありません。死亡・全滅・撃破・ゲームオーバーを断定しないでください。',
-        '「勝負」「勝利への道」のような比喩で勝敗を曖昧にせず、勝敗はbattle_resultを指す場合だけ'
-        '「〜が勝ちました」「〜は敗れました」と書いてください。',
-        '城の占領・奪還・喪失はeventsのcastle_owned_observed／castle_lost_observedだけです。'
-        'それ以外から城の出入りを推測しないでください。',
-        'battle_startとbattle_resultのHPは観測時点の値です。現在HPと断定せず、'
-        '将軍名と「HP」または「体力」、そして「開戦時」「終了時」を添えてください。',
-        'current.battleは直近に観測できた戦闘の状態です。current.orderはこれからの予定で、'
-        '実行結果ではありません。「次は」「これから」はcurrent.orderがある場合だけ使えます。',
-        'eventsは古い順です。過去の出来事は過去形で話します。数字は半角算用数字にし、章・年・月・分・勝敗数・'
-        '金額・人数は、状況にある数字と項目を対応させてください。',
-        '将軍名・城名・札名以外のカタカナ語は使わないでください。絵文字・Markdown・URLは使わない。',
-        'ジョークは状況の範囲で軽く。個人攻撃、下品な表現、死亡・故障の断定はしないでください。',
-        '長さは320〜450文字を目安にし、300文字未満や500文字超にしないでください。',
-        '出来事を網羅しようとせず、焦点の判断を軸に因果と意味を語ってください。'
-        '「〜しました。〜しました。」の連続や、数字の羅列にしないでください。',
-        '数字は焦点とwindowの主要な1〜2個に絞り、比喩・問いかけ・視聴者への語りかけを混ぜてください。',
-        '出来事を箇条書きのように列挙せず、「何が起きたか→それが何を意味したか→次にどう活かすか」の'
-        '一つの物語として話してください。',
-        'それぞれの出来事には、意味・評価・感情のどれかを添え、「まず」「次に」「また」で機械的に'
-        '並べないでください。',
-        '書き出し・リズム・ユーモアの入れ方・締め方を変えた候補を2つ作り、事実の取捨も候補ごとに'
-        '変えてください。',
-        '同じ言い回しの反復を避けます。特に「直近の実況」と同じ書き出し・同じ文型・同じ締め方に'
-        'しないでください。',
+        '',
+        '## 役割',
+        '視聴者に、半熟ボットの戦況と戦略意図をわかりやすく解説してください。',
+        '事実を並べるのではなく、ボットがなぜその判断を選んだのかを戦略の言葉で'
+        '噛み砕くのが仕事です。',
+        '',
+        '## 構成（3〜4文・180〜280文字）',
+        '1文目（戦況の結論）: この15分で一番大きな動きや流れ（攻勢・防衛・停滞・準備など）を'
+        '短く伝える。',
+        '2〜3文目（戦略意図）: focus と current をもとに、なぜボットがその判断'
+        '（出撃見送り、増築優先、防衛固め、進軍など）を選んだのかを解説する。'
+        'focus の将軍・城・札は2文目までに一度名指しし、名前はfocusと背景を合わせて'
+        '最大4つにする。',
+        '結び（次の見どころ＋軽いオチ）: 次に注目すべきポイントを示す。current.order が'
+        'ある場合だけ「次は〜」と言及する。最後に放送局らしい乾いた一言を添える。',
+        '',
+        '## 文体・表現',
+        '- 全文「です・ます」調で統一する。同じ文末を連続させない。',
+        '- 細かい数値（HP・ダメージ・残金など）を並べない。戦況が伝わる主要数字だけ、'
+        '必要に応じて1〜2個に絞る。HPに触れる場合だけ「開戦時」「終了時」を明記する。',
+        '- 「まだ分からない」「確認できていません」などの留保や、「切り分けられません」'
+        '「答え合わせ」などの分析口調は書かない。観測できた事実とボットの意図だけを述べる。',
+        '- 一般的なカタカナ語（ボス、ピンチ、ペース、ラインなど）は自然な日本語として'
+        '使ってよい。絵文字・Markdown・URLは使わない。',
+        '- 「指示を配ってから」のような、手順を説明する抽象的な前置きは書かない。',
+        '- 装飾語や大げさな比喩を重ねない。同じ語を繰り返さない。',
+        '',
+        '## 事実の扱い（厳守）',
+        '- 下の「状況」に書かれていない固有名詞・数値・勝敗・城の占領・出来事を作らない。',
+        '- 勝敗は events の battle_result だけを根拠にする。勝利は城の占領ではない。'
+        '敗北を将軍の死亡・全滅と断定しない。',
+        '- 城の占領・奪還・喪失は events の castle_owned_observed / castle_lost_observed '
+        'だけを根拠にする。',
+        '- current.order は今後の予定であり、実行結果と混同しない。',
+        '- focus.outcome があれば、その結果を短く触れる。',
+        '',
+        '## OK例（構成と温度感の参考。例の固有名詞・数値はそのまま使わない）',
+        '例1（準備・戦略判断）:',
+        'この15分、前線は大きな動きを止め、攻勢よりも守りと準備に重点を切り替えました。'
+        'ボットが攻勢を抑えたのは、守りを薄くして人民の拠点を失う危険を避け、'
+        '増築と兵站の立て直しを先に済ませるためです。'
+        '限られた兵と資金を守りに振り向け、次の攻勢に備える堅実な判断だといえるでしょう。'
+        '次は増築と補給の進み具合が焦点です、五カ年計画は予定どおりに進んでいるといったところです。',
+        '例2（戦闘・押し込まれ時）:',
+        'この15分は押し込まれる時間が続き、拠点の外では押され気味の展開で、'
+        '前線の将軍は苦しい戦いを強いられました。'
+        'それでもボットが退かずに立て直しを選んだのは、ここで拠点を空にすれば'
+        '次の攻勢機会まで失うと見たためです。'
+        '守りを厚くして耐えれば、反撃の糸口はまだ残るとボットは見ているのでしょう。'
+        '次は守備の立て直しと補給の回復が焦点です、同志、ここはじっと耐えどころです。',
+        '',
+        '## 出力',
         'JSONオブジェクトだけを返してください: {"texts":["候補1","候補2"]}',
+        '2候補は書き出し・切り口・締め方を変える。同じ言い回しの反復や、'
+        '「直近の実況」と同じ書き出し・同じ文型・同じ締め方は避ける。',
         '## 状況', json.dumps(situation_value, ensure_ascii=False, sort_keys=True),
         '## 今回の焦点（この判断を中心に解説する）',
         json.dumps(situation_value.get('focus') or {}, ensure_ascii=False),
@@ -999,53 +974,39 @@ def build_prompt(situation_value, recent=(), avoid=(), persona=None):
     ])
 
 
-NARRATIVE_MARKERS = re.compile(
-    r'その一方|一方|しかし|ただ|それでも|その裏|だから|ので|から|その結果|ことで|'
-    r'につなが|を経て|その後|続いて|狙い|判断|理由|背景')
-
-
-EVAL_MARKERS = re.compile(
-    r'見事|課題|反省|良かった|成長|手応え|悔し|もったい|頼もしい|面白|ユーモア|'
-    r'ドラマ|思い|感じ|でしょう|見えます|かもしれません|願い|楽しみ|応援|拍手|'
-    r'心配|不安|希望|粘り|踏ん張り|教訓|改善|魅力|見どころ|印象|評価|'
-    r'上々|順調|難しさ|難しい|苦しい|厳しい|頼もしく|無駄|白星|黒星|滑り出し|'
-    r'見え|いい|よい|惡い|惜しい|立派|素晴らしい|たい|ですね|'
-    r'判断|選択|結果|形|余裕|備え|固い|早い|遅い|確実|慌て|追いつ|入れ替わ|'
-    r'見極め|生まれ|動かな|変えられ|届|確定|前線|承認')
-
-
 BOILERPLATE = re.compile(
-    r'評価したい|課題は|見どころ|楽しみ|応援|期待し|感じます|に見えます|でしょう|'
-    r'かもしれません|重要です|ポイントです|たいところ|ではないでしょうか')
+    r'評価したい|課題は|見どころ|楽しみです|応援しましょう|期待しています|'
+    r'重要です|ポイントです|ではないでしょうか')
 
 
 HEDGING = re.compile(
-    r'切り分け|急いで結びつけ|宿題|答え合わせ|次の観測で|判断と結果|慎重さ|'
-    r'正しさを確かめ|当否を')
+    r'切り分け|結びつけ|宿題|答え合わせ|次の観測|確認できて|分かりません|'
+    r'分からない|未確認|断言でき|判明していません')
 
 
 PURPLE = re.compile(
-    r'よろしく|看板どおり|積み荷|車窓|行く末|見送って|心づもり|というもの|風情|趣|'
-    r'に他ならない|てやりましょう|てあげましょう|でしょう|ですね|かもしれません|'
-    r'ように見え|と感じます|私は|筆者|たいところ|のようです|静かに|穏やか|深い余韻|'
+    r'よろしく|看板どおり|積み荷|車窓|行く末|心づもり|というもの|風情|趣|'
+    r'に他ならない|てやりましょう|てあげましょう|静かに|穏やか|深い余韻|'
     r'長く残|ゆっくり|落ち着き|帳面|土台|足元|心を定め|区切りをつけ|時を待つ|長い戦い')
 
 
 def style_ok(text):
-    """Reject report formulas, hedging, long sentences, and overwrought phrasing."""
+    """Reject report formulas, excuses, and overwrought phrasing."""
     sentences = [part for part in re.split(r'(?<=[。！？])', text) if part.strip()]
-    if any(len(part) > 80 for part in sentences):
+    if any(len(part) > 120 for part in sentences):
         return False
-    return (len(BOILERPLATE.findall(text)) <= 2
-            and len(HEDGING.findall(text)) <= 1
-            and len(PURPLE.findall(text)) <= 3)
+    return (len(BOILERPLATE.findall(text)) <= 1
+            and not HEDGING.search(text)
+            and len(PURPLE.findall(text)) <= 2)
 
 
 def narrative_ok(text):
-    """Reject a flat fact list; require an arc and at least one evaluation."""
+    """Require a few sentences and no bullet-style list.
+
+    Whether the text explains the strategy is prompted, not scored here: a
+    keyword test rejected natural lines such as "守りを選びました".
+    """
     if len(re.findall(r'[。！？]', text)) < 3:
-        return False
-    if not EVAL_MARKERS.search(text) or not NARRATIVE_MARKERS.search(text):
         return False
     if re.search(r'(?:^|[\n。])\s*(?:[・\-–—*]|[0-9０-９]+[.)、])', text):
         return False
@@ -1254,9 +1215,9 @@ def _number_in_context(value, before, after, facts):
 
 
 def persona_ok(text):
-    """One to four light Soviet riffs, at most three distinct terms."""
+    """Keep the dry Soviet riffs light: the joke is optional, never a barrage."""
     markers = PERSONA_MARKERS.findall(text)
-    return 1 <= len(markers) <= 4 and len(set(markers)) <= 3
+    return len(markers) <= 3 and len(set(markers)) <= 2
 
 
 def history_ok(text):
@@ -1292,9 +1253,9 @@ def valid_text(text, facts):
 
     normalized = unicodedata.normalize('NFKC', text).replace('\u3000', ' ')
     names = _fact_names(facts)
-    if any(word not in names and word not in KATAKANA_ALLOWED
-           for word in KATAKANA_RE.findall(normalized)):
-        return False
+    for match in UNKNOWN_KATAKANA_NAME.finditer(normalized):
+        if match.group(1) not in names:
+            return False
     for match in re.finditer(r'([ぁ-ゖァ-ヺ一-龯々ー・]{2,12})城', normalized):
         token = match.group(1)
         if any(token.endswith(name) for name in names):
@@ -1313,7 +1274,8 @@ def valid_text(text, facts):
             continue
         return False
     if re.search(r'死亡|戦死|亡くな|全滅|一撃|瞬殺|必ず|確実に|絶対|ゲームオーバー|'
-                 r'エンディング|倒した|撃破した?|ゲーム(?:を)?クリア', normalized):
+                 r'エンディング|倒し(?:た|ました)|撃破(?:した|しました)?|'
+                 r'ゲーム(?:を)?クリア', normalized):
         return False
     for match in re.finditer(r'クリア', normalized):
         if not re.search(r'[0-9]+章', normalized[max(0, match.start() - 16):match.end() + 8]):

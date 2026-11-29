@@ -8114,6 +8114,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1388-crying-egg-battle-menu",
             "hanjuku-chart-v1389-idou-y-route-recall-hold",
             "hanjuku-chart-v1392-dispatch-starve-measure",
+            "hanjuku-chart-v1572-sortie-picker-resume",
+            "hanjuku-chart-v1574-audit-reissue-dedupe",
             "hanjuku-chart-v1393-roster-due-consume",
             "hanjuku-chart-v1397-recall-map-hold",
             "hanjuku-chart-v1398-egg-retry-on-hp-loss",
@@ -8143,10 +8145,10 @@ def _project_corner_state(data):
             "hanjuku-chart-v1460-password-entered-field",
             "hanjuku-chart-v1461-melee-only-ugokazaru",
             "hanjuku-chart-v1462-status-panel-owner-guard",
+            "hanjuku-chart-v1465-unowned-screen-review-guards",
             "hanjuku-chart-v1464-verified-month-blind-nav",
             "hanjuku-chart-v1463-battle-menu-scrolled-bottom",
             "hanjuku-chart-v1464-status-panel-owner-followups",
-            "hanjuku-chart-v1465-unowned-screen-review-guards",
             "hanjuku-chart-v1466-status-panel-owner-name",
             "hanjuku-chart-v1467-status-panel-owner-unreadable-egg",
             "hanjuku-chart-v1470-interim-order-purpose",
@@ -8239,12 +8241,95 @@ def _project_corner_state(data):
             "hanjuku-chart-v1554-chapter-end-save",
             "hanjuku-chart-v1556-boss-dispatch-recovery",
             "hanjuku-chart-v1557-order-start-proof",
-            "hanjuku-chart-v1561-egg-loss-detection",
             "hanjuku-chart-v1560-residual-card-evidence",
             "hanjuku-chart-v1558-game-over-issue",
+            "hanjuku-chart-v1561-camp-resend-scene-reset",
+            "hanjuku-chart-v1562-duel-accept-evidence",
+            "hanjuku-chart-v1562-ch9-road-and-boss-efficiency",
+            "hanjuku-chart-v1563-speedrun-corner",
+            "hanjuku-chart-v1564-speedrun-corner",
+            "hanjuku-chart-v1565-camp-recall-dome-text-hold",
+            "hanjuku-chart-v1566-egg-attempt-retry",
+            "hanjuku-chart-v1567-sortie-launch-priority",
             "hanjuku-chart-v1552-chapter-end-save-accept",
             "hanjuku-chart-v1552-ch9-sortie-speed",
             "hanjuku-chart-v1559-selected-card-interruption",
+            "hanjuku-chart-v1567-sortie-panel-occluded",
+            "hanjuku-chart-v1568-launch-priority-house",
+            "hanjuku-chart-v1569-chikujou-scan",
+            "hanjuku-chart-v1570-launch-priority-start",
+            "hanjuku-chart-v1571-duel-melee-only",
+            "hanjuku-chart-v1573-recall-preempt",
+            "hanjuku-chart-v1574-clear-ending-scene-scan",
+            "hanjuku-chart-v1575-ch9-ambush-x-offset",
+            "hanjuku-chart-v1576-commentary-desumasu",
+            "hanjuku-chart-v1577-stale-wave-fresh-cell",
+            "hanjuku-chart-v1578-chikujou-defer-bounded",
+            "hanjuku-chart-v1579-move-leg-once",
+            "hanjuku-chart-v1580-depleted-source",
+            "hanjuku-chart-v1581-move-arrival-observed",
+            "hanjuku-chart-v1582-ch1-blocked-legs",
+            "hanjuku-chart-v1583-month-sub-budget",
+            "hanjuku-chart-v1582-mechanical-boss-purpose",
+            "hanjuku-chart-v1583-ch9-cavalry-and-ch12-keep-three",
+            "hanjuku-chart-v1583-card-miss-evidence",
+            "hanjuku-chart-v1584-stepless-card-ledger",
+            
+            "hanjuku-chart-v1585-card-row-unread",
+            "hanjuku-chart-v1587-sortie-launch-latch",
+            "hanjuku-chart-v1586-corridor-probe-count",
+            "hanjuku-chart-v1586-no-card-refusal",
+            "hanjuku-chart-v1587-no-card-refusal",
+            "hanjuku-chart-v1588-corridor-probe-count",
+            "hanjuku-chart-v1589-ch9-no-horse-ch12-three",
+            "hanjuku-chart-v1590-evicted-boss-order-retired",
+            "hanjuku-chart-v1591-clear-sortie-launch-latch",
+            "hanjuku-chart-v1592-unreadable-card-loop",
+            "hanjuku-chart-v1593-unreadable-card-source",
+            "hanjuku-chart-v1594-boss-no-start",
+            "hanjuku-chart-v1595-boss-order-recovery",
+            "hanjuku-chart-v1598-boss-move-retry",
+            "hanjuku-chart-v1599-boss-move-retry",
+            "hanjuku-chart-v1600-ch4-boss-not-direct",
+            "hanjuku-chart-v1601-sortie-identity",
+            "hanjuku-chart-v1602-sortie-fail-identity",
+            "hanjuku-chart-v1605-retreat-card-flow",
+            "hanjuku-chart-v1606-normal-general-card-spend",
+            "hanjuku-chart-v1607-chikujou-scan-inner",
+            "hanjuku-chart-v1609-normal-loss-no-refusal",
+            "hanjuku-chart-v1612-month-floor-dispatch",
+            "hanjuku-chart-v1613-general-loss-card-spend",
+            "hanjuku-chart-v1614-boss-last-general-escape",
+            "hanjuku-chart-v1615-boss-egg-audit",
+            "hanjuku-chart-v1616-fort-deferral-requeue",
+            "hanjuku-chart-v1617-frontline-refill",
+            "hanjuku-chart-v1618-chikujou-defer-resume",
+            "hanjuku-chart-v1619-boss-entry-seed",
+            "hanjuku-chart-v1620-boss-entry-seed-review",
+            "hanjuku-chart-v1621-boss-entry-seed-survival",
+            "hanjuku-chart-v1622-recall-dispatch-owner",
+            "hanjuku-chart-v1623-egg-loss-detection",
+            "hanjuku-chart-v1555-spend-eggs-and-cards",
+            "hanjuku-chart-v1606-ch4-boss-source-reach",
+            "hanjuku-chart-v1607-chikujou-noncontiguous",
+            "hanjuku-chart-v1608-recall-y-recovery",
+            "hanjuku-chart-v1610-general-list-recovery",
+            "hanjuku-chart-v1611-sortie-floor-priority",
+            "hanjuku-chart-v1611-card-block-month-window",
+            "hanjuku-chart-v1601-comment-strategy",
+            "hanjuku-chart-v1602-sortie-identity",
+            "hanjuku-chart-v1605-boss-egg-unread",
+            "hanjuku-chart-v1597-chikujou-defer-reason",
+            "hanjuku-chart-v1598-egg-row-scroll",
+            "hanjuku-chart-v1596-chikujou-deferral-skip",
+            "hanjuku-chart-v1594-chikujou-hold-receipt",
+            "hanjuku-chart-v1596-boss-card-retreat-residual",
+            "hanjuku-chart-v1592-boss-source-consolidation",
+            "hanjuku-chart-v1586-announce-interrupt-settle",
+            "hanjuku-chart-v1590-boss-sole-starved-break",
+            "hanjuku-chart-v1575-ch9-cliff-camp-recall",
+            "hanjuku-chart-v1576-stale-wave-fresh-cell",
+            "hanjuku-chart-v1577-boss-redirect-y-jump",
             "hanjuku-chart-v1547-victory-menu-advance",
             "hanjuku-chart-v1547-ch11-boss-gateway",
             "hanjuku-chart-v1543-summon-card-rearm-hold",
@@ -8288,7 +8373,17 @@ def _project_corner_state(data):
             "hanjuku-chart-v1438-chikujou-castle-width-fold",
             "hanjuku-chart-v1443-boss-companion-stage-timeout",
             "hanjuku-chart-v1444-chikujou-skip-note",
+            "hanjuku-chart-v1448-auto-carry-safe-card",
+            "hanjuku-chart-v1449-dome-camp-terminal-evidence",
+            "hanjuku-chart-v1449-chikujou-hold-note",
+            "hanjuku-chart-v1450-attack-route-revalidation",
+            "hanjuku-chart-v1451-dome-camp-terminal-evidence",
+            "hanjuku-chart-v1450-password-dispatch",
+            "hanjuku-chart-v1451-defense-wait-probe",
+            "hanjuku-chart-v1452-battle-card-row-evidence",
+            "hanjuku-chart-v1440-chikujou-event-text-advance",
             "hanjuku-chart-v1407-boss-wave-march-blocker",
+            "hanjuku-chart-v1409-chikujou-affordability-retry",
             "hanjuku-chart-v985-roster-lost",
             "hanjuku-chart-v982-gbox",
             "hanjuku-chart-v984-roster-map-anchor",
@@ -9554,13 +9649,19 @@ def _collect_corner_files(state_dir, payload, now):
         last = data.get("last_result") if isinstance(data.get("last_result"), dict) else {}
         deadline_at = data.get("deadline_at")
         deadline_expired = None
+        deadline_overdue_sec = None
         if isinstance(deadline_at, str) and deadline_at:
             try:
                 from datetime import datetime, timezone
                 deadline_dt = datetime.fromisoformat(deadline_at.replace('Z', '+00:00'))
                 deadline_expired = deadline_dt.timestamp() < now
-            except (ValueError, TypeError):
+                if deadline_expired:
+                    deadline_overdue_sec = min(
+                        7 * 86400, max(0, int(now - deadline_dt.timestamp()))
+                    )
+            except (ValueError, TypeError, OverflowError):
                 deadline_expired = None
+                deadline_overdue_sec = None
         entry.update(
             {
                 "phase": _bounded_str(data.get("phase"), 32),
@@ -9575,6 +9676,7 @@ def _collect_corner_files(state_dir, payload, now):
                 "updated_at": _bounded_str(data.get("updated_at"), 40),
                 "deadline_at": _bounded_str(deadline_at, 40),
                 "deadline_expired": deadline_expired,
+                "deadline_overdue_sec": deadline_overdue_sec,
             }
         )
     payload["game_switch"] = entry
@@ -10956,7 +11058,7 @@ HANJUKU_DECISION_SCREEN_KINDS = frozenset({
     "attack_started", "barrier_removed", "battle", "battle_menu",
     "battle_menu_pending", "boss_attack_started", "field_encounter_started", "card_select", "castle_info",
     "castle_menu", "defense_started", "discharge_menu", "egg_battle_menu",
-    "egg_choice_menu", "field_card_list", "general_list", "gift_request", "main_menu", "map",
+    "egg_battle_menu_pending", "egg_choice_menu", "field_card_list", "general_list", "gift_request", "main_menu", "map",
     "map_target", "monster_menu", "monster_menu_pending", "month_menu", "name_entry", "okunote_menu", "password_entry",
     "password_entry",
     "sealed_castle", "shop_exit_confirm", "shop_list", "shop_quantity",
@@ -12073,6 +12175,7 @@ SEVERITY_TRIGGERS = (
     "retro_corner_recovery_required",
     "corner_rotation_recovery_required",
     "corner_rotation_overdue",
+    "game_switch_in_flight_expired",
     "required_worker_stale",
     "required_worker_down",
     "paused_workers_actionable",
@@ -12090,6 +12193,27 @@ SEVERITY_TRIGGERS = (
     "improvement_persist_failure",
     "improvement_persist_clone_disappeared",
 )
+
+# docich#5708: canonical phases in which a switch waits on the old runtime
+# (round boundary / quiesce / stop).  Holding one past ``deadline_at`` means
+# the driver could not finish *or* cancel it -- the 2026-11-26 NetHack drain
+# sat there ~3.5 h with no alert.  A short grace absorbs the seconds a live
+# driver legitimately needs to notice the deadline and cancel.
+GAME_SWITCH_WAITING_PHASES = frozenset({"draining", "quiescing", "stopping"})
+GAME_SWITCH_EXPIRED_GRACE_SEC = 120
+
+
+def _game_switch_in_flight_expired(game_switch):
+    if not isinstance(game_switch, dict) or game_switch.get("readable") is not True:
+        return False
+    overdue = game_switch.get("deadline_overdue_sec")
+    return (
+        game_switch.get("phase") in GAME_SWITCH_WAITING_PHASES
+        and game_switch.get("deadline_expired") is True
+        and isinstance(overdue, int)
+        and not isinstance(overdue, bool)
+        and overdue >= GAME_SWITCH_EXPIRED_GRACE_SEC
+    )
 
 
 def _positive_count(value):
@@ -12138,6 +12262,9 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
     # reason itself is ambiguous, so the projection pre-ages it.
     triggers["corner_rotation_overdue"] = (
         isinstance(rotation, dict) and rotation.get("waiting_overdue") is True
+    )
+    triggers["game_switch_in_flight_expired"] = _game_switch_in_flight_expired(
+        corners.get("game_switch") if isinstance(corners, dict) else None
     )
     triggers["paused_workers_actionable"] = _paused_workers_actionable(workers)
     triggers["unregistered_workers_actionable"] = _unregistered_workers_actionable(workers)
@@ -13925,6 +14052,7 @@ HANJUKU_CAMP_DECISIONS = frozenset({
     'camp_found', 'camp_enter', 'camp_menu_not_opened', 'camp_menu_unread',
     'camp_position_unconfirmed', 'camp_recall_aborted', 'camp_recall_skipped',
     'camp_recall_unconfirmed', 'camp_recall_requested', 'camp_recall_input_sent',
+    'camp_recall_preempted',
     'camp_recall_picker_not_open', 'camp_recall_scene_abandoned',
     'camp_recall_battle_reset',
     'hero_recall_skipped', 'retreat_recheck_pending', 'retreat_recheck_unconfirmed',
@@ -14541,6 +14669,7 @@ PROGRAM_ADMISSION_OWNERS = {
     'mystery': 'mystery_corner',
     'communist-law-simulator': 'lawsim_corner',
     'geography-world': 'new_corner',
+    'international-politics': 'new_corner',
 }
 PROGRAM_ADMISSION_QUEUE_STATUSES = frozenset({
     'waiting', 'waiting_turn', 'waiting_boundary', 'running', 'done', 'error',
