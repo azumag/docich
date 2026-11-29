@@ -8,6 +8,7 @@ prompts, and it never makes a trading decision.
 """
 from __future__ import annotations
 
+import json
 import math
 import time
 from pathlib import Path
@@ -26,7 +27,9 @@ from .free_strategy.contract import decode as free_strategy_decode
 from .free_strategy.evaluation import public_summary as free_strategy_public_summary
 from .slot_overview import build_slot_overview
 from .corner_interval import get_cursor
+from .arbitrage_probe import latest_arbitrage_probe
 from .performance import build_performance, realized_pnl_for_fill, recent_orders
+from .session_comparison import build_prior_comparison
 from .status import signal_context_payload
 
 DISCLAIMER = "PAPER / 模擬取引（bitbank公開データ・実取引なし）"
@@ -109,6 +112,15 @@ def _skip_details(snapshot: Mapping[str, object]) -> list[dict[str, str]]:
         {"symbol": "", "side": "unknown", "side_label": "取引", "code": code, "label": _reason_ja(code)}
         for code in _reason_list(snapshot.get("skipped_reason_codes"), MAX_SKIPS)
     ]
+
+
+def _corner_state(trading_dir: Path) -> dict[str, object]:
+    try:
+        data = json.loads((Path(trading_dir).parent / "paper_corner.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
 
 
 def build_dashboard_snapshot(trading_dir: Path, *, now: float | None = None) -> dict[str, object]:
@@ -216,6 +228,8 @@ def build_dashboard_snapshot(trading_dir: Path, *, now: float | None = None) -> 
             "total_markets": total,
         },
         "performance": performance,
+        "prior_comparison": build_prior_comparison(target, _corner_state(target)),
+        "arbitrage_probe": latest_arbitrage_probe(db_path),
         "chart": {
             "symbol": focus,
             "closes": series,
