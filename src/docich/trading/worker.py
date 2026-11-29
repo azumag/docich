@@ -175,12 +175,13 @@ def _performance_summary(
     *,
     now: float,
     fallback: dict[str, object] | None = None,
+    snapshot_id: str | None = None,
 ) -> dict[str, object]:
     """Read-only performance calculation; failures keep the last safe summary."""
     try:
         db_path = g.state_dir / "trading" / "paper.sqlite3"
         cursor = get_cursor(db_path, "paper")
-        return build_performance(
+        performance = build_performance(
             db_path,
             capital_reference=D(str(g.trading.paper_capital_jpy)),
             positions=ledger.positions(),
@@ -189,6 +190,23 @@ def _performance_summary(
             market_cache_path=g.state_dir / "trading" / "market_cache.json",
             interval_start=cursor,
         )
+        if snapshot_id is not None:
+            try:
+                ledger.record_nav_snapshot(
+                    snapshot_id,
+                    recorded_at=float(now),
+                    cash=performance.get("cash_jpy"),
+                    positions_value=performance.get("positions_value_jpy"),
+                    nav=performance.get("nav_jpy"),
+                    fee_model_version="paper-cost-v3+legacy-v1-restore",
+                    quote_currency="JPY",
+                    complete=performance.get("complete") is True,
+                    reason_code=performance.get("ledger_reason_code"),
+                )
+            except Exception:
+                # NAV history is accounting evidence; it must never stop trading.
+                pass
+        return performance
     except Exception:
         return dict(fallback or {})
 
@@ -863,6 +881,7 @@ def run_worker_cycle(
                 market_cache,
                 now=valuation_now,
                 fallback=_preserved_summary(previous, "performance_summary"),
+                snapshot_id=_snapshot_identity(snapshot_seq, snapshot_generated),
             ),
             market_freshness=freshness,
         )
