@@ -1514,6 +1514,11 @@ def _plan(mem, header):
         spendable = _merchant_alarm_spendable(mem, shop, header)
         if type(spendable) is int and spendable >= 0:
             shop['merchant_spendable_start'] = spendable
+        chart_spendable = _merchant_spendable(mem, shop, header)
+        if type(chart_spendable) is int and chart_spendable >= 0:
+            # Chart/adjusted purchases are allowed to use this raw balance at
+            # payment time; keep it separately from the reserve-net extras budget.
+            shop['merchant_chart_spendable_start'] = chart_spendable
     return shop
 
 

@@ -32,7 +32,7 @@ from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_AB
                                 _collapsed_army, _collapsed_refill_budget,
                                 _defer_recruit_cash, _defer_recruit_for_egg, _depleted_eggs, _egg_before_soldiers,
                                 _egg_estimate, _egg_measured_cost, _egg_recovery_targets,
-                                _house_repair_reserve, _limit_soldier_refill, _merchant_alarm_spendable, _soldier_spendable, _soldier_target,
+                                _house_repair_reserve, _limit_soldier_refill, _merchant_alarm_spendable, _merchant_spendable, _soldier_spendable, _soldier_target,
                                 _low_army_planned, _low_army_refill, _month_held_reserve, _month_key, _plan,
                                 _prepare_recruit_egg_check,
                                 _prioritise_recruit, _recruit_cash_floor, _recruit_dialog_cash_ready,
@@ -526,6 +526,9 @@ def _capture_merchant_spendable(mem, shop, header):
     spendable = _merchant_alarm_spendable(mem, shop, header)
     if type(spendable) is int and spendable >= 0:
         shop['merchant_spendable_start'] = spendable
+    chart_spendable = _merchant_spendable(mem, shop, header)
+    if type(chart_spendable) is int and chart_spendable >= 0:
+        shop['merchant_chart_spendable_start'] = chart_spendable
 
 
 def _merchant_lineup_evidence(mem, shop):
@@ -572,6 +575,10 @@ def _note_merchant_cards_unbought(mem, shop, header):
     if gold is None or gold < RICH_MERCHANT_GOLD:
         return
     spendable = shop.get('merchant_spendable_start')
+    if shop.get('variant') in ('chart', 'budget_boss_kit_first', 'chart_adjusted'):
+        # Payment for the month's own chart/adjusted rows uses the raw merchant
+        # balance; future chart months are held only for optional extra cards.
+        spendable = shop.get('merchant_chart_spendable_start')
     if type(spendable) is not int or spendable <= 0:
         return
     lineup = _merchant_lineup_evidence(mem, shop)
@@ -586,7 +593,9 @@ def _note_merchant_cards_unbought(mem, shop, header):
             deviation_reason=shop.get('bargain_skip_reason') or 'no_card_purchase',
             observed_metric={
                 'gold': gold, 'gold_start': gold_start, 'gold_end': gold_end,
-                'merchant_spendable_start': spendable,
+                'merchant_spendable_start': shop.get('merchant_spendable_start'),
+                'merchant_chart_spendable_start': shop.get('merchant_chart_spendable_start'),
+                'spendable_used': spendable,
                 'lineup_state': lineup['state'],
                 'listed': dict(list(lineup['listed'].items())[:20]),
                 'open_rows': lineup['open_rows'][:20],
