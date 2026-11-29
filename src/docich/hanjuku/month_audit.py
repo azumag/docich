@@ -4491,6 +4491,118 @@ def record_incident(runtime, record, on_sealed=None):
     return record
 
 
+PROGRESS_STALL_ALERT_SECONDS = 1800
+PROGRESS_STALL_COOLDOWN_SECONDS = 3600
+PROGRESS_STALL_MAX_SAMPLE_GAP = 300
+PROGRESS_STALL_STATE = 'hanjuku_progress_stall.json'
+
+
+def _progress_key(mem):
+    """The tuple whose change counts as progress, or None when unreadable."""
+    if not isinstance(mem, dict):
+        return None
+    chapter = mem.get('chapter')
+    if type(chapter) is not int:
+        return None
+    captured = mem.get('captured')
+    count = len(captured) if isinstance(captured, (list, tuple, set)) else None
+    battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
+    step = battle.get('step') if battle else plan.get('active')
+    return [chapter, count, step if isinstance(step, str) else None]
+
+
+def _progress_state_path(runtime):
+    return Path(runtime) / PROGRESS_STALL_STATE
+
+
+def _write_json(path, payload):
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True), encoding='utf-8')
+    tmp.replace(path)
+
+
+def _progress_stall_observe(runtime, mem, after, now, on_sealed):
+    """Accumulate play time without progress; file one issue at 30 minutes."""
+    if not (after.get('playing') is True and after.get('gameplay_seen') is True):
+        return None
+    key = _progress_key(mem)
+    if key is None:
+        return None
+    path = _progress_state_path(runtime)
+    try:
+        state = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    if state.get('key') != key:
+        _write_json(path, {'key': key, 'accum': 0.0, 'last_at': float(now), 'reported_at': None})
+        return None
+    last_at = state.get('last_at')
+    accum = float(state.get('accum') or 0.0)
+    gap = float(now) - float(last_at) if type(last_at) in (int, float) else 0.0
+    if 0.0 <= gap <= PROGRESS_STALL_MAX_SAMPLE_GAP:
+        accum += gap
+    state['accum'] = accum
+    state['last_at'] = float(now)
+    reported = state.get('reported_at')
+    cooling = (type(reported) in (int, float)
+               and float(now) - float(reported) < PROGRESS_STALL_COOLDOWN_SECONDS)
+    if accum < PROGRESS_STALL_ALERT_SECONDS or cooling:
+        _write_json(path, state)
+        return None
+    state['reported_at'] = float(now)
+    _write_json(path, state)
+    record = _progress_stall_incident(runtime, mem, after, key, accum, now)
+    record_incident(runtime, record, on_sealed)
+    spawn_issue_filer(runtime, record)
+    return key
+
+
+def _progress_stall_incident(runtime, mem, after, key, accum, now):
+    chapter = key[0]
+    tally = mem.get('tally') if isinstance(mem.get('tally'), dict) else {}
+    identity = _identity(after, mem)
+    record = {
+        'schema': SCHEMA,
+        'event': 'progress_stall',
+        'kind': 'progress_stall',
+        'confidence': 'high',
+        'confidence_reasons': [],
+        'chapter': chapter,
+        'month': mem.get('month'),
+        'progress': {
+            'stalled_seconds': round(float(accum), 1),
+            'captured': key[1],
+            'chart_step': key[2],
+            'phase': after.get('phase'),
+            'battles': {
+                'started': tally.get('battles_started'),
+                'judged': tally.get('battles_judged'),
+                'wins': tally.get('battles_won'),
+                'losses': tally.get('battles_lost'),
+                'unclassified': tally.get('battles_unclassified'),
+            },
+        },
+        'evidence': {
+            'decisions': 'hanjuku_decisions.jsonl',
+            'events': 'hanjuku_events.jsonl',
+            'frames': 'hanjuku_frames/',
+            'bot_version': after.get('bot_version'),
+            'identity': identity,
+        },
+        'created_at': float(now),
+    }
+    raw = (f"{identity.get('runtime_id')}|{identity.get('generation')}|progress_stall|"
+           f"{chapter}|{int(float(now))}")
+    record['incident_id'] = hashlib.sha256(raw.encode('utf-8')).hexdigest()[:20]
+    record['signature'] = f'progress_stalled_30m:ch{chapter}'
+    record['fingerprint'] = _fingerprint(chapter, 'progress_stall', ['progress_stall'])
+    record['auto_file'] = True
+    return _shrink(record)
+
+
 ISSUE_LOG = 'hanjuku_month_audit_issue.log'
 ISSUE_LOG_LIMIT = 1024 * 1024
 
@@ -4774,13 +4886,7 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
     # owner 2026-11-29 (#5884): 画面停滞とは別に「進捗が進まない」30分を監視する。
     # 実プレイ中だけ積算し、状態は runtime 配下の JSON に残すのでラン再起動を跨ぐ。
     try:
-        from . import progress_stall
-        _key = progress_stall.sample(
-            runtime, mem, now=now,
-            playing=after.get('playing') is True,
-            gameplay_seen=after.get('gameplay_seen') is True)
-        if _key is not None:
-            progress_stall.report(runtime, mem, key=_key, now=now)
+        _progress_stall_observe(runtime, mem, after, now, on_sealed)
     except Exception:
         pass
     state = _read_state(runtime)
