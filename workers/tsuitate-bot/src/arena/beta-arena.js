@@ -28,6 +28,12 @@ export class BetaArena extends DurableObject {
     return this.controller.start(options);
   }
   stop(options) { return this.controller.stop(options); }
+  abandon(options) {
+    if (!this.env.BETA_ARENA || this.ctx.id.toString() !== this.env.BETA_ARENA.idFromName(SINGLETON_NAME).toString()) {
+      throw new Error("not_singleton");
+    }
+    return this.controller.abandon(options);
+  }
   reconcile(options) {
     if (!this.env.BETA_ARENA || this.ctx.id.toString() !== this.env.BETA_ARENA.idFromName(SINGLETON_NAME).toString()) {
       throw new Error("not_singleton");

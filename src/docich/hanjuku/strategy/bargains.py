@@ -262,7 +262,7 @@ def _rearm_observation(mem, names):
 def bargain_spendable(mem, shop, header, *, rich=False):
     """Recheck actual cash, pending essentials and this month's extra cap."""
     cash = _merchant_spendable(mem, shop, header)
-    if cash is None or mem.get('recruit_payroll_pending'):
+    if cash is None:
         return None
     soldiers = 0 if shop.get('soldiers_done') is True else shop.get('soldiers', 0)
     before_recruit = (0 if shop.get('soldiers_before_recruit_done') is True

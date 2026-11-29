@@ -16,7 +16,7 @@ const RECORD_SCAN_LIMIT = 200;
 const RECORD_LIST_LIMIT = 50;
 const LOG_EVENTS = new Set(["connected", "queued", "matched", "disconnected", "connection_retry",
   "sync_unconfirmed", "invalid_observation", "conflicting_observation", "move_ack_unknown",
-  "invalid_move_ack", "resigning_no_candidate", "draining_current_game", "game_finished", "paused", "invalid_match_shape", "terminal_reconciled"]);
+  "invalid_move_ack", "resigning_no_candidate", "draining_current_game", "game_finished", "paused", "invalid_match_shape", "terminal_reconciled", "run_abandoned"]);
 
 function initial() { return { version: 1, state: "stopped", runId: null, generation: 0,
   gameId: null, completedGames: 0, reservedGames: 0, stopRequested: false, errorCode: null, settled: true }; }
@@ -381,6 +381,49 @@ export class DurableArenaController {
         await session.enqueue(() => session.drain());
       }
       else await this.restore();
+      return this.status();
+    });
+  }
+
+  /**
+   * Owner-only recovery for a paused run that never produced a game. It
+   * settles the run as stopped so the next explicit start can proceed, and
+   * never fabricates a terminal record or a result. A run with a completed
+   * game (or a saved record) is refused: that case must be reconciled.
+   */
+  abandon(options) {
+    return this.serialize(async () => {
+      if (!options || typeof options !== "object" || Array.isArray(options)
+          || typeof options.runId !== "string" || !RUN_ID.test(options.runId)
+          || Object.keys(options).some((key) => key !== "runId")) {
+        throw new Error("invalid_start_options");
+      }
+      const meta = await this.read();
+      if (meta.runId !== options.runId) throw new Error("run_mismatch");
+      if (meta.state !== "paused" || meta.completedGames !== 0) throw new Error("recovery_not_available");
+      let abandoned = false;
+      await this.storage.transaction(async (tx) => {
+        const current = await tx.get(META_KEY);
+        if (!current || current.runId !== options.runId || current.state !== "paused"
+            || current.completedGames !== 0 || current.settled === true) {
+          throw new Error("recovery_not_available");
+        }
+        if (await tx.get(recordKey(options.runId))) throw new Error("terminal_storage_failure");
+        await tx.put(CHECKPOINT_KEY, { version: 1, active: null });
+        // Advance the generation so a late session or alarm cannot write into
+        // the abandoned run, and settle it without a terminal record.
+        const settled = {
+          ...current, state: "stopped", errorCode: null, stopRequested: false,
+          settled: true, gameId: null, completedGames: 0, reservedGames: 0,
+          generation: current.generation + 1,
+        };
+        await tx.put(META_KEY, settled);
+        await tx.put(runKey(options.runId), this.snapshot(settled));
+        await tx.deleteAlarm();
+        abandoned = true;
+      });
+      if (!abandoned) throw new Error("recovery_not_available");
+      this.safeLog({ event: "run_abandoned" });
       return this.status();
     });
   }
