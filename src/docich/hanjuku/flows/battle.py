@@ -6,6 +6,7 @@ when the battle ends.
 """
 from __future__ import annotations
 from ..state import egg_memory
+from ..state.recall_phases import RecallStage
 from ..state.regions import world as _world, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
 
 import re
@@ -2429,7 +2430,7 @@ def _maybe_recall_weak_hero(mem, cur, outcome, ally_hp):
     marching = _hero_marching(mem)
     if ally_hp > limit or not marching:
         return
-    _flow(mem)['recall'] = {'stage': 'hero_focus', 'hero': True, 'steps': 0, 'sorties': marching}
+    _flow(mem)['recall'] = {'stage': RecallStage.HERO_FOCUS, 'hero': True, 'steps': 0, 'sorties': marching}
     (mem.get('y_jumps') or {}).pop('RECALL:target', None)
     (mem.get('y_jumped') or {}).pop('RECALL', None)
     _record(mem, 'hero_recall_start', observed_metric={'ally_hp': ally_hp, 'full_hp': full,

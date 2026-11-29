@@ -19,6 +19,7 @@ from .flows import (battle as battle_flow, battle_menus as battle_menus_flow,
                     prompts as prompts_flow, recall as recall_flow, shop as shop_flow,
                     status_panel)
 from .judgment import battle as battle_judgment
+from .state.recall_phases import RecallStage
 from .strategy import campaign, card_census as card_census_booking, edition, goals, orders as strategy_orders
 from .os_layer import readers
 from .os_layer.navigation import observe_jump_foreground
@@ -253,7 +254,7 @@ def _chikujou_menu_text_owned(mem, kind, key):
 def _dome_camp_menu_text_owned(recall, recall_dialog, kind):
     """Recognize recall-owned dome text so its bounded menu wait can restart once."""
     return bool(recall_dialog and isinstance(recall, dict)
-                and recall.get('stage') == 'menu'
+                and recall.get('stage') == RecallStage.MENU
                 and recall.get('camp_kind') == 'dome'
                 and kind == 'text')
 
@@ -268,7 +269,7 @@ def event_text_advance_step(mem, phase, kind, key, actions, guarded=False, dome_
             # The A belongs to unrelated scripted narration, not a failed
             # castle transition. Give the resumed native list its own wait.
             sub['build_wait'] = 0
-        if (isinstance(dome_recall, dict) and dome_recall.get('stage') == 'menu'
+        if (isinstance(dome_recall, dict) and dome_recall.get('stage') == RecallStage.MENU
                 and dome_recall.get('camp_kind') == 'dome'
                 and dome_recall.get('event_text_advance_restarted') is not True):
             # One known text advance gets a fresh menu window. Further event
@@ -1030,7 +1031,7 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
     kind = screen.kind
     return (not recall.get('retreat_recheck') and not recall.get('anonymous_recheck')
             and (not mem.get('month_sub')
-                 or (recall.get('stage') == 'dest' and kind == 'map_target'))
+                 or (recall.get('stage') == RecallStage.DEST and kind == 'map_target'))
             and (kind in ('map', 'map_target', 'text')
                  or (recall_flow.is_awaiting_dispatch(mem)
                      and kind in ('world_map', 'unknown', 'yes_no'))
@@ -1092,7 +1093,7 @@ def _recall_after_scene(mem, recall, kind, phase):
                                               'target': recall.get('target')},
                              reason='場面の割り込みで帰還が繰り返し中断されるため、この野営を一定期間見送る')
         return None
-    recall.update(stage='to_camp', steps=0, resumed_after_scene=True,
+    recall.update(stage=RecallStage.TO_CAMP, steps=0, resumed_after_scene=True,
                   scene_pending=True, scene_resumes=resumes)
     _flow(mem)['recall'] = recall
     return recall
@@ -1704,7 +1705,7 @@ def _fort_picker_owns_map_target(recall, kind, phase):
     """Only the picker opened by the fort-status A belongs to camp recall."""
     return (
         isinstance(recall, dict)
-        and recall_flow.is_status_stage(mem)
+        and recall.get('stage') == RecallStage.FORT_STATUS
         and recall.get('fort_picker_requested') is True
         and kind == 'map_target'
         and phase != 'concert'
@@ -2368,7 +2369,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                else card_census_flow.resume_step(screen, mem, frame))
     if isinstance(recall_in_flight, dict):
         stage = recall_in_flight.get('stage')
-        camp_menu = (stage == 'menu'
+        camp_menu = (stage == RecallStage.MENU
                      and (recall_flow.is_camp_menu(screen)
                           or recall_flow.is_fort_menu(screen)))
         fort_route = (recall_flow.in_fort_route(recall_in_flight)
@@ -2381,7 +2382,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # did not open the menu, the recall has to re-centre the tent; the
         # sortie's castle jump otherwise consumed the frame (g1190 77-10
         # 178836 camp_enter -> 178838 castle_jump_confirm).
-        field_picker = ((stage in ('to_camp', 'dest', 'menu')
+        field_picker = ((stage in {RecallStage.TO_CAMP, RecallStage.DEST, RecallStage.MENU}
                          and kind in ('map', 'map_target') and phase != 'concert'))
         # At the coverage-timeout frame the recall deliberately outranks the
         # foreign jump/launch owner for one observation; otherwise that owner

@@ -539,6 +539,11 @@ def _wait(mem, state, reason, *, close=False):
     return [pad('b')] if close else []
 
 
+def _set_probe_stage(probe, stage):
+    probe['stage'] = coerce_camp_recheck_stage(stage)
+    return probe
+
+
 def _advance(state, stage):
     if isinstance(stage, CampRecheckStage) or stage.startswith('recheck_'):
         stage = coerce_camp_recheck_stage(stage)
@@ -808,7 +813,7 @@ def _hand_over_to_fort(screen, mem, state, frame, enter_fort):
     from ..decision_log import _record
     from .recall import _camp_recall_step
     actor = state.get('general') if not state.get('anonymous_recheck') else None
-    recall = {'stage': 'menu', 'steps': 0, 'target': state.get('target'), 'camp_kind': 'dome'}
+    recall = {'stage': RecallStage.MENU, 'steps': 0, 'target': state.get('target'), 'camp_kind': 'dome'}
     for key in ('origin', 'origin_source'):
         if key in state:
             recall[key] = state[key]
@@ -1259,7 +1264,7 @@ def camp_hp_probe_step(screen, mem, frame):
         if move is None:
             return _probe_abort(mem)
         if move == 'here':
-            probe['stage'] = 'read'
+            _set_probe_stage(probe, 'read')
             return [pad('a')]
         return [move]
     if probe['stage'] == 'read':
@@ -1275,12 +1280,12 @@ def camp_hp_probe_step(screen, mem, frame):
                                  'read': mem['camp_hp_probe_counts'][probe['key']]},
                 resulting_event='camp_hp_observed',
                 reason='野営中の本人HPを状態画面で読み取り記録。HPによる挙動変更はしない')
-        probe['stage'] = 'exit_menu'
+        _set_probe_stage(probe, 'exit_menu')
         return [pad('b')]
     if probe['stage'] == 'exit_menu':
         if not is_camp_menu(screen):
             return _probe_abort(mem)
-        probe['stage'] = 'exit_map'
+        _set_probe_stage(probe, 'exit_map')
         return [pad('b')]
     mem.pop('camp_hp_probe', None)
     return None
