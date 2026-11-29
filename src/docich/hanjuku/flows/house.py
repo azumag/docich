@@ -839,6 +839,11 @@ def _observe_status(screen, mem, *, expected=None):
         if info['uses'] is not None:
             mem.setdefault('egg_uses', {})[name] = info['uses']
             mem.setdefault('egg_types', {})[name] = info['egg']
+        elif info.get('broken') is True or (info.get('egg') is None and info.get('uses') is None):
+            # A broken/no-egg row is a newer measurement, not an unknown one.
+            # Clear the stale positive count without writing 0: zero remains the
+            # distinct spent-egg state (never equate zero with broken).
+            mem.setdefault('egg_uses', {}).pop(name, None)
         # #4415: record the no-egg reading too, with the observation tick, so a
         # later boss-wave/recovery read can outrank an older remembered egg.
         egg_memory.observe(mem, name, egg=info.get('egg'), uses=info.get('uses'),
