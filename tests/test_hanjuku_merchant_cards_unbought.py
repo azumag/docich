@@ -147,3 +147,10 @@ def test_current_chart_cards_use_the_payment_time_raw_balance(monkeypatch):
     month_flow._note_merchant_cards_unbought(memory, row, {'gold': 1200})
     hit = records(memory)[0]
     assert hit['observed_metric']['spendable_used'] == 1170
+
+
+def test_finish_pending_is_an_intentional_skip_not_an_unbought_defect():
+    row = shop(bargain_skip_reason='finish_pending')
+    memory = mem(row, stock={'ノリウツール': 0})
+    month_flow._note_merchant_cards_unbought(memory, row, {'gold': 1200})
+    assert records(memory) == []
