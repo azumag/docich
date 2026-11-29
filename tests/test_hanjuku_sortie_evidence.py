@@ -166,7 +166,7 @@ def test_empty_card_select_is_a_zero_stock_read_and_departs_cardless():
     assert policy.deploy_step(screen, mem) == [policy.pad('b')]
     assert mem['card_stock']['フットバース'] == 0
     assert len(mem['card_stock']) == len(policy.CARD_IDS)
-    assert 'card_census_due' not in mem
+    assert 'card_census_due' not in _flow(mem)
     assert 'キカンドン' not in mem.get('unreadable_card_block', {})
     assert mem['card_drop']['1-A2'] == ['フットバース']
     assert 'balmung_held' not in mem

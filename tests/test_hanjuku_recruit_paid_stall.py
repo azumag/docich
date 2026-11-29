@@ -82,6 +82,6 @@ def test_abort_never_escalates_on_a_yes_no():
     # Every press is a plain B until the bounded abandonment drops the sub.
     assert all(policy.month_sub_step(screen, mem) == [policy.pad('b')]
                for _ in range(MONTH_SUB_ABANDON_BACKS))
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
 
 from docich.hanjuku.state.regions import flow as _flow

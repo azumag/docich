@@ -153,7 +153,7 @@ def test_a_different_owner_scope_does_not_reuse_the_return_hash(change):
         mem['_run_identity'] = {'game': 'hanjuku-hero', 'runtime_id': 'other-test',
                                 'generation': 2, 'lease_id': 'other-test-lease'}
     assert post.step(parse(frame), mem, frame) is None
-    assert 'post_month_status' not in mem
+    assert 'post_month_status' not in _flow(mem)
 
 
 @pytest.mark.parametrize('actions', [

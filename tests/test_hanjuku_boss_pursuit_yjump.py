@@ -58,7 +58,7 @@ def test_close_on_world_map_drops_probe_and_stale_jump():
                  y_jump_return='target')
     _flow(mem)['boss_pursuit']['reads'] = 400
     assert bp.step(world_map(), mem, FakeFrame()) is None
-    assert 'boss_pursuit' not in _flow(mem)
+    assert 'boss_pursuit' not in _flow(_flow)(mem)
     assert 'y_jump' not in mem and 'y_jump_return' not in mem
     assert bp.PURSUIT_STEP not in mem['y_jumped']
 
@@ -84,9 +84,9 @@ def test_close_gives_up_after_the_limit_on_any_screen():
     mem = memory('close')
     unreadable = SimpleNamespace(kind='text', hand=None, selected=None, text='')
     seen = [bp.step(unreadable, mem, None) for _ in range(bp.CLOSE_LIMIT)]
-    assert 'boss_pursuit' in _flow(mem)
+    assert 'boss_pursuit' in _flow(_flow)(mem)
     assert bp.step(unreadable, mem, None) is None
-    assert 'boss_pursuit' not in _flow(mem)
+    assert 'boss_pursuit' not in _flow(_flow)(mem)
 
 
 def test_read_limit_is_recorded_once_while_closing():

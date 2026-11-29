@@ -46,13 +46,13 @@ def test_a_healthy_boss_camper_gets_a_boss_move_task():
 def test_an_injured_boss_camper_keeps_the_plain_exemption():
     mem = _mem_with_status({**CAMPED, 'hp': 10, 'max_hp': 89})
     post.arm(mem)
-    assert 'post_month_status' not in mem          # no tasks: exempt only
+    assert 'post_month_status' not in _flow(mem)          # no tasks: exempt only
 
 
 def test_an_unmeasured_boss_camper_keeps_the_plain_exemption():
     mem = _mem_with_status(CAMPED)                  # no hp/max_hp at all
     post.arm(mem)
-    assert 'post_month_status' not in mem
+    assert 'post_month_status' not in _flow(mem)
 
 
 def test_a_broken_boss_camper_is_recalled_not_moved():

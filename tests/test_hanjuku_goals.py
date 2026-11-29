@@ -126,7 +126,7 @@ def test_interrupted_unpaid_egg_sub_requeues_for_the_month():
     goals.refresh(m)
     assert month.month_sub_step(Screen([], None, '', kind='battle'), m) is None
     assert m['shop']['egg'] == 'pending'          # retryable this month
-    assert 'month_sub' not in m
+    assert 'month_sub' not in _flow(m)
     assert records(m, 'month_sub_requeued') and records(m, 'month_sub_lost')
     goal = goals._find(m, 'egg_recover')
     assert goal['attempts'] == 1 and goal['outcome'] == 'interrupted'
@@ -261,3 +261,5 @@ def test_another_chapters_roster_proves_nothing():
             recruit_roster={'chapter': 2, 'names': ['どうし'], 'complete': True})
     goals.refresh(m)
     assert goals.repair_due(m)
+
+from docich.hanjuku.state.regions import flow as _flow

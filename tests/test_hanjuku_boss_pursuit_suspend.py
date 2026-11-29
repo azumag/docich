@@ -38,7 +38,7 @@ def probe():
 def test_two_roster_failures_suspend_the_pursuit(monkeypatch):
     mem = memory()
     bp._close(mem, probe(), 'roster_unreadable')
-    assert 'boss_pursuit_suspended' not in mem
+    assert 'boss_pursuit_suspended' not in _flow(mem)
     bp._close(mem, probe(), 'roster_unreadable')
     assert _flow(mem)['boss_pursuit_suspended'] == 10000 + bp.PURSUIT_SUSPEND_TICKS
     assert _flow(mem)['boss_pursuit_fail_streak'] == 0

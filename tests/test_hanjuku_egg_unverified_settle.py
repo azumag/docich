@@ -98,7 +98,7 @@ def test_an_ambiguous_delta_keeps_the_unverified_hold():
     assert shop['recruit'] == 'deferred_egg'
     assert shop['cards_held'] == 'recruit_pending'
     assert shop['chikujou'] == 'skipped'
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert not any(r.get('decision') == 'egg_unverified_settled' for r in mem['_records'])
 
 

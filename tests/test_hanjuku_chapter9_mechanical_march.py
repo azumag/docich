@@ -112,7 +112,7 @@ def test_no_monthly_status_pass_is_armed():
     mem = _mem()
     with chart.map_context(mem):
         post.arm(mem)
-    assert 'post_month_status' not in mem
+    assert 'post_month_status' not in _flow(mem)
 
 
 def test_the_live_g1163_memory_starts_a_march_order():
@@ -137,3 +137,5 @@ def test_a_listed_general_goes_even_if_a_march_record_says_he_is_away():
     assert _deploy(mem, attack, ['アルファルファ']) == [policy.pad('a')]
     assert _plan_region(mem)['general_override'][attack['step']] == 'アルファルファ'
     assert corridor.DRAINED not in mem
+
+from docich.hanjuku.state.regions import flow as _flow

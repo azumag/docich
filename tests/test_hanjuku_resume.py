@@ -1207,7 +1207,7 @@ def test_native_priest_result_boundary_restores_bounded_dialogue_without_old_tra
     assert receipt['status']=='verified' and receipt['chapter'] is None
     assert receipt['gameplay_context']=='verified_checkpoint_foreground'
     policy=read_record(setup.spec.runtime_dir / 'hanjuku_bot.json')['policy']
-    assert 'egg_uses' not in policy and 'month_sub' not in policy
+    assert 'egg_uses' not in policy and 'month_sub' not in _flow(policy)
     assert decide(frame,{'policy':policy})[0] == [{'type':'pad','buttons':['a'],'hold_ms':100}]
 
 

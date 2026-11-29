@@ -502,7 +502,7 @@ def test_stalled_month_menu_releases_the_army_check_with_b():
              'no_input_frames': [frame.digest()]}
     actions, out = decide(frame, state, run_identity=IDENTITY)
     assert actions == [p.pad('b')]
-    assert 'army_count_check' not in out['policy']
+    assert 'army_count_check' not in _flow(out)['policy']
     assert out['policy']['shop']['soldiers_done'] is True
     assert not out['policy']['shop'].get('soldier_receipt')
     assert any(r['decision'] == 'month_menu_stall_release' for r in out['_records'])

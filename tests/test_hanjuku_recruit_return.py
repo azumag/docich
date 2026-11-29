@@ -109,7 +109,7 @@ def test_json_roundtrip_keeps_finite_budget_and_no_blind_orchestrator_fallback()
 def test_real_quiet_return_settles_receipt_before_pending_merchant_navigation():
     m = memory(); month_sub_step(parse(native(1927)), m)
     policy.month_step(parse(native(1936)), m)
-    assert 'month_sub' not in m
+    assert 'month_sub' not in _flow(m)
     assert m['shop']['recruit'] == 'done' and m['shop']['recruit_reserve'] == 0
     assert m['recruit_verification']['candidates'] == ['ロックフォール']
     assert m['recruit_verification']['placement'] == 'unclassified'
@@ -135,7 +135,7 @@ def test_other_flow_and_real_battle_keep_their_own_owner():
     s = parse(native(1885)); m = memory(); _flow(m)['month_sub']['kind'] = 'egg'
     assert recruit_input_guard(s, m) is None
     m = memory(); assert month_sub_step(Screen([], None, '', kind='battle'), m) is None
-    assert 'month_sub' not in m
+    assert 'month_sub' not in _flow(m)
 
 
 def test_repeated_blank_logs_only_first_and_bound_and_readable_intro_recovers():

@@ -218,7 +218,7 @@ def test_process_with_no_tasks_finishes_instead_of_deferring():
     state['stage'] = 'process'
     state['tasks'] = []
     assert post.step(Screen([], None, '', kind='map'), mem, None) == []
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
 
 
 def test_an_armed_scan_yields_after_the_boss_wave_cap():
@@ -232,7 +232,7 @@ def test_an_armed_scan_yields_after_the_boss_wave_cap():
     mem['boss_cell'] = {'chapter': 9, 'cell': [770, 629], 'tick': 100}
     state['steps'] = post.BOSS_WAVE_SCAN_STEPS
     assert post.step(Screen([], None, '', kind='text'), mem, None) is None
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     assert any(r['decision'] == 'post_month_boss_scan_abandoned' for r in mem['_records'])
 
 
@@ -244,7 +244,7 @@ def test_arm_defers_the_whole_scan_while_boss_waves_are_in_flight():
                  world={'garrison': {'イデ！': ['どうし', 'ゼウス']}},
                  boss_cell={'chapter': 9, 'cell': [770, 629], 'tick': 100})
     post.arm(mem)
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     mem['boss_wave_generals'] = {}
     post.arm(mem)
     assert _flow(mem)['post_month_status']['stage'] == 'await_map'
@@ -418,7 +418,7 @@ def test_unknown_status_never_allows_planning_and_releases_the_field():
     assert state['stage'] == 'blocked'
     # The failed read must not hold the map: record it and hand control back.
     assert post.step(Screen([], None, '', kind='map'), mem, None) is None
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     assert _flow(mem)['post_month_status_last']['failed'] == 'status_unreadable'
     assert _flow(mem)['post_month_status_last']['complete'] is False
     assert 'general_statuses' not in mem
@@ -779,7 +779,7 @@ def test_unchanged_general_status_survives_many_months_without_opening_menu():
     mem['country_general_count'] = {'scope': [1, '7-9'], 'identity': None,
                                     'count': 2}
     post.arm(mem)
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     assert _flow(mem)['post_month_status_last']['result'] == 'unchanged_cached'
     assert _flow(mem)['post_month_status_last']['scope'] == [1, '7-9']
     assert mem['general_statuses']['statuses']['ゼウス']['castle'] == 'アルマムーン'
@@ -875,7 +875,7 @@ def test_blocked_status_releases_the_field_instead_of_holding_it():
         post.arm(mem)
         _flow(mem)['post_month_status'].update(stage='blocked', failure='observation_budget')
         assert post.step(frame, mem, None) is None
-        assert 'post_month_status' not in _flow(mem)
+        assert 'post_month_status' not in _flow(_flow)(mem)
         last = _flow(mem)['post_month_status_last']
         assert last['failed'] == 'observation_budget'
         assert last['complete'] is False
@@ -891,7 +891,7 @@ def test_observation_budget_failure_releases_the_map_on_the_next_observation():
     assert state['stage'] == 'blocked'
     assert state['failure'] == 'observation_budget'
     assert post.step(field, mem, None) is None
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     assert _flow(mem)['post_month_status_last']['failed'] == 'observation_budget'
 
 
@@ -1096,7 +1096,7 @@ def test_boss_adjacent_camp_exemption_expires_into_a_recall():
         _flow(mem).pop('post_month_status', None)
         post.arm(mem)
         # タスク無しの月は cached の早期復帰で owner が残らない。
-        assert 'post_month_status' not in _flow(mem), _flow(mem)['post_month_status']
+        assert 'post_month_status' not in _flow(_flow)(mem), _flow(mem)['post_month_status']
         assert mem['boss_camp_exempt'] == {'ゼウス': month - 1}
     # 上限を超えた月では帰還タスクへ戻る（複数月を跨ぐ到達性）。
     mem['month'] = f'{post.BOSS_CAMP_EXEMPT_MONTHS + 2}-1'
@@ -1165,7 +1165,7 @@ def test_blocked_status_closes_a_stray_castle_menu_before_releasing():
     post.arm(mem)
     _flow(mem)['post_month_status'].update(stage='blocked', failure='roster_end_unconfirmed')
     assert post.step(_castle_menu_with_hand(), mem, None) == [pad('b')]
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     assert _flow(mem)['post_month_status_last']['failed'] == 'roster_end_unconfirmed'
     # The next field observation belongs to the ordinary planner.
     assert post.step(Screen([], None, '', kind='map'), mem, None) is None
@@ -1209,7 +1209,7 @@ def test_battle_result_reopens_interrupted_monthly_roster_instead_of_planning():
     assert not state.get('markers')
     assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
     assert state['stage'] == 'open_menu'
-    assert 'post_month_status' in _flow(mem)
+    assert 'post_month_status' in _flow(_flow)(mem)
     assert not _plan_region(mem).get('chart_plan')
     assert any(r['decision'] == 'post_month_battle_resume'
                and r['observed_metric']['previous_stage'] == 'status'
@@ -1230,7 +1230,7 @@ def test_battle_result_reopens_same_monthly_named_task_without_losing_queue():
     assert state['tasks'] == remaining
     assert state['steps'] == 0
     assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
-    assert 'post_month_status' in _flow(mem)
+    assert 'post_month_status' in _flow(_flow)(mem)
 
 
 def test_battle_result_retries_a_blocked_monthly_status_read_instead_of_idle_hold():
@@ -1368,7 +1368,7 @@ def test_end_stall_never_completes_a_partial_walk():
     # The blocked owner then releases the field (v505): the failure is kept
     # in post_month_status_last without writing anything verified.
     assert post.step(last, mem, None) is None
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     assert _flow(mem)['post_month_status_last']['failed'] == 'roster_end_unconfirmed'
     assert 'general_statuses' not in mem
     assert not any(r['decision'] == 'post_month_general_departed'
@@ -1417,7 +1417,7 @@ def test_unknown_location_outside_the_verified_roster_is_pruned():
     _world(mem)['general_location_unknown'] = ['セルリアク']
     post.arm(mem)
     assert _world(mem)['general_location_unknown'] == []
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     pruned = [r for r in mem['_records']
               if r['decision'] == 'post_month_unknown_location_pruned']
     assert len(pruned) == 1
@@ -1585,7 +1585,7 @@ def test_carry_queue_without_a_hero_castle_reuses_the_cache_without_input():
     mem['general_statuses']['statuses']['ゼウス'].update(location='carry', castle=None)
     mem['garrison'] = {}
     post.arm(mem)
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     assert _flow(mem)['post_month_status_last']['result'] == 'unchanged_cached'
     assert _flow(mem)['post_month_status_last']['carry'] == ['ゼウス']
 
@@ -1624,7 +1624,7 @@ def test_manifest_binds_residents_and_leaves_unlisted_carry_waiters():
     assert _world(mem)['garrison']['アルマムーン'] == ['どうし', 'ゼウス']
     assert mem['general_statuses']['statuses']['ゼウス']['location'] == 'castle'
     assert mem['carry_manifest_scope'] == [1, '1-7']
-    assert _flow(mem)['post_month_status_last'] if 'post_month_status_last' in mem else True
+    assert _flow(mem)['post_month_status_last'] if 'post_month_status_last' in _flow(mem) else True
 
 
 def test_manifest_navigation_reaches_the_hero_castle_and_finishes():
@@ -1654,7 +1654,7 @@ def test_manifest_navigation_reaches_the_hero_castle_and_finishes():
     assert state['stage'] == 'manifest_close'
     assert post.step(Screen([], (40, 184), '', kind='castle_menu'), mem, None) == [pad('b')]
     assert post.step(Screen([], None, '', kind='map'), mem, None) == []
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     assert _flow(mem)['post_month_status_last']['manifest_done'] is True
 
 
@@ -1674,7 +1674,7 @@ def test_manifest_walks_the_sortie_list_and_finishes_without_individual_status()
     assert state['statuses']['ヴィーナス']['location'] == 'castle'
     assert state['stage'] == 'manifest_close'
     assert post.step(Screen([], None, '', kind='map'), mem, None) == []
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     assert _flow(mem)['post_month_status_last']['manifest_done'] is True
     assert not any(r['decision'] == 'post_month_status_complete'
                    for r in mem['_records'])
@@ -2217,7 +2217,7 @@ def test_the_scan_releases_the_field_when_the_menu_never_opens():
                  open_tries=post.OPEN_MENU_TRIES)
     field = Screen([], None, '', kind='map')
     assert post.step(field, mem, None) is None
-    assert 'post_month_status' not in _flow(mem)
+    assert 'post_month_status' not in _flow(_flow)(mem)
     assert _flow(mem)['post_month_status_last']['failed'] == 'menu_never_opened'
 
 
@@ -2229,7 +2229,7 @@ def test_the_scan_keeps_trying_before_the_giveup_bound():
                  open_tries=post.OPEN_MENU_TRIES)
     field = Screen([], None, '', kind='map')
     assert post.step(field, mem, None) == []
-    assert 'post_month_status' in _flow(mem)
+    assert 'post_month_status' in _flow(_flow)(mem)
 
 
 def test_three_open_failures_skip_the_next_arm():
@@ -2249,11 +2249,11 @@ def test_three_open_failures_skip_the_next_arm():
     for index in range(post.POST_MONTH_SKIP_ARMS):
         mem['month'] = f'1-{3 + index}'
         post.arm(mem)
-        assert 'post_month_status' not in _flow(mem)
+        assert 'post_month_status' not in _flow(_flow)(mem)
     assert mem['post_month_skip_arms'] == 0
     mem['month'] = '1-9'
     post.arm(mem)
-    assert 'post_month_status' in _flow(mem)
+    assert 'post_month_status' in _flow(_flow)(mem)
 
 def test_repair_tasks_are_skipped_while_temporarily_disabled(monkeypatch):
     monkeypatch.setattr(post, 'EGG_REPAIR_DISABLED', True)

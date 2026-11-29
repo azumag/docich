@@ -49,7 +49,7 @@ def test_native_paid_return_waits_for_cursor_then_releases_only_the_paid_reserve
     assert _flow(mem)['month_sub'] is sub and mem['shop']['egg'] == 'opened'
     assert mem['egg_uses'] == {'ココット': 2} and mem['shop']['reserve'] == 100
     assert p._finish_month_sub(ready_menu(), mem, mem['shop']) is True
-    assert 'month_sub' not in mem and mem['shop']['egg'] == 'done'
+    assert 'month_sub' not in _flow(mem) and mem['shop']['egg'] == 'done'
     assert mem['egg_uses'] == {} and mem['shop']['reserve'] == 0
     assert mem['shop']['soldiers'] == 34  # 84 - 50 repair, no wage hold
     receipt = mem['_records'][-1]['observed_metric']
@@ -62,7 +62,7 @@ def test_a_cursor_that_never_returns_has_a_bounded_unverified_exit():
     for _ in range(p.MONTH_SUB_MENU_WAIT - 1):
         assert p._finish_month_sub(screen, mem, mem['shop']) is False
     assert p._finish_month_sub(screen, mem, mem['shop']) is True
-    assert 'month_sub' not in mem and mem['shop']['egg'] == 'unverified'
+    assert 'month_sub' not in _flow(mem) and mem['shop']['egg'] == 'unverified'
     assert mem['egg_uses'] == {'ココット': 2} and mem['shop']['reserve'] == 100
     receipt = mem['_records'][-1]['observed_metric']
     assert receipt['payment_verified'] is False and receipt['menu_ready'] is False

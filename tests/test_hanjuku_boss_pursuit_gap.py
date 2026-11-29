@@ -48,7 +48,7 @@ def test_two_pursuit_starts_inside_the_gap_are_refused(monkeypatch):
     bp._drop_probe(mem)
     mem['tick'] = 10000 + bp.PURSUIT_START_GAP - 1
     assert bp.step(map_screen(), mem, None) is None
-    assert 'boss_pursuit' not in mem
+    assert 'boss_pursuit' not in _flow(mem)
     assert _flow(mem)['boss_pursuit_start_tick'] == 10000
 
 

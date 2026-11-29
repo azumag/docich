@@ -66,7 +66,8 @@ def test_strict_mismatch_is_bounded_without_dropping_stock_or_spending():
     mem.update(tick=0, card_stock={'クースカン': 2}, card_drop={'other': ['ブラッキー']},
                kit_spent={'other': ['イッテツーン']},
                month_sub={'kind': 'recruit', 'paid': True, 'gold_before': 200})
-    before = deepcopy({key: mem[key] for key in ('card_stock', 'card_drop', 'kit_spent', 'month_sub')})
+    before = deepcopy({key: mem[key] for key in ('card_stock', 'card_drop', 'kit_spent')})
+    before['month_sub'] = deepcopy(_flow(mem)['month_sub'])
     screen = panel()  # native event-card kit is not the chapter-one boss kit
     for _ in range(deploy.SORTIE_CONFIRM_LIMIT - 1):
         mem['tick'] += 1
@@ -79,7 +80,9 @@ def test_strict_mismatch_is_bounded_without_dropping_stock_or_spending():
     confirm = [r for r in mem['_records'] if r['decision'] == 'sortie_confirm']
     assert confirm and confirm[-1]['observed_metric'] != confirm[-1]['expected_metric']
     assert not mem.get('boss_stock_cancelled')
-    assert {key: mem[key] for key in before} == before
+    after = deepcopy({key: mem[key] for key in ('card_stock', 'card_drop', 'kit_spent')})
+    after['month_sub'] = deepcopy(_flow(mem)['month_sub'])
+    assert after == before
 
 
 def test_direction_then_later_read_no_allows_one_refusal_a_not_departure():

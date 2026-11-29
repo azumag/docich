@@ -40,7 +40,7 @@ def test_after_the_abandon_bound_the_sub_action_is_dropped():
     # is that the sub-action is dropped instead of being retried forever.
     assert buttons[-1] == 'b'
     assert buttons.count('b') > buttons.count('a')
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert mem['shop']['egg'] == 'skipped'
     assert any(r['decision'] == 'month_sub_abandoned' for r in mem['_records'])
 
@@ -62,7 +62,7 @@ def test_a_paid_recovery_abandoned_mid_ritual_stays_unverified():
     screen = text_frame(200)
     for _ in range(MONTH_SUB_ABANDON_BACKS):
         policy.month_sub_step(screen, mem)
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert mem['shop']['egg'] == 'unverified'
     rec = next(r for r in mem['_records'] if r['decision'] == 'month_sub_abandoned')
     assert rec['observed_metric']['shop_status'] == 'unverified'
@@ -95,7 +95,7 @@ def test_an_unconfirmed_recovery_still_abandons_as_skipped():
     screen = text_frame(200)
     for _ in range(MONTH_SUB_ABANDON_BACKS):
         policy.month_sub_step(screen, mem)
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert mem['shop']['egg'] == 'skipped'
 
 from docich.hanjuku.state.regions import flow as _flow

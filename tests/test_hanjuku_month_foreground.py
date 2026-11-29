@@ -170,7 +170,7 @@ def test_paid_egg_return_without_hand_waits_bounded_without_repeating_the_ritual
                        for row in state['_records'])
     actions, state = decide(frame, state)
     assert actions == [] and state['policy']['gold'] == 59
-    assert 'month_sub' not in state['policy']
+    assert 'month_sub' not in _flow(state)['policy']
     receipt = next(row for row in state['_records'] if row['decision'] == 'egg_recover')
     assert receipt['observed_metric']['gold_before'] == 109
     assert receipt['observed_metric']['gold_after'] == 59

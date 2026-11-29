@@ -20,7 +20,7 @@ def test_recruitment_first_checks_recovery_even_when_army_or_egg_quantity_is_unk
     actions = policy.month_step(parse(month_canvas(180, on='しょうぐんぼしゅう')), mem)
     assert actions == [policy.pad('down'),{'type':'wait','ms':60},policy.pad('down')]
     assert mem['shop']['egg'] == 'pending'
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert policy.month_step(parse(month_canvas(180, on='たまごのかいふく')), mem) == [policy.pad('a')]
     assert _flow(mem)['month_sub']['kind'] == 'egg'
 
@@ -42,7 +42,7 @@ def test_explicit_recovery_not_needed_unlocks_recruitment():
     screen.text += 'おはらいのひつようなたまごはありませんぞ'
     assert policy.month_step(screen, mem) == [policy.pad('a')]
     assert mem['shop']['egg'] == 'not_needed'
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert policy.month_step(parse(month_canvas(180, on='しょうぐんぼしゅう')), mem) == [policy.pad('a')]
     assert _flow(mem)['month_sub']['kind'] == 'recruit'
 
@@ -67,7 +67,7 @@ def test_unread_recovery_row_is_finite_and_does_not_license_recruitment():
         policy.month_step(screen, mem)
     assert mem['shop']['egg'] == 'unverified'
     assert mem['shop']['recruit'] == 'deferred_egg'
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
 
 
 @pytest.mark.parametrize('status', ['unverified', 'opened'])
@@ -79,7 +79,7 @@ def test_lost_or_unverified_recovery_payment_is_not_retried_or_treated_as_done(s
         policy.month_step(parse(month_canvas(180, on='しょうぐんぼしゅう')), mem)
     assert shop['egg'] == 'unverified'
     assert shop['recruit'] == 'deferred_egg'
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
 
 
 def test_payment_delta_on_a_stale_background_is_not_a_recovery_completion_receipt():
@@ -101,7 +101,7 @@ def test_unknown_balance_does_not_confirm_recovery_or_open_recruitment():
     assert policy._month_extra(screen, mem, shop, recruit_only=True) is None
     assert shop['egg'] == 'skipped'
     assert shop['recruit'] == 'deferred_egg'
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
 
 
 def test_declined_real_quote_stays_unverified_and_does_not_spend_on_recruitment():
@@ -262,7 +262,7 @@ def test_optional_recruit_fee_never_shrinks_the_necessary_soldier_plan():
     assert policy.month_step(parse(month_canvas(80, on='しょうぐんぼしゅう')), mem) == [policy.pad('down')]
     assert shop['soldiers'] == 50 and shop['soldiers_done'] is False
     assert shop['recruit'] == 'deferred_cash' and shop['recruit_reserve'] == 0
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert 80 - shop['soldiers'] < policy.RECRUIT_COST
 
 

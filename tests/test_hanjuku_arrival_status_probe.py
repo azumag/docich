@@ -88,7 +88,7 @@ def test_x_general_status_march_removes_stale_resident_then_reanchors():
     assert A.step(roster(), mem) == [A.pad('b')]
     assert A.step(main(), mem) == [A.pad('b')]
     assert A.step(screen('map'), mem) is None
-    assert 'arrival_status_probe' not in mem
+    assert 'arrival_status_probe' not in _flow(mem)
     assert mem['nav_search'] is True
     assert mem['uncertain'] is True
     assert decisions(mem, 'arrival_status_probe_done')

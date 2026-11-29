@@ -1599,7 +1599,7 @@ def test_a_chikujou_sub_stays_tracked_until_the_flow_leaves_the_month_menu():
     _flow(mem)['month_sub']['quoted_cost'] = 5
     paid = S(lines=[], hand=None, kind='month_menu', text='', header={'gold': 75})
     assert policy._finish_month_sub(paid, mem, {'chikujou': 'opened'}) is True
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert decisions(mem, 'chikujou')[0]['observed_metric']['gold_after'] == 75
     assert decisions(mem, 'chikujou')[0]['observed_metric']['payment_verified'] is True
     assert decisions(mem, 'chikujou')[0]['observed_metric']['upgrade_verified'] is False
@@ -1610,7 +1610,7 @@ def test_a_chikujou_sub_stays_tracked_until_the_flow_leaves_the_month_menu():
     for _ in range(policy.MONTH_SUB_MENU_WAIT - 1):
         assert policy._finish_month_sub(menu, stalled, {'chikujou': 'opened'}) is False
     assert policy._finish_month_sub(menu, stalled, {'chikujou': 'opened'}) is True
-    assert 'month_sub' not in stalled
+    assert 'month_sub' not in _flow(stalled)
 
 
 def test_an_untracked_chikujou_screen_is_closed_with_b():

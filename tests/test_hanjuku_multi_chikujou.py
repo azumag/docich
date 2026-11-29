@@ -347,7 +347,7 @@ def test_hotloaded_old_quote_is_never_confirmed_again_or_used_as_upgrade_proof()
 def test_hotloaded_old_month_done_is_not_reopened_without_its_castle_receipt():
     mem = memory(chikujou='done')
     assert policy._month_chikujou(month(200), mem, mem['shop']) is None
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
 
 
 def test_previous_month_sub_does_not_spend_or_pollute_the_new_months_building_plan():
@@ -425,7 +425,7 @@ def test_skipped_recovery_keeps_the_hero_awaiting_a_reread(hero_uses):
     mem['egg_recheck'] = ['どうし']
     assert policy._chikujou_reserve(mem, mem['shop']) == policy.WAGE_RESERVE + 50
     assert policy._month_chikujou(month(79), mem, mem['shop']) is None   # 79 < 80 + 1
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     mem['shop']['chikujou'] = 'check'
     sub = open_build(mem, 95)
     policy.month_sub_step(castles(), mem)
@@ -480,7 +480,7 @@ def test_an_abandoned_sub_keeps_the_months_tried_ledger():
     sub['aborted'] = True
     sub['abort_backs'] = policy.MONTH_SUB_ABANDON_BACKS - 1
     assert policy.month_sub_step(castles(), mem) == [policy.pad('b')]
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert mem['shop']['chikujou'] == 'skipped'
     assert mem['shop']['chikujou_tried'] == [HOME, OTHER]
     assert any(r['decision'] == 'month_sub_abandoned' for r in mem['_records'])
@@ -494,7 +494,7 @@ def test_a_lost_sub_keeps_the_months_tried_ledger():
     _flow(mem)['month_sub']['rows_tried'] = [HOME]
     field = Screen([], None, 'フィールド', kind='map')
     assert policy.month_sub_step(field, mem) is None
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert mem['shop']['chikujou_tried'] == [HOME]
     assert any(r['decision'] == 'month_sub_lost' for r in mem['_records'])
 
@@ -508,7 +508,7 @@ def test_a_stale_month_sub_does_not_write_this_months_ledger():
     sub['aborted'] = True
     sub['abort_backs'] = policy.MONTH_SUB_ABANDON_BACKS - 1
     assert policy.month_sub_step(castles(), mem) == [policy.pad('b')]
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     # open_build already creates the (empty) ledger via _month_chikujou, so
     # the stale sub must leave it empty rather than absent.
     assert mem['shop'].get('chikujou_tried') == []

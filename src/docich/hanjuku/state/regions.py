@@ -586,11 +586,15 @@ class _LazyRegion(dict):
     def _attach(self):
         self._mem[_REGION_KEY[self._name]] = self
 
+    def _detach_if_empty(self):
+        if not self and self._mem.get(_REGION_KEY[self._name]) is self:
+            self._mem.pop(_REGION_KEY[self._name], None)
+
     def __setitem__(self, key, value):
         self._attach(); super().__setitem__(key, value)
 
     def __delitem__(self, key):
-        self._attach(); super().__delitem__(key)
+        self._attach(); super().__delitem__(key); self._detach_if_empty()
 
     def setdefault(self, key, default=None):
         if key in self:
@@ -604,7 +608,9 @@ class _LazyRegion(dict):
                 return default[0]
             raise KeyError(key)
         self._attach()
-        return super().pop(key, *default)
+        value = super().pop(key, *default)
+        self._detach_if_empty()
+        return value
 
     def update(self, *args, **kwargs):
         if args or kwargs:
@@ -615,6 +621,7 @@ class _LazyRegion(dict):
         if self:
             self._attach()
         super().clear()
+        self._detach_if_empty()
 
 
 def region(mem, name):
@@ -730,9 +737,7 @@ def migrate_legacy_state(mem):
     for key, region_name in _MIGRATED.items():
         if key not in mem:
             continue
-        store = mem.get(_REGION_KEY[region_name])
-        if not isinstance(store, dict):
-            store = mem[_REGION_KEY[region_name]] = {}
+        store = region(mem, region_name)
         # フラットに残っている値は未移行プロデューサ (旧形式テスト注入・
         # orchestrator の毎判断注入) の最新出力とみなし、領域へ上書きする。
         # この置換意味論は src 側にフラットアクセスが残らないことが前提:

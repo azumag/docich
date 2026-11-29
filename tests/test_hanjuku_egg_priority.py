@@ -134,7 +134,7 @@ def test_failed_priority_recovery_money_is_also_protected_from_recruitment():
                    'egg': 'unverified', 'egg_priority': True, 'reserve': 50}
     policy.month_step(parse(month_canvas(100, on='しょうぐんぼしゅう')), mem)
     assert mem['shop']['recruit'] == 'deferred_egg'
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert mem['shop']['reserve'] == 50
 
 from docich.hanjuku.state.regions import flow as _flow
