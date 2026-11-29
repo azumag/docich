@@ -61,7 +61,7 @@ def test_house_phase_predicates_use_the_enum_vocabulary():
     assert is_menu_owner(mem) is True
     assert is_roster_scan(mem) is False
     assert is_status_phase(mem) is False
-    _state_flow(mem['flow'])['house']['phase'] = HousePhase.STATUS
+    mem['flow']['house']['phase'] = HousePhase.STATUS
     assert is_roster_scan(mem) is True
     assert is_status_phase(mem) is True
     assert HousePhase.OPEN_ROSTER in MONTH_SCAN_RESUME_PHASES
