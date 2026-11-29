@@ -133,8 +133,9 @@ owner-only `diagnostics` に固定 field の投影を追加する。生ログ・
   では 0）。保存サイズが上限内であることを本番でも 1 field で確認できる。
 - `ring_path_kind`: 読んだ ring がどの候補か（`state` / `share` / `home`）。
   path そのものは出さない。
-- `points` は投影した点数（最大 8 + boot 境界で最大 10）、`points_available` は
-  保持している点数（最大 240）、`samples_omitted` は hard ceiling 対応で落とした点数。
+- `points` は投影した点数（通常は最大 8 + boot 境界で最大 10）、`points_available` は
+  保持している点数（最大 240）、`samples_omitted` は headroom compaction または
+  hard ceiling 対応で落とした点数。
 - `down_units` は**inactive または failed** の固定 unit 名だけ。`unknown`（起動直後の
   activating・未導入・probe 失敗）は含めない。
 - `spans_reboot`: 保持点に複数の `boot` が含まれるとき true。受入条件
@@ -159,10 +160,12 @@ owner-only `diagnostics` に固定 field の投影を追加する。生ログ・
 - 出力は**最新 8 点 + 直前 boot の最終点（最大 2 boot 分）**。再起動後に sampler が
   窓を埋めると「最新 N 点」だけでは障害直前の点が消えるため、boot 境界の最終点を
   必ず残す（合計 10 点まで、8 KiB 未満）。
-- 縮小は **hard ceiling（56 KiB）に触れた時だけ**、古い点から 1 点ずつ。最新点と
-  boot 境界点（最大 2 boot 分）は絶対に残す。床（最新点 + 境界点）自体が
-  ceiling に収まらない時は縮小を skip する（どうせ既存 section が 1 個落ちるため、
-  境界を焼いてまで縮めない）。soft target（36 KiB）では縮めない。production の envelope は
+- 縮小は 2 段ある。compact envelope が hard ceiling 手前の headroom 帯（43 KiB超）に
+  入った時は、whole-section drop を避けるため最新 5 点 + boot 境界点へ一度だけ畳む。
+  それでも **hard ceiling（56 KiB）** に触れた時は、従来どおり古い点から 1 点ずつ落とす。
+  どちらでも最新点と boot 境界点（最大 2 boot 分）は絶対に残す。床（最新点 + 境界点）
+  自体が ceiling に収まらない時は縮小を skip する（どうせ既存 section が 1 個落ちるため、
+  境界を焼いてまで縮めない）。soft target（36 KiB）だけでは縮めない。production の envelope は
   もともと soft target を超えており（#2533 実測 50,280 B）、soft で縮めても目標に
   届かないうえ、既存 section（`corners` は約 23 KB）を小さな超過で落としかねないため。
   hard ceiling でも縮小で収まらない場合に限り `_HARD_DROP_ORDER` の最後に落とす
