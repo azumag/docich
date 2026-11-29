@@ -1403,6 +1403,11 @@ def battle_menu_step(screen: Screen, mem):
     # active card flow still owns the menu: it deliberately walks to きりふだ.
     _scroll_owned = not flow and _human_scroll_owns(
         screen, _labels, cur, chapter=mem.get('chapter'))
+    if isinstance(cur, dict):
+        if _white_egg_available(screen):
+            cur['egg_menu_unavailable_seen'] = False
+        elif _normal_menu_proves_egg_unavailable(screen, _labels, _scroll_owned):
+            cur['egg_menu_unavailable_seen'] = True
     if (_screen_egg_empty(screen, mem, cur) and not _own_egg_empty(mem, cur)
             and not _scroll_owned):
         _record(mem, 'battle_egg_actor_unconfirmed',
@@ -2454,6 +2459,28 @@ def _white_egg_available(screen):
             and 'たまごをつかう' in (getattr(screen, 'text', '') or ''))
 
 
+def _normal_menu_proves_egg_unavailable(screen, labels, scroll_owned):
+    """A settled normal command menu proves the egg row cannot be selected.
+
+    The five-item list can be scrolled to a lower page where the egg row is
+    merely off-screen, so a frame owned by ``_human_scroll_owns`` is not
+    negative evidence.  Pending/transitional boxes classify as
+    ``battle_menu_pending`` and never reach this helper.  Once the upper
+    attack rows are readable (or the measured all-disabled item box is up),
+    the egg row is inside the same box: if no white row was read, the row is
+    grey or absent and the egg is unavailable.
+    """
+    if scroll_owned:
+        return False
+    if (getattr(screen, 'egg_battle_menu_drawing', False)
+            or getattr(screen, 'monster_menu_drawing', False)):
+        return False
+    if (getattr(screen, 'disabled_item_box', False)
+            or getattr(screen, 'hidden_battle_commands', False)):
+        return True
+    return bool(labels.intersection({'こうげき', 'もうこうげき'}))
+
+
 def _screen_egg_empty(screen, mem, battle):
     """The actual named foreground actor outranks missing battle bookkeeping."""
     if _white_egg_available(screen):
@@ -3250,6 +3277,7 @@ def egg_battle_step(screen: Screen, mem):
         if (not empty_egg and 'たまごをつかう' in (screen.text or '')
                 and not getattr(screen, 'disabled_item_box', False)):
             battle['egg_white_seen'] = True
+            battle['egg_menu_unavailable_seen'] = False
         if melee_only:
             battle['egg_melee_only'] = True
     if not mem.get('egg_battle'):
