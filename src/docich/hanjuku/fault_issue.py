@@ -39,6 +39,7 @@ FAULT_SAMPLES = 5
 KIND_BRAIN_ERROR = 'brain_error'
 KIND_YJUMP_STALL = 'y_jump_stall'
 KIND_PROGRESS_STALL = 'progress_stall'
+KIND_MERCHANT_CARDS_UNBOUGHT = 'merchant_cards_unbought'
 
 
 def exception_signature(exc, where='') -> str:
@@ -127,7 +128,8 @@ def _incident(*, kind, signature, count, first_at, last_at, detail,
         'chapter': chapter,
         'month': month,
         'confidence_reasons': [
-            f'同じ失敗 {signature} が {count} 回再発（{int(window)}秒以内）',
+            (f'同じ失敗 {signature} が {count} 回再発（{int(window)}秒以内）'
+             if count > 1 else f'失敗 {signature} を検出'),
         ],
         'fault': {
             'signature': signature,
@@ -271,5 +273,22 @@ def note_decision_faults(runtime, records, *, identity=None, chapter=None,
             runtime, signature='shop_menu_loop', detail=detail,
             kind=KIND_YJUMP_STALL, identity=identity, chapter=chapter,
             month=month, bot_version=bot_version, records=[record], now=now))
+        break
+    # owner 2026-11-30: 資金十分なのに月の切り札購入が0件なら1回目から issue
+    # にする。ラインナップ/在庫が未知なことは flow 側の発行条件で阻害しない。
+    for record in records or ():
+        if not isinstance(record, dict) or record.get('decision') != 'merchant_cards_unbought':
+            continue
+        metric = record.get('observed_metric')
+        metric = metric if isinstance(metric, dict) else {}
+        detail = (f"月の切り札購入なし: month={record.get('month') or '不明'} "
+                  f"gold={metric.get('gold')} spendable={metric.get('merchant_spendable_start')} "
+                  f"lineup={metric.get('lineup_state') or '不明'} "
+                  f"skip={metric.get('bargain_skip_reason') or record.get('deviation_reason') or '不明'}")
+        results.append(note_fault(
+            runtime, signature='merchant_cards_unbought', detail=detail,
+            kind=KIND_MERCHANT_CARDS_UNBOUGHT, identity=identity, chapter=chapter,
+            month=month, bot_version=bot_version, records=[record], now=now,
+            threshold=1))
         break
     return results

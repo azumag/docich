@@ -5953,10 +5953,11 @@ def render(record):
         body.append(f"- 出撃: 確定 {sorties.get('confirmed')} / 発射 {sorties.get('departures')} / order_start {sorties.get('order_start')} / order_launched {sorties.get('order_launched')}")
     body.append('')
     fault = record.get('fault') or {}
-    if kind in ('brain_error', 'y_jump_stall', 'progress_stall'):
+    if kind in ('brain_error', 'y_jump_stall', 'progress_stall', 'merchant_cards_unbought'):
         body += [
             ('### brain例外' if kind == 'brain_error'
              else '### 30分間の進捗なし' if kind == 'progress_stall'
+             else '### 月の切り札未購入' if kind == 'merchant_cards_unbought'
              else '### 帰還Yジャンプの失敗'),
             '',
             f"- 署名: {fault.get('signature') or '不明'}",
@@ -6303,10 +6304,11 @@ def render_comment(record):
             f"- incident_id: {BT}{record.get('incident_id')}{BT}",
         ])
     fault = record.get('fault') or {}
-    if record.get('kind') in ('brain_error', 'y_jump_stall', 'progress_stall'):
+    if record.get('kind') in ('brain_error', 'y_jump_stall', 'progress_stall', 'merchant_cards_unbought'):
         kind = record.get('kind')
         label = ('brain例外' if kind == 'brain_error'
                  else '30分間の進捗なし' if kind == 'progress_stall'
+                 else '月の切り札未購入' if kind == 'merchant_cards_unbought'
                  else '帰還Yジャンプ失敗')
         return '\n'.join([
             *_issue_markers(record),
@@ -6510,6 +6512,9 @@ def _issue_title(record):
         fault = record.get('fault') or {}
         return (f"[半熟英雄] 30分間 進捗なし: ch{record.get('chapter')} "
                 f"{fault.get('signature') or '不明'}")[:100]
+    if kind == 'merchant_cards_unbought':
+        return (f"[半熟英雄] 資金十分なのに月の切り札購入なし: ch{record.get('chapter')} "
+                f"{record.get('month') or ''}")[:100]
     label = PRIMARY_LABELS.get(record.get('signature'), '原因未分類')
     return f"{TITLE_PREFIX}: ch{record.get('chapter')} {label}"[:100]
 

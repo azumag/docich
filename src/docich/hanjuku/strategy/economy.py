@@ -1506,7 +1506,15 @@ def _charted_current_purchase_cost(mem, header):
 
 def _plan(mem, header):
     from .bargains import plan_bargains
-    return plan_bargains(mem, _base_month_plan(mem, header), header)
+    shop = plan_bargains(mem, _base_month_plan(mem, header), header)
+    if isinstance(shop, dict) and 'merchant_spendable_start' not in shop:
+        # The first plan-time budget is the month-end evidence for the
+        # no-card-purchase alarm. Later frames may already include soldiers,
+        # recruitment or recovery payments and must not replace it.
+        spendable = _merchant_spendable(mem, shop, header)
+        if type(spendable) is int and spendable >= 0:
+            shop['merchant_spendable_start'] = spendable
+    return shop
 
 
 def _base_month_plan(mem, header):

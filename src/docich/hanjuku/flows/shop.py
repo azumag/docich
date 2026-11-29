@@ -334,6 +334,10 @@ def shop_step(screen: Screen, mem):
         m = re.match(r'^([^\d\s]+)(\d+)G$', joined)
         if m:
             listed[m.group(1)] = int(m.group(2))
+    if listed:
+        # Month-end issue detection needs the merchant's actual lineup after
+        # the list has closed. A later faded/empty frame must not erase it.
+        shop['listed'] = dict(listed)
     plan_bargains(mem, shop, screen.header, listed=listed)
     had_items = bool(shop['items'])
     while shop['items']:
