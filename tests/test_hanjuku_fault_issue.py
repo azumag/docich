@@ -221,5 +221,7 @@ def test_merchant_cards_unbought_is_reported_on_the_first_month(tmp_path, monkey
     assert incident['kind'] == fault_issue.KIND_MERCHANT_CARDS_UNBOUGHT
     assert incident['fault']['count'] == 1
     assert '資金十分なのに月の切り札購入なし' in audit._issue_title(incident)
-    assert '月の切り札未購入' in audit.render(incident)
+    rendered = audit.render(incident)
+    assert '月の切り札未購入' in rendered
+    assert '不明状態自体を直すべき欠陥なので起票を阻害しない' in rendered
     assert calls == [incident]
