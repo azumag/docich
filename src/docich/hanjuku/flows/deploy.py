@@ -2267,13 +2267,16 @@ GARRISON_EMPTY_READINGS = 2      # equal empty list frames before "no generals"
 
 
 def _clear_absent_jump_targets(mem, names):
-    """Pop an absent roster-jump row when the general is observed in a castle.
+    """Pop a roster-jump skip row when the general is observed in a castle.
 
     ``world.garrison`` keeps only complete rosters and a first page is stored
     separately as a lower bound, so the jump's unlock check on the complete
-    roster alone missed a locked general who came back onto the first page.
+    roster alone missed a general who came back onto the first page.
     The observation itself is the evidence: clear either kind of listing now,
-    not when the next jump candidate happens to look.
+    not when the next jump candidate happens to look. A row with a strike
+    count is cleared too even when ``absent`` is false, because an early walk
+    failure keeps the streak for the next absence; the general was just seen,
+    so that streak is stale.
     """
     skips = mem.get('general_jump_skip')
     if not isinstance(skips, dict) or 'general' in skips:
@@ -2281,7 +2284,10 @@ def _clear_absent_jump_targets(mem, names):
     for name in names or ():
         key = _canonical_general(str(name or ''))
         row = skips.get(key)
-        if isinstance(row, dict) and row.get('absent'):
+        if not isinstance(row, dict):
+            continue
+        strikes = row.get('strikes')
+        if row.get('absent') or (type(strikes) is int and strikes >= 1):
             skips.pop(key, None)
 
 
