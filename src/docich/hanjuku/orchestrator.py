@@ -891,7 +891,7 @@ def _xmenu_owner_active(mem):
         return True
     from .state.regions import flow as _flow
     from .flows import camp_recheck as hanjuku_camp_recheck
-    recall = hanjuku_camp_recheck.camp_state(mem) or {}
+    recall = hanjuku_camp_recheck.camp_state(mem)
     return isinstance(recall, dict)
 
 
