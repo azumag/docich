@@ -18,6 +18,7 @@ from .deploy import (_cancel_broken_hero_sortie, _deploy_context, _deploy_input,
                             _hold_guarded_sortie, _hold_locked_boss, _hold_unrouted_sortie)
 from ..strategy.bargains import forget_picked
 from .recall import (MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall,
+                     is_awaiting_dispatch,
                     RELAY_MENU_WAIT, _relay_target, _y_route_step,
                     relay_from_picker,
                             camp_recall_step)
@@ -73,8 +74,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     _sortie_resume_reconcile(mem)
     # A recall destination picker belongs to the recall, not to an active
     # chart sortie's interrupted target selection.
-    if (_flow(mem).get('recall') or {}).get('stage') in ('dest', 'await_dispatch',
-                                                        'await_dispatch_stale'):
+    if ((_flow(mem).get('recall') or {}).get('stage') == 'dest'
+                                                        or is_awaiting_dispatch(mem)):
         return
     order = _order(mem)
     attempt = _flow(mem).get('sortie_attempt')
@@ -642,7 +643,7 @@ def world_map_step(screen, mem, frame):
         if waits <= RELAY_MENU_WAIT:
             return []
         recall['relay_menu_waits'] = 0
-    if recall and recall.get('stage') in ('await_dispatch', 'await_dispatch_stale'):
+    if recall and is_awaiting_dispatch(mem):
         return _recall_dispatch_step(screen, mem, recall)
     if recall and recall.get('boss') and recall.get('stage') == 'dest':
         # いどう opened a whole-island picker, whose confirmation below sends

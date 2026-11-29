@@ -7,6 +7,11 @@ from docich import hanjuku_policy as p
 from test_hanjuku_retreat_recheck import FRAME, MAP, main_menu, memory
 from docich.hanjuku.state.regions import flow as _flow, journal as _journal
 
+def _recall_owner(mem):
+    return recheck.active_owner_state(mem)
+
+
+
 
 def _exhaust_named_recheck(mem):
     for n in range(recheck.ATTEMPT_LIMIT):
@@ -49,8 +54,8 @@ def test_exhausted_predispatch_recheck_rearms_after_stale_wait():
     # it does not infer identity from the current camp coordinate.
     assert p.camp_recall_step(MAP, mem, FRAME) == [p.pad('x')]
     assert _row(mem)['attempts'] == 1
-    assert _flow(mem)['recall']['retreat_recheck']
-    assert _flow(mem)['recall']['general'] == 'ゼウス'
+    assert _recall_owner(mem)['retreat_recheck']
+    assert _recall_owner(mem)['general'] == 'ゼウス'
 
 
 @pytest.mark.parametrize('status_name', ['dispatch_unconfirmed', 'arrival_unconfirmed'])

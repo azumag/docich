@@ -15,6 +15,11 @@ ROOT=Path(__file__).parent/'fixtures/hanjuku'
 EVIDENCE=json.loads((ROOT/'g749-cinnamon-recall-evidence.json').read_text())
 ACTOR='シナモン'
 
+def _recall_owner(mem):
+    return c.active_owner_state(mem)
+
+
+
 
 def memory():
     proof=deepcopy(EVIDENCE['dispatch_verification'])
@@ -27,10 +32,10 @@ def memory():
 
 def start(mem):
     assert p.camp_recall_step(MAP,mem,FRAME)==[p.pad('x')]
-    assert _flow(mem)['recall']['arrival_check_only'] is True
+    assert _recall_owner(mem)['arrival_check_only'] is True
     assert p.camp_recall_step(main_menu(),mem,FRAME)==[p.pad('a')]
     assert p.camp_recall_step(parse(roster(names=('どうし',ACTOR),selected=1)),mem,FRAME)==[p.pad('a')]
-    assert _flow(mem)['recall']['stage']=='recheck_roster_read'
+    assert _recall_owner(mem)['stage']=='recheck_roster_read'
 
 
 def test_original_picker_and_sender_receipts_do_not_prove_arrival():
@@ -49,7 +54,7 @@ def test_sent_return_can_read_current_castle_status_after_old_camp_budget_exhaus
     mem=memory();before=deepcopy(_sorties(mem));start(mem)
     assert p.camp_recall_step(parse(status(ACTOR,main=True,castle=True,hp=16)),mem,FRAME)==[p.pad('b')]
     assert ACTOR not in (_flow(mem).get('retreat_rechecks') or {})
-    assert not _flow(mem).get('recall')
+    assert not (_recall_owner(mem) or None)
     assert _sorties(mem)==before and not _world(mem).get('garrison')
     assert _flow(mem)['recall_verification']['status']=='in_castle_observed'
     row=mem['_records'][-1]
@@ -66,7 +71,7 @@ def test_field_or_unknown_status_does_not_reissue_return_or_claim_success(locati
     assert _flow(mem)['retreat_rechecks'][ACTOR]['status']=='arrival_unconfirmed'
     assert _flow(mem)['retreat_rechecks'][ACTOR]['attempts']==3
     assert _flow(mem)['retreat_rechecks'][ACTOR]['arrival_reads']==1
-    assert not _flow(mem).get('recall') and not _world(mem).get('garrison')
+    assert not (_recall_owner(mem) or None) and not _world(mem).get('garrison')
     assert _flow(mem)['recall_verification']['status']=='arrival_unconfirmed'
     assert not any(r['decision']=='camp_recall_requested' for r in mem['_records'])
 
@@ -83,7 +88,7 @@ def test_foreign_or_unverified_dispatch_does_not_get_extra_read_budget(change,mo
     else:v['requested_tick']=mem['tick']+1
     monkeypatch.setattr(p,'own_camps',lambda _:[])
     assert p.camp_recall_step(MAP,mem,FRAME) is None
-    assert not _flow(mem).get('recall')
+    assert not (_recall_owner(mem) or None)
 
 
 def test_current_other_general_or_field_layout_cannot_clear_named_return():
@@ -134,7 +139,7 @@ def test_arrival_observation_has_its_own_finite_budget_across_saved_state(monkey
         assert _flow(mem)['retreat_rechecks'][ACTOR]['arrival_reads']==i+1
         mem=json.loads(json.dumps(mem));mem['tick']+=c.ARRIVAL_RETRY_TICKS
     assert p.camp_recall_step(MAP,mem,FRAME) is None
-    assert not _flow(mem).get('recall')
+    assert not (_recall_owner(mem) or None)
 
 
 @pytest.mark.parametrize('attempts', [0, 1, 2])
@@ -146,7 +151,7 @@ def test_sent_return_cannot_fall_back_to_camp_search_after_arrival_budget(attemp
     monkeypatch.setattr(p, 'own_camps', lambda _: [])
     for _ in range(5):
         assert p.camp_recall_step(MAP, mem, FRAME) is None
-        assert not _flow(mem).get('recall')
+        assert not (_recall_owner(mem) or None)
         assert _flow(mem)['retreat_rechecks'][ACTOR] == before
         mem = json.loads(json.dumps(mem)); mem['tick'] += c.ARRIVAL_RETRY_TICKS
     assert not any(r['decision'] == 'camp_recall_requested' for r in mem['_records'])
@@ -160,7 +165,7 @@ def test_sent_actor_does_not_block_another_actors_unsent_recheck(monkeypatch):
         'retry_after': row['retry_after'], 'attempts': 0, 'status': 'needs_observation'}
     monkeypatch.setattr(p, 'own_camps', lambda _: [])
     assert p.camp_recall_step(MAP, mem, FRAME) == [p.pad('x')]
-    assert _flow(mem)['recall']['general'] == 'ゼウス'
+    assert _recall_owner(mem)['general'] == 'ゼウス'
     assert _flow(mem)['retreat_rechecks'][ACTOR]['attempts'] == 1
 
 
@@ -169,10 +174,10 @@ def test_anonymous_view_cannot_restore_a_sent_actors_return_budget():
     mem = memory(); row = _flow(mem)['retreat_rechecks'][ACTOR]
     row.update(attempts=1, arrival_reads=3)
     assert p.camp_recall_step(MAP, mem, FRAME) == [p.pad('a')]
-    assert not _flow(mem)['recall'].get('retreat_recheck')
+    assert not _recall_owner(mem).get('retreat_recheck')
     assert p.camp_recall_step(camp_menu(1), mem, FRAME) == [p.pad('a')]
     assert p.camp_recall_step(parse(status(ACTOR, main=False, hp=16)), mem, FRAME) == [p.pad('b')]
-    assert not _flow(mem).get('recall')
+    assert not (_recall_owner(mem) or None)
     assert row['attempts'] == 1 and row['arrival_reads'] == 3
 
 
@@ -180,11 +185,11 @@ def test_same_observed_camp_stays_suppressed_after_sent_arrival_budget_is_spent(
     from test_hanjuku_camp_proof_binding import opened
     mem = memory(); row = _flow(mem)['retreat_rechecks'][ACTOR]
     row.update(attempts=1, arrival_reads=3)
-    proof = deepcopy(opened()['flow']['recall']['camp_observation'])
+    proof = deepcopy((opened()['flow'].get('camp_recheck') or opened()['flow']['recall'])['camp_observation'])
     proof.update(identity=deepcopy(row['identity']), chapter=2)
     row['camp_observation'] = proof
     before = deepcopy(row)
     for _ in range(5):
         assert p.camp_recall_step(MAP, mem, FRAME) is None
-        assert not _flow(mem).get('recall') and _flow(mem)['retreat_rechecks'][ACTOR] == before
+        assert not (_recall_owner(mem) or None) and _flow(mem)['retreat_rechecks'][ACTOR] == before
         mem = json.loads(json.dumps(mem)); mem['tick'] += c.ARRIVAL_RETRY_TICKS

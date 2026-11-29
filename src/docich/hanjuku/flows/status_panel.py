@@ -26,9 +26,11 @@ on top, so it is never stricter than the pre-#5414 check.
 """
 from __future__ import annotations
 
+from ..state.recall_phases import CampRecheckStage
+
 # camp_recheck.py reads the named status card in these two stages
 # (flow['recall'].stage; ``_owner_shape`` also validates the camp identity).
-CAMP_RECHECK_STATUS_STAGES = frozenset({'recheck_read', 'recheck_close'})
+CAMP_RECHECK_STATUS_STAGES = frozenset({CampRecheckStage.RECHECK_READ, CampRecheckStage.RECHECK_CLOSE})
 # house.py opens the individual status card from the roster walk (status) and
 # from the post-purchase verification (verify_status).
 HOUSE_STATUS_PHASES = frozenset({'status', 'verify_status'})
@@ -98,13 +100,12 @@ def status_panel_owner_active(mem, screen):
         if arrival_status.reads_status_panel(mem, screen):
             return True
 
-    from ..state.regions import flow as _flow
-    recall_state = _flow(mem).get('recall') or {}
+    from . import camp_recheck
+    recall_state = camp_recheck.camp_state(mem) or {}
     if (isinstance(recall_state, dict)
             and recall_state.get('stage') in CAMP_RECHECK_STATUS_STAGES):
         # _owner_shape validates the camp identity/chapter/tick and the stage's
         # fields; a malformed re-check falls back to the orphan B.
-        from . import camp_recheck
         if camp_recheck._owner_shape(mem, recall_state):
             return True
 

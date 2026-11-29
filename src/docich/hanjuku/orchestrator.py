@@ -889,9 +889,9 @@ def _xmenu_owner_active(mem):
     if isinstance(house, dict) and house.get('phase') in HOUSE_MENU_PHASES:
         return True
     from .state.regions import flow as _flow
-    recall = _flow(mem).get('recall') or {}
-    return (isinstance(recall, dict)
-            and str(recall.get('stage') or '').startswith('recheck_'))
+    from .flows import camp_recheck as hanjuku_camp_recheck
+    recall = hanjuku_camp_recheck.camp_state(mem) or {}
+    return isinstance(recall, dict)
 
 
 # Census stages that sit on the X command menu or on the list it opens. The
@@ -1015,7 +1015,7 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
     if not (recall and phase != 'concert'):
         return False
     if _sortie_owns_the_field(mem):
-        if recall.get('stage') in ('await_dispatch', 'await_dispatch_stale'):
+        if recall_flow.is_awaiting_dispatch(mem):
             # Coverage outside the window is stopped, not consumed.  Let one
             # frame through only after the bounded hold so the dispatch head
             # can file the bounded preemption terminal.
@@ -1032,13 +1032,13 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
             and (not mem.get('month_sub')
                  or (recall.get('stage') == 'dest' and kind == 'map_target'))
             and (kind in ('map', 'map_target', 'text')
-                 or (recall.get('stage') in ('await_dispatch', 'await_dispatch_stale')
+                 or (recall_flow.is_awaiting_dispatch(mem)
                      and kind in ('world_map', 'unknown', 'yes_no'))
                  # docich#5452: a castle menu during destination steering is
                  # mode-loss evidence only the recall's own mis-fired input
                  # could open; route it back so the recall can close it and
                  # restart instead of stalling behind someone else's menu.
-                 or (recall.get('stage') in recall_flow.MOVE_MODE_STAGES
+                 or (recall_flow.is_move_mode(mem)
                      and kind in ('castle_menu', 'general_list', 'castle_info',
                                   'main_menu'))
                  # Between a 砦's screens the default A would pick the list's
@@ -1057,7 +1057,7 @@ def _recall_after_scene(mem, recall, kind, phase):
     distinguish scene closure from destination-picker acceptance.
     """
     from .state.regions import flow as _flow
-    if recall.get('stage') in ('await_dispatch', 'await_dispatch_stale'):
+    if recall_flow.is_awaiting_dispatch(mem):
         # The A already has a receipt (or is still awaiting one). A concert
         # scene may cover the picker, but it must not erase the request and
         # make a later field map look like picker acceptance.
@@ -1704,7 +1704,7 @@ def _fort_picker_owns_map_target(recall, kind, phase):
     """Only the picker opened by the fort-status A belongs to camp recall."""
     return (
         isinstance(recall, dict)
-        and recall.get('stage') == 'fort_status'
+        and recall_flow.is_status_stage(mem)
         and recall.get('fort_picker_requested') is True
         and kind == 'map_target'
         and phase != 'concert'
@@ -2288,7 +2288,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                                or readers._is_goninja_prompt(screen.text)))
     month_dialog = ((sub.get('kind') == 'recruit' and not readers.month_menu_ready(screen))
                     or (bool(sub) and bool(month_confirmation_positions(screen))))
-    recall = _flow(mem).get('recall') or {}
+    from .flows import camp_recheck as hanjuku_camp_recheck
+    recall = hanjuku_camp_recheck.active_owner_state(mem)
     if (recall and phase == 'concert'
             and not recall.get('retreat_recheck') and not recall.get('anonymous_recheck')
             and not recall.get('scene_pending')):
@@ -2349,7 +2350,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # castle_jump_confirm, and the camp menu was closed as 'not a recall in
     # flight'). The same jump ended on the camp menu at 77-8 (173415
     # castle_jump_failed text) and closed it before いどう could be chosen.
-    recall_in_flight = _flow(mem).get('recall') or {}
+    recall_in_flight = hanjuku_camp_recheck.active_owner_state(mem)
     # Snapshot the general-status panel's owner before any flow runs: a flow
     # may pop its state mid-frame, and orphan_battle_menu_step must still know
     # this frame's page belonged to a live reader (post_month_status failed
@@ -2387,7 +2388,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # would consume every frame forever and the bounded preemption terminal
         # required by docich#5860 could never be written.
         coverage_terminal = (recall_dialog
-                             and stage in ('await_dispatch', 'await_dispatch_stale')
+                             and recall_flow.is_awaiting_dispatch(mem)
                              and _sortie_owns_the_field(mem))
         if (recall_y_transition is None
                 and (camp_menu or fort_route or fort_picker or field_picker

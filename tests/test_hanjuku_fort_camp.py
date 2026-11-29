@@ -35,6 +35,11 @@ MAP = Screen([], None, '', kind='map', cursor=(132, 109))
 TARGET = Screen([], None, '', kind='map_target', marker=(132, 109))
 DOME = {'target': (131, 110), 'clipped': False, 'kind': 'dome'}
 
+def _recall_owner(mem):
+    return camp_recheck.active_owner_state(mem)
+
+
+
 
 def load(name):
     return read_png(FIXTURES / name).resized()  # live screenshots are 299 wide; the bot reads 256
@@ -125,9 +130,9 @@ def test_a_general_leaves_the_fort_by_sortie_and_reaches_the_destination_picker(
     mem = memory(recall=fort_recall())
     frame = object()
     assert p.camp_recall_step(screen('g1097-fort-menu-over-dome.png'), mem, frame) == [p.pad('a')]
-    assert _flow(mem)['recall']['stage'] == 'fort_list'
+    assert _recall_owner(mem)['stage'] == 'fort_list'
     assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, frame) == [p.pad('a')]
-    assert _flow(mem)['recall']['stage'] == 'fort_status' and _flow(mem)['recall']['general'] == 'ヴィーナス'
+    assert _recall_owner(mem)['stage'] == 'fort_status' and _recall_owner(mem)['general'] == 'ヴィーナス'
     status = status_panel('ヴィーナス')
     assert p.camp_recall_step(status, mem, frame) == [p.pad('a')]
     # One press per settled panel: a repeated A on the picker would cancel the sortie.
@@ -138,7 +143,7 @@ def test_a_general_leaves_the_fort_by_sortie_and_reaches_the_destination_picker(
 def test_a_fort_status_for_another_general_does_not_confirm_the_sortie():
     mem = memory(recall=fort_recall(stage='fort_status', general='ヴィーナス'))
     assert p.camp_recall_step(status_panel('エピィ'), mem, object()) == []
-    state = _flow(mem)['recall']
+    state = _recall_owner(mem)
     assert state['stage'] == 'fort_status'
     assert state.get('fort_status_reads') is None
 
@@ -180,20 +185,20 @@ def test_fort_observation_counter_and_screen_text_are_bounded():
 def test_the_named_general_is_the_one_who_leaves():
     mem = memory(recall=fort_recall(stage='fort_list', fort_actor='エピィ'))
     assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, object()) == [p.pad('down')]
-    assert _flow(mem)['recall']['stage'] == 'fort_list'
+    assert _recall_owner(mem)['stage'] == 'fort_list'
 
 
 def test_a_monthly_task_recall_without_fort_actor_still_selects_its_named_general():
     mem = memory(recall=fort_recall(stage='fort_list', task_recall=True, general='エピィ'))
     assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, object()) == [p.pad('down')]
-    state = _flow(mem)['recall']
+    state = _recall_owner(mem)
     assert state['stage'] == 'fort_list' and state['general'] == 'エピィ'
 
 
 def test_a_non_task_recall_does_not_use_general_as_the_fort_selection_fallback():
     mem = memory(recall=fort_recall(stage='fort_list', general='エピィ'))
     assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, object()) == [p.pad('a')]
-    state = _flow(mem)['recall']
+    state = _recall_owner(mem)
     assert state['stage'] == 'fort_status' and state['general'] == 'ヴィーナス'
 
 
@@ -201,7 +206,7 @@ def test_dome_menu_text_still_belongs_to_the_dome_screen_wait():
     mem = memory(recall=fort_recall(stage='menu', steps=0))
     text = Screen([], None, 'ドームの中の案内文', kind='text')
     assert p.camp_recall_step(text, mem, object()) == []
-    state = _flow(mem)['recall']
+    state = _recall_owner(mem)
     assert state['steps'] == 1 and state['menu_other'] == 1
 
 
@@ -210,7 +215,7 @@ def test_dome_dest_text_is_held_without_spending_the_recall_budget():
                                     steps=recall.RECALL_LIMIT))
     text = Screen([], None, '戦闘後の長い案内文', kind='text')
     assert p.camp_recall_step(text, mem, object()) is None
-    state = _flow(mem)['recall']
+    state = _recall_owner(mem)
     assert state['steps'] == recall.RECALL_LIMIT
     assert state['hold_since'] == mem['tick']
     assert not decisions(mem, 'camp_recall_aborted')
@@ -234,7 +239,7 @@ def test_the_picker_opens_the_y_jump_because_a_fort_has_no_castle_in_view(monkey
     mem = memory(recall=fort_recall(stage='fort_status', general='ヴィーナス',
                                     fort_picker_requested=True))
     assert p.camp_recall_step(TARGET, mem, object()) == [p.pad('y')]
-    assert _flow(mem)['recall']['stage'] == 'dest' and _flow(mem)['recall']['fort'] is True
+    assert _recall_owner(mem)['stage'] == 'dest' and _recall_owner(mem)['fort'] is True
     assert mem['y_jump']['goal'] == 'アルマムーン' and mem['y_jump']['mode'] == 'target'
 
 
@@ -264,15 +269,15 @@ def test_a_fort_status_sends_only_one_picker_request_until_it_opens():
     mem = memory(recall=fort_recall(stage='fort_status', general='ヴィーナス'))
     status = status_panel('ヴィーナス')
     assert p.camp_recall_step(status, mem, object()) == [p.pad('a')]
-    assert _flow(mem)['recall']['fort_picker_requested'] is True
+    assert _recall_owner(mem)['fort_picker_requested'] is True
     assert p.camp_recall_step(status, mem, object()) == []
-    assert _flow(mem)['recall']['fort_status_reads'] == 2
+    assert _recall_owner(mem)['fort_status_reads'] == 2
 
 
 def test_a_map_target_without_a_pending_fort_request_is_not_adopted():
     mem = memory(recall=fort_recall(stage='fort_status', general='ヴィーナス'))
     assert p.camp_recall_step(TARGET, mem, object()) is None
-    assert _flow(mem)['recall']['stage'] == 'fort_status'
+    assert _recall_owner(mem)['stage'] == 'fort_status'
 
 
 def test_a_pending_fort_picker_precedes_both_recall_bounds(monkeypatch):
@@ -283,7 +288,7 @@ def test_a_pending_fort_picker_precedes_both_recall_bounds(monkeypatch):
                         fort_status_observations=recall.FORT_STAGE_OBSERVATION_LIMIT)
     mem = memory(recall=state)
     assert p.camp_recall_step(TARGET, mem, object()) == [p.pad('y')]
-    assert _flow(mem)['recall']['stage'] == 'dest'
+    assert _recall_owner(mem)['stage'] == 'dest'
     assert not decisions(mem, 'camp_recall_aborted')
 
 
@@ -362,7 +367,7 @@ def test_a_dome_is_not_held_back_by_the_tent_it_grew_from(monkeypatch):
                                                          'kind': 'dome'}])
     mem = memory(recall_skip={'tick': 999}, recall_skip_target={'chapter': 4, 'target': [150, 120]})
     assert p.camp_recall_step(Screen([], None, '', kind='map', cursor=(142, 117)), mem, object()) == [p.pad('a')]
-    assert _flow(mem)['recall']['camp_kind'] == 'dome'
+    assert _recall_owner(mem)['camp_kind'] == 'dome'
 
 
 def test_a_visible_camp_no_longer_preempts_a_new_survey(monkeypatch):
@@ -411,7 +416,7 @@ def test_the_named_recheck_hands_a_fort_to_the_sortie_route():
     actions = camp_recheck._hand_over_to_fort(screen('g1097-fort-menu-over-dome.png'), mem, state,
                                               object(), recall.enter_fort)
     assert actions == [p.pad('a')]
-    assert _flow(mem)['recall']['stage'] == 'fort_list' and _flow(mem)['recall']['fort_actor'] == 'エピィ'
+    assert _recall_owner(mem)['stage'] == 'fort_list' and _recall_owner(mem)['fort_actor'] == 'エピィ'
     assert 'エピィ' not in (_flow(mem).get('retreat_rechecks') or {})
     assert decisions(mem, 'retreat_recheck_fort')
 
@@ -437,7 +442,7 @@ def test_a_tent_return_uses_y_route_when_the_field_map_is_visible(monkeypatch):
     monkeypatch.setattr(recall, '_recall_goal', lambda _mem: 'アルマムーン')
     mem = memory(recall={'stage': 'dest', 'steps': 0, 'target': [150, 120]})
     assert p.camp_recall_step(MAP, mem, object()) == [p.pad('y')]
-    assert _flow(mem)['recall']['stage'] == 'y_route'
+    assert _recall_owner(mem)['stage'] == 'y_route'
     assert mem['y_jump']['goal'] == 'アルマムーン'
     assert 'recall_skip' not in _flow(mem)
 
@@ -497,7 +502,7 @@ def test_a_fort_general_with_no_bound_position_still_gets_a_destination_castle(m
                                              'target': 'ボス', 'tick': 900, 'status': 'en_route'}})
     assert recall._recall_goal(mem) is None
     assert p.camp_recall_step(TARGET, mem, object()) == [p.pad('y')]
-    assert mem['y_jump']['goal'] == 'カルーン' and _flow(mem)['recall']['goal'] == 'カルーン'
+    assert mem['y_jump']['goal'] == 'カルーン' and _recall_owner(mem)['goal'] == 'カルーン'
     assert not decisions(mem, 'camp_recall_skipped')
 
 
@@ -532,7 +537,7 @@ def test_a_fort_leaves_for_its_nearest_castle_not_the_heros_castle(monkeypatch):
     assert recall._recall_goal(mem) == 'アルマムーン'      # the answer we replaced
     assert p.camp_recall_step(TARGET, mem, object()) == [p.pad('y')]
     assert mem['y_jump']['goal'] == 'カルーン'
-    assert _flow(mem)['recall']['goal'] == 'カルーン'
+    assert _recall_owner(mem)['goal'] == 'カルーン'
 
 
 def test_a_fort_mate_s_departure_locates_a_general_without_one():
@@ -546,7 +551,7 @@ def test_a_fort_mate_s_departure_locates_a_general_without_one():
 def test_the_fort_list_remembers_its_members_for_the_destination():
     mem = memory(recall=fort_recall(stage='fort_list'))
     assert p.camp_recall_step(screen('g1097-probe-fort-list.png'), mem, object()) == [p.pad('a')]
-    assert _flow(mem)['recall']['fort_members'] == ['ヴィーナス', 'エピィ']
+    assert _recall_owner(mem)['fort_members'] == ['ヴィーナス', 'エピィ']
 
 
 def test_without_a_sortie_record_the_fort_goal_is_the_home_castle_then_any_owned():
@@ -563,7 +568,7 @@ def test_an_unowned_chapter_start_has_no_fort_goal():
 
 def orders_goal(mem):
     from docich.hanjuku.strategy.orders import _fort_recall_goal
-    return _fort_recall_goal(mem, _flow(mem)['recall'])
+    return _fort_recall_goal(mem, _recall_owner(mem))
 
 
 def test_an_occluded_dome_still_hands_its_fort_menu_to_the_sortie(monkeypatch):
@@ -586,10 +591,10 @@ def test_an_occluded_dome_still_hands_its_fort_menu_to_the_sortie(monkeypatch):
     monkeypatch.setattr(recall, 'own_camps', lambda _frame: [])
     monkeypatch.setattr(readers, 'own_camps', lambda _frame: [])
     assert recall.camp_recall_step(MAP, mem, hidden) == [p.pad('a')]
-    assert _flow(mem)['recall']['stage'] == 'menu'
-    assert _flow(mem)['recall'].get('camp_observation') is None
+    assert _recall_owner(mem)['stage'] == 'menu'
+    assert _recall_owner(mem).get('camp_observation') is None
     assert recall.camp_recall_step(screen('g1097-fort-menu-over-dome.png'), mem, fort) == [p.pad('a')]
-    assert _flow(mem)['recall']['stage'] == 'fort_list'
+    assert _recall_owner(mem)['stage'] == 'fort_list'
     assert not decisions(mem, 'retreat_recheck_unconfirmed')
 
 
@@ -605,7 +610,7 @@ def test_a_fort_menu_seen_mid_recheck_is_handed_over_before_the_receipt_check():
                             'chapter': 4, 'recheck_tick': 900}
     fort = load('g1097-fort-menu-over-dome.png')
     assert recall.camp_recall_step(screen('g1097-fort-menu-over-dome.png'), mem, fort) == [p.pad('a')]
-    assert _flow(mem)['recall']['stage'] == 'fort_list'
+    assert _recall_owner(mem)['stage'] == 'fort_list'
     assert decisions(mem, 'retreat_recheck_fort')
 
 
@@ -636,5 +641,5 @@ def test_a_fort_picker_already_requested_is_not_cancelled_by_the_month_end_gate(
     mem = memory(month_start_tick=0, month_durations=[300], tick=150, recall=state)
     assert recall._month_end_soon(mem) is True
     assert p.camp_recall_step(TARGET, mem, object()) == [p.pad('y')]
-    assert _flow(mem)['recall']['stage'] == 'dest'
+    assert _recall_owner(mem)['stage'] == 'dest'
     assert not decisions(mem, 'camp_recall_aborted')
