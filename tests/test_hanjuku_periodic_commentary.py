@@ -715,3 +715,21 @@ def test_prompt_bans_the_order_dispatch_metaphor(live):
     prompt = periodic.build_prompt(value)
     assert '「指示を配ってから」' in prompt
     assert '手順を説明する抽象的な前置きは' in prompt
+
+
+def test_prompt_bans_delegating_the_card_decision(live):
+    # owner 2026-11-29: 「札のきり時は現場に預けています」は事実に反する。
+    value = periodic.situation(live.runtime, RUN, _state(live), live.now)
+    prompt = periodic.build_prompt(value)
+    assert '現場」「担当」へ預ける言い方は' in prompt
+    assert '同じ締め方を繰り返さない' in prompt
+
+
+def test_style_rejects_delegation_phrasing():
+    text = '札のきり時は現場に預けています。この月は守りを固めました。次は補給です。'
+    assert periodic.style_ok(text) is False
+
+
+def test_style_accepts_a_plain_statement_of_the_choice():
+    text = 'この月は守りを固めました。将軍は城に残しました。次は補給です。'
+    assert periodic.style_ok(text) is True
