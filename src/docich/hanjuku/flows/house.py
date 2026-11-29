@@ -16,6 +16,7 @@ from ..os_layer.world import HOUSE_VIEW, _castle_status_after_sortie, _repair_hp
 from ..strategy import goals
 from ..strategy.orders import active_sortie_launch_priority
 from ..state import egg_memory
+from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..state.regions import (world as _world, flow as _flow, journal as _journal,
                               sorties as _sorties, plan as _plan_region)
 
@@ -651,7 +652,8 @@ def _finish(mem):
              if sortie.get('purpose') == 'house'
              and sortie.get('status') in ('en_route', 'launched_unconfirmed')]
     for key in stale:
-        _world(mem).setdefault('sorties', {})[key]['status'] = 'closed'
+        transition_sortie_status(_world(mem).setdefault('sorties', {})[key], SortieStatus.CLOSED,
+                             reason='house_finish_without_arrival', strict=True)
     if stale:
         # The registered entry cell can sit on a neighbouring impassable
         # tile in some chapters (g1097 ch5: the general stopped beside the
@@ -2635,11 +2637,12 @@ def _repair_step(screen, mem, frame):
                 # reroute, issuecomment-6645962702).
                 for sortie in _sorties(mem).values():
                     if sortie.get('general') == name and sortie.get('status') in ('en_route', 'launched_unconfirmed'):
-                        sortie['status'] = 'redirected_house'
+                        transition_sortie_status(sortie, SortieStatus.REDIRECTED_HOUSE,
+                                             reason='house_departure_redirect', strict=True)
                 tick = int(mem.get('tick') or 0)
                 _world(mem).setdefault('sorties', {})[f'HOUSE_OUT:{tick}'] = {
                     'general': name, 'source': state.get('source'),
-                    'target': None, 'status': 'en_route', 'purpose': 'house', 'tick': tick}
+                    'target': None, 'status': SortieStatus.EN_ROUTE, 'purpose': 'house', 'tick': tick}
                 _record(mem, 'departed', reason='移動先選択からフィールドへ戻ったことを確認')
                 return []
             if discovery:
@@ -2652,7 +2655,8 @@ def _repair_step(screen, mem, frame):
             for sortie in _sorties(mem).values():
                 if (sortie.get('general') == name and sortie.get('purpose') == 'house'
                         and sortie.get('status') in ('en_route', 'launched_unconfirmed')):
-                    sortie['status'] = 'arrived_house'
+                    transition_sortie_status(sortie, SortieStatus.ARRIVED_HOUSE,
+                                     reason='house_arrival_observed', strict=True)
             entry_key = _entry_failure_key(mem, (state.get('target_observation') or {}).get('entry'))
             if entry_key:
                 (mem.get('house_entry_failures') or {}).pop(entry_key, None)
@@ -2778,9 +2782,10 @@ def _repair_step(screen, mem, frame):
             tick = int(mem.get('tick') or 0)
             for sortie in _sorties(mem).values():
                 if sortie.get('general') == name and sortie.get('purpose') == 'house':
-                    sortie['status'] = 'recalled'
+                    transition_sortie_status(sortie, SortieStatus.RECALLED,
+                                     reason='house_return_started', strict=True)
             _world(mem).setdefault('sorties', {})[f'HOUSE:{tick}'] = {
-                'general': name, 'target': state['return_goal'], 'status': 'en_route',
+                'general': name, 'target': state['return_goal'], 'status': SortieStatus.EN_ROUTE,
                 'purpose': 'move', 'tick': tick}
             _next_general(mem)
         return []

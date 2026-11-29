@@ -5,6 +5,7 @@ march can cross the cliffs. Keep the chart's legs, stop inside owned castles,
 and read the actual roster before forwarding a reinforcement. A chart leg may
 be retraced to an owned castle to bring a rear garrison back toward the front.
 """
+from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..state.regions import world as _world, sorties as _sorties
 from collections import deque
 
@@ -336,7 +337,8 @@ def observed_roster(mem, castle, names):
                if sortie.get('status') == 'overdue']
     for step, sortie in [*incoming(mem, castle), *overdue]:
         if sortie.get('general') in names:
-            sortie['status'] = 'arrived'
+            transition_sortie_status(sortie, SortieStatus.ARRIVED,
+                                             reason='roster_arrival_observed', strict=True)
             from ..decision_log import _record
             _record(mem, 'sortie_move_arrival_observed', chart_step=step,
                     general=sortie['general'], castle=castle,

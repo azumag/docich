@@ -21,6 +21,8 @@ from . import routes
 from . import unreadable_card_block
 from .execution import bound_fields, execution_claimed, execution_order
 from ..state import egg_memory
+from ..state.lifecycle import (LIVE_ORDER_STATES, RETIRED_ORDER_STATES, SortieStatus,
+                                   transition_sortie_status)
 from ..state.regions import world as _world, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
 
 
@@ -1526,7 +1528,8 @@ def _relaunch_overdue_boss(mem):
                 and not stale_ready):
             continue
         entered = sortie.get('status') == 'arrived'
-        sortie['status'] = 'overdue'
+        transition_sortie_status(sortie, SortieStatus.OVERDUE,
+                                  reason='march_overdue', strict=True)
         _queue_overdue_location_recheck(mem, sortie)
         _drop_spent_sortie_attempt(mem, step)
         # The cell and the measured source list go with the record: a boss march
@@ -1694,7 +1697,8 @@ def _relaunch_overdue_march(mem):
                 or (now - sortie['tick'] < _arrival_limit(mem, sortie) and not road_defeat)):
             continue
         en_route = sortie.get('status') == 'en_route'
-        sortie['status'] = 'overdue'
+        transition_sortie_status(sortie, SortieStatus.OVERDUE,
+                                  reason='march_overdue', strict=True)
         _queue_overdue_location_recheck(mem, sortie)
         _drop_spent_sortie_attempt(mem, step)
         observed = {'general': sortie.get('general'), 'source': sortie.get('source'),
@@ -1989,7 +1993,8 @@ def _expire_spent_sorties(mem):
             # A move into our own castle draws neither a unit marker nor an
             # entry message; the general's status naming the destination is
             # the successful arrival, not proof that the launch never happened.
-            sortie['status'] = 'arrived'
+            transition_sortie_status(sortie, SortieStatus.ARRIVED,
+                                  reason='arrival_observed', strict=True)
             sortie['launch_confirmed'] = True
             (_flow(mem).get('launch_probe') or {}).pop(step, None)
             (_flow(mem).get('launch_miss') or {}).pop(step, None)
@@ -3177,9 +3182,8 @@ def _source_spare_missing(order, mem, *, allow_probe=False):
 
 PLAN_STEP_CONTEXT_MAPS = ('order_context', 'card_override', 'general_override',
                           'sortie_general', 'source_override')
-RETIRED_ORDER_STATES = ('failed', 'done')
-# Same live set the state budget's trim keeps (state_budget.LIVE_ORDER_STATES).
-LIVE_ORDER_STATES = ('pending', 'launched', 'launched_unconfirmed')
+# Canonical lifecycle sets live in state.lifecycle; keep the imported names
+# here because planner modules historically import them from strategy.orders.
 
 
 def _referenced_steps(mem):
@@ -3955,7 +3959,9 @@ def _bind_sortie(mem, step, castle, general=None):
                 _plan_region(mem)['active'] = None
             if (_flow(mem).get('sortie_attempt') or {}).get('step') == step:
                 _flow(mem).pop('sortie_attempt', None)
-        sortie.update(status='arrived', target=castle)
+        transition_sortie_status(sortie, SortieStatus.ARRIVED,
+                              reason='arrival_confirmed', strict=True)
+        sortie['target'] = castle
         if chart.is_boss_castle(castle):
             # A measured boss entry re-arms the relaunch budget: the cap
             # counts cycles that never produced an entry, not attempts that
@@ -4012,7 +4018,9 @@ def _continue_transit_sorties(mem, castle, names):
         sortie = _sorties(mem).get(step)
         planned = sortie.get('target')
         _garrison_move(mem, sortie['general'], source=sortie.get('source'), target=castle)
-        sortie.update(status='arrived', target=castle, transit_to=planned)
+        transition_sortie_status(sortie, SortieStatus.ARRIVED,
+                              reason='transit_arrival', strict=True)
+        sortie.update(target=castle, transit_to=planned)
         _plan_region(mem).setdefault('source_override', {})[step] = castle
         _plan_region(mem).setdefault('orders', {})[step] = 'pending'
         if _plan_region(mem).get('active') == step:

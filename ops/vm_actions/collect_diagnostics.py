@@ -8311,6 +8311,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1632-merchant-unbought-issue-body",
             "hanjuku-chart-v1640-summon-egg-reselect",
             "hanjuku-chart-v1648-menu-and-egg-loss-review",
+            "hanjuku-chart-v1651-sortie-lifecycle-enum",
             "hanjuku-chart-v1646-blind-a-reviewed-decision",
             "hanjuku-chart-v1639-soldier-wait-plan",
             "hanjuku-chart-v1634-broken-egg-not-loss",
