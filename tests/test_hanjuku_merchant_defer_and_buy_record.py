@@ -380,7 +380,7 @@ def test_month_sub_completion_replans_before_closing_the_merchant():
     assert actions == [policy.pad('a')]
 
 
-@pytest.mark.parametrize('terminal', ['paid', 'unverified'])
+@pytest.mark.parametrize('terminal', ['paid', 'unverified', 'unconfirmed', 'attempt_limit'])
 def test_settled_soldier_receipt_allows_the_merchant_plan(terminal):
     frame = month_canvas(9999, on='しょうにん', month=7)
     mem = month_memory(egg='done')
