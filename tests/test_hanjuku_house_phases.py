@@ -48,7 +48,7 @@ def test_phase_transition_stores_json_compatible_enum_strings():
 
 
 def test_house_is_a_migrated_flow_key_and_legacy_flat_state_is_relocated():
-    assert _state_flow(KEY_OWNERSHIP)['house']['migrated'] is True
+    assert KEY_OWNERSHIP['house']['migrated'] is True
     mem = {'house': {'phase': 'roster', 'chapter': 1}}
     migrate_legacy_state(mem)
     assert 'house' not in mem
