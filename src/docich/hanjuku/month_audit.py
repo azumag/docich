@@ -154,6 +154,9 @@ COMMENT_COOLDOWN_BY_KIND = {
     'blind_a_streak': 900,
     # owner 2026-11-29 (#5884): 30分無進捗は同じ章で1時間に1件まで
     'progress_stall': 3600,
+    # Soren misplacements can recur every drop while a bad high-stack policy
+    # persists; keep one rolling issue but rate-limit occurrence comments.
+    'soren_deadline_misplacement': 3600,
 }
 MAX_ISSUES = 200
 DEFAULT_REPO = 'azumag/docich'
