@@ -147,6 +147,7 @@ def test_pending_recruit_still_defers_new_extra_planning(ready):
     shop.update(items=[], recruit_priority=True, recruit='check', recruit_reserve=0)
     b.plan_bargains(ready, shop, listing(999).header)
     assert shop['items'] == []
+    assert shop['bargain_skip_reason'] == 'necessities_pending'
     assert not shop.get('bargain_listing_planned')
 
 
@@ -281,7 +282,7 @@ def test_malformed_reservations_leave_plan_unchanged(ready, field, value):
     ready['shop'][field] = value
     before = deepcopy(ready['shop'])
     b.plan_bargains(ready, ready['shop'], listing().header)
-    assert ready['shop'] == before
+    assert ready['shop'] == {**before, 'bargain_skip_reason': 'unreadable_budget'}
 
 
 def test_unread_header_does_not_discard_or_expand_optional_plan(ready):
@@ -503,6 +504,7 @@ def test_a_pending_finish_skips_the_optional_card_planning(ready, monkeypatch):
     shop = ready['shop']
     b.plan_bargains(ready, shop, listing(999).header)
     assert shop['items'] == []
+    assert shop['bargain_skip_reason'] == 'finish_pending'
     assert not shop.get('bargain_listing_planned')
 
 
