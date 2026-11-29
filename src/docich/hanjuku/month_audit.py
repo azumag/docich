@@ -1634,6 +1634,9 @@ def _battle_resource_event(record):
         'egg_available_unused': metric.get('egg_available_unused') is True,
         'egg_battle': metric.get('egg_battle') is True,
         'egg_ledger_only': resources.get('egg_ledger_only') is True,
+        # F2: 白行の実測だけが「戦闘中に使える卵を見た」証拠。台帳由来の
+        # egg_available_unused と区別して high 判定に渡す。
+        'egg_white_seen': metric.get('egg_white_seen') is True,
         'cards_selected': resources['cards_selected'],
         'cards_used': resources['cards_used'],
         'cards_remaining': resources['cards_remaining'],
@@ -1704,11 +1707,12 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
     # signature limit in the reasons.
     confidence, confidence_reasons = 'high', []
     if event.get('cards_unconfirmed_only'):
-        # Only a measured egg (not the last-read ledger value) is independent
-        # evidence that the general could still have used one; a ledger-only
-        # positive plus an unconfirmed card stays a detection-limit occurrence.
+        # docich#5542/F2: 台帳由来の正数 (egg_available_unused) は戦闘時点の
+        # 残数の実測ではない。high を維持できるのは、この戦闘で白行
+        # (egg_white_seen) を実測している場合だけにする。台帳のみの正数
+        # と未確認札が重なる敗北は検知限界の occurrence として medium。
         if ('egg' in (event.get('resources') or ())
-                and not event.get('egg_ledger_only')):
+                and event.get('egg_white_seen') is True):
             confidence_reasons = ['cards_unconfirmed_signature_card_only']
         else:
             confidence = 'medium'
@@ -4940,10 +4944,7 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
     identity = _identity(after, mem)
     # owner 2026-11-29 (#5884): 画面停滞とは別に「進捗が進まない」30分を監視する。
     # 実プレイ中だけ積算し、状態は runtime 配下の JSON に残すのでラン再起動を跨ぐ。
-    try:
-        _progress_stall_observe(runtime, mem, after, now, on_sealed)
-    except Exception:
-        pass
+    # 個別 try/except は下の trackers ループで行う（他の監視を止めない）。
     state = _read_state(runtime)
     if (not isinstance(state, dict) or state.get('schema') != SCHEMA
             or _identity_key(state.get('identity')) != _identity_key(identity)):
@@ -4972,6 +4973,8 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
             pass    # diagnostics must never stop the audit
 
     trackers = (
+        ('_progress_stall_observe', lambda: _progress_stall_observe(
+            runtime, mem, after, now, on_sealed)),
         ('_track_boss', lambda: _track_boss(runtime, state, after, records, now, on_sealed)),
         ('_track_camp', lambda: _track_camp(runtime, state, after, records, now, on_sealed)),
         ('_track_sortie', lambda: _track_sortie(runtime, state, after, records, now, on_sealed)),

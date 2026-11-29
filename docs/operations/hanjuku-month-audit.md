@@ -128,7 +128,7 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 - issue発行はbotのseal時callback（v1257以降）と同じ。
 - **v1402**: `order_failed` のうち、理由文が明示的に「出撃要求が送信・受理されない」を示すものだけ `sortie_order_unaccepted` と分類する。`month_sorties.scope` が現在の章・月と一致し、同月の確定発射が1件以上ある場合は confidence を `medium` にして台帳へ残し、既定の high-confidence filer では起票しない。scope不明・不一致は `high` のまま。発射後の未確認、戦闘retry上限、出撃元メニュー不成立、未知理由は従来どおり `high`。
 
-## 卵・切り札を残した退却/敗北（v1410 / v1623）
+## 卵・切り札を残した退却/敗北（v1410 / v1625 / v1626）
 
 戦闘結果が退却または敗北なのに、本人の卵を使える証拠があり未使用のまま
 終わった、または切り札が未使用で残っている場合に
@@ -144,8 +144,9 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 
 - 将軍・敵・城・side・HP・卵残数・切り札の選択/使用/残り/pending・
   退却選択・理由・直前120秒の決定・計画/在城/flow/statsを1件32KB以内で保存する。
-- 卵は「この戦闘で使える白行を見た」（`egg_white_seen` /
-  `egg_available_unused`）を実測として扱う。選択（`egg_selected`）は
+- 卵は「この戦闘で使える白行を見た」（`egg_white_seen`）を実測として扱う。
+  台帳から立つ `egg_available_unused` だけでは戦闘時点の残数の実測にならない。
+  選択（`egg_selected`）は
   使用の実測として扱い、選択後は再度白行を見た場合だけ残存とする。1回の
   選択が実使用とは限らず、その場合は残存なし＝抑止側に倒れる。`melee_only`
   の召喚戦（ゾンビ・ウゴカザル）は対象外。卵戦に入った戦闘では台帳の正数
@@ -161,8 +162,9 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
   記録とは分ける。卵同士は同じ fingerprint、札だけは従来の fingerprint のまま。
 - 残り札が卵落とし型または使用告知未校正の札だけの場合、札だけの記録は
   `medium`（`cards_unconfirmed_signature`）に留め、既定の high では起票しない。
-  同じ記録に実測の卵が含まれる場合は `high` のまま
+  同じ記録に白行の実測（`egg_white_seen`）が含まれる場合は `high` のまま
   `cards_unconfirmed_signature_card_only` を confidence_reasons に残す。
+  台帳由来の `egg_available_unused` だけの場合は `medium` に留める。
 - 自動起票の対象は既存の high-confidence filer に従う。`high` の卵/切り札
   インシデントは起票し、`medium` の札だけ記録は保存に留める。
 - `battle_egg_before_retreat` は「退却より先に卵を確認する」 proactiveな記録なので
