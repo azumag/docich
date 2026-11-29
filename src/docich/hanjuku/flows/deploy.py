@@ -19,7 +19,7 @@ from ..os_layer.commands import (MENU_NAV_BATCH_MAX, MENU_NAV_RELEASE_MS, genera
                                  menu_to, pad)
 from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _empty_sortie_inventory, _general_strict_spans,
                                 _general_visible, _measured_card_select, _options, _present_generals,
-                                _sortie_inventory, _current, month_menu_ready)
+                                _sortie_inventory, _current, _canonical_general, month_menu_ready)
 from ..os_layer.world import NAME, _en_route, _owned
 from ..state import egg_memory
 from ..strategy.bargains import forget_picked, note_card_carried
@@ -2137,6 +2137,10 @@ def _cursor_take(screen, mem, order, name, present):
     _record(mem, 'cursor_order_pick', **_deploy_context(order, mem), castle=_source(order, mem),
             observed_metric={'general': name, 'planned': order.get('general'), 'visible': present[:8]},
             reason='第9話は出撃将軍を選ばず、一覧のカーソル位置の将軍をそのまま出す（主人公は最後）')
+    # The cursor path is still a list confirmation: note the A like every
+    # other selection path so an A that never moves the list is counted as an
+    # unconfirmed visit (and a hold after it cannot hide that receipt).
+    _note_general_select(screen, mem, order, 'a', target=name)
     return _deploy_input(screen, mem, order, [pad('a')], '一覧のカーソル位置の将軍を出撃させる')
 
 
@@ -2262,6 +2266,25 @@ def _general_selection_actions(screen, general, move):
 GARRISON_EMPTY_READINGS = 2      # equal empty list frames before "no generals"
 
 
+def _clear_absent_jump_targets(mem, names):
+    """Pop an absent roster-jump row when the general is observed in a castle.
+
+    ``world.garrison`` keeps only complete rosters and a first page is stored
+    separately as a lower bound, so the jump's unlock check on the complete
+    roster alone missed a locked general who came back onto the first page.
+    The observation itself is the evidence: clear either kind of listing now,
+    not when the next jump candidate happens to look.
+    """
+    skips = mem.get('general_jump_skip')
+    if not isinstance(skips, dict) or 'general' in skips:
+        return
+    for name in names or ():
+        key = _canonical_general(str(name or ''))
+        row = skips.get(key)
+        if isinstance(row, dict) and row.get('absent'):
+            skips.pop(key, None)
+
+
 def _observe_garrison(screen, mem, order, *, complete=True):
     """Remember who a castle's general list showed (``interim_candidates``).
 
@@ -2270,8 +2293,11 @@ def _observe_garrison(screen, mem, order, *, complete=True):
     the location evidence but is never recorded as the garrison roster.
     """
     present = _listed_generals(screen, mem, order)
+    if present is None:
+        return
+    _clear_absent_jump_targets(mem, present)
     castle = _source(order, mem)
-    if present is None or not castle:
+    if not castle:
         return
     if NAME in present:
         # A live list that shows the hero names his castle; keep the corridor's
@@ -2446,6 +2472,7 @@ def _observe_status_garrison(screen, mem, name):
     names = _general_names(_names_at(screen, 144, 95, 159))
     if not count or len(names) != int(count[1]) or any(UNKNOWN in g for g in names):
         return
+    _clear_absent_jump_targets(mem, names)
     world = _world(mem)
     world.setdefault('garrison_tick', {})[name] = int(mem.get('tick') or 0)
     if world.setdefault('garrison', {}).get(name) != names:
