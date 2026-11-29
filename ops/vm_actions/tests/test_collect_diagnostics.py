@@ -1778,6 +1778,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1640-summon-egg-reselect",
                 "hanjuku-chart-v1648-menu-and-egg-loss-review",
                 "hanjuku-chart-v1653-recall-stage-ownership",
+                "hanjuku-chart-v1651-sortie-lifecycle-enum",
                 "hanjuku-chart-v1646-blind-a-reviewed-decision",
                 "hanjuku-chart-v1639-soldier-wait-plan",
                 "hanjuku-chart-v1650-house-phase-enum",
