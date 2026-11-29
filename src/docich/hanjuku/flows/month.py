@@ -4,7 +4,7 @@ Walks the month menu, starts purchases, recruits and chikujou according to
 the economy plan, and verifies each transaction against the visible receipt.
 """
 from __future__ import annotations
-from ..state.session_phases import ArmyCheckStage
+from ..state.session_phases import ArmyCheckStage, MonthSubStage
 from ..state.regions import world as _world, flow as _flow
 from ..strategy.orders import active_sortie_launch_priority
 
@@ -74,8 +74,8 @@ def army_count_owned(mem):
             and isinstance(mem.get('month'), str)
             and re.fullmatch(r'[1-9][0-9]*-(?:[1-9]|1[0-2])', mem['month']) is not None
             and state.get('scope') == [identity, mem.get('chapter'), mem.get('month')]
-            and (state.get('stage') not in ('measured', 'unverified')
-                 or (state.get('stage') == 'measured' and state.get('refill_requested') is True
+            and (state.get('stage') not in (ArmyCheckStage.MEASURED, ArmyCheckStage.UNVERIFIED)
+                 or (state.get('stage') == ArmyCheckStage.MEASURED and state.get('refill_requested') is True
                      and not shop.get('soldier_receipt') and not shop.get('soldiers_done'))))
 
 
@@ -91,7 +91,7 @@ def army_count_pending_step(screen, mem):
                            reason='兵数確認・補充の途中で別の画面に移ったため当月の補充を中止。購入はしていない')
             mem['shop']['soldiers_done'] = True
         return None  # a recognized battle/event keeps its own input owner
-    if state.get('stage') != 'closing':
+    if state.get('stage') != ArmyCheckStage.CLOSING:
         if _army_count_increment(state, 'unread_frames', 4) < 4:
             return []
         state.update(stage=ArmyCheckStage.CLOSING, result='unverified')
@@ -126,14 +126,14 @@ def _month_army_count_check(screen, mem, shop):
         _record(mem, 'army_count_check', month=scope[-1],
                 observed_metric={'planned_refill': (shop or {}).get('soldiers')},
                 reason='兵数未確認のため補充予定0でも実人数を確認する。確認入力では購入しない')
-    if state.get('stage') == 'measured' and not known:
+    if state.get('stage') == ArmyCheckStage.MEASURED and not known:
         state.update(stage=ArmyCheckStage.CLOSING, result='unverified')
         refill_outcome(mem, shop, 'unverified', reason='確認後の実兵数が未読になったため当月の補充を中止')
         if shop:
             shop['soldiers_done'] = True
         _record(mem, 'army_count_unverified', month=scope[-1],
                 reason='確認後の実兵数が未読になったため補充を止める。確認予算を増やさない')
-    if (state.get('stage') == 'measured' and state.get('refill_requested') is True
+    if (state.get('stage') == ArmyCheckStage.MEASURED and state.get('refill_requested') is True
             and not intro and month_menu_ready(screen) and _month_menu_quiet(screen)):
         if _army_count_increment(state, 'refill_waits', 4) >= 4:
             state.update(stage=ArmyCheckStage.CLOSING, result='unverified')
@@ -143,9 +143,9 @@ def _month_army_count_check(screen, mem, shop):
                 shop['soldiers_done'] = True
             return [pad('b')]
         return []  # the A that opens the editor must not be sent again
-    if state.get('stage') in ('measured', 'unverified'):
+    if state.get('stage') in (ArmyCheckStage.MEASURED, ArmyCheckStage.UNVERIFIED):
         return None
-    if state.get('stage') == 'closing':
+    if state.get('stage') == ArmyCheckStage.CLOSING:
         if month_menu_ready(screen) and _month_menu_quiet(screen):
             state['stage'] = (ArmyCheckStage.MEASURED if state.get('result') == 'measured'
                               and _soldier_count_current(mem, screen.header) else ArmyCheckStage.UNVERIFIED)
@@ -166,7 +166,7 @@ def _month_army_count_check(screen, mem, shop):
         _record(mem, 'army_count_unverified', month=(state.get('scope') or [None, None, None])[-1],
                 reason='兵数確認の終了処理中の画面を有限回で閉じられないため所有を手放す。購入はしていない')
         return []
-    if state.get('stage') == 'quantity_requested':
+    if state.get('stage') == ArmyCheckStage.QUANTITY_REQUESTED:
         # The real stock question needs one A to reach the digit editor.
         # Repeating that A on a delayed editor could confirm its default 01.
         if _army_count_increment(state, 'waits', 4) >= 4:
@@ -188,7 +188,7 @@ def _month_army_count_check(screen, mem, shop):
         _record(mem, 'army_count_unverified', month=scope[-1],
                 reason='兵数の確認が有限上限に達したため購入せず戻る。未読を0や充足と扱わない')
         return [pad('b')]
-    if state.get('stage') == 'requested':
+    if state.get('stage') == ArmyCheckStage.REQUESTED:
         if _army_count_increment(state, 'waits', 4) >= 4:
             state.update(stage=ArmyCheckStage.CLOSING, result='unverified')
             refill_outcome(mem, shop, 'attempt_limit', waits=state['waits'],
@@ -722,7 +722,7 @@ def month_step(screen: Screen, mem):
         check = _flow(mem).get('army_count_check')
         check = check if isinstance(check, dict) else {}
         unchecked = (not _soldier_count_current(mem, screen.header)
-                     and (check.get('scope') != scope or check.get('stage') not in ('measured', 'unverified')))
+                     and (check.get('scope') != scope or check.get('stage') not in (ArmyCheckStage.MEASURED, ArmyCheckStage.UNVERIFIED)))
         if (scope is not None and mem.get('month_exit') and not _flow(mem).get('month_sub')
                 and (unchecked or (shop and not shop.get('soldiers_done')))):
             # g747 2-4 (18:40-19:45): the refill never reached its quantity
@@ -919,7 +919,7 @@ def month_step(screen: Screen, mem):
             return move
         if opened:
             check = _flow(mem).get('army_count_check')
-            if (isinstance(check, dict) and check.get('stage') == 'measured'
+            if (isinstance(check, dict) and check.get('stage') == ArmyCheckStage.MEASURED
                     and check.get('scope') == _soldier_count_scope(mem, screen.header)):
                 check['refill_requested'] = True
             return move if isinstance(move, list) else [pad('a')]
@@ -2160,7 +2160,7 @@ def _unpaid_egg_return(screen, mem, shop, sub):
     """A canceled pre-confirmation flow with an unchanged, same-month balance."""
     header = screen.header or {}
     return (sub.get('kind') == 'egg' and sub.get('aborted') is True
-            and sub.get('left_menu') is True and sub.get('stage') in (None, 'choosing')
+            and sub.get('left_menu') is True and sub.get('stage') in (None, MonthSubStage.CHOOSING)
             and not sub.get('payment_interrupted')
             and all(sub.get(k) is None for k in ('quoted_cost', 'confirm_identity', 'confirm_chapter', 'confirm_actor'))
             and all(type(header.get(k)) is int for k in ('year', 'month', 'gold'))
@@ -2238,7 +2238,7 @@ def _finish_month_sub(screen, mem, shop) -> bool:
         receipt = (paid and (sub.get('full_selected') is True
                             or (sub.get('hero_selected') is True and cost == EGG_RECOVER_COST)
                             or (_individual_egg_selected(mem, sub) and cost == EGG_RECOVER_COST
-                                and sub.get('stage') == 'recovering'))
+                                and sub.get('stage') == MonthSubStage.RECOVERING))
                    and sub.get('left_menu') is True and not sub.get('aborted')
                    and all(type((screen.header or {}).get(k)) is int for k in ('year', 'month'))
                    and sub.get('key') == (shop or {}).get('key') == _month_key(screen.header))
@@ -2247,7 +2247,7 @@ def _finish_month_sub(screen, mem, shop) -> bool:
         # until a ready menu can confirm it; do not reserve its cost twice.
         # Only a quiet, same-month return from our confirmed ritual gets
         # this bound. A different dialogue/debit/event remains unverified.
-        if (receipt and sub.get('stage') == 'recovering' and screen.kind == 'month_menu'
+        if (receipt and sub.get('stage') == MonthSubStage.RECOVERING and screen.kind == 'month_menu'
                 and screen.hand is None and _month_menu_quiet(screen)):
             sub['receipt_wait'] = int(sub.get('receipt_wait') or 0) + 1
             if sub['receipt_wait'] < MONTH_SUB_MENU_WAIT:
@@ -2549,7 +2549,7 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
         # staying 'opened' unreachable (the queue ledger keeps the intent
         # and the attempt count either way).
         shop = mem.get('shop') or {}
-        unpaid = not (sub.get('stage') == 'recovering' or sub.get('confirm_sent')
+        unpaid = not (sub.get('stage') == MonthSubStage.RECOVERING or sub.get('confirm_sent')
                       or sub.get('paid_candidates') or sub.get('recruit_paid_gold') is not None
                       or sub.get('payment_interrupted'))
         if (unpaid and sub.get('kind') in ('egg', 'recruit')
@@ -2677,7 +2677,7 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
                 reason='募集費50G支払い後の候補紹介を実測し、上限付き候補選択へ進む')
     sub['presses'] = int(sub.get('presses', 0)) + 1
     limit = (CHIKUJOU_SUB_LIMIT if sub['kind'] == 'chikujou' else
-             EGG_RITUAL_LIMIT if sub.get('stage') == 'recovering' else
+             EGG_RITUAL_LIMIT if sub.get('stage') == MonthSubStage.RECOVERING else
              RECRUIT_CANDIDATE_LIMIT if sub.get('paid_candidates') else MONTH_SUB_LIMIT)
     if sub.get('aborted') or sub['presses'] > limit:
         if not sub.get('aborted'):
@@ -2698,7 +2698,7 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
             # lets the same month reopen and repay it; the payment stays
             # 'unverified' instead (never retried, like a lost receipt).
             status = ('unverified' if sub.get('kind') == 'egg'
-                      and sub.get('stage') == 'recovering' else 'skipped')
+                      and sub.get('stage') == MonthSubStage.RECOVERING else 'skipped')
             if isinstance(shop, dict) and sub.get('kind') in shop:
                 shop[sub['kind']] = status
                 if status == 'unverified':

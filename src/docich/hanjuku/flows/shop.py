@@ -527,7 +527,7 @@ def quantity_step(screen: Screen, mem, soldiers=False):
                 return [pad('b')]
             return []  # a faded month/header cannot authorize a runtime purchase
         if (scope is not None and isinstance(state, dict) and state.get('scope') == scope
-                and state.get('stage') == 'measured'
+                and state.get('stage') == ArmyCheckStage.MEASURED
                 and not _soldier_count_current(mem, screen.header)
                 and not shop.get('soldier_receipt')):
             # A prior inspection is not authority to pay after its actual
@@ -543,17 +543,17 @@ def quantity_step(screen: Screen, mem, soldiers=False):
             state = _flow(mem)['army_count_check'] = {'scope': scope, 'stage': ArmyCheckStage.REQUESTED, 'observations': 0}
             mem.pop('soldiers_seen_key', None)
         if (scope is not None and isinstance(state, dict) and state.get('scope') == scope
-                and state.get('stage') == 'unverified'
+                and state.get('stage') == ArmyCheckStage.UNVERIFIED
                 and not _soldier_count_current(mem, screen.header)):
             refill_outcome(mem, shop, 'unverified', reason='実兵数を確認できない補充画面では数量を確定せず中止')
             shop['soldiers_done'] = True
             state.update(stage=ArmyCheckStage.CLOSING, result='unverified')
             return [pad('b')]  # a reopened unread editor still cannot authorize payment
         if (scope is not None and isinstance(state, dict) and state.get('scope') == scope
-                and state.get('stage') != 'measured'):
-            if state.get('stage') not in ('opening', 'requested', 'quantity_requested', 'closing'):
+                and state.get('stage') != ArmyCheckStage.MEASURED):
+            if state.get('stage') not in (ArmyCheckStage.OPENING, ArmyCheckStage.REQUESTED, ArmyCheckStage.QUANTITY_REQUESTED, ArmyCheckStage.CLOSING):
                 state.update(stage=ArmyCheckStage.CLOSING, result='unverified')
-            if state.get('stage') == 'closing':
+            if state.get('stage') == ArmyCheckStage.CLOSING:
                 return [pad('b')] if _army_count_increment(state, 'exit_presses', 4) <= 3 else []
             if _soldier_count_current(mem, screen.header):
                 state.update(stage=ArmyCheckStage.CLOSING, result='measured')

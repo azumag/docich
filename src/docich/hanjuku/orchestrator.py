@@ -25,7 +25,7 @@ from .os_layer.navigation import observe_jump_foreground
 from .os_layer.phase import classify, shop_exit_confirmation
 from .version import BOT_VERSION
 from .state.regions import flow as _flow, owned_value
-from .state.session_phases import CardCensusStage, PostMonthStage
+from .state.session_phases import ArmyCheckStage, CardCensusStage, PostMonthStage
 
 
 # Owner directive (2026-10-03): 保留 is not an end state. When one screen stays
@@ -2476,13 +2476,13 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # A generic confirm, a pending/retried read, or another flow cannot
         # borrow an old marker. The next frame must still prove the panel.
         if (kind == 'text' and actions == [pad('a')]
-                and monthly.get('stage') == 'status' and monthly.get('phase_reads') == 0
+                and monthly.get('stage') == PostMonthStage.STATUS and monthly.get('phase_reads') == 0
                 and monthly.get('selected') == screen.selected
                 and navigation and navigation.get('menu') == 'global_roster'):
             updated['status_panel_feedback'] = {
                 'step': step, 'kind': kind, 'transition': 'general_status_open'}
         elif (kind == 'text' and actions == [pad('b')]
-                and monthly.get('stage') == 'roster_next' and monthly.get('phase_reads') == 0
+                and monthly.get('stage') == PostMonthStage.ROSTER_NEXT and monthly.get('phase_reads') == 0
                 and monthly.get('close_probe_pending') is True):
             updated['status_panel_feedback'] = {
                 'step': step, 'kind': kind, 'transition': 'general_status_close'}
@@ -2835,7 +2835,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # so a still-negative release only re-enables the last-resort exit.
         check = _flow(mem).get('army_count_check')
         if isinstance(check, dict):
-            check.update(stage='unverified', result='unverified')
+            check.update(stage=ArmyCheckStage.UNVERIFIED, result='unverified')
         if isinstance(mem.get('shop'), dict) and not mem['shop'].get('soldier_receipt'):
             month_flow.refill_outcome(mem, mem['shop'], 'cancelled', screen=kind,
                     reason='強制解雇画面が兵数確認・補充の完了場所ではないため当月の補充を中止。購入はしていない')

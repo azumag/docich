@@ -152,7 +152,7 @@ def _egg_recovery_step(screen, mem, sub):
         # The paid ritual fades back into the month menu. A on that blank
         # frame can be buffered and open the newly focused merchant row.
         return []
-    if (sub.get('stage') == 'recovering'
+    if (sub.get('stage') == MonthSubStage.RECOVERING
             and (screen.has('うむッ') or screen.has('いかんッ'))):
         return []  # paid quote, including a partial fade: no second confirmation
     full_rows = [(x, y, word) for x, y, word in _options(screen)
@@ -165,7 +165,7 @@ def _egg_recovery_step(screen, mem, sub):
     # g725: the ritual preparation dialogue retains the list in the
     # background, without its hand. Only an interactive left list can be
     # closed; its background is not a payment/return receipt.
-    if sub.get('stage') == 'recovering' and full_rows and recovery_cursor:
+    if sub.get('stage') == MonthSubStage.RECOVERING and full_rows and recovery_cursor:
         # g719 UID2981: an individual priest ritual returns to this list,
         # with the recovered actor omitted and the cursor on full recovery.
         # The old dialogue A reopened its quote and then waited to the cap.
@@ -242,7 +242,7 @@ def _egg_recovery_step(screen, mem, sub):
                     and body.count('おはらいしをよぶのですな?') == 1 and len(fees) == 1):
                 quoted_count, quoted_cost = 1, int(fees[0])
                 count_basis = 'bound_actor_flat_fee'
-        if (sub.get('full_selected') is True and sub.get('stage') != 'recovering' and quoted_cost is not None and type(gold) is int
+        if (sub.get('full_selected') is True and sub.get('stage') != MonthSubStage.RECOVERING and quoted_cost is not None and type(gold) is int
                 and sub.get('key') == mem.get('month') == _month_key(screen.header)
                 and quoted_count > 1 and quoted_cost == quoted_count * EGG_RECOVER_COST
                 and gold < quoted_cost + WAGE_SPEND_HOLD
@@ -287,7 +287,7 @@ def _egg_recovery_step(screen, mem, sub):
                             '全回復の表示費用が所持金以内なので決定。回復完了は未確定'))
             return [pad('a')]
         return [move] if move else []
-    if sub.get('stage') != 'recovering' and any(
+    if sub.get('stage') != MonthSubStage.RECOVERING and any(
             x == 32 and y == 47 and word == 'ぜんかいふく' for x, y, word in _options(screen)):
         _observe_recovery_list_quantities(screen, mem, sub)
         if sub.get('hero_selected') or _hero_only_egg_recovery(screen, mem, sub):
@@ -357,7 +357,7 @@ def _egg_recovery_step(screen, mem, sub):
     # hash; other hands and unread/paid options must still hold.
     if screen.hand and not egg_ritual_recitation_panel(screen):
         return []  # unknown option, including paid fades: never default A
-    if (sub.get('stage') == 'recovering' and full_rows
+    if (sub.get('stage') == MonthSubStage.RECOVERING and full_rows
             and screen.has('どのしょうぐんのたまごを') and screen.has('おはらいしますか?')):
         return []  # returned-list question with an unread hand: do not buy again
     return [pad('a')]  # bounded introduction/paid ritual dialogue

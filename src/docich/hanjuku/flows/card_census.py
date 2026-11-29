@@ -215,10 +215,10 @@ def resume_step(screen, mem, frame=None):
         return None
     state['yields'] = 0
     if screen.kind == 'map':
-        if state.get('stage') in ('close', 'abort_close'):
+        if state.get('stage') in (CardCensusStage.CLOSE, CardCensusStage.ABORT_CLOSE):
             _flow(mem).pop('card_census', None)
             return None
-        if state.get('stage') == 'menu':
+        if state.get('stage') == CardCensusStage.MENU:
             # The X press is not confirmed yet. Count it: a map that never
             # opens the menu must not send X forever.
             state['observations'] = int(state.get('observations') or 0) + 1
@@ -233,7 +233,7 @@ def resume_step(screen, mem, frame=None):
     if state['observations'] > OBSERVATION_LIMIT:
         return _abort(mem, state, 'observation_limit')
     if screen.kind == 'main_menu':
-        if state.get('stage') in ('close', 'abort_close'):
+        if state.get('stage') in (CardCensusStage.CLOSE, CardCensusStage.ABORT_CLOSE):
             return _close_step(screen, mem, state)
         return _menu_step(screen, mem, state)
     return _list_step(screen, mem, state, frame)
@@ -290,7 +290,7 @@ def _signature(page):
 
 
 def _list_step(screen, mem, state, frame):
-    if state.get('stage') in ('close', 'abort_close'):
+    if state.get('stage') in (CardCensusStage.CLOSE, CardCensusStage.ABORT_CLOSE):
         return _close_step(screen, mem, state)
     page = _measured_field_card_list(screen, frame)
     if page is None:
@@ -308,11 +308,11 @@ def _list_step(screen, mem, state, frame):
             return _unreadable(mem, state)
         if page['more_below'] is False:
             return _complete(mem, state)
-        if awaiting == 'scroll':
+        if awaiting == CardCensusAwait.SCROLL:
             return _abort(mem, state, 'same_page')
-        if awaiting == 'up' and state.get('mode') in ('top', 'recover'):
+        if awaiting == CardCensusAwait.UP and state.get('mode') in (CardCensusMode.TOP, CardCensusMode.RECOVER):
             # A lost ↑ keeps the same page; retry it within the same bound.
-            key = 'tops' if state['mode'] == 'top' else 'recover'
+            key = 'tops' if state['mode'] == CardCensusMode.TOP else 'recover'
             state[key] = int(state.get(key) or 0) + 1
             if state[key] > RECOVER_LIMIT:
                 return _abort(mem, state,
@@ -330,7 +330,7 @@ def _list_step(screen, mem, state, frame):
             return _abort(mem, state, 'top_unreachable')
         state['await'] = CardCensusAwait.UP
         return [pad('up')]
-    if state.get('mode') == 'recover':
+    if state.get('mode') == CardCensusMode.RECOVER:
         if not _overlap(state['rows'], rows):
             state['recover'] = int(state.get('recover') or 0) + 1
             if state['recover'] > RECOVER_LIMIT:
@@ -413,7 +413,7 @@ def _abort(mem, state, reason, *, close=True):
     # production the first strike was exactly this, caused by the generic
     # all-generals B closing the menu. The same-month no-retry marker still
     # stands, and a read that did reach ``open_list`` counts as before.
-    if not (reason == 'interrupted' and state.get('stage') == 'menu'):
+    if not (reason == 'interrupted' and state.get('stage') == CardCensusStage.MENU):
         previous = _flow(mem).get('card_census_abort_prev')
         streak = (int(previous.get('streak') or 1) + 1
                   if isinstance(previous, dict)

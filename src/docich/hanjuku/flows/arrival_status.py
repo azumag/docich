@@ -101,7 +101,7 @@ def reads_status_panel(mem, screen):
     input by anybody (#5407).
     """
     probe = _flow(mem).get('arrival_status_probe')
-    if not isinstance(probe, dict) or probe.get('phase') != 'status':
+    if not isinstance(probe, dict) or probe.get('phase') != ArrivalProbePhase.STATUS:
         return False
     if (_flow(mem).get('post_month_status') or mem.get('house')
             or _flow(mem).get('recall')):
@@ -130,11 +130,11 @@ def step(screen, mem):
                 general=probe['general'], screen=kind,
                 reason='将軍の状態確認が上限を超えたため、現在画面を推測で決定しない')
         return [pad('b')] if kind in PICKER_KINDS | {'main_menu'} else None
-    if probe['reads'] > PROBE_READ_LIMIT and probe['phase'] != 'close':
+    if probe['reads'] > PROBE_READ_LIMIT and probe['phase'] != ArrivalProbePhase.CLOSE:
         _closing(mem, probe, 'read_limit')
 
     phase = probe['phase']
-    if phase == 'backout':
+    if phase == ArrivalProbePhase.BACKOUT:
         if kind == 'map':
             probe['phase'] = ArrivalProbePhase.MENU
             probe['menu_reads'] = 0
@@ -142,13 +142,13 @@ def step(screen, mem):
         if kind == 'main_menu':
             # Already on the required screen: no input or new observation
             # is needed merely to change the owner phase.
-            probe['phase'] = phase = 'menu'
+            probe['phase'] = phase = ArrivalProbePhase.MENU
         elif kind in PICKER_KINDS:
             return [pad('b')]
         else:
             return None
 
-    if phase == 'menu':
+    if phase == ArrivalProbePhase.MENU:
         if kind == 'map':
             probe['menu_reads'] = int(probe.get('menu_reads') or 0) + 1
             if probe['menu_reads'] >= 3:
@@ -173,7 +173,7 @@ def step(screen, mem):
         else:
             return []
 
-    if probe['phase'] == 'list':
+    if probe['phase'] == ArrivalProbePhase.LIST:
         names = house.roster(screen)
         if not names or screen.selected not in names:
             probe['status_reads'] += 1
@@ -192,7 +192,7 @@ def step(screen, mem):
         move = menu_to(screen, probe['general'])
         return [move] if move and move != 'here' else [pad('down')]
 
-    if probe['phase'] == 'status':
+    if probe['phase'] == ArrivalProbePhase.STATUS:
         row = next((r for r in screen.lines if r.y == 39), None)
         name = row.span(24, 88).strip() if row else None
         rank = row.span(88, 136).replace(' ', '') if row else None
@@ -208,7 +208,7 @@ def step(screen, mem):
             return [pad('b')] if kind != 'map' else None
         return []
 
-    if probe['phase'] == 'close':
+    if probe['phase'] == ArrivalProbePhase.CLOSE:
         if kind == 'map':
             _flow(mem).pop('arrival_status_probe', None)
             # X/status round trips invalidate the old camera estimate. The
