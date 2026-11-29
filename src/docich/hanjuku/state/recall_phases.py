@@ -31,6 +31,9 @@ class CampRecheckStage(str, Enum):
     RECHECK_STATUS = 'recheck_status'
     RECHECK_READ = 'recheck_read'
     RECHECK_CLOSE = 'recheck_close'
+    # Bounded camp-HP probe stages owned by camp_recheck.py. ``PROBE_MENU`` is
+    # deliberately distinct from the recall handoff's operational menu stage.
+    PROBE_MENU = 'menu'
     # Bounded camp-HP probe stages owned by camp_recheck.py.  They are part of
     # the same module vocabulary even though they live on camp_hp_probe.
     READ = 'read'

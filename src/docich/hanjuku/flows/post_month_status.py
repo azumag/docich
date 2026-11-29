@@ -13,6 +13,7 @@ from ..os_layer.commands import menu_to, pad
 from ..os_layer.readers import MAP_PANEL_RIGHT, world_markers
 from ..os_layer.screen import camp_body_target, castle_roofs, own_camps
 from ..os_layer.world import NAME
+from ..state.recall_phases import RecallStage, RecallVerificationStatus
 from ..state.regions import flow as _flow, world as _world, plan as _plan_region
 from . import house, recall as recall_flow, map_registration
 from ..strategy.goals import EGG_REPAIR_DISABLED
@@ -2381,7 +2382,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             # the recall as task-owned; camp_recheck then hands it to recall.py.
             camp_recheck_flow.release_for_task(mem, name)
             _flow(mem)['recall'] = {
-                'stage': 'to_camp', 'target': list(camp['target']),
+                'stage': RecallStage.TO_CAMP, 'target': list(camp['target']),
                 'last_seen': list(camp['target']), 'steps': 0,
                 'general': name, 'camp_kind': camp.get('kind'),
                 'fort_actor': name,
@@ -2528,7 +2529,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             tick = mem.get('tick')
             verification = _flow(mem).get('recall_verification') or {}
             if (type(interrupted_at) is not int and isinstance(verification, dict)
-                    and verification.get('status') == 'dispatch_unconfirmed'
+                    and verification.get('status') == RecallVerificationStatus.DISPATCH_UNCONFIRMED
                     and verification.get('input_sent') is not True
                     and verification.get('interrupted') is True
                     and verification.get('general') == name):

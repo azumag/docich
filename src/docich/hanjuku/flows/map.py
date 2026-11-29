@@ -75,7 +75,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     _sortie_resume_reconcile(mem)
     # A recall destination picker belongs to the recall, not to an active
     # chart sortie's interrupted target selection.
-    if ((_flow(mem).get('recall') or {}).get('stage') == 'dest'
+    if ((_flow(mem).get('recall') or {}).get('stage') == RecallStage.DEST
                                                         or is_awaiting_dispatch(mem)):
         return
     order = _order(mem)

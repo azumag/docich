@@ -7,7 +7,8 @@ from ..os_layer import roster as roster_receipts
 from ...hanjuku_egg_stock import observed_uses
 from ..state import egg_memory
 from ..state.recall_phases import (CampRecheckStage, RecallStage,
-                                   coerce_camp_recheck_stage, coerce_recall_stage)
+                                   coerce_camp_recheck_stage, coerce_recall_stage,
+                                   RecallVerificationStatus)
 from ..state.regions import flow as _flow, journal as _journal, plan as _plan_region
 
 RETRY_TICKS = 30
@@ -24,7 +25,7 @@ def camp_state(mem):
     state = store.get('camp_recheck')
     if isinstance(state, dict):
         stage = state.get('stage')
-        if isinstance(stage, str) and stage in {'menu', 'dest', 'await_dispatch', 'await_dispatch_stale'}:
+        if isinstance(stage, str) and stage in {RecallStage.MENU, RecallStage.DEST, RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}:
             store['recall'] = state
             store.pop('camp_recheck', None)
             return None
@@ -84,19 +85,19 @@ def _clean_name(name):
 
 
 _ALLOWED_KINDS = {
-    'recheck_roster_open': {'main_menu', 'map', 'unknown'},
-    'recheck_pick': {'text', 'main_menu', 'unknown'},
-    'recheck_roster_read': {'text', 'unknown'},
-    'recheck_focus': {'map', 'text', 'unknown'},
-    'recheck_status': {'text', 'map', 'unknown'},
-    'recheck_read': {'text', 'unknown'},
-    'recheck_close': {'text', 'unknown'},
-    'menu': {'text', 'unknown'},
-    'dest': {'world_map', 'map_target', 'map', 'text', 'unknown'},
-    'await_dispatch': {'world_map', 'map_target', 'map', 'text', 'unknown'},
+    CampRecheckStage.RECHECK_ROSTER_OPEN: {'main_menu', 'map', 'unknown'},
+    CampRecheckStage.RECHECK_PICK: {'text', 'main_menu', 'unknown'},
+    CampRecheckStage.RECHECK_ROSTER_READ: {'text', 'unknown'},
+    CampRecheckStage.RECHECK_FOCUS: {'map', 'text', 'unknown'},
+    CampRecheckStage.RECHECK_STATUS: {'text', 'map', 'unknown'},
+    CampRecheckStage.RECHECK_READ: {'text', 'unknown'},
+    CampRecheckStage.RECHECK_CLOSE: {'text', 'unknown'},
+    RecallStage.MENU: {'text', 'unknown'},
+    RecallStage.DEST: {'world_map', 'map_target', 'map', 'text', 'unknown'},
+    RecallStage.AWAIT_DISPATCH: {'world_map', 'map_target', 'map', 'text', 'unknown'},
     # docich#5665: a dispatch wait whose proof window ran out demotes here;
     # the stale wait owns the same screens while it retries the proof.
-    'await_dispatch_stale': {'world_map', 'map_target', 'map', 'text', 'unknown'},
+    RecallStage.AWAIT_DISPATCH_STALE: {'world_map', 'map_target', 'map', 'text', 'unknown'},
 }
 
 
@@ -111,7 +112,7 @@ def _owner_shape(mem, state):
     if (not isinstance(stage, str) or stage not in _ALLOWED_KINDS
             or type(state.get('steps')) is not int or state['steps'] < 0
             or type(now) is not int or now < 0 or type(chapter) is not int or chapter <= 0
-            or (stage == 'recheck_close' and 'reads' not in state)
+            or (stage == CampRecheckStage.RECHECK_CLOSE and 'reads' not in state)
             or identity is None or any(type(state[key]) is not bool for key in
                                       ('retreat_recheck', 'anonymous_recheck', 'arrival_check_only') if key in state)
             or not (state.get('retreat_recheck') or state.get('anonymous_recheck'))):
@@ -124,9 +125,10 @@ def _owner_shape(mem, state):
         return (_clean_name(actor) and roster_receipts.run_identity(state.get('identity')) == identity
                 and type(state.get('chapter')) is int and state['chapter'] == chapter
                 and type(state.get('recheck_tick')) is int and 0 <= state['recheck_tick'] <= now)
-    return (stage in ('recheck_status', 'recheck_read', 'recheck_close', 'menu', 'dest',
-                      'await_dispatch', 'await_dispatch_stale')
-            and (_clean_name(actor) or actor is None and stage in ('recheck_status', 'recheck_read'))
+    return (stage in {CampRecheckStage.RECHECK_STATUS, CampRecheckStage.RECHECK_READ,
+                      CampRecheckStage.RECHECK_CLOSE, RecallStage.MENU, RecallStage.DEST,
+                      RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}
+            and (_clean_name(actor) or actor is None and stage in {CampRecheckStage.RECHECK_STATUS, CampRecheckStage.RECHECK_READ})
             and roster_receipts.run_identity(state.get('anonymous_identity')) == identity
             and type(state.get('anonymous_chapter')) is int and state['anonymous_chapter'] == chapter)
 
@@ -240,8 +242,8 @@ def _scope(mem):
     identity = roster_receipts.run_identity(mem.get('_run_identity'))
     queue, valid = _flow(mem).get('retreat_rechecks'), {}
     chapter, now = mem.get('chapter'), mem.get('tick')
-    statuses = {'needs_observation', 'dispatch_unconfirmed', 'arrival_unconfirmed',
-                'anonymous_recheck_exhausted'}
+    statuses = {RecallVerificationStatus.NEEDS_OBSERVATION, RecallVerificationStatus.DISPATCH_UNCONFIRMED, RecallVerificationStatus.ARRIVAL_UNCONFIRMED,
+                RecallVerificationStatus.ANONYMOUS_RECHECK_EXHAUSTED}
     if chapter == 9 and (mem.get('boss_wave_generals') or {}):
         # While boss waves are in flight the field belongs to the boss plan:
         # the 30-camp recheck queue kept the active boss step waiting for
@@ -345,7 +347,7 @@ def observe_departure(mem, actor, started_tick):
     if (isinstance(verification, dict) and verification.get('general') == actor
             and roster_receipts.run_identity(verification.get('identity')) == identity
             and verification.get('chapter') == chapter):
-        verification['status'] = 'superseded_by_departure'
+        verification['status'] = RecallVerificationStatus.SUPERSEDED_BY_DEPARTURE
     _record(mem, 'camp_status_episode_departed', general=actor,
             observed_metric={'started_tick': started_tick},
             reason='本人の新しい出発を実観測。前任務と同じHP・卵でも次の在営を再確認できる')
@@ -451,13 +453,13 @@ def observe_camp_status(screen, mem):
     verification = _flow(mem).get('recall_verification') or {}
     if (isinstance(verification, dict) and verification.get('general') == actor
             and verification.get('input_sent') is True
-            and verification.get('status') in ('arrival_unconfirmed', 'dispatch_unconfirmed',
-                                               'dispatched')
+            and verification.get('status') in (RecallVerificationStatus.ARRIVAL_UNCONFIRMED, RecallVerificationStatus.DISPATCH_UNCONFIRMED,
+                                               RecallVerificationStatus.DISPATCHED)
             and roster_receipts.run_identity(verification.get('identity')) == identity
             and type(verification.get('chapter')) is int and verification['chapter'] == chapter):
         return
     queue[actor] = {'identity': identity, 'chapter': chapter, 'tick': now, 'attempts': 0,
-                    'retry_after': now, 'status': 'needs_observation', 'trigger': 'observed_camp_status'}
+                    'retry_after': now, 'status': RecallVerificationStatus.NEEDS_OBSERVATION, 'trigger': 'observed_camp_status'}
     _flow(mem)['retreat_rechecks'] = queue
     _record(mem, 'camp_status_recall_pending', general=actor,
             resulting_event='camp_observed_position_unconfirmed',
@@ -482,7 +484,7 @@ def capture(mem, battle):
     if actor not in queue and len(queue) >= roster_receipts.MAX_GENERALS:
         return
     queue[actor] = {'identity': identity, 'chapter': mem['chapter'], 'tick': mem['tick'],
-                    'attempts': 0, 'retry_after': mem['tick'], 'status': 'needs_observation',
+                    'attempts': 0, 'retry_after': mem['tick'], 'status': RecallVerificationStatus.NEEDS_OBSERVATION,
                     'trigger': 'planned_retreat_selection'}
     _flow(mem)['retreat_rechecks'] = queue
     _record(mem, 'retreat_recheck_pending', chart_step=None, general=actor,
@@ -510,14 +512,14 @@ def release_for_task(mem, actor):
     return True
 
 
-def _defer(mem, state, reason, *, status='needs_observation'):
+def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVATION):
     from ..decision_log import _record
     actor = state.get('general') if isinstance(state, dict) and _clean_name(state.get('general')) else None
     row = _scope(mem).get(actor)
     if row is not None:
         row.update(status=status, retry_after=mem['tick'] + RETRY_TICKS)
         if state.get('arrival_check_only'):
-            row.update(status='arrival_unconfirmed', retry_after=mem['tick'] + ARRIVAL_RETRY_TICKS)
+            row.update(status=RecallVerificationStatus.ARRIVAL_UNCONFIRMED, retry_after=mem['tick'] + ARRIVAL_RETRY_TICKS)
         if _valid_camp(mem, state):
             row['camp_observation'] = state['camp_observation']
     recall = _flow(mem).get('recall')
@@ -545,7 +547,7 @@ def _set_probe_stage(probe, stage):
 
 
 def _advance(state, stage):
-    if isinstance(stage, CampRecheckStage) or stage.startswith('recheck_'):
+    if isinstance(stage, CampRecheckStage) or (isinstance(stage, str) and stage.startswith('recheck_')):
         stage = coerce_camp_recheck_stage(stage)
     else:
         stage = coerce_recall_stage(stage)
@@ -584,17 +586,18 @@ def _named_step(screen, mem, frame, state):
     from . import house
     from .recall import enter_fort
     stage, actor = state['stage'], state.get('general')
-    if stage in ('recheck_roster_open', 'recheck_pick', 'recheck_roster_read', 'recheck_focus') and not _valid_episode(mem, state):
+    if stage in {CampRecheckStage.RECHECK_ROSTER_OPEN, CampRecheckStage.RECHECK_PICK,
+                  CampRecheckStage.RECHECK_ROSTER_READ, CampRecheckStage.RECHECK_FOCUS} and not _valid_episode(mem, state):
         _defer(mem, state, '本人focusのUI episodeを確認できず旧状態では操作しない')
         return [pad('b')] if screen.kind in ('text', 'main_menu', 'world_map', 'map_target') else []
-    if stage in ('recheck_status', 'recheck_read') and is_fort_menu(screen):
+    if stage in {CampRecheckStage.RECHECK_STATUS, CampRecheckStage.RECHECK_READ} and is_fort_menu(screen):
         # A 砦 menu (しゅつげき/こうかん) is its own proof of what was opened, and
         # its members are read from that menu, not from the camp image. Requiring
         # the tent receipt here pressed B and left the dome: g1133 2026-11-04
         # 15:21:03 opened the 砦 with the cursor covering it, and the receipt
         # could not be bound on that frame.
         return _hand_over_to_fort(screen, mem, state, frame, enter_fort)
-    if stage in ('recheck_status', 'recheck_read') and not _valid_camp(mem, state):
+    if stage in {CampRecheckStage.RECHECK_STATUS, CampRecheckStage.RECHECK_READ} and not _valid_camp(mem, state):
         _defer(mem, state, '同run・同UI episodeの現在tent receiptを確認できず数量や帰還を更新しない')
         return [pad('b')] if screen.kind in ('text', 'world_map', 'map_target') else []
     if screen.kind == 'unknown':
@@ -650,7 +653,7 @@ def _named_step(screen, mem, frame, state):
                            'location': 'castle', 'destination_confirmed': False}
             verification = _flow(mem).get('recall_verification') or {}
             if verification.get('general') == actor:
-                _flow(mem)['recall_verification'] = {**verification, 'status': 'in_castle_observed',
+                _flow(mem)['recall_verification'] = {**verification, 'status': RecallVerificationStatus.IN_CASTLE_OBSERVED,
                                               'observation': observation}
                 goal = verification.get('goal')
                 blocked = _flow(mem).get('camp_recall_blocked')
@@ -662,7 +665,7 @@ def _named_step(screen, mem, frame, state):
                     reason='本人の実ステータスで城内を確認。指定城到着や帰還成立とは断定せず再指示を終了')
             return [pad('b')]
         _defer(mem, state, '本人の城内を確認できず帰還成立とはしない。帰還Aは再送せず後で再観測',
-               status='arrival_unconfirmed')
+               status=RecallVerificationStatus.ARRIVAL_UNCONFIRMED)
         return [pad('b')]
     if stage == 'recheck_focus':
         cursor = _cursor(screen)
@@ -783,7 +786,7 @@ def _named_step(screen, mem, frame, state):
                 # on every pass (g1097 07:28, グレナデン reopened 30 times).
                 if sent or row['attempts'] >= ATTEMPT_LIMIT:
                     _defer(mem, state, '実本人が帰還送信済みまたは予算上限のため帰還Aを再送しない',
-                           status='arrival_unconfirmed' if sent else row['status'])
+                           status=RecallVerificationStatus.ARRIVAL_UNCONFIRMED if sent else row['status'])
                     # A roofless animated view defeats the same-view suppression.
                     from .recall import LOST_CAMP_RETRY_TICKS, _arm_recall_skip
                     _arm_recall_skip(mem, state, LOST_CAMP_RETRY_TICKS)
@@ -975,7 +978,7 @@ def _arrival_request(mem, actor, row):
     identity = roster_receipts.run_identity(mem.get('_run_identity'))
     if (not isinstance(proof, dict) or identity is None
             or proof.get('input_sent') is not True
-            or proof.get('status') not in ('arrival_unconfirmed', 'dispatched')
+            or proof.get('status') not in (RecallVerificationStatus.ARRIVAL_UNCONFIRMED, RecallVerificationStatus.DISPATCHED)
             or proof.get('general') != actor
             or roster_receipts.run_identity(proof.get('identity')) != identity
             or type(proof.get('chapter')) is not int or proof['chapter'] != mem.get('chapter')
@@ -1087,12 +1090,12 @@ def _step_flow(screen, mem, frame, existing):
             return [pad('x')]
     # Old saved state moved straight to menu after proposing B. Migrate only
     # that untouched phase; a previously operated menu cannot regain a budget.
-    if (state.get('stage') == 'menu' and state.get('steps') == 0 and state.get('reads') == 0
+    if (state.get('stage') == RecallStage.MENU and state.get('steps') == 0 and state.get('reads') == 0
             and _new_owner(state) and _valid_status(mem, state) and not is_camp_menu(screen)):
-        state['stage'] = 'recheck_close'
-    if state.get('stage') == 'recheck_close':
+        state['stage'] = CampRecheckStage.RECHECK_CLOSE
+    if state.get('stage') == CampRecheckStage.RECHECK_CLOSE:
         actions = _status_close_step(screen, mem, state)
-        if actions is not None or state['stage'] != 'menu':
+        if actions is not None or state['stage'] != RecallStage.MENU:
             return actions
     if not named:
         if state.get('hero') and not _new_owner(state):
@@ -1106,12 +1109,12 @@ def _step_flow(screen, mem, frame, existing):
         # come from the sortie route. Converting it into the anonymous status
         # recheck therefore fails on the receipt and closes the menu, so the
         # recall keeps the 砦 route (which also tolerates a menu still fading in).
-        if (state and queue and state['stage'] == 'menu' and not state.get('named_status')
+        if (state and queue and state['stage'] == RecallStage.MENU and not state.get('named_status')
                 and state.get('camp_kind') != 'dome'
                 and not state.get('task_recall')):
             if budget['reads'] >= roster_receipts.MAX_GENERALS:
                 _defer(mem, state, '未知の匿名camp追加観測の有限予算に達したため帰還を確定しない',
-                       status='anonymous_recheck_exhausted')
+                       status=RecallVerificationStatus.ANONYMOUS_RECHECK_EXHAUSTED)
                 return [pad('b')] if (is_camp_menu(screen) or screen.kind in ('world_map', 'map_target')) else []
             budget['reads'] += 1
             state.update(anonymous_recheck=True, anonymous_identity=roster_receipts.run_identity(mem.get('_run_identity')),
@@ -1129,16 +1132,16 @@ def _step_flow(screen, mem, frame, existing):
                 _defer(mem, state, '匿名campの現在tent・本人status・episodeが一致せず帰還Aを送らない')
                 return [pad('b')] if is_camp_menu(screen) or screen.kind in ('world_map', 'map_target') else []
             if (screen.kind == 'unknown'
-                    and state['stage'] not in ('await_dispatch', 'await_dispatch_stale')):
+                    and state['stage'] not in {RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}):
                 return _wait(mem, state, '未知前景では帰還menuを選択しない')
         actions = (world_map_step(screen, mem, frame) if screen.kind == 'world_map'
                    else existing(screen, mem, frame, observed_camps=_visible_camps(mem, frame, queue)))
         current = _flow(mem).get('recall') or {}
-        if queue and current.get('stage') == 'menu' and screen.kind == 'map' and actions == [pad('a')]:
+        if queue and current.get('stage') == RecallStage.MENU and screen.kind == 'map' and actions == [pad('a')]:
             current['camp_episode'] = _new_episode(mem)
             current['camp_observation'] = _observe_camp(screen, mem, frame, current, 'anonymous_map_open')
         return actions
-    if screen.kind == 'text' and state['stage'] not in ('recheck_read', 'recheck_roster_read') and not (
+    if screen.kind == 'text' and state['stage'] not in {CampRecheckStage.RECHECK_READ, CampRecheckStage.RECHECK_ROSTER_READ} and not (
             is_camp_menu(screen) or is_fort_menu(screen) or 'Aボタンでステータスひょうじ' in screen.text):
         _defer(mem, state, '別のtext表示で本人UIを失ったため通常の表示処理へ戻す')
         return None
@@ -1148,7 +1151,7 @@ def _step_flow(screen, mem, frame, existing):
         _defer(mem, state, '同run・同UI episodeの現在tentと本人statusがなく帰還入力を確定しない')
         return [pad('b')] if is_camp_menu(screen) or screen.kind in ('world_map', 'map_target') else []
     if (screen.kind == 'unknown'
-            and state['stage'] not in ('await_dispatch', 'await_dispatch_stale')):
+            and state['stage'] not in {RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}):
         return _wait(mem, state, '未知前景では帰還menuを選択しない')
     # #4881: 帰還は「きかん」(Rピッカー)ではなく「いどう」→ map_target →
     # 自軍城屋根またはYジャンプ(RECALL)で確定するため、dest の map_target を
@@ -1170,11 +1173,11 @@ def _step_flow(screen, mem, frame, existing):
             request = _arrival_request(mem, state['general'], {**row, 'arrival_request': verification})
             if request is not None and row.get('arrival_request') != request:
                 row.update(arrival_request=request, arrival_reads=0)
-        # 'dispatched' falls through to needs_observation on purpose: that is
+        # RecallVerificationStatus.DISPATCHED falls through to needs_observation on purpose: that is
         # the status _recheck_due starts the arrival X-probe from.
         _defer(mem, state, '操作の有限終了後も本人の到着は未確認として再観測へ残す',
-               status=status if status in ('arrival_unconfirmed', 'dispatch_unconfirmed')
-               else 'needs_observation')
+               status=status if status in (RecallVerificationStatus.ARRIVAL_UNCONFIRMED, RecallVerificationStatus.DISPATCH_UNCONFIRMED)
+               else RecallVerificationStatus.NEEDS_OBSERVATION)
     return actions
 
 
@@ -1208,7 +1211,7 @@ def _probe_abort(mem):
 
 
 def _recheck_due(mem):
-    return any(row['status'] == 'needs_observation' and row['retry_after'] <= mem['tick']
+    return any(row['status'] == RecallVerificationStatus.NEEDS_OBSERVATION and row['retry_after'] <= mem['tick']
                and row['attempts'] < ATTEMPT_LIMIT for row in _scope(mem).values())
 
 
@@ -1246,7 +1249,7 @@ def camp_hp_probe_step(screen, mem, frame):
             return None
         key = f"{actor}:{queue[actor]['tick']}"
         mem['camp_hp_probe_counts'] = {**counts, key: counts.get(key, 0) + 1}
-        mem['camp_hp_probe'] = {'stage': 'menu', 'general': actor, 'key': key, 'steps': 0}
+        mem['camp_hp_probe'] = {'stage': CampRecheckStage.PROBE_MENU, 'general': actor, 'key': key, 'steps': 0}
         return [pad('a')]
     # Yield mid-probe as well: a recall or a due retreat recheck that appears now takes the frame.
     if (_flow(mem).get('recall') or _recheck_due(mem) or _plan_region(mem).get('attack')
@@ -1257,7 +1260,7 @@ def camp_hp_probe_step(screen, mem, frame):
     if probe['steps'] > 6:
         return _probe_abort(mem)
     actor = probe['general']
-    if probe['stage'] == 'menu':
+    if probe['stage'] == CampRecheckStage.PROBE_MENU:
         if not is_camp_menu(screen):
             return _probe_abort(mem)
         move = menu_to(screen, 'ステータス')
