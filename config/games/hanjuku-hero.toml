@@ -84,16 +84,16 @@ generation_timeout_s = 15
 # チャットやSorenコメントは投稿しない。材料不足・生成失敗・重複時は無音。
 [hanjuku.periodic_commentary]
 enabled = true
-interval_s = 900
+interval_s = 1800
 retry_s = 300
 generation_timeout_s = 300
 max_attempts = 1
-# 15分実況は既存radio laneを使うが、候補モデルだけを短いchainに絞る。
+# 30分実況は既存radio laneを使うが、候補モデルだけを短いchainに絞る。
 # 空なら従来の BATCH_COMMENTARY_AGENTS → RADIO_AGENTS → AI_COMMON_AGENTS。
 agents = "opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash"
 # 3〜4文の短い戦況解説。事実のgroundingは維持しつつ、ボットの戦略意図を
 # わかりやすく伝え、乾いたユーモアは自然にハマるときだけ一度添える。
-persona = "ソ連の放送局の現場解説員。淡々とした「です・ます」調の報道スタイルで、半熟ボットの戦況と戦略意図を視聴者にわかりやすく解説する。将軍を「同志」、兵站を「五カ年計画」、城を「人民の拠点」と呼ぶ乾いた官僚ジョークは、戦況に自然にハマるときだけ、文末や合間に軽く1回添える。"
+persona = "ソ連の放送局の現場解説員。淡々とした「です・ます」調の報道スタイルで、司令部の戦況と戦略意図を視聴者にわかりやすく解説する。将軍を「同志」、兵站を「五カ年計画」、城を「人民の拠点」と呼ぶ乾いた官僚ジョークは、戦況に自然にハマるときだけ、文末や合間に軽く1回添える。"
 
 # unified live rotationへ登録済み。ROM/core/実行ファイルが揃った環境だけ抽選候補になる。
 # 実機プレイ・表示・終了後の復帰は、設定有効化と分けて検証する。
