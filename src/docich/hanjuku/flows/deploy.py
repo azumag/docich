@@ -204,6 +204,8 @@ def _verify_sortie_source(screen, mem, order):
             _plan_region(mem).setdefault('orders', {})[step] = 'pending'
     else:
         _plan_region(mem).setdefault('orders', {})[step] = 'launched'
+        # The departure is proven: this logical sortie's selection strikes end.
+        _clear_general_select_strikes(mem, order)
         _sortie_resume_outcome(mem, step, 'established',
                 reason='出撃元の一覧に出撃将軍がいないため、割り込まれた出撃は成立していたと確定')
     if not cancelled:
@@ -972,6 +974,7 @@ def _hold_deploy(screen, mem, order, reason, *, card=None, carried=None, hold_va
     if count > DEPLOY_HOLD_LIMIT:
         holds.pop(order['step'], None)
         context.update(observed_metric={'hold_count': count, 'screen': screen.kind})
+        _note_general_select_strike(mem, order)
         return _hold_guarded_sortie(mem, order, 'sortie_hold_abandoned',
                                     '出撃画面を分類できないまま保留上限に達したため取り消す',
                                     {'hold_count': count, 'screen': screen.kind})
@@ -1023,8 +1026,20 @@ GENERAL_SELECT_OBSERVATION_MARGIN = 16
 GENERAL_SELECT_VISIT_GAP_TICKS = 2
 # If a visit ends with an unmatched A and the same logical sortie comes back
 # as another visit, that A did not move the list. Other finite waits (a
-# companion hold, an unreadable frame) are not counted here.
+# companion hold, an unreadable frame) are not counted here. The A receipt is
+# kept on the watch (``visit_sent_a``) so a hold that arrives *after* the A
+# still counts: overwriting ``last_action`` with the hold no longer hides it.
 GENERAL_SELECT_UNCONFIRMED_VISIT_LIMIT = 4
+# Selection-loop strikes (owner 2026-12-01). Each budget above is finite per
+# attempt, but a rebuilt plan re-issues the same logical sortie with fresh
+# counters, so a full counter could revive again and again inside one chapter.
+# One logical selection keeps a strike count across those re-issues; two or
+# more strikes arm a bounded backoff before that selection may run again. The
+# count is cleared by a proven selection (cards/confirm), a confirmed launch or
+# the chapter change -- it never stops the sortie permanently.
+GENERAL_SELECT_STRIKE_LIMIT = 16
+GENERAL_SELECT_BACKOFF_TICKS = {2: 600, 3: 1200}
+GENERAL_SELECT_BACKOFF_MAX_TICKS = 2400
 
 
 def _general_select_logical(order, mem):
@@ -1050,11 +1065,129 @@ def _general_select_key(order, mem):
 def _new_general_select_entry(step, chapter, tick):
     return {'step': step, 'chapter': chapter, 'obs': 0, 'confirm_miss': 0,
             'target_switches': 0, 'direction_flips': 0, 'unconfirmed_visits': 0,
-            'a_streak': 0, 'last_action': None,
+            'a_streak': 0, 'last_action': None, 'visit_sent_a': False,
+            'cards_seen': False,
             'last_target': None, 'last_cursor': None, 'last_cursor_y': None,
             'last_dir': None, 'roster_size': None, 'target_slot': None,
             'first_tick': tick, 'last_tick': tick, 'state': 'watching',
             'visit_closed': False, 'limit': None}
+
+
+def _general_select_int(value, default=0):
+    """A stored counter as an int; a corrupted legacy row must not raise."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _general_select_backoff_ticks(strikes):
+    """The bounded wait a strike count earns; one strike still tries at once."""
+    count = _general_select_int(strikes)
+    if count < 2:
+        return 0
+    if count >= 4:
+        return GENERAL_SELECT_BACKOFF_MAX_TICKS
+    return GENERAL_SELECT_BACKOFF_TICKS[count]
+
+
+def _general_select_strike_table(mem):
+    """The chapter-scoped strike table, with stale-chapter rows dropped."""
+    table = mem.get('general_select_strikes')
+    if not isinstance(table, dict):
+        mem['general_select_strikes'] = table = {}
+        return table
+    chapter = mem.get('chapter')
+    for key, entry in list(table.items()):
+        if not isinstance(entry, dict) or entry.get('chapter') != chapter:
+            table.pop(key, None)
+    return table
+
+
+def _prune_general_select_strikes(table):
+    """Cap the table; the oldest failed selection loses its row first."""
+    if len(table) > GENERAL_SELECT_STRIKE_LIMIT:
+        oldest = sorted(table, key=lambda k: _general_select_int(
+            table[k].get('tick') if isinstance(table.get(k), dict) else 0))
+        for key in oldest[:len(table) - GENERAL_SELECT_STRIKE_LIMIT]:
+            table.pop(key, None)
+
+
+def _note_general_select_strike(mem, order):
+    """Count one failed selection attempt for this logical sortie.
+
+    Called from the bounded evidence sites only (budget exhausted, hold limit,
+    abandoned sortie screen, absent boss), so a normal walk that fails once
+    earns a strike but is not gated (one strike waits zero ticks).
+    """
+    key = _general_select_key(order, mem)
+    if key is None:
+        return 0
+    table = _general_select_strike_table(mem)
+    entry = table.get(key)
+    if not isinstance(entry, dict):
+        entry = {'count': 0, 'tick': 0, 'chapter': mem.get('chapter')}
+    entry['count'] = max(0, _general_select_int(entry.get('count'))) + 1
+    entry['tick'] = _general_select_int(mem.get('tick'))
+    entry['chapter'] = mem.get('chapter')
+    table[key] = entry
+    _prune_general_select_strikes(table)
+    wait = _general_select_backoff_ticks(entry['count'])
+    if wait:
+        # Once per (key, count): the row is rewritten only when the strike
+        # count moves, so this is the arming of the next wait, not a per-tick
+        # "still waiting" log.
+        _record(mem, 'sortie_select_backoff', chart_step=order.get('step'),
+                source=_source(order, mem), target=order.get('target'),
+                observed_metric={'key': key, 'strikes': entry['count'],
+                                 'wait_ticks': wait},
+                reason='同じ論理出撃の将軍選択が繰り返し失敗したため、上限付きの待機後にだけ再試行する')
+    return entry['count']
+
+
+def _clear_general_select_strikes_by_key(mem, key):
+    table = mem.get('general_select_strikes')
+    if isinstance(table, dict) and key is not None:
+        table.pop(key, None)
+
+
+def _clear_general_select_strikes(mem, order):
+    """A proven selection/launch ends the strike episode for its sortie."""
+    _clear_general_select_strikes_by_key(mem, _general_select_key(order, mem))
+
+
+def _general_select_backoff(order, mem):
+    """(strikes, wait_ticks, remaining_ticks) for this logical sortie.
+
+    ``remaining_ticks`` is > 0 while the selection must not be retried. It is
+    measured from the last strike and the wait is capped, so an order never
+    stops forever. A clock that went backwards (a restore or a lost tick) is
+    treated as the wait being over instead of restarting it, so the wait can
+    never exceed the schedule.
+    """
+    key = _general_select_key(order, mem)
+    table = mem.get('general_select_strikes')
+    entry = table.get(key) if key is not None and isinstance(table, dict) else None
+    if not isinstance(entry, dict) or entry.get('chapter') != mem.get('chapter'):
+        return 0, 0, 0
+    count = max(0, _general_select_int(entry.get('count')))
+    wait = _general_select_backoff_ticks(count)
+    if not wait:
+        return count, 0, 0
+    last = entry.get('tick')
+    elapsed = (_general_select_int(mem.get('tick')) - last
+               if type(last) is int else wait)
+    if elapsed < 0:
+        # A restored/regressed clock (or a lost tick) is read as "the wait is
+        # over" instead of restarting it: the wait can never grow past the
+        # capped schedule and a backward clock does not hold the order longer
+        # than a forward one would.
+        return count, wait, 0
+    return count, wait, min(wait, max(0, wait - elapsed))
+
+
+def _general_select_backoff_active(order, mem):
+    return _general_select_backoff(order, mem)[2] > 0
 
 
 def _selection_cursor(screen):
@@ -1097,8 +1230,14 @@ def _prune_general_select_watch(mem):
         if not isinstance(entry, dict) or not entry.get('step'):
             watch.pop(key, None)
             continue
-        if orders.get(entry['step']) in ('launched', 'launched_unconfirmed', 'done'):
+        status = orders.get(entry['step'])
+        if status in ('launched', 'launched_unconfirmed', 'done'):
             watch.pop(key, None)
+            # A confirmed launch (or a settled order) ends the selection
+            # episode; an unconfirmed one keeps its strikes until the launch
+            # is proven either way.
+            if status in ('launched', 'done'):
+                _clear_general_select_strikes_by_key(mem, key)
             continue
         last = entry.get('last_tick')
         if (entry.get('chapter') != chapter or type(last) is not int
@@ -1179,13 +1318,21 @@ def _general_select_budget(screen, mem, order):
                 # per-visit counters start over; only an A that never moved
                 # the list is carried as a separate, bounded visit count. A
                 # card/confirm screen clears that too (see the transition
-                # note in deploy_step).
-                if entry.get('last_action') == 'a':
+                # note in deploy_step). The A receipt survives a later hold
+                # (``visit_sent_a``), so a hold that overwrote last_action
+                # cannot hide an A that never moved the list.
+                if entry.get('last_action') == 'a' or entry.get('visit_sent_a'):
                     entry['unconfirmed_visits'] = int(entry.get('unconfirmed_visits') or 0) + 1
                 entry.update(obs=0, confirm_miss=0, target_switches=0,
                              direction_flips=0, a_streak=0, first_tick=tick,
-                             last_action=None, last_target=None, last_cursor=None,
+                             last_action=None, visit_sent_a=False,
+                             last_target=None, last_cursor=None,
                              last_cursor_y=None, last_dir=None)
+    # A list observation is a fresh look at the list: the next card/confirm
+    # screen really is the transition off it. Card/confirm holds that repeat
+    # without coming back through the list must not re-arm the clear (see
+    # ``_note_general_select_transition``).
+    entry['cards_seen'] = False
     cur = _selection_cursor(screen)
     cur_name = cur[2] if cur and cur[2] else None
     # The walked roster keeps names the window no longer shows; comparing its
@@ -1252,6 +1399,7 @@ def _general_select_budget(screen, mem, order):
     if reason is None:
         return None
     entry['state'] = 'exhausted'
+    _note_general_select_strike(mem, order)
     return _hold_guarded_sortie(
         mem, order, 'general_select_exhausted', reason,
         {'obs': min(obs, 10_000), 'limit': limit,
@@ -1292,6 +1440,10 @@ def _note_general_select(screen, mem, order, action, *, target=None, move=None):
         entry['a_streak'] = 0
     else:
         entry['last_dir'] = None
+        if action == 'a':
+            # The A receipt outlives a later hold: the cross-visit counter
+            # must still know that this stay sent an A at the list.
+            entry['visit_sent_a'] = True
         if action in ('scan', 'hold'):
             entry['a_streak'] = 0
         if action == 'scan':
@@ -1303,6 +1455,7 @@ def _note_general_select(screen, mem, order, action, *, target=None, move=None):
             entry['last_cursor_y'] = cur_y
     entry['last_action'] = action
     entry['last_tick'] = tick
+    entry['cards_seen'] = False
 
 
 def _close_general_select_visit(mem, order):
@@ -1328,7 +1481,9 @@ def _mark_general_select_hold(mem, order):
 
     The cross-visit counter only counts stays that ended on an unmatched A.
     Recording the hold keeps a finite wait (a companion hold, an unreadable
-    frame) from being mistaken for one.
+    frame) counted as a hold rather than as an A miss. ``visit_sent_a`` is
+    deliberately left set: an A sent before the hold still means the next
+    visit counts against ``unconfirmed_visits`` if the list never moved.
     """
     watch = mem.get('general_select_watch')
     if not isinstance(watch, dict):
@@ -1346,16 +1501,25 @@ def _note_general_select_transition(mem, order):
     to the same order's list (a battle detour, a re-entered menu) made the next
     observation count as a confirm miss or target switch, so two normal returns
     alone could exhaust the selection budget (M3, v1624 review).
+
+    Only the list -> cards crossing is a selection success, so only that
+    crossing clears the strike count. A card/confirm screen that stays on
+    screen (an unreadable confirmation holding for many ticks) keeps its
+    strikes; clearing on every observation made the abandoned-hold strike
+    reset to one every tick and the backoff unreachable.
     """
     watch = mem.get('general_select_watch')
-    if not isinstance(watch, dict):
-        return
     key = _general_select_key(order, mem)
-    entry = watch.get(key) if key is not None else None
+    entry = watch.get(key) if isinstance(watch, dict) and key is not None else None
+    if isinstance(entry, dict) and entry.get('cards_seen') is not True:
+        # Reaching the cards is the proven end of the selection episode: the
+        # logical sortie's strike count starts over too.
+        _clear_general_select_strikes(mem, order)
     if not isinstance(entry, dict):
         return
     entry.update(confirm_miss=0, target_switches=0, direction_flips=0,
                  unconfirmed_visits=0, a_streak=0, last_action=None,
+                 visit_sent_a=False, cards_seen=True,
                  last_target=None, last_cursor=None, last_cursor_y=None,
                  last_dir=None, visit_closed=False)
 
@@ -1442,6 +1606,7 @@ def _hold_general_list_bounded(screen, mem, order, reason, variant, extra_metric
         count = holds.pop(step)
         (mem.get('target_cancel') or {}).pop(step, None)
         metric['hold_count'] = count
+        _note_general_select_strike(mem, order)
         _record(mem, 'general_list_hold_exhausted',
                 **_deploy_context(order, mem), screen=screen.kind,
                 observed_metric=metric,
@@ -3062,6 +3227,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 if holds[order['step']] >= BOSS_ABSENT_LIMIT:
                     holds.pop(order['step'], None)
                     (mem.get('target_cancel') or {}).pop(order['step'], None)
+                    _note_general_select_strike(mem, order)
                     _finish_order(mem, 'failed', deviation_reason=f"{general}が出撃元で待機していない",
                                   observed_metric=present[:8], source=_source(order, mem),
                                   reason='出撃できる本人を有限回の一覧読取で確認できず指示を取り消す')

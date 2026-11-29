@@ -1771,6 +1771,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v158-native-starter-pane",
                 "hanjuku-chart-v159-egg-recheck-wall-risk",
                 "hanjuku-chart-v162-starter-selected-row-cursor",
+                "hanjuku-chart-v1628-general-loop-permanent",
                 "hanjuku-chart-v163-recruit-dialog-eligibility",
                 "hanjuku-chart-v164-source-location-recheck",
                 "hanjuku-chart-v165-resume-starter-readiness",

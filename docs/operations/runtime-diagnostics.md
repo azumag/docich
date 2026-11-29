@@ -202,8 +202,13 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   直後の1観測は含めない）、
   `unconfirmed_visits`（Aを送った来訪が一覧の遷移に至らないまま繰り返された回数。
   0〜8にクリップ。付き添い待ちなど有限の待ちで終わった来訪は数えない）、
+  `strikes_max`（論理選択キーごとの strike 数の最大値。0〜64にクリップ）、
+  `backoff_active`（strike 後のバックオフ待機中にあるキー数。最大16）、
+  `visit_sent_a`（直近の来訪でAを送ったか。Aを送らない hold は false）、
   `age_ticks` は上限付きの整数です。キー（城名を含む）・step・将軍名・カーソル名は
   出しません。watch が無い、または `last_tick` が不正なら null です。
+  `general_select_strikes` が無い旧botでは `strikes_max` / `backoff_active` は0、
+  `visit_sent_a` は false です。
   この値は `general_select_watch` が同時4キーに有界で、注文が
   launched / launched_unconfirmed / done になった時、600 tick 観測が無い時、
   章替わりで消えるため、null は「選択ループが無い」ではなく「いま記録が無い」
@@ -214,7 +219,8 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
 - `hanjuku_tactical.policy.general_jump` は X→しょうぐん名簿ジャンプの匿名要約です。
   `active` / `phase`（`menu` / `list` / `confirm`、それ以外は null）、`age` / `total` /
   `scrolls`、`skips_active`（将軍ごとのskip窓が有効な件数）、`absent_active`
-  （不在skip窓が有効な件数）、`budget_spent_sorties`（3回上限に達した行軍数）、
+  （不在skip窓が有効な件数）、`absent_locked`（不在が再確認されてロックされた
+  将軍数。期限なしskip。最大64）、`budget_spent_sorties`（3回上限に達した行軍数）、
   `last_why`（`limit` / `menu_not_open` / `unexpected_menu` / `hand_hidden` /
   `roster_missing` / `list_not_open` / `unexpected_list` / `general_missing` /
   `select_opens_status` / `month_menu` / `confirm` / `other` のみ）、
@@ -228,13 +234,16 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   `corners` が hard ceiling で `output_omitted` になっても `policy` と一緒に残ります。
   `trailing_repeat.period` は1〜4（末尾で繰り返していなければ null）、`repeats` は
   末尾の反復数、`signatures` は最大4件です。screen kindは固定語彙、buttonsは
-  許可リスト（未知は `other`）に閉じ、最大8 tokenです。decision理由・step・将軍/城名・
+  許可リスト（未知は `other`）に閉じ、最大8 tokenです。release用の `wait` を含む
+  計画は `with_wait: true` を付けて、同じボタン列の wait 無し計画と別シグネチャに
+  します（`wait` 自体は buttons に含めません）。decision理由・step・将軍/城名・
   frame/decision hash・runtime名・hold_ms・log本文は出しません。`decision_plans` は
   同じ gate と窓の全量版ですが、`corners` と一緒に落ちるため、メニューの反復だけを
   見るときは `policy.plan_repeats` を使ってください。
 - `recent_decisions` の各行には、`action_plan` の `planned_actions` から
   許可リストのpadボタン名だけを最大8 tokenで `buttons` として付けます
-  （release用の `wait` は読み飛ばし、未知のボタンは `other`）。decision行や
+  （release用の `wait` は読み飛ばし、未知のボタンは `other`）。生の行動列は
+  16件まで、pad行動は4件までを受け付け、それを超える形は null です。decision行や
   読めない行動形では null です。将軍名・cursor座標・step・理由は出しません。
 - `hanjuku_tactical.last_card_assessment` はv132以降の最後の札判断を、一件の固定形式で示す。
   `prediction_only=true`、判断からの `age_ticks`、固定32札の名前、対象種別、敵HP・双方の兵数、

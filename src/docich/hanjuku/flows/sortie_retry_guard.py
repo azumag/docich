@@ -212,6 +212,11 @@ def install() -> None:
     original_probe = _map._probe_launch_markers
 
     def ready(order, mem):
+        # A logical sortie whose selection keeps failing is held for a bounded
+        # backoff before it may run again. A changed world fingerprint alone is
+        # not enough while that wait is still running: both must clear.
+        if _deploy._general_select_backoff_active(order, mem):
+            return False
         if _equivalent_cancel_suppressed(order, mem):
             return False
         return original_ready(order, mem)

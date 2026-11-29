@@ -287,3 +287,66 @@ def test_jump_occupancy_stays_within_the_start_gap():
     assert len(starts) <= span // M.GENERAL_JUMP_GLOBAL_GAP + 1
     assert active / span <= 0.17
     assert len(set(starts)) == 3
+
+
+def start_and_miss_absent(mem, tick, seen=('ゼウス',)):
+    """Start the candidate jump at ``tick`` and fail after a full roster walk."""
+    mem['tick'] = tick
+    candidate = M.general_jump_candidate(mem)
+    if candidate is None:
+        return None
+    step, general = candidate
+    mem['general_jump'] = {'general': general, 'phase': 'list', 'age': 5,
+                           'total': 10, 'scrolls': M.GENERAL_JUMP_SCROLL_LIMIT,
+                           'seen': list(seen), 'step': step}
+    mem['tick'] = tick + 12
+    M._end_general_jump(Screen([], None, '', kind='text'), mem, 'general_missing')
+    return step
+
+
+def test_two_full_roster_walks_lock_an_absent_target_until_it_is_seen_again():
+    """S3: the 3600-tick skip re-armed the same absent walk every hour."""
+    mem = jump_memory(1)
+    assert start_and_miss_absent(mem, 1000) == 'S1'
+    assert mem['general_jump_skip']['ピスタチオ'] == {
+        'tick': 1012, 'absent': True, 'strikes': 1}
+    # One absence is not a lock: it is still only the timed skip.
+    mem['tick'] = 1012 + M.GENERAL_JUMP_GLOBAL_GAP
+    assert M.general_jump_candidate(mem) is None
+
+    # A second full roster walk happens once the 3600-tick skip expires.
+    second = 1012 + 3600
+    assert start_and_miss_absent(mem, second) == 'S1'
+    assert mem['general_jump_skip']['ピスタチオ'] == {
+        'tick': second + 12, 'absent': True, 'strikes': 2}
+    locked = [r for r in mem['_records']
+              if r['decision'] == 'general_jump_absent_locked']
+    assert len(locked) == 1 and locked[0]['target'] == 'ピスタチオ'
+
+    # Past the old 3600-tick absent skip the locked row must still refuse.
+    for tick in (second + 12 + M.GENERAL_JUMP_BUDGET_TTL,
+                 second + 12 + 5 * M.GENERAL_JUMP_BUDGET_TTL):
+        mem['tick'] = tick
+        assert M.general_jump_candidate(mem) is None
+    assert len([r for r in mem['_records']
+                if r['decision'] == 'general_jump_absent_locked']) == 1
+
+    # A garrison listing anywhere is the evidence that unlocks the walk.
+    mem['world']['garrison'] = {'王城': ['ゼウス', 'ピスタチオ']}
+    mem['tick'] = second + M.GENERAL_JUMP_GLOBAL_GAP
+    assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+    assert 'ピスタチオ' not in mem['general_jump_skip']
+
+
+def test_a_seen_target_keeps_the_short_skip_without_strikes():
+    """absent=False stays on the existing 200-tick window (GLOBAL_GAP bound)."""
+    mem = jump_memory(1)
+    mem['tick'] = 1000
+    mem['general_jump'] = {'general': 'ピスタチオ', 'phase': 'list', 'age': 5,
+                           'total': 10, 'scrolls': M.GENERAL_JUMP_SCROLL_LIMIT,
+                           'seen': ['ピスタチオ'], 'step': 'S1'}
+    M._end_general_jump(Screen([], None, '', kind='text'), mem, 'limit')
+    row = mem['general_jump_skip']['ピスタチオ']
+    assert row['absent'] is False and row['strikes'] == 0
+    assert M._general_jump_skip_active(mem, 'ピスタチオ', 1199) is True
+    assert M._general_jump_skip_active(mem, 'ピスタチオ', 1200) is False
