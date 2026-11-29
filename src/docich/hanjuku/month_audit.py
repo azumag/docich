@@ -2105,7 +2105,24 @@ def _only_a_press(actions):
                and item.get('buttons') == ['a'] for item in actions)
 
 
-def _track_blind_a(runtime, state, after, actions, now, on_sealed=None):
+BLIND_A_REVIEWED_DECISIONS = frozenset({
+    # These records are the reasoned owner of an A press, not a blind fallback.
+    # Keep both spellings used by older decision rows for card selection.
+    'battle_card_select', 'battle_card_selected', 'battle_card',
+    'battle_survival_select', 'battle_egg_break_bait', 'battle_menu_plain_command',
+    'monster_menu_choice', 'starter_navigation', 'prompt',
+    'event_text_advance', 'month_text_advance', 'summon_dialogue_paced',
+    'chapter_end_save_accept', 'victory_menu_advance', 'egg_choice_select',
+    'battle_okunote_select', 'battle_hero_retreat_select',
+})
+
+
+def _reviewed_a_press(records):
+    return any(isinstance(row, dict) and row.get('decision') in BLIND_A_REVIEWED_DECISIONS
+               for row in records or ())
+
+
+def _track_blind_a(runtime, state, after, actions, now, records=None, on_sealed=None):
     """Plain A sent again and again while the screen is unreadable.
 
     g1373 2026-11-29: the bot pressed A on unknown/text screens around a boss
@@ -2128,9 +2145,16 @@ def _track_blind_a(runtime, state, after, actions, now, on_sealed=None):
                     and phase not in BLIND_A_SAFE_PHASES)
     streak = state.get('blind_a')
     streak = streak if isinstance(streak, dict) else None
-    if streak is not None and float(now) - float(streak.get('last_at') or 0) > BLIND_A_GAP_SECONDS:
-        streak = None
+    if streak is not None:
+        last_a_at = streak.get('last_a_at', streak.get('last_at'))
+        if float(now) - float(last_a_at or 0) > BLIND_A_GAP_SECONDS:
+            streak = None
     if not eligible:
+        state.pop('blind_a', None)
+        return
+    if _only_a_press(actions) and _reviewed_a_press(records):
+        # A cursor/list/prompt owner explained this exact A. It is evidence of a
+        # readable intent even when the frame classifier cannot read the screen.
         state.pop('blind_a', None)
         return
     if _only_a_press(actions):
@@ -2139,10 +2163,10 @@ def _track_blind_a(runtime, state, after, actions, now, on_sealed=None):
                       'filed': False}
         streak['n'] = int(streak.get('n') or 0) + 1
         streak['last_at'] = float(now)
+        streak['last_a_at'] = float(now)
         streak['screen_kind'] = kind
     elif isinstance(actions, (list, tuple)) and not actions:
-        if streak is not None:
-            streak['last_at'] = float(now)      # held: still unreadable, no input
+        pass  # a hold neither counts nor extends the time since the last blind A
     else:
         streak = None
     if streak is None:
@@ -2577,22 +2601,6 @@ def _chikujou_snapshot(after, before, record, records):
                        and sorted(refused_castles) == sorted(raw_candidates))
     affordable = economy._chikujou_affordable(gold, reserve)
     cost_declined = _chikujou_cost_declined(records, month)
-    sortie_deferred = False
-    sortie_deferred_step = None
-    for row in records or ():
-        if not isinstance(row, dict) or row.get('decision') != 'chikujou_deferred_sortie':
-            continue
-        if month is not None and row.get('month') not in (None, month):
-            continue
-        sortie_deferred = True
-        metric = row.get('observed_metric') if isinstance(row.get('observed_metric'), dict) else {}
-        if isinstance(metric.get('step'), str):
-            sortie_deferred_step = metric['step']
-    defer_state = mem.get('chikujou_defer')
-    if (not sortie_deferred and isinstance(defer_state, dict)
-            and int(defer_state.get('count') or 0) > 0
-            and defer_state.get('key') == [mem.get('chapter'), month or shop.get('key')]):
-        sortie_deferred = True
     # docich#5186/#5195/#5200/#5201/#5163: the flow's own reserve math (or the
     # ch9 broken-hero hold) decided the month's gold could not cover the
     # build. month.py keeps the row on 'check' and records each failing
@@ -2625,8 +2633,6 @@ def _chikujou_snapshot(after, before, record, records):
         'refused_castles': (sorted(name for name in refused_castles if isinstance(name, str))[:8]
                             if isinstance(refused_castles, list) else []),
         'cost_declined': cost_declined,
-        'sortie_deferred': sortie_deferred,
-        'sortie_deferred_step': sortie_deferred_step,
         'reserve_skipped': reserve_skipped,
         'menu_unreadable': _chikujou_menu_unreadable(records, month),
         'affordability_unverified': _chikujou_affordability_unverified(records, month),
@@ -2741,9 +2747,6 @@ def _build_chikujou_incident(runtime, state, after, event, now):
     elif reserve_skipped:
         confidence = 'medium'
         confidence_reasons = ['chikujou_reserve_skipped']
-    elif event.get('sortie_deferred') and event.get('outcome') == 'ended':
-        confidence = 'medium'
-        confidence_reasons = ['chikujou_deferred_sortie']
     signals = [kind, 'chikujou_candidate']
     for name in _signals(context, counts, confirmed, departures, battle_count):
         if name not in signals:
@@ -5376,7 +5379,7 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
         ('_track_boss_entry_eggs', lambda: _track_boss_entry_eggs(
             runtime, state, after, records, now, on_sealed)),
         ('_track_blind_a', lambda: _track_blind_a(
-            runtime, state, after, actions, now, on_sealed)),
+            runtime, state, after, actions, now, records, on_sealed)),
         ('_save_diag_frame', _diag_tracker),
         ('_track_card_at_hp1', lambda: _track_card_at_hp1(
             runtime, state, after, records, now, on_sealed)),
