@@ -17304,6 +17304,14 @@ def _diagnostics_budget(payload):
             ai.get("recent_events"), "recent_events" in ai,
             ai.get("recent_events_omitted"), "recent_events_omitted" in ai,
             workers.get("details"), "details" in workers)
+        # Restoration is for structured telemetry that still carries forensic
+        # value. Legacy scalar placeholders and an already-empty event list are
+        # indistinguishable from the reduction itself, so keep the established
+        # reduction marker for those instead of treating them as evidence.
+        if not (isinstance(ai.get("recent_events"), list)
+                and any(isinstance(item, dict)
+                        for item in ai.get("recent_events", []))):
+            soft_first_detail = None
         payload["ai"]["recent_events"] = []
         payload["ai"]["recent_events_omitted"] = True
         payload["workers"]["details"] = {}
