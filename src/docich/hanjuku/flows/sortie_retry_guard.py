@@ -31,6 +31,10 @@ _CANCEL_DECISIONS = frozenset({
     # closes the sortie window.  Re-issued interim steps reopened it every
     # ~10 s (ch9 1-1: only the hero left after every general sortied).
     'hero_move_refused',
+    # A general-list selection that kept confirming the same list or ping-ponged
+    # between rows is an equivalent sortie failure for the same logical order:
+    # the next A:/I: step must not reopen it until the world state changes.
+    'general_select_exhausted',
 })
 
 
@@ -128,6 +132,12 @@ def _equivalent_cancel_suppressed(order, mem) -> bool:
     current = _cancel_fingerprint(order, mem)
     if row.get('fingerprint') != current:
         ledger.pop(key, None)
+        # The selection budget's counters belong to the same world fingerprint:
+        # a released sortie starts a fresh attempt, so its exhausted watch must
+        # not back the first observation out (M4, v1624 review).
+        watch = mem.get('general_select_watch')
+        if isinstance(watch, dict):
+            watch.pop(key, None)
         _record(mem, 'sortie_equivalent_released', chart_step=order.get('step'),
                 source=current.get('source'), target=current.get('target'),
                 observed_metric={'previous_step': row.get('step'),
