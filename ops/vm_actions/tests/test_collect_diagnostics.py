@@ -1774,6 +1774,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1628-general-loop-permanent",
                 "hanjuku-chart-v1629-general-jump-confirmed-absence",
                 "hanjuku-chart-v1632-merchant-unbought-issue-body",
+                "hanjuku-chart-v1634-broken-egg-not-loss",
                 "hanjuku-chart-v1633-empty-card-select-zero-stock",
                 "hanjuku-chart-v1636-egg-summon-second-use",
                 "hanjuku-chart-v163-recruit-dialog-eligibility",
