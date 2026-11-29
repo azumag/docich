@@ -8,7 +8,7 @@ from __future__ import annotations
 from ..state import egg_memory
 from ..state.regions import (world as _world, sorties as _sorties,
                              plan as _plan_region, flow as _flow)
-from ..flows.house_phases import HousePhase
+from ..state.house_phases import HousePhase
 
 from ... import hanjuku_chart as chart
 from ...hanjuku_egg_reference import general_max_hp

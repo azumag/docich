@@ -1,6 +1,6 @@
 from docich.hanjuku.state.regions import flow as _state_flow
 from docich.hanjuku.flows import house
-from docich.hanjuku.flows.house_phases import (HousePhase, MONTH_SCAN_RESUME_PHASES,
+from docich.hanjuku.state.house_phases import (HousePhase, MONTH_SCAN_RESUME_PHASES,
                                                house_state, is_menu_owner,
                                                is_roster_scan, is_status_phase)
 from docich.hanjuku.state.regions import KEY_OWNERSHIP, flow, migrate_legacy_state

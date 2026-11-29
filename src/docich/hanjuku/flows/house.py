@@ -18,7 +18,7 @@ from ..strategy.orders import active_sortie_launch_priority
 from ..state import egg_memory
 from ..state.regions import (world as _world, flow as _flow, journal as _journal,
                               sorties as _sorties, plan as _plan_region)
-from .house_phases import (HousePhase, PRE_DISPATCH_PHASES, HOUSE_IDLE_PHASES,
+from ..state.house_phases import (HousePhase, PRE_DISPATCH_PHASES, HOUSE_IDLE_PHASES,
                            HOUSE_BOSS_DEFER_PHASES, coerce as _coerce_phase,
                            house_state, set_house_state, clear_house_state,
                            is_status_phase)

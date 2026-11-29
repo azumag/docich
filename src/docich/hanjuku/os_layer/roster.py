@@ -7,7 +7,7 @@ import re
 
 from ..identity import run_identity
 from ..state.regions import world as _world
-from ..flows.house_phases import HousePhase, house_state, is_roster_scan
+from ..state.house_phases import HousePhase, house_state, is_roster_scan
 
 MAX_GENERALS = 32
 # hanjuku_house._names_at reads the name column at y=39..151 in steps of 16,

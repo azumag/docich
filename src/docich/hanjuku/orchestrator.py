@@ -881,7 +881,7 @@ def _xmenu_owner_active(mem):
                 'boss_pursuit'):
         if isinstance(mem.get(key), dict):
             return True
-    from .flows.house_phases import is_menu_owner
+    from .state.house_phases import is_menu_owner
     if is_menu_owner(mem):
         return True
     from .state.regions import flow as _flow

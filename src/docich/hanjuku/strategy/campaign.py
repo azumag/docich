@@ -6,7 +6,7 @@ chapter-scoped state and repairs legacy home-castle labels.
 from __future__ import annotations
 from ..state.regions import (world as _world, plan as _plan_region,
                              chapter_scoped_keys, flow as _flow)
-from ..flows.house_phases import MONTH_SCAN_RESUME_PHASES
+from ..state.house_phases import MONTH_SCAN_RESUME_PHASES
 
 from ... import hanjuku_chart as chart
 from ...hanjuku_egg_reference import general_debut_chapter
