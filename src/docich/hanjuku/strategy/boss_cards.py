@@ -25,7 +25,8 @@ from collections import Counter
 from ... import hanjuku_chart as chart
 from ... import hanjuku_reference as reference
 from ..decision_log import _record
-from .economy import KNOWN_PRICES, _merchant_spendable, _soldier_spendable
+from .economy import (KNOWN_PRICES, _charted_purchase_reserve,
+                      _merchant_spendable, _soldier_spendable)
 from .bargains import held, hold_room
 from .kit import _is_boss_order
 from ..state.regions import plan as _plan_region
@@ -61,13 +62,6 @@ def boss_kit(mem):
 def _unseen(mem):
     ledger = mem.get(UNSEEN)
     return ledger if isinstance(ledger, dict) else {}
-
-
-def _chart_purchase_ahead(mem, header):
-    """A later base-chart purchase this chapter keeps its budget (as bargains do)."""
-    here = (header['year'], header['month'])
-    return any(tuple(p.get('month') or ()) > here
-               for p in chart.purchases(mem.get('chapter') or 0))
 
 
 def _shortage(mem, kit, items):
@@ -127,13 +121,26 @@ def plan_boss_card_rebuy(mem, shop):
                 'card_stock': {c: (mem.get('card_stock') or {}).get(c) for c in need},
                 'bought_unseen': {c: _unseen(mem)[c] for c in need if c in _unseen(mem)},
                 'card_drop': list((mem.get('card_drop') or {}).get(step) or ())}
-    if _chart_purchase_ahead(mem, header):
-        shop['boss_card_rebuy'] = {'step': step, 'cards': [], 'deferred': 'chart_purchase_ahead'}
-        _record(mem, 'boss_card_rebuy_deferred', month=shop['key'], chart_step=step,
-                observed_metric=evidence, deviation_reason='chart_purchase_ahead',
-                reason='ボス札の実在庫が不足しているが、この章の後の月にチャートの購入があるため予算を残す')
-        return
     budget = _merchant_spendable(mem, shop, header)
+    # Includes an adopted adjusted plan; 0 when nothing remains, None when the
+    # amount cannot be derived (then the rebuy keeps the old stop).
+    reserve = _charted_purchase_reserve(mem, header)
+    if (budget is None or reserve is None or budget - reserve <= 0):
+        deferred = ('chart_purchase_ahead' if (reserve is None or reserve > 0)
+                    else 'insufficient_funds')
+        shop['boss_card_rebuy'] = {'step': step, 'cards': [], 'deferred': deferred}
+        evidence['reserve'] = reserve
+        _record(mem, 'boss_card_rebuy_deferred', month=shop['key'], chart_step=step,
+                observed_metric=evidence, deviation_reason=deferred,
+                reason=('ボス札の実在庫が不足しているが、この章の後の月にチャートの購入があるため予算を残す'
+                        if deferred == 'chart_purchase_ahead' else
+                        'ボス札の実在庫が不足しているが、賃金予備・卵回復・修理費を残すと買えないため翌月に再判定する'))
+        return
+    if reserve:
+        # Owner 2026-11-29: only the future chart months' chart_gold is held;
+        # the surplus may still rebuy a measured short boss card.
+        budget -= reserve
+    evidence['reserve'] = reserve
     rows = []
     for card in need:  # charted kit order: the first card is used first in the boss battle
         price = KNOWN_PRICES.get(card)

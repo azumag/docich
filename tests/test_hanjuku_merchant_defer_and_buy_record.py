@@ -94,7 +94,10 @@ def test_a_pending_egg_does_not_close_the_merchant():
     mem = month_memory(egg='pending')
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     assert 'month_merchant_skipped' not in decisions(state)
-    assert state['policy']['shop']['bargain_deferred'] == 'necessities'
+    assert state['policy']['shop']['bargain_deferred'] == 'necessities_pending'
+    deferred = next(r for r in state['_records'] if r['decision'] == 'bargain_deferred')
+    assert deferred['deviation_reason'] == 'necessities_pending'
+    assert deferred['observed_metric']['reason'] == 'necessities_pending'
 
     # The recovery is settled: the same month menu must now plan the known
     # shortage and open the merchant.
@@ -115,7 +118,7 @@ def test_a_pending_recruit_does_not_close_the_merchant():
     mem = month_memory(egg='done', recruit=True)
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     assert 'month_merchant_skipped' not in decisions(state)
-    assert state['policy']['shop']['bargain_deferred'] == 'necessities'
+    assert state['policy']['shop']['bargain_deferred'] == 'necessities_pending'
 
     state['policy'].pop('month_sub', None)
     shop = state['policy']['shop']

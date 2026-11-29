@@ -151,6 +151,9 @@ KEY_OWNERSHIP = {
     'card_census_abort': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 中止した月 (v1353)
     'card_census_abort_prev': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 連続中止の章 (v1353)
     'card_census_disabled': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 章で無効化 (v1353)
+    # 未観測の優先札が残るとき、章無効の全量読みを同じ月に一度だけ再武装する印
+    # (v1624)。月内リトライ禁止 (card_census_abort) はそのまま。
+    'card_census_rearm': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     # 台帳の意味の版 (v1356/S3b)。旧規則の card_stock を持つ policy に最初の観測で
     # 印を立て、ledger_migration の全量読みを1回だけ予約する。ラン寿命。
     'card_ledger_v': {'region': JOURNAL, 'lifetime': 'run', 'migrated': False},

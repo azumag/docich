@@ -144,3 +144,75 @@
   8件増えるだけでサイズ影響は軽微。
 - 残すもの: トリムの順位（購入対象の0を購入優先度順に残す）は、将来カタログが増えて上限が
   再び絞られた場合の保険として残す。S2 の「未知は余剰購入しない」規則は変えない。
+
+## 追補（2026-11-29）: 未観測の優先札を購入へ戻す
+
+全話で「切り札が購入されない」状態が続いたため、S2 の原則（未知を 0 と見なして
+99 枚を頼まない）を維持したまま、未知を観測で埋め、埋まるまでの間だけ上限付きの
+小口購入を許す。
+
+### 札の確認が飛ばされていた具体箇所
+
+- 全量読みは `strategy/card_census.py` の予約でしか走らない。予約は章の始め・
+  再開/世代交代/ゲームオーバー・商人の上限拒否・`ledger_drift`・旧台帳移行だけで、
+  `forget_picked`（未確定出撃の携行札）と▲▼付きの窓読みは予約を立てなかった。
+- `flows/card_census.py` はその月の商人が閉じた後の map でしか開始せず
+  (`_post_month_ready`)、商人は月の前半に開く。同じ月の商人は必ず未観測の
+  台帳で計画していた。
+- 同じ章で 2 回中止すると `card_census_disabled` が立ち、その章では二度と
+  読まなかった。月に 1 回中止すると `card_census_abort` がその月を止めた。
+- 購入側は `strategy/bargains.py` の `plan_bargains` が未知札を計画せず、
+  全対象が未知だと `shop['items']` が空になり、`flows/month.py` の
+  `month_merchant_skipped` が商人を閉じていた。リッチ商人の暫定パスも
+  `room is None` を捨てていた。
+
+### 設計判断
+
+- **観測方法**: 新規の画面認識は作らず、既存のフィールド X→「きりふだ」全量読み
+  (`flows/card_census.py` / `observe_full_card_inventory`) を再利用する。8x8
+  グリフの一覧読み・ID 順・▲▼の終端証明・40 観測上限・章無効の安全装置が
+  そのまま効く。商人画面の左右キーで所持数を読む足場は既存コードに無いため
+  採用しない。
+- **需要ベースの予約**: `strategy.card_census.demand()` を追加し、未知の優先札が
+  あるときだけ予約する。章無効は同じ月に 1 回だけ再武装し
+  (`card_census_rearm`)、月内リトライ禁止・観測上限・開始条件は変えない。
+  これで「章で一度無効になったら永久に未知」を解消する。
+- **小口フォールバック**: 未知札は 1 訪問 1 回、`min(3, BARGAIN_TARGETS[name])`
+  （多くても 3 枚）だけ頼む。99 枚の探りは未知札には作らない（F1/§3.3 の
+  拒否ループを再発させない）。リッチ商人でも未知札は 99 枚にしない。
+- **拒否**: 上限拒否はその札の台帳を満杯 `99` として記録し、その訪問では
+  打ち切る。半減・再聞きはしない。全量読みを予約し、読みが実際の値で
+  上書きする（`ledger_drift`）。他の札は続行する。
+- **将来チャートのリザーブ**: `_charted_purchase_reserve` を追加。この章の
+  残り購入月の `chart_gold` の合計（採用済み調整チャートはカード実売価格＋
+  兵士数で計算）を資金から引き、残りだけを余剰購入に使う。月・計画・金額が
+  読めない/計算できないときは `None` を返し、従来どおり停止する。チャートの
+  無い月も `charted_reserve_spare` の shop を作り、兵士・募集・築城は止めた
+  まま余剰切り札とボス札の買い直しだけを行う。
+- **ログ**: `plan_bargains` は `bargain_skip_reason` に
+  `unknown_stock` / `charted_purchase_ahead` / `necessities_pending` /
+  `holding_full` / `insufficient_funds` / `unreadable_*` を残す。
+  `bargain_deferred` は同じ値を `deviation_reason` と
+  `observed_metric.reason` に持つ。`month_merchant_skipped` は
+  `deviation_reason` と `observed_metric.reason` にその値を写し、
+  `bargain_deferred` と `planned` も併記する（既存の `gold` は残す）。
+
+### 変更ファイル
+
+- `src/docich/hanjuku/strategy/bargains.py`
+- `src/docich/hanjuku/strategy/economy.py`
+- `src/docich/hanjuku/strategy/card_census.py`
+- `src/docich/hanjuku/strategy/boss_cards.py`
+- `src/docich/hanjuku/flows/shop.py`
+- `src/docich/hanjuku/flows/month.py`
+- `src/docich/hanjuku/state/regions.py`（`card_census_rearm`）
+- `src/docich/hanjuku/version.py`（v1624）
+
+### テスト
+
+`tests/test_hanjuku_card_ledger_diff.py` / `test_hanjuku_merchant_bargains.py` /
+`test_hanjuku_rich_merchant_entry.py` / `test_hanjuku_shop_holding_limit.py` /
+`test_hanjuku_card_census.py` / `test_hanjuku_chart_bot.py` /
+`test_hanjuku_merchant_defer_and_buy_record.py`。未知だけの商人が開くこと、
+小口購入が 3 枚以下であること、拒否で 99 扱い・再発注しないこと、
+`forget_picked` の予約、`cards: ()` のリザーブと余剰購入、理由ログを固定した。

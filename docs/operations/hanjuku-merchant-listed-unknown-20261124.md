@@ -33,3 +33,12 @@
   （本ドキュメント時点では未デプロイ）。
 - 残件: 第4話の card census が `observation_limit` で無効のまま。全量読みの
   復旧は別issueで扱う。
+
+## 追記（2026-11-29）
+
+残件だった「第4話の card census が observation_limit で無効のまま」を解消した。
+未観測の優先札があるときは `strategy.card_census.demand` が全量読みを予約し、
+章で無効になった読みも同じ月に一度だけ再武装する（月内リトライ禁止と 40 観測
+上限は不変）。未知札は余剰購入の全面停止ではなく、1訪問1回・最大3枚
+（`BARGAIN_TARGETS` 以下）の小口購入に変え、上限拒否はその札を満杯 (99) として
+打ち切る。詳細は `docs/hanjuku_card_ledger_design.md` の追補（2026-11-29）。
