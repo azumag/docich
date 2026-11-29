@@ -152,6 +152,8 @@ COMMENT_COOLDOWN_BY_KIND = {
     'battle_card_at_hp1': 900,
     'boss_entry_eggs_unused': 900,
     'blind_a_streak': 900,
+    # owner 2026-11-29 (#5884): 30分無進捗は同じ章で1時間に1件まで
+    'progress_stall': 3600,
 }
 MAX_ISSUES = 200
 DEFAULT_REPO = 'azumag/docich'
@@ -4489,6 +4491,118 @@ def record_incident(runtime, record, on_sealed=None):
     return record
 
 
+PROGRESS_STALL_ALERT_SECONDS = 1800
+PROGRESS_STALL_COOLDOWN_SECONDS = 3600
+PROGRESS_STALL_MAX_SAMPLE_GAP = 300
+PROGRESS_STALL_STATE = 'hanjuku_progress_stall.json'
+
+
+def _progress_key(mem):
+    """The tuple whose change counts as progress, or None when unreadable."""
+    if not isinstance(mem, dict):
+        return None
+    chapter = mem.get('chapter')
+    if type(chapter) is not int:
+        return None
+    captured = mem.get('captured')
+    count = len(captured) if isinstance(captured, (list, tuple, set)) else None
+    battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
+    step = battle.get('step') if battle else plan.get('active')
+    return [chapter, count, step if isinstance(step, str) else None]
+
+
+def _progress_state_path(runtime):
+    return Path(runtime) / PROGRESS_STALL_STATE
+
+
+def _write_json(path, payload):
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True), encoding='utf-8')
+    tmp.replace(path)
+
+
+def _progress_stall_observe(runtime, mem, after, now, on_sealed):
+    """Accumulate play time without progress; file one issue at 30 minutes."""
+    if not (after.get('playing') is True and after.get('gameplay_seen') is True):
+        return None
+    key = _progress_key(mem)
+    if key is None:
+        return None
+    path = _progress_state_path(runtime)
+    try:
+        state = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
+    if state.get('key') != key:
+        _write_json(path, {'key': key, 'accum': 0.0, 'last_at': float(now), 'reported_at': None})
+        return None
+    last_at = state.get('last_at')
+    accum = float(state.get('accum') or 0.0)
+    gap = float(now) - float(last_at) if type(last_at) in (int, float) else 0.0
+    if 0.0 <= gap <= PROGRESS_STALL_MAX_SAMPLE_GAP:
+        accum += gap
+    state['accum'] = accum
+    state['last_at'] = float(now)
+    reported = state.get('reported_at')
+    cooling = (type(reported) in (int, float)
+               and float(now) - float(reported) < PROGRESS_STALL_COOLDOWN_SECONDS)
+    if accum < PROGRESS_STALL_ALERT_SECONDS or cooling:
+        _write_json(path, state)
+        return None
+    state['reported_at'] = float(now)
+    _write_json(path, state)
+    record = _progress_stall_incident(runtime, mem, after, key, accum, now)
+    record_incident(runtime, record, on_sealed)
+    spawn_issue_filer(runtime, record)
+    return key
+
+
+def _progress_stall_incident(runtime, mem, after, key, accum, now):
+    chapter = key[0]
+    tally = mem.get('tally') if isinstance(mem.get('tally'), dict) else {}
+    identity = _identity(after, mem)
+    record = {
+        'schema': SCHEMA,
+        'event': 'progress_stall',
+        'kind': 'progress_stall',
+        'confidence': 'high',
+        'confidence_reasons': [],
+        'chapter': chapter,
+        'month': mem.get('month'),
+        'progress': {
+            'stalled_seconds': round(float(accum), 1),
+            'captured': key[1],
+            'chart_step': key[2],
+            'phase': after.get('phase'),
+            'battles': {
+                'started': tally.get('battles_started'),
+                'judged': tally.get('battles_judged'),
+                'wins': tally.get('battles_won'),
+                'losses': tally.get('battles_lost'),
+                'unclassified': tally.get('battles_unclassified'),
+            },
+        },
+        'evidence': {
+            'decisions': 'hanjuku_decisions.jsonl',
+            'events': 'hanjuku_events.jsonl',
+            'frames': 'hanjuku_frames/',
+            'bot_version': after.get('bot_version'),
+            'identity': identity,
+        },
+        'created_at': float(now),
+    }
+    raw = (f"{identity.get('runtime_id')}|{identity.get('generation')}|progress_stall|"
+           f"{chapter}|{int(float(now))}")
+    record['incident_id'] = hashlib.sha256(raw.encode('utf-8')).hexdigest()[:20]
+    record['signature'] = f'progress_stalled_30m:ch{chapter}'
+    record['fingerprint'] = _fingerprint(chapter, 'progress_stall', ['progress_stall'])
+    record['auto_file'] = True
+    return _shrink(record)
+
+
 ISSUE_LOG = 'hanjuku_month_audit_issue.log'
 ISSUE_LOG_LIMIT = 1024 * 1024
 
@@ -4769,6 +4883,12 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
     if type(chapter) is not int or not isinstance(month, str) or not month:
         return None
     identity = _identity(after, mem)
+    # owner 2026-11-29 (#5884): 画面停滞とは別に「進捗が進まない」30分を監視する。
+    # 実プレイ中だけ積算し、状態は runtime 配下の JSON に残すのでラン再起動を跨ぐ。
+    try:
+        _progress_stall_observe(runtime, mem, after, now, on_sealed)
+    except Exception:
+        pass
     state = _read_state(runtime)
     if (not isinstance(state, dict) or state.get('schema') != SCHEMA
             or _identity_key(state.get('identity')) != _identity_key(identity)):
@@ -5379,9 +5499,11 @@ def render(record):
         body.append(f"- 出撃: 確定 {sorties.get('confirmed')} / 発射 {sorties.get('departures')} / order_start {sorties.get('order_start')} / order_launched {sorties.get('order_launched')}")
     body.append('')
     fault = record.get('fault') or {}
-    if kind in ('brain_error', 'y_jump_stall'):
+    if kind in ('brain_error', 'y_jump_stall', 'progress_stall'):
         body += [
-            ('### brain例外' if kind == 'brain_error' else '### 帰還Yジャンプの失敗'),
+            ('### brain例外' if kind == 'brain_error'
+             else '### 30分間の進捗なし' if kind == 'progress_stall'
+             else '### 帰還Yジャンプの失敗'),
             '',
             f"- 署名: {fault.get('signature') or '不明'}",
             f"- 再発: {fault.get('count')}回 / 初回 {_clock(fault.get('first_at'))}"
@@ -5722,8 +5844,10 @@ def render_comment(record):
             f"- incident_id: {BT}{record.get('incident_id')}{BT}",
         ])
     fault = record.get('fault') or {}
-    if record.get('kind') in ('brain_error', 'y_jump_stall'):
-        label = ('brain例外' if record.get('kind') == 'brain_error'
+    if record.get('kind') in ('brain_error', 'y_jump_stall', 'progress_stall'):
+        kind = record.get('kind')
+        label = ('brain例外' if kind == 'brain_error'
+                 else '30分間の進捗なし' if kind == 'progress_stall'
                  else '帰還Yジャンプ失敗')
         return '\n'.join([
             *_issue_markers(record),
@@ -5917,6 +6041,10 @@ def _issue_title(record):
     if kind == 'y_jump_stall':
         fault = record.get('fault') or {}
         return (f"[半熟英雄] 帰還Yジャンプ失敗が再発: ch{record.get('chapter')} "
+                f"{fault.get('signature') or '不明'}")[:100]
+    if kind == 'progress_stall':
+        fault = record.get('fault') or {}
+        return (f"[半熟英雄] 30分間 進捗なし: ch{record.get('chapter')} "
                 f"{fault.get('signature') or '不明'}")[:100]
     label = PRIMARY_LABELS.get(record.get('signature'), '原因未分類')
     return f"{TITLE_PREFIX}: ch{record.get('chapter')} {label}"[:100]
