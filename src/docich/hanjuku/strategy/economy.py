@@ -1506,7 +1506,20 @@ def _charted_current_purchase_cost(mem, header):
 
 def _plan(mem, header):
     from .bargains import plan_bargains
-    return plan_bargains(mem, _base_month_plan(mem, header), header)
+    shop = plan_bargains(mem, _base_month_plan(mem, header), header)
+    if isinstance(shop, dict) and 'merchant_spendable_start' not in shop:
+        # The first plan-time budget is the month-end evidence for the
+        # no-card-purchase alarm. Later frames may already include soldiers,
+        # recruitment or recovery payments and must not replace it.
+        spendable = _merchant_alarm_spendable(mem, shop, header)
+        if type(spendable) is int and spendable >= 0:
+            shop['merchant_spendable_start'] = spendable
+        chart_spendable = _merchant_spendable(mem, shop, header)
+        if type(chart_spendable) is int and chart_spendable >= 0:
+            # Chart/adjusted purchases are allowed to use this raw balance at
+            # payment time; keep it separately from the reserve-net extras budget.
+            shop['merchant_chart_spendable_start'] = chart_spendable
+    return shop
 
 
 def _base_month_plan(mem, header):
@@ -1812,6 +1825,21 @@ def _merchant_spendable(mem, shop, header):
         # boolean necessity hold treated the pending recruit as unaffordable.
         recruit = max(recruit, RECRUIT_COST * _recruit_units(shop))
     return max(0, header['gold'] - _egg_recovery_wage_floor(mem) - egg - repair - recruit)
+
+
+def _merchant_alarm_spendable(mem, shop, header):
+    """Month-end evidence budget after future chart purchases are held back.
+
+    ``_merchant_spendable`` is the payment-time balance before callers apply
+    their own chart holds. The no-purchase alarm must use the money that was
+    actually available to this month's merchant cards, so future charted
+    ``chart_gold`` is subtracted here; unreadable reserves stay fail-closed.
+    """
+    spendable = _merchant_spendable(mem, shop, header)
+    reserve = _charted_purchase_reserve(mem, header)
+    if spendable is None or reserve is None:
+        return None
+    return max(0, spendable - reserve)
 
 
 def _goninja_budget(mem, header):

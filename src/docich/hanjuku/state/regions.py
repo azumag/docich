@@ -144,6 +144,7 @@ KEY_OWNERSHIP = {
     'card_bought_unseen': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 未確認購入カード台帳
     'card_held_floor': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 廃止(v1352)。読まない・書かない(同上)
     'card_stock': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # フィールド在庫の台帳(未知=キー無し)
+    'card_stock_inferred_full': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 商人拒否から仮に99へ置いた札種(実測で消える)
     # v1353/S3: フィールドの「きりふだ」一覧で全所持を読む手順と、その予約・中止。
     # 予約は章の始めに作り直すので章寿命、手順状態は中断で消える procedure 寿命。
     'card_census': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 全所持読みの手順状態 (v1353)

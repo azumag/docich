@@ -24,6 +24,7 @@ from ..os_layer.readers import (RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _c
                                 _month_dialog_unread, _month_menu_quiet, _options, month_menu_ready)
 from ..os_layer.world import NAME
 from ..strategy import goals
+from ..strategy.bargains import HOLD_CAP, RICH_MERCHANT_GOLD, held
 from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_ABANDON_BACKS,
                                    MONTH_SUB_ABORT_B_LIMIT, MONTH_SUB_LIMIT,
                                 MONTH_SUB_MENU_WAIT, RECRUIT_CANDIDATE_LIMIT, RECRUIT_COST, SOLDIER_ENOUGH,
@@ -31,7 +32,7 @@ from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_AB
                                 _collapsed_army, _collapsed_refill_budget,
                                 _defer_recruit_cash, _defer_recruit_for_egg, _depleted_eggs, _egg_before_soldiers,
                                 _egg_estimate, _egg_measured_cost, _egg_recovery_targets,
-                                _house_repair_reserve, _limit_soldier_refill, _soldier_spendable, _soldier_target,
+                                _house_repair_reserve, _limit_soldier_refill, _merchant_alarm_spendable, _merchant_spendable, _soldier_spendable, _soldier_target,
                                 _low_army_planned, _low_army_refill, _month_held_reserve, _month_key, _plan,
                                 _prepare_recruit_egg_check,
                                 _prioritise_recruit, _recruit_cash_floor, _recruit_dialog_cash_ready,
@@ -516,6 +517,109 @@ def _month_sub_over_budget(mem):
 
     # owner 2026-11-28: 出撃がまだ始まっていない月で月一メニューの処理が続くと、
     # 出撃0のまま月が終わる。上限を超えたらメニューを閉じてマップへ戻す。
+
+
+def _capture_merchant_spendable(mem, shop, header):
+    """Keep the first valid merchant budget before this month's payments."""
+    if not isinstance(shop, dict) or 'merchant_spendable_start' in shop:
+        return
+    spendable = _merchant_alarm_spendable(mem, shop, header)
+    if type(spendable) is int and spendable >= 0:
+        shop['merchant_spendable_start'] = spendable
+    chart_spendable = _merchant_spendable(mem, shop, header)
+    if type(chart_spendable) is int and chart_spendable >= 0:
+        shop['merchant_chart_spendable_start'] = chart_spendable
+
+
+def _merchant_lineup_evidence(mem, shop):
+    """Classify the observed merchant lineup without treating unknown as full."""
+    listed = shop.get('listed') if isinstance(shop, dict) else None
+    valid = (isinstance(listed, dict) and bool(listed)
+             and all(isinstance(name, str) and name
+                     and type(price) is int and price > 0
+                     for name, price in listed.items()))
+    if not valid:
+        return {'state': 'unknown', 'listed': {}, 'rows': [], 'open_rows': []}
+    inferred = mem.get('card_stock_inferred_full')
+    rows = []
+    for name, price in sorted(listed.items()):
+        count = held(mem, name)
+        # A merchant refusal writes HOLD_CAP only to stop another too-large
+        # ask. It proves field+ask>99, not field==99, so it is not evidence
+        # of a full sale row for this alarm; the booked full read clears it.
+        provisional = (isinstance(inferred, dict) and inferred.get(name) is True
+                       and count == HOLD_CAP)
+        room = None if count is None or provisional else max(0, HOLD_CAP - count)
+        rows.append({'card': name, 'price': price, 'held': count, 'room': room,
+                     'inferred_full': provisional})
+    open_rows = [row for row in rows if row['room'] != 0]
+    return {'state': 'not_full' if open_rows else 'full',
+            'listed': dict(listed), 'rows': rows, 'open_rows': open_rows}
+
+
+def _note_merchant_cards_unbought(mem, shop, header):
+    """Record the owner's no-purchase alarm once, only when cash is proven ample.
+
+    The lineup check is fail-open on purpose: only a complete observed list in
+    which every card is known at HOLD_CAP suppresses the alarm. Unknown card
+    stock or an unread/missing lineup is itself the defect the owner wants
+    filed, so it must never inhibit the issue (owner 2026-11-30).
+    """
+    if (not isinstance(shop, dict) or shop.get('merchant_cards_unbought_recorded')
+            or shop.get('bought')):
+        return
+    gold_start = shop.get('gold_start')
+    gold_end = (header or {}).get('gold') if isinstance(header, dict) else None
+    golds = [value for value in (gold_start, gold_end) if type(value) is int and value >= 0]
+    gold = max(golds) if golds else None
+    if gold is None or gold < RICH_MERCHANT_GOLD:
+        return
+    spendable = shop.get('merchant_spendable_start')
+    if shop.get('variant') in ('chart', 'budget_boss_kit_first', 'chart_adjusted'):
+        # Payment for the month's own chart/adjusted rows uses the raw merchant
+        # balance; future chart months are held only for optional extra cards.
+        spendable = shop.get('merchant_chart_spendable_start')
+    if type(spendable) is not int or spendable <= 0:
+        return
+    lineup = _merchant_lineup_evidence(mem, shop)
+    if lineup['state'] == 'full':
+        return
+    if lineup['state'] == 'not_full':
+        affordable = [row for row in lineup['open_rows'] if row['price'] <= spendable]
+        if not affordable:
+            return
+    shop['merchant_cards_unbought_recorded'] = True
+    _record(mem, 'merchant_cards_unbought', month=shop.get('key'),
+            deviation_reason=shop.get('bargain_skip_reason') or 'no_card_purchase',
+            observed_metric={
+                'gold': gold, 'gold_start': gold_start, 'gold_end': gold_end,
+                'merchant_spendable_start': shop.get('merchant_spendable_start'),
+                'merchant_chart_spendable_start': shop.get('merchant_chart_spendable_start'),
+                'spendable_used': spendable,
+                'lineup_state': lineup['state'],
+                'listed': dict(list(lineup['listed'].items())[:20]),
+                'open_rows': lineup['open_rows'][:20],
+                'lineup_rows': lineup['rows'][:20],
+                'bargain_skip_reason': shop.get('bargain_skip_reason'),
+                'merchant_done': shop.get('merchant_done'),
+                'planned': [list(row) for row in (shop.get('items') or [])[:4]],
+                'bought': [list(row) for row in (shop.get('bought') or [])[:4]],
+            },
+            reason='所持金が十分で販売切り札が満タンと証明できないのに、月の切り札購入が0件だったため記録する')
+
+
+def _month_close_pending(shop):
+    """Whether the month-end close record still has to run.
+
+    Merchant re-entry guards reuse ``closed`` to stop the shop for this month.
+    That merchant-local close is marked with ``merchant_closed`` and must not
+    erase the month-end evidence record. An unmarked closed shop is the legacy
+    or already-finished month close and stays closed.
+    """
+    return (isinstance(shop, dict) and not shop.get('month_done_recorded')
+            and (not shop.get('closed') or shop.get('merchant_closed') is True))
+
+
 def month_step(screen: Screen, mem):
     shop = None
     if screen.kind == 'month_menu' and screen.header is None:
@@ -557,6 +661,7 @@ def month_step(screen: Screen, mem):
         _low_army_refill(mem, shop, screen.header)
         _prioritise_recruit(mem, shop, (screen.header or {}).get('gold'))
         _limit_soldier_refill(mem, shop, screen.header)
+        _capture_merchant_spendable(mem, shop, screen.header)
     # The soldier plan must be sized first: the picker reads shop['soldiers'].
     if (screen.has('じゅうじキー') and (not screen.has('へいしほじゅう')
                                        or (hand and hand[1] >= 175))):
@@ -824,12 +929,14 @@ def month_step(screen: Screen, mem):
         # is the same "no purchase list" close as above.
         shop.pop('bargain_deferred', None)
     # 月一の将軍人数は国ステータスから直接取得するため、一覧巡回待ちは不要。
-    if shop and not shop.get('closed') and _await_level_scan(mem, shop):
+    if shop and _month_close_pending(shop) and _await_level_scan(mem, shop):
         return []
-    if shop and not shop.get('closed'):
+    if shop and _month_close_pending(shop):
         shop['closed'] = True
+        shop['month_done_recorded'] = True
         _note_chikujou_skip_unexplained(mem, shop)
         soldiers = _refill_month_outcome(mem, shop, screen.header)
+        _note_merchant_cards_unbought(mem, shop, screen.header)
         _record(mem, 'month_done', month=shop['key'], gold_after=(screen.header or {}).get('gold'),
                 observed_metric={'bought': shop.get('bought', []),
                                  'gold_start': shop['gold_start'],

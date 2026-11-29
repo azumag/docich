@@ -153,6 +153,7 @@ def _record_shop_exit(mem, shop, screen, reason, *, listed=None):
                     reason='購入なしの開閉が繰り返されたため、ループとして記録する')
         if exits >= SHOP_EXIT_LIMIT and not shop.get('bought') and not shop.get('closed'):
             shop['closed'] = True
+            shop['merchant_closed'] = True
             _record(mem, 'shop_reenter_limit', month=shop.get('key'),
                     observed_metric={'exits': exits, 'limit': SHOP_EXIT_LIMIT,
                                      'reason': reason,
@@ -254,6 +255,9 @@ def _learn_holding_limit(screen: Screen, mem, shop):
         stock = mem.setdefault('card_stock', {})
         if isinstance(stock, dict):
             stock[name] = HOLD_CAP
+            inferred = mem.setdefault('card_stock_inferred_full', {})
+            if isinstance(inferred, dict):
+                inferred[name] = True
         # S3: the refusal proved the ledger wrong for this kind; re-read the
         # whole field list instead of trusting the remaining entries.
         from ..strategy import card_census as _card_census
@@ -334,6 +338,10 @@ def shop_step(screen: Screen, mem):
         m = re.match(r'^([^\d\s]+)(\d+)G$', joined)
         if m:
             listed[m.group(1)] = int(m.group(2))
+    if listed:
+        # Month-end issue detection needs the merchant's actual lineup after
+        # the list has closed. A later faded/empty frame must not erase it.
+        shop['listed'] = dict(listed)
     plan_bargains(mem, shop, screen.header, listed=listed)
     had_items = bool(shop['items'])
     while shop['items']:
@@ -403,6 +411,7 @@ def shop_step(screen: Screen, mem):
                                          'listed': dict(listed or {})},
                         reason='購入完了済みの商人へ予定品なしで再入したため、当月起こさないよう閉じる')
             shop['closed'] = True
+            shop['merchant_closed'] = True
     # B leaves the list: no planned row was chosen, so an older want (from a
     # row the previous observation selected) is not a live quote any more.
     # Keeping it would block the generic A on another owner's purchase
