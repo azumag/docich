@@ -198,11 +198,21 @@ def test_recruit_fee_is_sized_after_the_boss_card():
 
 def test_adjusted_month_buys_the_boss_card_before_its_own_cards():
     # g825 2-7 planned an unlisted ダイチスイム x3 and bought nothing.
+    # docich#5891: the rebuy must also keep this month's own row funded, so the
+    # purse has to cover クースカン 24 + ダイチスイム 66 + soldiers 10.
     mem = memory(month=7, chart_plan={'purchases': {'month': [1, 7], 'cards': [['ダイチスイム', 3]],
                                                     'soldiers': 10}})
-    open_month(mem, 90, month=7)
+    open_month(mem, 120, month=7)
     assert mem['shop']['variant'] == 'chart_adjusted'
     assert mem['shop']['items'] == [['クースカン', 1], ['ダイチスイム', 3]]
+
+
+def test_the_rebuy_keeps_this_months_charted_row_funded():
+    # docich#5891: chapter 1 charts 214G in 1-5. A purse of 220G cannot also
+    # fund the 24G rebuy, so the rebuy waits instead of starving the chart row.
+    mem = memory(month=5)
+    header = {'year': 1, 'month': 5, 'gold': 220}
+    assert economy._charted_current_purchase_cost(mem, header) == 214
 
 
 def test_later_charted_purchase_keeps_its_budget():
