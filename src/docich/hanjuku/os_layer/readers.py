@@ -1001,6 +1001,37 @@ def _empty_sortie_inventory(screen, *, occluded=0):
     return not any(card in word for _, _, word in _options(screen) for card in ALL_CARD_NAMES)
 
 
+def _empty_card_select(screen) -> bool:
+    """The measured empty sortie card picker.
+
+    Chapter 7's live decision log (g1373 2026-11-29) showed this exact empty
+    state: the picker title at y=31, 「きりふだは」 at (168,55),
+    「ありません……」 at (168,71), and no hand. It is positive proof that the
+    field inventory is empty, not an unreadable four-row inventory window.
+    Keep the receipt exact: a count, a normal row, a cursor or any other
+    readable right-panel text is the ordinary picker and stays fail-closed.
+    """
+    if screen.kind != 'card_select' or screen.hand is not None:
+        return False
+    rows = ((31, ((136, 'きりふだセレクト'),)),
+            (55, ((168, 'きりふだは'),)),
+            (71, ((168, 'ありません……'),)))
+    expected_rows = {}
+    for y, spans in rows:
+        expected = tuple((x + 8 * index, ch) for x, text in spans
+                         for index, ch in enumerate(text))
+        expected_rows[y] = expected
+        observed = tuple((x, ch) for line in screen.lines if line.y == y
+                         for x, ch in line.cells if 136 <= x < 256)
+        if observed != expected:
+            return False
+    if any(ch != UNKNOWN and 136 <= x < 256 and line.y not in expected_rows
+           for line in screen.lines if 32 <= line.y < 135
+           for x, ch in line.cells):
+        return False
+    return not any(card in word for _, _, word in _options(screen) for card in ALL_CARD_NAMES)
+
+
 def _sortie_inventory(screen, *, occluded=0):
     """Read complete card names from the fixed sortie panel slots.
 
