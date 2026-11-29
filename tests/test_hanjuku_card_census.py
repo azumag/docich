@@ -484,7 +484,7 @@ def test_a_hotload_of_the_same_runtime_keeps_the_ledger():
     state = {'step': 0, 'phase': 'field', 'policy': mem, 'hanjuku': IDENTITY}
     actions, out = decide(frame, state, run_identity=IDENTITY)
     assert out['policy']['card_stock'] == {'イッテツーン': 42}
-    assert 'card_census_due' not in _flow(out)['policy']
+    assert 'card_census_due' not in _flow(out['policy'])
 
 
 def test_the_first_observation_books_one_ledger_migration_and_keeps_the_stock():
@@ -655,8 +655,8 @@ def test_two_pre_list_interrupted_aborts_do_not_disable_the_chapter(monkeypatch)
     actions, out = decided(monkeypatch, map_screen(), policy, step=20)
     assert actions == [pad('x')]
     out = interrupted(monkeypatch, out['policy'], step=30)
-    assert 'card_census_abort_prev' not in _flow(out)['policy']
-    assert 'card_census_disabled' not in _flow(out)['policy']
+    assert 'card_census_abort_prev' not in _flow(out['policy'])
+    assert 'card_census_disabled' not in _flow(out['policy'])
 
 
 def test_two_aborts_after_entering_the_list_still_disable_the_chapter(monkeypatch):
@@ -704,7 +704,7 @@ def test_a_version_2_policy_clears_the_broken_disable_once():
     state2 = {'step': 1, 'phase': 'field', 'policy': policy, 'hanjuku': IDENTITY}
     _, out2 = decide(frame, state2, run_identity=IDENTITY)
     assert _flow(out2['policy'])['card_census_due']['tick'] == due['tick']
-    assert 'card_census_disabled' not in _flow(out2)['policy']
+    assert 'card_census_disabled' not in _flow(out2['policy'])
 
 
 def test_a_disabled_policy_without_a_ledger_also_gets_the_one_retry():
@@ -761,7 +761,7 @@ def test_a_save_load_is_the_second_game_over_signal():
     assert 'load_screen_confirm' in decisions
     assert 'resume_from_save' in decisions
     assert 'card_stock' not in out['policy']
-    assert 'card_census' not in _flow(out)['policy']
+    assert 'card_census' not in _flow(out['policy'])
     assert _flow(out['policy'])['card_census_due']['reason'] == 'game_over'
 
 
