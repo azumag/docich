@@ -2016,11 +2016,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                  "hanjuku-chart-v1623-recall-y-jump-no-resend",
                  "hanjuku-chart-v1624-progress-stall-issue",
                  "hanjuku-chart-v1625-bounded-roster-retry",
-<<<<<<< HEAD
                  "hanjuku-chart-v1626-card-purchase-path",
-=======
-                 "hanjuku-chart-v1626-unknown-card-observe",
->>>>>>> origin/claude/inspiring-curie-6w8av6
                  "hanjuku-chart-v1608-recall-y-recovery",
                  "hanjuku-chart-v1610-general-list-recovery",
                  "hanjuku-chart-v1611-sortie-floor-priority",
