@@ -3647,6 +3647,11 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                             row, created = unreadable_card_block.mark(
                                 mem, order, source=_source(order, mem), cards=want, step=order['step'])
                             card_census_booking.book(mem, 'unreadable_card_loop')
+                            # owner 2026-11-30 (#5904/#5907): a chapter that two
+                            # aborted reads disabled never re-armed, so every
+                            # sortie with planned cards was cancelled for months.
+                            # demand() re-arms at most once per measured month.
+                            card_census_booking.demand(mem, 'unreadable_card_loop')
                             _record(mem, 'unreadable_card_loop_blocked',
                                     **_deploy_context(order, mem, expected_metric=want),
                                     observed_metric={

@@ -119,6 +119,26 @@ def _post_month_ready(mem):
     return here is not None and done is not None and done <= here
 
 
+def _rearm_overdue(mem, due):
+    # owner 2026-11-30 (#5904/#5907, review of #5908): a chapter disabled by two
+    # aborted reads stayed disabled for the whole chapter, so every sortie with
+    # planned cards was cancelled and the month had no sortie. The reservation
+    # side never called strategy.demand(), which re-arms at most once per
+    # measured month. Re-arm here (no sortie cancel needed) but keep the current
+    # observation: the start itself waits for a later month so an idle map never
+    # loses a march or a battle to the census.
+    if not _disabled(mem):
+        return False
+    if not isinstance(due, dict) or due.get('overdue') is not True:
+        return False
+    before = mem.get('card_census_rearm')
+    booking.demand(mem, str(due.get('reason') or 'overdue_retry'))
+    if mem.get('card_census_rearm') == before:
+        return False
+    mem['card_census_rearm_hold'] = mem.get('month')
+    return True
+
+
 def wait_step(screen, mem):
     """Record a wait when the reservation's fixed frame is busy. Never acts."""
     due = booking.due(mem)
@@ -149,7 +169,14 @@ def start_step(screen, mem, frame=None):
     _note_overdue(mem, due)
     if screen.kind != 'map' or not _post_month_ready(mem):
         return None
-    if _disabled(mem) or _aborted_this_month(mem):
+    if _disabled(mem):
+        _rearm_overdue(mem, due)
+        return None
+    if _aborted_this_month(mem):
+        return None
+    if mem.get('card_census_rearm_hold') == mem.get('month'):
+        # The month that re-armed the reservation only clears the lock; the
+        # read starts from the next month so this map is never taken over.
         return None
     if _busy(mem):
         return None
