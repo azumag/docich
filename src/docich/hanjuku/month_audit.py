@@ -1484,7 +1484,8 @@ def _battle_resources(record):
         measured = metric.get('egg_available_unused') is True
         unavailable_proven = (metric.get('egg_white_seen') is not True
                               and (metric.get('egg_menu_unavailable_seen') is True
-                                   or metric.get('egg_broken_known') is True))
+                                   or metric.get('egg_broken_known') is True
+                                   or metric.get('egg_absent_known') is True))
         if unavailable_proven:
             ledger_only = False
             egg = 0
@@ -1654,6 +1655,7 @@ def _battle_resource_event(record):
         'egg_white_seen': metric.get('egg_white_seen') is True,
         'egg_menu_unavailable_seen': metric.get('egg_menu_unavailable_seen') is True,
         'egg_broken_known': metric.get('egg_broken_known') is True,
+        'egg_absent_known': metric.get('egg_absent_known') is True,
         'cards_selected': resources['cards_selected'],
         'cards_used': resources['cards_used'],
         'cards_remaining': resources['cards_remaining'],
