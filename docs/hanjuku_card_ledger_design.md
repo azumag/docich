@@ -206,7 +206,7 @@
 - `src/docich/hanjuku/flows/shop.py`
 - `src/docich/hanjuku/flows/month.py`
 - `src/docich/hanjuku/state/regions.py`（`card_census_rearm`）
-- `src/docich/hanjuku/version.py`（v1625）
+- `src/docich/hanjuku/version.py`（v1626）
 
 ### テスト
 

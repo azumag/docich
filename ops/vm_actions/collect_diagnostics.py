@@ -8311,7 +8311,11 @@ def _project_corner_state(data):
             "hanjuku-chart-v1623-recall-y-jump-no-resend",
             "hanjuku-chart-v1624-progress-stall-issue",
             "hanjuku-chart-v1625-bounded-roster-retry",
+<<<<<<< HEAD
             "hanjuku-chart-v1626-card-purchase-path",
+=======
+            "hanjuku-chart-v1626-unknown-card-observe",
+>>>>>>> origin/claude/inspiring-curie-6w8av6
             "hanjuku-chart-v1555-spend-eggs-and-cards",
             "hanjuku-chart-v1606-ch4-boss-source-reach",
             "hanjuku-chart-v1607-chikujou-noncontiguous",
