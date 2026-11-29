@@ -1780,11 +1780,19 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
     record['fingerprint'] = _fingerprint(mem.get('chapter'), event['kind'],
                                          fingerprint_signals)
     record['auto_file'] = True
-    if event['kind'] in ('boss_entry_eggs_unused', 'blind_a_streak'):
+    kind = event['kind']
+    if kind in ('boss_entry_eggs_unused', 'blind_a_streak', 'battle_loss_with_resources'):
+        # owner 2026-11-29 (#5898): a loss that left an egg behind needs the
+        # frames of the last minutes, or the next round cannot tell whether the
+        # egg menu was shown at all.
+        since = event.get('entered_at')
+        if since is None and kind == 'battle_loss_with_resources':
+            at = event.get('at')
+            since = (float(at) - 180.0) if type(at) in (int, float) else None
         diag = _preserve_diag_frames(
             runtime, record['incident_id'],
-            since=event.get('entered_at'), newest=event['kind'] == 'blind_a_streak',
-            limit=DIAG_PRESERVE_FRAMES if event['kind'] == 'boss_entry_eggs_unused' else 30)
+            since=since, newest=kind == 'blind_a_streak',
+            limit=DIAG_PRESERVE_FRAMES if kind == 'boss_entry_eggs_unused' else 30)
         record['evidence']['diag_frames'] = diag
     return _shrink(record)
 
