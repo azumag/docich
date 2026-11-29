@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """A field egg scan marks its month when it starts, not only when it ends.
 
 g1190 2026-11-19 run 3: every map frame re-opened the field egg scan
@@ -27,7 +28,7 @@ def test_the_month_is_marked_when_the_scan_starts(monkeypatch):
     monkeypatch.setattr(h, 'HOUSE_VIEW', {11}, raising=False)
     # Directly exercise the marker write through the start block's contract.
     mem.setdefault('recruit_field_scan_attempts', {})['count'] = 0
-    state = mem['house'] = {'phase': 'open_roster', 'age': 0, 'total': 0,
+    state = _state_flow(mem)['house'] = {'phase': 'open_roster', 'age': 0, 'total': 0,
                             'chapter': 11, 'seen': [], 'pending': [], 'month_scan': False}
     mem['recruit_field_scan_attempts']['count'] = 1
     mem['house_field_scan'] = {'scope': [11, '59-7'], 'tick': 17187}

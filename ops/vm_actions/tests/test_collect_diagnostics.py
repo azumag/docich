@@ -1779,6 +1779,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1648-menu-and-egg-loss-review",
                 "hanjuku-chart-v1646-blind-a-reviewed-decision",
                 "hanjuku-chart-v1639-soldier-wait-plan",
+                "hanjuku-chart-v1650-house-phase-enum",
                 "hanjuku-chart-v1634-broken-egg-not-loss",
                 "hanjuku-chart-v1647-egg-unavailable-menu-proof",
                 "hanjuku-chart-v1633-empty-card-select-zero-stock",

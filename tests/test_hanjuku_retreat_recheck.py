@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Retreat selection queues a bounded, named observation, never an arrival."""
 from copy import deepcopy
 
@@ -684,7 +685,7 @@ def test_decide_reads_status_then_returns_to_kikan_with_a_background_map_cursor(
     actions, state = decide(panel_over_map(), state, run_identity=ID)
     assert actions == [p.pad('b')]
     if owner == 'house':
-        assert state['policy']['house']['phase'] == 'unit_move'
+        assert _state_flow(state['policy'])['house']['phase'] == 'unit_move'
     else:
         assert state['policy']['flow']['recall']['stage'] == 'recheck_close'
         assert state['policy']['flow']['recall']['general'] == 'ゼウス'
@@ -696,7 +697,7 @@ def test_decide_reads_status_then_returns_to_kikan_with_a_background_map_cursor(
     actions, state = decide(panel_over_map(selected=3), state, run_identity=ID)
     assert actions in ([p.pad('a')], [p.pad('up')])
     if owner == 'house':
-        assert state['policy']['house']['phase'] == 'return_view'
+        assert _state_flow(state['policy'])['house']['phase'] == 'return_view'
     else:
         assert state['policy']['flow']['recall']['stage'] in ('dest', 'menu')
         if owner == 'anonymous':

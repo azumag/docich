@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Token-free policy, real PNG input, generation and terminal evidence contracts."""
 from dataclasses import replace
 import json
@@ -165,7 +166,7 @@ def test_new_runtime_does_not_resume_previous_runtime_house_flow(tmp_path, monke
     current = json.loads((new_runtime/'hanjuku_bot.json').read_text())
     prior = json.loads((old_runtime/'hanjuku_bot.json').read_text())
     assert 'house' not in current['policy']
-    assert prior['policy']['house'] == {'phase':'travel','general':'どうし'}
+    assert _state_flow(prior['policy'])['house'] == {'phase':'travel','general':'どうし'}
 
 
 @pytest.mark.parametrize('decision,screen', [
