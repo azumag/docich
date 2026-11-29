@@ -1283,6 +1283,12 @@ def _sortie_event(record):
         kind, outcome = SORTIE_TERMINAL[decision]
     else:
         return None
+    # owner 2026-11-29 (#5856): an order closed with 'carried_kit_empty' was
+    # deliberately cancelled so the wave would not depart unarmed (docich#5353,
+    # owner: resources before losses). That is not a sortie failure to file.
+    if (decision == 'order_failed'
+            and str(record.get('deviation_reason') or '') == 'carried_kit_empty'):
+        return None
     metric = record.get('observed_metric')
     metric = metric if isinstance(metric, dict) else {}
     step = _bounded_text(record.get('chart_step') or metric.get('step'), 64)
