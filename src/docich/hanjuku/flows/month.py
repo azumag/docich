@@ -692,9 +692,18 @@ def month_step(screen: Screen, mem):
         # ran). plan_bargains clears the mark when it can plan again, so the
         # ordinary no-purchase month still closes here.
         shop['merchant_done'] = True
+        # Owner 2026-11-29: the reason must be readable straight from the
+        # decision payload. plan_bargains records the concrete cause
+        # (unknown_stock / charted_purchase_ahead / necessities_pending /
+        # holding_full / insufficient_funds); the old 'gold' metric is kept.
+        skip_reason = shop.get('bargain_skip_reason') or 'no_plan'
         _record(mem, 'month_merchant_skipped', month=shop.get('key'),
-                observed_metric={'gold': shop.get('gold_start')},
-                reason='購入対象が無いため商人を完了扱いにして月を終わらせる')
+                deviation_reason=skip_reason,
+                observed_metric={'gold': shop.get('gold_start'),
+                                 'reason': skip_reason,
+                                 'bargain_deferred': shop.get('bargain_deferred'),
+                                 'planned': [list(row) for row in (shop.get('items') or [])[:4]]},
+                reason=f'購入対象が無いため商人を完了扱いにして月を終わらせる (理由: {skip_reason})')
     # Owner (2026-10-17): a low army's refill is bought before the cards.
     if (shop and not shop.get('cards_held') and not shop['merchant_done']
             and shop['items'] and not low_army_first(shop)):
@@ -715,11 +724,16 @@ def month_step(screen: Screen, mem):
         # (g1059 8-5: bargain_plan, then month_done with bought []; no merchant
         # decision). Records which gate closed it, once per month.
         shop['merchant_skip_logged'] = True
+        gate = ('cards_held' if shop.get('cards_held') else
+                'low_army_first' if low_army_first(shop) else
+                'merchant_done' if shop.get('merchant_done') else 'unknown')
         _record(mem, 'merchant_skipped', month=shop.get('key'),
+                deviation_reason=gate,
                 observed_metric={'merchant_done': bool(shop.get('merchant_done')),
                                  'low_army_first': bool(low_army_first(shop)),
+                                 'gate': gate,
                                  'planned': [list(row) for row in shop['items'][:4]]},
-                reason='商人の予定品があるのに月初メニューから商人へ入らなかった理由を記録する')
+                reason=f'商人の予定品があるのに月初メニューから商人へ入らなかった理由を記録する (理由: {gate})')
     if (mem.get('month_sub', {}).get('kind') == 'egg'
             and screen.has('おはらいのひつような') and screen.has('たまごはありませんぞ')):
         mem.pop('month_sub')
