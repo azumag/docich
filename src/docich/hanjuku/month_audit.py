@@ -2568,6 +2568,22 @@ def _chikujou_snapshot(after, before, record, records):
                        and sorted(refused_castles) == sorted(raw_candidates))
     affordable = economy._chikujou_affordable(gold, reserve)
     cost_declined = _chikujou_cost_declined(records, month)
+    sortie_deferred = False
+    sortie_deferred_step = None
+    for row in records or ():
+        if not isinstance(row, dict) or row.get('decision') != 'chikujou_deferred_sortie':
+            continue
+        if month is not None and row.get('month') not in (None, month):
+            continue
+        sortie_deferred = True
+        metric = row.get('observed_metric') if isinstance(row.get('observed_metric'), dict) else {}
+        if isinstance(metric.get('step'), str):
+            sortie_deferred_step = metric['step']
+    defer_state = mem.get('chikujou_defer')
+    if (not sortie_deferred and isinstance(defer_state, dict)
+            and int(defer_state.get('count') or 0) > 0
+            and defer_state.get('key') == [mem.get('chapter'), month or shop.get('key')]):
+        sortie_deferred = True
     # docich#5186/#5195/#5200/#5201/#5163: the flow's own reserve math (or the
     # ch9 broken-hero hold) decided the month's gold could not cover the
     # build. month.py keeps the row on 'check' and records each failing
@@ -2600,6 +2616,8 @@ def _chikujou_snapshot(after, before, record, records):
         'refused_castles': (sorted(name for name in refused_castles if isinstance(name, str))[:8]
                             if isinstance(refused_castles, list) else []),
         'cost_declined': cost_declined,
+        'sortie_deferred': sortie_deferred,
+        'sortie_deferred_step': sortie_deferred_step,
         'reserve_skipped': reserve_skipped,
         'menu_unreadable': _chikujou_menu_unreadable(records, month),
         'affordability_unverified': _chikujou_affordability_unverified(records, month),
@@ -2714,6 +2732,9 @@ def _build_chikujou_incident(runtime, state, after, event, now):
     elif reserve_skipped:
         confidence = 'medium'
         confidence_reasons = ['chikujou_reserve_skipped']
+    elif event.get('sortie_deferred') and event.get('outcome') == 'ended':
+        confidence = 'medium'
+        confidence_reasons = ['chikujou_deferred_sortie']
     signals = [kind, 'chikujou_candidate']
     for name in _signals(context, counts, confirmed, departures, battle_count):
         if name not in signals:

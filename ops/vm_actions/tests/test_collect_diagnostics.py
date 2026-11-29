@@ -1775,6 +1775,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1629-general-jump-confirmed-absence",
                 "hanjuku-chart-v1632-merchant-unbought-issue-body",
                 "hanjuku-chart-v1633-empty-card-select-zero-stock",
+                "hanjuku-chart-v1637-chikujou-sortie-deferred",
                 "hanjuku-chart-v163-recruit-dialog-eligibility",
                 "hanjuku-chart-v164-source-location-recheck",
                 "hanjuku-chart-v165-resume-starter-readiness",
