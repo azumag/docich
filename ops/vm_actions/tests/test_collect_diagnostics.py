@@ -2018,6 +2018,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                  "hanjuku-chart-v1625-bounded-roster-retry",
                  "hanjuku-chart-v1626-card-purchase-path",
                  "hanjuku-chart-v1627-general-loop-diag",
+                 "hanjuku-chart-v1628-progress-stall-hardening",
                  "hanjuku-chart-v1608-recall-y-recovery",
                  "hanjuku-chart-v1610-general-list-recovery",
                  "hanjuku-chart-v1611-sortie-floor-priority",
