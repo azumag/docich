@@ -362,6 +362,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
     # replacement can close; the cards can wait for next month.
     from .corridor import finish_pending
     if finish_pending(mem):
+        _mark_skip(shop, 'finish_pending')
         return shop
     if (isinstance(shop, dict) and isinstance(header, dict)
             and type(header.get('gold')) is int and header['gold'] >= RICH_MERCHANT_GOLD):
@@ -380,8 +381,16 @@ def plan_bargains(mem, shop, header, *, listed=None):
     if cheap_pass:
         shop['cheap_vendor'] = True          # caps of this pass; one pass per month
     receipt = shop.get('soldier_receipt')
-    if (receipt and (not isinstance(receipt, dict) or receipt.get('status') != 'paid')):
-        return shop
+    if receipt:
+        if not isinstance(receipt, dict):
+            return shop
+        status = receipt.get('status')
+        if status == 'pending':
+            _defer(mem, shop, 'soldier_receipt_pending',
+                   qty=receipt.get('qty'), gold_before=receipt.get('gold_before'))
+            return shop
+        if status != 'paid' and shop.get('soldiers_done') is not True:
+            return shop
     low_army = low_army_first(shop)
     if _necessities_pending(mem, shop) or low_army:
         # A month refilling a low army has no spare cash, even if the 5G
@@ -407,8 +416,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
     if budget is None or (rich and rich_budget is None):
         # Malformed saved reservations leave the plan (and shop) untouched;
         # only a future chart makes the stop name itself in the month log.
-        if ahead:
-            _mark_skip(shop, 'charted_purchase_ahead')
+        _mark_skip(shop, 'charted_purchase_ahead' if ahead else 'unreadable_budget')
         return shop
     reserve = _charted_purchase_reserve(mem, header) if ahead else 0
     if reserve is None:
