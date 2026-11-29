@@ -135,6 +135,35 @@ def test_a_new_month_rearms_the_per_sortie_trips():
     assert mem['general_jump_budget']['month'] == 2
 
 
+def test_a_month_change_inside_the_global_gap_keeps_the_start_closed():
+    """N1: a real month (~320 ticks) is shorter than the 600-tick gap."""
+    mem = jump_memory(1)
+    mem['month'] = '6-4'
+    mem['tick'] = 1000
+    assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+
+    mem['month'] = '6-5'
+    for tick in range(1001, 1000 + M.GENERAL_JUMP_GLOBAL_GAP):
+        mem['tick'] = tick
+        assert M.general_jump_candidate(mem) is None
+    mem['tick'] = 1000 + M.GENERAL_JUMP_GLOBAL_GAP
+    assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+
+
+def test_an_alternating_month_header_still_starts_at_most_once_per_gap():
+    """N1: the A/B header flicker must not become a per-tick budget reset."""
+    mem = jump_memory(1)
+    starts = []
+    for tick in range(1000, 4001):
+        mem['tick'] = tick
+        mem['month'] = '6-5' if (tick // 50) % 2 else '6-4'
+        if M.general_jump_candidate(mem) is not None:
+            starts.append(tick)
+    assert starts[0] == 1000
+    assert all(after - before >= M.GENERAL_JUMP_GLOBAL_GAP
+               for before, after in zip(starts, starts[1:])), starts
+
+
 def test_spent_march_rows_are_bounded_and_dropped_with_their_sortie():
     mem = jump_memory(12)
     budget = mem.setdefault('general_jump_budget', {'month': None})

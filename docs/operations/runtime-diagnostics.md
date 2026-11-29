@@ -200,12 +200,17 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   `target_slot`（一覧内の序数。0〜64）、`target_switches`、`direction_flips`、
   `confirm_without_transition`（A送信後も同じ将軍にカーソルが残った回数。遷移フェードとして
   直後の1観測は含めない）、
+  `unconfirmed_visits`（Aを送った来訪が一覧の遷移に至らないまま繰り返された回数。
+  0〜8にクリップ。付き添い待ちなど有限の待ちで終わった来訪は数えない）、
   `age_ticks` は上限付きの整数です。キー（城名を含む）・step・将軍名・カーソル名は
   出しません。watch が無い、または `last_tick` が不正なら null です。
   この値は `general_select_watch` が同時4キーに有界で、注文が
   launched / launched_unconfirmed / done になった時、600 tick 観測が無い時、
   章替わりで消えるため、null は「選択ループが無い」ではなく「いま記録が無い」
   を意味します。
+  「一覧→カード→取り消し（`sortie_actor_unconfirmed` 等）→一覧」の繰り返しは、
+  一覧へ戻るたびに来訪を区切ってカウンタを戻すため、この選択予算では捕まえません。
+  その種のループは取り消し・再試行側の予算（`sortie_retry_guard` 等）に任せる設計です。
 - `hanjuku_tactical.policy.general_jump` は X→しょうぐん名簿ジャンプの匿名要約です。
   `active` / `phase`（`menu` / `list` / `confirm`、それ以外は null）、`age` / `total` /
   `scrolls`、`skips_active`（将軍ごとのskip窓が有効な件数）、`absent_active`

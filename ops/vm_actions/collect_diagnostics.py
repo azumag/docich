@@ -14276,6 +14276,7 @@ def _compact_hanjuku_selection_loop(mem):
         'target_switches': _hanjuku_policy_int(latest.get('target_switches'), 1_000),
         'direction_flips': _hanjuku_policy_int(latest.get('direction_flips'), 1_000),
         'confirm_without_transition': _hanjuku_policy_int(latest.get('confirm_miss'), 1_000),
+        'unconfirmed_visits': _hanjuku_policy_int(latest.get('unconfirmed_visits'), 8),
         'last_action': (action if action in HANJUKU_SELECTION_ACTIONS else 'other'),
         'age_ticks': age,
     }

@@ -2225,6 +2225,18 @@ def _general_jump_skip_active(mem, general, tick):
     return type(since) is int and 0 <= tick - since < limit
 
 
+def _jump_month_ordinal(key):
+    """Month ordinal used only to tell a real advance from header flicker.
+
+    Real memory stores a 'year-month' string, but tests and old saves may carry
+    a plain integer. Both are ordered; an unreadable key has no ordinal.
+    """
+    if type(key) is int:
+        return key
+    from .prompts import _month_ordinal
+    return _month_ordinal(key)
+
+
 def _general_jump_budget(mem):
     budget = mem.get('general_jump_budget')
     if not isinstance(budget, dict):
@@ -2232,9 +2244,29 @@ def _general_jump_budget(mem):
     tick = int(mem.get('tick') or 0)
     month = mem.get('month')
     if budget.get('month') != month:
-        # A new month re-arms every march: the per-sortie trip window must not
-        # outlive the sorties it counted.
-        budget = {'month': month}
+        # A month lasts about MONTH_DEFAULT_TICKS (~320), shorter than
+        # GENERAL_JUMP_GLOBAL_GAP (600), so re-creating the whole budget on
+        # every month reading released the cross-general start gap and reset
+        # every per-sortie trip count at each month boundary; both limits then
+        # failed to bound a month-spanning loop. Keep last_start across the
+        # boundary and rebuild the per-sortie rows only when the month ordinal
+        # reaches a new high: a backward read or an A/B header flicker must not
+        # re-arm the marches it did not really advance past.
+        last_start = budget.get('last_start')
+        sorties = budget.get('sorties')
+        if not isinstance(sorties, dict):
+            sorties = {}
+        high = budget.get('month_ordinal')
+        if type(high) is not int:
+            high = _jump_month_ordinal(budget.get('month'))
+        after = _jump_month_ordinal(month)
+        if after is not None and (high is None or after > high):
+            sorties = {}
+            high = after
+        budget = {'month': month,
+                  'last_start': last_start if type(last_start) is int else None,
+                  'month_ordinal': high if type(high) is int else None,
+                  'sorties': sorties}
     sorties = budget.get('sorties')
     if not isinstance(sorties, dict):
         sorties = {}

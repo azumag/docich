@@ -336,6 +336,33 @@ def test_a_step_reissued_under_a_new_prefix_keeps_the_counters():
     assert watch['step'] == 'A:y:Mabc'
 
 
+def test_our_own_backout_opens_a_new_visit_inside_the_tick_gap():
+    """O2: B,B is the visit boundary even when re-entry is only 1-2 ticks later."""
+    names = ['アルファルファ', 'ココット', 'ゼウス', 'ラズベリー']
+    order = {'step': '1-C1', 'target': 'ボス', 'source': 'ホーム',
+             'purpose': 'attack'}
+
+    def spent_memory(closed):
+        mem = chapter1_memory()
+        _plan_region(mem)['orders'] = {'1-C1': 'pending'}
+        mem['general_select_watch'] = {'1-C1': {
+            'step': '1-C1', 'chapter': 1, 'obs': 40, 'confirm_miss': 0,
+            'target_switches': 0, 'direction_flips': 0, 'unconfirmed_visits': 0,
+            'a_streak': 0, 'last_action': 'hold', 'last_tick': 500,
+            'first_tick': 400, 'state': 'watching', 'visit_closed': closed}}
+        mem['tick'] = 501
+        return mem
+
+    kept = spent_memory(False)
+    assert backout(deploy._general_select_budget(general_list(names, row=1), kept, order))
+    assert kept['general_select_watch']['1-C1']['state'] == 'exhausted'
+
+    closed = spent_memory(True)
+    assert deploy._general_select_budget(general_list(names, row=1), closed, order) is None
+    entry = closed['general_select_watch']['1-C1']
+    assert entry['obs'] == 1 and entry['visit_closed'] is False
+
+
 def test_a_card_screen_clears_the_previous_a_receipt():
     """M3: reaching the cards proves the list's A moved the flow."""
     from test_hanjuku_sortie_evidence import measured_card_select

@@ -1054,7 +1054,7 @@ def _new_general_select_entry(step, chapter, tick):
             'last_target': None, 'last_cursor': None, 'last_cursor_y': None,
             'last_dir': None, 'roster_size': None, 'target_slot': None,
             'first_tick': tick, 'last_tick': tick, 'state': 'watching',
-            'limit': None}
+            'visit_closed': False, 'limit': None}
 
 
 def _selection_cursor(screen):
@@ -1166,7 +1166,14 @@ def _general_select_budget(screen, mem, order):
         else:
             last_tick = entry.get('last_tick')
             gap = tick - last_tick if type(last_tick) is int else None
-            if gap is None or gap > GENERAL_SELECT_VISIT_GAP_TICKS:
+            # Our own B,B closed the list. The next observation is a new visit
+            # even when it lands two ticks later (one B lost, castle_menu ->
+            # list immediately): otherwise the per-visit counters keep adding
+            # up and the selection budget fires before the finite companion
+            # wait it is supposed to leave alone can time out.
+            closed = entry.get('visit_closed') is True
+            entry['visit_closed'] = False
+            if closed or gap is None or gap > GENERAL_SELECT_VISIT_GAP_TICKS:
                 # A different wait ended the previous stay on this list (a
                 # companion hold, an unreadable frame, a battle detour). The
                 # per-visit counters start over; only an A that never moved
@@ -1298,6 +1305,24 @@ def _note_general_select(screen, mem, order, action, *, target=None, move=None):
     entry['last_tick'] = tick
 
 
+def _close_general_select_visit(mem, order):
+    """We ourselves left the list with B,B: the next stay is a new visit.
+
+    A dropped/ignored backout can re-enter the same general list from the
+    castle menu two ticks later, which the tick-gap test alone read as the same
+    continuous stay. Mark the boundary so per-visit counters restart and a
+    finite hold (the boss companion wait) is not cut short by the selection
+    budget.
+    """
+    watch = mem.get('general_select_watch')
+    if not isinstance(watch, dict):
+        return
+    key = _general_select_key(order, mem)
+    entry = watch.get(key) if key is not None else None
+    if isinstance(entry, dict):
+        entry['visit_closed'] = True
+
+
 def _mark_general_select_hold(mem, order):
     """A hold is not an A that failed to move the list.
 
@@ -1332,7 +1357,7 @@ def _note_general_select_transition(mem, order):
     entry.update(confirm_miss=0, target_switches=0, direction_flips=0,
                  unconfirmed_visits=0, a_streak=0, last_action=None,
                  last_target=None, last_cursor=None, last_cursor_y=None,
-                 last_dir=None)
+                 last_dir=None, visit_closed=False)
 
 
 def _strict_roster_failure_metric(screen, present, visible, *, scan_completed=False):
@@ -1425,6 +1450,7 @@ def _hold_general_list_bounded(screen, mem, order, reason, variant, extra_metric
                       observed_metric=dict(metric),
                       source=_source(order, mem),
                       reason='将軍一覧の停滞上限に達したため出撃指示を取り消す')
+        _close_general_select_visit(mem, order)
         return [pad('b'), pad('b')]
     return _hold_deploy(screen, mem, order, reason, hold_variant=variant, extra_metric=extra_metric)
 
@@ -2329,6 +2355,7 @@ def _hold_guarded_sortie(mem, order, decision, reason, observed):
     # a step put back to 'pending' is live and keeps it (docich#4054).
     drop_retired_step_context(mem)
     _mark_general_select_hold(mem, order)
+    _close_general_select_visit(mem, order)
     _record(mem, decision, chart_step=order['step'], source=_source(order, mem),
             target=order['target'], observed_metric=observed, reason=reason)
     return [pad('b'), pad('b')]

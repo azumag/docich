@@ -181,3 +181,31 @@ def test_repeated_companion_holds_do_not_exhaust_the_selection_budget():
     assert first == 'boss_companion_timeout'
     assert 'general_select_exhausted' not in decisions
     assert mem['general_select_watch'][step]['obs'] <= 1
+
+
+def test_a_two_tick_reentry_after_our_backout_is_a_new_visit():
+    """O2: our own B,B closes the stay, even when re-entering two ticks later.
+
+    A lost B lets the castle menu re-open the list immediately; the tick-gap
+    test alone (gap > 2) then kept one continuous visit and the 41 visits
+    exhausted the selection budget before the 200-tick companion wait.
+    """
+    order, mem = boss_memory()
+    step = order['step']
+    for _ in range(orders.BOSS_COMPANION_WAIT_TICKS // 2 + 2):
+        _reactivate(mem, order)
+        actions = D.deploy_step(selected_list([D.NAME]), mem)
+        if any(r['decision'] == 'boss_companion_timeout' for r in mem['_records']):
+            break
+        assert actions == [D.pad('b'), D.pad('b')]
+        watch = mem['general_select_watch'][step]
+        assert watch['visit_closed'] is True
+        assert watch['obs'] <= 1
+        mem['tick'] += 2
+
+    decisions = [r['decision'] for r in mem['_records']]
+    first = next(d for d in decisions
+                 if d in ('boss_companion_timeout', 'general_select_exhausted'))
+    assert first == 'boss_companion_timeout'
+    assert 'general_select_exhausted' not in decisions
+    assert mem['general_select_watch'][step]['obs'] <= 1

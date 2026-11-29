@@ -5871,6 +5871,7 @@ def test_hanjuku_selection_policy_is_fixed_shape_and_nameless():
                 'step': 'A:bf8c3dee:Mbe5689', 'obs': 41, 'limit': 40,
                 'roster_size': 2, 'target_slot': 1, 'target_switches': 7,
                 'direction_flips': 6, 'confirm_miss': 3, 'last_action': 'a',
+                'unconfirmed_visits': 4,
                 'last_target': 'マスカット', 'last_cursor': 'シナモン',
                 'state': 'exhausted', 'chapter': 6, 'last_tick': 990,
                 'first_tick': 950}},
@@ -5898,7 +5899,8 @@ def test_hanjuku_selection_policy_is_fixed_shape_and_nameless():
     assert loop == {
         'state': 'exhausted', 'obs': 41, 'limit': 40, 'roster_size': 2,
         'target_slot': 1, 'target_switches': 7, 'direction_flips': 6,
-        'confirm_without_transition': 3, 'last_action': 'a', 'age_ticks': 10}
+        'confirm_without_transition': 3, 'unconfirmed_visits': 4,
+        'last_action': 'a', 'age_ticks': 10}
     jump = policy['general_jump']
     assert jump['phase'] == 'list' and jump['skips_active'] == 2
     assert jump['absent_active'] == 1 and jump['budget_spent_sorties'] == 1
@@ -5917,7 +5919,7 @@ def test_hanjuku_selection_policy_is_fixed_shape_and_nameless():
     assert set(loop) == {
         'state', 'obs', 'limit', 'roster_size', 'target_slot',
         'target_switches', 'direction_flips', 'confirm_without_transition',
-        'last_action', 'age_ticks'}
+        'last_action', 'age_ticks', 'unconfirmed_visits'}
     assert all(type(value) in (int, str, type(None)) for value in loop.values())
 
 
@@ -5928,7 +5930,8 @@ def test_hanjuku_selection_policy_malformed_values_collapse_to_fixed_tokens():
         'general_select_watch': {'秘密の城|秘密|ボス|attack': {
             'step': 'A:秘密', 'obs': -1, 'limit': 'huge', 'roster_size': 999,
             'target_switches': 10 ** 9, 'direction_flips': 'x',
-            'confirm_miss': -2, 'last_action': '自由文', 'state': 'PRIVATE',
+            'confirm_miss': -2, 'unconfirmed_visits': 10 ** 9,
+            'last_action': '自由文', 'state': 'PRIVATE',
             'last_tick': 90}},
         'general_jump_skip': {'秘密': {'tick': 'yesterday', 'absent': True}},
         'general_jump_last': {'why': '自由文', 'tick': 'yesterday'},
@@ -5942,6 +5945,7 @@ def test_hanjuku_selection_policy_malformed_values_collapse_to_fixed_tokens():
     assert policy['selection_loop']['last_action'] == 'other'
     assert policy['selection_loop']['obs'] is None
     assert policy['selection_loop']['roster_size'] is None
+    assert policy['selection_loop']['unconfirmed_visits'] is None
     assert policy['general_jump']['last_why'] == 'other'
     assert policy['plan_repeats']['top_signature']['screen_kind'] == 'other'
     assert policy['plan_repeats']['top_signature']['buttons'] == ['other', 'a']
@@ -5953,7 +5957,8 @@ def test_hanjuku_selection_policy_stays_under_the_soft_budget_and_survives_it():
     module = load_collector()
     loop = {'obs': 41, 'limit': 40, 'roster_size': 64, 'target_slot': 63,
             'target_switches': 99, 'direction_flips': 99, 'confirm_miss': 99,
-            'last_action': 'move', 'state': 'exhausted', 'last_tick': 990}
+            'unconfirmed_visits': 8, 'last_action': 'move', 'state': 'exhausted',
+            'last_tick': 990}
     mem = {'chapter': 6, 'tick': 1000,
            'general_select_watch': {'x': loop},
            'general_jump': {'phase': 'confirm', 'age': 96, 'total': 96,
