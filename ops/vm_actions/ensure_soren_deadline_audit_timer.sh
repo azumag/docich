@@ -26,6 +26,8 @@ systemctl --user enable --now "$timer"
 systemctl --user is-enabled --quiet "$timer"
 systemctl --user is-active --quiet "$timer"
 # Connect the scanner immediately instead of waiting for the first timer tick.
-# The scan command itself is fail-open; only a systemd-level refusal to run the
-# reviewed unit should fail this install hook.
-systemctl --user start "$service" || exit 3
+# This is evidence collection, not a game or stream dependency: a failed first
+# run must not fail the deploy (the 5-minute timer retries it). docich#5725.
+if ! systemctl --user start "$service"; then
+  echo "deadline audit service did not start; the timer will retry" >&2
+fi
