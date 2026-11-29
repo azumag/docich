@@ -4,4 +4,4 @@ Bump it with every behaviour change so production logs show which policy
 produced a decision (the bot is hot-loaded per observation).
 """
 
-BOT_VERSION = 'hanjuku-chart-v1623-recall-y-jump-no-resend'
+BOT_VERSION = 'hanjuku-chart-v1624-progress-stall-issue'
