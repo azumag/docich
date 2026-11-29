@@ -1453,6 +1453,57 @@ def _charted_purchase_reserve(mem, header):
     return sum(reserved.values())
 
 
+def _charted_current_purchase_cost(mem, header):
+    """Gold this month's own charted purchase still needs (docich#5891).
+
+    A boss-card rebuy row is written before the month's charted cards, so it
+    competes with them for the same purse. Reserving only future months let a
+    rebuy spend money the current chart row was going to need (Devin's review
+    of #5888: 2,641G with a 2,545G future reserve still paid 48G of rebuy).
+
+    Returns 0 when this month has no charted purchase, and None when the month
+    or its amount cannot be read (the caller keeps its safe stop).
+    """
+    if not isinstance(header, dict):
+        return None
+    year, month = header.get('year'), header.get('month')
+    if type(year) is not int or type(month) is not int:
+        return None
+    here = (year, month)
+    chapter = mem.get('chapter') or 0
+    try:
+        plans = chart.purchases(chapter)
+    except (AttributeError, TypeError):
+        return None
+    if not isinstance(plans, (list, tuple)):
+        return None
+    cost = 0
+    for plan in plans:
+        if not isinstance(plan, dict):
+            return None
+        when = plan.get('month')
+        if (not isinstance(when, (list, tuple)) or len(when) != 2
+                or any(type(part) is not int for part in when)):
+            return None
+        if tuple(when) != here:
+            continue
+        gold = plan.get('chart_gold')
+        if type(gold) is not int or gold < 0:
+            return None
+        cost = max(cost, gold)
+    adjusted = (_plan_region(mem).get('chart_plan') or {}).get('purchases')
+    if isinstance(adjusted, dict):
+        when = adjusted.get('month')
+        if (isinstance(when, (list, tuple)) and len(when) == 2
+                and all(type(part) is int for part in when) and tuple(when) == here):
+            adopted = _adjusted_purchase_cost(adjusted)
+            # An adapted row without a known price cannot be reserved here; the
+            # charted chart_gold (if any) is still held.
+            if adopted is not None:
+                cost = max(cost, adopted)
+    return cost
+
+
 def _plan(mem, header):
     from .bargains import plan_bargains
     return plan_bargains(mem, _base_month_plan(mem, header), header)
