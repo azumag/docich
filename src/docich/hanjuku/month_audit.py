@@ -4852,6 +4852,7 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
         state['reported_at'] = None
         state['last_progress'] = {'kind': advanced, 'at': float(now)}
         state['last_at'] = float(now)
+        state['started_month'] = mem.get('month')
     else:
         last_at = state.get('last_at')
         accum = state.get('accum')
@@ -4862,6 +4863,7 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
         state['accum'] = accum
         state['last_at'] = float(now)
     state['key'] = key
+    state['month'] = mem.get('month')
     accum = float(state.get('accum') or 0.0)
     reported = state.get('reported_at')
     cooling = (type(reported) in (int, float)
@@ -4872,7 +4874,8 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
     state['reported_at'] = float(now)
     _write_json(path, state)
     record = _progress_stall_incident(
-        runtime, mem, after, key, accum, now, state.get('last_progress'), phase)
+        runtime, mem, after, key, accum, now, state.get('last_progress'), phase,
+        started_month=state.get('started_month'))
     record_incident(runtime, record, on_sealed)
     if not callable(on_sealed):
         # With a callback (the bot passes spawn_issue_filer) the sealed record
@@ -4882,8 +4885,32 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
     return key
 
 
+def _stall_plan_orders(plan, chapter_plan):
+    """Current orders first, unregistered ones as pending (docich#5906 review).
+
+    The monthly plan table lists only rows that already carry a status, so an
+    order adopted this month (still unregistered) vanished and the table showed
+    the superseded ones instead. The chart plan is the current intent: put its
+    steps first, default an unregistered step to 'pending', then keep any
+    remaining measured statuses after them.
+    """
+    orders = plan.get('orders') if isinstance(plan.get('orders'), dict) else {}
+    current = []
+    for row in (chapter_plan.get('orders') or []):
+        step = row.get('step') if isinstance(row, dict) else None
+        if isinstance(step, str) and step not in current:
+            current.append(step)
+    merged = {}
+    for step in current:
+        merged[step] = orders.get(step) or 'pending'
+    for step, status in orders.items():
+        if step not in merged:
+            merged[step] = status
+    return merged
+
+
 def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress=None,
-                             phase=None):
+                             phase=None, started_month=None):
     chapter = key[0]
     tally = mem.get('tally') if isinstance(mem.get('tally'), dict) else {}
     identity = _identity(after, mem)
@@ -4918,7 +4945,8 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
         'month': mem.get('month'),
         'month_summary': {
             'chapter': chapter,
-            'month': mem.get('month'),
+            'month': started_month or mem.get('month'),
+            'month_end': mem.get('month'),
             'observations': len(rows),
             'duration_s': round(window, 1),
             'max_gap_s': 0.0,
@@ -4954,7 +4982,7 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
             'before': _decision_rows(rows, 30),
             'after': None,
         },
-        'plan': {'orders': (plan.get('orders') or {}),
+        'plan': {'orders': _stall_plan_orders(plan, chapter_plan),
                  'chart_plan': {'orders': chapter_plan.get('orders') or []}},
         'world': {
             'gold': mem.get('gold'),
@@ -5865,6 +5893,15 @@ def _diag_frames_line(record):
             f" {diag.get('count')}枚 (非公開・{diag.get('name_format')})")
 
 
+def _month_span(month):
+    # '16-4', or '16-3 → 16-4' when the stall spans a month change.
+    start = month.get('month')
+    end = month.get('month_end')
+    if isinstance(end, str) and end and end != start:
+        return str(start) + ' → ' + end
+    return str(start)
+
+
 def render(record):
     """Deterministic Markdown for one incident."""
     if not isinstance(record, dict):
@@ -5904,7 +5941,7 @@ def render(record):
         f"- 判定: **{kind}** (confidence: {BT}{confidence}{BT})",
         f"- シグネチャ: {labels_text}",
         f"- ラン: {BT}{identity.get('runtime_id')}{BT} / generation {BT}{identity.get('generation')}{BT} / {BT}{(record.get('evidence') or {}).get('bot_version')}{BT}",
-        f"- 月: ch{month.get('chapter')} {month.get('month')}（観測 {month.get('observations')}回 / {round(float(month.get('duration_s') or 0), 1)}秒 / max gap {round(float(month.get('max_gap_s') or 0), 1)}秒）",
+        f"- 月: ch{month.get('chapter')} {_month_span(month)}（観測 {month.get('observations')}回 / {round(float(month.get('duration_s') or 0), 1)}秒 / max gap {round(float(month.get('max_gap_s') or 0), 1)}秒）",
         f"- 判定理由: {', '.join(record.get('confidence_reasons') or []) or 'なし'}",
     ]
     if not camp:

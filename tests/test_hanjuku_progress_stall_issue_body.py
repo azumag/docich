@@ -39,3 +39,30 @@ def test_the_stall_incident_renders_a_real_month_and_stall(tmp_path):
 def test_the_stall_incident_is_fileable():
     record = {'kind': 'progress_stall', 'auto_file': True, 'chapter': 7}
     assert record['auto_file'] is True and record['kind'] == 'progress_stall'
+
+
+def test_a_pending_order_without_a_status_stays_in_the_plan_table(tmp_path):
+    """#5906 review: the adopted step must show even before it has a status."""
+    runtime = _runtime(tmp_path)
+    mem = {'chapter': 7, 'month': '16-4', 'gold': 1,
+           'plan': {'orders': {'7-A1': 'superseded'},
+                    'chart_plan': {'orders': [{'step': '7-B1', 'purpose': 'attack'}]}}}
+    after = {'bot_version': 'v-test', 'phase': 'field',
+             'identity': dict(IDENTITY)}
+    record = audit._progress_stall_incident(
+        runtime, mem, after, [7, 3, '7-B1'], 1800.0, 1000.0, None, 'field')
+    text = audit.render(record)
+    assert '| `7-B1` | pending | attack |' in text
+    assert text.index('`7-B1`') < text.index('`7-A1`')
+
+
+def test_a_stall_across_a_month_change_shows_the_span(tmp_path):
+    runtime = _runtime(tmp_path)
+    mem = {'chapter': 7, 'month': '16-5', 'gold': 1, 'plan': {'orders': {}}}
+    after = {'bot_version': 'v-test', 'phase': 'field',
+             'identity': dict(IDENTITY)}
+    record = audit._progress_stall_incident(
+        runtime, mem, after, [7, 3, None], 1800.0, 1000.0, None, 'field',
+        started_month='16-4')
+    text = audit.render(record)
+    assert 'ch7 16-4 → 16-5' in text
