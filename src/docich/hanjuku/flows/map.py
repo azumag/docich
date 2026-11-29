@@ -2154,9 +2154,11 @@ GENERAL_JUMP_BUDGET_TTL = 3600
 GENERAL_JUMP_BUDGET_STEPS = 8
 # The per-sortie trip rows are rebuilt when the month advances, but the start
 # order must survive that rebuild: otherwise the first overdue march in the
-# roster takes every 600-tick slot again. Keep one bounded integer tick per
-# chart step; no general name is stored or reported.
-GENERAL_JUMP_LAST_START_STEPS = 16
+# roster takes every 600-tick slot again. Keep one integer tick per live chart
+# step; no general name is stored or reported. The table is not capped below
+# the live sortie count: dropping a still-live step made it look untried and
+# put it back at the front, so 17+ overdue marches oscillated and the rest
+# never got a turn (F1).
 
 
 def _global_roster_text(screen):
@@ -2301,8 +2303,10 @@ def _general_jump_last_starts(mem):
     a static roster order the first overdue march returned to the candidate
     list after its 200-tick skip and took every 600-tick slot again, so the
     other starved marches never got a turn. Keys are chart steps (never a
-    general name), values are plain ticks, and the table is bounded so a
-    long chapter cannot grow it without limit.
+    general name), values are plain ticks. The table is bounded by the live
+    sorties: an entry whose sortie is gone is dropped, but a live one is kept
+    even past the old fixed cap (F1: dropping a live step made it look
+    untried, so it jumped the queue again and 17+ marches oscillated).
     """
     table = mem.get('general_jump_last_starts')
     if not isinstance(table, dict):
@@ -2313,10 +2317,6 @@ def _general_jump_last_starts(mem):
         if (isinstance(step, str) and isinstance(live.get(step), dict)
                 and type(seen) is int and seen >= 0):
             cleaned[step] = seen
-    if len(cleaned) > GENERAL_JUMP_LAST_START_STEPS:
-        newest = sorted(cleaned.items(), key=lambda item: item[1],
-                        reverse=True)
-        cleaned = dict(newest[:GENERAL_JUMP_LAST_START_STEPS])
     mem['general_jump_last_starts'] = cleaned
     return cleaned
 

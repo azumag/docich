@@ -47,3 +47,19 @@ python3 -m pytest -q tests/test_hanjuku_repetition.py tests/test_hanjuku_repetit
 新規テストは、周期検知・継続時間・4周条件・滞在回数の違い・進展・入力記録なし・観測欠落・pause・時計巻戻り・履歴上限・不正証拠・別lease・旧静止判定・保存成功/失敗・保存の冪等性・cleanup後のセーブ保持を対象にする。既存CIの`tests/`全探索で実行する。
 
 実装時のローカル検証: 周期検知の単体42件は成功。観測・JSON保存・終端再検証を含む12件は周辺依存を代替したローカルハーネスで成功。合計54件。このハーネスの成功を実アダプターや実ROMでの成功とは扱わない。実アダプターを使う新規3件、既存停滞関連、全体CIは正規リポジトリ環境で別途確認する。
+
+## 30分間 進捗なし Issue（owner 依頼 2026-11-29 / #5884）
+
+画面が変わらない停滞（screen_stalled_60s）とは別に、**進捗が前へ進まない**状態を監視する。
+
+- 進捗キー: [chapter, 占領城数 (len(captured)), chart_step]
+- 月の経過・所持金・戦闘の開始や敗北ではリセットしない（内政ループ・同じ城への特攻敗北ループを検知するため）
+- **実プレイ時間のみ**加算する（playing かつ gameplay_seen）。タイトル・停止中・他コーナーは数えない
+- 状態は runtime 配下の hanjuku_progress_stall.json に保存し、**ラン再起動を跨いで累積**する
+  （5分ごとに再起動しても30分無進捗を検知できる）
+- 30分（PROGRESS_STALL_ALERT_SECONDS = 1800）で fault_issue.note_fault(kind='progress_stall') を呼び、
+  既存の起票経路（month_audit.spawn_issue_filer）で Issue を作る
+- 署名は progress_stalled_30m:ch{chapter}、threshold=1、cooldown は 3600 秒
+  （COMMENT_COOLDOWN_BY_KIND['progress_stall']）
+- 1観測あたりの加算は最大 300 秒（PROGRESS_STALL_MAX_SAMPLE_GAP）。それ以上空いた観測は実プレイとみなさない
+- 画面停滞の検知（screen_stalled_60s）と本件は別軸であり、両方を残す

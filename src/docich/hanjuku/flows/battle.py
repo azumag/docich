@@ -2242,6 +2242,11 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                                                 or mem.get('egg_battle')),
                              'egg_selected': int(cur.get('egg_selected') or 0),
                              'egg_summon_seen': bool(cur.get('egg_summon_seen')),
+                             # owner (F2): 白行の実測。台帳由来の
+                             # own_egg_positive_observed だけでは「使える卵を
+                             # 見た」証拠にならないため、監査が両者を区別
+                             # できるよう実測フラグを残す。
+                             'egg_white_seen': bool(cur.get('egg_white_seen')),
                              # owner 2026-11-26: 携行した切り札を一度も開かずに
                              # 負けた戦闘は、選択履歴が空なので監査の残存札
                              # 判定に掛からなかった。携行の実測（計画・確定キット）

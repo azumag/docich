@@ -15,6 +15,7 @@ import pytest
 from docich.hanjuku import month_audit as audit
 from docich.hanjuku.flows import battle as B
 from docich.hanjuku.flows import battle_menus as BM
+from docich.hanjuku.os_layer.screen import Battle
 from docich.hanjuku_screen import Screen
 
 IDENTITY = {'game': 'hanjuku-hero', 'runtime_id': 'g1-eggcase',
@@ -59,7 +60,23 @@ def observation(mem, *, tick=500):
             'bot_version': 'synthetic-v1'}
 
 
-def run_battle(runtime, mem, *, now=1000):
+def read_panel(mem):
+    """通常戦の戦闘パネルを1回読む（白行は読まない）。"""
+    battle = mem['battle']
+    screen = Screen(lines=[], hand=None, text='', battle=Battle(
+        enemy=battle['enemy'], enemy_hp=battle['enemy_hp'],
+        ally=battle['ally'], ally_hp=30))
+    B.battle_step(screen, mem)
+    mem['battle']['ally_hp'] = 0
+
+
+def run_battle(runtime, mem, *, now=1000, panel=False):
+    if panel:
+        # 実経路の再現: 戦闘パネルを読むと台帳由来の own_egg_positive_observed
+        # が立つ。ここでは白行は一度も読まない（egg_white_seen は False）。
+        read_panel(mem)
+    # パネル読込は away を 0 に戻すので、戦闘終了の2連続観測まで進める。
+    B.battle_end(mem, 'map')
     B.battle_end(mem, 'map')
     after = observation(mem, tick=500)
     before = audit.capture(observation(memory(), tick=499))
@@ -334,13 +351,19 @@ def test_t15_disabled_or_empty_egg_row_is_not_white_and_other_owners_stay_separa
     assert mem['battle']['egg_melee_only'] is True
 
 
-def test_t16_ledger_only_egg_plus_unconfirmed_card_stays_medium(runtime_dir):
-    # 台帳の正数は戦闘時点の残数ではない。実測の白行が無いまま未確認札も
-    # 残っている敗北を high で起票しない (F2)。
+def test_t16_panel_read_ledger_only_egg_plus_unconfirmed_card_stays_medium(
+        runtime_dir):
+    # F2 の実経路: 通常戦で戦闘パネルを読むと、台帳の正数から
+    # own_egg_positive_observed が立ち、battle_end では
+    # egg_available_unused=True になる。白行は一度も読んでいないため、
+    # 未確認札が残る敗北を high で起票しない。
     mem = memory(egg_white_seen=False, egg_selected=0, egg_battle=False,
                  cards_selected=['ブラッキー'], cards_used=[],
                  cards_unclassified=['ブラッキー'])
     mem['egg_uses'] = {'キッシュ': 3}
+    read_panel(mem)
+    # パネル読込相当で台帳由来の実測フラグが立ったことを確認する。
+    assert mem['battle']['own_egg_positive_observed'] is True
     incidents = run_battle(runtime_dir, mem)
     assert len(incidents) == 1
     incident = incidents[0]
@@ -348,7 +371,31 @@ def test_t16_ledger_only_egg_plus_unconfirmed_card_stays_medium(runtime_dir):
     assert incident['confidence_reasons'] == ['cards_unconfirmed_signature']
     event = incident['battle_event']
     assert event['resources'] == ['egg', 'card']
-    assert event['egg_ledger_only'] is True
+    # 台帳のみの正数ではない（own_egg_positive_observed 由来）が、白行の
+    # 実測が無いので high の根拠にはしない。
+    assert event['egg_ledger_only'] is False
+    assert event['egg_available_unused'] is True
+    assert event['egg_white_seen'] is False
+
+
+def test_t18_panel_read_white_row_plus_unconfirmed_card_stays_high(runtime_dir):
+    # F2 の対照: 同じ実経路でも白行を実測していれば、卵は独立した証拠に
+    # なり、未確認札が残っていても high のまま。
+    mem = memory(egg_white_seen=False, egg_selected=0, egg_battle=False,
+                 cards_selected=['ブラッキー'], cards_used=[],
+                 cards_unclassified=['ブラッキー'])
+    mem['egg_uses'] = {'キッシュ': 3}
+    BM.egg_battle_step(_egg_battle_screen(), mem)
+    assert mem['battle']['egg_white_seen'] is True
+    incidents = run_battle(runtime_dir, mem, panel=True)
+    assert len(incidents) == 1
+    incident = incidents[0]
+    assert incident['confidence'] == 'high'
+    assert incident['confidence_reasons'] == [
+        'cards_unconfirmed_signature_card_only']
+    event = incident['battle_event']
+    assert event['resources'] == ['egg', 'card']
+    assert event['egg_white_seen'] is True
 
 
 def test_t17_summon_battle_ledger_only_positive_without_white_row_is_not_a_loss(
