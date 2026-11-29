@@ -335,11 +335,14 @@ PRIMARY_SIGNALS = (
     ('plan_starved', ('plan_all_settled', 'no_orders')),
     ('departure_failure', ('order_start_without_launch', 'launch_confirmation_missing',
                            'departure_cancelled')),
+    # owner 2026-11-29 (#5872): 「合法出撃源が無い」ことが確定できる月は、
+    # 月次処理の占有より no_source を primary にする。monthly_scan_hold は
+    # 月次処理の決定が1件でもあれば立ち、真因を隠して同型タイトルを量産していた。
+    ('no_source', ('no_source',)),
     ('monthly_scan', ('monthly_scan_hold', 'monthly_scan_yield')),
     ('camp_recall', ('camp_recall_loop',)),
     ('battle', ('battle_grind',)),
     ('unread', ('unread_hold',)),
-    ('no_source', ('no_source',)),
     ('stuck_march', ('stuck_march',)),
     ('ledger_unknown', ('ledger_unknown',)),
 )
