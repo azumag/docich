@@ -10,8 +10,10 @@ hold so an A that never moved the list is still counted as an unconfirmed
 visit.
 """
 from docich import hanjuku_policy as policy
+from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import deploy
 from docich.hanjuku.flows import sortie_retry_guard
+from docich.hanjuku_screen import Screen
 from docich.hanjuku.state.regions import plan as _plan_region
 from docich.hanjuku.state.regions import world as _world
 from docich.hanjuku.strategy import orders as orders_module
@@ -227,3 +229,75 @@ def test_the_strike_table_is_capped_and_chapter_scoped():
 
     _reset_chapter_scope(mem)
     assert 'general_select_strikes' not in mem
+
+
+def _unclassified_confirm_memory():
+    """A boss order whose card/confirm screen is held as unclassified.
+
+    No cached ``sortie_general`` means the boss confirm has no actor proof and
+    ``_hold_deploy`` keeps holding the same screen, so the deploy hold budget
+    is the only bound that fires.
+    """
+    mem, order = _off_chart_memory('A:x:Mabc')
+    order.update(target='ボス', general='ゼウス', cards=[], after=None)
+    mem['captured'] = [c for c in chart.castles(6) if c != 'ボス']
+    _rearm(mem, order['step'])
+    return mem, order
+
+
+def _abandon_unclassified_confirm(mem, order):
+    """Observe the same unreadable confirm until ``sortie_hold_abandoned``."""
+    screen = Screen(lines=[], text='', kind='sortie_confirm', hand=None)
+    for _ in range(deploy.DEPLOY_HOLD_LIMIT + 1):
+        mem['tick'] += 1
+        policy.deploy_step(screen, mem)
+
+
+def test_an_abandoned_confirm_hold_keeps_escalating_its_strike():
+    mem, order = _unclassified_confirm_memory()
+    # The list visit creates the selection watch; the first confirm screen is
+    # the proven list -> cards crossing and sets ``cards_seen``.
+    mem['tick'] += 1
+    policy.deploy_step(general_list(LIST, row=1), mem)
+    mem['tick'] += 1
+    policy.deploy_step(Screen(lines=[], text='', kind='sortie_confirm', hand=None), mem)
+    key = deploy._general_select_key(order, mem)
+    assert mem['general_select_watch'][key]['cards_seen'] is True
+
+    _abandon_unclassified_confirm(mem, order)
+    assert mem['general_select_strikes'][key]['count'] == 1
+    assert [r['decision'] for r in mem['_records']].count('sortie_hold_abandoned') == 1
+
+    # Re-issued with the same logical identity while the confirm screen stays
+    # on screen: the next abandon must not reset the count to one again.
+    _rearm(mem, order['step'])
+    _abandon_unclassified_confirm(mem, order)
+    entry = mem['general_select_strikes'][key]
+    assert entry['count'] == 2
+    assert [r['decision'] for r in mem['_records']].count('sortie_hold_abandoned') == 2
+
+    # Two strikes arm the 600-tick wait: the next re-issue stays gated until
+    # the schedule ends.
+    _rearm(mem, order['step'])
+    mem['tick'] = entry['tick'] + 599
+    assert orders_module._ready(order, mem) is False
+    mem['tick'] = entry['tick'] + 600
+    assert orders_module._ready(order, mem) is True
+
+
+def test_a_regressed_clock_cannot_extend_the_backoff():
+    mem, order = _off_chart_memory('A:x:Mabc')
+    key = deploy._general_select_key(order, mem)
+    # A restored/regressed clock leaves the strike row in the future; the wait
+    # must read as over instead of restarting the full capped schedule.
+    mem['general_select_strikes'] = {key: {'count': 4, 'tick': 10000,
+                                           'chapter': 6}}
+    mem['tick'] = 0
+    assert deploy._general_select_backoff(order, mem) == (4, 2400, 0)
+    assert deploy._general_select_backoff_active(order, mem) is False
+    # A missing tick is the same "no forward clock" case.
+    mem.pop('tick')
+    assert deploy._general_select_backoff(order, mem) == (4, 2400, 0)
+    # The remaining wait never exceeds the cap.
+    mem['tick'] = 10000 + (deploy.GENERAL_SELECT_BACKOFF_MAX_TICKS - 1)
+    assert deploy._general_select_backoff(order, mem) == (4, 2400, 1)

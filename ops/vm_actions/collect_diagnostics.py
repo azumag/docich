@@ -160,6 +160,18 @@ from docich.stream_identity import is_docich_runner_args as _is_docich_stream_ru
 from docich.semantic_decision.diagnostics import describe as _describe_semantic_decision  # noqa: E402
 from docich.hanjuku.state.regions import plan as _plan_region  # noqa: E402
 
+# The selection backoff schedule is owned by the bot; the collector only
+# projects it. Import it so the two cannot drift, and fall back to the reviewed
+# numbers for an older/incomplete deployed checkout.
+try:  # pragma: no cover - the import path is exercised through the tests
+    from docich.hanjuku.flows.deploy import (
+        GENERAL_SELECT_BACKOFF_MAX_TICKS as _BOT_SELECT_BACKOFF_MAX_TICKS,
+        GENERAL_SELECT_BACKOFF_TICKS as _BOT_SELECT_BACKOFF_TICKS,
+    )
+except Exception:  # pragma: no cover - older deployed bots lack the constants
+    _BOT_SELECT_BACKOFF_TICKS = {2: 600, 3: 1200}
+    _BOT_SELECT_BACKOFF_MAX_TICKS = 2400
+
 import importlib.util as _importlib_util  # noqa: E402
 
 
@@ -14275,9 +14287,10 @@ HANJUKU_JUMP_TRIPS_PER_SORTIE = 3
 # the projection keeps the same bound instead of widening the private state.
 HANJUKU_GENERAL_SELECT_STRIKE_KEYS = 16
 HANJUKU_GENERAL_SELECT_STRIKE_LIMIT = 64
-HANJUKU_GENERAL_SELECT_BACKOFF_2 = 600
-HANJUKU_GENERAL_SELECT_BACKOFF_3 = 1200
-HANJUKU_GENERAL_SELECT_BACKOFF_MAX = 2400
+# Mirrors the bot's ``GENERAL_SELECT_BACKOFF_*`` schedule (flows/deploy.py).
+HANJUKU_GENERAL_SELECT_BACKOFF_2 = _BOT_SELECT_BACKOFF_TICKS[2]
+HANJUKU_GENERAL_SELECT_BACKOFF_3 = _BOT_SELECT_BACKOFF_TICKS[3]
+HANJUKU_GENERAL_SELECT_BACKOFF_MAX = _BOT_SELECT_BACKOFF_MAX_TICKS
 
 
 def _hanjuku_policy_int(value, maximum=1_000_000):
@@ -14321,6 +14334,8 @@ def _compact_hanjuku_general_select_strikes(mem):
         peak = max(peak, min(count, HANJUKU_GENERAL_SELECT_STRIKE_LIMIT))
         wait = _hanjuku_general_select_backoff_ticks(count)
         since = row.get('tick')
+        # Same rule as the bot: a negative elapsed (clock restore or a lost
+        # tick) is not an active wait, and a row at/after its wait is over.
         if (wait and type(tick) is int and type(since) is int
                 and 0 <= tick - since < wait):
             active += 1

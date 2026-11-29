@@ -1066,6 +1066,7 @@ def _new_general_select_entry(step, chapter, tick):
     return {'step': step, 'chapter': chapter, 'obs': 0, 'confirm_miss': 0,
             'target_switches': 0, 'direction_flips': 0, 'unconfirmed_visits': 0,
             'a_streak': 0, 'last_action': None, 'visit_sent_a': False,
+            'cards_seen': False,
             'last_target': None, 'last_cursor': None, 'last_cursor_y': None,
             'last_dir': None, 'roster_size': None, 'target_slot': None,
             'first_tick': tick, 'last_tick': tick, 'state': 'watching',
@@ -1159,8 +1160,10 @@ def _general_select_backoff(order, mem):
     """(strikes, wait_ticks, remaining_ticks) for this logical sortie.
 
     ``remaining_ticks`` is > 0 while the selection must not be retried. It is
-    measured from the last strike, and the wait is capped, so an order never
-    stops forever.
+    measured from the last strike and the wait is capped, so an order never
+    stops forever. A clock that went backwards (a restore or a lost tick) is
+    treated as the wait being over instead of restarting it, so the wait can
+    never exceed the schedule.
     """
     key = _general_select_key(order, mem)
     table = mem.get('general_select_strikes')
@@ -1174,7 +1177,12 @@ def _general_select_backoff(order, mem):
     last = entry.get('tick')
     elapsed = (_general_select_int(mem.get('tick')) - last
                if type(last) is int else wait)
-    # A restored/regressed clock cannot extend the wait past its cap.
+    if elapsed < 0:
+        # A restored/regressed clock (or a lost tick) is read as "the wait is
+        # over" instead of restarting it: the wait can never grow past the
+        # capped schedule and a backward clock does not hold the order longer
+        # than a forward one would.
+        return count, wait, 0
     return count, wait, min(wait, max(0, wait - elapsed))
 
 
@@ -1320,6 +1328,11 @@ def _general_select_budget(screen, mem, order):
                              last_action=None, visit_sent_a=False,
                              last_target=None, last_cursor=None,
                              last_cursor_y=None, last_dir=None)
+    # A list observation is a fresh look at the list: the next card/confirm
+    # screen really is the transition off it. Card/confirm holds that repeat
+    # without coming back through the list must not re-arm the clear (see
+    # ``_note_general_select_transition``).
+    entry['cards_seen'] = False
     cur = _selection_cursor(screen)
     cur_name = cur[2] if cur and cur[2] else None
     # The walked roster keeps names the window no longer shows; comparing its
@@ -1442,6 +1455,7 @@ def _note_general_select(screen, mem, order, action, *, target=None, move=None):
             entry['last_cursor_y'] = cur_y
     entry['last_action'] = action
     entry['last_tick'] = tick
+    entry['cards_seen'] = False
 
 
 def _close_general_select_visit(mem, order):
@@ -1467,7 +1481,9 @@ def _mark_general_select_hold(mem, order):
 
     The cross-visit counter only counts stays that ended on an unmatched A.
     Recording the hold keeps a finite wait (a companion hold, an unreadable
-    frame) from being mistaken for one.
+    frame) counted as a hold rather than as an A miss. ``visit_sent_a`` is
+    deliberately left set: an A sent before the hold still means the next
+    visit counts against ``unconfirmed_visits`` if the list never moved.
     """
     watch = mem.get('general_select_watch')
     if not isinstance(watch, dict):
@@ -1485,20 +1501,25 @@ def _note_general_select_transition(mem, order):
     to the same order's list (a battle detour, a re-entered menu) made the next
     observation count as a confirm miss or target switch, so two normal returns
     alone could exhaust the selection budget (M3, v1624 review).
+
+    Only the list -> cards crossing is a selection success, so only that
+    crossing clears the strike count. A card/confirm screen that stays on
+    screen (an unreadable confirmation holding for many ticks) keeps its
+    strikes; clearing on every observation made the abandoned-hold strike
+    reset to one every tick and the backoff unreachable.
     """
-    # Reaching the cards is the proven end of the selection episode: the
-    # logical sortie's strike count starts over too.
-    _clear_general_select_strikes(mem, order)
     watch = mem.get('general_select_watch')
-    if not isinstance(watch, dict):
-        return
     key = _general_select_key(order, mem)
-    entry = watch.get(key) if key is not None else None
+    entry = watch.get(key) if isinstance(watch, dict) and key is not None else None
+    if isinstance(entry, dict) and entry.get('cards_seen') is not True:
+        # Reaching the cards is the proven end of the selection episode: the
+        # logical sortie's strike count starts over too.
+        _clear_general_select_strikes(mem, order)
     if not isinstance(entry, dict):
         return
     entry.update(confirm_miss=0, target_switches=0, direction_flips=0,
                  unconfirmed_visits=0, a_streak=0, last_action=None,
-                 visit_sent_a=False,
+                 visit_sent_a=False, cards_seen=True,
                  last_target=None, last_cursor=None, last_cursor_y=None,
                  last_dir=None, visit_closed=False)
 

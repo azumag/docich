@@ -5978,6 +5978,32 @@ def test_hanjuku_selection_policy_malformed_values_collapse_to_fixed_tokens():
     assert 'PRIVATE' not in json.dumps(policy) and '秘密' not in json.dumps(policy)
 
 
+def test_hanjuku_selection_backoff_schedule_matches_the_bot():
+    module = load_collector()
+    from docich.hanjuku.flows import deploy
+    for strikes in (1, 2, 3, 4, 5, 16):
+        assert (module._hanjuku_general_select_backoff_ticks(strikes)
+                == deploy._general_select_backoff_ticks(strikes))
+    # The constants the projection publishes are the bot's, not copies.
+    assert (module.HANJUKU_GENERAL_SELECT_BACKOFF_2
+            == deploy.GENERAL_SELECT_BACKOFF_TICKS[2])
+    assert (module.HANJUKU_GENERAL_SELECT_BACKOFF_3
+            == deploy.GENERAL_SELECT_BACKOFF_TICKS[3])
+    assert (module.HANJUKU_GENERAL_SELECT_BACKOFF_MAX
+            == deploy.GENERAL_SELECT_BACKOFF_MAX_TICKS)
+
+
+def test_hanjuku_selection_backoff_ignores_a_backwards_clock():
+    module = load_collector()
+    # Same rule as the bot: a future strike tick (clock restore or lost tick)
+    # is not an active wait, not a restarted full wait.
+    strikes = {'k': {'count': 4, 'tick': 10000, 'chapter': 6}}
+    assert module._compact_hanjuku_general_select_strikes(
+        {'tick': 0, 'general_select_strikes': strikes}) == (4, 0)
+    assert module._compact_hanjuku_general_select_strikes(
+        {'general_select_strikes': strikes}) == (4, 0)
+
+
 def test_hanjuku_selection_strike_and_jump_lock_fields_are_bounded():
     module = load_collector()
     mem = {
