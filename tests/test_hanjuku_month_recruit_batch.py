@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Owner 2026-11-02: with 1000G or more, a general shortage is filled in one
 monthly visit. Synthetic month-menu frames only; no live input is claimed."""
 from docich import hanjuku_policy as policy
@@ -105,7 +106,7 @@ def scan_after_payment(recruit_status):
 
 def test_no_roster_scan_between_the_rounds_of_an_active_batch():
     actions, mem = scan_after_payment(None)          # next round is 'pending', batch left > 0
-    assert actions is None and not mem.get('house')
+    assert actions is None and not _state_flow(mem).get('house')
     assert not mem.get('recruit_month_scan_attempts')
 
 
@@ -113,7 +114,7 @@ def test_a_stalled_batch_does_not_block_the_roster_scan_for_the_month():
     # A round skipped for cash leaves batch['left'] > 0; the month must still get
     # its roster count rather than none at all.
     actions, mem = scan_after_payment('skipped')
-    assert mem.get('house') and actions is not None
+    assert _state_flow(mem).get('house') and actions is not None
     assert mem['recruit_month_scan_attempts']['count'] == 1
 
 

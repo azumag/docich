@@ -6,7 +6,9 @@ priorities; the month/shop flows carry them out through the menus.
 """
 from __future__ import annotations
 from ..state import egg_memory
-from ..state.regions import world as _world, sorties as _sorties, plan as _plan_region
+from ..state.regions import (world as _world, sorties as _sorties,
+                             plan as _plan_region, flow as _flow)
+from ..state.house_phases import HousePhase
 
 from ... import hanjuku_chart as chart
 from ...hanjuku_egg_reference import general_max_hp
@@ -431,7 +433,7 @@ def _eligible_recovery_actors(mem, actors):
     from ..os_layer.roster import completed_survey
     survey = completed_survey(mem)
     if (survey is None or mem.get('recruit_payroll_pending')
-            or 'roster_started' in (mem.get('house') or {})):
+            or 'roster_started' in (_flow(mem).get('house') or {})):
         return set(actors)
     return set(actors).intersection(survey['receipt']['names'])
 
@@ -527,7 +529,7 @@ def _refresh_egg_priority(mem, shop, header):
     if not targets:
         from ..os_layer.roster import completed_survey
         if (completed_survey(mem) is not None and not mem.get('recruit_payroll_pending')
-                and 'roster_started' not in (mem.get('house') or {})
+                and 'roster_started' not in (_flow(mem).get('house') or {})
                 and shop.get('egg') not in ('opened', 'unverified')
                 and (mem.get('month_sub') or {}).get('kind') != 'egg'
                 and (shop.get('reserve', 0) or shop.get('egg_priority'))):
@@ -1094,9 +1096,9 @@ def _hero_repair_defer_reason(mem):
                         'reason': 'wounded' if known_hp and hp < maximum else 'moving',
                         'observed_tick': info['observed_tick'], 'month': info['month']}
             mem[key] = deferred
-    state = mem.get('house') or {}
+    state = _flow(mem).get('house') or {}
     if (mem.get('month_sub') or (state.get('general') == NAME and (
-            state.get('phase') not in (None, 'close')
+            state.get('phase') not in (None, HousePhase.CLOSE)
             or any(state.get(k) for k in ('purchase', 'purchased', 'returning', 'departure_pending'))))):
         return None
     return deferred['reason'] if deferred is not None else None

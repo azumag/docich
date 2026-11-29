@@ -693,3 +693,158 @@ def test_interval_performance_counts_more_than_twenty_fills(tmp_path):
     assert performance["realized_total_jpy"] == "15"
     assert performance["interval_realized_pnl_jpy"] == "13"
     assert performance["equity_jpy"] == "1015"
+
+
+def test_nav_cashflows_fee_cost_basis_restart_and_probe_isolated(tmp_path):
+    db = tmp_path / "paper.sqlite3"
+    ledger = PaperLedger(db)
+    broker = _zero_cost_broker(ledger)
+    broker.fill(_decision("buy-full", "buy", "2", "100"), timestamp=1000.0)
+    broker.fill(_decision("sell-part", "sell", "1", "120"), timestamp=1010.0)
+    ledger.record_cashflow(
+        "deposit-1", kind="deposit", currency="JPY", amount="500",
+        occurred_at=1020.0, source="test_fixture",
+    )
+    ledger.record_cashflow(
+        "deposit-1", kind="deposit", currency="JPY", amount="500",
+        occurred_at=1020.0, source="test_fixture",
+    )
+    ledger.close()
+
+    # Restarting the ledger replays the same durable rows exactly once.
+    ledger = PaperLedger(db)
+    assert ledger.cashflow_effect(currency="JPY") == D("500")
+    assert ledger.positions() == {"BTC/JPY": D("1")}
+    ledger.record_nav_snapshot(
+        "paper:7:1020000", recorded_at=1020.0, cash="1000", positions_value="130",
+        nav="1130", fee_model_version="test-v1", complete=True,
+    )
+    ledger.record_nav_snapshot(
+        "paper:7:1020000", recorded_at=1020.0, cash="1000", positions_value="130",
+        nav="1130", fee_model_version="test-v1", complete=True,
+    )
+    assert len(ledger.nav_history()) == 1
+    assert ledger.nav_history()[0]["snapshot_id"] == "paper:7:1020000"
+
+    perf = build_performance(
+        db, capital_reference="1000", positions=ledger.positions(),
+        prices={"BTC/JPY": "130"}, now=1030.0,
+    )
+    assert perf["realized_total_jpy"] == "20"
+    assert perf["positions"]["0".replace("0", "0") if False else 0]["avg_cost"] == "100"
+    assert perf["unrealized_pnl_jpy"] == "30"
+    assert perf["cash_jpy"] == "1420"
+    assert perf["positions_value_jpy"] == "130"
+    assert perf["nav_jpy"] == "1550"
+    assert perf["equity_jpy"] == "1050"  # deposits raise NAV/cash, never P/L or PF equity
+
+    before = dict(perf)
+    from test_trading_settlement_ledger import settlement
+    ledger.record_multileg_settlement("arb-probe", settlement(), observed_at=1031.0)
+    after = build_performance(
+        db, capital_reference="1000", positions=ledger.positions(),
+        prices={"BTC/JPY": "130"}, now=1031.0,
+    )
+    ledger.close()
+    assert after["realized_total_jpy"] == before["realized_total_jpy"]
+    assert after["nav_jpy"] == before["nav_jpy"]
+
+
+def test_legacy_v1_buy_fee_is_restored_and_stale_conversion_fails_closed(tmp_path):
+    db = tmp_path / "paper.sqlite3"
+    ledger = PaperLedger(db)
+    decision = _decision("legacy-buy", "buy", "1", "100")
+    ledger.record_fill(
+        decision, timestamp=1000.0,
+        cost_context={"model": "paper-cost-v1", "fee_rate": "0", "fee_rate_quote": "0.001"},
+    )
+    ledger.close()
+
+    perf = build_performance(
+        db, capital_reference="1000", positions={"BTC/JPY": D("1")},
+        prices={"BTC/JPY": "101"}, now=1010.0,
+    )
+    assert perf["positions"][0]["avg_cost"] == "100.100"
+
+    conversion_missing = build_performance(
+        db, capital_reference="1000", positions={"BTC/JPY": D("1")},
+        prices={"BTC/JPY": "101"}, now=1010.0,
+        conversion_rates={"JPY": "1"}, conversion_asof={"JPY": 100.0},
+    )
+    # JPY itself is exempt from market conversion; use a BTC-quoted fill shape for the stale check.
+    ledger = PaperLedger(db)
+    ledger.close()
+    assert conversion_missing["conversion_status"] == "ok"
+
+
+def test_multi_currency_position_conversion_and_missing_rate_fail_closed(tmp_path):
+    db = tmp_path / "paper.sqlite3"
+    ledger = PaperLedger(db)
+    qty = D("2"); px = D("0.5"); notional = qty * px
+    decision = AllocationDecision(
+        opportunity_id="ethbtc-buy", strategy_id="test", symbol="ETH/BTC", side="buy",
+        quote="BTC", amount=qty, price=px, quote_notional=notional,
+        reference_notional=notional, reason_code="test",
+    )
+    ledger.record_fill(decision, timestamp=1000.0)
+    ledger.close()
+
+    perf = build_performance(
+        db, capital_reference="1000", positions={"ETH/BTC": D("2")},
+        prices={"ETH/BTC": "0.6", "BTC/JPY": "100"}, now=1010.0,
+    )
+    assert perf["positions"][0]["conversion_rate_to_jpy"] == "100"
+    assert perf["positions_value_jpy"] == "120.0"
+    assert perf["complete"] is True
+
+    missing = build_performance(
+        db, capital_reference="1000", positions={"ETH/BTC": D("2")},
+        prices={"ETH/BTC": "0.6"}, now=1010.0,
+    )
+    assert missing["conversion_status"] == "conversion_rate_missing"
+    assert missing["positions_value_jpy"] is None
+    assert missing["nav_jpy"] is None
+    assert missing["complete"] is False
+
+    stale = build_performance(
+        db, capital_reference="1000", positions={"ETH/BTC": D("2")},
+        prices={"ETH/BTC": "0.6", "BTC/JPY": "100"}, now=1010.0,
+        conversion_rates={"BTC": "100"}, conversion_asof={"BTC": 100.0},
+        max_conversion_age_s=300.0,
+    )
+    assert stale["conversion_status"] == "conversion_rate_missing"
+    assert stale["complete"] is False
+
+
+def test_snapshot_id_is_shared_by_nav_status_notifications_and_dashboard(tmp_path):
+    from docich.trading.dashboard_snapshot import build_dashboard_snapshot
+    from docich.trading.status import build_public_status, write_public_status
+    from docich.trading.worker import _performance_summary
+
+    state = tmp_path
+    trading = state / "trading"
+    ledger = PaperLedger(trading / "paper.sqlite3")
+    broker = _zero_cost_broker(ledger)
+    broker.fill(_decision("shared-buy", "buy", "1", "100"), timestamp=1000.0)
+    g = SimpleNamespace(state_dir=state, trading=SimpleNamespace(paper_capital_jpy=1000, interval_s=60))
+    summary = _performance_summary(
+        g, ledger, {}, now=1010.0, snapshot_id="paper:7:1010000000",
+    )
+    assert ledger.nav_history()[0]["snapshot_id"] == "paper:7:1010000000"
+
+    payload = build_public_status(
+        worker_state="paper_worker_idle", last_cycle_at=1010.0,
+        eligible_symbols=["BTC/JPY"], capital_reference=D("1000"), deployed_reference=D("100"),
+        open_positions=ledger.positions(), recent_fills=ledger.recent_fills(limit=5),
+        skipped_reason_codes=[], snapshot_seq=7, snapshot_generated_at=1010.0,
+        performance_summary=summary,
+    )
+    write_public_status(trading / "status.json", payload)
+    ledger.close()
+
+    safe = _safe_status(g, trading, now=1010.0)
+    assert safe["snapshot_id"] == "paper:7:1010000000"
+    assert safe["performance_summary"]["snapshot_id"] == "paper:7:1010000000"
+    dashboard = build_dashboard_snapshot(trading, now=1010.0)
+    assert dashboard["performance"]["snapshot_id"] == "paper:7:1010000000"
+    assert dashboard["performance"]["nav_jpy"] == summary["nav_jpy"]

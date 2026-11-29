@@ -2412,7 +2412,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             if EGG_REPAIR_DISABLED:
                 _task_complete(mem, state, result='repair_disabled')
                 return []
-            if mem.get('house'):
+            if _flow(mem).get('house'):
                 return []
             source = state['statuses'][name].get('castle')
             if not source:
@@ -2425,7 +2425,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             # house castle_verify FSM reads the actual castle name and its
             # resident list (and backs out of a camp/menu mismatch) before
             # any castle_sortie / card / destination / receipt transaction.
-            mem['house'] = {
+            _flow(mem)['house'] = {
                 'phase': 'castle_verify', 'chapter': mem['chapter'],
                 'roster_month': mem.get('month'), 'age': 0, 'total': 0,
                 'seen': [], 'pending': [], 'month_scan': False,
@@ -2565,7 +2565,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         _task_complete(mem, state, result='recall_finished_or_deferred')
         return []
     if stage == 'wait_repair':
-        if mem.get('house'):
+        if _flow(mem).get('house'):
             return house.step(screen, mem, frame) or []
         _task_complete(mem, state, result='house_flow_finished')
         return []

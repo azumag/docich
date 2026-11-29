@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Same-run/month complete status surveys survive a plain field return."""
 from copy import deepcopy
 
@@ -24,7 +25,7 @@ def completed(*, broken=False, hp=85):
         'castle_income': {'アルマムーン': {'chapter': 1, 'month': '1-6', 'tick': 500, 'income': 22}},
         'house': {'phase': 'status', 'chapter': 1, 'month_scan': True,
                   'seen': [], 'pending': [], 'age': 0, 'total': 0}}
-    state = mem['house']
+    state = _state_flow(mem)['house']
     r.begin(mem, state)
     r.page(mem, house.roster(parse(roster(NAMES))))
     for name in NAMES:
@@ -55,7 +56,7 @@ def walked_large_roster(*, broken=False):
            'garrison': {'アルマムーン': list(names)},
            'house': {'phase': 'status', 'chapter': 1, 'month_scan': True,
                      'seen': [], 'pending': [], 'age': 0, 'total': 0}}
-    state = mem['house']
+    state = _state_flow(mem)['house']
     r.begin(mem, state)
     for index, name in enumerate(names):
         r.page(mem, names[:8] if index < 8 else names[4:])
@@ -83,8 +84,8 @@ def test_large_nonwrapping_roster_does_not_repeat_the_status_walk():
 def test_known_broken_general_in_partial_membership_skips_a_second_full_status_walk():
     mem = walked_large_roster(broken=True)
     assert house.step(MAP, mem, None) == []
-    assert mem['house']['phase'] == 'find_castle'
-    assert mem['house']['general'] == 'ゼウス'
+    assert _state_flow(mem)['house']['phase'] == 'find_castle'
+    assert _state_flow(mem)['house']['general'] == 'ゼウス'
     assert mem['recruit_roster']['complete'] is False
 
 
@@ -92,8 +93,8 @@ def test_changed_general_in_a_large_roster_is_the_only_status_target():
     mem = walked_large_roster()
     r.dirty_status(mem, ['ゼウス'], fields=('egg',))
     assert house.step(MAP, mem, None) == [p.pad('x')]
-    assert mem['house']['status_targets'] == ['ゼウス']
-    mem['house']['phase'] = 'roster'
+    assert _state_flow(mem)['house']['status_targets'] == ['ゼウス']
+    _state_flow(mem)['house']['phase'] = 'roster'
     assert house.step(parse(roster(NAMES, 0)), mem, None) == [p.pad('down')]
     assert house.step(parse(roster(NAMES, 1)), mem, None) == [p.pad('a')]
     assert house.step(parse(status('ゼウス', egg='エラベルエッグ1')), mem, None) == [p.pad('b')]
@@ -133,9 +134,9 @@ def test_partial_status_walk_never_survives_an_invalidated_scope_or_membership(c
 def test_known_broken_egg_goes_directly_to_the_existing_repair_guards():
     mem = completed(broken=True)
     assert house.step(MAP, mem, None) == []
-    assert mem['house']['from_survey'] is True
-    assert mem['house']['phase'] == 'find_castle'
-    assert mem['house']['general'] == 'ゼウス'
+    assert _state_flow(mem)['house']['from_survey'] is True
+    assert _state_flow(mem)['house']['phase'] == 'find_castle'
+    assert _state_flow(mem)['house']['general'] == 'ゼウス'
     assert mem['recruit_field_scan_attempts']['count'] == 1
 
 
@@ -143,9 +144,9 @@ def test_only_missing_castle_income_is_read_without_a_new_roster_walk():
     mem = completed()
     mem['castle_income'].clear()
     assert house.step(MAP, mem, None) == []
-    assert mem['house']['phase'] == 'income_next'
-    assert mem['house']['income_castles'] == ['アルマムーン']
-    assert 'roster_started' not in mem['house']
+    assert _state_flow(mem)['house']['phase'] == 'income_next'
+    assert _state_flow(mem)['house']['income_castles'] == ['アルマムーン']
+    assert 'roster_started' not in _state_flow(mem)['house']
 
 
 def test_complete_names_and_fixed_wages_survive_400_ticks_but_live_hp_is_not_a_permission():
@@ -298,13 +299,13 @@ def test_only_the_dirty_general_is_opened_on_the_status_list():
     mem = completed()
     r.dirty_status(mem, ['ゼウス'], fields=('egg',))
     assert house.step(MAP, mem, None) == [p.pad('x')]
-    mem['house']['phase'] = 'roster'
+    _state_flow(mem)['house']['phase'] = 'roster'
     assert house.step(parse(roster(NAMES, 0)), mem, None) == [p.pad('down')]
     assert house.step(parse(roster(NAMES, 1)), mem, None) == [p.pad('a')]
-    assert mem['house']['selected'] == 'ゼウス'
+    assert _state_flow(mem)['house']['selected'] == 'ゼウス'
     assert house.step(parse(status('ゼウス', egg='エラベルエッグ1')), mem, None) == [p.pad('b')]
     assert mem['roster_survey']['dirty'] == {}
-    assert mem['house']['seen'] == ['ゼウス']
+    assert _state_flow(mem)['house']['seen'] == ['ゼウス']
     assert mem['egg_uses']['ゼウス'] == 1
 
 
@@ -366,7 +367,7 @@ def test_hp_defeat_without_a_survey_entry_still_invalidates_membership():
 def test_a_defeated_general_still_listed_stays_in_the_survey():
     mem = completed()
     _defeat(mem)
-    mem['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
+    _state_flow(mem)['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
                     'age': 0, 'total': 0, 'seen': [], 'pending': [], 'from_survey': True,
                     'status_targets': ['ゼウス']}
     page = parse(roster(NAMES))
@@ -379,12 +380,12 @@ def test_a_defeated_general_missing_from_the_whole_list_leaves_only_that_name():
     mem = completed()
     survey_names = list(mem['roster_survey']['receipt']['names'])
     _defeat(mem)
-    mem['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
+    _state_flow(mem)['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
                     'age': 0, 'total': 0, 'seen': [], 'pending': [], 'from_survey': True,
                     'status_targets': ['ゼウス']}
     page = parse(roster(['どうし']))
     assert house.step(page, mem, None) == []
-    assert mem['house']['status_targets'] == []
+    assert _state_flow(mem)['house']['status_targets'] == []
     assert any(rec['decision'] == 'house_roster_defeated_gone' for rec in mem['_records'])
     survey = r.completed_survey(mem)
     assert survey is not None and survey['receipt']['names'] == ['どうし']
@@ -396,7 +397,7 @@ def test_a_defeated_general_missing_from_the_whole_list_leaves_only_that_name():
 def test_an_undefeated_target_is_never_dropped_from_the_survey():
     mem = completed()
     r.dirty_status(mem, ['ゼウス'])
-    mem['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
+    _state_flow(mem)['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
                     'age': 0, 'total': 0, 'seen': [], 'pending': [], 'from_survey': True,
                     'status_targets': ['ゼウス']}
     assert house.step(parse(roster(['どうし'])), mem, None) == [p.pad('down')]
@@ -406,7 +407,7 @@ def test_an_undefeated_target_is_never_dropped_from_the_survey():
 def test_a_walk_not_started_at_the_top_cannot_prove_a_defeated_general_gone():
     mem = completed()
     _defeat(mem)
-    mem['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
+    _state_flow(mem)['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
                     'age': 0, 'total': 0, 'seen': [], 'pending': [], 'from_survey': True,
                     'status_targets': ['ゼウス'], 'walk_names': ['どうし'], 'walk_from_top': False}
     assert house.step(parse(roster(['どうし'])), mem, None) == [p.pad('down')]
@@ -416,7 +417,7 @@ def test_a_walk_not_started_at_the_top_cannot_prove_a_defeated_general_gone():
 def test_a_target_passed_on_the_way_down_is_reached_going_up():
     mem = completed()
     r.dirty_status(mem, ['ゼウス'])
-    mem['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
+    _state_flow(mem)['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
                     'age': 0, 'total': 0, 'seen': [], 'pending': [], 'from_survey': True,
                     'status_targets': ['ゼウス'], 'walk_names': ['ゼウス']}
     assert house.step(parse(roster(['どうし'])), mem, None) == [p.pad('up')]
@@ -460,7 +461,7 @@ def test_recall_proposal_does_not_reread_status_until_matching_input_receipt():
 
 def test_house_return_to_map_invalidates_only_the_moving_general():
     mem = completed()
-    mem['house'] = {'phase': 'return_done', 'general': 'ゼウス',
+    _state_flow(mem)['house'] = {'phase': 'return_done', 'general': 'ゼウス',
                     'return_goal': 'アルマムーン', 'pending': [], 'seen': NAMES}
     house._repair_step(MAP, mem, None)
     assert mem['roster_survey']['dirty'] == {'ゼウス': ['hp', 'location']}
@@ -471,10 +472,10 @@ def test_unbound_old_month_marker_and_incomplete_statuses_never_create_a_snapsho
     mem.pop('roster_survey')
     mem['roster_survey_scope'] = [1, '1-6']
     assert r.completed_survey(mem) is None and r.surveyed(mem) is False
-    mem['house'] = {'phase': 'status', 'chapter': 1, 'seen': ['どうし']}
-    r.begin(mem, mem['house'])
+    _state_flow(mem)['house'] = {'phase': 'status', 'chapter': 1, 'seen': ['どうし']}
+    r.begin(mem, _state_flow(mem)['house'])
     r.page(mem, NAMES)
-    assert r.complete(mem, mem['house']) is False
+    assert r.complete(mem, _state_flow(mem)['house']) is False
     assert 'roster_survey' not in mem
 
 
@@ -503,26 +504,26 @@ def test_partial_survey_roster_next_hop_acts_on_the_same_frame():
     observation later."""
     mem = completed()
     _defeat(mem)
-    mem['house'] = {'phase': 'roster_next', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
+    _state_flow(mem)['house'] = {'phase': 'roster_next', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
                     'age': 0, 'total': 0, 'seen': [], 'pending': [], 'from_survey': True,
                     'status_targets': ['ゼウス'], 'selected': 'どうし'}
     assert house.step(parse(roster(NAMES)), mem, None) == [p.pad('down')]
-    assert mem['house']['phase'] == 'roster'
+    assert _state_flow(mem)['house']['phase'] == 'roster'
     assert any(rec['decision'] == 'house_input_free_hop' for rec in mem['_records'])
 
 
 def test_input_free_hop_never_chains_a_second_pad_in_one_observation():
     mem = completed()
     _defeat(mem)
-    mem['house'] = {'phase': 'roster_next', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
+    _state_flow(mem)['house'] = {'phase': 'roster_next', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
                     'age': 0, 'total': 0, 'seen': [], 'pending': [], 'from_survey': True,
                     'status_targets': ['ゼウス'], 'selected': 'どうし'}
     actions = house.step(parse(roster(NAMES)), mem, None)
     assert len(actions) == 1
     # A non-roster frame must not hop: the phase stays until a list is seen.
-    mem['house']['phase'] = 'roster_next'
+    _state_flow(mem)['house']['phase'] = 'roster_next'
     assert house.step(parse(status('ゼウス')), mem, None) == []
-    assert mem['house']['phase'] == 'roster_next'
+    assert _state_flow(mem)['house']['phase'] == 'roster_next'
 def test_observation_cost_tally_counts_status_opens_and_stays_bounded():
     """Issue #3194 (36): counts only, capped in keys and generals."""
     mem = {}
@@ -538,7 +539,7 @@ def test_observation_cost_tally_counts_status_opens_and_stays_bounded():
 def test_partial_status_read_is_tallied_per_general():
     mem = completed()
     _defeat(mem)
-    mem['house'] = {'phase': 'status', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
+    _state_flow(mem)['house'] = {'phase': 'status', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
                     'age': 0, 'total': 0, 'seen': [], 'pending': [], 'from_survey': True,
                     'status_targets': ['ゼウス'], 'selected': 'ゼウス'}
     house.step(parse(status('ゼウス', 'エラベルエッグ4')), mem, None)
@@ -562,7 +563,7 @@ def _walk_cost(names):
     """Observations and inputs of one full status walk on synthetic frames."""
     from test_hanjuku_house import memory
     mem = memory('roster')
-    r.begin(mem, mem['house'])
+    r.begin(mem, _state_flow(mem)['house'])
     steps = []
 
     def feed(frame):
@@ -594,7 +595,7 @@ def test_full_status_walk_never_spends_an_observation_without_input(count):
 def _partial_walk_memory(targets):
     mem = completed()
     r.dirty_status(mem, targets)
-    mem['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
+    _state_flow(mem)['house'] = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
                     'age': 0, 'total': 0, 'seen': [], 'pending': [], 'from_survey': True,
                     'status_targets': list(r.recheck_targets(mem))}
     return mem
@@ -603,19 +604,19 @@ def _partial_walk_memory(targets):
 def test_target_read_on_another_screen_is_dropped_from_the_partial_walk():
     """Issue #3194 (05/16): do not open a status that was already re-read."""
     mem = _partial_walk_memory(['ゼウス'])
-    assert mem['house']['status_targets'] == ['ゼウス']
+    assert _state_flow(mem)['house']['status_targets'] == ['ゼウス']
     # A different flow reads ゼウス completely while this walk is waiting.
     assert house._observe_status(parse(status('ゼウス', 'エラベルエッグ4')), mem)['general'] == 'ゼウス'
     assert r.recheck_targets(mem) == []
     assert house.step(parse(roster(NAMES)), mem, None) == [p.pad('b')]
-    assert mem['house']['phase'] == 'leave_roster'
+    assert _state_flow(mem)['house']['phase'] == 'leave_roster'
     assert mem['obs_cost']['target_satisfied_elsewhere']['n'] == 1
 
 
 def test_unsatisfied_targets_are_kept_and_walked_as_before():
     mem = _partial_walk_memory(['ゼウス'])
     assert house.step(parse(roster(NAMES)), mem, None) == [p.pad('down')]
-    assert mem['house']['status_targets'] == ['ゼウス']
+    assert _state_flow(mem)['house']['status_targets'] == ['ゼウス']
     assert 'target_satisfied_elsewhere' not in mem.get('obs_cost', {})
 
 
@@ -624,7 +625,7 @@ def test_only_the_satisfied_target_is_dropped_when_two_are_pending():
     mem = _partial_walk_memory(names)
     house._observe_status(parse(status('ゼウス', 'エラベルエッグ4')), mem)
     house.step(parse(roster(NAMES)), mem, None)
-    assert mem['house']['status_targets'] == ['どうし']
+    assert _state_flow(mem)['house']['status_targets'] == ['どうし']
 
 
 # ---- Issue #3194 (06/10): month-boundary carry-over (flag, default off) ----
@@ -632,13 +633,13 @@ def test_only_the_satisfied_target_is_dropped_when_two_are_pending():
 def _next_month(mem, month='1-7', names=NAMES, tick=900):
     """A new month with its own complete names-only roster count."""
     mem.update(month=month, tick=tick)
-    mem['house'] = {'phase': 'roster', 'chapter': 1, 'month_scan': True, 'seen': [], 'pending': [],
+    _state_flow(mem)['house'] = {'phase': 'roster', 'chapter': 1, 'month_scan': True, 'seen': [], 'pending': [],
                     'age': 0, 'total': 0}
-    r.begin(mem, mem['house'])
+    r.begin(mem, _state_flow(mem)['house'])
     r.page(mem, list(names))
     mem['recruit_roster']['wages'] = {n: r.fixed_wage(n) or 0 for n in names}
     mem['recruit_roster']['complete'] = True
-    mem.pop('house')
+    _state_flow(mem).pop('house')
     for castle in list(mem.get('castle_income', {})):
         mem['castle_income'][castle].update(month=month, tick=tick)
     return mem
@@ -677,7 +678,7 @@ def test_everyone_carried_means_no_status_screen_is_opened(carry_on):
     assert r.recheck_targets(mem) == []
     mem['obs_cost'] = {}
     assert house.step(MAP, mem, None) is None  # back to the field, no survey walk
-    assert 'house' not in mem or not mem.get('house')
+    assert 'house' not in mem or not _state_flow(mem).get('house')
 
 
 def test_a_general_with_an_event_since_the_last_read_is_reopened(carry_on):
@@ -738,16 +739,16 @@ def test_carry_over_needs_this_months_complete_names_only_count(carry_on):
 
 def _recount(mem, names):
     """The names-only count a join forces again inside the same month."""
-    mem['house'] = {'phase': 'roster', 'chapter': 1, 'month_scan': True, 'seen': [], 'pending': [],
+    _state_flow(mem)['house'] = {'phase': 'roster', 'chapter': 1, 'month_scan': True, 'seen': [], 'pending': [],
                     'age': 0, 'total': 0}
-    r.begin(mem, mem['house'])
+    r.begin(mem, _state_flow(mem)['house'])
     r.page(mem, house.roster(parse(roster(list(names)))))
-    state = mem['house']
+    state = _state_flow(mem)['house']
     state['seen'] = list(names)
     state['roster_end_observed'] = True
     complete = r.complete(mem, state)
     mem['recruit_roster']['wages'] = {n: r.fixed_wage(n) or 0 for n in names}
-    mem.pop('house')
+    _state_flow(mem).pop('house')
     return complete
 
 
@@ -849,7 +850,7 @@ def test_tally_status_open_counts_purpose_fields_and_miss():
 def test_partial_status_read_tallies_purpose_ticks_fields_and_miss():
     mem = completed()
     _defeat(mem)
-    mem['house'] = {'phase': 'status', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
+    _state_flow(mem)['house'] = {'phase': 'status', 'chapter': 1, 'roster_month': '1-6', 'month_scan': False,
                     'age': 4, 'total': 0, 'seen': [], 'pending': [], 'from_survey': True,
                     'status_targets': ['ゼウス'], 'selected': 'ゼウス'}
     house.step(parse(status('ゼウス', 'エラベルエッグ4')), mem, None)
@@ -871,7 +872,7 @@ def test_a_satisfied_target_is_a_cache_hit():
 
 def test_leave_roster_tallies_roster_completeness_and_observations():
     mem = completed()
-    mem['house'] = {'phase': 'leave_roster', 'chapter': 1, 'roster_month': '1-6',
+    _state_flow(mem)['house'] = {'phase': 'leave_roster', 'chapter': 1, 'roster_month': '1-6',
                     'month_scan': False, 'age': 0, 'total': 17,
                     'seen': list(NAMES), 'pending': [], 'from_survey': True}
     house.step(MAP, mem, None)

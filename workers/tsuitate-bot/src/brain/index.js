@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v16";
+export const BRAIN_VERSION = "tsuitate-brain-v17";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -15,6 +15,11 @@ const PATH_RISK_WEIGHT = 0.25;
 // long promoted bishop rays (10 blocked fouls); this extra per-square penalty
 // beyond the first unknown keeps such rays below shorter safe moves.
 const DEEP_PATH_PENALTY = 0.4;
+// In the check-response pool a move to a square right next to the king is the
+// most likely block of a hidden checker. The 62-game A/B preferred it over
+// other responses (fouls 341→314, captures 1589→1611, foul-limit ends 17→14).
+const CLOSE_RESPONSE_DISTANCE = 1;
+const CLOSE_RESPONSE_PRIORITY = 2;
 // While checked, a visible king escape is tried before a blind block/capture.
 // The 2026-11-24 50-game replay A/B found that probing even highly exposed
 // escapes first reduced fouls and foul-limit losses versus switching to blocks
@@ -524,6 +529,18 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     for (const candidate of scored) {
       if (candidate.priority === 0 && candidate.role !== "K" && candidate.usi[1] !== "*") {
         candidate.priority = 1;
+      }
+    }
+  }
+  if (!legacy && observation.inCheck === true) {
+    const kingPiece = observation.pieces.find((piece) => piece.role === "K");
+    if (kingPiece) for (const candidate of scored) {
+      if (candidate.role === "K" || candidate.usi[1] === "*") continue;
+      const destination = candidate.usi.slice(2, 4);
+      const distance = Math.max(Math.abs(file(destination) - file(kingPiece.square)),
+        Math.abs(rank(destination) - rank(kingPiece.square)));
+      if (distance <= CLOSE_RESPONSE_DISTANCE) {
+        candidate.priority = Math.max(candidate.priority, CLOSE_RESPONSE_PRIORITY);
       }
     }
   }

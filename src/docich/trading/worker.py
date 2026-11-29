@@ -34,6 +34,7 @@ from .status import (
     freshness_summary_payload,
     write_public_status,
 )
+from .session_comparison import evaluation_model, update_session_history
 from .settlement import settlement_observation_id, simulate_multileg_settlement
 from .strategies import scan_exit_opportunities, scan_opportunities, select_diversified_opportunities
 from .strategy_runtime import get_active_experiment, pop_reason_context
@@ -175,12 +176,14 @@ def _performance_summary(
     *,
     now: float,
     fallback: dict[str, object] | None = None,
+    snapshot_id: str | None = None,
+    markets: Mapping[str, MarketInfo] | None = None,
 ) -> dict[str, object]:
     """Read-only performance calculation; failures keep the last safe summary."""
     try:
         db_path = g.state_dir / "trading" / "paper.sqlite3"
         cursor = get_cursor(db_path, "paper")
-        return build_performance(
+        performance = build_performance(
             db_path,
             capital_reference=D(str(g.trading.paper_capital_jpy)),
             positions=ledger.positions(),
@@ -191,6 +194,37 @@ def _performance_summary(
         )
     except Exception:
         return dict(fallback or {})
+    if snapshot_id is not None:
+        try:
+            ledger.record_nav_snapshot(
+                snapshot_id,
+                recorded_at=float(now),
+                cash=performance.get("cash_jpy"),
+                positions_value=performance.get("positions_value_jpy"),
+                nav=performance.get("nav_jpy"),
+                fee_model_version="paper-cost-v3+legacy-v1-restore",
+                quote_currency="JPY",
+                complete=performance.get("complete") is True,
+                reason_code=performance.get("ledger_reason_code"),
+            )
+        except Exception:
+            # NAV history is accounting evidence; it must never stop trading.
+            pass
+    try:
+        import json as _json
+        try:
+            corner_state = _json.loads((g.state_dir / "paper_corner.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            corner_state = {}
+        update_session_history(
+            g.state_dir / "trading", corner_state, performance,
+            model=evaluation_model(markets), now=now,
+        )
+    except Exception:
+        # Session comparison is presentation evidence only; never degrade the
+        # performance snapshot or the trading cycle because its sidecar write failed.
+        pass
+    return performance
 
 
 def _rotation_order(symbols: list[str], cycle_index: int) -> list[str]:
@@ -863,6 +897,8 @@ def run_worker_cycle(
                 market_cache,
                 now=valuation_now,
                 fallback=_preserved_summary(previous, "performance_summary"),
+                snapshot_id=_snapshot_identity(snapshot_seq, snapshot_generated),
+                markets=markets,
             ),
             market_freshness=freshness,
         )
