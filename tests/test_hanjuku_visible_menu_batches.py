@@ -102,13 +102,13 @@ def test_egg_full_recovery_moves_up_across_the_nonuniform_first_gap_then_confirm
     screen.hand = (10, 97, 30, 110)
     mem = egg_memory(gold=9999)
     mem['shop']['reserve'] = 150
-    actions = egg_recovery._egg_recovery_step(screen, mem, mem['month_sub'])
+    actions = egg_recovery._egg_recovery_step(screen, mem, _flow(mem)['month_sub'])
     assert actions == taps('up', 3)
-    assert not mem['month_sub'].get('full_selected')
+    assert not _flow(mem)['month_sub'].get('full_selected')
     screen.hand = (10, 41, 30, 54)
-    assert egg_recovery._egg_recovery_step(screen, mem, mem['month_sub']) == [commands.pad('a')]
-    assert mem['month_sub']['full_selected']
-    assert not mem['month_sub'].get('quoted_cost')
+    assert egg_recovery._egg_recovery_step(screen, mem, _flow(mem)['month_sub']) == [commands.pad('a')]
+    assert _flow(mem)['month_sub']['full_selected']
+    assert not _flow(mem)['month_sub'].get('quoted_cost')
 
 
 def test_fort_actor_does_not_advance_stage_until_the_real_cursor_arrives():
@@ -170,3 +170,5 @@ def test_global_full_survey_still_opens_the_actual_first_general_instead_of_batc
     assert house.step(parse(roster(NAMES)), mem, None) == [commands.pad('a')]
     assert mem['house']['phase'] == 'status'
     assert mem['house']['selected'] == 'どうし'
+
+from docich.hanjuku.state.regions import flow as _flow

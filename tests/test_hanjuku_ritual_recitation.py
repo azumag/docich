@@ -44,7 +44,7 @@ def test_live_greeting_with_continue_marker_advances_without_escape():
     identity = {'game': 'hanjuku-hero', 'generation': 7,
                 'runtime_id': 'g7-synthetic', 'lease_id': 'synthetic-lease'}
     m.update(month='1-6', _run_identity=identity, survey_run_identity=identity)
-    m['shop']['key'] = m['month_sub']['key'] = '1-6'
+    m['shop']['key'] = _flow(m)['month_sub']['key'] = '1-6'
     before = deepcopy(m['egg_uses'])
     actions, state = decide(f, {'policy': m}, run_identity=identity)
     assert actions == [pad('a')]
@@ -63,7 +63,7 @@ def test_live_continue_marker_never_hides_unread_text_or_another_foreground(bad)
     assert not s.priest_ritual_dialogue
     assert not egg_ritual_recitation_panel(s)
     m = confirmed()
-    assert _egg_recovery_step(s, m, m['month_sub']) == []
+    assert _egg_recovery_step(s, m, _flow(m)['month_sub']) == []
     assert resume_egg_ritual_step(s, {'resume_egg_ritual': {'readings': 0, 'month': '1-6'}}) == []
 
 
@@ -74,7 +74,7 @@ def test_known_recital_advances_even_when_priest_art_hash_changes(owner):
     assert s.hand == (116, 82, 137, 96)
     assert egg_ritual_recitation_panel(s)
     if owner == 'live':
-        m = confirmed(); sub = m['month_sub']
+        m = confirmed(); sub = _flow(m)['month_sub']
         m['month'] = sub['key'] = m['shop']['key'] = '1-5'
         before = deepcopy((m['egg_uses'], m['shop'], sub))
         assert _egg_recovery_step(s, m, sub) == [pad('a')]
@@ -83,7 +83,7 @@ def test_known_recital_advances_even_when_priest_art_hash_changes(owner):
         m = {'resume_egg_ritual': {'readings': 0, 'month': '1-5'}}
         assert resume_egg_ritual_step(s, m) == [pad('a')]
         assert m['resume_egg_ritual']['readings'] == 1
-        assert not m.get('month_sub') and not m.get('egg_uses')
+        assert not _flow(m).get('month_sub') and not m.get('egg_uses')
 
 
 def test_live_orchestrator_sends_first_recital_a_without_waiting_for_escape():
@@ -92,7 +92,7 @@ def test_live_orchestrator_sends_first_recital_a_without_waiting_for_escape():
     identity = {'game': 'hanjuku-hero', 'generation': 7,
                 'runtime_id': 'g7-synthetic', 'lease_id': 'synthetic-lease'}
     m.update(month='1-5', _run_identity=identity, survey_run_identity=identity)
-    m['shop']['key'] = m['month_sub']['key'] = '1-5'
+    m['shop']['key'] = _flow(m)['month_sub']['key'] = '1-5'
     before = deepcopy(m['egg_uses'])
     actions, state = decide(animated_recital(), {'policy': m}, run_identity=identity)
     assert actions == [pad('a')]
@@ -111,7 +111,7 @@ def test_changed_art_does_not_acknowledge_an_unknown_or_paid_option(bad):
     elif bad == 'header': s.header['gold'] = None
     assert not egg_ritual_recitation_panel(s)
     m = confirmed()
-    assert _egg_recovery_step(s, m, m['month_sub']) == []
+    assert _egg_recovery_step(s, m, _flow(m)['month_sub']) == []
     assert resume_egg_ritual_step(s, {'resume_egg_ritual': {'readings': 0, 'month': '1-5'}}) == []
 
 
@@ -124,7 +124,7 @@ def test_native_priest_sprite_is_not_a_selectable_cursor():
         assert egg_ritual_recitation_panel(s) and resume_egg_ritual_panel(s)
         m = {'resume_egg_ritual': {'readings': 0, 'month': '1-5'}}
         assert resume_egg_ritual_step(s, m) == [pad('a')]
-        assert not m.get('egg_uses') and not m.get('month_sub')
+        assert not m.get('egg_uses') and not _flow(m).get('month_sub')
     # No new meaning is assigned to an explicitly different foreground.
     assert parse(f, phase='battle').hand == (116, 82, 137, 96)
 
@@ -146,7 +146,7 @@ def test_recital_match_cannot_hide_an_unknown_option_or_header(bad):
 
 
 def test_live_transaction_recital_preserves_unpaid_quantities_and_reserves():
-    m = confirmed(); sub = m['month_sub']
+    m = confirmed(); sub = _flow(m)['month_sub']
     m['month'] = sub['key'] = m['shop']['key'] = '1-5'
     before = deepcopy((m['egg_uses'], m['shop']))
     assert _egg_recovery_step(parse(native()), m, sub) == [pad('a')]

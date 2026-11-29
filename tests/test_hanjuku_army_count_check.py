@@ -65,7 +65,7 @@ def test_chapterless_cancel_requires_current_unambiguous_unpaid_editor(block):
     elif block == 'identity': mem['_run_identity']['lease_id'] = ''
     elif block == 'not_resume': mem.pop('resume_chapter_pending')
     elif block == 'receipt': mem['shop']['soldier_receipt'] = {'status': 'pending'}
-    elif block == 'sub': mem['month_sub'] = {'kind': 'egg'}
+    elif block == 'sub': _flow(mem)['month_sub'] = {'kind': 'egg'}
     elif block == 'prompt': s.text = 'じゅうじキー'
     elif block == 'changed_run':
         mem['shop']['chapterless_refill_cancel'] = {
@@ -86,12 +86,12 @@ def observe_count(mem, count, gold=72):
 def test_zero_purchase_plan_still_opens_a_free_count_check(gold):
     mem=memory(gold)
     assert p.month_step(screen(gold),mem)==[p.pad('a')]
-    assert mem['army_count_check']['stage']=='requested'
+    assert _flow(mem)['army_count_check']['stage']=='requested'
     assert not mem['shop'].get('soldier_receipt')
     # Same parent still present must never receive a second A confirmation.
     for _ in range(3):assert p.month_step(screen(gold),mem)==[]
     assert p.month_step(screen(gold),mem)==[p.pad('b')]
-    assert mem['army_count_check']['result']=='unverified'
+    assert _flow(mem)['army_count_check']['result']=='unverified'
     assert mem.get('soldiers_seen') is None
 
 
@@ -100,7 +100,7 @@ def test_read_zero_cancels_inspection_then_replaces_adjusted_zero_with_affordabl
     p.month_step(screen(),mem)
     s=observe_count(mem,0)
     assert p.month_step(s,mem)==[p.pad('b')]
-    assert mem['army_count_check']['result']=='measured'
+    assert _flow(mem)['army_count_check']['result']=='measured'
     assert not mem['shop'].get('soldier_receipt')
     assert mem['shop']['soldiers']==50  # 72G, no wage floor
     assert mem['shop']['recruit']=='deferred_army'
@@ -124,7 +124,7 @@ def test_unread_editor_never_confirms_its_displayed_quantity(count):
     for _ in range(3):assert p.quantity_step(quantity(),mem,soldiers=True)==[]
     mem=json.loads(json.dumps(mem))
     assert p.quantity_step(quantity(),mem,soldiers=True)==[p.pad('b')]
-    assert mem['army_count_check']['result']=='unverified'
+    assert _flow(mem)['army_count_check']['result']=='unverified'
     assert not mem['shop'].get('soldier_receipt')
     assert mem.get('soldiers_seen') is count
 
@@ -168,7 +168,7 @@ def test_zero_refill_keeps_repair_and_the_shortfall_floor_ahead_of_the_egg(
 def test_live_or_unverified_transaction_is_never_rewritten(block):
     mem=memory();observe_count(mem,0);shop=mem['shop']
     if block=='payment':shop['soldier_receipt']={'status':'pending'}
-    elif block=='ritual':mem['month_sub']={'kind':'egg'}
+    elif block=='ritual':_flow(mem)['month_sub']={'kind':'egg'}
     elif block=='unverified_recruit':shop['recruit']='unverified'
     else:shop.update(merchant_done=False,items=[['未測定',1]])
     before=deepcopy(shop)
@@ -185,15 +185,15 @@ def test_inspection_exit_must_reach_quiet_parent_before_any_refill_confirmation(
     for _ in range(5):assert p.quantity_step(q,mem,soldiers=True)==[]
     assert not mem['shop'].get('soldier_receipt')
     assert p.month_step(screen(),mem)==[p.pad('a')]
-    assert mem['army_count_check']['stage']=='measured'
+    assert _flow(mem)['army_count_check']['stage']=='measured'
 
 
 @pytest.mark.parametrize('value',[None,True,-1,'bad',10000])
 def test_corrupt_saved_read_budget_cannot_refill_or_confirm(value):
     mem=memory();p.month_step(screen(),mem)
-    mem['army_count_check']['quantity_reads']=value
+    _flow(mem)['army_count_check']['quantity_reads']=value
     assert p.quantity_step(quantity(),mem,soldiers=True)==[p.pad('b')]
-    assert mem['army_count_check']['result']=='unverified'
+    assert _flow(mem)['army_count_check']['result']=='unverified'
     assert not mem['shop'].get('soldier_receipt')
 
 
@@ -219,7 +219,7 @@ def test_reopened_unread_editor_and_corrupt_stage_cannot_pay_old_plan():
     for stage in ('unverified','unexpected'):
         mem=memory();p.month_step(screen(),mem)
         mem['shop'].update(soldiers=24,soldiers_done=False)
-        mem['army_count_check']['stage']=stage
+        _flow(mem)['army_count_check']['stage']=stage
         assert p.quantity_step(quantity(),mem,soldiers=True)==[p.pad('b')]
         assert not mem['shop'].get('soldier_receipt')
 
@@ -251,7 +251,7 @@ def test_reentered_quantity_cannot_pay_after_measured_total_is_invalidated(inval
     mem=memory();p.month_step(screen(),mem)
     assert p.month_step(observe_count(mem,0),mem)==[p.pad('b')]
     assert p.month_step(screen(),mem)==[p.pad('a')]
-    state=deepcopy(mem['army_count_check'])
+    state=deepcopy(_flow(mem)['army_count_check'])
     q=quantity(gold=72)
     q.lines[0]=TextLine(199,tuple((24+i*8,ch) for i,ch in enumerate('かわりますぞ'))
                         +((216,'4'),(224,'2')))
@@ -263,13 +263,13 @@ def test_reentered_quantity_cannot_pay_after_measured_total_is_invalidated(inval
     assert not economy._soldier_count_current(mem,q.header)
     if persist:mem=json.loads(json.dumps(mem))
     assert p.quantity_step(q,mem,soldiers=True)==[p.pad('b')]
-    assert mem['army_count_check']['result']=='unverified'
-    assert mem['army_count_check']['observations']==state['observations']
+    assert _flow(mem)['army_count_check']['result']=='unverified'
+    assert _flow(mem)['army_count_check']['observations']==state['observations']
     assert not mem['shop'].get('soldier_receipt')
     for _ in range(7):
         assert p.quantity_step(q,mem,soldiers=True) in ([],[p.pad('b')])
     p.month_step(screen(),mem)
-    assert mem['army_count_check']['stage']=='unverified'
+    assert _flow(mem)['army_count_check']['stage']=='unverified'
     assert mem['shop']['soldiers_done'] is True
     assert not mem['shop'].get('soldier_receipt')
 
@@ -280,7 +280,7 @@ def test_invalidated_total_at_quiet_parent_does_not_reopen_a_paid_refill():
     p.month_step(screen(),mem)
     mem.pop('soldiers_seen_key');mem.pop('soldiers_seen_scope')
     p.month_step(screen(),mem)
-    assert mem['army_count_check']['stage']=='unverified'
+    assert _flow(mem)['army_count_check']['stage']=='unverified'
     assert mem['shop']['soldiers_done'] is True
     assert not mem['shop'].get('soldier_receipt')
 
@@ -322,7 +322,7 @@ def test_unread_refill_request_ends_without_reopening_on_quiet_return(kind):
         assert monthly.army_count_pending_step(unknown,mem) is None
     assert mem['shop']['soldiers_done'] is True
     p.month_step(screen(),mem)
-    assert mem['army_count_check']['stage']=='unverified'
+    assert _flow(mem)['army_count_check']['stage']=='unverified'
     assert mem['shop']['soldiers_done'] is True
     assert not mem['shop'].get('soldier_receipt')
 
@@ -330,7 +330,7 @@ def test_unread_refill_request_ends_without_reopening_on_quiet_return(kind):
 @pytest.mark.parametrize('old_state',[None,True,{'scope':['foreign'],'stage':'measured'}])
 def test_hotload_inside_an_unknown_editor_starts_an_inspection_without_payment(old_state):
     mem=memory();mem['shop'].update(soldiers=24,soldiers_done=False)
-    mem['army_count_check']=old_state
+    _flow(mem)['army_count_check']=old_state
     for _ in range(3):assert p.quantity_step(quantity(),mem,soldiers=True)==[]
     assert p.quantity_step(quantity(),mem,soldiers=True)==[p.pad('b')]
     assert not mem['shop'].get('soldier_receipt')
@@ -338,9 +338,9 @@ def test_hotload_inside_an_unknown_editor_starts_an_inspection_without_payment(o
 
 def test_corrupt_closing_result_cannot_become_a_measured_total():
     mem=memory();p.month_step(screen(),mem)
-    mem['army_count_check'].update(stage='closing');mem['army_count_check'].pop('result',None)
+    _flow(mem)['army_count_check'].update(stage='closing');_flow(mem)['army_count_check'].pop('result',None)
     monthly._month_army_count_check(screen(),mem,mem['shop'])
-    assert mem['army_count_check']['stage']=='unverified'
+    assert _flow(mem)['army_count_check']['stage']=='unverified'
     assert mem.get('soldiers_seen') is None
 
 
@@ -369,7 +369,7 @@ def test_native_count_intro_a_only_opens_editor_then_inspection_uses_b():
     for _ in range(3):assert monthly._month_army_count_check(frames[7458],mem,mem['shop'])==[]
     assert p.quantity_step(frames[7460],mem,soldiers=True)==[p.pad('b')]
     assert not mem['shop'].get('soldier_receipt')
-    assert mem['army_count_check']['result']=='measured'
+    assert _flow(mem)['army_count_check']['result']=='measured'
     # Original7460 used A and paid1G; the new B above is counterfactual,
     # not a naturally accepted cancellation or purchase receipt.
 
@@ -406,7 +406,7 @@ def test_orchestrator_does_not_fallback_to_a_on_a_frozen_unread_count_check():
     from test_hanjuku_chart_bot import Canvas
     frame=Canvas((0,0,0)).frame()
     mem=memory();p.month_step(screen(),mem)
-    mem['army_count_check'].update(stage='closing',result='unverified',exit_presses=4)
+    _flow(mem)['army_count_check'].update(stage='closing',result='unverified',exit_presses=4)
     state={'policy':mem,'phase':'transition','no_input_streak':1000,
            'no_input_frames':[frame.digest()]}
     actions,out=decide(frame,state,run_identity=IDENTITY)
@@ -456,7 +456,7 @@ def test_closing_stage_advances_leftover_plain_text_with_a():
     s = text_menu(on='へいしほじゅう')
     assert s.kind == 'month_menu' and monthly._month_dialog_body(s)
     scope = economy._soldier_count_scope(mem, s.header)
-    mem['army_count_check'] = {'scope': scope, 'stage': 'closing',
+    _flow(mem)['army_count_check'] = {'scope': scope, 'stage': 'closing',
                                'result': 'unverified', 'exit_presses': 4}
     for _ in range(3):
         assert monthly._month_army_count_check(s, mem, mem['shop']) == [p.pad('a')]
@@ -466,7 +466,7 @@ def test_closing_stage_advances_leftover_plain_text_with_a():
     mem2['month'] = '1-11'
     s2 = text_menu(on='へいしほじゅう', choices=True)
     scope2 = economy._soldier_count_scope(mem2, s2.header)
-    mem2['army_count_check'] = {'scope': scope2, 'stage': 'closing',
+    _flow(mem2)['army_count_check'] = {'scope': scope2, 'stage': 'closing',
                                 'result': 'unverified', 'exit_presses': 4}
     assert monthly._month_army_count_check(s2, mem2, mem2['shop']) == []
 
@@ -481,10 +481,10 @@ def test_closing_stage_releases_an_unclosable_screen():
     mem['month'] = '1-11'
     s = text_menu(on='へいしほじゅう', choices=True)
     scope = economy._soldier_count_scope(mem, s.header)
-    mem['army_count_check'] = {'scope': scope, 'stage': 'closing',
+    _flow(mem)['army_count_check'] = {'scope': scope, 'stage': 'closing',
                                'result': 'unverified', 'exit_presses': 4}
     assert monthly._month_army_count_check(s, mem, mem['shop']) == []
-    assert mem['army_count_check']['stage'] == 'unverified'
+    assert _flow(mem)['army_count_check']['stage'] == 'unverified'
     assert monthly._month_army_count_check(s, mem, mem['shop']) is None
 
 
@@ -506,3 +506,5 @@ def test_stalled_month_menu_releases_the_army_check_with_b():
     assert out['policy']['shop']['soldiers_done'] is True
     assert not out['policy']['shop'].get('soldier_receipt')
     assert any(r['decision'] == 'month_menu_stall_release' for r in out['_records'])
+
+from docich.hanjuku.state.regions import flow as _flow

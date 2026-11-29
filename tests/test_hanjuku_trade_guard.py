@@ -408,7 +408,7 @@ def test_a_new_monthly_owner_clears_a_previous_trade_hold():
     from docich.hanjuku_screen import parse
     _, state = decide_trade(trade_pixels(hand=False))
     mem = state['policy']
-    mem['month_sub'] = {'kind': 'recruit'}
+    _flow(mem)['month_sub'] = {'kind': 'recruit'}
     assert policy.trade_guard_step(parse(trade_pixels(hand=False)), mem, phase='dialogue') is None
     assert 'trade_guard' not in mem
 
@@ -608,3 +608,5 @@ def test_tilde_flattening_leaves_other_words_alone():
     from docich.hanjuku.flows.prompts import _trade_flat
     assert _trade_flat('トレード する') == 'トレードする'
     assert _trade_flat('〜〜') == ''
+
+from docich.hanjuku.state.regions import flow as _flow

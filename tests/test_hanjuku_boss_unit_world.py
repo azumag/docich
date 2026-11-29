@@ -29,8 +29,8 @@ def test_the_field_open_frame_keeps_the_general_cell():
     screen = SimpleNamespace(kind='map', marker=None, cursor=None, text='',
                              hand=None, selected=None)
     assert bp.step(screen, mem, None) == [bp.pad('a')]
-    assert mem['boss_pursuit']['unit_world'] == [700, 640]
-    assert mem['boss_pursuit']['phase'] == 'unit_move'
+    assert _flow(mem)['boss_pursuit']['unit_world'] == [700, 640]
+    assert _flow(mem)['boss_pursuit']['phase'] == 'unit_move'
 
 
 def test_the_redirect_metric_compares_the_unit_with_the_aim(monkeypatch):
@@ -58,3 +58,5 @@ def test_the_origin_cursor_of_the_y_jump_is_the_unit_cell():
     metric = bp._redirect_metric(mem, probe, (132, 113))
     assert metric['unit_world'] == [804, 368]
     assert metric['unit_to_aim'] == [-34, 485]
+
+from docich.hanjuku.state.regions import flow as _flow

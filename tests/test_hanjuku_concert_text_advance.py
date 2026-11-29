@@ -158,7 +158,7 @@ def test_live_chikujou_text_is_never_advanced_as_generic_event_narration():
         for _ in range(EVENT_TEXT_ADVANCE_MAX + 2):
             assert event_text_advance_step(
                 mem, 'event', 'text', f'text:{text}', down) is False
-        assert mem['month_sub']['build_wait'] == 7
+        assert _flow(mem)['month_sub']['build_wait'] == 7
         assert 'event_text_watch' not in mem
 
 
@@ -169,7 +169,7 @@ def test_chapter10_partial_falge_label_is_owned_by_chikujou():
         for _ in range(EVENT_TEXT_ADVANCE_MAX + 2):
             assert event_text_advance_step(
                 mem, 'event', 'text', f'text:{text}', []) is False
-        assert mem['month_sub']['build_wait'] == 7
+        assert _flow(mem)['month_sub']['build_wait'] == 7
         assert 'event_text_watch' not in mem
 
 
@@ -182,7 +182,7 @@ def test_advancing_an_unrelated_event_restarts_the_chikujou_transition_wait():
             for _ in range(EVENT_TEXT_ADVANCE_MAX)
         ]
         assert results[-1] is True
-        assert mem['month_sub']['build_wait'] == 0
+        assert _flow(mem)['month_sub']['build_wait'] == 0
 
 
 
@@ -224,3 +224,5 @@ def test_dome_recall_gets_one_full_menu_wait_after_event_text_advance():
     ]
     assert results[-1] is True
     assert recall['menu_other'] == 5
+
+from docich.hanjuku.state.regions import flow as _flow

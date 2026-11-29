@@ -22,17 +22,17 @@ def test_recruitment_first_checks_recovery_even_when_army_or_egg_quantity_is_unk
     assert mem['shop']['egg'] == 'pending'
     assert 'month_sub' not in mem
     assert policy.month_step(parse(month_canvas(180, on='たまごのかいふく')), mem) == [policy.pad('a')]
-    assert mem['month_sub']['kind'] == 'egg'
+    assert _flow(mem)['month_sub']['kind'] == 'egg'
 
 
 def test_paid_full_recovery_returns_to_the_real_menu_before_recruiting():
     mem = memory(300, uses=0)
     policy.month_step(parse(month_canvas(300, on='たまごのかいふく')), mem)
-    mem['month_sub'].update(full_selected=True, quoted_cost=50, left_menu=True)
+    _flow(mem)['month_sub'].update(full_selected=True, quoted_cost=50, left_menu=True)
     assert policy.month_step(parse(month_canvas(250, on='しょうぐんぼしゅう')), mem) == [policy.pad('a')]
     assert mem['shop']['egg'] == 'done'
     assert mem['egg_uses'] == {}
-    assert mem['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
 
 
 def test_explicit_recovery_not_needed_unlocks_recruitment():
@@ -44,7 +44,7 @@ def test_explicit_recovery_not_needed_unlocks_recruitment():
     assert mem['shop']['egg'] == 'not_needed'
     assert 'month_sub' not in mem
     assert policy.month_step(parse(month_canvas(180, on='しょうぐんぼしゅう')), mem) == [policy.pad('a')]
-    assert mem['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
 
 
 @pytest.mark.parametrize('gold', [45, 49])
@@ -53,7 +53,7 @@ def test_unaffordable_recovery_never_falls_through_to_recruitment_or_reopens_for
     screen = parse(month_canvas(gold, on='しょうぐんぼしゅう'))
     for _ in range(8):
         policy.month_step(screen, mem)
-        assert (mem.get('month_sub') or {}).get('kind') != 'recruit'
+        assert (_flow(mem).get('month_sub') or {}).get('kind') != 'recruit'
         assert mem['shop']['egg'] not in ('done', 'not_needed')
     assert mem['shop']['recruit'] == 'deferred_egg'
     assert sum(r['decision'] == 'recruit_deferred_egg' for r in mem['_records']) == 1
@@ -85,7 +85,7 @@ def test_lost_or_unverified_recovery_payment_is_not_retried_or_treated_as_done(s
 def test_payment_delta_on_a_stale_background_is_not_a_recovery_completion_receipt():
     mem = memory(uses=0)
     policy.month_step(parse(month_canvas(180, on='たまごのかいふく')), mem)
-    mem['month_sub'].update(full_selected=True, quoted_cost=50, left_menu=False)
+    _flow(mem)['month_sub'].update(full_selected=True, quoted_cost=50, left_menu=False)
     for _ in range(policy.MONTH_SUB_MENU_WAIT + 1):
         policy.month_step(parse(month_canvas(130, on='しょうぐんぼしゅう')), mem)
     assert mem['shop']['egg'] == 'unverified'
@@ -113,7 +113,7 @@ def test_declined_real_quote_stays_unverified_and_does_not_spend_on_recruitment(
     c.text(184, 183, 'うむッ!')
     c.text(184, 199, 'いかんッ!')
     c.hand(162, 177)
-    mem['month_sub']['full_selected'] = True
+    _flow(mem)['month_sub']['full_selected'] = True
     assert policy.month_sub_step(parse(c.frame()), mem) == [policy.pad('b')]
     policy.month_step(parse(month_canvas(180, on='しょうぐんぼしゅう')), mem)
     assert mem['shop']['egg'] == 'unverified'
@@ -129,7 +129,7 @@ def test_new_month_retries_a_previously_deferred_recovery_before_recruitment():
     mem['recruit_roster'].update(month='1-8', tick=mem['tick'])
     mem['castle_income']['アルマムーン'].update(month='1-8', tick=mem['tick'])
     assert policy.month_step(parse(month_canvas(180, on='たまごのかいふく', month=8)), mem) == [policy.pad('a')]
-    assert mem['month_sub']['kind'] == 'egg'
+    assert _flow(mem)['month_sub']['kind'] == 'egg'
 
 
 @pytest.mark.parametrize('count,allowed', [(2, True), (3, True), (4, True)])
@@ -177,7 +177,7 @@ def test_staffed_castles_do_not_borrow_the_goninja_1000g_floor():
 def test_partial_month_header_cannot_complete_a_recovery_or_crash(header):
     from docich.hanjuku_screen import Screen
     mem = memory(100, uses=0)
-    mem['month_sub'] = {'kind': 'egg', 'gold_before': 100, 'quoted_cost': 50,
+    _flow(mem)['month_sub'] = {'kind': 'egg', 'gold_before': 100, 'quoted_cost': 50,
                         'full_selected': True, 'left_menu': True, 'key': '1-7'}
     shop = {'key': '1-7', 'egg': 'opened'}
     assert policy._finish_month_sub(Screen([], None, '', header=header), mem, shop)
@@ -203,7 +203,7 @@ def test_staffed_castles_cannot_create_spare_by_cutting_the_soldier_budget(statu
                                mem, shop, recruit_only=True) == [policy.pad('a')]
     # 50 soldiers + 50 fee exactly uses the 101G; no wage reserve is held.
     assert shop['recruit'] == 'opened'
-    assert shop['soldiers'] == 50 and mem['month_sub']['kind'] == 'recruit'
+    assert shop['soldiers'] == 50 and _flow(mem)['month_sub']['kind'] == 'recruit'
 
 
 def test_a_legacy_recruit_budget_without_its_original_soldier_target_is_not_spare():
@@ -214,7 +214,7 @@ def test_a_legacy_recruit_budget_without_its_original_soldier_target_is_not_spar
     policy.month_step(parse(month_canvas(101, on='しょうぐんぼしゅう')), mem)
     assert mem['shop']['soldiers_before_recruit'] is None
     assert mem['shop']['recruit'] == 'deferred_cash'
-    assert (mem.get('month_sub') or {}).get('kind') != 'recruit'
+    assert (_flow(mem).get('month_sub') or {}).get('kind') != 'recruit'
 
 
 @pytest.mark.parametrize('tracked', [False, True])
@@ -224,7 +224,7 @@ def test_unpaid_recruitment_introduction_cannot_bypass_unverified_recovery(track
     mem['shop'].update(egg='unverified', recruit='opened' if tracked else 'unverified')
     mem['egg_uses'] = {'どうし': 0}
     if tracked:
-        mem['month_sub'] = {'kind': 'recruit', 'gold_before': 158, 'presses': 0,
+        _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 158, 'presses': 0,
                             'key': '1-7', 'left_menu': False}
     screen = recruit_overlay_screen(gold=158)
     step = policy.month_sub_step if tracked else policy.month_step
@@ -237,7 +237,7 @@ def test_already_paid_recruitment_is_finished_without_guessing_a_refund():
     from test_hanjuku_chart_bot import recruit_overlay_memory, recruit_overlay_screen
     mem = recruit_overlay_memory()
     mem['shop'].update(egg='unverified', recruit='opened')
-    mem['month_sub'] = {'kind': 'recruit', 'gold_before': 158, 'presses': 0,
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 158, 'presses': 0,
                         'key': '1-7', 'left_menu': False}
     assert policy.month_sub_step(recruit_overlay_screen(gold=108), mem) == [policy.pad('a')]
     assert mem['shop']['egg'] == 'unverified'
@@ -270,7 +270,7 @@ def test_soldier_restoration_clamps_to_the_real_post_recovery_balance():
     mem = memory(200)
     mem['egg_uses'] = {'ゼウス': 0, 'ココット': 0}
     policy.month_step(parse(month_canvas(200, on='たまごのかいふく')), mem)
-    mem['month_sub'].update(full_selected=True, quoted_cost=100, left_menu=True)
+    _flow(mem)['month_sub'].update(full_selected=True, quoted_cost=100, left_menu=True)
     policy.month_step(parse(month_canvas(100, on='しょうぐんぼしゅう')), mem)
     assert mem['shop']['recruit'] == 'opened'
     assert mem['shop']['soldiers'] == 50
@@ -284,7 +284,7 @@ def test_resuming_an_intro_opens_when_soldiers_and_fee_fit_the_cash():
     shop.update(egg='not_needed', recruit='unverified', recruit_measured_budget=True)
     assert policy.month_step(recruit_overlay_screen(gold=101), mem) == [policy.pad('a')]
     assert shop['soldiers'] == 50 and shop['recruit_reserve'] == 50
-    assert mem['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
 
 
 def test_unpaid_tracked_owner_also_uses_the_pretransfer_cash_gate():
@@ -292,7 +292,7 @@ def test_unpaid_tracked_owner_also_uses_the_pretransfer_cash_gate():
     mem = memory(101)
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 101})
     shop.update(egg='not_needed', recruit='opened')
-    mem['month_sub'] = {'kind': 'recruit', 'gold_before': 101, 'key': '1-7', 'presses': 0}
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 101, 'key': '1-7', 'presses': 0}
     assert policy.month_sub_step(recruit_overlay_screen(gold=101), mem) == [policy.pad('a')]
     assert shop['recruit'] == 'opened' and shop['soldiers'] == 50
     assert shop['recruit_reserve'] == 50
@@ -305,7 +305,7 @@ def test_partly_used_unaffordable_eggs_do_not_hold_a_short_army_recruitment():
     screen = parse(month_canvas(130, on='しょうぐんぼしゅう'))
     for _ in range(8):
         policy.month_step(screen, mem)
-        if mem.get('month_sub'):
+        if _flow(mem).get('month_sub'):
             break
     shop = mem['shop']
     if shop.get('egg') == 'skipped':
@@ -323,3 +323,5 @@ def test_a_short_army_keeps_the_recruit_fee_from_building():
 def test_monthly_roster_wait_is_removed_for_status_headcount():
     assert not hasattr(policy, '_await_month_roster_scan')
     assert not hasattr(policy, 'MONTH_ROSTER_WAIT')
+
+from docich.hanjuku.state.regions import flow as _flow

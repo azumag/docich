@@ -203,7 +203,7 @@ def test_long_owned_interrupt_does_not_spend_budget_before_travel_arrival(interr
     elif interrupt == 'defense':
         screen = Screen([], None, '', kind='defense_started')
     else:
-        mem['month_sub'] = {'kind': 'recruit'}
+        _flow(mem)['month_sub'] = {'kind': 'recruit'}
         screen = Screen([], None, '', kind='unknown')
 
     for _ in range(house.SESSION_LIMIT + 20):
@@ -213,7 +213,7 @@ def test_long_owned_interrupt_does_not_spend_budget_before_travel_arrival(interr
     assert mem['house']['total'] == house.SESSION_LIMIT - 1
     assert mem['house']['age'] == house.TRAVEL_LIMIT - 1
     mem.pop('battle', None)
-    mem.pop('month_sub', None)
+    _flow(mem).pop('month_sub', None)
     feed(mem, gifts())  # visible gift list is arrival evidence, not repair success
     assert mem['house']['phase'] == 'buy'
     assert any(r['decision'] == 'house_arrival_seen' for r in mem.get('_records', []))

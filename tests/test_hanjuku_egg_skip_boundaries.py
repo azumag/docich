@@ -15,7 +15,7 @@ from test_hanjuku_soldiers_after_egg_skip import memory
 def canceled_memory():
     mem = memory(gold=79)
     mem['shop']['egg'] = 'opened'
-    mem['month_sub'] = {'kind': 'egg', 'key': '1-8', 'gold_before': 79,
+    _flow(mem)['month_sub'] = {'kind': 'egg', 'key': '1-8', 'gold_before': 79,
                         'presses': 3, 'left_menu': True, 'aborted': True,
                         'stage': 'choosing', 'full_selected': True}
     return mem
@@ -38,7 +38,7 @@ def test_unpaid_cancel_returns_to_refill_without_claiming_recovered_eggs():
     'confirm_actor', 'interrupted', 'no_identity', 'no_hand'])
 def test_ambiguous_return_is_not_a_verified_unpaid_cancel(change):
     mem = canceled_memory()
-    sub = mem['month_sub']; s = screen(79)
+    sub = _flow(mem)['month_sub']; s = screen(79)
     if change == 'debit': s.header['gold'] = 78
     elif change == 'unknown_gold': s.header['gold'] = None
     elif change == 'month': sub['key'] = '1-7'
@@ -54,7 +54,7 @@ def test_ambiguous_return_is_not_a_verified_unpaid_cancel(change):
 
 def test_already_confirmed_ritual_never_releases_money_on_unchanged_balance():
     mem = canceled_memory()
-    mem['month_sub'].update(stage='recovering', quoted_cost=50,
+    _flow(mem)['month_sub'].update(stage='recovering', quoted_cost=50,
                             confirm_identity=deepcopy(mem['_run_identity']))
     p.month_step(screen(79), mem)
     assert mem['shop']['egg'] == 'unverified'
@@ -78,14 +78,16 @@ def test_a_fresh_month_can_recheck_eggs_but_cannot_reuse_an_old_deferral():
 def test_fallback_does_not_replenish_an_exhausted_refill_request():
     mem = memory(0)
     scope = deepcopy(mem['soldiers_seen_scope'])
-    mem['army_count_check'] = {'scope': scope, 'stage': 'measured'}
+    _flow(mem)['army_count_check'] = {'scope': scope, 'stage': 'measured'}
     assert p.month_step(screen(79), mem) == [p.pad('a')]
     for _ in range(3):
         assert p.month_step(screen(79), mem) == []
     assert p.month_step(screen(79), mem) == [p.pad('b')]
     for _ in range(6):
         p.month_step(screen(79), mem)
-    assert mem['army_count_check']['stage'] == 'unverified'
+    assert _flow(mem)['army_count_check']['stage'] == 'unverified'
     assert mem['shop']['soldiers_done'] is True
     assert not mem['shop'].get('soldier_receipt')
     assert sum(r['decision'] == 'soldier_refill_after_egg_skip' for r in mem['_records']) == 1
+
+from docich.hanjuku.state.regions import flow as _flow

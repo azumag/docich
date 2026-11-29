@@ -50,7 +50,7 @@ def test_an_unchanged_balance_settles_unpaid_and_releases_the_held_castle():
     assert shop['egg_recheck_settled'] is True
     assert 'cards_held' not in shop
     assert shop['chikujou'] == 'opened'
-    assert mem['month_sub']['kind'] == 'chikujou'
+    assert _flow(mem)['month_sub']['kind'] == 'chikujou'
     assert actions == [p.pad('a')]
     rec = next(r for r in mem['_records'] if r.get('decision') == 'egg_unverified_settled')
     assert rec['observed_metric']['settled'] == 'skipped'
@@ -141,7 +141,7 @@ def test_a_settled_skip_is_never_repended_or_repaid():
         month_flow.month_step(parse(month_canvas(9949, on='しょうぐんぼしゅう')), mem)
     shop = mem['shop']
     assert shop['egg'] == 'skipped'          # settled once, never repended
-    assert (mem.get('month_sub') or {}).get('kind') != 'egg'
+    assert (_flow(mem).get('month_sub') or {}).get('kind') != 'egg'
     assert shop['recruit'] == 'deferred_egg'  # no recruitment fee was paid
 
 
@@ -160,7 +160,7 @@ def test_the_lost_paid_sub_keeps_its_receipt_for_later_settling():
     """_finish_month_sub records the unverified mark's payment expectation."""
     mem = _short_recruit_memory()
     mem['shop'] = {'key': '1-7', 'egg': 'opened', 'recruit': 'check'}
-    mem['month_sub'] = {'kind': 'egg', 'gold_before': 200, 'quoted_cost': 50,
+    _flow(mem)['month_sub'] = {'kind': 'egg', 'gold_before': 200, 'quoted_cost': 50,
                         'full_selected': True, 'left_menu': True, 'key': '1-7',
                         'stage': 'recovering'}
     screen = Screen([], None, '', header={'year': 1, 'month': 7, 'gold': 200})
@@ -175,10 +175,12 @@ def test_an_interrupted_sub_keeps_no_receipt():
     """A payment_interrupted sub's balance delta is never evidence."""
     mem = _short_recruit_memory()
     mem['shop'] = {'key': '1-7', 'egg': 'opened', 'recruit': 'check'}
-    mem['month_sub'] = {'kind': 'egg', 'gold_before': 200, 'quoted_cost': 50,
+    _flow(mem)['month_sub'] = {'kind': 'egg', 'gold_before': 200, 'quoted_cost': 50,
                         'full_selected': True, 'left_menu': True, 'key': '1-7',
                         'stage': 'recovering', 'payment_interrupted': True}
     screen = Screen([], None, '', header={'year': 1, 'month': 7, 'gold': 200})
     assert month_flow._finish_month_sub(screen, mem, mem['shop'])
     assert mem['shop']['egg'] == 'unverified'
     assert 'egg_receipt' not in mem['shop']
+
+from docich.hanjuku.state.regions import flow as _flow

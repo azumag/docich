@@ -63,7 +63,7 @@ def test_a_fresh_wave_still_starts_a_pursuit(monkeypatch):
     arm(monkeypatch)
     mem = memory(launched=10000 - 500)
     assert bp.step(map_screen(), mem, None) == []
-    assert mem['boss_pursuit']['general'] == 'ミント'
+    assert _flow(mem)['boss_pursuit']['general'] == 'ミント'
     assert 'boss_wave_stale_noted' not in mem
 
 
@@ -89,3 +89,5 @@ def test_wave_active_is_false_for_a_stale_wave_and_true_for_a_fresh_one():
     empty = memory()
     empty[bp.LIST_KEY] = {}
     assert bp.wave_active(empty) is False
+
+from docich.hanjuku.state.regions import flow as _flow

@@ -54,7 +54,7 @@ def test_affordable_recovery_still_opens_before_soldiers():
     mem = memory(30, gold=130)
     mem['shop'].update(egg='pending', closed=False)
     assert p.month_step(screen(130, on='たまごのかいふく'), mem) == [p.pad('a')]
-    assert mem['month_sub']['kind'] == 'egg'
+    assert _flow(mem)['month_sub']['kind'] == 'egg'
     assert DEFERRAL_KEY not in mem['shop']
 
 
@@ -110,11 +110,11 @@ def test_live_unverified_or_exhausted_transactions_are_not_rearmed(block):
     elif block == 'egg_unverified':
         shop['egg'] = 'unverified'
     elif block == 'ritual':
-        mem['month_sub'] = {'kind': 'egg', 'stage': 'recovering'}
+        _flow(mem)['month_sub'] = {'kind': 'egg', 'stage': 'recovering'}
     elif block.startswith('recruit_'):
         shop['recruit'] = block.removeprefix('recruit_')
     elif block.endswith('check') or block == 'refill_requested':
-        mem['army_count_check'] = {'scope': deepcopy(mem['soldiers_seen_scope']),
+        _flow(mem)['army_count_check'] = {'scope': deepcopy(mem['soldiers_seen_scope']),
             'stage': 'unverified' if block == 'failed_check' else 'unexpected' if block == 'corrupt_check' else 'measured',
             'refill_requested': block == 'refill_requested'}
     else:
@@ -178,7 +178,7 @@ def test_existing_deferral_loses_permission_when_observations_become_invalid(cha
     elif change == 'count':
         mem['soldiers_seen'] = None
     else:
-        mem['army_count_check'] = {'scope': deepcopy(mem['soldiers_seen_scope']), 'stage': 'unverified'}
+        _flow(mem)['army_count_check'] = {'scope': deepcopy(mem['soldiers_seen_scope']), 'stage': 'unverified'}
     assert not refresh_soldier_egg_deferral(mem, mem['shop'], header)
     assert not egg_deferred_for_soldiers(mem['shop'])
 
@@ -191,3 +191,5 @@ def test_pending_payroll_alone_does_not_block_post_skip_soldiers():
     assert mem['shop']['soldiers_done'] is False
     assert mem['recruit_payroll_pending'] == ['ココット']
     assert not mem['shop'].get('soldier_receipt')
+
+from docich.hanjuku.state.regions import flow as _flow

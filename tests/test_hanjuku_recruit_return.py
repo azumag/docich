@@ -44,18 +44,18 @@ def memory(paid=True):
 def test_native_blank_or_fade_does_not_confirm_or_erase_receipt(uid, paid):
     m = memory(paid); old = deepcopy(m)
     assert month_sub_step(parse(native(uid)), m) == []
-    assert m['month_sub'].get('recruit_paid_gold') == old['month_sub'].get('recruit_paid_gold')
+    assert _flow(m)['month_sub'].get('recruit_paid_gold') == _flow(old)['month_sub'].get('recruit_paid_gold')
     assert m['shop'] == old['shop'] and m['egg_zero_owners'] == old['egg_zero_owners']
-    assert m['month_sub']['presses'] == 15
-    assert not m['month_sub'].get('paid_receipt_recovered')
+    assert _flow(m)['month_sub']['presses'] == 15
+    assert not _flow(m)['month_sub'].get('paid_receipt_recovered')
 
 
 def test_native_merchant_cancels_before_paid_receipt_can_revive_old_recruitment():
-    m = memory(); m['month_sub']['aborted'] = True; oldshop = deepcopy(m['shop'])
+    m = memory(); _flow(m)['month_sub']['aborted'] = True; oldshop = deepcopy(m['shop'])
     assert month_sub_step(parse(native(1927)), m) == [policy.pad('b')]
-    assert m['month_sub']['aborted'] and m['month_sub']['recruit_foreign_screen']
-    assert not m['month_sub'].get('paid_receipt_recovered')
-    assert m['month_sub']['recruit_paid_gold'] == 182
+    assert _flow(m)['month_sub']['aborted'] and _flow(m)['month_sub']['recruit_foreign_screen']
+    assert not _flow(m)['month_sub'].get('paid_receipt_recovered')
+    assert _flow(m)['month_sub']['recruit_paid_gold'] == 182
     assert m['shop'] == oldshop  # no fabricated buy receipt or removed card reservation
 
 
@@ -64,7 +64,7 @@ def test_unrelated_quantity_and_purchase_confirmation_cannot_take_a(kind):
     m = memory()
     s = Screen([], (10, 10, 20, 20), 'おいくつよろしいでっかうむッ!いかんッ!', kind=kind)
     assert month_sub_step(s, m) == [policy.pad('b')]
-    assert not m['month_sub'].get('paid_receipt_recovered')
+    assert not _flow(m)['month_sub'].get('paid_receipt_recovered')
 
 
 def test_unrelated_soldier_editor_does_not_use_recruit_confirmation():
@@ -90,9 +90,9 @@ def test_only_readable_shop_closing_confirmation_may_take_a():
 
 @pytest.mark.parametrize('bad_count', [-1, True, '2', None, 999])
 def test_invalid_or_exhausted_persisted_budget_does_not_send_keys(bad_count):
-    m = memory(); m['month_sub']['return_observations'] = bad_count
+    m = memory(); _flow(m)['month_sub']['return_observations'] = bad_count
     assert month_sub_step(parse(native(1927)), m) == []
-    assert m['month_sub']['return_observations'] == RECRUIT_RETURN_LIMIT
+    assert _flow(m)['month_sub']['return_observations'] == RECRUIT_RETURN_LIMIT
 
 
 def test_json_roundtrip_keeps_finite_budget_and_no_blind_orchestrator_fallback():
@@ -117,22 +117,22 @@ def test_real_quiet_return_settles_receipt_before_pending_merchant_navigation():
 
 
 def test_fade_then_readable_paid_candidate_still_advances():
-    m = memory(False); m['month_sub']['gold_before'] = 158
+    m = memory(False); _flow(m)['month_sub']['gold_before'] = 158
     assert month_sub_step(parse(native(1885)), m) == []
     assert month_sub_step(paid_recruit_screen(gold=108), m) == [policy.pad('a')]
-    assert m['month_sub']['recruit_paid_gold'] == 108
+    assert _flow(m)['month_sub']['recruit_paid_gold'] == 108
 
 
 def test_old_paid_intro_abort_recovery_is_preserved_outside_foreign_shop():
-    m = memory(False); m['month_sub'].update(gold_before=158, aborted=True)
+    m = memory(False); _flow(m)['month_sub'].update(gold_before=158, aborted=True)
     c = Canvas(); c.text(16, 15, '1ねん7のつき108G')
     c.text(16, 175, 'おめにかかれてこうえいです')
     assert month_sub_step(parse(c.frame()), m) == [policy.pad('a')]
-    assert m['month_sub']['paid_receipt_recovered']
+    assert _flow(m)['month_sub']['paid_receipt_recovered']
 
 
 def test_other_flow_and_real_battle_keep_their_own_owner():
-    s = parse(native(1885)); m = memory(); m['month_sub']['kind'] = 'egg'
+    s = parse(native(1885)); m = memory(); _flow(m)['month_sub']['kind'] = 'egg'
     assert recruit_input_guard(s, m) is None
     m = memory(); assert month_sub_step(Screen([], None, '', kind='battle'), m) is None
     assert 'month_sub' not in m
@@ -154,8 +154,8 @@ def test_bright_month_background_without_restored_cursor_also_waits():
     s.lines = [line for line in s.lines if line.y < 175]
     m = memory()
     assert month_sub_step(s, m) == []
-    assert m['month_sub']['recruit_paid_gold'] == 182
-    assert not m['month_sub'].get('aborted')
+    assert _flow(m)['month_sub']['recruit_paid_gold'] == 182
+    assert not _flow(m)['month_sub'].get('aborted')
 
 
 def test_own_recruit_roster_is_not_a_foreign_purchase():

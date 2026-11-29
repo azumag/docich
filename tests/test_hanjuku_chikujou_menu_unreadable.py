@@ -114,7 +114,7 @@ def test_unread_reserve_is_bounded_and_ends_unverified_without_spending():
     assert terminal[0]['observed_metric']['skipped'] is True
     assert terminal[0]['observed_metric']['gold'] == 216
     assert terminal[0]['observed_metric']['reserve'] is None
-    assert not mem.get('month_sub')
+    assert not _flow(mem).get('month_sub')
 
 
 def test_known_insufficient_balance_still_skips_without_waiting():
@@ -231,3 +231,5 @@ def test_pending_soldier_receipt_does_not_spend_unread_header_build_retries():
     assert month_flow.month_step(readable, mem) == [month_flow.pad('a')]
     assert shop['chikujou'] == 'opened'
     assert 'chikujou_affordability_wait' not in shop
+
+from docich.hanjuku.state.regions import flow as _flow

@@ -313,7 +313,7 @@ def test_ch10_boss_move_requires_y_jump_before_confirm(monkeypatch):
 def test_broken_or_low_hp_camper_not_hijacked_into_whitehouse():
     m, screen, state = _whitehouse_camp_state(chart.CH10_WALL_NE)
     state['general'] = 'カシュー'
-    m['post_month_status'] = {'statuses': {
+    _flow(m)['post_month_status'] = {'statuses': {
         'カシュー': {'broken': True, 'hp': 7, 'max_hp': 39},
     }}
     assert not recall_flow._whitehouse_camp(m, screen, state, object())

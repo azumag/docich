@@ -25,7 +25,7 @@ def test_count_read_after_planning_cancels_refill_and_opens_recovery_first():
     assert mem['shop']['egg_priority'] is True
     assert mem['shop']['reserve'] == 50
     assert policy.month_step(parse(month_canvas(179, on='たまごのかいふく', month=8)), mem) == [policy.pad('a')]
-    assert mem['month_sub']['kind'] == 'egg'
+    assert _flow(mem)['month_sub']['kind'] == 'egg'
     assert mem['shop']['soldiers_done'] is False
 
 
@@ -33,7 +33,7 @@ def test_successful_recovery_releases_reserve_before_optional_refill():
     mem, screen = enough_army()
     policy.month_step(screen, mem)
     policy.month_step(parse(month_canvas(179, on='たまごのかいふく', month=8)), mem)
-    mem['month_sub'].update(full_selected=True, quoted_cost=50, left_menu=True)
+    _flow(mem)['month_sub'].update(full_selected=True, quoted_cost=50, left_menu=True)
     actions = policy.month_step(parse(month_canvas(129, on='へいしほじゅう', month=8)), mem)
     assert actions == [policy.pad('a')]
     assert mem['shop']['egg'] == 'done'
@@ -48,7 +48,7 @@ def test_paid_egg_estimate_is_not_reserved_again_alongside_hero_repair():
     mem['shop']['hero_repair_reserve'] = 50
     policy.month_step(screen, mem)
     policy.month_step(parse(month_canvas(180, on='たまごのかいふく', month=8)), mem)
-    mem['month_sub'].update(full_selected=True, quoted_cost=50, left_menu=True)
+    _flow(mem)['month_sub'].update(full_selected=True, quoted_cost=50, left_menu=True)
     actions = policy.month_step(parse(month_canvas(130, on='へいしほじゅう', month=8)), mem)
     assert actions == []
     assert mem['shop']['reserve'] == 0
@@ -109,7 +109,7 @@ def test_actual_recovery_quote_can_be_lower_than_saved_egg_estimate():
     policy.month_step(screen, mem)
     assert mem['shop']['egg_cost'] == 150
     assert policy.month_step(parse(month_canvas(130, on='たまごのかいふく', month=8)), mem) == [policy.pad('a')]
-    assert mem['month_sub']['kind'] == 'egg'
+    assert _flow(mem)['month_sub']['kind'] == 'egg'
 
 
 def test_unknown_recovery_menu_holds_its_money_instead_of_buying_soldiers():
@@ -136,3 +136,5 @@ def test_failed_priority_recovery_money_is_also_protected_from_recruitment():
     assert mem['shop']['recruit'] == 'deferred_egg'
     assert 'month_sub' not in mem
     assert mem['shop']['reserve'] == 50
+
+from docich.hanjuku.state.regions import flow as _flow

@@ -57,7 +57,7 @@ def owned_state(owner):
             income['month'] = mem['month']
         mem.update(observed)
         mem['shop'] = {'key': '2-11', 'egg': 'not_needed'}
-        mem['month_sub'] = {'kind': 'recruit', 'gold_before': 59, 'presses': 0,
+        _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 59, 'presses': 0,
                             'key': '2-11', 'left_menu': True}
     elif owner == 'month_exit':
         mem['month_exit'] = True

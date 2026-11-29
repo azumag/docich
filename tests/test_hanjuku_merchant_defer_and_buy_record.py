@@ -368,7 +368,7 @@ def test_a_quote_classified_as_the_quantity_prompt_is_recorded_by_the_shop_flow(
 def test_month_sub_completion_replans_before_closing_the_merchant():
     frame = month_canvas(9999, on='しょうにん', month=7)
     mem = month_memory(egg='done')
-    mem['month_sub'] = {'kind': 'recruit', 'gold_before': 10049, 'presses': 0,
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 10049, 'presses': 0,
                         'key': '1-7', 'left_menu': True}
     mem['shop']['recruit'] = 'opened'
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))

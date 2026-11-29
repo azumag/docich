@@ -158,7 +158,7 @@ sys.path.insert(0, str(PROD_ROOT / "src"))
 from docich.runtime_backend import _pid_is_active, _process_is_zombie  # noqa: E402
 from docich.stream_identity import is_docich_runner_args as _is_docich_stream_runner  # noqa: E402
 from docich.semantic_decision.diagnostics import describe as _describe_semantic_decision  # noqa: E402
-from docich.hanjuku.state.regions import plan as _plan_region  # noqa: E402
+from docich.hanjuku.state.regions import plan as _plan_region, owned_value  # noqa: E402
 
 import importlib.util as _importlib_util  # noqa: E402
 
@@ -14562,7 +14562,7 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
         'boss_victories': {'count': len(victories), 'sites': won_sites[:8]},
         'boss_cell': _compact_boss_cell(mem.get('boss_cell'), mem.get('tick')),
         'boss_probes': _compact_boss_probes(mem.get('boss_step_probe')),
-        'post_month': _compact_post_month(mem.get('post_month_status_last')),
+        'post_month': _compact_post_month(owned_value(mem, 'post_month_status_last')),
         'cursor': ([item for item in cursor[:2] if type(item) is int]
                    if isinstance(cursor, (list, tuple)) and len(cursor) == 2 else None),
         'uncertain': mem.get('uncertain') is True,

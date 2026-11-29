@@ -314,7 +314,7 @@ def test_recovery_changes_only_target_egg_facts_and_never_invents_the_new_count(
     mem['egg_uses']['ゼウス'] = 0
     mem['shop'] = {'key': '1-6', 'egg': 'opened', 'egg_priority': True,
                    'reserve': 50, 'soldiers_done': True}
-    mem['month_sub'] = {'kind': 'egg', 'key': '1-6', 'gold_before': 250,
+    _flow(mem)['month_sub'] = {'kind': 'egg', 'key': '1-6', 'gold_before': 250,
                        'quoted_cost': 50, 'full_selected': True, 'left_menu': True}
     assert p._finish_month_sub(parse(month_canvas(200 if paid else 250, month=6)), mem, mem['shop'])
     assert mem['roster_survey']['dirty'] == {'ゼウス': ['egg']}
@@ -327,7 +327,7 @@ def test_actual_recovery_not_needed_also_rechecks_the_previous_target_egg_fact()
     mem['egg_uses']['ゼウス'] = 0
     mem['shop'] = {'key': '1-6', 'egg': 'opened', 'egg_priority': True,
                    'reserve': 50, 'items': [], 'merchant_done': True, 'soldiers_done': True}
-    mem['month_sub'] = {'kind': 'egg', 'key': '1-6', 'gold_before': 250, 'left_menu': True}
+    _flow(mem)['month_sub'] = {'kind': 'egg', 'key': '1-6', 'gold_before': 250, 'left_menu': True}
     screen = parse(month_canvas(250, month=6))
     screen.text += 'おはらいのひつようなたまごはありませんぞ'
     p.month_step(screen, mem)

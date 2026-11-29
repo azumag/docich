@@ -264,7 +264,7 @@ def test_a_new_monthly_owner_clears_a_previous_bijin_hold():
     actions, state = decide_bijin(bijin_pixels(hand=False))
     assert actions == []
     mem = state['policy']
-    mem['month_sub'] = {'kind': 'recruit'}
+    _flow(mem)['month_sub'] = {'kind': 'recruit'}
     assert policy.bijin_guard_step(parse(bijin_pixels(hand=False)), mem, phase='dialogue') is None
     assert 'bijin_guard' not in mem
 
@@ -417,3 +417,5 @@ def test_unreadable_choice_labels_decline_by_the_measured_rows_after_the_bound()
     assert record['strategy_variant'] == 'decline_bijin_position'
     assert record['choice'] == 'けえんな（位置）'
     assert record['observed_metric']['held_observations'] > policy.BIJIN_GUARD_HOLD_MAX
+
+from docich.hanjuku.state.regions import flow as _flow

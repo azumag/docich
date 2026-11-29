@@ -280,7 +280,7 @@ def test_missing_income_survey_only_reads_status_and_returns_without_sortie(monk
     assert house.step(map_screen,mem,None)==[]
     assert house.step(map_screen,mem,None)==[]
     assert r.economics(mem,{'アルマムーン'})['income']==22
-    assert not mem.get('sorties') and not mem.get('month_sub')
+    assert not mem.get('sorties') and not _flow(mem).get('month_sub')
 
 
 def test_income_survey_is_aborted_at_month_boundary_without_spending():
@@ -289,7 +289,7 @@ def test_income_survey_is_aborted_at_month_boundary_without_spending():
     assert house.step(Screen([],None,'',kind='world_map'),mem,None)==[]
     assert mem['house']['phase']=='close'
     assert mem['recruit_hold']['status']=='observation_failed'
-    assert not mem.get('month_sub')
+    assert not _flow(mem).get('month_sub')
 
 
 def test_partial_ocr_global_page_is_not_added_to_scan():
@@ -320,7 +320,7 @@ def test_adopted_chart_role_spec_is_validated_and_preserved():
 def test_paid_receipt_invalidates_membership_without_adding_a_general():
     from test_hanjuku_chart_bot import month_canvas
     from docich.hanjuku_screen import parse
-    mem=memory();mem['month_sub']={'kind':'recruit','gold_before':100,
+    mem=memory();_flow(mem)['month_sub']={'kind':'recruit','gold_before':100,
                                   'recruit_paid_gold':50,'left_menu':True,'key':'1-7'}
     s=shop();s['recruit']='opened'
     assert p._finish_month_sub(parse(month_canvas(50)),mem,s)

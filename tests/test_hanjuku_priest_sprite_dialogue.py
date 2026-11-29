@@ -34,9 +34,9 @@ def test_original_result_dialogue_uses_the_same_priest_art_without_claiming_quan
     assert s.hand is None and s.priest_ritual_dialogue and resume_egg_ritual_panel(s)
     m = {'resume_egg_ritual': {'month': '1-5', 'readings': 0}}
     assert resume_egg_ritual_step(s, m) == [pad('a')]
-    assert not m.get('egg_uses') and not m.get('month_sub')
+    assert not m.get('egg_uses') and not _flow(m).get('month_sub')
     m = confirmed(); before = deepcopy((m['egg_uses'], m['shop']))
-    assert _egg_recovery_step(s, m, m['month_sub']) == [pad('a')]
+    assert _egg_recovery_step(s, m, _flow(m)['month_sub']) == [pad('a')]
     assert before == (m['egg_uses'], m['shop'])
 
 
@@ -55,7 +55,7 @@ def test_blank_cost_or_confirmation_has_no_dialogue_authority(body):
     m = {'resume_egg_ritual': {'month':'1-5','readings':0}}
     assert resume_egg_ritual_step(s, m) == []
     m = confirmed()
-    assert _egg_recovery_step(s, m, m['month_sub']) == []
+    assert _egg_recovery_step(s, m, _flow(m)['month_sub']) == []
 
 
 @pytest.mark.parametrize('x,y', [(128,151), (232,151), (232,175)])
@@ -93,3 +93,5 @@ def test_only_consumed_real_accent_tiles_are_removed():
     top = next(l for l in lines if l.y==143)
     assert top.cells == ((48,UNKNOWN),)
     assert next(l for l in lines if l.y==151).known == 'がぱ1'
+
+from docich.hanjuku.state.regions import flow as _flow

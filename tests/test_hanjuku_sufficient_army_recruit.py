@@ -45,11 +45,11 @@ def test_measured_sufficient_army_releases_stale_soldier_hold_for_recruit(same_s
     if opens:
         actions = policy.month_step(parse(month_canvas(86, on='しょうぐんぼしゅう')), mem)
         assert actions == [policy.pad('a')]
-        assert mem['month_sub']['kind'] == 'recruit'
+        assert _flow(mem)['month_sub']['kind'] == 'recruit'
         assert mem['shop']['recruit'] == 'opened'
     else:
         policy.month_step(parse(month_canvas(86, on='しょうぐんぼしゅう')), mem)
-        assert (mem.get('month_sub') or {}).get('kind') != 'recruit'
+        assert (_flow(mem).get('month_sub') or {}).get('kind') != 'recruit'
 
 
 @pytest.mark.parametrize('count', [50, 133])
@@ -61,8 +61,8 @@ def test_skip_reopens_cash_check_then_recruits_from_real_menu(count):
     assert mem['shop']['soldiers_before_recruit_done'] is True
     assert mem['shop']['recruit'] == 'pending'
     assert policy.month_step(parse(month_canvas(86, on='しょうぐんぼしゅう')), mem) == [policy.pad('a')]
-    assert mem['month_sub']['kind'] == 'recruit'
-    assert mem['month_sub']['gold_before'] == 86
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['gold_before'] == 86
     assert mem['shop']['soldiers'] == 0
 
 
@@ -72,7 +72,7 @@ def test_skip_opens_recruitment_without_a_wage_floor():
     for _ in range(3):
         policy.month_step(parse(month_canvas(79, on='しょうぐんぼしゅう')), mem)
     assert mem['shop']['recruit'] == 'opened'
-    assert (mem.get('month_sub') or {}).get('kind') == 'recruit'
+    assert (_flow(mem).get('month_sub') or {}).get('kind') == 'recruit'
 
 
 @pytest.mark.parametrize('gold,repair,opens', [(86, 0, True), (49, 0, False),
@@ -85,7 +85,7 @@ def test_current_roster_shortage_reopens_membership_hold_at_real_month_menu(gold
     mem['shop'].update(recruit='deferred_economy', recruit_priority=False,
                        hero_repair_reserve=repair)
     actions = policy.month_step(parse(month_canvas(gold, on='しょうぐんぼしゅう')), mem)
-    assert ((mem.get('month_sub') or {}).get('kind') == 'recruit') is opens
+    assert ((_flow(mem).get('month_sub') or {}).get('kind') == 'recruit') is opens
     assert (actions == [policy.pad('a')]) is opens
     assert mem['recruit_payroll_pending'] == ['カシュー']
     assert mem['shop']['hero_repair_reserve'] == repair
@@ -106,7 +106,7 @@ def test_skip_does_not_unlock_an_unverified_recovery():
     mem['shop']['egg'] = 'unverified'
     policy.month_step(parse(month_canvas(86, on='しょうぐんぼしゅう')), mem)
     assert mem['shop']['recruit'] == 'deferred_egg'
-    assert (mem.get('month_sub') or {}).get('kind') != 'recruit'
+    assert (_flow(mem).get('month_sub') or {}).get('kind') != 'recruit'
 
 
 def test_pending_refill_payment_is_never_replaced_by_a_skip():
@@ -116,3 +116,5 @@ def test_pending_refill_payment_is_never_replaced_by_a_skip():
     assert mem['shop']['soldiers_before_recruit_done'] is False
     assert mem['shop']['recruit'] == 'deferred_cash'
     assert mem['shop']['soldier_receipt']['status'] == 'pending'
+
+from docich.hanjuku.state.regions import flow as _flow

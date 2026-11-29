@@ -1270,7 +1270,7 @@ def test_boss_entry_with_eggs_and_no_summon_decision_is_recorded(runtime_dir):
 def test_boss_entry_reads_eggs_from_status_when_the_ledger_lost_them(runtime_dir):
     value = state(5, '3-4', 10)
     value['policy']['egg_uses'] = {'ブカティーニ': 4}
-    value['policy']['post_month_status_last'] = {'statuses': {
+    _flow(value['policy'])['post_month_status_last'] = {'statuses': {
         'アテナ': {'egg': 'スーパーエッグ', 'uses': 4, 'broken': False}}}
     audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
     audit.observe(runtime_dir, audit.capture(value), value, [],
@@ -1285,7 +1285,7 @@ def test_boss_entry_without_measured_eggs_is_not_recorded(runtime_dir):
     # 数えない。台帳にもステータスにも卵がない将軍も同じ。
     value = state(5, '3-4', 10)
     value['policy']['egg_uses'] = {'ブカティーニ': 4}
-    value['policy']['post_month_status_last'] = {'statuses': {
+    _flow(value['policy'])['post_month_status_last'] = {'statuses': {
         'ピスタチオ': {'egg': None, 'uses': None, 'broken': False}}}
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_boss_entry('ピスタチオ'), _boss_entry('マンゴスチン', at=1001.0)], now=1001)

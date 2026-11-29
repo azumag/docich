@@ -61,7 +61,7 @@ def test_unpaid_intro_rechecks_resources_before_any_fee(change, tracking):
     state = open_recruit(180)
     mem, gold = state['policy'], 180
     if tracking == 'lost':
-        mem.pop('month_sub')
+        _flow(mem).pop('month_sub')
         mem['shop']['recruit'] = 'unverified'
     if change == 'empty':
         mem['egg_uses']['ゼウス'] = 0
@@ -94,7 +94,7 @@ def test_shortage_intro_rechecks_the_entry_cash_floor(gold, tracking):
     state = open_recruit(180)
     mem = state['policy']
     if tracking == 'lost':
-        mem.pop('month_sub')
+        _flow(mem).pop('month_sub')
         mem['shop']['recruit'] = 'unverified'
     actions, state = decide(intro(gold), state)
     assert actions == [p.pad('b')]

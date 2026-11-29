@@ -91,8 +91,8 @@ def test_an_exhausted_blind_walk_no_longer_holds_the_boss_field(monkeypatch):
     mem = memory(month_blind_nav={'label': 'しょうにん',
                                   'tries': policy.MONTH_BLIND_NAV_LIMIT})
     assert bp.step(map_screen(), mem, None) == []
-    assert mem['boss_pursuit']['general'] == 'ミント'
-    assert mem['boss_pursuit_start_tick'] == 10000
+    assert _flow(mem)['boss_pursuit']['general'] == 'ミント'
+    assert _flow(mem)['boss_pursuit_start_tick'] == 10000
 
 
 def test_an_active_blind_walk_still_owns_the_screen(monkeypatch):
@@ -101,3 +101,5 @@ def test_an_active_blind_walk_still_owns_the_screen(monkeypatch):
                                   'tries': policy.MONTH_BLIND_NAV_LIMIT - 1})
     assert bp.step(map_screen(), mem, None) is None
     assert 'boss_pursuit' not in mem
+
+from docich.hanjuku.state.regions import flow as _flow

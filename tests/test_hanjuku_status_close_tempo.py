@@ -40,7 +40,7 @@ def close_status():
     frame = read_png(FIXTURE).resized()
     mem = memory(chapter=8, month='14-11', gold=410)
     post.arm(mem)
-    mem['post_month_status'].update(stage='roster', top_confirmed=True, highlight='ヴィーナス')
+    _flow(mem)['post_month_status'].update(stage='roster', top_confirmed=True, highlight='ヴィーナス')
     actions, state = decide(frame, {'policy': mem})
     assert actions == [pad('a')]
     panel = status_frame()
@@ -138,7 +138,7 @@ def test_battle_preemption_is_immediate_and_resume_discards_the_old_return_proof
     mem = state['policy']
     assert post.step(Screen([], None, '', kind='battle'), mem, None) is None
     post.resume_after_battle(mem, {'ally': 'ヴィーナス'})
-    owner = mem['post_month_status']
+    owner = _flow(mem)['post_month_status']
     assert owner['stage'] == 'await_map'
     assert not owner.get('status_return') and not owner.get('close_probe_pending')
 
@@ -216,7 +216,7 @@ def test_repeated_same_person_probe_results_are_not_deduplicated_across_observat
     for tick in (42, 43):
         mem = memory(chapter=8, month='14-11', tick=tick)
         post.arm(mem)
-        mem['post_month_status'].update(stage='roster_next', selected='ヴィーナス',
+        _flow(mem)['post_month_status'].update(stage='roster_next', selected='ヴィーナス',
                                        status_return=status_return.capture(screen, frame),
                                        close_probe_pending=True)
         actions = post.step(screen, mem, frame)

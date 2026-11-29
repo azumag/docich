@@ -17,7 +17,7 @@ from test_hanjuku_post_month_status import memory
 def open_status():
     mem = memory(month='1-6')
     post.arm(mem)
-    mem['post_month_status'].update(stage='roster', top_confirmed=True, highlight='どうし')
+    _flow(mem)['post_month_status'].update(stage='roster', top_confirmed=True, highlight='どうし')
     state = {'policy': mem}
     frame = roster(names=('どうし', 'ゼウス'))
     for _ in range(post.MARKER_RETRIES + 1):

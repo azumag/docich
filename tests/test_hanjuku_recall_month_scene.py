@@ -220,7 +220,7 @@ def test_a_recall_destination_is_not_frozen_by_the_month_sub():
     mem = {'month_sub': {'key': '43-4'}}
     assert _recall_dialog_wanted({'stage': 'dest', 'steps': 0}, picker, 'map', mem) is True
     assert _recall_dialog_wanted({'stage': 'to_camp', 'steps': 0}, field, 'map', mem) is False
-    mem.pop('month_sub')
+    _flow(mem).pop('month_sub')
     assert _recall_dialog_wanted({'stage': 'to_camp', 'steps': 0}, field, 'map', mem) is True
 
 

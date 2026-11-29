@@ -1556,7 +1556,7 @@ def test_monthly_chikujou_raises_a_castle_only_with_money_to_spare(monkeypatch):
                         lambda screen, label: 'here' if label in ('うむッ!', 'いかんッ!', 'アルマムーン')
                         else original(screen, label))
     mem = {'chapter': 2, '_records': [], 'month_sub': {'kind': 'chikujou', 'gold_before': 96, 'presses': 0}}
-    sub = mem['month_sub']
+    sub = _flow(mem)['month_sub']
     ask = S(lines=[], hand=None, kind='text', text='アルマムーン1どのしろをぞうちくなさいますか?',
             header={'chapter': None, 'year': 2, 'month': 6, 'gold': 96})
     assert policy._chikujou_step(ask, mem, sub) == [policy.pad('a')]
@@ -1575,8 +1575,8 @@ def test_monthly_chikujou_raises_a_castle_only_with_money_to_spare(monkeypatch):
     poor = {'chapter': 2, '_records': [], 'month_sub': {'kind': 'chikujou', 'gold_before': 40, 'presses': 0}}
     pricey = S(lines=[line(24, 199, '15Gかかりますが')], hand=None, kind='yes_no', text='うむッ!15Gかかりますがよろしいですかないかんッ!',
                header={'chapter': None, 'year': 2, 'month': 6, 'gold': 40})
-    assert policy._chikujou_step(pricey, poor, poor['month_sub']) == [policy.pad('a')]   # on いかんッ!
-    assert poor['month_sub'].get('declined') and decisions(poor, 'chikujou_declined')
+    assert policy._chikujou_step(pricey, poor, _flow(poor)['month_sub']) == [policy.pad('a')]   # on いかんッ!
+    assert _flow(poor)['month_sub'].get('declined') and decisions(poor, 'chikujou_declined')
 
 
 def test_a_chikujou_sub_stays_tracked_until_the_flow_leaves_the_month_menu():
@@ -1591,12 +1591,12 @@ def test_a_chikujou_sub_stays_tracked_until_the_flow_leaves_the_month_menu():
            'month_sub': {'kind': 'chikujou', 'gold_before': 80, 'presses': 0, 'left_menu': False}}
     for _ in range(policy.MONTH_SUB_MENU_WAIT - 1):
         assert policy._finish_month_sub(menu, mem, {'chikujou': 'opened'}) is False
-        assert mem['month_sub'] and not decisions(mem, 'chikujou')
+        assert _flow(mem)['month_sub'] and not decisions(mem, 'chikujou')
     ask = S(lines=[], hand=None, kind='text', text='アルマムーン1どのしろをぞうちくなさいますか?',
             header={'gold': 80})
     policy.month_sub_step(ask, mem)                       # a non-menu frame: the flow left
-    assert mem['month_sub'].get('left_menu') is True
-    mem['month_sub']['quoted_cost'] = 5
+    assert _flow(mem)['month_sub'].get('left_menu') is True
+    _flow(mem)['month_sub']['quoted_cost'] = 5
     paid = S(lines=[], hand=None, kind='month_menu', text='', header={'gold': 75})
     assert policy._finish_month_sub(paid, mem, {'chikujou': 'opened'}) is True
     assert 'month_sub' not in mem
@@ -1623,9 +1623,9 @@ def test_an_untracked_chikujou_screen_is_closed_with_b():
     assert decisions(mem, 'chikujou_leftover')[0]['deviation_reason'] == 'chikujou_state_lost'
     assert policy.chikujou_leftover(stuck, mem) is True
     assert len(decisions(mem, 'chikujou_leftover')) == 1    # recorded once, B keeps going
-    mem['month_sub'] = {'kind': 'chikujou', 'gold_before': 80, 'presses': 0}
+    _flow(mem)['month_sub'] = {'kind': 'chikujou', 'gold_before': 80, 'presses': 0}
     assert policy.chikujou_leftover(stuck, mem) is False     # the tracked flow owns the screen
-    mem.pop('month_sub')
+    _flow(mem).pop('month_sub')
     talk = S(lines=[], hand=None, kind='text', text='てきにんしゃはゼウスしょうぐんですな', header=None)
     assert policy.chikujou_leftover(talk, mem) is False
 

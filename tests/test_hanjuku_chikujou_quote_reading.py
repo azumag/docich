@@ -47,7 +47,7 @@ def test_a_missing_quote_digit_cannot_become_a_cheaper_affordable_quote(occlusio
     # calibrated raw price row has an unreadable/blank cell in the original16G number.
     assert ('6Gかかりますが' if occlusion == 'first_digit' else '1Gかかりますが') in s.text
     assert p.month_sub_step(s, mem) != [p.pad('a')]
-    assert not mem['month_sub'].get('confirm_sent')
+    assert not _flow(mem)['month_sub'].get('confirm_sent')
     for _ in range(8):
         mem = json.loads(json.dumps(mem))
         assert p.month_sub_step(s, mem) != [p.pad('a')]
@@ -57,8 +57,8 @@ def test_a_missing_quote_digit_cannot_become_a_cheaper_affordable_quote(occlusio
 def test_the_unchanged_native_quote_keeps_its_exact_price_and_single_confirmation():
     s = quote(); mem = memory()
     assert p.month_sub_step(s, mem) == [p.pad('a')]
-    assert mem['month_sub']['quoted_cost'] == 16
-    assert mem['month_sub']['confirm_gold'] == 84
+    assert _flow(mem)['month_sub']['quoted_cost'] == 16
+    assert _flow(mem)['month_sub']['confirm_gold'] == 84
     assert p.month_sub_step(s, mem) != [p.pad('a')]
 
 
@@ -66,9 +66,11 @@ def test_the_live_right_aligned_one_digit_quote_is_read_and_confirmed():
     # g889 declined every 築城 with cost=None because only x24 was accepted as the first digit.
     s = parse(read_png(SINGLE_DIGIT)); mem = memory()
     assert [(x, ch) for x, ch in next(r for r in s.lines if r.y == 199).cells][:2] == [(32, '5'), (40, 'G')]
-    mem['month'] = mem['shop']['key'] = mem['month_sub']['key'] = '3-8'
-    mem['captured'] = []; mem['month_sub'].update(chosen='アルマムーン', gold_before=132)
+    mem['month'] = mem['shop']['key'] = _flow(mem)['month_sub']['key'] = '3-8'
+    mem['captured'] = []; _flow(mem)['month_sub'].update(chosen='アルマムーン', gold_before=132)
     assert p.month_sub_step(s, mem) == [p.pad('a')]
-    assert mem['month_sub']['quoted_cost'] == 5
-    assert mem['month_sub']['confirm_gold'] == 132
+    assert _flow(mem)['month_sub']['quoted_cost'] == 5
+    assert _flow(mem)['month_sub']['confirm_gold'] == 132
     assert p.month_sub_step(s, mem) != [p.pad('a')]
+
+from docich.hanjuku.state.regions import flow as _flow

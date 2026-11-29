@@ -153,7 +153,7 @@ def test_boss_pursuit_step_recalls_cliff_isolated_general_and_evicts(monkeypatch
 
     res = bp.step(picker, mem, FRAME)
     assert res == {'jump': 'タオ'}
-    assert mem['boss_pursuit']['recall_castle'] == 'タオ'
+    assert _flow(mem)['boss_pursuit']['recall_castle'] == 'タオ'
     assert 'pursuit_aim' not in mem
 
     # Live Y-view origin measurement still at [324, 461] keeps タオ as goal_cell.
@@ -171,7 +171,7 @@ def test_boss_pursuit_step_recalls_cliff_isolated_general_and_evicts(monkeypatch
     assert bp.step(picker, mem, FRAME) == [pad('a')]
     assert 'アテナ' not in mem[bp.LIST_KEY]
     assert mem['boss_wave_evicted']['アテナ'] == 'A:3814542a:M381c6a'
-    assert mem['boss_pursuit']['outcome'] == 'recalled'
+    assert _flow(mem)['boss_pursuit']['outcome'] == 'recalled'
     assert any(r['decision'] == 'boss_pursuit_unreachable_recall' and r['castle'] == 'タオ'
                for r in mem['_records'])
 
@@ -194,7 +194,7 @@ def test_boss_pursuit_step_recalls_cliff_isolated_general_and_evicts(monkeypatch
     )
     monkeypatch.setattr(readers, 'world_cursor', lambda f, ch=None: (700 / 8 + ox, 400 / 8 + oy))
     assert bp.step(world_scr, mem2, FRAME) == ['y_step']
-    assert 'recall_castle' not in mem2['boss_pursuit']
+    assert 'recall_castle' not in _flow(mem2)['boss_pursuit']
     assert mem2['y_jump']['goal'] == BOSS
     assert mem2['y_jump']['goal_cell'] == [866, 765]
 

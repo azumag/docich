@@ -26,7 +26,7 @@ def memory():
 
 def test_a_relay_aimed_recall_is_not_replaced_by_the_next_recall_task():
     mem = memory()
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     job = {'kind': 'recall', 'name': 'どうし'}
     state.update(stage='task_jump', tasks=[], job=job)
     relay = _flow(mem)['recall'] = {

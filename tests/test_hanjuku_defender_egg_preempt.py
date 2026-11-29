@@ -262,7 +262,7 @@ def test_pending_unknown_frames_do_not_escape_to_generic_a_or_old_month_transact
     mem = memory(enemy_hp=10)
     opening(mem)
     mem['battle']['okunote_egg_preempt']['opens'] = p.DEFENDER_EGG_OPEN_LIMIT  # no retry budget left
-    mem['month_sub'] = {'kind': 'soldiers'}  # a stale transaction is not the active battle
+    _flow(mem)['month_sub'] = {'kind': 'soldiers'}  # a stale transaction is not the active battle
     monkeypatch.setattr(p, 'month_sub_step', lambda *args: (_ for _ in ()).throw(AssertionError('old transaction ran')))
     c = Canvas((120, 120, 120))
     c.text(24, 80, 'ひょうじちゅう')
@@ -382,3 +382,5 @@ def test_egg_wait_marks_its_latch_for_the_summon_onset():
     assert p.battle_menu_step(menu(), mem) == [p.pad('b')]
     assert cur['survival']['exhausted'] and cur['survival']['egg_window_latch']
     assert last_decision(mem, 'battle_okunote_egg_wait')
+
+from docich.hanjuku.state.regions import flow as _flow

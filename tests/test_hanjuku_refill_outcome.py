@@ -133,7 +133,7 @@ def test_sufficient_army_lets_the_survey_start_after_the_count():
     else:
         raise AssertionError('monthly survey never started after the measured count')
     mem = state['policy']
-    assert mem['army_count_check']['stage'] == 'measured'
+    assert _flow(mem)['army_count_check']['stage'] == 'measured'
     assert not mem['shop'].get('soldier_receipt') and not outcomes(state)
 
 
@@ -145,7 +145,7 @@ def test_interrupted_inspection_records_one_cancelled_outcome(kind):
     screen = parse(month())
     screen.kind = kind
     assert monthly.army_count_pending_step(screen, mem) is None
-    assert mem['army_count_check']['stage'] == 'unverified'
+    assert _flow(mem)['army_count_check']['stage'] == 'unverified'
     assert mem['shop']['soldiers_done'] is True and not mem['shop'].get('soldier_receipt')
     [rec] = outcomes(mem)
     assert rec['resulting_event'] == 'cancelled'
@@ -160,7 +160,7 @@ def test_refill_open_attempt_limit_is_not_a_purchase():
     mem = state['policy']
     mem.update(soldiers_seen=16, soldiers_seen_key='5-7',
                soldiers_seen_scope=economy._soldier_count_scope(mem, parse(month()).header))
-    mem['army_count_check'].update(stage='measured', result='measured', refill_requested=True)
+    _flow(mem)['army_count_check'].update(stage='measured', result='measured', refill_requested=True)
     mem.pop('_records', None)
     screen = parse(month(on='へいしほじゅう'))
     for _ in range(3):

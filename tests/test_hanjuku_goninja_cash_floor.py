@@ -56,7 +56,7 @@ def owned_state(owner):
     mem['shop'] = {'key': '2-11', 'egg': 'done', 'items': [],
                    'merchant_done': True, 'soldiers': 0, 'soldiers_done': True}
     if owner == 'recruit':
-        mem['month_sub'] = {'kind': 'recruit', 'gold_before': 59, 'presses': 0,
+        _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 59, 'presses': 0,
                             'key': '2-11', 'left_menu': True}
     elif owner == 'month_exit':
         mem['month_exit'] = True
@@ -167,7 +167,7 @@ def test_ordinary_recruitment_is_affordable_below_goninja_floor():
     # under recruitment's own checks, independently of the event override.
     assert policy._recruit_spare_after_necessities(mem, mem['shop'], 999)[0] is True
     assert policy.month_sub_step(screen, mem) == [policy.pad('a')]
-    assert mem['month_sub']['presses'] == 1
+    assert _flow(mem)['month_sub']['presses'] == 1
 
 
 def test_goninja_words_without_both_choices_keep_recruit_owner():
@@ -195,15 +195,15 @@ def monthly_return(gold):
 def pending_payment(kind):
     state = owned_state(None)
     mem = state['policy']
-    mem['month_sub'] = {'kind': kind, 'gold_before': 1000, 'presses': 0,
+    _flow(mem)['month_sub'] = {'kind': kind, 'gold_before': 1000, 'presses': 0,
                         'key': '2-11', 'left_menu': True}
     mem['shop'].update({kind: 'opened', 'gold_start': 1000})
     if kind == 'egg':
         mem['egg_uses'] = {'どうし': 0}
         mem['shop']['recruit'] = 'check'
-        mem['month_sub'].update(quoted_cost=50, full_selected=True, stage='recovering')
+        _flow(mem)['month_sub'].update(quoted_cost=50, full_selected=True, stage='recovering')
     elif kind == 'chikujou':
-        mem['month_sub'].update(quoted_cost=50, confirm_gold=1000, confirm_sent=True,
+        _flow(mem)['month_sub'].update(quoted_cost=50, confirm_gold=1000, confirm_sent=True,
                                 upgraded=True, chosen='アルマムーン')
     return state
 
@@ -214,10 +214,10 @@ def test_foreign_event_deduction_never_becomes_a_monthly_payment_receipt(kind, p
     _, state = decide(offer(1000, prompt=prompt), pending_payment(kind))
     mem = state['policy']
     for _ in range(policy.MONTH_SUB_MENU_WAIT + 1):
-        if mem.get('month_sub') is None:
+        if _flow(mem).get('month_sub') is None:
             break
         policy._finish_month_sub(parse(monthly_return(950)), mem, mem['shop'])
-    assert mem.get('month_sub') is None
+    assert _flow(mem).get('month_sub') is None
     assert mem['shop'][kind] == 'unverified'
     if kind == 'egg':
         assert mem['egg_uses'] == {'どうし': 0}
@@ -237,7 +237,7 @@ def test_two_frame_goninja_payment_does_not_unlock_unfinished_recovery_or_recrui
     assert result['deviation_reason'] == 'payment_interrupted'
     if kind == 'egg':
         assert mem['egg_uses'] == {'どうし': 0}
-        assert (mem.get('month_sub') or {}).get('kind') != 'recruit'
+        assert (_flow(mem).get('month_sub') or {}).get('kind') != 'recruit'
 
 
 @pytest.mark.parametrize('kind', ['egg', 'recruit', 'chikujou'])
@@ -245,8 +245,8 @@ def test_interrupted_unpaid_owner_closes_without_resuming_spending(kind):
     _, state = decide(offer(1000), pending_payment(kind))
     mem = state['policy']
     assert policy.month_sub_step(parse(monthly_return(950)), mem) == [policy.pad('b')]
-    assert mem['month_sub']['aborted'] is True
-    assert not mem['month_sub'].get('recruit_paid_gold')
+    assert _flow(mem)['month_sub']['aborted'] is True
+    assert not _flow(mem)['month_sub'].get('recruit_paid_gold')
 
 
 def test_a_candidate_balance_after_an_event_cannot_create_a_new_recruit_fee_receipt():
@@ -254,8 +254,8 @@ def test_a_candidate_balance_after_an_event_cannot_create_a_new_recruit_fee_rece
     mem = state['policy']
     screen = replace(paid_recruit_screen(gold=950), header={'year': 2, 'month': 11, 'gold': 950})
     assert policy.month_sub_step(screen, mem) == [policy.pad('b')]
-    assert not mem['month_sub'].get('recruit_paid_gold')
-    assert not mem['month_sub'].get('paid_candidates')
+    assert not _flow(mem)['month_sub'].get('recruit_paid_gold')
+    assert not _flow(mem)['month_sub'].get('paid_candidates')
 
 
 @pytest.mark.parametrize('kind', ['egg', 'recruit'])

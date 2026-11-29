@@ -38,7 +38,7 @@ def test_depleted_egg_is_checked_before_troops_even_with_a_small_army():
     assert shop['reserve'] == 50 and shop['egg_priority']
     assert shop['soldiers'] == 33
     assert p.month_step(parse(month_canvas(130, on='たまごのかいふく')), mem) == [p.pad('a')]
-    assert mem['month_sub']['kind'] == 'egg'
+    assert _flow(mem)['month_sub']['kind'] == 'egg'
     assert not shop.get('soldier_receipt')
 
 
@@ -76,3 +76,5 @@ def test_existing_dispatched_purchase_receipt_is_never_rewritten():
     before = deepcopy(shop)
     p._limit_soldier_refill(mem, shop, header)
     assert shop == before
+
+from docich.hanjuku.state.regions import flow as _flow

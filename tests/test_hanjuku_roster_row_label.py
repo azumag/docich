@@ -23,10 +23,12 @@ def test_the_scan_asks_the_roster_row_by_prefix(monkeypatch):
 
     monkeypatch.setattr(post, 'menu_to', fake_menu_to)
     mem = memory()
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=3)
     menu = Screen([], (146, 49, 164, 62), 'ステータス しょうぐん', kind='main_menu')
     assert post.step(menu, mem, None) == [post.pad('a')]
     assert calls and calls[0][0] == 'しょうぐん'
     assert calls[0][1].get('exact') is False
-    assert mem['post_month_status']['stage'] == 'roster'
+    assert _flow(mem)['post_month_status']['stage'] == 'roster'
+
+from docich.hanjuku.state.regions import flow as _flow

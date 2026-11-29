@@ -890,7 +890,6 @@ def _xmenu_owner_active(mem):
     house = mem.get('house')
     if isinstance(house, dict) and house.get('phase') in HOUSE_MENU_PHASES:
         return True
-    from .state.regions import flow as _flow
     recall = _flow(mem).get('recall') or {}
     return (isinstance(recall, dict)
             and str(recall.get('stage') or '').startswith('recheck_'))
@@ -1058,7 +1057,6 @@ def _recall_after_scene(mem, recall, kind, phase):
     and mark the evidence window as covered, since the later field map cannot
     distinguish scene closure from destination-picker acceptance.
     """
-    from .state.regions import flow as _flow
     if recall.get('stage') in ('await_dispatch', 'await_dispatch_stale'):
         # The A already has a receipt (or is still awaiting one). A concert
         # scene may cover the picker, but it must not erase the request and
@@ -1855,9 +1853,12 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         hanjuku_roster.invalidate(mem)
         if previous_identity != identity:
             reset_native_map_scope = bool(mem.get('map_registration') or mem.get('map_discovery'))
-            removed = [key for key in IDENTITY_RESET_KEYS if key in mem]
+            flow_store = _flow(mem)
+            removed = [key for key in IDENTITY_RESET_KEYS
+                       if key in mem or key in flow_store]
             for key in IDENTITY_RESET_KEYS:
                 mem.pop(key, None)
+                flow_store.pop(key, None)
             if removed:
                 from .state_budget import log_dropped_keys
                 log_dropped_keys(source='identity_change', keys=removed,
@@ -1879,7 +1880,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if reset_native_map_scope and type(mem.get('chapter')) is int and mem['chapter'] in hanjuku_chart.CASTLE_NAMES:
         campaign._enter_chapter(mem, mem['chapter'], evidence='native_map_run_identity_changed',
                                 reason='ランIDが変わったため旧ランの実測地図と出撃状態を破棄')
-    from .state.regions import flow as _flow, journal as _journal, plan as _plan_region
+    from .state.regions import journal as _journal, plan as _plan_region
     mem['_adjusted']=adjusted
     mem['_interim']=interim
     _journal(mem)['_recall_inputs']=recall_inputs

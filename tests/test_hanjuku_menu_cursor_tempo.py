@@ -135,7 +135,7 @@ def test_cached_roster_walk_keeps_the_same_eight_single_row_inputs():
     names = ('どうし', 'ゼウス', 'ヴィーナス', 'ココット', 'チコリ', 'ビーツ', 'リーキ', 'アテナ')
     mem = memory(month='1-6')
     post.arm(mem)
-    owner = mem['post_month_status']
+    owner = _flow(mem)['post_month_status']
     owner.update(stage='roster', statuses={name: {'location': 'castle'} for name in names})
     intervals = []
     for selected in range(8):
@@ -191,3 +191,5 @@ def test_measured_sortie_card_picker_can_scroll_from_its_visible_bottom():
     assert reading['menu'] == 'sortie_cards'
     assert reading['directions'] == ['up', 'down']
     assert entry.observation_interval_ms(state(screen), [pad('down')]) == 500
+
+from docich.hanjuku.state.regions import flow as _flow

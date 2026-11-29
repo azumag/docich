@@ -372,7 +372,7 @@ def test_boss_pursuit_redirect_notes_previous_aim_before_setting_new_aim(monkeyp
 
     # Redirecting to a fresh aim while still at [620, 484] must NOT blame [800, 500] as failed.
     mem['tick'] = 10400
-    mem['boss_pursuit'] = dict(probe)
+    _flow(mem)['boss_pursuit'] = dict(probe)
     mem['pursuit_aim'] = [800, 500]
     assert bp.step(picker, mem, object()) == [bp.pad('a')]
     assert [800, 500] not in entry['failed_aims']
@@ -406,3 +406,5 @@ def test_moving_boss_late_entry_matches_up_to_pursuit_stale_ticks():
     # Non-ch9 chapter keeps LONG_MARCH_TICKS bound.
     mem_ch6 = dict(mem_ch9, chapter=6, tick=launched_tick + orders.LONG_MARCH_TICKS)
     assert orders._match_sortie(mem_ch6, 'ボス', 'シュガー') == (None, 'none')
+
+from docich.hanjuku.state.regions import flow as _flow

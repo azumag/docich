@@ -39,7 +39,7 @@ def test_general_jump_does_not_arm_while_boss_dispatch_is_starved():
 
 def test_post_month_scan_yields_a_free_map_to_starved_boss_dispatch():
     mem = boss_phase_mem(month='1-1', _run_identity=None)
-    mem['post_month_status'] = {
+    _flow(mem)['post_month_status'] = {
         'scope': [1, '1-1'], 'identity': None, 'stage': 'process',
         'tasks': [{'kind': 'recall', 'name': 'ゼウス'}],
         'statuses': {}, 'steps': 0, 'phase_reads': 0,
@@ -61,7 +61,7 @@ def test_unread_recruit_payment_confirmation_aborts_after_a_bound():
     for _ in range(month_flow.MONTH_SUB_UNREAD_CONFIRM_HOLD):
         assert month_flow.month_sub_step(screen, mem) == []
     assert month_flow.month_sub_step(screen, mem) == [month_flow.pad('b')]
-    assert mem['month_sub'].get('aborted') is True
+    assert _flow(mem)['month_sub'].get('aborted') is True
     assert any(r['decision'] == 'month_sub_unread_confirm_abort'
                for r in mem['_records'])
 
@@ -79,3 +79,5 @@ def test_decide_measures_dispatch_starvation_before_screen_owners(monkeypatch):
     mem = boss_phase_mem(order_dispatch_since=10_000 - STARVE - 1)
     O.decide(frame, {'policy': mem})
     assert calls == [10_001]  # decide() increments tick before dispatch
+
+from docich.hanjuku.state.regions import flow as _flow

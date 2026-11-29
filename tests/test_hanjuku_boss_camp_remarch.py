@@ -39,7 +39,7 @@ def test_a_healthy_boss_camper_gets_a_boss_move_task():
     post.arm(mem)
     # The live arm path knows the chapter, so the task carries the measured
     # site (chapter 4's boss is four sites; docich#5421).
-    assert mem['post_month_status']['tasks'] == [
+    assert _flow(mem)['post_month_status']['tasks'] == [
         {'kind': 'boss_move', 'name': 'ゼウス', 'goal': BOSS}]
 
 
@@ -58,7 +58,7 @@ def test_an_unmeasured_boss_camper_keeps_the_plain_exemption():
 def test_a_broken_boss_camper_is_recalled_not_moved():
     mem = _mem_with_status({**CAMPED, 'broken': True, 'hp': 3, 'max_hp': 82})
     post.arm(mem)
-    assert mem['post_month_status']['tasks'] == [
+    assert _flow(mem)['post_month_status']['tasks'] == [
         {'kind': 'recall', 'name': 'ゼウス'}]
 
 
@@ -66,7 +66,7 @@ def test_boss_move_task_marks_the_recall_state(monkeypatch):
     mem = memory()
     _flow(mem)['retreat_rechecks'] = {'ゼウス': {'attempts': 3}}
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_jump',
                  job={'kind': 'boss_move', 'name': 'ゼウス'},
                  statuses={'ゼウス': {**CAMPED, 'hp': 49, 'max_hp': 49}})
@@ -171,7 +171,7 @@ def test_recall_queue_runs_the_most_injured_first():
 def test_count_mismatch_runs_tasks_without_membership_proof():
     """docich#3751: a drifted headcount keeps tasks, drops departures."""
     mem = _mem_with_status({'location': 'camp', 'hp': 20, 'max_hp': 59})
-    state = mem['post_month_status'] = {
+    state = _flow(mem)['post_month_status'] = {
         'scope': [1, '2-6'], 'identity': None, 'stage': 'roster',
         'names': ['ゼウス'], 'statuses': mem['general_statuses']['statuses'],
         'dirty': [], 'top_confirmed': True, 'steps': 0,

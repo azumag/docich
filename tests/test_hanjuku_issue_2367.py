@@ -201,7 +201,7 @@ def test_necessary_recruitment_opens_without_an_income_or_payroll_proof(change):
                 soldiers=0, soldiers_done=True)
     actions = p.month_step(parse(month_canvas(300, on='しょうぐんぼしゅう', month=7)), mem)
     assert actions == [p.pad('a')]
-    assert mem['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
     assert mem['shop']['recruit'] == 'opened'
 
 

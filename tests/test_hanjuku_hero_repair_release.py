@@ -69,10 +69,10 @@ def test_active_repair_keeps_its_cash_even_with_older_wound(phase):
 
 
 def test_pending_month_purchase_and_other_reservations_are_preserved():
-    mem = memory(); mem['month_sub'] = {'kind': 'soldiers'}
+    mem = memory(); _flow(mem)['month_sub'] = {'kind': 'soldiers'}
     e._reserve_hero_repair(mem, mem['shop'], 65)
     assert mem['shop']['hero_repair_reserve'] == 50
-    del mem['month_sub']
+    del _flow(mem)['month_sub']
     mem['shop'].update(reserve=7, general_repair_reserve=9, recruit_reserve=11)
     before = deepcopy(mem['shop'])
     e._reserve_hero_repair(mem, mem['shop'], 65)
