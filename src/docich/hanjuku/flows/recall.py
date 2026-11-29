@@ -87,24 +87,30 @@ def recall_state(mem):
     return state if isinstance(state, dict) else None
 
 
-def is_move_mode(mem):
-    state = recall_state(mem)
+def _predicate_state(mem, state=None):
+    if isinstance(state, dict):
+        return state
+    return recall_state(mem)
+
+
+def is_move_mode(mem, state=None):
+    state = _predicate_state(mem, state)
     return bool(state and state.get('stage') in RECALL_MOVE_MODE_STAGES)
 
 
-def is_awaiting_dispatch(mem):
-    state = recall_state(mem)
+def is_awaiting_dispatch(mem, state=None):
+    state = _predicate_state(mem, state)
     return bool(state and state.get('stage') in RECALL_AWAIT_DISPATCH_STAGES)
 
 
-def is_fort_stage(mem):
-    state = recall_state(mem)
+def is_fort_stage(mem, state=None):
+    state = _predicate_state(mem, state)
     return bool(state and state.get('stage') in {
         RecallStage.FORT_MENU, RecallStage.FORT_LIST, RecallStage.FORT_STATUS})
 
 
-def is_status_stage(mem):
-    state = recall_state(mem)
+def is_status_stage(mem, state=None):
+    state = _predicate_state(mem, state)
     return bool(state and state.get('stage') == RecallStage.FORT_STATUS)
 
 # #4468: a field general's blue G badge is the very same square as the real

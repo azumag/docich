@@ -1016,7 +1016,7 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
     if not (recall and phase != 'concert'):
         return False
     if _sortie_owns_the_field(mem):
-        if recall_flow.is_awaiting_dispatch(mem):
+        if recall_flow.is_awaiting_dispatch(mem, recall):
             # Coverage outside the window is stopped, not consumed.  Let one
             # frame through only after the bounded hold so the dispatch head
             # can file the bounded preemption terminal.
@@ -1033,13 +1033,13 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
             and (not mem.get('month_sub')
                  or (recall.get('stage') == RecallStage.DEST and kind == 'map_target'))
             and (kind in ('map', 'map_target', 'text')
-                 or (recall_flow.is_awaiting_dispatch(mem)
+                 or (recall_flow.is_awaiting_dispatch(mem, recall)
                      and kind in ('world_map', 'unknown', 'yes_no'))
                  # docich#5452: a castle menu during destination steering is
                  # mode-loss evidence only the recall's own mis-fired input
                  # could open; route it back so the recall can close it and
                  # restart instead of stalling behind someone else's menu.
-                 or (recall_flow.is_move_mode(mem)
+                 or (recall_flow.is_move_mode(mem, recall)
                      and kind in ('castle_menu', 'general_list', 'castle_info',
                                   'main_menu'))
                  # Between a 砦's screens the default A would pick the list's
@@ -1058,11 +1058,10 @@ def _recall_after_scene(mem, recall, kind, phase):
     distinguish scene closure from destination-picker acceptance.
     """
     from .state.regions import flow as _flow
-    if recall_flow.is_awaiting_dispatch(mem):
+    if recall_flow.is_awaiting_dispatch(mem, recall):
         # The A already has a receipt (or is still awaiting one). A concert
         # scene may cover the picker, but it must not erase the request and
         # make a later field map look like picker acceptance.
-        from .flows import recall as recall_flow
         if not recall.get('scene_pending'):
             recall_flow._mark_recall_interrupted(mem)
             recall['scene_pending'] = True
