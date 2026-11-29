@@ -347,7 +347,7 @@ def observe_camp_status(screen, mem):
             or not _clean_name(info['general'])):
         return
     actor = info['general']
-    owner = _flow(mem).get('recall') or mem.get('house') or {}
+    owner = _flow(mem).get('recall') or _flow(mem).get('house') or {}
     if isinstance(owner, dict) and owner.get('general') not in (None, actor):
         return  # another actor's requested status cannot adopt this page
     house.observe_hero_repair_status(info, mem)

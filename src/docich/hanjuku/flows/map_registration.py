@@ -276,6 +276,7 @@ def step(screen, mem, frame):
     state['last_tick'] = tick
     if (any(owned_value(mem, k) for k in ('battle', 'month_sub', 'house',
                                 'y_jump', 'resume_egg_ritual'))
+            or _flow(mem).get('house')
             # 'active' lives in the plan region (#3193 P2) (#3923).
             or _plan_region(mem).get('active')
             or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))):

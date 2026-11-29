@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Live 2026-11-05: the house flow spun without any input for 46 minutes.
 
 The decision log held 192 house_input_free_hop records over 46 minutes, one
@@ -24,12 +25,12 @@ def test_a_menu_that_never_accepts_input_is_left_after_a_bounded_run():
     for _ in range(house.HOUSE_IDLE_LIMIT - 1):
         assert house.step(screen, mem, None) == []
     assert house.step(screen, mem, None) == [pad('b')]
-    assert mem['house']['phase'] == 'leave_roster'
+    assert _state_flow(mem)['house']['phase'] == 'leave_roster'
     record = mem['_records'][-1]
     assert record['decision'] == 'house_idle_escape'
     assert record['observed_metric']['observations'] == house.HOUSE_IDLE_LIMIT
     assert record['observed_metric']['phases'] == ['status']
-    assert 'idle_observations' not in mem['house']
+    assert 'idle_observations' not in _state_flow(mem)['house']
 
 
 def test_an_issued_pad_resets_the_idle_run():
@@ -37,11 +38,11 @@ def test_an_issued_pad_resets_the_idle_run():
     screen = Screen([], None, '', kind='text')
     for _ in range(3):
         assert house.step(screen, mem, None) == []
-    assert mem['house']['idle_observations'] == 3
-    mem['house']['phase'] = 'close'
+    assert _state_flow(mem)['house']['idle_observations'] == 3
+    _state_flow(mem)['house']['phase'] = 'close'
     assert house.step(Screen([], None, '', kind='world_map'), mem, None) == [pad('y')]
-    assert 'idle_observations' not in mem['house']
-    assert 'idle_phases' not in mem['house']
+    assert 'idle_observations' not in _state_flow(mem)['house']
+    assert 'idle_phases' not in _state_flow(mem)['house']
 
 
 def test_the_escape_keeps_the_generals_read_so_far():
@@ -51,5 +52,5 @@ def test_the_escape_keeps_the_generals_read_so_far():
     for _ in range(house.HOUSE_IDLE_LIMIT):
         actions = house.step(screen, mem, None)
     assert actions == [pad('b')]
-    assert mem['house']['seen'] == ['どうし', 'ゼウス']
-    assert mem['house']['phase'] == 'leave_roster'
+    assert _state_flow(mem)['house']['seen'] == ['どうし', 'ゼウス']
+    assert _state_flow(mem)['house']['phase'] == 'leave_roster'

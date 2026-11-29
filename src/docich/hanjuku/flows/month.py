@@ -5,7 +5,7 @@ the economy plan, and verifies each transaction against the visible receipt.
 """
 from __future__ import annotations
 from ..state.session_phases import ArmyCheckStage, MonthSubStage
-from ..state.regions import world as _world, flow as _flow
+from ..state.regions import flow as _flow, world as _world
 from ..strategy.orders import active_sortie_launch_priority
 
 import re
@@ -1385,7 +1385,7 @@ def _await_level_scan(mem, shop):
     ステータス確認（house.step の月次訪問）の開始を有限回だけ待つ。訪問が
     既に走った月は再待機しない。
     """
-    if _flow(mem).get('month_sub') or mem.get('house'):
+    if _flow(mem).get('month_sub') or _flow(mem).get('house'):
         return False
     scope = [mem.get('chapter'), mem.get('month')]
     from .house import _level_given_up

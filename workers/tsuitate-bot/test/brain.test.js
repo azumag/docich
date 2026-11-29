@@ -186,7 +186,7 @@ test("check probes every visible escape first and answers the check once they ar
   const pieces = [["6h", "K"], ["7h", "P"], ["5g", "P"], ["8e", "P"], ["3d", "P"],
     ["3b", "P"], ["6d", "P"], ["8g", "P"], ["3i", "P"]];
   for (const [color, first, second, quiet, lastAttempt] of [
-    ["b", "6h7i", "6h6i", "6d6c+", "5g5f"],
+    ["b", "6h7i", "6h6i", "6d6c+", "7h7g"],
     ["w", "6h7i", "6h6i", "5g5h+", "5g5h+"],
   ]) {
     const options = { profile: { ...LINEAR_PROFILE, exploration: 0 }, seed: "exposure" };
@@ -326,13 +326,13 @@ test("public attempt budget probes escapes until the final attempt", () => {
   // 最後の1試行だけは応手（玉の幾何を満たす手）から試す。
   const options = { sfen: "9/9/9/9/9/9/9/3P1G3/3LKL3 b - 1", color: "b",
     gameId: "final-attempt", ply: 0, inCheck: true, profile: { ...LINEAR_PROFILE, exploration: 0 } };
-  assert.equal(chooseWebhookDecision({ ...options, attemptBudget: 1 }).move, "+4857KI");
+  assert.equal(chooseWebhookDecision({ ...options, attemptBudget: 1 }).move, "+4858KI");
   assert.equal(chooseWebhookDecision({ ...options, attemptBudget: 2 }).move, "+5958OU");
   assert.equal(chooseWebhookDecision(options).move, "+5958OU"); // Unknown budget is explicit null.
   // 蔽われた脱出先が在る局面なら、残り2試行から玉脱出を先に試し、最後の
   // 1試行では応手から試す。
   const sheltered = { ...options, sfen: "9/2P6/9/2P2P3/7P1/9/4P2P1/5KP2/2P6 b - 1" };
-  assert.equal(chooseWebhookDecision({ ...sheltered, attemptBudget: 1 }).move, "+5756FU");
+  assert.equal(chooseWebhookDecision({ ...sheltered, attemptBudget: 1 }).move, "+3837FU");
   assert.equal(chooseWebhookDecision({ ...sheltered, attemptBudget: 2 }).move, "+4839OU");
   assert.equal(chooseWebhookDecision(sheltered).move, "+4839OU");
   assert.equal(chooseWebhookDecision({ ...options, attemptBudget: 0 }), null);

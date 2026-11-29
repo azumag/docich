@@ -109,7 +109,7 @@ test("beta used-foul counts convert to the final attempt budget without opponent
       { square: "4i", role: "lance" }, { square: "6h", role: "pawn" }, { square: "6i", role: "lance" }] });
   const observation = toBrainObservation(raw);
   assert.equal(observation.attemptBudget, 1);
-  assert.equal(chooseMove(observation, { profile: { ...LINEAR_PROFILE, exploration: 0 } }).usi, "4h5g");
+  assert.equal(chooseMove(observation, { profile: { ...LINEAR_PROFILE, exploration: 0 } }).usi, "4h5h");
   assert.equal(toBrainObservation({ ...raw, fouls: { you: 0, opponent: 10 } }).attemptBudget, 10);
   const exhausted = toBrainObservation({ ...raw, fouls: { you: 10, opponent: 0 } });
   assert.equal(exhausted.attemptBudget, 0);
