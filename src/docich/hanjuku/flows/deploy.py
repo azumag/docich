@@ -23,6 +23,7 @@ from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _empty_card_select,
                                 month_menu_ready)
 from ..os_layer.world import NAME, _en_route, _owned
 from ..state import egg_memory
+from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..strategy.bargains import forget_picked, note_card_carried
 from ..strategy.boss_cards import UNSEEN, boss_card_reserved, boss_kit
 from ..strategy import card_census as card_census_booking, unreadable_card_block
@@ -175,7 +176,8 @@ def _verify_sortie_source(screen, mem, order):
             return [pad('b'), pad('b')]
         return _hold_deploy(screen, mem, order, '出撃未確定の将軍の在城・不在を一覧で確定できないため保留')
     cancelled = sortie['general'] in present
-    sortie['status'] = 'cancelled' if cancelled else 'en_route'
+    transition_sortie_status(sortie, SortieStatus.CANCELLED if cancelled else SortieStatus.EN_ROUTE,
+                             reason='source_verification', strict=True)
     (mem.get('sortie_verify_open') or {}).pop(step, None)
     resume_owed = False
     if cancelled:
