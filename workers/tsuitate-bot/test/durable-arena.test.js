@@ -596,3 +596,39 @@ test("owner history is bounded and flags truncation", async (t) => {
   assert.equal(result.records.length, 50);
   assert.equal(result.truncated, true);
 });
+
+test("owner abandon settles a paused run with no game and fences late writers", async (t) => {
+  const c = setup(t);
+  const runId = "paused-run";
+  await c.storage.put(META_KEY, { version: 1, state: "paused", runId, generation: 3,
+    gameId: "game-x", completedGames: 0, reservedGames: 1, stopRequested: false,
+    errorCode: "brain_version_unavailable", settled: false, brainVersion: BRAIN_VERSION,
+    profile: LINEAR_PROFILE });
+  await c.storage.put(CHECKPOINT_KEY, { version: 1, active: { gameId: "game-x" } });
+  await assert.rejects(c.controller.abandon({ runId: "other" }), /run_mismatch/);
+  await assert.rejects(c.controller.abandon({ runId, extra: true }), /invalid_start_options/);
+  const result = await c.controller.abandon({ runId });
+  assert.equal(result.state, "stopped");
+  assert.equal(result.readyForNextRun, true);
+  assert.equal(result.gameId, null);
+  assert.equal(await c.storage.get(recordKey(runId)), undefined);
+  assert.deepEqual(await c.storage.get(CHECKPOINT_KEY), { version: 1, active: null });
+  const after = await c.storage.get(META_KEY);
+  assert.equal(after.generation, 4);
+  assert.equal(after.settled, true);
+  await assert.rejects(c.controller.abandon({ runId }), /recovery_not_available/);
+});
+
+test("abandon refuses active, completed and already-recorded runs", async (t) => {
+  const c = setup(t);
+  await c.storage.put(META_KEY, { version: 1, state: "playing", runId: "r1", generation: 1,
+    completedGames: 0, settled: false });
+  await assert.rejects(c.controller.abandon({ runId: "r1" }), /recovery_not_available/);
+  await c.storage.put(META_KEY, { version: 1, state: "paused", runId: "r1", generation: 1,
+    completedGames: 1, settled: false });
+  await assert.rejects(c.controller.abandon({ runId: "r1" }), /recovery_not_available/);
+  await c.storage.put(META_KEY, { version: 1, state: "paused", runId: "r1", generation: 1,
+    completedGames: 0, settled: false });
+  await c.storage.put(recordKey("r1"), terminal());
+  await assert.rejects(c.controller.abandon({ runId: "r1" }), /terminal_storage_failure/);
+});

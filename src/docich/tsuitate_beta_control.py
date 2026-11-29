@@ -197,7 +197,7 @@ def signed_request(url: str, secret: str, action: str, run_id: str | None = None
                    now: int | None = None) -> urllib.request.Request:
     """Only an allowlisted operation, fixed path and method enter the MAC."""
     if (not isinstance(action, str)
-            or action not in {"status", "records", "start", "stop", "reconcile"}
+            or action not in {"status", "records", "start", "stop", "reconcile", "abandon"}
             or (action not in {"status", "records"}
                 and (not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id)))):
         raise ControlError("invalid_beta_operation", 400)
