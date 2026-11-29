@@ -160,18 +160,6 @@ from docich.stream_identity import is_docich_runner_args as _is_docich_stream_ru
 from docich.semantic_decision.diagnostics import describe as _describe_semantic_decision  # noqa: E402
 from docich.hanjuku.state.regions import plan as _plan_region  # noqa: E402
 
-# The selection backoff schedule is owned by the bot; the collector only
-# projects it. Import it so the two cannot drift, and fall back to the reviewed
-# numbers for an older/incomplete deployed checkout.
-try:  # pragma: no cover - the import path is exercised through the tests
-    from docich.hanjuku.flows.deploy import (
-        GENERAL_SELECT_BACKOFF_MAX_TICKS as _BOT_SELECT_BACKOFF_MAX_TICKS,
-        GENERAL_SELECT_BACKOFF_TICKS as _BOT_SELECT_BACKOFF_TICKS,
-    )
-except Exception:  # pragma: no cover - older deployed bots lack the constants
-    _BOT_SELECT_BACKOFF_TICKS = {2: 600, 3: 1200}
-    _BOT_SELECT_BACKOFF_MAX_TICKS = 2400
-
 import importlib.util as _importlib_util  # noqa: E402
 
 
@@ -8318,6 +8306,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1618-chikujou-defer-resume",
             "hanjuku-chart-v1619-boss-entry-seed",
             "hanjuku-chart-v1620-boss-entry-seed-review",
+            "hanjuku-chart-v1628-general-loop-permanent",
             "hanjuku-chart-v1621-boss-entry-seed-survival",
             "hanjuku-chart-v1622-recall-dispatch-owner",
             "hanjuku-chart-v1623-recall-y-jump-no-resend",
@@ -8325,7 +8314,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1625-bounded-roster-retry",
             "hanjuku-chart-v1626-card-purchase-path",
             "hanjuku-chart-v1627-general-loop-diag",
-            "hanjuku-chart-v1628-general-select-backoff",
+            "hanjuku-chart-v1628-progress-stall-hardening",
             "hanjuku-chart-v1555-spend-eggs-and-cards",
             "hanjuku-chart-v1606-ch4-boss-source-reach",
             "hanjuku-chart-v1607-chikujou-noncontiguous",
@@ -11064,9 +11053,6 @@ HANJUKU_DECISION_LOG_MAX_LINES = 1024
 # Bounded window of the newest planned-action records the aggregate covers.
 HANJUKU_DECISION_WINDOW_PLANS = 128
 HANJUKU_DECISION_MAX_ACTIONS = 4
-# The raw planned-action list may carry release waits between the reviewed
-# pad actions, so it is bounded separately from the pad count.
-HANJUKU_DECISION_MAX_RAW_ACTIONS = 16
 HANJUKU_DECISION_MAX_BUTTONS = 4
 HANJUKU_DECISION_TOP_KINDS = 6
 HANJUKU_DECISION_MAX_PERIOD = 4
@@ -11115,37 +11101,25 @@ def _hanjuku_decision_buttons(value):
     return out
 
 
-def _hanjuku_decision_plan_shape(value):
-    """Pad button names and whether the plan carried release waits.
+def _hanjuku_decision_buttons_skipping_wait(value):
+    """Pad button names from one planned action list, ignoring wait actions.
 
     ``_hanjuku_decision_buttons`` treats any non-pad action (including the
     release waits between two presses) as an unreadable plan. Diagnostics need
     to name the buttons actually planned for a menu loop, so this variant
     skips ``wait`` entries and keeps only allowlisted pad tokens (at most 8,
-    the same bound the decision rows document). The raw list is bounded at
-    ``HANJUKU_DECISION_MAX_RAW_ACTIONS`` while the reviewed pad actions stay at
-    ``HANJUKU_DECISION_MAX_ACTIONS``: a plan with more pads than the planner can
-    emit is unreadable, but extra release waits are not.
-
-    ``with_wait`` is returned so ``[a, a]`` and ``[a, wait, a]`` remain distinct
-    signatures even though both project the same button list. ``None`` still
-    means the shape was not a bounded list of pad/wait actions.
+    the same bound the decision rows document). ``None`` still means the shape
+    was not a bounded list of pad/wait actions.
     """
-    if not isinstance(value, list) or len(value) > HANJUKU_DECISION_MAX_RAW_ACTIONS:
+    if not isinstance(value, list) or len(value) > HANJUKU_DECISION_MAX_ACTIONS:
         return None
     out = []
-    pads = 0
-    with_wait = False
     for action in value:
         if not isinstance(action, dict):
             return None
         if action.get("type") == "wait":
-            with_wait = True
             continue
         if action.get("type") != "pad":
-            return None
-        pads += 1
-        if pads > HANJUKU_DECISION_MAX_ACTIONS:
             return None
         names = action.get("buttons")
         if not isinstance(names, list) or not names or len(names) > HANJUKU_DECISION_MAX_BUTTONS:
@@ -11154,26 +11128,11 @@ def _hanjuku_decision_plan_shape(value):
             if not isinstance(name, str):
                 return None
             out.append(name if name in HANJUKU_DECISION_BUTTONS else "other")
-    return out[:8], with_wait
+    return out[:8]
 
 
-def _hanjuku_decision_buttons_skipping_wait(value):
-    """Pad button names from one planned action list, ignoring wait actions.
-
-    Wrapper over ``_hanjuku_decision_plan_shape`` that keeps the historical
-    list-or-None return shape for the decision rows.
-    """
-    shape = _hanjuku_decision_plan_shape(value)
-    return None if shape is None else shape[0]
-
-
-def _hanjuku_decision_signature(kind, buttons, with_wait=False):
-    signature = {"screen_kind": kind, "buttons": buttons}
-    if with_wait:
-        # Only emitted when a release wait was present, so the fixed signature
-        # of a plain plan keeps its historical shape.
-        signature["with_wait"] = True
-    return signature
+def _hanjuku_decision_signature(kind, buttons):
+    return {"screen_kind": kind, "buttons": buttons}
 
 
 def _hanjuku_decision_tail(window):
@@ -11199,15 +11158,15 @@ def _hanjuku_decision_tail(window):
         if best is None or covered > best[0] * best[1]:
             best = (period, repeats, unit)
     if best is None:
-        kind, buttons, with_wait = window[-1]
+        kind, buttons = window[-1]
         return {"period": None, "repeats": 1,
                 "signatures": [_hanjuku_decision_signature(
-                    kind, None if buttons is None else list(buttons), with_wait)]}
+                    kind, None if buttons is None else list(buttons))]}
     period, repeats, unit = best
     return {"period": period, "repeats": repeats,
             "signatures": [_hanjuku_decision_signature(
-                kind, None if buttons is None else list(buttons), with_wait)
-                for kind, buttons, with_wait in unit]}
+                kind, None if buttons is None else list(buttons))
+                for kind, buttons in unit]}
 
 
 def _collect_hanjuku_decision_plans(state_dir, now=None):
@@ -11292,12 +11251,9 @@ def _collect_hanjuku_decision_plans(state_dir, now=None):
             kind = row.get("screen_kind")
             if not isinstance(kind, str) or kind not in HANJUKU_DECISION_SCREEN_KINDS:
                 kind = "other"
-            shape = _hanjuku_decision_plan_shape(row.get("planned_actions"))
-            buttons = None if shape is None else shape[0]
-            with_wait = False if shape is None else shape[1]
+            buttons = _hanjuku_decision_buttons(row.get("planned_actions"))
             last_plan_age = age if last_plan_age is None else min(last_plan_age, age)
-            signatures.append((kind, None if buttons is None else tuple(buttons),
-                               with_wait))
+            signatures.append((kind, None if buttons is None else tuple(buttons)))
         out = dict(status="unavailable", sampled_bytes=sampled_bytes,
                    sampled_lines=sampled_lines, tail_truncated=truncated,
                    matched_records=matched, rejected_records=rejected,
@@ -11311,15 +11267,15 @@ def _collect_hanjuku_decision_plans(state_dir, now=None):
         window = signatures[-HANJUKU_DECISION_WINDOW_PLANS:]
         kinds, buttons_seen, repeats = {}, {}, {}
         for signature in window:
-            kind, buttons, _with_wait = signature
+            kind, buttons = signature
             kinds[kind] = kinds.get(kind, 0) + 1
             for name in (buttons or ()):
                 buttons_seen[name] = buttons_seen.get(name, 0) + 1
             repeats[signature] = repeats.get(signature, 0) + 1
         # Keep unknown buttons distinct from empty plans without comparing None to tuples.
         ranked = sorted(repeats.items(), key=lambda item: (
-            -item[1], item[0][0], item[0][1] is None, item[0][1] or (), item[0][2]))
-        top_kind, top_buttons, top_with_wait = ranked[0][0]
+            -item[1], item[0][0], item[0][1] is None, item[0][1] or ()))
+        top_kind, top_buttons = ranked[0][0]
         out.update(
             status="partial" if rejected else "available",
             window_plans=len(window), distinct_signatures=len(repeats),
@@ -11330,8 +11286,7 @@ def _collect_hanjuku_decision_plans(state_dir, now=None):
             button_counts={name: buttons_seen.get(name, 0)
                            for name in sorted(HANJUKU_DECISION_BUTTONS | {"other"})},
             top_signature={**_hanjuku_decision_signature(
-                top_kind, None if top_buttons is None else list(top_buttons),
-                top_with_wait),
+                top_kind, None if top_buttons is None else list(top_buttons)),
                 "count": ranked[0][1]},
             trailing_repeat=_hanjuku_decision_tail(window),
         )
@@ -14281,65 +14236,11 @@ HANJUKU_GENERAL_JUMP_WHY = frozenset({
 })
 HANJUKU_GENERAL_JUMP_SKIP_LIMIT = 200
 HANJUKU_GENERAL_JUMP_ABSENT_LIMIT = 3600
-HANJUKU_GENERAL_JUMP_ABSENT_LOCK_STRIKES = 2
 HANJUKU_JUMP_TRIPS_PER_SORTIE = 3
-# ``mem['general_select_strikes']`` is bounded to 16 logical selection keys;
-# the projection keeps the same bound instead of widening the private state.
-HANJUKU_GENERAL_SELECT_STRIKE_KEYS = 16
-HANJUKU_GENERAL_SELECT_STRIKE_LIMIT = 64
-# Mirrors the bot's ``GENERAL_SELECT_BACKOFF_*`` schedule (flows/deploy.py).
-HANJUKU_GENERAL_SELECT_BACKOFF_2 = _BOT_SELECT_BACKOFF_TICKS[2]
-HANJUKU_GENERAL_SELECT_BACKOFF_3 = _BOT_SELECT_BACKOFF_TICKS[3]
-HANJUKU_GENERAL_SELECT_BACKOFF_MAX = _BOT_SELECT_BACKOFF_MAX_TICKS
 
 
 def _hanjuku_policy_int(value, maximum=1_000_000):
     return value if type(value) is int and 0 <= value <= maximum else None
-
-
-def _hanjuku_general_select_backoff_ticks(strikes):
-    """Wait ticks the selection flow applies for a strike count (upper bound)."""
-    if strikes < 2:
-        return 0
-    if strikes == 2:
-        return HANJUKU_GENERAL_SELECT_BACKOFF_2
-    if strikes == 3:
-        return HANJUKU_GENERAL_SELECT_BACKOFF_3
-    return HANJUKU_GENERAL_SELECT_BACKOFF_MAX
-
-
-def _compact_hanjuku_general_select_strikes(mem):
-    """Bounded strike/backoff evidence from ``mem['general_select_strikes']``.
-
-    The flow keeps one ``{count, tick, chapter}`` row per logical selection key
-    (at most 16). Only the peak capped strike count and how many keys are still
-    inside their backoff window leave the reader; keys, castles and steps never
-    do. A bot without the counter (or malformed rows) reports 0/0 so the
-    projection stays safe while the runtime rolls forward.
-    """
-    strikes = mem.get('general_select_strikes')
-    if not isinstance(strikes, dict):
-        return 0, 0
-    tick = mem.get('tick')
-    peak = 0
-    active = 0
-    for seen, row in enumerate(strikes.values()):
-        if seen >= HANJUKU_GENERAL_SELECT_STRIKE_KEYS * 4:
-            break
-        if not isinstance(row, dict):
-            continue
-        count = row.get('count')
-        if type(count) is not int or count <= 0:
-            continue
-        peak = max(peak, min(count, HANJUKU_GENERAL_SELECT_STRIKE_LIMIT))
-        wait = _hanjuku_general_select_backoff_ticks(count)
-        since = row.get('tick')
-        # Same rule as the bot: a negative elapsed (clock restore or a lost
-        # tick) is not an active wait, and a row at/after its wait is over.
-        if (wait and type(tick) is int and type(since) is int
-                and 0 <= tick - since < wait):
-            active += 1
-    return peak, min(active, HANJUKU_GENERAL_SELECT_STRIKE_KEYS)
 
 
 def _compact_hanjuku_selection_loop(mem):
@@ -14370,7 +14271,6 @@ def _compact_hanjuku_selection_loop(mem):
            else None)
     state = latest.get('state')
     action = latest.get('last_action')
-    strikes_max, backoff_active = _compact_hanjuku_general_select_strikes(mem)
     return {
         'state': state if state in HANJUKU_SELECTION_STATES else 'other',
         'obs': _hanjuku_policy_int(latest.get('obs')),
@@ -14381,13 +14281,6 @@ def _compact_hanjuku_selection_loop(mem):
         'direction_flips': _hanjuku_policy_int(latest.get('direction_flips'), 1_000),
         'confirm_without_transition': _hanjuku_policy_int(latest.get('confirm_miss'), 1_000),
         'unconfirmed_visits': _hanjuku_policy_int(latest.get('unconfirmed_visits'), 8),
-        # Logical-key backoff evidence: max strike count and how many keys are
-        # currently waiting out their backoff. Older bots have no counter.
-        'strikes_max': strikes_max,
-        'backoff_active': backoff_active,
-        # True only when the latest visit actually sent A; hold-only visits
-        # stay False so they do not look like unconfirmed visits.
-        'visit_sent_a': latest.get('visit_sent_a') is True,
         'last_action': (action if action in HANJUKU_SELECTION_ACTIONS else 'other'),
         'age_ticks': age,
     }
@@ -14411,15 +14304,9 @@ def _compact_hanjuku_general_jump(mem):
     skips = skips if isinstance(skips, dict) else {}
     active_skips = 0
     active_absent = 0
-    absent_locked = 0
     for row in skips.values():
         if not isinstance(row, dict):
             continue
-        locked_strikes = row.get('strikes')
-        if (row.get('absent') is True and type(locked_strikes) is int
-                and locked_strikes >= HANJUKU_GENERAL_JUMP_ABSENT_LOCK_STRIKES):
-            # An absent general seen missing again is skipped without a timeout.
-            absent_locked += 1
         since = row.get('tick')
         if type(tick) is not int or type(since) is not int:
             continue
@@ -14442,7 +14329,6 @@ def _compact_hanjuku_general_jump(mem):
         'scrolls': _hanjuku_policy_int(jump.get('scrolls'), 1_000) if active else None,
         'skips_active': min(active_skips, 64),
         'absent_active': min(active_absent, 64),
-        'absent_locked': min(absent_locked, 64),
         'budget_spent_sorties': min(spent, 64),
         'last_why': (why if why in HANJUKU_GENERAL_JUMP_WHY else 'other') if why is not None else None,
         'last_age_ticks': last_age,
@@ -14484,12 +14370,7 @@ def _hanjuku_plan_signature(value):
                        else 'other' for name in buttons][:8]
     else:
         buttons_out = None
-    signature = {'screen_kind': kind, 'buttons': buttons_out}
-    if value.get('with_wait') is True:
-        # Keep a waited plan distinct from an identical button-only plan when
-        # the full decision_plans section is dropped from the envelope.
-        signature['with_wait'] = True
-    return signature
+    return {'screen_kind': kind, 'buttons': buttons_out}
 
 
 def _compact_hanjuku_plan_repeats(plans):

@@ -1780,11 +1780,19 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
     record['fingerprint'] = _fingerprint(mem.get('chapter'), event['kind'],
                                          fingerprint_signals)
     record['auto_file'] = True
-    if event['kind'] in ('boss_entry_eggs_unused', 'blind_a_streak'):
+    kind = event['kind']
+    if kind in ('boss_entry_eggs_unused', 'blind_a_streak', 'battle_loss_with_resources'):
+        # owner 2026-11-29 (#5898): a loss that left an egg behind needs the
+        # frames of the last minutes, or the next round cannot tell whether the
+        # egg menu was shown at all.
+        since = event.get('entered_at')
+        if since is None and kind == 'battle_loss_with_resources':
+            at = event.get('at')
+            since = (float(at) - 180.0) if type(at) in (int, float) else None
         diag = _preserve_diag_frames(
             runtime, record['incident_id'],
-            since=event.get('entered_at'), newest=event['kind'] == 'blind_a_streak',
-            limit=DIAG_PRESERVE_FRAMES if event['kind'] == 'boss_entry_eggs_unused' else 30)
+            since=since, newest=kind == 'blind_a_streak',
+            limit=DIAG_PRESERVE_FRAMES if kind == 'boss_entry_eggs_unused' else 30)
         record['evidence']['diag_frames'] = diag
     return _shrink(record)
 
@@ -4560,10 +4568,25 @@ PROGRESS_STALL_ALERT_SECONDS = 1800
 PROGRESS_STALL_COOLDOWN_SECONDS = 3600
 PROGRESS_STALL_MAX_SAMPLE_GAP = 300
 PROGRESS_STALL_STATE = 'hanjuku_progress_stall.json'
+PROGRESS_STALL_STATE_LIMIT = 64 * 1024
+PROGRESS_STALL_CASTLE_LIMIT = 96
+PROGRESS_STALL_ORDER_LIMIT = 96
+PROGRESS_STALL_RECEIPT = 'hanjuku_resume.json'
+# Same shape as naming.RUNTIME_ID_PATTERN; the audit validates it itself so a
+# receipt cannot name a directory outside the runtimes root.
+_PROGRESS_RUNTIME_ID = re.compile(r'^g([1-9][0-9]*)-([a-f0-9]{6,32})$')
+_PROGRESS_CARRY_KEYS = (
+    'accum', 'cleared_max', 'chapters', 'reported_at', 'last_progress', 'key')
 
 
 def _progress_key(mem):
-    """The tuple whose change counts as progress, or None when unreadable."""
+    """Diagnostic tuple for the incident; never a progress decision.
+
+    The old reset key [chapter, len(captured), chart_step] is kept only so the
+    incident can show what was on screen; a captured count that moves because
+    a castle was lost and retaken, or an A->B->A chart/order step, is not
+    progress (#5885 follow-up).
+    """
     if not isinstance(mem, dict):
         return None
     chapter = mem.get('chapter')
@@ -4581,36 +4604,263 @@ def _progress_state_path(runtime):
     return Path(runtime) / PROGRESS_STALL_STATE
 
 
+def _read_progress_record(path):
+    """Bounded regular-file JSON object; None when absent, unsafe or broken."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return None
+        if path.stat().st_size > PROGRESS_STALL_STATE_LIMIT:
+            return None
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
 def _write_json(path, payload):
     tmp = path.with_suffix('.tmp')
     tmp.write_text(json.dumps(payload, ensure_ascii=False, sort_keys=True), encoding='utf-8')
     tmp.replace(path)
 
 
-def _progress_stall_observe(runtime, mem, after, now, on_sealed):
-    """Accumulate play time without progress; file one issue at 30 minutes."""
-    if not (after.get('playing') is True and after.get('gameplay_seen') is True):
+def _progress_chart():
+    """The data-layer chart module, or None when unavailable."""
+    try:
+        from .. import hanjuku_chart
+    except Exception:  # noqa: BLE001 - progress reporting must not stop the audit
+        return None
+    return hanjuku_chart
+
+
+def _progress_cleared(mem):
+    """The durable cleared count; None when the progress record is unusable."""
+    try:
+        from ..hanjuku_progress import policy_cleared
+        return policy_cleared(mem)
+    except Exception:  # noqa: BLE001 - cleared evidence is optional, others continue
+        return None
+
+
+def _progress_speedrun(chart, chapter):
+    try:
+        return bool(chart.speedrun_enabled(chapter))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _progress_launched_steps(chart, mem, chapter):
+    """Chart step IDs that are both in force and marked launched."""
+    plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
+    launched = plan.get('orders') if isinstance(plan.get('orders'), dict) else {}
+    try:
+        orders = chart.orders(chapter)
+    except Exception:  # noqa: BLE001
+        return ()
+    steps = []
+    for order in orders or ():
+        step = order.get('step') if isinstance(order, dict) else None
+        if isinstance(step, str) and step and launched.get(step) == 'launched':
+            steps.append(step)
+    return steps
+
+
+def _progress_advance(state, mem, chapter):
+    """Record observed progress in ``state``; return its kind or None.
+
+    Only a larger chapter, a newly cleared chapter, a castle name never held
+    in this chapter, or a chart order that just became launched counts.
+    Counts, losses, the chart step visited and the home castle are not progress
+    by themselves.
+    """
+    kind = None
+    cleared = _progress_cleared(mem)
+    known = state.get('cleared_max')
+    if type(known) is not int or known < 0:
+        known = None
+    if known is None:
+        # Unknown is not zero: keep None until the first readable count, then
+        # baseline it only, so a chapter reached before evidence became
+        # readable is not "progress".
+        state['cleared_max'] = (cleared if type(cleared) is int and cleared >= 0
+                                else None)
+    elif type(cleared) is int and cleared > known:
+        # A save load that rewinds chapters never lowers the maximum.
+        state['cleared_max'] = cleared
+        kind = 'cleared'
+    chapter_max = state.get('chapter_max')
+    if type(chapter_max) is not int or chapter_max < 0:
+        chapter_max = None
+    if chapter_max is None:
+        state['chapter_max'] = chapter
+    elif chapter > chapter_max:
+        # A larger chapter is forward progress even without chapter_evidence.
+        # A cleared increase above wins when both happen together.
+        state['chapter_max'] = chapter
+        if kind is None:
+            kind = 'chapter'
+    chapters = state.get('chapters')
+    if not isinstance(chapters, dict):
+        chapters = {}
+        state['chapters'] = chapters
+    row = chapters.get(str(chapter))
+    first_seen = not isinstance(row, dict)
+    if first_seen:
+        # The first look at a chapter baselines what is already held; it is
+        # not evidence that the run moved forward during this audit.
+        row = {'castles': [], 'orders': []}
+        chapters[str(chapter)] = row
+    castles = row.get('castles') if isinstance(row.get('castles'), list) else []
+    row['castles'] = castles
+    chart = _progress_chart()
+    home = None
+    if chart is not None:
+        try:
+            home = chart.home_castle(chapter)
+        except Exception:  # noqa: BLE001
+            home = None
+    if (isinstance(home, str) and home and home not in castles
+            and len(castles) < PROGRESS_STALL_CASTLE_LIMIT):
+        # The home castle starts owned and normally never appears in captured;
+        # always keeping it means losing and retaking it is not a new name.
+        castles.append(home)
+    captured = mem.get('captured')
+    for name in (captured if isinstance(captured, (list, tuple, set)) else ()):
+        if not isinstance(name, str) or not name or name in castles:
+            continue
+        if len(castles) >= PROGRESS_STALL_CASTLE_LIMIT:
+            break
+        castles.append(name)
+        if not first_seen:
+            kind = kind or 'castle'
+    orders = row.get('orders') if isinstance(row.get('orders'), list) else []
+    row['orders'] = orders
+    if chart is not None and _progress_speedrun(chart, chapter):
+        for step in _progress_launched_steps(chart, mem, chapter):
+            if step in orders:
+                continue
+            if len(orders) >= PROGRESS_STALL_ORDER_LIMIT:
+                break
+            orders.append(step)
+            if not first_seen:
+                kind = kind or 'chart_step'
+    return kind
+
+
+def _carry_progress_state(runtime, identity):
+    """Continue a resumed run's counter from its source runtime, else {}.
+
+    Resume starts a new generation runtime, so a local state file never
+    survives on its own. The verified receipt names the boundary it restored;
+    only that older runtime's own progress state is read.
+    """
+    runtime = Path(runtime)
+    receipt = _read_progress_record(runtime / PROGRESS_STALL_RECEIPT)
+    if (not receipt or receipt.get('start_mode') != 'resume'
+            or receipt.get('new_game') is True):
+        return {}
+    # A receipt is only trusted when it names this exact runtime and was
+    # consumed (claimed/verified). Older records without these fields keep the
+    # start_mode/source checks below.
+    receipt_runtime_id = receipt.get('runtime_id')
+    if receipt_runtime_id is not None and receipt_runtime_id != runtime.name:
+        return {}
+    receipt_status = receipt.get('status')
+    if receipt_status is not None and receipt_status not in {'claimed', 'verified'}:
+        return {}
+    boundary = receipt.get('source_boundary')
+    if not isinstance(boundary, dict):
+        return {}
+    source_id, source_generation = boundary.get('runtime_id'), boundary.get('generation')
+    if not isinstance(source_id, str) or type(source_generation) is not int:
+        return {}
+    match = _PROGRESS_RUNTIME_ID.fullmatch(source_id)
+    if match is None or int(match.group(1)) != source_generation:
+        return {}
+    current_id = identity.get('runtime_id') if isinstance(identity, dict) else None
+    current_generation = identity.get('generation') if isinstance(identity, dict) else None
+    if (not isinstance(current_id, str) or type(current_generation) is not int
+            or source_id == current_id or source_generation >= current_generation):
+        return {}
+    source_dir = runtime.parent / source_id
+    if source_dir.is_symlink():
+        return {}
+    carried = _read_progress_record(source_dir / PROGRESS_STALL_STATE)
+    if not carried or not any(key in carried for key in _PROGRESS_CARRY_KEYS):
+        return {}
+    state = {key: carried[key] for key in _PROGRESS_CARRY_KEYS if key in carried}
+    # The gap between runtimes is not play time; the first sample only sets
+    # the new origin.
+    state['last_at'] = None
+    state['carried_from'] = source_id
+    return state
+
+
+def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
+    """Accumulate play time without progress; file one issue at 30 minutes.
+
+    ``run`` is the corner's run state (``meta['hanjuku']``), the only place the
+    real ``playing`` / ``gameplay_seen`` / ``phase`` exist. ``after`` is the
+    bot's own memory, so callers without run state keep the old compatibility
+    keys there.
+    """
+    identity = _identity(after, mem)
+    if (not isinstance(identity.get('runtime_id'), str)
+            or type(identity.get('generation')) is not int):
+        # A partial identity could carry a different generation's counter.
+        # Write nothing so the next observation can retry.
+        return None
+    if isinstance(run, dict):
+        playing = run.get('playing') is True and run.get('gameplay_seen') is True
+        if run.get('terminal_reason') or run.get('terminal_candidate'):
+            playing = False
+        phase = run.get('phase') if run.get('phase') is not None else after.get('phase')
+    else:
+        playing = after.get('playing') is True and after.get('gameplay_seen') is True
+        phase = after.get('phase')
+    path = _progress_state_path(runtime)
+    carried = False
+    if path.is_symlink():
+        # Treat an unsafe entry as an empty state; never read through it.
+        state = {}
+    else:
+        state = _read_progress_record(path)
+        if state is None:
+            if os.path.lexists(path):
+                state = {}    # corrupt, oversized or unreadable: start over
+            else:
+                state = _carry_progress_state(runtime, identity)
+                carried = bool(state)
+    if not isinstance(state, dict):
+        state = {}
+    if not playing:
+        # A pause or another corner must not leave a stale origin that is later
+        # counted as play. Only rewrite the state when it actually has one (or
+        # a resume just supplied the carried state once).
+        if state and (state.get('last_at') is not None or carried):
+            state['last_at'] = None
+            _write_json(path, state)
         return None
     key = _progress_key(mem)
     if key is None:
         return None
-    path = _progress_state_path(runtime)
-    try:
-        state = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
-        state = {}
-    if not isinstance(state, dict):
-        state = {}
-    if state.get('key') != key:
-        _write_json(path, {'key': key, 'accum': 0.0, 'last_at': float(now), 'reported_at': None})
-        return None
-    last_at = state.get('last_at')
+    chapter = key[0]
+    advanced = _progress_advance(state, mem, chapter)
+    if advanced is not None:
+        state['accum'] = 0.0
+        state['reported_at'] = None
+        state['last_progress'] = {'kind': advanced, 'at': float(now)}
+        state['last_at'] = float(now)
+    else:
+        last_at = state.get('last_at')
+        accum = state.get('accum')
+        accum = float(accum) if type(accum) in (int, float) and accum >= 0 else 0.0
+        gap = float(now) - float(last_at) if type(last_at) in (int, float) else 0.0
+        if 0.0 <= gap <= PROGRESS_STALL_MAX_SAMPLE_GAP:
+            accum += gap
+        state['accum'] = accum
+        state['last_at'] = float(now)
+    state['key'] = key
     accum = float(state.get('accum') or 0.0)
-    gap = float(now) - float(last_at) if type(last_at) in (int, float) else 0.0
-    if 0.0 <= gap <= PROGRESS_STALL_MAX_SAMPLE_GAP:
-        accum += gap
-    state['accum'] = accum
-    state['last_at'] = float(now)
     reported = state.get('reported_at')
     cooling = (type(reported) in (int, float)
                and float(now) - float(reported) < PROGRESS_STALL_COOLDOWN_SECONDS)
@@ -4619,16 +4869,27 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed):
         return None
     state['reported_at'] = float(now)
     _write_json(path, state)
-    record = _progress_stall_incident(runtime, mem, after, key, accum, now)
+    record = _progress_stall_incident(
+        runtime, mem, after, key, accum, now, state.get('last_progress'), phase)
     record_incident(runtime, record, on_sealed)
-    spawn_issue_filer(runtime, record)
+    if not callable(on_sealed):
+        # With a callback (the bot passes spawn_issue_filer) the sealed record
+        # already started the filer; starting a second one for the same record
+        # races on the existing-issue check and posts twice.
+        spawn_issue_filer(runtime, record)
     return key
 
 
-def _progress_stall_incident(runtime, mem, after, key, accum, now):
+def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress=None,
+                             phase=None):
     chapter = key[0]
     tally = mem.get('tally') if isinstance(mem.get('tally'), dict) else {}
     identity = _identity(after, mem)
+    last = last_progress if isinstance(last_progress, dict) else {}
+    last_kind = (last.get('kind')
+                 if last.get('kind') in {'cleared', 'chapter', 'castle', 'chart_step'}
+                 else None)
+    last_at = last.get('at') if type(last.get('at')) in (int, float) else None
     record = {
         'schema': SCHEMA,
         'event': 'progress_stall',
@@ -4641,7 +4902,9 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now):
             'stalled_seconds': round(float(accum), 1),
             'captured': key[1],
             'chart_step': key[2],
-            'phase': after.get('phase'),
+            'last_progress': ({'kind': last_kind, 'at': last_at}
+                              if last_kind is not None else None),
+            'phase': phase if phase is not None else after.get('phase'),
             'battles': {
                 'started': tally.get('battles_started'),
                 'judged': tally.get('battles_judged'),
@@ -4935,8 +5198,13 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
 
 
 def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, actions=None,
-            frame=None):
-    """Update the audit for one observation; never raises into the game loop."""
+            frame=None, run=None):
+    """Update the audit for one observation; never raises into the game loop.
+
+    ``run`` is the corner's run state (``meta['hanjuku']``), which is where the
+    observation's real ``playing`` / ``gameplay_seen`` / ``phase`` live. The
+    bot's own state does not carry them (#5885 follow-up).
+    """
     runtime = Path(runtime)
     now = time.time() if now is None else float(now)
     if not isinstance(after, dict):
@@ -4945,12 +5213,19 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
     if not isinstance(mem, dict):
         return None
     chapter, month = mem.get('chapter'), mem.get('month')
+    # owner 2026-11-29 (#5884): 画面停滞とは別に「進捗が進まない」30分を監視する。
+    # 実プレイ中だけ積算し、状態は runtime 配下の JSON に残すのでラン再起動を跨ぐ。
+    # 前進の判定に月は使わない。チェックポイント再開直後など月が読めない観測でも
+    # 時計を進め・引き継ぐため、月の必須チェックより前に、他の監視とは別に
+    # 例外を隔離して1回だけ実行する。
+    try:
+        _progress_stall_observe(runtime, mem, after, now, on_sealed, run)
+    except Exception as exc:  # noqa: BLE001 - must not stop the rest of the audit
+        print(f"hanjuku-month-audit: tracker_failed _progress_stall_observe "
+              f"{type(exc).__name__}", file=sys.stderr)
     if type(chapter) is not int or not isinstance(month, str) or not month:
         return None
     identity = _identity(after, mem)
-    # owner 2026-11-29 (#5884): 画面停滞とは別に「進捗が進まない」30分を監視する。
-    # 実プレイ中だけ積算し、状態は runtime 配下の JSON に残すのでラン再起動を跨ぐ。
-    # 個別 try/except は下の trackers ループで行う（他の監視を止めない）。
     state = _read_state(runtime)
     if (not isinstance(state, dict) or state.get('schema') != SCHEMA
             or _identity_key(state.get('identity')) != _identity_key(identity)):
@@ -4979,8 +5254,6 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
             pass    # diagnostics must never stop the audit
 
     trackers = (
-        ('_progress_stall_observe', lambda: _progress_stall_observe(
-            runtime, mem, after, now, on_sealed)),
         ('_track_boss', lambda: _track_boss(runtime, state, after, records, now, on_sealed)),
         ('_track_camp', lambda: _track_camp(runtime, state, after, records, now, on_sealed)),
         ('_track_sortie', lambda: _track_sortie(runtime, state, after, records, now, on_sealed)),
