@@ -2152,12 +2152,15 @@ GENERAL_JUMP_TRIPS_PER_SORTIE = 3      # successes and failures both count
 # and keep only the most recent rows so old steps cannot grow the table.
 GENERAL_JUMP_BUDGET_TTL = 3600
 GENERAL_JUMP_BUDGET_STEPS = 8
-# An absent target walked twice in a row is locked out of the roster jump
-# until it is observed back in a garrison: the 3600-tick absent skip still
-# re-armed the same walk every hour for the whole chapter, while a one-off
-# absence (the general is marching) must keep retrying. Two full rosters
-# without the name is the evidence; a reappearance anywhere unlocks it.
-GENERAL_JUMP_ABSENT_LOCK_STRIKES = 2
+# An absent target used to keep the flat 3600-tick skip, which re-armed the
+# same walk every hour for the whole chapter. Escalate the skip per consecutive
+# absence instead: 3600, 7200, then the 14400 ceiling. The window is bounded,
+# so an absence inferred from a partial roster or an OCR miss only delays the
+# next try; it can never lock the general out. A walk that ends without the
+# scroll limit keeps the strike count but uses the plain 200-tick window, and
+# a seen target or a successful confirm resets the count.
+GENERAL_JUMP_ABSENT_SKIP = 3600
+GENERAL_JUMP_ABSENT_SKIP_MAX = 14400
 # The per-sortie trip rows are rebuilt when the month advances, but the start
 # order must survive that rebuild: otherwise the first overdue march in the
 # roster takes every 600-tick slot again. Keep one integer tick per live chart
@@ -2177,71 +2180,17 @@ def _global_roster_text(screen):
     return sum(1 for x, _y, _w in _options(screen) if x == 168) >= 3
 
 
-def _record_absent_lock(mem, name, strikes):
-    """Emit ``general_jump_absent_locked`` once when a row reaches the lock.
+def _absent_skip_window(strikes):
+    """Bounded backoff for consecutive absences: 3600, 7200, then 14400.
 
-    A locked general cannot start another roster walk, so the strike
-    transition is the only place that can emit it. The ``_records`` buffer is
-    flushed every observation, so a locked row restored from a saved policy is
-    not recorded a second time later.
+    Only a positive integer strike count escalates; malformed or missing
+    values (old saved rows, a fresh row) use the first window. The shift is
+    capped before the multiplication so the result can never exceed
+    ``GENERAL_JUMP_ABSENT_SKIP_MAX``.
     """
-    records = mem.get('_records')
-    if isinstance(records, list):
-        for rec in records:
-            if (isinstance(rec, dict)
-                    and rec.get('decision') == 'general_jump_absent_locked'
-                    and _canonical_general(str(rec.get('target') or '')) == name):
-                return
-    _record(mem, 'general_jump_absent_locked', target=name,
-            observed_metric={'strikes': strikes},
-            reason='将軍一覧を2回歩いても不在だったため、その将軍がどこかの城の在城一覧に現れるまで名簿ジャンプを再開しない')
-
-
-def _general_jump_page(screen):
-    """Fingerprint of the roster page: its rows and the cursor's name.
-
-    A plain string keeps the ephemeral jump state JSON-safe across a policy
-    save/restore (a tuple turns into a list there).
-    """
-    rows = sorted((y, word) for x, y, word in _options(screen) if x == 168)
-    return ('\x1f'.join(word for _y, word in rows) + '\x1e'
-            + _canonical_general(screen.selected or ''))
-
-
-def _note_general_jump_page(jump, screen, frame=None):
-    """Track whether this walk proved it saw the whole roster.
-
-    A scroll count alone cannot tell a finished walk from a stuck input:
-    pressing down forty times on the same page looked exactly like a full
-    roster. Remember the first page/cursor and require a return to that exact
-    page after at least one observed page change, so every row was under the
-    cursor. The measured native last-page marker also proves the end; a frame
-    that merely repeats does not. A confirmed walk is the only absence the
-    lock counter may use (``GENERAL_JUMP_ABSENT_LOCK_STRIKES``).
-    """
-    page = _general_jump_page(screen)
-    first = jump.get('first_page')
-    if not isinstance(first, str):
-        jump['first_page'] = first = page
-    previous = jump.get('page')
-    if isinstance(previous, str) and previous != page:
-        jump['page_changes'] = int(jump.get('page_changes') or 0) + 1
-    jump['page'] = page
-    if jump.get('walk_complete') is True:
-        return True
-    seen = jump.get('seen') or ()
-    complete = bool(page == first
-                    and int(jump.get('page_changes') or 0) >= 1
-                    and len(seen) >= 2)
-    if not complete and frame is not None and len(seen) >= 2:
-        try:
-            from .house import _roster_scroll_end
-            complete = bool(_roster_scroll_end(screen, frame))
-        except Exception:
-            complete = False
-    if complete:
-        jump['walk_complete'] = True
-    return complete
+    n = strikes if type(strikes) is int and strikes >= 1 else 1
+    return min(GENERAL_JUMP_ABSENT_SKIP << min(n - 1, 4),
+               GENERAL_JUMP_ABSENT_SKIP_MAX)
 
 
 def _end_general_jump(screen, mem, why):
@@ -2263,36 +2212,38 @@ def _end_general_jump(screen, mem, why):
     # single slot let two absent generals alternate forever (05:21-05:29:
     # トレビス/タルタル ping-pong).
     target_name = _canonical_general(jump.get('general') or '')
+    strikes = 0
+    skip_window = 200
     if target_name:
         skips = mem.get('general_jump_skip')
         if not isinstance(skips, dict) or 'general' in skips:
             skips = {}                       # legacy single-slot shape
-        # A confirmed walk (a full cycle or the native last page) is the only
-        # absence that may count toward the lock. Hitting the scroll limit
-        # with the page unchanged is a stuck input, not proof the target is
-        # gone: it keeps the old 3600-tick skip with zero strikes and breaks
-        # the confirmed-walk streak so a later real walk starts at one.
-        confirmed = bool(jump.get('walk_complete') is True)
-        absent = bool(not target_seen
-                      and (confirmed
-                           or jump.get('scrolls', 0) >= GENERAL_JUMP_SCROLL_LIMIT))
+        # Hitting the scroll limit with the target unseen counts as an
+        # absence: a page that never moved is still only bounded by the
+        # backoff, never excluded forever. Any prior strike row (even one
+        # left by a walk that ended early) raises the next absence, so the
+        # escalation survives a menu/list failure; a seen target resets it.
         previous = skips.get(target_name)
-        # Only an absence before this walk may raise the strike count: a
-        # seen target (or its successful confirm row) starts a fresh count.
-        # We keep the field on the row we already own; no new memory key.
-        if absent and confirmed and isinstance(previous, dict) and previous.get('absent'):
+        if isinstance(previous, dict):
             prior = previous.get('strikes')
-            strikes = prior + 1 if type(prior) is int and prior >= 1 else 1
+            if type(prior) is not int or prior < 0:
+                prior = 1 if previous.get('absent') else 0
         else:
-            strikes = 1 if absent and confirmed else 0
+            prior = 0
+        absent = bool(not target_seen
+                      and jump.get('scrolls', 0) >= GENERAL_JUMP_SCROLL_LIMIT)
+        if absent:
+            strikes = prior + 1
+            skip_window = _absent_skip_window(strikes)
+        elif target_seen:
+            strikes = 0
+        else:
+            strikes = prior
+        strikes = min(strikes, 9)
         skips[target_name] = {'tick': int(mem.get('tick') or 0),
                               'absent': absent,
                               'strikes': strikes}
         mem['general_jump_skip'] = skips
-        if strikes == GENERAL_JUMP_ABSENT_LOCK_STRIKES:
-            # Record only when the row first reaches the lock, not on every
-            # later failure (a locked general cannot start another jump).
-            _record_absent_lock(mem, target_name, strikes)
     _record(mem, 'general_jump_failed', target=jump.get('general'),
             screen=screen.kind,
             observed_metric={'why': why, 'total': jump.get('total'),
@@ -2302,6 +2253,8 @@ def _end_general_jump(screen, mem, why):
                              'rows': rows,
                              'seen_count': len(seen),
                              'target_seen': target_seen,
+                             'strikes': strikes,
+                             'skip_window': skip_window,
                              'text': (screen.text or '')[:48]},
             reason='しょうぐん一覧から将軍へSELECTで飛べないため、野営探索へ戻る')
     if screen.kind == 'text' and _global_roster_text(screen):
@@ -2315,24 +2268,13 @@ def _end_general_jump(screen, mem, why):
     return []
 
 
-def _general_in_garrison(mem, name):
-    """Whether ``name`` is listed in any observed castle garrison.
-
-    A reappearance is the only evidence that unlocks an absent target, so a
-    malformed garrison record must read as "no evidence" instead of raising.
-    """
-    if not name:
-        return False
-    garrison = _world(mem).get('garrison')
-    if not isinstance(garrison, dict):
-        return False
-    for residents in garrison.values():
-        if isinstance(residents, list) and name in residents:
-            return True
-    return False
-
-
 def _general_jump_skip_active(mem, general, tick):
+    """Whether this general's roster jump is still inside its bounded skip.
+
+    An absent row uses the strike backoff (3600/7200/14400); every other row
+    keeps the 200-tick window. There is no lock branch: once the window ends
+    the candidate returns, whatever the saved evidence said.
+    """
     skips = mem.get('general_jump_skip')
     if not isinstance(skips, dict) or 'general' in skips:
         return False
@@ -2341,15 +2283,7 @@ def _general_jump_skip_active(mem, general, tick):
     if not isinstance(row, dict):
         return False
     absent = bool(row.get('absent'))
-    if absent and _general_in_garrison(mem, name):
-        # The general is back in a castle roster: drop the absence row so the
-        # normal 600-tick start gap (never a permanent stop) governs again.
-        skips.pop(name, None)
-        return False
-    strikes = row.get('strikes')
-    if absent and type(strikes) is int and strikes >= GENERAL_JUMP_ABSENT_LOCK_STRIKES:
-        return True                       # locked: no time-based re-arm
-    limit = 3600 if absent else 200
+    limit = _absent_skip_window(row.get('strikes')) if absent else 200
     since = row.get('tick')
     return type(since) is int and 0 <= tick - since < limit
 
@@ -2648,12 +2582,6 @@ def general_jump_step(screen, mem, frame):
         for _x, _y, word in _options(screen):
             if _x == 168 and word not in seen and len(seen) < 240:
                 seen.append(word)
-        if (_note_general_jump_page(jump, screen, frame)
-                and not any(_canonical_general(w) == target for w in seen)):
-            # The whole roster was walked and the target is not on it: end now
-            # instead of spending the rest of the scroll budget. This absence
-            # is confirmed, so it may count toward the lock.
-            return _end_general_jump(screen, mem, 'general_missing')
         if _canonical_general(screen.selected or '') == target:
             jump['phase'] = 'confirm'
             jump['age'] = 0
