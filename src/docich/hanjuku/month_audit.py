@@ -170,6 +170,8 @@ SIGNAL_LABELS = {
     'launch_confirmation_missing': '出撃成立を確認できない',
     'departure_cancelled': '出撃が取り消される',
     'monthly_scan_hold': '月次処理がマップを占有',
+    # owner 2026-11-29 (#5872): 当月内に月次処理が完了している月は「占有」と書かない。
+    'monthly_scan_after_done': '月次処理が完了後に挟まる',
     'monthly_scan_yield': '月次処理を出撃へ譲ったが発射なし',
     'camp_recall_loop': '野営帰還を繰り返す',
     'battle_grind': '戦闘が長引く',
@@ -339,7 +341,8 @@ PRIMARY_SIGNALS = (
     # 月次処理の占有より no_source を primary にする。monthly_scan_hold は
     # 月次処理の決定が1件でもあれば立ち、真因を隠して同型タイトルを量産していた。
     ('no_source', ('no_source',)),
-    ('monthly_scan', ('monthly_scan_hold', 'monthly_scan_yield')),
+    ('monthly_scan', ('monthly_scan_hold', 'monthly_scan_after_done',
+                      'monthly_scan_yield')),
     ('camp_recall', ('camp_recall_loop',)),
     ('battle', ('battle_grind',)),
     ('unread', ('unread_hold',)),
@@ -3845,7 +3848,10 @@ def _signals(context, counts, confirmed, departures, battle_count):
         out.append('monthly_scan_yield')
     if counts.get('post_month_status') or counts.get('post_month_status_close_probe') \
             or counts.get('month_sub_step') or flow.get('post_month_status') or flow.get('month_sub'):
-        out.append('monthly_scan_hold')
+        # owner 2026-11-29 (#5872): 当月内に month_done まで終えている月は
+        # 「占有」ではなく「完了後に挟まった」として記録する（事実は残す）。
+        out.append('monthly_scan_after_done' if counts.get('month_done')
+                   else 'monthly_scan_hold')
     camp = sum(counts.get(name, 0) for name in counts if 'camp' in name or name.startswith('recall'))
     if camp >= 10:
         out.append('camp_recall_loop')
