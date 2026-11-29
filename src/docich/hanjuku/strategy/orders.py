@@ -2556,6 +2556,21 @@ def _dispatch_pending(mem):
     return waiting
 
 
+def _staffed_sortie_sources(mem):
+    """Count owned castles that keep two or more measured generals.
+
+    A castle with a single general cannot sortie (the game refuses it), so
+    the count is the "is a legal launch source available" evidence the month
+    audit needs next to a starved dispatch (owner 2026-11-29, #5872 指摘2).
+    """
+    garrison = _world(mem).get('garrison') or {}
+    total = 0
+    for names in garrison.values():
+        if isinstance(names, (list, tuple)) and len(set(names)) >= 2:
+            total += 1
+    return total
+
+
 def order_dispatch_starved(mem) -> bool:
     """True once a boss-phase pending order has waited past the bound.
 
@@ -2587,18 +2602,24 @@ def order_dispatch_starved(mem) -> bool:
         # foreground work keeps its frames.
         if mem.get('order_dispatch_noted_at') != since:
             mem['order_dispatch_noted_at'] = since
+            sources = _staffed_sortie_sources(mem)
             _record(mem, 'order_dispatch_starved',
                     observed_metric={'wait': wait,
                                      'pending': [str(s) for s in pending[:6]],
+                                     'staffed_sources': sources,
+                                     'no_source': sources == 0,
                                      'boss_phase': False},
                     reason='通常フェーズで pending 指示が order_start に届かないまま上限を超えたため、'
                            'dispatch 枯渇を記録する（前景ワークへの譲りはボスフェーズ限定）')
         return False
     if mem.get('order_dispatch_starved_at') != since:
         mem['order_dispatch_starved_at'] = since
+        sources = _staffed_sortie_sources(mem)
         _record(mem, 'order_dispatch_starved',
                 observed_metric={'wait': wait,
-                                 'pending': [str(s) for s in pending[:6]]},
+                                 'pending': [str(s) for s in pending[:6]],
+                                 'staffed_sources': sources,
+                                 'no_source': sources == 0},
                 reason='ボスフェーズで開始可能な指示が order_start に届かないまま上限を超えたため、'
                        '繰り返し前景ワークを一度譲って出撃ブロックを優先する')
     return True
