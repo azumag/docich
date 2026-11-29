@@ -76,6 +76,21 @@ def test_rich_month_with_an_unknown_ledger_opens_the_merchant():
     assert booking.due(state['policy'])['reason'] == 'unknown_priority_stock'
 
 
+def test_rich_month_with_previous_chapter_payroll_pending_opens_the_merchant():
+    # #5951 shape: 18-8 / 9853G with an empty ledger. A stale previous-chapter
+    # payroll pending list must not close the merchant before its listing pass.
+    mem = memory({}, gold=9853)
+    mem['recruit_payroll_pending'] = ['前章将軍']
+    actions, state = decide(month_canvas(9853, on='しょうにん', month=3),
+                            {'policy': mem})
+    shop = state['policy']['shop']
+    assert shop['items'] == [['ファバード', 1]]
+    assert shop['merchant_done'] is False
+    assert 'month_merchant_skipped' not in decisions(state)
+    assert actions == [p.pad('a')]
+    assert state['policy'].get('month_merchant_confirm') is True
+
+
 def test_the_listing_pass_replaces_the_provisional_rows():
     mem = memory({'ノリウツール': 98, 'ミックミー': 0, 'イッテツーン': 0, 'グリンボー': 99})
     header = {'year': 1, 'month': 3, 'gold': 9999}
