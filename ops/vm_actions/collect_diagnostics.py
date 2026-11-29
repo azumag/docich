@@ -8312,7 +8312,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1624-progress-stall-issue",
             "hanjuku-chart-v1625-bounded-roster-retry",
             "hanjuku-chart-v1626-card-purchase-path",
-            "hanjuku-chart-v1627-selection-diagnostics",
+            "hanjuku-chart-v1627-general-loop-diag",
             "hanjuku-chart-v1555-spend-eggs-and-cards",
             "hanjuku-chart-v1606-ch4-boss-source-reach",
             "hanjuku-chart-v1607-chikujou-noncontiguous",
