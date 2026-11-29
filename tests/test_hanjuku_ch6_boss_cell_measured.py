@@ -5,14 +5,15 @@ frame. The dark forest ring with the 完熟秘密基地 is centred at pixel
 (166.7, 67.5), and the live Y jump to the boss target settled its cursor at
 (165.5, 70.5). The chart cell (818, 184) mapped to (166.6, 68.0), but the owner
 watched the chapter-6 cursor land one tile below the base (2026-11-09), so the
-cell is (818, 184): one tile (64 chart units = 8 px) above that centre.
+cell is (818, 176) after the owner's 2026-11-29 one-step correction.
 """
 from docich import hanjuku_chart as chart
 
 
 def test_the_ch6_boss_cell_maps_to_the_measured_forest_base():
     cell = chart.castles(6)['ボス']
-    assert cell == (818, 184)
+    # owner 2026-11-29: ミニマップで少し下に見えるため Y を 8 上へ (184 -> 176)。
+    assert cell == (818, 176)
     ox, oy = chart.WORLD_MAP_OFFSET[6]
     x, y = cell[0] / 8 + ox, cell[1] / 8 + oy
     # One tile above the measured forest centre.
