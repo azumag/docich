@@ -5973,6 +5973,9 @@ def render(record):
             f"- 再発: {fault.get('count')}回 / 初回 {_clock(fault.get('first_at'))}"
             f" / 最終 {_clock(fault.get('last_at'))} / window {fault.get('window_s')}秒",
             f"- 詳細: {_md(fault.get('detail'))}",
+            *(["- 判定規則: 実測で全販売切り札が満タンと証明できる場合だけ起票を控える。"
+               "切り札状態やラインナップが不明なら、その不明状態自体を直すべき欠陥なので起票を阻害しない。"]
+              if kind == 'merchant_cards_unbought' else []),
             '',
         ]
     if stall:

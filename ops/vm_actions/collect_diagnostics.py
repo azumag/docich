@@ -8308,7 +8308,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1620-boss-entry-seed-review",
             "hanjuku-chart-v1628-general-loop-permanent",
             "hanjuku-chart-v1629-general-jump-confirmed-absence",
-            "hanjuku-chart-v1631-merchant-cards-unbought-issue",
+            "hanjuku-chart-v1633-egg-unavailable-loss-audit",
             "hanjuku-chart-v1621-boss-entry-seed-survival",
             "hanjuku-chart-v1622-recall-dispatch-owner",
             "hanjuku-chart-v1623-recall-y-jump-no-resend",
