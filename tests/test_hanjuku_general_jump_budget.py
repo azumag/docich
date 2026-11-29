@@ -231,6 +231,29 @@ def test_an_untried_march_is_chosen_before_a_tried_one():
     assert M.general_jump_candidate(mem) == ('S2', 'ゼウス')
 
 
+def test_twenty_four_overdue_marches_all_get_a_turn():
+    """F1: the old 16-entry cap made dropped live steps look untried.
+
+    With 18+ live overdue boss marches, the capped start-order table evicted
+    the oldest live steps; each evicted step sorted as "untried" and jumped
+    back to the front, so 17 marches oscillated and S18+ never started.
+    """
+    mem = jump_memory(24)
+    mem['month'] = 1
+    screen = Screen([], None, '', kind='map')
+    slots = [start_and_fail(mem, 1000 + index * M.GENERAL_JUMP_GLOBAL_GAP,
+                            screen)
+             for index in range(24)]
+    assert slots == [f'S{index + 1}' for index in range(24)]
+    assert len(mem['general_jump_last_starts']) == 24
+    # Every start is recorded, so a second round repeats the same fair order
+    # instead of cycling through the evicted tail.
+    second = [start_and_fail(mem, 1000 + (24 + index) * M.GENERAL_JUMP_GLOBAL_GAP,
+                             screen)
+              for index in range(24)]
+    assert second == [f'S{index + 1}' for index in range(24)]
+
+
 def test_jump_occupancy_stays_within_the_start_gap():
     """Keeping the order fair must not start jumps closer than the gap.
 
