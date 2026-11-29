@@ -6,6 +6,7 @@ suffix, and every miss pressed down until the give-up bound.
 """
 from docich.hanjuku.flows import post_month_status as post
 from docich.hanjuku.os_layer.screen import Screen
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def memory():
@@ -30,5 +31,3 @@ def test_the_scan_asks_the_roster_row_by_prefix(monkeypatch):
     assert calls and calls[0][0] == 'しょうぐん'
     assert calls[0][1].get('exact') is False
     assert _flow(mem)['post_month_status']['stage'] == 'roster'
-
-from docich.hanjuku.state.regions import flow as _flow

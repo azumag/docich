@@ -19,6 +19,7 @@ from docich.hanjuku_bot import decide
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas, MONTH_GRID
 from test_hanjuku_soldier_receipts import quantity
+from docich.hanjuku.state.regions import flow as _flow
 
 IDENTITY = {'game': 'hanjuku-hero', 'runtime_id': 'g809-0b75a42c', 'generation': 809,
             'lease_id': '50ce9f46-4235-4ad5-82d8-d5846dba7f29'}
@@ -268,5 +269,3 @@ def test_month_plan_speaks_a_plan_and_an_unpaid_ending_is_never_a_purchase():
     quiet = {'decision': 'soldier_refill_outcome', 'resulting_event': 'insufficient_funds',
              'observed_metric': {'outcome': 'insufficient_funds', 'planned': 0}}
     assert commentary.compose(quiet)[1] is None
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -12,6 +12,7 @@ from docich.hanjuku_bot import decide
 from test_hanjuku_house import roster, status
 from test_hanjuku_menu_cursor_tempo import entry
 from test_hanjuku_post_month_status import memory
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def open_status():
@@ -138,5 +139,3 @@ def test_fast_status_plan_keeps_the_actual_source_frame_and_fixed_feedback(tmp_p
     assert plan['planned_actions'] == [commands.pad('a')]
     assert plan['dispatch_status'] == 'planned_not_yet_sent'
     assert plan['frame_sha256'] == read_png(tmp_path / 'hanjuku_frames' / plan['snapshot']).digest()
-
-from docich.hanjuku.state.regions import flow as _flow

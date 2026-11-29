@@ -10,6 +10,7 @@ it paid. Anything else stays unverified.
 """
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import hanjuku_policy as p
@@ -182,5 +183,3 @@ def test_an_interrupted_sub_keeps_no_receipt():
     assert month_flow._finish_month_sub(screen, mem, mem['shop'])
     assert mem['shop']['egg'] == 'unverified'
     assert 'egg_receipt' not in mem['shop']
-
-from docich.hanjuku.state.regions import flow as _flow

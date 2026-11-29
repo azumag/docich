@@ -10,6 +10,7 @@ from docich.hanjuku.strategy import economy
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import month_canvas
 from test_hanjuku_soldier_receipts import quantity
+from docich.hanjuku.state.regions import flow as _flow
 
 IDENTITY = {'game':'hanjuku-hero','runtime_id':'g745-18f84db7',
             'generation':745,'lease_id':'4abd000e-9826-4033-984b-ac6432655332'}
@@ -506,5 +507,3 @@ def test_stalled_month_menu_releases_the_army_check_with_b():
     assert out['policy']['shop']['soldiers_done'] is True
     assert not out['policy']['shop'].get('soldier_receipt')
     assert any(r['decision'] == 'month_menu_stall_release' for r in out['_records'])
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -12,6 +12,7 @@ from docich.hanjuku.os_layer.screen import Screen
 from docich.hanjuku.os_layer.world import NAME, SORTIE_BUSY_TICKS
 from docich.hanjuku.state.regions import plan as _plan_region, world as _world
 from docich.hanjuku.strategy import corridor, orders, replan, routes
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def _general_list_screen(names, cursor_index=0):
@@ -406,5 +407,3 @@ def test_moving_boss_late_entry_matches_up_to_pursuit_stale_ticks():
     # Non-ch9 chapter keeps LONG_MARCH_TICKS bound.
     mem_ch6 = dict(mem_ch9, chapter=6, tick=launched_tick + orders.LONG_MARCH_TICKS)
     assert orders._match_sortie(mem_ch6, 'ボス', 'シュガー') == (None, 'none')
-
-from docich.hanjuku.state.regions import flow as _flow

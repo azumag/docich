@@ -8,6 +8,7 @@ from docich.hanjuku.flows import map as M
 from docich.hanjuku.state.regions import world as _world, plan as _plan_region
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.screen import Screen
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def line(y, x, word):
@@ -139,5 +140,3 @@ def test_backout_already_on_main_menu_navigates_without_an_idle_cycle():
     assert A.step(main(55), mem) == [A.pad('a')]
     # The same menu after A does not stand in for the next roster frame.
     assert A.step(main(55), mem) == []
-
-from docich.hanjuku.state.regions import flow as _flow

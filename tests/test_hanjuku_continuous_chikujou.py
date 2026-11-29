@@ -7,6 +7,7 @@ from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas
 from test_hanjuku_multi_chikujou import HOME, OTHER, memory, open_build, quote, result, month
 from test_hanjuku_recovery_payroll import ID
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def castle_list(gold=145, selected=HOME, names=(HOME, OTHER), month_number=7):
@@ -127,5 +128,3 @@ def test_unobserved_result_cannot_be_replaced_by_a_matching_balance_alone():
     assert p.month_sub_step(castle_list(),mem)==[p.pad('b')]
     assert not mem['shop'].get('chikujou_upgrades')
     assert _flow(mem)['month_sub']['chosen']==HOME
-
-from docich.hanjuku.state.regions import flow as _flow

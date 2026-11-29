@@ -9,6 +9,7 @@ whole-wave stale gate still stops the pursuit when no fresh entry exists.
 from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def map_screen():
@@ -58,5 +59,3 @@ def test_stale_boss_cell_still_queues_the_pursuit(monkeypatch):
     mem = memory()
     assert bp.step(map_screen(), mem, None) == []
     assert _flow(mem)['boss_pursuit']['general'] == 'エストラゴン'
-
-from docich.hanjuku.state.regions import flow as _flow

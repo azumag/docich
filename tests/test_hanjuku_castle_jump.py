@@ -12,6 +12,7 @@ from docich.hanjuku.flows import map as M
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.screen import Screen
 from docich.hanjuku.state.regions import plan as _plan_region
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def _line(y, x, text):
@@ -1077,5 +1078,3 @@ def test_two_menu_failures_route_the_source_through_the_y_jump():
     assert mem.get('castle_jump_y', {}).get('source') == 'アルマムーン'
     assert [r for r in mem['_records']
             if r['decision'] == 'castle_jump_y_fallback']
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -158,5 +159,3 @@ def test_nontrade_unpaid_recruit_confirmation_still_checks_its_balance(backgroun
     assert not _flow(state['policy'])['month_sub'].get('recruit_paid_gold')
     assert not any(row['strategy_variant'] == 'decline_general_trade'
                    for row in state['_records'])
-
-from docich.hanjuku.state.regions import flow as _flow

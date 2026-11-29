@@ -5,6 +5,7 @@ from docich.hanjuku_screen import Screen
 from docich.hanjuku.os_layer import roster
 from docich.hanjuku.state.regions import world as _world
 from test_hanjuku_multi_chikujou import castles, memory, open_build, quote, result
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def chapter9_memory():
@@ -95,5 +96,3 @@ def test_refusal_updates_canonical_garrison_for_half_width_screen_name():
     policy.month_sub_step(screen, mem)
 
     assert _world(mem)['garrison']['イデ！'] == []
-
-from docich.hanjuku.state.regions import flow as _flow

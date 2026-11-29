@@ -14,6 +14,7 @@ from docich.hanjuku.strategy import corridor
 from docich.hanjuku.strategy import orders as O
 
 from test_hanjuku_off_chart import _move_list
+from docich.hanjuku.state.regions import flow as _flow
 
 ROAD = chart.corridor(9)
 HOME, FRONT, NEXT = ROAD[0], ROAD[1], ROAD[2]
@@ -137,5 +138,3 @@ def test_a_listed_general_goes_even_if_a_march_record_says_he_is_away():
     assert _deploy(mem, attack, ['アルファルファ']) == [policy.pad('a')]
     assert _plan_region(mem)['general_override'][attack['step']] == 'アルファルファ'
     assert corridor.DRAINED not in mem
-
-from docich.hanjuku.state.regions import flow as _flow

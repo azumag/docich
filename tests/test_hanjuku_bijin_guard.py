@@ -1,6 +1,7 @@
 """美女イベント: 1000G以上なら家、それ以外・読取不明は断る。"""
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import json
@@ -417,5 +418,3 @@ def test_unreadable_choice_labels_decline_by_the_measured_rows_after_the_bound()
     assert record['strategy_variant'] == 'decline_bijin_position'
     assert record['choice'] == 'けえんな（位置）'
     assert record['observed_metric']['held_observations'] > policy.BIJIN_GUARD_HOLD_MAX
-
-from docich.hanjuku.state.regions import flow as _flow

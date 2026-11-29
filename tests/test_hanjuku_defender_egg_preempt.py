@@ -14,6 +14,7 @@ from docich.hanjuku_egg_reference import general_max_hp
 from docich.hanjuku_font import TextLine
 from docich.hanjuku_screen import Battle, Screen, parse
 from test_hanjuku_chart_bot import Canvas
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def last_decision(mem, decision):
@@ -382,5 +383,3 @@ def test_egg_wait_marks_its_latch_for_the_summon_onset():
     assert p.battle_menu_step(menu(), mem) == [p.pad('b')]
     assert cur['survival']['exhausted'] and cur['survival']['egg_window_latch']
     assert last_decision(mem, 'battle_okunote_egg_wait')
-
-from docich.hanjuku.state.regions import flow as _flow

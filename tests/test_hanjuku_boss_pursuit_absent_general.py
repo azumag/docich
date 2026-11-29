@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
 from docich.hanjuku.flows import house
+from docich.hanjuku.state.regions import flow as _flow
 
 LIST = ['どうし', 'ココット', 'レモン']
 
@@ -146,5 +147,3 @@ def test_a_write_back_after_the_loss_does_not_heal_it():
     bp.track(mem)
     assert mem['generals_lost'] == ['ポワソン']
     assert 'ポワソン' not in mem[bp.LIST_KEY]
-
-from docich.hanjuku.state.regions import flow as _flow

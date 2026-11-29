@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -314,5 +315,3 @@ def test_owned_monthly_transaction_pauses_the_unread_roster_scan_budget():
     assert _flow(mem)['month_sub']['kind'] == 'egg'
     assert not any(row['decision'] in {'house_deferred', 'house_month_scan_complete'}
                    for row in mem.get('_records', []))
-
-from docich.hanjuku.state.regions import flow as _flow

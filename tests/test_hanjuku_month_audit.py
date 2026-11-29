@@ -11,6 +11,7 @@ import pytest
 
 from docich import hanjuku_chart as chart
 from docich.hanjuku import month_audit as audit
+from docich.hanjuku.state.regions import flow as _flow
 
 IDENTITY = {'game': 'hanjuku-hero', 'runtime_id': 'g1-abcd1234',
             'generation': 1, 'lease_id': 'synthetic-lease'}
@@ -3607,5 +3608,3 @@ def test_blind_a_held_frames_do_not_bridge_the_gap(runtime_dir):
         audit.observe(runtime_dir, audit.capture(value), value, [],
                       now=at, actions=actions)
     assert _blind_kinds(runtime_dir) == []
-
-from docich.hanjuku.state.regions import flow as _flow

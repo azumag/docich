@@ -7,6 +7,7 @@ ambush point. The SELECT jump's view centre is the general's cell.
 from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def memory(**extra):
@@ -58,5 +59,3 @@ def test_the_origin_cursor_of_the_y_jump_is_the_unit_cell():
     metric = bp._redirect_metric(mem, probe, (132, 113))
     assert metric['unit_world'] == [804, 368]
     assert metric['unit_to_aim'] == [-34, 485]
-
-from docich.hanjuku.state.regions import flow as _flow

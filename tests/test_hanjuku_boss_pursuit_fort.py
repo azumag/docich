@@ -18,6 +18,7 @@ from docich.hanjuku.os_layer import phase
 from docich.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku.os_layer.screen import parse
 from docich.hanjuku_screen import Screen
+from docich.hanjuku.state.regions import flow as _flow
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'tests' / 'fixtures' / 'hanjuku'
 
@@ -199,5 +200,3 @@ def test_two_missing_generals_drop_the_wave_record():
     assert 'ギー' not in mem[bp.LIST_KEY]
     assert any(r.get('decision') == 'boss_wave_general_missing'
                for r in mem.get('_records') or [])
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -14,6 +14,7 @@ from docich.hanjuku.os_layer.screen import Screen, parse
 from docich.hanjuku_bot import decide
 from test_hanjuku_house import roster
 from test_hanjuku_starter import state as party_state
+from docich.hanjuku.state.regions import flow as _flow
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / 'tests/fixtures/hanjuku'
@@ -191,5 +192,3 @@ def test_measured_sortie_card_picker_can_scroll_from_its_visible_bottom():
     assert reading['menu'] == 'sortie_cards'
     assert reading['directions'] == ['up', 'down']
     assert entry.observation_interval_ms(state(screen), [pad('down')]) == 500
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -6,6 +6,7 @@ its own overlay while the confirmation never got an answer.
 """
 import sys
 from pathlib import Path
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -103,5 +104,3 @@ def test_the_generic_accept_still_fires_for_other_subs():
     actions, state = decide(egg_quote(), {'policy': mem}, run_identity=dict(ID))
     assert actions == [pad('a')]
     assert any(r['decision'] == 'quantity_confirm_accept' for r in state['_records'])
-
-from docich.hanjuku.state.regions import flow as _flow

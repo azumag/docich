@@ -11,6 +11,7 @@ from docich.hanjuku_bot import decide, NO_INPUT_HOLD_MAX
 from docich.hanjuku_pixels import read_png
 from docich.hanjuku_screen import parse, Screen
 from test_hanjuku_chart_bot import Canvas, paid_recruit_screen, month_canvas
+from docich.hanjuku.state.regions import flow as _flow
 
 ROOT = Path(__file__).parent / 'fixtures/hanjuku'
 EVIDENCE = json.loads((ROOT / 'g749-recruit-return-evidence.json').read_text())
@@ -165,5 +166,3 @@ def test_own_recruit_roster_is_not_a_foreign_purchase():
     for text, kind in [('どの しょうぐんを かいこに?', 'shop_list')]:
         s = Screen([], None, text, kind=kind)
         assert recruit_input_guard(s, m) is None, (kind, text)
-
-from docich.hanjuku.state.regions import flow as _flow

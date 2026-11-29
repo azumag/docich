@@ -36,6 +36,7 @@ from docich.hanjuku_bot import decide
 
 # The synthetic frames use the same measured glyph canvas as the house tests.
 from test_hanjuku_house import Canvas, roster as synthetic_roster, status as synthetic_status
+from docich.hanjuku.state.regions import flow as _flow
 
 ROOT = Path(__file__).parent / 'fixtures/hanjuku'
 PANEL = 'g1097-probe-status-marching.png'
@@ -646,5 +647,3 @@ def test_skipped_general_is_not_a_complete_membership_proof():
     recorded = [record['decision'] for record in mem['_records']]
     assert 'post_month_status_skipped' in recorded
     assert 'post_month_general_departed' not in recorded
-
-from docich.hanjuku.state.regions import flow as _flow

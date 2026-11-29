@@ -8,6 +8,7 @@ from docich.hanjuku_bot import decide
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas, month_canvas
 from test_hanjuku_recovery_before_recruit import memory
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def intro(gold):
@@ -142,5 +143,3 @@ def test_real_paid_receipt_finishes_even_below_the_unpaid_floor(gold):
     assert actions == [p.pad('a')]
     assert not _flow(state['policy'])['month_sub'].get('aborted')
     assert state['policy']['shop']['recruit'] == 'opened'
-
-from docich.hanjuku.state.regions import flow as _flow

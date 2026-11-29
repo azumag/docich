@@ -9,6 +9,7 @@ general. After two failures the pursuit suspends itself for a bounded window and
 from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def map_screen():
@@ -78,5 +79,3 @@ def test_a_successful_redirect_clears_the_failure_state(monkeypatch):
     assert bp.step(picker, mem, object()) == [bp.pad('a')]
     assert _flow(mem)['boss_pursuit_fail_streak'] == 0
     assert _flow(mem)['boss_pursuit_suspended'] is None
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -4,6 +4,7 @@ import pytest
 from docich import hanjuku_policy as policy
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas, _short_recruit_memory, month_canvas
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def memory(gold=180, uses=None):
@@ -323,5 +324,3 @@ def test_a_short_army_keeps_the_recruit_fee_from_building():
 def test_monthly_roster_wait_is_removed_for_status_headcount():
     assert not hasattr(policy, '_await_month_roster_scan')
     assert not hasattr(policy, 'MONTH_ROSTER_WAIT')
-
-from docich.hanjuku.state.regions import flow as _flow

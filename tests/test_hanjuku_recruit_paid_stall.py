@@ -2,6 +2,7 @@
 header and the trio's introduction took 109 B presses until the watchdog."""
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import hanjuku_policy as policy
@@ -83,5 +84,3 @@ def test_abort_never_escalates_on_a_yes_no():
     assert all(policy.month_sub_step(screen, mem) == [policy.pad('b')]
                for _ in range(MONTH_SUB_ABANDON_BACKS))
     assert 'month_sub' not in _flow(mem)
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -12,6 +12,7 @@ from docich.hanjuku_pixels import read_png
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas
 from test_hanjuku_recovery_list_return import confirmed, native
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def ritual():
@@ -111,5 +112,3 @@ def test_exhausted_cold_owner_cannot_borrow_a_from_generic_frozen_screen_fallbac
         assert actions == []
         assert state['policy']['resume_egg_ritual']['readings'] == p.EGG_RITUAL_LIMIT
         assert not any(r['decision'] == 'no_input_fallback' for r in state['_records'])
-
-from docich.hanjuku.state.regions import flow as _flow

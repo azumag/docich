@@ -6,6 +6,7 @@ from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import month_canvas
 from test_hanjuku_recruit_roster import NAMES, memory
 from test_hanjuku_soldier_receipts import quantity
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def stalled_month(count=133, seen='1-7'):
@@ -116,5 +117,3 @@ def test_pending_refill_payment_is_never_replaced_by_a_skip():
     assert mem['shop']['soldiers_before_recruit_done'] is False
     assert mem['shop']['recruit'] == 'deferred_cash'
     assert mem['shop']['soldier_receipt']['status'] == 'pending'
-
-from docich.hanjuku.state.regions import flow as _flow

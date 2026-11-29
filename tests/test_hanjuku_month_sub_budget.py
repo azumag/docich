@@ -1,5 +1,6 @@
 """owner 2026-11-28: 出撃未着手の月は月一メニューの処理を打ち切る。"""
 from docich.hanjuku.flows import month as month_flow
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def test_over_budget_when_no_sortie_started_this_month():
@@ -24,5 +25,3 @@ def test_the_counter_resets_each_month():
     mem = {'month': '5-1', 'month_sub_opens': {'month': '4-12', 'count': 9}}
     month_flow._note_month_sub_open(mem)
     assert _flow(mem)['month_sub_opens'] == {'month': '5-1', 'count': 1}
-
-from docich.hanjuku.state.regions import flow as _flow

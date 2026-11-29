@@ -7,6 +7,7 @@ from docich.hanjuku.state.session_phases import (
     coerce_card_census_mode, coerce_card_census_stage,
     coerce_month_sub_stage, coerce_post_month_stage)
 from docich.hanjuku.state.regions import clear_procedure_session, flow
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def test_session_phase_enums_are_json_compatible_and_cover_expected_vocabularies():
@@ -44,5 +45,3 @@ def test_clear_procedure_session_removes_only_matching_flow_owner_keys():
     assert 'post_month_status' in _flow(flow)(mem)
     with pytest.raises(ValueError):
         clear_procedure_session(mem, '')
-
-from docich.hanjuku.state.regions import flow as _flow

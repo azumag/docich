@@ -10,6 +10,7 @@ from docich.hanjuku.strategy import economy
 from docich.hanjuku.strategy.soldier_fallback import DEFERRAL_KEY
 from test_hanjuku_army_count_check import screen
 from test_hanjuku_soldiers_after_egg_skip import memory
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def canceled_memory():
@@ -89,5 +90,3 @@ def test_fallback_does_not_replenish_an_exhausted_refill_request():
     assert mem['shop']['soldiers_done'] is True
     assert not mem['shop'].get('soldier_receipt')
     assert sum(r['decision'] == 'soldier_refill_after_egg_skip' for r in mem['_records']) == 1
-
-from docich.hanjuku.state.regions import flow as _flow

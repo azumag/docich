@@ -8,6 +8,7 @@ from docich.hanjuku.strategy.goals import GOAL_LIMIT, STARVE_ATTEMPTS
 # The production default pauses repair goals (EGG_REPAIR_DISABLED); these
 # tests exercise the repair machinery, so they opt back in.
 import pytest as _pytest
+from docich.hanjuku.state.regions import flow as _flow
 
 
 @_pytest.fixture(autouse=True)
@@ -261,5 +262,3 @@ def test_another_chapters_roster_proves_nothing():
             recruit_roster={'chapter': 2, 'names': ['どうし'], 'complete': True})
     goals.refresh(m)
     assert goals.repair_due(m)
-
-from docich.hanjuku.state.regions import flow as _flow

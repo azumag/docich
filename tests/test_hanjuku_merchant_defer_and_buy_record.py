@@ -13,6 +13,7 @@ holding-limit refusal was learned against the wrong state (prod v1374 93-9:
 """
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -413,5 +414,3 @@ def test_pending_soldier_receipt_defers_without_closing_the_merchant():
     assert shop['merchant_done'] is False
     assert not shop.get('bargain_deferred')
     assert 'month_merchant_skipped' not in decisions(state)
-
-from docich.hanjuku.state.regions import flow as _flow

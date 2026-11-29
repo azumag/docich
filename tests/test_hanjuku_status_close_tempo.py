@@ -15,6 +15,7 @@ from docich.hanjuku_bot import decide
 from test_hanjuku_house import Canvas
 from test_hanjuku_menu_cursor_tempo import entry
 from test_hanjuku_post_month_status import memory
+from docich.hanjuku.state.regions import flow as _flow
 
 
 FIXTURE = Path(__file__).parent / 'fixtures/hanjuku/g1163-roster-marker-shirakawa.png'
@@ -230,5 +231,3 @@ def test_repeated_same_person_probe_results_are_not_deduplicated_across_observat
     probes = [row for row in rows if row.get('decision') == 'post_month_status_close_probe']
     assert len(probes) == 2
     assert [row['observed_metric']['observation_tick'] for row in probes] == [42, 43]
-
-from docich.hanjuku.state.regions import flow as _flow

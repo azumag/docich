@@ -12,6 +12,7 @@ from docich import hanjuku_policy as p
 from test_hanjuku_chart_bot import month_canvas
 from test_hanjuku_level_scan import _country_page1, _country_page2, _main_on, _month_memory
 from test_hanjuku_recruit_wage_headroom import _previous_country_memory
+from docich.hanjuku.state.regions import flow as _flow
 
 
 IDENTITY = {'game': 'hanjuku-hero', 'generation': 7,
@@ -175,5 +176,3 @@ def test_country_count_rejects_foreign_stale_or_invalid_observations(bad):
     elif bad == 'future': row['tick'] = 501
     else: row['count'] = True
     assert roster.country_count(mem, 'generals') is None
-
-from docich.hanjuku.state.regions import flow as _flow

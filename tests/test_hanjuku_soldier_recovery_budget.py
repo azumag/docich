@@ -6,6 +6,7 @@ from docich import hanjuku_policy as p
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import month_canvas
 from test_hanjuku_egg_priority import quantity
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def memory(count=17, gold=130, uses=4):
@@ -76,5 +77,3 @@ def test_existing_dispatched_purchase_receipt_is_never_rewritten():
     before = deepcopy(shop)
     p._limit_soldier_refill(mem, shop, header)
     assert shop == before
-
-from docich.hanjuku.state.regions import flow as _flow

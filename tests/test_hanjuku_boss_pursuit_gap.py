@@ -11,6 +11,7 @@ number of ticks after each start.
 from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def map_screen():
@@ -77,5 +78,3 @@ def test_a_hot_loaded_memory_without_the_clock_starts_normally(monkeypatch):
     _flow(mem)['boss_pursuit_start_tick'] = 'stale'
     assert bp.step(map_screen(), mem, None) == []
     assert _flow(mem)['boss_pursuit_start_tick'] == 10030
-
-from docich.hanjuku.state.regions import flow as _flow

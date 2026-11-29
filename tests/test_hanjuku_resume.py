@@ -19,6 +19,7 @@ from docich.config import load_global, load_game
 from docich.retroarch_boundary import BOUNDARY_FILE, MANUAL_SAVE_FILE, identity, read_record
 from docich import hanjuku_run
 from docich.hanjuku.state.regions import world as _world
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def state_bytes(mem=b'serialized core'):
@@ -1436,5 +1437,3 @@ def test_start_claimable_ignores_other_games(setup):
     s = setup
     adapter = SimpleNamespace(g=s.g, game=s.game, spec=replace(s.spec, game='nethack'))
     assert resume.start_claimable(adapter, s.queue['request_id']) is True
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -25,6 +25,7 @@ from docich.hanjuku.strategy.campaign import _enter_chapter
 from docich.hanjuku.strategy.kit import (CARD_IDS, CARD_STOCK_LIMIT, _observe_card_stock,
                                          observe_full_card_inventory)
 from docich.hanjuku_bot import decide
+from docich.hanjuku.state.regions import flow as _flow
 
 FIXTURES = Path(__file__).parent / 'fixtures/hanjuku'
 ORDER = sorted(CARD_IDS, key=lambda name: CARD_IDS[name])
@@ -803,5 +804,3 @@ def test_a_cancelled_sortie_books_a_read_for_its_priority_cards():
     assert bargains.forget_picked(mem) == 1
     assert 'イッテツーン' not in mem['card_stock']
     assert booking.due(mem)['reason'] == 'forget_picked'
-
-from docich.hanjuku.state.regions import flow as _flow

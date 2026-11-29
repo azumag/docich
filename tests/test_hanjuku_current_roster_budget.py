@@ -13,6 +13,7 @@ from docich.hanjuku_font import TextLine
 from docich.hanjuku_pixels import read_png
 from docich.hanjuku_screen import parse
 from test_hanjuku_soldier_receipts import quantity
+from docich.hanjuku.state.regions import flow as _flow
 
 ROOT = Path(__file__).parent / 'fixtures/hanjuku'
 E = json.loads((ROOT / 'g747-month-refill-evidence.json').read_text())
@@ -354,5 +355,3 @@ def test_no_debit_after_confirmation_leaves_editor_without_double_payment():
     assert mem['soldiers_seen'] == 0
     assert not mem['shop']['soldier_receipt'].get('payment_seen')
     assert p.quantity_step(editor(), mem, soldiers=True) == [p.pad('b')]
-
-from docich.hanjuku.state.regions import flow as _flow

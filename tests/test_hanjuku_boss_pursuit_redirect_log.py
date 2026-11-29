@@ -10,6 +10,7 @@ needs (unit cell, boss cell, reading age, distance).
 from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
+from docich.hanjuku.state.regions import flow as _flow
 
 
 class FakeFrame:
@@ -87,5 +88,3 @@ def test_the_pursuit_reads_the_skull_on_its_own_y_view(monkeypatch):
     on_world_map = SimpleNamespace(kind='world_map', hand=None, selected=None, text='')
     assert bp.step(on_world_map, mem, frame) == ['jump-step']
     assert seen == [frame]
-
-from docich.hanjuku.state.regions import flow as _flow

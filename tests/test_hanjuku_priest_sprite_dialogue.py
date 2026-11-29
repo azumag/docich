@@ -10,6 +10,7 @@ from docich.hanjuku.flows.egg_recovery import resume_egg_ritual_step, _egg_recov
 from docich.hanjuku.os_layer.commands import pad
 from test_hanjuku_chart_bot import Canvas
 from test_hanjuku_recovery_list_return import confirmed
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def native():
@@ -93,5 +94,3 @@ def test_only_consumed_real_accent_tiles_are_removed():
     top = next(l for l in lines if l.y==143)
     assert top.cells == ((48,UNKNOWN),)
     assert next(l for l in lines if l.y==151).known == 'がぱ1'
-
-from docich.hanjuku.state.regions import flow as _flow

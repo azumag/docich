@@ -6,6 +6,7 @@ stayed unknown and a second visit was opened in the same month.
 """
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import hanjuku_policy as p
@@ -241,5 +242,3 @@ def test_castle_status_page_is_not_a_country_page1_source():
     assert not mem.get('country_general_count')
     assert not mem.get('country_soldier_count')
     assert not mem.get('country_income')
-
-from docich.hanjuku.state.regions import flow as _flow

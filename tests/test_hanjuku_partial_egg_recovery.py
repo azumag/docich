@@ -8,6 +8,7 @@ from docich.hanjuku.state import egg_memory
 from docich.hanjuku.strategy import orders, replan
 from test_hanjuku_chart_bot import Canvas, MONTH_GRID
 from test_hanjuku_recovery_payroll import memory as payroll_memory
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def memory(gold=130):
@@ -374,5 +375,3 @@ def test_a_white_egg_row_overrides_a_stale_zero():
     B.battle_menu_step(screen, mem)
     assert mem['egg_zero_owners'] == []
     assert not p._own_egg_empty(mem, mem['battle'])
-
-from docich.hanjuku.state.regions import flow as _flow

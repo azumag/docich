@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import boss_pursuit as bp
 from docich.hanjuku.flows import recall
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def map_screen():
@@ -89,5 +90,3 @@ def test_wave_active_is_false_for_a_stale_wave_and_true_for_a_fresh_one():
     empty = memory()
     empty[bp.LIST_KEY] = {}
     assert bp.wave_active(empty) is False
-
-from docich.hanjuku.state.regions import flow as _flow

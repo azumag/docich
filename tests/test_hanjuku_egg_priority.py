@@ -5,6 +5,7 @@ from docich import hanjuku_policy as policy
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import month_canvas
 from test_hanjuku_soldier_receipts import memory, quantity
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def enough_army(gold=179):
@@ -136,5 +137,3 @@ def test_failed_priority_recovery_money_is_also_protected_from_recruitment():
     assert mem['shop']['recruit'] == 'deferred_egg'
     assert 'month_sub' not in _flow(mem)
     assert mem['shop']['reserve'] == 50
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -10,6 +10,7 @@ from docich.hanjuku_reference import general_weakness, weakest_general
 from test_hanjuku_chart_bot import Canvas, month_canvas
 from test_hanjuku_house import Canvas as HouseCanvas
 from test_hanjuku_house import roster as roster_frame
+from docich.hanjuku.state.regions import flow as _flow
 
 
 # ---------------------------------------------------------------- weakest
@@ -445,5 +446,3 @@ def test_last_known_general_is_never_dismissed():
     assert actions == [p.pad('b')]
     assert any(r['decision'] == 'discharge_last_general' for r in state['_records'])
     assert not [r for r in state['_records'] if r['decision'] == 'discharge_general']
-
-from docich.hanjuku.state.regions import flow as _flow

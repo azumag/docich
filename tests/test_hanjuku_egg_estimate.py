@@ -12,6 +12,7 @@ import pytest
 from docich import hanjuku_policy as policy
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas, month_canvas
+from docich.hanjuku.state.regions import flow as _flow
 
 
 @pytest.fixture(autouse=True)
@@ -93,5 +94,3 @@ def test_optional_building_still_yields_to_the_unread_worst_case():
     mem, shop = plan(200, uses={'キッシュ': 2}, recheck=['どうし', 'ゼウス'], count=60)
     assert shop['egg_cost'] == 50
     assert policy._chikujou_reserve(mem, shop) >= 3 * policy.EGG_RECOVER_COST
-
-from docich.hanjuku.state.regions import flow as _flow

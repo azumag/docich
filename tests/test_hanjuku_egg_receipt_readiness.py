@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from docich import hanjuku_policy as p
@@ -99,5 +100,3 @@ def test_month_step_sends_no_input_while_the_paid_menu_cursor_is_missing():
     assert p.month_step(native_return(), mem) == []
     assert _flow(mem)['month_sub']['stage'] == 'recovering'
     assert mem['shop']['egg'] == 'opened'
-
-from docich.hanjuku.state.regions import flow as _flow

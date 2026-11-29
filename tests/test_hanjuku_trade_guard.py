@@ -2,6 +2,7 @@
 measured yes/no, A accepted and ヴィーナス (82) was traded for シェーブル (27)."""
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pytest
@@ -608,5 +609,3 @@ def test_tilde_flattening_leaves_other_words_alone():
     from docich.hanjuku.flows.prompts import _trade_flat
     assert _trade_flat('トレード する') == 'トレードする'
     assert _trade_flat('〜〜') == ''
-
-from docich.hanjuku.state.regions import flow as _flow

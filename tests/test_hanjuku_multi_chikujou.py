@@ -5,6 +5,7 @@ from docich import hanjuku_policy as policy
 from docich.hanjuku_font import TextLine
 from docich.hanjuku_screen import Screen
 from docich.hanjuku.state.regions import world as _world
+from docich.hanjuku.state.regions import flow as _flow
 
 
 HOME = 'アルマムーン'
@@ -512,5 +513,3 @@ def test_a_stale_month_sub_does_not_write_this_months_ledger():
     # open_build already creates the (empty) ledger via _month_chikujou, so
     # the stale sub must leave it empty rather than absent.
     assert mem['shop'].get('chikujou_tried') == []
-
-from docich.hanjuku.state.regions import flow as _flow

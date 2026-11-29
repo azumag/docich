@@ -13,6 +13,7 @@ from docich import hanjuku_policy as p
 from docich.hanjuku_pixels import read_png
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas
+from docich.hanjuku.state.regions import flow as _flow
 
 ID = {'game': 'hanjuku-hero', 'runtime_id': 'g719-a6227941', 'generation': 719,
       'lease_id': '6231516c-c54f-4cc4-b39a-343a281de2db'}
@@ -197,5 +198,3 @@ def test_bound_general_still_present_is_not_paid_and_keeps_actual_quantity(quant
     assert m['egg_uses']['ココット'] == (0 if quantity is None else int(quantity))
     assert p._own_egg_empty(m, {'ally': 'ココット'}) is (quantity != '1')
     assert m['egg_uses']['ゼウス'] == 3
-
-from docich.hanjuku.state.regions import flow as _flow

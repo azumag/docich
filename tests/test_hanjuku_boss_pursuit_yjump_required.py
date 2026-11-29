@@ -14,6 +14,7 @@ dest phase has to run its own Y jump and lands the marker on the boss.
 from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
+from docich.hanjuku.state.regions import flow as _flow
 
 
 class FakeFrame:
@@ -92,5 +93,3 @@ def test_a_fresh_receipt_still_confirms_immediately(monkeypatch):
                                'reads': 10, 'seeks': 0, 'x_retries': 0})
     assert bp.step(picker(), mem, FakeFrame()) == [bp.pad('a')]
     assert _flow(mem)['boss_pursuit']['outcome'] == 'redirected'
-
-from docich.hanjuku.state.regions import flow as _flow

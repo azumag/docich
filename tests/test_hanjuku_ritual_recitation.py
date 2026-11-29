@@ -11,6 +11,7 @@ from docich.hanjuku.os_layer.commands import pad
 from docich.hanjuku.strategy.economy import EGG_RITUAL_LIMIT
 from test_hanjuku_recovery_list_return import confirmed
 from test_hanjuku_chart_bot import Canvas
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def native():
@@ -169,5 +170,3 @@ def test_unknown_message_glyph_is_not_dropped_to_accept_the_recital(y):
     assert not egg_ritual_recitation_panel(s)
     assert not resume_egg_ritual_panel(s)
     assert s.hand is not None  # no cursor suppression on a partial reading
-
-from docich.hanjuku.state.regions import flow as _flow

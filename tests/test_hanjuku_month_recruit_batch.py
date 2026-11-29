@@ -3,6 +3,7 @@ monthly visit. Synthetic month-menu frames only; no live input is claimed."""
 from docich import hanjuku_policy as policy
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import month_canvas, _short_recruit_memory
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def planned(gold):
@@ -125,5 +126,3 @@ def test_after_the_last_round_the_existing_recruit_transaction_gate_still_applie
     assert shop['recruit'] == 'done' and shop['recruit_batch']['left'] == 0
     from docich import hanjuku_house as house
     assert house.step(parse(month_canvas(1050, on='しょうぐんぼしゅう')), mem, None) is None
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -313,5 +314,3 @@ def test_current_lower_or_missing_funds_override_the_previous_rich_offer():
     actions, state = decide(offer(None, cursor='decline'), state)
     assert actions == [policy.pad('a')]
     assert state['_records'][-1]['strategy_variant'] == 'decline_goninja_unreadable'
-
-from docich.hanjuku.state.regions import flow as _flow

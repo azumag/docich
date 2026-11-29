@@ -3,6 +3,7 @@ from pathlib import Path
 
 from docich.hanjuku.flows import card_census as flow
 from docich.hanjuku.strategy import card_census
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def _mem(month="16-10", chapter=7, **extra):
@@ -50,5 +51,3 @@ def test_an_active_chapter_is_not_touched():
 def test_the_unreadable_card_loop_also_asks_for_the_rearm():
     source = Path("src/docich/hanjuku/flows/deploy.py").read_text(encoding="utf-8")
     assert "card_census_booking.demand(mem, 'unreadable_card_loop')" in source
-
-from docich.hanjuku.state.regions import flow as _flow

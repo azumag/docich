@@ -6,6 +6,8 @@ from docich.hanjuku.orchestrator import (
     _dome_camp_menu_text_owned,
 )
 
+from docich.hanjuku.state.regions import flow as _flow
+
 
 def test_unchanged_event_narration_advances_promptly():
     mem = {}
@@ -224,5 +226,3 @@ def test_dome_recall_gets_one_full_menu_wait_after_event_text_advance():
     ]
     assert results[-1] is True
     assert recall['menu_other'] == 5
-
-from docich.hanjuku.state.regions import flow as _flow

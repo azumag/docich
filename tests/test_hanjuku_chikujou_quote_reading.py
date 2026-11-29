@@ -10,6 +10,7 @@ from docich.hanjuku_pixels import read_png
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas
 from test_hanjuku_recovery_payroll import ID
+from docich.hanjuku.state.regions import flow as _flow
 
 FIXTURE = Path(__file__).parent / 'fixtures/hanjuku/g706-cocotte-repair-fund-building.png'
 # Live g889 frame: a one-digit 5G quote is right-aligned (blank cell at x24, 5 at x32).
@@ -72,5 +73,3 @@ def test_the_live_right_aligned_one_digit_quote_is_read_and_confirmed():
     assert _flow(mem)['month_sub']['quoted_cost'] == 5
     assert _flow(mem)['month_sub']['confirm_gold'] == 132
     assert p.month_sub_step(s, mem) != [p.pad('a')]
-
-from docich.hanjuku.state.regions import flow as _flow

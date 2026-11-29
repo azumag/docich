@@ -11,6 +11,7 @@ import pytest
 from docich import hanjuku_policy as p, hanjuku_roster as r
 from docich.hanjuku_pixels import read_png
 from docich.hanjuku_screen import parse
+from docich.hanjuku.state.regions import flow as _flow
 
 ID = {'game': 'hanjuku-hero', 'runtime_id': 'g713-58fb2ff1', 'generation': 713,
       'lease_id': 'b21bde1f-f8bf-49a6-95da-9288f9605f69'}
@@ -78,5 +79,3 @@ def test_existing_hero_repair_reserve_is_still_kept_for_its_own_purpose():
     mem = memory(); mem['shop'] = {'hero_repair_reserve': 50}
     assert p._egg_recovery_step(parse(read_png(F)), mem, _flow(mem)['month_sub']) == [p.pad('b')]
     assert not _flow(mem)['month_sub'].get('quoted_cost')
-
-from docich.hanjuku.state.regions import flow as _flow

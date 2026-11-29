@@ -8,6 +8,7 @@ from docich.hanjuku_pixels import read_png
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas, MONTH_GRID
 from test_hanjuku_recovery_payroll import ID
+from docich.hanjuku.state.regions import flow as _flow
 
 ROOT=Path(__file__).parent/'fixtures/hanjuku'
 
@@ -173,5 +174,3 @@ def test_saved_mixed_flags_cannot_authorize_hero_fee_with_only_a_general_binding
     assert p._individual_egg_selected(m,_flow(m)['month_sub'])
     assert p._egg_recovery_step(fee(),m,_flow(m)['month_sub'])==[p.pad('b')]
     assert not _flow(m)['month_sub'].get('quoted_cost')
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -12,6 +12,7 @@ import pytest
 
 from docich.hanjuku.flows import post_month_status as post
 from docich.hanjuku.os_layer.screen import Screen
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def _mem(stage):
@@ -61,5 +62,3 @@ def test_manifest_wait_releases_foreign_screens(kind):
 def test_manifest_still_backs_out_of_a_stray_castle_menu():
     mem = _mem('manifest')
     assert post.step(Screen([], None, '', kind='castle_menu'), mem, None) == [post.pad('b')]
-
-from docich.hanjuku.state.regions import flow as _flow

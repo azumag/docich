@@ -18,6 +18,7 @@ from test_hanjuku_starter import picture
 from test_hanjuku_survey_cache import MAP, walked_large_roster
 from test_hanjuku_visible_castle_batch import taps
 from docich import hanjuku_roster as receipts
+from docich.hanjuku.state.regions import flow as _flow
 
 FIX = Path(__file__).parent / 'fixtures/hanjuku'
 NAMES = ['どうし', 'ゼウス', 'ヴィーナス', 'ココット', 'チコリ', 'ビーツ', 'リーキ', 'アテナ']
@@ -170,5 +171,3 @@ def test_global_full_survey_still_opens_the_actual_first_general_instead_of_batc
     assert house.step(parse(roster(NAMES)), mem, None) == [commands.pad('a')]
     assert mem['house']['phase'] == 'status'
     assert mem['house']['selected'] == 'どうし'
-
-from docich.hanjuku.state.regions import flow as _flow

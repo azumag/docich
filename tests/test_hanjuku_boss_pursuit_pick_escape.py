@@ -8,6 +8,7 @@ probe still waited in `pick`. `house.roster` returned None, the probe answered
 from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def screen(kind):
@@ -43,5 +44,3 @@ def test_an_unrelated_menu_still_waits_without_input(monkeypatch):
     mem = memory()
     assert bp.step(screen('castle_menu'), mem, None) == []
     assert _flow(mem)['boss_pursuit']['phase'] == 'pick'
-
-from docich.hanjuku.state.regions import flow as _flow

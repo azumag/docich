@@ -5,6 +5,7 @@
 """
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import hanjuku_policy as policy
@@ -124,5 +125,3 @@ def test_eggless_hero_still_falls_back_to_attack():
     mem['egg_uses'] = {'どうし': 0}
     policy.egg_battle_step(wounded_egg_screen(66, ally='どうし'), mem)
     assert mem['egg_action'] == 'attack'
-
-from docich.hanjuku.state.regions import flow as _flow

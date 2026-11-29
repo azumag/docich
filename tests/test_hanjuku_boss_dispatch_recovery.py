@@ -7,6 +7,7 @@ of holding the monthly scene forever.
 """
 import sys
 from pathlib import Path
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -79,5 +80,3 @@ def test_decide_measures_dispatch_starvation_before_screen_owners(monkeypatch):
     mem = boss_phase_mem(order_dispatch_since=10_000 - STARVE - 1)
     O.decide(frame, {'policy': mem})
     assert calls == [10_001]  # decide() increments tick before dispatch
-
-from docich.hanjuku.state.regions import flow as _flow

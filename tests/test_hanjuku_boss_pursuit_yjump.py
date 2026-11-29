@@ -8,6 +8,7 @@ empty answer there, which kept the map flow from closing the view.
 from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
+from docich.hanjuku.state.regions import flow as _flow
 
 
 class FakeFrame:
@@ -116,5 +117,3 @@ def test_new_pursuit_resets_the_spent_jump_budget(monkeypatch):
     bp.step(screen, mem, None)
     assert _flow(mem)['boss_pursuit']['general'] == 'ミント'
     assert 'PURSUIT:target' not in mem['y_jumps']
-
-from docich.hanjuku.state.regions import flow as _flow

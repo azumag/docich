@@ -10,6 +10,7 @@ from docich.hanjuku.strategy import economy
 from docich.hanjuku_font import TextLine
 from test_hanjuku_army_count_check import memory as army_memory, observe_count, screen
 from test_hanjuku_soldier_receipts import quantity
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def memory(count=16, gold=120):
@@ -244,5 +245,3 @@ def test_pending_chapter_payroll_does_not_starve_measured_low_army(gold, repair,
     assert economy.low_army_first(shop) is (expected > 0)
     assert mem['recruit_payroll_pending'] == before
     assert not shop.get('soldier_receipt')  # plan, not input/payment evidence
-
-from docich.hanjuku.state.regions import flow as _flow

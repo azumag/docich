@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import boss_pursuit as bp
 from docich.hanjuku.os_layer import navigation as nav
+from docich.hanjuku.state.regions import flow as _flow
 
 POCKET = [564, 368]        # キール's pocket, north-east of イデ！
 CORRIDOR = [568, 212]      # on the north corridor itself
@@ -175,5 +176,3 @@ def test_y_view_opening_cursor_clears_stale_cached_detour_when_unit_is_east(monk
     assert not _flow(mem)['boss_pursuit'].get('unit_world_from_cache')
     assert mem['pursuit_aim'] == [906, 629]
     assert mem['y_jump']['goal_cell'] == [906, 629]
-
-from docich.hanjuku.state.regions import flow as _flow

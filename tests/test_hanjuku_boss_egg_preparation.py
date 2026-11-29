@@ -4,6 +4,7 @@ from docich import hanjuku_chart as chart
 from docich.hanjuku_screen import Screen, parse
 from docich.hanjuku.state.regions import plan as _plan_region
 import pytest
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def order():
@@ -100,5 +101,3 @@ def test_recovery_wait_reserves_income_for_eggs_before_soldier_refill():
     assert shop['reserve'] >= policy.EGG_RECOVER_COST
     assert shop['egg'] == 'pending'
     assert shop['soldiers'] <= 120 - policy.EGG_RECOVER_COST - policy.WAGE_RESERVE
-
-from docich.hanjuku.state.regions import flow as _flow

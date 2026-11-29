@@ -7,6 +7,7 @@ ever cleared ``month_sub`` and the repetition detector latched screen_stalled.
 """
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import hanjuku_policy as policy
@@ -97,5 +98,3 @@ def test_an_unconfirmed_recovery_still_abandons_as_skipped():
         policy.month_sub_step(screen, mem)
     assert 'month_sub' not in _flow(mem)
     assert mem['shop']['egg'] == 'skipped'
-
-from docich.hanjuku.state.regions import flow as _flow

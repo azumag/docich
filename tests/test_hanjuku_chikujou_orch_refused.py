@@ -13,6 +13,7 @@ from docich.hanjuku.flows import month as month_flow
 from docich.hanjuku_screen import Screen
 from tests import test_hanjuku_multi_chikujou as multi
 from tests.test_hanjuku_chart_bot import decide, month_canvas
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def test_orchestrator_chikujou_prompt_records_refused_and_skips_next_months(monkeypatch):
@@ -105,5 +106,3 @@ def test_a_bare_castle_list_is_closed_without_marking_refused(monkeypatch):
     assert actions == [policy.pad('b')]
     assert state['_records'][0]['decision'] == 'chikujou_leftover'
     assert 'chikujou_refused' not in state['policy']
-
-from docich.hanjuku.state.regions import flow as _flow

@@ -10,6 +10,7 @@ and the pursuit only defers to a walk that can still press.
 """
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -101,5 +102,3 @@ def test_an_active_blind_walk_still_owns_the_screen(monkeypatch):
                                   'tries': policy.MONTH_BLIND_NAV_LIMIT - 1})
     assert bp.step(map_screen(), mem, None) is None
     assert 'boss_pursuit' not in _flow(mem)
-
-from docich.hanjuku.state.regions import flow as _flow

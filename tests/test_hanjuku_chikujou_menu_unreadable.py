@@ -11,6 +11,7 @@ from docich.hanjuku.flows import month as month_flow
 from docich import hanjuku_policy as policy
 from tests.test_hanjuku_multi_chikujou import HOME, OTHER, line, month
 from docich.hanjuku.os_layer.screen import _header
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def menu_without_build(gold=36):
@@ -231,5 +232,3 @@ def test_pending_soldier_receipt_does_not_spend_unread_header_build_retries():
     assert month_flow.month_step(readable, mem) == [month_flow.pad('a')]
     assert shop['chikujou'] == 'opened'
     assert 'chikujou_affordability_wait' not in shop
-
-from docich.hanjuku.state.regions import flow as _flow

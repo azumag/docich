@@ -10,6 +10,8 @@ from docich.hanjuku.strategy import economy
 from docich.hanjuku.strategy.soldier_fallback import (
     DEFERRAL_KEY, egg_deferred_for_soldiers, refresh_soldier_egg_deferral,
 )
+
+from docich.hanjuku.state.regions import flow as _flow
 from docich.hanjuku_font import TextLine
 from test_hanjuku_army_count_check import memory as army_memory, screen
 from test_hanjuku_soldier_receipts import quantity
@@ -191,5 +193,3 @@ def test_pending_payroll_alone_does_not_block_post_skip_soldiers():
     assert mem['shop']['soldiers_done'] is False
     assert mem['recruit_payroll_pending'] == ['ココット']
     assert not mem['shop'].get('soldier_receipt')
-
-from docich.hanjuku.state.regions import flow as _flow
