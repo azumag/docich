@@ -168,6 +168,8 @@ LAUNCH_DECISIONS = frozenset({
 })
 MONTH_RE = re.compile(r'^([0-9]{1,2})-([0-9]{1,2})$')
 SIGNAL_LABELS = {
+    # owner 2026-11-29 (#5884/#5903): 実プレイ30分で進捗キーが動かない月。
+    'progress_stall': '30分間 進捗なし',
     'order_start_without_launch': '出撃開始後に発射されない',
     'launch_confirmation_missing': '出撃成立を確認できない',
     'departure_cancelled': '出撃が取り消される',
@@ -4890,16 +4892,48 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
                  if last.get('kind') in {'cleared', 'chapter', 'castle', 'chart_step'}
                  else None)
     last_at = last.get('at') if type(last.get('at')) in (int, float) else None
+    plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
+    chapter_plan = plan.get('chart_plan') if isinstance(plan.get('chart_plan'), dict) else {}
+    since = float(now) - max(900.0, float(accum))
+    try:
+        rows = _read_decisions(runtime, since, float(now) + 1, identity)
+    except (OSError, ValueError):
+        rows = []
+    counts = {}
+    for row in rows:
+        name = str(row.get('decision') or 'unknown')
+        counts[name] = counts.get(name, 0) + 1
+    window = max(0.0, float(accum))
+    signature = f'progress_stalled_30m:ch{chapter}'
+    detail = (f"{int(window)}秒 進捗キーが変わりません（chapter={chapter} / "
+              f"captured={key[1]} / chart_step={key[2]} / phase="
+              f"{phase if phase is not None else after.get('phase')}）")
     record = {
         'schema': SCHEMA,
         'event': 'progress_stall',
         'kind': 'progress_stall',
         'confidence': 'high',
-        'confidence_reasons': [],
+        'confidence_reasons': [f'実プレイで {int(window)} 秒 進捗が変わっていない'],
         'chapter': chapter,
         'month': mem.get('month'),
+        'month_summary': {
+            'chapter': chapter,
+            'month': mem.get('month'),
+            'observations': len(rows),
+            'duration_s': round(window, 1),
+            'max_gap_s': 0.0,
+        },
+        'signals': ['progress_stall'],
+        'fault': {
+            'signature': signature,
+            'count': 1,
+            'detail': detail,
+            'first_at': float(now) - window,
+            'last_at': float(now),
+            'window_s': round(window, 1),
+        },
         'progress': {
-            'stalled_seconds': round(float(accum), 1),
+            'stalled_seconds': round(window, 1),
             'captured': key[1],
             'chart_step': key[2],
             'last_progress': ({'kind': last_kind, 'at': last_at}
@@ -4913,6 +4947,23 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
                 'unclassified': tally.get('battles_unclassified'),
             },
         },
+        'decisions': {
+            'total': len(rows),
+            'counts': counts,
+            'coverage': None,
+            'before': _decision_rows(rows, 30),
+            'after': None,
+        },
+        'plan': {'orders': (plan.get('orders') or {}),
+                 'chart_plan': {'orders': chapter_plan.get('orders') or []}},
+        'world': {
+            'gold': mem.get('gold'),
+            'captured': list(mem.get('captured') or [])[-12:],
+            'lost': list(mem.get('lost') or [])[-12:],
+            'garrison': {},
+            'sorties': {},
+        },
+        'sorties': {},
         'evidence': {
             'decisions': 'hanjuku_decisions.jsonl',
             'events': 'hanjuku_events.jsonl',
@@ -4925,7 +4976,7 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
     raw = (f"{identity.get('runtime_id')}|{identity.get('generation')}|progress_stall|"
            f"{chapter}|{int(float(now))}")
     record['incident_id'] = hashlib.sha256(raw.encode('utf-8')).hexdigest()[:20]
-    record['signature'] = f'progress_stalled_30m:ch{chapter}'
+    record['signature'] = signature
     record['fingerprint'] = _fingerprint(chapter, 'progress_stall', ['progress_stall'])
     record['auto_file'] = True
     return _shrink(record)
