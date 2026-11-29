@@ -686,6 +686,24 @@ def owned_value(mem, key, default=None):
     return mem.get(key, default)
 
 
+def peek_owned_value(mem, key, default=None):
+    """移行済みキーを ``mem`` を変更せずに読む。
+
+    診断・名簿の読み取り専用経路向け。旧フラット値は移行と同じく
+    領域値より新しい入力として優先するが、領域への物理移行は行わない。
+    """
+    spec = KEY_OWNERSHIP.get(key) or {}
+    if spec.get('migrated') is True:
+        if key in mem:
+            return mem.get(key, default)
+        region_key = _REGION_KEY.get(spec.get('region'))
+        store = mem.get(region_key)
+        if isinstance(store, dict):
+            return store.get(key, default)
+        return default
+    return mem.get(key, default)
+
+
 def clear_procedure_session(mem, owner):
     """``owner`` が所有する procedure 寿命のセッションキーを解放する。
 

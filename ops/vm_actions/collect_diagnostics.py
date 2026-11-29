@@ -158,7 +158,7 @@ sys.path.insert(0, str(PROD_ROOT / "src"))
 from docich.runtime_backend import _pid_is_active, _process_is_zombie  # noqa: E402
 from docich.stream_identity import is_docich_runner_args as _is_docich_stream_runner  # noqa: E402
 from docich.semantic_decision.diagnostics import describe as _describe_semantic_decision  # noqa: E402
-from docich.hanjuku.state.regions import plan as _plan_region, flow as _flow_region, owned_value  # noqa: E402
+from docich.hanjuku.state.regions import plan as _plan_region, owned_value, peek_owned_value  # noqa: E402
 
 import importlib.util as _importlib_util  # noqa: E402
 
@@ -13900,7 +13900,7 @@ def _hanjuku_refill_roster(mem, same_identity, chapter, month):
                         (not surveyed or len(n) <= 32 and '\ufffd' not in n) for n in names)
                 and len(set(names)) == len(names))
 
-    house = _flow_region(mem).get('house')
+    house = peek_owned_value(mem, 'house')
     if house is not None and not isinstance(house, dict):
         return None
     survey, house = mem.get('roster_survey'), house or {}
