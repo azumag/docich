@@ -26,6 +26,7 @@ from ... import hanjuku_chart as chart
 from ... import hanjuku_reference as reference
 from ..decision_log import _record
 from .economy import (KNOWN_PRICES, _charted_purchase_reserve,
+                      _charted_current_purchase_cost,
                       _merchant_spendable, _soldier_spendable)
 from .bargains import held, hold_room
 from .kit import _is_boss_order
@@ -125,11 +126,17 @@ def plan_boss_card_rebuy(mem, shop):
     # Includes an adopted adjusted plan; 0 when nothing remains, None when the
     # amount cannot be derived (then the rebuy keeps the old stop).
     reserve = _charted_purchase_reserve(mem, header)
-    if (budget is None or reserve is None or budget - reserve <= 0):
-        deferred = ('chart_purchase_ahead' if (reserve is None or reserve > 0)
+    # docich#5891: the rebuy row is written before this month's charted cards,
+    # so those rows compete for the same purse. Reserve them as well.
+    current = _charted_current_purchase_cost(mem, header)
+    if (budget is None or reserve is None or current is None
+            or budget - reserve - current <= 0):
+        ahead = ((reserve or 0) > 0) or ((current or 0) > 0)
+        deferred = ('chart_purchase_ahead' if (reserve is None or ahead)
                     else 'insufficient_funds')
         shop['boss_card_rebuy'] = {'step': step, 'cards': [], 'deferred': deferred}
         evidence['reserve'] = reserve
+        evidence['current_plan'] = current
         _record(mem, 'boss_card_rebuy_deferred', month=shop['key'], chart_step=step,
                 observed_metric=evidence, deviation_reason=deferred,
                 reason=('ボス札の実在庫が不足しているが、この章の後の月にチャートの購入があるため予算を残す'
@@ -140,7 +147,11 @@ def plan_boss_card_rebuy(mem, shop):
         # Owner 2026-11-29: only the future chart months' chart_gold is held;
         # the surplus may still rebuy a measured short boss card.
         budget -= reserve
+    if current:
+        # docich#5891: keep this month's own charted rows funded too.
+        budget -= current
     evidence['reserve'] = reserve
+    evidence['current_plan'] = current
     rows = []
     for card in need:  # charted kit order: the first card is used first in the boss battle
         price = KNOWN_PRICES.get(card)
