@@ -1160,12 +1160,23 @@ def _build_camp_incident(runtime, state, after, event, now):
     month_sorties = (context or {}).get('month_sorties') or {}
     confirmed = month_sorties.get('launches') if isinstance(month_sorties, dict) else None
     identity = state.get('identity') or {}
+    # owner 2026-11-29 (#5869): dispatch の待機が設計上の上限（6 steps）に達して
+    # 「未確認のまま保持」した終端は、詰まりではなく設計どおり。入力の受理は
+    # 確認できている（input_receipt_confirmed）のに picker が閉じない場合、
+    # 毎月 high confidence で起票され続けるため confidence を下げる。
+    confidence, camp_reasons = 'high', []
+    if (event['kind'] == 'camp_recall_unconfirmed'
+            and event.get('input_receipt_confirmed') is True
+            and event.get('picker_closed') is not True
+            and type(event.get('steps')) is int and event['steps'] >= 6):
+        confidence = 'medium'
+        camp_reasons = ['dispatch_bound_reached']
     record = {
         'schema': SCHEMA,
         'event': event['kind'],
         'kind': event['kind'],
-        'confidence': 'high',
-        'confidence_reasons': [],
+        'confidence': confidence,
+        'confidence_reasons': camp_reasons,
         'chapter': mem.get('chapter'),
         'month': mem.get('month'),
         'month_summary': month,
