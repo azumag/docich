@@ -8309,6 +8309,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1628-general-loop-permanent",
             "hanjuku-chart-v1629-general-jump-confirmed-absence",
             "hanjuku-chart-v1632-merchant-unbought-issue-body",
+            "hanjuku-chart-v1634-broken-egg-not-loss",
             "hanjuku-chart-v1633-empty-card-select-zero-stock",
             "hanjuku-chart-v1637-chikujou-sortie-deferred",
             "hanjuku-chart-v1621-boss-entry-seed-survival",

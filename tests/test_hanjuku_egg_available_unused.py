@@ -85,3 +85,17 @@ def test_a_summon_battle_with_a_white_row_still_counts_as_available():
              'egg_white_seen': True, 'egg_selected': 0,
              'own_egg_positive_observed': True}) is True
 
+
+def test_normal_menu_unavailable_blocks_the_count_ledger_fallback():
+    assert battle_flow._egg_available_unused(
+        {}, {'ally': 'ゼウス', 'egg_white_seen': False,
+             'egg_menu_unavailable_seen': True,
+             'own_egg_positive_observed': True}) is False
+
+
+def test_summon_menu_unavailable_blocks_the_count_ledger_fallback():
+    assert battle_flow._egg_available_unused(
+        {}, {'ally': 'ゼウス', 'egg_white_seen': False,
+             'summon_egg_unavailable': True,
+             'own_egg_positive_observed': True}) is False
+

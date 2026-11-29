@@ -5,6 +5,7 @@ tactic or rescue is due, opens the command menu for it and settles the record
 when the battle ends.
 """
 from __future__ import annotations
+from ..state import egg_memory
 from ..state.regions import world as _world, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
 
 import re
@@ -1810,6 +1811,9 @@ def _egg_available_unused(mem, cur):
         return bool(cur.get('egg_white_seen'))
     if cur.get('egg_white_seen'):
         return True
+    if (cur.get('egg_menu_unavailable_seen') is True
+            or cur.get('summon_egg_unavailable') is True):
+        return False
     # ``own_egg_positive_observed`` is derived from the per-general count
     # ledger, not from a white row. In a summon battle the command menu is the
     # place that measures availability; without a white-row observation the
@@ -2247,6 +2251,9 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                              # 見た」証拠にならないため、監査が両者を区別
                              # できるよう実測フラグを残す。
                              'egg_white_seen': bool(cur.get('egg_white_seen')),
+                             'egg_menu_unavailable_seen': bool(cur.get('egg_menu_unavailable_seen')),
+                             'egg_broken_known': bool(
+                                 (egg_memory.record(mem, cur.get('ally')) or {}).get('broken') is True),
                              # owner 2026-11-26: 携行した切り札を一度も開かずに
                              # 負けた戦闘は、選択履歴が空なので監査の残存札
                              # 判定に掛からなかった。携行の実測（計画・確定キット）

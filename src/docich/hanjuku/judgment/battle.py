@@ -3463,6 +3463,10 @@ def _own_egg_positive(mem, battle):
     ally = battle.get('ally') if isinstance(battle, dict) else None
     if ally in (mem.get('egg_recheck') or []):
         return False  # a selection dirties the old count until this owner is read
+    if ally:
+        rec = egg_memory.record(mem, ally)
+        if rec is not None and (rec.get('broken') is True or rec.get('present') is False):
+            return False
     uses = observed_uses((mem.get('egg_uses') or {}).get(ally)) if ally else None
     return uses is not None and uses > 0
 
