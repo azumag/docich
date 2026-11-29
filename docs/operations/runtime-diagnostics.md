@@ -238,8 +238,9 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   計画は `with_wait: true` を付けて、同じボタン列の wait 無し計画と別シグネチャに
   します（`wait` 自体は buttons に含めません）。decision理由・step・将軍/城名・
   frame/decision hash・runtime名・hold_ms・log本文は出しません。`decision_plans` は
-  同じ gate と窓の全量版ですが、`corners` と一緒に落ちるため、メニューの反復だけを
-  見るときは `policy.plan_repeats` を使ってください。
+  同じ gate と窓の全量版ですが、headroom compaction または `corners` の hard ceiling
+  縮退では `status=output_omitted, reason=headroom_compact` / hard-ceiling skeleton へ
+  置き換わるため、メニューの反復だけを見るときは `policy.plan_repeats` を使ってください。
 - `recent_decisions` の各行には、`action_plan` の `planned_actions` から
   許可リストのpadボタン名だけを最大8 tokenで `buttons` として付けます
   （release用の `wait` は読み飛ばし、未知のボタンは `other`）。生の行動列は
@@ -751,8 +752,14 @@ cooldown付き guard と、ownerが管理する systemd timer の導入・実機
   予算超過時は `ai.recent_events`・`workers.details`・`ai.anomalous_components`・
   `cpu_profile`の行・Soren91のgroup・`scene_narration`・`hanjuku_tactical`・
   `pulse_sink_inputs`（`streams`のみ。`attribution` は残す）の順に削る。
-  `encoder` はこの予算では削らない。`decision_plans` はこの soft 予算では削らず、
-  gatewayのhard上限時のみ削る。残る最大要素が `cpu_profile` なので、
+  `encoder` はこの予算では削らない。`decision_plans` はこの soft 予算では削らない。
+  さらに #5754 の headroom 帯（compact envelope が 43 KiB を超え、hard ceiling 手前）では、
+  whole-section drop の前に軽量 compaction を行う: storage の既定値（欠損時に 0/false と
+  同義な count/bytes/present 等）、null/empty の固定欄、重複する `decision_plans`、
+  tactical の古い配列末尾、host metrics の古い点だけを落とす。`scan_complete`・最新点・
+  boot 境界点・boss/active order は落とさない。`decision_plans` を hard ceiling より前に
+  畳むのはこの headroom compaction だけで、通常 envelope では全量を保持する。
+  残る最大要素が `cpu_profile` なので、
   ゲーム証拠より**前**に `components`/`spawns` を先頭10行へ縮める
   （producerはbusiest順に並べるので先頭が重い行）。さらに5行へ縮める
   floor（`CPU_PROFILE_FLOOR_COMPONENTS`/`CPU_PROFILE_FLOOR_SPAWNS` = 5）を
@@ -1561,6 +1568,11 @@ incomplete フラグにも影響しません。
 - `opencode_default_snapshot`（`snapshot/`）、`opencode_default_storage`（`storage/`）、
   `opencode_default_tool_output`（`tool-output/`）、`opencode_default_log`（`log/`）:
   `present` / `scan_complete` / `count` / `allocated_bytes`。
+  headroom compaction 適用時だけ、欠損と 0/false が同義な既定欄（`present=false`、
+  `count=0`、`allocated_bytes=0`、symlink/hardlink 異常ゼロなど）は省略されることがある。
+  `scan_complete` は省略しないため、完全 scan の欠損カテゴリは bytes/count 0 として
+  従来どおり描画できる。`/tmp` extension histogram は上位 6 件 + `other_extensions` 集計へ
+  畳まれる。
 - `opencode_default_other`: `opencode_default_total` から上記 4 サブパスと db family を引いた残差。
   未知サブパスの検知用ですが、**減算指標のため truncate 時は数値が意味を持ちません**。
   `scan_complete=false` のときは `_complete=0` だけを描画し、`_bytes` / `_count` 行は出しません

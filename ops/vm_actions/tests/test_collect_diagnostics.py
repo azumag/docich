@@ -1,3 +1,4 @@
+import copy
 import importlib.util
 import json
 import os
@@ -1775,10 +1776,14 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1629-general-jump-confirmed-absence",
                 "hanjuku-chart-v1632-merchant-unbought-issue-body",
                 "hanjuku-chart-v1640-summon-egg-reselect",
+                "hanjuku-chart-v1648-menu-and-egg-loss-review",
+                "hanjuku-chart-v1646-blind-a-reviewed-decision",
                 "hanjuku-chart-v1639-soldier-wait-plan",
-                "hanjuku-chart-v1644-house-phase-enum",
+                "hanjuku-chart-v1650-house-phase-enum",
                 "hanjuku-chart-v1634-broken-egg-not-loss",
+                "hanjuku-chart-v1647-egg-unavailable-menu-proof",
                 "hanjuku-chart-v1633-empty-card-select-zero-stock",
+                "hanjuku-chart-v1645-chikujou-sortie-deferred",
                 "hanjuku-chart-v163-recruit-dialog-eligibility",
                 "hanjuku-chart-v164-source-location-recheck",
                 "hanjuku-chart-v165-resume-starter-readiness",
@@ -6102,3 +6107,264 @@ def test_hanjuku_decision_rows_carry_planned_buttons(tmp_path):
     assert parsed[0]['buttons'] == ['down', 'a']
     assert parsed[1]['buttons'] is None
     assert 'マスカット' not in json.dumps(parsed, ensure_ascii=False)
+
+
+def _diagnostics_json_bytes(value):
+    return len(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                          separators=(',', ':')).encode('utf-8'))
+
+
+def _headroom_host_section():
+    samples = []
+    for index in range(8):
+        samples.append({
+            'age_sec': 18 + 60 * (7 - index), 'boot': 'a1b2c3d4e5f6',
+            't': 1800000000 - 18 - 60 * (7 - index),
+            'uptime_s': 1000 + 60 * index, 'load1': 0.42, 'load5': 0.5,
+            'load15': 0.6, 'cpu_busy_pct': None if index == 0 else 30.0,
+            'mem_available_kb': 111111, 'mem_total_kb': 444444,
+            'swap_free_kb': 222222, 'swap_total_kb': 333333,
+            'dirty_kb': 1, 'writeback_kb': 0, 'psi_cpu_some10': 1.0,
+            'psi_cpu_full10': 2.0, 'psi_io_some10': 3.0,
+            'psi_io_full10': 4.0, 'psi_mem_some10': 5.0,
+            'psi_mem_full10': 6.0,
+            'disk_read_sectors': None if index == 0 else 1024,
+            'disk_write_sectors': None if index == 0 else 2048,
+            'disk_io_ms': None if index == 0 else 20,
+            'units': 63, 'down_units': []})
+    return {
+        'status': 'ok',
+        'retention': {'interval_sec': 60, 'max_points': 240,
+                      'max_bytes': 262144},
+        'unit_order': ['docich-radio.target', 'docich-worker.service'],
+        'ring_bytes': 54800, 'points_available': 137, 'points': 8,
+        'samples_omitted': 0, 'oldest_age_sec': 420, 'newest_age_sec': 18,
+        'ring_path_kind': 'share', 'boots': 1, 'current_boot': 'a1b2c3d4e5f6',
+        'spans_reboot': False,
+        'runtime': {'service_state': 'failed', 'service_enabled': False,
+                    'timer_state': 'active', 'timer_enabled': True,
+                    'service_result': 'exit-code', 'service_exec_code': 1,
+                    'service_exec_status': 2, 'service_n_restarts': 0,
+                    'journal': {'readable': True, 'lines': 4,
+                                'newest_age_sec': 30,
+                                'signature': 'python_traceback',
+                                'refused_record_bytes': None}},
+        'samples': samples}
+
+
+def _headroom_storage_section():
+    section = {'version': 2, 'categories_overlap': True,
+               'max_entries_per_tree': 100000}
+    names = [
+        'opencode_default_total', 'opencode_worker_total',
+        'opencode_default_snapshot', 'opencode_default_storage',
+        'opencode_default_tool_output', 'opencode_default_log',
+        'opencode_default_other', 'soren_logs', 'soren_tmp', 'say_queue',
+        'browser_profile', 'strategy_archive', 'docich_git', 'soren_live_git',
+        'soren_persist_git', 'voicevox_root', 'gateway_state',
+        'gateway_bundles', 'gateway_releases', 'alt_checkout_tmp_sync',
+        'alt_checkout_soren_src', 'system_journal', 'system_log', 'sys_tmp',
+        'docich_git_objects', 'docich_git_objects_pack']
+    for index, name in enumerate(names):
+        present = index % 3 == 0
+        section[name] = {
+            'present': present, 'scan_complete': True,
+            'count': 1000 * index if present else 0,
+            'allocated_bytes': 1000000 * index if present else 0,
+            'symlink_entries': 0, 'hardlink_duplicates': 0}
+    for family in ('opencode_default', 'opencode_worker'):
+        leaf = {'present': True, 'scan_complete': True, 'count': 1,
+                'allocated_bytes': 100000, 'symlink_entries': 0,
+                'hardlink_duplicates': 0}
+        section[family] = {'scan_complete': True, 'present_count': 3,
+                           'allocated_bytes': 300000,
+                           'db': dict(leaf), 'wal': dict(leaf),
+                           'shm': dict(leaf)}
+    section['sys_tmp_top_level'] = {
+        'git_worktree': {'count': 2, 'allocated_bytes': 2000000},
+        'by_extension': {
+            'ext%02d' % index: {'count': 10 + index,
+                                'allocated_bytes': 1000 * (index + 1)}
+            for index in range(80)},
+        'other': {'count': 3, 'allocated_bytes': 3000},
+        'scan_complete': True}
+    section['sys_tmp_reclaim_candidates'] = {
+        'count': 0, 'allocated_bytes': 0, 'scan_complete': True}
+    return section
+
+
+def _headroom_hanjuku_section():
+    orders = {'9-mechanical-%02d' % index: 'launched'
+              for index in range(20)}
+    orders.update({'9-B1': 'launched', '9-B2': 'pending'})
+    policy = {
+        'chapter': 9, 'bot_version': 'v', 'screen_kind': 'map',
+        'phase': 'field', 'step': 100, 'no_input_streak': 0,
+        'variant': 'chart', 'active': '9-B2', 'tick': 12345,
+        'month': '47-9', 'orders': orders,
+        'captured_count': 9, 'castle_loss_count': 0, 'home_taken': False,
+        'boss_defeated': 0,
+        'retries': {'retry-%02d' % index: index for index in range(18)},
+        'garrison': {'タオ': 2, 'ドンドン': 3}, 'unknown_generals': 0,
+        'sorties': {'s%02d' % index: {'status': 'en_route', 'target': 'タオ',
+                                      'age_ticks': 30 + index, 'relaunch': 0}
+                    for index in range(12)},
+        'march': {'state': 'active', 'overdue': [], 'exhausted': [],
+                  'oldest_age_ticks': None},
+        'boss_victories': {'count': 0, 'sites': []},
+        'boss_cell': {'chapter': 9, 'cell': [874, 637], 'readings': 2,
+                      'age_ticks': 12},
+        'boss_probes': {}, 'post_month': None, 'cursor': [100, 200],
+        'uncertain': False, 'nav_search': False, 'y_jump': None,
+        'approx_map': False, 'approx_fallback': False,
+        'approx_localize_miss': None, 'map_discovery': None,
+        'map_registration_castles': 12,
+        'chart_adjust': {'interim_wanted': False, 'has_plan': True},
+        'recall': {'visible': False},
+        'selection_loop': {'state': 'none'},
+        'general_jump': {'state': 'none'},
+        'orders_duplicates': {'count': 0},
+        'plan_repeats': {'top_signature': {'decision': 'x', 'count': 2},
+                         'trailing_repeat': None},
+        'battle': None, 'monster_panel': None,
+        'recent_decisions': [
+            {'event': 'decision', 'decision': 'order_start',
+             'screen_kind': 'map', 'age_sec': 10 + index * 7,
+             'strategy_variant': None,
+             'buttons': None if index % 3 == 0 else ['a']}
+            for index in range(8)],
+        'sortie_launch': {'order_start': 3, 'order_launched': 1,
+                          'stalled': False},
+        'camp': []}
+    refill = {key: None for key in (
+        'hero_reserve', 'general_reserve', 'payroll_pending', 'low_priority',
+        'done', 'egg_hold', 'recruit_hold')}
+    refill.update({'scope': 'current', 'roster': 'complete_all_seen',
+                   'count': 'enough', 'basis': 'panel', 'check': 'none',
+                   'check_result': 'none', 'outcome': 'none',
+                   'receipt': 'none', 'repair': 'none',
+                   'hero_deferred': 'none', 'planned': 'positive',
+                   'recruit': 'none'})
+    worker = {'present': True, 'readable': True, 'attempts': 5,
+              'rate_limited': 0, 'last_status': 'saved', 'last_detail': None,
+              'last_age_sec': 20, 'claim_age_sec': None,
+              'cooldown_remaining_sec': None,
+              'recent': [{'event': 'adjust_worker', 'age_sec': 30 + index,
+                          'status': 'saved', 'detail': None, 'elapsed_s': 1.2,
+                          'cooldown_s': None} for index in range(4)]}
+    return {'status': 'unsupported_chapter', 'basis': 'bot_record',
+            'age_sec': 2, 'chapter': 9, 'policy': policy,
+            'last_card_assessment': None, 'refill': refill,
+            'last_house_deferral': None, 'chart_worker': worker}
+
+
+def _headroom_corners_section():
+    corners = {
+        'game_switch': {'phase': 'ready', 'active_game': 'hanjuku-hero',
+                        'previous_game': None},
+        'corner_rotation': {'status': 'waiting', 'pending': False,
+                            'failed_corners': []},
+        'retro_corner': {'present': True, 'readable': True,
+                         'status': 'active', 'game': 'hanjuku-hero',
+                         'last_error_code': None,
+                         'decision_plans': {'rows': [{'x': 'y' * 2600}]},
+                         'lock_state': None},
+        'boundary': {'prediction': {'round': None},
+                     'improvement': {'last': None}}}
+    for name in ('weather_corner', 'yoso_corner', 'lawsim_corner',
+                 'paper_corner', 'nethack_corner', 'mystery_corner',
+                 'doushi_corner', 'new_corner'):
+        corners[name] = {'present': False, 'readable': False, 'status': None,
+                         'game': None, 'last_error_code': None,
+                         'updated_at': None}
+    return corners
+
+
+def _headroom_issue_payload():
+    payload = {
+        'status': 'ok', 'meta': {'generated_at': 1800000000},
+        'ai': {'recent_events': [], 'recent_events_omitted': False,
+               'anomalous_components': {}},
+        'workers': {'details': {}}, 'queues': {},
+        'nethack_history': {
+            'daily': {'records': [], 'omitted_records': 0,
+                      'output_omitted': False},
+            'completed_runs': {'records': [], 'omitted_records': 0,
+                               'output_omitted': False}},
+        'nethack_xlog': {},
+        'soren91_drop_profile': {'profileStatus': 'unavailable', 'groups': [],
+                                 'games': [], 'slowest': []},
+        'storage_breakdown': _headroom_storage_section(),
+        'host_metrics': _headroom_host_section(),
+        'hanjuku_tactical': _headroom_hanjuku_section(),
+        'corners': _headroom_corners_section(),
+        'prediction': {}, 'lawsim': {},
+        # The remaining fixed diagnostics sections in the #5754 envelope. The
+        # exact key mix is not important here; this is non-compressible evidence
+        # outside the four sections this regression exercises.
+        'other_sections': {'evidence': 'x' * 1000}}
+    filler = payload['other_sections']['evidence']
+    for _round in range(4):
+        delta = 54048 - _diagnostics_json_bytes(payload)
+        if delta == 0:
+            break
+        size = max(0, len(filler) + delta)
+        payload['other_sections']['evidence'] = 'x' * size
+        filler = payload['other_sections']['evidence']
+    return payload
+
+
+def test_headroom_compaction_omits_storage_defaults_without_scan_ambiguity():
+    module = load_collector()
+    original = _headroom_storage_section()
+    before = _diagnostics_json_bytes(original)
+    compacted = module._compact_storage_headroom(copy.deepcopy(original))
+    after = _diagnostics_json_bytes(compacted)
+
+    assert after < before * 0.60
+    absent = compacted['opencode_default_snapshot']
+    assert absent == {'scan_complete': True}
+    present = compacted['opencode_default_total']
+    assert present == {'present': True, 'scan_complete': True}
+    buckets = compacted['sys_tmp_top_level']['by_extension']
+    assert len(buckets) == module.SYS_TMP_EXTENSION_KEEP + 1
+    assert buckets['other_extensions']['omitted_extensions'] == 74
+    assert compacted['sys_tmp_reclaim_candidates'] == {'scan_complete': True}
+
+
+def test_headroom_compaction_leaves_small_payloads_untouched():
+    module = load_collector()
+    payload = {'storage_breakdown': _headroom_storage_section(),
+               'host_metrics': _headroom_host_section()}
+    text = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    assert module._headroom_compact_budget(payload, text) == text
+    assert len(payload['host_metrics']['samples']) == 8
+    assert 'present' in payload['storage_breakdown']['opencode_default_snapshot']
+
+
+def test_issue5754_representative_envelope_stays_below_seventy_percent():
+    module = load_collector()
+    payload = _headroom_issue_payload()
+    # 54,048 B is the collector total in the #5754 alert; the gateway wrapper
+    # accounted for the remaining 144 B of the reported 54,192 B envelope.
+    assert _diagnostics_json_bytes(payload) == 54048
+    before_sections = module._compute_section_bytes(payload)['top']
+
+    rendered = module._diagnostics_budget(copy.deepcopy(payload))
+    compacted = json.loads(rendered)
+    envelope_bytes = len(rendered.encode('utf-8')) + 144
+    after_sections = module._compute_section_bytes(compacted)['top']
+
+    assert envelope_bytes < int(65536 * 0.70)
+    for key in ('storage_breakdown', 'hanjuku_tactical', 'host_metrics',
+                'corners'):
+        assert after_sections[key] < before_sections[key]
+    assert len(compacted['host_metrics']['samples']) <= module.HEADROOM_HOST_SAMPLES + 1
+    assert compacted['host_metrics']['samples_omitted'] >= 3
+    policy = compacted['hanjuku_tactical']['policy']
+    assert len(policy['recent_decisions']) == 3
+    assert '9-B1' in policy['orders'] and '9-B2' in policy['orders']
+    assert policy['orders_omitted'] > 0
+    retro = compacted['corners']['retro_corner']
+    assert retro['decision_plans'] == {'status': 'output_omitted',
+                                       'reason': 'headroom_compact'}

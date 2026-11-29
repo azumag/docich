@@ -3577,3 +3577,33 @@ def test_a_carried_card_never_opened_is_sealed_and_autofiled(runtime_dir):
     assert records[0]['battle_event']['cards_remaining'] == ['ミックミー']
     assert records[0]['auto_file'] is True
 
+
+
+@pytest.mark.parametrize('phase,decision', [
+    ('battle', 'battle_card_selected'),
+    ('battle', 'battle_survival_select'),
+    ('battle_intro', 'starter_navigation'),
+    ('battle_intro', 'prompt'),
+    ('battle_intro', 'event_text_advance'),
+    ('battle_intro', 'chapter_end_save_accept'),
+])
+def test_blind_a_streak_resets_at_a_reviewed_decision(runtime_dir, phase, decision):
+    # #5870/#5855: a cursor/list/prompt owner can press A while the frame is
+    # still classified unknown/text. That intentional A breaks the blind run.
+    for index in range(5):
+        value = _blind_state('unknown', phase, 10 + index)
+        rows = [{'decision': decision, 'at': 1000.0 + index * 2}] if index == 2 else []
+        audit.observe(runtime_dir, audit.capture(value), value, rows,
+                      now=1000.0 + index * 2, actions=_A)
+    assert _blind_kinds(runtime_dir) == []
+
+
+def test_blind_a_held_frames_do_not_bridge_the_gap(runtime_dir):
+    # #5870: empty action plans must not keep a single A alive long enough to
+    # merge another isolated A more than BLIND_A_GAP_SECONDS later.
+    for at, actions in ((1000.0, _A), (1010.0, []), (1031.0, _A),
+                        (1040.0, []), (1062.0, _A)):
+        value = _blind_state('unknown', 'battle', int(at))
+        audit.observe(runtime_dir, audit.capture(value), value, [],
+                      now=at, actions=actions)
+    assert _blind_kinds(runtime_dir) == []

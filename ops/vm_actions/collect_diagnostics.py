@@ -8310,10 +8310,14 @@ def _project_corner_state(data):
             "hanjuku-chart-v1629-general-jump-confirmed-absence",
             "hanjuku-chart-v1632-merchant-unbought-issue-body",
             "hanjuku-chart-v1640-summon-egg-reselect",
+            "hanjuku-chart-v1648-menu-and-egg-loss-review",
+            "hanjuku-chart-v1646-blind-a-reviewed-decision",
             "hanjuku-chart-v1639-soldier-wait-plan",
-            "hanjuku-chart-v1644-house-phase-enum",
+            "hanjuku-chart-v1650-house-phase-enum",
             "hanjuku-chart-v1634-broken-egg-not-loss",
+            "hanjuku-chart-v1647-egg-unavailable-menu-proof",
             "hanjuku-chart-v1633-empty-card-select-zero-stock",
+            "hanjuku-chart-v1645-chikujou-sortie-deferred",
             "hanjuku-chart-v1621-boss-entry-seed-survival",
             "hanjuku-chart-v1622-recall-dispatch-owner",
             "hanjuku-chart-v1623-recall-y-jump-no-resend",
@@ -17054,6 +17058,203 @@ def _corners_hard_trim(payload, text):
 _SECTION_BYTES_TOP_N = 5
 
 
+# Lightweight compaction for the headroom band between the soft detail budget
+# and the hard ceiling (#5754). The gateway envelope alerts at 80% of 64 KiB;
+# compact once the collector payload is close enough to 70% that the injected
+# section accounting and gateway wrapper could cross it, so ordinary runs keep
+# the full fixed-shape projections while a hot run sheds
+# values that are already implied by absence (null/empty/default-zero fields),
+# duplicate corner evidence and the oldest host samples before any incident
+# section reaches the hard-ceiling drop cascade.
+HEADROOM_COMPACT_BYTES = 43 * 1024
+HEADROOM_HOST_SAMPLES = 5
+SYS_TMP_EXTENSION_KEEP = 6
+_STORAGE_ZERO_DEFAULT_KEYS = frozenset({
+    "allocated_bytes", "count", "hardlink_duplicates", "present_count",
+    "symlink_entries",
+})
+
+
+def _compact_null_empty(value):
+    """Drop object members whose null/empty value is the schema default."""
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            item = _compact_null_empty(item)
+            if item is None or type(item) in (dict, list) and not item:
+                continue
+            out[key] = item
+        return out
+    if isinstance(value, list):
+        return [_compact_null_empty(item) for item in value]
+    return value
+
+
+def _compact_storage_defaults(value):
+    """Drop zero/false defaults inside the fixed storage accounting trees.
+
+    ``scan_complete`` is never dropped: it is the contract bit the storage
+    summarizer charges to its incomplete flag. Every removed field has the
+    same meaning when read back through ``dict.get`` as it had explicitly
+    (absent tree/count, zero bytes, no symlink or hardlink anomaly).
+    """
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            item = _compact_storage_defaults(item)
+            if key == "present" and item is False:
+                continue
+            if key in _STORAGE_ZERO_DEFAULT_KEYS and type(item) is int and item == 0:
+                continue
+            if key == "max_entries" and item == STORAGE_MAX_ENTRIES:
+                continue
+            if item is None or type(item) in (dict, list) and not item:
+                continue
+            out[key] = item
+        return out
+    if isinstance(value, list):
+        return [_compact_storage_defaults(item) for item in value]
+    return value
+
+
+def _compact_storage_headroom(section):
+    """Compact storage defaults and bound the extension histogram."""
+    if not isinstance(section, dict):
+        return section
+    top_level = section.get("sys_tmp_top_level")
+    if isinstance(top_level, dict) and isinstance(top_level.get("by_extension"), dict):
+        buckets = top_level["by_extension"]
+        if len(buckets) > SYS_TMP_EXTENSION_KEEP:
+            ranked = sorted(
+                ((name, bucket) for name, bucket in buckets.items()
+                 if isinstance(bucket, dict)),
+                key=lambda item: (int(item[1].get("allocated_bytes") or 0),
+                                  int(item[1].get("count") or 0), item[0]),
+                reverse=True,
+            )
+            keep = dict(ranked[:SYS_TMP_EXTENSION_KEEP])
+            rest = ranked[SYS_TMP_EXTENSION_KEEP:]
+            keep["other_extensions"] = {
+                "count": sum(int(bucket.get("count") or 0) for _name, bucket in rest),
+                "allocated_bytes": sum(int(bucket.get("allocated_bytes") or 0)
+                                       for _name, bucket in rest),
+                "omitted_extensions": len(rest),
+            }
+            top_level["by_extension"] = keep
+    return _compact_storage_defaults(section)
+
+
+def _compact_host_metrics_headroom(section, *, trim_arrays=True):
+    """Shed redundant host-sample detail before incident sections yield."""
+    if not isinstance(section, dict):
+        return section
+    samples = section.get("samples")
+    if (trim_arrays and isinstance(samples, list)
+            and len(samples) > HEADROOM_HOST_SAMPLES):
+        before = len(samples)
+        samples = _host_metrics_trim_samples(samples, HEADROOM_HOST_SAMPLES)
+        dropped = before - len(samples)
+        if dropped:
+            omitted = section.get("samples_omitted")
+            section["samples_omitted"] = (
+                omitted if type(omitted) is int and omitted > 0 else 0) + dropped
+            section["points"] = len(samples)
+        section["samples"] = samples
+    if isinstance(section.get("samples"), list):
+        section["samples"] = [_compact_null_empty(sample) for sample in section["samples"]]
+    if isinstance(section.get("runtime"), dict):
+        section["runtime"] = _compact_null_empty(section["runtime"])
+    return section
+
+
+def _compact_hanjuku_headroom(section, *, trim_arrays=True):
+    """Drop null/empty tactical detail and trim duplicate decision tails."""
+    if not isinstance(section, dict):
+        return section
+    if trim_arrays:
+        policy = section.get("policy")
+        if isinstance(policy, dict):
+            rows = policy.get("recent_decisions")
+            if isinstance(rows, list) and len(rows) > 3:
+                policy["recent_decisions"] = rows[-3:]
+            chapter = policy.get("chapter")
+            boss_steps = ({f"{chapter}-B{index}" for index in range(1, 5)}
+                          if type(chapter) is int else set())
+            active = policy.get("active")
+            orders = policy.get("orders")
+            if isinstance(orders, dict) and len(orders) > 6:
+                keep = [step for step in orders
+                        if step == active or step in boss_steps]
+                keep += [step for step in orders if step not in keep][:max(0, 6 - len(keep))]
+                policy["orders"] = {step: orders[step] for step in keep[:6]}
+                policy["orders_omitted"] = len(orders) - len(policy["orders"])
+            retries = policy.get("retries")
+            if isinstance(retries, dict) and len(retries) > 6:
+                policy["retries"] = dict(list(retries.items())[:6])
+                policy["retries_omitted"] = len(retries) - 6
+            sorties = policy.get("sorties")
+            if isinstance(sorties, dict) and len(sorties) > 6:
+                policy["sorties"] = dict(list(sorties.items())[:6])
+                policy["sorties_omitted"] = len(sorties) - 6
+        worker = section.get("chart_worker")
+        if isinstance(worker, dict):
+            rows = worker.get("recent")
+            if isinstance(rows, list) and len(rows) > 1:
+                worker["recent"] = rows[-1:]
+    return _compact_null_empty(section)
+
+
+def _compact_corners_headroom(section):
+    """Drop duplicate/default corner detail under envelope pressure."""
+    if not isinstance(section, dict):
+        return section
+    retro = section.get("retro_corner")
+    if isinstance(retro, dict) and "decision_plans" in retro:
+        # ``hanjuku_tactical.policy.plan_repeats`` is the always-retained copy
+        # of the same bounded evidence (see the collection site below).
+        retro["decision_plans"] = {
+            "status": "output_omitted", "reason": "headroom_compact"}
+    return _compact_null_empty(section)
+
+
+def _headroom_compact_budget(payload, text, *, trim_arrays=True):
+    """Apply default/duplicate compaction in the collector-side headroom band."""
+    def compact_size():
+        compact = json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":"))
+        return len(compact.encode("utf-8"))
+
+    if compact_size() <= HEADROOM_COMPACT_BYTES:
+        return text
+    storage = payload.get("storage_breakdown")
+    if isinstance(storage, dict):
+        payload["storage_breakdown"] = _compact_storage_headroom(storage)
+    # Null/default compaction is safe even when the hard ceiling will still
+    # drop a section. Array trimming is not: if the host floor itself cannot
+    # fit, the hard-ceiling rule deliberately preserves every boundary point.
+    host = payload.get("host_metrics")
+    if isinstance(host, dict):
+        payload["host_metrics"] = _compact_host_metrics_headroom(
+            host, trim_arrays=False)
+    hanjuku = payload.get("hanjuku_tactical")
+    if isinstance(hanjuku, dict):
+        payload["hanjuku_tactical"] = _compact_hanjuku_headroom(
+            hanjuku, trim_arrays=False)
+    corners = payload.get("corners")
+    if isinstance(corners, dict):
+        payload["corners"] = _compact_corners_headroom(corners)
+    if trim_arrays and compact_size() <= HARD_JSON_BYTES:
+        host = payload.get("host_metrics")
+        if isinstance(host, dict):
+            payload["host_metrics"] = _compact_host_metrics_headroom(
+                host, trim_arrays=True)
+        hanjuku = payload.get("hanjuku_tactical")
+        if isinstance(hanjuku, dict):
+            payload["hanjuku_tactical"] = _compact_hanjuku_headroom(
+                hanjuku, trim_arrays=True)
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False)
+
+
 def _compute_section_bytes(payload):
     """Measure the serialized UTF-8 byte share of each top-level section.
 
@@ -17094,12 +17295,34 @@ def _compute_section_bytes(payload):
 def _diagnostics_budget(payload):
     """Keep latest history through existing detail reductions, then bound it."""
     text = _nethack_history_budget(payload, keep_latest=True)
+    # Default/null compaction is lossless at the JSON reader's ``dict.get``
+    # boundary, so apply it before the older detail reductions: it can keep
+    # optional evidence below the soft target instead of blanking it first.
+    text = _headroom_compact_budget(payload, text, trim_arrays=False)
+    soft_first_detail = None
+    soft_anomalous_detail = None
     if len(text.encode("utf-8")) > MAX_JSON_BYTES:
+        ai = payload.get("ai") if isinstance(payload.get("ai"), dict) else {}
+        workers = payload.get("workers") if isinstance(payload.get("workers"), dict) else {}
+        soft_first_detail = (
+            ai.get("recent_events"), "recent_events" in ai,
+            ai.get("recent_events_omitted"), "recent_events_omitted" in ai,
+            workers.get("details"), "details" in workers)
+        # Restoration is for structured telemetry that still carries forensic
+        # value. Legacy scalar placeholders and an already-empty event list are
+        # indistinguishable from the reduction itself, so keep the established
+        # reduction marker for those instead of treating them as evidence.
+        if not (isinstance(ai.get("recent_events"), list)
+                and any(isinstance(item, dict)
+                        for item in ai.get("recent_events", []))):
+            soft_first_detail = None
         payload["ai"]["recent_events"] = []
         payload["ai"]["recent_events_omitted"] = True
         payload["workers"]["details"] = {}
         text = json.dumps(payload, sort_keys=True, ensure_ascii=False)
         if len(text.encode("utf-8")) > MAX_JSON_BYTES:
+            soft_anomalous_detail = (ai.get("anomalous_components"),
+                                     "anomalous_components" in ai)
             payload["ai"]["anomalous_components"] = {}
             text = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     # The profiler lists are the largest optional section left. Reducing them
@@ -17211,6 +17434,63 @@ def _diagnostics_budget(payload):
     # only against the gateway's hard ceiling, where keeping it would fail the
     # whole diagnostics operation instead of one field.
     text = _nethack_history_budget(payload)
+    # The first soft reduction is speculative: the later reductions can create
+    # enough room that blanking the AI/worker detail was unnecessary.
+    # Restore those details only when the fully reduced envelope still fits the
+    # soft target with them present; otherwise the original priority is unchanged.
+    if soft_anomalous_detail is not None:
+        anomalous, anomalous_present = soft_anomalous_detail
+        current = payload["ai"].get("anomalous_components")
+        current_present = "anomalous_components" in payload["ai"]
+        if anomalous_present:
+            payload["ai"]["anomalous_components"] = anomalous
+        else:
+            payload["ai"].pop("anomalous_components", None)
+        candidate = json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                               separators=(",", ":"))
+        if len(candidate.encode("utf-8")) <= MAX_JSON_BYTES:
+            text = candidate
+            soft_anomalous_detail = None
+        else:
+            if current_present:
+                payload["ai"]["anomalous_components"] = current
+            else:
+                payload["ai"].pop("anomalous_components", None)
+    if soft_first_detail is not None:
+        (events, events_present, events_omitted, omitted_present,
+         worker_details, details_present) = soft_first_detail
+        current_events = payload["ai"].get("recent_events")
+        current_omitted = payload["ai"].get("recent_events_omitted")
+        current_details = payload["workers"].get("details")
+        if events_present:
+            payload["ai"]["recent_events"] = events
+        else:
+            payload["ai"].pop("recent_events", None)
+        if omitted_present:
+            payload["ai"]["recent_events_omitted"] = events_omitted
+        else:
+            payload["ai"].pop("recent_events_omitted", None)
+        if details_present:
+            payload["workers"]["details"] = worker_details
+        else:
+            payload["workers"].pop("details", None)
+        candidate = json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                               separators=(",", ":"))
+        if len(candidate.encode("utf-8")) <= MAX_JSON_BYTES:
+            text = candidate
+        else:
+            payload["ai"]["recent_events"] = current_events
+            payload["ai"]["recent_events_omitted"] = current_omitted
+            payload["workers"]["details"] = current_details
+    # #5754: the production envelope can sit below the hard ceiling yet still
+    # inside the monitor's headroom alert band. Before any hard-ceiling drop,
+    # shed duplicate/default detail from the four largest fixed sections. The
+    # lossless part already ran above; this second pass may also trim arrays.
+    text = _headroom_compact_budget(payload, text, trim_arrays=True)
+    # Compaction rebuilds nested objects; refresh the references the hard
+    # ceiling reductions below are meant to mutate.
+    corners = payload.get("corners")
+    retro = corners.get("retro_corner") if isinstance(corners, dict) else None
     if (len(text.encode("utf-8")) > HARD_JSON_BYTES and isinstance(retro, dict)
             and "decision_plans" in retro):
         retro["decision_plans"] = {"status": "output_omitted"}
