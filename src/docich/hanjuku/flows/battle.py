@@ -1793,27 +1793,33 @@ def _defense_summon_without_okunote(mem, cur):
 def _egg_available_unused(mem, cur):
     """owner 2026-11-26: 実測で「使える卵」があったのに卵戦に入らず終わったか。
 
-    own_egg_positive_observed only covers one menu frame. A battle that never
-    opened the egg menu still shows the white たまごをつかう row, which the flow
-    records as battle_egg_white_available on the same step. Either measured
-    source counts; an unread or unknown egg stays excluded.
+    The white-row latch is the measured availability, and ``egg_selected`` is
+    the measured use. A selection makes the remaining egg evidence irrelevant
+    even when the summon panel later resets ``egg_battle``; a melee-only
+    summon is a deliberate no-egg battle. ``own_egg_positive_observed`` comes
+    from the count ledger, so in a summon battle it only counts when the same
+    battle also observed a white row. ``mem['_records']`` is not read: the
+    orchestrator clears it every frame, so scanning it was unreliable.
     """
     if not isinstance(cur, dict):
         return False
-    if cur.get('egg_battle') or mem.get('egg_battle') or cur.get('egg_used'):
+    if cur.get('egg_melee_only'):
         return False
-    if cur.get('own_egg_positive_observed') or cur.get('egg_white_seen'):
+    selected = cur.get('egg_selected')
+    if type(selected) is int and selected > 0:
+        return bool(cur.get('egg_white_seen'))
+    if cur.get('egg_white_seen'):
         return True
-    step = cur.get('step')
-    for row in reversed((mem.get('_records') or [])[-80:]):
-        if not isinstance(row, dict):
-            continue
-        if row.get('decision') != 'battle_egg_white_available':
-            continue
-        if step is not None and row.get('chart_step') not in (None, step):
-            continue
-        return True
-    return False
+    # ``own_egg_positive_observed`` is derived from the per-general count
+    # ledger, not from a white row. In a summon battle the command menu is the
+    # place that measures availability; without a white-row observation the
+    # ledger alone must not turn the battle into a measured leftover. Match the
+    # summon evidence the battle_result metric records (the flag can be reset
+    # by a panel re-read, so egg_summon_seen and mem's latch also count).
+    if (cur.get('egg_summon_seen') or cur.get('egg_battle')
+            or (isinstance(mem, dict) and mem.get('egg_battle'))):
+        return False
+    return bool(cur.get('own_egg_positive_observed'))
 
 
 def _leftover_cards(mem, cur):
@@ -2229,7 +2235,18 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                              # owner 2026-11-26 (B): 卵メニューを観測できなくても、
                              # 卵戦に入っていないことを証拠として残す（監査は
                              # 台帳と合わせて「未使用の可能性」を判定する）。
-                             'egg_battle': bool(cur.get('egg_battle') or mem.get('egg_battle')),
+                             # egg_summon_seen はパネル再読で egg_battle が
+                             # False に戻っても、この戦闘が召喚戦に入った証拠。
+                             'egg_battle': bool(cur.get('egg_summon_seen')
+                                                or cur.get('egg_battle')
+                                                or mem.get('egg_battle')),
+                             'egg_selected': int(cur.get('egg_selected') or 0),
+                             'egg_summon_seen': bool(cur.get('egg_summon_seen')),
+                             # owner (F2): 白行の実測。台帳由来の
+                             # own_egg_positive_observed だけでは「使える卵を
+                             # 見た」証拠にならないため、監査が両者を区別
+                             # できるよう実測フラグを残す。
+                             'egg_white_seen': bool(cur.get('egg_white_seen')),
                              # owner 2026-11-26: 携行した切り札を一度も開かずに
                              # 負けた戦闘は、選択履歴が空なので監査の残存札
                              # 判定に掛からなかった。携行の実測（計画・確定キット）

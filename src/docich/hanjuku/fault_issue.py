@@ -13,9 +13,7 @@ issue (``month_audit.file_issue``/``spawn_issue_filer``). This module reuses
 that pipeline instead of opening a second one: it keeps a small per-runtime
 counter, and once one signature repeats within a window it appends a sealed
 ``brain_error``/``y_jump_stall`` incident and starts the same detached gh
-filer. It never sends game input and never waits for gh.  The corner-owned
-progress clock uses the same entry point with an optional ``progress``
-diagnostic block (``KIND_PROGRESS_STALL``).
+filer. It never sends game input and never waits for gh.
 """
 from __future__ import annotations
 
@@ -41,9 +39,6 @@ FAULT_SAMPLES = 5
 KIND_BRAIN_ERROR = 'brain_error'
 KIND_YJUMP_STALL = 'y_jump_stall'
 KIND_PROGRESS_STALL = 'progress_stall'
-# The corner-owned progress clock re-notifies one stalled episode at this
-# cadence; the monthly audit's comment cooldown uses the same value.
-PROGRESS_STALL_COOLDOWN_SECONDS = 6 * 3600
 
 
 def exception_signature(exc, where='') -> str:
@@ -116,12 +111,10 @@ def _sample(record):
 
 def _incident(*, kind, signature, count, first_at, last_at, detail,
               identity, chapter, month, bot_version, runtime, records,
-              fingerprint, incident_id, progress=None, reason=None):
+              fingerprint, incident_id):
     window = max(0.0, float(last_at) - float(first_at))
     samples = [_sample(row) for row in (records or ())[:FAULT_SAMPLES]
                if isinstance(row, dict)]
-    reasons = ([reason] if isinstance(reason, str) and reason else
-               [f'同じ失敗 {signature} が {count} 回再発（{int(window)}秒以内）'])
     return {
         'schema': month_audit.SCHEMA,
         'kind': kind,
@@ -133,8 +126,9 @@ def _incident(*, kind, signature, count, first_at, last_at, detail,
         'auto_file': True,
         'chapter': chapter,
         'month': month,
-        **({'progress': progress} if isinstance(progress, dict) else {}),
-        'confidence_reasons': reasons,
+        'confidence_reasons': [
+            f'同じ失敗 {signature} が {count} 回再発（{int(window)}秒以内）',
+        ],
         'fault': {
             'signature': signature,
             'count': count,
@@ -167,7 +161,7 @@ def _incident(*, kind, signature, count, first_at, last_at, detail,
 
 def note_fault(runtime, *, signature, detail='', kind=KIND_BRAIN_ERROR,
                identity=None, chapter=None, month=None, bot_version=None,
-               records=None, progress=None, reason=None, now=None, threshold=FAULT_THRESHOLD,
+               records=None, now=None, threshold=FAULT_THRESHOLD,
                window=FAULT_WINDOW_SECONDS, cooldown=FAULT_COOLDOWN_SECONDS):
     """Count one failure; file/comment once the same one recurs.
 
@@ -203,8 +197,7 @@ def note_fault(runtime, *, signature, detail='', kind=KIND_BRAIN_ERROR,
                            identity=identity, chapter=chapter, month=month,
                            bot_version=bot_version, runtime=runtime,
                            records=records, fingerprint=digest,
-                           incident_id=incident_id, progress=progress,
-                           reason=reason)
+                           incident_id=incident_id)
         try:
             month_audit.record_incident(runtime, record)
             filed = month_audit.spawn_issue_filer(runtime, record)

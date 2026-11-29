@@ -50,6 +50,21 @@ from ..os_layer.world import NAME
 from ..strategy.economy import _egg_recheck
 
 
+def _note_egg_selected(mem):
+    """Record one measured egg selection for the current battle.
+
+    The caller keeps the egg-status recheck on every frame; this only counts
+    an A that was actually returned on the egg row. A battle that selected an
+    egg did use its egg even when the panel later resets ``egg_battle``.
+    Clearing the white-row latch keeps the latch about *available*, not
+    *still unused*.
+    """
+    battle = mem.get('battle')
+    if isinstance(battle, dict):
+        battle['egg_selected'] = int(battle.get('egg_selected') or 0) + 1
+        battle['egg_white_seen'] = False
+
+
 LAST_RESORT_STALL_TICKS = 60   # a full turn apart with the summon HP unmoved
 EMPTY_CARD_LIST_TEXTS = ('きりふだはありません', 'きりふだなし', 'なにももってない')
 CARD_LIST_SAME_FRAME_LIMIT = 12
@@ -869,6 +884,7 @@ def _survival_menu(screen, mem, cur):
                                     'list_ticks': 0}, source='survival_menu')
     else:
         _egg_recheck(mem)
+        _note_egg_selected(mem)
         rescue['egg_attempted'] = True
         # One selection is not a used summon: the box can fade before the row
         # is taken (g1163 2026-11-12 18:0x: the egg menu opened, the skill box
@@ -1659,6 +1675,7 @@ def battle_menu_step(screen: Screen, mem):
         if move != 'here':
             return _emit_moves(move)
         _egg_recheck(mem)
+        _note_egg_selected(mem)
         return [pad('a')]
     return [pad('b')]
 
@@ -3225,6 +3242,16 @@ def egg_battle_step(screen: Screen, mem):
                              ('ally_melee_score', 'enemy_melee_score'))
                          and egg_evidence['ally_melee_score'] * 10
                          <= egg_evidence['enemy_melee_score'] * BEHIND_EGG_RATIO_TENTHS))
+    if isinstance(battle, dict):
+        # This battle reached the summon menu. Keep the episode evidence even
+        # after a later panel read resets egg_battle. The enemy general's
+        # command menu returns above, so it never reaches here.
+        battle['egg_summon_seen'] = True
+        if (not empty_egg and 'たまごをつかう' in (screen.text or '')
+                and not getattr(screen, 'disabled_item_box', False)):
+            battle['egg_white_seen'] = True
+        if melee_only:
+            battle['egg_melee_only'] = True
     if not mem.get('egg_battle'):
         mem['egg_battle'] = True
         rescue = battle.get('survival') or {}
@@ -3755,10 +3782,14 @@ def egg_battle_step(screen: Screen, mem):
                                                                outcome='in_progress')},
                         reason='敵召喚獣戦で携行切り札を開けず、こうげきへ進んだ')
         return [pad('a')] if move == 'here' else _emit_moves(move)
+    # Keep the egg status recheck on every frame, but count a selection only
+    # when the cursor is actually on the egg row and A is returned: walking
+    # to the row is not a selection (egg_selected over-counted before).
     _egg_recheck(mem)
     if screen.hand:
         move = menu_to(screen, 'たまごをつかう')
         if move == 'here':
+            _note_egg_selected(mem)
             mem.pop('egg_menu_stage', None)
             return [pad('a')]
         if move:
@@ -3771,6 +3802,7 @@ def egg_battle_step(screen: Screen, mem):
     if screen.mixed_item_box:
         move = _command_rows_to(screen, 'たまごをつかう')
         if move == 'here':
+            _note_egg_selected(mem)
             mem.pop('egg_menu_stage', None)
             return [pad('a')]
         return _emit_moves(move)
@@ -3779,6 +3811,7 @@ def egg_battle_step(screen: Screen, mem):
         if move is None:
             move = _command_rows_to(screen, 'たまごをつかう')
         if move == 'here':
+            _note_egg_selected(mem)
             mem.pop('egg_menu_stage', None)
             return [pad('a')]
         if move is not None:
@@ -3790,6 +3823,7 @@ def egg_battle_step(screen: Screen, mem):
     if stage < 2:
         mem['egg_menu_stage'] = stage + 1
         return [pad('down')]
+    _note_egg_selected(mem)
     return [pad('a')]
 # Enemy-owned menu: hold this many observations before acting anyway. The
 # agent observes every 1500 ms (config/games/hanjuku-hero.toml interval_ms),
