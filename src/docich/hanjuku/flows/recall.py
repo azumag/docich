@@ -1225,6 +1225,11 @@ def _y_route_step(screen, mem, state):
                 return _recall_move_mode_lost(mem, state, screen)
             return []
         return _finish_hero_recall(mem, state, goal)
+    transition = recall_y_jump_transition_step(screen, mem, hold_dropped=False)
+    if transition is not None:
+        return transition
+    if mem.get('y_jump') and screen.kind in ('map', 'map_target'):
+        return []
     state['steps'] = int(state.get('steps') or 0) + 1
     if not mem.get('y_jump'):
         # A pre-dispatch residual failure is now in the same (camp, castle) failure
@@ -1264,7 +1269,7 @@ def _y_route_step(screen, mem, state):
                 reason='全体マップ（Y）の受領が得られないため、きかんへ戻さずYジャンプを再試行する')
         state['steps'] = 0
         return []
-    if screen.kind in ('map', 'world_map'):
+    if not mem.get('y_jump') and screen.kind in ('map', 'world_map'):
         return _start_y_jump(mem, {'step': 'RECALL'}, goal, 'target')
     return []
 
@@ -2264,22 +2269,26 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
     return []
 
 
-def recall_y_jump_transition_step(screen, mem):
-    """Own a target-picker frame while its RECALL Y jump is opening.
+def recall_y_jump_transition_step(screen, mem, *, hold_dropped=True):
+    """Own a field/picker frame while its RECALL Y jump is opening.
 
-    Y toggles the whole-map view: another press while the old picker is still
-    visible can close the view the first press just opened.  This frame is
-    therefore never reprocessed as a picker.  ``_drop_stale_y_jump`` applies
-    the existing grace and, once that grace is exceeded, closes the jump as
-    view_closed/interrupted; the next picker observation may start one fresh
-    attempt instead of overwriting the live one.
+    Y toggles the whole-map view: another press while the old field or picker
+    is still visible can close the view the first press just opened.  This
+    frame is therefore never reprocessed as a picker.  ``_drop_stale_y_jump``
+    applies the existing grace and, once that grace is exceeded, closes the
+    jump as view_closed/interrupted; the next picker observation may start one
+    fresh attempt instead of overwriting the live one.  ``hold_dropped=False``
+    lets the map-origin route continue into its own retry decision on that
+    same observation.
     """
     jump = mem.get('y_jump')
-    if (screen.kind != 'map_target' or not isinstance(jump, dict)
+    if (screen.kind not in ('map', 'map_target') or not isinstance(jump, dict)
             or jump.get('step') != 'RECALL' or jump.get('mode') != 'target'):
         return None
-    _drop_stale_y_jump(screen, mem)
-    return []
+    opening = _drop_stale_y_jump(screen, mem)
+    if opening or hold_dropped:
+        return []
+    return None
 
 
 def _boss_redirect_dest_step(screen, mem, frame, state, marker):
