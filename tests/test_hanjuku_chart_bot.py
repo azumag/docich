@@ -2724,7 +2724,7 @@ def test_egg_ritual_fade_holds_input_before_returning_to_month_menu():
     assert actions == []
     assert _flow(state['policy'])['month_sub']['stage'] == 'recovering'
     actions, state = decide(month_canvas(0, on='しょうにん'), state)
-    assert 'month_sub' not in _flow(state)['policy']
+    assert 'month_sub' not in _flow(state['policy'])
     assert actions != [policy.pad('a')]  # do not open the merchant
 
 

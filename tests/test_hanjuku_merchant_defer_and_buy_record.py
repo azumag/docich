@@ -374,7 +374,7 @@ def test_month_sub_completion_replans_before_closing_the_merchant():
     mem['shop']['recruit'] = 'opened'
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     shop = state['policy']['shop']
-    assert 'month_sub' not in _flow(state)['policy']
+    assert 'month_sub' not in _flow(state['policy'])
     assert shop['items'], 'the same frame must run plan_bargains after the sub closes'
     assert shop['merchant_done'] is False
     assert 'month_merchant_skipped' not in decisions(state)

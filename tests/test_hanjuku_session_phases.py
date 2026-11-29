@@ -41,7 +41,7 @@ def test_clear_procedure_session_removes_only_matching_flow_owner_keys():
                     'post_month_status': {'stage': 'roster'}}}
     removed = clear_procedure_session(mem, 'card_census')
     assert set(removed) == {'card_census'}
-    assert 'card_census' not in _flow(flow)(mem)
-    assert 'post_month_status' in _flow(flow)(mem)
+    assert 'card_census' not in _flow(mem)
+    assert 'post_month_status' in _flow(mem)
     with pytest.raises(ValueError):
         clear_procedure_session(mem, '')

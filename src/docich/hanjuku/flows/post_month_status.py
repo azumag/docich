@@ -597,7 +597,7 @@ def arm(mem):
         # clears both ledgers through _reset_for_scan.
         'skipped': [], 'walked': [],
         'tasks': [] if scan else tasks,
-        PostMonthStage.MANIFEST: ({'castle': hero_castle, 'name': NAME,
+        'manifest': ({'castle': hero_castle, 'name': NAME,
                       'scope': list(scope), 'waiting': carry,
                       'then_scan': bool(scan), 'then_process': bool(tasks)}
                      if manifest_due else None),
@@ -610,7 +610,7 @@ def arm(mem):
                           'reopen': sorted(stale), 'joins': pending,
                           'unknown_location': list(unknown),
                           'promoted': promoted,
-                          'carry': carry, PostMonthStage.MANIFEST: bool(manifest_due),
+                          'carry': carry, 'manifest': bool(manifest_due),
                           'count_mismatch': count_mismatch},
          reason=('章またぎ待ちは主人公の城の在籍名簿で確認し、変更があり得る将軍だけ個別ステータスを再取得する'
                  if scan else
@@ -789,7 +789,7 @@ def _apply_manifest(mem, state, names, *, complete, evidence):
     presence/absence of the *residents* is evidence; a name outside the list
     is never marked as departed here.
     """
-    manifest = state.get(PostMonthStage.MANIFEST) or {}
+    manifest = state.get('manifest') or {}
     castle = manifest.get('castle')
     scope = list(state.get('scope') or [mem.get('chapter'), mem.get('month')])
     now = int(mem.get('tick') or 0)
@@ -915,7 +915,7 @@ def _manifest_fail(mem, state, reason):
     mem['carry_manifest_failed_scope'] = list(state.get('scope') or [])
     _log(mem, 'carry_manifest_unverified',
          observed_metric={'reason': reason, 'stage': state.get('stage'),
-                          'castle': (state.get(PostMonthStage.MANIFEST) or {}).get('castle')},
+                          'castle': (state.get('manifest') or {}).get('castle')},
          reason='主人公の城の在籍名簿を読めないため、待ち将軍の一括確認を翌月へ延期する')
     state.pop('job', None)
     state.pop('manifest_scan', None)
@@ -927,8 +927,8 @@ def _manifest_step(screen, mem, state):
     stage = state.get('stage')
     if stage == PostMonthStage.MANIFEST:
         if screen.kind == 'map':
-            manifest = state.get(PostMonthStage.MANIFEST) or {}
-            state['job'] = {'kind': PostMonthStage.MANIFEST,
+            manifest = state.get('manifest') or {}
+            state['job'] = {'kind': 'manifest',
                             'name': manifest.get('name') or NAME}
             state['seeks'] = 0
             _stage(state, 'task_menu')
@@ -1019,7 +1019,7 @@ def _manifest_close_step(screen, mem, state):
         if house.roster(screen):
             return [pad('b')]
         return []
-    manifest = state.get(PostMonthStage.MANIFEST) or {}
+    manifest = state.get('manifest') or {}
     if state.get('manifest_failed'):
         mem['carry_manifest_failed_scope'] = list(state['scope'])
     if manifest.get('then_scan'):
@@ -1515,7 +1515,7 @@ def _finish(mem, state):
         'scope': list(state['scope']), 'complete': bool(state['complete']),
         'statuses': state['statuses'], 'failed': failure,
         'skipped': _skipped_names(state),
-        PostMonthStage.MANIFEST: state.get(PostMonthStage.MANIFEST),
+        'manifest': state.get('manifest'),
         'manifest_done': bool(state.get('manifest_done')),
         'manifest_failed': state.get('manifest_failed'),
         'carry': carry,
@@ -1528,7 +1528,7 @@ def _finish(mem, state):
                           # this field cannot be compared with the next one).
                           'elapsed_ticks': max(0, int(mem.get('tick') or 0)
                                                - int(state.get('started_tick') or 0)),
-                          PostMonthStage.MANIFEST: bool(state.get('manifest_done')),
+                          'manifest': bool(state.get('manifest_done')),
                           'manifest_failed': state.get('manifest_failed'),
                           'carry': carry,
                           'remaining': list(state.get('tasks') or [])},
@@ -2122,7 +2122,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         # triangle read or SELECT locate.
         if selected in state.get('manifest_satisfied', ()):
             state.setdefault('markers', {})[selected] = {
-                'castle_candidate': (state.get(PostMonthStage.MANIFEST) or {}).get('castle'),
+                'castle_candidate': (state.get('manifest') or {}).get('castle'),
                 'source': 'hero_castle_manifest'}
             return _open_status(screen, state, frame)
         # The white selection triangle can be absent in one rendered frame.
@@ -2286,12 +2286,12 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             _stage(state, 'task_jump')
             return [pad('select')]
         if state.get('seeks', 0) >= MAX_SCAN:
-            if job.get('kind') == PostMonthStage.MANIFEST:
+            if job.get('kind') == 'manifest':
                 return _manifest_fail(mem, state, 'general_not_found')
             _task_complete(mem, state, result='general_not_found')
             return [pad('b')]
         state['seeks'] += 1
-        if job.get('kind') == PostMonthStage.MANIFEST and job['name'] not in names:
+        if job.get('kind') == 'manifest' and job['name'] not in names:
             # The hero is the first roster row.  A list opened at a later
             # scroll position must walk up to it; Down would move away.
             return [pad('up')]
@@ -2303,7 +2303,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         if screen.kind == 'world_map':
             return [pad('y')]
         if screen.kind != 'map':
-            if (job['kind'] in ('locate', PostMonthStage.MANIFEST, 'repair') and house.roster(screen)
+            if (job['kind'] in ('locate', 'manifest', 'repair') and house.roster(screen)
                     and screen.selected == name
                     and state['phase_reads'] in (4, 8)):
                 # A SELECT can be lost during the roster's closing animation.
@@ -2313,12 +2313,12 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             if state['phase_reads'] >= STATUS_RETRIES:
                 if job['kind'] == 'locate':
                     return _retry_location(mem, state, screen, 'select_jump_unconfirmed')
-                if job['kind'] == PostMonthStage.MANIFEST:
+                if job['kind'] == 'manifest':
                     return _manifest_fail(mem, state, 'select_jump_unconfirmed')
                 _task_complete(mem, state, result='jump_unconfirmed')
                 return [pad('b')]
             return []
-        if job['kind'] == PostMonthStage.MANIFEST:
+        if job['kind'] == 'manifest':
             _stage(state, 'locate_open')
             return [pad('a')]
         if job['kind'] == 'locate':
@@ -2446,17 +2446,17 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             # roster; press again only on a confirmed map, boundedly.
             return [pad('a')]
         if state['phase_reads'] >= STATUS_RETRIES:
-            if job.get('kind') == PostMonthStage.MANIFEST:
+            if job.get('kind') == 'manifest':
                 return _manifest_fail(mem, state, 'castle_menu_not_opened')
             return _retry_location(mem, state, screen, 'castle_menu_not_opened')
         return []
     if stage == PostMonthStage.LOCATE_INFO:
         job = state.get('job') or {}
-        if job.get('kind') == PostMonthStage.MANIFEST:
+        if job.get('kind') == 'manifest':
             if screen.kind == 'general_list':
                 _stage(state, PostMonthStage.MANIFEST_LIST)
                 return []
-            manifest = state.get(PostMonthStage.MANIFEST) or {}
+            manifest = state.get('manifest') or {}
             castle = map_registration._label(screen, mem.get('chapter'))
             if (castle is not None and manifest.get('castle')
                     and castle != manifest.get('castle')):
