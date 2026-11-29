@@ -38,6 +38,7 @@ FAULT_SAMPLES = 5
 
 KIND_BRAIN_ERROR = 'brain_error'
 KIND_YJUMP_STALL = 'y_jump_stall'
+KIND_PROGRESS_STALL = 'progress_stall'
 
 
 def exception_signature(exc, where='') -> str:

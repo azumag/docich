@@ -152,6 +152,8 @@ COMMENT_COOLDOWN_BY_KIND = {
     'battle_card_at_hp1': 900,
     'boss_entry_eggs_unused': 900,
     'blind_a_streak': 900,
+    # owner 2026-11-29 (#5884): 30分無進捗は同じ章で1時間に1件まで
+    'progress_stall': 3600,
 }
 MAX_ISSUES = 200
 DEFAULT_REPO = 'azumag/docich'
@@ -4769,6 +4771,18 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
     if type(chapter) is not int or not isinstance(month, str) or not month:
         return None
     identity = _identity(after, mem)
+    # owner 2026-11-29 (#5884): 画面停滞とは別に「進捗が進まない」30分を監視する。
+    # 実プレイ中だけ積算し、状態は runtime 配下の JSON に残すのでラン再起動を跨ぐ。
+    try:
+        from . import progress_stall
+        _key = progress_stall.sample(
+            runtime, mem, now=now,
+            playing=after.get('playing') is True,
+            gameplay_seen=after.get('gameplay_seen') is True)
+        if _key is not None:
+            progress_stall.report(runtime, mem, key=_key, now=now)
+    except Exception:
+        pass
     state = _read_state(runtime)
     if (not isinstance(state, dict) or state.get('schema') != SCHEMA
             or _identity_key(state.get('identity')) != _identity_key(identity)):
@@ -5379,9 +5393,11 @@ def render(record):
         body.append(f"- 出撃: 確定 {sorties.get('confirmed')} / 発射 {sorties.get('departures')} / order_start {sorties.get('order_start')} / order_launched {sorties.get('order_launched')}")
     body.append('')
     fault = record.get('fault') or {}
-    if kind in ('brain_error', 'y_jump_stall'):
+    if kind in ('brain_error', 'y_jump_stall', 'progress_stall'):
         body += [
-            ('### brain例外' if kind == 'brain_error' else '### 帰還Yジャンプの失敗'),
+            ('### brain例外' if kind == 'brain_error'
+             else '### 30分間の進捗なし' if kind == 'progress_stall'
+             else '### 帰還Yジャンプの失敗'),
             '',
             f"- 署名: {fault.get('signature') or '不明'}",
             f"- 再発: {fault.get('count')}回 / 初回 {_clock(fault.get('first_at'))}"
@@ -5722,8 +5738,10 @@ def render_comment(record):
             f"- incident_id: {BT}{record.get('incident_id')}{BT}",
         ])
     fault = record.get('fault') or {}
-    if record.get('kind') in ('brain_error', 'y_jump_stall'):
-        label = ('brain例外' if record.get('kind') == 'brain_error'
+    if record.get('kind') in ('brain_error', 'y_jump_stall', 'progress_stall'):
+        kind = record.get('kind')
+        label = ('brain例外' if kind == 'brain_error'
+                 else '30分間の進捗なし' if kind == 'progress_stall'
                  else '帰還Yジャンプ失敗')
         return '\n'.join([
             *_issue_markers(record),
@@ -5917,6 +5935,10 @@ def _issue_title(record):
     if kind == 'y_jump_stall':
         fault = record.get('fault') or {}
         return (f"[半熟英雄] 帰還Yジャンプ失敗が再発: ch{record.get('chapter')} "
+                f"{fault.get('signature') or '不明'}")[:100]
+    if kind == 'progress_stall':
+        fault = record.get('fault') or {}
+        return (f"[半熟英雄] 30分間 進捗なし: ch{record.get('chapter')} "
                 f"{fault.get('signature') or '不明'}")[:100]
     label = PRIMARY_LABELS.get(record.get('signature'), '原因未分類')
     return f"{TITLE_PREFIX}: ch{record.get('chapter')} {label}"[:100]
