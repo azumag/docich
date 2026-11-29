@@ -215,7 +215,7 @@ def test_three_pages_fill_the_ledger_and_log_full_drift():
         list_screen(stock_rows(range(14, 22)), True, False), mem, arrow_frame(True, False)) == [pad('b')]
     assert census_flow.resume_step(menu_screen(), mem) == [pad('b')]
     assert census_flow.resume_step(map_screen(), mem) is None
-    assert mem.get('card_census') is None
+    assert _flow(mem).get('card_census') is None
 
 
 def test_a_page_without_overlap_goes_back_up_then_single_steps():
@@ -226,7 +226,7 @@ def test_a_page_without_overlap_goes_back_up_then_single_steps():
     assert census_flow.resume_step(
         list_screen(stock_rows(range(9, 17)), True, True), mem,
         arrow_frame(True, True)) == [pad('up')]
-    assert mem['card_census']['mode'] == 'recover'
+    assert _flow(mem)['card_census']['mode'] == 'recover'
     assert any(r['decision'] == 'card_census_overlap_miss' for r in mem['_records'])
     # Still no overlap -> one more row up ...
     assert census_flow.resume_step(
@@ -236,8 +236,8 @@ def test_a_page_without_overlap_goes_back_up_then_single_steps():
     assert census_flow.resume_step(
         list_screen(stock_rows(range(7, 15)), True, True), mem,
         arrow_frame(True, True)) == [pad('down')]
-    assert mem['card_census']['mode'] is None
-    assert len(mem['card_census']['rows']) == 15
+    assert _flow(mem)['card_census']['mode'] is None
+    assert len(_flow(mem)['card_census']['rows']) == 15
 
 
 def test_the_same_page_twice_aborts_without_touching_the_ledger():
@@ -247,11 +247,11 @@ def test_the_same_page_twice_aborts_without_touching_the_ledger():
     actions = census_flow.resume_step(page, mem, arrow_frame(False, True))
     assert actions == [pad('b')]
     assert mem['card_stock'] == {'イッテツーン': 50}
-    assert mem['card_census']['stage'] == 'abort_close'
+    assert _flow(mem)['card_census']['stage'] == 'abort_close'
     abort = [r for r in mem['_records'] if r['decision'] == 'card_census_abort'][0]
     assert abort['observed_metric']['reason'] == 'same_page'
     assert abort['observed_metric']['pages']
-    assert mem['card_census_abort']['month'] == '9-2'
+    assert _flow(mem)['card_census_abort']['month'] == '9-2'
     assert booking.due(mem) is not None              # not consumed by an abort
     # The abort frame is closed with B, never left without input.
     assert census_flow.resume_step(page, mem, arrow_frame(False, True)) == [pad('b')]
@@ -261,7 +261,7 @@ def test_the_same_page_twice_aborts_without_touching_the_ledger():
 
 def test_the_forty_observation_limit_aborts():
     mem = started()
-    mem['card_census']['observations'] = census_flow.OBSERVATION_LIMIT
+    _flow(mem)['card_census']['observations'] = census_flow.OBSERVATION_LIMIT
     actions = census_flow.resume_step(menu_screen(), mem)
     assert actions == [pad('b')]
     abort = [r for r in mem['_records'] if r['decision'] == 'card_census_abort'][0]
@@ -276,8 +276,8 @@ def test_a_map_that_never_opens_the_menu_aborts():
     for _ in range(census_flow.MENU_OPEN_LIMIT):
         assert census_flow.resume_step(map_screen(), mem) == [pad('x')]
     assert census_flow.resume_step(map_screen(), mem) is None
-    assert mem.get('card_census') is None
-    assert mem['card_census_abort']['reason'] == 'menu_not_opened'
+    assert _flow(mem).get('card_census') is None
+    assert _flow(mem)['card_census_abort']['reason'] == 'menu_not_opened'
 
 
 def test_three_unreadable_screens_abort():
@@ -286,7 +286,7 @@ def test_three_unreadable_screens_abort():
     assert census_flow.resume_step(unreadable, mem, arrow_frame(False, False)) == []
     assert census_flow.resume_step(unreadable, mem, arrow_frame(False, False)) == []
     assert census_flow.resume_step(unreadable, mem, arrow_frame(False, False)) == [pad('b')]
-    assert mem['card_census_abort']['reason'] == 'unreadable'
+    assert _flow(mem)['card_census_abort']['reason'] == 'unreadable'
 
 
 def test_an_in_flight_procedure_keeps_the_read_for_the_next_free_map():
@@ -352,9 +352,10 @@ def test_an_exit_or_a_month_sub_still_blocks_the_read():
            'shop': {'key': '9-1', 'closed': True}}
     booking.book(mem, 'ledger_migration', month='9-1')
     for key in ('month_exit', 'month_sub'):
-        mem[key] = {'kind': 'recruit'} if key == 'month_sub' else True
+        target = _flow(mem) if key == 'month_sub' else mem
+        target[key] = {'kind': 'recruit'} if key == 'month_sub' else True
         assert census_flow.start_step(map_screen(), mem) is None
-        mem.pop(key)
+        target.pop(key)
     assert census_flow.start_step(map_screen(), mem) == [pad('x')]
 
 
@@ -368,8 +369,8 @@ def test_two_consecutive_aborts_disable_the_chapter():
     page = list_screen(stock_rows(range(0, 8)), False, True)
     census_flow.resume_step(page, mem, arrow_frame(False, True))
     census_flow.resume_step(page, mem, arrow_frame(False, True))
-    assert mem['card_census_disabled'] == {'chapter': 9, 'reason': 'same_page', 'streak': 2}
-    mem.pop('card_census', None)
+    assert _flow(mem)['card_census_disabled'] == {'chapter': 9, 'reason': 'same_page', 'streak': 2}
+    _flow(mem).pop('card_census', None)
     assert census_flow.start_step(map_screen(), mem) is None
 
 
@@ -430,7 +431,7 @@ def test_a_drifted_full_read_clears_its_own_reservation():
     assert census_flow.start_step(map_screen(), mem) == [pad('x')]
     page = list_screen(stock_rows(range(0, 8)), False, False)
     assert census_flow.resume_step(page, mem, arrow_frame(False, False)) == [pad('b')]
-    assert mem.get('card_census_due') is None
+    assert _flow(mem).get('card_census_due') is None
     drift = [r for r in mem['_records'] if r['decision'] == 'ledger_drift']
     assert drift and all(r['observed_metric']['basis'] == 'full' for r in drift)
 
@@ -441,7 +442,7 @@ def test_a_new_chapter_clears_the_ledger_and_books_the_read():
     _enter_chapter(mem, 2, reason='unit test')
     assert mem['chapter'] == 2
     assert 'card_stock' not in mem
-    assert mem['card_census_due']['reason'] == 'chapter_start'
+    assert _flow(mem)['card_census_due']['reason'] == 'chapter_start'
 
 
 def test_a_holding_limit_refusal_marks_the_kind_full_and_books_the_read():
@@ -453,21 +454,21 @@ def test_a_holding_limit_refusal_marks_the_kind_full_and_books_the_read():
     # 2026-11-29: full until a read says otherwise, so the next visit cannot
     # repeat the same small-lot refusal; the read overwrites it.
     assert mem['card_stock']['イッテツーン'] == 99
-    assert mem['card_census_due']['reason'] == 'holding_limit_refusal'
+    assert _flow(mem)['card_census_due']['reason'] == 'holding_limit_refusal'
 
 
 def test_a_ledger_drift_books_the_read():
     mem = {'chapter': 9, 'month': '9-1', 'card_stock': {'ブラッキー': 99}}
     _observe_card_stock(mem, inventory([('ブラッキー', 5)], more_above=None, more_below=None))
     assert mem['card_stock']['ブラッキー'] == 5
-    assert mem['card_census_due']['reason'] == 'ledger_drift'
+    assert _flow(mem)['card_census_due']['reason'] == 'ledger_drift'
 
 
 def test_the_reservation_records_its_first_month_and_survives_rebooking():
     mem = {'month': '9-1'}
     booking.book(mem, 'chapter_start', month='9-1')
     booking.book(mem, 'ledger_drift', month='9-4')
-    due = mem['card_census_due']
+    due = _flow(mem)['card_census_due']
     assert due['month'] == '9-1'
     assert due['reason'] == 'ledger_drift'
     assert due['reasons'] == ['chapter_start', 'ledger_drift']
@@ -493,7 +494,7 @@ def test_the_first_observation_books_one_ledger_migration_and_keeps_the_stock():
            'card_stock': {'イッテツーン': 42, 'エンジェリン': 0}}
     state = {'step': 0, 'phase': 'field', 'policy': mem, 'hanjuku': IDENTITY}
     _, out = decide(frame, state, run_identity=IDENTITY)
-    due = out['policy']['card_census_due']
+    due = _flow(out['policy'])['card_census_due']
     assert due['reason'] == 'ledger_migration'
     assert due['reasons'] == ['ledger_migration']
     assert out['policy']['card_ledger_v'] == booking.CARD_LEDGER_VERSION
@@ -503,7 +504,7 @@ def test_the_first_observation_books_one_ledger_migration_and_keeps_the_stock():
     state2 = {'step': 1, 'phase': 'field', 'policy': out['policy'],
               'hanjuku': IDENTITY}
     _, out2 = decide(frame, state2, run_identity=IDENTITY)
-    again = out2['policy']['card_census_due']
+    again = _flow(out2['policy'])['card_census_due']
     assert again['reasons'] == ['ledger_migration']
     assert again['tick'] == due['tick']
 
@@ -516,7 +517,7 @@ def test_a_changed_runtime_generation_clears_the_ledger_and_books():
     state = {'step': 0, 'phase': 'field', 'policy': mem, 'hanjuku': IDENTITY}
     actions, out = decide(frame, state, run_identity=IDENTITY)
     assert 'card_stock' not in out['policy']
-    assert out['policy']['card_census_due']['reason'] == 'runtime_generation'
+    assert _flow(out['policy'])['card_census_due']['reason'] == 'runtime_generation'
 
 
 def test_the_title_return_after_gameplay_clears_the_ledger():
@@ -527,7 +528,7 @@ def test_the_title_return_after_gameplay_clears_the_ledger():
     state = {'step': 0, 'phase': 'field', 'policy': mem, 'hanjuku': IDENTITY}
     actions, out = decide(frame, state, run_identity=IDENTITY)
     assert 'card_stock' not in out['policy']
-    assert out['policy']['card_census_due']['reason'] == 'game_over'
+    assert _flow(out['policy'])['card_census_due']['reason'] == 'game_over'
 
 
 def test_a_missing_or_overdue_reservation_does_not_start_an_old_month():
@@ -577,7 +578,7 @@ def census_started(monkeypatch, mem=None):
     mem = fields() if mem is None else mem
     actions, out = decided(monkeypatch, map_screen(), mem)
     assert actions == [pad('x')]
-    assert out['policy']['card_census']['stage'] == 'menu'
+    assert _flow(out['policy'])['card_census']['stage'] == 'menu'
     return out['policy']
 
 
@@ -597,7 +598,7 @@ def test_the_census_menu_owns_the_generals_help_line(monkeypatch):
     actions, out = decided(monkeypatch, screen, policy)
     assert actions == [pad('down')]
     assert not any(r.get('decision') == 'close_panel' for r in out['_records'])
-    assert out['policy']['card_census']['menu'] == 1
+    assert _flow(out['policy'])['card_census']['menu'] == 1
 
 
 def test_the_generals_help_line_without_a_census_is_still_closed_with_b(monkeypatch):
@@ -628,7 +629,7 @@ def test_a_parked_boss_escape_does_not_close_the_census_menu(monkeypatch):
     # しろ has no all-generals help line, so this frame isolates the escape.
     screen = menu_screen(selected='しろ')
     control = copy.deepcopy(policy)
-    control.pop('card_census', None)
+    _flow(control).pop('card_census', None)
     control_actions, control_out = decided(monkeypatch, screen, control)
     assert control_actions == [pad('b')]
     assert control_out['policy']['world_map_due'] is True
@@ -642,7 +643,7 @@ def test_two_pre_list_interrupted_aborts_do_not_disable_the_chapter(monkeypatch)
     policy = census_started(monkeypatch)
     out = interrupted(monkeypatch, policy)
     policy = out['policy']
-    assert policy['card_census_abort']['reason'] == 'interrupted'
+    assert _flow(policy)['card_census_abort']['reason'] == 'interrupted'
     assert 'card_census' not in policy
     assert 'card_census_abort_prev' not in policy
     assert 'card_census_disabled' not in policy
@@ -661,9 +662,9 @@ def test_two_aborts_after_entering_the_list_still_disable_the_chapter(monkeypatc
     policy = census_started(monkeypatch)
     actions, out = decided(monkeypatch, menu_screen(), policy, step=2)
     assert actions == [pad('a')]
-    assert out['policy']['card_census']['stage'] == 'open_list'
+    assert _flow(out['policy'])['card_census']['stage'] == 'open_list'
     out = interrupted(monkeypatch, out['policy'], step=10)
-    assert out['policy']['card_census_abort_prev']['streak'] == 1
+    assert _flow(out['policy'])['card_census_abort_prev']['streak'] == 1
 
     policy = out['policy']
     policy['month'] = '9-3'
@@ -673,7 +674,7 @@ def test_two_aborts_after_entering_the_list_still_disable_the_chapter(monkeypatc
     actions, out = decided(monkeypatch, menu_screen(), out['policy'], step=21)
     assert actions == [pad('a')]
     out = interrupted(monkeypatch, out['policy'], step=30)
-    assert out['policy']['card_census_disabled']['chapter'] == 9
+    assert _flow(out['policy'])['card_census_disabled']['chapter'] == 9
 
 
 def test_a_version_2_policy_clears_the_broken_disable_once():
@@ -694,14 +695,14 @@ def test_a_version_2_policy_clears_the_broken_disable_once():
     assert 'card_census_abort_prev' not in policy
     assert policy['card_stock'] == {'イッテツーン': 42}
     # Only the broken counters migrate: the same-month no-retry stays.
-    assert policy['card_census_abort']['month'] == '9-2'
-    due = policy['card_census_due']
+    assert _flow(policy)['card_census_abort']['month'] == '9-2'
+    due = _flow(policy)['card_census_due']
     assert due['reason'] == 'ledger_migration'
     assert due['reasons'] == ['ledger_migration']
 
     state2 = {'step': 1, 'phase': 'field', 'policy': policy, 'hanjuku': IDENTITY}
     _, out2 = decide(frame, state2, run_identity=IDENTITY)
-    assert out2['policy']['card_census_due']['tick'] == due['tick']
+    assert _flow(out2['policy'])['card_census_due']['tick'] == due['tick']
     assert 'card_census_disabled' not in out2['policy']
 
 
@@ -717,7 +718,7 @@ def test_a_disabled_policy_without_a_ledger_also_gets_the_one_retry():
     policy = out['policy']
     assert 'card_census_disabled' not in policy
     assert 'card_stock' not in policy
-    assert policy['card_census_due']['reason'] == 'ledger_migration'
+    assert _flow(policy)['card_census_due']['reason'] == 'ledger_migration'
 
 
 def test_title_or_intro_darkness_leaves_the_ledger_alone(monkeypatch):
@@ -726,7 +727,7 @@ def test_title_or_intro_darkness_leaves_the_ledger_alone(monkeypatch):
     clear = Screen(lines=[], hand=None, text='', kind='unknown')
     _, out = decided(monkeypatch, clear, mem, phase='title_or_intro', previous='field')
     assert out['policy']['card_stock'] == {'イッテツーン': 42}
-    assert out['policy']['card_census_due']['reason'] == 'chapter_start'
+    assert _flow(out['policy'])['card_census_due']['reason'] == 'chapter_start'
     assert out['policy']['title_episode'] is True
 
 
@@ -738,7 +739,7 @@ def test_a_strict_title_after_a_dark_fade_clears_and_books_game_over(monkeypatch
     _, out2 = decided(monkeypatch, clear, out['policy'],
                       phase='title', previous='title_or_intro')
     assert 'card_stock' not in out2['policy']
-    assert out2['policy']['card_census_due']['reason'] == 'game_over'
+    assert _flow(out2['policy'])['card_census_due']['reason'] == 'game_over'
     assert out2['policy']['title_episode'] is True
 
 
@@ -760,7 +761,7 @@ def test_a_save_load_is_the_second_game_over_signal():
     assert 'resume_from_save' in decisions
     assert 'card_stock' not in out['policy']
     assert 'card_census' not in out['policy']
-    assert out['policy']['card_census_due']['reason'] == 'game_over'
+    assert _flow(out['policy'])['card_census_due']['reason'] == 'game_over'
 
 
 def test_an_unknown_priority_kind_books_the_full_read():
@@ -777,22 +778,22 @@ def test_a_chapter_disabled_read_is_rearmed_once_per_month():
                                     'streak': 2}}
     booking.demand(mem, 'unknown_priority_stock')
     assert 'card_census_disabled' not in mem
-    assert mem['card_census_rearm'] == '9-2'
+    assert _flow(mem)['card_census_rearm'] == '9-2'
     assert booking.due(mem)['reason'] == 'unknown_priority_stock'
     rearm = [r for r in mem['_records'] if r['decision'] == 'card_census_rearmed']
     assert len(rearm) == 1 and rearm[0]['observed_metric']['reason'] == 'unknown_priority_stock'
     # The same month still refuses a second re-arm (the read's own bounds and
     # the same-month no-retry stay in charge).
-    mem['card_census_disabled'] = {'chapter': 9, 'reason': 'observation_limit', 'streak': 2}
+    _flow(mem)['card_census_disabled'] = {'chapter': 9, 'reason': 'observation_limit', 'streak': 2}
     booking.demand(mem, 'unknown_priority_stock')
-    assert mem['card_census_disabled']['reason'] == 'observation_limit'
+    assert _flow(mem)['card_census_disabled']['reason'] == 'observation_limit'
     assert len([r for r in mem['_records']
                 if r['decision'] == 'card_census_rearmed']) == 1
     # The next measured month may re-arm once again.
     mem['month'] = '9-3'
     booking.demand(mem, 'unknown_priority_stock')
     assert 'card_census_disabled' not in mem
-    assert mem['card_census_rearm'] == '9-3'
+    assert _flow(mem)['card_census_rearm'] == '9-3'
 
 
 def test_a_cancelled_sortie_books_a_read_for_its_priority_cards():
@@ -802,3 +803,5 @@ def test_a_cancelled_sortie_books_a_read_for_its_priority_cards():
     assert bargains.forget_picked(mem) == 1
     assert 'イッテツーン' not in mem['card_stock']
     assert booking.due(mem)['reason'] == 'forget_picked'
+
+from docich.hanjuku.state.regions import flow as _flow

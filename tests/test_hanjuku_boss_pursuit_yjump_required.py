@@ -60,7 +60,7 @@ def test_the_select_jump_drops_the_stale_camera_and_receipt(monkeypatch):
     assert bp.PURSUIT_STEP not in (mem.get('y_jumped') or {})
     assert bp.PURSUIT_STEP not in (mem.get('y_jumped_res') or {})
     assert 'y_jump_return' not in mem
-    assert mem['boss_pursuit']['phase'] == 'field_open'
+    assert _flow(mem)['boss_pursuit']['phase'] == 'field_open'
 
 
 def test_without_a_receipt_the_dest_phase_starts_its_own_y_jump(monkeypatch):
@@ -91,4 +91,6 @@ def test_a_fresh_receipt_still_confirms_immediately(monkeypatch):
     mem = memory(boss_pursuit={'general': 'ミント', 'step': 'A', 'phase': 'dest',
                                'reads': 10, 'seeks': 0, 'x_retries': 0})
     assert bp.step(picker(), mem, FakeFrame()) == [bp.pad('a')]
-    assert mem['boss_pursuit']['outcome'] == 'redirected'
+    assert _flow(mem)['boss_pursuit']['outcome'] == 'redirected'
+
+from docich.hanjuku.state.regions import flow as _flow

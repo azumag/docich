@@ -150,7 +150,7 @@ def test_settled_egg_deferral_releases_the_held_castle():
     assert shop['recruit'] == 'deferred_egg'
     assert 'cards_held' not in shop
     assert shop['chikujou'] == 'opened'
-    assert mem['month_sub']['kind'] == 'chikujou'
+    assert _flow(mem)['month_sub']['kind'] == 'chikujou'
     assert actions == [p.pad('a')]
     decisions = [r.get('decision') for r in mem['_records']]
     assert 'month_cards_held_for_recruit' in decisions
@@ -241,3 +241,5 @@ def test_castle_status_page_is_not_a_country_page1_source():
     assert not mem.get('country_general_count')
     assert not mem.get('country_soldier_count')
     assert not mem.get('country_income')
+
+from docich.hanjuku.state.regions import flow as _flow

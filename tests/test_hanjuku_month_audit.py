@@ -1951,7 +1951,7 @@ def test_chikujou_terminal_decline_reads_live_sub_rows_tried(runtime_dir):
     home = chart.home_castle(10)
     other = next(c for c in chart.CASTLE_NAMES[10] if c != home)
     mem['shop']['chikujou'] = 'check'
-    mem['month_sub'] = {'kind': 'chikujou', 'key': '1-1',
+    _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '1-1',
                         'rows_tried': [home, other], 'presses': 4}
     audit.observe(runtime_dir, audit.capture(value), value,
                   [{'decision': 'chikujou_declined',
@@ -1965,7 +1965,7 @@ def test_chikujou_terminal_decline_still_reports_untried_candidate(runtime_dir):
     mem = value['policy']
     home = chart.home_castle(10)
     mem['shop']['chikujou'] = 'check'
-    mem['month_sub'] = {'kind': 'chikujou', 'key': '1-1',
+    _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '1-1',
                         'rows_tried': [home], 'presses': 2}
     audit.observe(runtime_dir, audit.capture(value), value,
                   [{'decision': 'chikujou_declined',
@@ -1979,7 +1979,7 @@ def test_chikujou_terminal_decline_still_reports_untried_candidate(runtime_dir):
 def test_chikujou_terminal_decline_ignores_other_month_sub(runtime_dir):
     value = _chikujou_state()
     mem = value['policy']
-    mem['month_sub'] = {'kind': 'chikujou', 'key': '1-0',
+    _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '1-0',
                         'rows_tried': [chart.home_castle(10)]}
     audit.observe(runtime_dir, audit.capture(value), value,
                   [{'decision': 'chikujou_declined',
@@ -3607,3 +3607,5 @@ def test_blind_a_held_frames_do_not_bridge_the_gap(runtime_dir):
         audit.observe(runtime_dir, audit.capture(value), value, [],
                       now=at, actions=actions)
     assert _blind_kinds(runtime_dir) == []
+
+from docich.hanjuku.state.regions import flow as _flow

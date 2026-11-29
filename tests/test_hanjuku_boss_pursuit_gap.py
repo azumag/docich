@@ -41,15 +41,15 @@ def test_two_pursuit_starts_inside_the_gap_are_refused(monkeypatch):
     arm(monkeypatch)
     mem = memory()
     assert bp.step(map_screen(), mem, None) == []
-    assert mem['boss_pursuit']['general'] == 'ミント'
-    assert mem['boss_pursuit_start_tick'] == 10000
+    assert _flow(mem)['boss_pursuit']['general'] == 'ミント'
+    assert _flow(mem)['boss_pursuit_start_tick'] == 10000
 
     # A probe that closed on the map must not start the next one immediately.
     bp._drop_probe(mem)
     mem['tick'] = 10000 + bp.PURSUIT_START_GAP - 1
     assert bp.step(map_screen(), mem, None) is None
     assert 'boss_pursuit' not in mem
-    assert mem['boss_pursuit_start_tick'] == 10000
+    assert _flow(mem)['boss_pursuit_start_tick'] == 10000
 
 
 def test_the_next_start_is_allowed_once_the_gap_elapsed(monkeypatch):
@@ -62,7 +62,7 @@ def test_the_next_start_is_allowed_once_the_gap_elapsed(monkeypatch):
     queued = [r for r in mem.get('_records', [])
               if r['decision'] == 'boss_pursuit_queued']
     assert queued[-1]['observed_metric']['since_last_start'] == bp.PURSUIT_START_GAP
-    assert mem['boss_pursuit_start_tick'] == 10000 + bp.PURSUIT_START_GAP
+    assert _flow(mem)['boss_pursuit_start_tick'] == 10000 + bp.PURSUIT_START_GAP
 
 
 def test_a_hot_loaded_memory_without_the_clock_starts_normally(monkeypatch):
@@ -71,9 +71,11 @@ def test_a_hot_loaded_memory_without_the_clock_starts_normally(monkeypatch):
     arm(monkeypatch)
     mem = memory()
     assert bp.step(map_screen(), mem, None) == []
-    mem.pop('boss_pursuit_start_tick')
+    _flow(mem).pop('boss_pursuit_start_tick')
     bp._drop_probe(mem)
     mem['tick'] = 10030
-    mem['boss_pursuit_start_tick'] = 'stale'
+    _flow(mem)['boss_pursuit_start_tick'] = 'stale'
     assert bp.step(map_screen(), mem, None) == []
-    assert mem['boss_pursuit_start_tick'] == 10030
+    assert _flow(mem)['boss_pursuit_start_tick'] == 10030
+
+from docich.hanjuku.state.regions import flow as _flow

@@ -706,7 +706,7 @@ def _y_jump_step(mem, frame):
     if (not jump.get('moves') and jump.get('step') == 'PURSUIT'
             and 'origin_cursor' not in jump):
         jump['origin_cursor'] = [round(cursor[0], 1), round(cursor[1], 1)]
-        probe = mem.get('boss_pursuit')
+        probe = _flow(mem).get('boss_pursuit')
         if isinstance(probe, dict) and 'origin_cursor' not in probe:
             probe['origin_cursor'] = list(jump['origin_cursor'])
     goal_cell = _jump_goal_cell(mem, jump, chapter)

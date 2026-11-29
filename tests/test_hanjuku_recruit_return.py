@@ -103,7 +103,7 @@ def test_json_roundtrip_keeps_finite_budget_and_no_blind_orchestrator_fallback()
         actions, state = decide(f, json.loads(json.dumps(state)))
         assert actions == []
         assert not any(r['decision'] == 'no_input_fallback' for r in state['_records'])
-    assert state['policy']['month_sub']['return_observations'] == RECRUIT_RETURN_LIMIT
+    assert _flow(state['policy'])['month_sub']['return_observations'] == RECRUIT_RETURN_LIMIT
 
 
 def test_real_quiet_return_settles_receipt_before_pending_merchant_navigation():
@@ -165,3 +165,5 @@ def test_own_recruit_roster_is_not_a_foreign_purchase():
     for text, kind in [('どの しょうぐんを かいこに?', 'shop_list')]:
         s = Screen([], None, text, kind=kind)
         assert recruit_input_guard(s, m) is None, (kind, text)
+
+from docich.hanjuku.state.regions import flow as _flow

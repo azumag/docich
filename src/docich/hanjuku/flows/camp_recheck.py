@@ -6,7 +6,7 @@ No game/provider I/O lives here. Only the existing recall sender owns dispatch.
 from ..os_layer import roster as roster_receipts
 from ...hanjuku_egg_stock import observed_uses
 from ..state import egg_memory
-from ..state.regions import flow as _flow, journal as _journal, plan as _plan_region
+from ..state.regions import flow as _flow, journal as _journal, plan as _plan_region, owned_value
 
 RETRY_TICKS = 30
 ATTEMPT_LIMIT = 3
@@ -816,7 +816,7 @@ def interrupt(screen, mem):
         return True
     state = _flow(mem).get('recall') or {}
     if (state.get('retreat_recheck') or state.get('anonymous_recheck')) and (
-            mem.get('battle') or mem.get('month_sub') or not owns_dialog(screen, mem)):
+            mem.get('battle') or _flow(mem).get('month_sub') or not owns_dialog(screen, mem)):
         general, tick = state.get('general'), mem.get('tick')
         row = _scope(mem).get(general) if isinstance(general, str) else None
         if (isinstance(row, dict) and type(tick) is int
@@ -866,7 +866,7 @@ def recall_ready(mem, frame):
     # The same condition that starts a named search in ``_step_flow``: a row it
     # would not start must not hold a survey back.
     if not any(_flow(mem).get(key) for key in PROBE_FLOW_KEYS) and not any(
-            mem.get(key) for key in PROBE_BUSY_KEYS) and not _plan_region(mem).get('attack') and any(
+            owned_value(mem, key) for key in PROBE_BUSY_KEYS) and not _plan_region(mem).get('attack') and any(
             row['attempts'] < ATTEMPT_LIMIT and mem['tick'] >= row['retry_after']
             and _arrival_request(mem, name, row) is None for name, row in queue.items()):
         return True
@@ -974,7 +974,7 @@ def _step_flow(screen, mem, frame, existing):
         # on every map frame, so boss_pursuit never owned the field).
         return None
     if (not state and screen.kind == 'map' and frame is not None
-            and not any(mem.get(key) for key in ('battle', 'month_sub', 'house', 'y_jump'))
+            and not any(owned_value(mem, key) for key in ('battle', 'month_sub', 'house', 'y_jump'))
             and not _plan_region(mem).get('attack')
             and not _flow(mem).get('sortie_attempt')):
         arrival_actor = next((name for name, row in queue.items()
@@ -1147,7 +1147,7 @@ def camp_hp_probe_step(screen, mem, frame):
     if probe is None:
         if (_flow(mem).get('recall') or screen.kind != 'map' or frame is None
             or _plan_region(mem).get('attack')
-            or any(mem.get(k) for k in PROBE_BUSY_KEYS) or any(_flow(mem).get(k) for k in PROBE_FLOW_KEYS)):
+            or any(owned_value(mem, k) for k in PROBE_BUSY_KEYS) or any(_flow(mem).get(k) for k in PROBE_FLOW_KEYS)):
             return None
         if _flow(mem).get('recall_skip') or _flow(mem).get('recall_skip_target'):
             return None  # the flow is deliberately holding this camp in backoff; never enter it
@@ -1167,7 +1167,7 @@ def camp_hp_probe_step(screen, mem, frame):
         return [pad('a')]
     # Yield mid-probe as well: a recall or a due retreat recheck that appears now takes the frame.
     if (_flow(mem).get('recall') or _recheck_due(mem) or _plan_region(mem).get('attack')
-            or any(mem.get(k) for k in PROBE_BUSY_KEYS)
+            or any(owned_value(mem, k) for k in PROBE_BUSY_KEYS)
             or any(_flow(mem).get(k) for k in PROBE_FLOW_KEYS)):
         return _probe_abort(mem)
     probe['steps'] = probe.get('steps', 0) + 1

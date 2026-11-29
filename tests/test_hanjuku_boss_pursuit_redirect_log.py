@@ -43,7 +43,7 @@ def test_a_southern_reading_still_redirects_and_logs_the_distance(monkeypatch):
     arm(monkeypatch)
     mem = memory((778, 637), read_tick=4990)
     assert bp.step(picker(), mem, FakeFrame()) == [bp.pad('a')]
-    assert mem['boss_pursuit']['outcome'] == 'redirected'
+    assert _flow(mem)['boss_pursuit']['outcome'] == 'redirected'
     metric = redirected(mem)[0]['observed_metric']
     assert metric['boss_cell'] == [778, 637]
     assert metric['boss_cell_age'] == 10
@@ -58,10 +58,10 @@ def test_the_unit_cell_is_read_when_the_picker_first_opens(monkeypatch):
     import docich.hanjuku.os_layer.navigation as nav
     monkeypatch.setattr(nav, '_start_y_jump', lambda *a, **k: ['jump'])
     assert bp.step(picker((570, 215)), mem, FakeFrame()) == ['jump']
-    assert mem['boss_pursuit']['unit_cell'] == [570, 215]
+    assert _flow(mem)['boss_pursuit']['unit_cell'] == [570, 215]
     # a later view of the picker (after the jump) must not overwrite it
     bp.step(picker((700, 300)), mem, FakeFrame())
-    assert mem['boss_pursuit']['unit_cell'] == [570, 215]
+    assert _flow(mem)['boss_pursuit']['unit_cell'] == [570, 215]
 
 
 def test_a_missing_reading_still_logs_the_target(monkeypatch):
@@ -87,3 +87,5 @@ def test_the_pursuit_reads_the_skull_on_its_own_y_view(monkeypatch):
     on_world_map = SimpleNamespace(kind='world_map', hand=None, selected=None, text='')
     assert bp.step(on_world_map, mem, frame) == ['jump-step']
     assert seen == [frame]
+
+from docich.hanjuku.state.regions import flow as _flow

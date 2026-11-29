@@ -126,8 +126,8 @@ def test_goninja_floor_overrides_monthly_acceptance_owner(background, owner, gol
     assert not any(row['decision'] == 'month_sub_step' for row in state['_records'])
     # The event answer cannot declare recruitment or monthly exit complete.
     if owner == 'recruit':
-        assert state['policy']['month_sub']['presses'] == 0
-        assert not state['policy']['month_sub'].get('recruit_paid_gold')
+        assert _flow(state['policy'])['month_sub']['presses'] == 0
+        assert not _flow(state['policy'])['month_sub'].get('recruit_paid_gold')
     elif owner == 'month_exit':
         assert state['policy']['month_exit'] is True
 
@@ -173,7 +173,7 @@ def test_ordinary_recruitment_is_affordable_below_goninja_floor():
 def test_goninja_words_without_both_choices_keep_recruit_owner():
     actions, state = decide(offer(999, both_choices=False), owned_state('recruit'))
     assert actions == [policy.pad('a')]
-    assert state['policy']['month_sub']['presses'] == 1
+    assert _flow(state['policy'])['month_sub']['presses'] == 1
     assert not any('goninja' in row['strategy_variant'] for row in state['_records'])
 
 
@@ -267,7 +267,7 @@ def test_normal_amount_receipts_without_a_foreign_event_remain_valid(kind):
 
 def test_a_previously_observed_recruit_fee_survives_a_later_goninja_deduction():
     state = pending_payment('recruit')
-    sub = state['policy']['month_sub']
+    sub = _flow(state['policy'])['month_sub']
     sub.update(gold_before=1050, recruit_paid_gold=1000, paid_candidates=True,
                candidate_names=['ゼウス'])
     _, state = decide(offer(1000), state)
@@ -313,3 +313,5 @@ def test_current_lower_or_missing_funds_override_the_previous_rich_offer():
     actions, state = decide(offer(None, cursor='decline'), state)
     assert actions == [policy.pad('a')]
     assert state['_records'][-1]['strategy_variant'] == 'decline_goninja_unreadable'
+
+from docich.hanjuku.state.regions import flow as _flow

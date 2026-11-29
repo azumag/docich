@@ -21,7 +21,8 @@ from ..os_layer.commands import fort_list_batch, menu_to, pad
 from ..os_layer.navigation import Y_JUMP_OFFSET
 from ..os_layer.readers import (
     FORT_MENU_COMMANDS, _current, _options, fort_list_open, is_camp_menu, is_fort_menu)
-from ..state.regions import plan as _plan_region, world as _world
+from ..state.session_phases import BossPursuitPhase
+from ..state.regions import plan as _plan_region, world as _world, flow as _flow
 from . import house
 
 PURSUIT_READ_LIMIT = 90
@@ -115,7 +116,7 @@ def _drop_probe(mem):
     A remembered y_jump keeps the map flow steering a view nobody owns; a
     remembered y_jump_return / y_jumped record reads as a finished jump.
     """
-    mem.pop('boss_pursuit', None)
+    _flow(mem).pop('boss_pursuit', None)
     mem.pop('pursuit_lead', None)
     mem.pop('pursuit_aim', None)
     jump = mem.get('y_jump')
@@ -336,7 +337,7 @@ def wave_active(mem):
 
 def pursuit_suspended(mem):
     """The roster route failed twice; let the camp recall own the field."""
-    until = mem.get('boss_pursuit_suspended')
+    until = _flow(mem).get('boss_pursuit_suspended')
     return type(until) is int and int(mem.get('tick') or 0) < until
 
 
@@ -627,7 +628,7 @@ def _redirect_metric(mem, probe, marker):
 
 
 def _close(mem, probe, reason):
-    probe['phase'] = 'close'
+    probe['phase'] = BossPursuitPhase.CLOSE
     probe['outcome'] = reason
     entry = (mem.get(LIST_KEY) or {}).get(probe.get('general'))
     if entry is not None:
@@ -641,13 +642,13 @@ def _close(mem, probe, reason):
 def _note_failure(mem, probe, reason):
     if reason not in ROSTER_FAILURES:
         return
-    streak = int(mem.get('boss_pursuit_fail_streak') or 0) + 1
-    mem['boss_pursuit_fail_streak'] = streak
+    streak = int(_flow(mem).get('boss_pursuit_fail_streak') or 0) + 1
+    _flow(mem)['boss_pursuit_fail_streak'] = streak
     if streak < PURSUIT_FAIL_SUSPEND:
         return
     now = int(mem.get('tick') or 0)
-    mem['boss_pursuit_suspended'] = now + PURSUIT_SUSPEND_TICKS
-    mem['boss_pursuit_fail_streak'] = 0
+    _flow(mem)['boss_pursuit_suspended'] = now + PURSUIT_SUSPEND_TICKS
+    _flow(mem)['boss_pursuit_fail_streak'] = 0
     _record(mem, 'boss_pursuit_suspended', chart_step=probe.get('step'),
             general=probe.get('general'),
             observed_metric={'reason': reason, 'until': now + PURSUIT_SUSPEND_TICKS},
@@ -670,8 +671,8 @@ def step(screen, mem, frame):
     kind = screen.kind
     shop = mem.get('shop')
     from . import month as _month
-    busy = (mem.get('house') or mem.get('post_month_status')
-            or mem.get('month_sub') or mem.get('month_nav')
+    busy = (mem.get('house') or _flow(mem).get('post_month_status')
+            or _flow(mem).get('month_sub') or mem.get('month_nav')
             # Only a walk that can still press owns the screen: an exhausted
             # blind month walk once stayed in the policy for a whole chapter
             # and kept this pursuit off the field (see month.blind_nav_active).
@@ -679,7 +680,7 @@ def step(screen, mem, frame):
             # The shop dict survives month end with closed=True for purchase
             # reuse, so presence alone is not screen ownership.
             or (isinstance(shop, dict) and not shop.get('closed')))
-    probe = mem.get('boss_pursuit')
+    probe = _flow(mem).get('boss_pursuit')
     if isinstance(probe, dict):
         # A menu/battle/shop phase owns the screen now: wait it out without
         # spending the read budget, so the probe resumes on the map instead
@@ -720,7 +721,7 @@ def step(screen, mem, frame):
         if pick is None:
             return None
         now = int(mem.get('tick') or 0)
-        last = mem.get('boss_pursuit_start_tick')
+        last = _flow(mem).get('boss_pursuit_start_tick')
         if type(last) is int and 0 <= now - last < PURSUIT_START_GAP:
             # The owner is not this flow for the moment: the map belongs to
             # the camp recall and the sortie plan (see PURSUIT_START_GAP).
@@ -729,10 +730,10 @@ def step(screen, mem, frame):
         # A fresh pursuit gets a fresh jump budget; three spent jumps would
         # otherwise end every later pursuit in boss_jump_failed.
         (mem.get('y_jumps') or {}).pop(f'{PURSUIT_STEP}:target', None)
-        probe = mem['boss_pursuit'] = {
-            'general': general, 'step': entry.get('step'), 'phase': 'open',
+        probe = _flow(mem)['boss_pursuit'] = {
+            'general': general, 'step': entry.get('step'), 'phase': BossPursuitPhase.OPEN,
             'reads': 0, 'seeks': 0, 'x_retries': 0}
-        mem['boss_pursuit_start_tick'] = now
+        _flow(mem)['boss_pursuit_start_tick'] = now
         reading = mem.get('boss_cell') or {}
         probe['boss_cell0'] = {'cell': list(reading.get('cell') or ()),
                                'tick': reading.get('tick')}
@@ -746,10 +747,10 @@ def step(screen, mem, frame):
     phase = probe['phase']
     if phase == 'open':
         if kind == 'map':
-            probe['phase'] = 'roster'
+            probe['phase'] = BossPursuitPhase.ROSTER
             return [pad('x')]
         if kind == 'main_menu':
-            probe['phase'] = 'roster'
+            probe['phase'] = BossPursuitPhase.ROSTER
         elif kind in ('general_list', 'castle_menu', 'castle_info', 'map_target', 'card_select'):
             return [pad('b')]
         else:
@@ -765,7 +766,7 @@ def step(screen, mem, frame):
         if kind == 'main_menu':
             move = menu_to(screen, 'しょうぐん')
             if move == 'here':
-                probe['phase'] = 'pick'
+                probe['phase'] = BossPursuitPhase.PICK
                 return [pad('a')]
             if move:
                 return [move]
@@ -776,7 +777,7 @@ def step(screen, mem, frame):
             # (live g1288 2026-11-20 13:0x, ギー/コリアンダー).
             general = probe.get('general')
             if general:
-                misses = mem.setdefault('boss_pursuit_misses', {})
+                misses = _flow(mem).setdefault('boss_pursuit_misses', {})
                 misses[general] = int(misses.get(general) or 0) + 1
                 if misses[general] >= BOSS_GENERAL_MISS_LIMIT:
                     (mem.get(LIST_KEY) or {}).pop(general, None)
@@ -785,7 +786,7 @@ def step(screen, mem, frame):
                             reason='将軍メニューに将軍が現れないためボス波の記録を終了する')
             return [pad('b')]
         if house.roster(screen):
-            probe['phase'] = 'pick'
+            probe['phase'] = BossPursuitPhase.PICK
         else:
             # A valid-looking global roster can still fail the wage/hand
             # checks for a frame or two; waiting forever inside the owner
@@ -857,7 +858,7 @@ def step(screen, mem, frame):
             (mem.get('y_jumped') or {}).pop(PURSUIT_STEP, None)
             (mem.get('y_jumped_res') or {}).pop(PURSUIT_STEP, None)
             mem.pop('y_jump_return', None)
-            probe['phase'] = 'field_open'
+            probe['phase'] = BossPursuitPhase.FIELD_OPEN
             return [pad('select')]
         return [move] if move else []
 
@@ -872,7 +873,7 @@ def step(screen, mem, frame):
             if (isinstance(cell, (list, tuple)) and len(cell) == 2
                     and all(type(v) is int for v in cell)):
                 probe['unit_world'] = list(cell)
-            probe['phase'] = 'unit_move'
+            probe['phase'] = BossPursuitPhase.UNIT_MOVE
             return [pad('a')]
         if kind == 'text':
             return [pad('b')] if house.roster(screen) is not None else None
@@ -887,14 +888,14 @@ def step(screen, mem, frame):
             if kind == 'map_target':
                 # The 砦's しゅつげき ended on the destination picker (a castle
                 # sortie's): the dest phase below takes it from here.
-                probe['phase'] = 'dest'
+                probe['phase'] = BossPursuitPhase.DEST
             else:
                 return _fort_step(screen, mem, probe)
     if probe['phase'] == 'unit_move':
         if is_camp_menu(screen):
             move = menu_to(screen, 'いどう')
             if move == 'here':
-                probe['phase'] = 'dest'
+                probe['phase'] = BossPursuitPhase.DEST
                 return [pad('a')]
             if move:
                 return [move]
@@ -1012,8 +1013,8 @@ def step(screen, mem, frame):
             if (mem.get('y_jumped') or {}).get(PURSUIT_STEP) == recall_castle:
                 (mem.get(LIST_KEY) or {}).pop(probe['general'], None)
                 mem.setdefault('boss_wave_evicted', {})[probe['general']] = probe.get('step')
-                mem['boss_pursuit_fail_streak'] = 0
-                mem['boss_pursuit_suspended'] = None
+                _flow(mem)['boss_pursuit_fail_streak'] = 0
+                _flow(mem)['boss_pursuit_suspended'] = None
                 mem.pop('pursuit_lead', None)
                 mem.pop('pursuit_aim', None)
                 _record(mem, 'boss_pursuit_unreachable_recall', chart_step=probe.get('step'),
@@ -1022,15 +1023,15 @@ def step(screen, mem, frame):
                                          'recall_castle': recall_castle,
                                          'target_cell': list(marker)},
                         reason='イデ！より手前の崖の向こう側で野営しているためボス追撃対象から外し、最寄りの自軍城へ帰還させる')
-                probe['phase'] = 'close'
+                probe['phase'] = BossPursuitPhase.CLOSE
                 probe['outcome'] = 'recalled'
                 return [pad('a')]
         elif _map._target_roof_under_marker(screen, mem, frame, pseudo):
             entry = (mem.get(LIST_KEY) or {}).get(probe['general'])
             if entry is not None:
                 entry['pursuit_tick'] = int(mem.get('tick') or 0)
-            mem['boss_pursuit_fail_streak'] = 0
-            mem['boss_pursuit_suspended'] = None
+            _flow(mem)['boss_pursuit_fail_streak'] = 0
+            _flow(mem)['boss_pursuit_suspended'] = None
             mem.pop('pursuit_lead', None)
             placed = mem.pop('pursuit_aim', None)
             metric = _redirect_metric(mem, probe, marker)
@@ -1048,7 +1049,7 @@ def step(screen, mem, frame):
                     general=probe['general'],
                     observed_metric=metric,
                     reason='将軍ジャンプした部隊のいどう先を、実測ボスセルへ合わせて確定する')
-            probe['phase'] = 'close'
+            probe['phase'] = BossPursuitPhase.CLOSE
             probe['outcome'] = 'redirected'
             return [pad('a')]
         from ..os_layer.navigation import _start_y_jump

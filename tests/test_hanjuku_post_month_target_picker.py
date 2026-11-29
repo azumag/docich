@@ -18,7 +18,7 @@ def _mem(stage):
     # Chapter 8: chapter 9's mechanical mode arms no monthly pass (v668).
     mem = {'chapter': 8, 'month': '16-9', 'tick': 27700, 'gold': 2600, '_records': []}
     post.arm(mem)
-    mem['post_month_status']['stage'] = stage
+    _flow(mem)['post_month_status']['stage'] = stage
     return mem
 
 
@@ -26,7 +26,7 @@ def _mem(stage):
 def test_scan_releases_the_target_picker(stage):
     mem = _mem(stage)
     assert post.step(Screen([], None, '', kind='map_target'), mem, None) is None
-    assert mem['post_month_status']['stage'] == stage   # the scan resumes on the next map
+    assert _flow(mem)['post_month_status']['stage'] == stage   # the scan resumes on the next map
 
 
 def test_repair_wait_keeps_the_picker_for_the_house_flow():
@@ -55,9 +55,11 @@ def test_manifest_wait_releases_foreign_screens(kind):
     """g1163 09:20: a 行商人 prompt was held 150 s by the waiting manifest stage."""
     mem = _mem('manifest')
     assert post.step(Screen([], None, '', kind=kind), mem, None) is None
-    assert mem['post_month_status']['stage'] == 'manifest'
+    assert _flow(mem)['post_month_status']['stage'] == 'manifest'
 
 
 def test_manifest_still_backs_out_of_a_stray_castle_menu():
     mem = _mem('manifest')
     assert post.step(Screen([], None, '', kind='castle_menu'), mem, None) == [post.pad('b')]
+
+from docich.hanjuku.state.regions import flow as _flow

@@ -250,7 +250,7 @@ def _egg_recovery_step(screen, mem, sub):
                 and not sub.get('full_quote_short')
                 and any(observed_uses((mem.get('egg_uses') or {}).get(n)) in (0, 1)
                         for n in _egg_recovery_targets(mem))):
-            sub.update(full_selected=False, full_quote_short=True, gold_before=gold, stage='choosing')
+            sub.update(full_selected=False, full_quote_short=True, gold_before=gold, stage=MonthSubStage.CHOOSING)
             _record(mem, 'egg_recover_partial_recheck', observed_metric={'gold': gold, 'full_cost': quoted_cost},
                     reason='全回復費は不足するが1個分の実費と修理予約を保持できるため、実一覧の残数0・少数の卵へ戻る')
             return [pad('b')]
@@ -271,7 +271,7 @@ def _egg_recovery_step(screen, mem, sub):
             return [pad('b')]
         move = menu_to(screen, 'うむッ!')
         if move == 'here':
-            sub.update(quoted_cost=quoted_cost, stage='recovering')
+            sub.update(quoted_cost=quoted_cost, stage=MonthSubStage.RECOVERING)
             from ..os_layer.roster import run_identity
             sub.update(confirm_identity=run_identity(mem.get('_run_identity')),
                        confirm_chapter=mem.get('chapter'),

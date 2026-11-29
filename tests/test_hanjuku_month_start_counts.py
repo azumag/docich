@@ -37,8 +37,8 @@ def test_month_start_inspects_counts_before_unopened_purchases(block):
     assert actions == [p.pad('a')]
     assert state['policy']['house']['level_only'] is True
     assert state['policy']['house']['month_scan'] is True
-    assert not state['policy'].get('month_sub')
-    assert not state['policy'].get('army_count_check')
+    assert not _flow(state['policy']).get('month_sub')
+    assert not _flow(state['policy']).get('army_count_check')
 
 
 def test_national_counts_replace_old_four_before_recruitment_planning():
@@ -105,7 +105,7 @@ def test_unread_information_row_starts_bounded_inspection_without_a_purchase(mon
     assert house.step(parse(menu), mem, menu) == []
     assert mem['house']['phase'] == 'month_open'
     assert mem['recruit_month_scan_attempts']['count'] == 1
-    assert not mem.get('month_sub')
+    assert not _flow(mem).get('month_sub')
 
 
 def test_a_paid_batch_cannot_bypass_an_unverified_monthly_general_count():
@@ -175,3 +175,5 @@ def test_country_count_rejects_foreign_stale_or_invalid_observations(bad):
     elif bad == 'future': row['tick'] = 501
     else: row['count'] = True
     assert roster.country_count(mem, 'generals') is None
+
+from docich.hanjuku.state.regions import flow as _flow

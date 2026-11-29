@@ -62,7 +62,7 @@ def new_month():
            'soldiers_seen': 39, 'soldiers_seen_key': '5-6'}
     actions, state = step({'policy': mem, 'screen_kind': 'unknown'}, month(on=None))
     assert actions == []  # the menu hand has not appeared yet
-    assert state['policy']['army_count_check']['stage'] == 'opening'
+    assert _flow(state['policy'])['army_count_check']['stage'] == 'opening'
     assert state['policy']['shop']['soldiers'] > 0
     return state
 
@@ -87,7 +87,7 @@ def test_monthly_roster_survey_waits_for_the_free_army_count_check():
     assert actions == [policy.pad('down')]  # しょうにん -> へいしほじゅう, not メインメニュー
     actions, state = step(state, month(on='へいしほじゅう'))
     assert actions == [policy.pad('a')]
-    assert state['policy']['army_count_check']['stage'] == 'requested'
+    assert _flow(state['policy'])['army_count_check']['stage'] == 'requested'
     assert 'house' not in state['policy']
     actions, state = step(state, count_intro(16))
     assert state['policy']['soldiers_seen'] == 16
@@ -101,7 +101,7 @@ def measured(count):
         _, state = step(state, frame)
     assert state['policy']['soldiers_seen'] == count
     # The inspection's own B closed the editor; the month menu is back.
-    state['policy']['army_count_check'].update(stage='closing', result='measured')
+    _flow(state['policy'])['army_count_check'].update(stage='closing', result='measured')
     return state
 
 
@@ -111,7 +111,7 @@ def test_short_army_refill_settles_before_the_survey_starts():
     state = measured(16)
     actions, state = step(state, month(on='へいしほじゅう'))
     assert actions == [policy.pad('a')]
-    assert state['policy']['army_count_check']['refill_requested'] is True
+    assert _flow(state['policy'])['army_count_check']['refill_requested'] is True
     actions, state = step(state, month(on='へいしほじゅう'))  # dialogue not drawn yet
     assert actions == [] and 'house' not in state['policy']
     shop = state['policy']['shop']
@@ -268,3 +268,5 @@ def test_month_plan_speaks_a_plan_and_an_unpaid_ending_is_never_a_purchase():
     quiet = {'decision': 'soldier_refill_outcome', 'resulting_event': 'insufficient_funds',
              'observed_metric': {'outcome': 'insufficient_funds', 'planned': 0}}
     assert commentary.compose(quiet)[1] is None
+
+from docich.hanjuku.state.regions import flow as _flow

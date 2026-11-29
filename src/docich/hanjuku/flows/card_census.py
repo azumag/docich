@@ -27,6 +27,8 @@ owner 2026-11-22 (S3)。``card_stock`` はフィールド在庫の台帳で、�
 """
 from __future__ import annotations
 
+from ..state.regions import flow as _flow, owned_value
+from ..state.session_phases import (CardCensusAwait, CardCensusMode, CardCensusStage)
 import time
 
 from ..decision_log import _record
@@ -64,16 +66,16 @@ BUSY_KEYS = (
 
 def _busy(mem):
     """Keys of procedures that are in flight right now."""
-    return [key for key in BUSY_KEYS if mem.get(key)]
+    return [key for key in BUSY_KEYS if owned_value(mem, key)]
 
 
 def _disabled(mem):
-    value = mem.get('card_census_disabled')
+    value = _flow(mem).get('card_census_disabled')
     return isinstance(value, dict) and value.get('chapter') == mem.get('chapter')
 
 
 def _aborted_this_month(mem):
-    value = mem.get('card_census_abort')
+    value = _flow(mem).get('card_census_abort')
     return (isinstance(value, dict) and value.get('month') == mem.get('month')
             and value.get('chapter') == mem.get('chapter'))
 
@@ -109,7 +111,7 @@ def _post_month_ready(mem):
     kept (chapter lifetime); only a chapter transition/restore drops ``shop``,
     and the new month menu then creates and closes one before any read.
     """
-    if mem.get('month_exit') or mem.get('month_sub'):
+    if mem.get('month_exit') or _flow(mem).get('month_sub'):
         return False
     shop = mem.get('shop')
     if not isinstance(shop, dict) or shop.get('closed') is not True:
@@ -131,18 +133,18 @@ def _rearm_overdue(mem, due):
         return False
     if not isinstance(due, dict) or due.get('overdue') is not True:
         return False
-    before = mem.get('card_census_rearm')
+    before = _flow(mem).get('card_census_rearm')
     booking.demand(mem, str(due.get('reason') or 'overdue_retry'))
-    if mem.get('card_census_rearm') == before:
+    if _flow(mem).get('card_census_rearm') == before:
         return False
-    mem['card_census_rearm_hold'] = mem.get('month')
+    _flow(mem)['card_census_rearm_hold'] = mem.get('month')
     return True
 
 
 def wait_step(screen, mem):
     """Record a wait when the reservation's fixed frame is busy. Never acts."""
     due = booking.due(mem)
-    if due is None or mem.get('card_census') or not mem.get('chapter'):
+    if due is None or _flow(mem).get('card_census') or not mem.get('chapter'):
         return
     _note_overdue(mem, due)
     if screen.kind != 'map' or not _post_month_ready(mem):
@@ -164,7 +166,7 @@ def wait_step(screen, mem):
 def start_step(screen, mem, frame=None):
     """Open the field list on the first idle map after the month's actions."""
     due = booking.due(mem)
-    if due is None or mem.get('card_census') or not mem.get('chapter'):
+    if due is None or _flow(mem).get('card_census') or not mem.get('chapter'):
         return None
     _note_overdue(mem, due)
     if screen.kind != 'map' or not _post_month_ready(mem):
@@ -174,14 +176,14 @@ def start_step(screen, mem, frame=None):
         return None
     if _aborted_this_month(mem):
         return None
-    if mem.get('card_census_rearm_hold') == mem.get('month'):
+    if _flow(mem).get('card_census_rearm_hold') == mem.get('month'):
         # The month that re-armed the reservation only clears the lock; the
         # read starts from the next month so this map is never taken over.
         return None
     if _busy(mem):
         return None
-    mem['card_census'] = {
-        'stage': 'menu', 'observations': 0,
+    _flow(mem)['card_census'] = {
+        'stage': CardCensusStage.MENU, 'observations': 0,
         'started_at': time.time(), 'pages': [], 'rows': [],
         'last_page': None, 'await': None, 'menu': 0, 'close': 0,
         'unreadable': 0, 'tops': 0, 'recover': 0, 'mode': None,
@@ -200,7 +202,7 @@ def resume_step(screen, mem, frame=None):
     Returns [] to hold the census's own frame (menu hand not drawn yet, page
     settling) without letting the generic no-input fallback take it.
     """
-    state = mem.get('card_census')
+    state = _flow(mem).get('card_census')
     if not isinstance(state, dict):
         return None
     if screen.kind not in FOREGROUND_KINDS:
@@ -214,7 +216,7 @@ def resume_step(screen, mem, frame=None):
     state['yields'] = 0
     if screen.kind == 'map':
         if state.get('stage') in ('close', 'abort_close'):
-            mem.pop('card_census', None)
+            _flow(mem).pop('card_census', None)
             return None
         if state.get('stage') == 'menu':
             # The X press is not confirmed yet. Count it: a map that never
@@ -239,7 +241,7 @@ def resume_step(screen, mem, frame=None):
 
 def field_card_list_step(screen, mem, frame=None):
     """The new kind's cleanup: B out when no census owns the screen."""
-    state = mem.get('card_census')
+    state = _flow(mem).get('card_census')
     if isinstance(state, dict):
         return resume_step(screen, mem, frame)
     _record(mem, 'close_panel', screen='field_card_list',
@@ -254,7 +256,7 @@ def _menu_step(screen, mem, state):
         return []
     move = menu_to(screen, 'きりふだ')
     if move == 'here':
-        state['stage'] = 'open_list'
+        state['stage'] = CardCensusStage.OPEN_LIST
         return [pad('a')]
     state['menu'] = int(state.get('menu') or 0) + 1
     if state['menu'] > MENU_PRESS_LIMIT:
@@ -315,37 +317,37 @@ def _list_step(screen, mem, state, frame):
             if state[key] > RECOVER_LIMIT:
                 return _abort(mem, state,
                               'top_unreachable' if key == 'tops' else 'overlap_unrecovered')
-            state['await'] = 'up'
+            state['await'] = CardCensusAwait.UP
             return [pad('up')]
         return []
     state['last_page'] = signature
     state['unreadable'] = 0
     # A list that opens mid-way can only prove a suffix; go to the top first.
     if not state['rows'] and page['more_above'] is True:
-        state['mode'] = 'top'
+        state['mode'] = CardCensusMode.TOP
         state['tops'] = int(state.get('tops') or 0) + 1
         if state['tops'] > RECOVER_LIMIT:
             return _abort(mem, state, 'top_unreachable')
-        state['await'] = 'up'
+        state['await'] = CardCensusAwait.UP
         return [pad('up')]
     if state.get('mode') == 'recover':
         if not _overlap(state['rows'], rows):
             state['recover'] = int(state.get('recover') or 0) + 1
             if state['recover'] > RECOVER_LIMIT:
                 return _abort(mem, state, 'overlap_unrecovered')
-            state['await'] = 'up'
+            state['await'] = CardCensusAwait.UP
             return [pad('up')]
         state['mode'] = None
         state['step'] = 1
     if state['rows']:
         if not _overlap(state['rows'], rows):
-            state['mode'] = 'recover'
+            state['mode'] = CardCensusMode.RECOVER
             state['recover'] = 0
             state['step'] = 1
             _record(mem, 'card_census_overlap_miss', observed_metric={
                 'page': signature, 'known': [row['card'] for row in state['rows']]},
                 reason='7行送った次のページが前のページと1行も重ならないため、送りすぎとみなして↑で戻す')
-            state['await'] = 'up'
+            state['await'] = CardCensusAwait.UP
             return [pad('up')]
         if not _merge(state['rows'], rows):
             return _abort(mem, state, 'page_changed')
@@ -356,7 +358,7 @@ def _list_step(screen, mem, state, frame):
         return _complete(mem, state)
     if page['more_below'] is True:
         step = int(state.get('step') or SCROLL_BATCH)
-        state['await'] = 'scroll'
+        state['await'] = CardCensusAwait.SCROLL
         return [pad('down') for _ in range(step)]
     return _unreadable(mem, state)
 
@@ -371,7 +373,7 @@ def _unreadable(mem, state):
 def _close_step(screen, mem, state):
     state['close'] = int(state.get('close') or 0) + 1
     if state['close'] > CLOSE_LIMIT:
-        mem.pop('card_census', None)
+        _flow(mem).pop('card_census', None)
         _record(mem, 'card_census_close_unverified', screen=screen.kind,
                 reason='きりふだ一覧を閉じるBを上限まで送ってもmapへ戻れないため、手順を終える')
         return []
@@ -391,8 +393,8 @@ def _complete(mem, state):
         'pages': len(state.get('pages') or []), 'dropped': dropped},
         reason='フィールドのきりふだ一覧を末尾まで読み、全所持で台帳を上書きした')
     booking.clear(mem)
-    mem.pop('card_census_abort_prev', None)
-    state['stage'] = 'close'
+    _flow(mem).pop('card_census_abort_prev', None)
+    state['stage'] = CardCensusStage.CLOSE
     state['close'] = 0
     state['rows'] = rows
     return [pad('b')]
@@ -403,7 +405,7 @@ def _abort(mem, state, reason, *, close=True):
         'reason': reason, 'pages': state.get('pages') or [],
         'observations': state.get('observations'), 'month': mem.get('month')},
         reason='全所持の読みを完了できないため中止し、台帳は変えずにmapへ戻る')
-    mem['card_census_abort'] = {'month': mem.get('month'), 'chapter': mem.get('chapter'),
+    _flow(mem)['card_census_abort'] = {'month': mem.get('month'), 'chapter': mem.get('chapter'),
                                 'reason': reason}
     # #4988: a read that never left the X menu (the hand was still walking to
     # きりふだ when a battle took the foreground) had no chance to enter the
@@ -412,21 +414,21 @@ def _abort(mem, state, reason, *, close=True):
     # all-generals B closing the menu. The same-month no-retry marker still
     # stands, and a read that did reach ``open_list`` counts as before.
     if not (reason == 'interrupted' and state.get('stage') == 'menu'):
-        previous = mem.get('card_census_abort_prev')
+        previous = _flow(mem).get('card_census_abort_prev')
         streak = (int(previous.get('streak') or 1) + 1
                   if isinstance(previous, dict)
                   and previous.get('chapter') == mem.get('chapter') else 1)
-        mem['card_census_abort_prev'] = {'chapter': mem.get('chapter'), 'streak': streak,
+        _flow(mem)['card_census_abort_prev'] = {'chapter': mem.get('chapter'), 'streak': streak,
                                          'reason': reason}
         if streak >= 2 and not _disabled(mem):
-            mem['card_census_disabled'] = {'chapter': mem.get('chapter'), 'reason': reason,
+            _flow(mem)['card_census_disabled'] = {'chapter': mem.get('chapter'), 'reason': reason,
                                            'streak': streak}
             _record(mem, 'card_census_disabled', observed_metric={
                 'chapter': mem.get('chapter'), 'streak': streak, 'reason': reason},
                 reason='全所持の読みが同じ章で2回続けて中止したため、その章では試さない')
     if close:
-        state['stage'] = 'abort_close'
+        state['stage'] = CardCensusStage.ABORT_CLOSE
         state['close'] = 0
         return [pad('b')]
-    mem.pop('card_census', None)
+    _flow(mem).pop('card_census', None)
     return None

@@ -20,6 +20,7 @@ from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _current, _egg_row,
                                 _summer_bonus_rows, _trade_named_general)
 from ..os_layer.world import _owned
 from ..state import egg_memory
+from ..state.regions import flow as _flow
 from ..strategy.campaign import (_enter_chapter, _repair_home_alias_failures, _repair_home_name_chapter,
                                  observe_chapter_castle)
 from ..strategy.economy import GONINJA_MIN_GOLD, _goninja_budget, _month_key
@@ -197,7 +198,7 @@ def trade_guard_step(screen: Screen, mem, *, phase=None):
     # in the monthly scene whenever the trade wording is on screen; combat and
     # menu phases keep the old boundary. This mirrors the 美女 fix (#2632).
     monthly_scene = phase in ('concert', 'event')
-    if mem.get('month_sub') or (phase not in (None, 'dialogue')
+    if _flow(mem).get('month_sub') or (phase not in (None, 'dialogue')
                                 and not (monthly_scene and trade_seen)):
         mem.pop('trade_guard', None)
         return None   # a monthly owner keeps its dialogue (measured yes/no still declines)
@@ -365,7 +366,7 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None):
     依頼文か固有の選択行が見えている間は phase 境界より先に所有する。
     """
     if mem.get('bijin_gift_hold') is True:
-        if (mem.get('month_sub') or screen.kind in (
+        if (_flow(mem).get('month_sub') or screen.kind in (
                 'map', 'map_target', 'world_map', 'month_menu', 'battle',
                 'battle_menu', 'egg_battle_menu', 'monster_menu')
                 or readable_prose_screen(screen)):
@@ -388,7 +389,7 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None):
     # monthly command, so the two never share a frame in the measured flow).
     native = _bijin_native_choice(screen)
     request_seen = native or _is_bijin_request(screen.text)
-    if mem.get('month_sub') or (phase not in (None, 'dialogue') and not request_seen):
+    if _flow(mem).get('month_sub') or (phase not in (None, 'dialogue') and not request_seen):
         mem.pop('bijin_guard', None)
         return None   # 月イチの購入額確定などの所有者を邪魔しない
     tick = int(mem.get('tick') or 0)

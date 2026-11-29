@@ -97,7 +97,7 @@ def test_live_orchestrator_sends_first_recital_a_without_waiting_for_escape():
     actions, state = decide(animated_recital(), {'policy': m}, run_identity=identity)
     assert actions == [pad('a')]
     assert state['policy']['egg_uses'] == before
-    assert state['policy']['month_sub']['presses'] == 1
+    assert _flow(state['policy'])['month_sub']['presses'] == 1
     assert not any(r['decision'] == 'event_text_advance' for r in state['_records'])
 
 
@@ -169,3 +169,5 @@ def test_unknown_message_glyph_is_not_dropped_to_accept_the_recital(y):
     assert not egg_ritual_recitation_panel(s)
     assert not resume_egg_ritual_panel(s)
     assert s.hand is not None  # no cursor suppression on a partial reading
+
+from docich.hanjuku.state.regions import flow as _flow

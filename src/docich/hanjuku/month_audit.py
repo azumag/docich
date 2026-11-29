@@ -33,6 +33,8 @@ import copy
 import datetime as dt
 import hashlib
 import json
+
+from .state.regions import flow as _flow, owned_value
 import os
 from pathlib import Path
 import re
@@ -1857,7 +1859,7 @@ def _boss_entry_eggs(mem, general):
         if type(uses) is int and uses > 0:
             return uses, 'egg_uses_ledger'
     for key in ('general_statuses', 'post_month_status_last'):
-        block = mem.get(key)
+        block = owned_value(mem, key)
         statuses = block.get('statuses') if isinstance(block, dict) else None
         row = statuses.get(general) if isinstance(statuses, dict) else None
         if (isinstance(row, dict) and row.get('egg') and row.get('broken') is not True
@@ -2568,7 +2570,7 @@ def _chikujou_snapshot(after, before, record, records):
     # sub finishes, so a live sub's refusals and level-5 sightings (each
     # recorded in an earlier observation, not in this batch) were counted as
     # still-available candidates. Read the same exclusions the flow uses.
-    sub = mem.get('month_sub')
+    sub = _flow(mem).get('month_sub')
     if (isinstance(sub, dict) and sub.get('kind') == 'chikujou'
             and sub.get('key') in (None, shop.get('key'))):
         tried.update(name for name in (sub.get('rows_tried') or [])

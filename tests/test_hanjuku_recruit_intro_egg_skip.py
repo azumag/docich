@@ -43,7 +43,7 @@ def open_recruit(gold):
 def test_skipped_positive_eggs_allow_unpaid_intro_after_menu_and_json(gold, tracking):
     state = open_recruit(gold)
     if tracking == 'lost':
-        state['policy'].pop('month_sub')
+        _flow(state['policy']).pop('month_sub')
         state['policy']['shop']['recruit'] = 'unverified'
     frame = intro(gold)
     assert parse(frame).kind == 'month_menu'
@@ -51,8 +51,8 @@ def test_skipped_positive_eggs_allow_unpaid_intro_after_menu_and_json(gold, trac
     actions, state = decide(frame, state)
     assert actions == [p.pad('a')]
     assert state['policy']['shop']['recruit'] == 'opened'
-    assert not state['policy']['month_sub'].get('aborted')
-    assert 'recruit_paid_gold' not in state['policy']['month_sub']
+    assert not _flow(state['policy'])['month_sub'].get('aborted')
+    assert 'recruit_paid_gold' not in _flow(state['policy'])['month_sub']
 
 
 @pytest.mark.parametrize('change', ['empty', 'unknown', 'recheck', 'cash'])
@@ -74,7 +74,7 @@ def test_unpaid_intro_rechecks_resources_before_any_fee(change, tracking):
     actions, state = decide(intro(gold), state)
     assert actions == [p.pad('b')]
     assert state['policy']['shop']['recruit'].startswith('deferred_')
-    assert 'recruit_paid_gold' not in state['policy'].get('month_sub', {})
+    assert 'recruit_paid_gold' not in _flow(state['policy']).get('month_sub', {})
 
 
 def fee_confirmation(gold):
@@ -99,7 +99,7 @@ def test_shortage_intro_rechecks_the_entry_cash_floor(gold, tracking):
     actions, state = decide(intro(gold), state)
     assert actions == [p.pad('b')]
     assert state['policy']['shop']['recruit'] == 'deferred_cash'
-    assert 'recruit_paid_gold' not in state['policy'].get('month_sub', {})
+    assert 'recruit_paid_gold' not in _flow(state['policy']).get('month_sub', {})
 
 
 @pytest.mark.parametrize('gold', [79, 49, 0, None])
@@ -109,7 +109,7 @@ def test_shortage_unpaid_fee_confirmation_keeps_wages(gold):
     assert parse(frame).has('うむッ') and parse(frame).has('いかんッ')
     actions, state = decide(frame, state)
     assert actions == ([] if gold is None else [p.pad('b')])
-    assert 'recruit_paid_gold' not in state['policy']['month_sub']
+    assert 'recruit_paid_gold' not in _flow(state['policy'])['month_sub']
 
 
 @pytest.mark.parametrize('repair', [0, 50])
@@ -120,7 +120,7 @@ def test_shortage_fee_confirmation_rechecks_repair_and_exact_floor(repair, extra
     gold = p.RECRUIT_COST + repair + state['policy']['shop'].get('reserve', 0) + extra
     actions, state = decide(fee_confirmation(gold), state)
     assert actions == [p.pad('b' if extra < 0 else 'a')]
-    assert bool(state['policy']['month_sub'].get('aborted')) == (extra < 0)
+    assert bool(_flow(state['policy'])['month_sub'].get('aborted')) == (extra < 0)
 
 
 @pytest.mark.parametrize('gold', [99, 100])
@@ -129,16 +129,18 @@ def test_unpaid_fee_keeps_the_entry_egg_reserve(gold):
     state['policy']['shop']['reserve'] = 50
     actions, state = decide(fee_confirmation(gold), state)
     assert actions == [p.pad('b' if gold < 100 else 'a')]
-    assert 'recruit_paid_gold' not in state['policy']['month_sub']
+    assert 'recruit_paid_gold' not in _flow(state['policy'])['month_sub']
 
 
 @pytest.mark.parametrize('gold', [49, 0, None])
 def test_real_paid_receipt_finishes_even_below_the_unpaid_floor(gold):
     state = open_recruit(180)
-    state['policy']['month_sub']['recruit_paid_gold'] = 130
+    _flow(state['policy'])['month_sub']['recruit_paid_gold'] = 130
     # The recorded 50G payment is from this same monthly transaction.
     state = json.loads(json.dumps(state))
     actions, state = decide(intro(gold), state)
     assert actions == [p.pad('a')]
-    assert not state['policy']['month_sub'].get('aborted')
+    assert not _flow(state['policy'])['month_sub'].get('aborted')
     assert state['policy']['shop']['recruit'] == 'opened'
+
+from docich.hanjuku.state.regions import flow as _flow

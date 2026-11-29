@@ -101,7 +101,7 @@ def test_a_pending_egg_does_not_close_the_merchant():
 
     # The recovery is settled: the same month menu must now plan the known
     # shortage and open the merchant.
-    state['policy'].pop('month_sub', None)
+    _flow(state['policy']).pop('month_sub', None)
     finish_egg(state['policy']['shop'])
     actions, state = decide(frame, state, run_identity=dict(IDENTITY))
     shop = state['policy']['shop']
@@ -120,7 +120,7 @@ def test_a_pending_recruit_does_not_close_the_merchant():
     assert 'month_merchant_skipped' not in decisions(state)
     assert state['policy']['shop']['bargain_deferred'] == 'necessities_pending'
 
-    state['policy'].pop('month_sub', None)
+    _flow(state['policy']).pop('month_sub', None)
     shop = state['policy']['shop']
     shop.update(recruit='done', recruit_priority=False, recruit_reserve=0)
     actions, state = decide(frame, state, run_identity=dict(IDENTITY))
@@ -140,7 +140,7 @@ def test_a_fully_stocked_month_still_closes_the_merchant_once():
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     assert 'month_merchant_skipped' not in decisions(state)
 
-    state['policy'].pop('month_sub', None)
+    _flow(state['policy']).pop('month_sub', None)
     finish_egg(state['policy']['shop'])
     actions, state = decide(frame, state, run_identity=dict(IDENTITY))
     names = decisions(state)
@@ -413,3 +413,5 @@ def test_pending_soldier_receipt_defers_without_closing_the_merchant():
     assert shop['merchant_done'] is False
     assert not shop.get('bargain_deferred')
     assert 'month_merchant_skipped' not in decisions(state)
+
+from docich.hanjuku.state.regions import flow as _flow

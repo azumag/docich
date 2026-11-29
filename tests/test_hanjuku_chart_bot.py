@@ -2329,7 +2329,7 @@ def test_month_menu_recovers_egg_then_defers_recruit_until_actual_roster_is_know
     actions, state = decide(month_canvas(201), state)
     assert actions[0]['buttons'] == ['down']                       # toward たまごのかいふく
     actions, state = decide(month_canvas(201, on='たまごのかいふく'), state)
-    assert actions[0]['buttons'] == ['a'] and state['policy']['month_sub']['kind'] == 'egg'
+    assert actions[0]['buttons'] == ['a'] and _flow(state['policy'])['month_sub']['kind'] == 'egg'
     # Unmeasured inner screens: A, and うむッ! on a confirmation.
     c = Canvas((0, 0, 0))
     c.text(24, 183, 'たまごを かいふく しますぞ')
@@ -2722,7 +2722,7 @@ def test_egg_ritual_fade_holds_input_before_returning_to_month_menu():
         'full_selected': True, 'quoted_cost': 50, 'stage': 'recovering'}}}
     actions, state = decide(Canvas((0, 0, 0)).frame(), state)
     assert actions == []
-    assert state['policy']['month_sub']['stage'] == 'recovering'
+    assert _flow(state['policy'])['month_sub']['stage'] == 'recovering'
     actions, state = decide(month_canvas(0, on='しょうにん'), state)
     assert 'month_sub' not in state['policy']
     assert actions != [policy.pad('a')]  # do not open the merchant
@@ -2774,7 +2774,7 @@ def test_month_background_does_not_end_active_recruit_dialogue(monkeypatch):
     monkeypatch.setattr(hanjuku_screen,'parse',lambda *a,**k:sc)
     actions,state=decide(month_canvas(158),{'policy':mem})
     assert actions==[policy.pad('a')]
-    assert state['policy']['month_sub']['presses']==1
+    assert _flow(state['policy'])['month_sub']['presses']==1
     assert state['policy']['shop']['recruit']=='opened'
     assert not any(r['decision']=='recruit' for r in state['_records'])
     sc.hand=(160,177,177,189)  # a bottom dialogue cursor is also not the menu

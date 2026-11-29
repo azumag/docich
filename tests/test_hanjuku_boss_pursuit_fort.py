@@ -39,8 +39,8 @@ def test_fort_menu_picks_shutsugeki_and_opens_the_list():
     screen, frame = real('g1190-ch9-riesling-fort-menu.png')
     mem = memory()
     assert bp.step(screen, mem, frame) == [bp.pad('a')]
-    assert mem['boss_pursuit']['fort_stage'] == 'list'
-    assert mem['boss_pursuit']['phase'] == 'unit_move'
+    assert _flow(mem)['boss_pursuit']['fort_stage'] == 'list'
+    assert _flow(mem)['boss_pursuit']['phase'] == 'unit_move'
 
 
 def test_fort_list_moves_the_hand_to_the_named_general():
@@ -48,25 +48,25 @@ def test_fort_list_moves_the_hand_to_the_named_general():
     mem = memory(fort_stage='list')
     actions = bp.step(screen, mem, frame)
     assert actions and actions != [bp.pad('a')]
-    assert mem['boss_pursuit']['fort_stage'] == 'list'
+    assert _flow(mem)['boss_pursuit']['fort_stage'] == 'list'
 
 
 def test_fort_list_selects_the_general_under_the_hand():
     screen, frame = real('g1190-ch9-riesling-fort-list.png')
     mem = memory(general='カペリーニ', fort_stage='list')
     assert bp.step(screen, mem, frame) == [bp.pad('a')]
-    assert mem['boss_pursuit']['fort_stage'] == 'status'
+    assert _flow(mem)['boss_pursuit']['fort_stage'] == 'status'
 
 
 def test_general_missing_from_the_fort_scrolls_then_closes_without_a_loss():
     screen, frame = real('g1190-ch9-riesling-fort-list.png')
     mem = memory(general='ミント', fort_stage='list')
     assert bp.step(screen, mem, frame) == [bp.pad('down')]
-    assert mem['boss_pursuit']['fort_seeks'] == 1
+    assert _flow(mem)['boss_pursuit']['fort_seeks'] == 1
     for _ in range(bp.FORT_LIST_SEEK_LIMIT - 1):
         assert bp.step(screen, mem, frame) == [bp.pad('down')]
     assert bp.step(screen, mem, frame) == [bp.pad('b')]
-    assert mem['boss_pursuit']['outcome'] == 'general_not_in_fort'
+    assert _flow(mem)['boss_pursuit']['outcome'] == 'general_not_in_fort'
     assert 'ミント' not in (mem.get('generals_lost') or [])
 
 
@@ -91,7 +91,7 @@ def test_the_fort_list_scrolls_to_a_target_on_the_next_page():
                                hand_y=55)
     actions = bp.step(second, mem, None)
     assert actions != [bp.pad('b')]
-    assert mem['boss_pursuit'].get('outcome') != 'general_not_in_fort'
+    assert _flow(mem)['boss_pursuit'].get('outcome') != 'general_not_in_fort'
 
 
 def test_status_card_gets_one_a_then_waits():
@@ -106,7 +106,7 @@ def test_the_destination_picker_hands_over_to_dest():
     assert screen.kind == 'map_target'
     mem = memory(fort_stage='status')
     bp.step(screen, mem, frame)
-    assert mem['boss_pursuit']['phase'] == 'dest'
+    assert _flow(mem)['boss_pursuit']['phase'] == 'dest'
 
 
 def test_a_bare_map_never_spends_the_whole_read_budget_in_unit_move():
@@ -115,8 +115,8 @@ def test_a_bare_map_never_spends_the_whole_read_budget_in_unit_move():
     for _ in range(bp.UNIT_MENU_WAIT):
         assert bp.step(bare, mem, None) == []
     assert bp.step(bare, mem, None) == [bp.pad('b')]
-    assert mem['boss_pursuit']['outcome'] == 'unit_menu_unreadable'
-    assert mem['boss_pursuit']['reads'] < bp.PURSUIT_READ_LIMIT
+    assert _flow(mem)['boss_pursuit']['outcome'] == 'unit_menu_unreadable'
+    assert _flow(mem)['boss_pursuit']['reads'] < bp.PURSUIT_READ_LIMIT
 
 
 def test_a_fort_closed_back_to_the_map_closes_the_probe():
@@ -125,7 +125,7 @@ def test_a_fort_closed_back_to_the_map_closes_the_probe():
     for _ in range(bp.UNIT_MENU_WAIT):
         bp.step(bare, mem, None)
     assert bp.step(bare, mem, None) == [bp.pad('b')]
-    assert mem['boss_pursuit']['outcome'] == 'fort_menu_closed'
+    assert _flow(mem)['boss_pursuit']['outcome'] == 'fort_menu_closed'
 
 
 def _row(y, x, word):
@@ -162,7 +162,7 @@ def test_an_unreadable_roster_closes_and_retries_after_a_bound():
     for _ in range(bp.ROSTER_WAIT_LIMIT):
         assert bp.step(screen, mem, None) == []
     assert bp.step(screen, mem, None) == [bp.pad('b')]
-    assert mem['boss_pursuit']['phase'] == 'close'
+    assert _flow(mem)['boss_pursuit']['phase'] == 'close'
     assert any(r.get('resulting_event') == 'roster_unreadable' for r in mem['_records'])
 
 
@@ -174,7 +174,7 @@ def test_a_shop_phase_does_not_spend_the_pursuit_reads():
     mem = memory(general='ギー', phase='roster', reads=1)
     mem['shop'] = {'closed': False, 'key': '63-1'}
     assert bp.step(screen, mem, None) is None
-    assert mem['boss_pursuit']['reads'] == 1
+    assert _flow(mem)['boss_pursuit']['reads'] == 1
 
 
 def test_a_closed_shop_kept_for_reuse_does_not_block_the_probe():
@@ -184,7 +184,7 @@ def test_a_closed_shop_kept_for_reuse_does_not_block_the_probe():
     mem = memory(general='ギー', phase='roster', reads=1)
     mem['shop'] = {'closed': True, 'key': '63-1'}
     bp.step(screen, mem, None)
-    assert mem['boss_pursuit']['reads'] == 2
+    assert _flow(mem)['boss_pursuit']['reads'] == 2
 
 
 def test_two_missing_generals_drop_the_wave_record():
@@ -194,8 +194,10 @@ def test_two_missing_generals_drop_the_wave_record():
     screen = Screen([], None, '', kind='main_menu')
     mem = memory(general='ギー', phase='roster')
     assert bp.step(screen, mem, None) is not None
-    mem['boss_pursuit']['phase'] = 'roster'
+    _flow(mem)['boss_pursuit']['phase'] = 'roster'
     assert bp.step(screen, mem, None) is not None
     assert 'ギー' not in mem[bp.LIST_KEY]
     assert any(r.get('decision') == 'boss_wave_general_missing'
                for r in mem.get('_records') or [])
+
+from docich.hanjuku.state.regions import flow as _flow

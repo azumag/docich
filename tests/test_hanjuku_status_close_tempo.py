@@ -59,7 +59,7 @@ def test_owned_status_close_gets_one_early_look_then_requires_the_actual_roster_
     actions, state = decide(frame, state)
     assert actions == [pad('down')]
     assert state['status_panel_feedback'] is None
-    owner = state['policy']['post_month_status']
+    owner = _flow(state['policy'])['post_month_status']
     assert owner['stage'] == 'roster'
     assert not owner.get('close_probe_pending') and not owner.get('status_return')
 
@@ -82,7 +82,7 @@ def test_an_early_unclosed_or_different_screen_never_moves_or_resends_b(early):
     assert actions == []
     assert state['status_panel_feedback'] is None
     assert entry.observation_interval_ms(state, actions) == 1500
-    assert not state['policy']['post_month_status'].get('close_probe_pending')
+    assert not _flow(state['policy'])['post_month_status'].get('close_probe_pending')
     # A failed early look is a single hold, not an unbounded new owner.
     actions, state = decide(frame, state)
     assert actions == [pad('down')]
@@ -114,9 +114,9 @@ def test_missing_or_malformed_frame_cannot_supply_a_return_proof(frame):
 
 def test_a_failed_probe_counts_one_observation_and_does_not_extend_the_owner_budget():
     _, _, state, _ = close_status()
-    before = state['policy']['post_month_status']['steps']
+    before = _flow(state['policy'])['post_month_status']['steps']
     actions, state = decide(Canvas((0, 0, 0)).frame(), state)
-    owner = state['policy']['post_month_status']
+    owner = _flow(state['policy'])['post_month_status']
     assert actions == [] and owner['steps'] == before + 1
     assert owner['phase_reads'] == 1 and not owner.get('close_probe_pending')
 
@@ -125,7 +125,7 @@ def test_a_failed_probe_counts_one_observation_and_does_not_extend_the_owner_bud
                                   {'general': 'ゼウス', 'sha256': 'f' * 64}])
 def test_corrupt_or_foreign_return_proof_cannot_authorize_an_early_move(proof):
     frame, _, state, _ = close_status()
-    owner = state['policy']['post_month_status']
+    owner = _flow(state['policy'])['post_month_status']
     owner['status_return'] = proof
     owner['close_probe_pending'] = True
     actions, state = decide(frame, state)
@@ -230,3 +230,5 @@ def test_repeated_same_person_probe_results_are_not_deduplicated_across_observat
     probes = [row for row in rows if row.get('decision') == 'post_month_status_close_probe']
     assert len(probes) == 2
     assert [row['observed_metric']['observation_tick'] for row in probes] == [42, 43]
+
+from docich.hanjuku.state.regions import flow as _flow

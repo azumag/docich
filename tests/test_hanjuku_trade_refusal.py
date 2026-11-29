@@ -80,8 +80,8 @@ def test_trade_refusal_overrides_monthly_acceptance_owner(background, owner):
     # Refusal cannot declare recruitment, monthly exit or a payment complete.
     assert state['policy']['gold'] == 59
     if owner == 'recruit':
-        assert state['policy']['month_sub']['presses'] == 0
-        assert not state['policy']['month_sub'].get('recruit_paid_gold')
+        assert _flow(state['policy'])['month_sub']['presses'] == 0
+        assert not _flow(state['policy'])['month_sub'].get('recruit_paid_gold')
     elif owner == 'month_exit':
         assert state['policy']['month_exit'] is True
 
@@ -121,7 +121,7 @@ def test_nontrade_confirmation_keeps_monthly_acceptance_owner(background, owner,
     gold = 180 if owner == 'recruit' else None
     if owner == 'recruit':
         # An unpaid approval must keep both its 50G fee and 30G wages.
-        state['policy']['month_sub']['gold_before'] = gold
+        _flow(state['policy'])['month_sub']['gold_before'] = gold
     frame = confirmation(background=background, trade=False, prompt=prompt, gold=gold)
     if gold is not None:
         assert parse(frame).header['gold'] == gold
@@ -131,7 +131,7 @@ def test_nontrade_confirmation_keeps_monthly_acceptance_owner(background, owner,
         # choice is unreadable. A recruitment receipt cannot guess it.
         assert policy.menu_to(parse(frame), 'うむッ!') is None
         assert actions == []
-        assert state['policy']['month_sub']['recruit_foreign_screen']
+        assert _flow(state['policy'])['month_sub']['recruit_foreign_screen']
     else:
         assert actions == [policy.pad('a')]
     assert not any(row['strategy_variant'] == 'decline_general_trade'
@@ -142,7 +142,7 @@ def test_trade_words_without_both_choices_do_not_take_over_recruit_dialogue():
     frame = confirmation(both_choices=False)
     actions, state = decide(frame, owned_state('recruit'))
     assert actions == [policy.pad('a')]
-    assert state['policy']['month_sub']['presses'] == 1
+    assert _flow(state['policy'])['month_sub']['presses'] == 1
     assert not any(row['strategy_variant'] == 'decline_general_trade'
                    for row in state['_records'])
 
@@ -155,6 +155,8 @@ def test_nontrade_unpaid_recruit_confirmation_still_checks_its_balance(backgroun
     expected = ([] if gold is None and not background else
                 [policy.pad('b')] if gold == 49 else [policy.pad('a')])
     assert actions == expected
-    assert not state['policy']['month_sub'].get('recruit_paid_gold')
+    assert not _flow(state['policy'])['month_sub'].get('recruit_paid_gold')
     assert not any(row['strategy_variant'] == 'decline_general_trade'
                    for row in state['_records'])
+
+from docich.hanjuku.state.regions import flow as _flow

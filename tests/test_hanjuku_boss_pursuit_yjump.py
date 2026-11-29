@@ -36,7 +36,7 @@ def test_dest_on_world_map_continues_its_own_y_jump(monkeypatch):
     frame = FakeFrame()
     assert bp.step(world_map(), mem, frame) == ['jump-step']
     assert calls == [frame]
-    assert mem['boss_pursuit']['phase'] == 'dest'
+    assert _flow(mem)['boss_pursuit']['phase'] == 'dest'
 
 
 def test_dest_on_world_map_without_its_jump_still_closes_with_b():
@@ -56,9 +56,9 @@ def test_close_on_world_map_drops_probe_and_stale_jump():
                                   'moves': 0, 'wait': 0},
                  y_jumped={bp.PURSUIT_STEP: 'ボス'}, y_jumped_res={bp.PURSUIT_STEP: [0, 0]},
                  y_jump_return='target')
-    mem['boss_pursuit']['reads'] = 400
+    _flow(mem)['boss_pursuit']['reads'] = 400
     assert bp.step(world_map(), mem, FakeFrame()) is None
-    assert 'boss_pursuit' not in mem
+    assert 'boss_pursuit' not in _flow(mem)
     assert 'y_jump' not in mem and 'y_jump_return' not in mem
     assert bp.PURSUIT_STEP not in mem['y_jumped']
 
@@ -84,15 +84,15 @@ def test_close_gives_up_after_the_limit_on_any_screen():
     mem = memory('close')
     unreadable = SimpleNamespace(kind='text', hand=None, selected=None, text='')
     seen = [bp.step(unreadable, mem, None) for _ in range(bp.CLOSE_LIMIT)]
-    assert 'boss_pursuit' in mem
+    assert 'boss_pursuit' in _flow(mem)
     assert bp.step(unreadable, mem, None) is None
-    assert 'boss_pursuit' not in mem
+    assert 'boss_pursuit' not in _flow(mem)
 
 
 def test_read_limit_is_recorded_once_while_closing():
     mem = memory('close')
-    mem['boss_pursuit']['reads'] = bp.PURSUIT_READ_LIMIT + 50
-    mem['boss_pursuit']['outcome'] = 'read_limit'
+    _flow(mem)['boss_pursuit']['reads'] = bp.PURSUIT_READ_LIMIT + 50
+    _flow(mem)['boss_pursuit']['outcome'] = 'read_limit'
     records = []
     import docich.hanjuku.flows.boss_pursuit as module
     original = module._record
@@ -114,5 +114,7 @@ def test_new_pursuit_resets_the_spent_jump_budget(monkeypatch):
     monkeypatch.setattr(bp, '_plan_region', lambda m: {})
     screen = SimpleNamespace(kind='map', hand=None, selected=None, text='')
     bp.step(screen, mem, None)
-    assert mem['boss_pursuit']['general'] == 'ミント'
+    assert _flow(mem)['boss_pursuit']['general'] == 'ミント'
     assert 'PURSUIT:target' not in mem['y_jumps']
+
+from docich.hanjuku.state.regions import flow as _flow

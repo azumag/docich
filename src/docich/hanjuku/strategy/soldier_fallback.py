@@ -6,6 +6,8 @@ normal quantity editor and exact payment receipt still own every purchase.
 """
 from __future__ import annotations
 
+from ..state.regions import flow as _flow
+
 from ..decision_log import _record
 
 
@@ -39,7 +41,7 @@ def refresh_soldier_egg_deferral(mem, shop, header):
     if (scope is None or shop.get('key') != _month_key(header)
             or not _soldier_count_current(mem, header)
             or mem['soldiers_seen'] >= SOLDIER_ENOUGH
-            or shop.get('egg') != 'skipped' or mem.get('month_sub')
+            or shop.get('egg') != 'skipped' or _flow(mem).get('month_sub')
             or shop.get('soldier_receipt')
             or shop.get('recruit') in ('opened', 'unverified')):
         return False
@@ -47,7 +49,7 @@ def refresh_soldier_egg_deferral(mem, shop, header):
     # and pre-recruit probe. Do not relabel it as an unaffordable recovery.
     if completed_survey(mem) is not None and not _egg_recovery_targets(mem):
         return False
-    check = mem.get('army_count_check')
+    check = _flow(mem).get('army_count_check')
     if (isinstance(check, dict) and check.get('scope') == scope
             and (check.get('stage') not in ('opening', 'requested', 'quantity_requested', 'closing', 'measured')
                  or (check.get('stage') == 'closing' and check.get('result') != 'measured')

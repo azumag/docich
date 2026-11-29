@@ -1529,7 +1529,7 @@ def _start_reanchor_jump(mem, *, owner=None):
     # Save the foreground flow and stage before SELECT moves the camera home.
     if owner is None:
         owner = 'sortie_plan' if _plan_region(mem).get('active') else 'map_navigation'
-    monthly = mem.get('post_month_status') if owner == 'post_month_status' else None
+    monthly = _flow(mem).get('post_month_status') if owner == 'post_month_status' else None
     return_to = {'owner': owner, 'chapter': chapter, 'month': mem.get('month'),
                  'active_step': _plan_region(mem).get('active'),
                  'stage': monthly.get('stage') if isinstance(monthly, dict) else None,
@@ -2390,7 +2390,7 @@ def general_jump_candidate(mem):
     """
     if isinstance(mem.get('general_jump'), dict):
         return None
-    if isinstance(mem.get('boss_pursuit'), dict):
+    if isinstance(_flow(mem).get('boss_pursuit'), dict):
         return None
     if order_dispatch_starved(mem):
         return None
@@ -2469,7 +2469,7 @@ def general_jump_step(screen, mem, frame):
         # out of the cursor's reach. The X menu only opens from the field,
         # so a month/menu frame must not arm it: arming there fires
         # 'unexpected_menu' and retries every observation.
-        if screen.kind != 'map' or isinstance(mem.get('boss_pursuit'), dict):
+        if screen.kind != 'map' or isinstance(_flow(mem).get('boss_pursuit'), dict):
             return None
         candidate = general_jump_candidate(mem)
         if candidate is None:
@@ -2655,7 +2655,7 @@ def resume_reanchored_owner(screen, mem, frame):
             mem.pop('reanchor_resume', None)
             return None
         actions = post_month_status.step(screen, mem, frame)
-        if actions or 'post_month_status' not in mem:
+        if actions or 'post_month_status' not in _flow(mem):
             resume['resumed_owner'] = owner
         return actions
     if owner in {'sortie_plan', 'map_navigation'}:
@@ -2694,7 +2694,7 @@ def note_reanchor_followup(screen, mem, actions):
                 observed_metric={'source': resume.get('source'),
                                  'owner': resume.get('resumed_owner') or resume.get('owner'),
                                  'stage_before': resume.get('stage'),
-                                 'stage_after': (mem.get('post_month_status') or {}).get('stage'),
+                                 'stage_after': (_flow(mem).get('post_month_status') or {}).get('stage'),
                                  'active_before': resume.get('active_before'),
                                  'active_after': _plan_region(mem).get('active'),
                                  'actions': actions[:3]},
@@ -2704,7 +2704,7 @@ def note_reanchor_followup(screen, mem, actions):
     if previous is not None and tick - int(previous) < 20:
         return
     resume['wait_report_tick'] = tick
-    status = mem.get('post_month_status') or {}
+    status = _flow(mem).get('post_month_status') or {}
     if isinstance(status, dict) and status.get('stage') == 'blocked':
         blocked_by = 'post_month_status_blocked'
         why = '月次ステータス確認が失敗状態のため安全に再開できない'

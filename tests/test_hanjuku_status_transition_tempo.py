@@ -34,7 +34,7 @@ def test_owned_roster_status_open_gets_one_fast_observation_and_keeps_the_close(
     before = deepcopy(state)
     assert entry.observation_interval_ms(state, actions) == 500
     assert state == before
-    owner = state['policy']['post_month_status']
+    owner = _flow(state['policy'])['post_month_status']
     assert owner['stage'] == 'status' and owner['selected'] == 'どうし'
     assert owner['phase_reads'] == 0
     # A is only a request. The next complete named panel still supplies facts.
@@ -43,7 +43,7 @@ def test_owned_roster_status_open_gets_one_fast_observation_and_keeps_the_close(
     assert actions == [commands.pad('b')]
     assert state['status_panel_feedback'] is None
     assert entry.observation_interval_ms(state, actions) == 1500
-    assert state['policy']['post_month_status']['statuses']['どうし']['uses'] == 4
+    assert _flow(state['policy'])['post_month_status']['statuses']['どうし']['uses'] == 4
 
 
 def test_early_old_roster_does_not_resend_a_or_keep_fast_polling():
@@ -53,8 +53,8 @@ def test_early_old_roster_does_not_resend_a_or_keep_fast_polling():
     assert actions == []
     assert state['status_panel_feedback'] is None
     assert entry.observation_interval_ms(state, actions) == 1500
-    assert state['policy']['post_month_status']['phase_reads'] == 1
-    assert 'どうし' not in state['policy']['post_month_status']['statuses']
+    assert _flow(state['policy'])['post_month_status']['phase_reads'] == 1
+    assert 'どうし' not in _flow(state['policy'])['post_month_status']['statuses']
 
 
 def test_another_generals_status_is_skipped_without_failing_the_month():
@@ -66,7 +66,7 @@ def test_another_generals_status_is_skipped_without_failing_the_month():
     actions, state = decide(status('ゼウス'), state)
     assert actions == [commands.pad('b')]
     assert entry.observation_interval_ms(state, actions) == 1500
-    owner = state['policy']['post_month_status']
+    owner = _flow(state['policy'])['post_month_status']
     assert owner['stage'] == 'roster_next'
     assert 'failure' not in owner
     assert owner['skipped'] == ['どうし']
@@ -138,3 +138,5 @@ def test_fast_status_plan_keeps_the_actual_source_frame_and_fixed_feedback(tmp_p
     assert plan['planned_actions'] == [commands.pad('a')]
     assert plan['dispatch_status'] == 'planned_not_yet_sent'
     assert plan['frame_sha256'] == read_png(tmp_path / 'hanjuku_frames' / plan['snapshot']).digest()
+
+from docich.hanjuku.state.regions import flow as _flow

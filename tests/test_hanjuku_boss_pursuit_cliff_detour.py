@@ -82,7 +82,7 @@ def test_the_dest_phase_detours_the_ambush_aim_for_a_pocket_unit(monkeypatch):
                  boss_cell_track=_orbit_track())
     _dest_step(mem, monkeypatch)
     assert mem['pursuit_aim'] == list(chart.CH9_BOSS_WAYPOINT)
-    assert mem['boss_pursuit']['aim_cell'] == list(chart.CH9_BOSS_WAYPOINT)
+    assert _flow(mem)['boss_pursuit']['aim_cell'] == list(chart.CH9_BOSS_WAYPOINT)
     assert 'pursuit_lead' not in mem
     assert nav.boss_probe_cell(mem, 'ボス', 'PURSUIT') == chart.CH9_BOSS_WAYPOINT
 
@@ -146,7 +146,7 @@ def test_y_view_opening_cursor_applies_cliff_detour_when_unit_world_was_unmeasur
                              text='', hand=None, selected=None)
     frame = SimpleNamespace(pixel=lambda x, y: (0, 0, 0))
     assert bp.step(screen, mem, frame) == ['y_step']
-    assert mem['boss_pursuit']['unit_world'] == [564, 216]
+    assert _flow(mem)['boss_pursuit']['unit_world'] == [564, 216]
     assert mem['pursuit_aim'] == list(MOUTH)
     assert mem['y_jump']['goal_cell'] == list(MOUTH)
 
@@ -171,7 +171,9 @@ def test_y_view_opening_cursor_clears_stale_cached_detour_when_unit_is_east(monk
                              text='', hand=None, selected=None)
     frame = SimpleNamespace(pixel=lambda x, y: (0, 0, 0))
     assert bp.step(screen, mem, frame) == ['y_step']
-    assert mem['boss_pursuit']['unit_world'] == east_world
-    assert not mem['boss_pursuit'].get('unit_world_from_cache')
+    assert _flow(mem)['boss_pursuit']['unit_world'] == east_world
+    assert not _flow(mem)['boss_pursuit'].get('unit_world_from_cache')
     assert mem['pursuit_aim'] == [906, 629]
     assert mem['y_jump']['goal_cell'] == [906, 629]
+
+from docich.hanjuku.state.regions import flow as _flow

@@ -23,4 +23,6 @@ def test_not_over_budget_after_a_sortie_started():
 def test_the_counter_resets_each_month():
     mem = {'month': '5-1', 'month_sub_opens': {'month': '4-12', 'count': 9}}
     month_flow._note_month_sub_open(mem)
-    assert mem['month_sub_opens'] == {'month': '5-1', 'count': 1}
+    assert _flow(mem)['month_sub_opens'] == {'month': '5-1', 'count': 1}
+
+from docich.hanjuku.state.regions import flow as _flow

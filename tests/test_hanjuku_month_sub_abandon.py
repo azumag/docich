@@ -50,7 +50,7 @@ def test_before_the_bound_the_sub_action_stays_tracked():
     screen = text_frame(200)
     for _ in range(MONTH_SUB_ABANDON_BACKS - 2):
         policy.month_sub_step(screen, mem)
-    assert mem.get('month_sub', {}).get('kind') == 'egg'
+    assert _flow(mem).get('month_sub', {}).get('kind') == 'egg'
     assert mem['shop']['egg'] == 'opened'
 
 
@@ -97,3 +97,5 @@ def test_an_unconfirmed_recovery_still_abandons_as_skipped():
         policy.month_sub_step(screen, mem)
     assert 'month_sub' not in mem
     assert mem['shop']['egg'] == 'skipped'
+
+from docich.hanjuku.state.regions import flow as _flow
