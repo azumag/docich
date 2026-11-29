@@ -1482,10 +1482,17 @@ def _battle_resources(record):
         # (egg_selected) がある場合、台帳の正数は選択前の値を読んだものなので
         # 残存の証拠に使わない。
         measured = metric.get('egg_available_unused') is True
-        ledger_only = (not measured and (egg or 0) > 0
-                       and not egg_selected
-                       and metric.get('egg_battle') is not True)
-        egg = 1 if (measured or ledger_only) else 0
+        unavailable_proven = (metric.get('egg_white_seen') is not True
+                              and (metric.get('egg_menu_unavailable_seen') is True
+                                   or metric.get('egg_broken_known') is True))
+        if unavailable_proven:
+            ledger_only = False
+            egg = 0
+        else:
+            ledger_only = (not measured and (egg or 0) > 0
+                           and not egg_selected
+                           and metric.get('egg_battle') is not True)
+            egg = 1 if (measured or ledger_only) else 0
     selected = [card for card in (metric.get('cards_selected') or [])
                 if isinstance(card, str)][:12]
     used = [card for card in (metric.get('cards_used') or [])
@@ -1645,6 +1652,8 @@ def _battle_resource_event(record):
         # F2: 白行の実測だけが「戦闘中に使える卵を見た」証拠。台帳由来の
         # egg_available_unused と区別して high 判定に渡す。
         'egg_white_seen': metric.get('egg_white_seen') is True,
+        'egg_menu_unavailable_seen': metric.get('egg_menu_unavailable_seen') is True,
+        'egg_broken_known': metric.get('egg_broken_known') is True,
         'cards_selected': resources['cards_selected'],
         'cards_used': resources['cards_used'],
         'cards_remaining': resources['cards_remaining'],
