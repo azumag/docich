@@ -91,3 +91,40 @@ def test_the_month_plan_captures_the_initial_merchant_budget():
               'soldiers_seen': 100, 'soldiers_seen_key': '99-5'}
     row = p._plan(memory, {'year': 99, 'month': 5, 'gold': 1200})
     assert row['merchant_spendable_start'] == 1170  # unknown payroll keeps the 30G floor
+
+
+def test_a_refusal_inferred_cap_is_not_proof_of_a_full_lineup():
+    row = shop(listed={'ノリウツール': 18})
+    memory = mem(row, stock={'ノリウツール': b.HOLD_CAP})
+    memory['card_stock_inferred_full'] = {'ノリウツール': True}
+    month_flow._note_merchant_cards_unbought(memory, row, {'gold': 1200})
+    hit = records(memory)[0]
+    assert hit['observed_metric']['lineup_state'] == 'not_full'
+    assert hit['observed_metric']['open_rows'][0]['inferred_full'] is True
+
+
+def test_a_complete_inventory_read_clears_the_refusal_inferred_cap():
+    from docich.hanjuku.strategy.kit import observe_full_card_inventory
+    memory = {'card_stock': {'ノリウツール': b.HOLD_CAP},
+              'card_stock_inferred_full': {'ノリウツール': True}}
+    observe_full_card_inventory(memory, [])
+    assert memory['card_stock_inferred_full'] == {}
+    assert memory['card_stock']['ノリウツール'] == 0
+
+
+def test_future_chart_reserve_is_not_counted_as_merchant_cash(monkeypatch):
+    from docich.hanjuku.strategy import economy
+    monkeypatch.setattr(economy, '_charted_purchase_reserve', lambda mem, header: 900)
+    memory = {'chapter': 1, 'month': '99-5', 'tick': 1, 'egg_uses': {},
+              'card_stock': {name: 0 for name in b.BARGAIN_TARGETS},
+              'soldiers_seen': 100, 'soldiers_seen_key': '99-5'}
+    row = p._plan(memory, {'year': 99, 'month': 5, 'gold': 1200})
+    assert row['merchant_spendable_start'] == 270  # 1170 after payroll floor, less 900 reserved
+
+
+def test_a_merchant_local_close_still_leaves_the_month_end_record_pending():
+    row = shop(closed=True, merchant_closed=True)
+    assert month_flow._month_close_pending(row) is True
+    row['month_done_recorded'] = True
+    assert month_flow._month_close_pending(row) is False
+    assert month_flow._month_close_pending(shop(closed=True)) is False

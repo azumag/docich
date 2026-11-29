@@ -1511,7 +1511,7 @@ def _plan(mem, header):
         # The first plan-time budget is the month-end evidence for the
         # no-card-purchase alarm. Later frames may already include soldiers,
         # recruitment or recovery payments and must not replace it.
-        spendable = _merchant_spendable(mem, shop, header)
+        spendable = _merchant_alarm_spendable(mem, shop, header)
         if type(spendable) is int and spendable >= 0:
             shop['merchant_spendable_start'] = spendable
     return shop
@@ -1820,6 +1820,21 @@ def _merchant_spendable(mem, shop, header):
         # boolean necessity hold treated the pending recruit as unaffordable.
         recruit = max(recruit, RECRUIT_COST * _recruit_units(shop))
     return max(0, header['gold'] - _egg_recovery_wage_floor(mem) - egg - repair - recruit)
+
+
+def _merchant_alarm_spendable(mem, shop, header):
+    """Month-end evidence budget after future chart purchases are held back.
+
+    ``_merchant_spendable`` is the payment-time balance before callers apply
+    their own chart holds. The no-purchase alarm must use the money that was
+    actually available to this month's merchant cards, so future charted
+    ``chart_gold`` is subtracted here; unreadable reserves stay fail-closed.
+    """
+    spendable = _merchant_spendable(mem, shop, header)
+    reserve = _charted_purchase_reserve(mem, header)
+    if spendable is None or reserve is None:
+        return None
+    return max(0, spendable - reserve)
 
 
 def _goninja_budget(mem, header):

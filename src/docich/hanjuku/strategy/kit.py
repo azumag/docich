@@ -396,6 +396,9 @@ def observe_full_card_inventory(mem, rows):
     keep = set(sorted(ordered, key=rank)[:CARD_STOCK_LIMIT])
     dropped = {card: shown.get(card, 0) for card in ordered if card not in keep}
     stock.clear()
+    inferred = mem.get('card_stock_inferred_full')
+    if isinstance(inferred, dict):
+        inferred.clear()
     for card in ordered:
         if card in keep:
             stock[card] = shown.get(card, 0)

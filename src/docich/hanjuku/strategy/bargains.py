@@ -133,6 +133,9 @@ def note_card_carried(mem, name, shown, taken):
     if not isinstance(name, str) or not name or type(shown) is not int or type(taken) is not int:
         return
     mem.setdefault('card_stock', {})[name] = max(0, shown - taken)
+    inferred = mem.get('card_stock_inferred_full')
+    if isinstance(inferred, dict):
+        inferred.pop(name, None)
 
 
 def forget_held(mem, names):
