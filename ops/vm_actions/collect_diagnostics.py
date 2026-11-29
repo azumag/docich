@@ -8309,6 +8309,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1621-boss-entry-seed-survival",
             "hanjuku-chart-v1622-recall-dispatch-owner",
             "hanjuku-chart-v1623-egg-loss-detection",
+            "hanjuku-chart-v1624-selection-budget",
             "hanjuku-chart-v1555-spend-eggs-and-cards",
             "hanjuku-chart-v1606-ch4-boss-source-reach",
             "hanjuku-chart-v1607-chikujou-noncontiguous",
@@ -10565,7 +10566,7 @@ def _probe_retro_lock(state_dir):
         os.close(fd)
 
 
-def _collect_programs(state_dir, soren, now):
+def _collect_programs(state_dir, soren, now, *, decision_plans=None):
     """Sanitized corner/program lifecycle plus boundary and A/B wait state.
 
     Combines the docich state_dir corner files with the Soren boundary/A-B
@@ -10633,7 +10634,8 @@ def _collect_programs(state_dir, soren, now):
             and game_switch.get("active_game") == "hanjuku-hero"):
         retro["narration_playback"] = _collect_hanjuku_narration_playback(soren)
         retro["scene_narration"] = _collect_hanjuku_scene_narration(state_dir)
-        retro["decision_plans"] = _collect_hanjuku_decision_plans(state_dir)
+        retro["decision_plans"] = (decision_plans if decision_plans is not None
+                                   else _collect_hanjuku_decision_plans(state_dir))
     payload["hanjuku_predictions"] = _collect_hanjuku_predictions(state_dir)
     payload["boundary"] = _collect_boundary(soren / "tmp" / "state", now)
     payload["retro_program_queues"] = _collect_retro_program_queues(soren)
@@ -11092,6 +11094,36 @@ def _hanjuku_decision_buttons(value):
                 return None
             out.append(name if name in HANJUKU_DECISION_BUTTONS else "other")
     return out
+
+
+def _hanjuku_decision_buttons_skipping_wait(value):
+    """Pad button names from one planned action list, ignoring wait actions.
+
+    ``_hanjuku_decision_buttons`` treats any non-pad action (including the
+    release waits between two presses) as an unreadable plan. Diagnostics need
+    to name the buttons actually planned for a menu loop, so this variant
+    skips ``wait`` entries and keeps only allowlisted pad tokens (at most 8,
+    the same bound the decision rows document). ``None`` still means the shape
+    was not a bounded list of pad/wait actions.
+    """
+    if not isinstance(value, list) or len(value) > HANJUKU_DECISION_MAX_ACTIONS:
+        return None
+    out = []
+    for action in value:
+        if not isinstance(action, dict):
+            return None
+        if action.get("type") == "wait":
+            continue
+        if action.get("type") != "pad":
+            return None
+        names = action.get("buttons")
+        if not isinstance(names, list) or not names or len(names) > HANJUKU_DECISION_MAX_BUTTONS:
+            return None
+        for name in names:
+            if not isinstance(name, str):
+                return None
+            out.append(name if name in HANJUKU_DECISION_BUTTONS else "other")
+    return out[:8]
 
 
 def _hanjuku_decision_signature(kind, buttons):
@@ -14015,7 +14047,13 @@ def _hanjuku_decision_rows(runtime, active, clock):
                             "screen_kind": kind, "age_sec": age,
                             "strategy_variant": (
                                 variant if isinstance(variant, str)
-                                and re.fullmatch(r"[a-z_]{1,40}", variant) else None)})
+                                and re.fullmatch(r"[a-z_]{1,40}", variant) else None),
+                            # Only the planned pad buttons (release waits are
+                            # skipped): "which input kept being sent" was the
+                            # missing evidence for a menu livelock. None for a
+                            # decision row or an unreadable action shape.
+                            "buttons": _hanjuku_decision_buttons_skipping_wait(
+                                row.get("planned_actions"))})
             except (ValueError, TypeError, OverflowError, RecursionError):
                 continue
     except (OSError, ValueError, TypeError, OverflowError, RecursionError):
@@ -14181,7 +14219,187 @@ def _compact_boss_cell(reading, now):
             'age_ticks': (max(0, now - age) if age is not None else None)}
 
 
-def _compact_hanjuku_policy(mem, state=None):
+HANJUKU_SELECTION_STATES = frozenset({'watching', 'exhausted', 'other'})
+HANJUKU_SELECTION_ACTIONS = frozenset({'a', 'move', 'scan', 'hold', 'other'})
+HANJUKU_GENERAL_JUMP_PHASES = frozenset({'menu', 'list', 'confirm'})
+# Fixed failure classifications written by map._end_general_jump / confirm.
+# Anything else collapses to "other" (never free text).
+HANJUKU_GENERAL_JUMP_WHY = frozenset({
+    'limit', 'menu_not_open', 'unexpected_menu', 'hand_hidden',
+    'roster_missing', 'list_not_open', 'unexpected_list', 'general_missing',
+    'select_opens_status', 'month_menu', 'confirm', 'other',
+})
+HANJUKU_GENERAL_JUMP_SKIP_LIMIT = 200
+HANJUKU_GENERAL_JUMP_ABSENT_LIMIT = 3600
+HANJUKU_JUMP_TRIPS_PER_SORTIE = 3
+
+
+def _hanjuku_policy_int(value, maximum=1_000_000):
+    return value if type(value) is int and 0 <= value <= maximum else None
+
+
+def _compact_hanjuku_selection_loop(mem):
+    """Latest general-select episode, without its castle/step key or names.
+
+    ``mem['general_select_watch']`` is keyed by the logical sortie (which can
+    contain a castle name) and each entry keeps the step and the cursor's
+    general for its own bookkeeping. Only the bounded counters, the fixed
+    state/action tokens, the roster/slot numbers and the age leave here.
+    """
+    watch = mem.get('general_select_watch')
+    if not isinstance(watch, dict):
+        return None
+    latest = None
+    latest_tick = None
+    for entry in watch.values():
+        if not isinstance(entry, dict):
+            continue
+        tick = entry.get('last_tick')
+        if type(tick) is not int:
+            continue
+        if latest is None or tick >= latest_tick:
+            latest, latest_tick = entry, tick
+    if latest is None:
+        return None
+    tick = mem.get('tick')
+    age = (tick - latest_tick if type(tick) is int and 0 <= tick - latest_tick <= 10_000_000
+           else None)
+    state = latest.get('state')
+    action = latest.get('last_action')
+    return {
+        'state': state if state in HANJUKU_SELECTION_STATES else 'other',
+        'obs': _hanjuku_policy_int(latest.get('obs')),
+        'limit': _hanjuku_policy_int(latest.get('limit'), 1_000),
+        'roster_size': _hanjuku_policy_int(latest.get('roster_size'), 64),
+        'target_slot': _hanjuku_policy_int(latest.get('target_slot'), 64),
+        'target_switches': _hanjuku_policy_int(latest.get('target_switches'), 1_000),
+        'direction_flips': _hanjuku_policy_int(latest.get('direction_flips'), 1_000),
+        'confirm_without_transition': _hanjuku_policy_int(latest.get('confirm_miss'), 1_000),
+        'last_action': (action if action in HANJUKU_SELECTION_ACTIONS else 'other'),
+        'age_ticks': age,
+    }
+
+
+def _compact_hanjuku_general_jump(mem):
+    """Anonymous summary of the roster-jump budget and its last failure."""
+    jump = mem.get('general_jump')
+    active = isinstance(jump, dict)
+    tick = mem.get('tick')
+    last = mem.get('general_jump_last')
+    budget = mem.get('general_jump_budget')
+    sorties = budget.get('sorties') if isinstance(budget, dict) else None
+    sorties = sorties if isinstance(sorties, dict) else {}
+    spent = 0
+    for row in sorties.values():
+        if (isinstance(row, dict) and type(row.get('count')) is int
+                and row['count'] >= HANJUKU_JUMP_TRIPS_PER_SORTIE):
+            spent += 1
+    skips = mem.get('general_jump_skip')
+    skips = skips if isinstance(skips, dict) else {}
+    active_skips = 0
+    active_absent = 0
+    for row in skips.values():
+        if not isinstance(row, dict):
+            continue
+        since = row.get('tick')
+        if type(tick) is not int or type(since) is not int:
+            continue
+        limit = (HANJUKU_GENERAL_JUMP_ABSENT_LIMIT if row.get('absent') is True
+                 else HANJUKU_GENERAL_JUMP_SKIP_LIMIT)
+        if 0 <= tick - since < limit:
+            active_skips += 1
+            if row.get('absent') is True:
+                active_absent += 1
+    why = last.get('why') if isinstance(last, dict) else None
+    last_tick = last.get('tick') if isinstance(last, dict) else None
+    last_age = (tick - last_tick if type(tick) is int and type(last_tick) is int
+                and 0 <= tick - last_tick <= 10_000_000 else None)
+    phase = jump.get('phase') if active else None
+    return {
+        'active': active,
+        'phase': phase if phase in HANJUKU_GENERAL_JUMP_PHASES else None,
+        'age': _hanjuku_policy_int(jump.get('age'), 10_000) if active else None,
+        'total': _hanjuku_policy_int(jump.get('total'), 10_000) if active else None,
+        'scrolls': _hanjuku_policy_int(jump.get('scrolls'), 1_000) if active else None,
+        'skips_active': min(active_skips, 64),
+        'absent_active': min(active_absent, 64),
+        'budget_spent_sorties': min(spent, 64),
+        'last_why': (why if why in HANJUKU_GENERAL_JUMP_WHY else 'other') if why is not None else None,
+        'last_age_ticks': last_age,
+    }
+
+
+def _compact_hanjuku_orders_duplicates(orders):
+    """How many local steps were re-issued under several A:/I: prefixes."""
+    if not isinstance(orders, dict):
+        return {'orders_total': 0, 'local_steps': 0,
+                'duplicated_local_steps': 0, 'max_prefixes_per_local_step': 0}
+    groups = {}
+    for step in orders:
+        if not isinstance(step, str):
+            continue
+        local = step.rsplit(':', 1)[-1]
+        groups.setdefault(local, []).append(step)
+    duplicated = sum(1 for steps in groups.values() if len(steps) > 1)
+    return {
+        'orders_total': min(len(orders), 10_000),
+        'local_steps': min(len(groups), 10_000),
+        'duplicated_local_steps': min(duplicated, 10_000),
+        'max_prefixes_per_local_step': min(max((len(steps) for steps in groups.values()),
+                                               default=0), 1_000),
+    }
+
+
+def _hanjuku_plan_signature(value):
+    """Fixed screen-kind/button pair for one decision-plan signature."""
+    if not isinstance(value, dict):
+        return None
+    kind = value.get('screen_kind')
+    kind = kind if kind in HANJUKU_DECISION_SCREEN_KINDS else 'other'
+    buttons = value.get('buttons')
+    if buttons is None:
+        buttons_out = None
+    elif isinstance(buttons, list) and len(buttons) <= 16:
+        buttons_out = [name if isinstance(name, str) and name in HANJUKU_DECISION_BUTTONS
+                       else 'other' for name in buttons][:8]
+    else:
+        buttons_out = None
+    return {'screen_kind': kind, 'buttons': buttons_out}
+
+
+def _compact_hanjuku_plan_repeats(plans):
+    """Only the repeat evidence that must survive when ``corners`` is dropped.
+
+    ``retro_corner.decision_plans`` is the full projection; this keeps just
+    ``top_signature`` and ``trailing_repeat`` inside the always-retained policy
+    so a hard-ceiling ``corners`` omission cannot hide a menu loop. The values
+    are already fixed tokens/counts, re-bounded here.
+    """
+    if not isinstance(plans, dict):
+        return None
+    top = _hanjuku_plan_signature(plans.get('top_signature'))
+    if top is not None:
+        count = plans.get('top_signature', {}).get('count')
+        top = {**top, 'count': _hanjuku_policy_int(count, 1_000_000)}
+    trailing = plans.get('trailing_repeat')
+    trailing_out = None
+    if isinstance(trailing, dict):
+        period = trailing.get('period')
+        period = period if type(period) is int and 1 <= period <= 4 else None
+        repeats = trailing.get('repeats')
+        signatures = trailing.get('signatures')
+        signatures_out = None
+        if isinstance(signatures, list) and len(signatures) <= 4:
+            signatures_out = [_hanjuku_plan_signature(item) for item in signatures]
+            if any(item is None for item in signatures_out):
+                signatures_out = None
+        trailing_out = {'period': period,
+                        'repeats': _hanjuku_policy_int(repeats, 1_000_000),
+                        'signatures': signatures_out}
+    return {'top_signature': top, 'trailing_repeat': trailing_out}
+
+
+def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
     """Small map/route summary that survives the tactical detail drop.
 
     The full tactical section is dropped when the diagnostics envelope is
@@ -14313,6 +14531,16 @@ def _compact_hanjuku_policy(mem, state=None):
         # detection, an armed retry window, a queue budget or a stuck recall)
         # is readable without the private decision log.
         'recall': _compact_hanjuku_recall(mem),
+        # General-selection / roster-jump loop evidence. These live inside
+        # ``policy`` because the soft stub and the hard-ceiling skeleton keep
+        # policy whole while ``corners.retro_corner.decision_plans`` is the
+        # first thing dropped. Only fixed tokens, slot indexes and bounded
+        # counters leave here; keys (castle names), steps, general names and
+        # failure text never do.
+        'selection_loop': _compact_hanjuku_selection_loop(mem),
+        'general_jump': _compact_hanjuku_general_jump(mem),
+        'orders_duplicates': _compact_hanjuku_orders_duplicates(orders),
+        'plan_repeats': _compact_hanjuku_plan_repeats(plan_repeats),
         # A long battle looks like a frozen month/capture count. Project the
         # bounded HP evidence so diagnostics can say whether it is progressing.
         'battle': ({'enemy': text(battle.get('enemy'), 32),
@@ -14439,7 +14667,7 @@ def _project_hanjuku_chart_worker(runtime, now):
     return out
 
 
-def _collect_hanjuku_tactical(state_dir, now):
+def _collect_hanjuku_tactical(state_dir, now, *, decision_plans=None):
     """Fresh fixed castle, card-prediction and monthly-refill records.
 
     These are the bot's recorded beliefs, not independently verified ownership
@@ -14487,7 +14715,8 @@ def _collect_hanjuku_tactical(state_dir, now):
             if (isinstance(last, dict) and type(last.get('chapter')) is int
                     and 1 <= last['chapter'] <= 12):
                 stale['chapter'] = last['chapter']
-                stale['policy'] = _compact_hanjuku_policy(last, bot)
+                stale['policy'] = _compact_hanjuku_policy(
+                    last, bot, plan_repeats=decision_plans)
             return stale
         mem = bot.get('policy')
         if (not isinstance(mem, dict) or type(mem.get('chapter')) is not int
@@ -14502,7 +14731,8 @@ def _collect_hanjuku_tactical(state_dir, now):
                 return {**out, 'status': 'identity_changed'}
             rows = _hanjuku_decision_rows(runtime, active, now)
             return {**out, 'status': 'unsupported_chapter', 'chapter': mem['chapter'],
-                    'age_sec': int(age), 'policy': {**_compact_hanjuku_policy(mem, bot),
+                    'age_sec': int(age), 'policy': {**_compact_hanjuku_policy(
+                                   mem, bot, plan_repeats=decision_plans),
                                'recent_decisions': rows[-8:],
                                'sortie_launch': _hanjuku_sortie_launch(rows),
                                'camp': _hanjuku_camp_tail(rows)},
@@ -14541,7 +14771,8 @@ def _collect_hanjuku_tactical(state_dir, now):
             return {**out, 'status': 'identity_changed'}
         dec_rows = _hanjuku_decision_rows(runtime, active, now)
         out.update(status='ok', age_sec=int(age), chapter=1,
-                   policy={**_compact_hanjuku_policy(mem, bot),
+                   policy={**_compact_hanjuku_policy(
+                       mem, bot, plan_repeats=decision_plans),
                            'recent_decisions': dec_rows[-8:],
                            'sortie_launch': _hanjuku_sortie_launch(dec_rows),
                            'camp': _hanjuku_camp_tail(dec_rows)},
@@ -17476,7 +17707,14 @@ def main(argv):
     queues = _collect_queues(soren, now)
     ai = _collect_ai(soren, now)
     improvement = _collect_improvement(soren, now)
-    corners = _collect_programs(_program_state_dir(), soren, now)
+    program_state_dir = _program_state_dir()
+    # Read the decision-plan tail once: ``corners.retro_corner`` and the
+    # always-retained ``hanjuku_tactical.policy.plan_repeats`` present the same
+    # bounded evidence, so a hard-ceiling corner drop can no longer hide it
+    # while a second read doubles the work.
+    decision_plans = _collect_hanjuku_decision_plans(program_state_dir)
+    corners = _collect_programs(program_state_dir, soren, now,
+                                decision_plans=decision_plans)
     hanjuku_resume = _collect_hanjuku_resume(_program_state_dir())
     lifecycle_pause = _collect_lifecycle_pause(soren, now, workers)
     severity_report = _severity_report(
@@ -17520,7 +17758,8 @@ def main(argv):
         "prediction": _prediction_projection(corners, now),
         "lawsim": _lawsim_projection(corners, now),
         "hanjuku_resume": hanjuku_resume,
-        "hanjuku_tactical": _collect_hanjuku_tactical(_program_state_dir(), time.time()),
+        "hanjuku_tactical": _collect_hanjuku_tactical(
+            program_state_dir, time.time(), decision_plans=decision_plans),
         "hanjuku_projection_recovery": _collect_hanjuku_projection_recovery(_program_state_dir()),
         "tmux_servers": _collect_tmux_servers(),
         "pulse_sink_inputs": _collect_pulse_sink_inputs(),

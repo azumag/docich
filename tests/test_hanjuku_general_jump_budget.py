@@ -1,0 +1,106 @@
+"""The roster jump (X -> しょうぐん) has a cross-general total budget.
+
+The old skip was per general (200 ticks, or 3600 after an absent target), so
+two or three overdue boss marches re-armed each other forever. A global start
+gap, a per-sortie trip limit and the recall arm sharing map's candidate rule
+bound it. A failed walk on the all-generals roster also used to return no
+input and hold the field for ~150 s; it now closes that roster with B.
+"""
+from docich.hanjuku.flows import map as M
+from docich.hanjuku.flows import recall as R
+from docich.hanjuku.os_layer.pixels import Frame
+from docich.hanjuku.os_layer.screen import Screen
+from docich.hanjuku.state.regions import flow as _flow
+
+
+def jump_memory(count=3):
+    sorties = {}
+    for index in range(count):
+        sorties[f'S{index + 1}'] = {
+            'general': ('ピスタチオ', 'ゼウス', 'ココット')[index % 3],
+            'target': 'ボス', 'status': 'overdue', 'tick': 100 + index,
+        }
+    return {'chapter': 6, 'tick': 1000, '_records': [],
+            'world': {'sorties': sorties}}
+
+
+def test_a_second_jump_does_not_start_within_the_global_gap():
+    mem = jump_memory(3)
+    assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+    mem['tick'] = 1000 + M.GENERAL_JUMP_GLOBAL_GAP - 1
+    assert M.general_jump_candidate(mem) is None
+    mem['tick'] = 1000 + M.GENERAL_JUMP_GLOBAL_GAP
+    assert M.general_jump_candidate(mem) is not None
+
+
+def test_one_sortie_stops_after_three_trips_until_its_tick_changes():
+    mem = jump_memory(1)
+    starts = []
+    for tick in (1000, 1700, 2400):
+        mem['tick'] = tick
+        starts.append(M.general_jump_candidate(mem))
+    assert all(start == ('S1', 'ピスタチオ') for start in starts)
+    mem['tick'] = 3100
+    assert M.general_jump_candidate(mem) is None
+    assert [r for r in mem['_records']
+            if r['decision'] == 'general_jump_budget_spent']
+    # The next march observation is a new trip window.
+    mem['world']['sorties']['S1']['tick'] = 9999
+    mem['tick'] = 3800
+    assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+
+
+def test_a_failed_global_roster_walk_closes_the_roster(monkeypatch):
+    rows = [(168, 39, 'ピスタチオ'), (168, 55, 'ゼウス'), (168, 71, 'ココット')]
+    monkeypatch.setattr(M, '_options', lambda screen: rows)
+    mem = jump_memory(1)
+    mem['general_jump'] = {'general': 'ピスタチオ', 'phase': 'list', 'age': 5,
+                           'total': 10, 'scrolls': 40, 'seen': ['ゼウス']}
+    screen = Screen([], None, '', kind='text')
+    assert M._end_general_jump(screen, mem, 'general_missing') == [M.pad('b')]
+    assert mem['general_jump_last'] == {'why': 'general_missing',
+                                        'tick': mem['tick']}
+
+
+def test_a_non_roster_text_screen_is_not_backed_out_of(monkeypatch):
+    monkeypatch.setattr(M, '_options', lambda screen: [])
+    mem = jump_memory(1)
+    mem['general_jump'] = {'general': 'ピスタチオ', 'phase': 'list', 'age': 5,
+                           'total': 10, 'scrolls': 40, 'seen': []}
+    screen = Screen([], None, '', kind='text')
+    assert M._end_general_jump(screen, mem, 'limit') == []
+
+
+def test_the_recall_arm_shares_the_same_budget_and_dispatch_gate(monkeypatch):
+    mem = jump_memory(1)
+    frame = Frame(1, 1, b'\x00\x00\x00')
+    screen = Screen([], None, '', kind='map')
+    monkeypatch.setattr(R, 'own_camps', lambda frame: [{'target': (1, 2)}])
+    monkeypatch.setattr(R, '_filter_recall_skip', lambda mem, camps: camps)
+    monkeypatch.setattr(R, 'camp_stays', lambda mem: True)
+    monkeypatch.setattr(R, 'castle_roofs', lambda frame: [{'box': (0, 0, 1, 1)}])
+    monkeypatch.setattr(R, '_camp_inside_roof', lambda camp, roofs: False)
+    monkeypatch.setattr(R, '_month_end_soon', lambda mem: False)
+
+    assert R._camp_recall_step(screen, mem, frame) == []
+    assert mem['general_jump']['general'] == 'ピスタチオ'
+    assert [r for r in mem['_records'] if r['decision'] == 'camp_revisit']
+
+    started = mem['general_jump_budget']['last_start']
+    mem.pop('general_jump')
+    mem['tick'] = started + 100
+    R._camp_recall_step(screen, mem, frame)
+    assert 'general_jump' not in mem
+    assert mem['general_jump_budget']['last_start'] == started
+    _flow(mem).pop('recall', None)       # the fallback recall owns that frame
+
+    mem['tick'] = started + M.GENERAL_JUMP_GLOBAL_GAP
+    R._camp_recall_step(screen, mem, frame)
+    assert mem['general_jump']['general'] == 'ピスタチオ'
+
+    mem.pop('general_jump')
+    _flow(mem).pop('recall', None)
+    mem['tick'] = started + 2 * M.GENERAL_JUMP_GLOBAL_GAP
+    monkeypatch.setattr(M, 'order_dispatch_starved', lambda mem: True)
+    R._camp_recall_step(screen, mem, frame)
+    assert 'general_jump' not in mem

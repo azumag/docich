@@ -2142,12 +2142,28 @@ def castle_jump_step(screen, mem, frame):
 
 GENERAL_JUMP_LIMIT = 96          # observations across the whole roster trip
 GENERAL_JUMP_SCROLL_LIMIT = 40   # the all-general roster outgrows the castle list's 16
+# A roster jump used to re-arm per general as soon as that general's 200-tick
+# skip expired; two or three overdue generals then rotated forever. Bound the
+# starts across generals and the trips per sortie as well.
+GENERAL_JUMP_GLOBAL_GAP = 600          # one jump start per 600 ticks, any general
+GENERAL_JUMP_TRIPS_PER_SORTIE = 3      # successes and failures both count
+
+
+def _global_roster_text(screen):
+    """Whether this text screen is the X -> しょうぐん all-generals roster."""
+    if screen.kind != 'text':
+        return False
+    reading = menu_feedback.reading(screen)
+    if isinstance(reading, dict) and reading.get('menu') == 'global_roster':
+        return True
+    return sum(1 for x, _y, _w in _options(screen) if x == 168) >= 3
 
 
 def _end_general_jump(screen, mem, why):
     jump = mem.pop('general_jump', None)
     if not isinstance(jump, dict):
         return []
+    mem['general_jump_last'] = {'why': why, 'tick': int(mem.get('tick') or 0)}
     # docich#4752: for general_missing distinguish "target absent from the
     # roster" from "target visible but selected never matched" — record the
     # highlighted name and the visible roster rows (x=168 column).
@@ -2181,9 +2197,104 @@ def _end_general_jump(screen, mem, why):
                              'target_seen': target_seen,
                              'text': (screen.text or '')[:48]},
             reason='しょうぐん一覧から将軍へSELECTで飛べないため、野営探索へ戻る')
+    if screen.kind == 'text' and _global_roster_text(screen):
+        # The all-generals roster is the screen this jump opened. Failing on
+        # it used to return no input, so the field stayed owned until the
+        # ~150 s no-input fallback (5878: 65 s walk + 152 s hold). Close only
+        # the roster; another text panel remains untouched.
+        return [pad('b')]
     if screen.kind in ('main_menu', 'general_list', 'castle_menu'):
         return [pad('b')]
     return []
+
+
+def _general_jump_skip_active(mem, general, tick):
+    skips = mem.get('general_jump_skip')
+    if not isinstance(skips, dict) or 'general' in skips:
+        return False
+    row = skips.get(_canonical_general(general))
+    if not isinstance(row, dict):
+        return False
+    limit = 3600 if row.get('absent') else 200
+    since = row.get('tick')
+    return type(since) is int and 0 <= tick - since < limit
+
+
+def _general_jump_budget(mem):
+    budget = mem.get('general_jump_budget')
+    if not isinstance(budget, dict):
+        budget = {}
+    sorties = budget.get('sorties')
+    if not isinstance(sorties, dict):
+        sorties = {}
+    budget['sorties'] = sorties
+    mem['general_jump_budget'] = budget
+    return budget
+
+
+def general_jump_candidate(mem):
+    """The next sortie/general a roster jump may start, or None.
+
+    Shared by the map self-arm and the recall camp-revisit arm so both obey
+    the same rules: no jump while another jump or boss_pursuit owns the field,
+    no arming a starved dispatch, the first non-skipped overdue boss sortie,
+    and a total budget (one start per GENERAL_JUMP_GLOBAL_GAP ticks, at most
+    GENERAL_JUMP_TRIPS_PER_SORTIE starts per sortie until its tick/status
+    changes). Returns ``(step, general)``; callers create the jump state.
+    """
+    if isinstance(mem.get('general_jump'), dict):
+        return None
+    if isinstance(mem.get('boss_pursuit'), dict):
+        return None
+    if order_dispatch_starved(mem):
+        return None
+    if (mem.get('chapter') or 0) == 9:
+        from . import boss_pursuit as _boss_pursuit
+        if _boss_pursuit.wave_active(mem) and _boss_pursuit._candidate(mem) is not None:
+            return None
+    boss_castle = getattr(chart, 'boss_castle', None)
+    boss_target = boss_castle(mem.get('chapter') or 0) if boss_castle else None
+    if boss_target is None:
+        return None
+    tick = int(mem.get('tick') or 0)
+    candidates = []
+    for step, sortie in _sorties(mem).items():
+        if (not isinstance(sortie, dict) or sortie.get('target') != boss_target
+                or sortie.get('status') != 'overdue' or not sortie.get('general')):
+            continue
+        general = _canonical_general(sortie['general'])
+        if _general_jump_skip_active(mem, general, tick):
+            continue
+        candidates.append((str(step), general, sortie))
+    if not candidates:
+        return None
+    budget = _general_jump_budget(mem)
+    rows = budget['sorties']
+    for step, general, sortie in candidates:
+        marker_tick = sortie.get('tick')
+        marker_tick = marker_tick if type(marker_tick) is int else None
+        marker_status = sortie.get('status')
+        row = rows.get(step)
+        if (not isinstance(row, dict) or row.get('tick0') != marker_tick
+                or row.get('status') != marker_status):
+            row = {'tick0': marker_tick, 'status': marker_status,
+                   'count': 0, 'reported': False}
+            rows[step] = row
+        if int(row.get('count') or 0) >= GENERAL_JUMP_TRIPS_PER_SORTIE:
+            if not row.get('reported'):
+                row['reported'] = True
+                _record(mem, 'general_jump_budget_spent', chart_step=step,
+                        observed_metric={'trips': GENERAL_JUMP_TRIPS_PER_SORTIE,
+                                         'status': row.get('status')},
+                        reason='同じ行軍への名簿ジャンプが上限に達したため、その行軍のtick/statusが変わるまで開始しない')
+            continue
+        last_start = budget.get('last_start')
+        if type(last_start) is int and 0 <= tick - last_start < GENERAL_JUMP_GLOBAL_GAP:
+            return None
+        row['count'] = int(row.get('count') or 0) + 1
+        budget['last_start'] = tick
+        return step, general
+    return None
 
 
 def general_jump_step(screen, mem, frame):
@@ -2207,41 +2318,13 @@ def general_jump_step(screen, mem, frame):
         # 'unexpected_menu' and retries every observation.
         if screen.kind != 'map' or isinstance(mem.get('boss_pursuit'), dict):
             return None
-        if order_dispatch_starved(mem):
-            # A starved boss-phase order owns the next free map frame. The
-            # jump is useful recovery work, but arming it here repeatedly kept
-            # that order behind a multi-menu roster trip (#5155).
+        candidate = general_jump_candidate(mem)
+        if candidate is None:
             return None
-        if (mem.get('chapter') or 0) == 9:
-            from . import boss_pursuit as _boss_pursuit
-            if _boss_pursuit.wave_active(mem) and _boss_pursuit._candidate(mem) is not None:
-                return None
-        boss_castle = getattr(chart, 'boss_castle', None)
-        boss_target = boss_castle(mem.get('chapter') or 0) if boss_castle else None
-        if boss_target is None:
-            return None
-        tick = int(mem.get('tick') or 0)
-        skips = mem.get('general_jump_skip')
-        if not isinstance(skips, dict) or 'general' in skips:
-            skips = {}                       # legacy single-slot shape
-
-        def _skipped(name):
-            row = skips.get(_canonical_general(name))
-            if not isinstance(row, dict):
-                return False
-            limit = 3600 if row.get('absent') else 200
-            return tick - int(row.get('tick') or 0) < limit
-
-        general = next((_canonical_general(s['general'])
-                        for s in _sorties(mem).values()
-                        if isinstance(s, dict) and s.get('target') == boss_target
-                        and s.get('status') == 'overdue' and s.get('general')
-                        and not _skipped(s['general'])), None)
-        if general is None:
-            return None
+        step, general = candidate
         mem['general_jump'] = jump = {'general': general, 'phase': 'menu',
                                       'age': 0, 'total': 0, 'scrolls': 0,
-                                      'menu_presses': 0}
+                                      'menu_presses': 0, 'step': step}
         _record(mem, 'general_jump_open', target=general,
                 observed_metric={'cursor': mem.get('cursor')},
                 reason='期限切れボス行軍の将軍がカーソル圏外に野営したため、しょうぐん一覧からSELECTでその野営へ飛ぶ')
@@ -2367,6 +2450,8 @@ def general_jump_step(screen, mem, frame):
             # cooldown so the same overdue sortie does not immediately re-arm
             # general_jump on the next map frame (#4857).
             mem.pop('general_jump', None)
+            mem['general_jump_last'] = {'why': 'confirm',
+                                        'tick': int(mem.get('tick') or 0)}
             if target:
                 skips = mem.get('general_jump_skip')
                 if not isinstance(skips, dict) or 'general' in skips:

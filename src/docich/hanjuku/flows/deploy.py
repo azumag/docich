@@ -999,6 +999,218 @@ def _hold_deploy(screen, mem, order, reason, *, card=None, carried=None, hold_va
 GENERAL_LIST_HOLD_LIMIT = 8
 GENERAL_LIST_SCAN_RECOVERY_AFTER = 3   # strict failures before scan-backed narrowing
 STRICT_FAILURE_RECORD_LIMIT = 6
+# Selection-loop guard (owner 2026-11-29): a general-list selection had no counter that
+# noticed "A was pressed and the same list/name came back" or "the cursor
+# ping-pongs between two rows". The roster walk, the hold budget and the
+# absence counter all stayed quiet, so the flow could keep pressing forever.
+# One logical order gets 4 simultaneous watches (oldest evicted), and a watch
+# dies with its order or after this many quiet ticks.
+GENERAL_SELECT_WATCH_LIMIT = 4
+GENERAL_SELECT_STALE_TICKS = 600
+GENERAL_SELECT_CONFIRM_MISS_LIMIT = 3
+GENERAL_SELECT_TARGET_SWITCH_LIMIT = 4
+GENERAL_SELECT_DIRECTION_FLIP_LIMIT = 4
+# A normal walk is at most _scan_press_limit() down presses + the 8-press list
+# hold budget + 16 rows moved one press at a time, so this margin never cuts a
+# legitimate read.
+GENERAL_SELECT_OBSERVATION_MARGIN = 16
+
+
+def _general_select_key(order, mem):
+    """Logical sortie key for a selection, or the on-chart step as its key."""
+    from . import sortie_retry_guard
+    key = sortie_retry_guard._logical_key(order, mem)
+    if key is None and not sortie_retry_guard._off_chart(order):
+        key = str(order.get('step') or '')
+    return key or None
+
+
+def _selection_direction(value):
+    """The pad direction in a menu_to/press-run action, if any."""
+    if isinstance(value, str) and value in ('up', 'down', 'left', 'right'):
+        return value
+    actions = value if isinstance(value, list) else [value]
+    for action in actions:
+        if not isinstance(action, dict) or action.get('type') != 'pad':
+            continue
+        for name in action.get('buttons') or ():
+            if name in ('up', 'down', 'left', 'right'):
+                return name
+    return None
+
+
+def _prune_general_select_watch(mem):
+    """Drop finished/stale/chapter-changed watches and cap the table at four."""
+    watch = mem.get('general_select_watch')
+    if not isinstance(watch, dict):
+        mem['general_select_watch'] = watch = {}
+        return watch
+    orders = _plan_region(mem).get('orders') or {}
+    tick = int(mem.get('tick') or 0)
+    chapter = mem.get('chapter')
+    for key, entry in list(watch.items()):
+        if not isinstance(entry, dict) or not entry.get('step'):
+            watch.pop(key, None)
+            continue
+        if orders.get(entry['step']) in ('launched', 'launched_unconfirmed', 'done'):
+            watch.pop(key, None)
+            continue
+        last = entry.get('last_tick')
+        if (entry.get('chapter') != chapter or type(last) is not int
+                or tick - last >= GENERAL_SELECT_STALE_TICKS):
+            watch.pop(key, None)
+    if len(watch) > GENERAL_SELECT_WATCH_LIMIT:
+        oldest = sorted(watch, key=lambda k: int(watch[k].get('last_tick') or 0))
+        for key in oldest[:len(watch) - GENERAL_SELECT_WATCH_LIMIT]:
+            watch.pop(key, None)
+    return watch
+
+
+def _general_select_budget(screen, mem, order):
+    """Bounded evidence that this general-list selection is not progressing.
+
+    Returns backout actions once the same logical order has spent its
+    observation/confirm/switch/flip budget, else None. The watch (not this
+    function) carries the counters across steps re-issued under another A:
+    prefix, because the key is the sortie's logical identity.
+    """
+    step = order.get('step')
+    watch = _prune_general_select_watch(mem)
+    status = (_plan_region(mem).get('orders') or {}).get(step)
+    if status in ('launched', 'launched_unconfirmed', 'done'):
+        return None
+    if order.get('roster_probe') is True:
+        return None
+    key = _general_select_key(order, mem)
+    if key is None:
+        return None
+    tick = int(mem.get('tick') or 0)
+    chapter = mem.get('chapter')
+    entry = watch.get(key)
+    if not isinstance(entry, dict) or entry.get('chapter') != chapter:
+        entry = {'step': step, 'chapter': chapter, 'obs': 0, 'confirm_miss': 0,
+                 'target_switches': 0, 'direction_flips': 0, 'last_action': None,
+                 'last_target': None, 'last_cursor': None, 'last_cursor_y': None,
+                 'last_dir': None, 'roster_size': None, 'target_slot': None,
+                 'first_tick': tick, 'last_tick': tick, 'state': 'watching',
+                 'limit': None}
+        watch[key] = entry
+        if len(watch) > GENERAL_SELECT_WATCH_LIMIT:
+            _prune_general_select_watch(mem)
+    else:
+        # A rebuilt plan re-issues the same logical sortie under a new A:/I:
+        # step; the counters must survive that (only the cleanup key moves).
+        entry['step'] = step
+    if not _off_chart_for_selection(order) and entry.get('state') == 'exhausted':
+        # On-chart steps have no cross-step logical key: the same pending step
+        # came back after the backout, so finish it instead of looping again.
+        _finish_order(mem, 'failed',
+                      deviation_reason='将軍選択の打ち切り後も同じ出撃一覧へ戻った',
+                      observed_metric={'obs': int(entry.get('obs') or 0),
+                                       'confirm_miss': int(entry.get('confirm_miss') or 0),
+                                       'target_switches': int(entry.get('target_switches') or 0),
+                                       'direction_flips': int(entry.get('direction_flips') or 0)},
+                      source=_source(order, mem),
+                      reason='将軍一覧の選択を打ち切った後も同じ注文で一覧に戻ったため出撃を取り消す')
+        watch.pop(key, None)
+        return [pad('b'), pad('b')]
+    cur = _current(screen)
+    cur_name = cur[2] if cur and cur[2] else None
+    cur_y = cur[1] if cur else None
+    roster = _present_generals(screen)
+    roster_size = len(roster) if isinstance(roster, list) else None
+    target_slot = (roster.index(cur_name)
+                   if roster_size is not None and cur_name in roster else None)
+    obs = int(entry.get('obs') or 0) + 1
+    confirm_miss = int(entry.get('confirm_miss') or 0)
+    switches = int(entry.get('target_switches') or 0)
+    flips = int(entry.get('direction_flips') or 0)
+    previous = entry.get('last_action')
+    previous_target = entry.get('last_target')
+    previous_dir = entry.get('last_dir')
+    if previous == 'a' and cur_name:
+        if previous_target and cur_name == previous_target:
+            confirm_miss += 1
+        elif previous_target and cur_name != previous_target:
+            # A landed on one name and the cursor is now on another: the
+            # confirm did not stick.
+            switches += 1
+            flips = 0
+    elif previous == 'move' and cur_name and previous_dir:
+        moved = (cur_y - entry['last_cursor_y']
+                 if type(cur_y) is int and type(entry.get('last_cursor_y')) is int else 0)
+        reverted = ((previous_dir == 'down' and moved <= 0)
+                    or (previous_dir == 'up' and moved >= 0))
+        if reverted:
+            switches += 1
+            flips = 0
+    limit = (_scan_press_limit(mem) + GENERAL_LIST_HOLD_LIMIT
+             + GENERAL_SELECT_OBSERVATION_MARGIN)
+    entry.update(obs=obs, limit=limit, roster_size=roster_size,
+                 target_slot=target_slot, target_switches=switches,
+                 direction_flips=flips, confirm_miss=confirm_miss,
+                 last_tick=tick)
+    reason = None
+    if obs > limit:
+        reason = '同じ将軍一覧で観測上限に達した'
+    elif confirm_miss >= GENERAL_SELECT_CONFIRM_MISS_LIMIT:
+        reason = '同じ将軍へAを送っても一覧が遷移しない'
+    elif switches >= GENERAL_SELECT_TARGET_SWITCH_LIMIT:
+        reason = '将軍一覧のカーソルが選択対象の間で切り替わり続ける'
+    elif flips >= GENERAL_SELECT_DIRECTION_FLIP_LIMIT:
+        reason = '同じ選択対象のままカーソル方向が反転し続ける'
+    if reason is None:
+        return None
+    entry['state'] = 'exhausted'
+    return _hold_guarded_sortie(
+        mem, order, 'general_select_exhausted', reason,
+        {'obs': min(obs, 10_000), 'limit': limit,
+         'confirm_miss': min(confirm_miss, 1_000),
+         'target_switches': min(switches, 1_000),
+         'direction_flips': min(flips, 1_000),
+         'roster_size': roster_size})
+
+
+def _off_chart_for_selection(order):
+    from . import sortie_retry_guard
+    return sortie_retry_guard._off_chart(order)
+
+
+def _note_general_select(screen, mem, order, action, *, target=None, move=None):
+    """Record one planned A/move/scan so the next observation can judge it."""
+    watch = mem.get('general_select_watch')
+    if not isinstance(watch, dict):
+        return
+    key = _general_select_key(order, mem)
+    entry = watch.get(key) if key is not None else None
+    if not isinstance(entry, dict):
+        return
+    cur = _current(screen)
+    cur_name = cur[2] if cur and cur[2] else None
+    cur_y = cur[1] if cur else None
+    tick = int(mem.get('tick') or 0)
+    if action in ('a', 'move'):
+        if target and entry.get('last_target') and target != entry.get('last_target'):
+            entry['target_switches'] = int(entry.get('target_switches') or 0) + 1
+            entry['direction_flips'] = 0
+        if target:
+            entry['last_target'] = target
+        entry['last_cursor'] = cur_name
+        entry['last_cursor_y'] = cur_y
+    if action == 'move':
+        direction = _selection_direction(move)
+        if (direction and entry.get('last_dir') and direction != entry['last_dir']
+                and entry.get('last_target') == (target or entry.get('last_target'))):
+            entry['direction_flips'] = int(entry.get('direction_flips') or 0) + 1
+        entry['last_dir'] = direction
+    else:
+        entry['last_dir'] = None
+        if action == 'scan':
+            entry['last_target'] = cur_name
+            entry['last_cursor'] = cur_name
+            entry['last_cursor_y'] = cur_y
+    entry['last_action'] = action
+    entry['last_tick'] = tick
 
 
 def _strict_roster_failure_metric(screen, present, visible, *, scan_completed=False):
@@ -2560,6 +2772,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             return [pad('b'), pad('b')]
         return _check_source_castle(screen, mem, order)
     if kind == 'general_list':
+        guarded = _general_select_budget(screen, mem, order)
+        if guarded is not None:
+            return guarded
         rechecked = _corridor_roster_recheck(screen, mem, order)
         if rechecked is not None:
             return rechecked
@@ -2570,6 +2785,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             return _corridor_list_end(screen, mem, order)
         walk = _general_list_scan(screen, mem, order)
         if walk is not None:
+            _note_general_select(screen, mem, order, 'scan')
             return _deploy_input(screen, mem, order, walk, '出撃元の将軍一覧を下へ送って画面外の将軍を読む')
         scan = mem.get('general_list_scan') or {}
         named_stop = (scan.get('end') == 'named' and scan.get('step') == order['step']
@@ -2613,7 +2829,13 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         if guard is not None:
             return guard
         if order.get('purpose') == 'move':
-            return _move_general_pick(screen, mem, order)
+            actions = _move_general_pick(screen, mem, order)
+            target = ((_plan_region(mem).get('general_override') or {}).get(step)
+                      or order.get('general'))
+            _note_general_select(screen, mem, order,
+                                 'move' if _selection_direction(actions) else 'hold',
+                                 target=target, move=actions)
+            return actions
         # A readable list is the selection evidence. Boss orders used to
         # force the chart hero and discard the actual substitute identity.
         # Prefer an idle companion when the planned attacker is the hero;
@@ -2714,7 +2936,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     _record(mem, 'boss_companion_hero_fallback', **_deploy_context(order, mem),
                             observed_metric={'present': present[:8], 'selected': general},
                             reason='代役待ち上限後、出撃元の実一覧で主人公を確認したため単独でボスへ出撃する')
+                _note_general_select(screen, mem, order, 'a', target=general)
                 return _deploy_input(screen, mem, order, [pad('a')], '実一覧の出撃本人を選択')
+            _note_general_select(screen, mem, order, 'move', target=general, move=move)
             return _deploy_input(screen, mem, order, _general_selection_actions(screen, general, move),
                                  '主人公以外の待機将軍を優先して選択カーソルを移動')
         empty_list = 'おりません' in screen.text
@@ -2752,6 +2976,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         reason=('守備将軍の卵を落とせる最大HPの将軍を代役にする' if droppers
                                 else '後続手順とボス条件を満たすため'))
                 move = menu_to(screen, chosen)
+                _note_general_select(screen, mem, order, 'move', target=chosen, move=move)
                 return _general_selection_actions(screen, chosen, move) if move else []
             if (not _plan_region(mem).get('source_override', {}).get(order['step'])
                     and chart.home_castle(mem.get('chapter') or 1) in _owned(mem)):
@@ -2769,6 +2994,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                           observed_metric=[w for _, _, w in _options(screen)][:12],
                           reason='チャートの将軍が出撃元の城にいない')
             return [pad('b')]
+        _note_general_select(screen, mem, order,
+                             'a' if move == 'here' else 'move',
+                             target=general, move=move)
         return _deploy_input(screen, mem, order, _general_selection_actions(screen, general, move),
                              '出撃将軍を選択')
     if kind in {'card_select', 'sortie_confirm'}:

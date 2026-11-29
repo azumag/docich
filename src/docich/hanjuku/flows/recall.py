@@ -1431,27 +1431,17 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             # boss's roam band, unreachable by cursor nav over the distance,
             # so open the X-menu しょうぐん roster and SELECT the overdue
             # sortie's general: the cursor jumps straight onto their tent.
-            boss_target = chart.boss_castle(mem.get('chapter') or 0)
-            overdue_general = next((_canonical_general(s['general'])
-                                    for s in _sorties(mem).values()
-                                    if isinstance(s, dict)
-                                    and s.get('target') == boss_target
-                                    and s.get('status') == 'overdue'
-                                    and s.get('general')), None)
-            skips = mem.get('general_jump_skip')
-            skip_row = (skips.get(overdue_general)
-                        if overdue_general and isinstance(skips, dict) else None)
-            skip_ticks = 3600 if isinstance(skip_row, dict) and skip_row.get('absent') else 200
-            skipping = (isinstance(skip_row, dict)
-                        and int(mem.get('tick') or 0) - int(skip_row.get('tick') or 0) < skip_ticks)
-            # Live g1288 2026-11-21 19:47-19:52: the recall started the roster
-            # jump for an absent general (アニス) every ~2 minutes, ignoring the
-            # general_jump_skip that map's arming honours, so the field stalled.
-            if overdue_general and not skipping and not mem.get('general_jump'):
+            # The same candidate rule as map's self-arm owns the skip window,
+            # order_dispatch_starved, the ch9 boss_pursuit priority and the
+            # cross-general/per-sortie jump budget.
+            from . import map as _map
+            candidate = _map.general_jump_candidate(mem)
+            if candidate is not None:
+                step, overdue_general = candidate
                 mem['general_jump'] = {'general': overdue_general, 'phase': 'menu',
                                        'age': 0, 'total': 0, 'scrolls': 0,
-                                       'menu_presses': 0}
-                _record(mem, 'camp_revisit',
+                                       'menu_presses': 0, 'step': step}
+                _record(mem, 'camp_revisit', chart_step=step,
                         observed_metric={'general': overdue_general},
                         reason='回廊ビューの野営は全部野営停止のため、しょうぐん一覧からSELECTで期限切れボス行軍将軍の野営へ飛ぶ')
                 return []

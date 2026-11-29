@@ -193,6 +193,43 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   候補であり、戦闘中・月次処理中・単なる到着待ちを区別しないため、`active` と
   `screen_kind` / `phase` を併読します。`bot_version` は観測時点のbot記録が名乗る
   版で、deploy済みコードとの一致を単独では保証しません。自由文・理由・identityは出しません。
+- `hanjuku_tactical.policy.selection_loop` は城の将軍一覧での選択エピソードのうち
+  最新の1件を示す固定要約です。`state` は `watching` / `exhausted` / `other`、
+  `last_action` は `a` / `move` / `scan` / `hold` / `other` だけを返します。
+  `obs`（同一キーで観測した回数）、`limit`（打ち切り観測上限）、`roster_size`、
+  `target_slot`（一覧内の序数。0〜64）、`target_switches`、`direction_flips`、
+  `confirm_without_transition`（A送信後も同じ将軍にカーソルが残った回数）、
+  `age_ticks` は上限付きの整数です。キー（城名を含む）・step・将軍名・カーソル名は
+  出しません。watch が無い、または `last_tick` が不正なら null です。
+  この値は `general_select_watch` が同時4キーに有界で、注文が
+  launched / launched_unconfirmed / done になった時、600 tick 観測が無い時、
+  章替わりで消えるため、null は「選択ループが無い」ではなく「いま記録が無い」
+  を意味します。
+- `hanjuku_tactical.policy.general_jump` は X→しょうぐん名簿ジャンプの匿名要約です。
+  `active` / `phase`（`menu` / `list` / `confirm`、それ以外は null）、`age` / `total` /
+  `scrolls`、`skips_active`（将軍ごとのskip窓が有効な件数）、`absent_active`
+  （不在skip窓が有効な件数）、`budget_spent_sorties`（3回上限に達した行軍数）、
+  `last_why`（`limit` / `menu_not_open` / `unexpected_menu` / `hand_hidden` /
+  `roster_missing` / `list_not_open` / `unexpected_list` / `general_missing` /
+  `select_opens_status` / `month_menu` / `confirm` / `other` のみ）、
+  `last_age_ticks` を返します。将軍名・名簿の行・自由文は出しません。
+- `hanjuku_tactical.policy.orders_duplicates` は `policy.orders` の step を
+  `step.rsplit(':',1)[-1]` のローカルstepで集計し、`orders_total` / `local_steps` /
+  `duplicated_local_steps` / `max_prefixes_per_local_step` を返します。同じ論理注文が
+  別の `A:` / `I:` prefix で再発行されているかを、step文字列を追加で出さずに示します。
+- `hanjuku_tactical.policy.plan_repeats` は `retro_corner.decision_plans` の
+  `top_signature` と `trailing_repeat` だけを再掲したものです。1KiB未満で、
+  `corners` が hard ceiling で `output_omitted` になっても `policy` と一緒に残ります。
+  `trailing_repeat.period` は1〜4（末尾で繰り返していなければ null）、`repeats` は
+  末尾の反復数、`signatures` は最大4件です。screen kindは固定語彙、buttonsは
+  許可リスト（未知は `other`）に閉じ、最大8 tokenです。decision理由・step・将軍/城名・
+  frame/decision hash・runtime名・hold_ms・log本文は出しません。`decision_plans` は
+  同じ gate と窓の全量版ですが、`corners` と一緒に落ちるため、メニューの反復だけを
+  見るときは `policy.plan_repeats` を使ってください。
+- `recent_decisions` の各行には、`action_plan` の `planned_actions` から
+  許可リストのpadボタン名だけを最大8 tokenで `buttons` として付けます
+  （release用の `wait` は読み飛ばし、未知のボタンは `other`）。decision行や
+  読めない行動形では null です。将軍名・cursor座標・step・理由は出しません。
 - `hanjuku_tactical.last_card_assessment` はv132以降の最後の札判断を、一件の固定形式で示す。
   `prediction_only=true`、判断からの `age_ticks`、固定32札の名前、対象種別、敵HP・双方の兵数、
   総威力下限・敵兵士HP上限・将軍へ届く下限・残HP上限、`lethal` / `egg_drop_fit` / `allowed`

@@ -5859,3 +5859,190 @@ class BroadcastTemplateProbePermissionTests(unittest.TestCase):
                                    side_effect=PermissionError(13, "denied")):
                 result = module._broadcast_template_probe(template, 100)
         self.assertEqual(result, {"present": False})
+
+
+def test_hanjuku_selection_policy_is_fixed_shape_and_nameless():
+    module = load_collector()
+    mem = {
+        'chapter': 6, 'tick': 1000,
+        'general_select_watch': {
+            '6|アルマムーン|ボス|attack': {
+                'step': 'A:bf8c3dee:Mbe5689', 'obs': 41, 'limit': 40,
+                'roster_size': 2, 'target_slot': 1, 'target_switches': 7,
+                'direction_flips': 6, 'confirm_miss': 3, 'last_action': 'a',
+                'last_target': 'マスカット', 'last_cursor': 'シナモン',
+                'state': 'exhausted', 'chapter': 6, 'last_tick': 990,
+                'first_tick': 950}},
+        'general_jump': {'general': 'マスカット', 'phase': 'list', 'age': 5,
+                         'total': 10, 'scrolls': 20, 'menu_presses': 0},
+        'general_jump_skip': {
+            'シナモン': {'tick': 900, 'absent': False},
+            'マスカット': {'tick': 0, 'absent': True}},
+        'general_jump_last': {'why': 'select_opens_status', 'tick': 950},
+        'general_jump_budget': {'last_start': 800, 'sorties': {
+            'A:bf8c3dee:Mbe5689': {'tick0': 1, 'status': 'overdue',
+                                   'count': 3, 'reported': True}}},
+        'orders': {'A:x:Mabc': 'pending', 'A:y:Mabc': 'pending',
+                   'A:z:Mdef': 'done', 'I:w:Mghi': 'failed'},
+    }
+    plans = {
+        'top_signature': {'screen_kind': 'general_list', 'buttons': ['down'],
+                          'count': 80},
+        'trailing_repeat': {'period': 2, 'repeats': 8, 'signatures': [
+            {'screen_kind': 'general_list', 'buttons': ['down']},
+            {'screen_kind': 'general_list', 'buttons': ['a']}]},
+    }
+    policy = module._compact_hanjuku_policy(mem, plan_repeats=plans)
+    loop = policy['selection_loop']
+    assert loop == {
+        'state': 'exhausted', 'obs': 41, 'limit': 40, 'roster_size': 2,
+        'target_slot': 1, 'target_switches': 7, 'direction_flips': 6,
+        'confirm_without_transition': 3, 'last_action': 'a', 'age_ticks': 10}
+    jump = policy['general_jump']
+    assert jump['phase'] == 'list' and jump['skips_active'] == 2
+    assert jump['absent_active'] == 1 and jump['budget_spent_sorties'] == 1
+    assert jump['last_why'] == 'select_opens_status' and jump['last_age_ticks'] == 50
+    assert policy['orders_duplicates'] == {
+        'orders_total': 4, 'local_steps': 3, 'duplicated_local_steps': 1,
+        'max_prefixes_per_local_step': 2}
+    assert policy['plan_repeats']['trailing_repeat']['period'] == 2
+    rendered = json.dumps({key: policy[key] for key in (
+        'selection_loop', 'general_jump', 'orders_duplicates', 'plan_repeats')},
+        ensure_ascii=False)
+    for private in ('マスカット', 'シナモン', 'アルマムーン', 'A:x:Mabc',
+                    'A:bf8c3dee:Mbe5689'):
+        assert private not in rendered
+    # The fixed tokens are the only strings; everything else is a count/slot.
+    assert set(loop) == {
+        'state', 'obs', 'limit', 'roster_size', 'target_slot',
+        'target_switches', 'direction_flips', 'confirm_without_transition',
+        'last_action', 'age_ticks'}
+    assert all(type(value) in (int, str, type(None)) for value in loop.values())
+
+
+def test_hanjuku_selection_policy_malformed_values_collapse_to_fixed_tokens():
+    module = load_collector()
+    policy = module._compact_hanjuku_policy({
+        'chapter': 6, 'tick': 100,
+        'general_select_watch': {'秘密の城|秘密|ボス|attack': {
+            'step': 'A:秘密', 'obs': -1, 'limit': 'huge', 'roster_size': 999,
+            'target_switches': 10 ** 9, 'direction_flips': 'x',
+            'confirm_miss': -2, 'last_action': '自由文', 'state': 'PRIVATE',
+            'last_tick': 90}},
+        'general_jump_skip': {'秘密': {'tick': 'yesterday', 'absent': True}},
+        'general_jump_last': {'why': '自由文', 'tick': 'yesterday'},
+        'orders': {'A:秘密': 'pending'},
+    }, plan_repeats={'top_signature': {'screen_kind': 'PRIVATE',
+                                      'buttons': ['秘密', 'a'], 'count': -1},
+                     'trailing_repeat': {'period': 9, 'repeats': -1,
+                                         'signatures': [{'screen_kind': 'PRIVATE',
+                                                         'buttons': ['秘密']}]}})
+    assert policy['selection_loop']['state'] == 'other'
+    assert policy['selection_loop']['last_action'] == 'other'
+    assert policy['selection_loop']['obs'] is None
+    assert policy['selection_loop']['roster_size'] is None
+    assert policy['general_jump']['last_why'] == 'other'
+    assert policy['plan_repeats']['top_signature']['screen_kind'] == 'other'
+    assert policy['plan_repeats']['top_signature']['buttons'] == ['other', 'a']
+    assert policy['plan_repeats']['trailing_repeat']['period'] is None
+    assert 'PRIVATE' not in json.dumps(policy) and '秘密' not in json.dumps(policy)
+
+
+def test_hanjuku_selection_policy_stays_under_the_soft_budget_and_survives_it():
+    module = load_collector()
+    loop = {'obs': 41, 'limit': 40, 'roster_size': 64, 'target_slot': 63,
+            'target_switches': 99, 'direction_flips': 99, 'confirm_miss': 99,
+            'last_action': 'move', 'state': 'exhausted', 'last_tick': 990}
+    mem = {'chapter': 6, 'tick': 1000,
+           'general_select_watch': {'x': loop},
+           'general_jump': {'phase': 'confirm', 'age': 96, 'total': 96,
+                            'scrolls': 40},
+           'general_jump_skip': {f'g{i}': {'tick': 0, 'absent': True}
+                                 for i in range(64)},
+           'general_jump_last': {'why': 'general_missing', 'tick': 0},
+           'general_jump_budget': {'last_start': 0, 'sorties': {
+               f'A:{i}:M{i}': {'tick0': i, 'status': 'overdue', 'count': 3}
+               for i in range(64)}},
+           'orders': {f'A:{i}:M{i}': 'pending' for i in range(64)}}
+    plans = {'top_signature': {'screen_kind': 'general_list',
+                               'buttons': ['down', 'a', 'b', 'up'],
+                               'count': 1000000},
+             'trailing_repeat': {'period': 4, 'repeats': 1000000,
+                                 'signatures': [{'screen_kind': 'general_list',
+                                                 'buttons': ['down', 'a']}] * 4}}
+    policy = module._compact_hanjuku_policy(mem, plan_repeats=plans)
+    new_bytes = sum(len(json.dumps(policy[key], ensure_ascii=False).encode())
+                    for key in ('selection_loop', 'general_jump',
+                                'orders_duplicates', 'plan_repeats'))
+    assert new_bytes < 1536
+    # The soft omission keeps policy whole; the hard skeleton keeps it too.
+    payload = {
+        'meta': {'docich_head': '0' * 40},
+        'ai': {'recent_events': [], 'anomalous_components': {}},
+        'workers': {'details': {}},
+        'soren91_drop_profile': {'profileStatus': 'ok', 'groups': {}, 'games': [],
+                                 'slowest': [], 'omittedComparisonGroups': 0,
+                                 'omittedGameGroups': 0},
+        'corners': {'status': 'ok'},
+        'hanjuku_tactical': {'status': 'ok', 'chapter': 6, 'age_sec': 1,
+                             'policy': policy},
+        'storage_breakdown': {'filler': 'x' * (40 * 1024)},
+    }
+    soft = json.loads(module._diagnostics_budget(payload))
+    assert soft['hanjuku_tactical']['status'] == 'output_omitted'
+    for key in ('selection_loop', 'general_jump', 'orders_duplicates',
+                'plan_repeats'):
+        assert key in soft['hanjuku_tactical']['policy']
+
+    payload['storage_breakdown'] = {'filler': 'x' * (70 * 1024)}
+    hard = json.loads(module._diagnostics_budget(payload))
+    assert hard['corners'] == {'status': 'output_omitted',
+                               'reason': 'hard_ceiling'}
+    for key in ('selection_loop', 'general_jump', 'orders_duplicates',
+                'plan_repeats'):
+        assert key in hard['hanjuku_tactical']['policy']
+
+
+def test_hanjuku_decision_buttons_skip_release_waits_and_stay_bounded():
+    module = load_collector()
+    assert module._hanjuku_decision_buttons_skipping_wait([
+        {'type': 'pad', 'buttons': ['down']},
+        {'type': 'wait', 'ms': 60},
+        {'type': 'pad', 'buttons': ['a']}]) == ['down', 'a']
+    assert module._hanjuku_decision_buttons_skipping_wait(
+        [{'type': 'pad', 'buttons': ['up']}] * (module.HANJUKU_DECISION_MAX_ACTIONS + 1)) is None
+    assert module._hanjuku_decision_buttons_skipping_wait([{'type': 'move'}]) is None
+    assert module._hanjuku_decision_buttons_skipping_wait(
+        [{'type': 'pad', 'buttons': ['down', 'down', 'down', 'down']},
+         {'type': 'wait', 'ms': 60},
+         {'type': 'pad', 'buttons': ['a', 'a', 'a', 'a']}]) == \
+        ['down', 'down', 'down', 'down', 'a', 'a', 'a', 'a']
+    assert module._hanjuku_decision_buttons_skipping_wait(
+        [{'type': 'pad', 'buttons': ['down', 'down', 'down', 'down']},
+         {'type': 'wait', 'ms': 60},
+         {'type': 'pad', 'buttons': ['a', 'a', 'a', 'a']}]) is not None
+
+
+def test_hanjuku_decision_rows_carry_planned_buttons(tmp_path):
+    module = load_collector()
+    active = {'game': 'hanjuku-hero', 'runtime_id': 'g1-abcdef12',
+              'generation': 3, 'lease_id': 'lease-1'}
+    identity = {key: active[key] for key in module.HANJUKU_SCENE_IDENTITY}
+    now = 1000.0
+    rows = [
+        {'schema': 1, 'event': 'action_plan', 'at': now - 2,
+         'screen_kind': 'general_list', **identity,
+         'planned_actions': [
+             {'type': 'pad', 'buttons': ['down']},
+             {'type': 'wait', 'ms': 60},
+             {'type': 'pad', 'buttons': ['a']}]},
+        {'schema': 1, 'event': 'decision', 'at': now - 1,
+         'screen_kind': 'general_list', 'decision': 'general_select_exhausted',
+         **identity},
+    ]
+    (tmp_path / 'hanjuku_decisions.jsonl').write_text(
+        '\n'.join(json.dumps(row, ensure_ascii=False) for row in rows) + '\n')
+    parsed = module._hanjuku_decision_rows(tmp_path, active, now)
+    assert parsed[0]['buttons'] == ['down', 'a']
+    assert parsed[1]['buttons'] is None
+    assert 'マスカット' not in json.dumps(parsed, ensure_ascii=False)

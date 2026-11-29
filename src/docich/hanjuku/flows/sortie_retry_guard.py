@@ -31,6 +31,10 @@ _CANCEL_DECISIONS = frozenset({
     # closes the sortie window.  Re-issued interim steps reopened it every
     # ~10 s (ch9 1-1: only the hero left after every general sortied).
     'hero_move_refused',
+    # A general-list selection that kept confirming the same list or ping-ponged
+    # between rows is an equivalent sortie failure for the same logical order:
+    # the next A:/I: step must not reopen it until the world state changes.
+    'general_select_exhausted',
 })
 
 
