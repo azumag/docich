@@ -24,6 +24,21 @@ def jump_memory(count=3):
             'world': {'sorties': sorties}}
 
 
+def start_and_fail(mem, tick, screen):
+    """Start the candidate jump at ``tick`` and fail at its menu open."""
+    mem['tick'] = tick
+    candidate = M.general_jump_candidate(mem)
+    if candidate is None:
+        return None
+    step, general = candidate
+    mem['general_jump'] = {'general': general, 'phase': 'menu', 'age': 0,
+                           'total': 0, 'scrolls': 0, 'menu_presses': 0,
+                           'step': step}
+    mem['tick'] = tick + 12
+    M._end_general_jump(screen, mem, 'menu_not_open')
+    return step
+
+
 def test_a_second_jump_does_not_start_within_the_global_gap():
     mem = jump_memory(3)
     assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
@@ -178,3 +193,74 @@ def test_spent_march_rows_are_bounded_and_dropped_with_their_sortie():
     mem['world']['sorties'].pop(next(iter(rows)))
     M._general_jump_budget(mem)
     assert len(rows) == M.GENERAL_JUMP_BUDGET_STEPS - 1
+
+
+def test_every_starved_march_gets_a_turn_when_the_menu_keeps_failing():
+    """The first overdue march must not take every 600-tick slot.
+
+    A failed roster walk is skipped for 200 ticks, but the next start is a
+    global 600 ticks away. The static roster order put the first march back at
+    the front after its skip expired, so the second and third never started.
+    """
+    mem = jump_memory(3)
+    mem['month'] = 1
+    screen = Screen([], None, '', kind='map')
+    slots = [start_and_fail(mem, tick, screen)
+             for tick in range(1000, 1000 + 6 * M.GENERAL_JUMP_GLOBAL_GAP,
+                               M.GENERAL_JUMP_GLOBAL_GAP)]
+    assert slots == ['S1', 'S2', 'S3', 'S1', 'S2', 'S3']
+
+
+def test_the_turn_order_survives_a_month_change_every_320_ticks():
+    """The per-sortie trip rows reset monthly; the start order must not."""
+    mem = jump_memory(3)
+    screen = Screen([], None, '', kind='map')
+    slots = []
+    for offset in range(0, 6 * M.GENERAL_JUMP_GLOBAL_GAP,
+                        M.GENERAL_JUMP_GLOBAL_GAP):
+        mem['month'] = 1 + offset // 320
+        slots.append(start_and_fail(mem, 1000 + offset, screen))
+    assert slots == ['S1', 'S2', 'S3', 'S1', 'S2', 'S3']
+
+
+def test_an_untried_march_is_chosen_before_a_tried_one():
+    mem = jump_memory(2)
+    mem['tick'] = 1000
+    assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+    mem['tick'] = 1000 + M.GENERAL_JUMP_GLOBAL_GAP
+    assert M.general_jump_candidate(mem) == ('S2', 'ゼウス')
+
+
+def test_jump_occupancy_stays_within_the_start_gap():
+    """Keeping the order fair must not start jumps closer than the gap.
+
+    A roster jump lives at most GENERAL_JUMP_LIMIT observations; the 600-tick
+    global gap therefore caps the in-flight share at about 16%.
+    """
+    mem = jump_memory(3)
+    screen = Screen([], None, '', kind='map')
+    span = 6000
+    starts = []
+    active = 0
+    jump = None
+    for tick in range(1000, 1000 + span):
+        mem['tick'] = tick
+        mem['month'] = 1 + (tick - 1000) // 320
+        if isinstance(jump, dict):
+            active += 1
+            jump['age'] = int(jump.get('age') or 0) + 1
+            if jump['age'] >= M.GENERAL_JUMP_LIMIT:
+                M._end_general_jump(screen, mem, 'limit')
+                jump = None
+            continue
+        candidate = M.general_jump_candidate(mem)
+        if candidate is None:
+            continue
+        step, general = candidate
+        starts.append(general)
+        mem['general_jump'] = jump = {
+            'general': general, 'phase': 'menu', 'age': 0, 'total': 0,
+            'scrolls': 0, 'menu_presses': 0, 'step': step}
+    assert len(starts) <= span // M.GENERAL_JUMP_GLOBAL_GAP + 1
+    assert active / span <= 0.17
+    assert len(set(starts)) == 3

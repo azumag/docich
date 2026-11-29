@@ -68,3 +68,20 @@ def test_a_melee_only_summon_keeps_the_egg_and_is_not_a_miss():
         {}, {'ally': 'ビシソワーズ', 'egg_white_seen': True,
              'egg_selected': 0, 'egg_melee_only': True}) is False
 
+
+def test_a_summon_battle_needs_a_white_row_not_just_the_count_ledger():
+    # own_egg_positive_observed is the per-general count ledger, not a screen
+    # observation. In a summon battle the command menu measures availability,
+    # so a ledger-only positive without a white row is not a leftover.
+    assert battle_flow._egg_available_unused(
+        {}, {'ally': 'ビシソワーズ', 'egg_summon_seen': True,
+             'egg_white_seen': False, 'egg_selected': 0,
+             'own_egg_positive_observed': True}) is False
+
+
+def test_a_summon_battle_with_a_white_row_still_counts_as_available():
+    assert battle_flow._egg_available_unused(
+        {}, {'ally': 'ビシソワーズ', 'egg_summon_seen': True,
+             'egg_white_seen': True, 'egg_selected': 0,
+             'own_egg_positive_observed': True}) is True
+

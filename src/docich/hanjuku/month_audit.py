@@ -1702,7 +1702,11 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
     # signature limit in the reasons.
     confidence, confidence_reasons = 'high', []
     if event.get('cards_unconfirmed_only'):
-        if 'egg' in (event.get('resources') or ()):
+        # Only a measured egg (not the last-read ledger value) is independent
+        # evidence that the general could still have used one; a ledger-only
+        # positive plus an unconfirmed card stays a detection-limit occurrence.
+        if ('egg' in (event.get('resources') or ())
+                and not event.get('egg_ledger_only')):
             confidence_reasons = ['cards_unconfirmed_signature_card_only']
         else:
             confidence = 'medium'

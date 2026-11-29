@@ -332,3 +332,31 @@ def test_t15_disabled_or_empty_egg_row_is_not_white_and_other_owners_stay_separa
     with_zombie(screen)
     BM.egg_battle_step(screen, mem)
     assert mem['battle']['egg_melee_only'] is True
+
+
+def test_t16_ledger_only_egg_plus_unconfirmed_card_stays_medium(runtime_dir):
+    # 台帳の正数は戦闘時点の残数ではない。実測の白行が無いまま未確認札も
+    # 残っている敗北を high で起票しない (F2)。
+    mem = memory(egg_white_seen=False, egg_selected=0, egg_battle=False,
+                 cards_selected=['ブラッキー'], cards_used=[],
+                 cards_unclassified=['ブラッキー'])
+    mem['egg_uses'] = {'キッシュ': 3}
+    incidents = run_battle(runtime_dir, mem)
+    assert len(incidents) == 1
+    incident = incidents[0]
+    assert incident['confidence'] == 'medium'
+    assert incident['confidence_reasons'] == ['cards_unconfirmed_signature']
+    event = incident['battle_event']
+    assert event['resources'] == ['egg', 'card']
+    assert event['egg_ledger_only'] is True
+
+
+def test_t17_summon_battle_ledger_only_positive_without_white_row_is_not_a_loss(
+        runtime_dir):
+    # 召喚戦で白行を一度も読めていないなら、台帳由来の
+    # own_egg_positive_observed だけでは実測の卵残存にしない (F3)。
+    mem = memory(egg_white_seen=False, egg_selected=0, egg_battle=True,
+                 egg_summon_seen=True, own_egg_positive_observed=True)
+    mem['egg_uses'] = {'キッシュ': 2}
+    incidents = run_battle(runtime_dir, mem)
+    assert incidents == []

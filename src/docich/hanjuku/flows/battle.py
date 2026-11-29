@@ -1796,8 +1796,10 @@ def _egg_available_unused(mem, cur):
     The white-row latch is the measured availability, and ``egg_selected`` is
     the measured use. A selection makes the remaining egg evidence irrelevant
     even when the summon panel later resets ``egg_battle``; a melee-only
-    summon is a deliberate no-egg battle. ``mem['_records']`` is not read:
-    the orchestrator clears it every frame, so scanning it was unreliable.
+    summon is a deliberate no-egg battle. ``own_egg_positive_observed`` comes
+    from the count ledger, so in a summon battle it only counts when the same
+    battle also observed a white row. ``mem['_records']`` is not read: the
+    orchestrator clears it every frame, so scanning it was unreliable.
     """
     if not isinstance(cur, dict):
         return False
@@ -1806,7 +1808,18 @@ def _egg_available_unused(mem, cur):
     selected = cur.get('egg_selected')
     if type(selected) is int and selected > 0:
         return bool(cur.get('egg_white_seen'))
-    return bool(cur.get('egg_white_seen') or cur.get('own_egg_positive_observed'))
+    if cur.get('egg_white_seen'):
+        return True
+    # ``own_egg_positive_observed`` is derived from the per-general count
+    # ledger, not from a white row. In a summon battle the command menu is the
+    # place that measures availability; without a white-row observation the
+    # ledger alone must not turn the battle into a measured leftover. Match the
+    # summon evidence the battle_result metric records (the flag can be reset
+    # by a panel re-read, so egg_summon_seen and mem's latch also count).
+    if (cur.get('egg_summon_seen') or cur.get('egg_battle')
+            or (isinstance(mem, dict) and mem.get('egg_battle'))):
+        return False
+    return bool(cur.get('own_egg_positive_observed'))
 
 
 def _leftover_cards(mem, cur):

@@ -2152,6 +2152,11 @@ GENERAL_JUMP_TRIPS_PER_SORTIE = 3      # successes and failures both count
 # and keep only the most recent rows so old steps cannot grow the table.
 GENERAL_JUMP_BUDGET_TTL = 3600
 GENERAL_JUMP_BUDGET_STEPS = 8
+# The per-sortie trip rows are rebuilt when the month advances, but the start
+# order must survive that rebuild: otherwise the first overdue march in the
+# roster takes every 600-tick slot again. Keep one bounded integer tick per
+# chart step; no general name is stored or reported.
+GENERAL_JUMP_LAST_START_STEPS = 16
 
 
 def _global_roster_text(screen):
@@ -2288,13 +2293,42 @@ def _general_jump_budget(mem):
     return budget
 
 
+def _general_jump_last_starts(mem):
+    """Last jump start tick per chart step, kept across month changes.
+
+    ``_general_jump_budget`` rebuilds the per-sortie trip rows when the month
+    advances (a march gets a fresh window). The start order is separate: with
+    a static roster order the first overdue march returned to the candidate
+    list after its 200-tick skip and took every 600-tick slot again, so the
+    other starved marches never got a turn. Keys are chart steps (never a
+    general name), values are plain ticks, and the table is bounded so a
+    long chapter cannot grow it without limit.
+    """
+    table = mem.get('general_jump_last_starts')
+    if not isinstance(table, dict):
+        table = {}
+    live = _sorties(mem)
+    cleaned = {}
+    for step, seen in table.items():
+        if (isinstance(step, str) and isinstance(live.get(step), dict)
+                and type(seen) is int and seen >= 0):
+            cleaned[step] = seen
+    if len(cleaned) > GENERAL_JUMP_LAST_START_STEPS:
+        newest = sorted(cleaned.items(), key=lambda item: item[1],
+                        reverse=True)
+        cleaned = dict(newest[:GENERAL_JUMP_LAST_START_STEPS])
+    mem['general_jump_last_starts'] = cleaned
+    return cleaned
+
+
 def general_jump_candidate(mem):
     """The next sortie/general a roster jump may start, or None.
 
     Shared by the map self-arm and the recall camp-revisit arm so both obey
     the same rules: no jump while another jump or boss_pursuit owns the field,
-    no arming a starved dispatch, the first non-skipped overdue boss sortie,
-    and a total budget (one start per GENERAL_JUMP_GLOBAL_GAP ticks, at most
+    no arming a starved dispatch, the least-recently started non-skipped
+    overdue boss sortie (untried marches first), and a total budget (one start
+    per GENERAL_JUMP_GLOBAL_GAP ticks, at most
     GENERAL_JUMP_TRIPS_PER_SORTIE starts per sortie until its tick/status
     changes). Returns ``(step, general)``; callers create the jump state.
     """
@@ -2326,6 +2360,15 @@ def general_jump_candidate(mem):
         return None
     budget = _general_jump_budget(mem)
     rows = budget['sorties']
+    last_start = budget.get('last_start')
+    if type(last_start) is int and 0 <= tick - last_start < GENERAL_JUMP_GLOBAL_GAP:
+        return None
+    # Untried marches first, then the one whose last start is oldest. Ties
+    # keep the roster order, so a fresh table behaves like before. The order
+    # is recorded per step and survives the month-boundary row rebuild.
+    last_starts = _general_jump_last_starts(mem)
+    candidates.sort(key=lambda candidate: (candidate[0] in last_starts,
+                                           last_starts.get(candidate[0], -1)))
     for step, general, sortie in candidates:
         marker_tick = sortie.get('tick')
         marker_tick = marker_tick if type(marker_tick) is int else None
@@ -2344,11 +2387,9 @@ def general_jump_candidate(mem):
                                          'status': row.get('status')},
                         reason='同じ行軍への名簿ジャンプが上限に達したため、その行軍のtick/statusが変わるまで開始しない')
             continue
-        last_start = budget.get('last_start')
-        if type(last_start) is int and 0 <= tick - last_start < GENERAL_JUMP_GLOBAL_GAP:
-            return None
         row['count'] = int(row.get('count') or 0) + 1
         budget['last_start'] = tick
+        last_starts[step] = tick
         return step, general
     return None
 
