@@ -600,7 +600,14 @@ def _summarize_flow(flow):
         'month_sub': ('stage', 'kind', 'step', 'attempts', 'reads'),
         'post_month_status': ('stage', 'kind', 'phase_reads', 'floor_yields', 'attempts'),
         'house': ('stage', 'goal', 'kind'),
-        'recall': ('stage', 'steps', 'target', 'kind'),
+        'recall': ('stage', 'steps', 'target', 'kind', 'general', 'goal', 'tick',
+                   'requested_tick', 'camp', 'boss_move', 'task_recall'),
+        'recall_verification': ('status', 'general', 'goal', 'target', 'tick',
+                                'requested_tick', 'attempts', 'camp', 'boss_move'),
+        'boss_move': ('stage', 'status', 'general', 'target', 'goal', 'tick',
+                      'requested_tick', 'attempts', 'camp'),
+        'camp_recheck': ('stage', 'general', 'target', 'tick', 'recheck_tick',
+                         'steps', 'status', 'attempts'),
         'departure_request': ('status', 'step', 'general', 'target'),
         'scene_hold': ('stage', 'kind'),
         'yes_no_unread': ('stage', 'kind'),
@@ -620,6 +627,9 @@ def _summarize_flow(flow):
                 row[field] = _bounded_int(item, 0, 10 ** 7)
             elif type(item) is bool:
                 row[field] = item
+            elif (isinstance(item, (list, tuple)) and len(item) == 2
+                  and all(type(part) is int for part in item)):
+                row[field] = [_bounded_int(part, 0, 10 ** 7) for part in item]
         if row:
             out[name] = row
     for name, value in list(flow.items())[:24]:
@@ -3451,7 +3461,11 @@ def _track_camp_abandon(runtime, state, after, now, on_sealed=None):
                      'last_month': month}
             generals[name] = entry
         else:
-            entry['months'] = max(int(entry.get('months') or 1), age or 1)
+            entry_first_tick = entry.get('first_tick')
+            stale_episode_age = (type(first_tick) is int and type(entry_first_tick) is int
+                                 and first_tick < entry_first_tick)
+            if not stale_episode_age:
+                entry['months'] = max(int(entry.get('months') or 1), age or 1)
             if not entry.get('first_tick'):
                 entry['first_tick'] = first_tick
         entry['hp'] = row.get('hp')

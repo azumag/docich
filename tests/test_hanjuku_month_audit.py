@@ -3577,3 +3577,52 @@ def test_a_carried_card_never_opened_is_sealed_and_autofiled(runtime_dir):
     assert records[0]['battle_event']['cards_remaining'] == ['ミックミー']
     assert records[0]['auto_file'] is True
 
+
+
+def test_camp_returned_general_stale_status_tick_does_not_age_a_new_camp(runtime_dir):
+    # #5792: departed からの新規野営では entry.first_tick が現在観測へ進む。
+    # camp_status_seen に残った古い episode の tick を2回目観測で適用しない。
+    watch = {'chapter': 10, 'month': '1-1', 'generals': {}, 'departed': ['カシュー']}
+    audit_state = {'camp_watch': watch}
+    first = _camp_state('1-1', 1000, 1110, first_tick=850)
+    audit._track_camp_abandon(runtime_dir, audit_state, first, 1110)
+    entry = watch['generals']['カシュー']
+    assert entry['months'] == 1
+    assert entry['first_tick'] == 1110
+
+    second = _camp_state('1-1', 1000, 1120, first_tick=850)
+    audit._track_camp_abandon(runtime_dir, audit_state, second, 1120)
+    assert watch['generals']['カシュー']['months'] == 1
+    assert audit.load_incidents(runtime_dir) == []
+
+
+def test_summarize_flow_preserves_recall_boss_move_identity_fields():
+    flow = {
+        'recall': {'stage': 'to_camp', 'general': 'ヴィーナス', 'goal': 'ボス城',
+                   'tick': 123, 'requested_tick': 120, 'target': [12, 34],
+                   'camp': [12, 34], 'steps': 2},
+        'recall_verification': {'status': 'sent', 'general': 'ヴィーナス',
+                                'goal': 'ボス城', 'target': [12, 34],
+                                'tick': 123, 'attempts': 1},
+        'boss_move': {'stage': 'dest', 'status': 'moving', 'general': 'リーキ',
+                      'target': [56, 78], 'tick': 124, 'attempts': 3},
+        'camp_recheck': {'stage': 'recheck_roster_open', 'general': 'リーキ',
+                         'target': [56, 78], 'tick': 124, 'recheck_tick': 122,
+                         'steps': 1},
+    }
+    summary = audit._summarize_flow(flow)
+    assert summary['recall']['general'] == 'ヴィーナス'
+    assert summary['recall']['goal'] == 'ボス城'
+    assert summary['recall']['tick'] == 123
+    assert summary['recall']['target'] == [12, 34]
+    assert summary['recall']['camp'] == [12, 34]
+    assert summary['recall_verification'] == {
+        'status': 'sent', 'general': 'ヴィーナス', 'goal': 'ボス城',
+        'target': [12, 34], 'tick': 123, 'attempts': 1}
+    assert summary['boss_move']['general'] == 'リーキ'
+    assert summary['boss_move']['target'] == [56, 78]
+    assert summary['boss_move']['tick'] == 124
+    assert summary['camp_recheck']['general'] == 'リーキ'
+    assert summary['camp_recheck']['target'] == [56, 78]
+    assert summary['camp_recheck']['tick'] == 124
+    assert summary['camp_recheck']['recheck_tick'] == 122
