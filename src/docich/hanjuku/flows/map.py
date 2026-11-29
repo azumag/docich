@@ -2147,6 +2147,11 @@ GENERAL_JUMP_SCROLL_LIMIT = 40   # the all-general roster outgrows the castle li
 # starts across generals and the trips per sortie as well.
 GENERAL_JUMP_GLOBAL_GAP = 600          # one jump start per 600 ticks, any general
 GENERAL_JUMP_TRIPS_PER_SORTIE = 3      # successes and failures both count
+# A sortie whose tick/status never changes would keep its spent trips until the
+# chapter ends. Re-arm the counter on a month change or after this many ticks,
+# and keep only the most recent rows so old steps cannot grow the table.
+GENERAL_JUMP_BUDGET_TTL = 3600
+GENERAL_JUMP_BUDGET_STEPS = 8
 
 
 def _global_roster_text(screen):
@@ -2224,9 +2229,28 @@ def _general_jump_budget(mem):
     budget = mem.get('general_jump_budget')
     if not isinstance(budget, dict):
         budget = {}
+    tick = int(mem.get('tick') or 0)
+    month = mem.get('month')
+    if budget.get('month') != month:
+        # A new month re-arms every march: the per-sortie trip window must not
+        # outlive the sorties it counted.
+        budget = {'month': month}
     sorties = budget.get('sorties')
     if not isinstance(sorties, dict):
         sorties = {}
+    live = _sorties(mem)
+    for step, row in list(sorties.items()):
+        if (not isinstance(row, dict) or type(row.get('tick')) is not int
+                or tick - row['tick'] >= GENERAL_JUMP_BUDGET_TTL
+                or not isinstance(live.get(step), dict)):
+            # Expired or orphaned rows hand the same sortie a fresh window;
+            # bounded this way a march whose tick/status never changes cannot
+            # keep the roster jump closed for the rest of the chapter.
+            sorties.pop(step, None)
+    if len(sorties) > GENERAL_JUMP_BUDGET_STEPS:
+        oldest = sorted(sorties, key=lambda step: int(sorties[step].get('tick') or 0))
+        for step in oldest[:len(sorties) - GENERAL_JUMP_BUDGET_STEPS]:
+            sorties.pop(step, None)
     budget['sorties'] = sorties
     mem['general_jump_budget'] = budget
     return budget
@@ -2278,7 +2302,7 @@ def general_jump_candidate(mem):
         if (not isinstance(row, dict) or row.get('tick0') != marker_tick
                 or row.get('status') != marker_status):
             row = {'tick0': marker_tick, 'status': marker_status,
-                   'count': 0, 'reported': False}
+                   'count': 0, 'reported': False, 'tick': tick}
             rows[step] = row
         if int(row.get('count') or 0) >= GENERAL_JUMP_TRIPS_PER_SORTIE:
             if not row.get('reported'):

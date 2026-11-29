@@ -104,3 +104,48 @@ def test_the_recall_arm_shares_the_same_budget_and_dispatch_gate(monkeypatch):
     monkeypatch.setattr(M, 'order_dispatch_starved', lambda mem: True)
     R._camp_recall_step(screen, mem, frame)
     assert 'general_jump' not in mem
+
+
+def test_a_march_whose_marker_never_changes_rearms_after_the_ttl():
+    """Optional 2: a frozen march must not stay capped until the chapter ends."""
+    mem = jump_memory(1)
+    for tick in (1000, 1700, 2400):
+        mem['tick'] = tick
+        assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+    mem['tick'] = 3100
+    assert M.general_jump_candidate(mem) is None
+
+    mem['tick'] = 1000 + M.GENERAL_JUMP_BUDGET_TTL
+    assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+    assert mem['general_jump_budget']['sorties']['S1']['count'] == 1
+
+
+def test_a_new_month_rearms_the_per_sortie_trips():
+    mem = jump_memory(1)
+    mem['month'] = 1
+    for tick in (1000, 1700, 2400):
+        mem['tick'] = tick
+        assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+    mem['tick'] = 3100
+    assert M.general_jump_candidate(mem) is None
+
+    mem['month'] = 2
+    mem['tick'] = 3200
+    assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+    assert mem['general_jump_budget']['month'] == 2
+
+
+def test_spent_march_rows_are_bounded_and_dropped_with_their_sortie():
+    mem = jump_memory(12)
+    budget = mem.setdefault('general_jump_budget', {'month': None})
+    rows = budget['sorties'] = {
+        f'S{index + 1}': {'tick0': index, 'status': 'overdue', 'count': 3,
+                          'reported': True, 'tick': 1000 + index}
+        for index in range(12)}
+    M._general_jump_budget(mem)
+    assert len(rows) == M.GENERAL_JUMP_BUDGET_STEPS
+
+    # A sortie that is no longer live takes its spent counter with it.
+    mem['world']['sorties'].pop(next(iter(rows)))
+    M._general_jump_budget(mem)
+    assert len(rows) == M.GENERAL_JUMP_BUDGET_STEPS - 1

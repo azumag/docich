@@ -8309,6 +8309,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1621-boss-entry-seed-survival",
             "hanjuku-chart-v1622-recall-dispatch-owner",
             "hanjuku-chart-v1623-egg-loss-detection",
+            "hanjuku-chart-v1623-recall-y-jump-no-resend",
             "hanjuku-chart-v1624-selection-budget",
             "hanjuku-chart-v1555-spend-eggs-and-cards",
             "hanjuku-chart-v1606-ch4-boss-source-reach",

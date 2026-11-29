@@ -132,6 +132,12 @@ def _equivalent_cancel_suppressed(order, mem) -> bool:
     current = _cancel_fingerprint(order, mem)
     if row.get('fingerprint') != current:
         ledger.pop(key, None)
+        # The selection budget's counters belong to the same world fingerprint:
+        # a released sortie starts a fresh attempt, so its exhausted watch must
+        # not back the first observation out (M4, v1624 review).
+        watch = mem.get('general_select_watch')
+        if isinstance(watch, dict):
+            watch.pop(key, None)
         _record(mem, 'sortie_equivalent_released', chart_step=order.get('step'),
                 source=current.get('source'), target=current.get('target'),
                 observed_metric={'previous_step': row.get('step'),

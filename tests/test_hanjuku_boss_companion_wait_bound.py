@@ -157,3 +157,27 @@ def test_stalled_castle_jump_fallback_is_bounded_and_retires_the_step():
     decisions = [r['decision'] for r in mem['_records']]
     assert decisions.count('castle_jump_abandoned') == 1
     assert 'castle_jump_y_fallback' in decisions
+
+
+def test_repeated_companion_holds_do_not_exhaust_the_selection_budget():
+    """M3: observations from separate visits must not add up to the list budget.
+
+    The watch outlives a cancelled sortie window, so the 200-tick companion
+    wait used to accumulate ~40 observations on the 41st visit (160 ticks) and
+    the selection budget fired before the wait could time out.
+    """
+    order, mem = boss_memory()
+    step = order['step']
+    for _ in range(orders.BOSS_COMPANION_WAIT_TICKS // 4 + 2):
+        _reactivate(mem, order)
+        D.deploy_step(selected_list([D.NAME]), mem)
+        if any(r['decision'] == 'boss_companion_timeout' for r in mem['_records']):
+            break
+        mem['tick'] += 4
+
+    decisions = [r['decision'] for r in mem['_records']]
+    first = next(d for d in decisions
+                 if d in ('boss_companion_timeout', 'general_select_exhausted'))
+    assert first == 'boss_companion_timeout'
+    assert 'general_select_exhausted' not in decisions
+    assert mem['general_select_watch'][step]['obs'] <= 1

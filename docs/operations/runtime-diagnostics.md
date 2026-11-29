@@ -198,7 +198,8 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   `last_action` は `a` / `move` / `scan` / `hold` / `other` だけを返します。
   `obs`（同一キーで観測した回数）、`limit`（打ち切り観測上限）、`roster_size`、
   `target_slot`（一覧内の序数。0〜64）、`target_switches`、`direction_flips`、
-  `confirm_without_transition`（A送信後も同じ将軍にカーソルが残った回数）、
+  `confirm_without_transition`（A送信後も同じ将軍にカーソルが残った回数。遷移フェードとして
+  直後の1観測は含めない）、
   `age_ticks` は上限付きの整数です。キー（城名を含む）・step・将軍名・カーソル名は
   出しません。watch が無い、または `last_tick` が不正なら null です。
   この値は `general_select_watch` が同時4キーに有界で、注文が
