@@ -17,9 +17,10 @@ from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ..decision_log import _record
 from ..os_layer.commands import (MENU_NAV_BATCH_MAX, MENU_NAV_RELEASE_MS, general_list_batch,
                                  menu_to, pad)
-from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _empty_sortie_inventory, _general_strict_spans,
-                                _general_visible, _measured_card_select, _options, _present_generals,
-                                _sortie_inventory, _current, _canonical_general, month_menu_ready)
+from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _empty_card_select, _empty_sortie_inventory,
+                                _general_strict_spans, _general_visible, _measured_card_select, _options,
+                                _present_generals, _sortie_inventory, _current, _canonical_general,
+                                month_menu_ready)
 from ..os_layer.world import NAME, _en_route, _owned
 from ..state import egg_memory
 from ..strategy.bargains import forget_picked, note_card_carried
@@ -29,7 +30,7 @@ from ..strategy.kit import (CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_U
                            NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT,
                             ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids,
                             _card_panel_complete, _deploy_cards, _extra_card_name, _is_boss_order,
-                            _observe_card_stock,
+                            _observe_card_stock, observe_full_card_inventory,
                             _sortie_defender, _strict_boss_cards)
 from ..strategy.orders import (SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_OBSERVED_LIMIT,
                                SOURCE_DEFENDER_CANCEL_LIMIT, HERO_BROKEN_SORTIE_CANCEL_LIMIT,
@@ -3009,6 +3010,61 @@ def boss_stock_restart_step(screen: Screen, mem):
     return [] if fade else [pad('b')]
 
 
+def _empty_card_select_step(screen, mem, order):
+    """Use the empty picker as a structured zero-stock read.
+
+    docich#5903/#5904/#5907: chapter 7's picker was not a malformed inventory
+    window at all. It explicitly said 「きりふだはありません……」. Treating that
+    receipt as unreadable kept the ledger unknown, so the replanner demanded
+    the same opening cards forever and every departure was cancelled empty.
+    A proven empty picker is a complete field-inventory read: write zero stock,
+    satisfy the census reservation, release the same-source unreadable block,
+    and drop only the copies that cannot be picked before continuing to the
+    confirmation panel.
+    """
+    if not _empty_card_select(screen):
+        return None
+    step = order['step']
+    census_was_due = card_census_booking.due(mem) is not None
+    observe_full_card_inventory(mem, [])
+    mem.pop(BALMUNG_HELD, None)
+    # Drift records inside the full read may themselves book a census. This
+    # receipt is already that complete inventory proof, so every such
+    # reservation is satisfied rather than re-armed into another abort.
+    card_census_booking.clear(mem)
+    source = _source(order, mem)
+    cleared_blocks = (unreadable_card_block.clear(mem, source=source)
+                      if isinstance(source, str) and source else [])
+    if cleared_blocks:
+        _record(mem, 'unreadable_card_block_cleared', chart_step=step,
+                observed_metric={'source': source, 'count': len(cleared_blocks),
+                                 'evidence': 'empty_card_select'},
+                reason='出撃の切り札選択画面で全所持なしを構造読みできたため、同じ出撃元の unreadable-card block を解除する')
+    picked = mem.setdefault('picked', [])
+    planned = list(_deploy_cards(order, mem))
+    unpicked = list(planned)
+    for card in picked:
+        if card in unpicked:
+            unpicked.remove(card)
+    if unpicked:
+        mem.setdefault('card_drop', {}).setdefault(step, []).extend(unpicked)
+    for key in ('card_unreadable', 'card_skip_departure'):
+        (mem.get(key) or {}).pop(step, None)
+    misses = mem.get('card_miss') or {}
+    for key in [key for key in misses if key == step or key.startswith(step + ':')]:
+        misses.pop(key, None)
+    _record(mem, 'card_select_empty',
+            **_deploy_context(order, mem, expected_metric={'cards': planned}),
+            cards=unpicked,
+            observed_metric={'planned': planned, 'dropped': unpicked, 'picked': list(picked),
+                             'census_due_cleared': census_was_due,
+                             'cleared_unreadable_blocks': len(cleared_blocks),
+                             'evidence': 'measured_empty_card_select'},
+            resulting_event='empty_inventory_departure',
+            reason='切り札選択画面が「きりふだはありません」を示すため、全所持を0として確定し、選べない計画札を外して携行確認へ進む')
+    return [pad('b')]
+
+
 def deploy_step(screen: Screen, mem, *, frame=None):
     restart = boss_stock_restart_step(screen, mem)
     if restart is not None:
@@ -3378,6 +3434,10 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                  'screen': kind}, expected_metric={'egg_uses': 4},
                 reason='出撃画面で主人公の卵の消耗を確認したため、ボス出撃を取り消して回復を待つ')
         return [pad('b'), pad('b')]
+    if kind == 'card_select':
+        empty_card_select = _empty_card_select_step(screen, mem, order)
+        if empty_card_select is not None:
+            return empty_card_select
     if kind in {'card_select', 'sortie_confirm'} and _is_boss_order(order, mem):
         _plan_region(mem).setdefault('order_context', {}).pop(order['step'], None)
         if not (_plan_region(mem).get('sortie_general') or {}).get(order['step']):
