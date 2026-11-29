@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Real monthly loop; new troop purchases are counterfactual, not live receipts."""
 from copy import deepcopy
 import json
@@ -110,7 +111,7 @@ def test_unconfirmed_membership_keeps_owners_but_skipped_recovery_may_fund_troop
     elif change == 'chapter': survey['receipt']['chapter'] = 2
     elif change == 'malformed': mem['roster_survey'] = True
     elif change == 'duplicate': survey['receipt']['names'].append(p.NAME)
-    elif change == 'new_scan': mem['house'] = {'roster_started': mem['tick']}
+    elif change == 'new_scan': _state_flow(mem)['house'] = {'roster_started': mem['tick']}
     else: mem['recruit_payroll_pending'] = ['シナモン']
     stock = deepcopy(mem['egg_uses']); recheck = deepcopy(mem['egg_recheck'])
     targets = economy._egg_recovery_targets(mem)

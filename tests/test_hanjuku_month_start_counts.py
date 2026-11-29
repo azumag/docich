@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Read national totals before monthly purchases; unread counts never recruit."""
 from copy import deepcopy
 
@@ -35,8 +36,8 @@ def test_month_start_inspects_counts_before_unopened_purchases(block):
     frame = month_canvas(250, on='メインメニュー', month=7)
     actions, state = decide(frame, {'policy': mem}, run_identity=IDENTITY)
     assert actions == [p.pad('a')]
-    assert state['policy']['house']['level_only'] is True
-    assert state['policy']['house']['month_scan'] is True
+    assert _state_flow(state['policy'])['house']['level_only'] is True
+    assert _state_flow(state['policy'])['house']['month_scan'] is True
     assert not state['policy'].get('month_sub')
     assert not state['policy'].get('army_count_check')
 
@@ -103,7 +104,7 @@ def test_unread_information_row_starts_bounded_inspection_without_a_purchase(mon
     monkeypatch.setattr(p, 'menu_to', lambda *_args: None)
     menu = month_canvas(250, on='しょうぐんぼしゅう', month=7)
     assert house.step(parse(menu), mem, menu) == []
-    assert mem['house']['phase'] == 'month_open'
+    assert _state_flow(mem)['house']['phase'] == 'month_open'
     assert mem['recruit_month_scan_attempts']['count'] == 1
     assert not mem.get('month_sub')
 

@@ -2779,7 +2779,7 @@ def chapterless_status_step(screen: Screen, mem):
         # a monthly/repair session is the only way the field is already owned.
         # One bounded A opens the interior menu for the two-stage route below.
         if (_plan_region(mem).get('active') or mem.get('battle')
-                or mem.get('month_sub') or mem.get('house')):
+                or mem.get('month_sub') or _flow(mem).get('house')):
             return []
         presses = int(probe.get('map_presses') or 0)
         if presses >= CHAPTER_PROBE_MAP_OPEN_LIMIT:

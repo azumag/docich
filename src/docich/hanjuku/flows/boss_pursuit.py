@@ -21,7 +21,7 @@ from ..os_layer.commands import fort_list_batch, menu_to, pad
 from ..os_layer.navigation import Y_JUMP_OFFSET
 from ..os_layer.readers import (
     FORT_MENU_COMMANDS, _current, _options, fort_list_open, is_camp_menu, is_fort_menu)
-from ..state.regions import plan as _plan_region, world as _world
+from ..state.regions import flow as _flow, plan as _plan_region, world as _world
 from . import house
 
 PURSUIT_READ_LIMIT = 90
@@ -670,7 +670,7 @@ def step(screen, mem, frame):
     kind = screen.kind
     shop = mem.get('shop')
     from . import month as _month
-    busy = (mem.get('house') or mem.get('post_month_status')
+    busy = (_flow(mem).get('house') or mem.get('post_month_status')
             or mem.get('month_sub') or mem.get('month_nav')
             # Only a walk that can still press owns the screen: an exhausted
             # blind month walk once stayed in the policy for a whole chapter

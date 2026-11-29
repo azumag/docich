@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """g1163 2026-11-11: a castle sprite over the repair trip's sortie panel.
 
 Sending ジェラート from いちじょうだに to the house, the source castle's sprite
@@ -78,4 +79,4 @@ def test_repair_confirmation_presses_umu_on_the_occluded_panel():
             patch.object(house, '_sole_defender_repair_due', return_value=True):
         actions = house._repair_step(_screen(), mem, None)
     assert actions == [p.pad('a')]
-    assert mem['house']['phase'] == 'out_target'
+    assert _state_flow(mem)['house']['phase'] == 'out_target'
