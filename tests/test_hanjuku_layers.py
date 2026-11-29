@@ -49,6 +49,9 @@ LEGACY_LAYER = {
     # The observer's run/lifecycle module; the month audit only appends its
     # sealed record through the existing bounded append_log writer.
     'hanjuku_run': 'flows',
+    # The month audit lazily reads the durable cleared count for the 30-minute
+    # progress monitor; the progress record is not a chart/data source.
+    'hanjuku_progress': 'flows',
 }
 LEGACY_RANK = {'data': 0, 'os_layer': 1, 'strategy': 2, 'flows': 4}
 # Compatibility names over this package; no layer module may depend on them.
