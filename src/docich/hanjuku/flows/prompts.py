@@ -20,6 +20,7 @@ from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _current, _egg_row,
                                 _summer_bonus_rows, _trade_named_general)
 from ..os_layer.world import _owned
 from ..state import egg_memory
+from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..strategy.campaign import (_enter_chapter, _repair_home_alias_failures, _repair_home_name_chapter,
                                  observe_chapter_castle)
 from ..strategy.economy import GONINJA_MIN_GOLD, _goninja_budget, _month_key
@@ -831,7 +832,8 @@ def _settle_road_defeats(mem):
     for step, sortie in list(sorties.items()):
         if (isinstance(sortie, dict) and type(sortie.get('road_defeat')) is int
                 and sortie.get('status') in ('en_route', 'launched_unconfirmed')):
-            sortie['status'] = 'overdue'
+            transition_sortie_status(sortie, SortieStatus.OVERDUE,
+                                     reason='road_defeat_settled', strict=True)
             _record(mem, 'sortie_road_defeat_settled', chart_step=step,
                     observed_metric={'general': sortie.get('general'),
                                      'target': sortie.get('target')},

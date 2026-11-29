@@ -13,6 +13,7 @@ from ... import hanjuku_chart as chart
 from ... import hanjuku_chart_adjust as chart_adjust
 from ... import hanjuku_map_sources as sources
 from ..decision_log import _record, _tally
+from ..state.lifecycle import SortieStatus
 from ..version import BOT_VERSION
 from .deploy import (_cancel_broken_hero_sortie, _deploy_context, _deploy_input, _hold_deploy,
                             _hold_guarded_sortie, _hold_locked_boss, _hold_unrouted_sortie)
@@ -202,7 +203,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     (_flow(mem).get('launch_probe') or {}).pop(step, None)
     _world(mem).setdefault('sorties', {})[step] = {
         'general': general, 'source': snapshot['source'], 'target': None,
-        'planned_target': order['target'], 'status': 'launched_unconfirmed',
+        'planned_target': order['target'], 'status': SortieStatus.LAUNCHED_UNCONFIRMED,
         'aimed_cell': (list((chart.castles(mem.get('chapter') or 0) or {}).get(order['target']) or ()) or None),
         'evidence': deepcopy({k: v for k, v in context.items() if k != 'departure_order'}),
         'tick': int(mem.get('tick') or 0),
@@ -3313,7 +3314,7 @@ def _commit_departure(mem, order, context, snapshot):
     castles = chart.castles(chapter)
     _world(mem).setdefault('sorties', {})[order['step']] = {
         'general': general, 'source': snapshot['source'],
-        'target': order['target'], 'status': 'en_route',
+        'target': order['target'], 'status': SortieStatus.EN_ROUTE,
         'purpose': snapshot.get('purpose'),
         'aimed_cell': (list(castles[order['target']]) if order['target'] in castles else None),
         'evidence': deepcopy({k: v for k, v in
