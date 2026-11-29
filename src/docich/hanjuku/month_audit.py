@@ -47,6 +47,7 @@ SCHEMA = 1
 AUDIT_FILE = 'hanjuku_month_audit.json'
 LOG_NAME = 'hanjuku_month_audit'
 TITLE_PREFIX = '[半熟英雄] 月内出撃ゼロ'
+MONTHLY_SCAN_COMPLETED_LABEL = '月次処理は当月内に完了'
 AFTER_WINDOW_SECONDS = 300
 BOSS_NO_BATTLE_SECONDS = 600
 # The measured #5500 entry-to-incident gap was 53s; allow a bounded panel transition.
@@ -3797,6 +3798,61 @@ def _decision_counts(rows):
     return dict(counts.most_common())
 
 
+def _monthly_sequence_completed(counts):
+    counts = counts if isinstance(counts, dict) else {}
+    return bool(counts.get('month_done') or counts.get('post_month_sequence_finished'))
+
+
+def _garrison_at_most_one(garrison, owned=None):
+    """Whether every measured owned castle has at most one resident general."""
+    if not isinstance(garrison, dict):
+        return False
+    castles = []
+    if isinstance(owned, (list, tuple, set)):
+        castles = [castle for castle in owned if isinstance(castle, str)]
+    if not castles:
+        castles = [castle for castle in garrison if isinstance(castle, str)]
+    counts = []
+    for castle in castles:
+        names = garrison.get(castle)
+        if not isinstance(names, list):
+            return False
+        counts.append(len({name for name in names if isinstance(name, str)}))
+    return bool(counts) and max(counts) <= 1 and any(count == 1 for count in counts)
+
+
+def _latest_defense_wait(rows):
+    """The latest defense-gate wait row, unless a later release cleared it."""
+    waiting = None
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        decision = row.get('decision')
+        if decision in ('chart_defense_wait', 'chart_defense_wait_eval'):
+            waiting = row
+        elif decision == 'chart_defense_wait_released':
+            waiting = None
+    return waiting
+
+
+def _no_source_confirmed(context, rows, chapter):
+    """Confirmed legal-source starvation: sole garrisons plus defense-gate evidence."""
+    if type(chapter) is not int or chapter <= 0:
+        return False
+    from .. import hanjuku_chart as chart
+    if chart.guard_free(chapter):
+        return False
+    row = _latest_defense_wait(rows)
+    if row is None:
+        return False
+    metric = row.get('observed_metric')
+    metric = metric if isinstance(metric, dict) else {}
+    if _garrison_at_most_one(metric.get('garrison'), metric.get('owned')):
+        return True
+    world = (context or {}).get('world') or {}
+    return _garrison_at_most_one(world.get('garrison'), metric.get('owned'))
+
+
 def _decision_rows(rows, limit):
     out = []
     for row in rows[-limit:]:
@@ -3936,8 +3992,11 @@ def _month_summary(observed, close_at):
     }
 
 
-def _primary_signal(signals):
+def _primary_signal(signals, *, no_source_confirmed=False):
     for name, members in PRIMARY_SIGNALS:
+        if (name == 'monthly_scan' and no_source_confirmed
+                and 'no_source' in signals):
+            return 'no_source'
         if any(signal in members for signal in signals):
             return name
     return 'unknown'
@@ -4063,6 +4122,7 @@ def _build_incident(runtime, observed, context, rows, close_at, identity, *, kin
     battle_count = sum(counts.get(name, 0) for name in counts
                        if name.startswith('battle_') or name == 'monster_menu_choice')
     signals = _signals(context, counts, confirmed, departures, battle_count)
+    no_source_confirmed = _no_source_confirmed(context, rows, observed.get('chapter'))
     if kind in ('boss_month_zero_sortie', 'boss_month_zero_unverified'):
         signals = ['boss_month_zero_sortie'] + [name for name in signals
                                                if name != 'boss_month_zero_sortie']
@@ -4104,6 +4164,10 @@ def _build_incident(runtime, observed, context, rows, close_at, identity, *, kin
         'battles': {'decisions': battle_count},
         'boss_month': boss_month or {},
         'signals': signals,
+        'signal_evidence': {
+            'no_source_confirmed': no_source_confirmed,
+            'monthly_sequence_completed': _monthly_sequence_completed(counts),
+        },
         'decisions': {
             'total': len(rows),
             'counts': counts,
@@ -4125,7 +4189,7 @@ def _build_incident(runtime, observed, context, rows, close_at, identity, *, kin
         'created_at': float(close_at),
     }
     record['incident_id'] = _incident_id(identity, observed.get('chapter'), observed.get('month'))
-    primary = _primary_signal(signals)
+    primary = _primary_signal(signals, no_source_confirmed=no_source_confirmed)
     record['signature'] = primary
     record['fingerprint'] = _fingerprint(observed.get('chapter'), kind, [primary])
     record['auto_file'] = (kind in ('zero_sortie', 'boss_month_zero_sortie')
@@ -5313,6 +5377,17 @@ def _diag_frames_line(record):
             f" {diag.get('count')}枚 (非公開・{diag.get('name_format')})")
 
 
+def _record_monthly_sequence_completed(record):
+    decisions = record.get('decisions') if isinstance(record.get('decisions'), dict) else {}
+    return _monthly_sequence_completed(decisions.get('counts'))
+
+
+def _audit_signal_label(name, record):
+    if name == 'monthly_scan_hold' and _record_monthly_sequence_completed(record):
+        return MONTHLY_SCAN_COMPLETED_LABEL
+    return SIGNAL_LABELS.get(name, name)
+
+
 def render(record):
     """Deterministic Markdown for one incident."""
     if not isinstance(record, dict):
@@ -5328,7 +5403,7 @@ def render(record):
     month = record.get('month_summary') or {}
     sorties = record.get('sorties') or {}
     signals = record.get('signals') or []
-    labels = [SIGNAL_LABELS.get(name, name) for name in signals]
+    labels = [_audit_signal_label(name, record) for name in signals]
     labels_text = ' / '.join(labels) if labels else '未分類'
     identity = (record.get('evidence') or {}).get('identity') or {}
     kind = record.get('kind')
@@ -5718,7 +5793,7 @@ def render_comment(record):
         ])
     month = record.get('month_summary') or {}
     sorties = record.get('sorties') or {}
-    labels = [SIGNAL_LABELS.get(name, name) for name in record.get('signals') or []]
+    labels = [_audit_signal_label(name, record) for name in record.get('signals') or []]
     after = record.get('after') or {}
     boss = record.get('boss_phase') or {}
     lines = [
@@ -5898,7 +5973,11 @@ def _issue_title(record):
         fault = record.get('fault') or {}
         return (f"[半熟英雄] 帰還Yジャンプ失敗が再発: ch{record.get('chapter')} "
                 f"{fault.get('signature') or '不明'}")[:100]
-    label = PRIMARY_LABELS.get(record.get('signature'), '原因未分類')
+    if (record.get('signature') == 'monthly_scan'
+            and _record_monthly_sequence_completed(record)):
+        label = MONTHLY_SCAN_COMPLETED_LABEL
+    else:
+        label = PRIMARY_LABELS.get(record.get('signature'), '原因未分類')
     return f"{TITLE_PREFIX}: ch{record.get('chapter')} {label}"[:100]
 
 

@@ -2827,6 +2827,69 @@ def test_issue_title_uses_the_primary_signal():
         '[半熟英雄] 月内出撃ゼロ: ch2 出撃開始後に発射されない')
 
 
+def test_confirmed_no_source_outranks_monthly_scan_primary():
+    signals = ['monthly_scan_hold', 'no_source']
+    assert audit._primary_signal(signals, no_source_confirmed=True) == 'no_source'
+    assert audit._primary_signal(signals, no_source_confirmed=False) == 'monthly_scan'
+
+
+def test_no_source_confirmation_requires_wait_evidence_and_non_guard_free():
+    home = chart.home_castle(2)
+    wait = {'decision': 'chart_defense_wait',
+            'observed_metric': {'owned': [home], 'garrison': {home: ['どうし']},
+                                'prospects': False}}
+    context = {'world': {'garrison': {home: ['どうし']}}}
+    assert audit._no_source_confirmed(context, [wait], 2) is True
+    assert audit._no_source_confirmed(context, [], 2) is False
+    assert audit._no_source_confirmed(context, [wait], 9) is False
+    assert audit._no_source_confirmed(
+        context, [wait, {'decision': 'chart_defense_wait_released'}], 2) is False
+    crowded = {'decision': 'chart_defense_wait',
+               'observed_metric': {'owned': [home], 'garrison': {home: ['どうし', 'ゼウス']},
+                                   'prospects': False}}
+    assert audit._no_source_confirmed(context, [crowded], 2) is False
+    degraded = {'decision': 'chart_defense_wait', 'observed_metric': {'owned': [home]}}
+    assert audit._no_source_confirmed(context, [degraded], 2) is True
+
+
+def test_zero_month_with_confirmed_no_source_uses_no_source_signature(runtime_dir):
+    home = chart.home_castle(2)
+    world = {'garrison': {home: ['どうし']}, 'sorties': {}, 'launched_orders': {},
+             'gold': 10, 'captured': [], 'lost': []}
+    plan = {'orders': {'A:1:M1': 'pending'}, 'chart_plan': {}}
+    old = run_month(runtime_dir, 2, '2-1', 1000, 100, world=world, plan=plan)
+    boundary(runtime_dir, old, state(2, '2-2', 200, world=world, plan=plan), 1200)
+    old = run_month(runtime_dir, 2, '2-2', 1200, 100, world=world, plan=plan)
+    note(runtime_dir, 1250, 'chart_defense_wait',
+         observed_metric={'owned': [home], 'garrison': {home: ['どうし']},
+                          'month': '2-2', 'prospects': False})
+    note(runtime_dir, 1260, 'month_sub_step')
+    boundary(runtime_dir, old, state(2, '2-3', 400, world=world, plan=plan), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert 'monthly_scan_hold' in record['signals']
+    assert 'no_source' in record['signals']
+    assert record['signal_evidence']['no_source_confirmed'] is True
+    assert record['signature'] == 'no_source'
+    assert audit._issue_title(record) == '[半熟英雄] 月内出撃ゼロ: ch2 出撃元の将軍がいない'
+
+
+def test_completed_monthly_scan_title_does_not_call_the_scan_an_occupier():
+    completed = {'chapter': 2, 'signature': 'monthly_scan',
+                 'decisions': {'counts': {'post_month_sequence_finished': 1}}}
+    title = audit._issue_title(completed)
+    assert title == '[半熟英雄] 月内出撃ゼロ: ch2 月次処理は当月内に完了'
+    assert '占有' not in title
+    incomplete = {'chapter': 2, 'signature': 'monthly_scan',
+                  'decisions': {'counts': {}}}
+    assert audit._issue_title(incomplete) == '[半熟英雄] 月内出撃ゼロ: ch2 月次処理がマップを占有'
+    rendered = audit.render({**completed, 'signals': ['monthly_scan_hold']})
+    assert '月次処理は当月内に完了' in rendered
+    assert '占有' not in rendered
+    month_done = {'chapter': 2, 'signature': 'monthly_scan',
+                  'decisions': {'counts': {'month_done': 1}}}
+    assert audit._issue_title(month_done) == title
+
+
 def test_render_comment_is_compact(runtime_dir):
     record = sealed_zero(runtime_dir)
     text = audit.render_comment(record)
