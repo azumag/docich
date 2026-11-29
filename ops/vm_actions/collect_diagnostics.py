@@ -8307,7 +8307,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1619-boss-entry-seed",
             "hanjuku-chart-v1620-boss-entry-seed-review",
             "hanjuku-chart-v1628-general-loop-permanent",
-            "hanjuku-chart-v1629-general-jump-confirmed-absence",
+            "hanjuku-chart-v1629-general-jump-absent-backoff",
             "hanjuku-chart-v1621-boss-entry-seed-survival",
             "hanjuku-chart-v1622-recall-dispatch-owner",
             "hanjuku-chart-v1623-recall-y-jump-no-resend",
@@ -14237,7 +14237,15 @@ HANJUKU_GENERAL_JUMP_WHY = frozenset({
 })
 HANJUKU_GENERAL_JUMP_SKIP_LIMIT = 200
 HANJUKU_GENERAL_JUMP_ABSENT_LIMIT = 3600
+HANJUKU_GENERAL_JUMP_ABSENT_MAX = 14400
 HANJUKU_JUMP_TRIPS_PER_SORTIE = 3
+
+
+def _hanjuku_absent_skip_window(strikes):
+    """Same bounded backoff as map._absent_skip_window (no bot import)."""
+    n = strikes if type(strikes) is int and strikes >= 1 else 1
+    return min(HANJUKU_GENERAL_JUMP_ABSENT_LIMIT << min(n - 1, 4),
+               HANJUKU_GENERAL_JUMP_ABSENT_MAX)
 
 
 def _hanjuku_policy_int(value, maximum=1_000_000):
@@ -14311,8 +14319,10 @@ def _compact_hanjuku_general_jump(mem):
         since = row.get('tick')
         if type(tick) is not int or type(since) is not int:
             continue
-        limit = (HANJUKU_GENERAL_JUMP_ABSENT_LIMIT if row.get('absent') is True
-                 else HANJUKU_GENERAL_JUMP_SKIP_LIMIT)
+        if row.get('absent') is True:
+            limit = _hanjuku_absent_skip_window(row.get('strikes'))
+        else:
+            limit = HANJUKU_GENERAL_JUMP_SKIP_LIMIT
         if 0 <= tick - since < limit:
             active_skips += 1
             if row.get('absent') is True:

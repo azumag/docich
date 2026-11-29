@@ -1772,7 +1772,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v159-egg-recheck-wall-risk",
                 "hanjuku-chart-v162-starter-selected-row-cursor",
                 "hanjuku-chart-v1628-general-loop-permanent",
-                "hanjuku-chart-v1629-general-jump-confirmed-absence",
+                "hanjuku-chart-v1629-general-jump-absent-backoff",
                 "hanjuku-chart-v163-recruit-dialog-eligibility",
                 "hanjuku-chart-v164-source-location-recheck",
                 "hanjuku-chart-v165-resume-starter-readiness",
@@ -5958,6 +5958,43 @@ def test_hanjuku_selection_policy_malformed_values_collapse_to_fixed_tokens():
     assert policy['plan_repeats']['top_signature']['buttons'] == ['other', 'a']
     assert policy['plan_repeats']['trailing_repeat']['period'] is None
     assert 'PRIVATE' not in json.dumps(policy) and '秘密' not in json.dumps(policy)
+
+
+def test_hanjuku_absent_skip_window_matches_the_bot_backoff():
+    """The collector mirrors map's bounded backoff without importing it."""
+    from docich.hanjuku.flows import map as map_flow
+
+    module = load_collector()
+    assert (module.HANJUKU_GENERAL_JUMP_ABSENT_LIMIT
+            == map_flow.GENERAL_JUMP_ABSENT_SKIP)
+    assert (module.HANJUKU_GENERAL_JUMP_ABSENT_MAX
+            == map_flow.GENERAL_JUMP_ABSENT_SKIP_MAX)
+    for strikes in (None, 0, -1, 1, 2, 3, 4, 9, 10, 'x'):
+        assert (module._hanjuku_absent_skip_window(strikes)
+                == map_flow._absent_skip_window(strikes))
+
+
+def test_hanjuku_absent_active_uses_the_strike_window_not_a_fixed_hour():
+    module = load_collector()
+    mem = {
+        'tick': 5000,
+        'general_jump_skip': {
+            'g2': {'tick': 0, 'absent': True, 'strikes': 2},
+            'g3': {'tick': 0, 'absent': True, 'strikes': 3},
+            'g0': {'tick': 0, 'absent': True},
+            'seen': {'tick': 0, 'absent': False, 'strikes': 3},
+        },
+    }
+    jump = module._compact_hanjuku_general_jump(mem)
+    # strikes 2 -> 7200 ticks, strikes 3 -> 14400; the old fixed 3600 counted
+    # neither, and the legacy no-strike row stays on 3600.
+    assert jump['absent_active'] == 2
+    assert jump['skips_active'] == 2
+
+    mem['tick'] = 7200
+    assert module._compact_hanjuku_general_jump(mem)['absent_active'] == 1
+    mem['tick'] = 14400
+    assert module._compact_hanjuku_general_jump(mem)['absent_active'] == 0
 
 
 def test_hanjuku_selection_policy_stays_under_the_soft_budget_and_survives_it():
