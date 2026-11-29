@@ -865,10 +865,6 @@ def _roster_owner_active(mem):
     return isinstance(interim, dict) and interim.get('source_probe') is True
 
 
-# House phases that legitimately sit on the X command menu (open_roster waits
-# for main_menu+hand after its X retry; field_roster_open sends X for the same
-# roster; month_open walks the month menu rows).
-HOUSE_MENU_PHASES = frozenset({'open_roster', 'field_roster_open', 'month_open'})
 
 
 def _xmenu_owner_active(mem):
@@ -885,8 +881,8 @@ def _xmenu_owner_active(mem):
                 'boss_pursuit'):
         if isinstance(mem.get(key), dict):
             return True
-    house = mem.get('house')
-    if isinstance(house, dict) and house.get('phase') in HOUSE_MENU_PHASES:
+    from .flows.house_phases import is_menu_owner
+    if is_menu_owner(mem):
         return True
     from .state.regions import flow as _flow
     recall = _flow(mem).get('recall') or {}
@@ -2337,7 +2333,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                         and frame is not None and _chapter9_field_recall(mem))
     # Cancel an outstanding repair before an emergency recall can move its
     # general; the old house route must not resume afterwards.
-    if mem.get('house') and _flow(mem).get('recall'):
+    if _flow(mem).get('house') and _flow(mem).get('recall'):
         hanjuku_house.step(screen, mem, frame)
     # A planned summon-preemption must not become a blind A on an unfinished
     # command menu, or be replaced by an old monthly/house transaction.
@@ -2464,7 +2460,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # the event without consuming the bounded house budget; the house route
     # resumes on its own screen. This covers return and outbound flows alike.
     concert_house_event = (
-        mem.get('house') is not None and phase == 'concert' and kind == 'text')
+        _flow(mem).get('house') is not None and phase == 'concert' and kind == 'text')
     if actions is None:
         from .flows import post_month_status
         actions = post_month_status.step(screen, mem, frame, boss_dispatch=boss_dispatch_starved)
@@ -2775,8 +2771,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     else:
         streak=1
     bounded_wait=(any(_flow(mem).get(k) for k in ('recall','sortie_attempt'))
-                  or any(mem.get(k) for k in ('house','month_sub','y_jump',
-                                           'resume_egg_ritual')))
+                  or any(mem.get(k) for k in ('month_sub','y_jump',
+                                           'resume_egg_ritual'))
+                  or _flow(mem).get('house'))
     # docich#4632: a scripted scene an owner holds with no input is nudged
     # after a few unchanged frames, and a hold that outlives the long bound
     # gets a forced answer. Guarded choices stay fail-closed: no blind key.

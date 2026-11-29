@@ -5,21 +5,14 @@ chapter-scoped state and repairs legacy home-castle labels.
 """
 from __future__ import annotations
 from ..state.regions import (world as _world, plan as _plan_region,
-                             chapter_scoped_keys)
+                             chapter_scoped_keys, flow as _flow)
+from ..flows.house_phases import MONTH_SCAN_RESUME_PHASES
 
 from ... import hanjuku_chart as chart
 from ...hanjuku_egg_reference import general_debut_chapter
 from ..decision_log import _record
 from ..os_layer.readers import STATUS_NAMES
 from . import card_census as _card_census
-
-
-# Phases of the free monthly country-status visit (house.step level_only).
-# A chapter change can land while this visit is opening the main menu; the
-# visit belongs to the *new* chapter's month, so it is kept instead of being
-# dropped and restarted (v511: the monthly status menu opened twice).
-MONTH_SCAN_RESUME_PHASES = frozenset({
-    'month_open', 'open_roster', 'level_status', 'leave_status', 'leave_roster'})
 
 
 # Chapter-lifetime region dicts physically live under these flat names
@@ -45,7 +38,7 @@ def _reset_chapter_scope(mem):
 
 def _enter_chapter(mem, chapter, *, reason, evidence=None):
     previous = mem.get('chapter')
-    house = mem.get('house')
+    house = _flow(mem).get('house')
     month_scan = (dict(house) if isinstance(house, dict) and house.get('level_only')
                   and house.get('phase') in MONTH_SCAN_RESUME_PHASES else None)
     from ..os_layer.roster import fresh
@@ -65,7 +58,7 @@ def _enter_chapter(mem, chapter, *, reason, evidence=None):
     _card_census.book(mem, 'chapter_start')
     if month_scan is not None:
         month_scan['chapter'] = chapter
-        mem['house'] = month_scan
+        _flow(mem)['house'] = month_scan
     mem['chapter_evidence'] = evidence or 'header'
     mem['variant'] = 'chart' if chart.orders(chapter) else 'chart_unavailable'
     _record(mem, 'chapter_seen', previous_stage=previous,

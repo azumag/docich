@@ -7,6 +7,7 @@ import re
 
 from ..identity import run_identity
 from ..state.regions import world as _world
+from ..flows.house_phases import HousePhase, house_state, is_roster_scan
 
 MAX_GENERALS = 32
 # hanjuku_house._names_at reads the name column at y=39..151 in steps of 16,
@@ -344,8 +345,9 @@ def invalidate(mem):
     # last complete list plus confirmed joins until a new complete list.
     mem.pop('house_status_recheck', None)
     mem['recruit_roster_recheck'] = True
-    if mem.get('house'):
-        mem['house']['roster_invalidated'] = True
+    state = house_state(mem)
+    if state is not None:
+        state['roster_invalidated'] = True
 
 
 def defeated(mem, name):
@@ -762,7 +764,7 @@ def recheck_targets(mem):
 
 def fresh(mem, *, include_completed=True):
     survey = completed_survey(mem) if include_completed else None
-    if survey is not None and 'roster_started' not in (mem.get('house') or {}):
+    if survey is not None and 'roster_started' not in (house_state(mem) or {}):
         return survey['receipt']  # names/fixed wages, never cached HP/soldiers
     receipt = mem.get('recruit_roster')
     if not isinstance(receipt, dict):
@@ -789,8 +791,8 @@ def page(mem, names):
     survey = reusable_survey(mem)
     if survey is not None and not set(names) <= set(survey['receipt']['names']):
         invalidate(mem)  # a new actual name needs a new complete membership walk
-    state = mem.get('house') or {}
-    scanning = state.get('phase') in {'roster', 'roster_next', 'roster_advance', 'status'}
+    state = house_state(mem) or {}
+    scanning = is_roster_scan(mem)
     receipt = mem.get('recruit_roster')
     if scanning:
         if (state.get('roster_invalidated') or 'roster_started' not in state
@@ -865,9 +867,9 @@ def complete(mem, state):
 
 def wage(mem, info):
     receipt = fresh(mem, include_completed=False)
-    state = mem.get('house') or {}
+    state = house_state(mem) or {}
     value = info.get('wage')
-    if (receipt and state.get('phase') == 'status' and not state.get('roster_invalidated')
+    if (receipt and state.get('phase') == HousePhase.STATUS and not state.get('roster_invalidated')
             and state.get('roster_started') == receipt['tick']
             and info.get('general') == state.get('selected')
             and type(value) is int and 0 <= value <= MAX_RECRUIT_WAGE):

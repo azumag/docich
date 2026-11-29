@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 import json
 import io
 import os
@@ -539,7 +540,7 @@ class HanjukuStatusTest(unittest.TestCase):
         # Long but bounded flow descriptions must survive snapshot -> status feed
         # unchanged; the news panel wraps them instead of appending an ellipsis.
         long_detail = '所在地を確認してから出撃準備を進める' * 12
-        policy['house']['general'] = long_detail
+        _state_flow(policy)['house']['general'] = long_detail
         _write_json(self.runtime / 'hanjuku_bot.json', bot)
         long_snapshot = self.snapshot()['hanjuku']
         self.assertEqual(long_snapshot['gap']['flows'][2]['detail'], long_detail)
@@ -552,7 +553,7 @@ class HanjukuStatusTest(unittest.TestCase):
         # attempt proves only a procedure, not a successful sortie.
         policy.pop('month_sub')
         policy.pop('post_month_status')
-        policy.pop('house')
+        _state_flow(policy).pop('house')
         policy['flow'] = {'sortie_attempt': {'step': 'J3', 'target_seen': True}}
         policy['battle'] = {'hp_observed_at': now - 2, 'castle': 'ナキューメラ',
                             'card_flow': {'stage': 'menu', 'card': 'ゼンマイン'}}
