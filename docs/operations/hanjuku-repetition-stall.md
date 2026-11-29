@@ -63,7 +63,7 @@ python3 -m pytest -q tests/test_hanjuku_repetition.py tests/test_hanjuku_repetit
 時計を0へ戻し、そのエピソードのラッチを解除するのは次のいずれかだけ。
 
 1. `hanjuku_progress.policy_cleared(policy)` が保存済みの最大値を超えた。セーブのロードで章が戻った場合や、resume で章を引き継いだだけの場合は前進ではない。
-2. 章ごとに「一度でも保持した城名」の集合へ新しい名前が加わった。失城→奪還や resume 後の再観測は前進ではない（`captured` は章スコープで resume 時に空になるため、件数比較は使わない）。
+2. 章ごとに「一度でも保持した城名」の集合へ新しい名前が加わった。失城→奪還や resume 後の再観測は前進ではない（`captured` は章スコープで resume 時に空になるため、件数比較は使わない）。本城（`hanjuku_chart.home_castle(chapter)`）は最初から自軍で、通常は `captured` に載らないが、失ってから奪還すると名前が追加される。そのため本城は常に保持済みの基準へ含め、奪還を前進にしない。
 3. `hanjuku_chart.speedrun_enabled(chapter)` が真の章に限り、`hanjuku_chart.orders(chapter)` の step ID が初めて `launched` になった。既定では第4話だけが対象。
 
 次は前進に含めない。本文の診断情報としてだけ載せる。
@@ -72,7 +72,7 @@ python3 -m pytest -q tests/test_hanjuku_repetition.py tests/test_hanjuku_repetit
 - チャートが廃止された章の step 変化。機械 step ID（`_mechanical_step`）は probe ごとに新しくなるため、これも前進にしない。
 - 既定では `boss_victories` も前進に含めない。
 
-加算は `run.playing is True` かつ `run.gameplay_seen is True` で、`terminal_reason` と `terminal_candidate` が無いときだけ。加算量は前回 tick からの wall 時刻差とし、15秒（`MAX_SAMPLE_GAP`）超または負なら加算せず起点を取り直す。`hanjuku_bot.json` が読めない（`AdapterError`）、`decision_trace` の identity が一致しない、`policy` が無い場合は、時計を進めずリセットもしない。
+加算は `run.playing is True` かつ `run.gameplay_seen is True` で、`terminal_reason` と `terminal_candidate` が無いときだけ。加算量は前回 tick からの wall 時刻差とし、15秒（`MAX_SAMPLE_GAP`）超または負なら加算せず起点を取り直す。一時停止など加算条件を外れた観測では起点を捨てる（`last_wall=None`）。復帰後の最初の観測は新しい区間の起点になるだけで、停止中・復帰までの時間は加算しない。`hanjuku_bot.json` が読めない（`AdapterError`）、`decision_trace` の identity が一致しない、`policy` が無い場合は、時計を進めずリセットもしない。
 
 ### 永続化とリセット条件
 
@@ -90,6 +90,7 @@ python3 -m pytest -q tests/test_hanjuku_repetition.py tests/test_hanjuku_repetit
 - `note_fault` の結果が `reported` / `recorded` のときだけ「報告済み」としてラッチし、次回を累積+6時間にする。`counted` / `fault_write_failed` / 例外のときは報告済みにせず、累積+300秒（`PROGRESS_STALL_RETRY_SECONDS`）後に再試行する。
 - `COMMENT_COOLDOWN_BY_KIND['progress_stall'] = 21600`。`file_issue` はコメントが無いと cooldown を見ないため、主な二重起票の防御は上記のラッチと、GitHub 側の既存 issue へのコメント cooldown とする。
 - GitHub 側のコメント cooldown は最新コメントからの壁時計6時間で判定され、signature は章単位のため fingerprint が同じになる。Issue 作成 → 2つ目のエピソードでコメント → 3つ目がそのコメントから6時間以内、の場合は `status='cooldown'` で投稿されず、progress 側は報告済みとしてラッチする。この制約は既知であり、6時間以内の3つ目のエピソードは GitHub 上に追加コメントされない。
+- 「報告済み」は `note_fault` が `reported`（detached な gh filer の起動成功）または `recorded`（incident のローカル記録）を返したことを指し、GitHub への投稿成功までは確認しない。これは既存の起票パイプライン（`brain_error` / `y_jump_stall` / `screen_stalled` など全 kind 共通）の性質で、filer の結果は `hanjuku_month_audit_issue.log` に残る。起動後に gh が一時エラーで失敗した場合、このモジュールは再試行しない（incident はローカルの incident ログに残る）。月次監査の `watch` が常駐していれば sealed incident を再提出できるが、本番での常駐は未確認。投稿結果を非同期に返して再試行する機構は共通パイプラインの変更になるため、本件の範囲外（別 Issue）。
 - 本文には累積秒、最後の前進の種類と時刻、chapter / month / captured / chart_step / orders_launched / phase、wins / losses / unclassified、跨いだ generation、証拠（`hanjuku_decisions.jsonl`、`hanjuku_events.jsonl`、`hanjuku_frames/`）を残す。
 
 ### 未確認事項

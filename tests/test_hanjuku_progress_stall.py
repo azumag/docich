@@ -140,6 +140,40 @@ def test_losing_and_retaking_a_castle_is_not_progress(tmp_path):
     assert _state(tmp_path)['accumulated_s'] == 20
 
 
+def test_retaking_the_home_castle_is_not_progress(tmp_path):
+    # The home castle is owned from the start and normally absent from
+    # ``captured``; a recapture appends its name, which is not a first capture.
+    home = hanjuku_chart.home_castle(1)
+    runtime = _runtime(tmp_path)
+    _tick(tmp_path, runtime, _bot(chapter=1, captured=['A']), 0)
+    _tick(tmp_path, runtime, _bot(chapter=1, captured=['A']), 10)
+    result = _tick(tmp_path, runtime, _bot(chapter=1, captured=['A', home]), 20)
+    assert result['progress'] is None
+    assert _state(tmp_path)['accumulated_s'] == 20
+
+
+def test_home_castle_in_the_first_baseline_is_not_progress(tmp_path):
+    home = hanjuku_chart.home_castle(1)
+    runtime = _runtime(tmp_path)
+    _tick(tmp_path, runtime, _bot(chapter=2, captured=['A']), 0)
+    _tick(tmp_path, runtime, _bot(chapter=1, captured=['A']), 10)
+    result = _tick(tmp_path, runtime, _bot(chapter=1, captured=['A', home]), 20)
+    assert result['progress'] is None
+
+
+def test_a_pause_does_not_add_the_paused_gap_on_resume(tmp_path):
+    runtime = _runtime(tmp_path)
+    _tick(tmp_path, runtime, _bot(), 0)
+    _tick(tmp_path, runtime, _bot(), 10)
+    assert _state(tmp_path)['accumulated_s'] == 10
+    _tick(tmp_path, runtime, _bot(), 14, playing=False)
+    _tick(tmp_path, runtime, _bot(), 20)
+    # The first active observation after the pause only starts a new interval.
+    assert _state(tmp_path)['accumulated_s'] == 10
+    _tick(tmp_path, runtime, _bot(), 26)
+    assert _state(tmp_path)['accumulated_s'] == 16
+
+
 def test_a_chapter_rollback_is_not_progress(tmp_path):
     runtime = _runtime(tmp_path)
     _tick(tmp_path, runtime, _bot(chapter=3, evidence='castle'), 0)

@@ -172,6 +172,19 @@ def _captured(policy):
     return _names(policy.get('captured'))
 
 
+def _home(chapter):
+    """The chapter's home castle: owned from the start, so retaking it is no progress.
+
+    ``captured`` normally omits it, but a recapture after losing it appends the
+    name (battle.py), which would otherwise look like a first capture.
+    """
+    try:
+        name = hanjuku_chart.home_castle(chapter)
+    except Exception:
+        return []
+    return [name] if isinstance(name, str) and name else []
+
+
 def _launched(policy, chapter):
     """Chart step IDs ever released, restricted to the chart still in force."""
     if type(chapter) is not int or not 1 <= chapter <= 12:
@@ -205,7 +218,8 @@ def _seed(state, policy, chapter, cleared, captured, launched):
         return
     key = str(chapter)
     entry = state['chapters'].setdefault(key, {'castles': [], 'orders': []})
-    entry['castles'] = sorted(set(entry.get('castles') or []) | set(captured))[:MAX_CASTLES]
+    entry['castles'] = sorted(set(entry.get('castles') or []) | set(captured)
+                              | set(_home(chapter)))[:MAX_CASTLES]
     entry['orders'] = sorted(set(entry.get('orders') or []) | set(launched))[:MAX_ORDERS]
 
 
@@ -226,11 +240,11 @@ def _advance(state, policy, chapter, now):
         # A chapter reached for the first time has no baseline yet.  Its
         # starting castles/orders are the baseline, not new progress.
         state['chapters'][key] = {
-            'castles': sorted(set(captured))[:MAX_CASTLES],
+            'castles': sorted(set(captured) | set(_home(chapter)))[:MAX_CASTLES],
             'orders': sorted(set(launched))[:MAX_ORDERS],
         }
         return kind
-    old_castles = set(entry.get('castles') or [])
+    old_castles = set(entry.get('castles') or []) | set(_home(chapter))
     old_orders = set(entry.get('orders') or [])
     new_castles = [name for name in captured if name not in old_castles]
     new_orders = [step for step in launched if step not in old_orders]
@@ -413,9 +427,11 @@ def tick(g, game, runtime_dir, run, identity, bot, *, now=None):
             state['accumulated_s'] = float(state['accumulated_s']) + (now - float(last))
         state['last_wall'] = now
     else:
-        # Pauses, unobserved title frames and endings restart the sample origin
-        # without discarding the episode's accumulated play time.
-        state['last_wall'] = now
+        # Pauses, unobserved title frames and endings end the sample interval
+        # without discarding the episode's accumulated play time.  The next
+        # active observation only starts a new interval, so paused time and
+        # the pause-to-resume gap are never added.
+        state['last_wall'] = None
 
     state['runtime_id'] = identity['runtime_id']
     state['generation'] = identity['generation']
