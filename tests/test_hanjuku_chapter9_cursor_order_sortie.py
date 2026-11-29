@@ -168,3 +168,44 @@ def test_a_front_without_a_defence_still_leads_with_the_strongest():
     _step(mem, ['ミント', 'ジェラート', 'シナモン'])
     records = [r for r in mem['_records'] if r.get('decision') == 'full_hp_leader']
     assert records and records[-1]['observed_metric']['chosen'] == 'シナモン'
+
+
+def test_a_cursor_pick_records_the_a_receipt_for_the_visit_budget():
+    """The chapter-9 A is a list confirm and must count as an unconfirmed visit.
+
+    The cursor path returned A without ``_note_general_select``, so an A that
+    never moved the list, followed by a hold and the same list again, never
+    reached ``GENERAL_SELECT_UNCONFIRMED_VISIT_LIMIT``.
+    """
+    from dataclasses import replace
+    from docich.hanjuku.flows import deploy
+
+    def backout(actions):
+        return (isinstance(actions, list) and len(actions) == 2
+                and all(a.get('buttons') == ['b'] for a in actions))
+
+    mem = _memory('attack')
+    mem['tick'] = 0
+    names = ['ミント', 'ジェラート', 'シナモン', 'マフィン']
+    listed = _move_list(names)
+    unreadable = replace(listed, hand=None)
+    actions = None
+    for _ in range(12):
+        mem['tick'] += 1
+        actions = policy.deploy_step(listed, mem)
+        if backout(actions):
+            break
+        assert actions == [policy.pad('a')]
+        # The A receipt survives the hold that follows it.
+        key = deploy._general_select_key(deploy._order(mem), mem)
+        assert mem['general_select_watch'][key]['visit_sent_a'] is True
+        mem['tick'] += 1
+        assert policy.deploy_step(unreadable, mem) == []
+        mem['tick'] += 3
+
+    watch = mem['general_select_watch'][key]
+    assert backout(actions)
+    assert watch['state'] == 'exhausted'
+    reason = [r for r in mem['_records']
+              if r['decision'] == 'general_select_exhausted'][-1]['reason']
+    assert reason == 'Aを送った来訪が一覧の遷移に至らないまま繰り返されている'

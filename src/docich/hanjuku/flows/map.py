@@ -2197,6 +2197,53 @@ def _record_absent_lock(mem, name, strikes):
             reason='将軍一覧を2回歩いても不在だったため、その将軍がどこかの城の在城一覧に現れるまで名簿ジャンプを再開しない')
 
 
+def _general_jump_page(screen):
+    """Fingerprint of the roster page: its rows and the cursor's name.
+
+    A plain string keeps the ephemeral jump state JSON-safe across a policy
+    save/restore (a tuple turns into a list there).
+    """
+    rows = sorted((y, word) for x, y, word in _options(screen) if x == 168)
+    return ('\x1f'.join(word for _y, word in rows) + '\x1e'
+            + _canonical_general(screen.selected or ''))
+
+
+def _note_general_jump_page(jump, screen, frame=None):
+    """Track whether this walk proved it saw the whole roster.
+
+    A scroll count alone cannot tell a finished walk from a stuck input:
+    pressing down forty times on the same page looked exactly like a full
+    roster. Remember the first page/cursor and require a return to that exact
+    page after at least one observed page change, so every row was under the
+    cursor. The measured native last-page marker also proves the end; a frame
+    that merely repeats does not. A confirmed walk is the only absence the
+    lock counter may use (``GENERAL_JUMP_ABSENT_LOCK_STRIKES``).
+    """
+    page = _general_jump_page(screen)
+    first = jump.get('first_page')
+    if not isinstance(first, str):
+        jump['first_page'] = first = page
+    previous = jump.get('page')
+    if isinstance(previous, str) and previous != page:
+        jump['page_changes'] = int(jump.get('page_changes') or 0) + 1
+    jump['page'] = page
+    if jump.get('walk_complete') is True:
+        return True
+    seen = jump.get('seen') or ()
+    complete = bool(page == first
+                    and int(jump.get('page_changes') or 0) >= 1
+                    and len(seen) >= 2)
+    if not complete and frame is not None and len(seen) >= 2:
+        try:
+            from .house import _roster_scroll_end
+            complete = bool(_roster_scroll_end(screen, frame))
+        except Exception:
+            complete = False
+    if complete:
+        jump['walk_complete'] = True
+    return complete
+
+
 def _end_general_jump(screen, mem, why):
     jump = mem.pop('general_jump', None)
     if not isinstance(jump, dict):
@@ -2220,17 +2267,24 @@ def _end_general_jump(screen, mem, why):
         skips = mem.get('general_jump_skip')
         if not isinstance(skips, dict) or 'general' in skips:
             skips = {}                       # legacy single-slot shape
+        # A confirmed walk (a full cycle or the native last page) is the only
+        # absence that may count toward the lock. Hitting the scroll limit
+        # with the page unchanged is a stuck input, not proof the target is
+        # gone: it keeps the old 3600-tick skip with zero strikes and breaks
+        # the confirmed-walk streak so a later real walk starts at one.
+        confirmed = bool(jump.get('walk_complete') is True)
         absent = bool(not target_seen
-                      and jump.get('scrolls', 0) >= GENERAL_JUMP_SCROLL_LIMIT)
+                      and (confirmed
+                           or jump.get('scrolls', 0) >= GENERAL_JUMP_SCROLL_LIMIT))
         previous = skips.get(target_name)
         # Only an absence before this walk may raise the strike count: a
         # seen target (or its successful confirm row) starts a fresh count.
         # We keep the field on the row we already own; no new memory key.
-        if absent and isinstance(previous, dict) and previous.get('absent'):
+        if absent and confirmed and isinstance(previous, dict) and previous.get('absent'):
             prior = previous.get('strikes')
-            strikes = prior + 1 if type(prior) is int and prior >= 0 else 1
+            strikes = prior + 1 if type(prior) is int and prior >= 1 else 1
         else:
-            strikes = 1 if absent else 0
+            strikes = 1 if absent and confirmed else 0
         skips[target_name] = {'tick': int(mem.get('tick') or 0),
                               'absent': absent,
                               'strikes': strikes}
@@ -2594,6 +2648,12 @@ def general_jump_step(screen, mem, frame):
         for _x, _y, word in _options(screen):
             if _x == 168 and word not in seen and len(seen) < 240:
                 seen.append(word)
+        if (_note_general_jump_page(jump, screen, frame)
+                and not any(_canonical_general(w) == target for w in seen)):
+            # The whole roster was walked and the target is not on it: end now
+            # instead of spending the rest of the scroll budget. This absence
+            # is confirmed, so it may count toward the lock.
+            return _end_general_jump(screen, mem, 'general_missing')
         if _canonical_general(screen.selected or '') == target:
             jump['phase'] = 'confirm'
             jump['age'] = 0

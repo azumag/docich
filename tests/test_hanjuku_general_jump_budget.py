@@ -6,11 +6,15 @@ gap, a per-sortie trip limit and the recall arm sharing map's candidate rule
 bound it. A failed walk on the all-generals roster also used to return no
 input and hold the field for ~150 s; it now closes that roster with B.
 """
+import pytest
+
 from docich.hanjuku.flows import map as M
 from docich.hanjuku.flows import recall as R
+from docich.hanjuku.flows import deploy
 from docich.hanjuku.os_layer.pixels import Frame
 from docich.hanjuku.os_layer.screen import Screen
 from docich.hanjuku.state.regions import flow as _flow
+from test_hanjuku_general_list_recovery import general_list
 
 
 def jump_memory(count=3):
@@ -290,7 +294,12 @@ def test_jump_occupancy_stays_within_the_start_gap():
 
 
 def start_and_miss_absent(mem, tick, seen=('ゼウス',)):
-    """Start the candidate jump at ``tick`` and fail after a full roster walk."""
+    """Start the candidate jump at ``tick`` and fail after a full roster walk.
+
+    ``walk_complete`` is what the flow sets once the cursor returns to the
+    first page (or the native last page is drawn); only that absence may
+    count toward the lock.
+    """
     mem['tick'] = tick
     candidate = M.general_jump_candidate(mem)
     if candidate is None:
@@ -298,7 +307,7 @@ def start_and_miss_absent(mem, tick, seen=('ゼウス',)):
     step, general = candidate
     mem['general_jump'] = {'general': general, 'phase': 'list', 'age': 5,
                            'total': 10, 'scrolls': M.GENERAL_JUMP_SCROLL_LIMIT,
-                           'seen': list(seen), 'step': step}
+                           'seen': list(seen), 'step': step, 'walk_complete': True}
     mem['tick'] = tick + 12
     M._end_general_jump(Screen([], None, '', kind='text'), mem, 'general_missing')
     return step
@@ -350,3 +359,144 @@ def test_a_seen_target_keeps_the_short_skip_without_strikes():
     assert row['absent'] is False and row['strikes'] == 0
     assert M._general_jump_skip_active(mem, 'ピスタチオ', 1199) is True
     assert M._general_jump_skip_active(mem, 'ピスタチオ', 1200) is False
+
+
+def test_a_same_page_stuck_at_the_scroll_limit_is_not_a_confirmed_absence(monkeypatch):
+    """A walked-nowhere page keeps the timed skip and never strikes (F10-A).
+
+    The scroll budget used to be the absence proof, so two runs of a page
+    whose down input never moved it looked like two full rosters and locked
+    the general permanently (strikes 2).
+    """
+    rows = [(168, 39, 'ゼウス'), (168, 55, 'ヴィーナス'), (168, 71, 'ココット')]
+    monkeypatch.setattr(M, '_options', lambda screen: list(rows))
+    mem = jump_memory(1)
+    screen = Screen([], (146, 33, 163, 45), '', kind='text', selected='ゼウス')
+    row_ticks = []
+    for walk in range(2):
+        mem['tick'] = (1000 if walk == 0
+                       else row_ticks[-1] + M.GENERAL_JUMP_BUDGET_TTL)
+        mem['general_jump'] = {'general': 'ピスタチオ', 'phase': 'list',
+                               'age': 0, 'total': 0, 'scrolls': 0,
+                               'menu_presses': 0, 'step': 'S1', 'seen': []}
+        for _ in range(M.GENERAL_JUMP_SCROLL_LIMIT + 2):
+            if 'general_jump' not in mem:
+                break
+            mem['tick'] += 1
+            M.general_jump_step(screen, mem, None)
+        entry = mem['general_jump_skip']['ピスタチオ']
+        assert entry['absent'] is True
+        assert entry['strikes'] == 0
+        row_ticks.append(entry['tick'])
+        assert not [r for r in mem['_records']
+                    if r['decision'] == 'general_jump_absent_locked']
+
+    # Two stuck walks are two timed skips, not a lock: the candidate returns
+    # as soon as the 3600-tick absence window ends.
+    mem['tick'] = row_ticks[-1] + M.GENERAL_JUMP_BUDGET_TTL
+    assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+
+
+def test_a_confirmed_full_cycle_locks_an_absent_target(monkeypatch):
+    """A wrap of the roster is the evidence the lock is allowed to use."""
+    names = ['どうし', 'ゼウス', 'ヴィーナス', 'ココット']
+    rows = [(168, 39 + 16 * i, name) for i, name in enumerate(names)]
+    monkeypatch.setattr(M, '_options', lambda screen: list(rows))
+    screen = Screen([], (146, 33, 163, 45), '', kind='text', selected=names[0])
+    mem = jump_memory(1)
+
+    def walk():
+        mem['general_jump'] = {'general': 'ピスタチオ', 'phase': 'list',
+                               'age': 0, 'total': 0, 'scrolls': 0,
+                               'menu_presses': 0, 'step': 'S1', 'seen': []}
+        screen.selected = names[0]
+        observations = 0
+        while 'general_jump' in mem and observations < 20:
+            observations += 1
+            mem['tick'] += 1
+            M.general_jump_step(screen, mem, None)
+            index = names.index(screen.selected)
+            screen.selected = names[(index + 1) % len(names)]
+        return observations
+
+    # The walk ends on the wrap, not on the 40-observation scroll limit.
+    assert walk() <= len(names) + 1
+    first = mem['general_jump_skip']['ピスタチオ']
+    assert first['absent'] is True and first['strikes'] == 1
+    assert not [r for r in mem['_records']
+                if r['decision'] == 'general_jump_absent_locked']
+
+    mem['tick'] = first['tick'] + M.GENERAL_JUMP_BUDGET_TTL
+    assert walk() <= len(names) + 1
+    second = mem['general_jump_skip']['ピスタチオ']
+    assert second['absent'] is True and second['strikes'] == 2
+    locked = [r for r in mem['_records']
+              if r['decision'] == 'general_jump_absent_locked']
+    assert len(locked) == 1 and locked[0]['target'] == 'ピスタチオ'
+
+    # The confirmed absence is a real lock, unlike the stuck page above.
+    mem['tick'] = second['tick'] + 5 * M.GENERAL_JUMP_BUDGET_TTL
+    assert M.general_jump_candidate(mem) is None
+
+
+@pytest.mark.parametrize('complete', [True, False])
+def test_a_castle_observation_clears_an_absent_lock_immediately(complete):
+    """Both a whole roster and its first-page lower bound prove a return.
+
+    ``_general_jump_skip_active`` looked only at the complete ``garrison``
+    row, so a locked general who reappeared on a partial page stayed excluded
+    from the roster jump. The observation itself now clears the absence row.
+    """
+    mem = jump_memory(1)
+    mem['tick'] = 1000
+    mem['general_jump_skip'] = {
+        'ピスタチオ': {'tick': 900, 'absent': True, 'strikes': 2}}
+    mem['world']['garrison'] = {'王城': ['ゼウス']}
+    order = {'step': 'S1', 'source': '王城', 'target': 'ボス',
+             'general': 'ピスタチオ'}
+    screen = general_list(['ゼウス', 'ピスタチオ'])
+
+    deploy._observe_garrison(screen, mem, order, complete=complete)
+
+    assert 'ピスタチオ' not in mem['general_jump_skip']
+    if complete:
+        assert mem['world']['garrison']['王城'] == ['ゼウス', 'ピスタチオ']
+    else:
+        # A page is a lower bound: it must not replace the complete roster.
+        assert mem['world']['garrison']['王城'] == ['ゼウス']
+        assert mem['world']['garrison_partial']['王城'] == ['ゼウス', 'ピスタチオ']
+
+    mem['tick'] = 900 + M.GENERAL_JUMP_GLOBAL_GAP
+    assert M.general_jump_candidate(mem) == ('S1', 'ピスタチオ')
+
+
+def test_a_stuck_walk_breaks_the_confirmed_absence_streak(monkeypatch):
+    """An unobserved walk must not bridge two confirmed absences."""
+    names = ['どうし', 'ゼウス', 'ヴィーナス']
+    rows = [(168, 39 + 16 * i, name) for i, name in enumerate(names)]
+    monkeypatch.setattr(M, '_options', lambda screen: list(rows))
+    screen = Screen([], (146, 33, 163, 45), '', kind='text', selected=names[0])
+    mem = jump_memory(1)
+
+    def walk(advance):
+        mem['general_jump'] = {'general': 'ピスタチオ', 'phase': 'list',
+                               'age': 0, 'total': 0, 'scrolls': 0,
+                               'menu_presses': 0, 'step': 'S1', 'seen': []}
+        screen.selected = names[0]
+        for _ in range(M.GENERAL_JUMP_SCROLL_LIMIT + 2):
+            if 'general_jump' not in mem:
+                return
+            mem['tick'] += 1
+            M.general_jump_step(screen, mem, None)
+            if advance:
+                index = names.index(screen.selected)
+                screen.selected = names[(index + 1) % len(names)]
+
+    walk(True)
+    assert mem['general_jump_skip']['ピスタチオ']['strikes'] == 1
+    mem['tick'] += M.GENERAL_JUMP_BUDGET_TTL
+    walk(False)                      # same page: no page change, no strike
+    assert mem['general_jump_skip']['ピスタチオ']['strikes'] == 0
+    mem['tick'] += M.GENERAL_JUMP_BUDGET_TTL
+    walk(True)                       # a confirmed walk starts again at one
+    assert mem['general_jump_skip']['ピスタチオ']['strikes'] == 1
