@@ -2827,6 +2827,23 @@ def test_issue_title_uses_the_primary_signal():
         '[半熟英雄] 月内出撃ゼロ: ch2 出撃開始後に発射されない')
 
 
+def test_completed_monthly_scan_title_does_not_call_the_scan_an_occupier():
+    completed = {'chapter': 2, 'signature': 'monthly_scan',
+                 'decisions': {'counts': {'post_month_sequence_finished': 1}}}
+    title = audit._issue_title(completed)
+    assert title == '[半熟英雄] 月内出撃ゼロ: ch2 月次処理は当月内に完了'
+    assert '占有' not in title
+    incomplete = {'chapter': 2, 'signature': 'monthly_scan',
+                  'decisions': {'counts': {}}}
+    assert audit._issue_title(incomplete) == '[半熟英雄] 月内出撃ゼロ: ch2 月次処理がマップを占有'
+    rendered = audit.render({**completed, 'signals': ['monthly_scan_hold']})
+    assert '月次処理は当月内に完了' in rendered
+    assert '占有' not in rendered
+    month_done = {'chapter': 2, 'signature': 'monthly_scan',
+                  'decisions': {'counts': {'month_done': 1}}}
+    assert audit._issue_title(month_done) == title
+
+
 def test_render_comment_is_compact(runtime_dir):
     record = sealed_zero(runtime_dir)
     text = audit.render_comment(record)

@@ -173,3 +173,48 @@ def test_a_new_camp_recall_does_not_yield_outside_the_boss_phase(monkeypatch):
     assert recall.camp_recall_step(map_screen(80, 90), mem, FRAME) is not None
     starved = [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
     assert len(starved) == 1 and starved[0]['observed_metric']['boss_phase'] is False
+
+
+def test_the_starvation_record_includes_a_legal_source_when_one_exists():
+    mem = boss_phase_mem()
+    assert orders.order_dispatch_starved(mem) is True
+    starved = [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
+    metric = starved[0]['observed_metric']
+    assert metric['start_possible'] is True
+    assert metric['source_availability']['legal_sources'] >= 1
+
+
+def test_the_starvation_record_marks_confirmed_source_starvation():
+    garrison = {castle: [f'G{index}'] for index, castle in enumerate(NON_BOSS)}
+    mem = boss_phase_mem(garrison=garrison)
+    assert orders.order_dispatch_starved(mem) is True
+    starved = [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
+    metric = starved[0]['observed_metric']
+    assert metric['start_possible'] is False
+    assert metric['source_availability']['legal_sources'] == 0
+    assert all(row['sendable'] == 0 for row in metric['source_availability']['sources'])
+
+
+def test_the_starvation_record_marks_unmeasured_source_availability_unknown():
+    mem = boss_phase_mem(garrison={HOME: ['どうし']})
+    assert orders.order_dispatch_starved(mem) is True
+    starved = [r for r in mem['_records'] if r['decision'] == 'order_dispatch_starved']
+    metric = starved[0]['observed_metric']
+    assert metric['start_possible'] is None
+    assert metric['source_availability']['unmeasured_sources']
+
+
+def test_a_partial_roster_can_prove_a_source_but_never_prove_starvation():
+    mem = boss_phase_mem(garrison={})
+    mem['world']['garrison_partial'] = {HOME: ['どうし', 'ゼウス']}
+    assert orders.order_dispatch_starved(mem) is True
+    metric = [r for r in mem['_records']
+              if r['decision'] == 'order_dispatch_starved'][0]['observed_metric']
+    assert metric['start_possible'] is True
+
+    mem = boss_phase_mem(garrison={})
+    mem['world']['garrison_partial'] = {HOME: ['どうし']}
+    assert orders.order_dispatch_starved(mem) is True
+    metric = [r for r in mem['_records']
+              if r['decision'] == 'order_dispatch_starved'][0]['observed_metric']
+    assert metric['start_possible'] is None

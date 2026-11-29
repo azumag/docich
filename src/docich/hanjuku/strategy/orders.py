@@ -2556,6 +2556,61 @@ def _dispatch_pending(mem):
     return waiting
 
 
+def _sortie_source_availability(mem):
+    """Bounded diagnostic: whether any measured owned castle may send a general."""
+    chapter = mem.get('chapter') or 0
+    owned = sorted(_owned(mem) & set(chart.castles(chapter)))
+    required = chart.sender_min(chapter)
+    garrison = _world(mem).get('garrison') or {}
+    garrison = garrison if isinstance(garrison, dict) else {}
+    busy = set(_en_route(mem)[0]) | set(_world(mem).get('general_location_unknown') or ())
+    rows = []
+    unread = []
+    legal = 0
+    for castle in owned:
+        names = garrison.get(castle)
+        measurement = 'complete'
+        if not isinstance(names, list):
+            names = _known_roster(mem, garrison, castle)
+            measurement = 'partial'
+        if not isinstance(names, list):
+            unread.append(castle)
+            continue
+        free = sorted({name for name in names if isinstance(name, str) and name not in busy})
+        sendable = max(0, len(free) - required + 1)
+        if measurement == 'partial' and not sendable:
+            unread.append(castle)
+            continue
+        if sendable:
+            legal += 1
+        rows.append({'castle': castle, 'free': len(free), 'required': required,
+                     'sendable': sendable, 'measurement': measurement})
+    if legal:
+        start_possible = True
+    elif unread:
+        start_possible = None
+    else:
+        start_possible = False
+    return {
+        'start_possible': start_possible,
+        'legal_sources': legal,
+        'owned_sources': len(owned),
+        'unmeasured_sources': unread[:6],
+        'required_generals': required,
+        'guard_free': bool(chart.guard_free(chapter)),
+        'sources': rows[:6],
+    }
+
+
+def _dispatch_source_evidence(mem):
+    availability = _sortie_source_availability(mem)
+    return {
+        'start_possible': availability['start_possible'],
+        'source_availability': {key: value for key, value in availability.items()
+                                if key != 'start_possible'},
+    }
+
+
 def order_dispatch_starved(mem) -> bool:
     """True once a boss-phase pending order has waited past the bound.
 
@@ -2590,6 +2645,7 @@ def order_dispatch_starved(mem) -> bool:
             _record(mem, 'order_dispatch_starved',
                     observed_metric={'wait': wait,
                                      'pending': [str(s) for s in pending[:6]],
+                                     **_dispatch_source_evidence(mem),
                                      'boss_phase': False},
                     reason='通常フェーズで pending 指示が order_start に届かないまま上限を超えたため、'
                            'dispatch 枯渇を記録する（前景ワークへの譲りはボスフェーズ限定）')
@@ -2598,7 +2654,8 @@ def order_dispatch_starved(mem) -> bool:
         mem['order_dispatch_starved_at'] = since
         _record(mem, 'order_dispatch_starved',
                 observed_metric={'wait': wait,
-                                 'pending': [str(s) for s in pending[:6]]},
+                                 'pending': [str(s) for s in pending[:6]],
+                                 **_dispatch_source_evidence(mem)},
                 reason='ボスフェーズで開始可能な指示が order_start に届かないまま上限を超えたため、'
                        '繰り返し前景ワークを一度譲って出撃ブロックを優先する')
     return True

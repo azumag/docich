@@ -47,6 +47,7 @@ SCHEMA = 1
 AUDIT_FILE = 'hanjuku_month_audit.json'
 LOG_NAME = 'hanjuku_month_audit'
 TITLE_PREFIX = '[半熟英雄] 月内出撃ゼロ'
+MONTHLY_SCAN_COMPLETED_LABEL = '月次処理は当月内に完了'
 AFTER_WINDOW_SECONDS = 300
 BOSS_NO_BATTLE_SECONDS = 600
 # The measured #5500 entry-to-incident gap was 53s; allow a bounded panel transition.
@@ -3800,6 +3801,11 @@ def _decision_counts(rows):
     return dict(counts.most_common())
 
 
+def _monthly_sequence_completed(counts):
+    counts = counts if isinstance(counts, dict) else {}
+    return bool(counts.get('month_done') or counts.get('post_month_sequence_finished'))
+
+
 def _decision_rows(rows, limit):
     out = []
     for row in rows[-limit:]:
@@ -5316,6 +5322,17 @@ def _diag_frames_line(record):
             f" {diag.get('count')}枚 (非公開・{diag.get('name_format')})")
 
 
+def _record_monthly_sequence_completed(record):
+    decisions = record.get('decisions') if isinstance(record.get('decisions'), dict) else {}
+    return _monthly_sequence_completed(decisions.get('counts'))
+
+
+def _audit_signal_label(name, record):
+    if name == 'monthly_scan_hold' and _record_monthly_sequence_completed(record):
+        return MONTHLY_SCAN_COMPLETED_LABEL
+    return SIGNAL_LABELS.get(name, name)
+
+
 def render(record):
     """Deterministic Markdown for one incident."""
     if not isinstance(record, dict):
@@ -5331,7 +5348,7 @@ def render(record):
     month = record.get('month_summary') or {}
     sorties = record.get('sorties') or {}
     signals = record.get('signals') or []
-    labels = [SIGNAL_LABELS.get(name, name) for name in signals]
+    labels = [_audit_signal_label(name, record) for name in signals]
     labels_text = ' / '.join(labels) if labels else '未分類'
     identity = (record.get('evidence') or {}).get('identity') or {}
     kind = record.get('kind')
@@ -5721,7 +5738,7 @@ def render_comment(record):
         ])
     month = record.get('month_summary') or {}
     sorties = record.get('sorties') or {}
-    labels = [SIGNAL_LABELS.get(name, name) for name in record.get('signals') or []]
+    labels = [_audit_signal_label(name, record) for name in record.get('signals') or []]
     after = record.get('after') or {}
     boss = record.get('boss_phase') or {}
     lines = [
@@ -5901,7 +5918,11 @@ def _issue_title(record):
         fault = record.get('fault') or {}
         return (f"[半熟英雄] 帰還Yジャンプ失敗が再発: ch{record.get('chapter')} "
                 f"{fault.get('signature') or '不明'}")[:100]
-    label = PRIMARY_LABELS.get(record.get('signature'), '原因未分類')
+    if (record.get('signature') == 'monthly_scan'
+            and _record_monthly_sequence_completed(record)):
+        label = MONTHLY_SCAN_COMPLETED_LABEL
+    else:
+        label = PRIMARY_LABELS.get(record.get('signature'), '原因未分類')
     return f"{TITLE_PREFIX}: ch{record.get('chapter')} {label}"[:100]
 
 
