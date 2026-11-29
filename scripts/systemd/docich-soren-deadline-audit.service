@@ -1,0 +1,15 @@
+[Unit]
+Description=Scan Soren deadline misplacements into the existing audit issue filer
+
+[Service]
+Type=oneshot
+Environment=XDG_RUNTIME_DIR=%t
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Environment=PYTHONPATH=__DOCICH_ROOT__/src
+WorkingDirectory=__DOCICH_ROOT__
+ExecStart=/usr/bin/python3 -m docich.soren_deadline_audit --soren-root /home/ubuntu/soren scan --spawn
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=64M
+TimeoutStartSec=90
