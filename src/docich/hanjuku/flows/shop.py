@@ -13,7 +13,7 @@ from ..os_layer.font import UNKNOWN
 from ..os_layer.readers import month_menu_ready
 from ..os_layer.roster import fixed_wage, run_identity
 from ..strategy.bargains import (HOLD_CAP, held, hold_room, merchant_card_spendable,
-                                 note_card_bought, plan_bargains)
+                                 note_card_bought, plan_bargains, unknown_stock_ask)
 from ..strategy.boss_cards import UNSEEN, note_card_purchase
 from ..strategy.economy import (month_chart_step, MONTH_SUB_MENU_WAIT, SOLDIER_ENOUGH, _army_count_increment, _egg_before_soldiers, _limit_soldier_refill,
                                 _merchant_spendable, _month_key, _refresh_egg_priority, _reserve_general_repair,
@@ -244,16 +244,20 @@ def _learn_holding_limit(screen: Screen, mem, shop):
     if name is None:
         dropped, items = items, []        # unattributable: stop buying cards this visit
     else:
-        # The exact count is unknown until a panel or the field list is read:
-        # a refused card must not keep a ledger value the merchant just
-        # contradicted. UNSEEN is untouched (this is not a purchase).
-        stock = mem.get('card_stock')
+        # Owner 2026-11-29: the refusal proves field + ask > 99, so the kind is
+        # treated as full until a read says otherwise. Keeping the old count
+        # (or dropping it to unknown) made the next visit ask again: with an
+        # unknown kind the small-lot fallback would repeat the same refusal.
+        # A full field-list read is booked and overwrites this 99 with the
+        # measured value (ledger_drift) instead of halving/re-asking.
+        # UNSEEN is untouched (this is not a purchase).
+        stock = mem.setdefault('card_stock', {})
         if isinstance(stock, dict):
-            stock.pop(name, None)
+            stock[name] = HOLD_CAP
         # S3: the refusal proved the ledger wrong for this kind; re-read the
         # whole field list instead of trusting the remaining entries.
         from ..strategy import card_census as _card_census
-        _card_census.book(mem, 'holding_limit_refusal')
+        _card_census.demand(mem, 'holding_limit_refusal')
         dropped = [r for r in items if r[0] == name]
         items = [r for r in items if r[0] != name]
     # Full holdings snapshot so a later refusal can be split between a
@@ -264,6 +268,8 @@ def _learn_holding_limit(screen: Screen, mem, shop):
     _record(mem, 'buy_skip', card=name, qty=qty, deviation_reason='holding_limit',
             observed_metric={'message': screen.text, 'dropped': dropped,
                              'held_before': held_before,
+                             'ledger_after': (mem.get('card_stock') or {}).get(name),
+                             'cap': HOLD_CAP,
                              'card_stock': dict(stock), 'card_stock_total': sum(stock.values()),
                              'card_bought_unseen': dict(mem.get(UNSEEN) or {}),
                              'bought': ([list(r) if isinstance(r, (list, tuple)) else r for r in bought]
@@ -333,6 +339,11 @@ def shop_step(screen: Screen, mem):
     while shop['items']:
         name, qty = shop['items'][0]
         room = hold_room(mem, name)
+        if room is None and name in (shop.get('bargain_cards') or []):
+            # Unknown surplus kind: the bounded small lot is the most one
+            # visit may ask (owner 2026-11-29). A chart/necessity row keeps
+            # its old unknown-count ask.
+            room = unknown_stock_ask(name)
         if room == 0:
             # The ledger already says the field holds the per-kind cap, so no
             # quantity can be sold. Asking anyway costs a full refusal
