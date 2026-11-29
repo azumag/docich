@@ -154,6 +154,9 @@ KEY_OWNERSHIP = {
     # 未観測の優先札が残るとき、章無効の全量読みを同じ月に一度だけ再武装する印
     # (v1626)。月内リトライ禁止 (card_census_abort) はそのまま。
     'card_census_rearm': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    # 再武装した月は読みを開始しない印 (v1631, #5908 review): 同じ月に開始すると
+    # 行軍や戦闘のフレームを奪うため、開始は翌月以降に回す。
+    'card_census_rearm_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     # 台帳の意味の版 (v1356/S3b)。旧規則の card_stock を持つ policy に最初の観測で
     # 印を立て、ledger_migration の全量読みを1回だけ予約する。ラン寿命。
     'card_ledger_v': {'region': JOURNAL, 'lifetime': 'run', 'migrated': False},
