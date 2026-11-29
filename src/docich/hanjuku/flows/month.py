@@ -24,7 +24,7 @@ from ..os_layer.readers import (RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _c
                                 _month_dialog_unread, _month_menu_quiet, _options, month_menu_ready)
 from ..os_layer.world import NAME
 from ..strategy import goals
-from ..strategy.bargains import HOLD_CAP, RICH_MERCHANT_GOLD, held
+from ..strategy.bargains import HOLD_CAP, RICH_MERCHANT_GOLD, held, plan_bargains
 from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_ABANDON_BACKS,
                                    MONTH_SUB_ABORT_B_LIMIT, MONTH_SUB_LIMIT,
                                 MONTH_SUB_MENU_WAIT, RECRUIT_CANDIDATE_LIMIT, RECRUIT_COST, SOLDIER_ENOUGH,
@@ -568,6 +568,8 @@ def _note_merchant_cards_unbought(mem, shop, header):
     if (not isinstance(shop, dict) or shop.get('merchant_cards_unbought_recorded')
             or shop.get('bought')):
         return
+    if shop.get('bargain_skip_reason') == 'finish_pending':
+        return
     gold_start = shop.get('gold_start')
     gold_end = (header or {}).get('gold') if isinstance(header, dict) else None
     golds = [value for value in (gold_start, gold_end) if type(value) is int and value >= 0]
@@ -784,7 +786,16 @@ def month_step(screen: Screen, mem):
                 observed_metric={'recruit': shop.get('recruit'),
                                  'chikujou': shop.get('chikujou')},
                 reason='将軍募集が当月実行不能に確定したため、保留していた切り札・商人・築城を解放する')
-    if (shop and not shop.get('merchant_done') and not shop.get('items')
+    receipt = shop.get('soldier_receipt') if isinstance(shop, dict) else None
+    receipt_pending = isinstance(receipt, dict) and receipt.get('status') == 'pending'
+    if (shop and not mem.get('month_sub') and not receipt_pending
+            and not shop.get('bargain_planned')):
+        # ``_plan`` ran before this frame's sub-transaction/receipt state was
+        # settled. Retry once that state is visible before treating an empty
+        # list as "nothing to buy".
+        plan_bargains(mem, shop, screen.header)
+    if (shop and not mem.get('month_sub') and not receipt_pending
+            and not shop.get('merchant_done') and not shop.get('items')
             and not shop.get('bargain_deferred')):
         # Nothing to buy: the merchant gate below needs shop['items'], so with an
         # empty list the merchant never runs and merchant_done never clears — the
