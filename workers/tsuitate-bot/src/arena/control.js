@@ -59,7 +59,7 @@ export async function handleBetaControl(request, env, now = Date.now()) {
     if (!await crypto.subtle.verify("HMAC", key, bytes, signed)) return json(401, { error: "control_authentication_failed" });
     const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(raw));
     if (!payload || typeof payload !== "object" || Array.isArray(payload)
-        || !["status", "records", "run", "start", "stop", "reconcile"].includes(payload.action)
+        || !["status", "records", "run", "start", "stop", "reconcile", "abandon"].includes(payload.action)
         || Object.keys(payload).some((key) => !["action", "runId"].includes(key))
         || (["status", "records"].includes(payload.action)
           ? Object.hasOwn(payload, "runId")

@@ -698,6 +698,16 @@ Workerの完了run一覧から直近21局を取り込み、公開リプレイを
   測れていない。実戦データか、盤上の駒価値を含む指標が揃うまで採用しない。
 - 次の一手: 実戦局が入り次第、v15 の反則/局と反則上限率を v13（6.7/局・26/51）と比較する。
 
+### 2026-11-30 追記（paused復旧とバッチ中の配備禁止）
+
+- v17の配備がバックグラウンド対局中に反映され、10局目が `brain_version_unavailable` で
+  paused になった（公開棋譜なし・completedGames 0）。既存の stop/reconcile では復旧できない。
+- owner-only の `abandon` を追加した。`paused` かつ `completedGames=0` かつ当該runの
+  terminal record がない場合だけ、checkpointを破棄して `stopped` に落とし、generationを
+  進めて遅延writerを無効化する。結果は作らない。完了済み・記録あり・activeは拒否する。
+- 運用: brain版をmergeした直後は、配備完了（新しいrunの `brainVersion` が新版）を確認する
+  までバックグラウンド対局を開始しない。バッチの実行中に配備しない。
+
 ### 2026-11-30 の定例（v17採用）
 
 - 新規局なし。v16の10局と既存62局で王手応手の候補をA/Bし、v17を採用（上のv17節）。
