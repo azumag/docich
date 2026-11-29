@@ -1094,7 +1094,8 @@ def active_sortie_floor_dispatch(mem):
 def _launch_priority_order(order):
     """Enemy-directed dispatch whose pre-launch screens outrank housekeeping."""
     return (isinstance(order, dict)
-            and order.get('purpose') in LAUNCH_PRIORITY_PURPOSES
+            and (order.get('purpose') in LAUNCH_PRIORITY_PURPOSES
+                 or order.get('hub_first') is True)
             and order.get('roster_probe') is not True
             and order.get('source_probe') is not True)
 
