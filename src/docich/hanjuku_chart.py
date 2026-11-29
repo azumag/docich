@@ -203,7 +203,11 @@ del _chapter, _cells
 # the chapter offset (64.3, 45.0), so the cell is (818, 184). v556 moved it one
 # tile up (818, 120) on a viewer report, but the armies then stopped short and
 # camped beside the base instead of entering (owner 2026-11-09 15:00), so the
-# measured centre is back. This is an approximate position: the roof checks and
+# measured centre is back. owner 2026-11-29: the minimap still shows the boss
+# cell slightly below the march dot (the same one-step offset as chapter 5), so
+# Y moves 184 -> 176 (8 chart units, 1/8 tile). A full tile (818, 120) overshot
+# before, so only this step is taken.
+# This is an approximate position: the roof checks and
 # the inland search guard the entry, and a live measurement replaces it.
 # A boss cell that never accepts an army is probed one tile at a time (v403).
 # 1 tile = 8 px = 64 chart units. The first candidate is the chart cell itself.
@@ -234,7 +238,7 @@ def boss_probe_cell(chapter, name, index=0):
     return (cell[0] + dx, cell[1] + dy)
 
 
-SECRET_BASE_CELLS = {6: {'ボス': (818, 184)}}
+SECRET_BASE_CELLS = {6: {'ボス': (818, 176)}}
 for _chapter, _cells in SECRET_BASE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells
