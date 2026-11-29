@@ -102,7 +102,7 @@ def reads_status_panel(mem, screen):
     probe = mem.get('arrival_status_probe')
     if not isinstance(probe, dict) or probe.get('phase') != 'status':
         return False
-    if (mem.get('post_month_status') or mem.get('house')
+    if (mem.get('post_month_status') or _flow(mem).get('house')
             or _flow(mem).get('recall')):
         return False
     return (screen is not None
@@ -116,7 +116,7 @@ def step(screen, mem):
         return None
     # Foreground monthly/repair/recall owners may already be reading this menu.
     # Do not steal their cursor or assume their status panel belongs to us.
-    if (mem.get('post_month_status') or mem.get('house')
+    if (mem.get('post_month_status') or _flow(mem).get('house')
             or _flow(mem).get('recall')):
         return None
     kind = screen.kind

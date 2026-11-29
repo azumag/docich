@@ -274,8 +274,9 @@ def step(screen, mem, frame):
                     'reanchor_stationary'):
             state.pop(key, None)
     state['last_tick'] = tick
-    if (any(mem.get(k) for k in ('battle', 'month_sub', 'house',
+    if (any(mem.get(k) for k in ('battle', 'month_sub',
                                 'y_jump', 'resume_egg_ritual'))
+            or _flow(mem).get('house')
             # 'active' lives in the plan region (#3193 P2) (#3923).
             or _plan_region(mem).get('active')
             or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))):

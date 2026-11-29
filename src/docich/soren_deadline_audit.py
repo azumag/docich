@@ -531,13 +531,19 @@ def load_state(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         return _initial_state()
     seen = data.get("seen")
-    return {"schema": SCHEMA, "seen": seen if isinstance(seen, list) else []}
+    state = {"schema": SCHEMA, "seen": seen if isinstance(seen, list) else []}
+    if isinstance(data.get("last_scan"), dict):
+        state["last_scan"] = data["last_scan"]
+    return state
 
 
 def save_state(path: Path, state: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     seen = [entry for entry in (state.get("seen") or []) if isinstance(entry, dict)]
-    atomic_write_json(path, {"schema": SCHEMA, "seen": seen[-MAX_SEEN_EVENTS:]})
+    out = {"schema": SCHEMA, "seen": seen[-MAX_SEEN_EVENTS:]}
+    if isinstance(state.get("last_scan"), dict):
+        out["last_scan"] = state["last_scan"]
+    atomic_write_json(path, out)
 
 
 def _remember(state: dict[str, Any], event_id: str, *, incident_id: str | None,
@@ -558,6 +564,20 @@ def _read_log_tail(path: Path) -> list[str]:
     if size > MAX_LOG_BYTES and lines:
         lines = lines[1:]
     return lines
+
+
+def _remember_scan(state: dict[str, Any], result: dict[str, Any], now: float) -> None:
+    state["last_scan"] = {
+        "at": now,
+        "status": result["status"],
+        "lines": result["lines"],
+        "confirmed": result["confirmed"],
+        "recorded": result["recorded"],
+        "reported": result["reported"],
+        "duplicates": result["duplicates"],
+        "ignored": result["ignored"],
+        "errors": result["errors"],
+    }
 
 
 def scan_log(log_path: Path, audit_dir: Path, *, state_path: Path | None = None,
@@ -585,18 +605,26 @@ def scan_log(log_path: Path, audit_dir: Path, *, state_path: Path | None = None,
         "confirmed": 0,
         "recorded": 0,
         "reported": 0,
+        "errors": 0,
+        "error_types": [],
         "incidents": [],
     }
+    state = load_state(state_path)
     if log_path.is_symlink() or not log_path.is_file():
         result.update(status="missing_log")
+        if not dry_run:
+            _remember_scan(state, result, now)
+            save_state(state_path, state)
         return result
-    state = load_state(state_path)
     seen_ids = {entry.get("event_id") for entry in state.get("seen", [])
                 if isinstance(entry, dict)}
     try:
         lines = _read_log_tail(log_path)
     except OSError:
         result.update(status="unreadable_log")
+        if not dry_run:
+            _remember_scan(state, result, now)
+            save_state(state_path, state)
         return result
     result["lines"] = len(lines)
     for line in lines:
@@ -632,7 +660,17 @@ def scan_log(log_path: Path, audit_dir: Path, *, state_path: Path | None = None,
                 "decision_x": (record.get("soren_event") or {}).get("decision_x"),
             })
         else:
-            recorded = record_confirmed(audit_dir, confirmed, spawn=spawn, now=now)
+            try:
+                recorded = record_confirmed(audit_dir, confirmed, spawn=spawn, now=now)
+            except Exception as exc:
+                # This scanner is operational evidence collection, not a game
+                # dependency. A filesystem/audit-pipeline failure is counted
+                # and the scan continues; the systemd timer may retry later.
+                result["errors"] += 1
+                error_type = type(exc).__name__[:32]
+                if error_type not in result["error_types"] and len(result["error_types"]) < 3:
+                    result["error_types"].append(error_type)
+                continue
             record = recorded["incident"]
             result["recorded"] += 1
             if recorded.get("status") == "reported":
@@ -649,8 +687,27 @@ def scan_log(log_path: Path, audit_dir: Path, *, state_path: Path | None = None,
             _remember(state, event_id, incident_id=incident_id, status="confirmed", now=now)
         seen_ids.add(event_id)
     if not dry_run:
+        _remember_scan(state, result, now)
         save_state(state_path, state)
     return result
+
+
+def scan_log_fail_open(log_path: Path, audit_dir: Path, **kwargs) -> dict[str, Any]:
+    """Run ``scan_log`` as pure observability: unexpected failures are data.
+
+    The production caller is a timer next to the game. It must never propagate
+    an audit failure into the game/stream supervisor, and the bounded error
+    type is enough for systemd journal triage without leaking file contents.
+    """
+    try:
+        return scan_log(log_path, audit_dir, **kwargs)
+    except Exception as exc:
+        return {
+            "status": "scan_error",
+            "log": str(log_path),
+            "audit_dir": str(audit_dir),
+            "error_type": type(exc).__name__[:32],
+        }
 
 
 def default_paths(soren_root: Path) -> tuple[Path, Path]:
@@ -661,10 +718,10 @@ def default_paths(soren_root: Path) -> tuple[Path, Path]:
 def watch(log_path: Path, audit_dir: Path, *, interval: float = 60.0,
           spawn: bool = False, once: bool = False) -> int:
     while True:
-        result = scan_log(log_path, audit_dir, spawn=spawn)
+        result = scan_log_fail_open(log_path, audit_dir, spawn=spawn)
         print(json.dumps(result, ensure_ascii=False, sort_keys=True), flush=True)
         if once:
-            return 0 if result.get("status") in {"ok", "missing_log"} else 2
+            return 0 if result.get("status") in {"ok", "missing_log", "scan_error"} else 2
         time.sleep(max(5.0, float(interval)))
 
 
@@ -693,9 +750,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.audit_dir is not None:
         audit_dir = args.audit_dir
     if args.command == "scan":
-        result = scan_log(log_path, audit_dir, spawn=args.spawn, dry_run=args.dry_run)
+        result = scan_log_fail_open(log_path, audit_dir, spawn=args.spawn, dry_run=args.dry_run)
         print(json.dumps(result, ensure_ascii=False, sort_keys=True))
-        return 0 if result.get("status") in {"ok", "missing_log"} else 2
+        return 0 if result.get("status") in {"ok", "missing_log", "scan_error"} else 2
     return watch(log_path, audit_dir, interval=args.interval,
                  spawn=args.spawn, once=args.once)
 

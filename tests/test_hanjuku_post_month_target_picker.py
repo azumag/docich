@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """g1163 2026-11-11: the monthly scan must not hold an open sortie target picker.
 
 A battle ended at 08:50:57 while シャルドネ's target picker was open (the Y
@@ -31,7 +32,7 @@ def test_scan_releases_the_target_picker(stage):
 
 def test_repair_wait_keeps_the_picker_for_the_house_flow():
     mem = _mem('wait_repair')
-    mem['house'] = {'phase': 'out_target'}
+    _state_flow(mem)['house'] = {'phase': 'out_target'}
     with patch.object(post.house, 'step', return_value=['house-owned']) as house_step:
         assert post.step(Screen([], None, '', kind='map_target'), mem, None) == ['house-owned']
     house_step.assert_called_once()

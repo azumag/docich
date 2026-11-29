@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """The general status page belongs to its reader, not to the orphan close.
 
 2026-11-24: the monthly scan failed every month with ``status_unreadable``.
@@ -215,8 +216,8 @@ def test_dispatcher_lets_the_house_scan_read_the_real_status_panel():
     assert actions == [pad('b')]
     assert 'battle_status_screen_return' not in decisions(result)
     assert 'house_egg_seen' in decisions(result)
-    assert result['policy']['house']['phase'] == 'roster_next'
-    assert result['policy']['house']['seen'] == ['ヴィーナス']
+    assert _state_flow(result['policy'])['house']['phase'] == 'roster_next'
+    assert _state_flow(result['policy'])['house']['seen'] == ['ヴィーナス']
 
 
 def test_real_castle_status_fixture_is_the_castle_page():
@@ -249,8 +250,8 @@ def test_dispatcher_lets_the_house_scan_read_the_real_castle_status_panel():
     assert actions == [pad('b')]
     assert 'battle_status_screen_return' not in decisions(result)
     assert 'house_egg_seen' in decisions(result)
-    assert result['policy']['house']['phase'] == 'roster_next'
-    assert result['policy']['house']['seen'] == ['ヴィーナス']
+    assert _state_flow(result['policy'])['house']['phase'] == 'roster_next'
+    assert _state_flow(result['policy'])['house']['seen'] == ['ヴィーナス']
 
 
 def test_dispatcher_lets_the_arrival_probe_read_the_real_castle_status_panel():
@@ -437,7 +438,7 @@ def test_house_status_reads_are_bounded_and_close_with_b():
     actions = house.step(screen, state['policy'], None)
     assert actions == [pad('b')]
     assert [r['decision'] for r in state['policy']['_records']].count('house_status_unreadable') == 1
-    assert state['policy']['house']['phase'] == 'close'
+    assert _state_flow(state['policy'])['house']['phase'] == 'close'
 
 
 def test_boss_fort_status_uses_its_bounded_a():

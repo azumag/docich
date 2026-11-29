@@ -44,6 +44,27 @@ CREATE TABLE IF NOT EXISTS paper_fills (
     signal_context TEXT,
     cost_context TEXT
 );
+CREATE TABLE IF NOT EXISTS paper_nav_history (
+    snapshot_id TEXT PRIMARY KEY,
+    recorded_at REAL NOT NULL,
+    cash TEXT,
+    positions_value TEXT,
+    nav TEXT,
+    fee_model_version TEXT NOT NULL,
+    quote_currency TEXT NOT NULL,
+    complete INTEGER NOT NULL,
+    reason_code TEXT
+);
+CREATE TABLE IF NOT EXISTS paper_cashflows (
+    cashflow_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK(kind IN('deposit','withdrawal','adjustment')),
+    currency TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    occurred_at REAL NOT NULL,
+    source TEXT NOT NULL CHECK(source IN('owner_manual','exchange_history','test_fixture')),
+    recorded_at REAL NOT NULL,
+    note TEXT
+);
 CREATE TABLE IF NOT EXISTS paper_multileg_settlements (
     settlement_id TEXT PRIMARY KEY,
     route_id TEXT NOT NULL,
@@ -148,6 +169,114 @@ class PaperLedger:
 
     def close(self) -> None:
         self._conn.close()
+
+    def record_cashflow(
+        self,
+        cashflow_id: str,
+        *,
+        kind: str,
+        currency: str,
+        amount: Decimal | str,
+        occurred_at: float,
+        source: str = "owner_manual",
+        note: str | None = None,
+        recorded_at: float | None = None,
+    ) -> None:
+        """Record an external cash movement once; it is never trading P/L."""
+        if kind not in {"deposit", "withdrawal", "adjustment"}:
+            raise ValueError("unsupported cashflow kind")
+        if source not in {"owner_manual", "exchange_history", "test_fixture"}:
+            raise ValueError("unsupported cashflow source")
+        if not str(cashflow_id).strip() or not str(currency).strip():
+            raise ValueError("cashflow id and currency are required")
+        try:
+            value = amount if isinstance(amount, Decimal) else Decimal(str(amount))
+            occurred = float(occurred_at)
+            recorded = float(occurred_at if recorded_at is None else recorded_at)
+        except (TypeError, ValueError, ArithmeticError) as exc:
+            raise ValueError("invalid cashflow amount or timestamp") from exc
+        if not value.is_finite() or not math.isfinite(occurred) or not math.isfinite(recorded):
+            raise ValueError("invalid cashflow amount or timestamp")
+        if value < 0 and kind != "adjustment":
+            raise ValueError("deposit/withdrawal amounts must be non-negative")
+        with self._conn:
+            self._conn.execute(
+                """INSERT OR IGNORE INTO paper_cashflows
+                   (cashflow_id, kind, currency, amount, occurred_at, source, recorded_at, note)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (str(cashflow_id), kind, str(currency).upper(), str(value), occurred,
+                 source, recorded, None if note is None else str(note)[:500]),
+            )
+
+    def cashflow_effect(self, *, currency: str = "JPY") -> Decimal:
+        """Signed cash effect of external flows in one currency (not P/L)."""
+        rows = self._conn.execute(
+            "SELECT kind, amount FROM paper_cashflows WHERE currency = ?",
+            (str(currency).upper(),),
+        ).fetchall()
+        total = Decimal("0")
+        for kind, amount_text in rows:
+            amount = Decimal(amount_text)
+            if kind == "deposit":
+                total += amount
+            elif kind == "withdrawal":
+                total -= amount
+            else:
+                total += amount
+        return total
+
+    def record_nav_snapshot(
+        self,
+        snapshot_id: str,
+        *,
+        recorded_at: float,
+        cash: Decimal | str | None,
+        positions_value: Decimal | str | None,
+        nav: Decimal | str | None,
+        fee_model_version: str,
+        quote_currency: str = "JPY",
+        complete: bool,
+        reason_code: str | None = None,
+    ) -> None:
+        """Append the immutable NAV observation for one public snapshot identity."""
+        if not str(snapshot_id).startswith("paper:"):
+            raise ValueError("invalid paper snapshot id")
+        def text(value: Decimal | str | None) -> str | None:
+            if value is None:
+                return None
+            number = value if isinstance(value, Decimal) else Decimal(str(value))
+            if not number.is_finite():
+                raise ValueError("non-finite NAV value")
+            return str(number)
+        stamp = float(recorded_at)
+        if not math.isfinite(stamp) or stamp < 0:
+            raise ValueError("invalid NAV timestamp")
+        with self._conn:
+            self._conn.execute(
+                """INSERT OR IGNORE INTO paper_nav_history
+                   (snapshot_id, recorded_at, cash, positions_value, nav,
+                    fee_model_version, quote_currency, complete, reason_code)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (str(snapshot_id), stamp, text(cash), text(positions_value), text(nav),
+                 str(fee_model_version)[:80], str(quote_currency).upper()[:12],
+                 int(bool(complete)), None if reason_code is None else str(reason_code)[:80]),
+            )
+
+    def nav_history(self, *, limit: int = 20) -> list[dict[str, object]]:
+        rows = self._conn.execute(
+            """SELECT snapshot_id, recorded_at, cash, positions_value, nav,
+                      fee_model_version, quote_currency, complete, reason_code
+                 FROM paper_nav_history ORDER BY recorded_at DESC, snapshot_id DESC LIMIT ?""",
+            (max(0, int(limit)),),
+        ).fetchall()
+        return [
+            {
+                "snapshot_id": row[0], "recorded_at": float(row[1]), "cash": row[2],
+                "positions_value": row[3], "nav": row[4], "fee_model_version": row[5],
+                "quote_currency": row[6], "complete": bool(row[7]), "reason_code": row[8],
+            }
+            for row in rows
+        ]
 
     @staticmethod
     def _row_to_fill(row: sqlite3.Row | tuple) -> PaperFill:

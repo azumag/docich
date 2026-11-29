@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """The all-generals roster panel must not hold the shop phase.
 
 g1190 2026-11-19 67-4: the panel (「わがくにのすべてのしょうぐんをみることが
@@ -56,7 +57,7 @@ def test_castle_jump_menu_is_not_closed(monkeypatch):
 
 def test_house_open_roster_menu_is_not_closed(monkeypatch):
     mem = memory()
-    mem['house'] = {'phase': 'open_roster', 'age': 4}
+    _state_flow(mem)['house'] = {'phase': 'open_roster', 'age': 4}
     actions, updated = _decide(mem, monkeypatch)
     recs = [r for r in updated['_records'] if r.get('decision') == 'close_panel']
     assert not recs, recs

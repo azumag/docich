@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Checkpoint identity and acceptance tests; no emulator/save/ROM export."""
 from dataclasses import replace
 import hashlib
@@ -1116,7 +1117,7 @@ def test_chapterless_restore_reaching_month_menu_still_sends_input():
     actions, state = decide(frame, {'policy': policy})
     assert actions
     assert state['policy'].get('chapter') is None
-    assert not state['policy'].get('house')
+    assert not _state_flow(state['policy']).get('house')
 
 
 def _stalled_source(tmp_path, *, chapter=3, frame='a'*64, owner=None, outcome='screen_stalled'):

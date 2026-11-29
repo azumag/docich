@@ -1,7 +1,9 @@
 """Soren deadline misplacements become audit evidence only when a safe alternative existed."""
 from __future__ import annotations
 
+import importlib.util
 import json
+import time
 from pathlib import Path
 
 from docich import soren_deadline_audit as audit
@@ -196,3 +198,146 @@ def test_dry_run_reports_without_writing_incident_or_state(tmp_path):
     assert result['incidents'][0]['incident_id'].startswith('soren-deadline-')
     assert not (runtime / audit.STATE_FILE).exists()
     assert month_audit.load_incidents(runtime) == []
+
+
+class FakeGh:
+    def __init__(self, issues=None, comments=None):
+        self.issues = issues if issues is not None else []
+        self.comments = comments if comments is not None else []
+        self.calls = []
+
+    def __call__(self, args):
+        self.calls.append(list(args))
+        if args[:2] == ['auth', 'status']:
+            return 0, '', ''
+        if args[:2] == ['issue', 'list']:
+            state = args[args.index('--state') + 1] if '--state' in args else 'open'
+            issues = list(self.issues)
+            if state != 'all':
+                issues = [issue for issue in issues
+                          if str(issue.get('state') or 'open').lower() == state]
+            return 0, json.dumps(issues), ''
+        if args[:2] == ['issue', 'view']:
+            return 0, json.dumps({'comments': self.comments}), ''
+        if args[:2] == ['issue', 'comment']:
+            return 0, 'https://github.com/azumag/docich/issues/1#c', ''
+        return 1, '', 'unexpected'
+
+
+def scan_one(tmp_path, monkeypatch=None):
+    prev, curr = crossing_transition()
+    log = tmp_path / 'deadline_misplacement_monitor.jsonl'
+    write_jsonl(log, [monitor_event(prev, curr)])
+    runtime = tmp_path / 'audit'
+    result = audit.scan_log(log, runtime, now=7000)
+    assert result['recorded'] == 1
+    return runtime
+
+
+def test_soren_incident_occurrence_comments_have_a_one_hour_cooldown(tmp_path):
+    runtime = scan_one(tmp_path)
+    record = month_audit.load_incidents(runtime)[0]
+    issue = {'number': 7,
+             'body': f"<!-- hanjuku-month-audit fingerprint={record['fingerprint']} -->"}
+    now = 1700007200
+    comments = [{'body': '<!-- hanjuku-month-audit occurrence=other-episode -->',
+                 'createdAt': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(now - 600))}]
+    gh = FakeGh(issues=[issue], comments=comments)
+    result = month_audit.file_issue(runtime, gh=gh, scanner=lambda path: True, now=now)
+    assert result['status'] == 'cooldown'
+    assert month_audit.COMMENT_COOLDOWN_BY_KIND['soren_deadline_misplacement'] == 3600
+
+
+def test_audit_record_failure_is_contained_and_later_events_continue(tmp_path, monkeypatch):
+    prev, curr = crossing_transition()
+    first = monitor_event(prev, curr, ts=1700000200)
+    second = dict(first)
+    second['ts'] = 1700000201
+    second['turn'] = 43
+    second['next_turn'] = 44
+    log = tmp_path / 'deadline_misplacement_monitor.jsonl'
+    write_jsonl(log, [first, second])
+    runtime = tmp_path / 'audit'
+    original = audit.month_audit.record_incident
+    calls = []
+
+    def flaky_record(path, record):
+        calls.append(record['incident_id'])
+        if len(calls) == 1:
+            raise audit.month_audit.AuditError('synthetic')
+        return original(path, record)
+
+    monkeypatch.setattr(audit.month_audit, 'record_incident', flaky_record)
+    result = audit.scan_log(log, runtime, now=8000)
+    assert result['errors'] == 1
+    assert result['error_types'] == ['AuditError']
+    assert result['recorded'] == 1
+    assert len(month_audit.load_incidents(runtime)) == 1
+
+
+def test_unexpected_scan_exception_is_fail_open_and_bounded(monkeypatch, tmp_path):
+    def broken(*args, **kwargs):
+        raise RuntimeError('synthetic secret-free failure')
+
+    monkeypatch.setattr(audit, 'scan_log', broken)
+    result = audit.scan_log_fail_open(tmp_path / 'log', tmp_path / 'audit')
+    assert result['status'] == 'scan_error'
+    assert result['error_type'] == 'RuntimeError'
+    assert 'synthetic secret-free failure' not in json.dumps(result)
+
+
+def test_diagnostics_projects_only_a_tiny_scan_liveness_summary(tmp_path):
+    runtime = scan_one(tmp_path)
+    root = Path(__file__).resolve().parents[1]
+    collector_path = root / 'ops/vm_actions/collect_diagnostics.py'
+    spec = importlib.util.spec_from_file_location('collect_diagnostics', collector_path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    soren = tmp_path / 'soren'
+    target = soren / 'tmp/state/soren_deadline_audit'
+    target.mkdir(parents=True)
+    state_source = runtime / audit.STATE_FILE
+    (target / audit.STATE_FILE).write_text(state_source.read_text(), encoding='utf-8')
+
+    projection = module._collect_soren_deadline_audit(soren, 7060)
+    assert projection['present'] is True
+    assert projection['readable'] is True
+    assert projection['tracked_events'] == 1
+    assert projection['last_scan']['at'] == 7000
+    assert projection['last_scan']['age_sec'] == 60
+    assert projection['last_scan']['status'] == 'ok'
+    assert projection['last_scan']['confirmed'] == 1
+    assert 'error_types' not in projection['last_scan']
+    assert len(json.dumps(projection, separators=(',', ':')).encode()) < 220
+    assert str(tmp_path) not in json.dumps(projection)
+
+
+def test_systemd_timer_and_deploy_hook_wire_the_fail_open_spawn_scanner():
+    root = Path(__file__).resolve().parents[1]
+    service = (root / 'scripts/systemd/docich-soren-deadline-audit.service').read_text()
+    timer = (root / 'scripts/systemd/docich-soren-deadline-audit.timer').read_text()
+    ensure = (root / 'ops/vm_actions/ensure_soren_deadline_audit_timer.sh').read_text()
+    deploy = (root / '.github/workflows/vm-operations.yml').read_text()
+    ci = (root / '.github/workflows/vm-operations-ci.yml').read_text()
+
+    assert 'Type=oneshot' in service
+    assert 'ExecStart=/usr/bin/python3 -m docich.soren_deadline_audit --soren-root /home/ubuntu/soren scan --spawn' in service
+    assert 'Environment=PYTHONPATH=__DOCICH_ROOT__/src' in service
+    assert 'TimeoutStartSec=90' in service
+    assert 'OnCalendar=*:0/5' in timer
+    assert 'Persistent=true' in timer
+    assert 'docich-soren-deadline-audit.service' in ensure
+    assert 'docich-soren-deadline-audit.timer' in ensure
+    assert 'systemctl --user enable --now "$timer"' in ensure
+    assert 'systemctl --user start "$service"' in ensure
+    assert 'ensure_soren_deadline_audit_timer.sh' in deploy
+    assert 'ensure_soren_deadline_audit_timer.sh' in ci
+
+
+def test_missing_log_still_leaves_last_scan_liveness_state(tmp_path):
+    runtime = tmp_path / 'audit'
+    result = audit.scan_log(tmp_path / 'missing.jsonl', runtime, now=7100)
+    assert result['status'] == 'missing_log'
+    state = audit.load_state(runtime / audit.STATE_FILE)
+    assert state['last_scan']['at'] == 7100
+    assert state['last_scan']['status'] == 'missing_log'

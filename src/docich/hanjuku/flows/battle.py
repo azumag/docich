@@ -2254,6 +2254,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                              'egg_menu_unavailable_seen': bool(cur.get('egg_menu_unavailable_seen')),
                              'egg_broken_known': bool(
                                  (egg_memory.record(mem, cur.get('ally')) or {}).get('broken') is True),
+                             'egg_absent_known': bool(
+                                 (egg_memory.record(mem, cur.get('ally')) or {}).get('present') is False),
                              # owner 2026-11-26: 携行した切り札を一度も開かずに
                              # 負けた戦闘は、選択履歴が空なので監査の残存札
                              # 判定に掛からなかった。携行の実測（計画・確定キット）

@@ -797,6 +797,17 @@ def _hanjuku_garrison(policy: Mapping[str, object], limit=3, each=8):
     return rows
 
 
+def _policy_active_step(policy: Mapping[str, object]):
+    """Active chart step from either the legacy flat key or the plan region."""
+    step = policy.get("active")
+    if isinstance(step, str):
+        return step
+    plan = policy.get("plan")
+    if isinstance(plan, Mapping) and isinstance(plan.get("active"), str):
+        return plan.get("active")
+    return None
+
+
 def _hanjuku_active_order(policy: Mapping[str, object]) -> dict[str, str] | None:
     """Expose an actual active order, not a guessed action from its stage ID.
 
@@ -804,7 +815,7 @@ def _hanjuku_active_order(policy: Mapping[str, object]) -> dict[str, str] | None
     must have a persisted launch snapshot. Never relabel an orphan active
     step, failed order or stale completed order as a planned sortie.
     """
-    step = policy.get("active")
+    step = _policy_active_step(policy)
     if not isinstance(step, str) or not step:
         return None
     statuses = policy.get("orders")
@@ -1122,12 +1133,14 @@ def _hanjuku_progress_flows(policy, now, screen=None):
     if isinstance(post, Mapping) and post:
         add('post_month', '月越し後の確認', post.get('stage') or 'processing')
 
-    house = policy.get('house')
+    session = policy.get('flow')
+    session = session if isinstance(session, Mapping) else {}
+    house = session.get('house')
+    if not isinstance(house, Mapping):
+        house = policy.get('house')
     if isinstance(house, Mapping) and house:
         add('house', '城・将軍の確認', house.get('phase'), house.get('general'))
 
-    session = policy.get('flow')
-    session = session if isinstance(session, Mapping) else {}
     recall = session.get('recall')
     if isinstance(recall, Mapping) and recall:
         add('recall', '帰還', recall.get('stage'), recall.get('general'))
@@ -1135,13 +1148,13 @@ def _hanjuku_progress_flows(policy, now, screen=None):
     attempt = session.get('sortie_attempt')
     if (isinstance(attempt, Mapping) and attempt and not attempt.get('interrupted')
             and isinstance(attempt.get('step'), str)
-            and attempt['step'] == policy.get('active')):
+            and attempt['step'] == _policy_active_step(policy)):
         stage = ('confirming' if type(attempt.get('confirmation_tick')) is int
                  else 'target_seen' if attempt.get('target_seen') is True else 'preparing')
         add('sortie', '出撃操作', stage, attempt['step'])
 
     jump = policy.get('castle_jump')
-    if (isinstance(jump, Mapping) and jump and jump.get('step') == policy.get('active')):
+    if (isinstance(jump, Mapping) and jump and jump.get('step') == _policy_active_step(policy)):
         add('castle_jump', '城への移動', jump.get('phase'), jump.get('source'))
 
     yjump = policy.get('y_jump')
@@ -1412,7 +1425,7 @@ def _hanjuku_snapshot(root: Path, state: Mapping[str, object]):
         month_match = re.fullmatch(r"([1-9][0-9]{0,3})-([1-9]|1[0-2])", month) if isinstance(month, str) else None
         pending = next((label for key, label in (("month_sub", "monthly"), ("recall", "recall"),
                         ("house", "repair")) if isinstance(policy.get(key), dict) and policy[key]), None)
-        if pending is None and isinstance(policy.get("active"), str) and policy["active"]:
+        if pending is None and isinstance(_policy_active_step(policy), str) and _policy_active_step(policy):
             pending = "sortie"
         battle = policy.get("battle") if isinstance(policy.get("battle"), dict) else None
         # The new general/card/卵落 block is a live battle observation, so it
@@ -1500,7 +1513,7 @@ def _hanjuku_snapshot(root: Path, state: Mapping[str, object]):
                   # Bounded like every other cached string: a control character or
                   # an unbounded blob in policy memory must not reach the card.
                   "variant": _hanjuku_name(policy.get("variant"), each=24),
-                  "chart_step": _hanjuku_name(policy.get("active"), each=24)}
+                  "chart_step": _hanjuku_name(_policy_active_step(policy), each=24)}
         # Recheck generation after reads; never carry the previous game into a switch.
         if result.get('gap'):
             result['gap']['until'] = observed + 30
