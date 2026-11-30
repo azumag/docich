@@ -213,11 +213,13 @@ jobs:
             base="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "status docich production $SHA" 2>/dev/null \
                     | python3 -c 'import json,sys; print(json.load(sys.stdin).get("sha") or "")' || true)"
           fi
-          if [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != "$SHA" ]]; then
+          if [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != "$SHA" ]] \
+             && git -C candidate cat-file -e "$base^{commit}" 2>/dev/null; then
             # thin bundle: base 以降のみ。verify ゲートは VM 側 (gateway)。
             git -C candidate bundle create "$RUNNER_TEMP/vm-payload" HEAD "^$base"
           else
-            # base 不明・不正・base==HEAD（空増分）は full を upload。
+            # base 不明・不正・base==HEAD（空増分）・candidate に存在しない base
+            # （pre-squash commit が VM baseline のとき: `fatal: bad object`）は full を upload。
             git -C candidate bundle create "$RUNNER_TEMP/vm-payload" HEAD
           fi
           git bundle list-heads "$RUNNER_TEMP/vm-payload" | awk -v sha="$SHA" '$1 == sha && $2 == "HEAD" { ok=1 } END { exit !ok }'
