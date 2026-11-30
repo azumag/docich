@@ -104,28 +104,34 @@ def test_ci_starts_on_every_pull_request_because_main_requires_it():
 def _gate() -> str:
     text = WORKFLOW.read_text().split('  ci-required:\n', 1)[1]
     assert '    if: ${{ always() }}\n' in text
-    assert '    needs: [test-scope, python-syntax, full-suite]\n' in text
+    assert '    needs: [test-scope, python-syntax, full-suite, workflow-lint]\n' in text
     return '\n'.join(line[10:] for line in text.split('        run: |\n', 1)[1].splitlines())
 
 
 @pytest.mark.skipif(os.name != 'posix' or not Path('/bin/bash').exists(), reason='bash required')
-@pytest.mark.parametrize('suite,scope,syntax,tests,passes', [
-    ('full', 'success', 'success', 'success', True),
-    ('hanjuku', 'success', 'success', 'success', True),
-    ('none', 'success', 'skipped', 'skipped', True),
-    ('full', 'success', 'success', 'failure', False),
-    ('hanjuku', 'success', 'failure', 'success', False),
-    ('full', 'success', 'success', 'cancelled', False),
-    ('full', 'success', 'skipped', 'skipped', False),   # a skipped suite is not a pass
-    ('hanjuku', 'success', 'success', 'skipped', False),
-    ('', 'failure', 'skipped', 'skipped', False),       # the decision itself failed
-    ('none', 'failure', 'skipped', 'skipped', False),
-    ('none', 'success', 'success', 'failure', False),
+@pytest.mark.parametrize('suite,scope,syntax,tests,lint,passes', [
+    ('full', 'success', 'success', 'success', 'success', True),
+    ('hanjuku', 'success', 'success', 'success', 'success', True),
+    ('none', 'success', 'skipped', 'skipped', 'success', True),
+    ('full', 'success', 'success', 'failure', 'success', False),
+    ('hanjuku', 'success', 'failure', 'success', 'success', False),
+    ('full', 'success', 'success', 'cancelled', 'success', False),
+    ('full', 'success', 'skipped', 'skipped', 'success', False),   # a skipped suite is not a pass
+    ('hanjuku', 'success', 'success', 'skipped', 'success', False),
+    ('', 'failure', 'skipped', 'skipped', 'success', False),       # the decision itself failed
+    ('none', 'failure', 'skipped', 'skipped', 'success', False),
+    ('none', 'success', 'success', 'failure', 'success', False),
+    # workflow-lint has no skip path: it must run and pass on every event.
+    ('full', 'success', 'success', 'success', 'failure', False),
+    ('none', 'success', 'skipped', 'skipped', 'skipped', False),
+    ('none', 'success', 'skipped', 'skipped', 'cancelled', False),
 ])
-def test_required_check_passes_only_when_every_needed_job_passed(suite, scope, syntax, tests, passes):
+def test_required_check_passes_only_when_every_needed_job_passed(
+        suite, scope, syntax, tests, lint, passes):
     result = subprocess.run(
         ['/bin/bash', '--noprofile', '--norc', '-e', '-c', _gate()],
-        env={'SUITE': suite, 'SCOPE_RESULT': scope, 'SYNTAX_RESULT': syntax, 'TESTS_RESULT': tests},
+        env={'SUITE': suite, 'SCOPE_RESULT': scope, 'SYNTAX_RESULT': syntax,
+             'TESTS_RESULT': tests, 'LINT_RESULT': lint},
         capture_output=True, text=True, timeout=10,
     )
     assert (result.returncode == 0) is passes, result.stderr
