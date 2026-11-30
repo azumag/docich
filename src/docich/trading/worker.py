@@ -1,6 +1,7 @@
 """Continuously usable paper-only crypto worker orchestration."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from decimal import Decimal
 import math
@@ -458,21 +459,30 @@ def _fetch_cycle_books(
         fetch = getattr(gateway, "fetch_top_books", None)
     if not callable(fetch):
         return {}
-    books: dict[str, object] = {}
-    for symbol in sorted(set(symbols)):
+    def fetch_one(symbol: str):
         try:
             batch = fetch([symbol], now=now, limit=limit)
         except Exception:
-            continue
+            return symbol, None
         if not isinstance(batch, dict):
-            continue
+            return symbol, None
         book = batch.get(symbol)
-        if book is None:
-            continue
-        if getattr(book, "symbol", symbol) != symbol:
-            continue
-        books[symbol] = book
-    return books
+        if book is None or getattr(book, "symbol", symbol) != symbol:
+            return symbol, None
+        return symbol, book
+
+    ordered = sorted(set(symbols))
+    workers = getattr(gateway, "fetch_book_workers", getattr(gateway, "max_workers", 1))
+    try:
+        workers = max(1, min(4, int(workers)))
+    except (TypeError, ValueError):
+        workers = 1
+    if len(ordered) > 1 and workers > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(ordered))) as pool:
+            rows = list(pool.map(fetch_one, ordered))
+    else:
+        rows = [fetch_one(symbol) for symbol in ordered]
+    return {symbol: book for symbol, book in rows if book is not None}
 
 
 def run_worker_cycle(
@@ -543,80 +553,88 @@ def run_worker_cycle(
         attempted = 0
         budget_exceeded = False
         retry_symbols: list[str] = []
-        for symbol in ordered:
-            if float(monotonic_fn()) >= fetch_deadline:
-                budget_exceeded = True
-                break
-            attempted += 1
+        frame_workers = getattr(gateway, "market_frame_workers", getattr(gateway, "max_workers", 1))
+        try:
+            frame_workers = max(1, min(4, int(frame_workers)))
+        except (TypeError, ValueError):
+            frame_workers = 1
+
+        def accept_frame(symbol: str, batch) -> bool:
+            nonlocal frame_error_count
+            fetched_at = float(observation_now_fn())
+            frame = batch.get(symbol) if isinstance(batch, dict) else None
+            if not isinstance(frame, MarketFrame) or frame.symbol != symbol:
+                raise ValueError("public frame missing or mismatched")
+            assessment = assess_market_freshness(
+                symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
+                timeframe_s=frame.timeframe_seconds,
+                last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
+                now=now,
+            )
+            freshness[symbol] = assessment.payload()
+            if assessment.quality != QUALITY_FRESH:
+                frame_error_count += 1
+                return False
+            frames[symbol] = frame
+            store_frames(
+                market_cache, symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
+                last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
+                timeframe_s=frame.timeframe_seconds, last_close=str(frame.last_price),
+                closes=[str(value) for value in frame.closes],
+                timestamps=frame.timestamps, now=now,
+            )
+            return True
+
+        def fetch_frame(symbol: str):
             try:
-                batch = gateway.fetch_market_frames(
+                return symbol, gateway.fetch_market_frames(
                     [symbol], timeframe=TIMEFRAME, limit=HISTORY_LIMIT, now=now
-                )
-                fetched_at = float(observation_now_fn())
-                frame = batch.get(symbol) if isinstance(batch, dict) else None
-                if not isinstance(frame, MarketFrame) or frame.symbol != symbol:
-                    raise ValueError("public frame missing or mismatched")
-                assessment = assess_market_freshness(
-                    symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
-                    timeframe_s=frame.timeframe_seconds,
-                    last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
-                    now=now,
-                )
-                freshness[symbol] = assessment.payload()
-                if assessment.quality != QUALITY_FRESH:
-                    frame_error_count += 1
-                    continue
-                frames[symbol] = frame
-                store_frames(
-                    market_cache, symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
-                    last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
-                    timeframe_s=frame.timeframe_seconds, last_close=str(frame.last_price),
-                    closes=[str(value) for value in frame.closes],
-                    timestamps=frame.timestamps, now=now,
-                )
-            except Exception:
-                # A transient public fetch failure is retried once below; the
-                # symbol is counted only if the retry also fails.
-                retry_symbols.append(symbol)
+                ), None
+            except Exception as exc:
+                return symbol, None, exc
+
+        def frame_pass(pass_symbols: list[str], *, retrying: bool) -> None:
+            nonlocal attempted, budget_exceeded, frame_error_count
+            if not pass_symbols:
+                return
+            if len(pass_symbols) > 1 and frame_workers > 1:
+                width = min(frame_workers, len(pass_symbols))
+                chunks = [pass_symbols[index:index + width]
+                          for index in range(0, len(pass_symbols), width)]
+            else:
+                chunks = [[symbol] for symbol in pass_symbols]
+            for chunk in chunks:
+                if float(monotonic_fn()) >= fetch_deadline:
+                    budget_exceeded = True
+                    break
+                if not retrying:
+                    attempted += len(chunk)
+                if len(chunk) > 1 and frame_workers > 1:
+                    with ThreadPoolExecutor(max_workers=min(frame_workers, len(chunk))) as pool:
+                        rows = list(pool.map(fetch_frame, chunk))
+                else:
+                    rows = [fetch_frame(symbol) for symbol in chunk]
+                for symbol, batch, error in rows:
+                    if error is None:
+                        try:
+                            accept_frame(symbol, batch)
+                            continue
+                        except Exception as exc:
+                            error = exc
+                    if retrying:
+                        frame_error_count += 1
+                        freshness[symbol] = assess_market_freshness(
+                            symbol, fetched_at=None, data_as_of=None, timeframe_s=None,
+                            last_bar_start=None, now=now, error="fetch_error",
+                        ).payload()
+                    else:
+                        retry_symbols.append(symbol)
+
+        frame_pass(ordered, retrying=False)
         # One bounded retry pass for symbols whose first fetch raised. A
         # transient gateway/HTTP hiccup is the common case; a symbol that keeps
         # failing is isolated (cached values are never reused for trading).
-        for symbol in retry_symbols:
-            if float(monotonic_fn()) >= fetch_deadline:
-                budget_exceeded = True
-                break
-            try:
-                batch = gateway.fetch_market_frames(
-                    [symbol], timeframe=TIMEFRAME, limit=HISTORY_LIMIT, now=now
-                )
-                fetched_at = float(observation_now_fn())
-                frame = batch.get(symbol) if isinstance(batch, dict) else None
-                if not isinstance(frame, MarketFrame) or frame.symbol != symbol:
-                    raise ValueError("public frame missing or mismatched")
-                assessment = assess_market_freshness(
-                    symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
-                    timeframe_s=frame.timeframe_seconds,
-                    last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
-                    now=now,
-                )
-                freshness[symbol] = assessment.payload()
-                if assessment.quality != QUALITY_FRESH:
-                    frame_error_count += 1
-                    continue
-                frames[symbol] = frame
-                store_frames(
-                    market_cache, symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
-                    last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
-                    timeframe_s=frame.timeframe_seconds, last_close=str(frame.last_price),
-                    closes=[str(value) for value in frame.closes],
-                    timestamps=frame.timestamps, now=now,
-                )
-            except Exception:
-                frame_error_count += 1
-                freshness[symbol] = assess_market_freshness(
-                    symbol, fetched_at=None, data_as_of=None, timeframe_s=None,
-                    last_bar_start=None, now=now, error="fetch_error",
-                ).payload()
+        frame_pass(retry_symbols, retrying=True)
         if budget_exceeded:
             for symbol in ordered[attempted:]:
                 freshness[symbol] = assess_market_freshness(
@@ -691,12 +709,17 @@ def run_worker_cycle(
             common_basis = cost_basis if not slot_excluded else {
                 symbol: basis for symbol, basis in cost_basis.items() if symbol not in slot_excluded
             }
+            held_books = _fetch_cycle_books(
+                gateway, sorted(cost_basis), now=decision_now,
+            ) if cost_basis else {}
             exit_opportunities = () if unknown_exit_policy else scan_exit_opportunities(
                 frames, common_basis, now=decision_now,
+                books=held_books, markets=markets,
             )
             if slot_owned:
                 exit_opportunities = tuple(exit_opportunities) + slot_runtime.scan_slot_exits(
-                    frames, cost_basis, slot_steps, now=decision_now)
+                    frames, cost_basis, slot_steps, now=decision_now,
+                    books=held_books, markets=markets)
             exit_symbols = {opportunity.symbol for opportunity in exit_opportunities}
             entries = tuple(
                 opportunity for opportunity in candidates if opportunity.symbol not in exit_symbols
@@ -738,11 +761,12 @@ def run_worker_cycle(
             )
 
             broker = PaperBroker(ledger, markets=markets)
-            books = _fetch_cycle_books(
+            books = dict(held_books)
+            books.update(_fetch_cycle_books(
                 gateway,
-                [item.symbol for item in allocation.decisions],
+                [item.symbol for item in allocation.decisions if item.symbol not in books],
                 now=decision_now,
-            )
+            ))
             new_fill_count = 0
             fill_skip_codes: list[SkipReason] = []
             checked_entry_gate = False

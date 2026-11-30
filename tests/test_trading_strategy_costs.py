@@ -12,7 +12,8 @@ from docich.trading.arbitrage import TopOfBook  # noqa: E402
 from docich.trading.events import build_fill_event  # noqa: E402
 from docich.trading.ledger import PaperLedger  # noqa: E402
 from docich.trading.market_data import MarketFrame  # noqa: E402
-from docich.trading.models import AllocationDecision  # noqa: E402
+from docich.trading.depth import DepthBook, DepthLevel  # noqa: E402
+from docich.trading.models import AllocationDecision, MarketInfo  # noqa: E402
 from docich.trading.paper import PaperBroker, paper_execution_price  # noqa: E402
 from docich.trading.performance import build_round_trips  # noqa: E402
 from docich.trading.presentation import render_notification  # noqa: E402
@@ -173,6 +174,36 @@ def test_builtin_exit_thresholds_use_the_executable_sell_price(price, reason):
     expected_bps = (paper_execution_price(price, "sell") / D("100") - D("1")) * D("10000")
     assert D(context["conditions"][0]["observed"]) == expected_bps
     assert context["conditions"][0]["unit"] == "net_pnl_bps"
+
+
+def test_book_aware_exits_use_bid_vwap_and_market_sell_fee():
+    book = DepthBook(
+        "BTC/JPY",
+        bids=(DepthLevel(D("100.6"), D("0.1")), DepthLevel(D("100"), D("10"))),
+        asks=(DepthLevel(D("102"), D("10")),),
+        as_of=NOW,
+    )
+    market_info = MarketInfo(
+        symbol="BTC/JPY", base="BTC", quote="JPY", spot=True, active=True,
+        taker_fee_rate_quote=D("0.001"),
+    )
+    frames = {"BTC/JPY": frame("BTC/JPY", [100, 100, 100, "102"])}
+    basis = {"BTC/JPY": (D("1"), D("100"), NOW - 300)}
+    books = {"BTC/JPY": book}
+    markets = {"BTC/JPY": market_info}
+
+    # The close-based fallback would cross +1%, but the executable bid VWAP
+    # for one unit is 100.06 and the 10bp sell fee makes the net slightly
+    # negative. Neither the built-in nor experiment exit may fire.
+    assert scan_exit_opportunities(frames, basis, now=NOW)
+    assert scan_exit_opportunities(
+        frames, basis, now=NOW, books=books, markets=markets,
+    ) == ()
+    result = scan_experiment_exits(
+        frames, basis, experiment(profit_bps="10"), now=NOW,
+        books=books, markets=markets,
+    )
+    assert result.opportunities == ()
 
 
 def test_any_rule_ranks_matched_signal_without_rewarding_unmatched_distance():

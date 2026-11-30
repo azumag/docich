@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import unittest
+from unittest import mock
 from decimal import Decimal
 from pathlib import Path
 
@@ -9,6 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich.trading.market_data import MarketFrame  # noqa: E402
 from docich.trading.models import Opportunity  # noqa: E402
+import docich.trading.strategies as strategies_module  # noqa: E402
 from docich.trading.strategies import (  # noqa: E402
     StrategyPolicy,
     scan_exit_opportunities,
@@ -147,6 +149,30 @@ class TestDiversification(unittest.TestCase):
         self.assertEqual([x.opportunity_id for x in result.selected], ["a", "c"])
         self.assertEqual(result.rejected[0].opportunity_id, "b")
         self.assertEqual(result.rejected[0].reason_code, "correlated_exposure")
+
+
+    def test_correlation_returns_are_computed_once_per_symbol(self):
+        frames = {
+            "A/JPY": frame("A/JPY", [100, 101, 102, 103, 104, 105, 106, 107]),
+            "B/JPY": frame("B/JPY", [200, 202, 204, 206, 208, 210, 212, 214]),
+            "C/JPY": frame("C/JPY", [100, 99, 101, 100, 102, 101, 103, 102]),
+        }
+        original = strategies_module._returns
+        counts = {}
+
+        def counted(frame):
+            counts[frame.symbol] = counts.get(frame.symbol, 0) + 1
+            return original(frame)
+
+        with mock.patch.object(strategies_module, "_returns", side_effect=counted):
+            result = select_diversified_opportunities(
+                [opportunity("a", "A/JPY", "0.9"), opportunity("b", "B/JPY", "0.8"), opportunity("c", "C/JPY", "0.7")],
+                frames,
+                max_pair_correlation=D("0.85"),
+            )
+        self.assertEqual([x.opportunity_id for x in result.selected], ["a", "c"])
+        self.assertEqual(result.rejected[0].reason_code, "correlated_exposure")
+        self.assertEqual(counts, {"A/JPY": 1, "B/JPY": 1, "C/JPY": 1})
 
     def test_keeps_only_highest_score_for_same_symbol(self):
         frames = {"BTC/JPY": frame("BTC/JPY", [100, 101, 100, 102, 101, 103, 102, 104])}

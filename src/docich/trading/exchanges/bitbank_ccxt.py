@@ -85,6 +85,12 @@ def _bitbank_info_allows_orders(info: Any) -> bool:
 class BitbankPublicGateway:
     """Expose only public market discovery; no private/order methods exist."""
 
+    # Public REST calls are independent requests; keep the fan-out small so the
+    # CCXT rate limiter and the cycle budget still dominate the overall shape.
+    max_workers = 4
+    fetch_book_workers = 4
+    market_frame_workers = 4
+
     def __init__(self, *, exchange: Any | None = None, timeout_ms: int = 10000):
         if exchange is not None:
             self._exchange = exchange
@@ -216,14 +222,14 @@ class BitbankPublicGateway:
         since_ms = int(float(now) * 1000) - step_ms * limit
         rows = list(self._exchange.fetch_ohlcv(
             symbol, timeframe=timeframe, since=since_ms, limit=limit))
-        if len(rows) < limit:
-            day_start_ms = (int(float(now)) // 86400) * 86400 * 1000
-            if day_start_ms > since_ms:
-                rows.extend(self._exchange.fetch_ohlcv(
-                    symbol, timeframe=timeframe, since=day_start_ms, limit=limit))
-                rows = self._merge_ohlcv(rows)
-                if len(rows) > limit:
-                    rows = rows[-limit:]
+        day_start_ms = (int(float(now)) // 86400) * 86400 * 1000
+        if (day_start_ms > since_ms
+                and (len(rows) < limit or not rows or int(rows[-1][0]) < day_start_ms)):
+            rows.extend(self._exchange.fetch_ohlcv(
+                symbol, timeframe=timeframe, since=day_start_ms, limit=limit))
+            rows = self._merge_ohlcv(rows)
+            if len(rows) > limit:
+                rows = rows[-limit:]
         return rows
 
     @staticmethod

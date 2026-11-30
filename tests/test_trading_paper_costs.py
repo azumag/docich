@@ -232,6 +232,16 @@ class TestDepthSlippage(unittest.TestCase):
         bps, source = resolve_slippage_bps(amount=D("50"), side="sell", book=top)
         self.assertEqual((bps, source), (DEFAULT_SLIPPAGE_BPS, "fallback"))
 
+    def test_unsorted_book_levels_are_ordered_before_vwap(self):
+        class Unsorted:
+            bids = [(D("98"), D("1")), (D("100"), D("1")), (D("99"), D("1"))]
+            asks = [(D("104"), D("1")), (D("100"), D("1")), (D("102"), D("1"))]
+
+        buy_bps, buy_source = resolve_slippage_bps(amount=D("2"), side="buy", book=Unsorted())
+        sell_bps, sell_source = resolve_slippage_bps(amount=D("2"), side="sell", book=Unsorted())
+        self.assertEqual((buy_bps, buy_source), (D("100"), "depth"))
+        self.assertEqual((sell_bps, sell_source), (D("50"), "depth"))
+
     def test_resolution_is_deterministic(self):
         first = resolve_slippage_bps(amount=D("2"), side="buy", book=deep_book())
         second = resolve_slippage_bps(amount=D("2"), side="buy", book=deep_book())

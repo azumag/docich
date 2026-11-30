@@ -131,6 +131,35 @@ def test_target_waits_for_post_decision_book_then_fills_once(tmp_path):
         store.close()
 
 
+def test_buy_budget_walks_best_asks_instead_of_deepest_level(tmp_path):
+    store, identity = _experiment(tmp_path)
+    try:
+        store.accept(
+            identity, 0, bar=900.0, accepted_at=1_000.0, run_id="run-thin-book",
+            decision=_target("0.002"), prices={"BTC/JPY": D("1000000")},
+        )
+        markets, books, statuses = _observation(D("1000000"), book_at=1_002.0, fetched_at=1_002.0)
+        template = books["BTC/JPY"]
+        asks = [DepthLevel(D("1001000"), D("1"))]
+        asks.extend(DepthLevel(D("100000000") + index, D("1")) for index in range(19))
+        books = {"BTC/JPY": DepthBook(template.symbol, template.bids, tuple(asks), as_of=template.as_of)}
+
+        exp = settle_observation(
+            store, identity, markets=markets, books=books, statuses=statuses, now=1_002.0,
+        )
+
+        fills = store.recent_fills(identity)
+        assert len(fills) == 1
+        # capital 10000 × max_deployed 0.30 = 3000 JPY. The best ask costs
+        # 1001000 × 1.001 slippage per BTC, so the rounded affordable amount
+        # covers the whole 0.002 BTC target even though the twentieth ask is
+        # near 100M JPY.
+        assert D(fills[0]["amount"]) == D("0.002")
+        assert D(exp["account"]["positions"]["BTC/JPY"]) == D("0.002")
+    finally:
+        store.close()
+
+
 def test_fill_records_fees_and_account_is_net_of_costs(tmp_path):
     store, identity = _experiment(tmp_path)
     try:
