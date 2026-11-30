@@ -14,7 +14,7 @@ from .readers import _current, _options
 
 
 FPS = 60
-VISIBLE_LIST_BATCH_MAX = 4
+VISIBLE_LIST_BATCH_MAX = 6
 VISIBLE_LIST_RELEASE_MS = 50
 MERCHANT_LIST_BATCH_MAX = 3  # 400 ms of input leaves release time in a 500 ms cycle
 
@@ -154,7 +154,7 @@ def _visible_list_batch(screen, label, *, kind, menu, x, ys=tuple(range(39, 152,
         return None
     sign = 1 if delta > 0 else -1
     # The full path to the requested row must be present, even when the
-    # four-tap cap means this observation only traverses its first part.
+    # tap cap means this observation only traverses its first part.
     if any(sum(y == ys[current + sign * step] for y, _ in rows) != 1
            for step in range(distance + 1)):
         return None
@@ -197,7 +197,7 @@ def menu_navigation_feedback(state, actions):
                        ('text', 'egg_recovery'), ('starter_list', 'starter_upper'),
                        ('shop_list', 'merchant_list')))
     if released_batch:
-        if len(actions) not in (3, 5, 7):
+        if len(actions) % 2 != 1 or not 3 <= len(actions) <= VISIBLE_LIST_BATCH_MAX * 2 - 1:
             return False
         for release in actions[1::2]:
             if (not isinstance(release, dict) or set(release) != {'type', 'ms'}
@@ -219,7 +219,8 @@ def menu_navigation_feedback(state, actions):
                     or release['ms'] != MENU_NAV_RELEASE_MS):
                 return False
         actions = actions[::2]  # local view only; preserve the complete plan
-    if len(actions) > (MENU_NAV_BATCH_MAX if nav_batch else 4):
+    if len(actions) > (VISIBLE_LIST_BATCH_MAX if released_batch
+                       else MENU_NAV_BATCH_MAX if nav_batch else 4):
         return False
     if ((reading.get('kind'), reading.get('menu')) == ('shop_list', 'merchant_list')
             and len(actions) > MERCHANT_LIST_BATCH_MAX):

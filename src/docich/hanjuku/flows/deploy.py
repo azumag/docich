@@ -15,8 +15,8 @@ from ..os_layer.font import UNKNOWN
 from ... import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust, hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ..decision_log import _record
-from ..os_layer.commands import (MENU_NAV_BATCH_MAX, MENU_NAV_RELEASE_MS, general_list_batch,
-                                 menu_to, pad)
+from ..os_layer.commands import (VISIBLE_LIST_BATCH_MAX, VISIBLE_LIST_RELEASE_MS,
+                                 general_list_batch, menu_to, pad)
 from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _empty_card_select, _empty_sortie_inventory,
                                 _general_strict_spans, _general_visible, _measured_card_select, _options,
                                 _present_generals, _sortie_inventory, _current, _canonical_general,
@@ -2255,8 +2255,8 @@ def _list_menu_to(screen, mem, order, general):
     distance = names.index(general) - names.index(cur[2])
     direction = 'down' if distance > 0 else 'up'
     actions = [pad(direction)]
-    for _ in range(min(abs(distance), MENU_NAV_BATCH_MAX) - 1):
-        actions.extend([{'type': 'wait', 'ms': MENU_NAV_RELEASE_MS}, pad(direction)])
+    for _ in range(min(abs(distance), VISIBLE_LIST_BATCH_MAX) - 1):
+        actions.extend([{'type': 'wait', 'ms': VISIBLE_LIST_RELEASE_MS}, pad(direction)])
     return actions
 
 

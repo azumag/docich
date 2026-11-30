@@ -22,7 +22,7 @@ def test_the_scan_asks_the_roster_row_by_prefix(monkeypatch):
         calls.append((label, kw))
         return 'here'
 
-    monkeypatch.setattr(post, 'menu_to', fake_menu_to)
+    monkeypatch.setattr(post, 'menu_move', fake_menu_to)
     mem = memory()
     state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=3)

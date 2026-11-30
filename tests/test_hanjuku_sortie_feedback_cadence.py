@@ -1,4 +1,4 @@
-"""Short 500 ms cadence for castle-jump and active sortie transitions."""
+"""Short 250 ms cadence for castle-jump, X-menu and sortie transitions."""
 import importlib.util
 from pathlib import Path
 
@@ -10,29 +10,59 @@ entry = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(entry)
 
 
-def test_castle_jump_uses_short_five_hundred_ms_interval():
+def test_castle_jump_uses_short_two_fifty_ms_interval():
     state = {
         'screen_kind': 'main_menu',
         'policy': {'castle_jump': {'step': 'I:c9:タオ>サヌト:1', 'phase': 'menu'}},
     }
-    assert entry.observation_interval_ms(state, []) == 500
+    assert entry.observation_interval_ms(state, []) == 250
+
+
+def test_general_jump_uses_short_two_fifty_ms_interval():
+    state = {
+        'screen_kind': 'main_menu',
+        'policy': {'general_jump': {'step': 'I:c9:タオ>サヌト:1', 'phase': 'menu'}},
+    }
+    assert entry.observation_interval_ms(state, []) == 250
 
 
 @pytest.mark.parametrize('kind', ['castle_menu', 'general_list', 'card_select', 'sortie_confirm', 'map_target'])
-def test_active_sortie_menu_and_target_keep_five_hundred_ms_interval(kind):
+def test_active_sortie_menu_and_target_keep_two_fifty_ms_interval(kind):
     state = {
         'screen_kind': kind,
         'policy': {'plan': {'active': 'I:c9:タオ>サヌト:1'}},
     }
-    assert entry.observation_interval_ms(state, []) == 500
+    assert entry.observation_interval_ms(state, []) == 250
 
 
-def test_expect_menu_on_active_sortie_uses_five_hundred_ms_interval():
+def test_expect_menu_on_active_sortie_uses_two_fifty_ms_interval():
     state = {
         'screen_kind': 'map',
         'policy': {'plan': {'active': 'I:c9:タオ>サヌト:1'}, 'expect_menu': True},
     }
-    assert entry.observation_interval_ms(state, []) == 500
+    assert entry.observation_interval_ms(state, []) == 250
+
+
+def test_world_map_states_use_two_fifty_ms_interval():
+    assert entry.observation_interval_ms({'screen_kind': 'world_map', 'policy': {}}, []) == 250
+    assert entry.observation_interval_ms({
+        'screen_kind': 'map',
+        'policy': {'y_jump': {'step': 'I:c9:タオ>サヌト:1'}},
+    }, []) == 250
+    assert entry.observation_interval_ms({
+        'screen_kind': 'map',
+        'policy': {'world_map_wait': {'step': 'I:c9:タオ>サヌト:1'}},
+    }, []) == 250
+
+
+def test_main_menu_uses_two_fifty_ms_interval():
+    assert entry.observation_interval_ms({'screen_kind': 'main_menu', 'policy': {}}, []) == 250
+
+
+@pytest.mark.parametrize('button', ['y', 'x'])
+def test_single_map_or_menu_pad_uses_two_fifty_ms_interval(button):
+    actions = [{'type': 'pad', 'buttons': [button], 'hold_ms': 100}]
+    assert entry.observation_interval_ms({'screen_kind': 'map', 'policy': {}}, actions) == 250
 
 
 def test_inactive_or_held_sortie_states_keep_normal_fifteen_hundred_ms_interval():

@@ -21,8 +21,8 @@ NAMES = ['アルファルファ', 'ゼウス', 'ラズベリー', 'キャンデ�
          'ヘルメス', 'リースリング', 'ココット', 'アテナ']
 
 
-@pytest.mark.parametrize('selected,target,count', [(0, 2, 2), (0, 3, 3), (0, 6, 4),
-                                                  (7, 0, 4), (4, 6, 2), (6, 4, 2)])
+@pytest.mark.parametrize('selected,target,count', [(0, 2, 2), (0, 3, 3), (0, 6, 6),
+                                                  (7, 0, 6), (4, 6, 2), (6, 4, 2)])
 def test_visible_general_path_has_bounded_taps_and_fast_feedback(selected, target, count):
     screen = general_list(NAMES, selected)
     before = deepcopy(screen)
@@ -35,13 +35,12 @@ def test_visible_general_path_has_bounded_taps_and_fast_feedback(selected, targe
     assert screen == before
 
 
-def test_six_rows_take_two_movement_observations_then_a_fresh_confirm():
+def test_six_rows_take_one_movement_observation_then_a_fresh_confirm():
     mem = memory()  # 1-C1 requests ココット, row 6 here.
-    for selected, count in [(0, 4), (4, 2)]:
-        actions = policy.deploy_step(general_list(NAMES, selected), mem)
-        assert actions == taps('down', count)
-        assert plan_region(mem)['orders']['1-C1'] == 'pending'
-        assert not plan_region(mem).get('sortie_general')
+    actions = policy.deploy_step(general_list(NAMES, 0), mem)
+    assert actions == taps('down', 6)
+    assert plan_region(mem)['orders']['1-C1'] == 'pending'
+    assert not plan_region(mem).get('sortie_general')
     assert policy.deploy_step(general_list(NAMES, 6), mem) == [commands.pad('a')]
     # Names on this page are not a proof of the entire garrison.
     assert mem['general_list_scan']['end'] == 'named'
@@ -60,7 +59,7 @@ def test_named_castle_transfer_uses_the_same_batch_without_changing_the_actor():
              'general': 'ココット', 'purpose': 'move'}
     mem = memory()
     actions = deploy._move_general_pick(general_list(NAMES), mem, order)
-    assert actions == taps('down', 4)
+    assert actions == taps('down', 6)
     assert plan_region(mem)['general_override']['test-move'] == 'ココット'
     assert not plan_region(mem).get('sortie_general')
 
@@ -83,7 +82,7 @@ def test_a_move_order_passes_the_general_list_without_a_name_error():
     """
     mem = _move_memory()
     actions = policy.deploy_step(general_list(NAMES), mem)
-    assert actions == taps('down', 4)
+    assert actions == taps('down', 6)
     watch = mem['general_select_watch']['test-move']
     assert watch['last_action'] == 'move'
     assert watch['last_target'] == 'ココット'
@@ -102,9 +101,10 @@ def test_a_move_order_already_on_the_cursor_is_recorded_as_a_confirm():
 @pytest.mark.parametrize('landed', [0, 2, 7])
 def test_partial_missing_and_excess_inputs_use_the_actual_next_cursor(landed):
     mem = memory()
-    assert policy.deploy_step(general_list(NAMES), mem) == taps('down', 4)
+    assert policy.deploy_step(general_list(NAMES), mem) == taps('down', 6)
     actions = policy.deploy_step(general_list(NAMES, landed), mem)
-    expected = [commands.pad('up')] if landed == 7 else taps('down', 4)
+    expected = ([commands.pad('up')] if landed == 7
+                else taps('down', min(6 - landed, commands.VISIBLE_LIST_BATCH_MAX)))
     assert actions == expected
     assert not any(a.get('buttons') == ['a'] for a in actions)
 
@@ -163,7 +163,7 @@ def test_full_roster_scan_still_visits_each_row():
 
 
 @pytest.mark.parametrize('actions', [
-    [commands.pad('down')] * 2, taps('down', 5),
+    [commands.pad('down')] * 2, taps('down', 7),
     [commands.pad('down'), {'type': 'wait', 'ms': 50}, commands.pad('up')],
     [commands.pad('down'), {'type': 'wait', 'ms': 50}, commands.pad('a')],
     [commands.pad('down'), {'type': 'wait', 'ms': 0}, commands.pad('down')],
@@ -191,6 +191,24 @@ def test_malformed_menu_context_does_not_enable_feedback_or_raise(menu):
     assert entry.observation_interval_ms(observed, taps('down', 4)) == 1500
 
 
+@pytest.mark.parametrize('row,target,taps_count', [(3, 5, 2), (3, 6, 3), (0, 4, 4),
+                                                 (0, 5, 5), (0, 6, 6), (0, 7, 6)])
+def test_off_screen_walked_targets_batch_up_to_six_taps_with_fast_feedback(row, target, taps_count):
+    """``_list_menu_to`` releases at VISIBLE_LIST_RELEASE_MS so a walked,
+    off-screen destination is one observation instead of one row per frame."""
+    order = {'step': 'test-offscreen', 'source': 'アルマムーン',
+             'target': 'ジョンリギ', 'general': NAMES[target], 'purpose': 'attack'}
+    mem = memory()
+    mem['general_list_scan'] = {'end': 'named', 'step': order['step'],
+                                'castle': 'アルマムーン', 'names': list(NAMES)}
+    screen = general_list(NAMES[:4], row)
+    actions = deploy._list_menu_to(screen, mem, order, NAMES[target])
+    assert actions == taps('down', taps_count)
+    observed = state(screen)
+    assert commands.menu_navigation_feedback(observed, actions)
+    assert entry.observation_interval_ms(observed, actions) == 250
+
+
 def test_action_plan_keeps_the_actual_frame_all_taps_and_releases(tmp_path):
     from docich.hanjuku.os_layer.screen import parse
     from test_hanjuku_house import Canvas
@@ -203,7 +221,7 @@ def test_action_plan_keeps_the_actual_frame_all_taps_and_releases(tmp_path):
     frame = c.frame()
     screen = parse(frame)
     actions = policy.deploy_step(screen, memory())
-    assert actions == taps('down', 4)
+    assert actions == taps('down', 6)
     identity = {'game': 'hanjuku-hero', 'runtime_id': 'test-runtime',
                 'generation': 1, 'lease_id': 'test-lease'}
     with patch('docich.hanjuku_scene.observe'), patch('docich.hanjuku_progress.record'):
@@ -211,7 +229,7 @@ def test_action_plan_keeps_the_actual_frame_all_taps_and_releases(tmp_path):
                       frame_sha256=frame.digest(), frame=frame)
     rows = [json.loads(row) for row in (tmp_path / 'hanjuku_decisions.jsonl').read_text().splitlines()]
     plan = next(row for row in rows if row['event'] == 'action_plan')
-    assert plan['planned_actions'] == taps('down', 4)
+    assert plan['planned_actions'] == taps('down', 6)
     assert plan['observation_interval_ms'] == 250
     assert plan['dispatch_status'] == 'planned_not_yet_sent'
     assert read_png(tmp_path / 'hanjuku_frames' / plan['snapshot']).digest() == frame.digest()
