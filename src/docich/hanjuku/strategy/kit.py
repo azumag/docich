@@ -62,7 +62,7 @@ def _deploy_cards(order, mem):
     rare_kit = (mem.get('rare_card_kit') or {}).get(order['step'])
     strong = (mem.get('strong_card_kit') or {}).get(order['step']) if rare_kit is None else None
     if _strict_boss_cards(order, mem) and rare_kit is None:
-        cards = list(order['cards'])
+        cards = list(order.get('cards') or ())
         # Only a card the measured panel proved out of stock leaves the boss
         # kit (flows.deploy._card_proven_absent); one copy per drop entry.
         for card in (mem.get('card_drop') or {}).get(order['step']) or ():
@@ -70,7 +70,8 @@ def _deploy_cards(order, mem):
                 cards.remove(card)
         return _with_strong_card(cards, strong, mem, order['step'])
     cards = list(rare_kit if rare_kit is not None else
-                 _plan_region(mem).get('card_override', {}).get(order['step'], order['cards']))
+                 _plan_region(mem).get('card_override', {}).get(order['step'],
+                                                            order.get('cards') or ()))
     # One planned copy leaves the kit per drop entry. g454 12:22: a planned
     # イッテツーン x2 had one copy already picked and the second recorded as
     # dropped; removing every copy of the card shrank the plan below what the
