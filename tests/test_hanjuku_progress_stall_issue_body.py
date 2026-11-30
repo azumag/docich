@@ -81,3 +81,55 @@ def test_the_first_stall_observation_keeps_its_start_month(tmp_path):
 def test_a_resumed_run_carries_the_start_month():
     """#5906 review: checkpoint resume must keep started_month."""
     assert "started_month" in audit._PROGRESS_CARRY_KEYS
+
+
+def _runtime_with_decisions(tmp_path, rows):
+    (tmp_path / 'hanjuku_decisions.jsonl').write_text(
+        ''.join(json.dumps(row, ensure_ascii=False) + chr(10) for row in rows),
+        encoding='utf-8')
+    return tmp_path
+
+
+def _battle_result(at, outcome='win', **extra):
+    row = {'at': at, 'event': 'decision', 'decision': 'battle_result'}
+    if outcome is not None:
+        row['outcome'] = outcome
+    row.update(extra)
+    return row
+
+
+def test_the_stall_incident_reports_window_months_and_battle_results(tmp_path):
+    """#5985: the stall body must show in-window month/battle progress."""
+    runtime = _runtime_with_decisions(tmp_path, [
+        _battle_result(500.0, 'win'),
+        _battle_result(600.0, 'loss'),
+        _battle_result(700.0, 'loss'),
+        _battle_result(800.0, 'unclassified'),
+        _battle_result(900.0, None),
+        {'at': 950.0, 'event': 'decision', 'decision': 'situation_held'},
+    ])
+    mem = {'chapter': 8, 'month': '20-12', 'gold': 1, 'plan': {'orders': {}}}
+    after = {'bot_version': 'v-test', 'phase': 'field'}
+    record = audit._progress_stall_incident(
+        runtime, mem, after, [8, 3, None], 5403.0, 2800.0, None, 'field',
+        started_month='20-8')
+    progress = record['progress']
+    assert progress['months_advanced'] == 4
+    assert progress['battle_results'] == {
+        'win': 1, 'loss': 2, 'unclassified': 1, 'other': 1}
+    text = audit.render(record)
+    assert 'months_advanced=4' in text
+    assert 'battle_results win=1 loss=2 unclassified=1 other=1' in text
+
+
+def test_the_stall_window_months_are_unknown_without_a_start_month(tmp_path):
+    runtime = _runtime(tmp_path)
+    mem = {'chapter': 7, 'month': '16-5', 'gold': 1, 'plan': {'orders': {}}}
+    after = {'bot_version': 'v-test', 'phase': 'field',
+             'identity': dict(IDENTITY)}
+    record = audit._progress_stall_incident(
+        runtime, mem, after, [7, 3, None], 1800.0, 1000.0, None, 'field')
+    assert record['progress']['months_advanced'] is None
+    assert record['progress']['battle_results'] == {
+        'win': 0, 'loss': 0, 'unclassified': 0, 'other': 0}
+    assert 'months_advanced=不明' in audit.render(record)

@@ -8355,6 +8355,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1660-recall-stage-ownership",
             "hanjuku-chart-v1671-cursor-diagonal-feedback",
             "hanjuku-chart-v1677-battle-start-hp-unread",
+            "hanjuku-chart-v1678-progress-stall-window-progress",
             "hanjuku-chart-v1675-resume-close-bound",
             "hanjuku-chart-v1673-month-yield-dispatch",
             "hanjuku-chart-v1672-chapter8-blocked-legs",
