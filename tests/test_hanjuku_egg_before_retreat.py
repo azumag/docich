@@ -96,6 +96,6 @@ def test_native_first_panel_rechecks_at_existing_short_cadence():
     assert screen.battle.ally_hp == 17
     mem = memory(); mem.pop('battle')
     assert p.battle_step(screen, mem) == []  # identity still requires two readings
-    assert bot.observation_interval_ms({'screen_kind': 'battle', 'policy': mem}, []) == 500
+    assert bot.observation_interval_ms({'screen_kind': 'battle', 'policy': mem}, []) == 250
     assert not mem.get('battle')
     assert bot.observation_interval_ms({'screen_kind': 'map', 'policy': mem}, []) == 1500
