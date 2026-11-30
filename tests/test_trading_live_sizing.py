@@ -29,6 +29,7 @@ from docich.trading.live.sizing import (
     floor_step,
     floor_tick,
     size_orders,
+    validate_symbol_market,
 )
 from docich.trading.models import Opportunity
 from docich.trading.strategy_lab import Condition, Rule, StrategyExperiment
@@ -138,6 +139,15 @@ def codes(result) -> list[str]:
     assert set(observed) <= SKIP_CODES
     return observed
 
+
+
+def test_validate_symbol_market_matches_size_orders_input_validation():
+    valid = market(asks=(("100", "1"),), bids=(("99", "1"),))
+    validate_symbol_market("OAS/JPY", valid)
+
+    invalid = market(tick="0", asks=(("100", "1"),), bids=(("99", "1"),))
+    with pytest.raises(ValueError, match="amount_step and price_tick"):
+        validate_symbol_market("OAS/JPY", invalid)
 
 # ---- (a) the hand-calculated examples --------------------------------------------------
 

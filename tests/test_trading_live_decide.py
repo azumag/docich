@@ -591,6 +591,30 @@ def test_a_stale_or_missing_book_drops_the_symbol_before_sizing(ws, harnesses, m
     assert built.result is not None and len(built.result.buys) == 1
 
 
+
+def test_parallel_book_fetch_isolates_one_symbols_failure(ws, harnesses, monkeypatch):
+    h = harnesses(symbols=("OAS/JPY", "XYM/JPY"))
+    ps = policy_set_for("OAS/JPY", "XYM/JPY")
+    store(h, ps)
+    rig = make_rig(ws, h, ps=ps, rules={"OAS/JPY": rule(), "XYM/JPY": rule("XYM/JPY")},
+                   symbols=("OAS/JPY", "XYM/JPY"))
+    rig.reader.books["OAS/JPY"] = RuntimeError("one book failed")
+    rig.reader.books["XYM/JPY"] = book("XYM/JPY")
+    entries = (opportunity("OAS/JPY", "buy", oid="buy-oas"),
+               opportunity("XYM/JPY", "buy", oid="buy-xym"))
+    monkeypatch.setattr(decide_module, "scan_live",
+                        lambda *a, **k: LiveSignals(entries, (), (), {}))
+
+    built = build_decisions(rig.deps, rig.state, make_ctx(rig))
+
+    assert sorted(rig.reader.book_calls) == [("OAS/JPY", 20), ("XYM/JPY", 20)]
+    assert built.result is not None
+    assert [plan.symbol for plan in built.result.buys] == ["XYM/JPY"]
+    rows = decision_rows(h.ledger)
+    assert any(row.payload["symbol"] == "OAS/JPY"
+               and row.payload["reason"] == "book_unavailable" for row in rows)
+
+
 # ---- g6: one invalid market must not stop the others -----------------------------------
 def test_one_invalid_market_does_not_stop_the_other_symbols(ws, harnesses, monkeypatch):
     """XYM/JPY has price_tick 0, which ``sizing._rules_values`` really refuses with a
@@ -654,8 +678,7 @@ def test_the_cycle_budget(ws, harnesses, monkeypatch):
                and row.payload["symbol"] == "OAS/JPY" for row in rows)
 
     # (b) the clock crosses the budget only after the real sizing call: buys are dropped,
-    # sells stay.  The dry run is call 1, the real call is call 2, and the buy-free
-    # re-run is call 3.
+    # sells stay.  The real sizing call is call 1 and the buy-free re-run is call 2.
     h.clock.advance(-41)
     assert rig.clock() == NOW
     # g7(b) fetches at NOW again: move the fixture book's timestamp to that fetch clock,
@@ -674,7 +697,7 @@ def test_the_cycle_budget(ws, harnesses, monkeypatch):
                         **kwargs)
         calls.append(1)
         sized_buys.append(len(out.buys))
-        if len(calls) == 2:
+        if len(calls) == 1:
             h.clock.advance(41)
         return out
 
@@ -682,9 +705,8 @@ def test_the_cycle_budget(ws, harnesses, monkeypatch):
     state = CycleState(cycle_number=1)
     second = build_decisions(rig.deps, state, make_ctx(rig))
 
-    assert len(calls) == 3
-    assert sized_buys[:2] == [1, 1]           # the dry run and the real call planned the buy
-    assert sized_buys[-1] == 0                # the buy-free re-run plans no buy
+    assert len(calls) == 2
+    assert sized_buys == [1, 0]                # the real call planned the buy; the re-run did not
     assert second.over_budget is True
     assert second.result is not None
     assert second.result.buys == ()
@@ -1124,7 +1146,7 @@ def test_buys_are_kept_at_exactly_the_budget_after_sizing(ws, harnesses, monkeyp
                             **kwargs)
             calls.append(1)
             sized_buys.append(len(out.buys))
-            if len(calls) == 2:      # the dry run is call 1, the real call is call 2
+            if len(calls) == 1:      # the real sizing call is now the only first pass
                 h.clock.advance(offset)
             return out
 
@@ -1135,7 +1157,7 @@ def test_buys_are_kept_at_exactly_the_budget_after_sizing(ws, harnesses, monkeyp
 
     # Exactly the budget after sizing: the planned buy is not dropped, over_budget is False.
     at_budget, calls, sized_buys = run(40.0, CycleState(cycle_number=1))
-    assert len(calls) == 2
+    assert len(calls) == 1
     assert sized_buys[-1] == 1
     assert rig.clock() - NOW == decide_module.CYCLE_BUDGET_S == 40.0
     assert at_budget.over_budget is False
@@ -1143,13 +1165,12 @@ def test_buys_are_kept_at_exactly_the_budget_after_sizing(ws, harnesses, monkeyp
     assert at_budget.result.buys[0].symbol == "OAS/JPY"
 
     # One millisecond later the same real call plans the buy, the budget drops it, and the
-    # buy-free re-run is call 3.
+    # buy-free re-run is call 2.
     h.clock.advance(-40)
     assert rig.clock() == NOW
     over, calls, sized_buys = run(40.001, CycleState(cycle_number=1))
-    assert len(calls) == 3
-    assert sized_buys[:2] == [1, 1]
-    assert sized_buys[-1] == 0
+    assert len(calls) == 2
+    assert sized_buys == [1, 0]
     assert rig.clock() - NOW > decide_module.CYCLE_BUDGET_S
     assert over.over_budget is True
     assert over.result is not None and over.result.buys == ()
@@ -1430,7 +1451,7 @@ def test_dropping_buys_for_the_budget_restores_the_leftovers(ws, ws_alt, harness
                         **kwargs)
         calls.append(1)
         sized_entries.append(len(signals_arg.entries))
-        if len(calls) == 2:          # the dry run is call 1, the real call is call 2
+        if len(calls) == 1:          # the real sizing call is now the only first pass
             h.clock.advance(41)
         return out
 
@@ -1440,10 +1461,10 @@ def test_dropping_buys_for_the_budget_restores_the_leftovers(ws, ws_alt, harness
     assert over.over_budget is True
     assert over.result is not None
     assert over.result.buys == () and over.result.sells == ()
-    # The buy-free re-run is call 3: no entry reaches it, and the leftovers are the full
+    # The buy-free re-run is call 2: no entry reaches it, and the leftovers are the full
     # starting free quote / capital rather than the first result's after-buy numbers.
-    assert len(calls) == 3
-    assert sized_entries == [1, 1, 0]
+    assert len(calls) == 2
+    assert sized_entries == [1, 0]
     assert over.result.free_quote_left == over.inputs.funds.free_quote == D("10000")
     assert over.result.headroom_left == D("10000")
 
@@ -1460,7 +1481,7 @@ def test_dropping_buys_for_the_budget_restores_the_leftovers(ws, ws_alt, harness
     assert over.result.headroom_left == control.result.headroom_left
 
     # Case B: a sell is kept (same symbol as the buy, as in g7(b), so there is one market
-    # and exactly one dry run).  Its effect on free_quote_left/headroom_left must be the
+    # and one sizing first pass).  Its effect on free_quote_left/headroom_left must be the
     # same as a control run with the same sell and no buy.
     h2 = harnesses_alt(symbols=("XYM/JPY",))
     ps2 = policy_set_for("XYM/JPY")
@@ -1482,7 +1503,7 @@ def test_dropping_buys_for_the_budget_restores_the_leftovers(ws, ws_alt, harness
                          **kwargs)
         calls2.append(1)
         sized_entries2.append(len(signals_arg.entries))
-        if len(calls2) == 2:
+        if len(calls2) == 1:
             h2.clock.advance(41)
         return out
 
@@ -1493,8 +1514,8 @@ def test_dropping_buys_for_the_budget_restores_the_leftovers(ws, ws_alt, harness
     assert dropped.result is not None
     assert dropped.result.buys == ()
     assert len(dropped.result.sells) == 1 and dropped.result.sells[0].symbol == "XYM/JPY"
-    assert len(calls2) == 3
-    assert sized_entries2 == [1, 1, 0]
+    assert len(calls2) == 2
+    assert sized_entries2 == [1, 0]
 
     h2.clock.advance(-41)
     assert rig2.clock() == NOW
@@ -1518,7 +1539,7 @@ def test_budget_drop_keeps_the_skips_of_the_first_sizing(ws, harnesses, monkeypa
 
     OAS/JPY already has an open buy intent, so the sizer skips its entry with
     ``open_buy_exists`` and plans the XYM/JPY buy.  The clock crosses the budget only at the
-    real sizing call (after the two dry runs), so the planned buy becomes a ``cycle_budget``
+    real sizing call, so the planned buy becomes a ``cycle_budget``
     skip and sizing is re-run without any entries.  That re-run cannot know about
     ``open_buy_exists``: the first result's skips must be carried over, and the recorded
     rows must show both skips exactly once.
@@ -1544,7 +1565,7 @@ def test_budget_drop_keeps_the_skips_of_the_first_sizing(ws, harnesses, monkeypa
         out = real_size(signals_arg, policy_set_arg, markets_arg, held_arg, funds_arg,
                         **kwargs)
         sized_entries.append(len(signals_arg.entries))
-        if len(signals_arg.entries) == 2:   # the real call: both entries (dry runs see one)
+        if len(signals_arg.entries) == 2:   # the real call: both entries
             real_skips.append(out.skipped)
             real_buys.append(tuple(plan.symbol for plan in out.buys))
             h.clock.advance(41)             # the budget is crossed after sizing, not before
@@ -1553,8 +1574,8 @@ def test_budget_drop_keeps_the_skips_of_the_first_sizing(ws, harnesses, monkeypa
     monkeypatch.setattr(decide_module, "size_orders", wrapper)
     built = build_decisions(rig.deps, rig.state, make_ctx(rig))
 
-    # The two dry runs see one entry each, the real call both, and the budget re-run none.
-    assert sized_entries == [1, 1, 2, 0]
+    # The real call sees both entries and the budget re-run sees none.
+    assert sized_entries == [2, 0]
     assert rig.clock() == NOW + 41
     # Hand-checked first sizing: OAS/JPY is skipped (open buy) and XYM/JPY buys 5 @ 100
     # (capital 10000, deployed 100, policy fraction 0.30, entry fraction 0.05 -> 500).

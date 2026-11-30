@@ -270,6 +270,22 @@ def _attempts(sell_attempts: Mapping[str, int] | None, opportunity_id: str) -> i
     return value
 
 
+def validate_symbol_market(symbol: str, market: SymbolMarket) -> None:
+    """Validate the market inputs ``size_orders`` requires, without sizing.
+
+    This is the same input-validation subset ``size_orders`` performs for a
+    market. Malformed executable levels remain order-side skips there, so they
+    are not treated as input errors here either.
+    """
+    _decimal(market.last_close, f"markets[{symbol}].last_close")
+    values = _rules_values(market.rules)
+    for levels, descending in ((market.book.bids, True), (market.book.asks, False)):
+        try:
+            _usable_levels(levels, tick=values.price_tick, descending=descending)
+        except _BookUnusable:
+            pass
+
+
 def size_orders(
     signals: LiveSignals,
     policy_set: LivePolicySet,

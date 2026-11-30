@@ -31,6 +31,24 @@ def _quote(amount: Decimal, levels, *, participation: Decimal, price_factor: Dec
     return amount - remaining, quote
 
 
+def _buy_budget_amount(levels, budget: Decimal, *, participation: Decimal,
+                       price_factor: Decimal, quote_fee: Decimal) -> Decimal:
+    """Largest base amount whose best-first ask walk stays within budget."""
+    remaining_budget = budget
+    amount = D(0)
+    for level in levels:
+        unit_cost = level.price * price_factor * (1 + quote_fee)
+        if unit_cost <= 0:
+            break
+        capacity = level.amount * participation
+        take = min(capacity, remaining_budget / unit_cost)
+        amount += take
+        remaining_budget -= take * unit_cost
+        if take < capacity or remaining_budget <= 0:
+            break
+    return amount
+
+
 def validate_market(symbol: str, market: MarketInfo | None, book: DepthBook | None,
                     status, *, now: float) -> None:
     if (market is None or market.symbol != symbol or market.quote != "JPY" or not market.active
@@ -146,8 +164,12 @@ def settle_observation(store: LabStore, identity: str, *, markets: dict, books: 
                 ) for s, q in positions.items())
                 cap = min(D(policy["capital_jpy"]), cash + deployed) * D(policy["max_deployed_fraction"])
                 budget = max(D(0), min(cash, cap - deployed))
-                # Worst visible ask gives an upper bound on quote consumption.
-                desired = min(desired, budget / (levels[-1].price * factor * (1 + quote_fee)))
+                # Walk best-first asks instead of pricing the whole order at
+                # the deepest visible level.
+                desired = min(desired, _buy_budget_amount(
+                    levels, budget, participation=participation,
+                    price_factor=factor, quote_fee=quote_fee,
+                ))
             capacity = sum(level.amount for level in levels) * participation
             amount = _round(min(desired, capacity), market.amount_step)
             if amount <= 0 or amount < market.min_amount:

@@ -131,6 +131,7 @@ def _book_levels(book: object, side: str) -> list[tuple[Decimal, Decimal]] | Non
         if price <= 0 or amount <= 0:
             return None
         levels.append((price, amount))
+    levels.sort(key=lambda level: level[0], reverse=not wants_asks)
     return levels or None
 
 
@@ -206,6 +207,39 @@ def paper_execution_price(
     if effective <= 0:
         raise TradingValidationError("paper effective price must be positive")
     return effective
+
+
+def paper_book_execution_price(
+    amount: Decimal | str,
+    side: str,
+    *,
+    book: object = None,
+    market: MarketInfo | None = None,
+) -> Decimal | None:
+    """Cost-adjusted execution price from a public book, or None if unusable.
+
+    The price matches the paper fill model: walk the executable side for the
+    amount when visible depth is sufficient, otherwise use the best executable
+    quote as the conservative top-of-book estimate, and apply only the resolved
+    taker fee (no extra fixed slippage on top of the book VWAP).
+    """
+    levels = _book_levels(book, side)
+    if not levels:
+        return None
+    quantity = as_decimal(amount, "amount")
+    if quantity <= 0:
+        return None
+    remaining = quantity
+    notional = D("0")
+    for price, level_amount in levels:
+        if remaining <= 0:
+            break
+        take = min(remaining, level_amount)
+        notional += take * price
+        remaining -= take
+    vwap = levels[0][0] if remaining > 0 else notional / quantity
+    fee_rate, _source = resolve_fee_rate(market, side)
+    return paper_execution_price(vwap, side, taker_fee_rate=fee_rate, slippage_bps=D("0"))
 
 
 class PaperBroker:
