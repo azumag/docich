@@ -2836,6 +2836,13 @@ def _build_chikujou_incident(runtime, state, after, event, now):
     record['signature'] = kind
     record['fingerprint'] = _fingerprint(mem.get('chapter'), kind, [kind])
     record['auto_file'] = True
+    if kind == 'chikujou_available_at_end':
+        # docich#5990: the month ended with an untried castle row the scan never
+        # showed. Keep the scan frames so the next round can tell a missed
+        # window from a castle the list will never offer.
+        record['evidence']['diag_frames'] = _preserve_diag_frames(
+            runtime, record['incident_id'],
+            since=(float(now) - 240.0), newest=True, limit=30)
     return _shrink(record)
 
 
