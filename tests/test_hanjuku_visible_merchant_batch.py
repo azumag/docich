@@ -41,7 +41,7 @@ def test_native_paths_have_three_taps_with_releases_and_fresh_feedback(origin, t
     assert commands.menu_navigation_reading(screen)['cursor'] == [128, 39 + 16 * origin]
     actions = commands.merchant_list_batch(screen, NAMES[target])
     assert actions == taps(direction, 3)
-    assert entry.observation_interval_ms(state(screen), actions) == 500
+    assert entry.observation_interval_ms(state(screen), actions) == 250
     assert screen == before
     assert entry.observation_interval_ms(state(screen), taps(direction, 4)) == 1500
     assert entry.observation_interval_ms(state(screen), [commands.pad(direction)]*3) == 1500
@@ -54,7 +54,7 @@ def test_native_seven_row_trip_needs_three_movement_observations_then_actual_a()
     for index, actions in [(0, taps('down', 3)), (3, taps('down', 3)), (6, [commands.pad('down')])]:
         screen = native(index)
         assert shop_step(screen, mem) == actions
-        assert entry.observation_interval_ms(state(screen), actions) == 500
+        assert entry.observation_interval_ms(state(screen), actions) == 250
         assert mem['shop']['want'] == [NAMES[-1], 1, 22]
         assert mem['shop']['items'] == [[NAMES[-1], 1]]
         assert not mem['shop'].get('bought') and not mem['shop'].get('last_buy')
@@ -161,5 +161,5 @@ def test_native_frame_reaches_the_entry_cadence_with_a_fresh_merchant_context():
     assert actions == taps('down', 3)
     assert observed['menu_navigation_reading']['menu'] == 'merchant_list'
     assert observed['menu_navigation_reading']['step'] == observed['step']
-    assert entry.observation_interval_ms(observed, actions) == 500
+    assert entry.observation_interval_ms(observed, actions) == 250
     assert not observed['policy']['shop'].get('bought')
