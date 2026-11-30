@@ -299,10 +299,13 @@ def test_stuck_roster_probe_prioritizes_a_due_unread_arrival_over_home(monkeypat
         'purpose': 'move', 'status': 'overdue', 'tick': now - 500,
     }
     # Isolate the no-candidate fallback; the fallback itself must choose the
-    # castle whose unread dispatch is the only arrival receipt.
+    # castle whose unread dispatch is the only arrival receipt. Chapter 8's
+    # relay staging (#5981) now mints its own arrival-check move for the same
+    # castle, so pin the constrained-legs gate off to keep this fallback-only.
     mem['boss_victories'] = {'chapter': 8}
     monkeypatch.setattr(replan, '_interim_source', lambda *args, **kwargs: None)
     monkeypatch.setattr(replan, '_garrison_rotation', lambda *args, **kwargs: [])
+    monkeypatch.setattr(routes, 'legs_constrained', lambda chapter: False)
     probe = replan.interim_candidates(mem, allow_sole=False)['probe_stuck_1']
     assert probe['source'] == arrival_castle
     assert probe['source_probe'] is True and probe['roster_probe'] is True

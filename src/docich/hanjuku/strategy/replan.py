@@ -1760,9 +1760,12 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 mem, owned, garrison, busy, gather, nearest_first=True)
             moves.extend(lead_moves)
             busy = busy | staged
-    elif routes.is_road(chapter):
+    elif routes.legs_constrained(chapter):
         # Stage spare generals along chart legs rather than aiming a distant
         # enemy straight across a cliff. Every stage ends at an owned castle.
+        # legs_constrained adds chapter 8 (#5981): its direct legs to
+        # えど/しまばら/ひめじ are refused, so the surplus at あるまむーん
+        # must relay through しらかわ/いちじょうだに/ながはま first.
         seen_legs = set()
         for target in targets:
             options = []
