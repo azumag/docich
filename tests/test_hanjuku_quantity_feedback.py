@@ -129,7 +129,7 @@ def test_incomplete_blind_or_foreign_editors_never_enable_fast_feedback(change):
     elif change == 'wrong_x':
         screen.hand = (162, 197, 180, 210)
     elif change == 'wrong_kind':
-        screen.kind = 'shop_quantity'
+        screen.kind = 'text'
     elif change == 'malformed_hand':
         screen.hand = (194, 197)
     elif change == 'wide_hand':
@@ -168,7 +168,11 @@ def test_saved_payment_confirmation_is_not_a_digit_editor(name):
     screen = parse(read_png(FIX / name))
     reading = menu_navigation_reading(screen)
     assert not reading or reading.get('menu') != 'soldier_quantity'
-    assert entry.observation_interval_ms(state(screen), [pad('a')]) == 1500
+    # Payment confirmations on shop_* screens poll at 250 ms now; only a
+    # non-shop kind keeps the slow interval.
+    expected = (250 if screen.kind in {'shop_list', 'shop_quantity',
+                                     'shop_quantity_prompt'} else 1500)
+    assert entry.observation_interval_ms(state(screen), [pad('a')]) == expected
 
 
 def test_next_observation_discards_the_editor_reading_after_exit():

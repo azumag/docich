@@ -28,9 +28,11 @@ def test_native_digit_cursor_and_quote_enable_only_one_existing_short_move(digit
         'menu': 'merchant_quantity', 'cursor': [x, 199], 'directions': directions}
     for b in directions:
         assert entry.observation_interval_ms(state(screen), [pad(b)]) == 250
+    # shop_quantity is a fast-observation screen end to end: selection A,
+    # quantity A, estimate A and exit B all poll at 250 ms now.
     for actions in ([], [pad('a')], [pad('b')], [pad('up', 7)], [pad('up'), pad('up')],
                     [pad('up'), {'type': 'wait', 'ms': 50}, pad('up')]):
-        assert entry.observation_interval_ms(state(screen), actions) == 1500
+        assert entry.observation_interval_ms(state(screen), actions) == 250
     assert screen == before
 
 
@@ -43,13 +45,13 @@ def test_merchant_quantity_policy_still_reobserves_before_a_and_payment():
     assert not mem['shop'].get('bought') and not mem['shop'].get('last_buy')
     screen = native('two')
     assert quantity_step(screen, mem) == [pad('a')]
-    assert entry.observation_interval_ms(state(screen), [pad('a')]) == 1500
+    assert entry.observation_interval_ms(state(screen), [pad('a')]) == 250
     assert not mem['shop'].get('bought') and not mem['shop'].get('last_buy')
 
 
 @pytest.mark.parametrize('change', ['prompt', 'quote', 'digit', 'duplicate_number', 'duplicate_quote',
                                    'duplicate_digit', 'no_hand', 'x', 'y', 'wide', 'kind'])
-def test_unread_or_wrong_payment_layout_keeps_normal_cadence(change):
+def test_unread_or_wrong_payment_layout_keeps_screen_kind_cadence(change):
     screen = native()
     if change in ('prompt', 'quote', 'digit', 'duplicate_digit'):
         y = 183 if change == 'quote' else 199
@@ -68,4 +70,8 @@ def test_unread_or_wrong_payment_layout_keeps_normal_cadence(change):
     elif change == 'kind': screen.kind = 'text'
     reading = menu_navigation_reading(screen)
     assert not reading or reading.get('menu') != 'merchant_quantity'
-    assert entry.observation_interval_ms(state(screen), [pad('up')]) == 1500
+    # The screen kind still drives the cadence: every shop_* kind polls at
+    # 250 ms even when the digit reading is unusable; only a foreign kind
+    # keeps the slow interval.
+    expected = 1500 if change == 'kind' else 250
+    assert entry.observation_interval_ms(state(screen), [pad('up')]) == expected

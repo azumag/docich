@@ -393,6 +393,15 @@ def observation_interval_ms(state, actions=None):
         return 250
     plan = policy.get('plan') if isinstance(policy.get('plan'), dict) else {}
     flow = policy.get('flow') if isinstance(policy.get('flow'), dict) else {}
+    if (isinstance(flow.get('card_census'), dict)
+            or state.get('screen_kind') == 'field_card_list'
+            or state.get('screen_kind') in {'shop_list', 'shop_quantity',
+                                             'shop_quantity_prompt'}):
+        # 全所持の読み (card_census) とフィールドのきりふだ一覧は 40 観測で
+        # 打ち切られるため、戦闘割り込み (card_census_abort) を避けて高速化する。
+        # 商人画面も商品選択 A・数量確定 A・見積確認 A・終了 B のすべてを
+        # 250ms で観測する（在庫既知の一括購入を遅くしない）。
+        return 250
     if (isinstance(plan.get('active'), str) and plan.get('active')
             and not flow.get('departure_request')
             and not policy.get('boss_card_hold')

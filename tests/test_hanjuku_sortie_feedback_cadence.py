@@ -82,3 +82,29 @@ def test_inactive_or_held_sortie_states_keep_normal_fifteen_hundred_ms_interval(
                 hold_key: {'9-B1': 1},
             },
         }, []) == 1500
+
+@pytest.mark.parametrize('flow_state', [
+    {'card_census': {'stage': 'menu', 'observations': 1}},
+])
+def test_card_census_in_flight_uses_two_fifty_ms_interval(flow_state):
+    state = {'screen_kind': 'map', 'policy': {'flow': flow_state}}
+    assert entry.observation_interval_ms(state, []) == 250
+
+
+@pytest.mark.parametrize('kind', ['field_card_list', 'shop_list',
+                                  'shop_quantity', 'shop_quantity_prompt'])
+def test_card_list_and_merchant_screens_use_two_fifty_ms_interval(kind):
+    state = {'screen_kind': kind, 'policy': {}}
+    assert entry.observation_interval_ms(state, []) == 250
+
+
+def test_card_census_menu_walk_actions_keep_two_fifty_ms_interval():
+    actions = [
+        {'type': 'pad', 'buttons': ['down'], 'hold_ms': 100},
+        {'type': 'wait', 'ms': 60},
+        {'type': 'pad', 'buttons': ['down'], 'hold_ms': 100},
+    ]
+    state = {'screen_kind': 'main_menu',
+             'policy': {'flow': {'card_census': {'stage': 'menu'}}}}
+    assert entry.observation_interval_ms(state, actions) == 250
+
