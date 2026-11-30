@@ -6008,6 +6008,9 @@ def render(record):
     boss_entry = boss.get('boss_entry') if isinstance(boss.get('boss_entry'), dict) else None
     recall = record.get('recall_event') or {}
     stall = record.get('corner_stall') or {}
+    progress_row = record.get('progress') or {}
+    progress = {**progress_row, 'month_start': month.get('month'), 'month_end': month.get('month_end')}
+    battles = progress_row.get('battles') or {}
     battle_menu = record.get('battle_menu') or {}
     sortie_cards = record.get('sortie_event') or {}
     body = [
@@ -6035,6 +6038,9 @@ def render(record):
             f"- 再発: {fault.get('count')}回 / 初回 {_clock(fault.get('first_at'))}"
             f" / 最終 {_clock(fault.get('last_at'))} / window {fault.get('window_s')}秒",
             f"- 詳細: {_md(fault.get('detail'))}",
+            *([f"- 窓の進行: 月 {progress.get('month_start') or '不明'} → {progress.get('month_end') or '不明'}",
+                f"- 窓の戦闘: {battles.get('started')} 開始 / 勝 {battles.get('wins')} / 敗 {battles.get('losses')} / 未分類 {battles.get('unclassified')}"]
+              if kind == 'progress_stall' else []),
             *(["- 判定規則: 実測で全販売切り札が満タンと証明できる場合だけ起票を控える。"
                "切り札状態やラインナップが不明なら、その不明状態自体を直すべき欠陥なので起票を阻害しない。"]
               if kind == 'merchant_cards_unbought' else []),
