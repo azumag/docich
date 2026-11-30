@@ -30,7 +30,7 @@ def test_short_normal_cursor_corrections_keep_the_same_holds_and_get_fast_feedba
     actions = navigation._align_on_roof(screen, mem, FRAME, ('own',), 'test:map')
     observed = state(mem)
     before = deepcopy((observed, actions, mem))
-    assert entry.observation_interval_ms(observed, actions) == 500
+    assert entry.observation_interval_ms(observed, actions) == 250
     assert (observed, actions, mem) == before
     assert sum(a['hold_ms'] for a in actions) <= 500
     assert not any(a['buttons'] == ['a'] for a in actions)
@@ -73,7 +73,7 @@ def test_a_confirm_and_an_unchanged_cursor_never_count_as_movement_success(roof)
     for _ in range(2):
         actions = navigation._align_on_roof(screen, mem, FRAME, ('own',), 'test:map')
         assert actions == [pad('right', 14)]
-        assert entry.observation_interval_ms(state(mem), actions) == 500
+        assert entry.observation_interval_ms(state(mem), actions) == 250
     # Preserve the original two-correction stall budget; never mark arrival.
     assert navigation._align_on_roof(screen, mem, FRAME, ('own',), 'test:map') is None
     assert mem.get('_map_cursor_feedback') is None
@@ -129,7 +129,7 @@ def test_saved_map_pixels_supply_both_cursor_and_own_roof_without_a_new_input():
     observed = state(mem)
     assert observed['map_cursor_feedback']['cursor'] == [140, 120]
     assert observed['map_cursor_feedback']['roof'] == [147, 124]
-    assert entry.observation_interval_ms(observed, actions) == 500
+    assert entry.observation_interval_ms(observed, actions) == 250
 
 
 @pytest.mark.parametrize('name,kind,owner,expected', [
@@ -153,7 +153,7 @@ def test_orchestrator_stamps_fresh_evidence_and_discards_it_on_the_next_frame(na
     assert observed['map_cursor_feedback']['kind'] == observed['screen_kind'] == kind
     assert observed['map_cursor_feedback']['step'] == observed['step'] == 18
     assert '_map_cursor_feedback' not in observed['policy']
-    assert entry.observation_interval_ms(observed, actions) == 500
+    assert entry.observation_interval_ms(observed, actions) == 250
     _, following = decide(read_png(FIX / 'g745-god-dialogue-8128.png'), observed)
     assert following['map_cursor_feedback'] is None
     assert entry.observation_interval_ms(following, actions) == 1500
@@ -181,7 +181,7 @@ def test_action_plan_records_all_holds_and_the_original_saved_frame(tmp_path):
     rows = [json.loads(line) for line in (tmp_path / 'hanjuku_decisions.jsonl').read_text().splitlines()]
     plan = next(row for row in rows if row['event'] == 'action_plan')
     assert plan['planned_actions'] == actions
-    assert plan['observation_interval_ms'] == 500
+    assert plan['observation_interval_ms'] == 250
     assert plan['map_cursor_feedback'] == observed['map_cursor_feedback']
     assert plan['dispatch_status'] == 'planned_not_yet_sent'
     assert read_png(tmp_path / 'hanjuku_frames' / plan['snapshot']).digest() == frame.digest()

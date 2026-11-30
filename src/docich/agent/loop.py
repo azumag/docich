@@ -278,31 +278,40 @@ def run_agent(
             print(f"[agent] 警告: Hanjuku 予想 ticker を開始できませんでした: {exc}", flush=True)
 
     save_clock = {'last': 0.0}
-    while True:
-        t0 = time.monotonic()
-        effective_interval = interval_ms
-        try:
-            n = _run_iteration(adapter, brain, interval_ms, fence=fence, state_dir=g.state_dir,
-                               telemetry=tel, game_name=name)
-            next_interval = getattr(brain, "observation_interval_ms", None)
-            if type(next_interval) is int and next_interval in (250, 500, 1500):
-                effective_interval = next_interval
-            print(
-                f"[agent] {game.name}: {n} 件のアクションを実行しました (brain={game.agent.brain})",
-                flush=True,
-            )
-        except FenceLost as exc:
-            # Terminal: this worker's activation is gone.  Exit with the
-            # distinct code instead of re-entering the supervise restart loop.
-            print(f"[agent] fence を失いました。終了します: {exc.detail}", flush=True)
-            _flush_telemetry(tel, force=True)
-            raise
-        except Exception as exc:
-            # observe/act/brain のいずれの例外もここで一括して握りつぶし、次のイテレーションへ進む。
-            print(f"[agent] 警告: {game.name} のループでエラーが発生しました: {exc}", flush=True)
+    try:
+        while True:
+            t0 = time.monotonic()
+            effective_interval = interval_ms
+            try:
+                n = _run_iteration(adapter, brain, interval_ms, fence=fence, state_dir=g.state_dir,
+                                   telemetry=tel, game_name=name)
+                next_interval = getattr(brain, "observation_interval_ms", None)
+                if type(next_interval) is int and next_interval in (250, 500, 1500):
+                    effective_interval = next_interval
+                print(
+                    f"[agent] {game.name}: {n} 件のアクションを実行しました (brain={game.agent.brain})",
+                    flush=True,
+                )
+            except FenceLost as exc:
+                # Terminal: this worker's activation is gone.  Exit with the
+                # distinct code instead of re-entering the supervise restart loop.
+                print(f"[agent] fence を失いました。終了します: {exc.detail}", flush=True)
+                _flush_telemetry(tel, force=True)
+                raise
+            except Exception as exc:
+                # observe/act/brain のいずれの例外もここで一括して握りつぶし、次のイテレーションへ進む。
+                print(f"[agent] 警告: {game.name} のループでエラーが発生しました: {exc}", flush=True)
 
-        _maybe_periodic_savestate(game, adapter, save_clock)
-        _flush_telemetry(tel)
-        elapsed_s = time.monotonic() - t0
-        remaining_s = max(effective_interval / 1000 - elapsed_s, 0)
-        time.sleep(remaining_s)
+            _maybe_periodic_savestate(game, adapter, save_clock)
+            _flush_telemetry(tel)
+            elapsed_s = time.monotonic() - t0
+            remaining_s = max(effective_interval / 1000 - elapsed_s, 0)
+            time.sleep(remaining_s)
+
+    finally:
+        close = getattr(brain, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass

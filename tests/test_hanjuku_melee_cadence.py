@@ -132,12 +132,15 @@ def test_command_protocol_limits_cadence_and_resets_after_error(name, scripted, 
     result = SimpleNamespace(returncode=0, stdout=json.dumps({
         'actions': [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 50}, {'type': 'wait', 'ms': 50}],
         'observation_interval_ms': interval}), stderr='')
-    with patch.object(brains.procs, 'run', return_value=result):
-        actions = brain.decide(obs)
-    assert [a.type for a in actions] == ['pad', 'wait']
-    assert brain.observation_interval_ms == expected
-    with patch.object(brains.procs, 'run', side_effect=OSError('unavailable')):
-        assert brain.decide(obs) == []
+    # The single-shot protocol still serves every non-hanjuku game; hanjuku
+    # uses the persistent --serve worker (tests/test_hanjuku_serve_worker.py).
+    with patch.object(brains.CommandBrain, '_serve_capable', return_value=False):
+        with patch.object(brains.procs, 'run', return_value=result):
+            actions = brain.decide(obs)
+        assert [a.type for a in actions] == ['pad', 'wait']
+        assert brain.observation_interval_ms == expected
+        with patch.object(brains.procs, 'run', side_effect=OSError('unavailable')):
+            assert brain.decide(obs) == []
     assert brain.observation_interval_ms is None
 
 

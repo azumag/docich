@@ -27,7 +27,7 @@ def test_native_digit_cursor_and_quote_enable_only_one_existing_short_move(digit
     assert menu_navigation_reading(screen) == {'kind': 'shop_quantity',
         'menu': 'merchant_quantity', 'cursor': [x, 199], 'directions': directions}
     for b in directions:
-        assert entry.observation_interval_ms(state(screen), [pad(b)]) == 500
+        assert entry.observation_interval_ms(state(screen), [pad(b)]) == 250
     for actions in ([], [pad('a')], [pad('b')], [pad('up', 7)], [pad('up'), pad('up')],
                     [pad('up'), {'type': 'wait', 'ms': 50}, pad('up')]):
         assert entry.observation_interval_ms(state(screen), actions) == 1500
@@ -39,7 +39,7 @@ def test_merchant_quantity_policy_still_reobserves_before_a_and_payment():
            'shop': {'key': '22-7', 'want': ['クースカン', 2, 12]}}
     actions = quantity_step(native(), mem)
     assert actions == [pad('up')]
-    assert entry.observation_interval_ms(state(native()), actions) == 500
+    assert entry.observation_interval_ms(state(native()), actions) == 250
     assert not mem['shop'].get('bought') and not mem['shop'].get('last_buy')
     screen = native('two')
     assert quantity_step(screen, mem) == [pad('a')]
