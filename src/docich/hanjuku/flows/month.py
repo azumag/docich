@@ -23,7 +23,7 @@ from ..state import egg_memory
 from ..os_layer.commands import MENU_NAV_PRESS_LIMIT, guarded_menu_to, menu_to, pad
 from ..os_layer.readers import (RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _current, _month_dialog_body,
                                 _month_dialog_unread, _month_menu_quiet, _options, month_menu_ready)
-from ..os_layer.world import NAME
+from ..os_layer.world import NAME, _owned
 from ..strategy import goals
 from ..strategy.bargains import HOLD_CAP, RICH_MERCHANT_GOLD, held, plan_bargains
 from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_ABANDON_BACKS,
@@ -1503,16 +1503,40 @@ def _chikujou_interior_catalog_candidate(labels, rows, names):
     return any(low < index < high for index in remaining)
 
 
-def _chikujou_catalog_end(labels, rows, cur, direction):
-    """Whether the cursor is at the provable catalog end in this direction.
+def _chikujou_list_members(mem):
+    """Every owned castle label that can occupy a build-list row."""
+    chapter = mem.get('chapter') or 1
+    owned = _owned(mem)
+    if mem.get('home_lost'):
+        owned.discard(chart.home_castle(chapter))
+    return [STATUS_NAMES.get(castle, castle)
+            for castle in chart.CASTLE_NAMES.get(chapter, ())
+            if castle in owned]
 
-    Ownership can make the practical end earlier than the first/last ordinary
-    catalog castle, so an interior repeated window is not treated as an end
-    merely because the reverse probe moved. The first ordinary row and the
-    last non-boss row are still hard boundaries in their directions.
+
+def _chikujou_catalog_end(labels, rows, cur, direction, members=None):
+    """Whether the cursor is at the provable list end in this direction.
+
+    The building list shows owned castles only, so its practical end is the
+    extreme *member* row, not the chapter catalog's first/last ordinary row.
+    ``members`` is the castle-label candidate set for that owned list; when it
+    is omitted the older catalog-boundary rule is kept for direct callers.
     """
     keys = list(labels or ())
     if not keys or cur not in rows or len(rows) != 4:
+        return False
+    order = {key: index for index, key in enumerate(keys)}
+    if members is not None:
+        member_keys = {_chikujou_castle_key(name) for name in members}
+        indices = [order[key] for key in member_keys if key in order]
+        if not indices:
+            return False
+        if direction == 'up':
+            boundary = keys[min(indices)]
+            return cur == rows[0] and _chikujou_castle_key(rows[0][2]) == boundary
+        if direction == 'down':
+            boundary = keys[max(indices)]
+            return cur == rows[-1] and _chikujou_castle_key(rows[-1][2]) == boundary
         return False
     if direction == 'up':
         return cur == rows[0] and _chikujou_castle_key(rows[0][2]) == keys[0]
@@ -1534,11 +1558,12 @@ def _store_chikujou_hold(mem, sub, deviation_reason, metric, reason):
         return
     hold = {'month': month or shop.get('key'),
             'deviation_reason': deviation_reason, 'reason': reason}
-    for key in ('castle', 'scrolls', 'stalled', 'stage', 'screen_kind'):
+    for key in ('castle', 'scrolls', 'stalled', 'stage', 'screen_kind',
+                'selected', 'direction', 'mode'):
         value = metric.get(key)
         if type(value) in (int, str):
             hold[key] = value
-    for key in ('visible', 'seen', 'missing'):
+    for key in ('visible', 'seen', 'missing', 'unseen'):
         value = metric.get(key)
         if isinstance(value, list):
             hold[key] = [item for item in value if isinstance(item, str)][:16]
@@ -1558,6 +1583,51 @@ def _clear_chikujou_scroll_hold(mem, sub):
     if (isinstance(hold, dict) and hold.get('month') in (None, sub.get('key'))
             and str(hold.get('deviation_reason') or '').startswith('castle_scroll')):
         shop.pop('chikujou_last_hold', None)
+
+
+CHIKUJOU_UNSEEN_LIMIT = 12
+
+
+def _chikujou_unseen_ledger(mem):
+    ledger = _world(mem).get('chikujou_unseen')
+    if not isinstance(ledger, dict):
+        ledger = {}
+        _world(mem)['chikujou_unseen'] = ledger
+    return ledger
+
+
+def _note_chikujou_unseen(mem, sub, names, state):
+    """Ledger candidates whose row never appeared during an exhaustive scan.
+
+    The entry is evidence for the next audit and for map re-observation; it
+    never authorizes skipping the castle by itself. Rows seen later clear the
+    mark, and castles that leave the candidate set drop out.
+    """
+    seen = {_chikujou_castle_key(name) for name in (state.get('seen_keys') or [])}
+    unseen = [name for name in names or ()
+              if isinstance(name, str) and _chikujou_castle_key(name) not in seen]
+    ledger = _chikujou_unseen_ledger(mem)
+    current = {_chikujou_castle_key(name) for name in _chikujou_candidates(mem)}
+    for key in list(ledger):
+        if key in seen or key not in current:
+            ledger.pop(key, None)
+    tick = mem.get('tick')
+    for name in unseen[:CHIKUJOU_UNSEEN_LIMIT]:
+        key = _chikujou_castle_key(name)
+        entry = ledger.get(key) if isinstance(ledger.get(key), dict) else {}
+        entry.update(castle=name, month=sub.get('key'),
+                     tick=tick if type(tick) is int else None,
+                     count=int(entry.get('count') or 0) + 1,
+                     scrolls=int(state.get('presses') or 0))
+        ledger[key] = entry
+    while len(ledger) > CHIKUJOU_UNSEEN_LIMIT:
+        ledger.pop(next(iter(ledger)), None)
+    if unseen:
+        _record(mem, 'chikujou_unseen', month=sub.get('key'),
+                observed_metric={'castles': unseen[:8], 'count': len(unseen),
+                                 'ledger': len(ledger)},
+                reason='築城一覧を端まで走査しても候補行を確認できない城を一覧未出現として記録し、所有・在城・レベルの再観測へ残す')
+    return unseen
 
 
 def _chikujou_wait(screen, mem, sub, reason):
@@ -1650,10 +1720,13 @@ def _chikujou_scroll(screen, mem, sub, names=None):
         # stall proves a physical end and the reverse probe runs (docich#5803).
         state['direction'] = desired
         state['same'] = 0
+    unseen = [name for name in names or ()
+              if isinstance(name, str)
+              and _chikujou_castle_key(name) not in set(seen_keys)]
     metric = {'visible': [r[2] for r in rows], 'selected': cur[2],
               'direction': state.get('direction'), 'mode': state.get('mode'),
               'seen': list(state.get('seen') or []), 'missing': list(names or [])[:8],
-              'screen_kind': screen.kind}
+              'unseen': unseen[:8], 'screen_kind': screen.kind}
     # owner 2026-11-27 (#5696/#5702): 出撃の開始から発射確認までの間は、築城一覧の
     # 探索を1回で打ち切って月一メニューを閉じ、発射確認へ時間を回す。
     launch_step = active_sortie_launch_priority(mem)
@@ -1687,6 +1760,7 @@ def _chikujou_scroll(screen, mem, sub, names=None):
                       text=screen.text[-60:])
         _record_chikujou_hold(mem, sub, 'castle_scan_exhausted', metric,
                               '築城一覧を端まで往復しても未試行候補行を確認できないため、城を推測して確定せず戻る')
+        _note_chikujou_unseen(mem, sub, names, state)
         return [pad('b')]
     if state.get('mode') == 'wait':
         if not changed:
@@ -1717,7 +1791,8 @@ def _chikujou_scroll(screen, mem, sub, names=None):
         action = probe
     elif int(state.get('same') or 0) >= MENU_NAV_PRESS_LIMIT:
         current = state.get('direction') if state.get('direction') in ('up', 'down') else 'down'
-        if _chikujou_catalog_end(labels, rows, cur, current):
+        if _chikujou_catalog_end(labels, rows, cur, current,
+                                 members=_chikujou_list_members(mem)):
             state[f'end_{current}'] = True
         probe = _chikujou_opposite(current)
         state['mode'] = 'probe'
