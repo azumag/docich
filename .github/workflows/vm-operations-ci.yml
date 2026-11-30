@@ -116,6 +116,7 @@ jobs:
           ops/vm_actions/monitor_silence.py
           ops/vm_actions/corner_health.py
           ops/vm_actions/realign_hanjuku_presentation.py
+          ops/vm_actions/restart_active_hanjuku_agent.py
           ops/vm_actions/runtime_registry.py
           ops/vm_actions/nethack_canary_production_smoke.py
           ops/self_repair/worker.py
@@ -148,6 +149,7 @@ jobs:
           ops/vm_actions/release_soren_loop_pause.sh
           ops/vm_actions/recover_bgm_mute.sh
           ops/vm_actions/realign_hanjuku_presentation.sh
+          ops/vm_actions/restart_active_hanjuku_agent.sh
           ops/vm_actions/start_weather_corner.sh
           ops/vm_actions/start_tsuitate_corner.sh
           ops/vm_actions/storage_reclaim.sh
