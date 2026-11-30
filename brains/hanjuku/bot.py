@@ -27,6 +27,7 @@ from docich.hanjuku.decision_log import _record
 from docich.hanjuku.flows.recall import is_awaiting_dispatch
 from docich.hanjuku.state.recall_phases import RecallStage
 from docich.hanjuku import fault_issue, month_audit, state_budget
+from docich.hanjuku import version as _version_module
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku_run import append_log
 from docich import hanjuku_run
@@ -351,8 +352,10 @@ def observation_interval_ms(state, actions=None):
     summon between the chained B and its next readable command menu.
     Keep the existing allowed 500 ms cycle across card-menu fades too.
     """
-    if (menu_navigation_feedback(state, actions) or status_panel_feedback(state, actions)
+    if (menu_navigation_feedback(state, actions)
             or map_cursor_feedback(state, actions) or nav_hold_feedback(state, actions)):
+        return 250
+    if status_panel_feedback(state, actions):
         return 500
     policy = state.get('policy') or {}
     hold = policy.get('world_map_skull_hold') or {}
@@ -782,12 +785,13 @@ def _decode_frame(path):
     return alternate if better else primary
 
 
-def main():
+def decide_observation(obs):
+    """One observation -> (response payload, exit code, record decision names)."""
     actions=[]
     interval_ms=1500
     code=0
+    decisions=set()
     try:
-        obs=json.load(sys.stdin)
         if not isinstance(obs,dict) or obs.get('game')!='hanjuku-hero':
             raise ValueError('wrong game')
         meta=obs.get('meta') or {}
@@ -843,6 +847,7 @@ def main():
                     reason='文字画面で決めたAの送信前に最新の画面がコマンド表示へ変わったため、未読の最上段を確定しないよう送らず次の観測で決め直す'))
             interval_ms=observation_interval_ms(state, actions)
             records=state.pop('_records',[])
+            decisions={row.get('decision') for row in records if isinstance(row,dict)}
             updated_experience=state.pop('_experience',None)
             state=_sortable('state',state)
             records=_sortable('records',records)
@@ -898,9 +903,65 @@ def main():
         where=_where(exc)
         print(f'hanjuku-bot: policy_error {where}',file=sys.stderr)
         _note_exception_fault(locals(), exc, where)
-    print(json.dumps({'actions':actions, 'observation_interval_ms':interval_ms}),flush=True)
+    return {'actions':actions, 'observation_interval_ms':interval_ms}, code, decisions
+
+
+def main():
+    payload, code, _decisions = decide_observation(json.load(sys.stdin))
+    print(json.dumps(payload),flush=True)
     return code
 
 
+# ------------------------------------------------------------- serve (NDJSON)
+# Persistent worker mode: one JSON observation per stdin line, one JSON
+# response per stdout line. The ~426 ms startup+import cost is paid once per
+# worker instead of once per observation. The worker exits cleanly after a
+# boundary response so hot-loaded code and memory are refreshed:
+#   - month boundary records (month_seen / month_done) or chapter_seen,
+#   - the version module file changing on disk (deploy detection),
+#   - the safety caps (SERVE_MAX_OBSERVATIONS / SERVE_MAX_SECONDS).
+SERVE_MAX_OBSERVATIONS = 300
+SERVE_MAX_SECONDS = 600
+RECYCLE_DECISIONS = frozenset({'month_seen', 'month_done', 'chapter_seen'})
+
+
+def _version_file_bytes():
+    try:
+        return Path(_version_module.__file__).read_bytes()
+    except OSError:
+        return None
+
+
+def serve():
+    stamp = _version_file_bytes()
+    started = time.time()
+    count = 0
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obs = json.loads(line)
+        except ValueError:
+            print(json.dumps({'actions': [], 'observation_interval_ms': 1500,
+                              'error': 'invalid_json'}), flush=True)
+            continue
+        try:
+            payload, _code, decisions = decide_observation(obs)
+        except Exception as exc:                    # never wedge the pipe
+            print(f'hanjuku-bot: serve_observation_failed {_where(exc)}', file=sys.stderr)
+            payload = {'actions': [], 'observation_interval_ms': 1500}
+            decisions = set()
+        print(json.dumps(payload), flush=True)
+        count += 1
+        if (decisions & RECYCLE_DECISIONS or count >= SERVE_MAX_OBSERVATIONS
+                or time.time() - started >= SERVE_MAX_SECONDS
+                or _version_file_bytes() != stamp):
+            return 0
+    return 0
+
+
 if __name__=='__main__':
+    if '--serve' in sys.argv[1:]:
+        raise SystemExit(serve())
     raise SystemExit(main())
