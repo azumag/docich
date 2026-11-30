@@ -1856,7 +1856,7 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
             since = (float(at) - 180.0) if type(at) in (int, float) else None
         diag = _preserve_diag_frames(
             runtime, record['incident_id'],
-            since=since, newest=kind == 'blind_a_streak',
+            since=since, newest=True,
             limit=DIAG_PRESERVE_FRAMES if kind == 'boss_entry_eggs_unused' else 30)
         record['evidence']['diag_frames'] = diag
     return _shrink(record)
@@ -2105,7 +2105,7 @@ def _save_diag_frame(runtime, state, after, actions, frame, now):
             pass
 
 
-def _preserve_diag_frames(runtime, incident_id, *, since=None, newest=False,
+def _preserve_diag_frames(runtime, incident_id, *, since=None, newest=True,
                           limit=DIAG_PRESERVE_FRAMES):
     """Copy a bounded subset of the diag frames next to the incident.
 

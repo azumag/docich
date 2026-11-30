@@ -8357,6 +8357,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1680-stall-battle-counts",
             "hanjuku-chart-v1683-chikujou-scan-evidence",
             "hanjuku-chart-v1684-chikujou-unseen-ledger",
+            "hanjuku-chart-v1686-diag-frames-newest",
             "hanjuku-chart-v1681-chikujou-frames",
             "hanjuku-chart-v1682-chapter8-relay-staging",
             "hanjuku-chart-v1685-menu-lag-speedup",
