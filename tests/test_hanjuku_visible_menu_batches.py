@@ -44,7 +44,7 @@ def panel(menu):
     return screen, commands.starter_list_batch, 'ゼウス'
 
 
-@pytest.mark.parametrize('menu,count', [('global_roster', 4), ('egg_recovery', 3),
+@pytest.mark.parametrize('menu,count', [('global_roster', 6), ('egg_recovery', 3),
                                       ('fort_roster', 2), ('starter_upper', 3)])
 def test_each_visible_layout_batches_with_releases_and_current_feedback(menu, count):
     screen, batch, target = panel(menu)
