@@ -285,7 +285,7 @@ def run_agent(
             n = _run_iteration(adapter, brain, interval_ms, fence=fence, state_dir=g.state_dir,
                                telemetry=tel, game_name=name)
             next_interval = getattr(brain, "observation_interval_ms", None)
-            if type(next_interval) is int and next_interval in (500, 1500):
+            if type(next_interval) is int and next_interval in (250, 500, 1500):
                 effective_interval = next_interval
             print(
                 f"[agent] {game.name}: {n} 件のアクションを実行しました (brain={game.agent.brain})",

@@ -215,8 +215,11 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
         except Exception as exc:
             return symbol, None, deps.clock(), exc
 
+    # Book fetches fan out only when the reader explicitly declares a worker
+    # count: the default transport (BitbankLiveTransport) is a single shared
+    # ccxt instance and is not thread-safe, so an undeclared reader stays serial.
     configured_workers = getattr(
-        deps.reader, "fetch_book_workers", getattr(deps.reader, "max_workers", 4)
+        deps.reader, "fetch_book_workers", getattr(deps.reader, "max_workers", 1)
     )
     try:
         configured_workers = max(1, min(4, int(configured_workers)))

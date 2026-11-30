@@ -26,7 +26,7 @@ def melee_state():
 
 def test_short_feedback_only_for_living_human_melee():
     state = melee_state()
-    assert entry.observation_interval_ms(state) == 500
+    assert entry.observation_interval_ms(state) == 250
     for kind in ('unknown', 'text', 'battle_menu', 'egg_battle_menu', 'monster_menu', 'name_entry', 'map'):
         assert entry.observation_interval_ms({**state, 'screen_kind': kind}) == 1500
     for flag, value in [('egg_battle', True), ('battle', {'ally_hp': 0, 'enemy_hp': 15}),
@@ -46,7 +46,7 @@ def test_general_rescue_and_retreat_keep_short_feedback_across_opening_frames(fl
     state = melee_state()
     state['screen_kind'] = kind
     state['policy']['battle'].update(flow)
-    assert entry.observation_interval_ms(state) == 500
+    assert entry.observation_interval_ms(state) == 250
     state['policy']['battle']['ally_hp'] = 0
     assert entry.observation_interval_ms(state) == 1500
 
@@ -69,7 +69,7 @@ def test_card_chain_keeps_short_feedback_across_command_fades(stage, kind):
     state = melee_state()
     state['screen_kind'] = kind
     state['policy']['battle']['card_flow'] = {'stage': stage, 'card': 'クースカン'}
-    assert entry.observation_interval_ms(state) == 500
+    assert entry.observation_interval_ms(state) == 250
     state['policy']['egg_battle'] = True
     assert entry.observation_interval_ms(state) == 1500
 
@@ -88,7 +88,7 @@ def test_defender_egg_preemption_keeps_short_feedback_through_its_actual_menus(s
     state = melee_state()
     state['screen_kind'] = kind
     state['policy']['battle']['okunote_egg_preempt'] = {'stage': stage}
-    assert entry.observation_interval_ms(state) == 500
+    assert entry.observation_interval_ms(state) == 250
     state['policy']['battle']['okunote_egg_preempt']['exhausted'] = True
     assert entry.observation_interval_ms(state) == 1500
 
@@ -106,7 +106,7 @@ def test_an_unacknowledged_menu_close_keeps_short_feedback_only_while_alive():
     state['screen_kind'] = 'unknown'
     state['policy']['battle']['okunote_egg_preempt'] = {
         'stage': 'unavailable', 'exhausted': True, 'close_pending': True}
-    assert entry.observation_interval_ms(state) == 500
+    assert entry.observation_interval_ms(state) == 250
     state['policy']['battle']['ally_hp'] = 0
     assert entry.observation_interval_ms(state) == 1500
 

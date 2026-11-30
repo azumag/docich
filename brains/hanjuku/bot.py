@@ -389,7 +389,9 @@ def observation_interval_ms(state, actions=None):
         # g749 Quiche: the first complete HP17 panel still awaits the second
         # name reading. A 1500ms observation gap let HP fall to8 before B,
         # then0 before a menu. Keep the confirmation gate, shorten its wait.
-        return 500
+        # Burst damage now decides inside one or two reads, so melee cadence
+        # is 250 ms (owner 2026-11-30).
+        return 250
     preempt=battle.get('okunote_egg_preempt') or {}
     rescue=battle.get('survival') or {}
     retreat=battle.get('hero_retreat') or {}
@@ -409,7 +411,7 @@ def observation_interval_ms(state, actions=None):
                        and not preempt.get('exhausted')) or preempt.get('close_pending'))
                      and state.get('screen_kind') in
                      {'unknown', 'text', 'battle_menu', 'battle_menu_pending', 'okunote_menu'}))):
-        return 500
+        return 250
     return 1500
 
 

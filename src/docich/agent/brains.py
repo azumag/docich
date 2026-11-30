@@ -116,7 +116,7 @@ class CommandBrain:
             if is_hanjuku(self.game) and self.game.raw.get("hanjuku", {}).get("script_bot") is True:
                 payload = json.loads(extract_json(result.stdout))
                 interval = payload.get("observation_interval_ms") if isinstance(payload, dict) else None
-                if type(interval) is int and interval in (500, 1500):
+                if type(interval) is int and interval in (250, 500, 1500):
                     self.observation_interval_ms = interval
             return actions
         except ActionError as exc:
