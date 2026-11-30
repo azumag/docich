@@ -2348,6 +2348,25 @@ def _camp_month_starts(mem):
     return starts
 
 
+def _camp_first_month(month, months):
+    """The month a camp started in, derived from its measured age (docich#6022).
+
+    A ledger entry created after the camp was already old used to record the
+    *observation* month as ``first_month`` while ``first_tick`` came from the
+    camp's real start, so an incident could say '3 months' and 'first month
+    22-11' at the same time. Derive the label from the age instead; anything
+    unparseable keeps the observation month rather than inventing one.
+    """
+    if not isinstance(month, str) or type(months) is not int or months <= 1:
+        return month
+    try:
+        chapter, number = month.rsplit('-', 1)
+        start = int(number) - (months - 1)
+    except (AttributeError, TypeError, ValueError):
+        return month
+    return f'{chapter}-{start}' if start >= 1 else month
+
+
 def _camp_age_months(mem, general):
     seen = ((mem.get('camp_status_seen') or {}).get('actors') or {})
     entry = seen.get(general) if isinstance(seen, dict) else None
@@ -3586,7 +3605,7 @@ def _track_camp_abandon(runtime, state, after, now, on_sealed=None):
                 first_tick = mem.get('tick') if type(mem.get('tick')) is int else first_tick
             else:
                 months = max(1, age or 1)
-            entry = {'months': months, 'first_month': month,
+            entry = {'months': months, 'first_month': _camp_first_month(month, months),
                      'first_tick': first_tick, 'reported': False,
                      'last_month': month}
             generals[name] = entry
