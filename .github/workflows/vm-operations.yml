@@ -709,7 +709,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart active Hanjuku agent for reviewed runtime epoch
-        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'restart_hanjuku_agent' || (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')))) }}
+        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'restart_hanjuku_agent' || (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success'))) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
