@@ -1,6 +1,7 @@
 """手順層: camp recall and the hero's return to a castle."""
 from __future__ import annotations
 
+from ..os_layer import roster as roster_receipts
 from ..os_layer.pixels import Frame
 from ..os_layer.screen import Screen, camp_body_target, castle_roofs, own_camps
 from ... import hanjuku_chart as chart
@@ -584,6 +585,12 @@ def _recall_move_mode_lost(mem, state, screen):
     stage = state.get('stage')
     _flow(mem).pop('recall', None)
     mem['uncertain'] = True
+    # docich#6022: the move mode died before the dispatch A was ever sent, so
+    # this is an interruption like a battle cover — not the recall's own
+    # failed attempt. Stamp the same marker _mark_recall_interrupted uses so
+    # a monthly task requeues without spending RECALL_TASK_RETRIES (the
+    # marker is cleared at the head of the next _request_recall).
+    _flow(mem)['recall_interrupted'] = int(mem.get('tick') or 0)
     if not state.get('hero'):
         # Same short recovery hold an interrupted dispatch takes — the camp
         # is still there, only its move mode died. A boss redirect keeps its
@@ -3147,6 +3154,12 @@ def _recall_dispatch_step(screen, mem, state):
         # exists (docich#5250).
         verification = {
             **state, 'status': coerce_recall_verification_status(status),
+            # docich#6022: scope the proof like every other camp receipt —
+            # camp_recheck._arrival_request and observe_camp_status's dispatch
+            # skip both require identity/chapter, and without them a dispatched
+            # recall could never arm the bounded arrival roster read.
+            'identity': roster_receipts.run_identity(mem.get('_run_identity')),
+            'chapter': mem.get('chapter'),
             'interrupted': interrupted or mode_lost,
             'input_sent': bool(state.get('input_sent')),
             'picker_closed': bool(state.get('picker_closed')),
