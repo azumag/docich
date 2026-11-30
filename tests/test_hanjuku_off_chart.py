@@ -360,7 +360,11 @@ def test_a_cell_that_pressing_never_moves_falls_back_to_the_inland_search(monkey
     # fallback still works without trusting the lone roof.
     mem['castle_jump_skip'] = {'mode': 'reanchor', 'tick': int(mem.get('tick') or 0)}
     assert policy.map_step(pinned, mem, FRAME) == [policy.pad('select')]
-    assert {a['buttons'][0] for a in policy.map_step(pinned, mem, FRAME)} == {'left', 'up'}
+    # v1664: a two-axis move is one simultaneous diagonal press, not two serial
+    # presses. Collect every button so either shape passes.
+    fallback = policy.map_step(pinned, mem, FRAME)
+    pressed = {button for action in fallback for button in action.get('buttons') or ()}
+    assert pressed == {'left', 'up'}
     assert mem['uncertain'] is True and home != tuple(mem['cursor'])
 
 
