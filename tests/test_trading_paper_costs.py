@@ -18,9 +18,12 @@ from docich.trading.paper import (  # noqa: E402
     DEFAULT_TAKER_FEE_RATE,
     PaperBroker,
     PaperFillSkipped,
+    paper_book_execution_price,
+    paper_execution_price,
     resolve_fee_rate,
     resolve_slippage_bps,
 )
+from docich.trading.strategy_lab import exit_sell_execution_price  # noqa: E402
 from docich.trading.performance import realized_pnl_for_fill  # noqa: E402
 from docich.trading.risk import CapitalPolicy  # noqa: E402
 from docich.trading.status import build_public_status  # noqa: E402
@@ -196,6 +199,27 @@ class TestBookVwapExecution(unittest.TestCase):
         for key in ("reference_close", "top_bid", "top_ask", "spread_bps", "fee_rate"):
             self.assertIsInstance(fill.cost_context[key], str, key)
         self.assertEqual(fill.cost_context["model"], "paper-cost-v3")
+
+    def test_book_execution_price_walks_full_depth(self):
+        book = self._book(bids=(("99", "1"), ("98", "1")), asks=(("100", "10"),))
+        price = paper_book_execution_price(D("2"), "sell", book=book, market=market())
+        # Bid VWAP = (99 + 98) / 2 = 98.5; sell applies the quote taker fee.
+        self.assertEqual(price, D("98.5") * D("0.999"))
+
+    def test_book_execution_price_rejects_shallow_depth_for_both_sides(self):
+        book = self._book(bids=(("99", "1"), ("98", "1")), asks=(("100", "1"),))
+        # 3 units against 2 visible units: must not fall back to the best quote
+        # (99 for sells / 100 for buys), which would be optimistic.
+        self.assertIsNone(paper_book_execution_price(D("3"), "sell", book=book, market=market()))
+        self.assertIsNone(paper_book_execution_price(D("3"), "buy", book=book, market=market()))
+
+    def test_shallow_book_exit_uses_conservative_fallback_price(self):
+        book = self._book(bids=(("99", "1"),), asks=(("100", "10"),))
+        price = exit_sell_execution_price(
+            "BTC/JPY", D("5"), D("100"),
+            books={"BTC/JPY": book}, markets={"BTC/JPY": market()},
+        )
+        self.assertEqual(price, paper_execution_price(D("100"), "sell"))
 
 
 
