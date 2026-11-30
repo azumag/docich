@@ -1791,6 +1791,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1662-camp-receipt-loss",
                 "hanjuku-chart-v1661-corridor-cardless-wave",
                 "hanjuku-chart-v1663-egg-loss-card-signature",
+                "hanjuku-chart-v1668-battle-opening-menu",
                 "hanjuku-chart-v1647-egg-unavailable-menu-proof",
                 "hanjuku-chart-v1633-empty-card-select-zero-stock",
                 "hanjuku-chart-v1645-chikujou-sortie-deferred",

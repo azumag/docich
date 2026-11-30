@@ -22,6 +22,7 @@ from ... import hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ..decision_log import _record, _tally
 from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_LIST_OPEN_WAITS, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
+                               OPENING_RESOURCE_MENU_LIMIT,
                                _conserved_army_recheck,
                                ENTRY_RETURN_KINDS, GENERAL_CRITICAL_RETREAT_HP, HERO_RECALL_MIN_HP,
                                RETREAT_CARD_GRACE_LIMIT, CARD_OPEN_ATTEMPTS, CARD_SPEND_ATTEMPT_LIMIT,
@@ -41,7 +42,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _hero_losing_melee, _hero_retreat_needed, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
                                _launched_carried_snapshot,
                                _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal,
-                               _hp1_resource_hold,
+                               _hp1_resource_hold, _opening_resource_menu,
                                _early_resource_rescue_needed, _own_egg_empty, _own_egg_positive, _strong_card_tactics, _strong_enemy, _survival_needed,
                                _survival_state, _tactic_enemy_ok, reset_battle_controls,
                                HERO_SURVIVAL_REOPEN_LIMIT)
@@ -1302,6 +1303,9 @@ def battle_step(screen: Screen, mem):
     kit_read = _defense_kit_read_open(mem, cur)
     if kit_read is not None:
         return kit_read
+    opening_menu = _opening_resource_menu_open(mem, cur)
+    if opening_menu is not None:
+        return opening_menu
     return _melee_step(mem, cur)
 
 
@@ -1772,6 +1776,42 @@ def _defense_kit_read_open(mem, cur):
             expected_metric='実切り札一覧の札名を読む（選択・消費なし）',
             reason='防衛戦の開幕卵落は携行不明のため、実メニューの札名を有界で読む')
     return [pad('b')]
+
+
+def _opening_resource_menu_open(mem, cur):
+    """#5959: bounded opening menu inspection for a wounded resource holder.
+
+    The judgment window only opens while the enemy still shows its opening
+    HP, so the B lands before our first melee damage. The survival dict is
+    created here so battle_menu_step's existing ``cur.get('survival')`` route
+    owns the observed menu (egg/cards/conserve) instead of the plain attack
+    box; resource selection and its bounds stay with that existing path.
+    """
+    window = _opening_resource_menu(mem, cur)
+    if window is None:
+        return None
+    guard = cur.setdefault('opening_resource_menu', {'opens': 0})
+    opens = guard.get('opens')
+    if (guard.get('exhausted') or type(opens) is not int
+            or opens < 0 or opens >= OPENING_RESOURCE_MENU_LIMIT):
+        return None
+    guard['opens'] = opens + 1
+    if guard['opens'] >= OPENING_RESOURCE_MENU_LIMIT:
+        guard['exhausted'] = True
+    rescue = _survival_state(mem, cur)
+    if not isinstance(rescue, dict):
+        return None
+    rescue['opens'] = int(rescue.get('opens') or 0) + 1
+    rescue['pending_opens'] = int(rescue.get('pending_opens') or 0) + 1
+    rescue['menu_ticks'] = 0
+    _record(mem, 'battle_opening_resource_menu', **_battle_labels(cur),
+            general=cur.get('ally'), enemy=cur.get('enemy'),
+            castle=cur.get('castle'), side=cur.get('side'),
+            observed_metric={**window, 'open_attempt': guard['opens'],
+                             'limit': OPENING_RESOURCE_MENU_LIMIT},
+            expected_metric='実メニューで卵・切り札の使用可否を確認',
+            reason='戦闘開始時に低HPの将軍が卵・切り札を所持するため、敵へダメージを与える前に救済メニューを開く')
+    return _human_menu_open(cur, 'survival', mem)
 
 
 def _defense_summon_without_okunote(mem, cur):
