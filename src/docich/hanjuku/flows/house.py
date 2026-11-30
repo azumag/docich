@@ -17,7 +17,7 @@ from ..strategy import goals
 from ..strategy.orders import active_sortie_launch_priority
 from ..state import egg_memory
 from ..state.lifecycle import SortieStatus, transition_sortie_status
-from ..state.regions import (world as _world, flow as _flow, journal as _journal,
+from ..state.regions import (world as _world, flow as _flow, journal as _journal, owned_value,
                               sorties as _sorties, plan as _plan_region)
 from ..state.house_phases import (HousePhase, PRE_DISPATCH_PHASES, HOUSE_IDLE_PHASES,
                            HOUSE_BOSS_DEFER_PHASES, coerce as _coerce_phase,
@@ -1185,7 +1185,7 @@ def _resume_completed_survey(screen, mem, frame, scope, field_count, field_tick)
         return False, None
     if (screen.kind != 'map' or mem.get('chapter') not in HOUSE_VIEW
             or _plan_region(mem).get('active')
-            or any(mem.get(k) for k in ('y_jump', 'month_sub', 'battle')) or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))):
+            or any(owned_value(mem, k) for k in ('y_jump', 'month_sub', 'battle')) or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))):
         return True, None
     dirty = receipts.recheck_targets(mem)
     pending = [name for name, info in survey['statuses'].items()
@@ -1472,7 +1472,7 @@ def _step_once(screen, mem, frame):
         tick = int(mem.get('tick') or 0)
         scope = [mem.get('chapter'), mem.get('month')]
         field_count, legacy_monthly = _field_budget(mem, scope)
-        monthly = month_menu_ready(screen) and not mem.get('month_sub')
+        monthly = month_menu_ready(screen) and not _flow(mem).get('month_sub')
         if not monthly and _corridor_march(mem):
             return None
         # owner 2026-11-27 (#5702): 出撃の開始から発射確認までの間は、家来一覧や
@@ -1485,7 +1485,7 @@ def _step_once(screen, mem, frame):
             return None
         # An explicit month-end inspection now owns returns and repairs.
         # Once it finishes, field surveys must not steal the next map plan.
-        if (not monthly and (mem.get('post_month_status_last') or {}).get('scope') == scope):
+        if (not monthly and (_flow(mem).get('post_month_status_last') or {}).get('scope') == scope):
             return None
         if monthly:
             if mem.get('battle') or _flow(mem).get('recall'):
@@ -1580,7 +1580,7 @@ def _step_once(screen, mem, frame):
                 or mem.get('chapter') is None
                 or (not monthly and mem.get('chapter') not in HOUSE_VIEW)
                 or (not monthly and (_plan_region(mem).get('active')
-                                    or any(mem.get(k) for k in ('y_jump', 'month_sub', 'battle')) or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))))
+                                    or any(owned_value(mem, k) for k in ('y_jump', 'month_sub', 'battle')) or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))))
                 or (not monthly and not goal_due and recent)
                 or (not monthly and field_count >= field_cap)
                 or (not monthly and field_month == mem.get('month') and not mem.get('recruit_roster_recheck')
@@ -1658,7 +1658,7 @@ def _step_once(screen, mem, frame):
             # Only a tracked transaction may pause the scan budget. Losing a
             # hand without such an owner is a failed observation, not an
             # unbounded suspension of this month's roster survey.
-            if not mem.get('month_sub'):
+            if not _flow(mem).get('month_sub'):
                 if phase == 'close':
                     _finish(mem)
                     return None
@@ -1715,7 +1715,7 @@ def _step_once(screen, mem, frame):
         state['roster_invalidated'] = True
         return _exit(mem, '月が変わったため一覧の同一scanを破棄して次の再観測へ戻る')
     receipts.page(mem, roster(screen))
-    owns_observation = (bool(mem.get('battle')) or bool(mem.get('month_sub')) or screen.kind in {
+    owns_observation = (bool(mem.get('battle')) or bool(_flow(mem).get('month_sub')) or screen.kind in {
         'battle', 'battle_menu', 'egg_battle_menu', 'egg_choice_menu', 'monster_menu',
         'okunote_menu', 'attack_started', 'defense_started', 'boss_attack_started',
         'field_encounter_started'})
@@ -1728,7 +1728,7 @@ def _step_once(screen, mem, frame):
             'monster_menu', 'okunote_menu', 'attack_started', 'defense_started', 'boss_attack_started',
             'field_encounter_started',
             'month_menu', 'shop_quantity', 'shop_quantity_prompt', 'shop_exit_confirm', 'discharge_menu'}
-            or mem.get('month_sub')):
+            or _flow(mem).get('month_sub')):
         if phase not in ('travel', 'close', 'repair_recheck'):
             state['interrupted'] = True
         return None

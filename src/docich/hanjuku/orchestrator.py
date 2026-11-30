@@ -19,11 +19,14 @@ from .flows import (battle as battle_flow, battle_menus as battle_menus_flow,
                     prompts as prompts_flow, recall as recall_flow, shop as shop_flow,
                     status_panel)
 from .judgment import battle as battle_judgment
+from .state.recall_phases import RecallStage
 from .strategy import campaign, card_census as card_census_booking, edition, goals, orders as strategy_orders
 from .os_layer import readers
 from .os_layer.navigation import observe_jump_foreground
 from .os_layer.phase import classify, shop_exit_confirmation
 from .version import BOT_VERSION
+from .state.regions import flow as _flow, owned_value
+from .state.session_phases import ArmyCheckStage, CardCensusStage, PostMonthStage
 
 
 # Owner directive (2026-10-03): 保留 is not an end state. When one screen stays
@@ -236,7 +239,7 @@ def _chikujou_partial_castle_label(text, chapter):
 
 def _chikujou_menu_text_owned(mem, kind, key):
     """A live castle list/result owns its text; generic event A must not select it."""
-    sub = mem.get('month_sub')
+    sub = _flow(mem).get('month_sub')
     if (kind != 'text' or not isinstance(sub, dict)
             or sub.get('kind') != 'chikujou'):
         return False
@@ -253,7 +256,7 @@ def _chikujou_menu_text_owned(mem, kind, key):
 def _dome_camp_menu_text_owned(recall, recall_dialog, kind):
     """Recognize recall-owned dome text so its bounded menu wait can restart once."""
     return bool(recall_dialog and isinstance(recall, dict)
-                and recall.get('stage') == 'menu'
+                and recall.get('stage') == RecallStage.MENU
                 and recall.get('camp_kind') == 'dome'
                 and kind == 'text')
 
@@ -263,12 +266,12 @@ def event_text_advance_step(mem, phase, kind, key, actions, guarded=False, dome_
     guarded = guarded or _chikujou_menu_text_owned(mem, kind, key)
     advanced = event_text_advance(mem, phase, kind, key, actions, guarded)
     if advanced:
-        sub = mem.get('month_sub')
+        sub = _flow(mem).get('month_sub')
         if isinstance(sub, dict) and sub.get('kind') == 'chikujou':
             # The A belongs to unrelated scripted narration, not a failed
             # castle transition. Give the resumed native list its own wait.
             sub['build_wait'] = 0
-        if (isinstance(dome_recall, dict) and dome_recall.get('stage') == 'menu'
+        if (isinstance(dome_recall, dict) and dome_recall.get('stage') == RecallStage.MENU
                 and dome_recall.get('camp_kind') == 'dome'
                 and dome_recall.get('event_text_advance_restarted') is not True):
             # One known text advance gets a fresh menu window. Further event
@@ -841,7 +844,7 @@ def plan_starved_rearm(mem, phase, kind):
     return True
 
 
-MENU_SCAN_STAGES = frozenset({'open_menu', 'task_menu'})
+MENU_SCAN_STAGES = frozenset({PostMonthStage.OPEN_MENU, PostMonthStage.TASK_MENU})
 
 def _roster_owner_active(mem):
     """Is a flow currently walking this menu to read the roster?
@@ -850,7 +853,7 @@ def _roster_owner_active(mem):
     panel's text, so the generic close-with-B rule must stand down while the
     monthly scan or a source-list probe is opening that row.
     """
-    state = mem.get('post_month_status')
+    state = _flow(mem).get('post_month_status')
     if isinstance(state, dict) and state.get('stage') in MENU_SCAN_STAGES:
         return True
     from .state.regions import plan as _plan_region
@@ -879,21 +882,20 @@ def _xmenu_owner_active(mem):
     """
     for key in ('castle_jump', 'general_jump', 'arrival_status_probe',
                 'boss_pursuit'):
-        if isinstance(mem.get(key), dict):
+        if isinstance(owned_value(mem, key), dict):
             return True
     from .state.house_phases import is_menu_owner
     if is_menu_owner(mem):
         return True
-    from .state.regions import flow as _flow
-    recall = _flow(mem).get('recall') or {}
-    return (isinstance(recall, dict)
-            and str(recall.get('stage') or '').startswith('recheck_'))
+    from .flows import camp_recheck as hanjuku_camp_recheck
+    recall = hanjuku_camp_recheck.camp_state(mem)
+    return isinstance(recall, dict)
 
 
 # Census stages that sit on the X command menu or on the list it opens. The
 # list's reading stage stays ``open_list`` for every page; ``close`` and
 # ``abort_close`` already have their own B step.
-CARD_CENSUS_MENU_STAGES = frozenset({'menu', 'open_list'})
+CARD_CENSUS_MENU_STAGES = frozenset({CardCensusStage.MENU, CardCensusStage.OPEN_LIST})
 
 
 def _card_census_owns_menu(mem):
@@ -904,13 +906,13 @@ def _card_census_owns_menu(mem):
     panel is on screen, so the stray-panel close-with-B rule and the parked
     boss escape both have to stand down until the census has left the menu.
     """
-    state = mem.get('card_census')
+    state = _flow(mem).get('card_census')
     return isinstance(state, dict) and state.get('stage') in CARD_CENSUS_MENU_STAGES
 
 
 def _post_month_menu_owns(mem):
     '''docich#4658: does the monthly roster scan own this frame's menu?'''
-    state = mem.get('post_month_status')
+    state = _flow(mem).get('post_month_status')
     return isinstance(state, dict) and state.get('stage') in MENU_SCAN_STAGES
 
 def _recall_owns_dialog(kind, recall_dialog, ch9_field_recall):
@@ -1011,7 +1013,7 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
     if not (recall and phase != 'concert'):
         return False
     if _sortie_owns_the_field(mem):
-        if recall.get('stage') in ('await_dispatch', 'await_dispatch_stale'):
+        if recall_flow.is_awaiting_dispatch(mem, recall):
             # Coverage outside the window is stopped, not consumed.  Let one
             # frame through only after the bounded hold so the dispatch head
             # can file the bounded preemption terminal.
@@ -1025,16 +1027,16 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
         return True
     kind = screen.kind
     return (not recall.get('retreat_recheck') and not recall.get('anonymous_recheck')
-            and (not mem.get('month_sub')
-                 or (recall.get('stage') == 'dest' and kind == 'map_target'))
+            and (not _flow(mem).get('month_sub')
+                 or (recall.get('stage') == RecallStage.DEST and kind == 'map_target'))
             and (kind in ('map', 'map_target', 'text')
-                 or (recall.get('stage') in ('await_dispatch', 'await_dispatch_stale')
+                 or (recall_flow.is_awaiting_dispatch(mem, recall)
                      and kind in ('world_map', 'unknown', 'yes_no'))
                  # docich#5452: a castle menu during destination steering is
                  # mode-loss evidence only the recall's own mis-fired input
                  # could open; route it back so the recall can close it and
                  # restart instead of stalling behind someone else's menu.
-                 or (recall.get('stage') in recall_flow.MOVE_MODE_STAGES
+                 or (recall_flow.is_move_mode(mem, recall)
                      and kind in ('castle_menu', 'general_list', 'castle_info',
                                   'main_menu'))
                  # Between a 砦's screens the default A would pick the list's
@@ -1052,12 +1054,10 @@ def _recall_after_scene(mem, recall, kind, phase):
     and mark the evidence window as covered, since the later field map cannot
     distinguish scene closure from destination-picker acceptance.
     """
-    from .state.regions import flow as _flow
-    if recall.get('stage') in ('await_dispatch', 'await_dispatch_stale'):
+    if recall_flow.is_awaiting_dispatch(mem, recall):
         # The A already has a receipt (or is still awaiting one). A concert
         # scene may cover the picker, but it must not erase the request and
         # make a later field map look like picker acceptance.
-        from .flows import recall as recall_flow
         if not recall.get('scene_pending'):
             recall_flow._mark_recall_interrupted(mem)
             recall['scene_pending'] = True
@@ -1089,7 +1089,7 @@ def _recall_after_scene(mem, recall, kind, phase):
                                               'target': recall.get('target')},
                              reason='場面の割り込みで帰還が繰り返し中断されるため、この野営を一定期間見送る')
         return None
-    recall.update(stage='to_camp', steps=0, resumed_after_scene=True,
+    recall.update(stage=RecallStage.TO_CAMP, steps=0, resumed_after_scene=True,
                   scene_pending=True, scene_resumes=resumes)
     _flow(mem)['recall'] = recall
     return recall
@@ -1701,7 +1701,7 @@ def _fort_picker_owns_map_target(recall, kind, phase):
     """Only the picker opened by the fort-status A belongs to camp recall."""
     return (
         isinstance(recall, dict)
-        and recall.get('stage') == 'fort_status'
+        and recall.get('stage') == RecallStage.FORT_STATUS
         and recall.get('fort_picker_requested') is True
         and kind == 'map_target'
         and phase != 'concert'
@@ -1850,9 +1850,12 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         hanjuku_roster.invalidate(mem)
         if previous_identity != identity:
             reset_native_map_scope = bool(mem.get('map_registration') or mem.get('map_discovery'))
-            removed = [key for key in IDENTITY_RESET_KEYS if key in mem]
+            flow_store = _flow(mem)
+            removed = [key for key in IDENTITY_RESET_KEYS
+                       if key in mem or key in flow_store]
             for key in IDENTITY_RESET_KEYS:
                 mem.pop(key, None)
+                flow_store.pop(key, None)
             if removed:
                 from .state_budget import log_dropped_keys
                 log_dropped_keys(source='identity_change', keys=removed,
@@ -1874,7 +1877,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if reset_native_map_scope and type(mem.get('chapter')) is int and mem['chapter'] in hanjuku_chart.CASTLE_NAMES:
         campaign._enter_chapter(mem, mem['chapter'], evidence='native_map_run_identity_changed',
                                 reason='ランIDが変わったため旧ランの実測地図と出撃状態を破棄')
-    from .state.regions import flow as _flow, journal as _journal, plan as _plan_region
+    from .state.regions import journal as _journal, plan as _plan_region
     mem['_adjusted']=adjusted
     mem['_interim']=interim
     _journal(mem)['_recall_inputs']=recall_inputs
@@ -1938,7 +1941,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # monthly scenes, recalls and jumps otherwise keep the check itself from
     # ever being evaluated, which is exactly the #5155/#5681 blind spot.
     boss_dispatch_starved = strategy_orders.order_dispatch_starved(mem)
-    month_sub = mem.get('month_sub')
+    month_sub = _flow(mem).get('month_sub')
     # docich#5046: a live egg recovery owns its own quote screen. The priest's
     # 「NこでNGになりまんな! よろしでっか?」 classifies as shop_quantity too, but
     # only _egg_recovery_step validates the amount and binds the fee
@@ -2279,13 +2282,14 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # Every explicit foreground confirmation keeps its owner's amount/target
     # checks. A missing hand alone is not evidence of such a foreground: after
     # an egg ritual it may simply be a monthly return with a blinking cursor.
-    sub = mem.get('month_sub') or {}
+    sub = _flow(mem).get('month_sub') or {}
     event_confirmation = (bool(month_confirmation_positions(screen))
                           and (readers._is_general_trade_prompt(screen.text)
                                or readers._is_goninja_prompt(screen.text)))
     month_dialog = ((sub.get('kind') == 'recruit' and not readers.month_menu_ready(screen))
                     or (bool(sub) and bool(month_confirmation_positions(screen))))
-    recall = _flow(mem).get('recall') or {}
+    from .flows import camp_recheck as hanjuku_camp_recheck
+    recall = hanjuku_camp_recheck.active_owner_state(mem)
     if (recall and phase == 'concert'
             and not recall.get('retreat_recheck') and not recall.get('anonymous_recheck')
             and not recall.get('scene_pending')):
@@ -2329,7 +2333,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # (``boss_phase``/``camp_stays`` redirect, skip cooldowns, the named
     # recheck queue of #3008) still apply inside.
     ch9_field_recall = (not recall_dialog and not _sortie_owns_the_field(mem)
-                        and not mem.get('month_sub')
+                        and not _flow(mem).get('month_sub')
                         and phase != 'concert' and kind == 'map'
                         and frame is not None and _chapter9_field_recall(mem))
     # Cancel an outstanding repair before an emergency recall can move its
@@ -2346,7 +2350,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # castle_jump_confirm, and the camp menu was closed as 'not a recall in
     # flight'). The same jump ended on the camp menu at 77-8 (173415
     # castle_jump_failed text) and closed it before いどう could be chosen.
-    recall_in_flight = _flow(mem).get('recall') or {}
+    recall_in_flight = hanjuku_camp_recheck.active_owner_state(mem)
     # Snapshot the general-status panel's owner before any flow runs: a flow
     # may pop its state mid-frame, and orphan_battle_menu_step must still know
     # this frame's page belonged to a live reader (post_month_status failed
@@ -2364,7 +2368,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                else card_census_flow.resume_step(screen, mem, frame))
     if isinstance(recall_in_flight, dict):
         stage = recall_in_flight.get('stage')
-        camp_menu = (stage == 'menu'
+        camp_menu = (stage == RecallStage.MENU
                      and (recall_flow.is_camp_menu(screen)
                           or recall_flow.is_fort_menu(screen)))
         fort_route = (recall_flow.in_fort_route(recall_in_flight)
@@ -2377,14 +2381,14 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # did not open the menu, the recall has to re-centre the tent; the
         # sortie's castle jump otherwise consumed the frame (g1190 77-10
         # 178836 camp_enter -> 178838 castle_jump_confirm).
-        field_picker = ((stage in ('to_camp', 'dest', 'menu')
+        field_picker = ((stage in {RecallStage.TO_CAMP, RecallStage.DEST, RecallStage.MENU}
                          and kind in ('map', 'map_target') and phase != 'concert'))
         # At the coverage-timeout frame the recall deliberately outranks the
         # foreign jump/launch owner for one observation; otherwise that owner
         # would consume every frame forever and the bounded preemption terminal
         # required by docich#5860 could never be written.
         coverage_terminal = (recall_dialog
-                             and stage in ('await_dispatch', 'await_dispatch_stale')
+                             and recall_flow.is_awaiting_dispatch(mem)
                              and _sortie_owns_the_field(mem))
         if (recall_y_transition is None
                 and (camp_menu or fort_route or fort_picker or field_picker
@@ -2450,7 +2454,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if actions is None:
         actions = (recall_flow.camp_recall_step(screen, mem, frame)
                    if _recall_owns_dialog(kind, recall_dialog, ch9_field_recall)
-                   else month_flow.month_sub_step(screen, mem, boss_dispatch=boss_dispatch_starved) if mem.get('month_sub') and (kind != 'month_menu' or month_dialog)
+                   else month_flow.month_sub_step(screen, mem, boss_dispatch=boss_dispatch_starved) if _flow(mem).get('month_sub') and (kind != 'month_menu' or month_dialog)
                    else None)
     # No house phase expects a red-curtain screen (concert/merchant backdrop):
     # every branch answers such a text frame with [] or B, which advances
@@ -2465,18 +2469,18 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if actions is None:
         from .flows import post_month_status
         actions = post_month_status.step(screen, mem, frame, boss_dispatch=boss_dispatch_starved)
-        monthly = mem.get('post_month_status') or {}
+        monthly = _flow(mem).get('post_month_status') or {}
         # Only this owner's freshly entered status stage may accelerate A.
         # A generic confirm, a pending/retried read, or another flow cannot
         # borrow an old marker. The next frame must still prove the panel.
         if (kind == 'text' and actions == [pad('a')]
-                and monthly.get('stage') == 'status' and monthly.get('phase_reads') == 0
+                and monthly.get('stage') == PostMonthStage.STATUS and monthly.get('phase_reads') == 0
                 and monthly.get('selected') == screen.selected
                 and navigation and navigation.get('menu') == 'global_roster'):
             updated['status_panel_feedback'] = {
                 'step': step, 'kind': kind, 'transition': 'general_status_open'}
         elif (kind == 'text' and actions == [pad('b')]
-                and monthly.get('stage') == 'roster_next' and monthly.get('phase_reads') == 0
+                and monthly.get('stage') == PostMonthStage.ROSTER_NEXT and monthly.get('phase_reads') == 0
                 and monthly.get('close_probe_pending') is True):
             updated['status_panel_feedback'] = {
                 'step': step, 'kind': kind, 'transition': 'general_status_close'}
@@ -2772,9 +2776,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     else:
         streak=1
     bounded_wait=(any(_flow(mem).get(k) for k in ('recall','sortie_attempt'))
-                  or any(mem.get(k) for k in ('month_sub','y_jump',
-                                           'resume_egg_ritual'))
-                  or _flow(mem).get('house'))
+                  or any(owned_value(mem, k) for k in ('house','month_sub','y_jump',
+                                           'resume_egg_ritual')))
     # docich#4632: a scripted scene an owner holds with no input is nudged
     # after a few unchanged frames, and a hold that outlives the long bound
     # gets a forced answer. Guarded choices stay fail-closed: no blind key.
@@ -2808,7 +2811,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # month menu forever. g1107 46-9 stalled 300 s with no input and the
         # run ended screen_stalled. Close the shop with B (never buy here),
         # release the check, and let the next observation re-read the menu.
-        mem.pop('army_count_check', None)
+        _flow(mem).pop('army_count_check', None)
         if isinstance(mem.get('shop'), dict) and not mem['shop'].get('soldier_receipt'):
             mem['shop']['soldiers_done'] = True
         decision_log._record(mem, 'month_menu_stall_release', screen=kind, phase=phase,
@@ -2828,9 +2831,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # no-input bound release the check either way so the fallback's exit
         # can fire. The game itself refuses B while the balance is negative,
         # so a still-negative release only re-enables the last-resort exit.
-        check = mem.get('army_count_check')
+        check = _flow(mem).get('army_count_check')
         if isinstance(check, dict):
-            check.update(stage='unverified', result='unverified')
+            check.update(stage=ArmyCheckStage.UNVERIFIED, result='unverified')
         if isinstance(mem.get('shop'), dict) and not mem['shop'].get('soldier_receipt'):
             month_flow.refill_outcome(mem, mem['shop'], 'cancelled', screen=kind,
                     reason='強制解雇画面が兵数確認・補充の完了場所ではないため当月の補充を中止。購入はしていない')

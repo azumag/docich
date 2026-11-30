@@ -6,6 +6,7 @@ its own overlay while the confirmation never got an answer.
 """
 import sys
 from pathlib import Path
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -70,7 +71,7 @@ def test_a_live_egg_sub_owns_its_quote_and_binds_the_fee():
     assert parse(egg_quote()).kind == 'shop_quantity'
     actions, state = decide(egg_quote(), {'policy': egg_sub()}, run_identity=dict(ID))
     assert actions == [pad('a')]
-    sub = state['policy']['month_sub']
+    sub = _flow(state['policy'])['month_sub']
     assert sub['stage'] == 'recovering' and sub['quoted_cost'] == 150
     assert sub['confirm_identity'] == ID and sub['confirm_actor'] == 'ぜんかいふく'
     assert any(r['decision'] == 'egg_recover_confirm' for r in state['_records'])
@@ -83,7 +84,7 @@ def test_the_egg_sub_can_still_decline_the_quote_the_shortcut_would_pay():
     actions, state = decide(egg_quote(gold=100), {'policy': egg_sub(gold=100)},
                             run_identity=dict(ID))
     assert actions == [pad('b')]
-    assert state['policy']['month_sub'].get('aborted') is True
+    assert _flow(state['policy'])['month_sub'].get('aborted') is True
     assert not any(r['decision'] == 'quantity_confirm_accept' for r in state['_records'])
 
 
@@ -98,7 +99,7 @@ def test_the_generic_accept_still_fires_without_an_egg_sub():
 
 def test_the_generic_accept_still_fires_for_other_subs():
     mem = egg_sub()
-    mem['month_sub'] = {'kind': 'recruit', 'key': '1-9', 'gold_before': 300,
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'key': '1-9', 'gold_before': 300,
                         'presses': 0, 'left_menu': True}
     actions, state = decide(egg_quote(), {'policy': mem}, run_identity=dict(ID))
     assert actions == [pad('a')]

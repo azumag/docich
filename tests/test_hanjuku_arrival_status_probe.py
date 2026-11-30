@@ -8,6 +8,7 @@ from docich.hanjuku.flows import map as M
 from docich.hanjuku.state.regions import world as _world, plan as _plan_region
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.screen import Screen
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def line(y, x, word):
@@ -63,7 +64,7 @@ def test_cancelled_unverified_target_queues_named_probe_not_false_departure():
     assert M._unverified_target(screen('map_target'), mem, order) == [M.pad('b')]
     assert _plan_region(mem)['active'] is None
     assert _plan_region(mem)['orders']['J1'] == 'pending'
-    assert mem['arrival_status_probe']['general'] == 'ココット'
+    assert _flow(mem)['arrival_status_probe']['general'] == 'ココット'
     assert not mem.get('sorties')
     assert decisions(mem, 'arrival_status_probe_queued')
 
@@ -88,7 +89,7 @@ def test_x_general_status_march_removes_stale_resident_then_reanchors():
     assert A.step(roster(), mem) == [A.pad('b')]
     assert A.step(main(), mem) == [A.pad('b')]
     assert A.step(screen('map'), mem) is None
-    assert 'arrival_status_probe' not in mem
+    assert 'arrival_status_probe' not in _flow(mem)
     assert mem['nav_search'] is True
     assert mem['uncertain'] is True
     assert decisions(mem, 'arrival_status_probe_done')
@@ -97,7 +98,7 @@ def test_x_general_status_march_removes_stale_resident_then_reanchors():
 def test_castle_status_does_not_guess_which_castle():
     mem = memory()
     assert A.queue(mem, {'step': 'J1'}, 'ココット')
-    mem['arrival_status_probe']['phase'] = 'status'
+    _flow(mem)['arrival_status_probe']['phase'] = 'status'
     assert A.step(status(location='しろのなかにいます'), mem) == [A.pad('b')]
     assert mem['arrival_general_observations']['ココット']['location'] == 'castle'
     assert _world(mem)['garrison']['アルマムーン'] == ['どうし', 'ココット']
@@ -107,11 +108,11 @@ def test_castle_status_does_not_guess_which_castle():
 def test_unreadable_or_wrong_person_does_not_change_garrison():
     mem = memory()
     assert A.queue(mem, {'step': 'J1'}, 'ココット')
-    mem['arrival_status_probe']['phase'] = 'status'
+    _flow(mem)['arrival_status_probe']['phase'] = 'status'
     wrong = status(general='どうし', location='しんぐんちゅうです')
     for _ in range(A.STATUS_READ_LIMIT):
         A.step(wrong, mem)
-    assert mem['arrival_status_probe']['phase'] == 'close'
+    assert _flow(mem)['arrival_status_probe']['phase'] == 'close'
     assert _world(mem)['garrison']['アルマムーン'] == ['どうし', 'ココット']
     assert not mem.get('arrival_general_observations')
     assert decisions(mem, 'arrival_status_probe_unverified')
@@ -121,11 +122,11 @@ def test_probe_is_bounded_and_respects_month_owner():
     mem = memory()
     assert A.queue(mem, {'step': 'J1'}, 'ココット')
     assert not A.queue(mem, {'step': 'J1'}, 'ココット')
-    mem['post_month_status'] = {'stage': 'roster'}
+    _flow(mem)['post_month_status'] = {'stage': 'roster'}
     assert A.step(screen('map'), mem) is None
-    assert mem['arrival_status_probe']['phase'] == 'backout'
-    mem.pop('post_month_status')
-    mem.pop('arrival_status_probe')
+    assert _flow(mem)['arrival_status_probe']['phase'] == 'backout'
+    _flow(mem).pop('post_month_status')
+    _flow(mem).pop('arrival_status_probe')
     assert not A.queue(mem, {'step': 'J1'}, 'ココット')
 
 
@@ -134,8 +135,8 @@ def test_backout_already_on_main_menu_navigates_without_an_idle_cycle():
     mem = memory()
     assert A.queue(mem, {'step': 'J1'}, 'ココット')
     assert A.step(main(39), mem) == [A.pad('down')]
-    assert mem['arrival_status_probe']['phase'] == 'menu'
-    assert mem['arrival_status_probe']['reads'] == 1
+    assert _flow(mem)['arrival_status_probe']['phase'] == 'menu'
+    assert _flow(mem)['arrival_status_probe']['reads'] == 1
     assert A.step(main(55), mem) == [A.pad('a')]
     # The same menu after A does not stand in for the next roster frame.
     assert A.step(main(55), mem) == []

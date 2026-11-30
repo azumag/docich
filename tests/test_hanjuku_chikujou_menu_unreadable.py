@@ -11,6 +11,7 @@ from docich.hanjuku.flows import month as month_flow
 from docich import hanjuku_policy as policy
 from tests.test_hanjuku_multi_chikujou import HOME, OTHER, line, month
 from docich.hanjuku.os_layer.screen import _header
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def menu_without_build(gold=36):
@@ -114,7 +115,7 @@ def test_unread_reserve_is_bounded_and_ends_unverified_without_spending():
     assert terminal[0]['observed_metric']['skipped'] is True
     assert terminal[0]['observed_metric']['gold'] == 216
     assert terminal[0]['observed_metric']['reserve'] is None
-    assert not mem.get('month_sub')
+    assert not _flow(mem).get('month_sub')
 
 
 def test_known_insufficient_balance_still_skips_without_waiting():

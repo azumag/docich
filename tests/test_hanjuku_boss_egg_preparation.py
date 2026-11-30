@@ -4,6 +4,7 @@ from docich import hanjuku_chart as chart
 from docich.hanjuku_screen import Screen, parse
 from docich.hanjuku.state.regions import plan as _plan_region
 import pytest
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def order():
@@ -41,7 +42,7 @@ def test_newly_read_depletion_cancels_sortie_and_recovery_reopens_check():
     assert not policy._ready(order(), mem)
     # Existing recovery payment path clears stale counts, never invents 4.
     mem['month'] = '1-7'
-    mem['month_sub'] = {'kind': 'egg', 'gold_before': 100, 'quoted_cost': 50,
+    _flow(mem)['month_sub'] = {'kind': 'egg', 'gold_before': 100, 'quoted_cost': 50,
                         'full_selected': True, 'left_menu': True, 'key': '1-7'}
     assert policy._finish_month_sub(parse(month_canvas(50)), mem, {'key': '1-7', 'egg': 'opened'})
     assert mem['egg_uses'] == {} and policy._ready(order(), mem)

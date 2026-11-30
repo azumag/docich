@@ -570,8 +570,7 @@ def _thin_hub_mem(hub_defenders=1):
            'captured': ['タタール', 'マランマ', 'タプロベイン'],
            'lost': ['ネペンテ', 'ジャンセニア'],
            'egg_types': {}, 'egg_uses': {}, 'house_eggs': {}}
-    # No hero in the fixture: his own once-a-month hub move would take the
-    # promoted slot and mask the gather-ordering behaviour under test.
+    # No hero in the base fixture: tests that need him add どうし explicitly.
     _world(mem)['garrison'] = {
         'アルマムーン': ['アテナ', 'レモン', 'ピオーネ', 'バゲット', 'バター', 'ミュスカデ2'],
         'マランマ': ['ヘスティア', 'カイン'],
@@ -714,3 +713,40 @@ def test_a_staffed_back_castle_is_a_valid_boss_wave_source():
               and not o.get('source_probe')]
     assert any(o.get('source') == 'ネペンテ' for o in orders), orders
     assert all(o.get('source') in {'タタール', *BACK} for o in orders), orders
+
+
+def test_hub_first_move_owns_the_launch_priority_window_until_launch():
+    """#4547: a promoted hub reinforcement is not interrupted by housekeeping."""
+    from docich.hanjuku.strategy.orders import (active_sortie_launch_priority,
+                                                arm_sortie_launch_priority)
+    from docich.hanjuku.state.regions import plan as _plan_region
+    step = '11-85-7:M1'
+    order = {'step': step, 'purpose': 'move', 'hub_first': True,
+             'general': 'ミュスカデ', 'source': 'タプロベイン', 'target': 'タタール',
+             'cards': [], 'note': '増援'}
+    mem = {'chapter': 11, 'month': '85-7'}
+    _plan_region(mem)['chart_plan'] = {'orders': [order]}
+    _plan_region(mem)['orders'] = {step: 'pending'}
+    arm_sortie_launch_priority(mem, order)
+    _plan_region(mem)['active'] = step
+    assert active_sortie_launch_priority(mem) == step
+
+    _plan_region(mem)['orders'][step] = 'launched'
+    assert active_sortie_launch_priority(mem) is None
+    assert 'sortie_launch_pending' not in mem
+
+
+def test_hero_hub_move_does_not_take_the_near_reinforcement_promotion():
+    """#4547: the hero's own monthly move is separate from hub_first."""
+    from docich.hanjuku.strategy import replan
+    mem = _thin_hub_mem()
+    mem['world']['garrison']['アルマムーン'].insert(0, 'どうし')
+    orders = [o for o in replan.interim_candidates(mem).values() if isinstance(o, dict)]
+    first = orders[0]
+    assert first.get('purpose') == 'move' and first.get('target') == 'タタール', first
+    assert first.get('source') == 'タプロベイン', first
+    assert first.get('general') != 'どうし', first
+    assert first.get('hub_first') is True, first
+    assert any(o.get('hero_hub_move') is True for o in orders), orders[:4]
+    replan._note_hero_hub_move(mem)
+    assert replan._hub_reinforce_available(mem) is True

@@ -11,6 +11,7 @@ import pytest
 
 from docich import hanjuku_chart as chart
 from docich.hanjuku import month_audit as audit
+from docich.hanjuku.state.regions import flow as _flow
 
 IDENTITY = {'game': 'hanjuku-hero', 'runtime_id': 'g1-abcd1234',
             'generation': 1, 'lease_id': 'synthetic-lease'}
@@ -1270,7 +1271,7 @@ def test_boss_entry_with_eggs_and_no_summon_decision_is_recorded(runtime_dir):
 def test_boss_entry_reads_eggs_from_status_when_the_ledger_lost_them(runtime_dir):
     value = state(5, '3-4', 10)
     value['policy']['egg_uses'] = {'ブカティーニ': 4}
-    value['policy']['post_month_status_last'] = {'statuses': {
+    _flow(value['policy'])['post_month_status_last'] = {'statuses': {
         'アテナ': {'egg': 'スーパーエッグ', 'uses': 4, 'broken': False}}}
     audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
     audit.observe(runtime_dir, audit.capture(value), value, [],
@@ -1285,7 +1286,7 @@ def test_boss_entry_without_measured_eggs_is_not_recorded(runtime_dir):
     # 数えない。台帳にもステータスにも卵がない将軍も同じ。
     value = state(5, '3-4', 10)
     value['policy']['egg_uses'] = {'ブカティーニ': 4}
-    value['policy']['post_month_status_last'] = {'statuses': {
+    _flow(value['policy'])['post_month_status_last'] = {'statuses': {
         'ピスタチオ': {'egg': None, 'uses': None, 'broken': False}}}
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_boss_entry('ピスタチオ'), _boss_entry('マンゴスチン', at=1001.0)], now=1001)
@@ -1951,7 +1952,7 @@ def test_chikujou_terminal_decline_reads_live_sub_rows_tried(runtime_dir):
     home = chart.home_castle(10)
     other = next(c for c in chart.CASTLE_NAMES[10] if c != home)
     mem['shop']['chikujou'] = 'check'
-    mem['month_sub'] = {'kind': 'chikujou', 'key': '1-1',
+    _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '1-1',
                         'rows_tried': [home, other], 'presses': 4}
     audit.observe(runtime_dir, audit.capture(value), value,
                   [{'decision': 'chikujou_declined',
@@ -1965,7 +1966,7 @@ def test_chikujou_terminal_decline_still_reports_untried_candidate(runtime_dir):
     mem = value['policy']
     home = chart.home_castle(10)
     mem['shop']['chikujou'] = 'check'
-    mem['month_sub'] = {'kind': 'chikujou', 'key': '1-1',
+    _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '1-1',
                         'rows_tried': [home], 'presses': 2}
     audit.observe(runtime_dir, audit.capture(value), value,
                   [{'decision': 'chikujou_declined',
@@ -1979,7 +1980,7 @@ def test_chikujou_terminal_decline_still_reports_untried_candidate(runtime_dir):
 def test_chikujou_terminal_decline_ignores_other_month_sub(runtime_dir):
     value = _chikujou_state()
     mem = value['policy']
-    mem['month_sub'] = {'kind': 'chikujou', 'key': '1-0',
+    _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '1-0',
                         'rows_tried': [chart.home_castle(10)]}
     audit.observe(runtime_dir, audit.capture(value), value,
                   [{'decision': 'chikujou_declined',

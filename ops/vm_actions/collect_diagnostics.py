@@ -158,7 +158,7 @@ sys.path.insert(0, str(PROD_ROOT / "src"))
 from docich.runtime_backend import _pid_is_active, _process_is_zombie  # noqa: E402
 from docich.stream_identity import is_docich_runner_args as _is_docich_stream_runner  # noqa: E402
 from docich.semantic_decision.diagnostics import describe as _describe_semantic_decision  # noqa: E402
-from docich.hanjuku.state.regions import plan as _plan_region, flow as _flow_region  # noqa: E402
+from docich.hanjuku.state.regions import plan as _plan_region, owned_value, peek_owned_value  # noqa: E402
 
 import importlib.util as _importlib_util  # noqa: E402
 
@@ -8341,7 +8341,9 @@ def _project_corner_state(data):
             "hanjuku-chart-v1629-general-jump-confirmed-absence",
             "hanjuku-chart-v1632-merchant-unbought-issue-body",
             "hanjuku-chart-v1640-summon-egg-reselect",
+            "hanjuku-chart-v1659-flow-session-enums",
             "hanjuku-chart-v1648-menu-and-egg-loss-review",
+            "hanjuku-chart-v1653-recall-stage-ownership",
             "hanjuku-chart-v1651-sortie-lifecycle-enum",
             "hanjuku-chart-v1658-recall-receipt-preempt",
             "hanjuku-chart-v1646-blind-a-reviewed-decision",
@@ -8350,6 +8352,9 @@ def _project_corner_state(data):
             "hanjuku-chart-v1634-broken-egg-not-loss",
             "hanjuku-chart-v1655-camp-abandon-flow-summary",
             "hanjuku-chart-v1657-merchant-payroll-budget",
+            "hanjuku-chart-v1658-hub-first-launch-priority",
+            "hanjuku-chart-v1660-recall-stage-ownership",
+            "hanjuku-chart-v1661-recall-receipt-preempt",
             "hanjuku-chart-v1647-egg-unavailable-menu-proof",
             "hanjuku-chart-v1633-empty-card-select-zero-stock",
             "hanjuku-chart-v1645-chikujou-sortie-deferred",
@@ -13901,7 +13906,7 @@ def _hanjuku_refill_roster(mem, same_identity, chapter, month):
                         (not surveyed or len(n) <= 32 and '\ufffd' not in n) for n in names)
                 and len(set(names)) == len(names))
 
-    house = _flow_region(mem).get('house')
+    house = peek_owned_value(mem, 'house')
     if house is not None and not isinstance(house, dict):
         return None
     survey, house = mem.get('roster_survey'), house or {}
@@ -14567,7 +14572,7 @@ def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
         'boss_victories': {'count': len(victories), 'sites': won_sites[:8]},
         'boss_cell': _compact_boss_cell(mem.get('boss_cell'), mem.get('tick')),
         'boss_probes': _compact_boss_probes(mem.get('boss_step_probe')),
-        'post_month': _compact_post_month(mem.get('post_month_status_last')),
+        'post_month': _compact_post_month(owned_value(mem, 'post_month_status_last')),
         'cursor': ([item for item in cursor[:2] if type(item) is int]
                    if isinstance(cursor, (list, tuple)) and len(cursor) == 2 else None),
         'uncertain': mem.get('uncertain') is True,
