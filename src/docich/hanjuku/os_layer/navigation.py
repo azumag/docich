@@ -9,7 +9,7 @@ from __future__ import annotations
 from .screen import Screen, castle_roofs
 from ... import hanjuku_chart as chart
 from ..decision_log import _record, _tally
-from .commands import pad
+from .commands import FPS, pad
 from .readers import UNDER_CURSOR_PX, _cursor, world_cursor, world_flags
 from .world import _apply_world_flags, _hero_castle, update_world
 from ..state.regions import flow as _flow, plan as _plan_region
@@ -84,6 +84,28 @@ def _search_goal(mem):
     ring = (leg - 1) // 4 % SEARCH_RINGS + 1
     ux, uy = ((0, -1), (1, 0), (0, 1), (-1, 0))[(leg - 1) % 4]
     return (cx + ux * ring * SEARCH_RING_PX, cy + uy * ring * SEARCH_RING_PX)
+
+
+
+def _diag_actions(x_btn, fx, y_btn, fy):
+    """Pad actions for a two-axis move: one simultaneous diagonal press for the
+    shared frames, then the residual single-axis press.
+
+    A serial ``[pad(x), pad(y)]`` costs the sum of both holds; the RetroArch
+    adapter accepts combined buttons, so the overlap is pressed once. The
+    per-axis frame totals are identical either way, so cursor integration
+    (``nav_last``/``expected`` and the Y-jump damping) needs no change.
+    """
+    diag = min(fx, fy)
+    actions = []
+    if fx and fy:
+        actions.append({'type': 'pad', 'buttons': [x_btn, y_btn],
+                        'hold_ms': max(16, round(diag * 1000 / FPS))})
+    if fx > diag:
+        actions.append(pad(x_btn, fx - diag))
+    if fy > diag:
+        actions.append(pad(y_btn, fy - diag))
+    return actions
 
 
 def nav_step(screen: Screen, mem, frame, goal, goal_name=None, step=None):
@@ -193,12 +215,17 @@ def nav_step(screen: Screen, mem, frame, goal, goal_name=None, step=None):
         mem.pop('unverified', None)
         mem['uncertain'] = False
         return 'arrived'
-    actions, expected = [], [0, 0]
+    axis_moves = []
+    expected = [0, 0]
     for axis, d, neg, pos in ((0, dx, 'left', 'right'), (1, dy, 'up', 'down')):
         if abs(d) > ARRIVE_PX:
             frames = min(abs(d), MAX_HOLD_FRAMES)
-            actions.append(pad(pos if d > 0 else neg, frames))
+            axis_moves.append((pos if d > 0 else neg, frames))
             expected[axis] = frames if d > 0 else -frames
+        else:
+            axis_moves.append((None, 0))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    actions = _diag_actions(x_btn, fx, y_btn, fy)
     mem['nav_last'] = {'screen': list(s), 'expected': expected, 'search': search,
                        'tick': int(mem.get('tick') or 0), 'kind': screen.kind}
     mem['nav_pressed'] = bool(actions)
@@ -890,12 +917,16 @@ def _y_jump_step(mem, frame):
     jump['moves'] += 1
     jump['last_delta'] = [dx, dy]
     issued_frames = [0, 0]
-    actions = []
+    axis_moves = []
     for i, (d, neg, pos) in enumerate(((dx, 'left', 'right'), (dy, 'up', 'down'))):
         if not axis_done[i]:
             frames = max(1, round(_jump_hold_frames(d) * scales[i]))
             issued_frames[i] = frames
-            actions.append(pad(pos if d > 0 else neg, frames))
+            axis_moves.append((pos if d > 0 else neg, frames))
+        else:
+            axis_moves.append((None, 0))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    actions = _diag_actions(x_btn, fx, y_btn, fy)
     jump['last_frames'] = issued_frames
     if actions:
         mem['_nav_hold_feedback'] = {'kind': 'world_map', 'actions': actions}
@@ -913,8 +944,10 @@ def _jump_hold_frames(delta):
     the castle; the far approach keeps the fast scale.
     """
     size = abs(delta)
-    if size <= 32:
+    if size <= 12:
         return max(1, min(20, round(size)))
+    if size <= 32:
+        return min(48, max(1, round(size * 1.6)))
     return min(56, max(1, round(size * 2)))
 
 
@@ -938,18 +971,22 @@ def _short_roof_actions(cursor, roof, kind='map'):
                 or any(type(n) is not int or not 0 <= n < bound
                        for n, bound in zip(point, (256, 224)))):
             return None
-    actions = []
+    axis_moves = []
     for d, neg, pos in ((roof[0] - cursor[0], 'left', 'right'),
                         (roof[1] - cursor[1], 'up', 'down')):
         if abs(d) > ALIGN_RADIUS:
             return None
         if abs(d) > ALIGN_TOL:
-            action = pad(pos if d > 0 else neg,
-                         (abs(d) + pixels_per_frame - 1) // pixels_per_frame)
-            if action['hold_ms'] > 250:
-                return None
-            actions.append(action)
-    return actions or None
+            axis_moves.append((pos if d > 0 else neg,
+                               (abs(d) + pixels_per_frame - 1) // pixels_per_frame))
+        else:
+            axis_moves.append((None, 0))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    # The 250 ms bound is per axis: the diagonal press covers the shared
+    # frames once, so the axis with more frames still decides the budget.
+    if max(fx, fy) * 1000 / FPS > 250:
+        return None
+    return _diag_actions(x_btn, fx, y_btn, fy) or None
 
 
 def map_cursor_feedback(state, actions):
@@ -986,8 +1023,18 @@ def nav_hold_feedback(state, actions):
             or reading['kind'] != state.get('screen_kind')
             or reading.get('actions') != actions):
         return False
+    def buttons_ok(buttons):
+        if not isinstance(buttons, list):
+            return False
+        if buttons in (['left'], ['right'], ['up'], ['down']):
+            return True
+        # One simultaneous diagonal press: exactly one horizontal and one
+        # vertical button, in either order.
+        return (len(buttons) == 2 and len(set(buttons)) == 2
+                and len([b for b in buttons if b in ('left', 'right')]) == 1
+                and len([b for b in buttons if b in ('up', 'down')]) == 1)
     return all(isinstance(a, dict) and a.get('type') == 'pad'
-               and a.get('buttons') in (['left'], ['right'], ['up'], ['down'])
+               and buttons_ok(a.get('buttons'))
                and type(a.get('hold_ms')) is int
                for a in actions)
 
@@ -1063,11 +1110,15 @@ def _align_on_roof(screen, mem, frame, kinds, key):
     # A normal map cursor uses nav_step's 1 px/frame model below 30 frames;
     # halving that hold needlessly splits one correction over two observations.
     pixels_per_frame = 1 if screen.kind == 'map' and screen.cursor and not screen.marker else 2
-    actions = []
+    axis_moves = []
     for d, neg, pos in ((dx, 'left', 'right'), (dy, 'up', 'down')):
         if abs(d) > ALIGN_TOL:
             frames = (abs(d) + pixels_per_frame - 1) // pixels_per_frame
-            actions.append(pad(pos if d > 0 else neg, min(max(1, frames), MAX_HOLD_FRAMES)))
+            axis_moves.append((pos if d > 0 else neg, min(max(1, frames), MAX_HOLD_FRAMES)))
+        else:
+            axis_moves.append((None, 0))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    actions = _diag_actions(x_btn, fx, y_btn, fy)
     measured_cursor = ((screen.kind == 'map' and screen.cursor and not screen.marker)
                        or (screen.kind == 'map_target' and screen.marker and not screen.cursor))
     feedback_owner = (roof['kind'] == 'own'

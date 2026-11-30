@@ -2541,10 +2541,12 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
     if not isinstance(sub, dict):
         return None                  # abandoned for this month (MONTH_SUB_ABANDON_BACKS)
     if boss_dispatch:
+        # Only the ledger read is guarded: a missing/odd region shape must not
+        # hide a programming error in the month flow itself.
         try:
             from docich.hanjuku.flows import map as _map_flow
             launches = int((_map_flow._month_sorties(mem).get('launches') or 0))
-        except Exception:
+        except (AttributeError, TypeError, ValueError):
             launches = 0
         if launches == 0:
             _flow(mem).pop('month_sub', None)
