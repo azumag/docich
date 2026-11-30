@@ -8355,6 +8355,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1660-recall-stage-ownership",
             "hanjuku-chart-v1671-cursor-diagonal-feedback",
             "hanjuku-chart-v1680-stall-battle-counts",
+            "hanjuku-chart-v1683-chikujou-scan-evidence",
             "hanjuku-chart-v1681-chikujou-frames",
             "hanjuku-chart-v1682-chapter8-relay-staging",
             "hanjuku-chart-v1679-stall-months-advanced",
