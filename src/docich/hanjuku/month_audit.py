@@ -2713,8 +2713,44 @@ def _chikujou_terminal_diagnostic(rows, month):
             'castle': _bounded_text(metric.get('castle'), 48),
             'text': _bounded_text(metric.get('text'), 120),
             'stage': _bounded_text(metric.get('stage'), 32),
+            'seen': [_bounded_text(item, 48) for item in (metric.get('seen') or [])
+                     if isinstance(item, str)][:16],
+            'missing': [_bounded_text(item, 48) for item in (metric.get('missing') or [])
+                        if isinstance(item, str)][:8],
+            'selected': _bounded_text(metric.get('selected'), 48),
+            'direction': _bounded_text(metric.get('direction'), 8),
+            'mode': _bounded_text(metric.get('mode'), 12),
+            'action': _bounded_text(metric.get('action'), 8),
+            'input_episodes': (metric.get('input_episodes')
+                               if type(metric.get('input_episodes')) is int else None),
             'screen_kind': _bounded_text(metric.get('screen_kind'), 32),
         }
+        # docich#5993: the last scroll frames explain why the candidate row
+        # never matched (window position vs label recognition). Keep a bounded
+        # trace of the scroll metrics that immediately precede the hold.
+        trace = []
+        for item in reversed(rows):
+            if len(trace) >= 8:
+                break
+            if not isinstance(item, dict) or item.get('decision') != 'chikujou_scroll':
+                continue
+            if month is not None and item.get('month') not in (None, month):
+                continue
+            scroll_metric = item.get('observed_metric')
+            if not isinstance(scroll_metric, dict):
+                continue
+            visible = scroll_metric.get('visible')
+            trace.append({
+                'visible': [_bounded_text(entry, 48) for entry in (visible or [])
+                            if isinstance(entry, str)][:4],
+                'selected': _bounded_text(scroll_metric.get('selected'), 48),
+                'direction': _bounded_text(scroll_metric.get('direction'), 8),
+                'action': _bounded_text(scroll_metric.get('action'), 8),
+                'scrolls': (scroll_metric.get('scrolls')
+                            if type(scroll_metric.get('scrolls')) is int else None),
+            })
+        if trace:
+            diagnostic['scroll_trace'] = list(reversed(trace))
         return {key: value for key, value in diagnostic.items()
                 if value is not None and value != []}
     return None
