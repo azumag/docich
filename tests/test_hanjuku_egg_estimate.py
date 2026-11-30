@@ -12,6 +12,7 @@ import pytest
 from docich import hanjuku_policy as policy
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas, month_canvas
+from docich.hanjuku.state.regions import flow as _flow
 
 
 @pytest.fixture(autouse=True)
@@ -47,7 +48,7 @@ def test_recheck_only_month_gates_on_zero_and_still_opens_the_check():
     assert shop['egg'] == 'pending' and shop['egg_cost'] == 0 and shop['reserve'] == 50
     screen = parse(month_canvas(55, on='たまごのかいふく'))
     assert policy._month_extra(screen, mem, shop) == [policy.pad('a')]
-    assert mem['month_sub']['kind'] == 'egg'
+    assert _flow(mem)['month_sub']['kind'] == 'egg'
 
 
 def test_recheck_only_check_opens_even_with_little_cash_no_wage_hold():
@@ -86,7 +87,7 @@ def test_quote_spends_current_gold_without_a_wage_reserve(gold, quote, expected)
     mem = {'month_sub': {'kind': 'egg', 'gold_before': gold, 'presses': 0,
                          'full_selected': True}}
     assert policy.month_sub_step(parse(c.frame()), mem) == [policy.pad(expected)]
-    assert mem['month_sub'].get('stage') == ('recovering' if expected == 'a' else None)
+    assert _flow(mem)['month_sub'].get('stage') == ('recovering' if expected == 'a' else None)
 
 
 def test_optional_building_still_yields_to_the_unread_worst_case():

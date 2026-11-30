@@ -9,6 +9,7 @@ from docich.hanjuku.strategy.goals import GOAL_LIMIT, STARVE_ATTEMPTS
 # The production default pauses repair goals (EGG_REPAIR_DISABLED); these
 # tests exercise the repair machinery, so they opt back in.
 import pytest as _pytest
+from docich.hanjuku.state.regions import flow as _flow
 
 
 @_pytest.fixture(autouse=True)
@@ -127,7 +128,7 @@ def test_interrupted_unpaid_egg_sub_requeues_for_the_month():
     goals.refresh(m)
     assert month.month_sub_step(Screen([], None, '', kind='battle'), m) is None
     assert m['shop']['egg'] == 'pending'          # retryable this month
-    assert 'month_sub' not in m
+    assert 'month_sub' not in _flow(m)
     assert records(m, 'month_sub_requeued') and records(m, 'month_sub_lost')
     goal = goals._find(m, 'egg_recover')
     assert goal['attempts'] == 1 and goal['outcome'] == 'interrupted'

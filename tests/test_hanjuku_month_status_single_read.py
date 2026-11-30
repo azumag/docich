@@ -7,6 +7,7 @@ stayed unknown and a second visit was opened in the same month.
 """
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import hanjuku_policy as p
@@ -151,7 +152,7 @@ def test_settled_egg_deferral_releases_the_held_castle():
     assert shop['recruit'] == 'deferred_egg'
     assert 'cards_held' not in shop
     assert shop['chikujou'] == 'opened'
-    assert mem['month_sub']['kind'] == 'chikujou'
+    assert _flow(mem)['month_sub']['kind'] == 'chikujou'
     assert actions == [p.pad('a')]
     decisions = [r.get('decision') for r in mem['_records']]
     assert 'month_cards_held_for_recruit' in decisions

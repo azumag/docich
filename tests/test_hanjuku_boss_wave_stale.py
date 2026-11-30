@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import boss_pursuit as bp
 from docich.hanjuku.flows import recall
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def map_screen():
@@ -63,7 +64,7 @@ def test_a_fresh_wave_still_starts_a_pursuit(monkeypatch):
     arm(monkeypatch)
     mem = memory(launched=10000 - 500)
     assert bp.step(map_screen(), mem, None) == []
-    assert mem['boss_pursuit']['general'] == 'ミント'
+    assert _flow(mem)['boss_pursuit']['general'] == 'ミント'
     assert 'boss_wave_stale_noted' not in mem
 
 

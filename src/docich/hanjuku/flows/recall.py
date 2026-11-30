@@ -180,7 +180,7 @@ def _whitehouse_camp(mem, screen, state, frame):
     if not _whitehouse_open(mem):
         return False
     gen = state.get('general')
-    statuses = (mem.get('post_month_status') or {}).get('statuses') or {}
+    statuses = (_flow(mem).get('post_month_status') or {}).get('statuses') or {}
     info = statuses.get(gen) if isinstance(gen, str) and isinstance(statuses, dict) else None
     if isinstance(info, dict):
         hp, mhp = info.get('hp'), info.get('max_hp')

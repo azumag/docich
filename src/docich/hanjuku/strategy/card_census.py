@@ -30,7 +30,7 @@ X→「きりふだ」一覧を末尾まで読む予約を置く (owner 2026-11-
 
 予約の中身::
 
-    mem['card_census_due'] = {
+    _flow(mem)['card_census_due'] = {
         'reason': 最後に予約した理由,
         'reasons': [...],           # 予約の履歴 (重複しない)
         'month': '9-50' | None,     # 最初に予約した月 (overdue の基準)
@@ -39,10 +39,12 @@ X→「きりふだ」一覧を末尾まで読む予約を置く (owner 2026-11-
     }
 
 完了 (全量の読みが成功) したら ``flows.card_census`` が ``clear`` する。
-中止した月は ``mem['card_census_abort']``、章で2回続けて中止したら
-``mem['card_census_disabled']`` が止める。
+中止した月は ``_flow(mem)['card_census_abort']``、章で2回続けて中止したら
+``_flow(mem)['card_census_disabled']`` が止める。
 """
 from __future__ import annotations
+
+from ..state.regions import flow as _flow
 
 from ..decision_log import _record
 
@@ -75,12 +77,12 @@ def note_ledger_version(mem):
     """
     if mem.get('card_ledger_v') == CARD_LEDGER_VERSION:
         return False
-    disabled = isinstance(mem.get('card_census_disabled'), dict)
+    disabled = isinstance(_flow(mem).get('card_census_disabled'), dict)
     if not isinstance(mem.get('card_stock'), dict) and not disabled:
         return False
     # #4988 v3: undo the pre-list strike and the chapter disable exactly once.
-    mem.pop('card_census_disabled', None)
-    mem.pop('card_census_abort_prev', None)
+    _flow(mem).pop('card_census_disabled', None)
+    _flow(mem).pop('card_census_abort_prev', None)
     mem['card_ledger_v'] = CARD_LEDGER_VERSION
     book(mem, 'ledger_migration')
     return True
@@ -101,7 +103,7 @@ def month_index(month):
 
 def due(mem):
     """The pending reservation dict, or None."""
-    value = mem.get('card_census_due')
+    value = _flow(mem).get('card_census_due')
     return value if isinstance(value, dict) else None
 
 
@@ -122,7 +124,7 @@ def book(mem, reason, *, month=None, tick=None):
         current = {'reason': reason, 'reasons': [reason], 'month': month,
                    'tick': tick if type(tick) is int else mem.get('tick'),
                    'wait_key': None}
-        mem['card_census_due'] = current
+        _flow(mem)['card_census_due'] = current
         return current
     current['reason'] = reason
     reasons = current.get('reasons')
@@ -138,7 +140,7 @@ def book(mem, reason, *, month=None, tick=None):
 
 
 def _chapter_disabled(mem):
-    value = mem.get('card_census_disabled')
+    value = _flow(mem).get('card_census_disabled')
     return isinstance(value, dict) and value.get('chapter') == mem.get('chapter')
 
 
@@ -157,13 +159,13 @@ def demand(mem, reason='unknown_priority_stock'):
     """
     if not isinstance(reason, str) or not reason:
         return None
-    disabled = mem.get('card_census_disabled')
+    disabled = _flow(mem).get('card_census_disabled')
     if _chapter_disabled(mem):
         month = mem.get('month')
-        if mem.get('card_census_rearm') != month:
-            mem.pop('card_census_disabled', None)
-            mem.pop('card_census_abort_prev', None)
-            mem['card_census_rearm'] = month
+        if _flow(mem).get('card_census_rearm') != month:
+            _flow(mem).pop('card_census_disabled', None)
+            _flow(mem).pop('card_census_abort_prev', None)
+            _flow(mem)['card_census_rearm'] = month
             _record(mem, 'card_census_rearmed', observed_metric={
                 'reason': reason, 'month': month, 'disabled': dict(disabled)},
                 reason='未観測の優先札が残るため、章で無効になったきりふだ全量読みを同じ月に一度だけ再武装する')
@@ -172,7 +174,7 @@ def demand(mem, reason='unknown_priority_stock'):
 
 def clear(mem):
     """The full read succeeded (or the reservation was withdrawn)."""
-    mem.pop('card_census_due', None)
+    _flow(mem).pop('card_census_due', None)
 
 
 def forget_ledger(mem):
@@ -184,5 +186,5 @@ def forget_ledger(mem):
     """
     mem.pop('card_stock', None)
     mem.pop('card_bought_unseen', None)
-    mem.pop('card_census', None)
+    _flow(mem).pop('card_census', None)
     return True

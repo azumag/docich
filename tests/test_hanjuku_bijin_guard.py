@@ -1,6 +1,7 @@
 """美女イベント: 1000G以上なら家、それ以外・読取不明は断る。"""
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import json
@@ -264,7 +265,7 @@ def test_a_new_monthly_owner_clears_a_previous_bijin_hold():
     actions, state = decide_bijin(bijin_pixels(hand=False))
     assert actions == []
     mem = state['policy']
-    mem['month_sub'] = {'kind': 'recruit'}
+    _flow(mem)['month_sub'] = {'kind': 'recruit'}
     assert policy.bijin_guard_step(parse(bijin_pixels(hand=False)), mem, phase='dialogue') is None
     assert 'bijin_guard' not in mem
 

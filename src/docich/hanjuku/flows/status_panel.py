@@ -29,6 +29,7 @@ from __future__ import annotations
 # camp_recheck.py reads the named status card in these two stages
 # (flow['recall'].stage; ``_owner_shape`` also validates the camp identity).
 CAMP_RECHECK_STATUS_STAGES = frozenset({'recheck_read', 'recheck_close'})
+from ..state.regions import flow as _flow
 
 
 def status_panel_owner_active(mem, screen):
@@ -45,7 +46,7 @@ def status_panel_owner_active(mem, screen):
     # reachable from flows.battle_menus during a battle decision.
     from . import house, post_month_status
 
-    state = mem.get('post_month_status')
+    state = _flow(mem).get('post_month_status')
     if isinstance(state, dict) and state.get('stage') == 'status':
         # The same scope/identity check that makes post_month_status.step drop
         # a stale or foreign scan.  A leftover state must not suppress the B.
@@ -84,7 +85,7 @@ def status_panel_owner_active(mem, screen):
                 and visible_general == target):
             return True
 
-    probe = mem.get('arrival_status_probe')
+    probe = _flow(mem).get('arrival_status_probe')
     if isinstance(probe, dict):
         # Ask the flow itself whether step() would read this frame.  The
         # probe's phase alone is not enough: step() defers to a foreground
@@ -95,7 +96,6 @@ def status_panel_owner_active(mem, screen):
         if arrival_status.reads_status_panel(mem, screen):
             return True
 
-    from ..state.regions import flow as _flow
     recall_state = _flow(mem).get('recall') or {}
     if (isinstance(recall_state, dict)
             and recall_state.get('stage') in CAMP_RECHECK_STATUS_STAGES):
@@ -105,7 +105,7 @@ def status_panel_owner_active(mem, screen):
         if camp_recheck._owner_shape(mem, recall_state):
             return True
 
-    probe = mem.get('boss_pursuit')
+    probe = _flow(mem).get('boss_pursuit')
     if (isinstance(probe, dict) and mem.get('chapter') == 9
             and probe.get('fort_stage') == 'status'):
         # The 砦's status card: A here opens the destination picker, so the
