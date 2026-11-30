@@ -1796,6 +1796,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1681-chikujou-frames",
                 "hanjuku-chart-v1682-chapter8-relay-staging",
                 "hanjuku-chart-v1685-menu-lag-speedup",
+                "hanjuku-chart-v1687-card-census-unblock",
                 "hanjuku-chart-v1679-stall-months-advanced",
                 "hanjuku-chart-v1678-stall-window-progress",
                 "hanjuku-chart-v1677-battle-start-hp-unread",

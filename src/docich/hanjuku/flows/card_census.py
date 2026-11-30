@@ -32,7 +32,7 @@ from ..state.session_phases import (CardCensusAwait, CardCensusMode, CardCensusS
 import time
 
 from ..decision_log import _record
-from ..os_layer.commands import menu_to, pad
+from ..os_layer.commands import menu_move, move_actions, pad
 from ..os_layer.readers import _measured_field_card_list
 from ..strategy import card_census as booking
 from ..strategy.kit import CARD_IDS, observe_full_card_inventory
@@ -54,13 +54,18 @@ FOREGROUND_KINDS = frozenset({'map', 'main_menu', 'field_card_list'})
 # 「ほかの手順が今まさに進んでいる」印。値が真なら、その観測では読まない。
 # 章スコープの残骸 (card_scroll など) は手順終了時に消えるものだけで、
 # 予約済みでも読みを永久に止めるキーは入れない。
+# 'active' は出撃計画の待機印 (PLAN 領域・章寿命) で、実操作中を意味しない:
+# 残すと計画のある章では永久に読めず card_census_overdue になる。実際に
+# 飛び立つ出撃は sortie_attempt/departure_request/launch_probe が別途立つ。
+# recall_skip / sortie_retry_guard もクールダウンのガードであって進行中の
+# 手順ではないので、同じ理由で永久ブロックの対象から外す。
 BUSY_KEYS = (
-    'active', 'sortie_attempt', 'departure_request', 'launch_probe', 'departure_miss',
-    'recall', 'recall_verification', 'recall_skip', 'battle',
+    'sortie_attempt', 'departure_request', 'launch_probe', 'departure_miss',
+    'recall', 'recall_verification', 'battle',
     'month_sub', 'month_exit', 'post_month_status', 'house', 'map_registration',
     'general_jump', 'castle_jump', 'y_jump', 'card_scroll', 'boss_pursuit',
     'boss_stock_restart', 'boss_stock_cancelled', 'egg_recovery', 'arrival_status_probe',
-    'camp_hp_probe', 'sortie_retry_guard',
+    'camp_hp_probe',
 )
 
 
@@ -254,14 +259,14 @@ def _menu_step(screen, mem, state):
         # X draws the hand ~34 frames later; pressing before it settles is a
         # measured no-op and would cost an observation per press.
         return []
-    move = menu_to(screen, 'きりふだ')
+    move = menu_move(screen, 'きりふだ')
     if move == 'here':
         state['stage'] = CardCensusStage.OPEN_LIST
         return [pad('a')]
     state['menu'] = int(state.get('menu') or 0) + 1
     if state['menu'] > MENU_PRESS_LIMIT:
         return _abort(mem, state, 'menu_unreachable')
-    return [move] if move else []
+    return move_actions(move) if move else []
 
 
 def _overlap(rows, page):

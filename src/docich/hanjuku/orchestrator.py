@@ -2495,6 +2495,12 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             and strategy_orders.active_sortie_floor_dispatch(mem)):
         actions = map_flow.map_step(screen, mem, frame)
     if actions is None:
+        # S3: the month's menu work is over and the floor dispatch yielded --
+        # this is the fixed frame for the full inventory read. It runs before
+        # boss pursuit / map registration / house so a due census completes
+        # inside the month instead of starving behind them.
+        actions = card_census_flow.start_step(screen, mem, frame)
+    if actions is None:
         from .flows import boss_pursuit
         actions = boss_pursuit.step(screen, mem, frame)
     if actions is None:
@@ -2502,10 +2508,6 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         actions = map_registration.step(screen, mem, frame)
     if actions is None and not concert_house_event:
         actions = hanjuku_house.step(screen, mem, frame)
-    if actions is None:
-        # S3: every owner declined, the map is free and the month's actions
-        # are over -- this is the fixed frame for the full inventory read.
-        actions = card_census_flow.start_step(screen, mem, frame)
     if actions is not None:
         pass
     elif phase=='name' and kind!='name_entry':

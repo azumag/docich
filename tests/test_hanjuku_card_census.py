@@ -15,7 +15,7 @@ from docich.hanjuku import orchestrator as O
 from docich.hanjuku.flows import card_census as census_flow
 from docich.hanjuku.flows.shop import _holding_limit_step
 from docich.hanjuku.os_layer import screen as screen_module
-from docich.hanjuku.os_layer.commands import pad
+from docich.hanjuku.os_layer.commands import MENU_NAV_RELEASE_MS, pad
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.pixels import Frame, read_png
 from docich.hanjuku.os_layer.readers import _measured_field_card_list
@@ -360,6 +360,48 @@ def test_an_exit_or_a_month_sub_still_blocks_the_read():
     assert census_flow.start_step(map_screen(), mem) == [pad('x')]
 
 
+def test_a_waiting_plan_and_cooldown_guards_do_not_block_the_read():
+    """'active' is the sortie plan's idle marker (PLAN, chapter lifetime) and
+    recall_skip / sortie_retry_guard are cooldown guards, not in-flight
+    procedures: none of them may starve the census into card_census_overdue."""
+    from docich.hanjuku.state.regions import plan as plan_region
+    mem = {'chapter': 9, 'month': '9-1', 'tick': 100,
+           'shop': {'key': '9-1', 'closed': True}}
+    booking.book(mem, 'ledger_migration', month='9-1')
+    plan_region(mem)['active'] = '9-B1'
+    _flow(mem)['recall_skip'] = {'general': 'アルテミス'}
+    mem['sortie_retry_guard'] = {'9-B1': 1}
+    assert census_flow.start_step(map_screen(), mem) == [pad('x')]
+    assert _flow(mem)['card_census']['stage'] == 'menu'
+
+
+def test_a_real_in_flight_sortie_still_blocks_the_read():
+    mem = {'chapter': 9, 'month': '9-1', 'tick': 100,
+           'shop': {'key': '9-1', 'closed': True}}
+    booking.book(mem, 'ledger_migration', month='9-1')
+    _flow(mem)['sortie_attempt'] = {'general': 'アルテミス'}
+    assert census_flow.start_step(map_screen(), mem) is None
+    _flow(mem).pop('sortie_attempt')
+    assert census_flow.start_step(map_screen(), mem) == [pad('x')]
+
+
+def test_the_due_census_runs_before_boss_pursuit_registration_and_house(monkeypatch):
+    """S3 ordering: on the post-month map the census starts before the later
+    owners, so a due read is not starved behind boss pursuit / house."""
+    import docich.hanjuku.flows.boss_pursuit as boss_pursuit
+    import docich.hanjuku.flows.map_registration as map_registration
+    import docich.hanjuku.flows.house as hanjuku_house
+    calls = []
+    for module in (boss_pursuit, map_registration, hanjuku_house):
+        monkeypatch.setattr(module, 'step',
+                            lambda *a, **k: calls.append(module.__name__) or [pad('b')])
+    mem = fields()
+    actions, out = decided(monkeypatch, map_screen(), mem)
+    assert actions == [pad('x')]
+    assert calls == []
+    assert _flow(out['policy'])['card_census']['stage'] == 'menu'
+
+
 def test_two_consecutive_aborts_disable_the_chapter():
     mem = {'chapter': 9, 'month': '9-2', 'tick': 100,
            'shop': {'key': '9-1', 'closed': True},
@@ -597,7 +639,10 @@ def test_the_census_menu_owns_the_generals_help_line(monkeypatch):
     policy = census_started(monkeypatch)
     screen = menu_screen(selected='しょうぐん', extra=GENERALS_HELP)
     actions, out = decided(monkeypatch, screen, policy)
-    assert actions == [pad('down')]
+    # しょうぐん -> きりふだ is two rows: menu_move batches the walk into one
+    # observation instead of one press per poll.
+    assert actions == [pad('down'), {'type': 'wait', 'ms': MENU_NAV_RELEASE_MS},
+                       pad('down')]
     assert not any(r.get('decision') == 'close_panel' for r in out['_records'])
     assert _flow(out['policy'])['card_census']['menu'] == 1
 
