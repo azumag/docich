@@ -414,6 +414,13 @@ def _card_battle_reading(screen, cur, mem=None):
     cur['egg_battle'] = False
     if mem is not None:
         mem['egg_battle'] = False
+    prev_ally = cur.get('ally_hp')
+    if type(prev_ally) is int and prev_ally > b.ally_hp:
+        drop = prev_ally - b.ally_hp
+        cur['last_ally_hp_drop'] = drop
+        cur['max_ally_hp_drop'] = max(int(cur.get('max_ally_hp_drop') or 0), drop)
+    else:
+        cur['last_ally_hp_drop'] = 0
     cur['enemy_hp'], cur['ally_hp'] = b.enemy_hp, b.ally_hp
     if mem is not None:
         _remember_general_for_summon(mem, cur, b.ally, b.ally_hp)

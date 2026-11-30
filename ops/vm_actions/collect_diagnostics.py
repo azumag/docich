@@ -8353,6 +8353,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1657-merchant-payroll-budget",
             "hanjuku-chart-v1658-hub-first-launch-priority",
             "hanjuku-chart-v1660-recall-stage-ownership",
+            "hanjuku-chart-v1669-burst-pinch-resend",
             "hanjuku-chart-v1662-camp-receipt-loss",
             "hanjuku-chart-v1661-corridor-cardless-wave",
             "hanjuku-chart-v1663-egg-loss-card-signature",

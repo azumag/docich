@@ -383,7 +383,8 @@ def kana_cell(ch):
 def _human_menu_open(cur, owner, mem=None):
     if (not cur.get('egg_battle')
             and all(type(cur.get(k)) is int and cur[k] > 0 for k in ('ally_hp', 'enemy_hp'))):
-        cur['command_open_pending'] = {'owner': owner, 'waits': 0}
+        cur['command_open_pending'] = {'owner': owner, 'waits': 0,
+                                       'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}
         if mem is not None:
             _record(mem, 'battle_command_open_requested',
                     ally=cur.get('ally'), enemy=cur.get('enemy'),

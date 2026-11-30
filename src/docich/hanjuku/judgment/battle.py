@@ -1823,6 +1823,16 @@ def _survival_needed(cur):
     if _critical_survival_needed(cur):
         cur['survival_needed_observed'] = True
         return True  # current danger is known; historical HP is not required
+    # Burst damage: a single observation chopped a large slice off the ally.
+    # At that pace the next one or two reads are lethal, so the rescue opens
+    # before the static ratios/HP floor are reached (owner 2026-11-30: 卵や
+    # 切り札を使わずに押し切られて負ける).  One-hit-lethal and hp1 resource
+    # holds keep their no-waste protection.
+    drop = cur.get('last_ally_hp_drop')
+    if (type(drop) is int and drop >= 6 and hp <= drop * 2
+            and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
+        cur['survival_needed_observed'] = True
+        return True
     if type(start) is not int or start <= 0:
         return False
     # Far behind the enemy from the start: the old 40%-of-start rule fired
@@ -3088,8 +3098,22 @@ def _command_open_wait(mem, cur):
     # A complete HP panel can survive while the command box slides in.
     # Repeated B there can close the menu just requested. Current HP is still
     # read before this short wait, and the old opening budgets are retained.
+    # B was dropped if the melee kept moving while no menu appeared: the
+    # panel HP fell after the open was requested. Release the hold at once so
+    # the same frame can resend B instead of waiting out COMMAND_OPEN_WAITS.
+    issue_hp = pending.get('ally_hp')
+    hp_now = cur.get('ally_hp')
+    if (type(issue_hp) is int and type(hp_now) is int and hp_now < issue_hp):
+        cur.pop('command_open_pending', None)
+        return None
     pending['waits'] = pending.get('waits', 0) + 1
-    if pending['waits'] > COMMAND_OPEN_WAITS:
+    limit = COMMAND_OPEN_WAITS
+    drop = cur.get('last_ally_hp_drop')
+    if (_critical_survival_needed(cur)
+            or (type(drop) is int and type(hp_now) is int
+                and drop >= 6 and hp_now <= drop * 2)):
+        limit = 1
+    if pending['waits'] > limit:
         cur.pop('command_open_pending', None)
         return None
     _record(mem, 'battle_command_open_wait', **_battle_labels(cur),
