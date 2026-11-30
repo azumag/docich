@@ -40,6 +40,45 @@ jobs:
         # because only src/ and tests/ were checked (#4741).
         run: python3 -m compileall -q src tests ops
 
+  workflow-lint:
+    # #5997 merged a vm-operations.yml whose `if:` expression had one paren
+    # too many: the file was valid YAML, so nothing caught it, and the push
+    # deploy on main stalled until #6002. yaml.safe_load-style checks cannot
+    # see expression errors, so this job runs actionlint — which validates
+    # workflow syntax and `${{ }}` expressions — over every file in
+    # .github/workflows, not only the changed ones: includes and reusable
+    # workflow references break across files.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Install actionlint
+        env:
+          ACTIONLINT_VERSION: '1.7.12'
+          # sha256 of actionlint_1.7.12_linux_amd64.tar.gz, from the release's
+          # checksums.txt on github.com/rhysd/actionlint.
+          ACTIONLINT_SHA256: '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8'
+        run: |
+          set -euo pipefail
+          curl -fsSL -o /tmp/actionlint.tar.gz \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          echo "${ACTIONLINT_SHA256} /tmp/actionlint.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+      - name: Lint every workflow file
+        # actionlint auto-detects shellcheck on PATH and would then lint every
+        # run: block; the hosted image ships shellcheck, and this repository's
+        # ~80 workflows predate that gate, so shell findings would fail every
+        # pull request for reasons unrelated to workflow syntax. This job
+        # checks workflow structure and expressions only.
+        run: |
+          set -euo pipefail
+          install -m 755 /tmp/actionlint "$RUNNER_TEMP/actionlint"
+          shopt -s nullglob
+          files=(.github/workflows/*.yml .github/workflows/*.yaml)
+          PATH="$RUNNER_TEMP" "$RUNNER_TEMP/actionlint" -oneline "${files[@]}"
+
   test-scope:
     # Most pull requests change only Hanjuku. .github/scripts/ci_test_scope.py
     # gives those the Hanjuku suite and everything else the full suite.
@@ -206,7 +245,7 @@ jobs:
     # The one check main's ruleset requires. The test job has two names and may
     # be skipped, so branch protection cannot name it directly.
     if: ${{ always() }}
-    needs: [test-scope, python-syntax, full-suite]
+    needs: [test-scope, python-syntax, full-suite, workflow-lint]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -216,7 +255,8 @@ jobs:
           SCOPE_RESULT: ${{ needs.test-scope.result }}
           SYNTAX_RESULT: ${{ needs.python-syntax.result }}
           TESTS_RESULT: ${{ needs.full-suite.result }}
+          LINT_RESULT: ${{ needs.workflow-lint.result }}
         run: |
           expected=success
           if [ "$SUITE" = none ]; then expected=skipped; fi
-          [ "$SCOPE_RESULT" = success ] && [ "$SYNTAX_RESULT" = "$expected" ] && [ "$TESTS_RESULT" = "$expected" ]
+          [ "$SCOPE_RESULT" = success ] && [ "$SYNTAX_RESULT" = "$expected" ] && [ "$TESTS_RESULT" = "$expected" ] && [ "$LINT_RESULT" = success ]
