@@ -104,6 +104,12 @@ RECALL_TASK_RETRIES = 2
 # not the flow's own attempt; it is retried without spending the month's
 # budget for this many ticks after `flow.recall_interrupted` (set by recall.py).
 RECALL_INTERRUPT_GRACE = 240
+# docich#6022: a dispatched recall whose roster-read arrival proof never
+# landed used to complete the task as 'recall_finished_or_deferred' while the
+# general stayed camped for months. WAIT_RECALL now keeps the task and lets
+# camp_recheck's bounded arrival_check_only read confirm the return; the
+# state's month scope still bounds the wait at the rollover.
+RECALL_ARRIVAL_WAIT_TICKS = 480
 
 
 def _log(mem, event, **details):
@@ -2554,8 +2560,43 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                     interrupted_at = recorded
             interrupted = (type(interrupted_at) is int and type(tick) is int
                            and 0 <= tick - interrupted_at <= RECALL_INTERRUPT_GRACE)
-            if (interrupted or used < RECALL_TASK_RETRIES) and not _recall_was_dispatched(
-                    mem, name, since=state.get('started_tick') or 0):
+            dispatched = _recall_was_dispatched(
+                mem, name, since=state.get('started_tick') or 0)
+            vstatus = (verification.get('status')
+                       if isinstance(verification, dict) else None)
+            if (dispatched and vstatus in (RecallVerificationStatus.DISPATCHED,
+                                           RecallVerificationStatus.ARRIVAL_UNCONFIRMED)):
+                # docich#6022: the dispatch was accepted but nothing owned the
+                # roster read that proves arrival — release_for_task had
+                # already dropped the recheck row and observe_camp_status
+                # skips a dispatched actor, so the task used to close as
+                # 'recall_finished_or_deferred' with the general still camped.
+                # Keep the task incomplete and drive camp_recall_step so
+                # camp_recheck's bounded arrival_check_only read can confirm
+                # (or keep denying) the return. The wait never resends the
+                # return A; the month rollover still bounds it through the
+                # state's scope.
+                mark = state.get('recall_arrival_since')
+                since = (mark.get('tick')
+                         if isinstance(mark, dict) and mark.get('general') == name
+                         and type(mark.get('tick')) is int else None)
+                if since is None:
+                    since = tick if type(tick) is int else 0
+                    state['recall_arrival_since'] = {'general': name, 'tick': since}
+                if type(tick) is int and tick - since <= RECALL_ARRIVAL_WAIT_TICKS:
+                    from . import camp_recheck as camp_recheck_flow
+                    camp_recheck_flow.track_dispatched_arrival(mem, name, verification)
+                    arrival = recall_flow.camp_recall_step(screen, mem, frame)
+                    return arrival if arrival is not None else []
+                state.pop('recall_arrival_since', None)
+                _log(mem, 'post_month_recall_arrival_unconfirmed', general=name,
+                     observed_metric={'waited_ticks': tick - since if type(tick) is int else None,
+                                      'verification': vstatus},
+                     reason='帰還の送信は確認できたが名簿の実読みによる到着確認が'
+                            '上限内に終わらなかったため、未確認のまま月次タスクを閉じる')
+                _task_complete(mem, state, result='recall_arrival_unconfirmed')
+                return []
+            if (interrupted or used < RECALL_TASK_RETRIES) and not dispatched:
                 # A battle that took the foreground away before the recall A is
                 # not the recall's own failure: retry it without spending the
                 # month's budget (g1190 2026-11-17: two interruptions in a row
@@ -2571,6 +2612,24 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                      reason='帰還Aの送信前に戦闘・イベントが割り込み、本人の帰還が'
                             '未送信のため同月内に再試行する')
                 _task_complete(mem, state, result='recall_interrupted_requeued')
+                return []
+            if dispatched and vstatus == RecallVerificationStatus.IN_CASTLE_OBSERVED:
+                state.pop('recall_arrival_since', None)
+                _task_complete(mem, state, result='recall_arrival_observed')
+                return []
+            if dispatched:
+                # DISPATCH_PREEMPTED / DISPATCH_UNCONFIRMED with a send receipt:
+                # the return A may have left, so the task closes without a
+                # resend and the result names the unproven dispatch instead of
+                # the generic 'finished_or_deferred' (docich#6022).
+                state.pop('recall_arrival_since', None)
+                _task_complete(mem, state, result='recall_dispatch_unconfirmed')
+                return []
+            if used >= RECALL_TASK_RETRIES and not interrupted:
+                # docich#6022: the month's retry budget is spent and nothing
+                # was ever dispatched — name the exhaustion instead of the
+                # generic finish so the camp-abandon audit can see it.
+                _task_complete(mem, state, result='recall_retries_exhausted')
                 return []
         _task_complete(mem, state, result='recall_finished_or_deferred')
         return []
