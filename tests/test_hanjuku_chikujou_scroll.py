@@ -192,9 +192,12 @@ def test_a_wrapping_list_has_a_total_scroll_bound_even_when_the_hand_moves():
         assert policy.month_sub_step(castles(on=NAMES[i % 4], names=NAMES[:4]), mem) == [policy.pad('down')]
     assert policy.month_sub_step(castles(names=NAMES[:4]), mem) == [policy.pad('b')]
     assert sub['aborted'] and not sub.get('chosen')
-    assert mem['_records'][-1]['decision'] == 'chikujou_held'
-    assert mem['_records'][-1]['month'] == '1-7'
-    assert mem['_records'][-1]['deviation_reason'] == 'castle_scan_exhausted'
+    # The hold record is followed by the chikujou_unseen evidence record
+    # (docich#5993: the unseen-candidate ledger note is part of the hold
+    # handling), so locate the hold record instead of assuming it is last.
+    held = [r for r in mem['_records'] if r['decision'] == 'chikujou_held'][-1]
+    assert held['month'] == '1-7'
+    assert held['deviation_reason'] == 'castle_scan_exhausted'
     hold = mem['shop']['chikujou_last_hold']
     assert hold['deviation_reason'] == 'castle_scan_exhausted'
     assert hold['month'] == '1-7'
