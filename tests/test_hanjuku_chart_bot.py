@@ -1897,7 +1897,7 @@ def test_failed_menu_on_open_sea_steers_inland_until_roofs_reanchor(monkeypatch)
 
     start = distance()
     actions = policy.map_step(screen(232, 200), mem, frame)   # pinned at the EDGE cell
-    assert {a['buttons'][0] for a in actions} == {'left', 'up'}
+    assert {b for a in actions for b in a['buttons']} == {'left', 'up'}
     for x, y in ((204, 172), (176, 144), (148, 116)):
         mem['_records'] = []
         actions = policy.map_step(screen(x, y), mem, frame)
@@ -1919,7 +1919,7 @@ def test_failed_menu_on_open_sea_steers_inland_until_roofs_reanchor(monkeypatch)
     assert mem['uncertain'] is False and 'nav_search' not in mem
     assert mem['menu_miss'] == 0
     # Normal navigation resumes toward the order's source (アルマムーン).
-    assert {a['buttons'][0] for a in actions} == {'right', 'down'}
+    assert {b for a in actions for b in a['buttons']} == {'right', 'down'}
 
 
 def test_leaving_the_map_discards_pending_motion():

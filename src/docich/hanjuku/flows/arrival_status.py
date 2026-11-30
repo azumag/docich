@@ -8,7 +8,7 @@ The actual status sentence establishes castle/march/camp, not a guessed roof.
 from __future__ import annotations
 
 from ..decision_log import _record
-from ..os_layer.commands import menu_to, pad
+from ..os_layer.commands import menu_move, menu_to, move_actions, pad
 from ..state.session_phases import ArrivalProbePhase
 from ..state.regions import flow as _flow, world as _world
 from . import house
@@ -160,12 +160,12 @@ def step(screen, mem):
                 return [pad('x')]
             return []
         if kind == 'main_menu':
-            move = menu_to(screen, 'しょうぐん')
+            move = menu_move(screen, 'しょうぐん')
             if move == 'here':
                 probe['phase'] = ArrivalProbePhase.LIST
                 return [pad('a')]
             if move:
-                return [move]
+                return move_actions(move)
             _closing(mem, probe, 'general_menu_missing')
             return [pad('b')]
         if house.roster(screen):
@@ -189,8 +189,8 @@ def step(screen, mem):
         if probe['seeks'] > PROBE_LIST_LIMIT:
             _closing(mem, probe, 'general_not_found')
             return [pad('b')]
-        move = menu_to(screen, probe['general'])
-        return [move] if move and move != 'here' else [pad('down')]
+        move = menu_move(screen, probe['general'])
+        return move_actions(move) if move and move != 'here' else [pad('down')]
 
     if probe['phase'] == ArrivalProbePhase.STATUS:
         row = next((r for r in screen.lines if r.y == 39), None)

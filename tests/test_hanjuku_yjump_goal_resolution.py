@@ -41,7 +41,9 @@ def test_a_real_chapter_four_site_still_steers_the_cursor(monkeypatch):
     mem['y_jump'].update(goal='四季王城(北東)', goal_cell=None)
     actions = nav._y_jump_step(mem, None)
     assert actions and all(action['type'] == 'pad' for action in actions)
-    assert {action['buttons'][0] for action in actions} == {'right', 'up'}
+    # v1664: both axes may share one diagonal press.
+    pressed = {button for action in actions for button in action.get('buttons') or ()}
+    assert pressed == {'right', 'up'}
     assert 'y_jump' in mem                     # still aiming
     assert not [r for r in mem['_records'] if r.get('decision') == 'y_jump_failed']
 
