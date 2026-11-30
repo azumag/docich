@@ -910,6 +910,11 @@ def decide_observation(obs):
 
 def main():
     payload, code, _decisions = decide_observation(json.load(sys.stdin))
+    # Single-shot parents predating the 250 ms contract only accept
+    # 500/1500; clamp so an old run_agent does not regress to 1500 while a
+    # hot-reload is pending.  serve() keeps 250 for new parents.
+    if payload.get('observation_interval_ms') == 250:
+        payload['observation_interval_ms'] = 500
     print(json.dumps(payload),flush=True)
     return code
 

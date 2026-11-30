@@ -5,6 +5,7 @@ import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,6 +63,46 @@ class TestServeMode(unittest.TestCase):
         row = json.loads(proc.stdout.strip())
         self.assertEqual(row['actions'], [])
         self.assertEqual(proc.returncode, 2)
+
+
+class TestSingleShotIntervalClamp(unittest.TestCase):
+    """旧 run_agent 親(500/1500 のみ受理)との互換: 単発 main() は 250 を
+    500 に丸め、serve() は 250 を維持する。"""
+
+    def _payload_250(self, _obs):
+        return ({'actions': [], 'observation_interval_ms': 250}, 0, set())
+
+    def test_main_clamps_250_to_500(self):
+        import contextlib
+        import io
+        orig = bot.decide_observation
+        bot.decide_observation = self._payload_250
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                with unittest.mock.patch('sys.stdin', io.StringIO('{}')):
+                    code = bot.main()
+        finally:
+            bot.decide_observation = orig
+        row = json.loads(out.getvalue().strip())
+        self.assertEqual(row['observation_interval_ms'], 500)
+        self.assertEqual(code, 0)
+
+    def test_serve_keeps_250(self):
+        import contextlib
+        import io
+        orig = bot.decide_observation
+        bot.decide_observation = self._payload_250
+        try:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                with unittest.mock.patch('sys.stdin', io.StringIO('{}\n')):
+                    code = bot.serve()
+        finally:
+            bot.decide_observation = orig
+        row = json.loads(out.getvalue().strip())
+        self.assertEqual(row['observation_interval_ms'], 250)
+        self.assertEqual(code, 0)
 
 
 class TestCommandBrainWorker(unittest.TestCase):
