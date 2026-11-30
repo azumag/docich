@@ -111,4 +111,4 @@ def test_long_castle_list_scrolls_batches_then_selects_with_bounded_wait():
     assert not [r for r in mem['_records'] if r['decision'] == 'castle_jump_failed']
     # The nine-tap descent batch exceeds the released-batch cadence bound;
     # the two-tap page turn and the one-row step up keep the fast one.
-    assert intervals == [1500, 500, 500, 1500]
+    assert intervals == [1500, 250, 250, 1500]

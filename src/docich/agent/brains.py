@@ -6,6 +6,7 @@ delegates to an external process (stateless, spawned fresh every cycle);
 """
 from __future__ import annotations
 
+import atexit
 import json
 import hashlib
 import os
@@ -37,6 +38,7 @@ class CommandBrain:
         self.cmd = self._resolve_command(game.agent.command)
         self.observation_interval_ms = None
         self._worker = None
+        atexit.register(self._kill_worker)
 
     @staticmethod
     def _resolve_command(command) -> list[str]:
@@ -55,10 +57,10 @@ class CommandBrain:
         self._worker = None
         if worker is None:
             return
-        for stream in (worker.stdin, worker.stdout):
+        for stream in (worker.stdin, worker.stdout, worker.stderr):
             try:
                 stream.close()
-            except OSError:
+            except (OSError, ValueError):
                 pass
         try:
             worker.kill()
@@ -89,9 +91,12 @@ class CommandBrain:
         stderr_lines = worker.stderr
 
         def pump():
-            for line in stderr_lines:
-                if drop_tag in line:
-                    print(line, end="", file=sys.stderr, flush=True)
+            try:
+                for line in stderr_lines:
+                    if drop_tag in line:
+                        print(line, end="", file=sys.stderr, flush=True)
+            except (OSError, ValueError):
+                pass
 
         threading.Thread(target=pump, daemon=True).start()
         self._worker = worker
@@ -104,7 +109,11 @@ class CommandBrain:
             if worker is None:
                 return []
             try:
-                worker.stdin.write(obs.to_json() + "\n")
+                # The worker reads one JSON object per line; send a compact
+                # single-line payload so embedded newlines can never split it.
+                worker.stdin.write(json.dumps(
+                    json.loads(obs.to_json()),
+                    separators=(",", ":"), ensure_ascii=False) + "\n")
                 worker.stdin.flush()
                 ready, _w, _x = select.select([worker.stdout], [], [], timeout)
                 if not ready:
@@ -135,6 +144,9 @@ class CommandBrain:
                 self._kill_worker()
                 continue
         return []
+
+    def close(self):
+        self._kill_worker()
 
     def decide(self, obs: Observation) -> list[Action]:
         # Never carry a fast cadence across an error or a non-melee response.
