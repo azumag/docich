@@ -1937,6 +1937,72 @@ def _early_resource_rescue_needed(mem, cur):
     return egg_ready or cards_ready
 
 
+# #5959 (owner 2026-11-30): 戦闘は必ずHP>0で始まる。開始直後、当方がまだ
+# 敵へダメージを与えていない完全パネルで、自軍最大HPの7割以下の将軍が卵
+# または切り札を持つなら、実メニューで使用可否を確認する機会を開幕に確保
+# する。開けなかった場合の再試行は OPENING_RESOURCE_MENU_LIMIT 回まで。
+OPENING_RESOURCE_MENU_MAX_HP_TENTHS = 7
+OPENING_RESOURCE_MENU_LIMIT = 2
+
+
+def _opening_resource_menu(mem, cur):
+    """Opening menu window for a wounded holder of eggs or cards (#5959).
+
+    戦闘開始時に一度もメニューを開かず卵・切り札を使わないまま敗北した実例
+    （ベーグル戦）への対応。救済・退却・開幕札・防衛キット読みの各経路が
+    先に処理するため、ここへ届くのはそれらが発火しなかった戦闘だけ。
+    一騎打ち・卵戦闘・召喚獣/ボス戦などメニュー経路の異なる開始形は対象外。
+    戻り値は観測メトリクス用の dict。開くかどうかの最終判断は実メニュー側。
+    """
+    if not isinstance(mem, dict) or not isinstance(cur, dict):
+        return None
+    if (cur.get('event_duel') or cur.get('egg_battle') or mem.get('egg_battle')
+            or cur.get('card_summon_observed') or cur.get('enemy_summon_observed')
+            or cur.get('enemy_transform_observed')
+            or cur.get('card_flow') or cur.get('command_open_pending')
+            or cur.get('cards_selected') or cur.get('independent')
+            or cur.get('resource_menu_observed') or cur.get('okunote_only_observed')
+            or (cur.get('hero_retreat') or {}).get('selected')
+            or _boss_battle(cur)):
+        return None
+    if (cur.get('enemy') in chart.BOSSES.values()
+            or cur.get('enemy') in reference.BOSS_GENERALS):
+        return None
+    hp, enemy_hp, enemy_start, ally_start = (cur.get(k) for k in
+                                           ('ally_hp', 'enemy_hp',
+                                            'start_enemy_hp', 'start_ally_hp'))
+    if not (type(hp) is int and hp > 0 and type(enemy_hp) is int and enemy_hp > 0
+            and type(enemy_start) is int and enemy_hp == enemy_start
+            and type(ally_start) is int and hp == ally_start):
+        # The opening ends once either side's HP moves: our damage shows on
+        # the enemy, or the enemy's first hit lands on us.
+        return None
+    _, ally_max, _ = _egg_max_hp(cur)
+    if not (type(ally_max) is int and ally_max > 0
+            and hp * 10 <= ally_max * OPENING_RESOURCE_MENU_MAX_HP_TENTHS):
+        return None
+    rescue = cur.get('survival')
+    if isinstance(rescue, dict):
+        if (rescue.get('exhausted') or rescue.get('egg_pending')
+                or rescue.get('conserving_melee')):
+            return None
+        opens, pending = rescue.get('opens', 0), rescue.get('pending_opens', 0)
+        if ((type(opens) is int and opens >= 12)
+                or (type(pending) is int and pending >= 3)):
+            return None  # the shared menu-open budget is already spent
+    if _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur):
+        held = 'egg'
+    elif cur.get('planned_cards'):
+        held = 'cards'
+    else:
+        return None
+    return {'held': held, 'ally_hp': hp, 'enemy_hp': enemy_hp,
+            'ally_max_hp': ally_max, 'start_ally_hp': cur.get('start_ally_hp'),
+            'start_enemy_hp': enemy_start,
+            'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally'))
+            if isinstance(mem.get('egg_uses'), dict) else None}
+
+
 def _unarmed_wall_risk(cur):
     """Inspect initially eggless attackers before a wall-triggered summon.
 
