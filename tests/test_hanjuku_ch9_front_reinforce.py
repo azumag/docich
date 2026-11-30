@@ -94,6 +94,24 @@ def test_wait_mass_and_defended_front_open_refill_wave_even_with_marching_attack
     assert any(o['source'] == C and o['target'] == D and o['purpose'] == 'move' for o in out2)
 
 
+def test_capped_rear_hop_reopens_supply_when_front_is_drained_and_moves_arrived():
+    """A rear relay leg at its six-move cap must not deadlock behind an empty middle castle."""
+    mem = _mem(
+        [A, B, C, D],
+        {A: ['バトウラ'], B: [], C: [], D: []},
+    )
+    _orders(mem)
+    wave_tick = mem[corridor.WAVE]['tick']
+    corridor.mark_drained(mem, D, 'empty')
+    _send_movers(mem, A, B, corridor.SQUAD, status='arrived', tick=wave_tick)
+
+    mem['tick'] += 20
+    out = _orders(mem)
+
+    assert mem[corridor.WAVE]['refill'] == 1
+    assert any(o['source'] == A and o['target'] == B and o['purpose'] == 'move' for o in out)
+
+
 def test_front_thin_prefers_newer_partial_reading():
     mem = _mem(
         [A, B, C, D],
