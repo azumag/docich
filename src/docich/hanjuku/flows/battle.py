@@ -162,6 +162,23 @@ def observe_season_king_panel(screen, mem):
     _tally(mem, 'battles_started')
 
 
+def _battle_start_ally_hp(mem, ally, ally_hp):
+    """(hp, unread) for the battle panel's ally reading.
+
+    A battle always opens above zero HP, so a panel reading of 0 is a failed
+    read, not a wounded general (docich#5983: カシュー read ally_hp=0 at
+    battle_start against the chapter-8 boss; every survival path needs
+    hp > 0, so none of them ran and the general died with an unused egg).
+    Keep the last measured HP for that general and mark the reading unread
+    instead of trusting the zero.
+    """
+    if type(ally_hp) is not int or ally_hp > 0:
+        return ally_hp, False
+    known = ((_world(mem).get('general_hp') or {}).get(ally) or {})
+    fallback = known.get('hp') if isinstance(known, dict) else None
+    return (fallback if type(fallback) is int and fallback > 0 else None), True
+
+
 def _defender_successor(mem, cur, b):
     """Two stable living-general panels can continue a known castle defense.
 
@@ -808,11 +825,20 @@ def battle_step(screen: Screen, mem):
         # runs before the new battle record is built.
         observe_chapter_general(mem, b.enemy)
         context = _battle_context(mem, b.ally)
+        # A battle always opens above zero HP, so a panel reading of 0 is a
+        # failed read, not a wounded general (docich#5983: カシュー read ally_hp=0
+        # at battle_start against the chapter-8 boss, which silently disabled
+        # every survival path -- those all require hp > 0 -- and the general
+        # died with an unused egg). Keep the last measured HP and mark the
+        # reading unread instead of trusting the zero.
+        ally_hp, ally_hp_unread = _battle_start_ally_hp(mem, b.ally, b.ally_hp)
         cur = mem['battle'] = {'enemy': b.enemy, 'ally': b.ally, 'start_enemy_hp': b.enemy_hp,
-                               'start_ally_hp': b.ally_hp, 'cards_used': [], 'plan': None,
+                               'start_ally_hp': ally_hp, 'cards_used': [], 'plan': None,
                                'cards_selected': [], 'cards_missing': [], 'cards_unclassified': [],
                                'card_consumption_complete': True, 'card_evidence_version': 1,
                                **context}
+        if ally_hp_unread:
+            cur['ally_hp_unread'] = True
         if seed_handoff is not None:
             cur['panel'] = 'boss_entry_measured'
             cur['precombat'] = False
@@ -872,6 +898,7 @@ def battle_step(screen: Screen, mem):
         _record(mem, 'battle_start', **_battle_labels(cur), enemy=b.enemy, ally=b.ally,
                 expected_metric=cur['strategy_expected'],
                 observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
+                                 'ally_hp_unread': ally_hp_unread,
                                  'ally_soldiers': army[0], 'enemy_soldiers': army[1]},
                 planned_cards=planned, context=cur.get('context', 'message'),
                 enemy_hp=b.enemy_hp, ally_hp=b.ally_hp, castle=cur['castle'],
