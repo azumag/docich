@@ -93,7 +93,8 @@ body は次の3キーだけを持つ1個の JSON object です。余分なキー
 2026-09-15、production checkout が手動 `git reset --hard origin/main` で out-of-band に進み、recorded baseline と乖離して canonical deploy が `tracked_vm_drift` / baseline 不一致で失敗する事象がありました（Issue #412）。復旧は owner-only `rebaseline`（tracked-clean かつ HEAD が requested commit の ancestor のときだけ現在 HEAD を baseline に採用）→ canonical `deploy` のみを使います。
 
 - production checkout へ remote を追加して `git pull` / `git reset --hard origin/main` をしない。更新は docich main への merge → `VM operations` deploy のみ。
-- `/home/ubuntu/docich` 上で `gh pr merge`、branch switch、開発・merge 作業をしない。PR merge は checkout を変えない GitHub API/UI または別 worktree から行い、merge 後に必要なら承認手順で production checkout を `main` へ正規化する。
+- `/home/ubuntu/docich` 上で `gh pr merge`、branch switch、開発・merge 作業をしない。**commit / branch の作成を含む一切の Git 作業を production checkout で行わない。** VM 上での開発・検証・使い捨てブランチは `/home/ubuntu/worktrees/` 配下の worktree で行う。PR merge は checkout を変えない GitHub API/UI または別 worktree から行い、merge 後に必要なら承認手順で production checkout を `main` へ正規化する。
+- 2026-11-30（docich#6010、#6003 と同根で同日2度目）: production checkout 上の直接ブランチ作業で HEAD が pre-squash commit に置き去りとなり、squash merge で main 履歴から到達不能になって deploy の全経路が fail-closed になった。再発防止として `VM operations` の bundle 作成 step に runner-side preflight を追加し、status が返す live HEAD が要求 SHA の祖先でない場合は bundle 作成前に中断する（docich#6014）。
 - out-of-band な HEAD/baseline 移動は hourly `vm-storage-monitor` の `[VM deploy] production baseline alert` が検知する。`git_clean(root)==false` は `[VM deploy] tracked drift alert` が検知する。
 - 監査は `/home/ubuntu/docich` の `git reflog` を read-only で確認する。
 
