@@ -578,7 +578,7 @@ def _observe_egg(mem, info):
 def _named_step(screen, mem, frame, state):
     from ..decision_log import _record
     from .recall import RECALL_ARRIVE_PX, RECALL_LIMIT, _observe_recall_origin
-    from ..os_layer.commands import menu_to, pad
+    from ..os_layer.commands import menu_move, menu_to, move_actions, pad
     from ..os_layer.readers import _cursor, castle_roofs, is_camp_menu, is_fort_menu
     from ..os_layer.readers import own_camps
     from ..os_layer.pixels import Frame
@@ -608,11 +608,11 @@ def _named_step(screen, mem, frame, state):
         return [pad('b')] if screen.kind in ('main_menu', 'text', 'world_map', 'map_target') else []
     if stage == 'recheck_roster_open':
         if screen.kind == 'main_menu':
-            move = menu_to(screen, 'しょうぐん')
+            move = menu_move(screen, 'しょうぐん')
             if move is not None:
                 if move == 'here':
                     _advance(state, 'recheck_pick')
-                return [pad('a')] if move == 'here' else [move]
+                return [pad('a')] if move == 'here' else move_actions(move)
         return _wait(mem, state, '将軍メニューの実カーソルを確認できない', close=screen.kind == 'main_menu')
     if stage == 'recheck_pick':
         names = house.roster(screen)
@@ -625,14 +625,14 @@ def _named_step(screen, mem, frame, state):
                 _defer(mem, state, '有限の名簿確認で本人が見つからない')
                 return [pad('b')]
             return [pad('down')]
-        move = menu_to(screen, actor)
+        move = menu_move(screen, actor)
         if move == 'here':
             if state.get('arrival_check_only'):
                 _advance(state, 'recheck_roster_read')
                 return [pad('a')]  # current named status, not SELECT/camp inference
             _advance(state, 'recheck_focus')
             return [pad('select')]  # roster SELECT focuses the selected named general
-        return [move] if move else _wait(mem, state, '本人の実カーソルを確認できない', close=True)
+        return move_actions(move) if move else _wait(mem, state, '本人の実カーソルを確認できない', close=True)
     if stage == 'recheck_roster_read':
         info = house.general_status(screen)
         main_panel = (info is not None and any(line.y == 39
@@ -704,8 +704,8 @@ def _named_step(screen, mem, frame, state):
                 _defer(mem, state, '遮蔽野営のreceiptを同episodeで束縛できず選択しない')
                 return []
             _advance(state, 'recheck_status')
-            move = menu_to(screen, 'ステータス')
-            return ([pad('a')] if move == 'here' else [move] if move
+            move = menu_move(screen, 'ステータス')
+            return ([pad('a')] if move == 'here' else move_actions(move) if move
                     else _wait(mem, state, 'ステータス項目の実カーソルを確認できない', close=True))
         camps = own_camps(frame) if frame is not None and screen.kind == 'map' else []
         under = [camp for camp in camps if not camp.get('clipped') and cursor
@@ -746,11 +746,11 @@ def _named_step(screen, mem, frame, state):
             return _hand_over_to_fort(screen, mem, state, frame, enter_fort)
         if not is_camp_menu(screen):
             return _wait(mem, state, '本人の野営ステータスメニューを確認できない')
-        move = menu_to(screen, 'ステータス')
+        move = menu_move(screen, 'ステータス')
         if move == 'here':
             _advance(state, 'recheck_read')
             return [pad('a')]
-        return [move] if move else _wait(mem, state, 'ステータス項目の実カーソルを確認できない', close=True)
+        return move_actions(move) if move else _wait(mem, state, 'ステータス項目の実カーソルを確認できない', close=True)
     if stage == 'recheck_read':
         info = house.general_status(screen)
         if info is None:
@@ -1223,7 +1223,7 @@ def camp_hp_probe_step(screen, mem, frame):
     Any unexpected screen drops the probe and hands the frame back to the old logic.
     """
     from ..decision_log import _record
-    from ..os_layer.commands import menu_to, pad
+    from ..os_layer.commands import menu_move, menu_to, move_actions, pad
     from ..os_layer.readers import is_camp_menu
     from . import house
     if not CAMP_HP_PROBE_ENABLED:
@@ -1263,13 +1263,13 @@ def camp_hp_probe_step(screen, mem, frame):
     if probe['stage'] == CampRecheckStage.PROBE_MENU:
         if not is_camp_menu(screen):
             return _probe_abort(mem)
-        move = menu_to(screen, 'ステータス')
+        move = menu_move(screen, 'ステータス')
         if move is None:
             return _probe_abort(mem)
         if move == 'here':
             _set_probe_stage(probe, 'read')
             return [pad('a')]
-        return [move]
+        return move_actions(move)
     if probe['stage'] == 'read':
         info = house.general_status(screen)
         main_panel = info is not None and any(line.y == 39 and line.span(24, 88).strip() == actor

@@ -53,7 +53,7 @@ def memory(**extra):
 
 def test_the_select_jump_drops_the_stale_camera_and_receipt(monkeypatch):
     monkeypatch.setattr(bp.house, 'roster', lambda screen: ['ミント'])
-    monkeypatch.setattr(bp, 'menu_to', lambda screen, name: 'here')
+    monkeypatch.setattr(bp, 'menu_move', lambda screen, name: 'here')
     mem = memory()
     assert bp.step(map_screen(), mem, None) == [bp.pad('select')]
     assert 'cursor' not in mem
