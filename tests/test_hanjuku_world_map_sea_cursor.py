@@ -122,7 +122,9 @@ def test_border_and_sea_alone_below_the_old_bound_are_not_enough():
 def test_an_open_jump_on_the_sea_cursor_view_steers_instead_of_confirming():
     actions, state = decide(read_png(SEA), jump_state())
     assert pad('a') not in actions
-    assert actions and actions[0]['buttons'] == ['left']
+    # v1664: both axes may share one diagonal press; the first action carries
+    # the axis pair and the residual follows.
+    assert actions and actions[0]['buttons'][0] == 'left'
     assert state['policy']['y_jump']['moves'] == 1
     assert 'y_jump_failed' not in decisions(state)
 
