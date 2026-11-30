@@ -85,3 +85,10 @@
 - pytest 未実行（指示どおり。正否は CI）。
 - handoff.md 未読（`DOCICH_HANDOFF_PATH` 未設定）。
 - `evidence-5990.jsonl` は commit しない検証用写し。本ファイル VERIFY-5990.md のみを成果物とする。
+
+## 検品ゲート追補
+
+- fingerprint 再計算（ゲート実施）: raw `8|chikujou_available_at_end|chikujou_available_at_end` → `c79f3c63b7a8f78f` ✓（issue 値と一致）。
+- incident_id 再計算（ゲート実施）: raw `g1373-b4c4126f|1373|chikujou_available_at_end|21-11|8` → `18250523827efe7fedfb` ✓（issue の occurrence と一致）。
+- 結論 (a) 実欠陥を維持する。fail-closed 上限（castle_scan_exhausted、36 scrolls / stalled 0）で築城が失われた事象であり、2026-11-28 の owner 指示により (b) 設計どおりで終わらせない。#5704 の前例とも整合する。
+- owner コメント（issue #5990、01:52:29 JST）との突き合わせ：owner は「欠陥の可能性が高いが、断定には証拠が足りません」とし、この occurrence の診断フレームは保存されていないため一覧の各スクロール位置を復元できないとしている。証拠不足の指摘は §4 の「確定できない部分」と一致するが、(a) の結論は fail-closed による作業損失そのものを指すもので、owner の frame 保存の次の一手（次のラウンドで owner 自身が実装）および修正 issue #5993 の証跡保全と整合する。
