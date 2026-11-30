@@ -8481,6 +8481,7 @@ def _project_corner_state(data):
                 "hanjuku-chart-v165-resume-starter-readiness",
                 "hanjuku-chart-v166-egg-recovery-receipt",
                 "hanjuku-chart-v167-fake-hero-reveal",
+                "hanjuku-chart-v1670-launch-confirm-retry",
                 "hanjuku-chart-v168-general-repair-budget",
                 "hanjuku-chart-v169-repair-interruption",
                 "hanjuku-chart-v170-chapter-two-boss",

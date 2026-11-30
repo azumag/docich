@@ -13,7 +13,7 @@ from ... import hanjuku_chart as chart
 from ... import hanjuku_chart_adjust as chart_adjust
 from ... import hanjuku_map_sources as sources
 from ..decision_log import _record, _tally
-from ..state.lifecycle import SortieStatus
+from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..version import BOT_VERSION
 from .deploy import (_cancel_broken_hero_sortie, _deploy_context, _deploy_input, _hold_deploy,
                             _hold_guarded_sortie, _hold_locked_boss, _hold_unrouted_sortie)
@@ -46,7 +46,7 @@ from ..strategy.orders import (BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIM
                                _near_goal, _order, _order_for_step, _ready,
                                _recall_goal, _retire_unentered_sortie,
                                _sortie_general, _sortie_resume_arm, _sortie_resume_due,
-                               _sortie_resume_reconcile, _sortie_resume_resumed,
+                               _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed,
                                _sortie_resume_target_unverified, _source,
                                SORTIE_PICKER_RESUME_LIMIT,
                                next_order, order_dispatch_starved, parked_boss_steps,
@@ -3539,6 +3539,78 @@ def _note_sortie_launch(mem, row):
     if (row or {}).get('purpose') == 'move':
         return
     _month_sorties(mem)['launches'] = int(_month_sorties(mem).get('launches') or 0) + 1
+
+
+def confirm_sortie_launch_from_field(mem, *, general, step=None, evidence=None, enemy=None):
+    """Settle a launch probe from a measured field encounter/battle.
+
+    A field encounter can happen only while the named general is outside his
+    castle.  When exactly one live march of that general exists, the encounter
+    is therefore direct launch evidence even if the destination picker had
+    closed as ``launched_unconfirmed`` before the target was known.  The battle
+    panel alone is accepted only through the same unique-step resolution; a
+    castle attack/defence never reaches this helper because its measured entry
+    message binds a castle and side first.  A boss battle is not field-launch
+    proof: it is the destination battle, and the unconfirmed boss sortie keeps
+    its measured kit until the boss entry logic resolves it.
+    """
+    if enemy is not None and enemy in chart.BOSSES.values():
+        return False
+    live = []
+    for candidate, sortie in _sorties(mem).items():
+        if (isinstance(sortie, dict) and sortie.get('general') == general
+                and sortie.get('status') in ('en_route', 'launched_unconfirmed')):
+            live.append(candidate)
+    if len(live) != 1 or (step is not None and step != live[0]):
+        return False
+    step = live[0]
+    sortie = _sorties(mem).get(step)
+    if not isinstance(sortie, dict):
+        return False
+    probes = _flow(mem).get('launch_probe') or {}
+    probe = probes.get(step) if isinstance(probes.get(step), dict) else {}
+    already = sortie.get('launch_confirmed') is True
+    if sortie.get('status') == 'launched_unconfirmed':
+        transition_sortie_status(sortie, SortieStatus.EN_ROUTE,
+                                 reason='field_battle_launch_confirmed', strict=True)
+    snapshot = (_world(mem).get('launched_orders') or {}).get(step) or {}
+    order = _order_for_step(mem, step) or {}
+    purpose = (sortie.get('purpose')
+               or (snapshot.get('purpose') if isinstance(snapshot, dict) else None)
+               or (order.get('purpose') if isinstance(order, dict) else None))
+    if purpose and sortie.get('purpose') is None:
+        sortie['purpose'] = purpose
+    sortie['launch_confirmed'] = True
+    sortie.pop('launch_kept', None)
+    probes.pop(step, None)
+    (_flow(mem).get('launch_miss') or {}).pop(step, None)
+    # The confirmed launch cannot also be a failed equivalent-order attempt.
+    for key, row in list((mem.get('equivalent_launch_miss') or {}).items()):
+        if isinstance(row, dict) and row.get('step') == step:
+            (mem.get('equivalent_launch_miss') or {}).pop(key, None)
+    clear_sortie_launch_priority(mem, step)
+    if not already:
+        _garrison_move(mem, general, source=sortie.get('source'))
+        from .camp_recheck import observe_departure
+        observe_departure(mem, general, sortie.get('tick'))
+    orders = _plan_region(mem).setdefault('orders', {})
+    if orders.get(step) == 'launched_unconfirmed':
+        orders[step] = 'launched'
+        _sortie_resume_outcome(mem, step, 'established',
+            reason='実フィールド遭遇・戦闘で出撃成立が確認できたため、割り込み再開の帰結を成立として記録')
+    if already:
+        return False
+    _note_sortie_launch(mem, sortie if sortie.get('purpose') else snapshot)
+    _record(mem, 'sortie_launch_confirmed', chart_step=step, general=general,
+            observed_metric={'evidence': evidence, 'enemy': enemy,
+                             'general': general, 'source': sortie.get('source'),
+                             'target': sortie.get('target'),
+                             'planned_target': sortie.get('planned_target'),
+                             'probe_blind': bool(probe.get('blind')),
+                             'probe_kept': bool(probe.get('kept')),
+                             'probe_reads': probe.get('reads')},
+            reason='将軍がフィールドで敵と遭遇した実測があるため、出撃未確定のままにせず発射成立を確認')
+    return True
 
 
 def settle_launch_probes_from_roster(mem, castle, generals, *, complete=True):
