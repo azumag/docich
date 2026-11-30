@@ -37,11 +37,13 @@ class TestBridge(unittest.TestCase):
         expected = hmac.new(SECRET.encode(), control.PREFIX + b"1791100000." + request.data, hashlib.sha256).hexdigest()
         self.assertEqual(dict(request.header_items())["X-beta-control-signature"], "sha256=" + expected)
         self.assertEqual(dict(request.header_items())["User-agent"], "docich-beta-control/1.0")
+        abandon = control.signed_request(ENV["DOCICH_BETA_CONTROL_URL"], SECRET, "abandon", "one", now=1791100000)
+        self.assertEqual(abandon.data, b'{"action":"abandon","runId":"one"}')
         recovery = control.signed_request(ENV["DOCICH_BETA_CONTROL_URL"], SECRET, "reconcile", "one", now=1791100000)
         self.assertEqual(recovery.data, b'{"action":"reconcile","runId":"one"}')
         expected = hmac.new(SECRET.encode(), control.PREFIX + b"1791100000." + recovery.data, hashlib.sha256).hexdigest()
         self.assertEqual(dict(recovery.header_items())["X-beta-control-signature"], "sha256=" + expected)
-        for action, run in [("deploy", None), ("start", "../x"), ("stop", None)]:
+        for action, run in [("deploy", None), ("start", "../x"), ("stop", None), ("abandon", None)]:
             with self.assertRaises(control.ControlError):
                 control.signed_request("https://local-only.test", SECRET, action, run)
 

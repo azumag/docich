@@ -16,6 +16,9 @@ import unicodedata
 from pathlib import Path
 from typing import Mapping
 
+from .arbitrage_probe import latest_arbitrage_probe
+from .session_comparison import build_prior_comparison
+
 COLS = 80
 ROWS = 24
 
@@ -231,11 +234,13 @@ def render_dashboard(
     *,
     now: float,
     remaining_s: float | None = None,
+    trading_dir: Path | None = None,
 ) -> str:
     """Render the full 80x24 dashboard. Never raises on malformed input."""
     lines: list[str] = []
     try:
-        return _render(snapshot or {}, closes or {}, now=now, remaining_s=remaining_s)
+        return _render(snapshot or {}, closes or {}, now=now, remaining_s=remaining_s,
+                       trading_dir=trading_dir)
     except Exception:
         lines = [_fit(f"{HEADER_TITLE} | 表示を準備しています", COLS)]
         while len(lines) < ROWS:
@@ -243,7 +248,45 @@ def render_dashboard(
         return "\n".join(lines[:ROWS])
 
 
-def _render(snapshot: Mapping, closes: Mapping, *, now: float, remaining_s: float | None) -> str:
+def _compact_money(value: object) -> str:
+    number = _as_float(value)
+    if number is None:
+        return "-"
+    sign = "+" if number > 0 else ""
+    return f"{sign}{number:,.0f}円"
+
+
+def _terminal_observation_line(trading_dir: Path | None) -> str:
+    """One bounded terminal row for prior comparison and independent arb probe."""
+    if trading_dir is None:
+        return "─" * COLS
+    try:
+        target = Path(trading_dir)
+        try:
+            corner = json.loads((target.parent / "paper_corner.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            corner = {}
+        comparison = build_prior_comparison(target, corner if isinstance(corner, dict) else {})
+        if comparison.get("status") == "ready":
+            delta = comparison.get("delta") if isinstance(comparison.get("delta"), Mapping) else {}
+            prior_text = "前回比" + _compact_money(delta.get("cumulative_pnl_jpy"))
+        else:
+            prior_text = "前回比 比較不可"
+        probe = latest_arbitrage_probe(target / "paper.sqlite3")
+        if probe.get("status") == "complete":
+            edge = _as_float(probe.get("net_edge_bps"))
+            probe_text = "裁定 成立" + ("" if edge is None else f"{edge:+.1f}bps")
+        elif probe.get("status") == "failed":
+            probe_text = "裁定 不成立:" + str(probe.get("failed_leg_symbol") or "-")
+        else:
+            probe_text = "裁定 観測待ち"
+        return f"{prior_text} | {probe_text}（独立・口座損益に非加算）"
+    except Exception:
+        return "前回比 比較不可 | 裁定 観測待ち（独立）"
+
+
+def _render(snapshot: Mapping, closes: Mapping, *, now: float, remaining_s: float | None,
+            trading_dir: Path | None = None) -> str:
     lines: list[str] = []
     generated = _as_float(snapshot.get("snapshot_generated_at"))
     remaining = "--分" if remaining_s is None else f"{max(0, int(remaining_s // 60))}分"
@@ -276,7 +319,7 @@ def _render(snapshot: Mapping, closes: Mapping, *, now: float, remaining_s: floa
             lines.append(_fit("", COLS))
             lines.append(_fit("", COLS))
             lines.append(_fit("", COLS))
-    lines.append(_fit(divider, COLS))
+    lines.append(_fit(_terminal_observation_line(trading_dir), COLS))
 
     summary = snapshot.get("signal_summary")
     candidates = skipped = 0
@@ -404,7 +447,8 @@ def watch_loop(*, trading_dir: Path, corner_path: Path | None = None,
         # No trailing newline: the frame fills exactly ROWS rows, and an
         # extra newline would scroll the header off the visible pane
         # (capture-pane and readiness both read the viewport, not scrollback).
-        print("\033[2J\033[H" + render_dashboard(snapshot, closes, now=now, remaining_s=remaining),
+        print("\033[2J\033[H" + render_dashboard(snapshot, closes, now=now, remaining_s=remaining,
+                                                 trading_dir=trading_dir),
               end="", flush=True)
         time.sleep(interval)
 
@@ -419,7 +463,8 @@ def main(argv: list[str] | None = None) -> int:
     trading_dir = Path(args.state_dir)
     if args.once:
         snapshot, closes = load_snapshot(trading_dir)
-        print(render_dashboard(snapshot, closes, now=time.time(), remaining_s=None))
+        print(render_dashboard(snapshot, closes, now=time.time(), remaining_s=None,
+                               trading_dir=trading_dir))
         return 0
     watch_loop(trading_dir=trading_dir, interval_s=args.interval)
     return 0

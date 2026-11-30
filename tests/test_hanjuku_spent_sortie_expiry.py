@@ -5,7 +5,7 @@ the next monthly named-status scan rechecks their actual whereabouts.
 """
 from docich.hanjuku.strategy import orders as O
 from docich.hanjuku.flows import post_month_status as post
-from docich.hanjuku.state.regions import world as _world, plan as _plan_region, sorties as _sorties
+from docich.hanjuku.state.regions import world as _world, plan as _plan_region, sorties as _sorties, flow as _flow
 
 
 def memory(age, status='overdue', garrison=None):
@@ -188,8 +188,8 @@ def test_overdue_transition_marks_only_the_actor_dirty_for_next_month():
     assert len([r for r in mem['_records']
                 if r['decision'] == 'sortie_location_recheck_queued']) == 1
     post.arm(mem)
-    assert mem['post_month_status']['dirty'] == ['ヘルメス']
-    assert 'ゼウス' not in mem['post_month_status']['dirty']
+    assert _flow(mem)['post_month_status']['dirty'] == ['ヘルメス']
+    assert 'ゼウス' not in _flow(mem)['post_month_status']['dirty']
 
 
 def test_expiry_cannot_erase_the_next_month_recheck():
@@ -204,7 +204,7 @@ def test_expiry_cannot_erase_the_next_month_recheck():
     assert _world(mem)['sorties'] == {}
     assert mem['general_statuses']['dirty'] == {'ヘルメス': ['location']}
     post.arm(mem)
-    assert mem['post_month_status']['dirty'] == ['ヘルメス']
+    assert _flow(mem)['post_month_status']['dirty'] == ['ヘルメス']
 
 
 def test_a_kept_boss_camp_reopens_the_order_same_month():

@@ -13,6 +13,7 @@ holding-limit refusal was learned against the wrong state (prod v1374 93-9:
 """
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -101,7 +102,7 @@ def test_a_pending_egg_does_not_close_the_merchant():
 
     # The recovery is settled: the same month menu must now plan the known
     # shortage and open the merchant.
-    state['policy'].pop('month_sub', None)
+    _flow(state['policy']).pop('month_sub', None)
     finish_egg(state['policy']['shop'])
     actions, state = decide(frame, state, run_identity=dict(IDENTITY))
     shop = state['policy']['shop']
@@ -120,7 +121,7 @@ def test_a_pending_recruit_does_not_close_the_merchant():
     assert 'month_merchant_skipped' not in decisions(state)
     assert state['policy']['shop']['bargain_deferred'] == 'necessities_pending'
 
-    state['policy'].pop('month_sub', None)
+    _flow(state['policy']).pop('month_sub', None)
     shop = state['policy']['shop']
     shop.update(recruit='done', recruit_priority=False, recruit_reserve=0)
     actions, state = decide(frame, state, run_identity=dict(IDENTITY))
@@ -140,7 +141,7 @@ def test_a_fully_stocked_month_still_closes_the_merchant_once():
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     assert 'month_merchant_skipped' not in decisions(state)
 
-    state['policy'].pop('month_sub', None)
+    _flow(state['policy']).pop('month_sub', None)
     finish_egg(state['policy']['shop'])
     actions, state = decide(frame, state, run_identity=dict(IDENTITY))
     names = decisions(state)
@@ -368,12 +369,12 @@ def test_a_quote_classified_as_the_quantity_prompt_is_recorded_by_the_shop_flow(
 def test_month_sub_completion_replans_before_closing_the_merchant():
     frame = month_canvas(9999, on='しょうにん', month=7)
     mem = month_memory(egg='done')
-    mem['month_sub'] = {'kind': 'recruit', 'gold_before': 10049, 'presses': 0,
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 10049, 'presses': 0,
                         'key': '1-7', 'left_menu': True}
     mem['shop']['recruit'] = 'opened'
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     shop = state['policy']['shop']
-    assert 'month_sub' not in state['policy']
+    assert 'month_sub' not in _flow(state['policy'])
     assert shop['items'], 'the same frame must run plan_bargains after the sub closes'
     assert shop['merchant_done'] is False
     assert 'month_merchant_skipped' not in decisions(state)

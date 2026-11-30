@@ -5,6 +5,7 @@ from docich.hanjuku_screen import Screen
 from docich.hanjuku.os_layer import roster
 from docich.hanjuku.state.regions import world as _world
 from test_hanjuku_multi_chikujou import castles, memory, open_build, quote, result
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def chapter9_memory():
@@ -76,14 +77,14 @@ def test_continue_list_recognizes_folded_row_and_selects_canonical_name(monkeypa
         'quoted_cost': 5, 'confirm_gold': 150, 'rows_tried': [],
         'presses': 0,
     }
-    mem['month_sub'] = sub
+    _flow(mem)['month_sub'] = sub
     mem['shop']['chikujou'] = 'check'
     monkeypatch.setattr(roster, 'run_identity', lambda value: value)
     monkeypatch.setattr(policy, '_finish_month_sub', lambda screen, mem, shop: True)
     screen = native_list(('イソ', 'オオキク', 'カラ', 'イデ!'), 'イデ!', gold=145)
 
     assert policy._chikujou_continue_list(screen, mem, sub) == [policy.pad('a')]
-    assert mem['month_sub']['chosen'] == 'イデ！'
+    assert _flow(mem)['month_sub']['chosen'] == 'イデ！'
 
 
 def test_refusal_updates_canonical_garrison_for_half_width_screen_name():

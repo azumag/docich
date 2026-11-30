@@ -7,6 +7,7 @@ ambush point. The SELECT jump's view centre is the general's cell.
 from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def memory(**extra):
@@ -29,8 +30,8 @@ def test_the_field_open_frame_keeps_the_general_cell():
     screen = SimpleNamespace(kind='map', marker=None, cursor=None, text='',
                              hand=None, selected=None)
     assert bp.step(screen, mem, None) == [bp.pad('a')]
-    assert mem['boss_pursuit']['unit_world'] == [700, 640]
-    assert mem['boss_pursuit']['phase'] == 'unit_move'
+    assert _flow(mem)['boss_pursuit']['unit_world'] == [700, 640]
+    assert _flow(mem)['boss_pursuit']['phase'] == 'unit_move'
 
 
 def test_the_redirect_metric_compares_the_unit_with_the_aim(monkeypatch):

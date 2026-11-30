@@ -2,6 +2,7 @@
 measured yes/no, A accepted and ヴィーナス (82) was traded for シェーブル (27)."""
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pytest
@@ -408,7 +409,7 @@ def test_a_new_monthly_owner_clears_a_previous_trade_hold():
     from docich.hanjuku_screen import parse
     _, state = decide_trade(trade_pixels(hand=False))
     mem = state['policy']
-    mem['month_sub'] = {'kind': 'recruit'}
+    _flow(mem)['month_sub'] = {'kind': 'recruit'}
     assert policy.trade_guard_step(parse(trade_pixels(hand=False)), mem, phase='dialogue') is None
     assert 'trade_guard' not in mem
 

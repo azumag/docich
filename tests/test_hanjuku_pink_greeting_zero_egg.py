@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Foreground greeting and named zero must survive stale controller context."""
 from pathlib import Path
 
@@ -21,7 +22,7 @@ def test_original_pink_greeting_does_not_consume_the_house_scan_budget():
     for _ in range(4):
         actions,state=bot.decide(frame,state)
         assert actions==[p.pad('a')]
-        assert state['policy']['house']['age']==0 and state['policy']['house']['total']==0
+        assert _state_flow(state['policy'])['house']['age']==0 and _state_flow(state['policy'])['house']['total']==0
         assert not any(r['decision']=='house_deferred' for r in state['_records'])
 
 

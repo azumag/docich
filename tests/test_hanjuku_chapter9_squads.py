@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Chapter 9 marches in squads of at most six, and its step ids never collide.
 
 Owner 2026-11-11: ３２人全員移動させると大変だから、先発隊６人を敵城にいかせ、
@@ -163,12 +164,12 @@ def test_no_egg_survey_or_repair_trip_starts_during_the_march():
 def test_an_open_survey_is_closed_through_its_own_exit():
     from docich.hanjuku.os_layer.screen import Screen
     mem = _mem()
-    mem['house'] = {'phase': 'castle_check_next', 'age': 0, 'total': 0, 'chapter': 9,
+    _state_flow(mem)['house'] = {'phase': 'castle_check_next', 'age': 0, 'total': 0, 'chapter': 9,
                     'seen': [], 'pending': ['ブラウニー'], 'month_scan': False}
     screen = Screen(lines=[], hand=None, kind='map', text='')
     with chart.map_context(mem):
         house.step(screen, mem, None)
-    assert mem.get('house') is None or mem['house']['phase'] == 'close'
+    assert _state_flow(mem).get('house') is None or _state_flow(mem)['house']['phase'] == 'close'
     assert [r for r in mem['_records'] if r.get('decision') == 'house_deferred']
 
 
@@ -202,13 +203,13 @@ def test_castle_check_next_pops_the_target_before_opening_from_main_menu():
     (house_castle_check_missing with general=None)."""
     from docich.hanjuku.os_layer.screen import Screen
     mem = _mem()
-    mem['house'] = {'phase': 'castle_check_next', 'age': 0, 'chapter': 9,
+    _state_flow(mem)['house'] = {'phase': 'castle_check_next', 'age': 0, 'chapter': 9,
                     'seen': [], 'castle_queue': ['ブラウニー'], 'month_scan': False}
     screen = Screen(lines=[], hand=(26, 41, 44, 54), kind='main_menu', text='しょうぐん')
     assert house._castle_check_step(screen, mem, None) == []
-    assert mem['house']['phase'] == 'castle_check_open'
-    assert mem['house']['castle_current'] == 'ブラウニー'
-    assert mem['house']['castle_queue'] == []
+    assert _state_flow(mem)['house']['phase'] == 'castle_check_open'
+    assert _state_flow(mem)['house']['castle_current'] == 'ブラウニー'
+    assert _state_flow(mem)['house']['castle_queue'] == []
 
 
 def test_recall_goal_ignores_visible_but_cliff_blocked_castles():

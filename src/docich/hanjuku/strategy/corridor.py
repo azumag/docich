@@ -42,6 +42,7 @@ from __future__ import annotations
 from ... import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust
 from ..os_layer.world import _en_route, _owned, _world
 from ..os_layer.world import NAME, SORTIE_BUSY_TICKS, _hero_castle
+from ..state.lifecycle import MARCHING_STATUSES
 from ..state.regions import flow as _flow_region, plan as _plan_region, sorties as _sorties
 from . import routes
 
@@ -78,7 +79,7 @@ SORTIE_ATTEMPT_TTL = 120
 # Ticks a march may take before a dispatched general is treated as unknown
 # rather than still on the road (a march is observed at ~1 tick/second).
 ARRIVAL_RECHECK_TICKS = 120
-MARCHING = ('en_route', 'launched_unconfirmed', 'launched', 'pending')
+MARCHING = MARCHING_STATUSES
 
 
 def mechanical(mem) -> bool:

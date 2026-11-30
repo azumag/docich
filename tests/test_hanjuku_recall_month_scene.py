@@ -203,7 +203,7 @@ def test_the_interrupted_recall_resumes_and_reaches_a_destination(monkeypatch):
 def test_a_recall_destination_is_not_frozen_by_the_month_sub():
     """g1163 2026-11-14 02:49-02:55: the dest sat at steps 0 for five minutes."""
     state = recall_state(stage='dest')
-    state['policy']['month_sub'] = {'key': '43-4'}
+    _flow(state['policy'])['month_sub'] = {'key': '43-4'}
     screen = Screen([], None, '', kind='map_target', marker=(90, 80))
     actions, state = decide(screen, state)
     recall = state['policy']['flow']['recall']
@@ -220,7 +220,7 @@ def test_a_recall_destination_is_not_frozen_by_the_month_sub():
     mem = {'month_sub': {'key': '43-4'}}
     assert _recall_dialog_wanted({'stage': 'dest', 'steps': 0}, picker, 'map', mem) is True
     assert _recall_dialog_wanted({'stage': 'to_camp', 'steps': 0}, field, 'map', mem) is False
-    mem.pop('month_sub')
+    _flow(mem).pop('month_sub')
     assert _recall_dialog_wanted({'stage': 'to_camp', 'steps': 0}, field, 'map', mem) is True
 
 

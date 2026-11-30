@@ -16,7 +16,7 @@ should import the owning layer module instead. See
 ``docs/hanjuku_layered_architecture.md``.
 """
 from __future__ import annotations
-from docich.hanjuku.state.regions import world as _world, plan as _plan_region, flow as _flow
+from docich.hanjuku.state.regions import world as _world, plan as _plan_region, flow as _flow, owned_value
 
 import random
 import re
@@ -105,7 +105,7 @@ def _rearm_exhausted_camp_rechecks(mem):
 def _camp_recheck_step_with_stale_rearm(screen, mem, frame, existing):
     if (screen.kind == 'map' and frame is not None
             and not _flow(mem).get('recall') and not _flow(mem).get('sortie_attempt')
-            and not any(mem.get(key) for key in ('battle', 'month_sub', 'house', 'y_jump'))
+            and not any(owned_value(mem, key) for key in ('battle', 'month_sub', 'house', 'y_jump'))
             and not _plan_region(mem).get('attack')):
         _rearm_exhausted_camp_rechecks(mem)
     return _camp_recheck_step_without_stale_rearm(screen, mem, frame, existing)

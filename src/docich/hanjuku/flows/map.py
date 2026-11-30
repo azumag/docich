@@ -13,11 +13,14 @@ from ... import hanjuku_chart as chart
 from ... import hanjuku_chart_adjust as chart_adjust
 from ... import hanjuku_map_sources as sources
 from ..decision_log import _record, _tally
+from ..state.lifecycle import SortieStatus
 from ..version import BOT_VERSION
 from .deploy import (_cancel_broken_hero_sortie, _deploy_context, _deploy_input, _hold_deploy,
                             _hold_guarded_sortie, _hold_locked_boss, _hold_unrouted_sortie)
 from ..strategy.bargains import forget_picked
+from ..state.recall_phases import RecallStage
 from .recall import (MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall,
+                     is_awaiting_dispatch,
                     RELAY_MENU_WAIT, _relay_target, _y_route_step,
                     relay_from_picker,
                             camp_recall_step)
@@ -73,8 +76,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     _sortie_resume_reconcile(mem)
     # A recall destination picker belongs to the recall, not to an active
     # chart sortie's interrupted target selection.
-    if (_flow(mem).get('recall') or {}).get('stage') in ('dest', 'await_dispatch',
-                                                        'await_dispatch_stale'):
+    if ((_flow(mem).get('recall') or {}).get('stage') == RecallStage.DEST
+                                                        or is_awaiting_dispatch(mem)):
         return
     order = _order(mem)
     attempt = _flow(mem).get('sortie_attempt')
@@ -202,7 +205,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     (_flow(mem).get('launch_probe') or {}).pop(step, None)
     _world(mem).setdefault('sorties', {})[step] = {
         'general': general, 'source': snapshot['source'], 'target': None,
-        'planned_target': order['target'], 'status': 'launched_unconfirmed',
+        'planned_target': order['target'], 'status': SortieStatus.LAUNCHED_UNCONFIRMED,
         'aimed_cell': (list((chart.castles(mem.get('chapter') or 0) or {}).get(order['target']) or ()) or None),
         'evidence': deepcopy({k: v for k, v in context.items() if k != 'departure_order'}),
         'tick': int(mem.get('tick') or 0),
@@ -631,7 +634,7 @@ def world_map_step(screen, mem, frame):
     if isinstance(recall, dict):
         recall.pop('hold_since', None)      # docich#5108: the view is operable again
     if (isinstance(recall, dict) and recall.get('relay')
-            and recall.get('stage') == 'menu' and screen.kind == 'world_map'):
+            and recall.get('stage') == RecallStage.MENU and screen.kind == 'world_map'):
         # relay_from_picker re-aimed this camp at the relay cell and sent the B
         # that closes the picker. The picker screen stays for an observation or
         # two and this function owns it; without a hold the stage-is-dest
@@ -642,9 +645,9 @@ def world_map_step(screen, mem, frame):
         if waits <= RELAY_MENU_WAIT:
             return []
         recall['relay_menu_waits'] = 0
-    if recall and recall.get('stage') in ('await_dispatch', 'await_dispatch_stale'):
+    if recall and is_awaiting_dispatch(mem):
         return _recall_dispatch_step(screen, mem, recall)
-    if recall and recall.get('boss') and recall.get('stage') == 'dest':
+    if recall and recall.get('boss') and recall.get('stage') == RecallStage.DEST:
         # いどう opened a whole-island picker, whose confirmation below sends
         # the unit to an own castle. A boss redirect must never do that: close
         # it and keep the camp where it is. Unmeasured: the event names the screen.
@@ -652,7 +655,7 @@ def world_map_step(screen, mem, frame):
         return _abort_boss_redirect(mem, recall, 'boss_picker_is_world_map',
                                     'いどうが全島ピッカーを開いたため、自軍城へ帰還させず取り消す',
                                     screen=screen)
-    if recall and recall.get('stage') == 'dest':
+    if recall and recall.get('stage') == RecallStage.DEST:
         # きかん opens a whole-island picker (chapter 1 and 2, isolated probe
         # 2026-09-29): the R ring starts on the home castle, A selects it and a
         # second A confirms; the general then walks back home (measured: the
@@ -743,7 +746,7 @@ def world_map_step(screen, mem, frame):
             if goal:
                 recall['goal'] = goal
                 recall.pop('map_y_route', None)
-                recall['stage'], recall['steps'] = 'y_route', 0
+                recall['stage'], recall['steps'] = RecallStage.Y_ROUTE, 0
                 _record(mem, 'camp_recall_y_route',
                         observed_metric={'goal': goal},
                         reason='全体マップの自軍城旗で帰還先を確定し、いどう→Yジャンプ経路へ委譲する')
@@ -1529,7 +1532,7 @@ def _start_reanchor_jump(mem, *, owner=None):
     # Save the foreground flow and stage before SELECT moves the camera home.
     if owner is None:
         owner = 'sortie_plan' if _plan_region(mem).get('active') else 'map_navigation'
-    monthly = mem.get('post_month_status') if owner == 'post_month_status' else None
+    monthly = _flow(mem).get('post_month_status') if owner == 'post_month_status' else None
     return_to = {'owner': owner, 'chapter': chapter, 'month': mem.get('month'),
                  'active_step': _plan_region(mem).get('active'),
                  'stage': monthly.get('stage') if isinstance(monthly, dict) else None,
@@ -2390,7 +2393,7 @@ def general_jump_candidate(mem):
     """
     if isinstance(mem.get('general_jump'), dict):
         return None
-    if isinstance(mem.get('boss_pursuit'), dict):
+    if isinstance(_flow(mem).get('boss_pursuit'), dict):
         return None
     if order_dispatch_starved(mem):
         return None
@@ -2469,7 +2472,7 @@ def general_jump_step(screen, mem, frame):
         # out of the cursor's reach. The X menu only opens from the field,
         # so a month/menu frame must not arm it: arming there fires
         # 'unexpected_menu' and retries every observation.
-        if screen.kind != 'map' or isinstance(mem.get('boss_pursuit'), dict):
+        if screen.kind != 'map' or isinstance(_flow(mem).get('boss_pursuit'), dict):
             return None
         candidate = general_jump_candidate(mem)
         if candidate is None:
@@ -2655,7 +2658,7 @@ def resume_reanchored_owner(screen, mem, frame):
             mem.pop('reanchor_resume', None)
             return None
         actions = post_month_status.step(screen, mem, frame)
-        if actions or 'post_month_status' not in mem:
+        if actions or 'post_month_status' not in _flow(mem):
             resume['resumed_owner'] = owner
         return actions
     if owner in {'sortie_plan', 'map_navigation'}:
@@ -2694,7 +2697,7 @@ def note_reanchor_followup(screen, mem, actions):
                 observed_metric={'source': resume.get('source'),
                                  'owner': resume.get('resumed_owner') or resume.get('owner'),
                                  'stage_before': resume.get('stage'),
-                                 'stage_after': (mem.get('post_month_status') or {}).get('stage'),
+                                 'stage_after': (_flow(mem).get('post_month_status') or {}).get('stage'),
                                  'active_before': resume.get('active_before'),
                                  'active_after': _plan_region(mem).get('active'),
                                  'actions': actions[:3]},
@@ -2704,7 +2707,7 @@ def note_reanchor_followup(screen, mem, actions):
     if previous is not None and tick - int(previous) < 20:
         return
     resume['wait_report_tick'] = tick
-    status = mem.get('post_month_status') or {}
+    status = _flow(mem).get('post_month_status') or {}
     if isinstance(status, dict) and status.get('stage') == 'blocked':
         blocked_by = 'post_month_status_blocked'
         why = '月次ステータス確認が失敗状態のため安全に再開できない'
@@ -3313,7 +3316,7 @@ def _commit_departure(mem, order, context, snapshot):
     castles = chart.castles(chapter)
     _world(mem).setdefault('sorties', {})[order['step']] = {
         'general': general, 'source': snapshot['source'],
-        'target': order['target'], 'status': 'en_route',
+        'target': order['target'], 'status': SortieStatus.EN_ROUTE,
         'purpose': snapshot.get('purpose'),
         'aimed_cell': (list(castles[order['target']]) if order['target'] in castles else None),
         'evidence': deepcopy({k: v for k, v in

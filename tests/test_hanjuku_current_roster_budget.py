@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Real monthly loop; new troop purchases are counterfactual, not live receipts."""
 from copy import deepcopy
 import json
@@ -13,6 +14,7 @@ from docich.hanjuku_font import TextLine
 from docich.hanjuku_pixels import read_png
 from docich.hanjuku_screen import parse
 from test_hanjuku_soldier_receipts import quantity
+from docich.hanjuku.state.regions import flow as _flow
 
 ROOT = Path(__file__).parent / 'fixtures/hanjuku'
 E = json.loads((ROOT / 'g747-month-refill-evidence.json').read_text())
@@ -61,7 +63,7 @@ def test_current_complete_roster_releases_ghost_reserve_then_opens_real_zero_ref
     assert mem['shop']['reserve'] == 0 and mem['shop']['soldiers'] == 50
     assert mem['shop']['soldiers_done'] is False and not mem['shop']['closed']
     assert p.month_step(native(9332), mem) == [p.pad('a')]
-    assert mem['army_count_check']['refill_requested'] is True
+    assert _flow(mem)['army_count_check']['refill_requested'] is True
     assert mem['egg_uses'] == stock and mem['egg_recheck'] == recheck
     assert mem['soldiers_seen'] == 0  # opening is not payment/new troop count
     assert not mem['shop'].get('soldier_receipt')
@@ -110,7 +112,7 @@ def test_unconfirmed_membership_keeps_owners_but_skipped_recovery_may_fund_troop
     elif change == 'chapter': survey['receipt']['chapter'] = 2
     elif change == 'malformed': mem['roster_survey'] = True
     elif change == 'duplicate': survey['receipt']['names'].append(p.NAME)
-    elif change == 'new_scan': mem['house'] = {'roster_started': mem['tick']}
+    elif change == 'new_scan': _state_flow(mem)['house'] = {'roster_started': mem['tick']}
     else: mem['recruit_payroll_pending'] = ['シナモン']
     stock = deepcopy(mem['egg_uses']); recheck = deepcopy(mem['egg_recheck'])
     targets = economy._egg_recovery_targets(mem)
@@ -137,7 +139,7 @@ def test_unconfirmed_membership_keeps_owners_but_skipped_recovery_may_fund_troop
 @pytest.mark.parametrize('flag', ['opened', 'unverified', 'tracked'])
 def test_pending_recovery_keeps_its_existing_reservation(flag):
     mem = memory()
-    if flag == 'tracked': mem['month_sub'] = {'kind': 'egg'}
+    if flag == 'tracked': _flow(mem)['month_sub'] = {'kind': 'egg'}
     else: mem['shop']['egg'] = flag
     economy._refresh_egg_priority(mem, mem['shop'], native(9331).header)
     assert mem['shop']['reserve'] == 40 and mem['shop']['egg_priority']

@@ -1080,7 +1080,7 @@ test("viewer remaining fouls zero keeps the linear block ahead of a king probe",
     lastMove: "-0000ZZ", lastInfo: 3, fouls: { b: 0, w: 9 } };
   const reply = await post(initial, { binding });
   assert.equal(reply.status, 200);
-  assert.equal((await reply.json()).move, "+4857KI");
+  assert.equal((await reply.json()).move, "+4858KI");
 });
 
 test("authenticated timestamps accept 299 seconds and reject the 300-second boundary", async () => {

@@ -24,6 +24,8 @@ from docich import hanjuku_resume
 from docich.hanjuku_bot import BOT_VERSION, decide
 from docich.hanjuku_pixels import read_png
 from docich.hanjuku.decision_log import _record
+from docich.hanjuku.flows.recall import is_awaiting_dispatch
+from docich.hanjuku.state.recall_phases import RecallStage
 from docich.hanjuku import fault_issue, month_audit, state_budget
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku_run import append_log
@@ -159,7 +161,7 @@ def persist(runtime: Path, state: dict, records: list, obs_meta: dict, *, action
     state['decision_trace']={**identity, 'decision_id': decision_id, 'frame_sha256': frame_sha256}
     policy=state.get('policy') or {}
     recall = (policy.get('flow') or {}).get('recall') or {}
-    if recall.get('stage') == 'await_dispatch' and not recall.get('request_trace'):
+    if recall.get('stage') == RecallStage.AWAIT_DISPATCH and not recall.get('request_trace'):
         recall['request_trace'] = {**state['decision_trace'], 'planned_at': now}
     boundary = policy.get('card_upper_boundary') or {}
     if (boundary.get('await_input') is True and actions == [{'type': 'pad', 'buttons': ['up'], 'hold_ms': 100}]):
@@ -478,9 +480,10 @@ def recall_input_receipts(runtime, state, meta):
     This command process reloads on each observation. No controller restart
     or new controller receipt writer is required for the current live run.
     """
-    recall = ((state.get('policy') or {}).get('flow') or {}).get('recall') or {}
+    policy = state.get('policy') or {}
+    recall = (policy.get('flow') or {}).get('recall') or {}
     trace = recall.get('request_trace') or {}
-    if (recall.get('stage') not in ('await_dispatch', 'await_dispatch_stale')
+    if (not is_awaiting_dispatch(policy)
             or not _valid_request_trace(trace, meta.get('hanjuku') or {})):
         return None
     result = _journal_pad_inputs(runtime, trace, 'a')

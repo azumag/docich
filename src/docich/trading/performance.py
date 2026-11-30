@@ -13,6 +13,7 @@ import sqlite3
 import stat
 from typing import Mapping
 
+from .cell_metrics import _CellMetricsError, buy_fee_correction_rate
 from .market_cache import load_cache
 from .paper import DEFAULT_SLIPPAGE_BPS, DEFAULT_TAKER_FEE_RATE
 
@@ -44,7 +45,7 @@ class _PerformanceLedgerError(RuntimeError):
         self.reason_code = reason_code
 
 
-def _rows(db_path: Path) -> list[tuple[str, str, str, Decimal, Decimal, float]]:
+def _rows(db_path: Path) -> list[tuple[str, str, str, Decimal, Decimal, float, object]]:
     target = Path(db_path)
     try:
         metadata = target.stat()
@@ -69,7 +70,8 @@ def _rows(db_path: Path) -> list[tuple[str, str, str, Decimal, Decimal, float]]:
         if not required.issubset(columns):
             raise _PerformanceLedgerError("ledger_schema_invalid")
         raw = conn.execute(
-            """SELECT fill_id, symbol, side, amount, price, filled_at
+            f"""SELECT fill_id, symbol, side, amount, price, filled_at,
+                      {"cost_context" if "cost_context" in columns else "NULL"}
                  FROM paper_fills ORDER BY filled_at, fill_id"""
         ).fetchall()
     except _PerformanceLedgerError:
@@ -80,8 +82,8 @@ def _rows(db_path: Path) -> list[tuple[str, str, str, Decimal, Decimal, float]]:
         if conn is not None:
             conn.close()
 
-    result: list[tuple[str, str, str, Decimal, Decimal, float]] = []
-    for fill_id, symbol, side, amount_text, price_text, filled_at in raw:
+    result: list[tuple[str, str, str, Decimal, Decimal, float, object]] = []
+    for fill_id, symbol, side, amount_text, price_text, filled_at, cost_context in raw:
         amount = _dec(amount_text)
         price = _dec(price_text)
         try:
@@ -96,7 +98,14 @@ def _rows(db_path: Path) -> list[tuple[str, str, str, Decimal, Decimal, float]]:
             or not math.isfinite(stamp) or stamp < 0
         ):
             raise _PerformanceLedgerError("ledger_invalid_row")
-        result.append((fill_id, symbol, side, amount, price, stamp))
+        if side == "buy":
+            try:
+                correction = buy_fee_correction_rate(symbol, cost_context)
+            except _CellMetricsError as exc:
+                raise _PerformanceLedgerError(exc.reason_code) from exc
+            if correction is not None:
+                price *= D("1") + correction
+        result.append((fill_id, symbol, side, amount, price, stamp, cost_context))
     return result
 
 
@@ -396,6 +405,71 @@ def _unavailable_performance(
     }
 
 
+def _quote_conversion_rate(
+    quote: str,
+    prices: Mapping[str, object],
+    conversion_rates: Mapping[str, object] | None,
+    conversion_asof: Mapping[str, object] | None,
+    now: float,
+    max_age_s: float,
+    seen: set[str] | None = None,
+) -> Decimal | None:
+    """Return quote-currency units per one JPY inverse as a fail-closed rate."""
+    currency = str(quote).upper()
+    if currency == "JPY":
+        return D("1")
+    seen = set() if seen is None else set(seen)
+    if currency in seen:
+        return None
+    seen.add(currency)
+    if conversion_rates is not None and currency in conversion_rates:
+        rate = _dec(conversion_rates.get(currency))
+        if conversion_asof is not None:
+            try:
+                age = float(now) - float(conversion_asof.get(currency, "nan"))
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if not math.isfinite(age) or age < -5 or age > max_age_s:
+                return None
+        return rate if rate is not None and rate > 0 else None
+    direct = _dec(prices.get(f"{currency}/JPY"))
+    if direct is not None and direct > 0:
+        return direct
+    # One controlled recursive hop covers BTC-quoted alts through BTC/JPY.
+    for symbol, value in prices.items():
+        text = str(symbol).upper()
+        if not text.endswith("/" + currency):
+            continue
+        base = text.split("/", 1)[0]
+        base_rate = _quote_conversion_rate(base, prices, conversion_rates, conversion_asof,
+                                           now, max_age_s, seen)
+        leg = _dec(value)
+        if base_rate is not None and leg is not None and leg > 0:
+            return leg * base_rate
+    return None
+
+
+def _cashflow_effect(db_path: Path, *, currency: str = "JPY") -> Decimal:
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=ro", uri=True)
+        rows = conn.execute(
+            "SELECT kind, amount FROM paper_cashflows WHERE currency = ?", (currency.upper(),)
+        ).fetchall()
+    except (OSError, sqlite3.Error):
+        return ZERO
+    finally:
+        if conn is not None:
+            conn.close()
+    total = ZERO
+    for kind, amount_text in rows:
+        amount = _dec(amount_text)
+        if amount is None:
+            continue
+        total += -amount if kind == "withdrawal" else amount
+    return total
+
+
 def build_performance(
     db_path: Path,
     *,
@@ -405,6 +479,9 @@ def build_performance(
     now: float,
     market_cache_path: Path | None = None,
     interval_start: float | tuple[float, str] | None = None,
+    conversion_rates: Mapping[str, object] | None = None,
+    conversion_asof: Mapping[str, object] | None = None,
+    max_conversion_age_s: float = 300.0,
 ) -> dict[str, object]:
     """Return bounded JPY P/L facts using average-cost accounting.
 
@@ -441,11 +518,14 @@ def build_performance(
     realized_interval = ZERO
 
     unpaired_sells = 0
-    for fill_id, symbol, side, amount, price, filled_at in fills:
+    trade_cash = ZERO
+    for fill_id, symbol, side, amount, price, filled_at, _cost_context in fills:
         held, cost = lots.setdefault(symbol, [ZERO, ZERO])
         if side == "buy":
             lots[symbol][0] = held + amount
             lots[symbol][1] = cost + amount * price
+            if str(symbol).endswith("/JPY"):
+                trade_cash -= amount * price
             continue
         if side != "sell":
             continue
@@ -455,6 +535,8 @@ def build_performance(
         if amount > held:
             unpaired_sells += 1
         sold = min(amount, held)
+        if str(symbol).endswith("/JPY"):
+            trade_cash += sold * price
         average = cost / held
         pnl = sold * (price - average)
         realized_total += pnl
@@ -491,6 +573,8 @@ def build_performance(
     priced = 0
     valued = 0
     total_positions = 0
+    positions_value = ZERO
+    conversion_missing = 0
     for symbol, raw_amount in positions.items():
         amount = _dec(raw_amount)
         if amount is None or amount == 0:
@@ -504,12 +588,19 @@ def build_performance(
         price = _dec(prices.get(str(symbol)))
         market_value = None
         position_pnl = None
-        if price is not None and price > 0:
+        quote = str(symbol).split("/", 1)[1].upper() if "/" in str(symbol) else "JPY"
+        conversion = _quote_conversion_rate(
+            quote, prices, conversion_rates, conversion_asof, float(now), float(max_conversion_age_s)
+        )
+        if conversion is None:
+            conversion_missing += 1
+        if price is not None and price > 0 and conversion is not None:
             priced += 1
-            market_value = amount * price
+            market_value = amount * price * conversion
+            positions_value += market_value
             if average is not None:
                 valued += 1
-                position_pnl = amount * (price - average)
+                position_pnl = amount * (price - average) * conversion
                 unrealized += position_pnl
         position_rows.append(
             {
@@ -519,6 +610,8 @@ def build_performance(
                 "last_price": None if price is None else str(price),
                 "market_value_jpy": None if market_value is None else str(market_value),
                 "unrealized_pnl_jpy": None if position_pnl is None else str(position_pnl),
+                "quote_currency": quote,
+                "conversion_rate_to_jpy": None if conversion is None else str(conversion),
             }
         )
 
@@ -527,9 +620,14 @@ def build_performance(
         reverse=True,
     )
     ledger_complete = unpaired_sells == 0
-    complete = total_positions == valued and ledger_complete and position_snapshot_matches
+    conversion_complete = conversion_missing == 0
+    complete = (total_positions == valued and ledger_complete and position_snapshot_matches
+                and conversion_complete)
     cumulative = realized_total + unrealized if complete else None
     benchmark_actual = realized_interval if ledger_complete else None
+    external_cashflow = _cashflow_effect(db_path, currency="JPY")
+    cash = None if capital is None else capital + trade_cash + external_cashflow
+    nav = None if cash is None or not conversion_complete else cash + positions_value
     equity = None if capital is None or cumulative is None else capital + cumulative
     benchmark = build_theoretical_benchmark(
         market_cache_path,
@@ -552,12 +650,19 @@ def build_performance(
         "ledger_reason_code": (
             "unpaired_sell" if not ledger_complete
             else "position_snapshot_mismatch" if not position_snapshot_matches
+            else "conversion_rate_missing" if not conversion_complete
             else "ok"
         ),
         "unpaired_sell_count": unpaired_sells,
         "unrealized_pnl_jpy": str(unrealized) if complete else None,
         "cumulative_pnl_jpy": None if cumulative is None else str(cumulative),
         "equity_jpy": None if equity is None else str(equity),
+        "cash_jpy": None if cash is None else str(cash),
+        "positions_value_jpy": str(positions_value) if conversion_complete else None,
+        "nav_jpy": None if nav is None else str(nav),
+        "external_cashflow_jpy": str(external_cashflow),
+        "conversion_status": "ok" if conversion_complete else "conversion_rate_missing",
+        "conversion_missing_count": conversion_missing,
         "theoretical_benchmark": benchmark,
         "positions": position_rows,
     }
@@ -571,7 +676,7 @@ def realized_pnl_for_fill(db_path: Path, fill_id: str) -> Decimal | None:
         fills = _rows(db_path)
     except _PerformanceLedgerError:
         return None
-    for current_id, symbol, side, amount, price, _filled_at in fills:
+    for current_id, symbol, side, amount, price, _filled_at, _cost_context in fills:
         held, cost = lots.setdefault(symbol, [ZERO, ZERO])
         if side == "buy":
             lots[symbol][0] = held + amount

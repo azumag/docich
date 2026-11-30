@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """The general status page belongs to its reader, not to the orphan close.
 
 2026-11-24: the monthly scan failed every month with ``status_unreadable``.
@@ -36,6 +37,7 @@ from docich.hanjuku_bot import decide
 
 # The synthetic frames use the same measured glyph canvas as the house tests.
 from test_hanjuku_house import Canvas, roster as synthetic_roster, status as synthetic_status
+from docich.hanjuku.state.regions import flow as _flow
 
 ROOT = Path(__file__).parent / 'fixtures/hanjuku'
 PANEL = 'g1097-probe-status-marching.png'
@@ -161,7 +163,7 @@ def test_dispatcher_lets_the_monthly_scan_read_the_real_status_panel():
     assert actions == [pad('b')]
     assert 'battle_status_screen_return' not in decisions(result)
     assert 'battle_menu_plain_advance' not in decisions(result)
-    state = result['policy']['post_month_status']
+    state = _flow(result['policy'])['post_month_status']
     assert state['stage'] == 'roster_next'
     assert state['statuses']['ヴィーナス']['general'] == 'ヴィーナス'
     assert state['statuses']['ヴィーナス']['location'] == 'march'
@@ -177,7 +179,7 @@ def test_dispatcher_lets_the_arrival_probe_read_the_real_status_panel():
     assert actions == [pad('b')]
     assert 'battle_status_screen_return' not in decisions(result)
     assert 'arrival_status_probe_verified' in decisions(result)
-    assert result['policy']['arrival_status_probe']['phase'] == 'close'
+    assert _flow(result['policy'])['arrival_status_probe']['phase'] == 'close'
 
 
 def test_dispatcher_still_closes_an_unowned_status_panel():
@@ -215,8 +217,8 @@ def test_dispatcher_lets_the_house_scan_read_the_real_status_panel():
     assert actions == [pad('b')]
     assert 'battle_status_screen_return' not in decisions(result)
     assert 'house_egg_seen' in decisions(result)
-    assert result['policy']['house']['phase'] == 'roster_next'
-    assert result['policy']['house']['seen'] == ['ヴィーナス']
+    assert _state_flow(result['policy'])['house']['phase'] == 'roster_next'
+    assert _state_flow(result['policy'])['house']['seen'] == ['ヴィーナス']
 
 
 def test_real_castle_status_fixture_is_the_castle_page():
@@ -238,7 +240,7 @@ def test_dispatcher_lets_the_monthly_scan_read_the_real_castle_status_panel():
         CASTLE_PANEL)
     assert actions == [pad('b')]
     assert 'battle_status_screen_return' not in decisions(result)
-    state = result['policy']['post_month_status']
+    state = _flow(result['policy'])['post_month_status']
     assert state['stage'] == 'roster_next'
     assert state['statuses']['ヴィーナス']['location'] == 'castle'
 
@@ -249,8 +251,8 @@ def test_dispatcher_lets_the_house_scan_read_the_real_castle_status_panel():
     assert actions == [pad('b')]
     assert 'battle_status_screen_return' not in decisions(result)
     assert 'house_egg_seen' in decisions(result)
-    assert result['policy']['house']['phase'] == 'roster_next'
-    assert result['policy']['house']['seen'] == ['ヴィーナス']
+    assert _state_flow(result['policy'])['house']['phase'] == 'roster_next'
+    assert _state_flow(result['policy'])['house']['seen'] == ['ヴィーナス']
 
 
 def test_dispatcher_lets_the_arrival_probe_read_the_real_castle_status_panel():
@@ -261,7 +263,7 @@ def test_dispatcher_lets_the_arrival_probe_read_the_real_castle_status_panel():
     assert actions == [pad('b')]
     assert 'battle_status_screen_return' not in decisions(result)
     assert 'arrival_status_probe_verified' in decisions(result)
-    assert result['policy']['arrival_status_probe']['phase'] == 'close'
+    assert _flow(result['policy'])['arrival_status_probe']['phase'] == 'close'
     assert result['policy']['arrival_general_observations']['ヴィーナス']['location'] == 'castle'
 
 
@@ -284,8 +286,8 @@ def test_arrival_owner_stands_down_when_its_step_would_defer():
         CASTLE_PANEL)
     assert actions == [pad('b')]
     assert 'battle_status_screen_return' in decisions(result)
-    assert result['policy']['arrival_status_probe']['reads'] == 0
-    assert result['policy']['arrival_status_probe']['phase'] == 'status'
+    assert _flow(result['policy'])['arrival_status_probe']['reads'] == 0
+    assert _flow(result['policy'])['arrival_status_probe']['phase'] == 'status'
 
 
 def test_dispatcher_does_not_let_the_monthly_scan_claim_another_generals_page():
@@ -298,7 +300,7 @@ def test_dispatcher_does_not_let_the_monthly_scan_claim_another_generals_page():
         CASTLE_PANEL)
     assert actions == [pad('b')]
     assert 'battle_status_screen_return' in decisions(result)
-    state = result['policy']['post_month_status']
+    state = _flow(result['policy'])['post_month_status']
     # The orphan B is the pre-flow snapshot's action here: owner_active was
     # false, so post_month_status.step never ran and the state stays at
     # 'status'.  The flow-level early leave is covered directly below.
@@ -345,7 +347,7 @@ def test_post_month_status_skips_a_different_generals_egg_and_continues():
     screen = panel()
     assert status_panel_owner_active(mem, screen) is False
     assert post_month_status.step(screen, mem, None) == [pad('b')]
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     # A readable foreign name leaves only this general behind; it must not
     # finish the whole monthly scan as status_unreadable (#5414 follow-up).
     assert state['stage'] == 'roster_next'
@@ -364,8 +366,8 @@ def test_boss_pursuit_closes_a_different_generals_status_immediately():
     screen = panel()
     assert status_panel_owner_active(mem, screen) is False
     assert boss_pursuit.step(screen, mem, None) == [pad('b')]
-    assert mem['boss_pursuit']['outcome'] == 'status_general_mismatch'
-    assert mem['boss_pursuit']['fort_reads'] == 0
+    assert _flow(mem)['boss_pursuit']['outcome'] == 'status_general_mismatch'
+    assert _flow(mem)['boss_pursuit']['fort_reads'] == 0
     assert 'boss_pursuit_unverified' in decisions({'_records': mem['_records']})
 
 
@@ -437,7 +439,7 @@ def test_house_status_reads_are_bounded_and_close_with_b():
     actions = house.step(screen, state['policy'], None)
     assert actions == [pad('b')]
     assert [r['decision'] for r in state['policy']['_records']].count('house_status_unreadable') == 1
-    assert state['policy']['house']['phase'] == 'close'
+    assert _state_flow(state['policy'])['house']['phase'] == 'close'
 
 
 def test_boss_fort_status_uses_its_bounded_a():
@@ -462,7 +464,7 @@ def test_boss_fort_status_still_closes_after_its_own_read_limit():
     assert orphan_battle_menu_step(screen, mem, owner_active=True) is None
     assert boss_pursuit.step(screen, mem, None) == [pad('b')]
     assert 'boss_pursuit_unverified' in [r['decision'] for r in mem['_records']]
-    assert mem['boss_pursuit']['outcome'] == 'fort_picker_missing'
+    assert _flow(mem)['boss_pursuit']['outcome'] == 'fort_picker_missing'
     assert 'battle_status_screen_return' not in [r['decision'] for r in mem['_records']]
 
 
@@ -481,7 +483,7 @@ def test_unreadable_name_keeps_monthly_ownership_and_does_not_take_the_b():
         synthetic_status_frame(), policy(post_month_status=post_month_state()))
     assert actions == []
     assert 'battle_status_screen_return' not in decisions(result)
-    owner = result['policy']['post_month_status']
+    owner = _flow(result['policy'])['post_month_status']
     assert owner['stage'] == 'status'
     assert owner['phase_reads'] == 1
     assert 'failure' not in owner
@@ -524,16 +526,16 @@ def test_monthly_scan_recovers_after_the_orphan_closes_a_foreign_panel():
     actions, result = observe_frame(synthetic_status_frame('ゼウス'), state)
     assert actions == [pad('b')]
     assert 'battle_status_screen_return' in decisions(result)
-    assert result['policy']['post_month_status']['stage'] == 'status'
+    assert _flow(result['policy'])['post_month_status']['stage'] == 'status'
 
     for _ in range(post_month_status.STATUS_OPEN_GRACE - 1):
         actions, result = observe_frame(synthetic_roster_frame(), result)
         assert actions == []
-        assert result['policy']['post_month_status']['stage'] == 'status'
+        assert _flow(result['policy'])['post_month_status']['stage'] == 'status'
 
     actions, result = observe_frame(synthetic_roster_frame(), result)
     assert actions == [pad('down')]
-    owner = result['policy']['post_month_status']
+    owner = _flow(result['policy'])['post_month_status']
     assert owner['stage'] == 'roster'
     assert owner['skipped'] == ['ヴィーナス']
     assert 'failure' not in owner
@@ -546,7 +548,7 @@ def test_readable_foreign_name_skips_only_that_general_and_keeps_walking():
         1, '1-6', selected='どうし', dirty=['どうし']))
     actions, result = observe_frame(synthetic_status('ゼウス'), state)
     assert actions == [pad('b')]
-    owner = result['policy']['post_month_status']
+    owner = _flow(result['policy'])['post_month_status']
     assert owner['stage'] == 'roster_next'
     assert 'failure' not in owner
     assert owner['skipped'] == ['どうし']
@@ -557,7 +559,7 @@ def test_readable_foreign_name_skips_only_that_general_and_keeps_walking():
     actions, result = observe_frame(
         synthetic_roster(names=('どうし', 'ゼウス'), selected=0), result)
     assert actions == [pad('down')]
-    assert result['policy']['post_month_status']['stage'] == 'roster'
+    assert _flow(result['policy'])['post_month_status']['stage'] == 'roster'
 
 
 def test_digit_target_with_unreadable_name_is_skipped_after_status_retries():
@@ -569,14 +571,14 @@ def test_digit_target_with_unreadable_name_is_skipped_after_status_retries():
     for _ in range(post_month_status.STATUS_RETRIES - 1):
         actions, result = observe_frame(synthetic_status_frame(), state)
         assert actions == []
-        owner = result['policy']['post_month_status']
+        owner = _flow(result['policy'])['post_month_status']
         assert owner['stage'] == 'status'
         assert 'failure' not in owner
         state = {'policy': json.loads(json.dumps(result['policy']))}
 
     actions, result = observe_frame(synthetic_status_frame(), state)
     assert actions == [pad('b')]
-    owner = result['policy']['post_month_status']
+    owner = _flow(result['policy'])['post_month_status']
     assert owner['stage'] == 'roster_next'
     assert 'failure' not in owner
     assert owner['skipped'] == [DIGIT_TARGET]
@@ -590,7 +592,7 @@ def test_expected_digit_name_is_read_and_recorded():
         1, '1-6', selected=DIGIT_TARGET, dirty=[DIGIT_TARGET]))
     actions, result = observe_frame(synthetic_status_frame(DIGIT_TARGET), state)
     assert actions == [pad('b')]
-    owner = result['policy']['post_month_status']
+    owner = _flow(result['policy'])['post_month_status']
     assert owner['stage'] == 'roster_next'
     assert 'failure' not in owner
     assert owner['statuses'][DIGIT_TARGET]['general'] == DIGIT_TARGET
@@ -603,7 +605,7 @@ def test_boss_fort_digit_target_keeps_the_panel_when_name_is_unreadable():
     actions, result = observe_frame(synthetic_status_frame(), {'policy': mem})
     assert actions == []
     assert 'battle_status_screen_return' not in decisions(result)
-    probe = result['policy']['boss_pursuit']
+    probe = _flow(result['policy'])['boss_pursuit']
     assert 'outcome' not in probe
     assert probe['fort_reads'] == 1
 
@@ -615,7 +617,7 @@ def test_boss_fort_reads_the_expected_digit_name_and_opens_the_picker():
     actions, result = observe_frame(
         synthetic_status_frame(DIGIT_TARGET), {'policy': mem})
     assert actions == [pad('a')]
-    assert 'outcome' not in result['policy']['boss_pursuit']
+    assert 'outcome' not in _flow(result['policy'])['boss_pursuit']
 
 
 def test_boss_fort_closes_a_readable_foreign_name_via_dispatcher():
@@ -625,7 +627,7 @@ def test_boss_fort_closes_a_readable_foreign_name_via_dispatcher():
            'boss_pursuit': boss_probe(0, 'ゼウス')}
     actions, result = observe_frame(fr, {'policy': mem})
     assert actions == [pad('b')]
-    assert result['policy']['boss_pursuit']['outcome'] == 'status_general_mismatch'
+    assert _flow(result['policy'])['boss_pursuit']['outcome'] == 'status_general_mismatch'
     assert 'post_month_status_unverified' not in decisions(result)
 
 

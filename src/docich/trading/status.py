@@ -25,15 +25,17 @@ _WORKER_SUMMARY_KEYS = {
     "slot_layout_invalid", "common_owned_symbol_count",
 }
 
-_PERFORMANCE_COUNT_KEYS = {"position_count", "priced_positions", "valued_positions", "unpaired_sell_count"}
+_PERFORMANCE_COUNT_KEYS = {"position_count", "priced_positions", "valued_positions", "unpaired_sell_count", "conversion_missing_count"}
 _PERFORMANCE_MONEY_KEYS = {
     "realized_total_jpy", "interval_realized_pnl_jpy", "today_realized_pnl_jpy", "unrealized_pnl_jpy",
-    "cumulative_pnl_jpy", "equity_jpy",
+    "cumulative_pnl_jpy", "equity_jpy", "cash_jpy", "positions_value_jpy", "nav_jpy",
+    "external_cashflow_jpy",
 }
 _PERFORMANCE_LEDGER_STATUS = {"ok", "partial", "unavailable", "invalid"}
 _PERFORMANCE_LEDGER_REASONS = {
     "ok", "ledger_missing", "ledger_read_error", "ledger_schema_invalid",
     "ledger_invalid_row", "unpaired_sell", "position_snapshot_mismatch",
+    "conversion_rate_missing", "cost_context_invalid", "cost_context_unknown_model",
 }
 _MAX_SKIP_DETAILS = 16
 
@@ -131,7 +133,10 @@ def performance_summary_payload(value: object) -> dict[str, object]:
         raw = value.get(key)
         if type(raw) is int and raw >= 0:
             result[key] = raw
+    optional_money = {"cash_jpy", "positions_value_jpy", "nav_jpy", "external_cashflow_jpy"}
     for key in _PERFORMANCE_MONEY_KEYS:
+        if key in optional_money and key not in value:
+            continue
         raw = value.get(key)
         if raw is None:
             result[key] = None

@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Issue #2367: no payroll reserve, weakest forced discharge, list-only month."""
 import pytest
 
@@ -10,6 +11,7 @@ from docich.hanjuku_reference import general_weakness, weakest_general
 from test_hanjuku_chart_bot import Canvas, month_canvas
 from test_hanjuku_house import Canvas as HouseCanvas
 from test_hanjuku_house import roster as roster_frame
+from docich.hanjuku.state.regions import flow as _flow
 
 
 # ---------------------------------------------------------------- weakest
@@ -201,7 +203,7 @@ def test_necessary_recruitment_opens_without_an_income_or_payroll_proof(change):
                 soldiers=0, soldiers_done=True)
     actions = p.month_step(parse(month_canvas(300, on='しょうぐんぼしゅう', month=7)), mem)
     assert actions == [p.pad('a')]
-    assert mem['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
     assert mem['shop']['recruit'] == 'opened'
 
 
@@ -216,7 +218,7 @@ def test_monthly_scan_reads_names_only_and_never_a_status_screen(monkeypatch):
     mem = month_memory()
     state = {'phase': 'open_roster', 'chapter': 1, 'roster_month': '1-7',
              'month_scan': True, 'age': 0, 'total': 0, 'seen': [], 'pending': []}
-    mem['house'] = state
+    _state_flow(mem)['house'] = state
     receipts.begin(mem, state)
     monkeypatch.setattr(house, 'general_status', lambda screen: pytest.fail('status screen read'))
 
@@ -237,7 +239,7 @@ def test_exactly_eight_generals_without_a_native_end_stay_incomplete():
     mem = month_memory()
     state = {'phase': 'open_roster', 'chapter': 1, 'roster_month': '1-7',
              'month_scan': True, 'age': 0, 'total': 0, 'seen': [], 'pending': []}
-    mem['house'] = state
+    _state_flow(mem)['house'] = state
     receipts.begin(mem, state)
     main = _survey_main(7)
     house.step(parse(main), mem, main)
@@ -246,7 +248,7 @@ def test_exactly_eight_generals_without_a_native_end_stay_incomplete():
     assert house.step(parse(page), mem, page) == [p.pad('down')]
     assert house.step(parse(page), mem, page) == [p.pad('down')]
     assert house.step(parse(page), mem, page) == [p.pad('b')]
-    assert not mem['house'].get('roster_end_observed')
+    assert not _state_flow(mem)['house'].get('roster_end_observed')
     assert house.step(parse(main), mem, main) == [p.pad('b')]
     month = month_canvas(250, on='メインメニュー', month=7)
     house.step(parse(month), mem, month)
@@ -263,13 +265,13 @@ def test_native_continuation_page_is_not_treated_as_the_end():
     mem = month_memory()
     state = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-7',
              'month_scan': True, 'age': 0, 'total': 0, 'seen': [], 'pending': []}
-    mem['house'] = state
+    _state_flow(mem)['house'] = state
     receipts.begin(mem, state)
     actions = None
     for _ in range(3):
         actions = house.step(screen, mem, frame)
     assert actions == [p.pad('b')]
-    assert not mem['house'].get('roster_end_observed')
+    assert not _state_flow(mem)['house'].get('roster_end_observed')
     assert 'ビシソワーズ' not in state['seen']
     house.step(parse(month_canvas(250, on='メインメニュー', month=7)), mem,
                None)
@@ -281,7 +283,7 @@ def test_monthly_scan_follows_a_full_page_scroll_and_counts_each_name_once():
     mem = month_memory()
     state = {'phase': 'open_roster', 'chapter': 1, 'roster_month': '1-7',
              'month_scan': True, 'age': 0, 'total': 0, 'seen': [], 'pending': []}
-    mem['house'] = state
+    _state_flow(mem)['house'] = state
     receipts.begin(mem, state)
     main = _survey_main(7)
     house.step(parse(main), mem, main)
@@ -403,7 +405,7 @@ def test_4633_stall_releases_the_owned_check_and_the_fallback_sends_b():
     assert any(r['decision'] == 'discharge_army_count_release'
                for r in state['_records'])
     assert any(r['decision'] == 'no_input_fallback' for r in state['_records'])
-    check = state['policy']['army_count_check']
+    check = _flow(state['policy'])['army_count_check']
     assert check['stage'] == 'unverified'
     assert state['policy']['shop']['soldiers_done'] is True
     assert not state['policy']['shop'].get('soldier_receipt')
@@ -419,7 +421,7 @@ def test_4633_paid_up_balance_releases_the_check_without_a_stall():
     assert actions == []
     assert any(r['decision'] == 'discharge_army_count_release'
                for r in out['_records'])
-    check = out['policy']['army_count_check']
+    check = _flow(out['policy'])['army_count_check']
     assert check['stage'] == 'unverified'
     assert out['policy']['shop']['soldiers_done'] is True
 

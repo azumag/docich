@@ -26,12 +26,12 @@ on top, so it is never stricter than the pre-#5414 check.
 """
 from __future__ import annotations
 
+from ..state.recall_phases import CampRecheckStage
+
 # camp_recheck.py reads the named status card in these two stages
-# (flow['recall'].stage; ``_owner_shape`` also validates the camp identity).
-CAMP_RECHECK_STATUS_STAGES = frozenset({'recheck_read', 'recheck_close'})
-# house.py opens the individual status card from the roster walk (status) and
-# from the post-purchase verification (verify_status).
-HOUSE_STATUS_PHASES = frozenset({'status', 'verify_status'})
+# (flow['camp_recheck'].stage; ``_owner_shape`` also validates the camp identity).
+CAMP_RECHECK_STATUS_STAGES = frozenset({CampRecheckStage.RECHECK_READ, CampRecheckStage.RECHECK_CLOSE})
+from ..state.regions import flow as _flow
 
 
 def status_panel_owner_active(mem, screen):
@@ -48,7 +48,7 @@ def status_panel_owner_active(mem, screen):
     # reachable from flows.battle_menus during a battle decision.
     from . import house, post_month_status
 
-    state = mem.get('post_month_status')
+    state = _flow(mem).get('post_month_status')
     if isinstance(state, dict) and state.get('stage') == 'status':
         # The same scope/identity check that makes post_month_status.step drop
         # a stale or foreign scan.  A leftover state must not suppress the B.
@@ -66,9 +66,9 @@ def status_panel_owner_active(mem, screen):
                 return False
             return visible_general == target
 
-    house_state = mem.get('house')
+    house_state = house.house_state(mem)
     if (isinstance(house_state, dict)
-            and house_state.get('phase') in HOUSE_STATUS_PHASES
+            and house.is_status_phase(mem)
             and house_state.get('chapter') == mem.get('chapter')):
         # #5403 read the full card through house.general_status.  Keep that
         # exact rule and add the name-only row on top: a readable name that
@@ -76,7 +76,7 @@ def status_panel_owner_active(mem, screen):
         # If neither reader can identify this page, the house walk keeps its
         # measured false (the orphan B closes it).
         target = (house_state.get('selected')
-                  if house_state.get('phase') == 'status'
+                  if house_state.get('phase') == house.HousePhase.STATUS
                   else house_state.get('general'))
         info = house.general_status(screen, expected=target)
         if (info is not None and isinstance(target, str)
@@ -87,7 +87,7 @@ def status_panel_owner_active(mem, screen):
                 and visible_general == target):
             return True
 
-    probe = mem.get('arrival_status_probe')
+    probe = _flow(mem).get('arrival_status_probe')
     if isinstance(probe, dict):
         # Ask the flow itself whether step() would read this frame.  The
         # probe's phase alone is not enough: step() defers to a foreground
@@ -98,17 +98,16 @@ def status_panel_owner_active(mem, screen):
         if arrival_status.reads_status_panel(mem, screen):
             return True
 
-    from ..state.regions import flow as _flow
-    recall_state = _flow(mem).get('recall') or {}
+    from . import camp_recheck
+    recall_state = camp_recheck.camp_state(mem) or {}
     if (isinstance(recall_state, dict)
             and recall_state.get('stage') in CAMP_RECHECK_STATUS_STAGES):
         # _owner_shape validates the camp identity/chapter/tick and the stage's
         # fields; a malformed re-check falls back to the orphan B.
-        from . import camp_recheck
         if camp_recheck._owner_shape(mem, recall_state):
             return True
 
-    probe = mem.get('boss_pursuit')
+    probe = _flow(mem).get('boss_pursuit')
     if (isinstance(probe, dict) and mem.get('chapter') == 9
             and probe.get('fort_stage') == 'status'):
         # The 砦's status card: A here opens the destination picker, so the

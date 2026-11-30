@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """#2601: release only current, positively unavailable hero repair funds."""
 from copy import deepcopy
 
@@ -63,16 +64,16 @@ def test_unknown_or_stale_evidence_keeps_reserve(changes):
 
 @pytest.mark.parametrize('phase', ['castle_pick', 'travel', 'buy', 'receipt', 'return_pick'])
 def test_active_repair_keeps_its_cash_even_with_older_wound(phase):
-    mem = memory(); mem['house'] = {'general': p.NAME, 'phase': phase}
+    mem = memory(); _state_flow(mem)['house'] = {'general': p.NAME, 'phase': phase}
     e._reserve_hero_repair(mem, mem['shop'], 65)
     assert mem['shop']['hero_repair_reserve'] == 50
 
 
 def test_pending_month_purchase_and_other_reservations_are_preserved():
-    mem = memory(); mem['month_sub'] = {'kind': 'soldiers'}
+    mem = memory(); _flow(mem)['month_sub'] = {'kind': 'soldiers'}
     e._reserve_hero_repair(mem, mem['shop'], 65)
     assert mem['shop']['hero_repair_reserve'] == 50
-    del mem['month_sub']
+    del _flow(mem)['month_sub']
     mem['shop'].update(reserve=7, general_repair_reserve=9, recruit_reserve=11)
     before = deepcopy(mem['shop'])
     e._reserve_hero_repair(mem, mem['shop'], 65)
@@ -233,10 +234,10 @@ def test_house_field_status_in_camp_clears_latch_even_if_trip_later_closes():
     from test_hanjuku_house import status, parse
     from docich.hanjuku.flows import house
     mem = memory(); e._reserve_hero_repair(mem, mem['shop'], 65)
-    mem['house'] = {'phase': 'field_read', 'general': p.NAME}
+    _state_flow(mem)['house'] = {'phase': 'field_read', 'general': p.NAME}
     assert house._field_step(parse(status(p.NAME, main=False, hp=40, max_hp=40)), mem, None) == [p.pad('b')]
     assert 'hero_repair_deferral' not in mem
-    mem.pop('house')
+    _state_flow(mem).pop('house')
     e._reserve_hero_repair(mem, mem['shop'], 65)
     assert mem['shop']['hero_repair_reserve'] == 50
 
