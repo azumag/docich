@@ -1788,6 +1788,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1657-merchant-payroll-budget",
                 "hanjuku-chart-v1658-hub-first-launch-priority",
                 "hanjuku-chart-v1660-recall-stage-ownership",
+                "hanjuku-chart-v1661-corridor-cardless-wave",
                 "hanjuku-chart-v1647-egg-unavailable-menu-proof",
                 "hanjuku-chart-v1633-empty-card-select-zero-stock",
                 "hanjuku-chart-v1645-chikujou-sortie-deferred",
