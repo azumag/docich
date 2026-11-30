@@ -80,9 +80,18 @@ def test_scene_during_dispatch_uses_the_receipt_even_before_input_sent_is_projec
     trace = recall['request_trace']
     _journal(mem)['_recall_inputs'] = {'request_trace': trace, 'a_inputs': 1}
     R._mark_recall_interrupted(mem)
+    assert recall['input_sent'] is True
+    assert recall['input_receipt_confirmed'] is True
     assert recall['scene_covered'] is True
     assert recall['scene_covered_tick'] == 100
     assert 'recall_interrupted' not in mem['flow']
+    sent_records = [row for row in mem['_records']
+                    if row['decision'] == 'camp_recall_input_sent']
+    assert len(sent_records) == 1
+
+    R._mark_recall_interrupted(mem)
+    assert [row for row in mem['_records']
+            if row['decision'] == 'camp_recall_input_sent'] == sent_records
 
 
 def test_scene_before_dispatch_receipt_keeps_the_existing_free_retry_marker():

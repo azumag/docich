@@ -79,6 +79,9 @@ def test_the_scene_advances_on_every_later_frame():
 def test_a_dispatched_recall_scene_coverage_waits_for_field_evidence():
     # A has a receipt already. The concert scene covers the picker, but is not
     # itself proof of acceptance and must not create the pre-send retry marker.
+    # docich#5946: when the coverage timeout fires with recall_interrupted
+    # remaining, the terminal is dispatch_preempted (short retry hold), not
+    # arrival_unconfirmed — the scene preempted the dispatch window.
     actions, state = decide(
         read_png(SCENE), recall_state(stage='await_dispatch', input_sent=True))
     assert actions == [pad('a')]
@@ -106,10 +109,10 @@ def test_a_dispatched_recall_scene_coverage_waits_for_field_evidence():
             Screen([], None, '', kind='map_target', marker=(90, 80)),
             mem, recall)
     flow_records = mem.get('_records', [])
-    assert 'camp_recall_unconfirmed' in [row.get('decision') for row in flow_records]
+    assert 'camp_recall_preempted' in [row.get('decision') for row in flow_records]
     assert 'recall' not in (mem.get('flow') or {})
     verification = mem['flow']['recall_verification']
-    assert verification['status'] == 'arrival_unconfirmed'
+    assert verification['status'] == 'dispatch_preempted'
     assert verification['picker_closed'] is False
     assert verification['scene_covered'] is True
 
