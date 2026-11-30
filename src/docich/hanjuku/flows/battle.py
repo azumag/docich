@@ -829,6 +829,10 @@ def battle_step(screen: Screen, mem):
             mem['hero_max_hp'] = max(int(mem.get('hero_max_hp') or 0), b.ally_hp)
             cur['ref_ally_hp'] = mem['hero_max_hp']
         _bind_battle_strategy(mem, cur)
+        if cur.get('step') and cur.get('context') == 'unclassified_location':
+            from .map import confirm_sortie_launch_from_field
+            confirm_sortie_launch_from_field(mem, general=b.ally, step=cur.get('step'),
+                                             evidence='battle_start', enemy=b.enemy)
         if cur.get('step') and not (_plan_region(mem).get('attack') or {}).get('step'):
             # The order id stayed unknown (ambiguous entry): only the marching
             # sortie's kit is bound, and the record says so.
@@ -2615,6 +2619,9 @@ def message_step(screen: Screen, mem):
         _record(mem, 'field_encounter_observed', general=general, castle=None,
                 observed_metric={'message': text, 'location': 'field'},
                 reason='実測の敵との遭遇告知を確認したため会話を進める')
+        from .map import confirm_sortie_launch_from_field
+        confirm_sortie_launch_from_field(mem, general=general,
+                                         evidence='field_encounter_observed')
         return [pad('a')]
     boss_entry = re.fullmatch(r'([^\ufffd\s]+)しょうぐんがボスじょうにせめこんだ!!', text)
     if boss_entry:
