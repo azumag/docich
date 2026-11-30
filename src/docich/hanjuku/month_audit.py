@@ -1741,12 +1741,16 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
     # signature limit in the reasons.
     confidence, confidence_reasons = 'high', []
     if event.get('cards_unconfirmed_only'):
-        # docich#5542/F2: 台帳由来の正数 (egg_available_unused) は戦闘時点の
-        # 残数の実測ではない。high を維持できるのは、この戦闘で白行
-        # (egg_white_seen) を実測している場合だけにする。台帳のみの正数
-        # と未確認札が重なる敗北は検知限界の occurrence として medium。
-        if ('egg' in (event.get('resources') or ())
-                and event.get('egg_white_seen') is True):
+        # docich#5542/F2: 台帳の正数だけでは戦闘時点の残数を確定できない。
+        # ただし battle 側の ``egg_available_unused`` は「この戦闘で卵戦・
+        # melee-only 召喚・使用不可表示が無く、所持卵が残っていた」ことの
+        # 戦闘内証拠であり、未確認札の署名限界で卵自体の損失まで medium に
+        # 隠さない。白行が読めた場合も同じく卵の実測として high を維持する。
+        # どちらも無い台帳のみの正数と未確認札が重なる敗北は検知限界の
+        # occurrence として medium に留める。
+        egg_proven = (event.get('egg_available_unused') is True
+                      or event.get('egg_white_seen') is True)
+        if 'egg' in (event.get('resources') or ()) and egg_proven:
             confidence_reasons = ['cards_unconfirmed_signature_card_only']
         else:
             confidence = 'medium'

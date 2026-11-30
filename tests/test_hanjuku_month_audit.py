@@ -3560,6 +3560,48 @@ def test_a_measured_unused_egg_loss_is_sealed_and_autofiled(runtime_dir):
     assert records[0]['auto_file'] is True
 
 
+def test_a_proven_unused_egg_is_filed_despite_unconfirmed_card_signature(runtime_dir):
+    # チキータ戦の形: 卵未使用の戦闘内証拠があるのに、卵落とし札の使用確認が
+    # 署名限界だっただけで medium へ落ち、既定閾値の Issue 発行から漏れていた。
+    value = state(8, '19-3', 0)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_battle_record('battle_result', outcome='loss',
+                                  metric={'egg_uses': 1, 'egg_uses_source': 'ledger',
+                                          'egg_available_unused': True,
+                                          'cards_selected': ['ミックミー', 'ミックミー'],
+                                          'cards_used': [],
+                                          'cards_unclassified': ['ミックミー'],
+                                          'ally_hp': 0, 'enemy_hp': 74},
+                                  general='ヘパイストス')],
+                  now=1000)
+    incident = audit.load_incidents(runtime_dir)[0]
+    assert incident['kind'] == 'battle_loss_with_resources'
+    assert incident['battle_event']['resources'] == ['egg', 'card']
+    assert incident['confidence'] == 'high'
+    assert incident['confidence_reasons'] == ['cards_unconfirmed_signature_card_only']
+    assert audit.file_issue(runtime_dir, gh=FakeGh(),
+                            scanner=lambda path: True)['status'] == 'created'
+
+
+def test_a_raw_ledger_egg_with_only_unconfirmed_cards_stays_unfiled(runtime_dir):
+    # ``egg_available_unused`` / 白行の無い台帳の正数だけでは、従来どおり
+    # 検知限界として medium に留め、未確認札だけの敗北を高確度扱いしない。
+    value = state(8, '19-3', 0)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_battle_record('battle_result', outcome='loss',
+                                  metric={'egg_uses': 1, 'egg_uses_source': 'ledger',
+                                          'cards_selected': ['ミックミー'],
+                                          'cards_used': [],
+                                          'ally_hp': 0, 'enemy_hp': 74},
+                                  general='ヘパイストス')],
+                  now=1000)
+    incident = audit.load_incidents(runtime_dir)[0]
+    assert incident['confidence'] == 'medium'
+    assert incident['confidence_reasons'] == ['cards_unconfirmed_signature']
+    assert audit.file_issue(runtime_dir, gh=FakeGh(),
+                            scanner=lambda path: True)['status'] == 'no_incident'
+
+
 def test_a_carried_card_never_opened_is_sealed_and_autofiled(runtime_dir):
     # owner 2026-11-26: カード一覧を開かない敗北も、携行の実測から封緘される。
     value = state(10, '1-1', 0)
