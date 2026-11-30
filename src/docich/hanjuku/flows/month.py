@@ -2540,6 +2540,20 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
     sub = _flow(mem).get('month_sub')
     if not isinstance(sub, dict):
         return None                  # abandoned for this month (MONTH_SUB_ABANDON_BACKS)
+    if boss_dispatch:
+        try:
+            from docich.hanjuku.flows import map as _map_flow
+            launches = int((_map_flow._month_sorties(mem).get('launches') or 0))
+        except Exception:
+            launches = 0
+        if launches == 0:
+            _flow(mem).pop('month_sub', None)
+            _record(mem, 'month_sub_yielded_to_dispatch', screen=screen.kind,
+                    observed_metric={'stage': sub.get('stage'),
+                                     'kind': sub.get('kind')},
+                    reason='ボスフェーズで dispatch が枯渇しているため月一処理を中断し、'
+                           'マップを出撃計画へ明け渡す')
+            return None
     kind = screen.kind
     if kind != 'month_menu':
         sub['left_menu'] = True     # the flow really left the month menu

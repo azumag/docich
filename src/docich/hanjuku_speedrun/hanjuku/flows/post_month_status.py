@@ -1775,6 +1775,16 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                                'attack_started', 'defense_started',
                                'boss_attack_started', 'field_encounter_started'}):
         return None
+    # docich#5975: while a boss-phase dispatch is starved, the monthly
+    # scan must not keep the field in any stage — yield every frame so
+    # map_step/deploy_step can start the order.
+    if boss_dispatch:
+        if not state.get('boss_dispatch_floor_logged'):
+            state['boss_dispatch_floor_logged'] = True
+            _log(mem, 'post_month_boss_dispatch_floor',
+                 observed_metric={'stage': state.get('stage'), 'month': mem.get('month')},
+                 reason='ボスフェーズの出撃指示が月次確認の後ろで枯渇しているため、マップを出撃計画へ明け渡す')
+        return None
     if state.get('stage') == PostMonthStage.BLOCKED:
         # A failed verification must not hold the field forever. The old
         # state answered [] until a battle or a reanchor happened, so a scan
