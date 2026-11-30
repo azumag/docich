@@ -4,6 +4,7 @@ monthly visit. Synthetic month-menu frames only; no live input is claimed."""
 from docich import hanjuku_policy as policy
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import month_canvas, _short_recruit_memory
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def planned(gold):
@@ -22,7 +23,7 @@ def planned(gold):
 def paid_round(mem, shop, before, after):
     """One recruit conversation that cost the 50G fee and returned to the menu."""
     shop['recruit'] = 'opened'
-    mem['month_sub'] = {'kind': 'recruit', 'gold_before': before, 'presses': 0, 'key': '1-7',
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': before, 'presses': 0, 'key': '1-7',
                         'left_menu': True, 'generals_before': ['どうし', 'ゼウス']}
     assert policy._finish_month_sub(parse(month_canvas(after, on='しょうぐんぼしゅう')), mem, shop)
 
@@ -52,7 +53,7 @@ def test_next_round_opens_the_recruit_menu_again_in_the_same_visit():
     assert shop['recruit'] == 'pending'
     screen = parse(month_canvas(1150, on='しょうぐんぼしゅう'))
     assert policy._month_extra(screen, mem, shop, recruit_only=True) == [policy.pad('a')]
-    assert mem['month_sub']['kind'] == 'recruit' and shop['recruit'] == 'opened'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit' and shop['recruit'] == 'opened'
 
 
 def test_below_1000g_recruits_one_general_as_before():
@@ -65,7 +66,7 @@ def test_below_1000g_recruits_one_general_as_before():
 def test_an_unverified_payment_ends_the_batch_without_another_round():
     mem, shop = planned(1200)
     shop['recruit'] = 'opened'
-    mem['month_sub'] = {'kind': 'recruit', 'gold_before': 1200, 'presses': 0, 'key': '1-7',
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 1200, 'presses': 0, 'key': '1-7',
                         'left_menu': True, 'generals_before': ['どうし', 'ゼウス']}
     # The balance did not drop by the fee: nothing was paid, so do not go on.
     assert policy._finish_month_sub(parse(month_canvas(1200, on='しょうぐんぼしゅう')), mem, shop)

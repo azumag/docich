@@ -12,12 +12,13 @@ from docich.hanjuku_bot import decide
 from test_hanjuku_house import roster, status
 from test_hanjuku_menu_cursor_tempo import entry
 from test_hanjuku_post_month_status import memory
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def open_status():
     mem = memory(month='1-6')
     post.arm(mem)
-    mem['post_month_status'].update(stage='roster', top_confirmed=True, highlight='どうし')
+    _flow(mem)['post_month_status'].update(stage='roster', top_confirmed=True, highlight='どうし')
     state = {'policy': mem}
     frame = roster(names=('どうし', 'ゼウス'))
     for _ in range(post.MARKER_RETRIES + 1):
@@ -34,7 +35,7 @@ def test_owned_roster_status_open_gets_one_fast_observation_and_keeps_the_close(
     before = deepcopy(state)
     assert entry.observation_interval_ms(state, actions) == 500
     assert state == before
-    owner = state['policy']['post_month_status']
+    owner = _flow(state['policy'])['post_month_status']
     assert owner['stage'] == 'status' and owner['selected'] == 'どうし'
     assert owner['phase_reads'] == 0
     # A is only a request. The next complete named panel still supplies facts.
@@ -43,7 +44,7 @@ def test_owned_roster_status_open_gets_one_fast_observation_and_keeps_the_close(
     assert actions == [commands.pad('b')]
     assert state['status_panel_feedback'] is None
     assert entry.observation_interval_ms(state, actions) == 1500
-    assert state['policy']['post_month_status']['statuses']['どうし']['uses'] == 4
+    assert _flow(state['policy'])['post_month_status']['statuses']['どうし']['uses'] == 4
 
 
 def test_early_old_roster_does_not_resend_a_or_keep_fast_polling():
@@ -53,8 +54,8 @@ def test_early_old_roster_does_not_resend_a_or_keep_fast_polling():
     assert actions == []
     assert state['status_panel_feedback'] is None
     assert entry.observation_interval_ms(state, actions) == 1500
-    assert state['policy']['post_month_status']['phase_reads'] == 1
-    assert 'どうし' not in state['policy']['post_month_status']['statuses']
+    assert _flow(state['policy'])['post_month_status']['phase_reads'] == 1
+    assert 'どうし' not in _flow(state['policy'])['post_month_status']['statuses']
 
 
 def test_another_generals_status_is_skipped_without_failing_the_month():
@@ -66,7 +67,7 @@ def test_another_generals_status_is_skipped_without_failing_the_month():
     actions, state = decide(status('ゼウス'), state)
     assert actions == [commands.pad('b')]
     assert entry.observation_interval_ms(state, actions) == 1500
-    owner = state['policy']['post_month_status']
+    owner = _flow(state['policy'])['post_month_status']
     assert owner['stage'] == 'roster_next'
     assert 'failure' not in owner
     assert owner['skipped'] == ['どうし']

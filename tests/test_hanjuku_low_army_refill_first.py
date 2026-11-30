@@ -10,6 +10,7 @@ from docich.hanjuku.strategy import economy
 from docich.hanjuku_font import TextLine
 from test_hanjuku_army_count_check import memory as army_memory, observe_count, screen
 from test_hanjuku_soldier_receipts import quantity
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def memory(count=16, gold=120):
@@ -46,7 +47,7 @@ def test_sixteen_soldiers_open_the_refill_before_cards_egg_and_recruit():
     assert shop['recruit'] == 'deferred_army' and shop['recruit_reserve'] == 0
     assert not shop['recruit_priority']
     assert p.month_step(screen(120, on='へいしほじゅう'), mem) == [p.pad('a')]
-    assert not shop.get('soldier_receipt') and not mem.get('month_sub')
+    assert not shop.get('soldier_receipt') and not _flow(mem).get('month_sub')
     record = next(r for r in mem['_records'] if r['decision'] == 'low_army_refill_plan')
     assert record['observed_metric']['soldiers'] == 16
     assert record['observed_metric']['refill'] == 34
@@ -59,7 +60,7 @@ def test_sixteen_soldiers_open_the_refill_before_cards_egg_and_recruit():
 def test_egg_and_recruit_menus_are_not_opened_ahead_of_the_refill(label):
     mem = memory()
     assert p.month_step(screen(120, on=label), mem) != [p.pad('a')]
-    assert not mem.get('month_sub')
+    assert not _flow(mem).get('month_sub')
     assert mem['shop']['egg'] == 'pending' and mem['shop']['recruit'] == 'deferred_army'
 
 
@@ -145,11 +146,11 @@ def test_live_unverified_or_exhausted_transactions_are_not_rewritten(block):
     if block in ('pending', 'paid', 'unverified'):
         shop['soldier_receipt'] = {'status': block}
     elif block == 'ritual':
-        mem['month_sub'] = {'kind': 'egg', 'stage': 'recovering'}
+        _flow(mem)['month_sub'] = {'kind': 'egg', 'stage': 'recovering'}
     elif block.startswith('recruit_'):
         shop['recruit'] = block.removeprefix('recruit_')
     elif block == 'failed_check':
-        mem['army_count_check'] = {'scope': deepcopy(mem['soldiers_seen_scope']), 'stage': 'unverified'}
+        _flow(mem)['army_count_check'] = {'scope': deepcopy(mem['soldiers_seen_scope']), 'stage': 'unverified'}
     before = deepcopy(shop)
     economy._low_army_refill(mem, shop, screen(120).header)
     assert shop == before
@@ -198,13 +199,13 @@ def test_unanswered_refill_request_is_bounded_and_not_rearmed():
     assert p.month_step(observe_count(mem, 16, 120), mem) == [p.pad('b')]
     assert p.month_step(screen(120, on='へいしほじゅう'), mem) == [p.pad('a')]
     assert economy.low_army_first(mem['shop']) and mem['shop']['soldiers'] == 34
-    assert mem['army_count_check']['refill_requested'] is True
+    assert _flow(mem)['army_count_check']['refill_requested'] is True
     for _ in range(3):
         assert p.month_step(screen(120, on='へいしほじゅう'), mem) == []
     assert p.month_step(screen(120, on='へいしほじゅう'), mem) == [p.pad('b')]
     for _ in range(3):
         p.month_step(screen(120, on='へいしほじゅう'), mem)
-    assert mem['army_count_check']['stage'] == 'unverified'
+    assert _flow(mem)['army_count_check']['stage'] == 'unverified'
     assert not economy.low_army_first(mem['shop'])
     assert mem['shop']['soldiers_done'] is True
     assert not mem['shop'].get('soldier_receipt')

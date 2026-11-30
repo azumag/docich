@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-from .regions import flow as _flow
+from .regions import flow as _flow, peek_owned_value
 
 
 class HousePhase(str, Enum):
@@ -149,7 +149,7 @@ def coerce(value) -> HousePhase:
 
 
 def house_state(mem):
-    state = _flow(mem).get('house')
+    state = peek_owned_value(mem, 'house')
     return state if isinstance(state, dict) else None
 
 

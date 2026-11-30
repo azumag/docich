@@ -14,6 +14,7 @@ from docich.hanjuku_egg_reference import general_max_hp
 from docich.hanjuku_font import TextLine
 from docich.hanjuku_screen import Battle, Screen, parse
 from test_hanjuku_chart_bot import Canvas
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def last_decision(mem, decision):
@@ -262,7 +263,7 @@ def test_pending_unknown_frames_do_not_escape_to_generic_a_or_old_month_transact
     mem = memory(enemy_hp=10)
     opening(mem)
     mem['battle']['okunote_egg_preempt']['opens'] = p.DEFENDER_EGG_OPEN_LIMIT  # no retry budget left
-    mem['month_sub'] = {'kind': 'soldiers'}  # a stale transaction is not the active battle
+    _flow(mem)['month_sub'] = {'kind': 'soldiers'}  # a stale transaction is not the active battle
     monkeypatch.setattr(p, 'month_sub_step', lambda *args: (_ for _ in ()).throw(AssertionError('old transaction ran')))
     c = Canvas((120, 120, 120))
     c.text(24, 80, 'ひょうじちゅう')

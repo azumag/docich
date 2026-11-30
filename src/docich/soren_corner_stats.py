@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Mapping
 
 from .hanjuku_family import is_hanjuku
+from .hanjuku.state.regions import peek_owned_value
 
 
 DEFAULT_DOCICH_STATE_DIR = Path("/home/ubuntu/docich/run-soren-live")
@@ -1122,14 +1123,14 @@ def _hanjuku_progress_flows(policy, now, screen=None):
             flows.append({'key': key, 'title': title, 'stage': stage,
                           'detail': _hanjuku_text(detail, 512) or ''})
 
-    sub = policy.get('month_sub')
+    sub = peek_owned_value(policy, 'month_sub')
     if isinstance(sub, Mapping) and sub:
         kind = sub.get('kind')
         title = {'recruit': '将軍募集', 'chikujou': '築城',
                  'egg': '卵の補充', 'soldiers': '兵士補充'}.get(kind, '月次コマンド')
         add('month_sub', title, sub.get('stage') or 'processing', kind)
 
-    post = policy.get('post_month_status')
+    post = peek_owned_value(policy, 'post_month_status')
     if isinstance(post, Mapping) and post:
         add('post_month', '月越し後の確認', post.get('stage') or 'processing')
 
@@ -1161,7 +1162,7 @@ def _hanjuku_progress_flows(policy, now, screen=None):
     if isinstance(yjump, Mapping) and yjump:
         add('y_jump', '地図の位置合わせ', 'repositioning', yjump.get('step'))
 
-    check = policy.get('army_count_check')
+    check = peek_owned_value(policy, 'army_count_check')
     if (isinstance(check, Mapping) and check
             and check.get('stage') not in ('measured', 'unverified')):
         add('army_count', '兵士数の確認', check.get('stage'))

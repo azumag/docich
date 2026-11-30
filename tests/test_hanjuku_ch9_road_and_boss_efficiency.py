@@ -12,6 +12,7 @@ from docich.hanjuku.os_layer.screen import Screen
 from docich.hanjuku.os_layer.world import NAME, SORTIE_BUSY_TICKS
 from docich.hanjuku.state.regions import plan as _plan_region, world as _world
 from docich.hanjuku.strategy import corridor, orders, replan, routes
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def _general_list_screen(names, cursor_index=0):
@@ -372,7 +373,7 @@ def test_boss_pursuit_redirect_notes_previous_aim_before_setting_new_aim(monkeyp
 
     # Redirecting to a fresh aim while still at [620, 484] must NOT blame [800, 500] as failed.
     mem['tick'] = 10400
-    mem['boss_pursuit'] = dict(probe)
+    _flow(mem)['boss_pursuit'] = dict(probe)
     mem['pursuit_aim'] = [800, 500]
     assert bp.step(picker, mem, object()) == [bp.pad('a')]
     assert [800, 500] not in entry['failed_aims']

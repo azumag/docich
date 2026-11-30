@@ -14,6 +14,7 @@ from docich.hanjuku.os_layer.screen import Screen, parse
 from docich.hanjuku_bot import decide
 from test_hanjuku_house import roster
 from test_hanjuku_starter import state as party_state
+from docich.hanjuku.state.regions import flow as _flow
 
 ROOT = Path(__file__).resolve().parents[1]
 FIX = ROOT / 'tests/fixtures/hanjuku'
@@ -135,7 +136,7 @@ def test_cached_roster_walk_keeps_the_same_eight_single_row_inputs():
     names = ('どうし', 'ゼウス', 'ヴィーナス', 'ココット', 'チコリ', 'ビーツ', 'リーキ', 'アテナ')
     mem = memory(month='1-6')
     post.arm(mem)
-    owner = mem['post_month_status']
+    owner = _flow(mem)['post_month_status']
     owner.update(stage='roster', statuses={name: {'location': 'castle'} for name in names})
     intervals = []
     for selected in range(8):

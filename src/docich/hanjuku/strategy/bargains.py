@@ -6,6 +6,7 @@ and recheck the actual listing and final quote before confirming anything.
 """
 from __future__ import annotations
 
+from ..state.regions import flow as _flow
 import random
 
 from ..decision_log import _record
@@ -371,7 +372,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
                   and shop.get('bargain_listing_planned') is True
                   and shop.get('cheap_vendor_planned') is not True
                   and bool(cheap_listing(listed)))
-    if (not isinstance(shop, dict) or shop.get('want') or mem.get('month_sub')
+    if (not isinstance(shop, dict) or shop.get('want') or _flow(mem).get('month_sub')
             or not isinstance(header, dict)
             or any(type(header.get(k)) is not int for k in ('year', 'month', 'gold'))
             or (not cheap_pass and (shop.get('merchant_done') or shop.get('closed')

@@ -19,6 +19,7 @@ from docich.hanjuku_bot import decide
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas, MONTH_GRID
 from test_hanjuku_soldier_receipts import quantity
+from docich.hanjuku.state.regions import flow as _flow
 
 IDENTITY = {'game': 'hanjuku-hero', 'runtime_id': 'g809-0b75a42c', 'generation': 809,
             'lease_id': '50ce9f46-4235-4ad5-82d8-d5846dba7f29'}
@@ -62,7 +63,7 @@ def new_month():
            'soldiers_seen': 39, 'soldiers_seen_key': '5-6'}
     actions, state = step({'policy': mem, 'screen_kind': 'unknown'}, month(on=None))
     assert actions == []  # the menu hand has not appeared yet
-    assert state['policy']['army_count_check']['stage'] == 'opening'
+    assert _flow(state['policy'])['army_count_check']['stage'] == 'opening'
     assert state['policy']['shop']['soldiers'] > 0
     return state
 
@@ -87,7 +88,7 @@ def test_monthly_roster_survey_waits_for_the_free_army_count_check():
     assert actions == [policy.pad('down')]  # しょうにん -> へいしほじゅう, not メインメニュー
     actions, state = step(state, month(on='へいしほじゅう'))
     assert actions == [policy.pad('a')]
-    assert state['policy']['army_count_check']['stage'] == 'requested'
+    assert _flow(state['policy'])['army_count_check']['stage'] == 'requested'
     assert 'house' not in state['policy']
     actions, state = step(state, count_intro(16))
     assert state['policy']['soldiers_seen'] == 16
@@ -101,7 +102,7 @@ def measured(count):
         _, state = step(state, frame)
     assert state['policy']['soldiers_seen'] == count
     # The inspection's own B closed the editor; the month menu is back.
-    state['policy']['army_count_check'].update(stage='closing', result='measured')
+    _flow(state['policy'])['army_count_check'].update(stage='closing', result='measured')
     return state
 
 
@@ -111,7 +112,7 @@ def test_short_army_refill_settles_before_the_survey_starts():
     state = measured(16)
     actions, state = step(state, month(on='へいしほじゅう'))
     assert actions == [policy.pad('a')]
-    assert state['policy']['army_count_check']['refill_requested'] is True
+    assert _flow(state['policy'])['army_count_check']['refill_requested'] is True
     actions, state = step(state, month(on='へいしほじゅう'))  # dialogue not drawn yet
     assert actions == [] and 'house' not in state['policy']
     shop = state['policy']['shop']
@@ -133,7 +134,7 @@ def test_sufficient_army_lets_the_survey_start_after_the_count():
     else:
         raise AssertionError('monthly survey never started after the measured count')
     mem = state['policy']
-    assert mem['army_count_check']['stage'] == 'measured'
+    assert _flow(mem)['army_count_check']['stage'] == 'measured'
     assert not mem['shop'].get('soldier_receipt') and not outcomes(state)
 
 
@@ -145,7 +146,7 @@ def test_interrupted_inspection_records_one_cancelled_outcome(kind):
     screen = parse(month())
     screen.kind = kind
     assert monthly.army_count_pending_step(screen, mem) is None
-    assert mem['army_count_check']['stage'] == 'unverified'
+    assert _flow(mem)['army_count_check']['stage'] == 'unverified'
     assert mem['shop']['soldiers_done'] is True and not mem['shop'].get('soldier_receipt')
     [rec] = outcomes(mem)
     assert rec['resulting_event'] == 'cancelled'
@@ -160,7 +161,7 @@ def test_refill_open_attempt_limit_is_not_a_purchase():
     mem = state['policy']
     mem.update(soldiers_seen=16, soldiers_seen_key='5-7',
                soldiers_seen_scope=economy._soldier_count_scope(mem, parse(month()).header))
-    mem['army_count_check'].update(stage='measured', result='measured', refill_requested=True)
+    _flow(mem)['army_count_check'].update(stage='measured', result='measured', refill_requested=True)
     mem.pop('_records', None)
     screen = parse(month(on='へいしほじゅう'))
     for _ in range(3):

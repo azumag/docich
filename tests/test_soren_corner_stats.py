@@ -551,8 +551,8 @@ class HanjukuStatusTest(unittest.TestCase):
 
         # A chart step alone never proves a departure.  A matching persisted
         # attempt proves only a procedure, not a successful sortie.
-        policy.pop('month_sub')
-        policy.pop('post_month_status')
+        _state_flow(policy).pop('month_sub')
+        _state_flow(policy).pop('post_month_status')
         _state_flow(policy).pop('house')
         policy['flow'] = {'sortie_attempt': {'step': 'J3', 'target_seen': True}}
         policy['battle'] = {'hp_observed_at': now - 2, 'castle': 'ナキューメラ',

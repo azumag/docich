@@ -62,7 +62,7 @@ def test_a_scene_abandonment_marks_the_recall_interrupted():
     # The monthly task re-queues the never-dispatched recall without charging
     # RECALL_TASK_RETRIES — the same free retry a battle interruption gets.
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='wait_recall', started_tick=100,
                  job={'kind': 'recall', 'name': 'ヴィーナス'}, tasks=[])
     state['recall_task_retries'] = {'ヴィーナス': post.RECALL_TASK_RETRIES}

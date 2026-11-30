@@ -12,6 +12,7 @@ from docich.hanjuku_pixels import read_png
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas
 from test_hanjuku_recovery_list_return import confirmed, native
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def ritual():
@@ -25,7 +26,7 @@ def ritual():
 
 @pytest.mark.parametrize('owner', ['full', 'hero', 'individual'])
 def test_background_list_advances_ritual_without_aborting_or_claiming_payment(owner):
-    m = confirmed(); sub = m['month_sub']
+    m = confirmed(); sub = _flow(m)['month_sub']
     m['month'] = sub['key'] = m['shop']['key'] = '1-5'
     sub.update(gold_before=92, presses=3)
     if owner == 'full': sub.update(full_selected=True, hero_selected=False, confirm_actor='ぜんかいふく')
@@ -44,8 +45,8 @@ def test_background_list_advances_ritual_without_aborting_or_claiming_payment(ow
 def test_returned_question_without_hand_waits_without_reopening_quote():
     m = confirmed(); s = native('return-list'); s.hand = None
     assert p.month_sub_step(s, m) == []
-    assert not m['month_sub'].get('payment_interrupted')
-    assert not m['month_sub'].get('recovery_list_return')
+    assert not _flow(m)['month_sub'].get('payment_interrupted')
+    assert not _flow(m)['month_sub'].get('recovery_list_return')
 
 
 @pytest.mark.parametrize('position', [(114, 41), (162, 177), (10, 105)])
@@ -55,8 +56,8 @@ def test_wrong_or_unread_cursor_cannot_close_list_or_confirm_another_purchase(po
     s = parse(c.frame())
     assert s.hand is not None
     assert p.month_sub_step(s, m) == []
-    assert not m['month_sub'].get('payment_interrupted')
-    assert not m['month_sub'].get('recovery_list_return')
+    assert not _flow(m)['month_sub'].get('payment_interrupted')
+    assert not _flow(m)['month_sub'].get('recovery_list_return')
 
 
 def test_real_returned_left_list_closes_b_then_quiet_month_accepts_fee_only():
@@ -89,7 +90,7 @@ def test_cold_dialogue_owner_is_bounded_and_never_accepts_an_unbound_fee():
         assert p.resume_egg_ritual_step(ritual(), m) == [p.pad('a')]
     assert p.resume_egg_ritual_step(ritual(), m) == []
     assert m['resume_egg_ritual']['readings'] == p.EGG_RITUAL_LIMIT
-    assert not m.get('chapter') and not m.get('month_sub') and not m.get('egg_uses')
+    assert not m.get('chapter') and not _flow(m).get('month_sub') and not m.get('egg_uses')
 
 
 def test_cold_owner_holds_confirmation_and_releases_only_actual_departure():
@@ -97,7 +98,7 @@ def test_cold_owner_holds_confirmation_and_releases_only_actual_departure():
     assert p.resume_egg_ritual_step(native('fee'), m) == []
     assert p.resume_egg_ritual_step(native('return-list'), m) == [p.pad('b')]
     assert p.resume_egg_ritual_step(native('month'), m) is None
-    assert 'resume_egg_ritual' not in m and not m.get('month_sub') and not m.get('egg_uses')
+    assert 'resume_egg_ritual' not in m and not _flow(m).get('month_sub') and not m.get('egg_uses')
 
 
 def test_exhausted_cold_owner_cannot_borrow_a_from_generic_frozen_screen_fallback():

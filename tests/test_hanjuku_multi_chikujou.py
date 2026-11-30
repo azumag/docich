@@ -5,6 +5,7 @@ from docich import hanjuku_policy as policy
 from docich.hanjuku_font import TextLine
 from docich.hanjuku_screen import Screen
 from docich.hanjuku.state.regions import world as _world
+from docich.hanjuku.state.regions import flow as _flow
 
 
 HOME = 'アルマムーン'
@@ -52,7 +53,7 @@ def memory(**shop_updates):
 
 def open_build(mem, gold=150):
     assert policy._month_chikujou(month(gold), mem, mem['shop']) == [policy.pad('a')]
-    return mem['month_sub']
+    return _flow(mem)['month_sub']
 
 
 def upgrade(mem, castle, gold, cost):
@@ -81,7 +82,7 @@ def test_two_owned_castles_are_upgraded_in_one_month_with_separate_receipts():
 def test_old_month_quote_is_rejected_before_any_payment_confirmation():
     mem = memory()
     mem['month'] = '1-7'
-    sub = mem['month_sub'] = {'kind': 'chikujou', 'key': '1-6', 'chosen': HOME,
+    sub = _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '1-6', 'chosen': HOME,
                               'gold_before': 150, 'presses': 0, 'chikujou_version': 2}
     screen = quote()
     screen.header.update(year=1, month=7)
@@ -113,9 +114,9 @@ def test_month_controller_reopens_building_after_a_verified_castle_receipt():
     policy.month_sub_step(result(), mem)
     assert policy.month_sub_step(castles(), mem) == [policy.pad('b')]
     assert policy.month_step(month(145), mem) == [policy.pad('a')]
-    assert mem['month_sub']['gold_before'] == 145
-    assert mem['month_sub']['rows_tried'] == [HOME]
-    assert not mem['month_sub'].get('confirm_sent')
+    assert _flow(mem)['month_sub']['gold_before'] == 145
+    assert _flow(mem)['month_sub']['rows_tried'] == [HOME]
+    assert not _flow(mem)['month_sub'].get('confirm_sent')
 
 
 @pytest.mark.parametrize('stage', ['selection', 'confirmation', 'result'])
@@ -335,7 +336,7 @@ def test_unknown_screens_never_receive_a_and_leave_after_a_bounded_wait():
 
 def test_hotloaded_old_quote_is_never_confirmed_again_or_used_as_upgrade_proof():
     mem = memory(chikujou='opened')
-    sub = mem['month_sub'] = {'kind': 'chikujou', 'chosen': HOME, 'quoted_cost': 5,
+    sub = _flow(mem)['month_sub'] = {'kind': 'chikujou', 'chosen': HOME, 'quoted_cost': 5,
                               'gold_before': 150, 'key': '1-7', 'left_menu': True}
     assert policy.month_sub_step(quote(), mem) == []
     assert not any(r['decision'] == 'chikujou_confirm' for r in mem['_records'])
@@ -347,12 +348,12 @@ def test_hotloaded_old_quote_is_never_confirmed_again_or_used_as_upgrade_proof()
 def test_hotloaded_old_month_done_is_not_reopened_without_its_castle_receipt():
     mem = memory(chikujou='done')
     assert policy._month_chikujou(month(200), mem, mem['shop']) is None
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
 
 
 def test_previous_month_sub_does_not_spend_or_pollute_the_new_months_building_plan():
     mem = memory()
-    mem['month_sub'] = {'kind': 'chikujou', 'chosen': HOME, 'quoted_cost': 5,
+    _flow(mem)['month_sub'] = {'kind': 'chikujou', 'chosen': HOME, 'quoted_cost': 5,
                         'confirm_sent': True, 'upgraded': True, 'gold_before': 150,
                         'key': '1-6', 'left_menu': True}
     assert policy._finish_month_sub(month(145), mem, mem['shop']) is True
@@ -425,7 +426,7 @@ def test_skipped_recovery_keeps_the_hero_awaiting_a_reread(hero_uses):
     mem['egg_recheck'] = ['どうし']
     assert policy._chikujou_reserve(mem, mem['shop']) == policy.WAGE_RESERVE + 50
     assert policy._month_chikujou(month(79), mem, mem['shop']) is None   # 79 < 80 + 1
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     mem['shop']['chikujou'] = 'check'
     sub = open_build(mem, 95)
     policy.month_sub_step(castles(), mem)
@@ -441,11 +442,11 @@ def test_a_leftover_refusal_above_the_list_still_upgrades_the_next_castle():
     open_build(mem, 145)
     leftover = castles(on=HOME, text='これいじょうのぞうちくはできませんぞ!!' + PROMPT)
     assert policy.month_sub_step(leftover, mem) == [policy.pad('down')]
-    assert not mem['month_sub'].get('declined')
+    assert not _flow(mem)['month_sub'].get('declined')
     assert any(r['decision'] == 'chikujou_leftover_refusal' for r in mem['_records'])
     other = castles(on=OTHER, text='これいじょうのぞうちくはできませんぞ!!' + PROMPT)
     assert policy.month_sub_step(other, mem) == [policy.pad('a')]
-    assert mem['month_sub']['chosen'] == OTHER
+    assert _flow(mem)['month_sub']['chosen'] == OTHER
 
 
 def test_a_bare_refusal_without_the_list_still_declines():
@@ -453,7 +454,7 @@ def test_a_bare_refusal_without_the_list_still_declines():
     open_build(mem, 150)
     bare = Screen([], None, 'これいじょうのぞうちくはできませんぞ!!', kind='text')
     assert policy.month_sub_step(bare, mem) == [policy.pad('b')]
-    assert mem['month_sub']['declined'] is True
+    assert _flow(mem)['month_sub']['declined'] is True
 
 
 def test_walk_to_chikujou_is_bounded_when_the_hand_does_not_move():
@@ -474,13 +475,13 @@ def test_an_abandoned_sub_keeps_the_months_tried_ledger():
     # refused this month - the audit reads shop['chikujou_tried'].
     mem = memory()
     open_build(mem, 150)
-    sub = mem['month_sub']
+    sub = _flow(mem)['month_sub']
     sub['rows_tried'] = [HOME]
     sub['chosen'] = OTHER
     sub['aborted'] = True
     sub['abort_backs'] = policy.MONTH_SUB_ABANDON_BACKS - 1
     assert policy.month_sub_step(castles(), mem) == [policy.pad('b')]
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert mem['shop']['chikujou'] == 'skipped'
     assert mem['shop']['chikujou_tried'] == [HOME, OTHER]
     assert any(r['decision'] == 'month_sub_abandoned' for r in mem['_records'])
@@ -491,10 +492,10 @@ def test_a_lost_sub_keeps_the_months_tried_ledger():
     # the sub without a measured menu return.
     mem = memory()
     open_build(mem, 150)
-    mem['month_sub']['rows_tried'] = [HOME]
+    _flow(mem)['month_sub']['rows_tried'] = [HOME]
     field = Screen([], None, 'フィールド', kind='map')
     assert policy.month_sub_step(field, mem) is None
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert mem['shop']['chikujou_tried'] == [HOME]
     assert any(r['decision'] == 'month_sub_lost' for r in mem['_records'])
 
@@ -502,13 +503,13 @@ def test_a_lost_sub_keeps_the_months_tried_ledger():
 def test_a_stale_month_sub_does_not_write_this_months_ledger():
     mem = memory()
     open_build(mem, 150)
-    sub = mem['month_sub']
+    sub = _flow(mem)['month_sub']
     sub['key'] = '1-6'                       # last month's sub
     sub['rows_tried'] = [HOME]
     sub['aborted'] = True
     sub['abort_backs'] = policy.MONTH_SUB_ABANDON_BACKS - 1
     assert policy.month_sub_step(castles(), mem) == [policy.pad('b')]
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     # open_build already creates the (empty) ledger via _month_chikujou, so
     # the stale sub must leave it empty rather than absent.
     assert mem['shop'].get('chikujou_tried') == []

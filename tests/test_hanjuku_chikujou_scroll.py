@@ -27,7 +27,7 @@ def test_native_first_page_scrolls_when_its_four_castles_were_tried():
     screen = parse(frame)
     mem = holdings(key='3-9')
     mem['month'] = '3-9'
-    sub = mem['month_sub'] = {'kind': 'chikujou', 'key': '3-9', 'chikujou_version': 2,
+    sub = _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '3-9', 'chikujou_version': 2,
                               'rows_tried': list(NAMES[:4]), 'presses': 0, 'left_menu': True}
     assert policy.month_sub_step(screen, mem) == [policy.pad('down')]
     assert not sub.get('chosen') and not sub.get('declined')
@@ -211,7 +211,7 @@ def test_a_pending_launch_defers_the_castle_scroll():
     _plan_region(mem)['chart_plan'] = {'orders': [order]}
     _plan_region(mem)['orders'] = {step: 'pending'}
     _plan_region(mem)['active'] = step
-    sub = mem['month_sub'] = {'kind': 'chikujou', 'key': '3-9', 'chikujou_version': 2,
+    sub = _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '3-9', 'chikujou_version': 2,
                               'rows_tried': list(NAMES[:4]), 'presses': 1, 'gold_before': 150,
                               'build_scroll': {'presses': 1}, 'left_menu': True}
     assert month_flow._chikujou_scroll(screen, mem, sub) == [policy.pad('b')]
@@ -247,7 +247,7 @@ def test_a_settled_sortie_retry_does_not_defer_the_castle_scroll():
     _flow(mem)['launch_probe'] = {step: {'general': order['general'], 'source': order['source'],
                                          'target': order['target'], 'reads': 1,
                                          'confirmation_tick': 800}}
-    sub = mem['month_sub'] = {'kind': 'chikujou', 'key': '3-9', 'chikujou_version': 2,
+    sub = _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '3-9', 'chikujou_version': 2,
                               'rows_tried': list(NAMES[:4]), 'presses': 1,
                               'build_scroll': {'presses': 1}, 'left_menu': True}
     assert month_flow._chikujou_scroll(screen, mem, sub) == [policy.pad('down')]
@@ -263,7 +263,7 @@ def test_without_a_pending_launch_the_scroll_continues():
     screen = parse(frame)
     mem = holdings(key='3-9')
     mem['month'] = '3-9'
-    sub = mem['month_sub'] = {'kind': 'chikujou', 'key': '3-9', 'chikujou_version': 2,
+    sub = _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '3-9', 'chikujou_version': 2,
                               'rows_tried': list(NAMES[:4]), 'presses': 1,
                               'left_menu': True}
     assert month_flow._chikujou_scroll(screen, mem, sub) == [policy.pad('down')]
@@ -279,7 +279,7 @@ def test_the_deferral_count_is_bounded_per_month(monkeypatch):
     screen = parse(frame)
     mem = holdings(key='3-9')
     mem['month'] = '3-9'
-    sub = mem['month_sub'] = {'kind': 'chikujou', 'key': '3-9', 'chikujou_version': 2,
+    sub = _flow(mem)['month_sub'] = {'kind': 'chikujou', 'key': '3-9', 'chikujou_version': 2,
                               'rows_tried': list(NAMES[:4]), 'presses': 1, 'gold_before': 150,
                               'build_scroll': {'presses': 1}, 'left_menu': True}
     for _ in range(month_flow.CHIKUJOU_DEFER_LIMIT):
@@ -287,7 +287,7 @@ def test_the_deferral_count_is_bounded_per_month(monkeypatch):
         assert policy._finish_month_sub(month(150), mem, mem['shop']) is True
         assert mem['shop']['chikujou'] == 'check'
         assert policy._month_chikujou(month(150), mem, mem['shop']) == [policy.pad('a')]
-        sub = mem['month_sub']
+        sub = _flow(mem)['month_sub']
         sub['build_scroll'] = {'presses': 1}
     # 上限に達したら、発射待ちでも通常の探索へ戻る
     assert month_flow._chikujou_scroll(screen, mem, sub) == [policy.pad('down')]

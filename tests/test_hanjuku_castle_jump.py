@@ -12,6 +12,7 @@ from docich.hanjuku.flows import map as M
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.screen import Screen
 from docich.hanjuku.state.regions import plan as _plan_region
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def _line(y, x, text):
@@ -276,7 +277,7 @@ def test_reanchor_without_ready_order_reports_hold_and_rechecks(monkeypatch):
     M.note_reanchor_followup(screen, mem, [])
     assert len(mem['_records']) == length
     mem['tick'] = 30
-    mem['post_month_status'] = {'stage': 'blocked'}
+    _flow(mem)['post_month_status'] = {'stage': 'blocked'}
     M.note_reanchor_followup(screen, mem, [])
     assert mem['_records'][-1]['observed_metric']['blocked_by'] == 'post_month_status_blocked'
     assert len(mem['_records']) == length + 1
@@ -350,7 +351,7 @@ def _monthly_reanchor(stage, **fields):
                month_sorties={'scope': [mem.get('chapter'), '2-6'],
                               'launches': 1})
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage=stage, **fields)
     screen = _screen('map', [], cursor=(80, 90))
     assert post.step(screen, mem, None) == [M.pad('x')]
@@ -416,7 +417,7 @@ def test_reanchor_discards_old_owner_when_month_scope_changes():
 
 def test_reanchor_sortie_is_not_stolen_by_background_monthly_owner(monkeypatch):
     mem, screen = _confirm_reanchor_with_active_order()
-    mem['post_month_status'] = {'stage': 'blocked'}
+    _flow(mem)['post_month_status'] = {'stage': 'blocked'}
     _allow_interrupted_order(monkeypatch)
     monkeypatch.setattr(M, 'nav_step', lambda *_args, **_kwargs: [M.pad('right')])
     actions = M.resume_reanchored_owner(screen, mem, None)
