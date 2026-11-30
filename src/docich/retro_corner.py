@@ -2030,6 +2030,11 @@ class RetroCornerManager:
             state["switch_request_id"] = request_id
         state["status"] = "restoring"
         self._write_state(state)
+        if expected_source is not None:
+            # docich#4250 (a): a round_boundary timeout keeps this source active,
+            # so the next switch must carry the manual save request the adapter
+            # consumes; otherwise it waits for terminal evidence and times out again.
+            self._prepare_resume_manual_save(state, request_id, expected_source)
         try:
             if previous is None:
                 result = self._invoke_coordinator(
@@ -4147,6 +4152,54 @@ class RetroCornerManager:
             from .corner_rotation import stop_manual
             return stop_manual(self.g, self, self._stop_direct, busy_callback=self._stop_direct)
         return self._stop_direct()
+
+    def _prepare_resume_manual_save(self, state, request_id, expected_source):
+        """Re-arm the manual save the RetroArch adapter consumes (docich#4250 (a)).
+
+        A round_boundary timeout leaves the corner game active. The next switch
+        would wait for terminal evidence again and time out the same way, so the
+        boundary record never reaches reached and the corner stays unconfirmed.
+        When canonical still retains exactly this source after such a cancelled
+        boundary, write the manual save request for this switch request id: the
+        adapter then performs the reviewed manual save instead of waiting.
+
+        Returns True when the record was written. Any identity doubt leaves it
+        absent (fail-closed): a wrong record would authorize the wrong stop.
+        """
+        if not self._scripted_hanjuku(state) or not isinstance(expected_source, dict):
+            return False
+        canonical, _missing = self.store.canonical.load()
+        if canonical.get("phase") != "ready":
+            return False
+        active = canonical.get("active")
+        keys = ("game", "runtime_id", "generation", "lease_id")
+        if not isinstance(active, dict) or any(
+                active.get(key) != expected_source.get(key) for key in keys):
+            return False
+        last = canonical.get("last_result")
+        if (not isinstance(last, dict) or last.get("status") != "failed"
+                or last.get("failure_phase") != "round_boundary"
+                or last.get("boundary_cancelled") is not True):
+            return False
+        retained = last.get("retained_active")
+        if (not isinstance(retained, dict)
+                or any(retained.get(key) != active.get(key) for key in keys)):
+            return False
+        from .agent.fence import shared_section
+        from .naming import runtime_directory
+        from .retroarch_boundary import MANUAL_SAVE_FILE
+        written = []
+
+        def write():
+            atomic_write_json(
+                runtime_directory(self.g.state_dir, active["runtime_id"]) / MANUAL_SAVE_FILE,
+                {**expected_source, "schema": 1, "request_id": request_id,
+                 "allow_unsaved_stop": True})
+            written.append(True)
+
+        shared_section(self.g.state_dir, write)
+        return bool(written)
+
 
     def _request_hanjuku_save(self, state: dict[str, object]) -> None:
         """Write the manual-save request that authorizes a Hanjuku stop.
