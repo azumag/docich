@@ -87,7 +87,8 @@ def test_status_open_feedback_cannot_speed_other_inputs_or_batches(actions):
     _, state, _ = open_status()
     assert not commands.status_panel_feedback(state, actions)
     # Existing single-row navigation feedback remains independently valid.
-    expected = 500 if actions == [commands.pad('down')] else 1500
+    # v1671: a measured menu move re-observes at 250ms (status panel stays 500).
+    expected = 250 if actions == [commands.pad('down')] else 1500
     assert entry.observation_interval_ms(state, actions) == expected
 
 

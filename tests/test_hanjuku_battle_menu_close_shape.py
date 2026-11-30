@@ -215,7 +215,8 @@ def test_command_brain_accepts_the_close_action_from_the_bot_stdout():
     brain = brains.CommandBrain(global_config, game)
     obs = SimpleNamespace(to_json=lambda: '{}')
     result = SimpleNamespace(returncode=0, stdout=stdout, stderr='')
-    with patch.object(brains.procs, 'run', return_value=result):
+    with patch.object(brains.CommandBrain, '_serve_capable', return_value=False), \
+            patch.object(brains.procs, 'run', return_value=result):
         actions = brain.decide(obs)
     assert [(a.type, a.buttons) for a in actions] == [('pad', ['b'])]
 
@@ -230,7 +231,8 @@ def test_command_brain_still_rejects_the_pre_fix_nested_shape():
     brain = brains.CommandBrain(global_config, game)
     obs = SimpleNamespace(to_json=lambda: '{}')
     result = SimpleNamespace(returncode=0, stdout=stdout, stderr='')
-    with patch.object(brains.procs, 'run', return_value=result):
+    with patch.object(brains.CommandBrain, '_serve_capable', return_value=False), \
+            patch.object(brains.procs, 'run', return_value=result):
         assert brain.decide(obs) == []  # no guess, no input
     assert brain.observation_interval_ms is None
 
@@ -278,7 +280,8 @@ def test_use_egg_owner_delivers_single_b_at_close_through_command_brain():
     brain = brains.CommandBrain(global_config, game)
     obs = SimpleNamespace(to_json=lambda: '{}')
     result = SimpleNamespace(returncode=0, stdout=stdout, stderr='')
-    with patch.object(brains.procs, 'run', return_value=result):
+    with patch.object(brains.CommandBrain, '_serve_capable', return_value=False), \
+            patch.object(brains.procs, 'run', return_value=result):
         brain_actions = brain.decide(obs)
     assert [(a.type, a.buttons) for a in brain_actions] == [('pad', ['b'])]
 

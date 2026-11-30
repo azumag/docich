@@ -6,8 +6,12 @@ delegates to an external process (stateless, spawned fresh every cycle);
 """
 from __future__ import annotations
 
+import atexit
 import json
 import hashlib
+import os
+import select
+import threading
 import random
 import shlex
 import subprocess
@@ -33,6 +37,8 @@ class CommandBrain:
         self.game = game
         self.cmd = self._resolve_command(game.agent.command)
         self.observation_interval_ms = None
+        self._worker = None
+        atexit.register(self._kill_worker)
 
     @staticmethod
     def _resolve_command(command) -> list[str]:
@@ -41,6 +47,106 @@ class CommandBrain:
         if isinstance(command, list) and command:
             return [str(c) for c in command]
         raise AdapterError("[agent] brain='command' には command の設定が必要です")
+
+    def _serve_capable(self) -> bool:
+        return (is_hanjuku(self.game)
+                and self.game.raw.get("hanjuku", {}).get("script_bot") is True)
+
+    def _kill_worker(self):
+        worker = self._worker
+        self._worker = None
+        if worker is None:
+            return
+        for stream in (worker.stdin, worker.stdout, worker.stderr):
+            try:
+                stream.close()
+            except (OSError, ValueError):
+                pass
+        try:
+            worker.kill()
+        except OSError:
+            pass
+        try:
+            worker.wait(timeout=5)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+
+    def _ensure_worker(self):
+        worker = self._worker
+        if worker is not None and worker.poll() is None:
+            return worker
+        self._kill_worker()
+        try:
+            telemetry_mod.active().count("brain_spawns")
+            worker = subprocess.Popen(
+                [*self.cmd, "--serve"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                cwd=str(self.g.repo_root), text=True, bufsize=1,
+                env={**os.environ, "PYTHONUNBUFFERED": "1"})
+        except OSError as exc:
+            print(f"docich: 警告: brain ワーカーの起動に失敗しました ({self.game.name}): {exc}",
+                  file=sys.stderr)
+            return None
+        drop_tag = module(self.game, "hanjuku.state_budget").DROP_LOG_TAG
+        stderr_lines = worker.stderr
+
+        def pump():
+            try:
+                for line in stderr_lines:
+                    if drop_tag in line:
+                        print(line, end="", file=sys.stderr, flush=True)
+            except (OSError, ValueError):
+                pass
+
+        threading.Thread(target=pump, daemon=True).start()
+        self._worker = worker
+        return worker
+
+    def _serve_decide(self, obs: Observation) -> list[Action]:
+        timeout = self.g.agent.brain_timeout_s
+        for _attempt in range(2):
+            worker = self._ensure_worker()
+            if worker is None:
+                return []
+            try:
+                # The worker reads one JSON object per line; send a compact
+                # single-line payload so embedded newlines can never split it.
+                worker.stdin.write(json.dumps(
+                    json.loads(obs.to_json()),
+                    separators=(",", ":"), ensure_ascii=False) + "\n")
+                worker.stdin.flush()
+                ready, _w, _x = select.select([worker.stdout], [], [], timeout)
+                if not ready:
+                    print(f"docich: 警告: brain ワーカーがタイムアウトしました ({self.game.name})",
+                          file=sys.stderr)
+                    self._kill_worker()
+                    continue
+                line = worker.stdout.readline()
+                if not line:
+                    # Worker recycled itself at a month/chapter/deploy boundary
+                    # (or crashed); a fresh one starts on the next observation.
+                    self._kill_worker()
+                    continue
+                actions = parse_actions(line)
+                payload = json.loads(line)
+                interval = payload.get("observation_interval_ms") if isinstance(payload, dict) else None
+                if type(interval) is int and interval in (250, 500, 1500):
+                    self.observation_interval_ms = interval
+                return actions
+            except (OSError, ValueError) as exc:
+                print(f"docich: 警告: brain ワーカー通信に失敗しました ({self.game.name}): {exc}",
+                      file=sys.stderr)
+                self._kill_worker()
+                continue
+            except ActionError as exc:
+                print(f"docich: 警告: brain の出力を解析できませんでした ({self.game.name}): {exc}",
+                      file=sys.stderr)
+                self._kill_worker()
+                continue
+        return []
+
+    def close(self):
+        self._kill_worker()
 
     def decide(self, obs: Observation) -> list[Action]:
         # Never carry a fast cadence across an error or a non-melee response.
@@ -73,6 +179,8 @@ class CommandBrain:
                 "DOCICH_MOON_BUGGY_AB_EXPERIMENT_ID": experiment_id,
                 "DOCICH_MOON_BUGGY_AB_MATCH_INDEX": match_index,
             }
+        if self._serve_capable():
+            return self._serve_decide(obs)
         try:
             telemetry_mod.active().count("brain_spawns")
             result = procs.run(
