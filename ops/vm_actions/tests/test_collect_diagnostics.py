@@ -1807,6 +1807,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v166-egg-recovery-receipt",
                 "hanjuku-chart-v167-fake-hero-reveal",
                 "hanjuku-chart-v1674-serve-worker-250ms",
+                "hanjuku-chart-v1676-agent-hot-reload",
                 "hanjuku-chart-v1670-launch-confirm-retry",
                 "hanjuku-chart-v1672-month-yield-dispatch",
                 "hanjuku-chart-v168-general-repair-budget",
