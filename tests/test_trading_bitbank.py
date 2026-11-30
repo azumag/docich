@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import sys
+import time
+import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import patch
@@ -218,6 +221,91 @@ class TestBitbankPublicGateway(unittest.TestCase):
         gateway = BitbankPublicGateway(exchange=FakeExchange({}))
         for method in ("create_order", "cancel_order", "fetch_balance", "fetch_orders"):
             self.assertFalse(hasattr(gateway, method), method)
+
+    def test_injected_exchange_is_never_fanned_out(self):
+        # An injected exchange is one shared instance (test fakes): the
+        # gateway must not advertise parallel workers over it.
+        gateway = BitbankPublicGateway(exchange=FakeExchange({}))
+        self.assertEqual(gateway.max_workers, 1)
+        self.assertEqual(gateway.fetch_book_workers, 1)
+        self.assertEqual(gateway.market_frame_workers, 1)
+
+
+class _FakeCCXTExchange:
+    """Minimal ``ccxt.bitbank`` stand-in for the thread-local gateway test."""
+
+    def __init__(self, config, registry):
+        self.config = config
+        self.registry = registry
+        self.markets = None
+        self.markets_by_id = None
+        self.book_calls = []
+        registry.append(self)
+
+    def load_markets(self):
+        self.markets = {"BTC/JPY": {"symbol": "BTC/JPY", "id": "btc_jpy"}}
+        self.markets_by_id = {"btc_jpy": self.markets["BTC/JPY"]}
+        return self.markets
+
+    def fetch_order_book(self, symbol, limit=20):
+        self.book_calls.append(symbol)
+        time.sleep(0.01)  # keep pool threads overlapped so each builds its exchange
+        return {
+            "symbol": symbol, "timestamp": 1_800_000_000_000,
+            "bids": [[99, 1]], "asks": [[100, 1]],
+        }
+
+
+class TestBitbankPublicGatewayThreadSafety(unittest.TestCase):
+    def _gateway(self):
+        created = []
+
+        class FakeCCXT:
+            @staticmethod
+            def bitbank(config):
+                return _FakeCCXTExchange(config, created)
+
+        module = types.SimpleNamespace(bitbank=FakeCCXT.bitbank)
+        with patch("docich.trading.exchanges.bitbank_ccxt.importlib.import_module",
+                   return_value=module):
+            gateway = BitbankPublicGateway()
+        return gateway, created
+
+    def test_parallel_book_fetches_use_per_thread_exchanges(self):
+        gateway, created = self._gateway()
+        self.assertEqual(gateway.fetch_book_workers, 4)
+        # The owner thread loads markets on the primary instance.
+        gateway.discover_markets()
+        primary = gateway._exchange
+        self.assertIs(primary, created[0])
+        self.assertTrue(primary.markets)
+
+        symbols = [f"S{i}/JPY" for i in range(8)]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            books = list(pool.map(
+                lambda symbol: gateway.fetch_depth_books(
+                    [symbol], now=1_800_000_001.0, limit=5),
+                symbols,
+            ))
+        self.assertEqual(len(books), len(symbols))
+
+        serving = {exchange for exchange in created if exchange.book_calls}
+        # Parallel fetches never share one ccxt instance (one requests.Session /
+        # rate limiter each); the primary stays on the owner thread.
+        self.assertGreater(len(serving), 1)
+        self.assertNotIn(primary, serving)
+        for exchange in serving:
+            self.assertIs(exchange.markets, primary.markets)
+
+        gateway.fetch_depth_books(["BTC/JPY"], now=1_800_000_001.0, limit=5)
+        self.assertIn("BTC/JPY", primary.book_calls)
+
+    def test_same_thread_reuses_its_exchange(self):
+        gateway, created = self._gateway()
+        gateway.fetch_depth_books(["BTC/JPY"], now=1_800_000_001.0, limit=5)
+        gateway.fetch_top_books(["BTC/JPY"], now=1_800_000_001.0, limit=5)
+        self.assertEqual(len(created), 1)
+        self.assertEqual(created[0].book_calls, ["BTC/JPY", "BTC/JPY"])
 
 
 class TestBitbankSettlementMetadata(unittest.TestCase):
