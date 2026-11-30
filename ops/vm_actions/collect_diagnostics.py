@@ -8354,6 +8354,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1658-hub-first-launch-priority",
             "hanjuku-chart-v1660-recall-stage-ownership",
             "hanjuku-chart-v1671-cursor-diagonal-feedback",
+            "hanjuku-chart-v1678-stall-window-progress",
             "hanjuku-chart-v1677-battle-start-hp-unread",
             "hanjuku-chart-v1675-resume-close-bound",
             "hanjuku-chart-v1673-month-yield-dispatch",
