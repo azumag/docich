@@ -1562,6 +1562,31 @@ def test_diag_frames_are_bounded(runtime_dir, monkeypatch):
     assert len(_diag_names(runtime_dir)) == 5
 
 
+def test_diag_preserve_without_since_keeps_the_newest_frames(tmp_path):
+    # docich#6008: records carry no `at`/`entered_at`, so `since` is usually
+    # None and the preserve must fall back to the newest frames, not the oldest.
+    directory = tmp_path / audit.DIAG_FRAME_DIR
+    directory.mkdir(parents=True)
+    for i in range(5):
+        (directory / f'{1796000000000 + i * 1000:013d}-text-a.png').write_bytes(b'x')
+    diag = audit._preserve_diag_frames(tmp_path, 'inc-6008', limit=2)
+    assert diag['count'] == 2
+    assert diag['first'] == f'{1796000003000:013d}-text-a.png'
+    assert diag['last'] == f'{1796000004000:013d}-text-a.png'
+
+
+def test_diag_preserve_with_since_filters_then_keeps_the_newest(tmp_path):
+    directory = tmp_path / audit.DIAG_FRAME_DIR
+    directory.mkdir(parents=True)
+    for i in range(5):
+        (directory / f'{1796000000000 + i * 1000:013d}-text-a.png').write_bytes(b'x')
+    diag = audit._preserve_diag_frames(tmp_path, 'inc-6008',
+                                       since=1796000003.0, limit=2)
+    assert diag['count'] == 2
+    assert diag['first'] == f'{1796000003000:013d}-text-a.png'
+    assert diag['last'] == f'{1796000004000:013d}-text-a.png'
+
+
 def test_boss_entry_incident_preserves_the_fight_frames_and_says_where(runtime_dir):
     value = state(5, '3-4', 10)
     value['policy']['egg_uses'] = {'ブカティーニ': 4}
