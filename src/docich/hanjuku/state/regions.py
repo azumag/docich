@@ -167,8 +167,10 @@ KEY_OWNERSHIP = {
     'card_ledger_v': {'region': JOURNAL, 'lifetime': 'run', 'migrated': False},
     'castle_defenders': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城防衛者観測
     'castle_income': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城収入観測
+    'castle_level': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城ステータスのレベル観測
     'castle_ownership': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城所有観測
     'castle_verified': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城確認済み観測
+    'chikujou_unseen': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 築城一覧未出現候補の再観測台帳
     'chapter': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 現在章番号(観測事実・章跨ぎで保持)
     'country_general_count': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 国ステータス観測値・ラン同一性リセットで管理
     'country_income': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 「keep until next read」コメント明示の最終観測

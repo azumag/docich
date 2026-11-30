@@ -178,6 +178,17 @@ def _candidate(mem, state, known):
     preferred = [chart.home_castle(chapter)]
     for order in chart.all_orders(chapter):
         preferred.extend([order['source'], order['target']])
+    unseen = _world(mem).get('chikujou_unseen')
+    unseen_keys = set()
+    if isinstance(unseen, dict):
+        for key, entry in unseen.items():
+            unseen_keys.add(''.join(_fold(str(key)).split()))
+            if isinstance(entry, dict) and isinstance(entry.get('castle'), str):
+                unseen_keys.add(''.join(_fold(entry['castle']).split()))
+    unseen_names = [name for name in names
+                    if ''.join(_fold(STATUS_NAMES.get(name, name)).split()) in unseen_keys
+                    or ''.join(_fold(name).split()) in unseen_keys]
+    preferred.extend(unseen_names)
     preferred.extend(names)
     failed = state.get('failed') or {}
     tick = int(mem.get('tick') or 0)
