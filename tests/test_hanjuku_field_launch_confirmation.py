@@ -25,7 +25,7 @@ def memory(*, second=False):
         _world(mem)['sorties']['A:other:M1'] = {
             'general': GENERAL, 'source': SOURCE, 'target': None,
             'planned_target': TARGET, 'status': 'launched_unconfirmed', 'tick': 91}
-    _world(mem)['launched_orders'] = {STEP: {'general': GENERAL, 'source': SOURCE,
+    _world(mem)['launched_orders'] = {STEP: {'step': STEP, 'general': GENERAL, 'source': SOURCE,
                                              'target': TARGET, 'purpose': 'attack'}}
     _world(mem)['garrison'] = {SOURCE: [GENERAL, '留守番']}
     _plan_region(mem)['orders'] = {STEP: 'launched_unconfirmed'}

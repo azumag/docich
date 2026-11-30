@@ -3550,8 +3550,12 @@ def confirm_sortie_launch_from_field(mem, *, general, step=None, evidence=None, 
     closed as ``launched_unconfirmed`` before the target was known.  The battle
     panel alone is accepted only through the same unique-step resolution; a
     castle attack/defence never reaches this helper because its measured entry
-    message binds a castle and side first.
+    message binds a castle and side first.  A boss battle is not field-launch
+    proof: it is the destination battle, and the unconfirmed boss sortie keeps
+    its measured kit until the boss entry logic resolves it.
     """
+    if enemy is not None and enemy in chart.BOSSES.values():
+        return False
     live = []
     for candidate, sortie in _sorties(mem).items():
         if (isinstance(sortie, dict) and sortie.get('general') == general
