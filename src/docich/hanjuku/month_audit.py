@@ -5003,6 +5003,7 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
     except (OSError, ValueError):
         rows = []
     counts = {}
+    battle_counts = _battle_counts(rows, tally)
     for row in rows:
         name = str(row.get('decision') or 'unknown')
         counts[name] = counts.get(name, 0) + 1
@@ -5046,11 +5047,11 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
             'months_advanced': _months_advanced(started_month or mem.get('month'),
                                               mem.get('month')),
             'battles': {
-                'started': tally.get('battles_started'),
-                'judged': tally.get('battles_judged'),
-                'wins': tally.get('battles_won'),
-                'losses': tally.get('battles_lost'),
-                'unclassified': tally.get('battles_unclassified'),
+                'started': battle_counts['started'],
+                'judged': battle_counts['judged'],
+                'wins': battle_counts['wins'],
+                'losses': battle_counts['losses'],
+                'unclassified': battle_counts['unclassified'],
             },
         },
         'decisions': {
@@ -5969,6 +5970,36 @@ def _diag_frames_line(record):
         return '- 診断フレーム: 保存なし(該当画面のフレームが残っていない)'
     return (f"- 診断フレーム: VM の run ディレクトリ {BT}{diag.get('dir')}{BT} に"
             f" {diag.get('count')}枚 (非公開・{diag.get('name_format')})")
+
+
+def _battle_counts(rows, tally):
+    """Window battle counts for a stall incident (docich#5989).
+
+    The policy tally does not carry battle outcomes, so the window's own
+    decision rows are the only evidence. A tally value is used only when the
+    window has no rows for that field, and None stays None rather than
+    pretending a count.
+    """
+    def _outcome(row):
+        metric = row.get('observed_metric')
+        if isinstance(metric, dict):
+            value = metric.get('outcome')
+            if isinstance(value, str):
+                return value
+        return None
+
+    results = [row for row in rows if row.get('decision') == 'battle_result']
+    starts = sum(1 for row in rows if row.get('decision') == 'battle_start')
+    wins = sum(1 for row in results if _outcome(row) == 'win')
+    losses = sum(1 for row in results if _outcome(row) == 'loss')
+    unclassified = len(results) - wins - losses
+    return {
+        'started': starts if starts else tally.get('battles_started'),
+        'judged': len(results) if results else tally.get('battles_judged'),
+        'wins': wins if results else tally.get('battles_won'),
+        'losses': losses if results else tally.get('battles_lost'),
+        'unclassified': unclassified if results else tally.get('battles_unclassified'),
+    }
 
 
 def _months_advanced(start, end):
