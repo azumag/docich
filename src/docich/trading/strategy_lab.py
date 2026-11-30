@@ -19,7 +19,7 @@ from typing import Mapping, Sequence
 
 from .market_data import MarketFrame
 from .models import Opportunity, TradingValidationError, as_decimal
-from .paper import paper_execution_price
+from .paper import paper_book_execution_price, paper_execution_price
 
 D = Decimal
 EXPERIMENT_FILENAME = "paper_strategy_experiment.json"
@@ -56,6 +56,26 @@ MAX_RULES = 8
 MAX_CONDITIONS = 4
 MAX_LOOKBACK = 24
 MAX_NOTIONAL = D("0.30")
+
+
+def exit_sell_execution_price(
+    symbol: str,
+    quantity: object,
+    reference_price: Decimal,
+    *,
+    books: Mapping[str, object] | None = None,
+    markets: Mapping[str, object] | None = None,
+) -> Decimal:
+    """Sell-side exit valuation matching paper-cost-v3 when a book is available."""
+    book = books.get(symbol) if isinstance(books, Mapping) else None
+    market = markets.get(symbol) if isinstance(markets, Mapping) else None
+    try:
+        price = paper_book_execution_price(quantity, "sell", book=book, market=market)
+    except (TradingValidationError, TypeError, ValueError):
+        price = None
+    if price is not None:
+        return price
+    return paper_execution_price(reference_price, "sell")
 
 
 class StrategyLabError(ValueError):
@@ -498,6 +518,8 @@ def scan_experiment_exits(
     spec: StrategyExperiment,
     *,
     now: float,
+    books: Mapping[str, object] | None = None,
+    markets: Mapping[str, object] | None = None,
 ) -> ScanResult:
     opportunities: list[Opportunity] = []
     contexts: dict[str, dict[str, object]] = {}
@@ -511,7 +533,9 @@ def scan_experiment_exits(
             continue
         # Cost basis already includes the buy fee/slippage; include the sell
         # leg here so a small apparent gain cannot become a loss on execution.
-        exit_price = paper_execution_price(frame.last_price, "sell")
+        exit_price = exit_sell_execution_price(
+            str(symbol), entry[0], frame.last_price, books=books, markets=markets
+        )
         pnl_bps = (exit_price / average - D("1")) * D("10000")
         hold_minutes = D(str(max(0.0, float(now) - float(entry[2])) / 60.0))
         for rule in spec.exit_rules:
@@ -561,6 +585,8 @@ def built_in_reason_context(
     take_profit: Decimal,
     stop_loss: Decimal,
     max_hold_s: float,
+    books: Mapping[str, object] | None = None,
+    markets: Mapping[str, object] | None = None,
 ) -> dict[str, object] | None:
     frame = frames.get(opportunity.symbol)
     if frame is None:
@@ -588,7 +614,9 @@ def built_in_reason_context(
         if not isinstance(entry, (tuple, list)) or len(entry) < 3:
             return None
         average = as_decimal(entry[1], "average_price")
-        exit_price = paper_execution_price(frame.last_price, "sell")
+        exit_price = exit_sell_execution_price(
+            opportunity.symbol, entry[0], frame.last_price, books=books, markets=markets
+        )
         pnl_bps = (exit_price / average - D("1")) * D("10000")
         hold_minutes = D(str(max(0.0, float(now) - float(entry[2])) / 60.0))
         if code == "take_profit":

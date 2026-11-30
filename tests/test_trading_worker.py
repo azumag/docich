@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
+import time
 from dataclasses import replace
 import tempfile
 import unittest
@@ -324,6 +326,7 @@ class TestPaperWorkerFills(unittest.TestCase):
                     "ETH/JPY": eth_frame,
                 },
             )
+            gateway.max_workers = 4
             result = run_worker_cycle(
                 g, gateway=gateway, cycle_index=1, now=NOW,
                 observation_now_fn=lambda: NOW,
@@ -373,8 +376,14 @@ class TestPaperWorkerFills(unittest.TestCase):
                     (_level("104", 1000),),
                     NOW,
                 )
-                for symbol in ("HOLD/JPY", "ILLIQ/JPY", "LIQ/JPY")
+                for symbol in ("ILLIQ/JPY", "LIQ/JPY")
             }
+            # HOLD's flat close is 100; keep its book consistent so the new
+            # book-aware exit scan does not invent a profitable exit from the
+            # entry fixture's 104-JPY book.
+            books["HOLD/JPY"] = DepthBook(
+                "HOLD/JPY", (_level("99.8", 1000),), (_level("100", 1000),), NOW,
+            )
             gateway = DepthGateway(
                 books,
                 {
@@ -573,6 +582,46 @@ class TestPaperWorkerCycle(unittest.TestCase):
             self.assertIn("frame_fetch_error", result.error_codes)
             status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
             self.assertEqual(status["market_freshness"]["BAD/JPY"]["reason_code"], "fetch_error")
+
+    def test_parallel_frame_fetch_isolates_bad_frame(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = _global(Path(tmp), capital=10000)
+
+            class ParallelGateway(FakeStrategyGateway):
+                max_workers = 4
+
+                def __init__(self):
+                    super().__init__(one_bad_symbol=True)
+                    self.lock = threading.Lock()
+                    self.active = 0
+                    self.max_active = 0
+
+                def fetch_market_frames(self, symbols, *, timeframe, limit, now):
+                    with self.lock:
+                        self.active += 1
+                        self.max_active = max(self.max_active, self.active)
+                    try:
+                        time.sleep(0.01)
+                        return super().fetch_market_frames(
+                            symbols, timeframe=timeframe, limit=limit, now=now)
+                    finally:
+                        with self.lock:
+                            self.active -= 1
+
+            gateway = ParallelGateway()
+            result = run_worker_cycle(
+                g,
+                gateway=gateway,
+                cycle_index=1,
+                now=NOW,
+                observation_now_fn=lambda: NOW,
+            )
+            self.assertGreater(gateway.max_active, 1)
+            self.assertEqual(result.frame_error_count, 1)
+            self.assertIn("frame_fetch_error", result.error_codes)
+            self.assertIn("BTC/JPY", json.loads(
+                (g.state_dir / "trading" / "status.json").read_text(encoding="utf-8")
+            )["market_freshness"])
 
     def test_cycle_isolates_bad_frame_and_reuses_thirty_percent_allocator(self):
         with tempfile.TemporaryDirectory() as tmp:

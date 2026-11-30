@@ -54,6 +54,15 @@ def test_three_residents_let_two_attackers_march():
     assert attacks(mem), 'two residents over the guard can march together'
 
 
+def test_the_hero_is_not_counted_as_a_front_attacker_for_the_pair_wait():
+    """Hero + two generals is two movable residents, not three attackers."""
+    mem = memory([chart.HERO, 'ローズマリー', 'ベーグル'])
+    assert attacks(mem) == []
+    records = decided(mem, 'front_wait_mass')
+    assert records and records[-1]['observed_metric']['need'] == 3
+    assert mem['front_mass_count'][C] == 2
+
+
 def test_the_pair_wait_is_bounded():
     mem = memory(['ローズマリー', 'ベーグル'])
     assert attacks(mem) == []
