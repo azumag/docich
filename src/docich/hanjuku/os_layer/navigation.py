@@ -1108,11 +1108,17 @@ def _align_on_roof(screen, mem, frame, kinds, key):
     # A normal map cursor uses nav_step's 1 px/frame model below 30 frames;
     # halving that hold needlessly splits one correction over two observations.
     pixels_per_frame = 1 if screen.kind == 'map' and screen.cursor and not screen.marker else 2
-    actions = []
+    axis_moves = []
     for d, neg, pos in ((dx, 'left', 'right'), (dy, 'up', 'down')):
         if abs(d) > ALIGN_TOL:
             frames = (abs(d) + pixels_per_frame - 1) // pixels_per_frame
-            actions.append(pad(pos if d > 0 else neg, min(max(1, frames), MAX_HOLD_FRAMES)))
+            axis_moves.append((pos if d > 0 else neg, min(max(1, frames), MAX_HOLD_FRAMES)))
+        else:
+            axis_moves.append((None, 0))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    # v1664: share the frames of a two-axis correction in one diagonal press,
+    # the same shape _short_roof_actions() predicts for the fast-feedback gate.
+    actions = _diag_actions(x_btn, fx, y_btn, fy)
     measured_cursor = ((screen.kind == 'map' and screen.cursor and not screen.marker)
                        or (screen.kind == 'map_target' and screen.marker and not screen.cursor))
     feedback_owner = (roof['kind'] == 'own'
