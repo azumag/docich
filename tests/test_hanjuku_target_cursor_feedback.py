@@ -25,15 +25,9 @@ def test_target_marker_keeps_existing_holds_with_fast_fresh_feedback(monkeypatch
     screen = view((GOAL[0] - offset[0], GOAL[1] - offset[1]), marker=True)
     mem = {}
     actions = navigation._align_on_roof(screen, mem, FRAME, (owner,), 'test:target')
-    axis_moves = []
-    for d, neg, pos in ((offset[0], 'left', 'right'), (offset[1], 'up', 'down')):
-        if abs(d) > navigation.ALIGN_TOL:
-            axis_moves.append((pos if d > 0 else neg, (abs(d) + 1) // 2))
-        else:
-            axis_moves.append((None, 0))
-    (x_btn, fx), (y_btn, fy) = axis_moves
-    # v1664: two-axis corrections share frames in one diagonal press.
-    expected = navigation._diag_actions(x_btn, fx, y_btn, fy)
+    expected = [pad(pos if d > 0 else neg, (abs(d) + 1) // 2)
+                for d, neg, pos in ((offset[0], 'left', 'right'), (offset[1], 'up', 'down'))
+                if abs(d) > navigation.ALIGN_TOL]
     assert actions == expected
     observed = state(mem, kind='map_target')
     before = deepcopy((observed, actions, mem))
