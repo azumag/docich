@@ -2050,6 +2050,13 @@ def status_result(cfg,repo,target,sha):
     if cur is None: return {'status':'bootstrap_required','sha':None,'capabilities':_brief_capabilities()}
     root=Path(cfg['repos'][repo]['production']); head=git(root,'rev-parse','HEAD')
     clean=git_clean(root); expected=cur.get('sha')
+    # docich#6014: the runner-side deploy preflight names the checkout's
+    # current ref when it refuses an out-of-band HEAD. ``--abbrev-ref``
+    # prints ``HEAD`` for a detached checkout; bound the value so a
+    # pathological ref name cannot bloat the status payload.
+    head_ref=git(root,'rev-parse','--abbrev-ref','HEAD')
+    if head_ref=='HEAD': head_ref='(detached)'
+    head_ref=head_ref[:200]
     health_status='configured' if clean and head==expected else 'drift'
     if cur.get('deployment_intent') or any(r.get('status')!='active' for r in cur.get('pending_repairs',[])):
         health_status='recovery_required'
@@ -2059,7 +2066,7 @@ def status_result(cfg,repo,target,sha):
             _verify_managed_projections(cfg,repo,cur)
         except Exception: health_status='drift'
     soren_root=cfg['repos'][repo].get('projections',{}).get('games/soviet_now')
-    return {'status':health_status,'sha':head,'storage':_filesystem_status(root),'capabilities':_brief_capabilities(),
+    return {'status':health_status,'sha':head,'head_ref':head_ref,'storage':_filesystem_status(root),'capabilities':_brief_capabilities(),
             # docich#3666: the fixed reason code of the deploy rejection
             # recorded for THIS requested sha (or null), so the workflow's
             # reconcile step can tell a terminal-state reject apart from the

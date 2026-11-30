@@ -188,13 +188,17 @@ jobs:
 
       - name: Create deployment bundle (thin when base known)
         # #3344 Phase 4: runner-side thin bundle generation (base = A案).
-        # base is production's recorded sha, read via the status op (same
-        # SSH path as the capability check above). One extra status call
-        # costs ~1-2s plus one SSH round-trip (+2-4s total against a
-        # multi-minute deploy). A failed status, an unknown/invalid base,
-        # or base == HEAD (empty increment) falls back to a full bundle,
-        # so the deploy never stops here. The verify gate lives in the
-        # gateway staging import (and upload_bundle on receipt).
+        # base is production's live checkout HEAD, read via the status op
+        # (same SSH path as the capability check above); status_result
+        # returns ``rev-parse HEAD``, not the recorded baseline in
+        # current/docich.json. One extra status call costs ~1-2s plus one
+        # SSH round-trip (+2-4s total against a multi-minute deploy). A
+        # failed status, an unknown/invalid base, or base == HEAD (empty
+        # increment) falls back to a full bundle, so the deploy never
+        # stops there — except the #6014 preflight below, which refuses a
+        # base that is not an ancestor of the requested SHA before any
+        # bundle is created. The verify gate lives in the gateway staging
+        # import (and upload_bundle on receipt).
         if: ${{ steps.auth.outputs.operation == 'deploy' || steps.auth.outputs.operation == 'bootstrap' }}
         shell: bash
         env:
@@ -206,20 +210,50 @@ jobs:
         run: |
           set -euo pipefail
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
-          # A案 base: production の current/docich.json に記録された sha。
-          # status op で取得する。bootstrap や status 失敗時は空＝full bundle。
+          # A案 base: production checkout の live HEAD（status op の sha。
+          # current/docich.json の記録 baseline ではない）。status 失敗・
+          # bootstrap・preview では空＝full bundle。
           base=""
+          head_ref=""
           if [[ "$OPERATION" == deploy && "$TARGET" == production ]]; then
-            base="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "status docich production $SHA" 2>/dev/null \
-                    | python3 -c 'import json,sys; print(json.load(sys.stdin).get("sha") or "")' || true)"
+            status_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "status docich production $SHA" 2>/dev/null || true)"
+            base="$(printf '%s' "$status_json" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("sha") or "")' 2>/dev/null || true)"
+            head_ref="$(printf '%s' "$status_json" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("head_ref") or "")' 2>/dev/null || true)"
+          fi
+          # #6014 preflight: status.sha（= production checkout の live HEAD）が
+          # 要求 SHA の祖先でなければ、bundle を作る前にここで中断する。
+          # docich#6010 では本番 checkout 上の直接ブランチ作業で HEAD が
+          # pre-squash commit に置き去りになり、#6009 の full-bundle
+          # フォールバック経由で deploy 段の reject まで遅れて表面化した。
+          # 判断材料が無い経路（status 失敗・base 空/不正・base==SHA の空増分）
+          # は従来どおり full bundle で deploy 段の判定に委ねる。
+          if [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != "$SHA" ]]; then
+            if ! git -C candidate cat-file -e "$base^{commit}" 2>/dev/null; then
+              preflight_reason="base commit is not reachable from the requested ref (unreachable/pre-squash commit left on the production checkout)"
+            elif ! git -C candidate merge-base --is-ancestor "$base" "$SHA" 2>/dev/null; then
+              preflight_reason="base commit is not an ancestor of the requested commit (diverged out-of-band HEAD)"
+            else
+              preflight_reason=""
+            fi
+            if [[ -n "$preflight_reason" ]]; then
+              {
+                echo "deploy preflight refused: ${preflight_reason}."
+                echo "  production HEAD: ${base} (ref: ${head_ref:-unknown})"
+                echo "  requested SHA:   ${SHA}"
+                echo "  Commit/branch work on /home/ubuntu/docich is forbidden; use a worktree under /home/ubuntu/worktrees/ (#6010/#6014)."
+                echo "  Normalize the checkout via the reviewed rebaseline/deploy path, then re-run."
+              } >&2
+              exit 1
+            fi
           fi
           if [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != "$SHA" ]] \
              && git -C candidate cat-file -e "$base^{commit}" 2>/dev/null; then
             # thin bundle: base 以降のみ。verify ゲートは VM 側 (gateway)。
+            # preflight 通過後は base が要求 SHA の祖先であることが保証される。
             git -C candidate bundle create "$RUNNER_TEMP/vm-payload" HEAD "^$base"
           else
-            # base 不明・不正・base==HEAD（空増分）・candidate に存在しない base
-            # （pre-squash commit が VM baseline のとき: `fatal: bad object`）は full を upload。
+            # base 不明・不正・base==HEAD（空増分）は full を upload。
+            # 非祖先 base は上の preflight で既に中断済み。
             git -C candidate bundle create "$RUNNER_TEMP/vm-payload" HEAD
           fi
           git bundle list-heads "$RUNNER_TEMP/vm-payload" | awk -v sha="$SHA" '$1 == sha && $2 == "HEAD" { ok=1 } END { exit !ok }'
