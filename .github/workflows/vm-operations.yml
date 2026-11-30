@@ -13,7 +13,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, browser_profile_reclaim]
+        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, browser_profile_reclaim, restart_hanjuku_agent]
       target:
         description: VM target
         required: true
@@ -709,20 +709,28 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart active Hanjuku agent for reviewed runtime epoch
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'restart_hanjuku_agent' || (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')))) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
+          EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
-          [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
-          git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
-          if git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- ops/vm_actions/hanjuku_agent_restart_epoch; then
-            exit 0
+          # Push deploys restart only the agent window when the reviewed epoch
+          # or the parent/adapter code it hot-loads changed. A workflow_dispatch
+          # restart_hanjuku_agent always runs (owner-confirmed, production/main).
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
+            if git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- \
+                 ops/vm_actions/hanjuku_agent_restart_epoch \
+                 src/docich/agent src/docich/adapters/retroarch.py; then
+              exit 0
+            fi
           fi
 
           bash -n control/ops/vm_actions/restart_active_hanjuku_agent.sh

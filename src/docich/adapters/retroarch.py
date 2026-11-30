@@ -736,6 +736,16 @@ class RetroArchCoordinatorAdapter:
                 raise AdapterError("RetroArch child shutdown is not confirmed")
         return not any(pane.dead for pane in states)
 
+    def agent_alive(self, deadline: float, cancel) -> bool:
+        """Liveness of the agent window only; the game window is not consulted."""
+        self._check_active(deadline, cancel, "agent_alive")
+        target = self._agent_window_target()
+        if not self.tmux.window_target_exists(target):
+            return False
+        self._verify_window_ownership(target, "agent")
+        states = self.tmux.pane_states_checked(target)
+        return not any(pane.dead for pane in states)
+
     def runtime_provably_dead(self, deadline: float, cancel) -> bool:
         """True when nothing of this contained runtime can still be saved.
 

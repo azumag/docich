@@ -25,29 +25,18 @@ class RestartRefused(RuntimeError):
     pass
 
 
-def _agent_alive(adapter, deadline: float, cancel) -> bool:
-    """Liveness of the agent window only; the game window is not consulted."""
-    target = adapter._agent_window_target()
-    if not adapter.tmux.window_target_exists(target):
-        return False
-    adapter._verify_window_ownership(target, "agent")
-    states = adapter.tmux.pane_states_checked(target)
-    return not any(pane.dead for pane in states)
-
-
 def restart_adapter(adapter, *, now=time.monotonic, sleep=time.sleep,
                     verify_seconds=VERIFY_SECONDS,
-                    verify_interval=VERIFY_INTERVAL_SECONDS,
-                    alive=_agent_alive):
+                    verify_interval=VERIFY_INTERVAL_SECONDS):
     """Gracefully recycle one already-bound Hanjuku adapter agent."""
-    initial_alive = bool(alive(adapter, now() + 5.0, None))
+    initial_alive = bool(adapter.agent_alive(now() + 5.0, None))
 
     adapter.stop_agent(now() + 12.0, None)
     adapter.start_agent(now() + 20.0, None)
 
     deadline = now() + verify_seconds
     while now() < deadline:
-        if alive(adapter, min(deadline, now() + 5.0), None):
+        if adapter.agent_alive(min(deadline, now() + 5.0), None):
             return {
                 "status": "completed",
                 "previous_alive": initial_alive,
@@ -57,22 +46,23 @@ def restart_adapter(adapter, *, now=time.monotonic, sleep=time.sleep,
     raise RestartRefused("agent_not_live_after_restart")
 
 
-def _active_adapter():
-    if Path.cwd().resolve() != ROOT:
+def _active_adapter(*, root=ROOT, config=CONFIG):
+    root = Path(root)
+    if Path.cwd().resolve() != root.resolve():
         raise RestartRefused("fixed_production_root_required")
 
-    sys.path.insert(0, str(ROOT / "src"))
+    sys.path.insert(0, str(root / "src"))
     from docich.adapters import make_coordinator_adapter
     from docich.config import load_global
     from docich.game_switch import GameSwitchStore, RuntimeSpec
-    from docich.hanjuku_family import FAMILY
+    from docich.hanjuku_family import is_hanjuku
 
-    g = load_global(ROOT, CONFIG)
+    g = load_global(root, config)
     canonical, _needs_write = GameSwitchStore(g.state_dir).canonical.load()
     if canonical.get("phase") != "ready":
         return None, "canonical_not_ready"
     active = canonical.get("active")
-    if not isinstance(active, dict) or active.get("game") not in FAMILY:
+    if not isinstance(active, dict) or not is_hanjuku(active.get("game")):
         return None, "hanjuku_not_active"
 
     spec = RuntimeSpec.from_runtime(g.state_dir, active)
