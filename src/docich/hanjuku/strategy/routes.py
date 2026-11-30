@@ -30,6 +30,14 @@ def is_road(chapter) -> bool:
 CHAPTER1_BLOCKED_LEGS = frozenset({
     ('アルマムーン', 'スペンソニア'),
 })
+# owner 2026-11-30: 第8話では、あるまむーん から えど・しまばら・ひめじ へは
+# 間に城があるため直接行軍できない（攻撃・奪还・移動のいずれも）。
+CHAPTER8_BLOCKED_LEGS = frozenset({
+    ('あるまむーん', 'えど'),
+    ('あるまむーん', 'しまばら'),
+    ('あるまむーん', 'ひめじ'),
+})
+
 # ボスへ一直線に行けない城（間にジョンリギ/スペンソニアがある）。
 CHAPTER1_BOSS_BLOCKED_SOURCES = frozenset({'アルマムーン', 'ジョンリギ'})
 
@@ -58,8 +66,17 @@ def legs(chapter):
             if not chart.is_boss_castle(o['target'])} if chapter == 3 else set()
 
 
+def legs_constrained(chapter):
+    """Whether this chapter castle-to-castle legs are constrained."""
+    return is_road(chapter) or chapter == 8
+
+
 def allowed(mem, source, target):
     chapter = mem.get('chapter')
+    if chapter == 8:
+        # owner 2026-11-30: あるまむーん から えど/しまばら/ひめじ は直行できない。
+        # 経由城（しらかわ・いちじょうだに・おだわら 等）へは今までどおり行ける。
+        return (source, target) not in CHAPTER8_BLOCKED_LEGS
     if chapter == 9:
         return (chart.is_boss_castle(target) or (source, target) in legs(9))
     if chapter == 1:
@@ -87,6 +104,10 @@ def transfer_allowed(mem, source, target):
     owner 2026-11-27: 攻撃と移動で第1話の扱いを分ける。攻撃・奪還は実測 leg のみ
     （allowed）だが、自城への将軍移動は所有城を経由する relay を許す。
     """
+    if mem.get('chapter') == 8:
+        # owner 2026-11-30: 直行の移動は禁止するが、しらかわ→えど のような
+        # 経由城からのリレーはそのまま許す（各 leg は個別に判定される）。
+        return (source, target) not in CHAPTER8_BLOCKED_LEGS
     if mem.get('chapter') != 1:
         return True
     if allowed(mem, source, target):
@@ -125,6 +146,11 @@ def order_allowed(mem, order, source):
     # cannot turn a newly captured castle into an attack.
     if order.get('purpose') == 'attack' and (source not in owned or target in owned):
         return False
+    if mem.get('chapter') == 8:
+        # owner 2026-11-30: 攻撃・奪還は allowed、移動は transfer_allowed で判定する。
+        if order.get('purpose') == 'move':
+            return transfer_allowed(mem, source, target) or allowed(mem, source, target)
+        return allowed(mem, source, target)
     if not is_road(mem.get('chapter')):
         return True
     if source not in owned:

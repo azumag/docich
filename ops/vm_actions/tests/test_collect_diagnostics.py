@@ -1789,6 +1789,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1658-hub-first-launch-priority",
                 "hanjuku-chart-v1660-recall-stage-ownership",
                 "hanjuku-chart-v1671-cursor-diagonal-feedback",
+                "hanjuku-chart-v1672-chapter8-blocked-legs",
                 "hanjuku-chart-v1669-burst-pinch-resend",
                 "hanjuku-chart-v1668-battle-opening-menu",
                 "hanjuku-chart-v1662-camp-receipt-loss",

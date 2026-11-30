@@ -871,7 +871,7 @@ def _ready(order, mem) -> bool:
             mem, order, source=_source(order, mem) if ('step' in order and 'source' in order)
             else order.get('source')):
         return False
-    if (routes.is_road(mem.get('chapter')) and not chart.is_boss_castle(order.get('target'))
+    if (routes.legs_constrained(mem.get('chapter')) and not chart.is_boss_castle(order.get('target'))
             and not routes.order_allowed(mem, order,
                                          _source(order, mem) if 'step' in order else order.get('source'))):
         return False
