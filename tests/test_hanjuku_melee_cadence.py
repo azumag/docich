@@ -121,7 +121,8 @@ def test_completed_preemption_does_not_keep_later_text_on_fast_feedback():
 @pytest.mark.parametrize('name,scripted,interval,expected', [
     ('hanjuku-hero', True, 500, 500), ('hanjuku-hero', True, 1500, 1500),
     ('hanjuku-hero', True, 0, None), ('hanjuku-hero', True, True, None),
-    ('hanjuku-hero', True, 501, None), ('hanjuku-hero', False, 500, None),
+    ('hanjuku-hero', True, 501, 501), ('hanjuku-hero', True, 199, None),
+    ('hanjuku-hero', True, 1501, None), ('hanjuku-hero', False, 500, None),
     ('other-game', True, 500, None)])
 def test_command_protocol_limits_cadence_and_resets_after_error(name, scripted, interval, expected):
     game = SimpleNamespace(name=name, raw={'hanjuku': {'script_bot': scripted}},
