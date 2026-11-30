@@ -95,3 +95,47 @@ class RestartActiveHanjukuAgentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _Tmux:
+    def __init__(self, exists):
+        self.exists = exists
+
+    def window_target_exists(self, target):
+        return self.exists
+
+
+class _DetailAdapter(FakeAdapter):
+    def __init__(self, alive, *, target, exists):
+        super().__init__(alive)
+        self.tmux = _Tmux(exists)
+        self._target = target
+
+    def _agent_window_target(self):
+        return self._target
+
+
+class RestartFailureDetailTests(unittest.TestCase):
+    def test_the_failure_names_a_window_that_never_appeared(self):
+        clock = Clock()
+        adapter = _DetailAdapter([True, False], target="agent-1", exists=False)
+        with self.assertRaises(MODULE.RestartRefused) as raised:
+            MODULE.restart_adapter(adapter, now=clock.now, sleep=clock.sleep,
+                                   verify_seconds=0.5, verify_interval=0.25,
+                                   alive=lambda a, d, c: False)
+        self.assertEqual(str(raised.exception),
+                         "agent_not_live_after_restart:window_missing")
+
+    def test_the_failure_names_a_window_that_exists_but_is_not_live(self):
+        clock = Clock()
+        adapter = _DetailAdapter([True, False], target="agent-1", exists=True)
+        with self.assertRaises(MODULE.RestartRefused) as raised:
+            MODULE.restart_adapter(adapter, now=clock.now, sleep=clock.sleep,
+                                   verify_seconds=0.5, verify_interval=0.25,
+                                   alive=lambda a, d, c: False)
+        self.assertEqual(str(raised.exception),
+                         "agent_not_live_after_restart:window_exists")
+
+    def test_the_verify_window_covers_a_loaded_host(self):
+        # 2026-11-30: the restarted agent came back after the old 30s window.
+        self.assertGreaterEqual(MODULE.VERIFY_SECONDS, 60.0)

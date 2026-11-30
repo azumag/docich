@@ -17,7 +17,11 @@ import time
 
 ROOT = Path("/home/ubuntu/docich")
 CONFIG = ROOT / "config/docich.soren-live.toml"
-VERIFY_SECONDS = 30.0
+# The production host also runs the stream stack, so the restarted
+# window can take longer than 30s to appear under load (2026-11-30
+# deploy e8ddc462: the agent was live on v1676 minutes later, but the
+# 30s window had already failed the step). Verify for a minute.
+VERIFY_SECONDS = 60.0
 VERIFY_INTERVAL_SECONDS = 0.5
 
 
@@ -33,6 +37,23 @@ def _agent_alive(adapter, deadline: float, cancel) -> bool:
     adapter._verify_window_ownership(target, "agent")
     states = adapter.tmux.pane_states_checked(target)
     return not any(pane.dead for pane in states)
+
+
+
+def _last_state(adapter) -> str:
+    """Best-effort shape of the failed restart without leaking identifiers."""
+    target = getattr(adapter, "_agent_window_target", None)
+    try:
+        target = target() if callable(target) else None
+    except Exception:
+        return "unknown"
+    if not target:
+        return "no_target"
+    exists = getattr(getattr(adapter, "tmux", None), "window_target_exists", None)
+    try:
+        return "window_exists" if exists and exists(target) else "window_missing"
+    except Exception:
+        return "unknown"
 
 
 def restart_adapter(adapter, *, now=time.monotonic, sleep=time.sleep,
@@ -54,7 +75,9 @@ def restart_adapter(adapter, *, now=time.monotonic, sleep=time.sleep,
                 "agent_alive": True,
             }
         sleep(min(verify_interval, max(0.0, deadline - now())))
-    raise RestartRefused("agent_not_live_after_restart")
+    # Keep the distinction the operator needs: a window that never appeared is
+    # a different failure from one that appeared and immediately died.
+    raise RestartRefused("agent_not_live_after_restart:" + _last_state(adapter))
 
 
 def _active_adapter():
