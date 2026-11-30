@@ -40,3 +40,29 @@ def test_other_kinds_do_not_gain_the_progress_lines():
     body = _body(record)
     assert '窓の進行' not in body
     assert '窓の戦闘' not in body
+
+
+def test_months_advanced_counts_the_window_steps():
+    assert A._months_advanced('20-8', '20-12') == 4
+    assert A._months_advanced('20-8', '20-8') == 0
+
+
+def test_months_advanced_refuses_unknown_or_cross_chapter_spans():
+    assert A._months_advanced(None, '20-12') is None
+    assert A._months_advanced('20-8', None) is None
+    assert A._months_advanced('20-8', '21-1') is None
+    assert A._months_advanced('20-12', '20-8') is None
+    assert A._months_advanced('x', '20-12') is None
+
+
+def test_the_body_reports_the_month_count_when_known():
+    record = _record({'stalled_seconds': 5403.0, 'captured': 3, 'chart_step': None,
+                      'months_advanced': 4},
+                     {'started': 12, 'wins': 3, 'losses': 9, 'unclassified': 0})
+    assert '- 窓内の月進行: 4' in _body(record)
+
+
+def test_the_body_says_unknown_when_the_count_is_missing():
+    record = _record({'stalled_seconds': 5403.0, 'captured': 3, 'chart_step': None},
+                     {'started': 0, 'wins': 0, 'losses': 0, 'unclassified': 0})
+    assert '- 窓内の月進行: 不明' in _body(record)
