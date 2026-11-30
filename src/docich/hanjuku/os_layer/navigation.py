@@ -971,18 +971,22 @@ def _short_roof_actions(cursor, roof, kind='map'):
                 or any(type(n) is not int or not 0 <= n < bound
                        for n, bound in zip(point, (256, 224)))):
             return None
-    actions = []
+    axis_moves = []
     for d, neg, pos in ((roof[0] - cursor[0], 'left', 'right'),
                         (roof[1] - cursor[1], 'up', 'down')):
         if abs(d) > ALIGN_RADIUS:
             return None
         if abs(d) > ALIGN_TOL:
-            action = pad(pos if d > 0 else neg,
-                         (abs(d) + pixels_per_frame - 1) // pixels_per_frame)
-            if action['hold_ms'] > 250:
-                return None
-            actions.append(action)
-    return actions or None
+            axis_moves.append((pos if d > 0 else neg,
+                               (abs(d) + pixels_per_frame - 1) // pixels_per_frame))
+        else:
+            axis_moves.append((None, 0))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    # The 250 ms bound is per axis: the diagonal press covers the shared
+    # frames once, so the axis with more frames still decides the budget.
+    if max(fx, fy) * 1000 / FPS > 250:
+        return None
+    return _diag_actions(x_btn, fx, y_btn, fy) or None
 
 
 def map_cursor_feedback(state, actions):
@@ -1106,11 +1110,15 @@ def _align_on_roof(screen, mem, frame, kinds, key):
     # A normal map cursor uses nav_step's 1 px/frame model below 30 frames;
     # halving that hold needlessly splits one correction over two observations.
     pixels_per_frame = 1 if screen.kind == 'map' and screen.cursor and not screen.marker else 2
-    actions = []
+    axis_moves = []
     for d, neg, pos in ((dx, 'left', 'right'), (dy, 'up', 'down')):
         if abs(d) > ALIGN_TOL:
             frames = (abs(d) + pixels_per_frame - 1) // pixels_per_frame
-            actions.append(pad(pos if d > 0 else neg, min(max(1, frames), MAX_HOLD_FRAMES)))
+            axis_moves.append((pos if d > 0 else neg, min(max(1, frames), MAX_HOLD_FRAMES)))
+        else:
+            axis_moves.append((None, 0))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    actions = _diag_actions(x_btn, fx, y_btn, fy)
     measured_cursor = ((screen.kind == 'map' and screen.cursor and not screen.marker)
                        or (screen.kind == 'map_target' and screen.marker and not screen.cursor))
     feedback_owner = (roof['kind'] == 'own'

@@ -123,7 +123,9 @@ def test_saved_map_pixels_supply_both_cursor_and_own_roof_without_a_new_input():
     screen = parse(frame)
     mem = {}
     actions = navigation._align_on_roof(screen, mem, frame, ('own',), 'test:map')
-    assert actions == [pad('right', 7), pad('down', 4)]
+    assert actions == [
+        {'type': 'pad', 'buttons': ['right', 'down'], 'hold_ms': 67},
+        pad('right', 3)]
     observed = state(mem)
     assert observed['map_cursor_feedback']['cursor'] == [140, 120]
     assert observed['map_cursor_feedback']['roof'] == [147, 124]
@@ -131,7 +133,9 @@ def test_saved_map_pixels_supply_both_cursor_and_own_roof_without_a_new_input():
 
 
 @pytest.mark.parametrize('name,kind,owner,expected', [
-    ('resume-chapter-2-map.png', 'map', 'own', [pad('right', 7), pad('down', 4)]),
+    ('resume-chapter-2-map.png', 'map', 'own', [
+        {'type': 'pad', 'buttons': ['right', 'down'], 'hold_ms': 67},
+        pad('right', 3)]),
     ('g1075-target-marker-beside-rigua.png', 'map_target', 'enemy', [pad('down', 5)]),
 ])
 def test_orchestrator_stamps_fresh_evidence_and_discards_it_on_the_next_frame(name, kind, owner, expected):

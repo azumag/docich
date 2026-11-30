@@ -1151,7 +1151,7 @@ def test_after_a_y_jump_the_cursor_is_walked_onto_the_nearest_roof_then_selects(
     roofs = [{'kind': 'own', 'target': (150, 110), 'clipped': False}]
     monkeypatch.setattr(policy, 'castle_roofs', lambda *_a, **_k: roofs)
     moves = policy.map_step(map_screen(140, 120), mem, FRAME)
-    assert {a['buttons'][0] for a in moves} == {'right', 'up'}
+    assert len(moves) == 1 and sorted(moves[0]['buttons']) == ['right', 'up']
     assert policy.map_step(map_screen(149, 111), mem, FRAME) == [policy.pad('a')]
     assert mem['expect_menu'] is True and 'near_goal' not in mem
     # No roof near the landing (only a far one): re-open Y instead of searching.
@@ -1795,7 +1795,7 @@ def test_an_unverified_target_walks_onto_the_enemy_roof_beside_the_marker(monkey
     monkeypatch.setattr(flow_map, '_order', lambda _m: order)
     off = Screen(lines=[], hand=None, text='', kind='map_target', marker=(232, 161))
     actions = flow_map.target_step(off, mem, FRAME)
-    assert [a['buttons'][0] for a in actions] == ['left', 'up']
+    assert [a['buttons'] for a in actions] == [['left', 'up'], ['left']]
     assert decisions(mem, 'target_roof_align') and not decisions(mem, 'target_not_under_marker')
     on = Screen(lines=[], hand=None, text='', kind='map_target', marker=(222, 157))
     monkeypatch.setattr(flow_map, 'departure_snapshot', lambda *_a: {'source': 'アルマムーン'})
