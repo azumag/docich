@@ -62,6 +62,13 @@ def legs(chapter):
         # ボス leg（スペンソニア→けっかい）も含める: 行軍経路の探索（path）が
         # ボス到達を必要とする。ボスの可否は allowed() 側で判定する。
         return {(o['source'], o['target']) for o in chart.measured_orders(1)}
+    if chapter == 8:
+        # owner 2026-12-01 (#5981): the measured castle-to-castle legs give the
+        # relay staging a graph — あるまむーん's spares walk to しらかわ /
+        # いちじょうだに / ながはま and the next hop attacks えど / しまばら /
+        # ひめじ. The three direct legs stay refused in allowed()/order_allowed().
+        return {(o['source'], o['target']) for o in chart.measured_orders(8)
+                if not chart.is_boss_castle(o['target'])}
     return {(o['source'], o['target']) for o in chart.measured_orders(chapter)
             if not chart.is_boss_castle(o['target'])} if chapter == 3 else set()
 
