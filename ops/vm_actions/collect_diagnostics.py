@@ -8349,6 +8349,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1634-broken-egg-not-loss",
             "hanjuku-chart-v1655-camp-abandon-flow-summary",
             "hanjuku-chart-v1657-merchant-payroll-budget",
+            "hanjuku-chart-v1658-hub-first-launch-priority",
             "hanjuku-chart-v1647-egg-unavailable-menu-proof",
             "hanjuku-chart-v1633-empty-card-select-zero-stock",
             "hanjuku-chart-v1645-chikujou-sortie-deferred",
