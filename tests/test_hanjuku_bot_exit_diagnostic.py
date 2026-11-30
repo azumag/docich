@@ -69,7 +69,7 @@ class BotExitDiagnosticTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("invalid observation ValueError('wrong game')", err)
         self.assertIn("bot.py:", err)
-        self.assertIn(":main", err)
+        self.assertIn(":decide_observation", err)
         self.assertEqual(out["actions"], [])
 
     def test_policy_error_names_the_class_and_location(self):
