@@ -30,7 +30,7 @@ def test_visible_general_path_has_bounded_taps_and_fast_feedback(selected, targe
     assert actions == taps('down' if target > selected else 'up', count)
     observed = state(screen)
     saved = deepcopy((observed, actions))
-    assert entry.observation_interval_ms(observed, actions) == 500
+    assert entry.observation_interval_ms(observed, actions) == 250
     assert (observed, actions) == saved
     assert screen == before
 
@@ -212,6 +212,6 @@ def test_action_plan_keeps_the_actual_frame_all_taps_and_releases(tmp_path):
     rows = [json.loads(row) for row in (tmp_path / 'hanjuku_decisions.jsonl').read_text().splitlines()]
     plan = next(row for row in rows if row['event'] == 'action_plan')
     assert plan['planned_actions'] == taps('down', 4)
-    assert plan['observation_interval_ms'] == 500
+    assert plan['observation_interval_ms'] == 250
     assert plan['dispatch_status'] == 'planned_not_yet_sent'
     assert read_png(tmp_path / 'hanjuku_frames' / plan['snapshot']).digest() == frame.digest()

@@ -51,7 +51,7 @@ def test_each_visible_layout_batches_with_releases_and_current_feedback(menu, co
     before = deepcopy(screen)
     actions = batch(screen, target)
     assert actions == taps('down', count)
-    assert entry.observation_interval_ms(state(screen), actions) == 500
+    assert entry.observation_interval_ms(state(screen), actions) == 250
     assert screen == before
     assert entry.observation_interval_ms(state(screen), [commands.pad('a')]) == 1500
     assert entry.observation_interval_ms(state(screen), [commands.pad('b')]) == 1500

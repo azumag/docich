@@ -37,7 +37,7 @@ def test_native_four_member_pane_proves_a_three_row_path(name, origin, target, d
     assert reading['menu'] == 'starter_upper' and reading['cursor'] == [48, origin]
     actions = commands.starter_list_batch(screen, target)
     assert actions == taps(direction, 3)
-    assert entry.observation_interval_ms(state(screen), actions) == 500
+    assert entry.observation_interval_ms(state(screen), actions) == 250
     assert screen == before
 
 
@@ -66,7 +66,7 @@ def test_native_dimmed_upper_origin_keeps_a_single_step_even_with_a_lower_name()
     assert commands.menu_navigation_reading(screen)['cursor'] == [48, 47]
     assert starter.rows(screen, selected=True) == [(48, 119, 'ヴィーナス')]
     assert commands.starter_list_batch(screen, 'フェデリーニ') is None
-    assert entry.observation_interval_ms(state(screen), [commands.pad('down')]) == 500
+    assert entry.observation_interval_ms(state(screen), [commands.pad('down')]) == 250
 
 
 def test_native_final_confirmation_requires_three_names_observed_in_the_lower_pane():

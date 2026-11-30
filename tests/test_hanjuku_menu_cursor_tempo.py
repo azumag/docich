@@ -47,7 +47,7 @@ def test_native_menu_cursor_gets_feedback_in_its_own_pane(name, menu):
     assert reading is not None and reading['menu'] == menu
     before = deepcopy(screen)
     for direction in reading['directions']:
-        assert entry.observation_interval_ms(state(screen), [pad(direction)]) == 500
+        assert entry.observation_interval_ms(state(screen), [pad(direction)]) == 250
     assert screen == before
     assert entry.observation_interval_ms(state(screen), [pad('a')]) == 1500
     assert entry.observation_interval_ms(state(screen), [pad('b')]) == 1500
@@ -65,7 +65,7 @@ def test_global_roster_keeps_fast_single_row_feedback_through_the_bottom():
         assert reading['menu'] == 'global_roster'
         assert reading['cursor'] == [168, 39 + 16 * selected]
         assert reading['directions'] == ['up', 'down']
-        assert entry.observation_interval_ms(state(screen), [pad('down')]) == 500
+        assert entry.observation_interval_ms(state(screen), [pad('down')]) == 250
 
 
 def test_starter_dimmed_row_does_not_borrow_the_right_status_name():
@@ -73,7 +73,7 @@ def test_starter_dimmed_row_does_not_borrow_the_right_status_name():
     actions, got = decide(frame, party_state())
     assert actions == [pad('down')]
     assert got['menu_navigation_reading']['cursor'] == [48, 47]
-    assert entry.observation_interval_ms(got, actions) == 500
+    assert entry.observation_interval_ms(got, actions) == 250
     assert got['policy']['starter_party']['selected'] == ['ゼウス']
     assert not got['policy']['starter_party'].get('confirm_sent')
 
@@ -147,9 +147,9 @@ def test_cached_roster_walk_keeps_the_same_eight_single_row_inputs():
         intervals.append(entry.observation_interval_ms(state(screen), actions))
         assert owner['names'] == list(names[:selected + 1])
         assert owner['stage'] == 'roster'  # never opens an individual status
-    assert intervals == [500] * 8
+    assert intervals == [250] * 8
     # Scheduling budget only; this does not simulate emulator response time.
-    assert sum(intervals) == 4000  # previously eight 1500ms observations
+    assert sum(intervals) == 2000  # previously eight 1500ms observations
 
 
 def test_camp_commands_use_only_the_four_readable_rows():
@@ -163,7 +163,7 @@ def test_camp_commands_use_only_the_four_readable_rows():
     reading = menu_navigation_reading(screen)
     assert reading['menu'] == 'camp_commands'
     assert reading['directions'] == ['up', 'down']
-    assert entry.observation_interval_ms(state(screen), [pad('down')]) == 500
+    assert entry.observation_interval_ms(state(screen), [pad('down')]) == 250
     assert entry.observation_interval_ms(state(screen), [pad('right')]) == 1500
 
 
@@ -181,7 +181,7 @@ def test_castle_roster_bottom_keeps_fast_feedback_without_inventing_a_next_membe
     reading = menu_navigation_reading(screen)
     assert reading['menu'] == 'castle_roster'
     assert reading['cursor'] == [144, 55]
-    assert entry.observation_interval_ms(state(screen), [pad('down')]) == 500
+    assert entry.observation_interval_ms(state(screen), [pad('down')]) == 250
     assert entry.observation_interval_ms(state(screen), [pad('a')]) == 1500
 
 
@@ -191,4 +191,4 @@ def test_measured_sortie_card_picker_can_scroll_from_its_visible_bottom():
     assert screen.kind == 'card_select'
     assert reading['menu'] == 'sortie_cards'
     assert reading['directions'] == ['up', 'down']
-    assert entry.observation_interval_ms(state(screen), [pad('down')]) == 500
+    assert entry.observation_interval_ms(state(screen), [pad('down')]) == 250

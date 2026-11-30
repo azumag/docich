@@ -30,7 +30,7 @@ def test_castle_names_in_the_roster_panel_get_single_row_feedback(names):
                            'cursor': [168, 39 + selected * 16],
                            'directions': ['up', 'down']}
         for direction in ('up', 'down'):
-            assert entry.observation_interval_ms(state(screen), [pad(direction)]) == 500
+            assert entry.observation_interval_ms(state(screen), [pad(direction)]) == 250
         assert screen == before
 
 
