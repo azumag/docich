@@ -10,6 +10,10 @@ entry = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(entry)
 
 
+def _pad(button):
+    return {'type': 'pad', 'buttons': [button], 'hold_ms': 100}
+
+
 def test_castle_jump_uses_short_two_fifty_ms_interval():
     state = {
         'screen_kind': 'main_menu',
@@ -82,3 +86,26 @@ def test_inactive_or_held_sortie_states_keep_normal_fifteen_hundred_ms_interval(
                 hold_key: {'9-B1': 1},
             },
         }, []) == 1500
+
+
+def test_card_census_and_field_card_list_use_two_fifty_ms_interval():
+    # 全所持読みは40観測上限なので、戦闘割り込み (card_census_abort) を避けるため
+    # 進行中は常に 250ms。フィールドのきりふだ一覧も同じ所有者の画面。
+    assert entry.observation_interval_ms({
+        'screen_kind': 'map',
+        'policy': {'flow': {'card_census': {'stage': 'menu', 'observations': 3}}},
+    }, []) == 250
+    assert entry.observation_interval_ms({
+        'screen_kind': 'field_card_list', 'policy': {},
+    }, [_pad('down')]) == 250
+
+
+@pytest.mark.parametrize('kind', ['shop_list', 'shop_quantity', 'shop_quantity_prompt'])
+@pytest.mark.parametrize('actions', [
+    [_pad('down')], [_pad('a')], [_pad('b')],
+    [_pad('down'), {'type': 'wait', 'ms': 50}, _pad('down')],
+])
+def test_merchant_screens_use_two_fifty_ms_interval(kind, actions):
+    # 商品選択 A・数量確定 A・見積確認 A・終了 B を含め、商人画面は全操作 250ms。
+    assert entry.observation_interval_ms({'screen_kind': kind, 'policy': {}},
+                                         actions) == 250

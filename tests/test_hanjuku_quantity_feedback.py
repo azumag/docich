@@ -137,7 +137,10 @@ def test_incomplete_blind_or_foreign_editors_never_enable_fast_feedback(change):
     else:
         screen.hand = (194, 197, True, 210)
     assert menu_navigation_reading(screen) is None
-    assert entry.observation_interval_ms(state(screen), [pad('up')]) == 1500
+    # wrong_kind lands on shop_quantity, which self-reports the fast cadence;
+    # every other broken editor keeps the normal interval.
+    expected = 250 if screen.kind == 'shop_quantity' else 1500
+    assert entry.observation_interval_ms(state(screen), [pad('up')]) == expected
 
 
 @pytest.mark.parametrize('actions', [
@@ -168,7 +171,9 @@ def test_saved_payment_confirmation_is_not_a_digit_editor(name):
     screen = parse(read_png(FIX / name))
     reading = menu_navigation_reading(screen)
     assert not reading or reading.get('menu') != 'soldier_quantity'
-    assert entry.observation_interval_ms(state(screen), [pad('a')]) == 1500
+    # shop_quantity screens are 250 ms for every action; month_menu stays slow.
+    expected = 250 if screen.kind == 'shop_quantity' else 1500
+    assert entry.observation_interval_ms(state(screen), [pad('a')]) == expected
 
 
 def test_next_observation_discards_the_editor_reading_after_exit():

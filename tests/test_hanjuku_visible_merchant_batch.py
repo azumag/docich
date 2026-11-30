@@ -43,10 +43,12 @@ def test_native_paths_have_three_taps_with_releases_and_fresh_feedback(origin, t
     assert actions == taps(direction, 3)
     assert entry.observation_interval_ms(state(screen), actions) == 250
     assert screen == before
-    assert entry.observation_interval_ms(state(screen), taps(direction, 4)) == 1500
-    assert entry.observation_interval_ms(state(screen), [commands.pad(direction)]*3) == 1500
+    # shop_list は screen_kind だけで 250ms: フィードバック契約に合わない
+    # シーケンスや A/B もすべて速い（購入テンポ改善）。
+    assert entry.observation_interval_ms(state(screen), taps(direction, 4)) == 250
+    assert entry.observation_interval_ms(state(screen), [commands.pad(direction)]*3) == 250
     for b in ('a', 'b'):
-        assert entry.observation_interval_ms(state(screen), [commands.pad(b)]) == 1500
+        assert entry.observation_interval_ms(state(screen), [commands.pad(b)]) == 250
 
 
 def test_native_seven_row_trip_needs_three_movement_observations_then_actual_a():
@@ -61,7 +63,7 @@ def test_native_seven_row_trip_needs_three_movement_observations_then_actual_a()
         assert not mem.get('card_bought_since_read')
     actions = shop_step(native(7), mem)
     assert actions == [commands.pad('a')]
-    assert entry.observation_interval_ms(state(native(7)), actions) == 1500
+    assert entry.observation_interval_ms(state(native(7)), actions) == 250
     assert not mem['shop'].get('bought')  # opens a quantity editor; it is not payment
 
 
@@ -119,7 +121,7 @@ def test_native_quantity_panel_keeps_its_own_digit_cursor_and_never_batches_list
     assert screen.kind == 'shop_quantity'
     assert commands.menu_navigation_reading(screen)['menu'] == 'merchant_quantity'
     assert commands.merchant_list_batch(screen, NAMES[-1]) is None
-    assert entry.observation_interval_ms(state(screen), taps('down', 3)) == 1500
+    assert entry.observation_interval_ms(state(screen), taps('down', 3)) == 250
 
 
 @pytest.mark.parametrize('change', ['reserved_gold', 'wrong_month', 'holding_cap'])

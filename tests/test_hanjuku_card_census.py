@@ -15,7 +15,7 @@ from docich.hanjuku import orchestrator as O
 from docich.hanjuku.flows import card_census as census_flow
 from docich.hanjuku.flows.shop import _holding_limit_step
 from docich.hanjuku.os_layer import screen as screen_module
-from docich.hanjuku.os_layer.commands import pad
+from docich.hanjuku.os_layer.commands import MENU_NAV_RELEASE_MS, pad
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.pixels import Frame, read_png
 from docich.hanjuku.os_layer.readers import _measured_field_card_list
@@ -596,8 +596,11 @@ def test_the_census_menu_owns_the_generals_help_line(monkeypatch):
     """The しょうぐん help line is the census's きりふだ step, not a stray B."""
     policy = census_started(monkeypatch)
     screen = menu_screen(selected='しょうぐん', extra=GENERALS_HELP)
+    # しょうぐん (y55) → きりふだ (y87) is two rows: menu_move ships one
+    # released batch in a single observation instead of one press per frame.
     actions, out = decided(monkeypatch, screen, policy)
-    assert actions == [pad('down')]
+    assert actions == [pad('down'), {'type': 'wait', 'ms': MENU_NAV_RELEASE_MS},
+                       pad('down')]
     assert not any(r.get('decision') == 'close_panel' for r in out['_records'])
     assert _flow(out['policy'])['card_census']['menu'] == 1
 
@@ -804,3 +807,41 @@ def test_a_cancelled_sortie_books_a_read_for_its_priority_cards():
     assert bargains.forget_picked(mem) == 1
     assert 'イッテツーン' not in mem['card_stock']
     assert booking.due(mem)['reason'] == 'forget_picked'
+
+
+# ------------------------------------------------ busy-key contract (#6007 follow-up)
+@pytest.mark.parametrize('key', ['recall_skip', 'sortie_retry_guard', 'active'])
+def test_wait_only_marks_do_not_block_the_read(key):
+    """Cooldown guards and a waiting sortie plan are not in-flight work.
+
+    ``active`` is the PLAN region's chapter-lifetime order id and the other
+    two are retry guards: leaving them in BUSY_KEYS meant a chapter with any
+    plan never ran the read and ended in ``card_census_overdue`` while the
+    merchant kept buying ``unknown_stock_ask`` lots blind.
+    """
+    mem = {'chapter': 9, 'month': '9-2', 'tick': 100,
+           'shop': {'key': '9-1', 'closed': True}, key: 'held'}
+    booking.book(mem, 'chapter_start', month='9-1')
+    assert census_flow.start_step(map_screen(), mem) == [pad('x')]
+
+
+@pytest.mark.parametrize('key', ['sortie_attempt', 'departure_request', 'launch_probe',
+                                 'recall', 'battle', 'post_month_status'])
+def test_in_flight_operations_still_block_the_read(key):
+    mem = {'chapter': 9, 'month': '9-2', 'tick': 100,
+           'shop': {'key': '9-1', 'closed': True}, key: {'stage': 'x'}}
+    booking.book(mem, 'chapter_start', month='9-1')
+    assert census_flow.start_step(map_screen(), mem) is None
+
+
+def test_a_due_census_starts_before_boss_pursuit_registration_and_house(monkeypatch):
+    """post_month_status 完了後のマップで、滞留フローより先に全所持読みを始める。"""
+    from docich.hanjuku.flows import boss_pursuit, house as hanjuku_house_mod
+    from docich.hanjuku.flows import map_registration
+    sentinel = [pad('b')]
+    monkeypatch.setattr(boss_pursuit, 'step', lambda *a, **k: sentinel)
+    monkeypatch.setattr(map_registration, 'step', lambda *a, **k: sentinel)
+    monkeypatch.setattr(hanjuku_house_mod, 'step', lambda *a, **k: sentinel)
+    actions, out = decided(monkeypatch, map_screen(), fields())
+    assert actions == [pad('x')]
+    assert _flow(out['policy'])['card_census']['stage'] == 'menu'
