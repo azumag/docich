@@ -52,6 +52,9 @@ KEY_OWNERSHIP = {
     # docich#5020: 戦闘割り込みで閉じた出撃先ピッカーの同月再オープン台帳。
     # 中断・検証・再駆動をまたぐため chapter 寿命（月フィールドで同一月に限定）。
     'sortie_resume':     {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},
+    # docich#5965: steps whose picker resume budget closed this month without
+    # a confirmed target; arm() refuses them so the cycle cannot restart.
+    'sortie_resume_exhausted': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},
     # Chapter lifetime: the departure survey that proves the unit left runs
     # after the deploy transaction ends (g1190 2026-11-19 run 5: three
     # phantom launches sat for five months because the probe had been
