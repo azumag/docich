@@ -23,8 +23,8 @@ const state = {
   knownEnemies: [],
 };
 
-test("v17 probes the visible king escape before a blind block", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v17");
+test("v18 probes the visible king escape before a blind block", () => {
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v18");
   const choice = chooseMove(state, { profile, seed: "fixture:52" });
   assert.equal(choice.usi, "6a7a");
   assert.equal(choice.features.kingMove, 1);

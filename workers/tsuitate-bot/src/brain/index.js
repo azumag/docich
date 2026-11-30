@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v17";
+export const BRAIN_VERSION = "tsuitate-brain-v18";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -14,7 +14,7 @@ const PATH_RISK_WEIGHT = 0.25;
 // first unknown square may already block it. v15 lost a real game retrying
 // long promoted bishop rays (10 blocked fouls); this extra per-square penalty
 // beyond the first unknown keeps such rays below shorter safe moves.
-const DEEP_PATH_PENALTY = 0.4;
+const DEEP_PATH_PENALTY = 0.6;
 // In the check-response pool a move to a square right next to the king is the
 // most likely block of a hidden checker. The 62-game A/B preferred it over
 // other responses (fouls 341→314, captures 1589→1611, foul-limit ends 17→14).
