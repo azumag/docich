@@ -1163,9 +1163,9 @@ def _note_hero_hub_move(mem):
         book.clear()
         book.update({'month': mem.get('month'), 'planned': False, 'skipped': []})
     book['planned'] = True
-    # The hero's hub move is itself the month's reinforcement: it also spends
-    # the promoted-gather slot so a thin hub never gets both (docich#4547).
-    _note_hub_reinforce(mem)
+    # The hero's move is monthly bookkeeping only. It must not spend the
+    # promoted reinforcement slot: a nearby general can still lead the plan
+    # while the hero's own longer move waits behind that launch (#4547).
 
 
 def _hero_hub_move(mem, owned, garrison, busy, gate, home):
@@ -1905,8 +1905,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # move a month is promoted ahead of the front attacks — but only
         # issuance marks the month spent (``_note_hub_reinforce``), never a
         # candidates-only evaluation. The hero's own once-a-month hub move is
-        # itself the month's reinforcement, so it does not double up.
-        promoted = (undermanned and hero_move is None
+        # separate and must not consume this promotion.
+        promoted = (undermanned
                     and _hub_reinforce_available(mem)
                     and not _hub_reinforce_pending(mem))
         # Owner 2026-11-18 02:4x: once the hub is ours, gather the WHOLE army
