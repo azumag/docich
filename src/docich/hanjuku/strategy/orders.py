@@ -3272,7 +3272,7 @@ def _sortie_resume_arm(mem, step):
     policy never read cannot prove the same-month bound, so it does not arm.
     """
     month = mem.get('month')
-    if (mem.get('sortie_resume_exhausted') or {}).get(step) == month:
+    if (_flow(mem).get('sortie_resume_exhausted') or {}).get(step) == month:
         # docich#5965: this step already closed its resume budget this month
         # without a confirmed target. Re-arming it would restart the same
         # interruption cycle and hold the month again.
@@ -3390,7 +3390,7 @@ def _sortie_resume_outcome(mem, step, outcome, *, reason):
     if outcome == 'exhausted':
         # Bound the whole month, not just this ledger row: arm() refuses
         # an exhausted step so the interruption cycle cannot restart it.
-        mem.setdefault('sortie_resume_exhausted', {})[step] = mem.get('month')
+        _flow(mem).setdefault('sortie_resume_exhausted', {})[step] = mem.get('month')
     _record(mem, 'launch_interrupted_by_battle', chart_step=step,
             resulting_event=outcome,
             observed_metric={'resume': {'outcome': outcome,
