@@ -5043,6 +5043,8 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
             'last_progress': ({'kind': last_kind, 'at': last_at}
                               if last_kind is not None else None),
             'phase': phase if phase is not None else after.get('phase'),
+            'months_advanced': _months_advanced(started_month or mem.get('month'),
+                                              mem.get('month')),
             'battles': {
                 'started': tally.get('battles_started'),
                 'judged': tally.get('battles_judged'),
@@ -5969,6 +5971,26 @@ def _diag_frames_line(record):
             f" {diag.get('count')}枚 (非公開・{diag.get('name_format')})")
 
 
+def _months_advanced(start, end):
+    """How many month steps a stall window crossed (docich#5985).
+
+    Months look like <chapter>-<n>; only a readable same-chapter pair
+    counts, so an unknown or cross-chapter span reports None instead of
+    inventing progress.
+    """
+    if not isinstance(start, str) or not isinstance(end, str):
+        return None
+    try:
+        start_chapter, start_month = start.rsplit(chr(45), 1)
+        end_chapter, end_month = end.rsplit(chr(45), 1)
+        if start_chapter != end_chapter:
+            return None
+        moved = int(end_month) - int(start_month)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return moved if moved >= 0 else None
+
+
 def _month_span(month):
     # '16-4', or '16-3 → 16-4' when the stall spans a month change.
     start = month.get('month')
@@ -6039,7 +6061,8 @@ def render(record):
             f" / 最終 {_clock(fault.get('last_at'))} / window {fault.get('window_s')}秒",
             f"- 詳細: {_md(fault.get('detail'))}",
             *([f"- 窓の進行: 月 {progress.get('month_start') or '不明'} → {progress.get('month_end') or '不明'}",
-                f"- 窓の戦闘: {battles.get('started')} 開始 / 勝 {battles.get('wins')} / 敗 {battles.get('losses')} / 未分類 {battles.get('unclassified')}"]
+                f"- 窓の戦闘: {battles.get('started')} 開始 / 勝 {battles.get('wins')} / 敗 {battles.get('losses')} / 未分類 {battles.get('unclassified')}",
+                f"- 窓内の月進行: {progress.get('months_advanced') if progress.get('months_advanced') is not None else '不明'}"]
               if kind == 'progress_stall' else []),
             *(["- 判定規則: 実測で全販売切り札が満タンと証明できる場合だけ起票を控える。"
                "切り札状態やラインナップが不明なら、その不明状態自体を直すべき欠陥なので起票を阻害しない。"]
