@@ -14,6 +14,9 @@ from ..os_layer.readers import (_canonical_general, _current, _cursor, _options,
 from ..os_layer.world import NAME, _owned
 from ..strategy.orders import (_fort_recall_goal, _recall_goal, _recall_owned,
                                active_sortie_launch_priority, order_dispatch_starved)
+from ..state.recall_phases import (RECALL_AWAIT_DISPATCH_STAGES, RECALL_MOVE_MODE_STAGES,
+                                   RecallStage, RecallVerificationStatus,
+                                   coerce_recall_stage, coerce_recall_verification_status)
 from ..state.regions import flow as _flow, journal as _journal, sorties as _sorties
 
 
@@ -71,7 +74,44 @@ DISPATCH_RESEND_MAX = 1          # sender-proven unsent backfills per request
 # interrupted one of them needs the mode-loss handling in
 # ``_recall_move_mode_lost`` rather than the cursor-budget restart the
 # field-navigation stages ('to_camp'/'menu') get.
-MOVE_MODE_STAGES = ('dest', 'y_route', 'relay', 'hero_focus', 'hero_open')
+MOVE_MODE_STAGES = tuple(sorted(RECALL_MOVE_MODE_STAGES, key=lambda stage: stage.value))
+
+
+def _set_stage(state, stage, **fields):
+    state.update(stage=coerce_recall_stage(stage), **fields)
+    return state
+
+
+def recall_state(mem):
+    state = _flow(mem).get('recall')
+    return state if isinstance(state, dict) else None
+
+
+def _predicate_state(mem, state=None):
+    if isinstance(state, dict):
+        return state
+    return recall_state(mem)
+
+
+def is_move_mode(mem, state=None):
+    state = _predicate_state(mem, state)
+    return bool(state and state.get('stage') in RECALL_MOVE_MODE_STAGES)
+
+
+def is_awaiting_dispatch(mem, state=None):
+    state = _predicate_state(mem, state)
+    return bool(state and state.get('stage') in RECALL_AWAIT_DISPATCH_STAGES)
+
+
+def is_fort_stage(mem, state=None):
+    state = _predicate_state(mem, state)
+    return bool(state and state.get('stage') in {
+        RecallStage.FORT_MENU, RecallStage.FORT_LIST, RecallStage.FORT_STATUS})
+
+
+def is_status_stage(mem, state=None):
+    state = _predicate_state(mem, state)
+    return bool(state and state.get('stage') == RecallStage.FORT_STATUS)
 
 # #4468: a field general's blue G badge is the very same square as the real
 # いどう destination marker. On g1190 2026-11-17 the recall read a bare field
@@ -761,7 +801,7 @@ def relay_from_picker(mem, state):
         return None
     state['relay'] = relay
     state['move_visible'] = {'cell': list(relay['cell']), 'relay': True}
-    state['stage'] = 'menu'
+    _set_stage(state, 'menu')
     state['steps'] = 0
     state.pop('goal', None)
     state.pop('destination_selected', None)
@@ -1523,7 +1563,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         cursor = _cursor(screen)
         camp = min(camps, key=lambda c: (abs(c['target'][0] - cursor[0])
                                          + abs(c['target'][1] - cursor[1])) if cursor else 0)
-        state = _flow(mem)['recall'] = {'stage': 'to_camp', 'target': list(camp['target']),
+        state = _flow(mem)['recall'] = {'stage': coerce_recall_stage(RecallStage.TO_CAMP), 'target': list(camp['target']),
                                  'last_seen': list(camp['target']), 'steps': 0,
                                  **({'camp_body': body} if (body := camp_body_target(frame, camp['target'])) else {}),
                                  **({'camp_kind': camp['kind']} if camp.get('kind') else {})}
@@ -1641,7 +1681,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
     # cinematic map (map_step's blind chapter intermission) keeps the old
     # counted path so the recall still releases to the scene's advance
     # instead of holding the field for the whole limit.
-    if (screen.kind == 'map' and state.get('stage') == 'to_camp'
+    if (screen.kind == 'map' and state.get('stage') == RecallStage.TO_CAMP
             and not _cursor(screen) and (screen.header or screen.text)):
         held = _recall_hold_or_abort(mem, state, screen)
         if held is not None:
@@ -1650,7 +1690,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
     state.pop('hold_since', None)
     if state.get('battle_return'):
         stage = state.get('stage')
-        if stage in ('to_camp', 'menu') and screen.kind == 'map':
+        if stage in {RecallStage.TO_CAMP, RecallStage.MENU} and screen.kind == 'map':
             # Keep the marker through resumable non-map frames; only the first
             # map after combat establishes the new cursor baseline.
             state.pop('battle_return', None)
@@ -1664,7 +1704,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                 # castle menu instead of dispatching the return.
                 state.pop('battle_return', None)
                 return _recall_move_mode_lost(mem, state, screen)
-            if screen.kind == 'map_target' and stage == 'dest':
+            if screen.kind == 'map_target' and stage == RecallStage.DEST:
                 # The destination picker may have survived combat — the game
                 # restores it — but every jump receipt names the pre-battle
                 # marker. Drop them like observe_sortie_transition does so a
@@ -1711,7 +1751,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
     # reach _fort_step even at the global boundary so another order cannot
     # steer the destination before the recall owner sees it.
     fort_picker_ready = (
-        stage == 'fort_status'
+        stage == RecallStage.FORT_STATUS
         and state.get('fort_picker_requested') is True
         and screen.kind == 'map_target'
     )
@@ -1737,7 +1777,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                                      else _recall_goal(mem))
         if goal:
             state['goal'] = goal
-            state['stage'], state['steps'] = 'y_route', 0
+            _set_stage(state, 'y_route', steps=0)
             _record(mem, 'camp_recall_y_route', observed_metric={'goal': goal},
                     reason='野営からの帰還は「きかん」を使わず、全体マップ（Y）で自城へ直接戻る（オーナー指示）')
             return _y_route_step(screen, mem, state)
@@ -1759,7 +1799,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         if screen.kind != 'map':
             return []
         _observe_recall_origin(screen, mem, frame, state)
-        state['stage'], state['steps'] = 'menu', 0
+        _set_stage(state, 'menu', steps=0)
         _record(mem, 'camp_enter', observed_metric={'hero': True, 'cursor': list(_cursor(screen) or ())},
                 reason='主人公にカーソルを合わせて決定し、きかんを選ぶ')
         return [pad('a')]
@@ -1795,7 +1835,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                     and abs(cursor[1] - target[1]) <= RECALL_OCCLUDED_PX):
                 state['occluded_enter'] = True
                 _observe_recall_origin(screen, mem, frame, state)
-                state['stage'], state['steps'] = 'menu', 0
+                _set_stage(state, 'menu', steps=0)
                 _record(mem, 'camp_enter',
                         observed_metric={'camp': list(target), 'occluded': True,
                                          'cursor': list(cursor), 'last_seen': list(last),
@@ -1832,7 +1872,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                                          'camp_world': state.get('camp_world')},
                         reason='現在の画面に自軍tentを確認できず、保存した画面座標では決定しない')
             if missing >= 3:
-                _flow(mem)['recall_verification'] = {**state, 'status': 'camp_unobserved'}
+                _flow(mem)['recall_verification'] = {**state, 'status': coerce_recall_verification_status(RecallVerificationStatus.CAMP_UNOBSERVED)}
                 _flow(mem).pop('recall', None)
                 mem['uncertain'] = True
                 # g1075 2026-10-29 23:55-00:03: a tent at the top edge beside
@@ -1884,7 +1924,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         dy = state['target'][1] - cursor[1]
         if abs(dx) <= RECALL_ARRIVE_PX and abs(dy) <= RECALL_ARRIVE_PX:
             _observe_recall_origin(screen, mem, frame, state)
-            state['stage'] = 'menu'
+            _set_stage(state, 'menu')
             state['steps'] = 0        # each stage gets the full observation budget
             _record(mem, 'camp_enter', observed_metric={'camp': list(state['target'])},
                     reason='野営にカーソルを合わせて決定し、きかんを選ぶ')
@@ -1897,9 +1937,9 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             return [pad('right' if dx > 0 else 'left', frames)]
         frames = min(CAMP_STEP_FRAMES, max(1, abs(dy) - RECALL_ARRIVE_PX))
         return [pad('down' if dy > 0 else 'up', frames)]
-    if stage == 'menu' and is_fort_menu(screen):
+    if stage == RecallStage.MENU and is_fort_menu(screen):
         enter_fort(mem, state)
-        stage = 'fort_menu'
+        stage = RecallStage.FORT_MENU
     if stage in FORT_STAGES:
         actions = _fort_step(screen, mem, state)
         if actions is not None:
@@ -1908,14 +1948,14 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         # Leave it to the normal map/order flow instead of consuming it as an
         # empty recall action.
         if (screen.kind == 'map_target'
-                and state.get('stage') == 'fort_status'
+                and state.get('stage') == RecallStage.FORT_STATUS
                 and state.get('fort_picker_requested') is not True):
             return None
         stage = state.get('stage')
-        if (stage == 'dest' and not state.get('boss') and not state.get('boss_move')
+        if (stage == RecallStage.DEST and not state.get('boss') and not state.get('boss_move')
                 and _whitehouse_camp(mem, screen, state, frame)):
             state['boss_move'], state['goal'] = True, chart.boss_castle(mem.get('chapter') or 0)
-    if stage == 'menu' and state.get('relay') and not is_camp_menu(screen):
+    if stage == RecallStage.MENU and state.get('relay') and not is_camp_menu(screen):
         # The whole-island picker closes one or more frames after the B that
         # #4534 sends when it re-aims a camp at the relay; the picker screen
         # itself used to pop the recall flow and the aim was lost (live trace
@@ -1926,7 +1966,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         if waits <= RELAY_MENU_WAIT:
             return []
         state['relay_menu_waits'] = 0
-    if stage == 'menu':
+    if stage == RecallStage.MENU:
         if state.get('hero') and (screen.kind in ('castle_menu', 'general_list')
                                   or (screen.kind == 'map' and state['steps'] > 4)):
             # SELECT put the cursor on a castle (the hero is inside one) or on
@@ -1977,7 +2017,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                                 observed_metric={'camp': state.get('target'), 'reopens': reopens - 1},
                                 reason='野営で決定し直しても野営メニューが開かないため帰還指示を断念する')
                         return []
-                    state['stage'] = 'to_camp'
+                    _set_stage(state, 'to_camp')
                     _record(mem, 'camp_menu_not_opened', observed_metric={
                                 'camp': state.get('target'), 'map_observations': waits, 'reopen': reopens},
                             reason='野営で決定したが野営メニューが開かずマップに戻ったため、野営へ合わせ直して決定し直す')
@@ -2073,7 +2113,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                         else '野営の実手カーソルを帰還項目へ合わせる'))
         if move != 'here':
             return [move]
-        state['stage'] = 'relay' if state.get('relay') else 'dest'
+        _set_stage(state, RecallStage.RELAY if state.get('relay') else RecallStage.DEST)
         state['steps'] = 0            # each stage gets the full observation budget
         # #4890: 新しい「いどう」ピッカーを開く瞬間に前回帰還の RECALL Yジャンプ履歴を
         # 必ずクリアする（名前付き帰還で前の将軍の y_jumped/y_jumps が残ると、
@@ -2093,7 +2133,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         _flow(mem).pop('recall', None)
         mem['uncertain'] = True
         return [pad('b')] if screen.kind == 'world_map' else []
-    if stage == 'dest':
+    if stage == RecallStage.DEST:
         transition = recall_y_jump_transition_step(screen, mem)
         if transition is not None:
             return transition
@@ -2119,7 +2159,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                         or _recall_goal(mem))
                 if goal:
                     state['goal'] = goal
-                    state['stage'], state['steps'] = 'y_route', 0
+                    _set_stage(state, 'y_route', steps=0)
                     _record(mem, 'camp_recall_y_route',
                             observed_metric={'goal': goal},
                             reason='いどうのフィールドカーソルから全体マップ（Y）で自軍城へ直接戻る（オーナー指示）')
@@ -2509,7 +2549,7 @@ def _observe_fort_frame(screen, state):
         state['fort_last_screen_text'] = excerpt
     else:
         state.pop('fort_last_screen_text', None)
-    if stage == 'fort_status':
+    if stage == RecallStage.FORT_STATUS:
         from . import house
         info = house.general_status(screen)
         observed = info.get('general') if isinstance(info, dict) else None
@@ -2523,7 +2563,7 @@ def _abort_camp_recall(mem, state, screen, reason):
     """Record bounded evidence and release a recall that cannot progress."""
     stage = state.get('stage')
     metric = {'stage': stage, 'steps': int(state.get('steps') or 0)}
-    if stage == 'dest':
+    if stage == RecallStage.DEST:
         camp = state.get('target')
         if (isinstance(camp, (list, tuple)) and len(camp) == 2
                 and all(type(value) is int for value in camp)):
@@ -2579,7 +2619,7 @@ def _abort_camp_recall(mem, state, screen, reason):
 
 def enter_fort(mem, state):
     """Start the 砦's own route: its generals leave by しゅつげき, not by きかん."""
-    state.update(stage='fort_menu', steps=0, camp_kind='dome')
+    _set_stage(state, 'fort_menu', steps=0, camp_kind='dome')
     for stage in FORT_STAGES:
         state.pop(f'{stage}_observations', None)
     state.pop('fort_status_reads', None)
@@ -2635,9 +2675,9 @@ def _fort_step(screen, mem, state):
     # requested remains owned by its existing bounded wait.
     if _month_end_soon(mem) and not state.get('fort_picker_requested'):
         ready_to_defer = False
-        if stage in ('fort_menu', 'fort_list'):
+        if stage in {RecallStage.FORT_MENU, RecallStage.FORT_LIST}:
             ready_to_defer = is_fort_menu(screen) or fort_list_open(screen)
-        elif stage == 'fort_status':
+        elif stage == RecallStage.FORT_STATUS:
             info = house.general_status(screen)
             ready_to_defer = bool(info and info.get('general') == state.get('general'))
         if ready_to_defer:
@@ -2656,11 +2696,11 @@ def _fort_step(screen, mem, state):
                 return []
             if move != 'here':
                 return [move]
-            state.update(stage='fort_list', steps=0)
+            _set_stage(state, RecallStage.FORT_LIST, steps=0)
             return [pad('a')]
-        state.update(stage='fort_list', steps=0)
-        stage = 'fort_list'
-    if stage == 'fort_list':
+        _set_stage(state, RecallStage.FORT_LIST, steps=0)
+        stage = RecallStage.FORT_LIST
+    if stage == RecallStage.FORT_LIST:
         if not fort_list_open(screen):
             return []                  # the list is still drawing
         members = [word for x, _, word in _options(screen) if x > 100]
@@ -2679,7 +2719,7 @@ def _fort_step(screen, mem, state):
         # The fort holds these generals together, so any of their departures
         # locates it when the chosen one has no sortie record of his own.
         state['fort_members'] = list(members)
-        state.update(stage='fort_status', steps=0, general=current[2])
+        _set_stage(state, 'fort_status', steps=0, general=current[2])
         state.pop('fort_status_observations', None)
         state['fort_status_reads'] = 0
         state.pop('fort_picker_requested', None)
@@ -2691,7 +2731,7 @@ def _fort_step(screen, mem, state):
     if screen.kind == 'map_target':
         if state.get('fort_picker_requested') is not True:
             return None
-        state.update(stage='dest', steps=0, fort=True, picker_from_menu=True)
+        _set_stage(state, 'dest', steps=0, fort=True, picker_from_menu=True)
         state.pop('fort_picker_requested', None)
         state.pop('fort_picker_requested_tick', None)
         return None
@@ -2756,7 +2796,7 @@ def _request_recall(mem, state, goal, actions, **fields):
     # the head of every new request keeps a stale marker from shortening an
     # unrelated recall's retry hold.
     _flow(mem).pop('recall_interrupted', None)
-    state.update(stage='await_dispatch', steps=0, goal=goal,
+    _set_stage(state, 'await_dispatch', steps=0, goal=goal,
                  a_inputs=sum(a.get('buttons') == ['a'] for a in actions),
                  requested_tick=int(mem.get('tick') or 0), **fields)
     state.pop('request_trace', None)
@@ -2912,7 +2952,7 @@ def _recall_dispatch_step(screen, mem, state):
     if (state.get('scene_covered') and not state.get('coverage_preempt_timeout')
             and screen.kind not in ('map', 'map_target', 'world_map')):
         return None
-    stale = state.get('stage') == 'await_dispatch_stale'
+    stale = state.get('stage') == RecallStage.AWAIT_DISPATCH_STALE
     coverage_timeout = state.get('coverage_preempt_timeout') is True
     if not coverage_timeout:
         state['last_dispatch_screen_kind'] = screen.kind
@@ -2944,7 +2984,7 @@ def _recall_dispatch_step(screen, mem, state):
             # The receipt reached the sender journal after the bounded window
             # had already demoted the wait: the send is proven, so the normal
             # acceptance check resumes on a fresh observation count.
-            state.update(stage='await_dispatch', steps=0)
+            _set_stage(state, 'await_dispatch', steps=0)
             _record(mem, 'camp_recall_dispatch_resumed', chart_step=None,
                     observed_metric={'castle': state.get('goal'),
                                      'stale_steps': state.get('stale_steps')},
@@ -2979,7 +3019,7 @@ def _recall_dispatch_step(screen, mem, state):
         if not stale:
             if (state['steps'] >= 6 and state.get('escape_move') is not True
                     and not state.get('coverage_preempt_timeout')):
-                state['stage'] = 'await_dispatch_stale'
+                _set_stage(state, 'await_dispatch_stale')
                 state.setdefault('stale_since_tick', int(mem.get('tick') or 0))
                 _record(mem, 'camp_recall_dispatch_stale', chart_step=None,
                         observed_metric={'castle': state.get('goal'),
@@ -3017,7 +3057,7 @@ def _recall_dispatch_step(screen, mem, state):
                             resulting_event='picker_identity_unconfirmed',
                             reason='場面後のピッカーが元の帰還先選択と同一と確認できないため、別のピッカーへAを送らず未確認終端へ進める')
                 else:
-                    state.update(stage='await_dispatch', steps=0, a_inputs=1,
+                    _set_stage(state, 'await_dispatch', steps=0, a_inputs=1,
                                  requested_tick=int(mem.get('tick') or 0),
                                  resends=resends + 1)
                     for key in ('request_trace', 'input_sent', 'picker_closed',
@@ -3076,10 +3116,10 @@ def _recall_dispatch_step(screen, mem, state):
         # input on the foreign screen — and it must not poison (camp, castle).
         preempted = bool(not interrupted and (preempt_signals
                                               or state.get('coverage_preempt_timeout')))
-        status = ('dispatched' if accepted
-                  else 'dispatch_preempted' if preempted
-                  else 'arrival_unconfirmed' if state.get('input_sent')
-                  else 'dispatch_unconfirmed')
+        status = (RecallVerificationStatus.DISPATCHED if accepted
+                  else RecallVerificationStatus.DISPATCH_PREEMPTED if preempted
+                  else RecallVerificationStatus.ARRIVAL_UNCONFIRMED if state.get('input_sent')
+                  else RecallVerificationStatus.DISPATCH_UNCONFIRMED)
         goal = state.get('goal')
         escape_move = state.get('escape_move') is True
         # docich#5452: screens like castle_menu during this wait mean the
@@ -3094,7 +3134,8 @@ def _recall_dispatch_step(screen, mem, state):
         # castle ranking unchanged until destination-specific refusal evidence
         # exists (docich#5250).
         verification = {
-            **state, 'status': status, 'interrupted': interrupted or mode_lost,
+            **state, 'status': coerce_recall_verification_status(status),
+            'interrupted': interrupted or mode_lost,
             'input_sent': bool(state.get('input_sent')),
             'picker_closed': bool(state.get('picker_closed')),
             'scene_covered': bool(state.get('scene_covered')),
@@ -3192,12 +3233,12 @@ def _recall_dispatch_step(screen, mem, state):
                         reason='帰還先選択の確認読み取りが他の手順の画面で終わったため、拒否とは断定せず中断として短期保留する')
             else:
                 reason = ('帰還Aの送信receiptを確認できず、送信段階で未確認として保持'
-                          if status == 'dispatch_unconfirmed' else
+                          if status == RecallVerificationStatus.DISPATCH_UNCONFIRMED else
                           '帰還A送信後の受理・到着を確認できず、未確認として保持')
                 _record(mem, 'camp_recall_unconfirmed', chart_step=None,
                         observed_metric=terminal_metric, resulting_event=status,
                         reason=reason)
-        if (not escape_move and status in ('arrival_unconfirmed', 'dispatch_preempted')
+        if (not escape_move and status in {RecallVerificationStatus.ARRIVAL_UNCONFIRMED, RecallVerificationStatus.DISPATCH_PREEMPTED}
                 and isinstance(goal, str) and state.get('input_sent')):
             # docich#5127 (owner 2026-11-23): an input that was sent but whose
             # picker did not close inside the window may still be walking. Give
@@ -3206,7 +3247,7 @@ def _recall_dispatch_step(screen, mem, state):
             # and leaving the general unknown.
             mem.setdefault('roster_read_due', {})[goal] = (
                 int(mem.get('tick') or 0) + RECALL_READ_DELAY)
-        if (mode_lost and not escape_move and status == 'arrival_unconfirmed'
+        if (mode_lost and not escape_move and status == RecallVerificationStatus.ARRIVAL_UNCONFIRMED
                 and not state.get('picker_closed')):
             # docich#5452: the terminal screens are menus the recall's own
             # inputs opened after the いどう mode was lost (a view-mode world
@@ -3218,7 +3259,7 @@ def _recall_dispatch_step(screen, mem, state):
                                      'recent_screens': foreign_screens},
                     resulting_event='move_mode_lost',
                     reason='帰還確定の入力が城メニュー系画面へ入った未受理終端のため、目的地拒否としては計上しない')
-        elif (not escape_move and status == 'arrival_unconfirmed'
+        elif (not escape_move and status == RecallVerificationStatus.ARRIVAL_UNCONFIRMED
                 and not state.get('picker_closed') and not state.get('scene_covered')):
             # The same camp was sent at the same castle month after month
             # (g1190 2026-11-17 21:1x: リーキ -> アルマムーン three times) and the
