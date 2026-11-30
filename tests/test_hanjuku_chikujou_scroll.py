@@ -87,6 +87,21 @@ def test_a_catalog_end_requires_the_extreme_buildable_row_and_cursor():
     assert not policy._chikujou_catalog_end(labels, boss_bottom, boss_bottom[-1], 'down')
 
 
+def test_catalog_end_uses_the_owned_member_range_not_the_full_catalog():
+    # docich#5993: the owned-only build list can end before the chapter
+    # catalog's last ordinary castle (chapter 8's ひめじ may be unowned).
+    labels = policy._chikujou_name_labels(8)
+    values = list(labels.values())
+    members = values[3:8]
+    top = [(16, 39 + i * 16, members[i]) for i in range(4)]
+    bottom = [(16, 39 + i * 16, members[1 + i]) for i in range(4)]
+    assert policy._chikujou_catalog_end(labels, top, top[0], 'up') is False
+    assert policy._chikujou_catalog_end(labels, top, top[0], 'up', members=members)
+    assert policy._chikujou_catalog_end(labels, bottom, bottom[-1], 'down') is False
+    assert policy._chikujou_catalog_end(labels, bottom, bottom[-1], 'down', members=members)
+    assert not policy._chikujou_catalog_end(labels, bottom, bottom[0], 'down', members=members)
+
+
 def test_an_interior_candidate_in_a_noncontiguous_window_gets_a_direction():
     labels = policy._chikujou_name_labels(12)
     rows = [(16, 39 + i * 16, name) for i, name in enumerate(
@@ -177,11 +192,46 @@ def test_a_wrapping_list_has_a_total_scroll_bound_even_when_the_hand_moves():
         assert policy.month_sub_step(castles(on=NAMES[i % 4], names=NAMES[:4]), mem) == [policy.pad('down')]
     assert policy.month_sub_step(castles(names=NAMES[:4]), mem) == [policy.pad('b')]
     assert sub['aborted'] and not sub.get('chosen')
-    assert mem['_records'][-1]['decision'] == 'chikujou_held'
-    assert mem['_records'][-1]['month'] == '1-7'
-    assert mem['_records'][-1]['deviation_reason'] == 'castle_scan_exhausted'
-    assert mem['shop']['chikujou_last_hold']['deviation_reason'] == 'castle_scan_exhausted'
-    assert mem['shop']['chikujou_last_hold']['month'] == '1-7'
+    # The hold record is followed by the chikujou_unseen evidence record
+    # (docich#5993: the unseen-candidate ledger note is part of the hold
+    # handling), so locate the hold record instead of assuming it is last.
+    held = [r for r in mem['_records'] if r['decision'] == 'chikujou_held'][-1]
+    assert held['month'] == '1-7'
+    assert held['deviation_reason'] == 'castle_scan_exhausted'
+    hold = mem['shop']['chikujou_last_hold']
+    assert hold['deviation_reason'] == 'castle_scan_exhausted'
+    assert hold['month'] == '1-7'
+    assert set(hold['unseen']) == {NAMES[4], NAMES[5]}
+    ledger = _world(mem)['chikujou_unseen']
+    assert {entry['castle'] for entry in ledger.values()} == {NAMES[4], NAMES[5]}
+    assert all(entry['month'] == '1-7' for entry in ledger.values())
+    assert any(r['decision'] == 'chikujou_unseen' for r in mem['_records'])
+
+
+def test_unseen_candidates_leave_the_ledger_once_their_row_is_seen():
+    from docich.hanjuku.flows import month as month_flow
+    mem = holdings()
+    sub = open_build(mem)
+    state = {'seen_keys': [], 'presses': 36}
+    month_flow._note_chikujou_unseen(mem, sub, list(NAMES), state)
+    ledger = _world(mem)['chikujou_unseen']
+    assert len(ledger) == len(NAMES)
+    state['seen_keys'] = [policy._chikujou_castle_key(NAMES[0])]
+    month_flow._note_chikujou_unseen(mem, sub, list(NAMES), state)
+    ledger = _world(mem)['chikujou_unseen']
+    assert policy._chikujou_castle_key(NAMES[0]) not in ledger
+    assert len(ledger) == len(NAMES) - 1
+    assert all(entry['count'] == 2 for entry in ledger.values())
+
+
+def test_unseen_ledger_feeds_the_castle_status_survey():
+    from docich.hanjuku.flows import house as house_flow
+    mem = holdings()
+    mem['captured'] = list(NAMES)
+    _world(mem)['chikujou_unseen'] = {
+        policy._chikujou_castle_key(NAMES[4]): {'castle': NAMES[4], 'count': 1}}
+    sources = house_flow._unseen_castle_sources(mem)
+    assert sources == [NAMES[4]]
 
 
 def test_scrolled_selection_still_declines_a_quote_that_spends_reserved_wages():
