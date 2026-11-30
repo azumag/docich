@@ -64,7 +64,10 @@ def test_other_navigation_and_uncertain_roofs_keep_normal_cadence(roof, monkeypa
         screen = view((84, 100))  # 16 frames = 267 ms, above the feedback cap.
     actions = navigation._align_on_roof(screen, mem, FRAME, kinds, 'test:map')
     assert not mem.get('_map_cursor_feedback')
-    assert entry.observation_interval_ms(state(mem, kind=screen.kind), actions) == 1500
+    # world_map self-reports the fast cadence on its own; every other screen
+    # keeps the normal interval when no feedback reading applies.
+    expected = 250 if screen.kind == 'world_map' else 1500
+    assert entry.observation_interval_ms(state(mem, kind=screen.kind), actions) == expected
 
 
 def test_a_confirm_and_an_unchanged_cursor_never_count_as_movement_success(roof):
@@ -106,7 +109,7 @@ def test_stale_or_corrupt_feedback_is_not_reused(roof, change):
     assert entry.observation_interval_ms(observed, actions) == 1500
 
 
-@pytest.mark.parametrize('actions', [None, [], [pad('a')], [pad('select')], [pad('y')],
+@pytest.mark.parametrize('actions', [None, [], [pad('a')], [pad('select')],
     [pad('left', 14)], [pad('right', 7)], [pad('right', 14), pad('a')],
     [pad('right', 14)] * 2, [{**pad('right', 14), 'hold_ms': 233.0}],
     [{**pad('right', 14), 'buttons': ['right', 'down']}],
@@ -116,6 +119,16 @@ def test_feedback_requires_the_exact_existing_bounded_correction(roof, actions):
     mem = {}
     navigation._align_on_roof(view((86, 100)), mem, FRAME, ('own',), 'test:map')
     assert entry.observation_interval_ms(state(mem), actions) == 1500
+
+
+def test_a_lone_y_press_is_fast_for_the_map_toggle_not_for_roof_feedback(roof):
+    # pad('y') opens/closes the world map, so it gets the fast cadence on its
+    # own — but it must never count as a roof-correction feedback reading.
+    mem = {}
+    navigation._align_on_roof(view((86, 100)), mem, FRAME, ('own',), 'test:map')
+    observed = state(mem)
+    assert observed['map_cursor_feedback'] is not None
+    assert entry.observation_interval_ms(observed, [pad('y')]) == 250
 
 
 def test_saved_map_pixels_supply_both_cursor_and_own_roof_without_a_new_input():

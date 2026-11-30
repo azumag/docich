@@ -345,6 +345,13 @@ def ask_interim(runtime: Path, state: dict, obs_meta: dict, *, settings=None, as
     return answer
 
 
+def _single_pad(actions, button):
+    """One plain pad press of ``button`` (map/menu open-close taps)."""
+    return (isinstance(actions, list) and len(actions) == 1
+            and isinstance(actions[0], dict) and actions[0].get('type') == 'pad'
+            and actions[0].get('buttons') == [button])
+
+
 def observation_interval_ms(state, actions=None):
     """Short feedback for living melee and its in-flight rescue commands.
 
@@ -375,9 +382,15 @@ def observation_interval_ms(state, actions=None):
         # and only confirms inside Y_JUMP_TOL, and a survey hold just waits
         # for a readable frame — so re-reading sooner is safe and cuts the
         # post-open wait the user sees.
-        return 500
-    if isinstance(policy.get('castle_jump'), dict):
-        return 500
+        return 250
+    if (isinstance(policy.get('castle_jump'), dict)
+            or isinstance(policy.get('general_jump'), dict)
+            or state.get('screen_kind') in {'world_map', 'main_menu'}
+            or _single_pad(actions, 'y') or _single_pad(actions, 'x')):
+        # 全体マップの開閉（world_map 中の A 確定/Y 閉じを含む）、Xメニュー
+        # （main_menu）のカーソル移動・決定・キャンセル、およびフィールドからの
+        # 単発 Y/X 押下も、遷移中の再読込を 250ms に短縮する（体感ラグ解消）。
+        return 250
     plan = policy.get('plan') if isinstance(policy.get('plan'), dict) else {}
     flow = policy.get('flow') if isinstance(policy.get('flow'), dict) else {}
     if (isinstance(plan.get('active'), str) and plan.get('active')
@@ -387,7 +400,7 @@ def observation_interval_ms(state, actions=None):
             and (state.get('screen_kind') in {'castle_menu', 'general_list', 'card_select',
                                               'sortie_confirm', 'map_target'}
                  or policy.get('expect_menu') is True)):
-        return 500
+        return 250
     if state.get('screen_kind') == 'battle' and not battle and policy.get('battle_seen'):
         # g749 Quiche: the first complete HP17 panel still awaits the second
         # name reading. A 1500ms observation gap let HP fall to8 before B,

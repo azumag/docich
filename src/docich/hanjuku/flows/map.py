@@ -24,8 +24,8 @@ from .recall import (MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_afte
                     RELAY_MENU_WAIT, _relay_target, _y_route_step,
                     relay_from_picker,
                             camp_recall_step)
-from ..os_layer.commands import (VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_to, pad,
-                                 roster_list_batch)
+from ..os_layer.commands import (VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_move, menu_to,
+                                 move_actions, pad, roster_list_batch)
 from ..os_layer.navigation import (Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump,
                                    _forget_failed_jump, _want_y_jump, _y_jump_step, boss_probe_cell,
                                    forget_target_placement, nav_step, y_jump_unreachable)
@@ -1932,13 +1932,13 @@ def castle_jump_step(screen, mem, frame):
                     return []
                 return _end_castle_jump(screen, mem, 'hand_hidden')
             jump['blind'] = 0
-            move = menu_to(screen, 'しろ')
+            move = menu_move(screen, 'しろ')
             if move == 'here':
                 jump['phase'] = 'list'
                 jump['age'] = 0
                 return [pad('a')]
             if move:
-                return [move]
+                return move_actions(move)
             return _end_castle_jump(screen, mem, 'shiro_missing')
         return _end_castle_jump(screen, mem, 'unexpected_menu')
 
@@ -2518,13 +2518,13 @@ def general_jump_step(screen, mem, frame):
                     return []
                 return _end_general_jump(screen, mem, 'hand_hidden')
             jump['blind'] = 0
-            move = menu_to(screen, 'しょうぐん')
+            move = menu_move(screen, 'しょうぐん')
             if move == 'here':
                 jump['phase'] = 'list'
                 jump['age'] = 0
                 return [pad('a')]
             if move:
-                return [move]
+                return move_actions(move)
             return _end_general_jump(screen, mem, 'roster_missing')
         return _end_general_jump(screen, mem, 'unexpected_menu')
 

@@ -1635,6 +1635,7 @@ def test_manifest_navigation_reaches_the_hero_castle_and_finishes():
     post.arm(mem)
     state = _flow(mem)['post_month_status']
     with patch.object(post, 'menu_to', return_value='here'), \
+         patch.object(post, 'menu_move', return_value='here'), \
          patch.object(post.map_registration, '_label', return_value='アルマムーン'):
         assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
         assert state['stage'] == 'task_menu'

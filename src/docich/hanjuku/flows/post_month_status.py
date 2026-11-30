@@ -9,7 +9,7 @@ from __future__ import annotations
 from .. import decision_log
 from ..os_layer import roster as receipts
 from ..os_layer import status_return
-from ..os_layer.commands import menu_to, pad
+from ..os_layer.commands import menu_move, menu_to, move_actions, pad
 from ..os_layer.readers import MAP_PANEL_RIGHT, world_markers
 from ..os_layer.screen import camp_body_target, castle_roofs, own_camps
 from ..os_layer.world import NAME
@@ -1973,14 +1973,14 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             # suffix; startswith still names the same row, while the exact match
             # never returned 'here' and the scan pressed down until the give-up
             # bound (live: main_menu opened 90 times, stage stayed open_menu).
-            direction = menu_to(screen, 'しょうぐん', exact=False) if screen.hand else None
+            direction = menu_move(screen, 'しょうぐん', exact=False) if screen.hand else None
             if direction == 'here':
                 state.pop('menu_blind', None)
                 _stage(state, 'roster')
                 return [pad('a')]
             if direction:
                 state.pop('menu_blind', None)
-                return [direction]
+                return move_actions(direction)
             blind = state.get('menu_blind')
             blind = blind if type(blind) is int and blind >= 0 else 0
             state['menu_blind'] = blind + 1
@@ -2272,11 +2272,11 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         return [pad('x')]
     if stage == PostMonthStage.TASK_MENU:
         if screen.kind == 'main_menu' and screen.hand:
-            direction = menu_to(screen, 'しょうぐん', exact=False)
+            direction = menu_move(screen, 'しょうぐん', exact=False)
             if direction == 'here':
                 _stage(state, 'task_select', seeks=0)
                 return [pad('a')]
-            return [direction] if direction else []
+            return move_actions(direction) if direction else []
         if screen.kind == 'map' and _open_retry_due(state, screen.kind):
             if int(state.get('phase_reads') or 0) > 6:
                 _log(mem, 'post_month_open_retry', screen=screen.kind,
