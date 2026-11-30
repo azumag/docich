@@ -14,6 +14,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 import textwrap
 from dataclasses import dataclass
 from decimal import Decimal as D
@@ -604,9 +606,25 @@ def test_parallel_book_fetch_isolates_one_symbols_failure(ws, harnesses, monkeyp
                opportunity("XYM/JPY", "buy", oid="buy-xym"))
     monkeypatch.setattr(decide_module, "scan_live",
                         lambda *a, **k: LiveSignals(entries, (), (), {}))
+    real_fetch = rig.reader.fetch_order_book
+    lock = threading.Lock()
+    active = {"count": 0, "max": 0}
 
+    def overlapping_fetch(symbol, *, depth=20):
+        with lock:
+            active["count"] += 1
+            active["max"] = max(active["max"], active["count"])
+        try:
+            time.sleep(0.01)
+            return real_fetch(symbol, depth=depth)
+        finally:
+            with lock:
+                active["count"] -= 1
+
+    monkeypatch.setattr(rig.reader, "fetch_order_book", overlapping_fetch)
     built = build_decisions(rig.deps, rig.state, make_ctx(rig))
 
+    assert active["max"] == 2
     assert sorted(rig.reader.book_calls) == [("OAS/JPY", 20), ("XYM/JPY", 20)]
     assert built.result is not None
     assert [plan.symbol for plan in built.result.buys] == ["XYM/JPY"]
@@ -1353,6 +1371,7 @@ def test_a_book_that_aged_while_other_books_were_fetched_is_dropped(ws, harnesse
     store(h, ps)
     rules = {symbol: rule(symbol) for symbol in symbols}
     rig = make_rig(ws, h, ps=ps, rules=rules, symbols=symbols)
+    rig.reader.fetch_book_workers = 1  # this scenario intentionally measures serial aging
     for symbol in symbols:
         rig.reader.books[symbol] = book(symbol, ts=int(NOW * 1000))
     real_fetch = rig.reader.fetch_order_book

@@ -215,8 +215,15 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
         except Exception as exc:
             return symbol, None, deps.clock(), exc
 
-    if len(fetch_symbols) > 1:
-        with ThreadPoolExecutor(max_workers=min(4, len(fetch_symbols))) as pool:
+    configured_workers = getattr(
+        deps.reader, "fetch_book_workers", getattr(deps.reader, "max_workers", 4)
+    )
+    try:
+        configured_workers = max(1, min(4, int(configured_workers)))
+    except (TypeError, ValueError):
+        configured_workers = 1
+    if len(fetch_symbols) > 1 and configured_workers > 1:
+        with ThreadPoolExecutor(max_workers=min(configured_workers, len(fetch_symbols))) as pool:
             fetched = list(pool.map(fetch_book, fetch_symbols))
     else:
         fetched = [fetch_book(symbol) for symbol in fetch_symbols]
