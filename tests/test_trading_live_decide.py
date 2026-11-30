@@ -594,12 +594,59 @@ def test_a_stale_or_missing_book_drops_the_symbol_before_sizing(ws, harnesses, m
 
 
 
+def test_parallel_book_fetch_is_serial_unless_reader_declares_workers(ws, harnesses, monkeypatch):
+    """Undeclared readers share one transport and must stay serial; only a
+    reader that explicitly declares ``fetch_book_workers``/``max_workers``
+    (a thread-safe one) may fan out."""
+    h = harnesses(symbols=("OAS/JPY", "XYM/JPY"))
+    ps = policy_set_for("OAS/JPY", "XYM/JPY")
+    store(h, ps)
+    rig = make_rig(ws, h, ps=ps, rules={"OAS/JPY": rule(), "XYM/JPY": rule("XYM/JPY")},
+                   symbols=("OAS/JPY", "XYM/JPY"))
+    entries = (opportunity("OAS/JPY", "buy", oid="buy-oas"),
+               opportunity("XYM/JPY", "buy", oid="buy-xym"))
+    monkeypatch.setattr(decide_module, "scan_live",
+                        lambda *a, **k: LiveSignals(entries, (), (), {}))
+    real_fetch = rig.reader.fetch_order_book
+    lock = threading.Lock()
+    active = {"count": 0, "max": 0}
+
+    def overlapping_fetch(symbol, *, depth=20):
+        with lock:
+            active["count"] += 1
+            active["max"] = max(active["max"], active["count"])
+        try:
+            time.sleep(0.01)
+            return real_fetch(symbol, depth=depth)
+        finally:
+            with lock:
+                active["count"] -= 1
+
+    monkeypatch.setattr(rig.reader, "fetch_order_book", overlapping_fetch)
+
+    # No fetch_book_workers/max_workers on the reader: serial fetch.
+    built = build_decisions(rig.deps, rig.state, make_ctx(rig))
+    assert active["max"] == 1
+    assert sorted(rig.reader.book_calls) == [("OAS/JPY", 20), ("XYM/JPY", 20)]
+    assert built.result is not None and built.result.buys
+
+    # An explicit worker declaration opts the reader into parallel fetches.
+    rig.reader.fetch_book_workers = 2
+    active["max"] = 0
+    rig.reader.book_calls.clear()
+    second = build_decisions(rig.deps, rig.state, make_ctx(rig))
+    assert active["max"] == 2
+    assert sorted(rig.reader.book_calls) == [("OAS/JPY", 20), ("XYM/JPY", 20)]
+    assert second.result is not None
+
+
 def test_parallel_book_fetch_isolates_one_symbols_failure(ws, harnesses, monkeypatch):
     h = harnesses(symbols=("OAS/JPY", "XYM/JPY"))
     ps = policy_set_for("OAS/JPY", "XYM/JPY")
     store(h, ps)
     rig = make_rig(ws, h, ps=ps, rules={"OAS/JPY": rule(), "XYM/JPY": rule("XYM/JPY")},
                    symbols=("OAS/JPY", "XYM/JPY"))
+    rig.reader.fetch_book_workers = 4  # this reader is declared thread-safe
     rig.reader.books["OAS/JPY"] = RuntimeError("one book failed")
     rig.reader.books["XYM/JPY"] = book("XYM/JPY")
     entries = (opportunity("OAS/JPY", "buy", oid="buy-oas"),

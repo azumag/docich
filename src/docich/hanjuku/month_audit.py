@@ -3946,6 +3946,13 @@ def _decision_counts(rows):
     """Count every observed decision; rare names can determine audit signals."""
     counts = Counter(row.get('decision') for row in rows
                      if isinstance(row.get('decision'), str))
+    starts = counts.get('order_start', 0)
+    if starts:
+        read_only = sum(1 for row in rows
+                        if row.get('decision') == 'order_start'
+                        and row.get('roster_probe') is True)
+        counts['order_start_roster_probe'] = read_only
+        counts['order_start_departure'] = starts - read_only
     return dict(counts.most_common())
 
 
@@ -3984,7 +3991,10 @@ def _signals(context, counts, confirmed, departures, battle_count):
     world = (context or {}).get('world') or {}
     plan = (context or {}).get('plan') or {}
     orders = plan.get('orders') if isinstance(plan.get('orders'), dict) else {}
-    if counts.get('order_start') and not departures:
+    order_starts = counts.get('order_start_departure')
+    if order_starts is None:
+        order_starts = counts.get('order_start')
+    if order_starts and not departures:
         out.append('order_start_without_launch')
     if counts.get('sortie_launch_unverified') and not departures:
         out.append('launch_confirmation_missing')
@@ -4242,6 +4252,9 @@ def _build_incident(runtime, observed, context, rows, close_at, identity, *, kin
             'departures': departures,
             'launch_events': launch_events,
             'order_start': counts.get('order_start', 0),
+            'order_start_departure': counts.get('order_start_departure',
+                                                 counts.get('order_start', 0)),
+            'order_start_roster_probe': counts.get('order_start_roster_probe', 0),
             'order_launched': counts.get('order_launched', 0),
             'sortie_launch_confirmed': counts.get('sortie_launch_confirmed', 0),
             'sortie_launch_unverified': counts.get('sortie_launch_unverified', 0),

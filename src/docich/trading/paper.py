@@ -219,9 +219,12 @@ def paper_book_execution_price(
     """Cost-adjusted execution price from a public book, or None if unusable.
 
     The price matches the paper fill model: walk the executable side for the
-    amount when visible depth is sufficient, otherwise use the best executable
-    quote as the conservative top-of-book estimate, and apply only the resolved
-    taker fee (no extra fixed slippage on top of the book VWAP).
+    amount, but only when the visible depth can absorb it — the same
+    ``depth_insufficient`` boundary ``PaperBroker.resolve_cost`` enforces.  A
+    book that is missing, malformed, or too shallow returns None so callers
+    use their conservative fixed-cost fallback instead of an optimistic
+    best-quote estimate.  Only the resolved taker fee is applied (no extra
+    fixed slippage on top of the book VWAP).
     """
     levels = _book_levels(book, side)
     if not levels:
@@ -237,7 +240,9 @@ def paper_book_execution_price(
         take = min(remaining, level_amount)
         notional += take * price
         remaining -= take
-    vwap = levels[0][0] if remaining > 0 else notional / quantity
+    if remaining > 0:
+        return None
+    vwap = notional / quantity
     fee_rate, _source = resolve_fee_rate(market, side)
     return paper_execution_price(vwap, side, taker_fee_rate=fee_rate, slippage_bps=D("0"))
 
