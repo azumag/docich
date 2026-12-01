@@ -954,12 +954,14 @@ DEPLOY_HOLD_LIMIT = 12   # consecutive unclassified sortie screens before cancel
 
 
 def _empty_kit_blocks_departure(want, carried):
-    """Whether a readable confirm must not approve this departure.
+    """Whether a readable confirm shows no cards while the plan names some.
 
-    docich#5353: the plan names cards but the measured panel shows none. The
-    owner wants resources spent before losses, so the sortie is cancelled and
-    retried later rather than departing unarmed. A partial mismatch (some
-    cards carried) keeps the existing approve path.
+    docich#5353: the plan names cards but the measured panel shows none.
+    docich#5914 (owner 2026-12-01): only the strict base-chart boss kit still
+    cancels on this (its cards are bought back by the month plan); every other
+    order departs with the measured kit — empty included — instead of
+    cancelling for an unconfirmed plan. A partial mismatch (some cards
+    carried) keeps the existing approve path either way.
     """
     return bool(want) and carried == []
 
@@ -3804,11 +3806,13 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                   reason='出撃確認を読み取れないため出撃を取り消して次の指示へ進む')
                     return [pad('b'), pad('b')]
                 if misses[order['step']] == limit:
-                    # docich#5353 (owner 2026-11-24: resources before losses):
-                    # a readable panel with no cards while the plan names some
-                    # is not a departure to approve. Cancelling keeps the kit
-                    # for a later sortie instead of leaving unarmed.
-                    if (_empty_kit_blocks_departure(want, carried)
+                    # docich#5914 (owner 2026-12-01): 計画の札が確定しないことを
+                    # 理由に出撃を取り消さない。出撃時点の所持札は card_select
+                    # 側で最大3枚まで携行され、ここでは読み取れた携行（空を含む）
+                    # をそのまま承認する。基礎チャートのボス注文だけは必須キット
+                    # の購入計画があるため、従来どおり空携行を取消す。
+                    if (_strict_boss_cards(order, mem)
+                            and _empty_kit_blocks_departure(want, carried)
                             and not _corridor_nonboss_attack(order, mem)):
                         misses.pop(order['step'], None)
                         unreadable_attempt = int((mem.get('card_skip_departure') or {}).get(order['step']) or 0)
@@ -3840,12 +3844,20 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                       observed_metric={'carried': [], 'planned': want},
                                       reason='携行札なしの出撃を避けるため取り消して次の指示へ進む')
                         return [pad('b'), pad('b')]
-                    # A readable panel is the truth: approve the shown kit.
-                    _record(mem, 'sortie_kit_mismatch',
-                            **_deploy_context(order, mem, expected_metric=want),
-                            carried=carried,
-                            observed_metric={'carried': carried, 'planned': want},
-                            reason='読み取れた携行札を実際の携行として出撃を承認（計画と不一致）')
+                    if (_empty_kit_blocks_departure(want, carried)
+                            and not _corridor_nonboss_attack(order, mem)):
+                        _record(mem, 'sortie_kit_empty_depart',
+                                **_deploy_context(order, mem, expected_metric=want),
+                                carried=carried,
+                                observed_metric={'carried': carried, 'planned': want},
+                                reason='計画の切り札が確定しないため、札なしのまま出撃を承認する')
+                    else:
+                        # A readable panel is the truth: approve the shown kit.
+                        _record(mem, 'sortie_kit_mismatch',
+                                **_deploy_context(order, mem, expected_metric=want),
+                                carried=carried,
+                                observed_metric={'carried': carried, 'planned': want},
+                                reason='読み取れた携行札を実際の携行として出撃を承認（計画と不一致）')
             else:
                 if (_strict_boss_cards(order, mem) and misses[order['step']] >= SORTIE_CONFIRM_LIMIT
                         and (_plan_region(mem).get('orders') or {}).get(order['step']) not in {'launched', 'launched_unconfirmed'}):

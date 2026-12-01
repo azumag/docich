@@ -107,30 +107,40 @@ def _deploy_cards(order, mem):
     dropper = (mem.get('dropper_card_kit') or {}).get(order['step'])
     carried = _with_extra_card(capped, dropper, mem, order['step'])
     if not carried:
-        # owner 2026-11-24: 在庫があるのに計画が空なら、安全な札（egg_drop 0）を
-        # 1枚だけ自動で携行する（資源を使い切る方針・卵落としは避ける）。
+        # owner 2026-11-24 / docich#5914 (owner 2026-12-01): 計画の札が確定
+        # しない出撃でも取り消さず、在庫の安全な札（egg_drop 0）を携行枠まで
+        # 携行する。追加予定の強い札の枠は1つ残す。
         # 枠・ID合計の安全弁は _with_extra_card をそのまま通す。
-        carried = _with_extra_card(carried, _auto_carry_safe_card(mem, order),
-                                   mem, order['step'])
+        room = CARRY_SLOTS - (1 if strong else 0)
+        for card in _auto_carry_safe_cards(mem, order, limit=max(room, 0)):
+            carried = _with_extra_card(carried, card, mem, order['step'])
     return _with_strong_card(carried, strong, mem, order['step'])
 
 
-def _auto_carry_safe_card(mem, order):
-    """The safe card to carry when the plan names none (owner 2026-11-24).
+def _auto_carry_safe_cards(mem, order, limit=None):
+    """The safe cards to carry when the plan names none.
 
-    Only a card whose egg_drop is exactly 0 is eligible, so an unplanned carry
-    cannot hand the enemy an egg. Stock, spent and dropped copies are honoured;
-    the choice is deterministic (name order) and bounded to one card.
+    docich#5914 (owner 2026-12-01): 出撃時点で所持している札があれば適当に
+    最大 ``limit`` 枚選んで出撃を続行し、無ければ札なしで出撃する。計画の札が
+    確定しないことを理由に出撃を取り消さない。owner 2026-11-24 の安全条件
+    （egg_drop がちょうど 0 の札だけを自動携行し、敵へ卵を渡さない）は維持し、
+    枚数を1枚から携行枠まで広げる。在庫・消費・破棄済みを尊重し、選択は名前順で
+    決定的。chapter 9 の自城間移動は明示的に札を携行しない。
     """
     if order.get('corridor') is True and order.get('purpose') == 'move':
-        return None                      # chapter 9 transfers explicitly carry no cards
+        return []
+    if limit is None:
+        limit = CARRY_SLOTS
     stock = mem.get('card_stock')
     if not isinstance(stock, dict):
-        return None
+        return []
     step = order.get('step')
     spent = set((mem.get('kit_spent') or {}).get(step) or ())
     dropped = set((mem.get('card_drop') or {}).get(step) or ())
+    chosen = []
     for name in sorted(stock):
+        if len(chosen) >= limit:
+            break
         if not isinstance(name, str) or name in spent or name in dropped:
             continue
         try:
@@ -142,11 +152,12 @@ def _auto_carry_safe_card(mem, order):
         card = reference.CARDS.get(name)
         if not isinstance(card, dict) or card.get('egg_drop') != 0:
             continue
+        chosen.append(name)
+    if chosen:
         _record(mem, 'cards_autocarried', chart_step=step,
-                observed_metric={'card': name, 'stock': count},
-                reason='計画にカードが無いが安全な札（egg_drop 0）が在庫にあるため1枚だけ携行する')
-        return name
-    return None
+                observed_metric={'cards': chosen},
+                reason='計画にカードが無いが安全な札（egg_drop 0）が在庫にあるため最大3枚まで携行する')
+    return chosen
 
 
 def _extra_card_name(extra):
