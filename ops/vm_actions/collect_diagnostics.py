@@ -5943,6 +5943,12 @@ ROTATION_AUTO_RESTORE_DETAILS = frozenset({
     "restore終端とcleanupを確認してinterruptedとして確定しました",
     "期限切れ後もgame switchが処理中のため終端を待ちます",
 })
+# Fixed reasons a bounded restore replay was skipped without spending an
+# attempt (#6029, PR #6032). Keep in sync with
+# docich.corner_rotation.AUTO_RESTORE_SKIP_REASONS. The durable
+# ``auto_restore_skip`` record carries the reason; a parked plane must not
+# burn or reset the replay budget (#2479).
+ROTATION_AUTO_RESTORE_SKIP_REASONS = frozenset({"plane_phase_parked"})
 # Fixed per-corner outcomes of the released-owner settle (#2479). Keep in
 # sync with docich.corner_rotation.RELEASED_SETTLE_OUTCOMES.
 ROTATION_RELEASED_SETTLE_OUTCOMES = frozenset({
@@ -9318,7 +9324,18 @@ def _rotation_auto_restore_projection(data):
     out = {"auto_restore_corner": None, "auto_restore_attempts": None,
            "auto_restore_attempt_limit": ROTATION_AUTO_RESTORE_ATTEMPT_LIMIT,
            "auto_restore_next_at": None, "auto_restore_status": None,
-           "auto_restore_detail": None}
+           "auto_restore_detail": None, "auto_restore_skip_reason": None,
+           "auto_restore_skip_at": None}
+    # The skip record is independent of the replay budget (#6029, PR #6032):
+    # a parked plane writes ``auto_restore_skip`` without ever creating an
+    # ``auto_restore`` record, so read it even when the budget is absent.
+    skip = data.get("auto_restore_skip")
+    if isinstance(skip, dict):
+        reason = skip.get("reason")
+        out["auto_restore_skip_reason"] = (
+            reason if reason in ROTATION_AUTO_RESTORE_SKIP_REASONS
+            else ("unknown" if reason is not None else None))
+        out["auto_restore_skip_at"] = _bounded_time(skip.get("at"))
     if not isinstance(record, dict):
         return out
     out["auto_restore_corner"] = _bounded_str(record.get("corner"), 64)
