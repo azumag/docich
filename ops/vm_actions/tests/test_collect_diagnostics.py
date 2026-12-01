@@ -1790,6 +1790,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1660-recall-stage-ownership",
                 "hanjuku-chart-v1671-cursor-diagonal-feedback",
                 "hanjuku-chart-v1680-stall-battle-counts",
+                "hanjuku-chart-v1690-castle-jump-unlisted",
                 "hanjuku-chart-v1688-camp-first-month",
             "hanjuku-chart-v1689-camp-recall-arrival-track",
                 "hanjuku-chart-v1683-chikujou-scan-evidence",
