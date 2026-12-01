@@ -265,12 +265,18 @@ def test_every_seed_is_uniquely_deducible_from_the_published_material():
     ``contradicted_suspects`` works from the clues and alibis a viewer sees,
     so the sweep pins the whole acceptance criterion rather than a sample.
     """
-    from docich.mystery_case import contradicted_suspects, placements, solve
+    from docich.mystery_case import (
+        _textual_contradicted, contradicted_suspects, placements, solve)
 
     for seed in range(600):
         case = generate(seed)
         assert solve(case) == case.culprit_index, seed
         assert contradicted_suspects(case) == (case.culprit_index,), seed
+        # The viewer-side rule (name/trait/role substring matching over the
+        # published texts) must also single out exactly the culprit —
+        # generation retries draws where e.g. a victim title contains an
+        # innocent's role word.
+        assert _textual_contradicted(case) == (case.culprit_index,), seed
 
         # Every room has a clue and every suspect an alibi: nothing is hidden.
         assert len(case.clues) == len(case.rooms)

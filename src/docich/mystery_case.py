@@ -888,12 +888,32 @@ def new_seed() -> int:
     return secrets.randbits(64)
 
 
+class _RetryCase(Exception):
+    """Internal: this draw cannot yield a publicly deducible case."""
+
+
 def generate(seed: int) -> Case:
-    """Derive the whole case from ``seed``. Same seed, same case, always."""
+    """Derive the whole case from ``seed``. Same seed, same case, always.
+
+    Generation is fail-closed *and* viewer-checked: besides the structured
+    ``solve`` derivation, the published clue/sighting texts are matched the
+    way a viewer would (a suspect's name, trait or role appearing in a
+    room's clue, or a trait-matched sighting naming a room) and the draw is
+    retried until exactly the culprit is contradicted. The retry consumes
+    the same ``random.Random`` stream, so the mapping stays deterministic.
+    """
     if type(seed) is not int or not 0 <= seed < 2**64:
         raise CaseError("invalid seed")
     rng = random.Random(seed)
+    for _ in range(32):
+        try:
+            return _generate_case(rng, seed)
+        except _RetryCase:
+            continue
+    raise CaseError("generated case is not uniquely deducible")
 
+
+def _generate_case(rng, seed) -> Case:
     pack = THEME_PACKS[rng.randrange(len(THEME_PACKS))]
     family = pack["family"]
     clues_style = CLUES_BY_FAMILY[family]
@@ -971,11 +991,42 @@ def generate(seed: int) -> Case:
         culprit_evidence_room_id=evidence_room.id,
         motive_room_id=alibi_room.id,
     )
-    # Fail closed: generation must never emit an unsolvable or ambiguous case.
-    derived = contradicted_suspects(case)
-    if derived != (culprit_index,):
-        raise CaseError("generated case is not uniquely deducible")
+    # Fail closed: generation must never emit an unsolvable or ambiguous
+    # case — neither to the structured solver nor to a viewer matching the
+    # published texts (names/traits/roles can collide with victim titles or
+    # static phrasing, e.g. role "通訳" inside victim "通訳マヤ").
+    if (contradicted_suspects(case) != (culprit_index,)
+            or _textual_contradicted(case) != (culprit_index,)):
+        raise _RetryCase()
     return case
+
+
+def _textual_contradicted(case: Case) -> tuple:
+    """The deduction a viewer can run on the published board alone.
+
+    A suspect is anchored to a room when their name, trait or role appears
+    in that room's clue text, or when a sighting naming their key resolves
+    to a room. Returns the indices whose anchoring contradicts their own
+    alibi claim — a well-formed case yields exactly the culprit.
+    """
+    keys = [[key for key in (s.name, s.trait, s.role) if key]
+            for s in case.suspects]
+    anchors = {index: set() for index in range(len(case.suspects))}
+    for clue in case.clues:
+        for index, suspect_keys in enumerate(keys):
+            if any(key in clue.text for key in suspect_keys):
+                anchors[index].add(clue.room_id)
+    for sighting in case.sightings:
+        room_ids = {room.id for room in case.rooms if room.name in sighting.text}
+        for index, suspect_keys in enumerate(keys):
+            if any(key in sighting.text for key in suspect_keys):
+                anchors[index].update(room_ids)
+    found = []
+    for index in range(len(case.suspects)):
+        alibi_room = case.alibi_room_id(index)
+        if any(room_id != alibi_room for room_id in anchors[index]):
+            found.append(index)
+    return tuple(found)
 
 
 def _build_prologue(rng, style, pack, victim, place, time_label, count):
