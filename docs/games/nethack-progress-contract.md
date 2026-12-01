@@ -112,8 +112,9 @@ acceptance episode（#2650 Plan 2）は canary worker の内部だけで使う�
 | `Hungry`（critical HPとの同時発生も含む） | 可視探索/退避・隣接扉の1回開扉 → 通常接触。全候補拒否後は `.` 1ターン |
 | 探索・食料探索・低HP/食料危険hold中に隣接する未試行の閉扉がある | HP 50%以下や `Hungry` でも `o` を送信し、次のfresh観測が同じ扉への `In what direction?` の場合だけ方向を1キー送信。隣接creature・移動障害・`Fainted`では行わない |
 | 通常の探索 | 可視 `.` / `#` / `<` / `>` と、このruntimeで開いたことを観測確認した扉への縦横優先の1歩。縦横候補なしなら斜め |
+| 探索判断で可視の通行可能マスが隣接しない（`exploration_blocked`）、隣接creatureなし・移動障害/食料危機/重い状態異常なし | 隣接する可視floor item（`!` `?` `%` `$` `(` `[` `)` `/` `=` `"` `*`）へ1歩だけ進む `unblock_step`。itemは踏んでも危険ではなく、1マス幅の通路を塞ぐitemで停止し続けないため。`+` は閉扉glyphと区別できないため対象外、`` ` `` はboulderで対象外。itemがmimicの場合は通常の接触として扱われる（glyphからmimicとは判定しない） |
 | 下り階段 `>` を過去の観測で同じ階・同じ座標に記憶しており、hero がその上にいて complete frame | `>` 1個（降下）。hero glyph は地形を隠すため、記憶した階段タイルだけを根拠にする。prompt のある frame では送らない |
-| 安全マスなしの探索判断 | `.` 1ターン |
+| 安全マスなしの探索判断（隣接floor itemもない） | `.` 1ターン |
 
 `n` は確認では拒否、地図上では南東です。`assert_production_safe` は intent・キー形だけでなく、
 現在の prompt、状態、player、移動先glyphまたは開扉targetを再検証します。未知プロンプトを `none` と扱わないよう、
