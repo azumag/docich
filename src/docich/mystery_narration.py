@@ -24,6 +24,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from .comment_queue import comment_queue_dir
 from .overlay_queue import OVERLAY_BODY_LIMIT, OVERLAY_TITLE_LIMIT, append_event
 from .trading.soren_output import enqueue_audio_text, resolve_soren_root
 
@@ -41,6 +42,9 @@ CONTEXTS = {
     "reveal": "mystery:reveal",
 }
 VOICE_CONTEXTS = tuple(CONTEXTS.values())
+#: The audio worker consumes ``comment_*_<context>.txt`` and renames it to
+#: ``.playing`` while it plays; both suffixes count as in-flight.
+VOICE_MARKER_SUFFIXES = (".txt", ".playing")
 
 _UNSAFE = re.compile(
     r"(?i)thinking|reasoning|as an ai|assistant|<[^>]+>|```|https?://|\$\{|\bprompt\b")
@@ -258,3 +262,28 @@ def publish(g, *, kind: str, title: str, overlay_body: str, speech_text: str,
         except Exception:
             result["speech"]["failed"] += 1
     return result
+
+
+def voice_queue_dir(g) -> Path:
+    """Directory of the shared comment queue this corner speaks through."""
+    return comment_queue_dir(resolve_soren_root(g))
+
+
+def voice_items_in_flight(g) -> int:
+    """Count this corner's speech items still queued or being played.
+
+    Same contract as ``yoso_narration.voice_items_in_flight``: only this
+    corner's own ``mystery:*`` contexts are counted, so a viewer comment or
+    another corner's audio never extends the drain wait. Zero means nothing
+    is left to read — playback finished, the worker removed the marker, or
+    the sink dropped a duplicate before writing a file.
+    """
+    queue = voice_queue_dir(g)
+    count = 0
+    for context in VOICE_CONTEXTS:
+        for suffix in VOICE_MARKER_SUFFIXES:
+            try:
+                count += sum(1 for _ in queue.glob(f"*_{context}{suffix}"))
+            except OSError:
+                continue
+    return count
