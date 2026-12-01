@@ -190,6 +190,46 @@ def test_long_suspect_and_alibi_fields_scroll_instead_of_hiding_the_ui():
     assert "#msusp::-webkit-scrollbar" in html
 
 
+def test_boards_use_the_full_stage_height_instead_of_a_fixed_330px():
+    # 視聴者は手動スクロールできないため、#stage 下部の余白を盤面へ回す。
+    html = mystery_view.HTML
+    assert "display:flex;flex-direction:column" in html
+    for marker in ("#board{display:flex;gap:10px;flex:1;min-height:0}",
+                   "#matrix{display:flex;gap:10px;flex:1;min-height:0}",
+                   "#revealboard{display:flex;gap:9px;flex:1;min-height:0}"):
+        assert marker in html
+    assert "height:330px" not in html
+    # フッターは absolute ではなく flex アイテムとして盤面の下に残る。
+    assert "#footer{flex:none;" in html
+    assert "#board[hidden],#matrix[hidden],#revealboard[hidden]{display:none}" in html
+
+
+def test_msusp_uses_a_two_column_grid_for_many_suspects():
+    html = mystery_view.HTML
+    assert "#msusp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))" in html
+    assert "align-content:start" in html
+    # グリッド内の .mrow は gap に任せて二重の余白を作らない。
+    assert "#msusp .mrow{margin-bottom:0}" in html
+
+
+def test_density_classes_compact_cards_and_rows_by_suspect_count():
+    html = mystery_view.HTML
+    for marker in (".dense .card{", ".dense .mrow{", ".ultra-dense .card{",
+                   ".ultra-dense .mrow{", "suspectCount>=7?'ultra-dense'",
+                   "suspectCount>=5?'dense'"):
+        assert marker in html
+
+
+def test_overflowing_columns_auto_scroll_and_unchanged_polls_skip_render():
+    html = mystery_view.HTML
+    # はみ出した列だけを対象に、端で一時停止して折り返す自動スクロール。
+    for marker in ("autoScroll", "scrollHeight>n.clientHeight",
+                   "pauseUntil", "scrollTop+=st.dir*2"):
+        assert marker in html
+    # poll は内容シグネチャが同じなら DOM を再構築しない（スクロール保持）。
+    assert "JSON.stringify(data)" in html and "lastSignature" in html
+
+
 def test_revealed_payload_carries_the_explanation_sections(tmp_path):
     path = payload_path(tmp_path)
     payload = _payload(tmp_path, revealed=True)
