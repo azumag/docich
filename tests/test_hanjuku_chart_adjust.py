@@ -315,7 +315,11 @@ def test_decide_offers_adjusted_chart_without_persisting_it(monkeypatch):
     del memory['_records']
     actions, state = hanjuku_bot.decide(FRAME, {'policy': memory})
     rid = state['policy']['chart_adjust']['request_id']
-    assert [r['decision'] for r in state['_records']][:2] == ['chart_adjust_request', 'chart_adjust_applied']
+    # docich#6038: next_order may legitimately record order_start_blocked
+    # before the chart-adjust offer when no order can start; the offer
+    # sequence itself is unchanged, so filter to the chart_adjust records.
+    assert [r['decision'] for r in state['_records']
+            if r['decision'].startswith('chart_adjust')][:2] == ['chart_adjust_request', 'chart_adjust_applied']
     finish_interim(state['policy'])
     actions, state = hanjuku_bot.decide(FRAME, state, adjusted=adjust.validate(adjusted_doc(rid)))
     assert _plan_region(state['policy']).get('active') == adjust.execution_step(rid, 'J1')
