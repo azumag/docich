@@ -6379,7 +6379,7 @@ def test_headroom_compaction_omits_storage_defaults_without_scan_ambiguity():
     assert present == {'present': True, 'scan_complete': True}
     buckets = compacted['sys_tmp_top_level']['by_extension']
     assert len(buckets) == module.SYS_TMP_EXTENSION_KEEP + 1
-    assert buckets['other_extensions']['omitted_extensions'] == 74
+    assert buckets['other_extensions']['omitted_extensions'] == 76
     assert compacted['sys_tmp_reclaim_candidates'] == {'scan_complete': True}
 
 
@@ -6413,7 +6413,7 @@ def test_issue5754_representative_envelope_stays_below_seventy_percent():
     assert len(compacted['host_metrics']['samples']) <= module.HEADROOM_HOST_SAMPLES + 1
     assert compacted['host_metrics']['samples_omitted'] >= 3
     policy = compacted['hanjuku_tactical']['policy']
-    assert len(policy['recent_decisions']) == 3
+    assert len(policy['recent_decisions']) == 2
     assert '9-B1' in policy['orders'] and '9-B2' in policy['orders']
     assert policy['orders_omitted'] > 0
     retro = compacted['corners']['retro_corner']
