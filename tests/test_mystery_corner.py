@@ -31,11 +31,13 @@ from docich.mystery_corner import (
     DEFAULT_DURATION_MINUTES,
     INVESTIGATE_ROUNDS,
     MAX_DURATION_MINUTES,
+    MIN_REVEAL_PART_SECONDS,
     MysteryCornerError,
     MysteryCornerManager,
     PROGRAM_FLAG_NAME,
     PROGRAM_FLAG_TTL_S,
     REVEAL_PARTS,
+    VOICE_DRAIN_TIMEOUT_S,
     _noop_status_overlay_control,
 )
 from docich.mystery_participation import load_ledger
@@ -1058,7 +1060,11 @@ def test_reveal_board_and_speech_explain_the_case(tmp_path, quiet_narration):
 
     reveal_steps = [payload.get("reveal_step") for payload in payloads
                     if payload["phase"] == "reveal"]
-    assert reveal_steps[:len(REVEAL_PARTS)] == list(
+    # The chunked reveal waits re-read the same board every poll tick, so
+    # collapse consecutive duplicates before checking the part order.
+    collapsed = [step for i, step in enumerate(reveal_steps)
+                 if i == 0 or step != reveal_steps[i - 1]]
+    assert collapsed[:len(REVEAL_PARTS)] == list(
         range(1, len(REVEAL_PARTS) + 1))
 
     final_board = next(p for p in reversed(payloads) if p["phase"] == "reveal")["case"]
@@ -1208,3 +1214,177 @@ def test_mystery_settle_released_failure_refuses_live_or_foreign_owners(tmp_path
     manager._save({"schema_version": 1, "game": VIEW_NAME, "status": "active",
                    "rotation_request_id": request_id})
     assert manager.settle_released_failure(request_id) is False
+
+
+def _reveal_state(now, *, past_ends=False):
+    return {
+        "rotation_request_id": str(uuid.uuid4()),
+        "ends_at": now[0] - 5 if past_ends else now[0] + 1800,
+        "mystery_runtime_identity": {"game": VIEW_NAME, "runtime_id": "r1",
+                                     "generation": 1, "lease_id": "l1"},
+    }
+
+
+def _fresh_reveal_session(case):
+    return {"seed": case.seed, "case_version": mystery_case.VERSION,
+            "phase": "reveal", "announced": {}, "revealed_rooms": [],
+            "revealed_suspects": [], "revealed": True, "reveal_done": False}
+
+
+def _reveal_manager(g, switch, now, sleep, *, audio=True):
+    manager = _adapter(g, _corner(duration=30, audio_enabled=audio), switch, now,
+                       sleep).manager
+    # The reveal waits observe slot ownership; these unit checks exercise the
+    # waits themselves, so pin the slot as still ours.
+    manager._slot_interrupted = lambda _state: None
+    return manager
+
+
+def test_reveal_parts_never_zero_skip_past_the_end_time(tmp_path, quiet_narration):
+    """``ends_at`` caps the earlier phases only: the committed reveal still
+    gives every part its minimum dwell and waits out the narration estimate
+    instead of collapsing to ``_grace_display``'s 0-second skip."""
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
+    manager = _reveal_manager(g, switch, now,
+                              lambda s: now.__setitem__(0, now[0] + s))
+    case = mystery_case.generate(4321)
+    state = _reveal_state(now, past_ends=True)
+    session = _fresh_reveal_session(case)
+
+    start = now[0]
+    manager._phase_reveal(state, case, session)
+
+    assert session["reveal_done"] is True
+    # 4 parts x minimum dwell, plus the estimated-speech fallback for each
+    # (the offline queue directory is not observable in tests).
+    assert now[0] - start >= len(REVEAL_PARTS) * MIN_REVEAL_PART_SECONDS
+    assert [item["kind"] for item in quiet_narration] == ["reveal"] * len(REVEAL_PARTS)
+
+
+def test_reveal_drains_queued_narration_before_advancing(
+        tmp_path, monkeypatch, quiet_narration):
+    """With an observable queue the part waits until its ``mystery:*`` marker
+    leaves the queue — and releases as soon as it does, not at the timeout."""
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
+    queue = tmp_path / "soren_queue"
+    queue.mkdir()
+    monkeypatch.setenv("COMMENT_QUEUE_DIR", str(queue))
+    marker = queue / "comment_announce_1_1_1_mystery:reveal.txt"
+    marker.write_text("queued")
+    t0 = now[0]
+
+    def sleep(seconds):
+        now[0] += seconds
+        # The audio worker finishes the marker partway through part one.
+        if now[0] - t0 > 50:
+            marker.unlink(missing_ok=True)
+
+    manager = _reveal_manager(g, switch, now, sleep)
+    case = mystery_case.generate(4321)
+    state = _reveal_state(now)
+    session = _fresh_reveal_session(case)
+
+    manager._phase_reveal(state, case, session)
+
+    elapsed = now[0] - t0
+    # Past the pure 200s dwell (the drain waited for the marker) but nowhere
+    # near the per-part timeout (the drain released early).
+    assert sum(seconds for _n, seconds in REVEAL_PARTS) < elapsed
+    assert elapsed < sum(seconds for _n, seconds in REVEAL_PARTS) + VOICE_DRAIN_TIMEOUT_S
+    assert session["reveal_done"] is True
+
+
+def test_reveal_audio_drain_is_bounded_when_the_queue_never_drains(
+        tmp_path, monkeypatch, quiet_narration):
+    """A stuck audio worker can never hang the corner: every part's drain is
+    capped at ``VOICE_DRAIN_TIMEOUT_S`` and the reveal still completes."""
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
+    queue = tmp_path / "soren_queue"
+    queue.mkdir()
+    monkeypatch.setenv("COMMENT_QUEUE_DIR", str(queue))
+    (queue / "comment_announce_1_1_1_mystery:reveal.txt").write_text("stuck")
+
+    manager = _reveal_manager(g, switch, now,
+                              lambda s: now.__setitem__(0, now[0] + s))
+    case = mystery_case.generate(4321)
+    state = _reveal_state(now)
+    session = _fresh_reveal_session(case)
+
+    start = now[0]
+    manager._phase_reveal(state, case, session)
+
+    elapsed = now[0] - start
+    dwell = sum(seconds for _n, seconds in REVEAL_PARTS)
+    assert session["reveal_done"] is True
+    # Each part spent its full bounded drain budget on the stuck marker.
+    assert elapsed >= dwell + len(REVEAL_PARTS) * VOICE_DRAIN_TIMEOUT_S - 1.0
+    assert elapsed <= dwell + len(REVEAL_PARTS) * VOICE_DRAIN_TIMEOUT_S + 1.0
+
+
+def test_reveal_wait_aborts_on_slot_loss_and_manual_stop(
+        tmp_path, quiet_narration):
+    """``"moved"`` (slot taken by another owner) or a manual stop ends every
+    reveal wait on the first tick — narration already queued stays queued."""
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
+    case = mystery_case.generate(4321)
+
+    # Slot loss: the real ``_slot_interrupted`` sees the canonical robots
+    # owner instead of this corner's identity.
+    manager = _adapter(g, _corner(duration=30, audio_enabled=True), switch, now,
+                       lambda s: now.__setitem__(0, now[0] + s)).manager
+    state = _reveal_state(now)
+    session = _fresh_reveal_session(case)
+    start = now[0]
+    manager._phase_reveal(state, case, session)
+    assert now[0] - start < MIN_REVEAL_PART_SECONDS
+    assert session["reveal_done"] is True
+
+    # Manual stop with the slot still ours.
+    manager2 = _reveal_manager(g, switch, now,
+                               lambda s: now.__setitem__(0, now[0] + s))
+    manager2._stop_requested = lambda: True
+    state2 = _reveal_state(now)
+    session2 = _fresh_reveal_session(case)
+    before = len(quiet_narration)
+    start = now[0]
+    manager2._phase_reveal(state2, case, session2)
+    assert now[0] - start < MIN_REVEAL_PART_SECONDS
+    assert len(quiet_narration) - before == len(REVEAL_PARTS)
+
+
+def test_wait_audio_bounds_and_aborts(tmp_path, monkeypatch, quiet_narration):
+    """The pre-restore drain: releases when the queue empties, caps at the
+    timeout when it does not, and returns at once for a manual stop."""
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
+    queue = tmp_path / "soren_queue"
+    queue.mkdir()
+    monkeypatch.setenv("COMMENT_QUEUE_DIR", str(queue))
+    marker = queue / "comment_announce_9_9_9_mystery:intro.txt"
+    marker.write_text("queued")
+    manager = _reveal_manager(g, switch, now,
+                              lambda s: now.__setitem__(0, now[0] + s))
+    state = _reveal_state(now)
+
+    # Drains early once the worker removes the marker.
+    def sleep(seconds):
+        now[0] += seconds
+        if now[0] - start > 5:
+            marker.unlink(missing_ok=True)
+
+    manager.sleep = sleep
+    start = now[0]
+    manager._wait_audio(state)
+    assert 0 < now[0] - start < VOICE_DRAIN_TIMEOUT_S
+
+    # A stuck marker costs exactly the bounded timeout, never a hang.
+    (queue / "comment_announce_8_8_8_mystery:intro.txt").write_text("stuck")
+    manager.sleep = lambda s: now.__setitem__(0, now[0] + s)
+    start = now[0]
+    manager._wait_audio(state)
+    assert now[0] - start == pytest.approx(VOICE_DRAIN_TIMEOUT_S)
+
+    # Manual stop aborts on the first tick even with items in flight.
+    manager._stop_requested = lambda: True
+    start = now[0]
+    manager._wait_audio(state)
+    assert now[0] - start == 0

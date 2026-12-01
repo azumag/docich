@@ -29,11 +29,13 @@ so the board must not depend on which ones won. The prediction therefore
 always opens on the complete clue/alibi set, from which exactly one suspect's
 alibi fails.
 
-Time bounds: ``ends_at`` (catalog duration) stays the hard cap; every wait is
-clamped to the remaining budget minus the reveal/restore reserve
-(``SESSION_RESERVE_S`` = the four reveal parts plus the restore handshake).
-The reveal always runs before the restore so the audience sees the answer the
-commitment covered.
+Time bounds: ``ends_at`` (catalog duration) stays the hard cap for the
+earlier phases; every wait there is clamped to the remaining budget minus
+the reveal/restore reserve (``SESSION_RESERVE_S`` = the four reveal parts,
+one bounded narration-drain window, plus the restore handshake). The reveal
+itself is the committed ending: its parts keep a minimum dwell and drain
+their queued narration even past ``ends_at``, so the audience always sees
+and hears the answer the commitment covered.
 """
 from __future__ import annotations
 
@@ -97,13 +99,26 @@ REVEAL_PARTS = (
     ("motive", 40),
     ("reasoning", 55),
 )
-#: Total reveal dwell; the session reserve below is this plus the restore.
+#: Total reveal dwell; the session reserve below adds the drain + restore.
 REVEAL_SECONDS = sum(seconds for _name, seconds in REVEAL_PARTS)
 
-#: Time kept aside for the reveal display + the restore switch.
-#: #2757 allocates the reveal as four explained parts (200s) plus the restore
-#: handshake, so the reserve covers both and every earlier wait is clamped.
-SESSION_RESERVE_S = REVEAL_SECONDS + 100.0
+#: Reveal waits never collapse to zero. Each part keeps a minimum on-screen
+#: dwell and its queued narration is drained (bounded) before the next part
+#: or the restore switch, even when ``ends_at`` has already passed — the
+#: reveal is the committed ending, not a phase that may be skipped.
+MIN_REVEAL_PART_SECONDS = 15.0
+VOICE_DRAIN_POLL_S = 2.0
+VOICE_DRAIN_TIMEOUT_S = 90.0
+#: Queue-unobservable fallback: estimated Japanese speech rate plus margin.
+ESTIMATED_SPEECH_CHARS_PER_SEC = 6.0
+ESTIMATED_SPEECH_MARGIN_S = 10.0
+ESTIMATED_SPEECH_MAX_S = 120.0
+
+#: Time kept aside for the reveal display + narration drain + the restore
+#: switch. #2757 allocates the reveal as four explained parts (200s); the
+#: reserve adds one bounded drain window and the restore handshake so the
+#: committed ending fits even when earlier phases run long.
+SESSION_RESERVE_S = REVEAL_SECONDS + VOICE_DRAIN_TIMEOUT_S + 70.0
 INTRO_SECONDS = 30
 #: Twitch poll bounds are 15..1800s; the corner stays well inside them.
 POLL_DURATION_S = 120
@@ -256,6 +271,15 @@ def _sink_counts(value, total):
         raw = value.get(key)
         out[key] = raw if type(raw) is int and 0 <= raw <= total else 0
     return out if sum(out.values()) <= total else fallback
+
+
+def _estimated_speech_seconds(text):
+    """Fallback playback estimate when the audio queue is not observable."""
+    if not isinstance(text, str) or not text:
+        return 0.0
+    return min(ESTIMATED_SPEECH_MAX_S,
+               len(text) / ESTIMATED_SPEECH_CHARS_PER_SEC
+               + ESTIMATED_SPEECH_MARGIN_S)
 
 
 def _contested_outcomes(remote):
@@ -846,6 +870,9 @@ class MysteryCornerManager:
                 "speech": _sink_counts(result.get("speech"), 1),
                 "kind": spoken_kind,
             }
+        # The reveal waits on the spoken text (drain + estimate fallback);
+        # ``None`` marks an already-announced part on resume.
+        return spoken
 
     def _poll_client(self, state):
         try:
@@ -896,15 +923,7 @@ class MysteryCornerManager:
             session checks between phases so an operator move (or another
             owner's durable switch request) is noticed promptly.
             """
-            canonical = self._canonical()
-            if canonical is None:
-                return None
-            if (canonical.get("phase") == "draining"
-                    and self._matches_active(canonical, identity)):
-                return "draining"
-            if _stable(canonical) and not self._matches_active(canonical, identity):
-                return "moved"
-            return None
+            return self._slot_interrupted(state)
 
         interrupted = None
         try:
@@ -965,6 +984,10 @@ class MysteryCornerManager:
             # Another owner's durable switch request is draining: hand the slot
             # back (the restore queues behind the drain like yoso's does).
             return self._restore(state, end_reason="manual")
+        # Last stragglers: narration enqueued by the reveal (or an earlier
+        # phase) must not still be playing when the slot switches away. The
+        # wait is bounded and aborts instantly on manual stop / slot loss.
+        self._wait_audio(state)
         return self._restore(state, end_reason=end_reason)
 
     def _record_run_ledger(self, state, case, session, *, end_reason):
@@ -1013,6 +1036,94 @@ class MysteryCornerManager:
         if remaining <= 0:
             return
         self.sleep(min(seconds, remaining))
+
+    def _slot_interrupted(self, state):
+        """``"moved"``/``"draining"`` when the shared slot left this corner.
+
+        Same conditions ``_run_active_session`` polls between phases; the
+        reveal waits observe them between ticks so an operator move or
+        another owner's durable switch is noticed promptly.
+        """
+        identity = state.get("mystery_runtime_identity")
+        canonical = self._canonical()
+        if canonical is None:
+            return None
+        if (canonical.get("phase") == "draining"
+                and self._matches_active(canonical, identity)):
+            return "draining"
+        if _stable(canonical) and not self._matches_active(canonical, identity):
+            return "moved"
+        return None
+
+    def _reveal_wait_aborted(self, state):
+        """Manual stop or slot loss ends a reveal wait immediately."""
+        if self._stop_requested():
+            return True
+        return self._slot_interrupted(state) == "moved"
+
+    def _voice_queue_observable(self):
+        try:
+            from .mystery_narration import voice_queue_dir
+
+            return voice_queue_dir(self.g).is_dir()
+        except Exception:
+            return False
+
+    def _wait_audio(self, state, *, spoken=None):
+        """Bounded wait until this corner's queued narration has played out.
+
+        The shared Soren audio queue is fire-and-forget
+        (``enqueue_audio_text`` only drops a marker file), so callers poll
+        the ``mystery:*`` markers until they drain — the same contract
+        ``yoso_narration.voice_items_in_flight`` exposes. When the queue
+        directory is not observable (offline runs, tests) the wait falls
+        back to the estimated speech time derived from the spoken text.
+        Manual stop and slot loss abort immediately, and the whole wait is
+        capped so a stuck audio worker can never hang the corner.
+        """
+        if not self.audio_enabled:
+            return
+        try:
+            from .mystery_narration import voice_items_in_flight
+        except Exception:
+            return
+        if self._voice_queue_observable():
+            deadline = self.clock() + VOICE_DRAIN_TIMEOUT_S
+            while self.clock() < deadline:
+                if self._reveal_wait_aborted(state):
+                    return
+                try:
+                    if voice_items_in_flight(self.g) == 0:
+                        return
+                except Exception:
+                    return
+                self.sleep(min(VOICE_DRAIN_POLL_S,
+                                max(0.05, deadline - self.clock())))
+            return
+        # Queue state is not observable: wait out the estimated playback.
+        end = self.clock() + _estimated_speech_seconds(spoken)
+        while self.clock() < end:
+            if self._reveal_wait_aborted(state):
+                return
+            self.sleep(min(VOICE_DRAIN_POLL_S, max(0.05, end - self.clock())))
+
+    def _reveal_part_wait(self, state, *, seconds, spoken):
+        """One reveal part: guaranteed dwell + narration drain, never 0s.
+
+        ``ends_at`` remains the hard cap for the earlier phases, but the
+        reveal is the committed ending: every part keeps at least
+        ``MIN_REVEAL_PART_SECONDS`` on screen and its queued narration is
+        drained before the next part or ``_restore``. Both waits are
+        chunked so ``_stop_requested()``/``"moved"`` abort them promptly.
+        """
+        remaining = self._remaining(state)
+        dwell = max(MIN_REVEAL_PART_SECONDS, min(seconds, remaining))
+        end = self.clock() + dwell
+        while self.clock() < end:
+            if self._reveal_wait_aborted(state):
+                return
+            self.sleep(min(VOICE_DRAIN_POLL_S, max(0.05, end - self.clock())))
+        self._wait_audio(state, spoken=spoken)
 
     def _phase_intro(self, state, case, session):
         session["phase"] = "intro"
@@ -1492,9 +1603,14 @@ class MysteryCornerManager:
         for step, (name, seconds) in enumerate(REVEAL_PARTS, start=1):
             self._write_view(state, case, session, phase="reveal", reveal_step=step)
             fallback, overlay = parts[name]
-            self._speak(state, session, kind="reveal", fallback=fallback,
-                        overlay=overlay, marker=f"reveal:{name}", allow_llm=False)
-            self._grace_display(state, seconds)
+            spoken = self._speak(state, session, kind="reveal", fallback=fallback,
+                                 overlay=overlay, marker=f"reveal:{name}",
+                                 allow_llm=False)
+            if spoken is not None:
+                # Never a zero-second skip: the dwell floor plus the bounded
+                # narration drain guarantee the part is actually seen/heard
+                # even when ``ends_at`` has already passed.
+                self._reveal_part_wait(state, seconds=seconds, spoken=spoken)
         session["reveal_done"] = True
         self._save(state)
 
