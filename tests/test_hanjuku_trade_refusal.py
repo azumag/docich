@@ -104,7 +104,11 @@ def test_trade_with_unreadable_cursor_never_falls_back_to_accept(background, own
     state['no_input_streak'] = NO_INPUT_HOLD_MAX
     actions, state = decide(frame, state)
     assert actions == [policy.pad('b')]
-    assert any(row['decision'] == 'no_input_fallback' for row in state['_records'])
+    # docich#6053/#6058: an unowned month_menu leaves through the bounded
+    # month_menu_unowned_escape path instead of the generic
+    # no_input_fallback. Both are a deliberate, recorded B.
+    decisions = [row['decision'] for row in state['_records']]
+    assert 'no_input_fallback' in decisions or 'month_menu_unowned_escape' in decisions
 
 
 @pytest.mark.parametrize('background', [False, True])

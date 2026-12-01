@@ -17,7 +17,7 @@ from ..os_layer.roster import fixed_wage, run_identity
 from ..strategy.bargains import (HOLD_CAP, held, hold_room, merchant_card_spendable,
                                  note_card_bought, plan_bargains, unknown_stock_ask)
 from ..strategy.boss_cards import UNSEEN, note_card_purchase
-from ..strategy.economy import (month_chart_step, MONTH_SUB_MENU_WAIT, SOLDIER_ENOUGH, _army_count_increment, _egg_before_soldiers, _limit_soldier_refill,
+from ..strategy.economy import (month_chart_step, MONTH_SUB_MENU_WAIT, SOLDIER_ENOUGH, SOLDIER_RECEIPT_PENDING_LIMIT, _army_count_increment, _egg_before_soldiers, _limit_soldier_refill,
                                 _merchant_spendable, _month_key, _refresh_egg_priority, _reserve_general_repair,
                                 _soldier_count_current, _soldier_count_scope, _soldiers_enough, refill_outcome)
 
@@ -429,6 +429,13 @@ def _observe_soldier_receipt(screen, mem, directly_seen=None):
     receipt = shop.get('soldier_receipt') or {}
     if receipt.get('status') != 'pending':
         return
+    # docich#6053: the menu-wait bound below only counts frames where the
+    # month menu reads ready. A payment confirmation parked over the menu
+    # keeps month_menu_ready false on every observation, so 'pending' never
+    # settled and month_step returned [] until the run hit screen_stalled
+    # (g1373). Bound the pending state itself on any frame; a receipt that
+    # still cannot be verified is 'unverified', never 'paid'.
+    receipt['pending_observations'] = int(receipt.get('pending_observations') or 0) + 1
     header = screen.header
     month = _month_key(header) if header else None
     gold = (header or {}).get('gold')
@@ -443,8 +450,11 @@ def _observe_soldier_receipt(screen, mem, directly_seen=None):
         if directly_seen is not None:
             receipt['direct_total_after_payment'] = directly_seen
     if not left and not month_menu_ready(screen):
-        return
-    if not left and not paid and (gold is None or gold == before):
+        if paid or receipt['pending_observations'] < SOLDIER_RECEIPT_PENDING_LIMIT:
+            return
+        receipt['status'] = 'unverified'
+    if (receipt.get('status') == 'pending' and not left and not paid
+            and (gold is None or gold == before)):
         receipt['menu_wait'] = int(receipt.get('menu_wait') or 0) + 1
         if receipt['menu_wait'] < MONTH_SUB_MENU_WAIT:
             return
