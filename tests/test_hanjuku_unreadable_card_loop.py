@@ -45,32 +45,32 @@ def _repeat_empty_confirmation(mem):
     return policy.deploy_step(screen, mem)
 
 
-def test_unreadable_list_empty_cancel_blocks_the_route_and_books_census():
+def test_unreadable_list_empty_kit_departs_instead_of_cancelling():
+    # docich#5914 (owner 2026-12-01): an ordinary sortie whose plan cards were
+    # never confirmed departs with the measured (empty) kit instead of
+    # cancelling into the unreadable-card block loop that starved ch7.
     mem, step, order = _ch8_mechanical_memory()
-    assert _repeat_empty_confirmation(mem) == [pad('b'), pad('b')]
+    assert _repeat_empty_confirmation(mem) == [policy.pad('a')]
 
-    assert _plan_region(mem)['orders'][step] == 'failed'
-    assert _plan_region(mem)['active'] is None
-    row = unreadable_card_block.entry(mem, order['purpose'], order['source'], order['target'])
-    assert row is not None
-    assert row['steps'] == [step]
-    assert row['cards'] == sorted(order['cards'])
-    due = card_census_booking.due(mem)
-    assert due is not None and due['reason'] == 'unreadable_card_loop'
-    assert any(record['decision'] == 'unreadable_card_loop_blocked' for record in mem['_records'])
-    assert any(record['decision'] == 'sortie_kit_empty_cancel' for record in mem['_records'])
-    assert any(record['decision'] == 'order_failed' for record in mem['_records'])
-
-
-def test_readable_empty_kit_cancel_without_unreadable_list_keeps_guard_only():
-    mem, step, order = _ch8_mechanical_memory(unreadable_depart=False)
-    assert _repeat_empty_confirmation(mem) == [pad('b'), pad('b')]
-
-    assert _plan_region(mem)['orders'][step] == 'failed'
+    assert _plan_region(mem)['orders'][step] != 'failed'
     assert unreadable_card_block.entry(mem, order['purpose'], order['source'], order['target']) is None
     assert not mem.get('unreadable_card_block')
     assert card_census_booking.due(mem) is None
-    assert any(record['decision'] == 'sortie_kit_empty_cancel' for record in mem['_records'])
+    assert any(record['decision'] == 'sortie_kit_empty_depart' for record in mem['_records'])
+    assert not any(record['decision'] == 'sortie_kit_empty_cancel' for record in mem['_records'])
+    assert not any(record['decision'] == 'unreadable_card_loop_blocked' for record in mem['_records'])
+    assert not any(record['decision'] == 'order_failed' for record in mem['_records'])
+
+
+def test_readable_empty_kit_departs_without_the_guard_or_a_block():
+    mem, step, order = _ch8_mechanical_memory(unreadable_depart=False)
+    assert _repeat_empty_confirmation(mem) == [policy.pad('a')]
+
+    assert _plan_region(mem)['orders'][step] != 'failed'
+    assert unreadable_card_block.entry(mem, order['purpose'], order['source'], order['target']) is None
+    assert not mem.get('unreadable_card_block')
+    assert card_census_booking.due(mem) is None
+    assert any(record['decision'] == 'sortie_kit_empty_depart' for record in mem['_records'])
     assert not any(record['decision'] == 'unreadable_card_loop_blocked' for record in mem['_records'])
 
 
