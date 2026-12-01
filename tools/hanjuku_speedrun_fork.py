@@ -1314,6 +1314,8 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
          "package = sys.modules['docich.hanjuku_speedrun']", 1),
         ("full = f'docich.{name}'",
          "full = f'docich.hanjuku_speedrun.{name}'", 1),
+        ("version_full = f'docich.{VERSION_MODULE}'",
+         "version_full = f'docich.hanjuku_speedrun.{VERSION_MODULE}'", 1),
     ),
 }
 

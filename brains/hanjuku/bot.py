@@ -385,11 +385,16 @@ def observation_interval_ms(state, actions=None):
         return 250
     if (isinstance(policy.get('castle_jump'), dict)
             or isinstance(policy.get('general_jump'), dict)
-            or state.get('screen_kind') in {'world_map', 'main_menu'}
+            or state.get('screen_kind') in {'world_map', 'main_menu',
+                                             'castle_menu', 'castle_info'}
+            or (state.get('screen_kind') == 'map' and _single_pad(actions, 'a'))
+            or policy.get('expect_menu') is True
             or _single_pad(actions, 'y') or _single_pad(actions, 'x')):
         # 全体マップの開閉（world_map 中の A 確定/Y 閉じを含む）、Xメニュー
-        # （main_menu）のカーソル移動・決定・キャンセル、およびフィールドからの
-        # 単発 Y/X 押下も、遷移中の再読込を 250ms に短縮する（体感ラグ解消）。
+        # （main_menu）のカーソル移動・決定・キャンセル、城メニュー/城
+        # ステータス画面の開閉・選択、フィールドからの単発 A/Y/X 押下、
+        # およびフェード中を含む expect_menu も、plan.active の有無に
+        # 関わらず遷移中の再読込を 250ms に短縮する（体感ラグ解消）。
         return 250
     plan = policy.get('plan') if isinstance(policy.get('plan'), dict) else {}
     flow = policy.get('flow') if isinstance(policy.get('flow'), dict) else {}
