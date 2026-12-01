@@ -2328,6 +2328,31 @@ def _clear_stale_pending_overrides(mem):
 # see starvation in contested months too (g1314 ch10 94-9: ~16 pending orders,
 # zero ``order_start``); only the yield stays boss-phase-only.
 ORDER_DISPATCH_STARVE_TICKS = 60   # observations (~90 s) a pending order may wait undispatched
+# docich#6034: outside the boss phase the same starvation now yields the
+# repeated foreground work too, but only for a bounded burst per episode —
+# a normal-phase dispatch that still has not started after this many yielded
+# observations hands the frames back so recall/repair/survey are never
+# parked (#5125 intent kept).
+ORDER_DISPATCH_STARVE_YIELD_LIMIT = 40
+
+
+def _dispatch_hold_active(mem):
+    """A deliberate start cooldown is in flight — not starvation evidence.
+
+    ``map_step`` stamps ``order_dispatch_hold`` when it returns an order but
+    defers the start on ``_order_start_due``'s backoff or the sortie-retry
+    band. While that hold is fresh the pending order is waiting on purpose,
+    so the starvation clock must not record or yield for it (docich#6034).
+    """
+    hold = mem.get('order_dispatch_hold')
+    if not isinstance(hold, dict):
+        return False
+    until = hold.get('until')
+    tick = int(mem.get('tick') or 0)
+    if type(until) is int and tick <= until:
+        return True
+    mem.pop('order_dispatch_hold', None)
+    return False
 
 
 def boss_only_phase(mem) -> bool:
@@ -2584,8 +2609,8 @@ def _record_order_start_blocked(mem, blocked, boss_covered):
                    '命令ごとの最初の阻止条件を記録する')
 
 
-def _dispatch_pending(mem):
-    """Pending or boss-retry order steps the dispatch block could start."""
+def _pending_dispatch_orders(mem):
+    """Pending or boss-retry order dicts the dispatch block could start."""
     status = _plan_region(mem).get('orders') or {}
     current = [o for o in _orders(mem) if isinstance(o, dict)]
     steps = {o.get('step') for o in current}
@@ -2596,8 +2621,13 @@ def _dispatch_pending(mem):
         if not isinstance(order, dict) or not order.get('step'):
             continue
         if status.get(order['step']) in (None, 'pending') or _boss_retry_due(order, mem):
-            waiting.append(order['step'])
+            waiting.append(order)
     return waiting
+
+
+def _dispatch_pending(mem):
+    """Pending or boss-retry order steps the dispatch block could start."""
+    return [order['step'] for order in _pending_dispatch_orders(mem)]
 
 
 def _staffed_sortie_sources(mem):
@@ -2625,9 +2655,12 @@ def order_dispatch_starved(mem) -> bool:
     outside the boss phase a starved wait still records
     ``order_dispatch_starved`` once per episode (per ``since``, flagged
     ``boss_phase`` = False) so the month audit can separate "pending orders
-    that never reached dispatch" from "no startable order". Only the True
-    return stays boss-phase-only: while starved there the caller's repeated
-    foreground work yields every frame.
+    that never reached dispatch" from "no startable order". docich#6034:
+    outside the boss phase the True return now also arms — bounded to
+    ``ORDER_DISPATCH_STARVE_YIELD_LIMIT`` yielded observations per episode
+    and only while a staffed source and a startable pending order exist —
+    so the repeated foreground work yields to the dispatch block in
+    contested months too, without parking recall/repair/survey forever.
     """
     pending = _dispatch_pending(mem)
     if not pending:
@@ -2640,33 +2673,70 @@ def order_dispatch_starved(mem) -> bool:
     wait = tick - int(since)
     if wait < ORDER_DISPATCH_STARVE_TICKS:
         return False
-    if not boss_only_phase(mem):
-        # docich#5125: a contested month records the same starvation once
-        # per episode but never yields — the survey/refocus/camp-hunt
-        # foreground work keeps its frames.
-        if mem.get('order_dispatch_noted_at') != since:
-            mem['order_dispatch_noted_at'] = since
-            sources = _staffed_sortie_sources(mem)
-            _record(mem, 'order_dispatch_starved',
-                    observed_metric={'wait': wait,
-                                     'pending': [str(s) for s in pending[:6]],
-                                     'staffed_sources': sources,
-                                     'no_source': sources == 0,
-                                     'boss_phase': False},
-                    reason='通常フェーズで pending 指示が order_start に届かないまま上限を超えたため、'
-                           'dispatch 枯渇を記録する（前景ワークへの譲りはボスフェーズ限定）')
+    if not boss_only_phase(mem) and _dispatch_hold_active(mem):
+        # docich#6034: a deliberate start cooldown (_order_start_due
+        # backoff / sortie-retry band) is not starvation — the pending
+        # order is waiting on purpose, so neither record nor yield.
         return False
-    if mem.get('order_dispatch_starved_at') != since:
-        mem['order_dispatch_starved_at'] = since
-        sources = _staffed_sortie_sources(mem)
+    # docich#6034: the startability breakdown is computed once for both
+    # phases so the record can name which gate keeps each pending order
+    # from reaching ``order_start``.
+    waiting = _pending_dispatch_orders(mem)
+    owned = _owned(mem) & set(chart.castles(mem.get('chapter') or 0))
+    status = _plan_region(mem).get('orders') or {}
+    blocked, startable, blocker_top = [], 0, {}
+    for order in waiting:
+        blocker = order_start_blocker(order, mem, status=status, owned=owned)
+        if blocker is None:
+            startable += 1
+            continue
+        blocker_top[blocker] = blocker_top.get(blocker, 0) + 1
+        if len(blocked) < 8:
+            blocked.append({'step': order.get('step'),
+                            'purpose': order.get('purpose'),
+                            'source': order.get('source'),
+                            'target': order.get('target'),
+                            'blocker': blocker,
+                            'status': status.get(order.get('step')) or 'pending'})
+    sources = _staffed_sortie_sources(mem)
+    diag = {'wait': wait,
+            'pending': [str(s) for s in pending[:6]],
+            'staffed_sources': sources,
+            'no_source': sources == 0,
+            'startable_count': startable,
+            'blocked_count': len(waiting) - startable,
+            'blocked': blocked,
+            'top_blockers': sorted(blocker_top.items(), key=lambda kv: -kv[1])[:4],
+            'active': _plan_region(mem).get('active')}
+    if boss_only_phase(mem):
+        if mem.get('order_dispatch_starved_at') != since:
+            mem['order_dispatch_starved_at'] = since
+            _record(mem, 'order_dispatch_starved', observed_metric=diag,
+                    reason='ボスフェーズで開始可能な指示が order_start に届かないまま上限を超えたため、'
+                           '繰り返し前景ワークを一度譲って出撃ブロックを優先する')
+        return True
+    # docich#6034: a contested month records the same starvation once per
+    # episode and — unlike #5125 — now also yields the repeated foreground
+    # work, but only while a launch is actually possible (a staffed source
+    # AND a pending order that passes every start gate) and only for a
+    # bounded burst per episode, so recall, repair and survey are never
+    # parked.
+    if mem.get('order_dispatch_noted_at') != since:
+        mem['order_dispatch_noted_at'] = since
         _record(mem, 'order_dispatch_starved',
-                observed_metric={'wait': wait,
-                                 'pending': [str(s) for s in pending[:6]],
-                                 'staffed_sources': sources,
-                                 'no_source': sources == 0},
-                reason='ボスフェーズで開始可能な指示が order_start に届かないまま上限を超えたため、'
-                       '繰り返し前景ワークを一度譲って出撃ブロックを優先する')
-    return True
+                observed_metric={**diag, 'boss_phase': False},
+                reason='通常フェーズで pending 指示が order_start に届かないまま上限を超えたため、'
+                       '開始可能な出撃がある間は前景ワークを有限枠で出撃へ譲る')
+    if sources == 0 or startable == 0:
+        return False
+    row = mem.get('order_dispatch_yield')
+    if not (isinstance(row, dict) and row.get('since') == since):
+        row = {'since': since, 'frames': 0, 'tick': None}
+        mem['order_dispatch_yield'] = row
+    if row.get('tick') != tick:
+        row['tick'] = tick
+        row['frames'] = int(row.get('frames') or 0) + 1
+    return int(row.get('frames') or 0) <= ORDER_DISPATCH_STARVE_YIELD_LIMIT
 
 
 def next_order(mem):
