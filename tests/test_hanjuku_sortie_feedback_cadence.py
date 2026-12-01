@@ -65,8 +65,11 @@ def test_single_map_or_menu_pad_uses_two_fifty_ms_interval(button):
     assert entry.observation_interval_ms({'screen_kind': 'map', 'policy': {}}, actions) == 250
 
 
-def test_inactive_or_held_sortie_states_keep_normal_fifteen_hundred_ms_interval():
-    assert entry.observation_interval_ms({'screen_kind': 'castle_menu', 'policy': {}}, []) == 1500
+def test_held_sortie_states_keep_normal_fifteen_hundred_ms_interval():
+    # castle_menu/castle_info now poll at 250 ms even without an active plan
+    # (see test_hanjuku_castle_menu_observe.py); held sortie states below
+    # still keep the slow cadence.
+    assert entry.observation_interval_ms({'screen_kind': 'castle_menu', 'policy': {}}, []) == 250
     assert entry.observation_interval_ms({
         'screen_kind': 'map_target',
         'policy': {

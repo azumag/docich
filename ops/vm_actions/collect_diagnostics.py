@@ -8373,6 +8373,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1698-chikujou-unverified-hold",
             "hanjuku-chart-v1700-battle-card-proactive",
             "hanjuku-chart-v1701-launch-latch-offscreen",
+            "hanjuku-chart-v1702-castle-menu-observe",
             "hanjuku-chart-v1688-camp-first-month",
             "hanjuku-chart-v1689-camp-recall-arrival-track",
             "hanjuku-chart-v1683-chikujou-scan-evidence",
