@@ -1,6 +1,6 @@
 # 共通配信・半熟英雄の docich 移行台帳（ADR 0006 第2〜4段階）
 
-- 作成: 2026-11-09
+- 作成: 2026-11-09 / 更新: 2026-12-02（コード実態との同期。VM 実測は未実施）
 - 正本: ADR 0006（リポジトリ境界）と ADR 0007（encoder の単一所有者）
 - 目的: soviet_now を**ソ連ゲーム専用**にし、他ゲームの表示・配信共通基盤を docich へ移す。移行中の重複は期限付きで許容し、本番実測後に旧経路を削除する。
 
@@ -12,19 +12,33 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 - 残さない: 半熟英雄・NetHack など他ゲームの表示と制御、配信共通の overlay service、音声・ラジオ・コメント・BGM、status 表示の renderer、旧互換の重複実装。
 - game adapter は、ゲーム固有の値を docich の公開契約へ渡すだけの薄い層に限る。ゲーム名の分岐を共通コードへ持ち込まない。
 
-## 2. 実測スナップショット（2026-11-09 18:00 JST）
+## 2. スナップショット
 
-| 項目 | 実測 |
+### 2.1 コードで確認できる事実（2026-12-02、docich `e68b9c40` / soviet_now `9d12e2b8`）
+
+| 項目 | コード上の状態 |
 | --- | --- |
-| docich main / VM production HEAD | `57b0a87a` / 同時進行の作業ブランチ（デプロイ後に main へ正規化される） |
-| soviet_now main / submodule pin | `68636c155` / 追随して更新 |
-| encoder | `docich-stream.service` が active（2026-11-07 14:11:02 JST 起動）。`DOCICH_STREAM_OWNER=docich`、backend ffmpeg。FFmpeg は同 cgroup。旧 runner なし |
-| 表示テンプレート | 実描画は `/home/ubuntu/docich/overlays/direct_broadcast_overlay.html`。左余白カードに docich 版だけが持つ「進軍数」表示を確認 |
-| 表示 state | shared overlay の `/__soren_overlay/broadcast/state` は docich の builder が応答（`nextCorner` を含む） |
-| shared overlay service | `soren-shared-overlay.service` が `/home/ubuntu/soren` のコードで稼働。未移行 |
-| 音声・ラジオ・コメント・BGM | `soren-runtime.service` 配下の soviet_now コード。未移行 |
-| 半熟の表示データ整形 | `lib/docich_corner_stats.py`（1,599 行）と `status_dashboard.py`（4,211 行）。未移行 |
-| 現在のコーナー | `game_switch.json` phase=ready / hanjuku-hero / g1163 |
+| docich main / soviet_now gitlink | `e68b9c40` / `9d12e2b89`（soviet_now origin HEAD と一致） |
+| encoder | ADR 0007 段階 E 適用済み（2026-11-07）。段階 F（旧 `direct_stream` 撤去）・段階 G（OBS 撤去）は**未適用**で、`lib/direct_stream.py`、`direct_stream.sh`、`obs_*.sh` が soviet_now に残存 |
+| 第2段階 docich 側 | `src/docich/soren_corner_stats.py`（1,661 行）、`src/docich/soren_corner_text.py`（1,243 行）、`src/docich/broadcast_dashboard_cards.py`（416 行）、`src/docich/broadcast_event_overlay.py`（653 行）が存在 |
+| 第2段階 soviet_now 側委譲 | `status_dashboard.py` は `lib/docich_corner_text_loader.py` 経由で `DOCICH_ROOT/src/docich/soren_corner_text.py` を優先読込（失敗時はローカル `render_docich_corner_stats` へ fail-open）。`lib/overlay_dashboard_cards.py` も `DOCICH_ROOT/src/docich/broadcast_dashboard_cards.py` を優先読込。`lib/docich_broadcast_state_loader.mjs` は `DOCICH_ROOT/overlays/direct_broadcast_overlay_state.mjs` を契約検証つきで優先読込し、失敗時はローカル `direct_broadcast_overlay.mjs` へフォールバック |
+| 状態集計の所在 | `status_dashboard.py` の corner 統計は soviet_now ローカル `lib/docich_corner_stats.py` が供給。docich 側 `soren_corner_stats.py` への委譲経路は未実装 |
+| `#826` prepass バイパス | 汎用化・既定 ON 済み（soviet_now `aec128f34`、鮮度上限 30 日化 `64fe311e1`）。`game_switch.json` の active adapter が `retroarch`/`cli` の外部ゲームコーナー中は prepass を skip |
+| 台帳外の非ゲーム要素 | `deploy/podcast/`、`deploy/radio-archive/`、`deploy/title-day/`、`tools/podcast_*.{py,sh}`、`start_all.sh` の非ゲーム worker 群が残存（§3 参照） |
+
+### 2.2 VM 実測が必要な項目（最終実測 2026-11-09 18:00 JST、再実測待ち）
+
+「移行済み」は本番の実フレーム・state・PID のいずれかで確認できたものだけに使う（§9）。以下はコードからは判断できず、VM 実測の更新が必要。
+
+| 項目 | 2026-11-09 実測 | 現在の確認状況 |
+| --- | --- | --- |
+| encoder | `docich-stream.service` active、`DOCICH_STREAM_OWNER=docich`、backend ffmpeg | VM 再実測待ち |
+| 表示テンプレート実描画 | `/home/ubuntu/docich/overlays/direct_broadcast_overlay.html` | VM 再実測待ち |
+| 表示 state | `/__soren_overlay/broadcast/state` は docich の builder が応答 | VM 再実測待ち |
+| shared overlay service | `soren-shared-overlay.service` が `/home/ubuntu/soren` のコードで稼働 | 未移行（§3）。VM 再実測待ち |
+| 音声・ラジオ・コメント・BGM | `soren-runtime.service` 配下の soviet_now コード | 未移行。VM 再実測待ち |
+| 半熟の表示データ整形（本番経路） | soviet_now 側実装が応答 | コード上は docich 優先読込へ委譲済み。本番で docich 版が実際に使われているかは VM 実測待ち |
+| 現在のコーナー | `game_switch.json` phase=ready / hanjuku-hero / g1163 | VM 再実測待ち |
 
 補足: 2026-11-09 は半熟の修正 PR が同時進行し、VM の HEAD と production checkout のブランチが短時間で動いた。作業ブランチは着手時と push 前に `origin/main` へ rebase する。
 
@@ -34,15 +48,21 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | --- | --- | --- | --- |
 | 表示テンプレート（`overlays/direct_broadcast_overlay.html`） | docich 正典が実描画、soviet 側はフォールバック | soviet 側を削除 | 移行済み（第5段階で撤去） |
 | 表示 state builder（`lib/direct_broadcast_overlay.mjs`） | docich の builder が応答、soviet 側は legacy | soviet 側を削除 | 移行済み（第5段階で撤去） |
-| 半熟の表示データ整形（`lib/docich_corner_stats.py`、status の corner renderer） | soviet_now | docich の `soren_corner_stats` / `soren_corner_text` | 未着手 |
+| 半熟の表示データ整形（docich 側: `soren_corner_stats.py` / `soren_corner_text.py` / `broadcast_dashboard_cards.py` / `broadcast_event_overlay.py`） | docich に実装済み。soviet_now は `lib/docich_corner_text_loader.py` / `lib/overlay_dashboard_cards.py` / `lib/docich_broadcast_state_loader.mjs` で `DOCICH_ROOT` 優先の動的読込（失敗時ローカル fallback） | 本番実測後に soviet_now の旧ローカル実装（`status_dashboard.py` の `render_docich_corner_stats`、`lib/docich_corner_stats.py`、loader の fallback 経路）とテストを撤去 | コード委譲済み・VM 実測待ち |
 | shared overlay service（wrapper / Node runner / unit） | soviet_now | `docich-shared-overlay.service` | 未着手 |
 | 音声 queue / fence（`outbound_queue.sh`、`runtime_audio_fence.py`） | soviet_now | docich の共通ライブラリ | 未着手 |
 | TTS / say consumer（`say_enqueue.sh`、audio_worker） | soviet_now | docich の audio worker | 未着手 |
 | ラジオ（`radio_worker.sh`、`radio_engine.sh`、`radio_state.sh`） | soviet_now | docich の radio service | 未着手 |
 | コメント（`comment.sh`、`comment_lib.sh`、chat/comment worker） | soviet_now | docich の comment service | 未着手 |
 | BGM（`bgm_worker.sh`、`soren-bgm.service`） | soviet_now | `docich-bgm.service` | 未着手 |
-| `#826` の半熟限定 prepass バイパス | soviet_now（既定 OFF） | 外部コーナー汎用の判定（既定 ON） | 未着手 |
-| encoder | docich（ADR 0007 段階 E 適用済み） | 旧 Soren 実装の撤去（段階 F） | 移行済み |
+| `#826` の prepass バイパス | soviet_now で外部ゲームコーナー汎用・既定 ON に一般化済み（`aec128f34` / `64fe311e1`） | 外部コーナー汎用の判定（既定 ON） | コード適用済み・本番実測待ち |
+| encoder | docich（ADR 0007 段階 E 適用済み） | 旧 Soren 実装の撤去（段階 F: `lib/direct_stream.py` / `direct_stream.sh`） | 移行済み（段階 F は §4 の 21） |
+| OBS 関連（`obs_*.sh`、backend `obs` 分岐、`obs.service` drop-in、`obs_capture_watchdog`） | soviet_now に残存 | 撤去（ADR 0007 段階 G） | 未着手（§4 の 22） |
+| podcast（`deploy/podcast/`、`tools/podcast_*.{py,sh}`） | soviet_now | docich の配信共通基盤（個別計画は別途） | 未着手・台帳へ追記 |
+| radio-archive（`deploy/radio-archive/`） | soviet_now | docich の配信共通基盤（個別計画は別途） | 未着手・台帳へ追記 |
+| title-day（`deploy/title-day/`） | soviet_now | docich の配信共通基盤（個別計画は別途） | 未着手・台帳へ追記 |
+| 非ゲーム常駐 worker（`chat_worker` / `youtube_worker` / `kick_worker` / `audio_worker` / `radio_worker` / `prediction_worker` / `poll_worker` / `goal_worker` / `stream_noon_audit` / `youtube_broadcast_guard`） | `start_all.sh`（soviet_now） | docich 側の共通 worker 群へ段階移行（音声・ラジオ・コメント行と連動） | 未着手・台帳へ追記 |
+| ソ連ゲーム固有 worker（`soren_loop` / `improve_daemon` / `deadline_monitor` / `soviet_watchdog`） | `start_all.sh`（soviet_now） | soviet_now に保持 | 保持（移行対象外） |
 | `xvfb.service` / `soren-rtmp-relay.service` | ホスト unit | 今回は触らない | 保留 |
 
 ## 4. PR 順序
@@ -52,9 +72,9 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | ID | repo | 内容 | 依存 | 本番影響 |
 | --- | --- | --- | --- | --- |
 | 0 | docich | ADR 0006/0007 の状態を実測に更新し、本台帳を追加 | — | なし |
-| 1 | soviet_now | `#826` を外部コーナー汎用・既定 ON へ。緊急停止スイッチだけ残す | — | 半熟コーナー中の prepass 停止（ラジオ内容が変わる） |
-| 2 | docich | 半熟の表示データ整形を移設し、テストを移管 | — | なし |
-| 3 | soviet_now | status_dashboard が docich を import（失敗時のみローカル） | 2 | なし |
+| 1 | soviet_now | `#826` を外部コーナー汎用・既定 ON へ。緊急停止スイッチだけ残す | — | 半熟コーナー中の prepass 停止（ラジオ内容が変わる）→ **適用済み**（`aec128f34` / `64fe311e1`） |
+| 2 | docich | 半熟の表示データ整形を移設し、テストを移管 | — | なし → **コード実装済み**（`soren_corner_stats` / `soren_corner_text` / `broadcast_dashboard_cards` / `broadcast_event_overlay`）。本番実測待ち |
+| 3 | soviet_now | status_dashboard が docich を import（失敗時のみローカル） | 2 | なし → **コード委譲済み**（text/cards/state builder の3経路。corner 統計はローカル `lib/docich_corner_stats.py` が継続供給）。本番実測待ち |
 | 4 | soviet_now | 旧 stats / 半熟 renderer を削除 | 3 + 実測 | なし |
 | 5 | docich | overlay HTML / state の契約テストを移管し、soviet CI を縮小 | 2 | なし |
 | 6 | docich | `docich-shared-overlay.service` と runner を追加（配置のみ） | — | なし |
@@ -70,8 +90,12 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 16 | soviet_now | コメントを切り替え、旧実装を削除 | 15 | 同上 |
 | 17 | docich | BGM を移設 | — | 数秒無音 |
 | 18 | soviet_now | BGM を切り替え、旧実装を削除 | 17 | 同上 |
-| 19 | docich | status / event overlay の renderer を移設 | 3 | なし |
+| 19 | docich | status / event overlay の renderer を移設 | 3 | なし → **コード実装済み**（`broadcast_dashboard_cards.py` / `broadcast_event_overlay.py`）。本番実測待ち |
 | 20 | 両方 | 第5段階: 残骸削除、`soren-runtime` の worker 縮小、ADR 更新、pin | all | なし |
+| 21 | soviet_now | ADR 0007 段階 F: 旧 `direct_stream` 実装（`lib/direct_stream.py`、`direct_stream.sh`、関連テスト・参照）を撤去 | 段階 E の本番実測（2026-11-07 適用済み） | なし（互換アダプター撤去のみ） |
+| 22 | soviet_now | ADR 0007 段階 G: OBS 関連（`obs_*.sh`、backend `obs` 分岐、`obs.service` drop-in、`obs_capture_watchdog`）を撤去 | 21 + OBS 未使用の再確認 | なし |
+
+21・22 は ADR 0006 の移行段階とは独立しており、encoder 切替の実測を前提に先行実施できる。段階 F/G の詳細は ADR 0007 §4 を正本とする。
 
 ## 5. 切替・中断・ロールバック
 
@@ -84,6 +108,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 13〜16（ラジオ・コメント） | worker 再起動の数秒。映像は不変 | soren 側 worker を再開 |
 | 17〜18（BGM） | 数秒無音 | `soren-bgm.service` を再開 |
 | 19〜20 | なし | revert |
+| 21〜22（direct_stream / OBS 撤去） | なし（撤去のみ） | revert |
 
 encoder（`docich-stream.service`）と Xvfb（`:99`）、RTMP relay は今回の移行では再起動しない。再起動が必要になった時点で、別の承認と作業窓を取る。
 
@@ -102,7 +127,14 @@ encoder（`docich-stream.service`）と Xvfb（`:99`）、RTMP relay は今回�
 - 音声・ラジオ・コメントは合計 12,000 行超の shell。移設は挙動維持を優先し、Python への書き直しは別扱いにする。
 - 同時進行の PR と衝突し得る。overlay HTML と state builder は特に、着手前に `origin/main` を再取得する。
 
-## 8. 更新ルール
+## 8. 境界維持ルール
+
+- ソ連ゲーム固有の実装（盤面・ルール・戦略・ゲーム入力/評価、`soren91/`）以外の新規実装は **docich に置く**。半熟英雄・NetHack など他ゲームの表示/制御、配信共通の overlay・音声・ラジオ・コメント・status renderer を `soviet_now` に追加しない。
+- `soviet_now` に残っている非ゲーム要素（podcast、radio-archive、title-day、非ゲーム worker 群）は最終形では docich 側の共通基盤へ移す対象であり、**新規の同種実装を `soviet_now` に置く前例にしない**。移行計画が立つまでは既存資産の保守に限定する。
+- `soviet_now` 側が docich モジュールを使う場合は `DOCICH_ROOT` 優先の動的読込＋ローカル fail-open に限定し、docich 未配備・単体 checkout でもゲームと配信が起動できることを維持する。
+- 境界の判断に迷う場合は docich 側に置き、`soviet_now` からは公開インターフェース経由で参照する。
+
+## 9. 更新ルール
 
 - 各 PR のマージ後、この台帳の「部品別の状態」と「PR 順序」を実測に合わせて更新する。
 - 「移行済み」は、本番の実フレーム・state・PID のいずれかで確認できたものだけに使う。CI が緑、deploy が成功、だけでは移行済みとしない。
