@@ -8362,6 +8362,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1671-cursor-diagonal-feedback",
             "hanjuku-chart-v1680-stall-battle-counts",
             "hanjuku-chart-v1690-castle-jump-unlisted",
+            "hanjuku-chart-v1696-cardless-escalation",
             "hanjuku-chart-v1695-diag-frame-staleness",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
