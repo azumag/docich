@@ -45,13 +45,15 @@ def test_other_kinds_do_not_gain_the_progress_lines():
 def test_months_advanced_counts_the_window_steps():
     assert A._months_advanced('20-8', '20-12') == 4
     assert A._months_advanced('20-8', '20-8') == 0
+    assert A._months_advanced('20-8', '21-1') == 5
+    assert A._months_advanced('21-12', '24-5') == 29
 
 
-def test_months_advanced_refuses_unknown_or_cross_chapter_spans():
+def test_months_advanced_refuses_unknown_or_backward_spans():
     assert A._months_advanced(None, '20-12') is None
     assert A._months_advanced('20-8', None) is None
-    assert A._months_advanced('20-8', '21-1') is None
     assert A._months_advanced('20-12', '20-8') is None
+    assert A._months_advanced('24-5', '21-12') is None
     assert A._months_advanced('x', '20-12') is None
 
 
@@ -72,9 +74,12 @@ def test_battle_counts_come_from_the_window_rows():
     rows = [
         {'decision': 'battle_start'},
         {'decision': 'battle_start'},
-        {'decision': 'battle_result', 'observed_metric': {'outcome': 'win'}},
-        {'decision': 'battle_result', 'observed_metric': {'outcome': 'loss'}},
-        {'decision': 'battle_result', 'observed_metric': {}},
+        {'decision': 'battle_result', 'outcome': 'win',
+         'observed_metric': {'enemy_hp': 0, 'ally_hp': 5}},
+        {'decision': 'battle_result', 'outcome': 'loss',
+         'observed_metric': {'enemy_hp': 3, 'ally_hp': 0}},
+        {'decision': 'battle_result',
+         'observed_metric': {'enemy_hp': 1, 'ally_hp': 1}},
     ]
     counts = A._battle_counts(rows, {'battles_started': 9, 'battles_won': None})
     assert counts == {'started': 2, 'judged': 3, 'wins': 1, 'losses': 1, 'unclassified': 1}
