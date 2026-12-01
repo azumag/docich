@@ -1194,7 +1194,8 @@ def test_a_general_far_behind_opens_the_rescue_menu_before_the_melee_decides():
     close = {'ally_hp': 27, 'enemy_hp': 38, 'start_ally_hp': 27, 'enemy': 'コリアンダー', 'ally': 'ビシソワーズ'}
     # HP alone is just above 70%, but combat 3 vs 7 now opens rescue.
     assert policy._survival_needed(close)
-    balanced = {**close, 'ally': 'タピオカ'}  # combat 7 vs 7: keep the HP boundary
+    # タピオカ 36/50 stays above the 70%-of-max wear window: keep the HP boundary.
+    balanced = {**close, 'ally': 'タピオカ', 'ally_hp': 36, 'start_ally_hp': 36}
     assert not policy._survival_needed(balanced)
     close['ally_hp'] = 26                                  # after one clash: 26 <= 70% of 38
     assert policy._survival_needed(close)
