@@ -331,6 +331,22 @@ g1373 2026-11-29 のブカティーニでは、ボス戦のコマンド欄が配
   届かなかった」のか「全注文が開始不能で弾かれ続けた」のかを、次回以降の
   監査レコードで切り分けるための観測点。
 
+### pending 命令の阻止ゲート記録（docich#6038）
+
+`next_order` が開始可能な命令を1件も返せなかった観測では、残っていた
+pending 命令ごとに `order_start_blocker` の最初の阻止条件を
+`order_start_blocked` として記録する（ボス経路の `boss_order_no_start`
+と同じ署名 dedup・時間窓 `ORDER_DISPATCH_STARVE_TICKS` の有界方式）。
+ボス城対象の命令はボスフェーズ中は `boss_order_no_start` が担うため
+こちらでは重複記録しない。
+
+- 読み方: 月の `decisions.counts.order_start_blocked` が正なら、dispatch
+  が空振りした観測があったことを意味する。`decisions.counts` の
+  `order_start_blocked:<ゲート名>` キーがゲート別の件数、監査行の
+  `blocked` フィールドが命令ごとの step・blocker・status を保持する。
+  `order_dispatch_starved` と併せて読むと「届かなかった」のか
+  「届いたが全て弾かれた」のか、その弾かれたゲートが分かる。
+
 ### フェーズの月内カバレッジが短い月は出さない（v1551・docich#5120）
 
 ボスフェーズが月の終わり際に始まっただけの月は、ボットにボス出撃を起こす
