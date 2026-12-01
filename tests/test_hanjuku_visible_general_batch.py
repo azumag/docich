@@ -12,8 +12,10 @@ from docich.hanjuku.os_layer import commands
 from docich.hanjuku.os_layer.font import UNKNOWN
 from docich.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku.state.regions import plan as plan_region
-from test_hanjuku_general_list_scan import general_list, memory, boss_site_memory, window
+from test_hanjuku_general_list_scan import (general_list, memory, boss_site_memory,
+                                            window, RosterWalk)
 from test_hanjuku_menu_cursor_tempo import entry, state
+from docich.hanjuku.state.regions import world as _world
 from test_hanjuku_visible_castle_batch import taps
 
 
@@ -145,8 +147,9 @@ def test_single_step_and_hidden_target_keep_the_existing_navigation():
     mem = memory()
     assert policy.deploy_step(general_list(NAMES, 5), mem) == [commands.pad('down')]
     mem = memory()
-    assert policy.deploy_step(window(0, 0), mem) == [commands.pad('down')]
-    assert mem['general_list_scan']['presses'] == 1
+    # A hidden target starts the released-batch walk instead of one tap.
+    assert policy.deploy_step(window(0, 0), mem) == taps('down', 4)
+    assert mem['general_list_scan']['presses'] == 4
 
 
 def test_a_gap_on_the_visible_path_keeps_the_original_single_step():
@@ -157,9 +160,11 @@ def test_a_gap_on_the_visible_path_keeps_the_original_single_step():
 
 def test_full_roster_scan_still_visits_each_row():
     mem = boss_site_memory()
-    for row in range(4):
-        assert policy.deploy_step(window(0, row), mem) == [commands.pad('down')]
-    assert mem['general_list_scan']['presses'] == 4
+    RosterWalk(['アルファルファ', 'ゼウス', 'ラズベリー', 'キャンディー',
+                'ココット', 'リースリング']).run(mem)
+    assert mem['general_list_scan']['end'] == 'wrapped'
+    assert _world(mem)['garrison']['アルマムーン'] == [
+        'アルファルファ', 'ゼウス', 'ラズベリー', 'キャンディー', 'ココット', 'リースリング']
 
 
 @pytest.mark.parametrize('actions', [
