@@ -141,26 +141,26 @@ jobs:
           # 300 s bound abandons a stalled mirror early without losing the
           # progress already made; three rounds still give a degraded-but-
           # working mirror up to ~15 minutes of cumulative download time.
-          for i in 1 2 3; do
-            if timeout 120 sudo apt-get update; then
+          for i in 1 2 3 4 5; do
+            if timeout 120 sudo apt-get -o Acquire::Retries=2 update; then
               break
             fi
-            if [ "$i" = 3 ]; then
-              echo 'apt-get update failed 3 times; giving up' >&2
+            if [ "$i" = 5 ]; then
+              echo 'apt-get update failed 5 times; giving up' >&2
               exit 1
             fi
-            sleep 10
+            sleep $((10 * i))
           done
           # x11-utils provides xdpyinfo, which `docich up` uses to wait for the display.
-          for i in 1 2 3; do
-            if timeout 300 sudo apt-get install -y ffmpeg tmux xterm xdotool xvfb x11-utils nethack-console; then
+          for i in 1 2 3 4 5; do
+            if timeout 300 sudo apt-get -o Acquire::Retries=2 install -y ffmpeg tmux xterm xdotool xvfb x11-utils nethack-console; then
               break
             fi
-            if [ "$i" = 3 ]; then
-              echo 'apt-get install failed 3 times; giving up' >&2
+            if [ "$i" = 5 ]; then
+              echo 'apt-get install failed 5 times; giving up' >&2
               exit 1
             fi
-            sleep 10
+            sleep $((10 * i))
           done
           # smoke_cli.sh resolves nethack from PATH or /usr/games.
           command -v nethack || test -x /usr/games/nethack
@@ -201,25 +201,25 @@ jobs:
             sudo cp -n ~/apt-debs/*.deb /var/cache/apt/archives/ 2>/dev/null || true
             trap 'cp -n /var/cache/apt/archives/*.deb ~/apt-debs/ 2>/dev/null || true' EXIT
           fi
-          for i in 1 2 3; do
-            if timeout 120 sudo apt-get update; then
+          for i in 1 2 3 4 5; do
+            if timeout 120 sudo apt-get -o Acquire::Retries=2 update; then
               break
             fi
-            if [ "$i" = 3 ]; then
-              echo 'apt-get update failed 3 times; giving up' >&2
+            if [ "$i" = 5 ]; then
+              echo 'apt-get update failed 5 times; giving up' >&2
               exit 1
             fi
-            sleep 10
+            sleep $((10 * i))
           done
-          for i in 1 2 3; do
-            if timeout 300 sudo apt-get install -y ffmpeg tmux xdotool xvfb x11-utils dbus-x11 retroarch; then
+          for i in 1 2 3 4 5; do
+            if timeout 300 sudo apt-get -o Acquire::Retries=2 install -y ffmpeg tmux xdotool xvfb x11-utils dbus-x11 retroarch; then
               break
             fi
-            if [ "$i" = 3 ]; then
-              echo 'apt-get install failed 3 times; giving up' >&2
+            if [ "$i" = 5 ]; then
+              echo 'apt-get install failed 5 times; giving up' >&2
               exit 1
             fi
-            sleep 10
+            sleep $((10 * i))
           done
       - name: Require the RetroArch presenter to be exercisable
         run: |
@@ -321,25 +321,25 @@ jobs:
             sudo cp -n ~/apt-debs/*.deb /var/cache/apt/archives/ 2>/dev/null || true
             trap 'cp -n /var/cache/apt/archives/*.deb ~/apt-debs/ 2>/dev/null || true' EXIT
           fi
-          for i in 1 2 3; do
-            if timeout 120 sudo apt-get update; then
+          for i in 1 2 3 4 5; do
+            if timeout 120 sudo apt-get -o Acquire::Retries=2 update; then
               break
             fi
-            if [ "$i" = 3 ]; then
-              echo 'apt-get update failed 3 times; giving up' >&2
+            if [ "$i" = 5 ]; then
+              echo 'apt-get update failed 5 times; giving up' >&2
               exit 1
             fi
-            sleep 10
+            sleep $((10 * i))
           done
-          for i in 1 2 3; do
-            if timeout 300 sudo apt-get install -y ffmpeg tmux xterm xdotool xvfb x11-utils iproute2 lsof; then
+          for i in 1 2 3 4 5; do
+            if timeout 300 sudo apt-get -o Acquire::Retries=2 install -y ffmpeg tmux xterm xdotool xvfb x11-utils iproute2 lsof; then
               break
             fi
-            if [ "$i" = 3 ]; then
-              echo 'apt-get install failed 3 times; giving up' >&2
+            if [ "$i" = 5 ]; then
+              echo 'apt-get install failed 5 times; giving up' >&2
               exit 1
             fi
-            sleep 10
+            sleep $((10 * i))
           done
       - name: Bind a 100.64.0.0/10 address for the renderer-agent contract
         run: |
@@ -393,25 +393,25 @@ jobs:
             sudo cp -n ~/apt-debs/*.deb /var/cache/apt/archives/ 2>/dev/null || true
             trap 'cp -n /var/cache/apt/archives/*.deb ~/apt-debs/ 2>/dev/null || true' EXIT
           fi
-          for i in 1 2 3; do
-            if timeout 120 sudo apt-get update; then
+          for i in 1 2 3 4 5; do
+            if timeout 120 sudo apt-get -o Acquire::Retries=2 update; then
               break
             fi
-            if [ "$i" = 3 ]; then
-              echo 'apt-get update failed 3 times; giving up' >&2
+            if [ "$i" = 5 ]; then
+              echo 'apt-get update failed 5 times; giving up' >&2
               exit 1
             fi
-            sleep 10
+            sleep $((10 * i))
           done
-          for i in 1 2 3; do
-            if timeout 300 sudo apt-get install -y ffmpeg tmux xterm xdotool xvfb x11-utils; then
+          for i in 1 2 3 4 5; do
+            if timeout 300 sudo apt-get -o Acquire::Retries=2 install -y ffmpeg tmux xterm xdotool xvfb x11-utils; then
               break
             fi
-            if [ "$i" = 3 ]; then
-              echo 'apt-get install failed 3 times; giving up' >&2
+            if [ "$i" = 5 ]; then
+              echo 'apt-get install failed 5 times; giving up' >&2
               exit 1
             fi
-            sleep 10
+            sleep $((10 * i))
           done
       - name: Require a real Chromium-family browser
         run: |

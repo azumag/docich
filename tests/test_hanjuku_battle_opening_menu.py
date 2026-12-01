@@ -78,10 +78,14 @@ def test_opening_menu_reaches_egg_use_for_the_wounded_holder():
 def test_opening_menu_still_offers_cards_first_when_held():
     mem = memory(egg_uses=None, planned_cards=['エンジェリン'])
     assert p.battle_step(battle(mem), mem) == [p.pad('b')]
-    opening = [r for r in mem['_records'] if r.get('decision') == 'battle_opening_resource_menu']
-    assert opening and opening[-1]['observed_metric']['held'] == 'cards'
+    # docich#5998: a confirmed carried card opens proactively at battle start,
+    # so the carried tactic owns the menu open instead of the bounded
+    # survival inspection that only ran when no card path was due.
+    cur = mem['battle']
+    assert cur['card_flow']['card'] == 'エンジェリン'
+    assert cur['tactics_done'] == [cur['card_flow']['tactic_id']]
     # The real menu still owns the choice: with a きりふだ row present the
-    # survival route checks cards before the egg, exactly as in a crisis.
+    # card route checks cards before the egg, exactly as in a crisis.
     assert p.battle_menu_step(menu(('たまごをつかう', 'きりふだ', 'たいきゃく'), selected=0), mem) == [p.pad('down')]
 
 

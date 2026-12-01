@@ -157,16 +157,23 @@ def _bound(monkeypatch, cards):
                         lambda _order, _mem: {'general': 'トレビス', 'cards': list(cards)})
 
 
-def test_a_carried_card_charted_for_another_enemy_opens_under_the_race(monkeypatch):
+def test_a_carried_card_charted_for_another_enemy_opens_proactively(monkeypatch):
+    # docich#5998/#5987: a confirmed carried card opens at the fight start
+    # even when its charted tactic names another enemy — waiting for the
+    # race/劣勢 left it unused until defeat.
     _bound(monkeypatch, ['クースカン'])
     mem = memory()
     other_enemy = [{'enemy': 'ミント', 'card': 'クースカン', 'step': 'S1',
                     'when_hp_at_most': 5, 'tactic_id': 'x', 'note': 'x'}]
-    assert flow._carried_opening_tactics(mem, mem['battle'], other_enemy) == []
+    opening = flow._carried_opening_tactics(mem, mem['battle'], other_enemy)
+    assert [t['card'] for t in opening] == ['クースカン']
+    assert opening[0]['open'] is True and 'egg_race' not in opening[0]
     forced = flow._carried_opening_tactics(mem, mem['battle'], other_enemy, pressure=True)
     assert [t['card'] for t in forced] == ['クースカン']
     assert forced[0]['egg_race'] is True and forced[0]['open'] is True
 
+    # A card charted for THIS enemy keeps its charted timing (after_clash /
+    # when_hp_at_most); the opening tactic must not preempt it.
     same_enemy = [{**other_enemy[0], 'enemy': 'アルファルファ'}]
     assert flow._carried_opening_tactics(
         mem, mem['battle'], same_enemy, pressure=True) == []
