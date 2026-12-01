@@ -442,6 +442,9 @@ def test_auto_restore_detail_and_released_settles_are_fixed_enums(tmp_path):
                          "attempts": 1, "next_attempt_at": 120,
                          "last_status": "noop",
                          "last_detail": "restore-failure-unproven"},
+        "auto_restore_skip": {"request_id": "DO-NOT-PUBLISH", "corner": "nethack",
+                              "reason": "plane_phase_parked",
+                              "plane_phase": "failed", "at": 115},
         "released_settle_outcomes": {
             "nethack": {"request_id": "DO-NOT-PUBLISH", "at": 110,
                         "outcome": "deferred"},
@@ -453,6 +456,8 @@ def test_auto_restore_detail_and_released_settles_are_fixed_enums(tmp_path):
     module._collect_corner_files(tmp_path, output, 100)
     rotation = output["corner_rotation"]
     assert rotation["auto_restore_detail"] == "restore-failure-unproven"
+    assert rotation["auto_restore_skip_reason"] == "plane_phase_parked"
+    assert rotation["auto_restore_skip_at"] == 115
     assert rotation["released_settles"] == {
         "nethack": "deferred", "ninvaders": "unknown"}
     rendered = json.dumps(output, ensure_ascii=False)
@@ -4080,6 +4085,8 @@ def test_rotation_error_kind_taxonomy_matches_the_durable_ledger():
     assert module.ROTATION_ERROR_KINDS == corner_rotation.ERROR_KINDS
     assert module.ROTATION_FAILED_CORNER_REASONS == corner_rotation.FAILED_CORNER_REASONS
     assert module.ROTATION_AUTO_RESTORE_STATUSES == corner_rotation.AUTO_RESTORE_STATUSES
+    assert (module.ROTATION_AUTO_RESTORE_SKIP_REASONS
+            == corner_rotation.AUTO_RESTORE_SKIP_REASONS)
     assert (module.ROTATION_AUTO_RESTORE_ATTEMPT_LIMIT
             == corner_rotation.AUTO_RESTORE_ATTEMPT_LIMIT)
 

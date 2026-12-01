@@ -582,5 +582,226 @@ class TestNethackReleasedFinishSettle(NethackReleasedSettleTestBase):
         self.assertIn("sentinel-begin-reached", str(caught.exception))
 
 
+# The durable ``nethack_corner.json`` shape observed in production on
+# 2026-11-26 (issue #6029), captured while the owner was still ``failed``:
+# the run had reached its terminal screen, the nethack->sorengame restore
+# switch (``switch_request_id``) never reached a terminal receipt, the
+# bounded auto-restore replay answered ``noop``/``restore-failure-unproven``
+# three times and the rotation released the slot ``released-unverified``.
+# ``status``/``end_reason``/``last_error*`` are the pre-retirement values;
+# every other field is the production record verbatim.
+NETHACK_1126_DURABLE_STATE = {
+    "announced": True,
+    "completed_at": "2026-11-26T23:38:56.780090+09:00",
+    "corner_context": {
+        "authorized_mode": "off",
+        "corner_id": "e55d9bb4-4e33-4bb0-90a8-5a28a53b578f",
+        "origin": "rotation",
+        "schema_version": 1,
+        "session_id": "3370db4f-b3a6-446e-ae69-71ba2b883f41",
+        "start_request_id": "e9b66900-e163-502f-8098-9bc57c394961",
+    },
+    "date": "2026-11-26",
+    "ends_at": "2026-11-26T23:47:23.296977+09:00",
+    "expedition": 17,
+    "finish_reason": "terminal",
+    "game": "nethack",
+    "last_error": ("nethack->sorengame switch に失敗しました: "
+                   "canonical stateの復旧が必要です"),
+    "last_error_code": "recovery_required",
+    "previous_game": "sorengame",
+    "rotation_origin": "rotation",
+    "rotation_request_id": "e9b66900-e163-502f-8098-9bc57c394961",
+    "rotation_runtime_id": "g1352-6c4c362f",
+    "run_death_reason": "killed by a little dog called Slinky",
+    "run_dump_file": "nethack.docich.20261123104622.log",
+    "run_id": "37f08c14-e047-48d3-9e23-d85ca78bf428",
+    "run_max_depth": 1,
+    "run_score": 16,
+    "run_status": "dead",
+    "run_turns": 1505,
+    "schema_version": 1,
+    "screen_readable": True,
+    "screen_unchanged_seconds": 0.0,
+    "started_at": "2026-11-26T23:27:23.296977+09:00",
+    "status": "failed",
+    "switch_request_id": "fa6c9026-582a-4c75-936c-949502a703d8",
+    "target_matches": 3,
+    "terminal_observed_at": "2026-11-26T23:38:56.780090+09:00",
+}
+
+
+class RestoreResumeCoordinator(FakeCoordinator):
+    """Request-aware double that converges the recorded restore request.
+
+    Mirrors what the real coordinator does on an exact-request resend: the
+    orphaned non-terminal receipt is finished terminally and the plane is
+    left clean, so the next settle tick can retire the owner. The receipt
+    alone is not enough: the real coordinator's state machine also drives
+    the canonical plane back to a stable phase (the settle gate requires
+    phase in {"idle", "ready"} with no in-flight switch elements), so the
+    double completes that transition too. Without it the settle would keep
+    deferring on the orphaned "validating" plane the accepted request left
+    behind -- a double gap, not a production-code gap: in production the
+    resend runs through the real coordinator, which owns the plane.
+    """
+
+    def __init__(self, current, mgr):
+        super().__init__(current)
+        self.mgr = mgr
+
+    def switch(self, game, *, request_id=None, timeout_s=None,
+               allow_boundary_timeout_extension=True, payload=None):
+        self.calls.append(("switch", game, request_id))
+        if request_id is not None:
+            receipt = self.mgr.store.receipts.load(request_id)
+            if (isinstance(receipt, dict)
+                    and receipt.get("status") not in {"succeeded", "failed",
+                                                      "rolled_back"}):
+                result = {
+                    "request_id": request_id, "operation": "switch",
+                    "status": "failed", "from_game": "nethack",
+                    "to_game": "sorengame",
+                    "generation": receipt.get("generation"),
+                    "error_code": "rollback_failed",
+                }
+                self.mgr.store.finish_request(request_id, "failed", result)
+                # Complete the canonical transition the real coordinator
+                # performs on the replayed request: stable phase, no
+                # in-flight switch elements left.
+                canonical, _missing = self.mgr.store.canonical.load()
+                canonical.update(phase="ready", operation=None,
+                                 request_id=None, deadline_at=None,
+                                 candidate=None, previous=None, retiring=[])
+                self.mgr.store.canonical.save(canonical)
+        self.current[0] = game
+        return _succeeded()
+
+
+class TestNethackReleasedFinishResume6029(NethackReleasedSettleTestBase):
+    """#6029: the released post-finish owner gets a driver for its recorded
+    restore request instead of deferring until an unrelated event lands."""
+
+    def _setup_1126_shape(self):
+        """Load the 2026-11-26 durable shape with an orphaned restore request.
+
+        The restore switch ``fa6c9026`` was accepted but its driver exited
+        with the failed finish, so the receipt stayed non-terminal while the
+        canonical plane is already clean -- exactly the state that deferred
+        ``_terminalize_released_finish_failure`` on production.
+        """
+        import shutil
+        shutil.rmtree(self.g.state_dir, ignore_errors=True)
+        mgr, coordinator = self.manager(["nethack"])
+        state = dict(NETHACK_1126_DURABLE_STATE)
+        mgr._write_state(state)
+        canonical = mgr.store.initialize()
+        canonical.update(phase="ready", next_generation=1353,
+                         operation=None, request_id=None, deadline_at=None,
+                         active=self._runtime("nethack", 1352),
+                         candidate=None, previous=None, retiring=[],
+                         last_result=None)
+        mgr.store.canonical.save(canonical)
+        # The recorded restore request: admitted, never terminalized.
+        accepted = mgr.store.accept_request(
+            state["switch_request_id"], "switch", "sorengame")
+        self.assertNotIn(accepted.status, {"succeeded", "failed", "rolled_back"})
+        self._released_ledger(mgr, state["rotation_request_id"])
+        return mgr, coordinator, state
+
+    def test_deferred_settle_then_resume_retires_the_1126_owner(self):
+        mgr, coordinator, state = self._setup_1126_shape()
+        request_id = state["rotation_request_id"]
+        restore_request = state["switch_request_id"]
+
+        # The post-finish engine accepts the durable shape but correctly
+        # defers while the recorded restore request is still non-terminal.
+        self.assertIs(
+            mgr.settle_released_failure(request_id, corner_id="nethack"), None)
+        pinned = mgr._read_state()
+        self.assertEqual(pinned["status"], "failed")
+        self.assertEqual(
+            pinned["released_settle_pending"]["request_id"], request_id)
+
+        # The missing driver resends the exact recorded request; the
+        # coordinator contract converges it to a terminal receipt.
+        resume = RestoreResumeCoordinator(["nethack"], mgr)
+        mgr.coordinator = resume
+        driven = mgr.resume_released_restore_request()
+        self.assertIsNotNone(driven)
+        self.assertEqual(
+            resume.calls, [("switch", "sorengame", restore_request)])
+
+        record = mgr._read_state()["released_restore_resume"]
+        self.assertEqual(record["request_id"], restore_request)
+        self.assertEqual(record["attempts"], 1)
+        self.assertEqual(record["last_status"], "succeeded")
+
+        # With the request terminal, the same settle now retires the owner.
+        self.assertIs(
+            mgr.settle_released_failure(request_id, corner_id="nethack"), True)
+        retired = mgr._read_state()
+        self.assertEqual(retired["status"], "interrupted")
+        self.assertEqual(
+            retired["end_reason"], "released-failure-after-corner-finished")
+        self.assertEqual(retired["finish_reason"], "terminal")
+        self.assertEqual(retired["run_status"], "dead")
+        self.assertEqual(retired["completed_at"],
+                         "2026-11-26T23:38:56.780090+09:00")
+        self.assertNotIn("released_settle_pending", retired)
+
+    def test_resume_skips_a_terminal_restore_request(self):
+        mgr, _coordinator, state = self._setup_1126_shape()
+        restore_request = state["switch_request_id"]
+        receipt = mgr.store.receipts.load(restore_request)
+        result = {
+            "request_id": restore_request, "operation": "switch",
+            "status": "failed", "from_game": "nethack", "to_game": "sorengame",
+            "generation": receipt.get("generation"),
+            "error_code": "rollback_failed",
+        }
+        mgr.store.finish_request(restore_request, "failed", result)
+        resume = RestoreResumeCoordinator(["nethack"], mgr)
+        mgr.coordinator = resume
+
+        self.assertIsNone(mgr.resume_released_restore_request())
+        self.assertEqual(resume.calls, [])
+        self.assertNotIn("released_restore_resume", mgr._read_state())
+
+    def test_resume_refuses_the_prelaunch_shape(self):
+        # switch_request_id == rotation_request_id is a start failure: the
+        # resume driver must never touch it (#2352 boundary).
+        mgr, coordinator, state = self._setup_1126_shape()
+        current = mgr._read_state()
+        current["switch_request_id"] = current["rotation_request_id"]
+        mgr._write_state(current)
+        resume = RestoreResumeCoordinator(["nethack"], mgr)
+        mgr.coordinator = resume
+
+        self.assertIsNone(mgr.resume_released_restore_request())
+        self.assertEqual(resume.calls, [])
+        self.assertNotIn("released_restore_resume", mgr._read_state())
+
+    def test_resume_budget_is_durable_and_bounded(self):
+        mgr, coordinator, state = self._setup_1126_shape()
+        restore_request = state["switch_request_id"]
+        resume = RestoreResumeCoordinator(["nethack"], mgr)
+        mgr.coordinator = resume
+
+        mgr.resume_released_restore_request()
+        # The backoff window is durable: an immediate second call does not
+        # spend another attempt.
+        self.assertIsNone(mgr.resume_released_restore_request())
+        self.assertEqual(len(resume.calls), 1)
+
+        # Force the budget to the cap; the driver stops for good.
+        current = mgr._read_state()
+        current["released_restore_resume"]["attempts"] = 3
+        current["released_restore_resume"]["next_attempt_at"] = 0.0
+        mgr._write_state(current)
+        self.assertIsNone(mgr.resume_released_restore_request())
+        self.assertEqual(len(resume.calls), 1)
+
+
 if __name__ == "__main__":
     unittest.main()

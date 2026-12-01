@@ -255,6 +255,21 @@ class GameCornerAdapter:
             return None
         return runner()
 
+    def resume_released_restore_request(self):
+        """Drive the recorded post-finish restore request to terminal (#6029).
+
+        Only retro-family managers own a ``switch_request_id`` restore
+        request; anything else has no hook and the rotation simply skips it.
+        """
+
+        resume = getattr(self.manager, "resume_released_restore_request", None)
+        if not callable(resume):
+            return None
+        try:
+            return resume()
+        except Exception:
+            return None
+
     def improvement_paths(self):
         root = Path(self.g.state_dir)
         return (root / "locks" / f"corner-improve-{self.corner.game}.lock",
