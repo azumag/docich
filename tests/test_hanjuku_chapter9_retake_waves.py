@@ -14,6 +14,7 @@ from docich import hanjuku_chart as chart
 from docich.hanjuku import orchestrator  # noqa: F401
 from docich.hanjuku.strategy import corridor
 from docich.hanjuku.strategy import orders as O
+from docich.hanjuku.state.regions import world as _world
 
 ROAD = chart.corridor(9)
 FRONT, NEXT = ROAD[1], ROAD[2]
@@ -68,11 +69,24 @@ def test_the_wave_cap_still_holds_further_retakes():
     assert _reserved(_mem(marching=corridor.SQUAD), corridor=False) is True
 
 
-def test_other_chapters_keep_one_retake_at_a_time():
+def test_other_chapters_wave_up_to_the_concurrent_limit():
+    # Owner 2026-11-28: outside chapter 9 a retake target takes up to
+    # RETAKE_WAVE_CONCURRENT_LIMIT sorties at once; the next one is held.
     mem = _mem(chapter=8)
     mem['captured'] = ['しらかわ']
     mem['lost'] = ['ながはま']
     mem['sorties']['I:r0'].update(source='しらかわ', target='ながはま')
+    extra = {f'I:r{i}': {'general': f'G{i}', 'source': 'しらかわ',
+                        'target': 'ながはま', 'purpose': 'retake',
+                        'status': 'en_route', 'tick': 1000 + i}
+             for i in (1, 2)}
     order = {**_order(corridor=False), 'source': 'しらかわ', 'target': 'ながはま'}
     with chart.map_context(mem):
+        sorties = _world(mem)['sorties']
+        # 1 and 2 in flight: the next wave still passes the gate.
+        assert O._retake_reserved(order, mem) is False
+        sorties.update({k: v for k, v in extra.items() if k == 'I:r1'})
+        assert O._retake_reserved(order, mem) is False
+        # At the cap the following retake is held until an arrival.
+        sorties.update(extra)
         assert O._retake_reserved(order, mem) is True

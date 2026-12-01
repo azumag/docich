@@ -175,13 +175,20 @@ def test_off_chart_uses_measured_idle_generals_not_the_marching_chart_general():
     candidates = policy.interim_candidates(mem)
     first = candidates['retake_1']
     assert first['source'] == 'カストーラ' and first['general'] != 'どうし'
-    # Recent expeditions reserve their targets, instead of being offered last.
+    # Recent expeditions reserve their targets only at the wave cap
+    # (owner 2026-11-28): one in flight still offers the next wave.
     mem['tick'] = 10
     for sortie in _sorties(mem).values():
         sortie['tick'] = 5
     targets = {c['target'] for c in policy.interim_candidates(mem).values()}
     assert 'ジョンリギ' in targets
-    assert not {'ゴーメン', 'スペンソニア'} & targets
+    assert 'ゴーメン' in targets      # one in flight still offers the next wave
+    # At RETAKE_WAVE_CONCURRENT_LIMIT in flight the target is held again.
+    for i in range(2):
+        _world(mem)['sorties'][f'1-A2w{i}'] = {'general': f'W{i}', 'target': 'ゴーメン',
+                                               'status': 'en_route', 'tick': 5}
+    targets = {c['target'] for c in policy.interim_candidates(mem).values()}
+    assert 'ゴーメン' not in targets
 
 
 def test_interim_without_garrison_reading_keeps_the_source_but_probes_the_actor():
