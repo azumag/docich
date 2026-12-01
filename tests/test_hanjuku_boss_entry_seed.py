@@ -113,7 +113,9 @@ def test_mismatched_complete_panel_closes_the_seed_instead_of_absorbing_it():
     assert 'battle' not in mem
     assert mem['battle_seen'] == ['ゴブリン', 'ヘラ']
     assert mem['_records'][-1]['decision'] == 'boss_battle_seed_closed'
-    assert policy.battle_step(panel, mem) == []
+    # ヘラ enters worn (30/59 max): the carry-over wear clause opens the
+    # survival menu before melee instead of idling on the fresh panel.
+    assert policy.battle_step(panel, mem) == [policy.pad('b')]
     cur = mem['battle']
     assert cur['enemy'] == 'ゴブリン' and cur['ally'] == 'ヘラ'
     assert 'panel' not in cur

@@ -1816,6 +1816,47 @@ def _unarmed_clash_risk(cur):
     return triggers.has_egg is True and triggers.clash_position is True
 
 
+def _carryover_wear(cur):
+    """HP already worn against max HP when this battle began.
+
+    前の戦闘の消耗で最大HPの7割以下（特に5割以下）のまま開戦した将軍は、
+    ``start_ally_hp`` 基準の減少率では救済が遅れる。現在HPが最大HP比で
+    消耗していれば、開始HPからの追加減少を待たずに資源確認へ進める。
+    7割帯は _behind または同格以下の戦力差を要求し、完全な有利側では
+    開かない。
+    """
+    hp = cur.get('ally_hp')
+    _, ally_max, _ = _egg_max_hp(cur)
+    if (type(hp) is not int or hp <= 0
+            or type(ally_max) is not int or ally_max <= 0):
+        return False
+    if hp * 10 <= ally_max * 5:
+        return True
+    if hp * 10 <= ally_max * OPENING_RESOURCE_MENU_MAX_HP_TENTHS:
+        if _behind(cur):
+            return True
+        balance = _melee_balance(cur)
+        ours, theirs = (balance['ally_melee_score'],
+                        balance['enemy_melee_score'])
+        return ours is not None and theirs is not None and ours <= theirs
+    return False
+
+
+def _worn_resource_possible(cur):
+    """Cur-level evidence this general might still hold a usable resource.
+
+    ``_survival_needed`` は mem を受け取らないため、卵台帳や確定携行キットは
+    見えない。cur に残る観測フラグと計画札だけで「卵ゼロ確定かつ札なし」
+    を除外し、それ以外の消耗将軍は実メニューでの確認対象に残す。
+    """
+    if cur.get('planned_cards'):
+        return True
+    if (cur.get('own_egg_positive_observed') or cur.get('egg_white_seen')
+            or cur.get('egg_available_unused')):
+        return True
+    return cur.get('own_egg_zero_observed') is not True
+
+
 def _survival_needed(cur):
     hp, enemy, start = (cur.get(k) for k in ('ally_hp', 'enemy_hp', 'start_ally_hp'))
     if any(type(n) is not int or n <= 0 for n in (hp, enemy)):
@@ -1865,6 +1906,8 @@ def _survival_needed(cur):
     threat = (_summon_enemy_hp(cur) or enemy) if _summon_class_enemy(cur) else enemy
     needed = (hp <= GENERAL_CRITICAL_RETREAT_HP or (hp < enemy and hp * 5 <= start * 2)
               or hp * 10 <= threat * BEHIND_EGG_RATIO_TENTHS or behind_start
+              or (_carryover_wear(cur) and _worn_resource_possible(cur)
+                  and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur))
               or cur.get('card_damage_rescue_needed') is True
               or _unarmed_clash_risk(cur) or _unarmed_wall_risk(cur)
               or (not cur.get('planned_cards') and _combat_behind(cur)))
@@ -1892,8 +1935,12 @@ def _early_resource_rescue_needed(mem, cur):
         return False
     hp, start, enemy = (cur.get(k) for k in ('ally_hp', 'start_ally_hp', 'enemy_hp'))
     if (type(hp) is not int or type(start) is not int or type(enemy) is not int
-            or start <= 0 or enemy <= 0 or hp <= RETREAT_RESOURCE_FLOOR_HP
-            or hp * 10 > start * EARLY_RESOURCE_RESCUE_REMAINING_TENTHS):
+            or start <= 0 or enemy <= 0 or hp <= RETREAT_RESOURCE_FLOOR_HP):
+        return False
+    # 開戦時点で既に最大HP比で消耗している将軍は、開始HPからの追加減少を
+    # 待たずに対象にする（前戦の消耗持ち越し）。
+    if (hp * 10 > start * EARLY_RESOURCE_RESCUE_REMAINING_TENTHS
+            and not _carryover_wear(cur)):
         return False
     if (cur.get('event_duel') or cur.get('egg_battle') or mem.get('egg_battle')
             or cur.get('card_summon_observed') or cur.get('planned_cards')
@@ -1952,6 +1999,19 @@ OPENING_RESOURCE_MENU_MAX_HP_TENTHS = 7
 OPENING_RESOURCE_MENU_LIMIT = 2
 
 
+def _opening_cards_held(mem, cur):
+    """Planned or confirmed carried cards usable in this battle.
+
+    judgment 層では flows の ``_remaining_carried_cards`` を import できない
+    ため、確定携行キット (``_confirmed_carried_kit`` / ``_carried_kit``) を
+    使う。開幕メニューは消費前なので未使用残数との差はない。最終的な使用
+    可否は実メニュー側が判断する。
+    """
+    if cur.get('planned_cards'):
+        return True
+    return bool(_confirmed_carried_kit(mem, cur) or _carried_kit(mem, cur))
+
+
 def _opening_resource_menu(mem, cur):
     """Opening menu window for a wounded holder of eggs or cards (#5959).
 
@@ -1979,10 +2039,11 @@ def _opening_resource_menu(mem, cur):
                                            ('ally_hp', 'enemy_hp',
                                             'start_enemy_hp', 'start_ally_hp'))
     if not (type(hp) is int and hp > 0 and type(enemy_hp) is int and enemy_hp > 0
-            and type(enemy_start) is int and enemy_hp == enemy_start
-            and type(ally_start) is int and hp == ally_start):
-        # The opening ends once either side's HP moves: our damage shows on
-        # the enemy, or the enemy's first hit lands on us.
+            and type(enemy_start) is int and enemy_hp == enemy_start):
+        # The opening ends once our damage shows on the enemy. Our own HP may
+        # already sit below its start value from carry-over wear or the
+        # enemy's first hit; the max-HP wear check below and the bounded
+        # open limit still gate the retries.
         return None
     _, ally_max, _ = _egg_max_hp(cur)
     if not (type(ally_max) is int and ally_max > 0
@@ -1997,14 +2058,22 @@ def _opening_resource_menu(mem, cur):
         if ((type(opens) is int and opens >= 12)
                 or (type(pending) is int and pending >= 3)):
             return None  # the shared menu-open budget is already spent
-    if _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur):
+    ally_name = 'しゅじんこう' if cur.get('ally') == NAME else cur.get('ally')
+    egg_meta = GENERAL_EGGS.get(ally_name)
+    # 台帳未読（egg_uses None / egg_recheck 中）でも、卵ゼロ確定でも初期卵なし
+    # 確定でもない限り実メニューで使用可否を確認する。初期卵なしメタが
+    # あっても名前付きの正数観測（いっぱつエッグ等）があれば対象に残す。
+    egg_unconfirmed = not (_own_egg_empty(mem, cur)
+                           or (egg_meta is not None and egg_meta[0] is False
+                               and cur.get('own_egg_positive_observed') is not True))
+    if egg_unconfirmed:
         held = 'egg'
-    elif cur.get('planned_cards'):
+    elif _card_usable_here(cur) and _opening_cards_held(mem, cur):
         held = 'cards'
     else:
         return None
     return {'held': held, 'ally_hp': hp, 'enemy_hp': enemy_hp,
-            'ally_max_hp': ally_max, 'start_ally_hp': cur.get('start_ally_hp'),
+            'ally_max_hp': ally_max, 'start_ally_hp': ally_start,
             'start_enemy_hp': enemy_start,
             'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally'))
             if isinstance(mem.get('egg_uses'), dict) else None}

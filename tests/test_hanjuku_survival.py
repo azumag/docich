@@ -148,7 +148,7 @@ def test_greyed_egg_and_unsafe_cards_are_not_selected():
     assert p.battle_step(battle(mem), mem)[0] == p.pad('a', 3)
 
 
-@pytest.mark.parametrize('hp,enemy,needed', [(36,50,True),(37,50,False),(13,10,False),
+@pytest.mark.parametrize('hp,enemy,needed', [(36,50,True),(37,50,True),(13,10,True),
                                          (12,10,True),(0,50,False),(30,0,False),
                                          (None,50,False),(90,90,False)])
 def test_thresholds(hp, enemy, needed):
