@@ -17156,9 +17156,13 @@ _SECTION_BYTES_TOP_N = 5
 # values that are already implied by absence (null/empty/default-zero fields),
 # duplicate corner evidence and the oldest host samples before any incident
 # section reaches the hard-ceiling drop cascade.
+# Tightened 2026-12-01 (#5754 follow-up): the array caps below and in
+# _compact_hanjuku_headroom (orders/retries/sorties 4, recent_decisions 2)
+# were lowered so the trim pass engages before the hard-ceiling band and a
+# hot run lands near 60% instead of ~81%.
 HEADROOM_COMPACT_BYTES = 43 * 1024
-HEADROOM_HOST_SAMPLES = 5
-SYS_TMP_EXTENSION_KEEP = 6
+HEADROOM_HOST_SAMPLES = 3
+SYS_TMP_EXTENSION_KEEP = 4
 _STORAGE_ZERO_DEFAULT_KEYS = frozenset({
     "allocated_bytes", "count", "hardlink_duplicates", "present_count",
     "symlink_entries",
@@ -17265,27 +17269,27 @@ def _compact_hanjuku_headroom(section, *, trim_arrays=True):
         policy = section.get("policy")
         if isinstance(policy, dict):
             rows = policy.get("recent_decisions")
-            if isinstance(rows, list) and len(rows) > 3:
-                policy["recent_decisions"] = rows[-3:]
+            if isinstance(rows, list) and len(rows) > 2:
+                policy["recent_decisions"] = rows[-2:]
             chapter = policy.get("chapter")
             boss_steps = ({f"{chapter}-B{index}" for index in range(1, 5)}
                           if type(chapter) is int else set())
             active = policy.get("active")
             orders = policy.get("orders")
-            if isinstance(orders, dict) and len(orders) > 6:
+            if isinstance(orders, dict) and len(orders) > 4:
                 keep = [step for step in orders
                         if step == active or step in boss_steps]
-                keep += [step for step in orders if step not in keep][:max(0, 6 - len(keep))]
-                policy["orders"] = {step: orders[step] for step in keep[:6]}
+                keep += [step for step in orders if step not in keep][:max(0, 4 - len(keep))]
+                policy["orders"] = {step: orders[step] for step in keep[:4]}
                 policy["orders_omitted"] = len(orders) - len(policy["orders"])
             retries = policy.get("retries")
-            if isinstance(retries, dict) and len(retries) > 6:
-                policy["retries"] = dict(list(retries.items())[:6])
-                policy["retries_omitted"] = len(retries) - 6
+            if isinstance(retries, dict) and len(retries) > 4:
+                policy["retries"] = dict(list(retries.items())[:4])
+                policy["retries_omitted"] = len(retries) - 4
             sorties = policy.get("sorties")
-            if isinstance(sorties, dict) and len(sorties) > 6:
-                policy["sorties"] = dict(list(sorties.items())[:6])
-                policy["sorties_omitted"] = len(sorties) - 6
+            if isinstance(sorties, dict) and len(sorties) > 4:
+                policy["sorties"] = dict(list(sorties.items())[:4])
+                policy["sorties_omitted"] = len(sorties) - 4
         worker = section.get("chart_worker")
         if isinstance(worker, dict):
             rows = worker.get("recent")
