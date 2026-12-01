@@ -2129,9 +2129,10 @@ def _preserve_diag_frames(runtime, incident_id, *, since=None, newest=True,
     if since is not None:
         floor = int(float(since) * 1000) - 2000
         names = [name for name in names if int(name[:13]) >= floor]
-    if now is not None and type(max_age_s) in (int, float) and max_age_s > 0:
-        # Frames older than the window belong to another episode, not this
-        # incident. Dropping them keeps the evidence honest (and empty when
+    if since is None and now is not None and type(max_age_s) in (int, float) and max_age_s > 0:
+        # Without a window start the newest frames the directory holds
+        # may belong to another episode entirely, so require them to be recent.
+        # Dropping the rest keeps the evidence honest (and empty when
         # there is nothing recent to show).
         newest_ms = int(float(now) * 1000) - int(max_age_s * 1000)
         names = [name for name in names if int(name[:13]) >= newest_ms]
