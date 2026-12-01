@@ -24,7 +24,9 @@ def test_visible_taunt_preserves_budget_then_opens_immediately(text):
     assert mem['_records'][-1]['decision'] == 'battle_command_open_requested'
     for _ in range(p.COMMAND_OPEN_BATTLE_WAITS):
         assert p.battle_step(s, mem) == [{'type': 'wait', 'ms': 50}]
-    assert p.battle_menu_step(menu(), mem) == [p.pad('down')]
+    # docich#5987: HP25 vs 敵HP50 は倒れかけ判定。実メニューの白い卵行が
+    # 見えている通常戦では、切り札確認より先に卵を選ぶ。
+    assert p.battle_menu_step(menu(), mem) == [p.pad('a')]
 
 
 def test_hotload_pending_is_not_retried_or_reset_during_taunt():

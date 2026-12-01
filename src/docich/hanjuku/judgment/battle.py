@@ -3658,15 +3658,23 @@ def _dying_with_egg(mem, battle):
     hp, enemy = battle.get('ally_hp'), battle.get('enemy_hp')
     if not (type(hp) is int and type(enemy) is int and hp > 0 and enemy > 0):
         return False
-    if hp * 10 > enemy * 5:  # ally at or above half the enemy's HP: not dying
+    dying = hp * 10 <= enemy * 5
+    if not dying:
+        # docich#5987: HP比が敵の半分を超えても、低HPで戦闘力負けの将軍は
+        # 1〜2撃で倒れる (ガルバンゾー30 vs キール65)。卵の変身だけが生存を
+        # 保つため、実メニューの白行が見えていれば卵を切り札より先に選ぶ。
+        balance = _melee_balance(battle)
+        ac, ec = balance.get('ally_combat'), balance.get('enemy_combat')
+        dying = (hp <= 35 and type(ac) is int and type(ec) is int
+                 and ac * 2 <= ec and hp < enemy)
+    if not dying:
         return False
     if _own_egg_positive(mem, battle) and not _own_egg_empty(mem, battle):
         return True
     # owner 2026-11-28: 卵の残数が未読でも、実メニューで「たまごをつかう」の白行を
-    # 観測していれば卵は撃てる。負けているボス戦で攻撃を続けて卵を使わずに落ちる
-    # 事例（第4話 7 vs 82 など）があるため、ボス戦に限って実測の白行を根拠に認める。
-    if not _boss_battle(battle):
-        return False
+    # 観測していれば卵は撃てる。負けている戦闘で攻撃を続けて卵を使わずに落ちる
+    # 事例があるため認める。ボス戦限定を外し通常戦でも同じ証拠を使う
+    # （呼び出し側の egg_ready が同じ画面の白行と卵残数を再確認する）。
     return bool(battle.get('own_egg_positive_observed') or battle.get('egg_white_seen')
                 or battle.get('egg_available_unused'))
 
