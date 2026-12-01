@@ -171,6 +171,10 @@ AUTO_RESTORE_DETAILS = frozenset({
     "restore終端とcleanupを確認してinterruptedとして確定しました",
     "期限切れ後もgame switchが処理中のため終端を待ちます",
 })
+# Fixed reasons a bounded restore replay was skipped without spending an
+# attempt (#6029, PR #6032). The durable ``auto_restore_skip`` record carries
+# the ``reason``; the diagnostics projection mirrors this set.
+AUTO_RESTORE_SKIP_REASONS = frozenset({"plane_phase_parked"})
 # Fixed outcomes of the released-owner settle the adapter answers each tick
 # (#2479): ``released-owner-unretired`` alone cannot tell a deferred
 # retirement (proved, retried next tick) apart from an owner no hook can
@@ -1342,6 +1346,26 @@ class CornerRotationManager:
                         busy = True
                     else:
                         outcome = self._settle_released_failure(adapter, request_id)
+                        if outcome is None:
+                            # Deferred retirement: the settle is waiting on
+                            # durable evidence nothing else drives anymore --
+                            # a parked canonical phase or the recorded
+                            # post-finish restore request whose original
+                            # driver already exited (#6029). Give each its own
+                            # bounded, durable recovery so the defer cannot
+                            # outlive the evidence it waits on. Both are
+                            # best-effort and never loosen the settle proofs.
+                            self._run_auto_plane_recovery(
+                                state,
+                                {"request_id": request_id, "corner": corner_id},
+                                adapter, now)
+                            resume = getattr(
+                                adapter, "resume_released_restore_request", None)
+                            if callable(resume):
+                                try:
+                                    resume()
+                                except Exception:
+                                    pass
                         self._record_released_settle_outcome(
                             state, corner_id, request_id, outcome, now)
                         if outcome is not True and corner_id in self.adapters:
