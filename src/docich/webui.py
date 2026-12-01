@@ -1837,7 +1837,7 @@ _ROTATION_ERROR_KIND_ENUM = frozenset({
     "execution-unverified", "invalid-state", "unexpected",
 })
 # Corner failures the scheduler no longer stops the rotation for (#2187).
-_ROTATION_FAILED_RESOLUTIONS = frozenset({"released-unverified", "recovery-required"})
+_ROTATION_FAILED_RESOLUTIONS = frozenset({"released", "released-unverified", "recovery-required"})
 _ROTATION_FAILED_REASONS = frozenset({
     "failed-corner-slot-released",
     "execution-or-state-unverified",

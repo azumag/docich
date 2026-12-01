@@ -105,7 +105,7 @@ RELEASED_CORNER_LIMIT = 32
 RELEASED_REASON = "failed-corner-slot-released"
 # Fixed resolutions for the `failed_corners` ledger rows; diagnostics projects
 # only these values (ops/vm_actions/collect_diagnostics.py).
-FAILED_CORNER_RESOLUTIONS = frozenset({"released-unverified", "recovery-required"})
+FAILED_CORNER_RESOLUTIONS = frozenset({"released", "released-unverified", "recovery-required"})
 FAILED_CORNER_REASONS = frozenset({
     RELEASED_REASON,
     "execution-or-state-unverified",
@@ -2314,11 +2314,20 @@ class CornerRotationManager:
         that the start did not run.
         """
 
-        self._record_failed_corner(state, reservation, resolution="released-unverified",
+        # docich#6029: ask the adapter to retire the released owner *before*
+        # the ledger row is written. The old order recorded
+        # ``released-unverified`` and only then settled, so a settle that
+        # succeeded in the same tick still left the audit claiming the release
+        # was unproven (11-26: nethack_corner.json ended ``interrupted`` with
+        # ``released-failure-after-corner-finished`` while the row said
+        # ``released-unverified``). ``released`` states exactly what the
+        # adapter proved; ``None``/``False`` keep the old wording.
+        settled = self._settle_released_failure(adapter, reservation.get("request_id"))
+        resolution = "released" if settled is True else "released-unverified"
+        self._record_failed_corner(state, reservation, resolution=resolution,
                                    error_kind=error_kind, now=now,
                                    reason_code="base-game-unrestored" if base_unrestored else None)
         self._mark_released_request(state, reservation["corner"], reservation.get("request_id"), now)
-        self._settle_released_failure(adapter, reservation.get("request_id"))
         # The registry is the only thing the shared program slot reads, and it
         # still names this corner's own state file. Leaving the row there makes
         # ``_owner_free`` observe the untouched ``failed`` record as BUSY and
