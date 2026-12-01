@@ -571,7 +571,7 @@ def command_open_pending_step(screen, mem):
     if not cur.get('command_open_pending'):
         return None
     if screen.kind in ('unknown', 'text'):
-        return _command_open_wait(mem, cur)
+        return _command_open_wait(mem, cur, screen.kind)
     if screen.kind not in ('battle', 'battle_menu_pending'):
         cur.pop('command_open_pending', None)
     # HP readings belong to battle_step. A measured clipped command belongs

@@ -184,6 +184,55 @@ def test_an_in_flight_sortie_attempt_keeps_the_floor_yield_open():
     assert state['stage'] == 'await_map'
 
 
+def test_an_active_sortie_walk_keeps_the_floor_yield_open():
+    """docich#6034: moving toward the castle is in-flight, not idle.
+
+    g1373-b4c4126f ch8 21-12..24-5: the scan reclaimed the map after three
+    yields while the sortie plan was still walking the cursor to the
+    castle, so ``order_launched`` stayed 0 for 12.5h. ``plan.active`` plus
+    live movement evidence must freeze the idle counter exactly like a
+    committed ``sortie_attempt`` does.
+    """
+    mem = memory(month_sorties={'scope': [1, '2-6'], 'launches': 0})
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    field = Screen([], None, '', kind='map')
+    # The scan hands the map to the sortie plan; the walk to the castle
+    # begins under the plan's active step with a fresh nav observation.
+    assert post.step(field, mem, None) is None
+    assert state['floor_idle_yields'] == 1
+    from docich.hanjuku.strategy import orders as _orders
+    _plan_region(mem)['active'] = _orders.next_order(mem)['step']
+    mem['nav_last'] = {'kind': 'map', 'tick': mem['tick']}
+    for i in range(post.SORTIE_FLOOR_IDLE_YIELDS + 3):
+        assert post.step(field, mem, None) is None, i
+        assert state['floor_idle_yields'] == 1, i
+    assert state['floor_yields'] == post.SORTIE_FLOOR_IDLE_YIELDS + 4
+    assert state['stage'] == 'await_map'
+
+
+def test_a_stale_active_step_still_reclaims_the_map():
+    """docich#6034: plan.active alone is not proof of motion.
+
+    A step whose cursor stopped moving produces no launches; once the nav
+    step goes stale the idle cap must still hand the map back to the scan
+    so recall/repair tasks can unblock the source (#5000 guard retained).
+    """
+    mem = memory(month_sorties={'scope': [1, '2-6'], 'launches': 0})
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    field = Screen([], None, '', kind='map')
+    from docich.hanjuku.strategy import orders as _orders
+    _plan_region(mem)['active'] = _orders.next_order(mem)['step']
+    mem['nav_last'] = {'kind': 'map', 'tick': mem['tick'] - 60}
+    for i in range(post.SORTIE_FLOOR_IDLE_YIELDS):
+        assert post.step(field, mem, None) is None, i
+    assert post.step(field, mem, None) == [pad('x')]
+    assert state['stage'] == 'open_menu'
+    assert any(r['decision'] == 'post_month_sortie_floor_reclaimed'
+               for r in mem['_records'])
+
+
 def test_task_stages_yield_the_map_to_a_startable_order():
     """docich#4888: the per-general task loop defers between tasks too.
 

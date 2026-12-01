@@ -1024,7 +1024,7 @@ def battle_step(screen: Screen, mem):
         return _one_hit_finish_step(mem, cur)
     if hold:
         return _hp1_hold_step(mem, cur)
-    opening_wait = _command_open_wait(mem, cur)
+    opening_wait = _command_open_wait(mem, cur, screen.kind)
     if opening_wait is not None:
         return opening_wait
     if _egg_rescue_pending(cur):
