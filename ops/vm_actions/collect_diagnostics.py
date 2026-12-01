@@ -5900,7 +5900,7 @@ ROTATION_EXCLUDED_LIMIT = 32
 # means the scheduler settled the failed corner and kept rotating; the other
 # value means the shared slot could not be proven free, so the fail-closed
 # latch stayed.
-ROTATION_FAILED_CORNER_RESOLUTIONS = frozenset({"released-unverified", "recovery-required"})
+ROTATION_FAILED_CORNER_RESOLUTIONS = frozenset({"released", "released-unverified", "recovery-required"})
 # Fixed reason codes of those rows, plus the bounded timer restore replay's
 # own statuses (#2187). Keep in sync with docich.corner_rotation.
 ROTATION_FAILED_CORNER_REASONS = frozenset({
