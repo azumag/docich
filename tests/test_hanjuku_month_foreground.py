@@ -280,7 +280,10 @@ def test_no_input_fallback_cannot_confirm_an_unread_monthly_selection():
              'no_input_frames': [frame.digest()]}
     actions, state = decide(frame, state)
     assert actions == [policy.pad('b')]
-    assert any(row['decision'] == 'no_input_fallback' for row in state['_records'])
+    # docich#6053/#6058: an unowned month_menu now leaves through the bounded
+    # month_menu_unowned_escape path instead of the generic no_input_fallback.
+    decisions = [row['decision'] for row in state['_records']]
+    assert 'no_input_fallback' in decisions or 'month_menu_unowned_escape' in decisions
     assert not state['policy'].get('month_exit')
     assert not _flow(state['policy']).get('month_sub')
     assert state['policy']['gold'] == 59
