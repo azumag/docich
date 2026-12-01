@@ -2049,7 +2049,22 @@ class CornerRotationManager:
         # recovery below owns the parked phase; the durable budget (attempt
         # count and backoff per request) is spent only once the replay can
         # actually land.
-        if self._plane_phase(adapter) in AUTO_PLANE_RECOVERY_PHASES:
+        plane_phase = self._plane_phase(adapter)
+        if plane_phase in AUTO_PLANE_RECOVERY_PHASES:
+            # docich#6029: this early return used to spend nothing and record
+            # nothing, so a stalled corner showed only repeated noops in the
+            # audit trail and the reason could not be reconstructed. Keep the
+            # skip (and the phase that caused it) in the request's durable
+            # record without touching the attempt budget.
+            # Kept out of ``auto_restore`` itself: that record owns the replay
+            # budget, and a parked plane must not burn or reset it (#2479).
+            state['auto_restore_skip'] = {
+                'request_id': pending.get('request_id'),
+                'corner': pending.get('corner'),
+                'reason': 'plane_phase_parked',
+                'plane_phase': (plane_phase if isinstance(plane_phase, str) else None),
+                'at': now,
+            }
             return None
         allowed, record = self._auto_restore_budget(state, pending, now)
         if not allowed:
