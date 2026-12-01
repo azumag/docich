@@ -1796,6 +1796,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v1671-cursor-diagonal-feedback",
                 "hanjuku-chart-v1680-stall-battle-counts",
                 "hanjuku-chart-v1690-castle-jump-unlisted",
+                "hanjuku-chart-v1695-diag-frame-staleness",
                 "hanjuku-chart-v1691-card-unclassified-bound",
                 "hanjuku-chart-v1692-sortie-walk-inflight",
                 "hanjuku-chart-v1693-order-blocker-record",
