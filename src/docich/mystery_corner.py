@@ -1019,8 +1019,9 @@ class MysteryCornerManager:
         self._write_view(state, case, session, phase="intro")
         from .mystery_narration import intro_text
 
-        facts = (f"舞台: {case.place}\n被害者: {case.victim}\n時刻: {case.time_label}\n"
-                 f"容疑者: {len(case.suspects)}人")
+        facts = (f"舞台: {case.theme_label}（{case.place}）\n被害者: {case.victim}\n"
+                 f"時刻: {case.time_label}\n容疑者: {len(case.suspects)}人\n"
+                 + "\n".join(case.intro))
         overlay = f"{case.headline()}（{case.time_label}）\n容疑者 {len(case.suspects)}人"
         self._speak(state, session, kind="intro", fallback=intro_text(case),
                     overlay=overlay, facts=facts)
@@ -1059,6 +1060,9 @@ class MysteryCornerManager:
             facts_lines.append(f"手がかり（{room.name}）: {clue.text if clue else 'なし'}")
         for index, suspect in enumerate(case.suspects):
             facts_lines.append(f"アリバイ（{suspect.name}）: {case.alibi_of(index)}")
+            sighting = case.sighting_of(index)
+            if sighting is not None:
+                facts_lines.append(f"目撃証言（{suspect.name}）: {sighting.text}")
         self._speak(state, session, kind="deduction",
                     fallback=deduction_summary_text(case),
                     overlay=overlay, facts="\n".join(facts_lines),
@@ -1114,9 +1118,15 @@ class MysteryCornerManager:
             if index not in session["revealed_suspects"]:
                 session["revealed_suspects"].append(index)
             alibi = case.alibi_of(index)
-            fallback = interrogate_text(suspect.name, alibi)
+            sighting = case.sighting_of(index)
+            fallback = interrogate_text(
+                suspect.name, alibi, relation=suspect.relation,
+                sighting=sighting.text if sighting is not None else None)
             overlay = f"尋問「{suspect.name}（{suspect.role}）」\n{alibi}"
-            facts = f"尋問した容疑者: {suspect.name}（{suspect.role}）\nアリバイ: {alibi}"
+            facts = (f"尋問した容疑者: {suspect.name}（{suspect.role}）\n"
+                     f"関係: {suspect.relation}\nアリバイ: {alibi}")
+            if sighting is not None:
+                facts += f"\n目撃証言: {sighting.text}"
         session["phase"] = phase
         poll_view = poll_view or {"question": question, "status": "solo"}
         self._write_view(state, case, session, phase=phase, poll=poll_view)
@@ -1476,7 +1486,6 @@ class MysteryCornerManager:
         motive_overlay = (
             f"動機：{case.motive}\n{case.motive_reason}。\n"
             f"証拠：{case.motive_room}で見つかった「{case.motive_evidence}」"
-            f"（{case.culprit.name}の名あり）"
         )
         reasoning_overlay = (
             "推理\n決定打：" + revealed["contradiction"] + "\n\n"
