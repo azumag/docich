@@ -2089,9 +2089,17 @@ class CornerRotationManager:
         """
 
         runner = getattr(adapter, "recover_failed_restore", None)
-        allowed, record = self._auto_restore_budget(state, pending, now)
+        # The budget record is created only when a replay actually runs
+        # (#2479 P2: a parked plane must leave no record behind). Skip
+        # reasons are noted only on a record this request already owns;
+        # a missing record stays missing on the skip paths.
+        existing = state.get("auto_restore")
+        record = (existing if isinstance(existing, dict)
+                  and existing.get("request_id") == pending.get("request_id")
+                  else None)
         if not callable(runner):
-            self._note_auto_restore_skip(record, "runner-unavailable", now)
+            if record is not None:
+                self._note_auto_restore_skip(record, "runner-unavailable", now)
             return None
         # A plane parked in a terminal phase makes every restore replay a
         # deterministic noop or queued answer: the replay never performs
@@ -2102,8 +2110,10 @@ class CornerRotationManager:
         # count and backoff per request) is spent only once the replay can
         # actually land.
         if self._plane_phase(adapter) in AUTO_PLANE_RECOVERY_PHASES:
-            self._note_auto_restore_skip(record, "plane-parked", now)
+            if record is not None:
+                self._note_auto_restore_skip(record, "plane-parked", now)
             return None
+        allowed, record = self._auto_restore_budget(state, pending, now)
         if not allowed:
             attempts = record.get("attempts")
             exhausted = (type(attempts) is int
