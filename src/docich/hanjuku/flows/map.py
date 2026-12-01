@@ -2927,6 +2927,12 @@ def map_step(screen: Screen, mem, frame):
         mem.setdefault('order_dispatch_since', int(mem.get('tick') or 0))
         if not _order_start_due(mem, order['step']):
             _tally(mem, 'map_hold_order_due')
+            # docich#6034: a proven-start backoff is a deliberate cooldown,
+            # not dispatch starvation — mark it so order_dispatch_starved
+            # neither records nor yields for the held order.
+            mem['order_dispatch_hold'] = {
+                'step': order['step'],
+                'until': int(mem.get('tick') or 0) + ORDER_START_BACKOFF}
             return []
         # Issue #3326 (34 stage 4): a same-signature retry inside
         # SORTIE_RETRY_DEFER_GAP of a cancel at the same (target, purpose)
@@ -2934,7 +2940,7 @@ def map_step(screen: Screen, mem, frame):
         # order pending — the pick re-runs each observation and passes
         # once the gap outgrows the band or the state signature changes —
         # instead of walking the same menus again with no new evidence.
-        from .house import _sortie_retry_hold, _sortie_state_sig
+        from .house import SORTIE_RETRY_DEFER_GAP, _sortie_retry_hold, _sortie_state_sig
         # Chapter 9's march orders are never deferred: each one sends whoever
         # the list cursor is on (owner 2026-11-11: 機械的に次の城にすべての将軍を).
         held = None if order.get('corridor') is True else _sortie_retry_hold(
@@ -2942,6 +2948,11 @@ def map_step(screen: Screen, mem, frame):
                 _sortie_state_sig(mem, _source(order, mem), _sortie_general(order, mem)))
         if held is not None:
             pending, first = held
+            # docich#6034: the retry band is likewise a deliberate cooldown —
+            # hold the starvation clock until the band outgrows the cancel.
+            mem['order_dispatch_hold'] = {
+                'step': order['step'],
+                'until': int(pending.get('tick') or 0) + SORTIE_RETRY_DEFER_GAP}
             if first:
                 # One record per pending cancel: the hold re-fires every
                 # observation in the band, so recording here unconditionally
