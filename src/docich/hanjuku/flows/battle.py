@@ -698,11 +698,13 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
     for slot, card in enumerate(carried):
         if card in reference.BOSS_ONLY_CARDS and not boss_entry:
             continue
-        # docich#5998/#5987: チャートが別敵向けに保持していても、実携行が
-        # 確認できた札は劣勢を待たず開幕に使う。チャート適用札との二重消費は
-        # 呼び出し側の consumed/done 判定が防ぐ。
+        # docich#5998/#5987: チャートがこの敵へ適用する札はチャートの
+        # 時期（after_clash/when_hp_at_most 等）が持ち主なので開幕札を
+        # 重ねない。対象外の敵向け・未指定の携行札だけを開幕に使う。
         applies = any(_tactic_enemy_ok(tactic, cur.get('enemy'), cur)
                       for tactic in existing if tactic.get('card') == card)
+        if applies:
+            continue
         if pressure and not applies:
             tactic = {'enemy': cur.get('enemy'), 'card': card, 'open': True,
                       'step': step, 'egg_race': True,

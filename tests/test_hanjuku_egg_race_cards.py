@@ -172,8 +172,8 @@ def test_a_carried_card_charted_for_another_enemy_opens_proactively(monkeypatch)
     assert [t['card'] for t in forced] == ['クースカン']
     assert forced[0]['egg_race'] is True and forced[0]['open'] is True
 
+    # A card charted for THIS enemy keeps its charted timing (after_clash /
+    # when_hp_at_most); the opening tactic must not preempt it.
     same_enemy = [{**other_enemy[0], 'enemy': 'アルファルファ'}]
-    covered = flow._carried_opening_tactics(
-        mem, mem['battle'], same_enemy, pressure=True)
-    assert [t['card'] for t in covered] == ['クースカン']
-    assert covered[0]['open'] is True and 'egg_race' not in covered[0]
+    assert flow._carried_opening_tactics(
+        mem, mem['battle'], same_enemy, pressure=True) == []
