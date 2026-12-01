@@ -166,7 +166,9 @@ def test_unreadable_cursor_and_missing_menu_are_bounded():
     mem = memory()
     for _ in range(3):
         assert p.battle_step(battle(mem), mem) == [p.pad('b')]
-        for _ in range(p.COMMAND_OPEN_WAITS):
+        # docich#6034: a fully readable battle panel verifiably has no menu
+        # open, so the swallowed-B hold is COMMAND_OPEN_BATTLE_WAITS long.
+        for _ in range(p.COMMAND_OPEN_BATTLE_WAITS):
             assert p.battle_step(battle(mem), mem) == [{'type': 'wait', 'ms': 50}]
     assert p.battle_step(battle(mem), mem)[0] == p.pad('a', 3)
     for _ in range(12):

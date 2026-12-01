@@ -6095,6 +6095,11 @@ def _battle_counts(rows, tally):
     pretending a count.
     """
     def _outcome(row):
+        # docich#6033: battle_result rows carry the verdict at top level;
+        # observed_metric.outcome only remains as a fallback for older rows.
+        value = row.get('outcome')
+        if isinstance(value, str):
+            return value
         metric = row.get('observed_metric')
         if isinstance(metric, dict):
             value = metric.get('outcome')
@@ -6119,20 +6124,25 @@ def _battle_counts(rows, tally):
 def _months_advanced(start, end):
     """How many month steps a stall window crossed (docich#5985).
 
-    Months look like <chapter>-<n>; only a readable same-chapter pair
-    counts, so an unknown or cross-chapter span reports None instead of
-    inventing progress.
+    Months are ``<year>-<n>`` and roll over at 12 (``21-12`` -> ``22-1``,
+    docich#6033), so the count is the absolute month difference. Only a
+    readable year-month pair counts; an unknown or backwards span reports
+    None instead of inventing progress.
     """
-    if not isinstance(start, str) or not isinstance(end, str):
-        return None
-    try:
-        start_chapter, start_month = start.rsplit(chr(45), 1)
-        end_chapter, end_month = end.rsplit(chr(45), 1)
-        if start_chapter != end_chapter:
+    def _total(month):
+        match = MONTH_RE.fullmatch(month) if isinstance(month, str) else None
+        if match is None:
             return None
-        moved = int(end_month) - int(start_month)
-    except (AttributeError, TypeError, ValueError):
+        year, number = int(match.group(1)), int(match.group(2))
+        if not 1 <= number <= 12:
+            return None
+        return year * 12 + number
+
+    start_total = _total(start)
+    end_total = _total(end)
+    if start_total is None or end_total is None:
         return None
+    moved = end_total - start_total
     return moved if moved >= 0 else None
 
 

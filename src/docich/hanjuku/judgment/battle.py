@@ -3058,6 +3058,13 @@ def _healthy_melee_advantage(cur):
 # of 81 openings failed and generals died with eggs and cards unused (g1075
 # ドンダム 28->2 HP, 2026-10-28).
 COMMAND_OPEN_WAITS = 4
+# docich#6034: on a fully readable battle panel the command menu is
+# verifiably closed, so a first B swallowed by the opening animation only
+# costs the enemy the first summon while the hold waits out the full
+# budget. Reobserve briefly, then let the flow resend B. The unknown/text/
+# pending kinds keep COMMAND_OPEN_WAITS because the menu may be sliding in
+# there and a second B would close it again.
+COMMAND_OPEN_BATTLE_WAITS = 2
 
 
 def _full_hp_melee_advantage(cur):
@@ -3085,7 +3092,7 @@ def _full_hp_melee_advantage(cur):
 # (aliases removed; callers use _full_hp_melee_advantage directly)
 
 
-def _command_open_wait(mem, cur):
+def _command_open_wait(mem, cur, screen_kind=None):
     pending = cur.get('command_open_pending')
     if not pending:
         return None
@@ -3107,7 +3114,7 @@ def _command_open_wait(mem, cur):
         cur.pop('command_open_pending', None)
         return None
     pending['waits'] = pending.get('waits', 0) + 1
-    limit = COMMAND_OPEN_WAITS
+    limit = COMMAND_OPEN_BATTLE_WAITS if screen_kind == 'battle' else COMMAND_OPEN_WAITS
     drop = cur.get('last_ally_hp_drop')
     if (_critical_survival_needed(cur)
             or (type(drop) is int and type(hp_now) is int

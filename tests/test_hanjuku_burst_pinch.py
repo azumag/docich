@@ -96,6 +96,31 @@ def test_command_open_wait_budget_shrinks_under_burst_danger():
     assert 'command_open_pending' not in cur
 
 
+def test_command_open_wait_on_a_full_battle_panel_resends_b_quickly():
+    """docich#6034: a readable battle panel means the menu is verifiably
+    closed, so a first B swallowed by the opening animation must not wait
+    out the full budget while the enemy takes the first summon."""
+    cur = {'ally': 'カシュー', 'enemy': 'チコリ', 'ally_hp': 20, 'enemy_hp': 25,
+           'command_open_pending': {'owner': 'survival', 'waits': 0, 'ally_hp': 20, 'enemy_hp': 25}}
+    mem = _wait_mem()
+    assert p._command_open_wait(mem, cur, 'battle') == [{'type': 'wait', 'ms': 50}]
+    assert p._command_open_wait(mem, cur, 'battle') == [{'type': 'wait', 'ms': 50}]
+    assert p._command_open_wait(mem, cur, 'battle') is None
+    assert 'command_open_pending' not in cur
+
+
+def test_command_open_wait_keeps_the_full_budget_while_the_menu_may_be_opening():
+    """docich#6034: unknown/text frames can be the command box sliding in;
+    a second B there would close it, so the full wait budget is retained."""
+    cur = {'ally': 'カシュー', 'enemy': 'チコリ', 'ally_hp': 20, 'enemy_hp': 25,
+           'command_open_pending': {'owner': 'survival', 'waits': 0, 'ally_hp': 20, 'enemy_hp': 25}}
+    mem = _wait_mem()
+    for _ in range(p.COMMAND_OPEN_WAITS):
+        assert p._command_open_wait(mem, cur, 'unknown') == [{'type': 'wait', 'ms': 50}]
+    assert p._command_open_wait(mem, cur, 'unknown') is None
+    assert 'command_open_pending' not in cur
+
+
 def test_human_menu_open_records_issue_hp():
     cur = {'ally': 'カシュー', 'enemy': 'チコリ', 'ally_hp': 20, 'enemy_hp': 25}
     mem = _wait_mem()

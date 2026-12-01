@@ -42,17 +42,22 @@ def test_other_kinds_do_not_gain_the_progress_lines():
     assert '窓の戦闘' not in body
 
 
-def test_months_advanced_counts_the_window_steps():
+def test_months_advanced_counts_year_month_steps_including_rollover():
     assert A._months_advanced('20-8', '20-12') == 4
     assert A._months_advanced('20-8', '20-8') == 0
+    # docich#6033: months are <year>-<n>; a December->January rollover and a
+    # multi-year span are ordinary month counts, not unknown spans.
+    assert A._months_advanced('21-12', '22-1') == 1
+    assert A._months_advanced('21-12', '24-5') == 29
+    assert A._months_advanced('20-8', '21-1') == 5
 
 
-def test_months_advanced_refuses_unknown_or_cross_chapter_spans():
+def test_months_advanced_refuses_unknown_or_backwards_spans():
     assert A._months_advanced(None, '20-12') is None
     assert A._months_advanced('20-8', None) is None
-    assert A._months_advanced('20-8', '21-1') is None
     assert A._months_advanced('20-12', '20-8') is None
     assert A._months_advanced('x', '20-12') is None
+    assert A._months_advanced('20-13', '20-14') is None
 
 
 def test_the_body_reports_the_month_count_when_known():
