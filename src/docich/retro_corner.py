@@ -82,6 +82,10 @@ RECOVER_RUNTIME_DEADLINE_S = 180.0
 # workflow の job timeout (10分) 内に step2/3 を残すため、自然restoreの
 # 600sより短くする。時間切れは rollback して failed のまま残り、再実行できる。
 RESTORE_RECOVERY_TIMEOUT_S = 420.0
+# released owner の記録済み restore request を終端へ運ぶ再送の上限 (#6029)。
+# auto_restore と同じ 3 回・5/15/45 分 backoff。request ごとに durable。
+RELEASED_RESTORE_RESUME_ATTEMPT_LIMIT = 3
+RELEASED_RESTORE_RESUME_BACKOFF_SECONDS = (300.0, 900.0, 2700.0)
 
 
 class RetroCornerError(RuntimeError):
@@ -1287,6 +1291,142 @@ class RetroCornerManager:
             game=target,
             previous_game=previous,
             detail="終了後に失敗したreleased ownerをinterruptedとして確定",
+        )
+
+    def resume_released_restore_request(self) -> CornerResult | None:
+        """Re-drive the recorded post-finish restore request to terminal (#6029).
+
+        A corner that finished its run and then failed its restore switch
+        keeps that restore request id in ``switch_request_id``. Once the
+        rotation has released the owner, ``_terminalize_released_finish_failure``
+        correctly refuses to retire while that request can still land -- but
+        the request's original driver is gone (``_finish_locked`` already
+        returned), the bounded restore replay only accepts *terminal*
+        originals (``restore-failure-unproven``), and the plane recovery only
+        runs while a reservation is still latched. An orphaned non-terminal
+        receipt or in-flight canonical element then defers the settle with no
+        owner left to finish it (2026-11-26 NetHack: ``auto_restore`` noop x3
+        -> ``restore-recovery-exhausted`` -> ``released-unverified``, the
+        owner stayed ``failed`` until an unrelated event terminalized the
+        request hours later).
+
+        This is the missing driver, not a looser proof: it resends the exact
+        recorded request (same id, operation, target and payload identity),
+        which the coordinator's receipt contract converges -- an accepted
+        replay is resolved through ``_recover_locked``, a queued head stays
+        queued for the FIFO watchdog, and a missing receipt performs the
+        restore the corner still owes the base game. Retirement itself still
+        requires the terminal receipt and clean canonical proofs inside
+        ``settle_released_failure``; this method never writes corner status.
+
+        The attempt budget is durable per recorded request (3 attempts,
+        5/15/45 minute backoff) so a permanently failing drive cannot loop
+        forever, and the last outcome is recorded in the state file so the
+        next recurrence is diagnosable without logs. The coordinator call
+        runs outside the corner lock; callers must not hold the store lock.
+        """
+
+        with self._locked():
+            state = self._read_state()
+            if state.get("status") != "failed":
+                return None
+            switch_id = state.get("switch_request_id")
+            owner = state.get("rotation_request_id")
+            if (not isinstance(switch_id, str) or not switch_id
+                    or switch_id == owner):
+                # The prelaunch shape keeps its own reviewed engines; only
+                # the post-finish restore request is resumed here.
+                return None
+            game = state.get("game")
+            previous = state.get("previous_game")
+            if (not isinstance(game, str) or not game
+                    or not isinstance(previous, str) or not previous
+                    or previous == game):
+                return None
+            record = state.get("released_restore_resume")
+            if (not isinstance(record, dict)
+                    or record.get("request_id") != switch_id):
+                record = {"request_id": switch_id,
+                          "attempts": 0,
+                          "next_attempt_at": 0.0,
+                          "last_status": None}
+                state["released_restore_resume"] = record
+            attempts = record.get("attempts")
+            if type(attempts) is not int or attempts < 0:
+                attempts = 0
+                record["attempts"] = 0
+            now = self._local_now().timestamp()
+            if attempts >= RELEASED_RESTORE_RESUME_ATTEMPT_LIMIT:
+                return None
+            next_at = record.get("next_attempt_at")
+            if (isinstance(next_at, (int, float))
+                    and not isinstance(next_at, bool) and now < next_at):
+                return None
+            try:
+                receipt = self.store.receipts.load(switch_id)
+            except (NameValidationError, StateCorruptError,
+                    TypeError, ValueError):
+                # An unreadable receipt cannot prove the request is dead or
+                # alive; the settle engine owns that refusal, so do not add
+                # a second driver on top of unproven evidence.
+                return None
+            if (isinstance(receipt, dict)
+                    and receipt.get("status") in TERMINAL_RECEIPT_STATUSES):
+                # Already terminal: whatever still defers the settle is
+                # canonical-side evidence with its own drivers (plane
+                # recovery, FIFO watchdog, retiring cleanup).
+                return None
+            expected_source = (
+                state.get("bot_identity") if is_hanjuku(game) else None
+            )
+            # Persist the budget before the coordinator call so a crash
+            # mid-drive cannot re-arm an uncounted attempt.
+            self._write_state(state)
+        try:
+            result = self._invoke_coordinator(
+                self.coordinator.switch, previous,
+                request_id=switch_id, expected_source=expected_source,
+                timeout_s=RESTORE_RECOVERY_TIMEOUT_S,
+            )
+        except Exception as exc:
+            result = CornerResult("failed", game=game, previous_game=previous,
+                                  detail=_safe_detail(exc))
+        status = getattr(result, "status", None)
+        if not isinstance(status, str) or not status:
+            status = "unknown"
+        error_code = getattr(result, "error_code", None)
+        backoff_index = min(attempts + 1,
+                            len(RELEASED_RESTORE_RESUME_BACKOFF_SECONDS)) - 1
+        try:
+            with self._locked():
+                latest = self._read_state()
+                resume_record = latest.get("released_restore_resume")
+                if (isinstance(resume_record, dict)
+                        and resume_record.get("request_id") == switch_id):
+                    resume_record.update(
+                        attempts=attempts + 1,
+                        last_status=status,
+                        last_error_code=(
+                            error_code if isinstance(error_code, str) else None
+                        ),
+                        next_attempt_at=(
+                            time.time()
+                            + RELEASED_RESTORE_RESUME_BACKOFF_SECONDS[
+                                backoff_index]
+                        ),
+                    )
+                    self._write_state(latest)
+        except (RetroCornerError, OSError):
+            pass
+        if status in {"queued", "in_progress", "busy"}:
+            status = "queued"
+        elif status not in {"succeeded", "failed"}:
+            status = "unknown"
+        return CornerResult(
+            status,
+            game=game,
+            previous_game=previous,
+            detail=getattr(result, "detail", None),
         )
 
     def settle_released_failure(self, request_id: str, *, corner_id: str) -> bool | None:

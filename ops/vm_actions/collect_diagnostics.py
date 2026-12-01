@@ -5943,6 +5943,12 @@ ROTATION_AUTO_RESTORE_DETAILS = frozenset({
     "restore終端とcleanupを確認してinterruptedとして確定しました",
     "期限切れ後もgame switchが処理中のため終端を待ちます",
 })
+# Fixed reasons the bounded restore replay did NOT run an attempt (#6029).
+# Keep in sync with docich.corner_rotation.AUTO_RESTORE_SKIP_REASONS.
+ROTATION_AUTO_RESTORE_SKIP_REASONS = frozenset({
+    "runner-unavailable", "plane-parked", "backoff-pending",
+    "attempts-exhausted",
+})
 # Fixed per-corner outcomes of the released-owner settle (#2479). Keep in
 # sync with docich.corner_rotation.RELEASED_SETTLE_OUTCOMES.
 ROTATION_RELEASED_SETTLE_OUTCOMES = frozenset({
@@ -9317,7 +9323,8 @@ def _rotation_auto_restore_projection(data):
     out = {"auto_restore_corner": None, "auto_restore_attempts": None,
            "auto_restore_attempt_limit": ROTATION_AUTO_RESTORE_ATTEMPT_LIMIT,
            "auto_restore_next_at": None, "auto_restore_status": None,
-           "auto_restore_detail": None}
+           "auto_restore_detail": None, "auto_restore_skip_reason": None,
+           "auto_restore_skip_at": None}
     if not isinstance(record, dict):
         return out
     out["auto_restore_corner"] = _bounded_str(record.get("corner"), 64)
@@ -9330,6 +9337,11 @@ def _rotation_auto_restore_projection(data):
     detail = record.get("last_detail")
     out["auto_restore_detail"] = (detail if detail in ROTATION_AUTO_RESTORE_DETAILS
                                   else ("unknown" if detail is not None else None))
+    skip = record.get("last_skip_reason")
+    out["auto_restore_skip_reason"] = (
+        skip if skip in ROTATION_AUTO_RESTORE_SKIP_REASONS
+        else ("unknown" if skip is not None else None))
+    out["auto_restore_skip_at"] = _bounded_time(record.get("last_skip_at"))
     return out
 
 

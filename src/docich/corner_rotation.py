@@ -171,6 +171,22 @@ AUTO_RESTORE_DETAILS = frozenset({
     "restore終端とcleanupを確認してinterruptedとして確定しました",
     "期限切れ後もgame switchが処理中のため終端を待ちます",
 })
+# Fixed reasons the bounded restore replay did NOT run an attempt (#6029).
+# Recorded as ``last_skip_reason``/``last_skip_at`` on the durable
+# ``auto_restore`` record so a recurrence is diagnosable from the state file
+# alone: ``last_status``/``last_detail`` only describe attempts that ran.
+AUTO_RESTORE_SKIP_REASONS = frozenset({
+    # The adapter exposes no reviewed restore replay for this manager.
+    "runner-unavailable",
+    # The shared plane is parked in a terminal phase; the plane recovery
+    # owns it and the replay would only burn this request's budget (#2479).
+    "plane-parked",
+    # The per-request backoff has not elapsed yet.
+    "backoff-pending",
+    # The per-request attempt cap is spent; ``exhausted_recorded`` carries
+    # the audit row.
+    "attempts-exhausted",
+})
 # Fixed outcomes of the released-owner settle the adapter answers each tick
 # (#2479): ``released-owner-unretired`` alone cannot tell a deferred
 # retirement (proved, retried next tick) apart from an owner no hook can
@@ -1342,6 +1358,26 @@ class CornerRotationManager:
                         busy = True
                     else:
                         outcome = self._settle_released_failure(adapter, request_id)
+                        if outcome is None:
+                            # Deferred retirement: the settle is waiting on
+                            # durable evidence nothing else drives anymore --
+                            # a parked canonical phase or the recorded
+                            # post-finish restore request whose original
+                            # driver already exited (#6029). Give each its own
+                            # bounded, durable recovery so the defer cannot
+                            # outlive the evidence it waits on. Both are
+                            # best-effort and never loosen the settle proofs.
+                            self._run_auto_plane_recovery(
+                                state,
+                                {"request_id": request_id, "corner": corner_id},
+                                adapter, now)
+                            resume = getattr(
+                                adapter, "resume_released_restore_request", None)
+                            if callable(resume):
+                                try:
+                                    resume()
+                                except Exception:
+                                    pass
                         self._record_released_settle_outcome(
                             state, corner_id, request_id, outcome, now)
                         if outcome is not True and corner_id in self.adapters:
@@ -2030,6 +2066,20 @@ class CornerRotationManager:
             return False, record
         return True, record
 
+    @staticmethod
+    def _note_auto_restore_skip(record, reason, now):
+        """Durably name why the replay did not run an attempt (#6029).
+
+        ``last_status``/``last_detail`` only describe attempts that ran, so
+        every early return used to leave the durable record looking like the
+        replay was never even considered. The skip reason is a fixed code
+        from ``AUTO_RESTORE_SKIP_REASONS``; anything else is ``unknown``.
+        """
+
+        record["last_skip_reason"] = (
+            reason if reason in AUTO_RESTORE_SKIP_REASONS else "unknown")
+        record["last_skip_at"] = now
+
     def _run_auto_restore_recovery(self, state, pending, adapter, now, *, manual=False):
         """Replay the reviewed restore recovery once, inside its own budget.
 
@@ -2039,7 +2089,9 @@ class CornerRotationManager:
         """
 
         runner = getattr(adapter, "recover_failed_restore", None)
+        allowed, record = self._auto_restore_budget(state, pending, now)
         if not callable(runner):
+            self._note_auto_restore_skip(record, "runner-unavailable", now)
             return None
         # A plane parked in a terminal phase makes every restore replay a
         # deterministic noop or queued answer: the replay never performs
@@ -2050,12 +2102,17 @@ class CornerRotationManager:
         # count and backoff per request) is spent only once the replay can
         # actually land.
         if self._plane_phase(adapter) in AUTO_PLANE_RECOVERY_PHASES:
+            self._note_auto_restore_skip(record, "plane-parked", now)
             return None
-        allowed, record = self._auto_restore_budget(state, pending, now)
         if not allowed:
             attempts = record.get("attempts")
-            if (type(attempts) is int and attempts >= AUTO_RESTORE_ATTEMPT_LIMIT
-                    and not record.get("exhausted_recorded")):
+            exhausted = (type(attempts) is int
+                         and attempts >= AUTO_RESTORE_ATTEMPT_LIMIT)
+            self._note_auto_restore_skip(
+                record,
+                "attempts-exhausted" if exhausted else "backoff-pending",
+                now)
+            if exhausted and not record.get("exhausted_recorded"):
                 record["exhausted_recorded"] = True
                 state["auto_restore"] = record
                 self._record_failed_corner(
@@ -2064,6 +2121,9 @@ class CornerRotationManager:
                     reason_code="restore-recovery-exhausted",
                 )
             return None
+        state["auto_restore"] = record
+        record.pop("last_skip_reason", None)
+        record.pop("last_skip_at", None)
         try:
             recovered = runner()
         except Exception:
