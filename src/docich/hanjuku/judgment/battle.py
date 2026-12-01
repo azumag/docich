@@ -875,7 +875,14 @@ def _card_damage_gate(mem, cur, card, *, listed_cards=None):
         # ミックミー would have dropped the egg and was refused as unclassified.
         result.update(allowed=True, role='egg_drop_candidate_not_a_kill')
     elif (cur.get('card_context_unclassified') or finished
-            or (summoned and cur.get('card_summon_observed') is not True)):
+            or (summoned and cur.get('card_summon_observed') is not True
+                and cur.get('enemy_summon_observed') is not True)):
+        # docich#5998/#5987: egg_battle の live フラグは召喚戦メニュー中だけ
+        # 立ち、通常パネルへ戻っても menu-only フレームでは掃除されない。
+        # 敵召喚獣の実パネルを一度でも観測済み (enemy_summon_observed) なら
+        # 召喚戦は解決済みで、敵将軍との通常戦闘へ戻っている。ダメージ推定を
+        # 未分類として切り札を拒否し続けると、卵を使った末に札を残して
+        # 敗北する。未観測の召喚直後だけは従来どおり拒否する。
         result['role'] = 'damage_or_egg_risk_unclassified'
     elif summoned:
         result.update(allowed=True, role='summon_already_observed')
