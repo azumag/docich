@@ -86,6 +86,7 @@ KEY_OWNERSHIP = {
     'source_override':  {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'card_override':    {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'unreadable_card_block': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 切り札一覧を読めない出撃元の停止 (v1592)
+    'unreadable_card_strikes': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 不可読カード窓の連続回数 (docich#6044)
     'attack':           {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     # --- 出撃/帰還が観測する WorldState ---
     'garrison':        {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
