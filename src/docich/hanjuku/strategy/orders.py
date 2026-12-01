@@ -1071,6 +1071,59 @@ def _with_hero_hub_permission(mem, order):
 LAUNCH_PRIORITY_PURPOSES = frozenset({'attack', 'retake', 'boss', 'invade'})
 LAUNCH_PRIORITY_TERMINAL = frozenset({'done', 'failed', 'launched', 'launched_unconfirmed'})
 
+# docich#6053: the launch latch only outranks housekeeping while the run is
+# still on a screen the launch can advance. g1373 sat on month_menu for the
+# whole 300 s stall terminal with house returning deferred_sortie every
+# observation: the latch outlived every screen the launch owns. A bounded run
+# of observations on a screen no launch step can advance (the month/shop/
+# castle-info family; sortie menus like general_list/castle_menu/card_select
+# and every battle/dialogue kind stay neutral) releases the hint so a
+# month/house owner can take the frame. The sortie itself is untouched: the
+# plan step, launch probe and departure state all remain for the real
+# launch confirmation.
+LAUNCH_LATCH_FOREIGN_LIMIT = 40    # ~60 s at the 1.5 s cadence, inside the 300 s stall
+LAUNCH_LATCH_FOREIGN_KINDS = frozenset({
+    'month_menu', 'shop_list', 'shop_quantity_prompt', 'shop_quantity',
+    'shop_exit_confirm', 'main_menu', 'castle_info', 'sealed_castle',
+    'discharge_menu', 'summer_bonus', 'summer_bonus_message', 'gift_request',
+    'okunote_menu', 'name_entry', 'password_entry', 'field_card_list'})
+
+
+def note_sortie_launch_screen(mem, kind):
+    """Count consecutive observations on screens the launch cannot advance.
+
+    The orchestrator calls this once per observation before the flows run, so
+    ``active_sortie_launch_priority`` sees the current frame's kind. The watch
+    only lives while a latch is held: arming clears it and a missing latch
+    keeps it empty, so a stale count can never leak into a later launch.
+    """
+    if not mem.get('sortie_launch_pending'):
+        mem.pop('sortie_launch_screen', None)
+        return
+    if kind in LAUNCH_LATCH_FOREIGN_KINDS:
+        watch = mem.get('sortie_launch_screen')
+        same = int(watch.get('same') or 0) + 1 if isinstance(watch, dict) else 1
+        mem['sortie_launch_screen'] = {'kind': kind, 'same': same}
+    else:
+        mem.pop('sortie_launch_screen', None)
+
+
+def _launch_latch_offscreen(mem):
+    """Whether foreign screens have held the latch past its bound."""
+    watch = mem.get('sortie_launch_screen')
+    return (isinstance(watch, dict)
+            and int(watch.get('same') or 0) >= LAUNCH_LATCH_FOREIGN_LIMIT)
+
+
+def _release_sortie_launch_offscreen(mem, step):
+    """Hand the launch latch back when it is parked off the launch screens."""
+    mem.pop('sortie_launch_pending', None)
+    mem.pop('sortie_launch_screen', None)
+    _record(mem, 'sortie_launch_offscreen_release',
+            observed_metric={'step': step},
+            reason='発射確認の優先ラッチが発射画面以外のメニューに留まり続けたため、'
+                   '所有権を手放してその画面の所有者へ戻す')
+
 
 def arm_sortie_floor_dispatch(mem):
     """Mark this observation's month-scan floor yield as dispatch-owned."""
@@ -1106,6 +1159,7 @@ def arm_sortie_launch_priority(mem, order):
     """Mark an enemy-directed order as occupying the start-to-launch window."""
     if _launch_priority_order(order) and order.get('step'):
         mem['sortie_launch_pending'] = order['step']
+        mem.pop('sortie_launch_screen', None)
 
 
 def _launch_probe_matches_live_sortie(probe, sortie):
@@ -1184,6 +1238,9 @@ def active_sortie_launch_priority(mem):
         elif probe.get('kept'):
             mem.pop('sortie_launch_pending', None)
             return None
+        elif _launch_latch_offscreen(mem):
+            _release_sortie_launch_offscreen(mem, step)
+            return None
         else:
             return step
     plan = _plan_region(mem)
@@ -1196,6 +1253,9 @@ def active_sortie_launch_priority(mem):
     if (plan.get('active') == step
             or (attempt.get('step') == step and not attempt.get('interrupted'))
             or departure.get('step') == step):
+        if _launch_latch_offscreen(mem):
+            _release_sortie_launch_offscreen(mem, step)
+            return None
         return step
     mem.pop('sortie_launch_pending', None)
     return None

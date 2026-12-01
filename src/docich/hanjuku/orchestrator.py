@@ -59,6 +59,12 @@ MAP_UNOWNED_HOLD_MAX = 10
 # sooner; the orphan-menu hold and every bounded battle flow stay excluded by
 # the same gate.
 BATTLE_COMMAND_MENU_HOLD_MAX = 30
+# docich#6053 (g1373): an unowned month_menu whose owners all returned []
+# sat for the whole 300 s stall terminal; the generic backstop's single B per
+# NO_INPUT_HOLD_MAX could not break it. B is the month menu's own safe key
+# (never a purchase), so an ownerless frame gets it at the same ~60 s bound
+# the map idle already uses, repeating each window until an owner returns.
+MONTH_MENU_UNOWNED_STALL = 40
 # A message box over the field that no flow claims is acknowledged sooner:
 # the fallback presses A there anyway (g1067 11:13: a castle-progress notice).
 FIELD_TEXT_HOLD_MAX = 4
@@ -1935,6 +1941,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # frame and the read starts only when the map is actually free.
     card_census_flow.wait_step(screen, mem)
     kind=screen.kind
+    # docich#6053: the launch latch releases itself after a bounded run of
+    # observations on screens no launch step can advance (month_menu etc.).
+    # Feed this frame's kind before any owner evaluates the latch.
+    strategy_orders.note_sortie_launch_screen(mem, kind)
     if kind != 'gift_request':
         mem.pop('gift_selection_pending', None)
     # Measure dispatch starvation before any foreground owner runs: battles,
@@ -2822,6 +2832,27 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                 reason='月一メニューで兵数・募集の確認が進まず無入力のまま停滞したため、購入せずBで閉じて再観測する')
         army_owned = False
         recruit_guard = None
+    if (not actions and kind == 'month_menu' and streak > MONTH_MENU_UNOWNED_STALL
+            and not bounded_wait and not army_owned and recruit_guard is None
+            and not trade_guard_hold and not bijin_guard_hold and not event_guarded
+            and not mem.get('_map_registration_hold')
+            and not isinstance(mem.get('orphan_battle_menu'), dict)
+            and not _post_month_menu_owns(mem)
+            and not (isinstance(mem.get('shop'), dict)
+                     and (mem['shop'].get('soldier_receipt') or {}).get('status') == 'pending')):
+        # docich#6053 (g1373): every month_menu owner returned [] while the
+        # launch latch deferred the house scan, and the 100-observation
+        # backstop's lone B never freed the frame before screen_stalled. An
+        # ownerless month menu gets its own exit key at the ~60 s bound,
+        # including while a launch latch is held: the latch only suppresses
+        # housekeeping, it is no reason to keep an unowned menu frozen.
+        mem.pop('month_nav', None)
+        mem.pop('house_nav', None)
+        decision_log._record(mem, 'month_menu_unowned_escape', screen=kind, phase=phase,
+                observed_metric={'streak': streak},
+                reason='所有者のいない月一メニューが無入力で停滞したため、購入せずBで閉じて再観測する')
+        actions = [pad('b')]
+        streak = 0
     if (army_owned and kind == 'discharge_menu'
             and (type((screen.header or {}).get('gold')) is int
                  or streak > hold_max)):

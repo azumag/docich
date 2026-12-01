@@ -8370,6 +8370,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1694-order-starve-normal-yield",
             "hanjuku-chart-v1697-general-list-batch-scan",
             "hanjuku-chart-v1698-chikujou-unverified-hold",
+            "hanjuku-chart-v1700-launch-latch-offscreen",
             "hanjuku-chart-v1688-camp-first-month",
             "hanjuku-chart-v1689-camp-recall-arrival-track",
             "hanjuku-chart-v1683-chikujou-scan-evidence",
