@@ -4067,13 +4067,27 @@ def _decision_counts(rows):
                         and row.get('roster_probe') is True)
         counts['order_start_roster_probe'] = read_only
         counts['order_start_departure'] = starts - read_only
+    # docich#6038: each order_start_blocked row names the first
+    # order_start_blocker gate per pending order; tally the gates so a held
+    # month shows which gate starved dispatch, not just that it did.
+    for row in rows:
+        if row.get('decision') != 'order_start_blocked':
+            continue
+        metric = row.get('observed_metric')
+        blocked = metric.get('blocked') if isinstance(metric, dict) else None
+        for entry in blocked or ():
+            if not isinstance(entry, dict):
+                continue
+            blocker = entry.get('blocker')
+            if isinstance(blocker, str) and blocker:
+                counts[f'order_start_blocked:{blocker[:48]}'] += 1
     return dict(counts.most_common())
 
 
 def _decision_rows(rows, limit):
     out = []
     for row in rows[-limit:]:
-        out.append({
+        item = {
             'at': row.get('at') if type(row.get('at')) in (int, float) else None,
             'decision': _bounded_text(row.get('decision'), 64),
             'chart_step': _bounded_text(row.get('chart_step'), 64),
@@ -4083,7 +4097,19 @@ def _decision_rows(rows, limit):
             'target': _bounded_text(row.get('target'), 48),
             'purpose': _bounded_text(row.get('purpose'), 32),
             'reason': _bounded_text(row.get('reason'), 120),
-        })
+        }
+        if row.get('decision') == 'order_start_blocked':
+            # docich#6038: keep the per-order gate evidence in the bounded
+            # row window so the audit record names the blocker, not only
+            # the aggregate counts.
+            metric = row.get('observed_metric')
+            blocked = metric.get('blocked') if isinstance(metric, dict) else None
+            item['blocked'] = [
+                {'step': _bounded_text(entry.get('step'), 64),
+                 'blocker': _bounded_text(entry.get('blocker'), 48),
+                 'status': _bounded_text(entry.get('status'), 24)}
+                for entry in (blocked or ())[:8] if isinstance(entry, dict)]
+        out.append(item)
     return out
 
 

@@ -125,6 +125,7 @@ KEY_OWNERSHIP = {
     'boss_pursuit_start_tick': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 追撃開始の間隔制御 (v1251)
     'boss_wave_stale_noted': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ボス波の停滞記録 (v1257)
     'boss_order_no_start_seen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # boss注文がstartへ進まない理由記録の重複抑止 (v1594)
+    'order_start_blocked_seen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # pending命令の阻止ゲート記録の重複抑止 (docich#6038)
     'boss_no_start_replan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # boss-onlyで候補生成をやり直す有界契機 (v1594)
     'boss_candidate_gap_seen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # boss候補なし理由記録の重複抑止 (v1594)
     'boss_pursuit_fail_streak': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 追撃名簿失敗の連続数 (v1265)

@@ -8364,6 +8364,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1690-castle-jump-unlisted",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
+            "hanjuku-chart-v1693-order-blocker-record",
             "hanjuku-chart-v1688-camp-first-month",
             "hanjuku-chart-v1689-camp-recall-arrival-track",
             "hanjuku-chart-v1683-chikujou-scan-evidence",
