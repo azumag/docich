@@ -991,15 +991,30 @@ def test_mystery_corner_flags_off_shows_the_designed_solo_poll_state(
 def _derive_culprit_from_board(board):
     """Solve the case from the broadcast board alone, like a viewer would.
 
-    Rule the corner states on air: a time-anchored clue names the room a
-    suspect was in at the murder hour; compare it with the room that suspect
-    claims. Exactly one suspect's claim must fail.
+    Rule the corner states on air: a time-anchored clue or testimony names
+    the room a suspect was in at the murder hour — matched through the
+    suspect's name, carried trait or role authority; compare it with the
+    room that suspect claims. Exactly one suspect's claim must fail.
     """
+    texts = [(room["name"], room.get("clue") or "") for room in board["rooms"]]
+    for suspect in board["suspects"]:
+        if suspect.get("sighting"):
+            texts.append((None, suspect["sighting"]))
     contradicted = []
     for suspect in board["suspects"]:
-        traces = [room["name"] for room in board["rooms"]
-                  if suspect["name"] in (room.get("clue") or "")]
-        if any(room_name != suspect.get("alibi_room") for room_name in traces):
+        keys = [key for key in (suspect.get("name"), suspect.get("trait"),
+                                suspect.get("role")) if key]
+        placed = set()
+        for room_name, text in texts:
+            if not any(key in text for key in keys):
+                continue
+            if room_name is not None:
+                placed.add(room_name)
+            else:
+                # A sighting text embeds the room name, not a room id.
+                placed.update(room["name"] for room in board["rooms"]
+                              if room["name"] in text)
+        if any(name != suspect.get("alibi_room") for name in placed):
             contradicted.append(suspect["index"])
     return contradicted
 
