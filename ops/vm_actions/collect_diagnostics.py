@@ -8366,6 +8366,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1695-diag-frame-staleness",
             "hanjuku-chart-v1699-wave-sortie-3way",
             "hanjuku-chart-v1701-dying-egg-priority",
+            "hanjuku-chart-v1707-general-list-press-ceiling",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
