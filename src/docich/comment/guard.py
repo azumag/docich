@@ -26,7 +26,7 @@ import os
 import re
 
 from docich import model_output_guard, spoken_text_quality
-from docich.onair_text import sanitize_onair_text
+from docich.onair_text import normalize_literal_escapes, sanitize_onair_text
 
 
 def _stdin(text: str) -> str:
@@ -147,7 +147,7 @@ def guard_japanese_text(raw: str, env=None) -> str:
 # ------------------------------------------------------------------ cleaners
 
 def clean_comment_talk(text: str, preserve_paragraphs: bool = False) -> str:
-    lines = _stdin(text + "\n").splitlines()
+    lines = normalize_literal_escapes(_stdin(text + "\n")).splitlines()
     clean: list[str] = []
     for raw in lines:
         line = raw.strip()

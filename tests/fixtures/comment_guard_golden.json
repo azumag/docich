@@ -1,7 +1,7 @@
 {
  "provenance": {
   "source": "azumag/soviet_now comment output guard/validation as loaded by eloop_lib.sh (see scripts/golden/comment_guard_golden.py)",
-  "soviet_now_commit": "25a282b544ea50ac5922525d6146c4f23c74228b",
+  "soviet_now_commit": "e255a63739cc12c94cd1a9d90cf7b36e4d4a0fbd",
   "docich_bin": "this checkout's bin/docich (DOCICH_BIN, as on the VM)",
   "generated_by": "executing the legacy functions on Linux; text = stdout, predicates = 0/1 exit",
   "purpose": "docich.comment.guard must reproduce these (#829 PR-3b)"
@@ -692,6 +692,76 @@
    "_contains_provider_error_text": "1",
    "_is_valid_comment_talk": "0",
    "_comment_is_valid_generation_candidate": "0"
+  },
+  {
+   "input": "こんにちは\\nよろしくお願いします。",
+   "_comment_strip_worknote_head": "こんにちは\\nよろしくお願いします。",
+   "_comment_strip_reasoning_tags": "こんにちは\\nよろしくお願いします。",
+   "_comment_strip_nonjapanese_head": "こんにちは\\nよろしくお願いします。",
+   "_sanitize_onair_text": "こんにちは\nよろしくお願いします。",
+   "_comment_guard_model_text": "こんにちは\\nよろしくお願いします。",
+   "_comment_guard_japanese_text": "こんにちは\\nよろしくお願いします。",
+   "_clean_comment_talk_0": "こんにちは\nよろしくお願いします。",
+   "_clean_comment_talk_1": "こんにちは\nよろしくお願いします。",
+   "_contains_provider_error_text": "1",
+   "_is_valid_comment_talk": "0",
+   "_comment_is_valid_generation_candidate": "0"
+  },
+  {
+   "input": "一行目\\r\\n二行目です。",
+   "_comment_strip_worknote_head": "一行目\\r\\n二行目です。",
+   "_comment_strip_reasoning_tags": "一行目\\r\\n二行目です。",
+   "_comment_strip_nonjapanese_head": "一行目\\r\\n二行目です。",
+   "_sanitize_onair_text": "一行目\n二行目です。",
+   "_comment_guard_model_text": "一行目\\r\\n二行目です。",
+   "_comment_guard_japanese_text": "一行目\\r\\n二行目です。",
+   "_clean_comment_talk_0": "一行目\n二行目です。",
+   "_clean_comment_talk_1": "一行目\n二行目です。",
+   "_contains_provider_error_text": "1",
+   "_is_valid_comment_talk": "0",
+   "_comment_is_valid_generation_candidate": "0"
+  },
+  {
+   "input": "二重\\\\nテストです。",
+   "_comment_strip_worknote_head": "二重\\\\nテストです。",
+   "_comment_strip_reasoning_tags": "二重\\\\nテストです。",
+   "_comment_strip_nonjapanese_head": "二重\\\\nテストです。",
+   "_sanitize_onair_text": "二重\nテストです。",
+   "_comment_guard_model_text": "二重\\\\nテストです。",
+   "_comment_guard_japanese_text": "二重\\\\nテストです。",
+   "_clean_comment_talk_0": "二重\nテストです。",
+   "_clean_comment_talk_1": "二重\nテストです。",
+   "_contains_provider_error_text": "1",
+   "_is_valid_comment_talk": "0",
+   "_comment_is_valid_generation_candidate": "0"
+  },
+  {
+   "input": "タブ\\t区切りです。",
+   "_comment_strip_worknote_head": "タブ\\t区切りです。",
+   "_comment_strip_reasoning_tags": "タブ\\t区切りです。",
+   "_comment_strip_nonjapanese_head": "タブ\\t区切りです。",
+   "_sanitize_onair_text": "タブ 区切りです。",
+   "_comment_guard_model_text": "タブ\\t区切りです。",
+   "_comment_guard_japanese_text": "タブ\\t区切りです。",
+   "_clean_comment_talk_0": "タブ 区切りです。",
+   "_clean_comment_talk_1": "タブ 区切りです。",
+   "_contains_provider_error_text": "1",
+   "_is_valid_comment_talk": "0",
+   "_comment_is_valid_generation_candidate": "0"
+  },
+  {
+   "input": "前\\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\\n後",
+   "_comment_strip_worknote_head": "前\\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\\n後",
+   "_comment_strip_reasoning_tags": "前\\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\\n後",
+   "_comment_strip_nonjapanese_head": "前\\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\\n後",
+   "_sanitize_onair_text": "前\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\n後",
+   "_comment_guard_model_text": "前\\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\\n後",
+   "_comment_guard_japanese_text": "前\\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\\n後",
+   "_clean_comment_talk_0": "前\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\n後",
+   "_clean_comment_talk_1": "前\n同志アリョーシャ、ご質問ありがとうございます。音声は今のところ、正常に流れているはずです。\n後",
+   "_contains_provider_error_text": "1",
+   "_is_valid_comment_talk": "1",
+   "_comment_is_valid_generation_candidate": "1"
   }
  ]
 }

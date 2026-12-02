@@ -75,6 +75,29 @@ def _is_chinese_line(s: str) -> bool:
     return (cjk >= 4 and kana == 0) or (cjk >= 8 and kana <= 1)
 
 
+# LLM出力等に混入するリテラルの \n / \r / \t エスケープ表記を実改行・空白へ戻す。
+# 二重エスケープ（\\n 等）も一段ずつ畳み込む。soviet_now radio_engine.sh の
+# _clean_comment_talk / _sanitize_onair_text と同一の畳み込み規則。
+_LITERAL_ESCAPE_PAIRS = (
+    ("\\\\r\\\\n", "\n"), ("\\\\n", "\n"), ("\\\\r", "\n"), ("\\\\t", " "),
+    ("\\r\\n", "\n"), ("\\n", "\n"), ("\\r", "\n"), ("\\t", " "),
+)
+
+
+def normalize_literal_escapes(text: str) -> str:
+    """リテラルの ``\\n`` / ``\\r`` / ``\\t`` 表記を実改行・空白へ正規化する。
+
+    ``"\\n"``（バックスラッシュ+n の2文字）だけでなく ``"\\\\n"`` のような
+    二重エスケープも、変化がなくなるまで一段ずつ畳み込む。
+    """
+    prev = None
+    while prev != text:
+        prev = text
+        for literal, real in _LITERAL_ESCAPE_PAIRS:
+            text = text.replace(literal, real)
+    return text
+
+
 def _remove_chinese_sentences(t: str) -> str:
     parts = re.split(r'(。)', t)
     result = []
@@ -91,6 +114,7 @@ def _remove_chinese_sentences(t: str) -> str:
 
 
 def sanitize_onair_text(text: str) -> str:
+    text = normalize_literal_escapes(text)
     filtered = []
     for raw_line in text.splitlines():
         line = raw_line.strip()
