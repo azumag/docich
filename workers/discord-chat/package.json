@@ -11,6 +11,9 @@
     "build:cf": "cf build && npm test && npm run test:workerd",
     "test:workerd": "node test/workerd-integration.mjs"
   },
+  "overrides": {
+    "ws": "8.23.0"
+  },
   "devDependencies": {
     "@cloudflare/build-output-utils": "0.9.10",
     "cf": "1.0.0-rc.3",
