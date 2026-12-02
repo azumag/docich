@@ -802,6 +802,105 @@ class TestNethackReleasedFinishResume6029(NethackReleasedSettleTestBase):
         self.assertIsNone(mgr.resume_released_restore_request())
         self.assertEqual(len(resume.calls), 1)
 
+    def test_resume_counts_the_attempt_before_the_coordinator_call(self):
+        # #6074: the budget must be durable while the coordinator call is
+        # still in flight. A crash (or a failed post-call save) mid-drive
+        # cannot re-arm an uncounted attempt.
+        mgr, _coordinator, state = self._setup_1126_shape()
+        restore_request = state["switch_request_id"]
+        mid_call = {}
+
+        class InspectingCoordinator(RestoreResumeCoordinator):
+            def switch(self, game, **kwargs):
+                mid_call["record"] = dict(
+                    mgr._read_state()["released_restore_resume"])
+                return super().switch(game, **kwargs)
+
+        resume = InspectingCoordinator(["nethack"], mgr)
+        mgr.coordinator = resume
+
+        self.assertIsNotNone(mgr.resume_released_restore_request())
+
+        record = mid_call["record"]
+        self.assertEqual(record["request_id"], restore_request)
+        self.assertEqual(record["attempts"], 1)
+        self.assertEqual(record["last_status"], "in_progress")
+        self.assertGreater(record["next_attempt_at"],
+                           self.now_value.timestamp())
+
+        # The post-call write records the outcome without counting twice.
+        final = mgr._read_state()["released_restore_resume"]
+        self.assertEqual(final["attempts"], 1)
+        self.assertEqual(final["last_status"], "succeeded")
+
+    def test_resume_keeps_the_counted_attempt_when_the_post_call_save_fails(self):
+        # #6074: if the post-call persist fails, the attempt counted before
+        # the coordinator call must survive and still suppress the next
+        # tick through the armed backoff deadline.
+        mgr, _coordinator, state = self._setup_1126_shape()
+        restore_request = state["switch_request_id"]
+        resume = RestoreResumeCoordinator(["nethack"], mgr)
+        mgr.coordinator = resume
+        armed = {"fail": False}
+        original_write = mgr._write_state
+
+        def flaky_write(state_):
+            if armed["fail"]:
+                armed["fail"] = False
+                raise OSError("simulated post-call persist failure")
+            return original_write(state_)
+
+        mgr._write_state = flaky_write
+        original_switch = resume.switch
+
+        def switch_then_arm(game, **kwargs):
+            result = original_switch(game, **kwargs)
+            armed["fail"] = True
+            return result
+
+        resume.switch = switch_then_arm
+
+        self.assertIsNotNone(mgr.resume_released_restore_request())
+        self.assertEqual(len(resume.calls), 1)
+
+        record = mgr._read_state()["released_restore_resume"]
+        self.assertEqual(record["request_id"], restore_request)
+        self.assertEqual(record["attempts"], 1)
+        self.assertEqual(record["last_status"], "in_progress")
+        self.assertGreater(record["next_attempt_at"],
+                           self.now_value.timestamp())
+
+        # The armed deadline suppresses an immediate retry without
+        # spending another attempt.
+        self.assertIsNone(mgr.resume_released_restore_request())
+        self.assertEqual(len(resume.calls), 1)
+
+    def test_resume_backoff_follows_the_injected_clock(self):
+        # #6074: the backoff check and the recorded deadline must share the
+        # injectable clock so suppression/expiry are deterministic.
+        from datetime import timedelta
+
+        mgr, coordinator, state = self._setup_1126_shape()
+        clock = {"now": self.now_value}
+        mgr._now = lambda: clock["now"]
+
+        # The setup coordinator leaves the restore receipt non-terminal, so
+        # every retry actually reaches the coordinator call.
+        mgr.resume_released_restore_request()
+        self.assertEqual(len(coordinator.calls), 1)
+
+        # Inside the backoff window on the injected clock: suppressed.
+        clock["now"] = self.now_value + timedelta(seconds=299)
+        self.assertIsNone(mgr.resume_released_restore_request())
+        self.assertEqual(len(coordinator.calls), 1)
+
+        # Past the deadline the same injected clock retries.
+        clock["now"] = self.now_value + timedelta(seconds=301)
+        self.assertIsNotNone(mgr.resume_released_restore_request())
+        self.assertEqual(len(coordinator.calls), 2)
+        record = mgr._read_state()["released_restore_resume"]
+        self.assertEqual(record["attempts"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -190,6 +190,25 @@ def test_long_suspect_and_alibi_fields_scroll_instead_of_hiding_the_ui():
     assert "#msusp::-webkit-scrollbar" in html
 
 
+def test_matrix_trace_rooms_counts_witness_sightings():
+    """#6073 regression: ``traceRooms`` only scanned room clues, so in
+    ``witness`` cases the culprit's card read 「時刻つきの手がかり：なし」
+    even though the decisive seed was the sighting testimony. The matcher
+    must also scan ``suspects[*].sighting`` for the suspect's name/trait/
+    role and extract the room names inside the testimony — the same rule
+    ``mystery_case._textual_contradicted`` applies."""
+    html = mystery_view.HTML
+    # The trace matcher iterates every suspect's sighting, not just clues.
+    assert "other.sighting" in html
+    assert "for(const other of (c.suspects||[]))" in html
+    # A sighting only anchors a suspect whose name/trait/role it names.
+    assert "keys.some(k=>sight.indexOf(k)>=0)" in html
+    # Room names inside the testimony are extracted like clue room matches.
+    assert "sight.indexOf(name)>=0" in html
+    # The matrix label admits testimony is part of the cross-reference.
+    assert "時刻つきの手がかり・証言：" in html
+
+
 def test_boards_use_the_full_stage_height_instead_of_a_fixed_330px():
     # 視聴者は手動スクロールできないため、#stage 下部の余白を盤面へ回す。
     html = mystery_view.HTML

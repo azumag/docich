@@ -991,15 +991,30 @@ def test_mystery_corner_flags_off_shows_the_designed_solo_poll_state(
 def _derive_culprit_from_board(board):
     """Solve the case from the broadcast board alone, like a viewer would.
 
-    Rule the corner states on air: a time-anchored clue names the room a
-    suspect was in at the murder hour; compare it with the room that suspect
-    claims. Exactly one suspect's claim must fail.
+    Rule the corner states on air: a time-anchored clue or testimony names
+    the room a suspect was in at the murder hour — matched through the
+    suspect's name, carried trait or role authority; compare it with the
+    room that suspect claims. Exactly one suspect's claim must fail.
     """
+    texts = [(room["name"], room.get("clue") or "") for room in board["rooms"]]
+    for suspect in board["suspects"]:
+        if suspect.get("sighting"):
+            texts.append((None, suspect["sighting"]))
     contradicted = []
     for suspect in board["suspects"]:
-        traces = [room["name"] for room in board["rooms"]
-                  if suspect["name"] in (room.get("clue") or "")]
-        if any(room_name != suspect.get("alibi_room") for room_name in traces):
+        keys = [key for key in (suspect.get("name"), suspect.get("trait"),
+                                suspect.get("role")) if key]
+        placed = set()
+        for room_name, text in texts:
+            if not any(key in text for key in keys):
+                continue
+            if room_name is not None:
+                placed.add(room_name)
+            else:
+                # A sighting text embeds the room name, not a room id.
+                placed.update(room["name"] for room in board["rooms"]
+                              if room["name"] in text)
+        if any(name != suspect.get("alibi_room") for name in placed):
             contradicted.append(suspect["index"])
     return contradicted
 
@@ -1101,6 +1116,10 @@ def test_reveal_resumes_only_the_missing_parts(tmp_path, quiet_narration):
     g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
     manager = _adapter(g, _corner(duration=30), switch, now,
                        lambda seconds: now.__setitem__(0, now[0] + seconds)).manager
+    # These checks exercise the at-most-once narration markers, not slot
+    # ownership: pin the slot as still ours (#6073 — a real "moved" now
+    # stops the reveal loop before the remaining parts are announced).
+    manager._slot_interrupted = lambda _state: None
     case = mystery_case.generate(4321)
     state = {
         "rotation_request_id": str(uuid.uuid4()),
@@ -1324,12 +1343,19 @@ def test_reveal_audio_drain_is_bounded_when_the_queue_never_drains(
 def test_reveal_wait_aborts_on_slot_loss_and_manual_stop(
         tmp_path, quiet_narration):
     """``"moved"`` (slot taken by another owner) or a manual stop ends every
-    reveal wait on the first tick — narration already queued stays queued."""
+    reveal wait on the first tick.
+
+    #6073 policy split: on ``"moved"`` the reveal loop also stops before
+    the next part, so nothing more is written or queued for the corner
+    that now owns the slot. A manual stop keeps the committed ending —
+    the remaining parts are still announced while their waits abort —
+    because this corner still owns the slot."""
     g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
     case = mystery_case.generate(4321)
 
     # Slot loss: the real ``_slot_interrupted`` sees the canonical robots
-    # owner instead of this corner's identity.
+    # owner instead of this corner's identity, so the loop breaks before
+    # even the first part is announced.
     manager = _adapter(g, _corner(duration=30, audio_enabled=True), switch, now,
                        lambda s: now.__setitem__(0, now[0] + s)).manager
     state = _reveal_state(now)
@@ -1338,8 +1364,10 @@ def test_reveal_wait_aborts_on_slot_loss_and_manual_stop(
     manager._phase_reveal(state, case, session)
     assert now[0] - start < MIN_REVEAL_PART_SECONDS
     assert session["reveal_done"] is True
+    assert quiet_narration == []
 
-    # Manual stop with the slot still ours.
+    # Manual stop with the slot still ours: every part is still announced
+    # (the committed ending), each wait aborting on the first tick.
     manager2 = _reveal_manager(g, switch, now,
                                lambda s: now.__setitem__(0, now[0] + s))
     manager2._stop_requested = lambda: True
@@ -1350,6 +1378,57 @@ def test_reveal_wait_aborts_on_slot_loss_and_manual_stop(
     manager2._phase_reveal(state2, case, session2)
     assert now[0] - start < MIN_REVEAL_PART_SECONDS
     assert len(quiet_narration) - before == len(REVEAL_PARTS)
+
+
+def test_reveal_loop_stops_enqueueing_parts_once_the_slot_moves(
+        tmp_path, quiet_narration):
+    """#6073: a slot loss *during* the reveal must stop the remaining parts
+    — their ``_write_view``/``_speak`` would otherwise land on the shared
+    board and audio queue while another corner owns the slot."""
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
+    manager = _reveal_manager(g, switch, now,
+                              lambda s: now.__setitem__(0, now[0] + s))
+    case = mystery_case.generate(4321)
+    state = _reveal_state(now)
+    session = _fresh_reveal_session(case)
+    # The slot is ours for the first check, then moves away during part
+    # one's dwell — every later ``_slot_interrupted`` reports ``"moved"``.
+    calls = {"n": 0}
+
+    def interrupted(_state):
+        calls["n"] += 1
+        return None if calls["n"] == 1 else "moved"
+
+    manager._slot_interrupted = interrupted
+    manager._phase_reveal(state, case, session)
+
+    assert session["reveal_done"] is True
+    # Only the in-flight first part was announced; parts 2-4 never reached
+    # ``_speak`` and their narration was never queued.
+    assert [item["kind"] for item in quiet_narration] == ["reveal"]
+
+
+def test_reveal_part_wait_does_not_double_count_the_speech_estimate(
+        tmp_path, quiet_narration):
+    """#6073: with no observable audio queue the part waited the full dwell
+    *and then* the whole speech estimate, though the narration had already
+    been playing during the dwell. The budget is ``max(dwell, estimate)``
+    measured from the enqueue."""
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
+    manager = _reveal_manager(g, switch, now,
+                              lambda s: now.__setitem__(0, now[0] + s))
+    state = _reveal_state(now)
+
+    # Estimate (≈10.5s for 3 chars) < dwell (45s): wait exactly the dwell.
+    start = now[0]
+    manager._reveal_part_wait(state, seconds=45, spoken="短い")
+    assert now[0] - start == pytest.approx(45.0)
+
+    # Estimate (60s for 300 chars) > dwell (30s): wait the estimate, not
+    # dwell + estimate (the old behaviour waited ~90s here).
+    start = now[0]
+    manager._reveal_part_wait(state, seconds=30, spoken="あ" * 300)
+    assert now[0] - start == pytest.approx(60.0)
 
 
 def test_wait_audio_bounds_and_aborts(tmp_path, monkeypatch, quiet_narration):

@@ -52,18 +52,19 @@ _KANA_KANJI = re.compile(r"[぀-ヿ㐀-鿿]")
 _SENTENCE = re.compile(r"[。！？!?]")
 
 _INTRO_TEXT = (
-    "ここからはAI探偵ミステリーのコーナーです。今夜の舞台は{place}。"
-    "{victim}が{time}に殺されました。容疑者は{count}人です。"
-    "みんなでアンケートに答えて手がかりを集め、最後に犯人をチャンネルポイント予想で当ててください。"
+    "舞台は{theme}、{place}。{time}、{victim}が殺されました。"
+    "容疑者は{count}人です。みんなで推理して、最後に犯人を"
+    "チャンネルポイント予想で当ててください。"
     "事件の答えは配信のハッシュですでに確定しています。公正な事件です。"
 )
 
 _INVESTIGATE_TEXT = "現場調査です。「{room}」を調べました。見つかったのは{clue}。"
-_INTERROGATE_TEXT = "{suspect}を尋問しました。アリバイは「{alibi}」。"
+_INTERROGATE_TEXT = "{suspect}を尋問しました。{relation}アリバイは「{alibi}」。"
 _DEDUCTION_TEXT = "そろそろ推理の時間です。手がかりを整理して、犯人だと思う容疑者を予想で選んでください。"
 _DEDUCTION_SUMMARY_TEXT = (
-    "推理タイムです。{rooms}室の手がかりと、容疑者{count}人ぶんのアリバイがそろいました。"
-    "時刻のついた手がかりが残された場所と、それぞれの証言の場所を突き合わせてください。"
+    "推理タイムです。{theme}の事件。{rooms}室の手がかりと、容疑者{count}人ぶんのアリバイがそろいました。"
+    "決め手は{pattern}です。時刻のついた手がかりや証言が残された場所と、"
+    "それぞれの証言の場所を突き合わせてください。"
     "食い違うのは、ただ一人だけのはずです。"
 )
 _REVEAL_TEXT = (
@@ -96,9 +97,12 @@ def narration_agents(g) -> str:
 
 
 def intro_text(case) -> str:
-    return _INTRO_TEXT.format(
-        place=case.place, victim=case.victim, time=case.time_label,
-        count=len(case.suspects))[:MAX_SPEECH]
+    body = _INTRO_TEXT.format(
+        theme=case.theme_label, place=case.place, victim=case.victim,
+        time=case.time_label, count=len(case.suspects))
+    for line in case.intro:
+        body += line + "。"
+    return _fit(body)
 
 
 def investigate_text(room_name: str, clue_text: str | None) -> str:
@@ -106,8 +110,14 @@ def investigate_text(room_name: str, clue_text: str | None) -> str:
     return _INVESTIGATE_TEXT.format(room=room_name, clue=clue)[:MAX_SPEECH]
 
 
-def interrogate_text(suspect_name: str, alibi: str) -> str:
-    return _INTERROGATE_TEXT.format(suspect=suspect_name, alibi=alibi)[:MAX_SPEECH]
+def interrogate_text(suspect_name: str, alibi: str, *,
+                     relation: str = "", sighting: str | None = None) -> str:
+    rel = f"{relation}とのことです。" if relation else ""
+    body = _INTERROGATE_TEXT.format(suspect=suspect_name, relation=rel,
+                                    alibi=alibi)
+    if sighting:
+        body += f"また、{sighting}。"
+    return _fit(body)
 
 
 def deduction_text() -> str:
@@ -116,8 +126,12 @@ def deduction_text() -> str:
 
 def deduction_summary_text(case) -> str:
     """The organised review: what is now on the board and how to read it."""
+    from .mystery_case import PATTERN_LABELS
+
     return _fit(_DEDUCTION_SUMMARY_TEXT.format(
-        rooms=len(case.rooms), count=len(case.suspects)))
+        theme=case.theme_label, rooms=len(case.rooms),
+        count=len(case.suspects),
+        pattern=PATTERN_LABELS.get(case.pattern, case.pattern)))
 
 
 def reveal_text(culprit_name: str, method: str, motive: str) -> str:
@@ -125,19 +139,50 @@ def reveal_text(culprit_name: str, method: str, motive: str) -> str:
 
 
 def reveal_story_text(case) -> str:
-    """Reveal part 2: the timeline and how the method was executed."""
+    """Reveal part 2: the timeline and how the method was executed.
+
+    #6073: the spoken story must keep its ending — the method's execution
+    and the victim's discovery with the scene evidence. The full timeline
+    overflows ``MAX_SPEECH`` for most seeds, so ``_fit`` used to cut the
+    final sentence in ~60% of cases. Instead of raising the utterance cap
+    (which would also loosen ``sanitize``'s bound and lengthen the part),
+    the text is assembled from candidate line sets, richest first: the
+    whole timeline, then without the two prologue recaps (already narrated
+    in the intro), then without the summon/alibi-move connective lines.
+    The deduction beat and the discovery ending are kept whenever they
+    fit; the board overlay still shows the complete timeline.
+    """
     from .mystery_case import timeline
 
-    body = _REVEAL_STORY_LEAD + "".join(timeline(case))
-    body += f"手法は{case.method}。証拠は{case.method_evidence}です。"
-    return _fit(body)
+    lines = timeline(case)
+    head = (f"{case.theme_label}の事件です。手法は{case.method}。"
+            f"現場に残った証拠は{case.method_evidence}です。"
+            + _REVEAL_STORY_LEAD)
+    # timeline() always ends: …, deduction beat, alibi move, discovery —
+    # and always opens with the two prologue recaps intro[1]/intro[2].
+    murder = next(line for line in lines if case.method_how in line)
+    deduction = lines[-3]
+    alibi_move = lines[-2]
+    discovery = lines[-1]
+    candidates = (
+        "".join(lines),
+        "".join(lines[2:]),
+        "".join((murder, deduction, alibi_move, discovery)),
+        "".join((murder, deduction, discovery)),
+        "".join((murder, discovery)),
+    )
+    for tail in candidates:
+        body = head + tail
+        if len(body) <= MAX_SPEECH:
+            return body
+    return _fit(head + discovery)
 
 
 def reveal_motive_text(case) -> str:
     """Reveal part 3: why the culprit did it, and what proves the link."""
     body = (f"動機は{case.motive}。{case.motive_reason}ためです。"
             f"その証拠は{case.motive_room}で見つかった"
-            f"「{case.motive_evidence}」で、{case.culprit.name}の名が残っていました。")
+            f"「{case.motive_evidence}」でした。")
     return _fit(body)
 
 
@@ -147,6 +192,9 @@ def reveal_reasoning_text(case) -> str:
 
     body = (_REVEAL_REASONING_LEAD + contradiction_text(case)
             + _REVEAL_EXCLUSION_TAIL.format(n=len(case.suspects) - 1))
+    if any(suspect.sub_motive for suspect in case.suspects):
+        body += ("被害者と確執めいた利害を持つ容疑者もいましたが、"
+                 "時刻の裏づけは揺るぎませんでした。")
     return _fit(body)
 
 

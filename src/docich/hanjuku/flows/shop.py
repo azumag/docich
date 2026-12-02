@@ -450,9 +450,17 @@ def _observe_soldier_receipt(screen, mem, directly_seen=None):
         if directly_seen is not None:
             receipt['direct_total_after_payment'] = directly_seen
     if not left and not month_menu_ready(screen):
-        if paid or receipt['pending_observations'] < SOLDIER_RECEIPT_PENDING_LIMIT:
+        # docich#6072: a paid refill whose confirmation dialog never becomes a
+        # ready month menu used to return forever (``paid`` short-circuited the
+        # bound), leaving the receipt 'pending' and month_step emitting no
+        # input until the corner stalled. The pending window is a bound, not a
+        # paid exception: once it is spent the receipt settles either way and
+        # the caller can proceed.
+        if receipt['pending_observations'] < SOLDIER_RECEIPT_PENDING_LIMIT:
             return
         receipt['status'] = 'unverified'
+        if paid:
+            receipt['status'] = 'paid'
     if (receipt.get('status') == 'pending' and not left and not paid
             and (gold is None or gold == before)):
         receipt['menu_wait'] = int(receipt.get('menu_wait') or 0) + 1

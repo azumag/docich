@@ -2930,9 +2930,16 @@ def map_step(screen: Screen, mem, frame):
             # docich#6034: a proven-start backoff is a deliberate cooldown,
             # not dispatch starvation — mark it so order_dispatch_starved
             # neither records nor yields for the held order.
+            # docich#6072: hold until the backoff deadline itself
+            # (last_start + ORDER_START_BACKOFF), like sortie_retry_hold's
+            # pending['tick'] + SORTIE_RETRY_DEFER_GAP — stamping from the
+            # current tick could stretch the cooldown to almost 2x.
+            last_start = (mem.get('order_start_tick') or {}).get(order['step'])
             mem['order_dispatch_hold'] = {
                 'step': order['step'],
-                'until': int(mem.get('tick') or 0) + ORDER_START_BACKOFF}
+                'until': (int(last_start) + ORDER_START_BACKOFF
+                          if last_start is not None
+                          else int(mem.get('tick') or 0) + ORDER_START_BACKOFF)}
             return []
         # Issue #3326 (34 stage 4): a same-signature retry inside
         # SORTIE_RETRY_DEFER_GAP of a cancel at the same (target, purpose)
