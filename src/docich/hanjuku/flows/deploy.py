@@ -16,7 +16,7 @@ from ...hanjuku_egg_reference import general_max_hp
 from ..decision_log import _record
 from ..os_layer.commands import menu_to, pad
 from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _empty_sortie_inventory, _general_visible,
-                                _measured_card_select, _options, _present_generals, _sortie_inventory, _current)
+                                _measured_card_select, _partial_card_select, _options, _present_generals, _sortie_inventory, _current)
 from ..os_layer.world import NAME, _en_route, _owned
 from ..strategy.boss_cards import UNSEEN, boss_card_reserved, boss_kit
 from ..strategy.kit import (CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS,
@@ -1155,13 +1155,29 @@ def deploy_step(screen: Screen, mem):
                 # An unreadable panel must not hold the sortie forever (g454
                 # 10:02: an unknown card name stalled シェーブル's sortie). The
                 # base boss kit has its own cancellation budget above.
+                # Record which cards were wanted and what stock was visible so
+                # that unreadable panels leave diagnostic evidence instead of
+                # a bare miss counter (docich#2829 direction (a)).
                 misses = mem.setdefault('card_unreadable', {})
                 misses[order['step']] = misses.get(order['step'], 0) + 1
+                partial = _partial_card_select(screen)
+                _record(mem, 'card_list_unreadable_depart',
+                        **_deploy_context(order, mem),
+                        observed_metric={'wanted': list(wanted),
+                                         'picked': list(picked),
+                                         'card': card,
+                                         'misses': misses[order['step']],
+                                         'screen': screen.kind,
+                                         'screen_text': getattr(screen, 'text', '')[:200],
+                                         'partial_cards': (partial or {}).get('visible_cards', []),
+                                         'partial_stock': (partial or {}).get('visible_stock', {})},
+                        reason='切り札一覧を実測構造として読めないため携行札の選択を保留')
                 if misses[order['step']] >= CARD_UNREADABLE_LIMIT:
                     misses.pop(order['step'], None)
                     _finish_order(mem, 'failed', deviation_reason='切り札一覧を実測構造として読めない',
                                   observed_metric={'screen': screen.kind,
-                                                   'readings': CARD_UNREADABLE_LIMIT},
+                                                   'readings': CARD_UNREADABLE_LIMIT,
+                                                   'wanted': list(wanted)},
                                   reason='切り札一覧を読み取れないため出撃を取り消して次の指示へ進む')
                     return [pad('b'), pad('b')]
             return _hold_deploy(screen, mem, order,
