@@ -1,0 +1,16 @@
+# docich 側 VOICEVOX 読み替え辞書
+# フォーマット: 置換前<TAB>置換後
+# 行頭 # はコメント
+# games/soviet_now/config/voicevox_word_replace.txt と併用される。
+# 同じ置換前が両方にある場合はこのファイルが優先される。
+# 長い方を先に書くこと（地政学的 → 地政学 の順）。
+#
+# 同形異音語（札=ふだ/さつ 等）の文脈依存の読み分けは
+# src/docich/speech_reading.py が担当する。ここには文脈に依らず
+# 固定で読みを矯正したい語だけを書く。
+
+# --- docich / 配信共通 ---
+半熟英雄	半熟ヒーロー
+docich	ドキッチ
+NetHack	ネットハック
+nethack	ネットハック

@@ -33,19 +33,37 @@
 - CLI: `docich voicevox synth -f <text> -o out.wav [--dry-run]` /
   `docich voicevox speakers` (実装済み)
 
-#### 標準CLIの読み替え辞書選択（#2389）
+#### 標準CLIの読み替え辞書選択（#2389 → マージ方式へ更新）
 
-1. `<repo_root>/config/voicevox_word_replace.txt` がファイルとして存在すれば最優先する。
-   空の辞書も明示的な設定として扱い、submodule辞書へ切り替えたり結合したりしない。
-2. 上記がない場合、`VOICEVOX_WORD_REPLACE_FILE` が
-   `<repo_root>/games/soviet_now/config/voicevox_word_replace.txt` の実ファイルを指す場合だけ使う。
+1. `<repo_root>/config/voicevox_word_replace.txt` がファイルとして存在すれば docich 側
+   正本として使う。`VOICEVOX_WORD_REPLACE_FILE` が
+   `<repo_root>/games/soviet_now/config/voicevox_word_replace.txt` の実ファイルを指す場合は
+   **fallback として併用**し、重複する置換前は docich 側を優先する（マージは最長一致順）。
    Sorenの `voicevox_tts.sh` はこの環境変数を渡す。相対パスは従来の環境変数指定と同じく
    呼び出し時の作業ディレクトリから解決する。辞書・config・submoduleのシンボリックリンクで
    固定位置の外へ移る指定、別名ファイル、未存在・ディレクトリは採用しない。
+2. docich 側辞書がない場合は、明示指定されたサブモジュール辞書のみを使う。
 3. 環境変数がない場合はsubmodule辞書を自動採用せず、従来どおり追加辞書なしで合成する。
 
 `repo_root` を渡さない既存の `SpeechConfig.from_env()` 利用では、環境変数のパスを
 そのまま保持する動作を維持する。標準CLIの許可対象をこのlegacy動作へ広げない。
+
+#### 読み正規化 (`src/docich/speech_reading.py`)
+
+辞書適用に加えて、`sanitize_text()` は `speech_reading.normalize_for_speech()` を通す。
+字幕 (CC) テキストは一切変更せず、合成に渡す文字列だけを正規化する。
+
+1. 固定・複合語辞書: 内蔵の複合語読み + 上記2辞書を最長一致優先でマージ適用
+   （docich側 > submodule側 > 内蔵の優先順位）。
+2. 文脈正規表現ルール: `円札`・`札を数え` 等の共起パターンと、読みが一意な
+   同形異音語フレーズ（一日中・人間・時間・空を 等）。
+3. 単独「札」の文脈解決: 直前の複合語・助詞パターンで ふだ/さつ を決め、
+   未解決なら `SAY_CONTEXT_LABEL`（カード・ゲーム系→ふだ、market/trading系→さつ）
+   のデフォルトを適用。どれにも当たらない場合は VOICEVOX に委ねる。
+   `resolver` コールバックを渡せば未解決語を外部解決へ委譲できる（既定 None、外部通信なし）。
+
+`docich voicevox synth --show-normalized` で正規化後テキストを確認できる
+（`-o` 不要。合成は行わない）。
 
 回帰テストは標準CLIから `audio_query` に渡る置換後テキストまでを、HTTPをモックして確認する。
 入力テキストファイルは変更しない。これは実音声の発音・アクセントの受入確認ではない。
@@ -71,9 +89,9 @@
 1. 合成は `-o <wav>` を必須とし、既定で再生しない (S3 は参照実行側に委ねる)
 2. `--dry-run` は合成せず argv/env を表示
 3. 外部コマンドを呼ばない (stdlib のみ)。シェル結合なし
-4. 標準CLIの読み替え辞書は既存のdocich側 `config/voicevox_word_replace.txt` を優先し、
-   fallbackは明示指定されたサブモジュール内の `config/voicevox_word_replace.txt` のみに限定する
-   （§2.1）。任意パスを新たに許可しない
+4. 標準CLIの読み替え辞書はdocich側 `config/voicevox_word_replace.txt` を優先し、
+   明示指定されたサブモジュール内 `config/voicevox_word_replace.txt` をfallbackとして
+   マージする（§2.1）。任意パスを新たに許可しない
 5. `speakers` は読み取りのみ (合成しない)
 
 ## 4. 検証計画
