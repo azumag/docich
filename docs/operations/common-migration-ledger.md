@@ -49,7 +49,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 表示テンプレート（`overlays/direct_broadcast_overlay.html`） | docich 正典が実描画、soviet 側はフォールバック | soviet 側を削除 | 移行済み（第5段階で撤去） |
 | 表示 state builder（`lib/direct_broadcast_overlay.mjs`） | docich の builder が応答、soviet 側は legacy | soviet 側を削除 | 移行済み（第5段階で撤去） |
 | 半熟の表示データ整形（docich 側: `soren_corner_stats.py` / `soren_corner_text.py` / `broadcast_dashboard_cards.py` / `broadcast_event_overlay.py`） | docich に実装済み。soviet_now は `lib/docich_corner_text_loader.py` / `lib/overlay_dashboard_cards.py` / `lib/docich_broadcast_state_loader.mjs` で `DOCICH_ROOT` 優先の動的読込（失敗時ローカル fallback） | 本番実測後に soviet_now の旧ローカル実装（`status_dashboard.py` の `render_docich_corner_stats`、`lib/docich_corner_stats.py`、loader の fallback 経路）とテストを撤去 | コード委譲済み・VM 実測待ち |
-| shared overlay service（wrapper / Node runner / unit） | soviet_now | `docich-shared-overlay.service` | 未着手 |
+| shared overlay service（wrapper / Node runner / unit） | soviet_now | `docich-shared-overlay.service` | コード実装済み・配置/切替待ち（§4 の 6） |
 | 音声 queue / fence（`outbound_queue.sh`、`runtime_audio_fence.py`） | soviet_now | docich の共通ライブラリ | 未着手 |
 | TTS / say consumer（`say_enqueue.sh`、audio_worker） | soviet_now | docich の audio worker | 未着手 |
 | ラジオ（`radio_worker.sh`、`radio_engine.sh`、`radio_state.sh`） | soviet_now | docich の radio service | 未着手 |
@@ -77,7 +77,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 3 | soviet_now | status_dashboard が docich を import（失敗時のみローカル） | 2 | なし → **コード委譲済み**（text/cards/state builder の3経路。corner 統計はローカル `lib/docich_corner_stats.py` が継続供給）。本番実測待ち |
 | 4 | soviet_now | 旧 stats / 半熟 renderer を削除 | 3 + 実測 | なし |
 | 5 | docich | overlay HTML / state の契約テストを移管し、soviet CI を縮小 | 2 | なし |
-| 6 | docich | `docich-shared-overlay.service` と runner を追加（配置のみ） | — | なし |
+| 6 | docich | `docich-shared-overlay.service` と runner を追加（配置のみ） | — | なし → **コード実装済み・配置/切替待ち**（`overlays/shared_overlay*.mjs` 等 + `bin/docich-shared-overlay-run` + unit。VM 実測なし。切替は 7） |
 | 7 | soviet_now | overlay service の所有者を docich へ切り替え | 6 | 5〜15 秒、枠・サイドバーが欠ける |
 | 8 | soviet_now | 旧 overlay 実装を削除 | 7 + 実測 | なし |
 | 9 | docich | queue / lock / fence / dedupe の契約と共通ライブラリを移設 | — | なし |
