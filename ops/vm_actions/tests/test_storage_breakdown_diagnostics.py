@@ -442,7 +442,7 @@ class StorageBreakdownV2Tests(unittest.TestCase):
         path.write_bytes(b"x" * size)
         return path
 
-    def collect(self, max_entries=1000):
+    def collect(self, max_entries=1000, run_soren_live=None):
         return collector._collect_storage_breakdown(
             self.soren,
             self.prod,
@@ -451,6 +451,7 @@ class StorageBreakdownV2Tests(unittest.TestCase):
             sys_tmp=self.sys_tmp,
             var_log=self.var_log,
             swap_file=self.swapfile,
+            run_soren_live=run_soren_live,
             max_entries=max_entries,
         )
 
@@ -651,6 +652,86 @@ class StorageBreakdownV2Tests(unittest.TestCase):
                     "opencode_default_tool_output", "opencode_default_log"):
             known_bytes += result[key]["allocated_bytes"]
         self.assertEqual(other["allocated_bytes"], total["allocated_bytes"] - known_bytes)
+
+    def test_run_soren_live_profiles_counts_only_browser_profile_dirs(self):
+        # docich#6092: the growth category is the per-generation Chromium
+        # user-data dirs only; hanjuku_frames evidence stays out of the count.
+        run_live = self.base / "run-soren-live"
+        runtimes = run_live / "runtimes"
+        gen = runtimes / "g1-aaaaaaaa"
+        self.write(gen / "mystery-browser-profile/Cache/deep/data", 100)
+        self.write(gen / "browser-profile/Cookies", 50)
+        self.write(gen / "hanjuku_frames/frame-1.png", 1024 * 1024)
+        self.write(gen / "run.json", 10)
+        # A non-generation sibling with the same leaf name is not measured.
+        self.write(runtimes / "not-a-generation/mystery-browser-profile/x", 999999)
+
+        result = self.collect(run_soren_live=run_live)
+        item = result["docich_run_soren_live_profiles"]
+
+        self.assertTrue(item["present"])
+        self.assertTrue(item["scan_complete"])
+        # mystery-browser-profile + Cache + deep + data = 4;
+        # browser-profile + Cookies = 2.
+        self.assertEqual(item["count"], 6)
+        self.assertGreater(item["allocated_bytes"], 0)
+        self.assertLess(item["allocated_bytes"], 1024 * 1024)
+        self.assertNotIn(str(self.base), json.dumps(item))
+
+    def test_run_soren_live_profiles_absent_root_reports_present_false(self):
+        result = self.collect(run_soren_live=self.base / "missing")
+        item = result["docich_run_soren_live_profiles"]
+        self.assertFalse(item["present"])
+        self.assertTrue(item["scan_complete"])
+        self.assertEqual(item["count"], 0)
+        self.assertEqual(item["allocated_bytes"], 0)
+
+    def test_run_soren_live_profiles_symlink_runtimes_root_fails_closed(self):
+        outside = self.base / "outside"
+        outside.mkdir()
+        self.write(outside / "large.bin", 1024 * 1024)
+        run_live = self.base / "run-soren-live"
+        run_live.mkdir()
+        (run_live / "runtimes").symlink_to(outside, target_is_directory=True)
+
+        result = self.collect(run_soren_live=run_live)
+        item = result["docich_run_soren_live_profiles"]
+
+        self.assertTrue(item["present"])
+        self.assertFalse(item["scan_complete"])
+        self.assertEqual(item["symlink_entries"], 1)
+        self.assertLess(item["allocated_bytes"], 1024 * 1024)
+        self.assertNotIn(str(outside), json.dumps(item))
+
+    def test_run_soren_live_profiles_descendant_symlink_is_not_followed(self):
+        outside = self.base / "outside.bin"
+        self.write(outside, 1024 * 1024)
+        run_live = self.base / "run-soren-live"
+        profile = run_live / "runtimes" / "g1-aaaaaaaa" / "mystery-browser-profile"
+        profile.mkdir(parents=True)
+        self.write(profile / "data", 100)
+        (profile / "SingletonLock").symlink_to(outside)
+
+        result = self.collect(run_soren_live=run_live)
+        item = result["docich_run_soren_live_profiles"]
+
+        self.assertTrue(item["present"])
+        self.assertTrue(item["scan_complete"])
+        self.assertEqual(item["symlink_entries"], 1)
+        self.assertLess(item["allocated_bytes"], 1024 * 1024)
+        self.assertNotIn(str(outside), json.dumps(item))
+
+    def test_run_soren_live_profiles_entry_bound_marks_incomplete(self):
+        run_live = self.base / "run-soren-live"
+        profile = run_live / "runtimes" / "g1-aaaaaaaa" / "mystery-browser-profile"
+        for index in range(5):
+            self.write(profile / f"f{index}", 100)
+
+        result = self.collect(run_soren_live=run_live, max_entries=2)
+        item = result["docich_run_soren_live_profiles"]
+
+        self.assertFalse(item["scan_complete"])
+        self.assertLessEqual(item["count"], 2)
 
 
 class OpenCodeSessionFileStatusTests(unittest.TestCase):
@@ -1078,6 +1159,59 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertEqual(available, 1)
         keys = [pair.split("=", 1)[0] for pair in context.split(",")]
         self.assertEqual(len(keys), len(set(keys)))
+
+    @staticmethod
+    def _complete_v2_breakdown():
+        leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 10}
+        family = {
+            "scan_complete": True,
+            "present_count": 1,
+            "allocated_bytes": 30,
+            "db": dict(leaf),
+            "wal": dict(leaf),
+            "shm": dict(leaf),
+        }
+        bucket = {"count": 0, "allocated_bytes": 0}
+        breakdown = {
+            "version": 2,
+            "opencode_default": family,
+            "opencode_worker": family,
+            "strategy_archive_formats": {
+                "scan_complete": True,
+                "formats": {"plain": dict(bucket), "compressed": dict(bucket)},
+            },
+        }
+        for category in summary.TREE_CATEGORIES + summary.V2_TREE_CATEGORIES:
+            breakdown[category] = dict(leaf)
+        return breakdown
+
+    def test_run_soren_live_profiles_renders_and_flags_incomplete(self):
+        # docich#6092: the new top-level category must be visible in the WARN
+        # context, and a partial profile scan must flag the shared incomplete.
+        breakdown = self._complete_v2_breakdown()
+        _a, base_incomplete, base_ctx = summary.render({"storage_breakdown": breakdown})
+        self.assertEqual(base_incomplete, 0)
+        self.assertNotIn("docich_run_soren_live_profiles_complete", base_ctx)
+
+        breakdown["docich_run_soren_live_profiles"] = {
+            "present": True,
+            "scan_complete": True,
+            "count": 673,
+            "allocated_bytes": 6500000000,
+            "symlink_entries": 0,
+            "hardlink_duplicates": 0,
+        }
+        available, incomplete, context = summary.render({"storage_breakdown": breakdown})
+        self.assertEqual(available, 1)
+        self.assertEqual(incomplete, 0)
+        self.assertIn("docich_run_soren_live_profiles_complete=1", context)
+        self.assertIn("docich_run_soren_live_profiles_bytes=6500000000", context)
+        self.assertIn("docich_run_soren_live_profiles_count=673", context)
+
+        breakdown["docich_run_soren_live_profiles"]["scan_complete"] = False
+        _a, incomplete, context = summary.render({"storage_breakdown": breakdown})
+        self.assertEqual(incomplete, 1)
+        self.assertIn("docich_run_soren_live_profiles_complete=0", context)
 
     def test_unsupported_breakdown_version_is_unavailable(self):
         available, incomplete, context = summary.render(

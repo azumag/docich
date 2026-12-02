@@ -205,6 +205,8 @@ Git bundle は `ops/vm_actions/prune_bundles.py` と `.github/workflows/vm-bundl
 - `runtime_bulky_reclaim.py`（#3109）: 完了済み runtime 世代の `hanjuku_commentary.jsonl` / `hanjuku_narration.jsonl` だけを対象にします。`RUN_ID`・canonical state（active/retiring 除外）・`terminal_identity` のゲートを通し、世代ディレクトリ自体、ログ、frames は削除しません。
 - `runtime_browser_profile_reclaim.py`（#3122）: 完了済み世代の `*-browser-profile` のみを対象にします。完了判定は hanjuku の `terminal_identity` 記録 **または** game-switch が teardown 確認後に書く共通 retire マーカー `retired.json`（`src/docich/retire_marker.py`、schema 1・`kind=runtime_retired`・runtime_id/generation 一致が必須）のいずれかです。run record が存在するのに terminal 検証に落ちる世代は `not_completed` として fail-closed skip し、marker でも救済しません。symlink/hardlink/oversize など unreadable な run record は `unsafe_run_record` として同じく fail-closed skip し、marker へ fallback しません。最新 `--keep-recent` 世代と `--min-age-hours`（既定 24h）未満の profile は残し、hanjuku ログと frames は削除しません。marker 導入前に retire 済みの旧世代（proof なし）は既定では `no_completion_evidence` で skip し、移行レビュー用の opt-in `--include-legacy`（wrapper は Phase 1 で `INCLUDE_LEGACY=1`）でのみ `legacy_no_evidence` タグ付きで列挙します。この opt-in は **dry-run 専用**で、`--apply` と併用すると `include_legacy_dry_run_only` で拒否します。`browser_profile_reclaim_now.sh` が owner 同意の 2 段階（dry-run → `EXPECT_PLAN` 指定 apply）wrapper です。
 
+別系統として、game-switch の retire housekeeping（`src/docich/browser_profile_retention.py`、#6092）は `retired.json` 済み世代の `browser-profile` / `*-browser-profile` cache を、最新 3 世代を残して自動削除します。canonical の active/candidate/previous/retiring と marker 未確認の世代は対象外で、`hanjuku_frames` などの証拠は削除しません。storage monitor は `docich_run_soren_live_profiles_{bytes,count,complete}` でこの増加を追跡します。
+
 ## Operational notes
 
 ### Ubuntu 24.04 の unprivileged user namespace 制限（preview sandbox）

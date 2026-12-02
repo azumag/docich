@@ -1552,7 +1552,12 @@ path・ファイル名・内容・権限情報は出力しません。
   `alt_checkout_tmp_sync`（/tmp/opencode/docich-sync）、`alt_checkout_soren_src`（~/soren-src）、
   `system_journal`（/var/log/journal）、`system_log`（/var/log。journal を内包し重複を許容）、
   `swapfile`、`sys_tmp`（/tmp）、`docich_git_objects` と `docich_git_objects_pack`
-  （production .git の repack churn と保持履歴を区別する subcategory）。
+  （production .git の repack churn と保持履歴を区別する subcategory）、
+  `docich_run_soren_live_profiles`（#6092: `run-soren-live/runtimes/g*/`
+  の `browser-profile` / `*-browser-profile` cache だけを数える。証拠の
+  `hanjuku_frames` や他 artifact は含めない。optional key だが top-level
+  category なので、collector が出した場合は `scan_complete=false` を共通の
+  incomplete に反映する）。
 - version 1 の payload（旧 collector）では version 2 の key を生成しないため、
   deploy 過渡期に breakdown が不完全扱いになることはありません。未知の version は unavailable です。
 - `/var/lib/docker` は意図的に対象外です: collector の uid が traverse できず、恒久的に

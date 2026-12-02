@@ -47,6 +47,7 @@ from .naming import (
 from .teardown_evidence import TeardownEvidence, bind_recorder
 from .hanjuku_family import SPEEDRUN, is_hanjuku, module
 from .hanjuku_log_retention import prune_completed  # family: original-only
+from .browser_profile_retention import prune_retired as prune_browser_profiles
 from .retire_marker import RetireMarkerError, write_retire_marker
 from .log_redaction import redact_log_detail
 
@@ -4361,6 +4362,7 @@ class GameSwitchCoordinator:
         receipt = tx.finish_request(request_id, "failed", last_result)
         if torn_down:
             self._write_retire_marker(retiring_entry, warnings, "idle")
+            self._prune_browser_profiles(warnings)
         try:
             self._write_mirror(None)
         except Exception as exc:
@@ -5596,6 +5598,7 @@ class GameSwitchCoordinator:
         # discard an attempt that is still running.
         finalize_speedrun_attempts(self.store.state_dir, cleaned, warnings)
         self._prune_hanjuku_logs(warnings)
+        self._prune_browser_profiles(warnings)
         return cleanup_pending
 
     def _retiring_targets_absent(self, runtime: Mapping[str, object]) -> bool:
@@ -5675,6 +5678,29 @@ class GameSwitchCoordinator:
             )
         elif result.skipped:
             self._log("hanjuku_logs_pruned", result="skipped", detail=f"skipped={result.skipped}")
+
+    def _prune_browser_profiles(self, warnings: list[str]) -> None:
+        """Bounded retention for retired runtime browser profiles (#6092).
+
+        Deletes only ``browser-profile`` / ``*-browser-profile`` cache dirs
+        from generations with the common retire marker, outside the newest
+        three generations.  Evidence and live generations are untouched;
+        failures are warnings, never rollback reasons.
+        """
+        canonical = self.store.canonical
+        try:
+            result = prune_browser_profiles(canonical.state_dir, lambda: canonical.load()[0])
+        except Exception as exc:
+            warnings.append(f"browser profile retention失敗: {_safe_detail(exc)}")
+            return
+        if result.generations:
+            self._log(
+                "browser_profiles_pruned", result="pruned",
+                detail=(f"generations={len(result.generations)} profiles={result.profiles_removed}"
+                        f" bytes={result.bytes_removed} skipped={result.skipped}"),
+            )
+        elif result.skipped:
+            self._log("browser_profiles_pruned", result="skipped", detail=f"skipped={result.skipped}")
 
     def _retry_retiring_locked(
         self, tx: GameSwitchTransaction, deadline: float, warnings: list[str]
