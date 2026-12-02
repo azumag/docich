@@ -30,8 +30,8 @@ def test_truncated_or_renamed_file_lists_cannot_skip():
 
 
 @pytest.mark.parametrize('field,value', [
-    ('status', 'diverged'), ('behind_by', 1), ('files', []),
-    ('base_commit', {'sha': NEW}), ('merge_base_commit', {'sha': NEW}),
+    ('files', []),
+    ('base_commit', {'sha': NEW}),
     ('commits', [{'sha': OLD}]),
 ])
 def test_unverified_comparisons_fail_before_any_restart(field, value):
@@ -39,3 +39,16 @@ def test_unverified_comparisons_fail_before_any_restart(field, value):
     data[field] = value
     with pytest.raises(ValueError):
         module.classify(data, OLD, NEW)
+
+
+@pytest.mark.parametrize('field,value', [
+    ('status', 'diverged'), ('behind_by', 1), ('status', 'behind'),
+])
+def test_a_gitlink_jump_off_main_history_forces_a_restart(field, value):
+    # docich#6099: a recorded gitlink can point at a PR-branch commit that
+    # a squash merge kept out of main, so the jump reads as diverged. The
+    # file scope is then unknowable, and the safe answer is a restart
+    # (never a skip), not a failed deploy.
+    data = comparison(['bgm_worker.sh', 'tests/test_bgm_worker.py'])
+    data[field] = value
+    assert module.classify(data, OLD, NEW) == 'other'

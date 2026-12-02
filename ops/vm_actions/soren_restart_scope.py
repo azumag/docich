@@ -11,10 +11,16 @@ BGM_ONLY = frozenset({'bgm_worker.sh', 'tests/test_bgm_worker.py'})
 def classify(data, before, after):
     if not all(re.fullmatch(r'[0-9a-f]{40}', sha) for sha in (before, after)):
         raise ValueError('invalid revisions')
-    if (data.get('base_commit', {}).get('sha') != before
-            or data.get('merge_base_commit', {}).get('sha') != before
-            or data.get('status') != 'ahead' or data.get('behind_by') != 0):
-        raise ValueError('comparison is not an ordered update')
+    if data.get('base_commit', {}).get('sha') != before:
+        raise ValueError('comparison base is unverified')
+    if data.get('status') != 'ahead' or data.get('behind_by') != 0:
+        # docich#6099: the previous gitlink can point at a commit that main
+        # no longer contains (a PR-branch commit recorded instead of the
+        # squashed main commit), so the jump reads as diverged. That says
+        # nothing about the file scope, so the conservative answer is a
+        # restart, never a skip: report 'other' instead of failing the whole
+        # deploy. An unverifiable base/head still raises below.
+        return 'other'
     commits = data.get('commits')
     if not isinstance(commits, list) or not commits or commits[-1].get('sha') != after:
         raise ValueError('comparison head is unverified')
