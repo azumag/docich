@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
 
 from . import speech_reading
+from .onair_text import normalize_literal_escapes
 
 
 class SpeechError(RuntimeError):
@@ -590,6 +591,9 @@ def sanitize_text(
     is asked to say (``speech_reading.normalize_for_speech``).
     """
 
+    # リテラルの \n / \r / \t エスケープ表記が残っていると VOICEVOX が
+    # 記号ごと読むため、実改行・空白へ戻してから split_chunks の文区切りに載せる。
+    text = normalize_literal_escapes(text)
     text = text.replace("#", "").replace("＃", "")
     # Spoken title requested by the owner; display/narration source stays intact.
     text = text.replace("半熟英雄", "半熟ヒーロー")

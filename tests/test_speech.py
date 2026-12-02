@@ -85,6 +85,24 @@ class TestSanitize(SpeechBase):
         self.assertEqual(speech.sanitize_text("半熟英雄と地政学的", [("地政学的", "ちせいがくてき")]),
                          "半熟ヒーローとちせいがくてき")
 
+    def test_literal_escape_sequences_become_real_line_breaks(self):
+        # LLM出力に混入するリテラルの \n / \r\n / \\n / \t を実改行・空白へ戻す
+        self.assertEqual(speech.sanitize_text("こんにちは\\nよろしく", []),
+                         "こんにちは\nよろしく")
+        self.assertEqual(speech.sanitize_text("一行目\\r\\n二行目", []),
+                         "一行目\n二行目")
+        self.assertEqual(speech.sanitize_text("二重\\\\nテスト", []),
+                         "二重\nテスト")
+        self.assertEqual(speech.sanitize_text("タブ\\tあり", []), "タブ あり")
+        self.assertNotIn("\\n", speech.sanitize_text("a\\nb\\tc", []))
+
+    def test_literal_newline_splits_chunks(self):
+        sanitized = speech.sanitize_text("前半です\\n後半です。", [])
+        chunks = speech.split_chunks(sanitized, 200)
+        self.assertEqual(chunks, ["前半です。後半です。"])
+        for chunk in chunks:
+            self.assertNotIn("\\n", chunk)
+
     def test_word_replace_file_loading(self):
         path = self.root / "config" / "voicevox_word_replace.txt"
         path.parent.mkdir(parents=True)
