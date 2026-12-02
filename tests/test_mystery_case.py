@@ -132,11 +132,31 @@ def test_suspects_carry_public_character_and_bounded_strings():
             assert len(suspect.name) <= 25 and len(suspect.role) <= 25
             if suspect.sub_motive:
                 sub_motive_holders += 1
-                assert suspect is not case.culprit
                 assert len(suspect.sub_motive) <= 60
-        # Exactly 1-2 innocents carry a misdirection sub-motive; never the culprit.
+        # 1-2 suspects carry a misdirection sub-motive. #6073: the draw
+        # covers every suspect, culprit included — an innocent-only draw
+        # made "no sub-motive" a perfect meta-tell for guilt.
         assert 1 <= sub_motive_holders <= 2
-        assert case.culprit.sub_motive is None
+
+
+def test_sub_motive_can_land_on_the_culprit_too():
+    """#6073 regression: over the 600-seed sweep at least one case must give
+    the culprit a sub-motive; before the fix this was impossible (0/600)
+    and instantly cleared 1-2 innocents by meta-reading."""
+    culprit_holders = 0
+    innocent_holders = 0
+    for seed in range(600):
+        case = generate(seed)
+        for index, suspect in enumerate(case.suspects):
+            if not suspect.sub_motive:
+                continue
+            if index == case.culprit_index:
+                culprit_holders += 1
+            else:
+                innocent_holders += 1
+    assert culprit_holders > 0
+    # Innocents still carry grievance hooks across the sweep as well.
+    assert innocent_holders > 0
 
 
 def test_prologue_is_three_theme_linked_parts():
@@ -191,6 +211,12 @@ def test_witness_sighting_is_bounded_and_names_only_the_trait():
         assert sighting.speaker_index != case.culprit_index
         assert sighting.suspects == (case.culprit_index,)
         assert sighting.room_id != case.culprit_alibi_room_id
+        # #6073: the sighting room is the speaker's own alibi room — the
+        # testimony "{time}、{room}…見た" must not contradict the speaker's
+        # "{time}、{room}…いた" alibi, and it must never be the culprit's
+        # claimed room or the evidence room.
+        assert sighting.room_id == case.alibi_room_id(sighting.speaker_index)
+        assert sighting.room_id != case.culprit_evidence_room_id
         assert case.culprit.trait in sighting.text
         assert case.time_label in sighting.text
         assert len(sighting.text) <= 120

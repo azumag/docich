@@ -34,7 +34,8 @@ Deducibility is a structural guarantee, not a hope:
   - ``trace``   — a physical trace matching the culprit's carried item
                   (``trait``) is found in a different room;
   - ``witness`` — an innocent suspect's interrogation testimony places a
-                  person carrying the culprit's ``trait`` at the scene;
+                  person carrying the culprit's ``trait`` at the room that
+                  innocent claims for the murder hour;
   - ``record``  — the room's access log shows the door opened under the
                   culprit's unique ``role`` authority.
 
@@ -51,12 +52,15 @@ import hashlib
 import random
 import secrets
 
-#: Bumped to 4 for the world-pack redesign: theme packs, prologues, suspect
-#: traits/relations/sub-motives and the three deduction shapes all changed the
-#: generated case, so a seed now means a different case than under v3. A
-#: corner session records the version it started with and fails closed
-#: instead of silently re-reading the seed under new rules.
-VERSION = 4
+#: Bumped to 5 for the #6073 post-review fixes: the witness sighting is now
+#: anchored to the speaker's own alibi room (it was a random room, which
+#: broke the witness's alibi and could collide with innocent alibi rooms),
+#: and sub-motives are drawn from every suspect instead of innocents only
+#: (the innocent-only draw made "no sub-motive" a 100% guilt tell). Both
+#: changes alter the generated case, so a seed now means a different case
+#: than under v4. A corner session records the version it started with and
+#: fails closed instead of silently re-reading the seed under new rules.
+VERSION = 5
 COMMITMENT_PREFIX = "docich-mystery-v1"
 
 #: Poll choice limits (Twitch Helix: 2..5 choices, <=25 chars, title <=60).
@@ -97,7 +101,8 @@ ALIBI_GROUP = (
 ALIBI_UNKNOWN = "アリバイは誰も証明できなかった"
 
 #: The witness pattern's seed: an innocent saw a person carrying the
-#: culprit's ``trait`` at a room other than the claimed alibi room.
+#: culprit's ``trait`` at the room that innocent claims as their alibi —
+#: the testimony must be placeable at the speaker's own location (#6073).
 SIGHTING_TEXTS = (
     "{time}、{room}の出入口で{trait}を持った人影を見た",
     "{time}に{room}の方から{trait}を持った人影が見えた",
@@ -377,8 +382,8 @@ CLUES_BY_FAMILY = {
 # triples: ``trait`` is the concrete object/mark the culprit carries and may
 # leave at the scene — it must be unique inside the pack so a clue or
 # testimony can single one suspect out. ``sub_motives`` are grievance hooks
-# for 1-2 *innocent* suspects: public suspicion material that must never
-# resolve the case by itself.
+# for 1-2 suspects (the culprit included since #6073): public suspicion
+# material that must never resolve the case by itself.
 
 THEME_PACKS = (
     # --- Soviet-bloc family ---------------------------------------------------
@@ -931,13 +936,15 @@ def _generate_case(rng, seed) -> Case:
     rows = rng.sample(pack["suspects"], count)
     culprit_index = rng.randrange(count)
 
-    # 1-2 innocents carry a public sub-motive (grievance hook): suspicion
-    # material that must never resolve the case by itself.
-    innocent_order = [index for index in range(count) if index != culprit_index]
-    rng.shuffle(innocent_order)
-    sub_count = (1 if len(innocent_order) < 3 or rng.random() < 0.6 else 2)
+    # 1-2 suspects carry a public sub-motive (grievance hook): suspicion
+    # material that must never resolve the case by itself. The draw covers
+    # every suspect, culprit included (#6073): restricting it to innocents
+    # made "no sub-motive" a perfect meta-tell for guilt.
+    order = list(range(count))
+    rng.shuffle(order)
+    sub_count = (1 if len(order) < 3 or rng.random() < 0.6 else 2)
     sub_pool = rng.sample(pack["sub_motives"], min(sub_count, len(pack["sub_motives"])))
-    sub_map = {innocent_order[i]: sub_pool[i] for i in range(len(sub_pool))}
+    sub_map = {order[i]: sub_pool[i] for i in range(len(sub_pool))}
 
     suspects = [
         Suspect(name, role, trait,
@@ -969,8 +976,8 @@ def _generate_case(rng, seed) -> Case:
     clues = _build_clues(rng, rooms, suspects, culprit_index, evidence_room,
                          alibi_room, groups, method_evidence, motive_evidence,
                          time_label, victim, pattern, clues_style)
-    sightings = _build_sightings(rng, rooms, suspects, culprit_index,
-                                 alibi_room.id, time_label, pattern)
+    sightings = _build_sightings(rng, suspects, culprit_index, alibis,
+                                 time_label, pattern)
     intro = _build_prologue(rng, prologue_style, pack, victim, place,
                             time_label, count)
     alibi_style = rng.randrange(len(ALIBI_SOLO))
@@ -1141,15 +1148,22 @@ def _build_clues(rng, rooms, suspects, culprit_index, evidence_room, alibi_room,
     return clues
 
 
-def _build_sightings(rng, rooms, suspects, culprit_index, alibi_room_id,
-                     time_label, pattern):
-    """The witness pattern's seed: one innocent saw the culprit's trait."""
+def _build_sightings(rng, suspects, culprit_index, alibis, time_label, pattern):
+    """The witness pattern's seed: one innocent saw the culprit's trait.
+
+    The sighting room is the speaker's own alibi room (#6073). The
+    testimony reads "{time}、{room}…見た" while the speaker's alibi claims
+    "{time}、{room}…いた", so anchoring it anywhere else put the witness in
+    two places at the murder hour and broke an innocent's alibi. The
+    speaker's alibi room is always one of the corroborated innocent rooms
+    (never the culprit's claimed room or the evidence room), so the
+    culprit's placement still contradicts exactly one alibi.
+    """
     if pattern != PATTERN_WITNESS:
         return ()
-    candidates = [room for room in rooms if room.id != alibi_room_id]
-    room = candidates[rng.randrange(len(candidates))]
     innocents = [index for index in range(len(suspects)) if index != culprit_index]
     speaker = innocents[rng.randrange(len(innocents))]
+    room = alibis[speaker][0]
     text = _short(rng.choice(SIGHTING_TEXTS).format(
         time=time_label, room=room.name,
         trait=suspects[culprit_index].trait), 120, "sighting text")
