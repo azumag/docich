@@ -1,0 +1,36 @@
+[Unit]
+Description=docich shared overlay (independent common broadcast display, ADR 0006 stage 3)
+Documentation=https://github.com/azumag/docich/blob/main/deploy/docich-shared-overlay/README.md
+After=network-online.target xvfb.service
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/home/ubuntu/soren
+Environment=HOME=/home/ubuntu
+Environment=SOREN_RUNTIME_REPO=/home/ubuntu/soren
+Environment=DOCICH_ROOT=/home/ubuntu/docich
+# ATTACH=1 renders on the already-running stream display (:99 owned by
+# xvfb.service). The runner only verifies the X11 socket exists; it never
+# starts Xvfb/WM or kills anything discovered by name/display.
+Environment=SOREN_SHARED_OVERLAY_DISPLAY=:99
+Environment=SOREN_SHARED_OVERLAY_ATTACH=1
+ExecStart=/home/ubuntu/docich/bin/docich-shared-overlay-run
+# The wrapper exits 75 unless DOCICH_SHARED_OVERLAY_OWNER=docich, so a
+# failed-open flag never starts a second display owner next to the legacy
+# soviet_now service; exit 75 is neither restarted nor a failure.
+Restart=always
+RestartSec=5
+SuccessExitStatus=75
+RestartPreventExitStatus=75
+KillSignal=SIGTERM
+TimeoutStopSec=15
+KillMode=control-group
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target
