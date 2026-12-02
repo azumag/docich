@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from ..config import GlobalConfig
-from .ai_text import extract_json_object, generate_text
+from .ai_text import AiTextError, extract_json_object, generate_text
 from .corner_research import (
     finalize_research_result,
     load_research_result,
@@ -39,6 +39,12 @@ SEGMENT_LABELS = {
 }
 MAX_SEGMENT_CHARS = 700
 MIN_SEGMENT_CHARS = 300
+# facts.interval_fills is narration input, not an archive: the prompt already
+# delegates >5-fill intervals to interval_picks, so the raw population is
+# capped to the most recent fills plus an explicit total count. Without a
+# bound a cursor-less/full-ledger interval (~14k fills) produced a ~3MB
+# prompt and every AI call failed the 1MB prompt limit (invocation-error).
+MAX_INTERVAL_FACT_FILLS = 50
 SCRIPT_LABEL = "RADIO:paper-script"
 JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 
@@ -79,12 +85,22 @@ def _safe_reason(exc: BaseException) -> str:
     ``kind`` (when the exception carries one, e.g. :class:`AiTextError`) is
     drawn from a fixed small vocabulary (gate state / rc bucket / upstream
     failure_kind) so a class name alone ("AiTextError") stops being the only
-    diagnostic left after AI narration fails end to end.
+    diagnostic left after AI narration fails end to end. For
+    ``AiTextError`` with ``kind="invocation-error"`` a short projection of
+    its fixed-format message is appended: that kind wraps an upstream
+    ``AiError``/``OSError`` whose bounded message (e.g. the prompt exceeding
+    the size limit) would otherwise be invisible behind the bare kind.
     """
     kind = getattr(exc, "kind", None)
     if isinstance(kind, str) and kind:
-        return f"{type(exc).__name__}:{kind}"
-    return type(exc).__name__
+        reason = f"{type(exc).__name__}:{kind}"
+    else:
+        reason = type(exc).__name__
+    if isinstance(exc, AiTextError) and kind == "invocation-error":
+        detail = re.sub(r"\s+", " ", str(exc)).strip()
+        if detail:
+            reason = f"{reason}:{detail[:120]}"
+    return reason
 
 
 def _fmt_num(value) -> str | None:
@@ -248,6 +264,7 @@ def build_facts(trading_dir, *, now=None, policy: StrategyPolicy | None = None,
     # cursor, plus up to MAX_PICKS representative fills with grounds.
     interval_fills = []
     interval_picks = []
+    interval_fill_count = 0
     try:
         from .corner_interval import (
             get_cursor as _ci_get_cursor,
@@ -260,6 +277,7 @@ def build_facts(trading_dir, *, now=None, policy: StrategyPolicy | None = None,
         _cursor = _ci_get_cursor(_db_path, "paper")
         _interval_fills = _ci_fills_in_interval(_db_path, _cursor, now=moment)
         _picks = _ci_select_picks(_db_path, _interval_fills, max_picks=3)
+        interval_fill_count = len(_interval_fills)
         interval_fills = [
             {
                 "fill_id": str(f.get("fill_id", "")),
@@ -270,7 +288,7 @@ def build_facts(trading_dir, *, now=None, policy: StrategyPolicy | None = None,
                 "filled_at": f.get("filled_at"),
                 "reason_code": str(f.get("reason_code", "")),
             }
-            for f in _interval_fills
+            for f in _interval_fills[-MAX_INTERVAL_FACT_FILLS:]
         ]
         interval_picks = [
             {
@@ -288,6 +306,7 @@ def build_facts(trading_dir, *, now=None, policy: StrategyPolicy | None = None,
     except Exception:
         interval_fills = []
         interval_picks = []
+        interval_fill_count = 0
         interval_realized_value = None
     skipped = [
         {
@@ -350,6 +369,7 @@ def build_facts(trading_dir, *, now=None, policy: StrategyPolicy | None = None,
         "skipped_decisions": skipped,
         "recent_fills": fills,
         "interval_fills": interval_fills,
+        "interval_fill_count": interval_fill_count,
         "interval_picks": interval_picks,
         "fresh_markets": int(portfolio.get("fresh_markets", 0) or 0),
         "total_markets": int(portfolio.get("total_markets", 0) or 0),
@@ -459,7 +479,7 @@ def build_prompt(facts: Mapping[str, object]) -> str:
         "- 同じ文型・同じオチを各段落で繰り返さない。箇条書き、見出し、マークダウンは禁止。\n"
         "【損益の扱い】\n"
         "- performance.cumulative_pnl_jpy がある場合、resultで累積損益（評価込み）を具体的に言う。\n"
-        "- performance.interval_realized_pnl_jpy は区間の確定損益（前回説明から今回説明まで）として触れる。\n- facts.interval_fills は前回説明から今回説明までの約定母集団（区間 fills）、facts.interval_picks はその代表ピック（最大3件・根拠付き）です。review/fills セグメントで活用してください。\n- 区間約定の扱い: 0件なら「約定0件」と明言。1〜5件なら時系列で全件。6件以上なら facts.interval_picks の代表3件を根拠（P&L最大・数量最大・状態変化・損切り/リスク）付きで選抜し、母集団件数も併記。\n"
+        "- performance.interval_realized_pnl_jpy は区間の確定損益（前回説明から今回説明まで）として触れる。\n- facts.interval_fill_count は区間の約定総数、facts.interval_fills はその直近分（最大50件・時系列）、facts.interval_picks は代表ピック（最大3件・根拠付き）です。review/fills セグメントで活用してください。\n- 区間約定の扱い: 0件なら「約定0件」と明言。1〜5件なら時系列で全件。6件以上なら facts.interval_picks の代表3件を根拠（P&L最大・数量最大・状態変化・損切り/リスク）付きで選抜し、母集団件数（interval_fill_count）も併記。\n"
         "- performance.unrealized_pnl_jpy がある場合、含み損益も使う。complete=falseなら累積評価を断定しない。\n"
         "- performance.theoretical_benchmark が status=ready または partial の場合、区間損益と理論値を比較する。\n"
         "  これは区間内の5分足終値だけを使い、1銘柄を1回だけ売買できた場合の後知恵比較であり、実績の目標値やバックテスト結果ではない。\n"

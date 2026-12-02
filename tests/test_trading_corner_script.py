@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import pytest  # noqa: E402
 
 from docich.trading.corner_script import (  # noqa: E402
+    MAX_INTERVAL_FACT_FILLS,
     MAX_SEGMENT_CHARS,
     SEGMENT_KEYS,
     CornerScriptError,
@@ -1065,3 +1066,61 @@ def test_generate_next_narration_keeps_segment_when_research_finalize_fails(tmp_
     )
     assert item["status"] == "item"
     assert item["text"] == "板厚の変化を観測します。"
+
+
+def test_build_facts_bounds_interval_fills_and_reports_total_count(tmp_path):
+    """Regression: an unbounded interval_fills list produced a ~3MB prompt
+    that failed the 1MB prompt limit on every AI call (invocation-error)."""
+    from docich.llm.policy import MAX_PROMPT_BYTES
+
+    _write_status(tmp_path)
+    db = tmp_path / "paper.sqlite3"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TABLE paper_fills("
+            "fill_id TEXT PRIMARY KEY, symbol TEXT, side TEXT, amount TEXT, "
+            "price TEXT, filled_at TEXT, reason_code TEXT)"
+        )
+        conn.executemany(
+            "INSERT INTO paper_fills VALUES(?,?,?,?,?,?,?)",
+            [
+                (f"fill-{i:03d}", "BTC/JPY", "buy", "1", "100", str(1000 + i), "")
+                for i in range(80)
+            ],
+        )
+
+    facts = build_facts(tmp_path, now=99999.0)
+    assert facts["interval_fill_count"] == 80
+    assert len(facts["interval_fills"]) == MAX_INTERVAL_FACT_FILLS
+    # The most recent fills are kept, in interval (chronological) order.
+    assert facts["interval_fills"][0]["fill_id"] == "fill-030"
+    assert facts["interval_fills"][-1]["fill_id"] == "fill-079"
+    prompt = build_next_prompt(facts, [], "fills")
+    assert len(prompt.encode("utf-8")) < MAX_PROMPT_BYTES
+
+
+def test_build_facts_interval_count_zero_without_db(tmp_path):
+    facts = build_facts(tmp_path, now=5.0)
+    assert facts["interval_fill_count"] == 0
+    assert facts["interval_fills"] == []
+
+
+def test_safe_reason_keeps_bounded_ai_text_detail():
+    from docich.trading.ai_text import AiTextError
+    from docich.trading.corner_script import _safe_reason
+
+    exc = AiTextError(
+        "AI呼び出しに失敗しました: プロンプトが大きすぎます",
+        kind="invocation-error",
+    )
+    assert _safe_reason(exc) == (
+        "AiTextError:invocation-error:AI呼び出しに失敗しました: プロンプトが大きすぎます"
+    )
+
+    long_exc = AiTextError("x" * 500, kind="invocation-error")
+    reason = _safe_reason(long_exc)
+    assert reason.startswith("AiTextError:invocation-error:")
+    assert len(reason) <= len("AiTextError:invocation-error:") + 120
+
+    # Non-AiTextError exceptions keep the class-name-only contract.
+    assert _safe_reason(RuntimeError("boom")) == "RuntimeError"
