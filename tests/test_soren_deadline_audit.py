@@ -125,6 +125,9 @@ def test_scan_records_confirmed_event_once_and_rendering_is_soren_specific(tmp_p
     assert '### 安全だった代替' in body
     assert '半熟英雄' not in title
     assert '再発: 安全な配置先がある' in comment
+    # Recurrence comments must carry the event occurrence time (JST) so a
+    # delayed filing cannot be mistaken for a fresh recurrence (docich#5942).
+    assert '- 発生: 2023-11-15T07:13:20+09:00' in comment
 
     second = audit.scan_log(log, runtime, now=2100)
     assert second['confirmed'] == 0
