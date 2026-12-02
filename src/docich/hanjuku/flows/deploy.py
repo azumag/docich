@@ -18,8 +18,8 @@ from ..decision_log import _record
 from ..os_layer.commands import (VISIBLE_LIST_BATCH_MAX, VISIBLE_LIST_RELEASE_MS,
                                  general_list_batch, menu_to, pad)
 from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _empty_card_select, _empty_sortie_inventory,
-                                _general_strict_spans, _general_visible, _measured_card_select, _options,
-                                _present_generals, _sortie_inventory, _current, _canonical_general,
+                                _general_strict_spans, _general_visible, _measured_card_select, _partial_card_select,
+                                _options, _present_generals, _sortie_inventory, _current, _canonical_general,
                                 month_menu_ready)
 from ..os_layer.world import NAME, _en_route, _owned
 from ..state import egg_memory
@@ -3562,14 +3562,32 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 # An unreadable panel must not hold the sortie forever (g454
                 # 10:02: an unknown card name stalled シェーブル's sortie). The
                 # base boss kit has its own cancellation budget above.
+                # Record which cards were wanted and what stock was visible so
+                # that unreadable panels leave diagnostic evidence instead of
+                # a bare miss counter (docich#2829 direction (a)).
                 misses = mem.setdefault('card_unreadable', {})
                 misses[order['step']] = misses.get(order['step'], 0) + 1
+# Record which cards were wanted and what stock was visible so
+                # that unreadable panels leave diagnostic evidence instead of
+                # a bare miss counter (docich#2829 direction (a)).
+                partial = _partial_card_select(screen)
+                _record(mem, 'card_list_unreadable_depart',
+                        **_deploy_context(order, mem),
+                        observed_metric={'wanted': list(wanted),
+                                         'picked': list(picked),
+                                         'card': card,
+                                         'misses': misses[order['step']],
+                                         'screen': screen.kind,
+                                         'screen_text': getattr(screen, 'text', '')[:200],
+                                         'partial_cards': (partial or {}).get('visible_cards', []),
+                                         'partial_stock': (partial or {}).get('visible_stock', {})},
+                        reason='切り札一覧を実測構造として読めないため携行札の選択を保留')
+                # Owner 2026-11-10: depart without the planned cards rather
+                # than cancelling the sortie (シュゼット/バーミセリ lost their
+                # sorties to six unreadable readings each). Closing the list
+                # once reaches the departure confirmation, whose readable
+                # kit is the truth (sortie_kit_mismatch approves it).
                 if misses[order['step']] >= NORMAL_CARD_UNREADABLE_LIMIT:
-                    # Owner 2026-11-10: depart without the planned cards rather
-                    # than cancelling the sortie (シュゼット/バーミセリ lost their
-                    # sorties to six unreadable readings each). Closing the list
-                    # once reaches the departure confirmation, whose readable
-                    # kit is the truth (sortie_kit_mismatch approves it).
                     misses.pop(order['step'], None)
                     skips = mem.setdefault('card_skip_departure', {})
                     attempts = int(skips.get(order['step']) or 0)
@@ -3578,7 +3596,8 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                             **_deploy_context(order, mem),
                             observed_metric={'screen': screen.kind,
                                              'readings': CARD_UNREADABLE_LIMIT,
-                                             'attempt': attempts + 1},
+                                             'attempt': attempts + 1,
+                                             'wanted': list(wanted)},
                             reason='切り札一覧を読み取れないため、計画の切り札無しで出撃を続行する')
                     if attempts == 0:
                         # One B closes the card list and reaches the departure
