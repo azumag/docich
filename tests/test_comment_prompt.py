@@ -91,6 +91,74 @@ def test_dominant_category_rejects_malformed_rows_like_the_legacy_exit_1():
     assert prompt.dominant_category("[]") is None
 
 
+# ------------------------------------------------- catchphrase cooldown (#ソ連定番フレーズ抑制)
+
+def test_catchphrase_cooldown_note_detects_and_lists_terms():
+    note = prompt.catchphrase_cooldown_note("[10:00] 私の国では計画経済で回っています\n[10:05] 五か年計画は順調です")
+    assert "頻度注意" in note
+    for term in ("私の国では", "計画経済", "五か年計画"):
+        assert term in note
+    assert "例外" in note
+
+
+def test_catchphrase_cooldown_note_empty_without_hits():
+    assert prompt.catchphrase_cooldown_note("") == ""
+    assert prompt.catchphrase_cooldown_note("（なし）") == ""
+    assert prompt.catchphrase_cooldown_note("[10:00] 盤面の高さが心配です\n[10:05] 次のピースは何でしょう") == ""
+
+
+def test_catchphrase_cooldown_note_respects_lookback():
+    ctx = "[09:00] 私の国では配給が安定しています\n[10:00] こんにちは\n[10:05] 盤面きれいですね"
+    assert prompt.catchphrase_cooldown_note(ctx, lookback_lines=2) == ""
+    assert prompt.catchphrase_cooldown_note(ctx, lookback_lines=3) != ""
+
+
+def test_catchphrase_cooldown_note_does_not_double_count_overlapping_terms():
+    note = prompt.catchphrase_cooldown_note("[10:00] 私の国では粛清を恐れます")
+    assert "私の国では" in note and "私の国）" not in note
+
+
+def test_build_prompt_appends_cooldown_note_only_when_detected(tmp_path):
+    ctx = dict(GOLDEN["contexts"]["main"])
+    ctx["recent_spoken_comment_context"] = "[10:00] 私の国では計画経済です"
+    rendered = prompt.build_prompt("chitchat", ctx, comments_block=GOLDEN["comments_block"],
+                                   classifications=GOLDEN["classifications"],
+                                   gacha_list_file=tmp_path / "gacha.txt")
+    assert "【頻度注意】" in rendered and "計画経済" in rendered
+    # 呼び出し側の ctx は変更しない
+    assert "頻度注意" not in ctx["recent_spoken_comment_context"]
+
+    clean = dict(ctx)
+    clean["recent_spoken_comment_context"] = "[10:00] 盤面きれいですね"
+    rendered_clean = prompt.build_prompt("chitchat", clean, comments_block=GOLDEN["comments_block"],
+                                         classifications=GOLDEN["classifications"],
+                                         gacha_list_file=tmp_path / "gacha.txt")
+    assert "【頻度注意】" not in rendered_clean
+
+
+def test_catchphrase_cooldown_note_matches_the_legacy_shell():
+    """docich の注記文は soviet_now ``_build_soviet_catchphrase_note`` と
+    バイト一致すること(挙動パリティ)。サブモジュール未取得なら skip。"""
+    if not (SOVIET_NOW / "broadcast/comment.sh").is_file():
+        pytest.skip("games/soviet_now not checked out")
+    import subprocess
+    src = (SOVIET_NOW / "broadcast/comment.sh").read_text(encoding="utf-8")
+    start = src.index("_build_soviet_catchphrase_note() {")
+    end = src.index("\n}\n", start) + len("\n}\n")
+    fn = src[start:end]
+    samples = [
+        "[10:00] 私の国では計画経済で回っています\n[10:05] 五か年計画は順調です",
+        "[10:00] 盤面の高さが心配です",
+        "",
+        "[09:00] 私の国では配給が安定しています\n[10:00] こんにちは\n[10:05] 盤面きれいですね",
+    ]
+    for text in samples:
+        legacy = subprocess.run(
+            ["bash", "-c", fn + '\n_build_soviet_catchphrase_note "$1"', "_", text],
+            capture_output=True, text=True).stdout
+        assert prompt.catchphrase_cooldown_note(text) == legacy.rstrip("\n"), text
+
+
 @pytest.mark.parametrize("case", GOLDEN["english_count"])
 def test_english_count(case):
     assert str(prompt.english_count(case["classification"])) == case["output"].strip()
