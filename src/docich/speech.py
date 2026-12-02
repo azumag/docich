@@ -26,6 +26,8 @@ try:  # POSIX only; the endpoint state file is shared by concurrent synth proces
 except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
 
+from . import speech_reading
+
 
 class SpeechError(RuntimeError):
     """User-facing VOICEVOX synthesis error."""
@@ -61,6 +63,14 @@ class SpeechConfig:
     ny_pause_fix: bool = True
     ny_pause_len: float = DEFAULT_NY_PAUSE_LEN
     word_replace_file: Path | None = None
+    # Secondary dictionary merged under ``word_replace_file`` (docich-local
+    # dictionary wins on duplicate keys).  Used to keep the soviet_now
+    # submodule dictionary active alongside the repo-local one.
+    word_replace_fallback_file: Path | None = None
+    # SAY_CONTEXT_LABEL propagated by say_enqueue.sh / voicevox_tts.sh;
+    # feeds speech_reading.normalize_for_speech context defaults (e.g. the
+    # standalone 札 -> ふだ/さつ decision for card vs market content).
+    context_label: str = ""
     probe_timeout: float = DEFAULT_PROBE_TIMEOUT
     backoff_base_sec: float = DEFAULT_BACKOFF_BASE_SEC
     backoff_mult: float = DEFAULT_BACKOFF_MULT
@@ -119,23 +129,30 @@ class SpeechConfig:
                 state_file = state_dir / STATE_FILE_NAME
 
         replace_file = None
+        replace_fallback_file = None
         if repo_root is not None:
             candidate = repo_root / "config" / "voicevox_word_replace.txt"
-            if candidate.is_file():
-                replace_file = candidate
-            elif env.get("VOICEVOX_WORD_REPLACE_FILE"):
-                # The Soren wrapper explicitly passes its dictionary. Keep
-                # the repo-local override first and accept only the canonical
-                # submodule file, not arbitrary paths or symlink escapes.
+            # The Soren wrapper explicitly passes its dictionary. Keep
+            # the repo-local override first and accept only the canonical
+            # submodule file, not arbitrary paths or symlink escapes.
+            submodule_file = None
+            if env.get("VOICEVOX_WORD_REPLACE_FILE"):
                 try:
-                    candidate = Path(env["VOICEVOX_WORD_REPLACE_FILE"]).resolve(strict=True)
+                    resolved = Path(env["VOICEVOX_WORD_REPLACE_FILE"]).resolve(strict=True)
                     expected = repo_root.resolve() / "games/soviet_now/config/voicevox_word_replace.txt"
                     # Do not resolve expected: a relocated submodule/config or
                     # dictionary symlink must not broaden the allowed location.
-                    if candidate == expected and candidate.is_file():
-                        replace_file = candidate
+                    if resolved == expected and resolved.is_file():
+                        submodule_file = resolved
                 except (OSError, RuntimeError, ValueError):
                     pass  # An unavailable/invalid optional dictionary stays unused.
+            if candidate.is_file():
+                # Both dictionaries are active: docich-local entries win on
+                # duplicate keys, submodule entries fill the rest.
+                replace_file = candidate
+                replace_fallback_file = submodule_file
+            elif submodule_file is not None:
+                replace_file = submodule_file
         elif env.get("VOICEVOX_WORD_REPLACE_FILE"):
             replace_file = Path(env["VOICEVOX_WORD_REPLACE_FILE"])
 
@@ -151,6 +168,8 @@ class SpeechConfig:
             ny_pause_fix=env.get("VOICEVOX_NY_PAUSE_FIX", "1") != "0",
             ny_pause_len=_float("VOICEVOX_NY_PAUSE_LEN", DEFAULT_NY_PAUSE_LEN),
             word_replace_file=replace_file,
+            word_replace_fallback_file=replace_fallback_file,
+            context_label=(env.get("SAY_CONTEXT_LABEL", "") or "").strip(),
             probe_timeout=max(0.2, _float("VOICEVOX_PROBE_TIMEOUT", DEFAULT_PROBE_TIMEOUT)),
             backoff_base_sec=max(1.0, _float("VOICEVOX_BACKOFF_BASE_SEC", DEFAULT_BACKOFF_BASE_SEC)),
             backoff_mult=max(1.0, _float("VOICEVOX_BACKOFF_MULT", DEFAULT_BACKOFF_MULT)),
@@ -559,15 +578,43 @@ def load_word_replace(path: Path | None) -> list[tuple[str, str]]:
     return pairs
 
 
-def sanitize_text(text: str, replacements: list[tuple[str, str]]) -> str:
-    """Remove crash-prone chars and apply the replacement dictionary."""
+def sanitize_text(
+    text: str,
+    replacements: list[tuple[str, str]],
+    *,
+    context_label: str | None = None,
+) -> str:
+    """Remove crash-prone chars and normalize readings for synthesis.
+
+    Display/subtitle text is never touched — this only shapes what VOICEVOX
+    is asked to say (``speech_reading.normalize_for_speech``).
+    """
 
     text = text.replace("#", "").replace("＃", "")
     # Spoken title requested by the owner; display/narration source stays intact.
     text = text.replace("半熟英雄", "半熟ヒーロー")
-    for from_word, to_word in replacements:
-        text = text.replace(from_word, to_word)
-    return text
+    return speech_reading.normalize_for_speech(
+        text, replacements=replacements, context_label=context_label
+    )
+
+
+def _merged_replacements(config: SpeechConfig) -> list[tuple[str, str]]:
+    """Primary dictionary pairs followed by the fallback (submodule) ones."""
+
+    primary = load_word_replace(config.word_replace_file)
+    if config.word_replace_fallback_file is None:
+        return primary
+    return speech_reading.merge_replacement_pairs(
+        primary, load_word_replace(config.word_replace_fallback_file)
+    )
+
+
+def normalized_speech_text(text: str, config: SpeechConfig) -> str:
+    """The exact text pipeline ``synthesize`` feeds to ``split_chunks``."""
+
+    return sanitize_text(
+        text, _merged_replacements(config), context_label=config.context_label
+    )
 
 
 def split_chunks(text: str, max_chars: int) -> list[str]:
@@ -792,7 +839,7 @@ def synthesize(text: str, output: Path, config: SpeechConfig) -> None:
 
     if not text:
         raise SpeechError("テキストが空です")
-    cleaned = sanitize_text(text, load_word_replace(config.word_replace_file))
+    cleaned = normalized_speech_text(text, config)
     chunks = split_chunks(cleaned, config.max_chars)
     if not chunks:
         chunks = [cleaned]
@@ -813,6 +860,15 @@ def cli_synth(args) -> int:
 
     g = _load_global(args)
     config = SpeechConfig.from_env(repo_root=g.repo_root)
+    if getattr(args, "show_normalized", False):
+        try:
+            raw = Path(args.file).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise SpeechError(f"入力ファイルを読めません: {exc}") from exc
+        print(normalized_speech_text(raw, config), end="")
+        if not raw.endswith("\n"):
+            print()
+        return 0
     if args.dry_run:
         plan = [f"{i['url']}({i['status']})" for i in plan_endpoints(config)]
         print(
@@ -821,6 +877,8 @@ def cli_synth(args) -> int:
             f"state_file={config.state_file} output={args.output} text={args.file}"
         )
         return 0
+    if not args.output:
+        raise SpeechError("-o/--output が必要です (--show-normalized / --dry-run 以外)")
     try:
         synth_from_file(Path(args.file), Path(args.output), config)
     except (SpeechError, OSError, ValueError) as exc:
@@ -919,12 +977,16 @@ def configure_parser(sub: argparse._SubParsersAction) -> None:
 
     p_synth = p_sub.add_parser("synth", help="テキストを WAV へ合成する (再生しない)")
     p_synth.add_argument("-f", "--file", required=True, metavar="PATH", help="テキストファイル")
-    p_synth.add_argument("-o", "--output", required=True, metavar="WAV", help="出力 WAV")
+    p_synth.add_argument("-o", "--output", required=False, metavar="WAV", help="出力 WAV")
     p_synth.add_argument(
         "--speaker", type=int, default=None, metavar="N",
         help="話者 ID (既定: VOICEVOX_SPEAKER / 3)",
     )
     p_synth.add_argument("--dry-run", action="store_true", help="合成せず設定を表示する")
+    p_synth.add_argument(
+        "--show-normalized", action="store_true",
+        help="読み正規化後の合成テキストを表示して終了する (合成しない。字幕は変更しない)",
+    )
     p_synth.set_defaults(func=cli_synth)
 
     p_speakers = p_sub.add_parser("speakers", help="話者一覧を表示する")
