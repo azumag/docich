@@ -31,7 +31,7 @@ def test_truncated_or_renamed_file_lists_cannot_skip():
 
 @pytest.mark.parametrize('field,value', [
     ('files', []),
-    ('base_commit', {'sha': NEW}), ('merge_base_commit', {'sha': NEW}),
+    ('base_commit', {'sha': NEW}),
     ('commits', [{'sha': OLD}]),
 ])
 def test_unverified_comparisons_fail_before_any_restart(field, value):

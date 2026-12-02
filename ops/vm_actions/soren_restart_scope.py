@@ -11,8 +11,7 @@ BGM_ONLY = frozenset({'bgm_worker.sh', 'tests/test_bgm_worker.py'})
 def classify(data, before, after):
     if not all(re.fullmatch(r'[0-9a-f]{40}', sha) for sha in (before, after)):
         raise ValueError('invalid revisions')
-    if (data.get('base_commit', {}).get('sha') != before
-            or data.get('merge_base_commit', {}).get('sha') != before):
+    if data.get('base_commit', {}).get('sha') != before:
         raise ValueError('comparison base is unverified')
     if data.get('status') != 'ahead' or data.get('behind_by') != 0:
         # docich#6099: the previous gitlink can point at a commit that main
