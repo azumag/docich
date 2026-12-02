@@ -58,6 +58,30 @@ def test_the_departure_keeps_the_measured_empty_kit():
     assert _plan_region(mem)['order_context']['1-C2']['observed_metric']['cards'] == []
 
 
+def test_an_unreadable_list_departure_rearms_the_card_census():
+    """docich#6072: a sortie_kit_empty_depart reached through the
+    unreadable-list escape (``card_skip_departure``) means the planned kit
+    was never plannable and the ledger may be stale — the bounded full
+    inventory read must be booked again (book + demand)."""
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = _order_memory()
+    mem['card_skip_departure'] = {'1-C2': 1}
+    assert _confirm_until_decision(mem) == [pad('a')]
+    assert any(r.get('decision') == 'sortie_kit_empty_depart' for r in mem['_records'])
+    due = _flow(mem).get('card_census_due')
+    assert due is not None and due['reason'] == 'unreadable_card_loop'
+
+
+def test_a_readable_empty_departure_does_not_book_the_census():
+    """The census re-arm is specific to the unreadable-list escape: an
+    ordinary empty-kit departure leaves no reservation behind."""
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = _order_memory()
+    assert _confirm_until_decision(mem) == [pad('a')]
+    assert any(r.get('decision') == 'sortie_kit_empty_depart' for r in mem['_records'])
+    assert _flow(mem).get('card_census_due') is None
+
+
 def test_held_safe_cards_fill_up_to_three_carry_slots():
     mem = {'chapter': 3, 'tick': 100, '_records': [],
            'card_stock': {'クースカン': 5, 'ノリウツール': 2, 'バグストーム': 1,

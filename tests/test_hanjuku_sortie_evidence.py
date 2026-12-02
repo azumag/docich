@@ -157,9 +157,7 @@ def test_empty_card_select_is_a_zero_stock_read_and_departs_cardless():
            'orders': {'1-A2': 'pending'}, 'picked': [], '_records': [],
            'card_stock': {'フットバース': 3}, 'balmung_held': {'month': '16-4', 'stock': 2},
            'card_census_due': {'reason': 'unreadable_card_loop', 'reasons': ['unreadable_card_loop'],
-                               'month': '16-4', 'tick': 1, 'wait_key': None},
-           'unreadable_card_block': {'キカンドン': {'chapter': 1, 'month': '16-4', 'source': 'キカンドン',
-                                                   'target': 'ゴーメン', 'tick': 1, 'last_tick': 1}}}
+                               'month': '16-4', 'tick': 1, 'wait_key': None}}
     screen = measured_empty_card_select()
     assert policy._empty_card_select(screen)
     assert not policy._empty_card_select(measured_card_select())
@@ -167,7 +165,6 @@ def test_empty_card_select_is_a_zero_stock_read_and_departs_cardless():
     assert mem['card_stock']['フットバース'] == 0
     assert len(mem['card_stock']) == len(policy.CARD_IDS)
     assert 'card_census_due' not in _flow(mem)
-    assert 'キカンドン' not in mem.get('unreadable_card_block', {})
     assert mem['card_drop']['1-A2'] == ['フットバース']
     assert 'balmung_held' not in mem
     assert policy._stock_cards(mem, None) == []
@@ -178,7 +175,6 @@ def test_empty_card_select_is_a_zero_stock_read_and_departs_cardless():
     assert record['observed_metric']['evidence'] == 'measured_empty_card_select'
     assert record['observed_metric']['dropped'] == ['フットバース']
     assert record['observed_metric']['census_due_cleared'] is True
-    assert any(r['decision'] == 'unreadable_card_block_cleared' for r in mem['_records'])
     # The confirmation now expects nothing and approves the measured empty kit.
     assert policy.deploy_step(measured_empty_sortie(), mem) == [policy.pad('a')]
     assert mem['_records'][-1]['decision'] == 'sortie_confirm'

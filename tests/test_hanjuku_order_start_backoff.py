@@ -40,3 +40,21 @@ def test_the_start_memory_stays_bounded():
         mem['tick'] = 100 + i * M.ORDER_START_BACKOFF
         M._mark_order_started(mem, f'A:x:M{i}')
     assert len(mem['order_start_tick']) <= 40
+
+
+def test_the_dispatch_hold_ends_at_the_backoff_deadline():
+    """docich#6072: ``order_dispatch_hold['until']`` was stamped from the
+    current tick, so a backoff caught one tick before expiry stretched to
+    almost 2x and kept suppressing order_dispatch_starved. It must end at
+    ``last_start + ORDER_START_BACKOFF``, like sortie_retry_hold's
+    ``pending['tick'] + SORTIE_RETRY_DEFER_GAP``."""
+    from test_hanjuku_boss_dispatch_starved import boss_phase_mem
+    from test_hanjuku_off_chart import FRAME, map_screen
+    mem = boss_phase_mem()
+    step = 'A:p:M1'
+    mem['order_start_tick'] = {step: mem['tick'] - 1}
+    assert M.map_step(map_screen(80, 90), mem, FRAME) == []
+    hold = mem['order_dispatch_hold']
+    assert hold['step'] == step
+    # last_start + backoff, not tick + backoff (which would be one tick later).
+    assert hold['until'] == mem['tick'] - 1 + M.ORDER_START_BACKOFF
