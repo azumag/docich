@@ -1379,8 +1379,19 @@ class RetroCornerManager:
             expected_source = (
                 state.get("bot_identity") if is_hanjuku(game) else None
             )
+            backoff_index = min(attempts + 1,
+                                len(RELEASED_RESTORE_RESUME_BACKOFF_SECONDS)) - 1
             # Persist the budget before the coordinator call so a crash
-            # mid-drive cannot re-arm an uncounted attempt.
+            # mid-drive cannot re-arm an uncounted attempt: count this
+            # attempt and arm its backoff deadline up front. The post-call
+            # write below only records the outcome and never re-counts.
+            record.update(
+                attempts=attempts + 1,
+                last_status="in_progress",
+                next_attempt_at=(
+                    now + RELEASED_RESTORE_RESUME_BACKOFF_SECONDS[backoff_index]
+                ),
+            )
             self._write_state(state)
         try:
             result = self._invoke_coordinator(
@@ -1395,8 +1406,6 @@ class RetroCornerManager:
         if not isinstance(status, str) or not status:
             status = "unknown"
         error_code = getattr(result, "error_code", None)
-        backoff_index = min(attempts + 1,
-                            len(RELEASED_RESTORE_RESUME_BACKOFF_SECONDS)) - 1
         try:
             with self._locked():
                 latest = self._read_state()
@@ -1404,13 +1413,12 @@ class RetroCornerManager:
                 if (isinstance(resume_record, dict)
                         and resume_record.get("request_id") == switch_id):
                     resume_record.update(
-                        attempts=attempts + 1,
                         last_status=status,
                         last_error_code=(
                             error_code if isinstance(error_code, str) else None
                         ),
                         next_attempt_at=(
-                            time.time()
+                            self._local_now().timestamp()
                             + RELEASED_RESTORE_RESUME_BACKOFF_SECONDS[
                                 backoff_index]
                         ),
