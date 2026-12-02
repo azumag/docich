@@ -139,13 +139,43 @@ def reveal_text(culprit_name: str, method: str, motive: str) -> str:
 
 
 def reveal_story_text(case) -> str:
-    """Reveal part 2: the timeline and how the method was executed."""
+    """Reveal part 2: the timeline and how the method was executed.
+
+    #6073: the spoken story must keep its ending — the method's execution
+    and the victim's discovery with the scene evidence. The full timeline
+    overflows ``MAX_SPEECH`` for most seeds, so ``_fit`` used to cut the
+    final sentence in ~60% of cases. Instead of raising the utterance cap
+    (which would also loosen ``sanitize``'s bound and lengthen the part),
+    the text is assembled from candidate line sets, richest first: the
+    whole timeline, then without the two prologue recaps (already narrated
+    in the intro), then without the summon/alibi-move connective lines.
+    The deduction beat and the discovery ending are kept whenever they
+    fit; the board overlay still shows the complete timeline.
+    """
     from .mystery_case import timeline
 
-    body = (f"{case.theme_label}の事件です。手法は{case.method}。"
+    lines = timeline(case)
+    head = (f"{case.theme_label}の事件です。手法は{case.method}。"
             f"現場に残った証拠は{case.method_evidence}です。"
-            + _REVEAL_STORY_LEAD + "".join(timeline(case)))
-    return _fit(body)
+            + _REVEAL_STORY_LEAD)
+    # timeline() always ends: …, deduction beat, alibi move, discovery —
+    # and always opens with the two prologue recaps intro[1]/intro[2].
+    murder = next(line for line in lines if case.method_how in line)
+    deduction = lines[-3]
+    alibi_move = lines[-2]
+    discovery = lines[-1]
+    candidates = (
+        "".join(lines),
+        "".join(lines[2:]),
+        "".join((murder, deduction, alibi_move, discovery)),
+        "".join((murder, deduction, discovery)),
+        "".join((murder, discovery)),
+    )
+    for tail in candidates:
+        body = head + tail
+        if len(body) <= MAX_SPEECH:
+            return body
+    return _fit(head + discovery)
 
 
 def reveal_motive_text(case) -> str:

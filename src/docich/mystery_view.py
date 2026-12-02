@@ -192,7 +192,18 @@ function allSearched(c){const rooms=c.rooms||[];return rooms.length>0&&rooms.eve
 function allAlibis(c){const s=c.suspects||[];return s.length>0&&s.every(x=>x.alibi);}
 function traceRooms(c,s){
  const keys=[s.name,s.trait,s.role].filter(Boolean);const out=[];
+ const roomNames=(c.rooms||[]).map(r=>r.name);
  for(const r of (c.rooms||[])){if(r.clue&&keys.some(k=>r.clue.indexOf(k)>=0))out.push(r.name);}
+ // 目撃証言も時刻つきの手がかり（#6073）：witness 型事件では決め手が
+ // sighting にだけあるため、証言文にこの容疑者の名・持ち物・役職が
+ // 出る場合は文中の部屋名も照合へ含める（engine の _textual_contradicted
+ // と同じ突き合わせ）。
+ for(const other of (c.suspects||[])){
+  const sight=other&&other.sighting;
+  if(sight&&keys.some(k=>sight.indexOf(k)>=0)){
+   for(const name of roomNames){if(sight.indexOf(name)>=0&&out.indexOf(name)<0)out.push(name);}
+  }
+ }
  return out;
 }
 function suspectMeta(s){
@@ -258,7 +269,7 @@ function renderMatrix(c){
   d.append(div('line say','証言：'+(s.alibi||'未聴取')));
   if(s.sighting)d.append(div('line say','目撃証言：'+s.sighting));
   const traces=traceRooms(c,s);
-  d.append(div('line trace','時刻つきの手がかり：'+(traces.length?traces.join('・'):'なし')));
+  d.append(div('line trace','時刻つきの手がかり・証言：'+(traces.length?traces.join('・'):'なし')));
   ms.append(d);
  }
 }

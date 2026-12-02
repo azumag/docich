@@ -103,6 +103,33 @@ def test_reveal_parts_explain_the_whole_case_within_one_utterance():
         assert summary != deduction_text()
 
 
+def test_reveal_story_text_never_drops_the_timeline_ending():
+    """#6073 regression: ``_fit`` used to cut ``timeline()``'s final sentence
+    (the victim's discovery and the scene evidence) in ~60% of seeds. The
+    spoken story now sheds the prologue recaps/connective lines first and
+    always keeps the method execution and the discovery ending."""
+    from docich.mystery_case import timeline
+    from docich.mystery_narration import reveal_story_text
+
+    dropped = 0
+    for seed in range(600):
+        case = generate(seed)
+        story = reveal_story_text(case)
+        assert 0 < len(story) <= MAX_SPEECH
+        assert story.endswith("。")
+        lines = timeline(case)
+        # The ending — victim found + method evidence — is always spoken.
+        assert lines[-1] in story, seed
+        # The method's execution beat is always spoken too.
+        murder = next(line for line in lines if case.method_how in line)
+        assert murder in story, seed
+        if lines[0] not in story:
+            dropped += 1
+    # Most seeds overflow the cap, so the prologue recaps must actually be
+    # shed somewhere in the sweep (guards against a no-op "fix").
+    assert dropped > 0
+
+
 def test_prediction_result_text_distinguishes_resolve_cancel_and_hit():
     assert "返金" in prediction_result_text(resolved=False, hit=None, culprit_name="X")
     assert "的中" in prediction_result_text(resolved=True, hit=True, culprit_name="X")
