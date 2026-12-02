@@ -85,6 +85,9 @@ KEY_OWNERSHIP = {
     'plan_step_rearm':  {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'source_override':  {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'card_override':    {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
+    # docich#6072: the unreadable-card block module is unwired from production
+    # but kept pending removal; its keys stay declared so the flat-write
+    # inventory keeps covering the file until the gate deletes it.
     'unreadable_card_block': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 切り札一覧を読めない出撃元の停止 (v1592)
     'unreadable_card_strikes': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 不可読カード窓の連続回数 (docich#6044)
     'sortie_launch_screen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # launch 不可画面の連続観測 (docich#6058)

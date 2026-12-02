@@ -571,3 +571,38 @@ def test_partial_short_ocr_during_scan_does_not_settle_probe():
     walk(mem, [general_list(ROSTER[:2], 0)])
     assert 'アルマムーン' in mem['roster_read_due']
     assert '1-A3' in _flow(mem)['launch_probe']
+
+
+def test_careful_mode_still_ends_at_the_doubled_press_bound():
+    """docich#6072: ``careful`` used to exempt the walk from the travels
+    bound, so a cursor whose name kept re-reading differently could press
+    down forever. Careful presses still move the cursor, so ``travels``
+    keeps counting — but a careful lap costs about two travels per roster
+    row, so the bound is doubled in careful mode.
+
+    The 18-general army below needs travels=36 to wrap (g1190 2026-11-16
+    33-4 measurement); with a small country count the press limit is 16 and
+    the careful bound 32. Starting one travel under that bound the walk
+    must hit 'limit' before the lap can complete — never 'wrapped'
+    (anchor does not reappear) and never 'stalled' (the cursor keeps
+    moving), and before every name is read (the hand-drop wrap signature
+    requires all visible names already read)."""
+    from docich.hanjuku.flows import deploy
+    army = ['どうし', 'アルファルファ', 'ナストリーニ', 'ランプータン', 'デュオニソス', 'キャロット',
+            'カペリーニ', 'ドリアン', 'ソーピニヨン', 'シャルドネ', 'オレガノ', 'シフォン',
+            'コンポート', 'ユイートル', 'セミヨン', 'バーミセリ', 'バラクーダ', 'ビシソワーズ']
+
+    mem = boss_site_memory()
+    mem['country_general_count'] = {'count': 4, 'scope': [4, '140-0']}
+    rw = RosterWalk(army)
+    rw.step(mem)                       # creates the scan (anchor = first row)
+    scan = mem['general_list_scan']
+    scan['careful'] = True
+    bound = deploy._scan_press_limit(mem) * 2
+    assert bound == 32                  # limit 16 (count 4 + stall margin < 16), doubled
+    scan['travels'] = bound - 1
+    rw.run(mem)
+    assert scan['end'] == 'limit'
+    # The bound — not a wrap or stall signature — ended the walk.
+    assert scan['travels'] >= bound
+    assert len(scan['names']) < len(army)
