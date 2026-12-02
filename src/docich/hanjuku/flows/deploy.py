@@ -1856,7 +1856,20 @@ def _general_list_scan(screen, mem, order):
         scan['stalls'] += 1
         if scan['stalls'] >= GENERAL_LIST_SCAN_STALLS and not scan['end']:
             scan['end'] = 'stalled'
-    if not scan['end'] and not scan.get('careful') and scan.get('travels', 0) >= _scan_press_limit(mem):
+    # docich#6072: careful mode verifies one press at a time, so it must not
+    # switch the safety bound off. A roster whose anchor never matches (OCR
+    # jitter) would otherwise keep pressing down forever. The bound counts
+    # confirmed travels, and careful mode still records them.
+    limit = _scan_press_limit(mem)
+    travels = scan.get('travels', 0)
+    if (not scan['end']
+            and ((travels >= limit and not scan.get('careful'))
+                 # docich#6072: careful mode needs extra travels to verify a
+                 # lap, so it keeps its exemption from the travel bound, but
+                 # the raw press count still has a hard ceiling: an anchor
+                 # that never matches (OCR jitter) would otherwise press
+                 # down forever.
+                 or scan.get('presses', 0) >= 4 * limit)):
         scan['end'] = 'limit'
     if not scan['end']:
         found = _planned_general_on_page(screen, mem, order, present)
