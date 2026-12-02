@@ -22,6 +22,7 @@ from docich.trading.performance import (  # noqa: E402
     build_performance,
     build_round_trips,
     realized_pnl_for_fill,
+    realized_pnl_map,
 )
 
 D = Decimal
@@ -234,6 +235,34 @@ def test_performance_combines_realized_unrealized_and_today(tmp_path):
     assert perf["equity_jpy"] == "1030"
     assert perf["complete"] is True
     assert realized_pnl_for_fill(db, sold.fill_id) == D("20")
+
+
+def test_realized_pnl_map_agrees_with_per_fill_lookup(tmp_path):
+    db = tmp_path / "paper.sqlite3"
+    ledger = PaperLedger(db)
+    broker = _zero_cost_broker(ledger)
+    fills = [
+        broker.fill(_decision("b1", "buy", "2", "100"), timestamp=1000.0),
+        broker.fill(_decision("s1", "sell", "1", "120"), timestamp=1100.0),
+        broker.fill(_decision("s2", "sell", "1", "90"), timestamp=1200.0),
+        broker.fill(_decision("b2", "buy", "1", "50"), timestamp=1300.0),
+        broker.fill(_decision("s3", "sell", "1", "70"), timestamp=1400.0),
+    ]
+    ledger.close()
+
+    pnl_map = realized_pnl_map(db)
+    for fill in fills:
+        expected = realized_pnl_for_fill(db, fill.fill_id)
+        if expected is None:
+            assert pnl_map.get(fill.fill_id) is None
+        else:
+            assert pnl_map[fill.fill_id] == expected
+    # Sanity: the round trips really did produce realized P/L entries.
+    assert pnl_map
+
+
+def test_realized_pnl_map_empty_on_missing_ledger(tmp_path):
+    assert realized_pnl_map(tmp_path / "missing.sqlite3") == {}
 
 
 def test_performance_fails_closed_when_open_position_lacks_price(tmp_path):

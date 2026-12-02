@@ -706,6 +706,43 @@ def realized_pnl_for_fill(db_path: Path, fill_id: str) -> Decimal | None:
     return None
 
 
+def realized_pnl_map(db_path: Path) -> dict[str, Decimal]:
+    """Realized P/L for every sell fill, computed in a single ledger pass.
+
+    Same average-cost matching as :func:`realized_pnl_for_fill`, but returns a
+    ``fill_id -> pnl`` map for the whole ledger at once. Callers that score
+    many fills (corner pick selection over a large interval) must use this
+    instead of one :func:`realized_pnl_for_fill` call per fill, which rescans
+    and re-parses the entire table each time (O(n^2) on ~10k+ fills).
+    """
+    result: dict[str, Decimal] = {}
+    lots: dict[str, list[Decimal]] = {}
+    try:
+        fills = _rows(db_path)
+    except _PerformanceLedgerError:
+        return result
+    for current_id, symbol, side, amount, price, _filled_at, _cost_context in fills:
+        held, cost = lots.setdefault(symbol, [ZERO, ZERO])
+        if side == "buy":
+            lots[symbol][0] = held + amount
+            lots[symbol][1] = cost + amount * price
+            continue
+        if side != "sell" or held <= 0:
+            continue
+        if amount > held:
+            # Same oversell handling as realized_pnl_for_fill: retire the lot
+            # so a later buy starts a fresh, correctly based lot.
+            lots[symbol] = [ZERO, ZERO]
+            continue
+        sold = amount
+        average = cost / held
+        pnl = sold * (price - average)
+        lots[symbol][0] = held - sold
+        lots[symbol][1] = max(ZERO, cost - average * sold)
+        result[current_id] = pnl
+    return result
+
+
 def _signal_context(value: object) -> dict[str, object] | None:
     if value is None:
         return None

@@ -5915,6 +5915,16 @@ def _clock(value):
     return dt.datetime.fromtimestamp(value, dt.timezone.utc).strftime('%H:%M:%SZ')
 
 
+_JST = dt.timezone(dt.timedelta(hours=9))
+
+
+def _occurred_at(value):
+    """Event occurrence time as ISO8601 in JST for recurrence comments."""
+    if type(value) not in (int, float):
+        return ''
+    return dt.datetime.fromtimestamp(value, _JST).isoformat(timespec='seconds')
+
+
 def _cell(value):
     text = _md(value)
     return f'{BT}{text}{BT}' if text else ''
@@ -6613,6 +6623,7 @@ def render_comment(record):
             '',
             f"- turn: {event.get('turn')} / x={event.get('decision_x')}"
             f" / piece type={actual.get('type')} / top={actual.get('top_y')}",
+            f"- 発生: {_occurred_at(record.get('created_at')) or '不明'}",
             f"- 代替: {alternative}",
             f"- 検証: {event.get('verification') or '不明'}",
             f"- incident_id: {BT}{record.get('incident_id')}{BT}",

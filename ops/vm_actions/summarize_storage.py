@@ -89,6 +89,15 @@ OPENCODE_SUBTREE_CATEGORIES = (
     "opencode_default_other",
 )
 
+# run-soren-live per-generation Chromium profile cache (docich#6092). Unlike
+# the subtree splits above, this is a top-level attributable category: when the
+# collector emits it, a partial scan must flag the shared incomplete bit or a
+# truncated profile tree would read as reclaimed bytes. An older collector
+# that never emits the key stays untouched.
+RUN_SOREN_LIVE_CATEGORIES = (
+    "docich_run_soren_live_profiles",
+)
+
 SUPPORTED_BREAKDOWN_VERSIONS = (1, 2)
 
 # Fixed on-disk formats of the strategy permanent archive. The split is what
@@ -170,6 +179,17 @@ def render(data):
                 # absent = unknown. Publishing a number here reads either as
                 # new growth or as reclamation, both of which are wrong.
                 continue
+            parts.append(f"{category}_bytes={_uint(item, 'allocated_bytes')}")
+            parts.append(f"{category}_count={_uint(item, 'count')}")
+
+    if breakdown.get("version") == 2:
+        for category in RUN_SOREN_LIVE_CATEGORIES:
+            item = breakdown.get(category)
+            if not isinstance(item, dict):
+                continue
+            complete = item.get("scan_complete") is True
+            incomplete = incomplete or not complete
+            parts.append(f"{category}_complete={int(complete)}")
             parts.append(f"{category}_bytes={_uint(item, 'allocated_bytes')}")
             parts.append(f"{category}_count={_uint(item, 'count')}")
 

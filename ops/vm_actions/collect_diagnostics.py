@@ -27,7 +27,8 @@ Observed sources (all read-only):
     same-user /proc maps/fd references; only bounded counts/bytes/booleans are
     emitted, never filenames, PIDs, mappings or file contents
   - fixed-category storage attribution for OpenCode DB/WAL/SHM, Soren
-    logs/tmp/runtime caches, the strategy archive (total plus a fixed
+    logs/tmp/runtime caches, run-soren-live browser profiles, the strategy
+    archive (total plus a fixed
     plaintext/compressed format split: counts and bytes only, never
     filenames), Git metadata, and VOICEVOX;
     scans are bounded, never follow symlinks, and emit no paths or filenames
@@ -159,6 +160,7 @@ from docich.runtime_backend import _pid_is_active, _process_is_zombie  # noqa: E
 from docich.stream_identity import is_docich_runner_args as _is_docich_stream_runner  # noqa: E402
 from docich.semantic_decision.diagnostics import describe as _describe_semantic_decision  # noqa: E402
 from docich.hanjuku.state.regions import plan as _plan_region, owned_value, peek_owned_value  # noqa: E402
+from docich.naming import RUNTIME_ID_PATTERN  # noqa: E402
 
 import importlib.util as _importlib_util  # noqa: E402
 
@@ -298,6 +300,9 @@ TMP_SO_MAX_CANDIDATES = 4096
 TMP_SO_MAX_PROC_FDS = 50000
 
 STORAGE_MAX_ENTRIES = 100000
+# run-soren-live keeps one directory per generation; bound the generation
+# enumeration separately from the per-profile entry budget (docich#6092).
+STORAGE_MAX_GENERATIONS = 4096
 # File-stage retention status projection (azumag/docich#3140). The helper
 # writes only these fixed fields; anything else is dropped, so a compromised
 # or future status file can never widen the diagnostics payload.
@@ -775,6 +780,136 @@ def _storage_suffix_usage(path, formats, *, max_entries=STORAGE_MAX_ENTRIES):
     return result
 
 
+def _storage_run_soren_live_profiles_usage(runtimes, *, max_entries=STORAGE_MAX_ENTRIES):
+    """Bounded accounting for ``runtimes/g*/ *-browser-profile`` cache dirs.
+
+    This is the docich#6092 growth category: per-generation Chromium
+    user-data dirs under the run-soren-live state root. Only directories whose
+    name is exactly ``browser-profile`` or ends in ``-browser-profile`` are
+    measured; ``hanjuku_frames`` evidence and every other runtime artifact
+    stay out of the count. Symlinks are never followed (a descendant symlink
+    is counted as an entry but not traversed, matching ``_storage_tree_usage``),
+    hardlinked inodes are charged once, and any doubt marks the scan
+    incomplete instead of reporting a partial total as complete.
+    """
+    runtimes = Path(runtimes)
+    result = _storage_base_result()
+    try:
+        root_st = os.lstat(runtimes)
+    except FileNotFoundError:
+        return result
+    except OSError:
+        result["scan_complete"] = False
+        return result
+
+    result["present"] = True
+    if stat.S_ISLNK(root_st.st_mode):
+        result["symlink_entries"] += 1
+        result["scan_complete"] = False
+        return result
+    if not stat.S_ISDIR(root_st.st_mode):
+        result["scan_complete"] = False
+        return result
+
+    seen = set()
+
+    def account(st):
+        key = (int(st.st_dev), int(st.st_ino))
+        result["count"] += 1
+        if key in seen:
+            result["hardlink_duplicates"] += 1
+            return
+        seen.add(key)
+        result["allocated_bytes"] += _storage_allocated_bytes(st)
+
+    stack = []
+    scanned_children = 0
+    generations = 0
+    try:
+        with os.scandir(runtimes) as generation_entries:
+            for generation in generation_entries:
+                if generations >= STORAGE_MAX_GENERATIONS:
+                    result["scan_complete"] = False
+                    break
+                generations += 1
+                if RUNTIME_ID_PATTERN.fullmatch(generation.name) is None:
+                    continue
+                try:
+                    generation_st = generation.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    result["scan_complete"] = False
+                    continue
+                if stat.S_ISLNK(generation_st.st_mode):
+                    result["symlink_entries"] += 1
+                    result["scan_complete"] = False
+                    continue
+                if not stat.S_ISDIR(generation_st.st_mode):
+                    result["scan_complete"] = False
+                    continue
+                try:
+                    with os.scandir(generation.path) as children:
+                        for child in children:
+                            if scanned_children >= max_entries:
+                                result["scan_complete"] = False
+                                return result
+                            scanned_children += 1
+                            name = child.name
+                            if not (name == "browser-profile" or name.endswith("-browser-profile")):
+                                continue
+                            try:
+                                child_st = child.stat(follow_symlinks=False)
+                            except FileNotFoundError:
+                                continue
+                            except OSError:
+                                result["scan_complete"] = False
+                                continue
+                            if stat.S_ISLNK(child_st.st_mode):
+                                # A profile root that is itself a link cannot be
+                                # enumerated safely; count it and mark partial.
+                                account(child_st)
+                                result["symlink_entries"] += 1
+                                result["scan_complete"] = False
+                                continue
+                            if not stat.S_ISDIR(child_st.st_mode):
+                                result["scan_complete"] = False
+                                continue
+                            account(child_st)
+                            stack.append(Path(child.path))
+                except OSError:
+                    result["scan_complete"] = False
+                    continue
+    except OSError:
+        result["scan_complete"] = False
+        return result
+
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    if result["count"] >= max_entries:
+                        result["scan_complete"] = False
+                        return result
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        result["scan_complete"] = False
+                        continue
+                    account(st)
+                    if stat.S_ISLNK(st.st_mode):
+                        result["symlink_entries"] += 1
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        stack.append(Path(entry.path))
+        except OSError:
+            result["scan_complete"] = False
+    return result
+
+
 def _storage_db_family(db_path):
     db_path = Path(db_path)
     entries = {
@@ -1204,6 +1339,7 @@ def _collect_storage_breakdown(
     sys_tmp=Path("/tmp"),
     var_log=Path("/var/log"),
     swap_file=Path("/swapfile"),
+    run_soren_live=None,
     max_entries=STORAGE_MAX_ENTRIES,
 ):
     """Fixed, bounded, identity-free storage attribution.
@@ -1215,7 +1351,8 @@ def _collect_storage_breakdown(
     see, so the unattributed share of a decline window becomes attributable:
     the gateway's own state tree (bundles and preview releases), the known
     alternative checkouts, the system fixed areas (journal, /var/log, the
-    swapfile), /tmp, and fixed subcategories of the production .git that
+    swapfile), /tmp, the run-soren-live per-generation browser-profile cache
+    (docich#6092), and fixed subcategories of the production .git that
     separate repack churn from retained history. The container layers
     (/var/lib/docker) stay out on purpose: the collector uid cannot traverse
     them, and a permanently unreadable root would flip the shared incomplete
@@ -1228,6 +1365,9 @@ def _collect_storage_breakdown(
     sys_tmp = Path(sys_tmp)
     var_log = Path(var_log)
     swap_file = Path(swap_file)
+    run_soren_live = (
+        Path(run_soren_live) if run_soren_live is not None else prod_root / "run-soren-live"
+    )
     default_db = home / ".local" / "share" / "opencode" / "opencode.db"
     worker_db = soren / "tmp" / "state" / "xdg_data" / "opencode" / "opencode.db"
     default_total = _storage_tree_usage(default_db.parent, max_entries=max_entries)
@@ -1276,6 +1416,12 @@ def _collect_storage_breakdown(
         "say_queue": _storage_tree_usage(soren / "tmp" / ".say_queue", max_entries=max_entries),
         "browser_profile": _storage_tree_usage(
             soren / "tmp" / "soviet_local_chromium_profile", max_entries=max_entries
+        ),
+        # docich#6092: per-generation run-soren-live Chromium user-data dirs.
+        # Optional version-2 key: an older summarizer ignores it, and an older
+        # collector simply does not emit it.
+        "docich_run_soren_live_profiles": _storage_run_soren_live_profiles_usage(
+            run_soren_live / "runtimes", max_entries=max_entries
         ),
         "strategy_archive": _storage_tree_usage(
             soren / "strategy_versions_archive" / "by_hash", max_entries=max_entries
@@ -18198,7 +18344,9 @@ def main(argv):
         "audio_priority": _collect_audio_priority(),
         "audio_gaps": _collect_audio_gaps(now),
         "shared_runtime_pids": _collect_shared_runtime_pids(soren),
-        "storage_breakdown": _collect_storage_breakdown(soren, PROD_ROOT),
+        "storage_breakdown": _collect_storage_breakdown(
+            soren, PROD_ROOT, run_soren_live=_program_state_dir()
+        ),
         "opencode_session_attribution": _collect_opencode_session_attribution(
             Path(soren).parent / ".local" / "share" / "opencode" / "opencode.db",
             now,

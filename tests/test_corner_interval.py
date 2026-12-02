@@ -158,3 +158,29 @@ def test_select_picks_pick_main_and_state_cursor(db):
     picked_ids = [p["fill_id"] for p in picks]
     # Realized abs max: s3 (-1500), then amount max: earliest 100-unit fill b1.
     assert picked_ids == ["s3", "b1"]
+
+
+def test_select_picks_scores_realized_in_one_ledger_pass(db, monkeypatch):
+    """Regression: realized scoring must not rescan the ledger per fill.
+
+    realized_pnl_for_fill re-reads and re-parses every row per call, so
+    scoring an interval of N fills was O(n^2) — on a ~14k-fill cursor-less
+    ledger this stalled narration and paper improve for tens of minutes.
+    """
+    from docich.trading import corner_interval as ci
+    from docich.trading import performance
+
+    calls = []
+    real_map = performance.realized_pnl_map
+
+    def counting(path):
+        calls.append(path)
+        return real_map(path)
+
+    monkeypatch.setattr(performance, "realized_pnl_map", counting)
+
+    fills = ci.fills_in_interval(db, None, now=5000.0)
+    picks = ci.select_picks(db, fills, max_picks=4)
+    assert len(calls) == 1
+    # Same picks the per-fill implementation produced.
+    assert [p["fill_id"] for p in picks] == ["s3", "b1", "s1", "s2"]
