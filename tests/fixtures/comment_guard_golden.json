@@ -1,7 +1,7 @@
 {
  "provenance": {
   "source": "azumag/soviet_now comment output guard/validation as loaded by eloop_lib.sh (see scripts/golden/comment_guard_golden.py)",
-  "soviet_now_commit": "e255a63739cc12c94cd1a9d90cf7b36e4d4a0fbd",
+  "soviet_now_commit": "82ecfeeba26361ce8c7d9d6ff304cdd787d09c6a",
   "docich_bin": "this checkout's bin/docich (DOCICH_BIN, as on the VM)",
   "generated_by": "executing the legacy functions on Linux; text = stdout, predicates = 0/1 exit",
   "purpose": "docich.comment.guard must reproduce these (#829 PR-3b)"
