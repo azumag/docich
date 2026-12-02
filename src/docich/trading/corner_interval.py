@@ -304,9 +304,20 @@ def select_picks(
     """
     picks = []
     chosen = set()
+    pnl_map: dict[str, Decimal] | None = None
 
     def realized(r: Mapping[str, object]) -> Decimal:
-        return realized_for_fill(db_path, str(r["fill_id"])) or ZERO
+        # One ledger pass for the whole interval: realized_pnl_for_fill
+        # rescans and re-parses every row per call, which is O(n^2) when the
+        # interval spans the full ledger (no cursor yet / AI failure keeps the
+        # boundary frozen) and stalled narration + paper improve for tens of
+        # minutes on a ~14k-fill ledger.
+        nonlocal pnl_map
+        if pnl_map is None:
+            from docich.trading.performance import realized_pnl_map
+
+            pnl_map = realized_pnl_map(db_path)
+        return pnl_map.get(str(r["fill_id"])) or ZERO
 
     def amount(r: Mapping[str, object]) -> Decimal:
         return abs(Decimal(str(r.get("amount")) or ZERO))
