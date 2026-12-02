@@ -8380,6 +8380,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1703-unconfirmed-kit-depart",
             "hanjuku-chart-v1704-unconfirmed-kit-depart",
             "hanjuku-chart-v1705-dying-egg-priority",
+            "hanjuku-chart-v1706-post-merge-review",
             "hanjuku-chart-v1688-camp-first-month",
             "hanjuku-chart-v1689-camp-recall-arrival-track",
             "hanjuku-chart-v1683-chikujou-scan-evidence",

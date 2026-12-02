@@ -571,3 +571,30 @@ def test_partial_short_ocr_during_scan_does_not_settle_probe():
     walk(mem, [general_list(ROSTER[:2], 0)])
     assert 'アルマムーン' in mem['roster_read_due']
     assert '1-A3' in _flow(mem)['launch_probe']
+
+
+def test_careful_mode_still_ends_at_the_press_bound():
+    """docich#6072: ``careful`` used to exempt the walk from the travels
+    bound, so a cursor whose name kept re-reading differently could press
+    down forever. Careful presses still move the cursor, so ``travels``
+    keeps counting and the same bound now ends the walk as 'limit'."""
+    from docich.hanjuku.flows import deploy
+    mem = boss_site_memory()
+    rw = RosterWalk(ROSTER)
+    rw.step(mem)                       # creates the scan (anchor = first row)
+    rw.step(mem)
+    scan = mem['general_list_scan']
+    scan['careful'] = True
+    scan['travels'] = deploy._scan_press_limit(mem) - 1
+    # Same cursor row every frame, but the highlighted name alternates: the
+    # cursor "moves" (name changed) without ever wrapping, stalling, or
+    # matching the anchor — the shape that used to loop forever.
+    frames = [general_list([name, ROSTER[3], ROSTER[4], ROSTER[5]], 0)
+              for name in (ROSTER[1], ROSTER[2]) * 8]
+    rw.queue = list(frames)
+    for _ in range(len(frames)):
+        rw.step(mem)
+        if scan.get('end'):
+            break
+    assert scan['end'] == 'limit'
+    assert scan['travels'] >= deploy._scan_press_limit(mem)

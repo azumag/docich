@@ -197,6 +197,29 @@ def test_new_chapter_invalidates_the_old_army_count():
     assert 'soldiers_seen_key' not in mem
 
 
+def test_a_paid_receipt_settles_at_the_bound_on_a_never_ready_menu():
+    """docich#6072: ``paid`` used to keep returning while ``month_menu_ready``
+    stayed false, so 'pending' never settled and month_step held at []. The
+    absolute bound now confirms the measured payment as 'paid'."""
+    from docich.hanjuku.flows.shop import _observe_soldier_receipt
+    from docich.hanjuku.strategy.economy import SOLDIER_RECEIPT_PENDING_LIMIT
+    mem = memory()                     # soldiers_seen 20, shop key '1-8'
+    commit(mem)                        # pending receipt: qty 24, gold_before 79
+    # gold 79 -> 55 is exactly the paid 24; the quantity row's hand/text keep
+    # month_menu_ready false on every observation.
+    screen = quantity(gold=55)
+    for _ in range(SOLDIER_RECEIPT_PENDING_LIMIT - 1):
+        _observe_soldier_receipt(screen, mem)
+        assert mem['shop']['soldier_receipt']['status'] == 'pending'
+    _observe_soldier_receipt(screen, mem)
+    receipt = mem['shop']['soldier_receipt']
+    assert receipt['status'] == 'paid'
+    assert receipt['payment_seen'] is True
+    assert receipt['pending_observations'] == SOLDIER_RECEIPT_PENDING_LIMIT
+    assert mem['soldiers_seen'] == 44   # 20 + the paid 24, added exactly once
+    assert sum(r['decision'] == 'soldier_refill_receipt' for r in mem['_records']) == 1
+
+
 def test_bot_reads_total_then_records_paid_refill_after_real_menu_return():
     c = Canvas()
     c.text(48, 15, '1ねん 8のつき 79G')

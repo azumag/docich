@@ -55,7 +55,10 @@ def test_unreadable_list_empty_kit_departs_instead_of_cancelling():
     assert _plan_region(mem)['orders'][step] != 'failed'
     assert unreadable_card_block.entry(mem, order['purpose'], order['source'], order['target']) is None
     assert not mem.get('unreadable_card_block')
-    assert card_census_booking.due(mem) is None
+    # docich#6072: the empty departure reached through the unreadable-list
+    # escape re-arms the bounded full inventory read instead of blocking.
+    due = card_census_booking.due(mem)
+    assert due is not None and due['reason'] == 'unreadable_card_loop'
     assert any(record['decision'] == 'sortie_kit_empty_depart' for record in mem['_records'])
     assert not any(record['decision'] == 'sortie_kit_empty_cancel' for record in mem['_records'])
     assert not any(record['decision'] == 'unreadable_card_loop_blocked' for record in mem['_records'])
@@ -93,13 +96,11 @@ def test_route_block_covers_wave_siblings_but_not_other_routes():
     assert unreadable_card_block.order_blocked(mem, sibling)
     assert unreadable_card_block.order_blocked(mem, other_target)
     assert not unreadable_card_block.order_blocked(mem, other)
-    assert not order_strategy._ready(first, mem)
-    assert not order_strategy._ready(sibling, mem)
-    # 2026-11-28: the block covers the failure month only; a new month is a new
-    # attempt window, and a repeated failure re-marks the source there.
+    # docich#6072: ``_ready`` no longer consults the block (the module is
+    # unwired pending removal), so the month-boundary checks below exercise
+    # only the module's own book/window semantics.
     mem['month'] = '7-12'
     assert not unreadable_card_block.order_blocked(mem, first)
-    assert order_strategy._ready(first, mem)
     unreadable_card_block.mark(mem, first, source=first['source'], cards=first['cards'],
                                step=first['step'])
     assert unreadable_card_block.order_blocked(mem, first)
@@ -157,7 +158,10 @@ def test_chapter_transition_prunes_the_book_without_reporting_a_release():
     assert not mem.get('unreadable_card_block')
 
 
-def test_blocked_route_is_not_replanned_with_nonempty_interim_cards():
+def test_a_marked_route_still_replans_while_the_block_is_unwired():
+    """docich#6072: ``interim_candidates`` no longer consults
+    ``unreadable_card_block``, so marking a route does not pull it from the
+    replan (the module itself is kept pending removal)."""
     mem = failed_route_memory()
     _world(mem)['garrison']['イーピヨル'] = ['ココット', 'ピオーネ', 'ゼウス']
     before = list(replan.interim_candidates(mem).values())
@@ -170,13 +174,15 @@ def test_blocked_route_is_not_replanned_with_nonempty_interim_cards():
     unreadable_card_block.mark(mem, route, source=route['source'], cards=route['cards'],
                                step='A:rid12345:Mold')
     after = list(replan.interim_candidates(mem).values())
-    assert not [order for order in after
-                if order.get('purpose') == route['purpose']
-                and order.get('source') == route['source']
-                and order.get('target') == route['target']]
+    assert [order for order in after
+            if order.get('purpose') == route['purpose']
+            and order.get('source') == route['source']
+            and order.get('target') == route['target']]
 
 
-def test_blocked_failed_step_is_not_blindly_rearmed_and_recovers_after_release():
+def test_a_marked_failed_step_rearms_without_the_block_gate():
+    """docich#6072: ``_release_stale_failures`` no longer waits on the
+    unreadable-card block, so a stale failed step rearms on schedule."""
     mem = failed_route_memory()
     rid = chart_adjust.request_id(mem)
     local = 'Mblocked'
@@ -188,16 +194,13 @@ def test_blocked_failed_step_is_not_blindly_rearmed_and_recovers_after_release()
     unreadable_card_block.mark(mem, order, source=order['source'], cards=order['cards'], step=step)
 
     replan._release_stale_failures(mem, [order], rid)
-    assert _plan_region(mem)['orders'][step] == 'failed'
-    assert not any(record['decision'] == 'plan_step_rearmed' for record in mem['_records'])
-
-    assert unreadable_card_block.clear(mem)
-    replan._release_stale_failures(mem, [order], rid)
     assert _plan_region(mem)['orders'][step] == 'pending'
     assert any(record['decision'] == 'plan_step_rearmed' for record in mem['_records'])
 
 
-def test_structured_sortie_card_list_read_releases_blocked_routes():
+def test_a_card_list_read_no_longer_releases_marked_routes():
+    """docich#6072: deploy no longer calls ``unreadable_card_block.clear``,
+    so a readable card list leaves the orphaned book untouched."""
     mem = {'chapter': 1, 'month': '1-2', 'active': '1-A2', 'variant': 'chart',
            'orders': {'1-A2': 'pending'}, 'picked': [], '_records': []}
     order = {'step': 'A:rid12345:Mblocked', 'general': 'ゼウス', 'source': 'キカンドン',
@@ -206,13 +209,12 @@ def test_structured_sortie_card_list_read_releases_blocked_routes():
              'target': 'ゴーメン', 'purpose': 'attack', 'cards': ['イッテツーン'], 'after': None}
     unreadable_card_block.mark(mem, order, source=order['source'], cards=order['cards'], step=order['step'])
     unreadable_card_block.mark(mem, other, source=other['source'], cards=other['cards'], step=other['step'])
-    assert unreadable_card_block.order_blocked(mem, order)
 
     actions = policy.deploy_step(measured_card_select(), mem)
     assert isinstance(actions, list)
-    assert unreadable_card_block.entry(mem, order['purpose'], order['source'], order['target']) is None
+    assert unreadable_card_block.entry(mem, order['purpose'], order['source'], order['target']) is not None
     assert unreadable_card_block.entry(mem, other['purpose'], other['source'], other['target']) is not None
-    assert any(record['decision'] == 'unreadable_card_block_cleared' for record in mem['_records'])
+    assert not any(record['decision'] == 'unreadable_card_block_cleared' for record in mem['_records'])
 
 
 def test_completed_empty_census_enables_cardless_replan_without_faking_readability():
@@ -248,7 +250,9 @@ def test_safe_autocarry_makes_raw_cardless_order_part_of_the_blocked_loop():
     assert not unreadable_card_block.order_blocked(mem, raw_cardless)
 
 
-def test_off_chart_records_the_month_expiry_once(monkeypatch):
+def test_off_chart_leaves_the_orphaned_book_untouched(monkeypatch):
+    """docich#6072: ``_off_chart`` no longer expires the unreadable-card
+    book (the module is unwired pending removal), so the rows survive."""
     monkeypatch.delenv('DOCICH_HANJUKU_SPEEDRUN_CHART', raising=False)
     mem = failed_route_memory()
     _world(mem)['garrison']['イーピヨル'] = ['ココット', 'ピオーネ', 'ゼウス']
@@ -260,11 +264,9 @@ def test_off_chart_records_the_month_expiry_once(monkeypatch):
 
     replan._off_chart(mem)
     replan._off_chart(mem)
-    records = [record for record in mem['_records']
-               if record['decision'] == 'unreadable_card_block_expired']
-    assert len(records) == 1
-    assert records[0]['observed_metric']['routes'][0][1] == 'イーピヨル'
-    assert not mem.get('unreadable_card_block')
+    assert not any(record['decision'] == 'unreadable_card_block_expired'
+                   for record in mem['_records'])
+    assert mem.get('unreadable_card_block')
 
 
 def test_clear_after_the_window_still_uses_the_read_as_evidence():

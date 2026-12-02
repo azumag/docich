@@ -26,7 +26,7 @@ from ..state import egg_memory
 from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..strategy.bargains import forget_picked, note_card_carried
 from ..strategy.boss_cards import UNSEEN, boss_card_reserved, boss_kit
-from ..strategy import card_census as card_census_booking, unreadable_card_block
+from ..strategy import card_census as card_census_booking
 from ..strategy.kit import (CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS,
                            NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT,
                             ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids,
@@ -1842,9 +1842,10 @@ def _general_list_scan(screen, mem, order):
         wrapped = True
     if wrapped:
         # A wrap only proves the lap when every roster row was read. Two
-        # signatures suffice: travels >= names (one confirmed move per roster
-        # row — a clean lap), or the static complete page above. Anything
-        # else verifies once at one press.
+        # signatures suffice: at least as many distinct names read as
+        # confirmed cursor moves (each move surfaced a roster row — a clean
+        # lap), or the static complete page above. Anything else verifies
+        # once at one press.
         if (len(scan['names']) >= scan.get('travels', 0)
                 or static_page or scan.get('careful')):
             scan['end'] = 'wrapped'
@@ -1856,7 +1857,10 @@ def _general_list_scan(screen, mem, order):
         scan['stalls'] += 1
         if scan['stalls'] >= GENERAL_LIST_SCAN_STALLS and not scan['end']:
             scan['end'] = 'stalled'
-    if not scan['end'] and not scan.get('careful') and scan.get('travels', 0) >= _scan_press_limit(mem):
+    # docich#6072: the bound applies in careful mode too — one press per
+    # observation still moves the cursor, so `travels` keeps counting and a
+    # jittered anchor can no longer press down forever.
+    if not scan['end'] and scan.get('travels', 0) >= _scan_press_limit(mem):
         scan['end'] = 'limit'
     if not scan['end']:
         found = _planned_general_on_page(screen, mem, order, present)
@@ -3108,9 +3112,8 @@ def _empty_card_select_step(screen, mem, order):
     receipt as unreadable kept the ledger unknown, so the replanner demanded
     the same opening cards forever and every departure was cancelled empty.
     A proven empty picker is a complete field-inventory read: write zero stock,
-    satisfy the census reservation, release the same-source unreadable block,
-    and drop only the copies that cannot be picked before continuing to the
-    confirmation panel.
+    satisfy the census reservation, and drop only the copies that cannot be
+    picked before continuing to the confirmation panel.
     """
     if not _empty_card_select(screen):
         return None
@@ -3122,14 +3125,6 @@ def _empty_card_select_step(screen, mem, order):
     # receipt is already that complete inventory proof, so every such
     # reservation is satisfied rather than re-armed into another abort.
     card_census_booking.clear(mem)
-    source = _source(order, mem)
-    cleared_blocks = (unreadable_card_block.clear(mem, source=source)
-                      if isinstance(source, str) and source else [])
-    if cleared_blocks:
-        _record(mem, 'unreadable_card_block_cleared', chart_step=step,
-                observed_metric={'source': source, 'count': len(cleared_blocks),
-                                 'evidence': 'empty_card_select'},
-                reason='出撃の切り札選択画面で全所持なしを構造読みできたため、同じ出撃元の unreadable-card block を解除する')
     picked = mem.setdefault('picked', [])
     planned = list(_deploy_cards(order, mem))
     unpicked = list(planned)
@@ -3148,7 +3143,6 @@ def _empty_card_select_step(screen, mem, order):
             cards=unpicked,
             observed_metric={'planned': planned, 'dropped': unpicked, 'picked': list(picked),
                              'census_due_cleared': census_was_due,
-                             'cleared_unreadable_blocks': len(cleared_blocks),
                              'evidence': 'measured_empty_card_select'},
             resulting_event='empty_inventory_departure',
             reason='切り札選択画面が「きりふだはありません」を示すため、全所持を0として確定し、選べない計画札を外して携行確認へ進む')
@@ -3601,13 +3595,6 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             return _hold_deploy(screen, mem, order,
                                 '切り札一覧の名前・数量・配置またはカーソルが実測構造と一致しないため保留', card=card)
         mem.get('card_unreadable', {}).pop(order['step'], None)
-        cleared_blocks = unreadable_card_block.clear(mem, source=_source(order, mem))
-        if cleared_blocks:
-            _record(mem, 'unreadable_card_block_cleared',
-                    observed_metric={'count': len(cleared_blocks),
-                                     'routes': [[row.get('purpose'), row.get('source'), row.get('target')]
-                                                for row in cleared_blocks]},
-                    reason='この出撃元の切り札一覧を構造読みできたため、読み不可出撃で止めていた経路を解除する')
         if _observe_card_stock(mem, inventory):
             wanted = _deploy_cards(order, mem)
             for card in picked:
@@ -3815,26 +3802,6 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                             and _empty_kit_blocks_departure(want, carried)
                             and not _corridor_nonboss_attack(order, mem)):
                         misses.pop(order['step'], None)
-                        unreadable_attempt = int((mem.get('card_skip_departure') or {}).get(order['step']) or 0)
-                        if unreadable_attempt:
-                            row, created = unreadable_card_block.mark(
-                                mem, order, source=_source(order, mem), cards=want, step=order['step'])
-                            card_census_booking.book(mem, 'unreadable_card_loop')
-                            # owner 2026-11-30 (#5904/#5907): a chapter that two
-                            # aborted reads disabled never re-armed, so every
-                            # sortie with planned cards was cancelled for months.
-                            # demand() re-arms at most once per measured month.
-                            card_census_booking.demand(mem, 'unreadable_card_loop')
-                            _record(mem, 'unreadable_card_loop_blocked',
-                                    **_deploy_context(order, mem, expected_metric=want),
-                                    observed_metric={
-                                        'purpose': order.get('purpose'), 'source': row.get('source'),
-                                        'target': row.get('target'), 'planned': want,
-                                        'unreadable_depart_attempt': unreadable_attempt,
-                                        'blocked_steps': row.get('steps') or [],
-                                        'created': created,
-                                        'census_due': card_census_booking.due(mem) is not None},
-                                    reason='切り札一覧を読めない出撃が空携行で取消されたため、全所持読みで台帳を確定しつつ、この出撃元から札を携行する波を同じ出撃元の一覧再読まで停止する')
                         _record(mem, 'sortie_kit_empty_cancel',
                                 **_deploy_context(order, mem, expected_metric=want),
                                 carried=carried,
@@ -3846,6 +3813,15 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         return [pad('b'), pad('b')]
                     if (_empty_kit_blocks_departure(want, carried)
                             and not _corridor_nonboss_attack(order, mem)):
+                        # docich#6072: this departure can follow the
+                        # unreadable-list escape (card_skip_departure), where
+                        # the planned kit was never plannable and the ledger
+                        # may be stale. Re-arm the bounded full inventory
+                        # read; demand() re-arms a disabled chapter at most
+                        # once per measured month (#5904/#5907).
+                        if (mem.get('card_skip_departure') or {}).get(order['step']):
+                            card_census_booking.book(mem, 'unreadable_card_loop')
+                            card_census_booking.demand(mem, 'unreadable_card_loop')
                         _record(mem, 'sortie_kit_empty_depart',
                                 **_deploy_context(order, mem, expected_metric=want),
                                 carried=carried,
