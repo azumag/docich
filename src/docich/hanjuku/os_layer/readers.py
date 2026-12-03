@@ -1259,12 +1259,9 @@ def _partial_card_select(screen):
     visible_cards = []
     visible_stock = {}
     try:
-        for line in screen.lines:
-            for x, ch in (getattr(line, 'cells', []) or []):
-                pass
         # Try to find card names in the screen text
         text = getattr(screen, 'text', '') or ''
-        for name in ALL_CARD_NAMES if 'ALL_CARD_NAMES' in globals() else []:
+        for name in sorted(ALL_CARD_NAMES) if 'ALL_CARD_NAMES' in globals() else []:
             if name in text:
                 visible_cards.append(name)
         # Try to extract stock numbers from rows
@@ -1281,7 +1278,7 @@ def _partial_card_select(screen):
                 except ValueError:
                     stock = None
                 # find card name in this row
-                for name in (ALL_CARD_NAMES if 'ALL_CARD_NAMES' in globals() else []):
+                for name in (sorted(ALL_CARD_NAMES) if 'ALL_CARD_NAMES' in globals() else []):
                     if any(name in str(getattr(line, 'text', '')) for line in screen.lines if line.y == y):
                         if stock is not None:
                             visible_stock[name] = stock
