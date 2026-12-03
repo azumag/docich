@@ -71,6 +71,11 @@ def _spec(experiment_id="active", *, lookback=3, hold_minutes=60):
         "exit_rules": [{
             "rule_id": "exit", "combine": "all",
             "conditions": [{"feature": "hold_minutes", "op": ">=", "threshold": hold_minutes}],
+        }, {
+            # A take profit above the cost floor, so generated copies pass the
+            # design 2026-12-03 M2 check; these tests are about ids and baselines.
+            "rule_id": "exit-take", "combine": "all",
+            "conditions": [{"feature": "pnl_bps", "op": ">=", "threshold": 500}],
         }],
     })
 

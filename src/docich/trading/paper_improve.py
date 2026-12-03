@@ -33,6 +33,8 @@ from .paper import DEFAULT_SLIPPAGE_BPS, DEFAULT_TAKER_FEE_RATE
 from .strategy_lab import (
     StrategyExperiment,
     StrategyLabError,
+    EDGE_RULES_TEXT,
+    edge_constraint_violation,
     experiment_from_mapping,
     experiment_to_payload,
     load_evaluation_history,
@@ -417,6 +419,7 @@ def build_improve_prompt(facts: Mapping[str, object]) -> str:
         "cost_model.round_trip_cost_bps は往復あたりの推定執行コスト（手数料+スリッページ、約定価格に込み）です。"
         "期待エッジがこのコストを明確に上回らない高回転の取引条件は作らないでください。"
         "closed_sells が大きく realized_pnl_jpy が負の実験は、コスト負けの典型として扱ってください。\n"
+        f"{EDGE_RULES_TEXT}"
         "trade_activity があれば、現行実験の売買の頻度です。exits_per_day は1日あたりの決済数、"
         "entry_signal_bars / bars は直近の5分足のうち現行の買い条件が成立した本数です。"
         "**決済が少なすぎる実験は評価も改善も進みません。** exits_per_day が少ないときは、"
@@ -510,9 +513,13 @@ def parse_experiment_candidate(text: str) -> StrategyExperiment:
     if not isinstance(raw, Mapping):
         raise PaperImproveError("strategy_experiment がありません")
     try:
-        return experiment_from_mapping(raw, activated_at=0.0)
+        spec = experiment_from_mapping(raw, activated_at=0.0)
     except (StrategyLabError, TradingValidationError, TypeError, ValueError) as exc:
         raise PaperImproveError(_safe_reason(exc)) from exc
+    violation = edge_constraint_violation(spec)
+    if violation is not None:
+        raise PaperImproveError(violation)
+    return spec
 
 
 def _same_experiment(left: StrategyExperiment, right: StrategyExperiment) -> bool:

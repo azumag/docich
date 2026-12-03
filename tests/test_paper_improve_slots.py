@@ -52,7 +52,10 @@ def reset_active_experiment():
 
 def _rules(entry_bps=100, hold_minutes=60, *, time_stop=True):
     exits = [{"rule_id": "exit-loss", "combine": "all",
-              "conditions": [{"feature": "pnl_bps", "op": "<=", "threshold": -80}]}]
+              "conditions": [{"feature": "pnl_bps", "op": "<=", "threshold": -80}]},
+             # A take profit above the cost floor (design 2026-12-03 M2).
+             {"rule_id": "exit-take", "combine": "all",
+              "conditions": [{"feature": "pnl_bps", "op": ">=", "threshold": 150}]}]
     if time_stop:
         exits.append({"rule_id": "exit-time", "combine": "all",
                       "conditions": [{"feature": "hold_minutes", "op": ">=", "threshold": hold_minutes}]})
@@ -538,3 +541,13 @@ def test_busy_improvement_lane_defers_symbols_without_an_ai_call(tmp_path, monke
     assert not (target / SLOTS_DIRNAME).exists()
     monkeypatch.undo()
     assert _run(g, target, llm=_llm([]), now=NOW + 600)["status"] == "improved"  # same day retry is allowed
+
+
+def test_a_candidate_aiming_below_the_trading_cost_is_rejected():
+    small = _rules()
+    small["exit_rules"][1]["conditions"][0]["threshold"] = 60
+    accepted, rejected = slots.parse_symbol_candidates(
+        json.dumps({"symbol_experiments": {"AAA/JPY": small, "BBB/JPY": _rules()}}),
+        ["AAA/JPY", "BBB/JPY"], now=NOW, taken=set())
+    assert rejected == {"AAA/JPY": "edge_below_cost:take_profit"}
+    assert list(accepted) == ["BBB/JPY"]
