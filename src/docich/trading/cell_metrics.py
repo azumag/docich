@@ -37,6 +37,8 @@ Fee history of PAPER buy fills (by ``cost_context``):
   include the fee in the fill price.
 * ``paper-cost-v3``: buys walk the asks and add the taker fee on top of the
   book VWAP; like v2 the fee is already in the fill price.
+* ``paper-cost-v4`` (design 2026-12-03 M1): maker buys fill at their limit with
+  the maker fee, a negative rate (rebate), already in the fill price.
 
 ``corrected_*`` figures re-price only the fee-free buys as ``price * (1 + rate)``;
 sell fills are never changed.  The decision is made per buy fill:
@@ -115,7 +117,8 @@ JST = dt.timezone(dt.timedelta(hours=9), "JST")
 
 SCHEMA_VERSION = 1
 FEE_AWARE_MIN_MODEL_VERSION = 2  # paper-cost-v2/v3: buys already carry the fee
-FEE_FREE_BUY_MODEL = "paper-cost-v1"  # buys recorded fee_rate 0 and carry no fee
+FEE_FREE_BUY_MODEL = "paper-cost-v1"
+MAKER_MIN_MODEL_VERSION = 4  # paper-cost-v4: maker buys carry a negative (rebate) fee  # buys recorded fee_rate 0 and carry no fee
 BTC_JPY_BUY_FEE_RATE = D("0.0010")
 JPY_PAIR_BUY_FEE_RATE = D("0.0012")
 DUST_COST_THRESHOLD_JPY = D("1")
@@ -177,16 +180,18 @@ def buy_fee_correction_rate(symbol: str, cost_context_text: object) -> Decimal |
         if not isinstance(context, dict):
             raise ValueError("cost_context is not an object")
         recorded = _decimal(context["fee_rate"])
-        if recorded < 0:
+        model = context.get("model")
+        match = _MODEL_RE.match(model) if isinstance(model, str) else None
+        # A negative rate is a maker rebate: valid only for the maker model
+        # (``paper-cost-v4``, design 2026-12-03 M1), whose price already carries it.
+        if recorded < 0 and (match is None or int(match.group(1)) < MAKER_MIN_MODEL_VERSION):
             raise ValueError("negative fee_rate")
     except (KeyError, TypeError, ValueError, DecimalException) as exc:
         raise _CellMetricsError("invalid", "cost_context_invalid") from exc
-    if recorded > 0:
+    if recorded != 0:
         return None
-    model = context.get("model")
     if model == FEE_FREE_BUY_MODEL:
         return _fallback_rate(symbol, context)
-    match = _MODEL_RE.match(model) if isinstance(model, str) else None
     if match is not None and int(match.group(1)) >= FEE_AWARE_MIN_MODEL_VERSION:
         return None
     raise _CellMetricsError("invalid", "cost_context_unknown_model")

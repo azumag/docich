@@ -519,3 +519,19 @@ def test_malformed_row_in_db_returns_cannot_aggregate(ledger):
     result = ledger.result()
     assert result["status"] == "invalid" and result["reason_code"] == "ledger_invalid_row"
     assert result["cells"] is None
+
+
+V4_MAKER = {"model": "paper-cost-v4", "fee_rate": "-0.0002", "fee_source": "maker_constant",
+            "price_source": "maker_limit"}
+
+
+def test_v4_maker_buy_is_fee_bearing_and_counts_for_rule_v4(ledger):
+    # Design 2026-12-03 M1: a maker buy's recorded price already carries the
+    # (negative) maker fee, so it is never corrected, and model >= 3 keeps it
+    # eligible for the v3 blocks that rule v4 promotes on.
+    assert buy_fee_correction_rate("ETH/JPY", json.dumps(V4_MAKER)) is None
+    ledger.fill("lab:A:e1", "buy", 10, 1000, T0, cost=V4_MAKER)
+    ledger.fill("lab-exit:A:x", "sell", 10, 1100, T0 + 1, cost=V3_FEE)
+    a = cell(ledger.result(), "A")
+    assert len(a["return_blocks_v3"]) == 1
+    assert D(a["return_blocks_v3"][0]["mean_return_corrected"]) == D("0.1")

@@ -98,7 +98,39 @@ CREATE TABLE IF NOT EXISTS paper_multileg_residuals (
     amount TEXT NOT NULL,
     PRIMARY KEY (settlement_id, asset)
 );
+CREATE TABLE IF NOT EXISTS paper_resting_orders (
+    order_id TEXT PRIMARY KEY,
+    opportunity_id TEXT NOT NULL UNIQUE,
+    strategy_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    quote TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    limit_price TEXT NOT NULL,
+    quote_notional TEXT NOT NULL,
+    reference_notional TEXT NOT NULL,
+    reason_code TEXT NOT NULL,
+    experiment_key TEXT NOT NULL,
+    signal_context TEXT,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    status TEXT NOT NULL CHECK(status IN ('open', 'filled', 'expired', 'cancelled')),
+    closed_at REAL,
+    close_reason TEXT
+);
 """
+
+
+@dataclass(frozen=True)
+class RestingOrder:
+    """A PAPER maker order waiting at its limit (design 2026-12-03 M1)."""
+
+    order_id: str
+    decision: AllocationDecision   # price = the limit, amounts as placed
+    experiment_key: str
+    signal_context: dict[str, object] | None
+    created_at: float
+    expires_at: float
 
 
 @dataclass(frozen=True)
@@ -355,6 +387,74 @@ class PaperLedger:
         if recorded is None:
             raise RuntimeError("paper fill was not persisted")
         return recorded
+
+    # -- resting maker orders (design 2026-12-03 M1) ------------------------------
+    def place_resting_order(
+        self,
+        decision: AllocationDecision,
+        *,
+        experiment_key: str,
+        signal_context: Mapping[str, object] | None,
+        now: float,
+        expires_at: float,
+    ) -> RestingOrder:
+        """Persist one open maker order; ``decision.price`` is its limit."""
+        order_id = f"rest:{decision.opportunity_id}"
+        with self._conn:
+            self._conn.execute(
+                """INSERT OR IGNORE INTO paper_resting_orders
+                   (order_id, opportunity_id, strategy_id, symbol, side, quote, amount,
+                    limit_price, quote_notional, reference_notional, reason_code,
+                    experiment_key, signal_context, created_at, expires_at, status)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')""",
+                (order_id, decision.opportunity_id, decision.strategy_id, decision.symbol,
+                 decision.side, decision.quote, str(decision.amount), str(decision.price),
+                 str(decision.quote_notional), str(decision.reference_notional),
+                 decision.reason_code, str(experiment_key),
+                 self._dump_signal_context(signal_context), float(now), float(expires_at)),
+            )
+        return RestingOrder(order_id, decision, str(experiment_key),
+                            None if signal_context is None else dict(signal_context),
+                            float(now), float(expires_at))
+
+    def open_resting_orders(self) -> list[RestingOrder]:
+        rows = self._conn.execute(
+            """SELECT order_id, opportunity_id, strategy_id, symbol, side, quote, amount,
+                      limit_price, quote_notional, reference_notional, reason_code,
+                      experiment_key, signal_context, created_at, expires_at
+               FROM paper_resting_orders WHERE status='open' ORDER BY created_at, order_id"""
+        ).fetchall()
+        orders = []
+        for row in rows:
+            decision = AllocationDecision(
+                opportunity_id=row[1], strategy_id=row[2], symbol=row[3], side=row[4],
+                quote=row[5], amount=Decimal(row[6]), price=Decimal(row[7]),
+                quote_notional=Decimal(row[8]), reference_notional=Decimal(row[9]),
+                reason_code=row[10])
+            orders.append(RestingOrder(row[0], decision, row[11],
+                                       self._load_signal_context(row[12]),
+                                       float(row[13]), float(row[14])))
+        return orders
+
+    def close_resting_order(self, order_id: str, *, status: str, reason: str, now: float) -> bool:
+        """Close an open order once; returns False when it was not open."""
+        if status not in {"filled", "expired", "cancelled"}:
+            raise ValueError("invalid resting order status")
+        with self._conn:
+            cursor = self._conn.execute(
+                """UPDATE paper_resting_orders SET status=?, close_reason=?, closed_at=?
+                   WHERE order_id=? AND status='open'""",
+                (status, str(reason)[:80], float(now), order_id),
+            )
+        return cursor.rowcount == 1
+
+    def resting_buy_reserved(self) -> Decimal:
+        """Reference notional held by open resting BUY orders (counts as deployed)."""
+        total = Decimal("0")
+        for (value,) in self._conn.execute(
+                "SELECT reference_notional FROM paper_resting_orders WHERE status='open' AND side='buy'"):
+            total += Decimal(value)
+        return total
 
     def recent_fills(self, *, limit: int = 20) -> list[PaperFill]:
         if limit <= 0:

@@ -26,6 +26,20 @@ from docich.trading.strategies import StrategyPolicy  # noqa: E402
 from docich.trading.strategy_store import save_strategy_policy  # noqa: E402
 from docich.trading.worker import run_paper_worker, run_worker_cycle  # noqa: E402
 
+
+# These tests pin immediate (v3 taker) buy fills; maker entries are covered in
+# tests/test_trading_paper_maker.py (design 2026-12-03 M1).
+from docich.trading import paper as _paper_module  # noqa: E402
+_SAVED_ENTRY_EXECUTION = _paper_module.PAPER_ENTRY_EXECUTION
+
+
+def setUpModule():
+    _paper_module.PAPER_ENTRY_EXECUTION = "taker"
+
+
+def tearDownModule():
+    _paper_module.PAPER_ENTRY_EXECUTION = _SAVED_ENTRY_EXECUTION
+
 D = Decimal
 NOW = 1_800_000_000.0
 

@@ -20,11 +20,12 @@ from .freshness import (
     assess_market_freshness,
 )
 from .ledger import PaperLedger
-from .liquidity import MIN_ACTIVE_BAR_FRACTION, active_bar_fraction, entry_block
+from .liquidity import MIN_ACTIVE_BAR_FRACTION, active_bar_fraction, best_bid_ask, entry_block
 from .market_cache import load_cache, prune_cache, save_cache, store_frames
 from .market_data import MarketFrame
 from .models import AllocationDecision, MarketInfo, Opportunity, SkipReason
 from .notifications import deliver_pending_notifications
+from . import paper as paper_module
 from .paper import PaperBroker, PaperFillSkipped
 from .performance import build_performance
 from .relative_value import scan_relative_value_opportunities
@@ -485,6 +486,40 @@ def _fetch_cycle_books(
     return {symbol: book for symbol, book in rows if book is not None}
 
 
+
+def _maker_trigger(order, frame, book) -> str | None:
+    """How a resting maker BUY filled, or None (design 2026-12-03 M1).
+
+    A buy limit fills only when the market traded STRICTLY below it after the
+    order was placed: a 5m close of a bar that started at/after placement, or the
+    cycle's best ask.  An equal price never fills (queue position is unknown).
+    The frames carry closes only, so a dip inside a bar that closed back above
+    the limit is not counted (conservative).
+    """
+    limit = order.decision.price
+    if frame is not None:
+        for stamp, close in zip(frame.timestamps, frame.closes):
+            if float(stamp) >= order.created_at and close < limit:
+                return "close_through"
+    top = best_bid_ask(book)
+    if top is not None and top[1] < limit:
+        return "ask_through"
+    return None
+
+
+def _maker_limit_decision(decision: AllocationDecision, market: MarketInfo | None,
+                          limit: Decimal) -> tuple[AllocationDecision | None, str | None]:
+    """The resting buy at ``limit``: the amount kept inside the decision's cap."""
+    adjusted, reason = _cap_reduced_buy(decision, market, limit)
+    if reason is not None or adjusted is None:
+        return None, reason or "below_min_amount"
+    quote_notional = adjusted.amount * limit
+    reference = (quote_notional * decision.reference_notional / decision.quote_notional
+                 if decision.quote_notional > 0 else quote_notional)
+    return replace(adjusted, price=limit, quote_notional=quote_notional,
+                   reference_notional=reference), None
+
+
 def run_worker_cycle(
     g: GlobalConfig,
     *,
@@ -678,6 +713,51 @@ def run_worker_cycle(
             planned_slot_keys = slot_runtime.planned_keys(slot_steps)
             policy = load_strategy_policy(state_dir)
             planned_experiment_key = experiment_key(get_active_experiment())
+
+            def current_entry_key(symbol: str) -> str | None:
+                """The experiment key a new buy of ``symbol`` would use now, or None."""
+                step = slot_steps.get(symbol) if symbol in dedicated_symbols else experiment_step
+                if step is None or not step.entries_allowed:
+                    return None
+                return experiment_key(step.active)
+
+            # Resting maker buys (design 2026-12-03 M1) settle before any new decision.
+            maker_counts = {"maker_filled": 0, "maker_expired": 0, "maker_cancelled": 0,
+                            "maker_placed": 0}
+            maker_fill_count = 0
+            open_resting = ledger.open_resting_orders()
+            if open_resting:
+                maker_broker = PaperBroker(ledger, markets=markets)
+                resting_books = _fetch_cycle_books(
+                    gateway, sorted({order.decision.symbol for order in open_resting}),
+                    now=decision_now)
+                for order in open_resting:
+                    symbol = order.decision.symbol
+                    if decision_now >= order.expires_at:
+                        if ledger.close_resting_order(order.order_id, status="expired",
+                                                      reason="ttl", now=decision_now):
+                            maker_counts["maker_expired"] += 1
+                        continue
+                    if current_entry_key(symbol) != order.experiment_key:
+                        if ledger.close_resting_order(order.order_id, status="cancelled",
+                                                      reason="experiment_changed", now=decision_now):
+                            maker_counts["maker_cancelled"] += 1
+                        continue
+                    trigger = _maker_trigger(order, frames.get(symbol), resting_books.get(symbol))
+                    if trigger is None:
+                        continue
+                    if not ledger.close_resting_order(order.order_id, status="filled",
+                                                      reason=trigger, now=decision_now):
+                        continue
+                    fill = maker_broker.fill_maker(
+                        order.decision, timestamp=decision_now, trigger=trigger,
+                        placed_at=order.created_at, signal_context=order.signal_context)
+                    maker_counts["maker_filled"] += 1
+                    if append_public_event(event_path, build_fill_event(
+                            fill, reason_context=order.signal_context)):
+                        maker_fill_count += 1
+            resting_by_symbol = {order.decision.symbol: order.order_id
+                                 for order in ledger.open_resting_orders()}
             common_frames = frames if not dedicated_symbols else {
                 symbol: frame for symbol, frame in frames.items() if symbol not in dedicated_symbols
             }
@@ -745,7 +825,8 @@ def run_worker_cycle(
             )
             prices = {symbol: frame.last_price for symbol, frame in frames.items()}
             capital = D(str(g.trading.paper_capital_jpy))
-            deployed_before = ledger.deployed_reference()
+            # Open resting maker buys hold their notional: never allocate it twice.
+            deployed_before = ledger.deployed_reference() + ledger.resting_buy_reserved()
             available_jpy = max(D("0"), capital - deployed_before)
             allocation = allocate_opportunities(
                 exit_opportunities + selection.selected,
@@ -767,7 +848,7 @@ def run_worker_cycle(
                 [item.symbol for item in allocation.decisions if item.symbol not in books],
                 now=decision_now,
             ))
-            new_fill_count = 0
+            new_fill_count = maker_fill_count
             fill_skip_codes: list[SkipReason] = []
             checked_entry_gate = False
             # Realized losses become known on exits. Recheck before any buys,
@@ -801,6 +882,12 @@ def run_worker_cycle(
                 # with the fill as well as the public event.
                 signal_context = pop_reason_context(decision.opportunity_id)
                 book = books.get(decision.symbol)
+                if decision.side == "sell" and decision.symbol in resting_by_symbol:
+                    # An exit decided for the symbol withdraws its waiting maker buy first.
+                    if ledger.close_resting_order(resting_by_symbol.pop(decision.symbol),
+                                                  status="cancelled", reason="exit_decided",
+                                                  now=decision_now):
+                        maker_counts["maker_cancelled"] += 1
                 if decision.side == "buy":
                     # The liquidity gate only ever blocks NEW BUYS.  A sell must
                     # stay executable even in a wide or empty market.
@@ -808,6 +895,32 @@ def run_worker_cycle(
                     if block is not None:
                         fill_skip_codes.append(
                             SkipReason(block, symbol=decision.symbol, side="buy"))
+                        continue
+                    if paper_module.PAPER_ENTRY_EXECUTION == "maker":
+                        # Design 2026-12-03 M1: rest a maker limit at the best bid
+                        # instead of taking the asks.  It fills in a later cycle only
+                        # when the market trades strictly through it.
+                        if decision.symbol in resting_by_symbol:
+                            fill_skip_codes.append(SkipReason(
+                                "resting_order_exists", symbol=decision.symbol, side="buy"))
+                            continue
+                        top = best_bid_ask(book)
+                        if top is None:
+                            fill_skip_codes.append(SkipReason(
+                                "maker_book_unavailable", symbol=decision.symbol, side="buy"))
+                            continue
+                        placed, cap_reason = _maker_limit_decision(
+                            decision, markets.get(decision.symbol), top[0])
+                        if cap_reason is not None or placed is None:
+                            fill_skip_codes.append(SkipReason(
+                                cap_reason or "below_min_amount", symbol=decision.symbol, side="buy"))
+                            continue
+                        order = ledger.place_resting_order(
+                            placed, experiment_key=experiment_key(gate_step.active),
+                            signal_context=signal_context, now=decision_now,
+                            expires_at=decision_now + paper_module.MAKER_TTL_S)
+                        resting_by_symbol[decision.symbol] = order.order_id
+                        maker_counts["maker_placed"] += 1
                         continue
                     try:
                         cost = broker.resolve_cost(decision, book=book)
@@ -927,6 +1040,8 @@ def run_worker_cycle(
             market_freshness=freshness,
         )
         payload["worker_summary"].update({
+            "resting_order_count": len(ledger.open_resting_orders()),
+            **maker_counts,
             "experiment_status": experiment_step.status,
             "experiment_reason_code": experiment_step.reason_code,
             "experiment_entries_allowed": experiment_step.entries_allowed,
