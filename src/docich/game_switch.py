@@ -5469,11 +5469,17 @@ class GameSwitchCoordinator:
     ) -> SwitchResult:
         warnings = list(warnings or [])
         state, _migrated = self.store.canonical.load()
+        # Rollback clears ``active`` before restoring ``previous``.  A failed
+        # restore must still name the game the request switched away from:
+        # ``previous`` is that quiesced source runtime, and losing the identity
+        # here writes ``from_game=None`` into the terminal receipt, which the
+        # rotation evidence and owner recovery both reject as unproven.
+        source = state.get("active") or state.get("previous")
         last_result = {
             "request_id": acceptance.request_id,
             "operation": str(acceptance.receipt["operation"]),
             "status": "failed",
-            "from_game": state.get("active")["game"] if state.get("active") else None,
+            "from_game": source.get("game") if isinstance(source, dict) else None,
             "to_game": acceptance.receipt.get("target"),
             "generation": acceptance.generation,
             "error_code": error_code,
