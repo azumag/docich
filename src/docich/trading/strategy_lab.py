@@ -57,6 +57,21 @@ MAX_CONDITIONS = 4
 MAX_LOOKBACK = 24
 MAX_NOTIONAL = D("0.30")
 
+# Design 2026-12-03 M2: a NEW AI candidate must aim for moves well beyond the
+# round-trip cost (taker ~0.24%; v3 PAPER on BTC/ETH lost ~0.26% per sell,
+# i.e. the fees).  Applied only when a candidate is accepted, never when an
+# existing experiment or a LIVE policy is loaded.
+MIN_TAKE_PROFIT_BPS = D("100")
+MIN_STOP_LOSS_BPS = D("80")
+MIN_HOLD_MINUTES = D("60")
+EDGE_RULES_TEXT = (
+    "【費用に勝つ値幅（必須）】往復の費用はテイカーで約0.24%、メイカーの買いでも出口がテイカーなら約0.10%。"
+    "直近の実測では、短い値幅の売買は手数料の分だけ負けている。"
+    "exit_rules の利確（pnl_bps の >= / >）は全て 100 以上、損切り（pnl_bps の <= / <）を置くなら -80 以下、"
+    "保有時間での手じまい（hold_minutes の >= / >）は 60 以上にし、利確の条件を最低1つ入れること。"
+    "満たさない案はサーバ側で不採用になる。\n"
+)
+
 
 def exit_sell_execution_price(
     symbol: str,
@@ -739,3 +754,23 @@ def persist_evaluation(trading_dir, evaluation: Mapping[str, object], spec: Stra
                 "note": "PAPER評価を満たした昇格候補。実運用への自動反映は行わない。",
             },
         )
+
+
+def edge_constraint_violation(spec: StrategyExperiment) -> str | None:
+    """Why a NEW candidate aims below its trading cost, or None (design 2026-12-03 M2)."""
+    take_profits = 0
+    for rule in spec.exit_rules:
+        for cond in rule.conditions:
+            if cond.feature == "pnl_bps" and cond.op in (">=", ">"):
+                take_profits += 1
+                if cond.threshold < MIN_TAKE_PROFIT_BPS:
+                    return "edge_below_cost:take_profit"
+            elif cond.feature == "pnl_bps" and cond.op in ("<=", "<"):
+                if cond.threshold > -MIN_STOP_LOSS_BPS:
+                    return "edge_below_cost:stop_loss"
+            elif cond.feature == "hold_minutes" and cond.op in (">=", ">"):
+                if cond.threshold < MIN_HOLD_MINUTES:
+                    return "edge_below_cost:hold_minutes"
+    if take_profits == 0:
+        return "edge_below_cost:no_take_profit"
+    return None

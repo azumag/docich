@@ -156,3 +156,17 @@ Runtime checklist:
 - deploy 影響: 反映経路は `PR → review/tests/CI → protected main → GitHub Actions → owner-only VM gateway`。反映後は対象 SHA、worker の実行コード、次の評価・停止・flat 交代を別々に確認する。本調査では VM の書き換え・再起動・バナー操作を実施していない。
 
 この checkout から運用正本 `handoff.md` は読めず、内容の推測・複製はしていない。正本を必要とする `ops_brief.py build / check-source` は未実施。main・VM 反映と運用正本の照合は、権限と正本を持つ担当者の次工程として残す。
+
+## メイカー買いの再現（`paper-cost-v4`、2026-12-03）
+
+設計は `docs/plans/2026-12-03-crypto-edge-and-maker.md`（M1）。PAPER の新規の買いは、最良の買値に指値を置く待ち注文（`paper_resting_orders`）になり、
+後のサイクルで相場がその値段を**厳密に下回った**とき（置いた後に始まった5分足の終値、またはそのサイクルの最良の売値）だけ、指値×(1−0.0002) で約定する。
+有効期限は10分、待っている間の金額は資金の割当から差し引く。売り（出口）は今までどおり板の VWAP＋テイカー手数料（v3）。
+`paper.PAPER_ENTRY_EXECUTION = "taker"` に戻すと v3 の即時約定になる。`status.json` の `worker_summary` に `resting_order_count` と、
+そのサイクルの `maker_placed` / `maker_filled` / `maker_expired` / `maker_cancelled` を出す。
+
+既知の限界：
+- 5分足は終値しか持たないので、足の途中で指値を割って戻った場合は約定と見なさない（保守的）。
+- 約定は相場が自分の値段を割ったときだけ起きるので、不利な方向に動く時ほど約定する（逆選択）。これは再現される（意図）。
+- 板の順番待ちは再現しない（同じ値段では約定させないことで代える）。
+- `cell_metrics` / `performance` は v4 のマイナスの手数料率（受け取り）を正しい記録として扱う（v3 以前のマイナスは従来どおり不正）。

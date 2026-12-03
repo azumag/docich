@@ -23,6 +23,7 @@ _WORKER_SUMMARY_KEYS = {
     "error_codes", "experiment_status", "experiment_reason_code", "experiment_entries_allowed",
     "slot_count", "slot_active_count", "slot_entries_allowed_count", "slot_blocked_count",
     "slot_layout_invalid", "common_owned_symbol_count",
+    "resting_order_count", "maker_placed", "maker_filled", "maker_expired", "maker_cancelled",
 }
 
 _PERFORMANCE_COUNT_KEYS = {"position_count", "priced_positions", "valued_positions", "unpaired_sell_count", "conversion_missing_count"}

@@ -35,6 +35,7 @@ from .models import TradingValidationError
 from .paper import DEFAULT_SLIPPAGE_BPS, DEFAULT_TAKER_FEE_RATE
 from .strategy_lab import (
     MAX_LOOKBACK, MAX_RULES, StrategyExperiment, StrategyLabError, _atomic_json, _evaluate_rule,
+    EDGE_RULES_TEXT, edge_constraint_violation,
     experiment_from_mapping, experiment_to_payload, load_strategy_experiment,
 )
 from .strategy_metrics import read_ledger_rows
@@ -406,6 +407,7 @@ def build_slot_prompt(symbol_facts: Mapping[str, Mapping], *, common_experiment)
         "買い条件が成立する回数を増やすことを、損益の改善と並ぶ目的にしてください。"
         "ただし cost_model.round_trip_cost_bps は往復あたりの推定執行コストです。"
         "期待エッジがこのコストを明確に上回らない条件は作らないでください。\n"
+        f"{EDGE_RULES_TEXT}"
         "銘柄ごとの違い（値動きの大きさ、勝ち負けの出方、保有時間）を条件に反映してください。"
         "全銘柄に同じ条件を配るのではなく、事実から言える範囲でその銘柄向けに変えてください。"
         "決済が0件の銘柄は、market と entry_signal だけを根拠にしてください。\n"
@@ -490,9 +492,13 @@ def parse_symbol_candidates(text: str, symbols: Sequence[str], *, now: float,
                 rejected[symbol] = "no-time-stop"
                 continue
             payload["experiment_id"] = "pending-id"
-            experiment_from_mapping(payload, activated_at=0.0)
+            spec = experiment_from_mapping(payload, activated_at=0.0)
         except (StrategyLabError, TradingValidationError, TypeError, ValueError):
             rejected[symbol] = "candidate-invalid"
+            continue
+        violation = edge_constraint_violation(spec)
+        if violation is not None:
+            rejected[symbol] = violation
             continue
         payload["experiment_id"] = assign_experiment_id(symbol, now=now, taken=taken)
         accepted[symbol] = experiment_from_mapping(payload, activated_at=0.0)

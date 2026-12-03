@@ -23,6 +23,16 @@ BPS = D("10000")
 # sells) and add only the taker fee.  No close-price fallback and no extra
 # slippage on top of the VWAP.
 COST_MODEL_VERSION = "paper-cost-v3"
+# v4 (design 2026-12-03 M1): new BUYS rest as maker limits at the best bid and
+# fill only when the market trades strictly through the limit; exits stay v3.
+MAKER_COST_MODEL_VERSION = "paper-cost-v4"
+# bitbank's public ``spot/pairs`` lists a -0.02% maker fee (a rebate) for the
+# JPY pairs the bot trades; the market metadata has no maker field, so it is a
+# reviewed constant.
+MAKER_FEE_RATE = D("-0.0002")
+MAKER_TTL_S = 600.0  # two 5-minute bars
+# "maker" rests new buys (v4); "taker" restores the v3 immediate book fill.
+PAPER_ENTRY_EXECUTION = "maker"
 
 
 class PaperFillSkipped(TradingValidationError):
@@ -343,6 +353,43 @@ class PaperBroker:
             taker_fee_rate=cost.fee_rate, slippage_bps=D("0"),
         )
         return replace(decision, price=effective)
+
+    def fill_maker(
+        self,
+        decision: AllocationDecision,
+        *,
+        timestamp: float,
+        trigger: str,
+        placed_at: float,
+        signal_context: Mapping[str, object] | None = None,
+    ) -> PaperFill:
+        """Record a resting maker buy that filled at its limit (``decision.price``).
+
+        The recorded price carries the maker fee: ``limit x (1 + MAKER_FEE_RATE)``
+        (a rebate lowers the cost).  No slippage: a maker order fills at its limit.
+        """
+        if decision.side != "buy":
+            raise TradingValidationError("only maker buys are simulated")
+        if trigger not in {"close_through", "ask_through"}:
+            raise TradingValidationError("unknown maker fill trigger")
+        limit = as_decimal(decision.price, "limit")
+        if limit <= 0:
+            raise TradingValidationError("maker limit must be positive")
+        cost_context = {
+            "model": MAKER_COST_MODEL_VERSION,
+            "price_source": "maker_limit",
+            "limit": str(limit),
+            "fill_trigger": trigger,
+            "fee_rate": str(MAKER_FEE_RATE),
+            "fee_source": "maker_constant",
+            "placed_at": str(float(placed_at)),
+        }
+        return self.ledger.record_fill(
+            replace(decision, price=limit * (D("1") + MAKER_FEE_RATE)),
+            timestamp=timestamp,
+            signal_context=signal_context,
+            cost_context=cost_context,
+        )
 
     def fill(
         self,

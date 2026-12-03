@@ -32,6 +32,14 @@ from docich.trading.symbol_slots import (  # noqa: E402
 )
 from docich.trading.worker import run_worker_cycle  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def _taker_entries(monkeypatch):
+    """These tests pin immediate (v3 taker) buy fills; maker entries are covered in
+    tests/test_trading_paper_maker.py (design 2026-12-03 M1)."""
+    from docich.trading import paper as paper_module
+    monkeypatch.setattr(paper_module, "PAPER_ENTRY_EXECUTION", "taker")
+
 D = Decimal
 NOW = 1_800_000_000.0
 RISING = [100] * 24 + [104]      # +400 bps over 3 bars: the common entry fires
