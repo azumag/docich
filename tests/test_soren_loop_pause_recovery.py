@@ -446,5 +446,87 @@ class RealCoordinatorIntegrationTests(unittest.TestCase):
             self.assertFalse(marker.exists())
 
 
+class FailedSwitchReleaseTests(ReleaseFixture):
+    """docich#6112: a rolled-back switch leaves a park with no candidate."""
+
+    def write_failed_receipt(self, error_code="rollback_failed", **overrides):
+        receipt = {
+            "request_id": REQUEST_ID,
+            "operation": "switch",
+            "target": "sorengame",
+            "payload_hash": "a" * 64,
+            "generation": GENERATION,
+            "runtime_id": f"g{GENERATION}-abcdef",
+            "runtime_dir": str(runtime_directory(self.state_dir, f"g{GENERATION}-abcdef")),
+            "game_window": runtime_names(GENERATION).game_window,
+            "agent_window": runtime_names(GENERATION).agent_window,
+            "adapter_session": runtime_names(GENERATION).adapter_session,
+            "status": "failed",
+            "result": {
+                "status": "failed",
+                "request_id": REQUEST_ID,
+                "operation": "switch",
+                "from_game": "sorengame",
+                "to_game": "sorengame",
+                "generation": GENERATION,
+                "error_code": error_code,
+                "detail": "previous runtimeの復旧に失敗しました",
+            },
+            "created_at": "2026-10-11T00:00:00Z",
+        }
+        receipt.update(overrides)
+        return self.store.receipts.save(receipt)
+
+    def test_releases_when_the_owning_switch_failed_and_no_seat_remains(self):
+        self.write_canonical(phase="idle", candidate=None)
+        self.write_failed_receipt()
+
+        before = self.snapshot()
+        result = self.release()
+
+        self.assertEqual(result["status"], "completed")
+        self.assertFalse(self.marker.exists())
+        removed = set(before) - set(self.snapshot())
+        self.assertEqual(removed, {str(self.marker.relative_to(self.root))})
+
+    def test_a_live_seat_still_refuses(self):
+        self.write_canonical(phase="failed", candidate=None,
+                             active=runtime(generation=GENERATION + 1),
+                             next_generation=GENERATION + 2)
+        self.write_failed_receipt()
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertTrue(self.marker.exists())
+
+    def test_pending_retiring_runtime_still_refuses(self):
+        self.write_canonical(phase="failed", candidate=None, retiring=[runtime()])
+        self.write_failed_receipt()
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertTrue(self.marker.exists())
+
+    def test_a_succeeded_receipt_is_not_released_through_the_failed_path(self):
+        self.write_canonical(phase="idle", candidate=None)
+        self.write_receipt()  # succeeded receipt
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["status"], "incomplete")
+        self.assertTrue(self.marker.exists())
+
+    def test_an_unknown_error_code_is_not_released(self):
+        self.write_canonical(phase="idle", candidate=None)
+        self.write_failed_receipt(error_code="invalid_game")
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertTrue(self.marker.exists())
+
 if __name__ == "__main__":
     unittest.main()
