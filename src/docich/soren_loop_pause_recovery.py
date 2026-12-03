@@ -162,12 +162,73 @@ def _broker_handover_in_flight(marker: Path) -> bool:
     return any((lifecycle / name).is_file() for name in ("request.json", "ack.json"))
 
 
+#: A switch that died before it could consume its own park leaves the marker
+#: behind with no candidate to prove against (docich#6112).  Only a terminal
+#: failure of the request that *stopped* Sorengame may release it, and only
+#: while canonical holds no live seat at all.
+FAILED_RELEASE_CODES = frozenset({"rollback_failed", "timeout", "quiesce_failed",
+                                   "start_failed", "readiness_timeout"})
+FAILED_RELEASE_PHASES = frozenset({"failed", "recovery_required", "idle"})
+
+
+def _failed_switch_owner(canonical, store, marker, record) -> str | None:
+    """Prove the park belongs to a switch that failed and can never return.
+
+    The consumed-switch proof above needs a succeeded receipt and a Soren
+    candidate seat.  A rollback failure has neither: the candidate was
+    cleaned up and the receipt is `failed`.  That combination used to strand
+    `tmp/state/soren_loop.paused` forever (2026-12-03: three hours of a
+    stopped Sorengame, released only by hand).  Releasing is safe here
+    because canonical holds no active seat, no candidate and no retiring
+    runtime, and the owning request is terminal - nothing can be resumed
+    underneath a game.
+    """
+    if canonical.get("phase") not in FAILED_RELEASE_PHASES:
+        return None
+    if canonical.get("active") is not None:
+        return None
+    if _soren_seat(canonical.get("previous")):
+        return None
+    if canonical.get("candidate") is not None or canonical.get("retiring"):
+        return None
+    if _broker_handover_in_flight(marker):
+        return None
+    owner = _marker_owner(marker)
+    if owner is None:
+        return None
+    ownership = _read_json(record)
+    if (not isinstance(ownership, dict) or ownership.get("request_id") != owner
+            or ownership.get("loop_marker_created") is not True):
+        return None
+    try:
+        receipt = store.receipts.load(owner)
+    except (StateCorruptError, OSError, ValueError):
+        return None
+    if not isinstance(receipt, dict) or receipt.get("status") != "failed":
+        return None
+    if receipt.get("request_id") != owner:
+        return None
+    result = receipt.get("result")
+    if (not isinstance(result, dict) or result.get("status") != "failed"
+            or result.get("operation") not in RECEIPT_OPERATIONS
+            or result.get("from_game") != SOURCE_GAME
+            or result.get("error_code") not in FAILED_RELEASE_CODES):
+        return None
+    if canonical.get("request_id") == owner:
+        return None
+    return owner
+
 def prove_owner(canonical: object, store: GameSwitchStore, marker: Path, record: Path) -> str:
     """Return the proven owning request, or refuse without mutating anything."""
     if not isinstance(canonical, dict):
         raise LoopPauseReleaseRefused("canonical_unavailable")
     if canonical.get("phase") not in RELEASE_PHASES:
-        raise LoopPauseReleaseRefused("phase_not_releasable")
+        # docich#6112: after the failed switch settled back to idle, a park its
+        # dead request still owns can be released on the failed-switch proof.
+        failed_owner = _failed_switch_owner(canonical, store, marker, record)
+        if failed_owner is None:
+            raise LoopPauseReleaseRefused("phase_not_releasable")
+        return failed_owner
     if canonical.get("active") is not None:
         # A live seat means a game is running; releasing the park here would
         # start Soren underneath it.
@@ -176,7 +237,12 @@ def prove_owner(canonical: object, store: GameSwitchStore, marker: Path, record:
         raise LoopPauseReleaseRefused("game_still_active")
     seats = [canonical.get("candidate"), *(canonical.get("retiring") or [])]
     if not any(_soren_seat(seat) for seat in seats):
-        raise LoopPauseReleaseRefused("no_soren_candidate")
+        # docich#6112: a switch that rolled back has no candidate left, but its
+        # terminal failure may still own this park. Release only on that proof.
+        failed_owner = _failed_switch_owner(canonical, store, marker, record)
+        if failed_owner is None:
+            raise LoopPauseReleaseRefused("no_soren_candidate")
+        return failed_owner
     if _broker_handover_in_flight(marker):
         # Archive the broker records first, exactly as the proven recovery did.
         raise LoopPauseReleaseRefused("handover_in_flight")
