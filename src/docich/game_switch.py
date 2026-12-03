@@ -6013,6 +6013,47 @@ class GameSwitchCoordinator:
                 except Exception as exc:
                     return self._recover_fail_locked(
                         tx, state, warnings, _safe_detail(exc), ERROR_QUIESCE_FAILED)
+            if (isinstance(previous, Mapping) and active is None and not abandon
+                    and not cleanup_pending and state.get("candidate") is None
+                    and not state.get("retiring")):
+                # docich#6112: some adapters can never restore a stopped
+                # runtime (NetHack refuses on purpose: the launcher would
+                # create a NEW adventure instead of resuming). Recording such
+                # a runtime as `previous` and failing the rollback therefore
+                # strands canonical in `failed` forever: `recover` retries a
+                # restore that is impossible by design, while `switch`,
+                # `start` and `stop` all refuse a failed phase. Abandon the
+                # previous only when the adapter says restore is impossible
+                # AND every process of that runtime is provably gone.
+                unrestorable = False
+                death_proof = None
+                try:
+                    previous_adapter = self._make_adapter(
+                        RuntimeSpec.from_runtime(self.store.state_dir, previous), deadline)
+                except Exception:
+                    previous_adapter = None
+                if previous_adapter is not None:
+                    refuse = getattr(previous_adapter, "can_restore_stopped_runtime", None)
+                    if callable(refuse):
+                        try:
+                            unrestorable = self._call_adapter(
+                                lambda cancel: refuse(deadline, cancel), deadline,
+                                self.step_timeouts.probe_s, "restore_refused") is False
+                        except Exception:
+                            unrestorable = False
+                    gone = getattr(previous_adapter, "runtime_processes_gone", None)
+                    if unrestorable and callable(gone):
+                        try:
+                            death_proof = self._call_adapter(
+                                lambda cancel: gone(deadline, cancel), deadline,
+                                self.step_timeouts.probe_s, "previous_processes_gone")
+                        except Exception:
+                            death_proof = None
+                if unrestorable and death_proof is True:
+                    abandon = True
+                    released_terminal = {key: previous[key] for key in
+                                         ("game", "runtime_id", "generation", "lease_id")}
+                    release_detail = "restore-refused-runtime-gone"
             if previous is not None and not abandon:
                 return self._recover_from_previous_locked(
                     tx, previous, deadline, warnings, cleanup_pending
