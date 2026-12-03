@@ -965,6 +965,36 @@ def month_step(screen: Screen, mem):
     return [move] if move else []
 
 
+def unowned_exit_step(screen: Screen, mem):
+    """Last-resort close for a month menu no flow owns (docich#6100).
+
+    The orchestrator's unowned escape already spent its B budget on the same
+    unchanged frame (g1373/g1403/g1433 all ended screen_stalled on
+    ``phase=month_menu`` with chNone). B is the menu's cancel, not its exit:
+    the only no-purchase way out is the measured も〜おしまい! row. This
+    drives the same guarded walk ``month_step`` uses, with the blind-layout
+    fallback unlocked by marking the guarded walk as already cancelled once -
+    nothing owns the menu, so a cancel costs nothing. Confirm still requires
+    a fresh frame showing the cursor on the exact target row.
+    """
+    if screen.kind != 'month_menu':
+        return None
+    nav = mem.get('month_nav')
+    if not (isinstance(nav, dict) and nav.get('cancel_sent') is True):
+        mem['month_nav'] = {'cancel_sent': True}
+    move = _month_menu_move(screen, mem, 'も〜おしまい!')
+    opened = _month_opened(move, mem, 'も〜おしまい!')
+    if isinstance(move, list) and not opened:
+        return move
+    if opened:
+        mem['month_exit'] = True
+        _record(mem, 'month_unowned_exit', screen=screen.kind,
+                observed_metric={'row_col': _month_menu_row_col(screen, 'も〜おしまい!')},
+                reason='所有者のいない月一メニューを測定済みの退出行で閉じる。購入はしない')
+        return move if isinstance(move, list) else [pad('a')]
+    return move if isinstance(move, list) else ([move] if move else None)
+
+
 def _chikujou_sortie_deferral(mem, month, include_pending=False):
     """Return same-month evidence that a launch deferral ended the castle scan."""
     for row in reversed(mem.get('_records') or ()):
