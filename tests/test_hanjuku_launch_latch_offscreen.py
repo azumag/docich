@@ -133,6 +133,40 @@ def test_ownerless_month_menu_releases_the_latch_and_escapes_before_stall():
     assert (state.get('policy') or {}).get('sortie_launch_pending') is None
 
 
+def test_unowned_month_menu_escape_persists_b_then_drives_measured_exit():
+    """docich#6100 (g1433): one B per ~40 observations never freed the frame
+    before screen_stalled. After the first escape the same unchanged screen
+    gets B every observation, then the measured も〜おしまい! exit takes over."""
+    from docich.hanjuku_bot import decide
+    mem = _incident_memory()
+    frame = _month_menu_frame()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    escape_seen = False
+    b_run = 0
+    max_b_run = 0
+    saw_exit_drive = False
+    for _ in range(160):
+        actions, state = decide(frame, state)
+        policy = state.get('policy') or {}
+        if not escape_seen and any(
+                r.get('decision') == 'month_menu_unowned_escape'
+                for r in state.get('_records') or ()):
+            escape_seen = True
+        if isinstance(policy.get('month_menu_unowned_escape'), dict):
+            if actions == [pad('b')]:
+                b_run += 1
+            else:
+                b_run = 0
+            max_b_run = max(max_b_run, b_run)
+            if actions and actions != [pad('b')]:
+                saw_exit_drive = True
+                break
+    assert escape_seen, 'the ownerless month menu never escaped'
+    assert max_b_run >= 3, \
+        f'escape did not keep pressing B every observation (max run {max_b_run})'
+    assert saw_exit_drive, 'the measured も〜おしまい! exit never took over'
+
+
 def test_a_pending_soldier_receipt_settles_on_a_never_ready_menu():
     """docich#6053: the menu-wait bound only counts ready frames; a parked
     payment confirmation kept 'pending' forever. The absolute bound settles

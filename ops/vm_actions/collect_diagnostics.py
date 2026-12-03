@@ -8514,6 +8514,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1701-dying-egg-priority",
             "hanjuku-chart-v1707-general-list-press-ceiling",
             "hanjuku-chart-v1708-unreadable-block-order-hold",
+            "hanjuku-chart-v1709-month-menu-unowned-exit",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

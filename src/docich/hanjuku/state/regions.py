@@ -469,6 +469,7 @@ KEY_OWNERSHIP = {
     'month_exit': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月退出手順状態
     'month_exit_refusals': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月メニュー退出拒否カウンタ
     'month_nav': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月ナビ(リセット登録のみ)
+    'month_menu_unowned_escape': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 無所有月メニュー退避の押下予算(docich#6100)
     'month_roster_scan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月roster走査手順状態
     'month_status_complete': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月ステータス完了フラグ
     'month_sorties': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 当月の敵城向け出撃成立数(#4642の月一出撃床)
