@@ -6050,6 +6050,20 @@ class GameSwitchCoordinator:
                         except Exception:
                             death_proof = None
                 if unrestorable and death_proof is True:
+                    # docich#6125: abandoning `previous` without teardown
+                    # leaves the runtime's tmux session/windows and resolver
+                    # markers behind.  Confirm stop_agent + cleanup_runtime +
+                    # liveness just like the hanjuku terminal path; an
+                    # unconfirmed teardown keeps the failed phase and the
+                    # previous seat instead of dropping it silently.
+                    try:
+                        if not self._teardown_runtime(previous_adapter, deadline):
+                            raise AdapterError(
+                                "unrestorable previousのteardownを確認できません")
+                    except Exception as exc:
+                        return self._recover_fail_locked(
+                            tx, state, warnings, _safe_detail(exc),
+                            ERROR_QUIESCE_FAILED)
                     abandon = True
                     released_terminal = {key: previous[key] for key in
                                          ("game", "runtime_id", "generation", "lease_id")}

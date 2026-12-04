@@ -21,6 +21,11 @@ proves the original owner and that no game is running:
 - R's immutable receipt is a *succeeded* switch/rotate whose recorded result
   moved the switch away from ``sorengame``, and R is no longer the canonical
   live request (it is consumed);
+- docich#6112/#6125: when no seat remains at all, a terminal request that
+  provably owned the park may also release it -- either the succeeded
+  ``sorengame`` departure whose failed restore later settled to ``idle``, or
+  a failed switch/rotate receipt whose recorded result still names
+  ``sorengame`` on either end with a known terminal error code;
 - the marker is copied to a private backup before it is removed.
 
 Nothing else is touched: no canonical ledger, no resource/ack/request record,
@@ -171,10 +176,44 @@ FAILED_RELEASE_CODES = frozenset({"rollback_failed", "timeout", "quiesce_failed"
 FAILED_RELEASE_PHASES = frozenset({"failed", "recovery_required", "idle"})
 
 
-def _failed_switch_owner(canonical, store, marker, record) -> str | None:
+def _failed_departure_receipt(receipt: dict, result: dict) -> bool:
+    """A terminal failure of a switch that still names ``sorengame``.
+
+    The real #6112 shapes are a failed ``<other> -> sorengame`` restore
+    (``to_game == "sorengame"``) and a failed ``sorengame -> <other>``
+    departure (``from_game == "sorengame"``); either endpoint proves the dead
+    request is the one that could have parked the loop.
+    """
+    return (
+        receipt.get("status") == "failed"
+        and result.get("status") == "failed"
+        and (
+            result.get("from_game") == SOURCE_GAME
+            or result.get("to_game") == SOURCE_GAME
+        )
+        and result.get("error_code") in FAILED_RELEASE_CODES
+    )
+
+
+def _succeeded_departure_receipt(receipt: dict, result: dict) -> bool:
+    """The succeeded ``sorengame -> <other>`` switch that parked the loop.
+
+    After the later failed restore settled, canonical is ``idle`` with no
+    seat, so the consumed-switch proof above (which needs a Soren candidate)
+    cannot fire; this receipt shape is the only remaining proof of ownership.
+    """
+    return (
+        receipt.get("status") == "succeeded"
+        and result.get("status") == "succeeded"
+        and result.get("from_game") == SOURCE_GAME
+        and result.get("to_game") != SOURCE_GAME
+    )
+
+
+def _failed_switch_owner(canonical, store, marker, record) -> str:
     """Prove the park belongs to a switch that failed and can never return.
 
-    The consumed-switch proof above needs a succeeded receipt and a Soren
+    The consumed-switch proof needs a succeeded receipt and a Soren
     candidate seat.  A rollback failure has neither: the candidate was
     cleaned up and the receipt is `failed`.  That combination used to strand
     `tmp/state/soren_loop.paused` forever (2026-12-03: three hours of a
@@ -182,109 +221,120 @@ def _failed_switch_owner(canonical, store, marker, record) -> str | None:
     because canonical holds no active seat, no candidate and no retiring
     runtime, and the owning request is terminal - nothing can be resumed
     underneath a game.
+
+    Raises ``LoopPauseReleaseRefused`` with the precise reason instead of
+    collapsing every failure into ``None`` (docich#6125).
     """
-    if canonical.get("phase") not in FAILED_RELEASE_PHASES:
-        return None
-    if canonical.get("active") is not None:
-        return None
-    if _soren_seat(canonical.get("previous")):
-        return None
+    phase = canonical.get("phase")
+    if phase not in FAILED_RELEASE_PHASES:
+        raise LoopPauseReleaseRefused("phase_not_releasable")
     if canonical.get("candidate") is not None or canonical.get("retiring"):
-        return None
+        # Any remaining seat means a runtime may still be live or adoptable.
+        raise LoopPauseReleaseRefused("game_still_active")
     if _broker_handover_in_flight(marker):
-        return None
+        raise LoopPauseReleaseRefused("handover_in_flight")
     owner = _marker_owner(marker)
     if owner is None:
-        return None
+        raise LoopPauseReleaseRefused("pause_not_owned")
     ownership = _read_json(record)
     if (not isinstance(ownership, dict) or ownership.get("request_id") != owner
             or ownership.get("loop_marker_created") is not True):
-        return None
+        raise LoopPauseReleaseRefused("pause_not_owned")
     try:
         receipt = store.receipts.load(owner)
-    except (StateCorruptError, OSError, ValueError):
-        return None
-    if not isinstance(receipt, dict) or receipt.get("status") != "failed":
-        return None
-    if receipt.get("request_id") != owner:
-        return None
+    except (StateCorruptError, OSError, ValueError) as exc:
+        raise LoopPauseReleaseRefused("receipt_not_owner") from exc
+    if not isinstance(receipt, dict) or receipt.get("request_id") != owner:
+        raise LoopPauseReleaseRefused("receipt_not_owner")
     result = receipt.get("result")
-    if (not isinstance(result, dict) or result.get("status") != "failed"
-            or result.get("operation") not in RECEIPT_OPERATIONS
-            or result.get("from_game") != SOURCE_GAME
-            or result.get("error_code") not in FAILED_RELEASE_CODES):
-        return None
+    if (not isinstance(result, dict) or result.get("request_id") != owner
+            or result.get("operation") not in RECEIPT_OPERATIONS):
+        raise LoopPauseReleaseRefused("receipt_not_owner")
     if canonical.get("request_id") == owner:
-        return None
-    return owner
+        # The owning request is still the live canonical request, so it is
+        # not a consumed switch and its own fresh-start must release the park.
+        raise LoopPauseReleaseRefused("receipt_not_owner")
+    if _failed_departure_receipt(receipt, result):
+        return owner
+    if phase == "idle" and _succeeded_departure_receipt(receipt, result):
+        # docich#6112: the succeeded sorengame departure owned the park, and
+        # the failed restore that followed has already settled to idle.
+        return owner
+    raise LoopPauseReleaseRefused("receipt_not_owner")
+
 
 def prove_owner(canonical: object, store: GameSwitchStore, marker: Path, record: Path) -> str:
     """Return the proven owning request, or refuse without mutating anything."""
     if not isinstance(canonical, dict):
         raise LoopPauseReleaseRefused("canonical_unavailable")
-    if canonical.get("phase") not in RELEASE_PHASES:
-        # docich#6112: after the failed switch settled back to idle, a park its
-        # dead request still owns can be released on the failed-switch proof.
-        failed_owner = _failed_switch_owner(canonical, store, marker, record)
-        if failed_owner is None:
-            raise LoopPauseReleaseRefused("phase_not_releasable")
-        return failed_owner
+    phase = canonical.get("phase")
+    if phase not in RELEASE_PHASES and phase not in FAILED_RELEASE_PHASES:
+        raise LoopPauseReleaseRefused("phase_not_releasable")
     if canonical.get("active") is not None:
         # A live seat means a game is running; releasing the park here would
         # start Soren underneath it.
         raise LoopPauseReleaseRefused("game_still_active")
     if _soren_seat(canonical.get("previous")):
         raise LoopPauseReleaseRefused("game_still_active")
-    seats = [canonical.get("candidate"), *(canonical.get("retiring") or [])]
-    if not any(_soren_seat(seat) for seat in seats):
-        # docich#6112: a switch that rolled back has no candidate left, but its
-        # terminal failure may still own this park. Release only on that proof.
-        failed_owner = _failed_switch_owner(canonical, store, marker, record)
-        if failed_owner is None:
-            raise LoopPauseReleaseRefused("no_soren_candidate")
-        return failed_owner
-    if _broker_handover_in_flight(marker):
-        # Archive the broker records first, exactly as the proven recovery did.
-        raise LoopPauseReleaseRefused("handover_in_flight")
+    # Only the candidate seat and retiring entries the coordinator marked as
+    # the failed candidate feed the consumed-switch proof.  Any other retiring
+    # runtime is still pending teardown and may be live, so it keeps the park
+    # via the failed-switch path's ``game_still_active`` refusal (docich#6140).
+    seats = [canonical.get("candidate")] + [
+        seat
+        for seat in (canonical.get("retiring") or [])
+        if isinstance(seat, dict) and seat.get("cleanup_role") == "failed_candidate"
+    ]
+    if phase in RELEASE_PHASES and any(_soren_seat(seat) for seat in seats):
+        # The consumed-switch proof: a Soren failed candidate is still
+        # seated (the recovery this release feeds) and R's receipt is a
+        # succeeded move away from Sorengame.
+        if _broker_handover_in_flight(marker):
+            # Archive the broker records first, exactly as the proven recovery did.
+            raise LoopPauseReleaseRefused("handover_in_flight")
 
-    owner = _marker_owner(marker)
-    if owner is None:
-        raise LoopPauseReleaseRefused("pause_not_owned")
-    ownership = _read_json(record)
-    if (
-        not isinstance(ownership, dict)
-        or ownership.get("request_id") != owner
-        or ownership.get("loop_marker_created") is not True
-    ):
-        # Only a record that positively claims it created this exact marker
-        # proves the lifecycle owns the pause (issue #2061).
-        raise LoopPauseReleaseRefused("pause_not_owned")
+        owner = _marker_owner(marker)
+        if owner is None:
+            raise LoopPauseReleaseRefused("pause_not_owned")
+        ownership = _read_json(record)
+        if (
+            not isinstance(ownership, dict)
+            or ownership.get("request_id") != owner
+            or ownership.get("loop_marker_created") is not True
+        ):
+            # Only a record that positively claims it created this exact marker
+            # proves the lifecycle owns the pause (issue #2061).
+            raise LoopPauseReleaseRefused("pause_not_owned")
 
-    try:
-        receipt = store.receipts.load(owner)
-    except (StateCorruptError, OSError, ValueError) as exc:
-        raise LoopPauseReleaseRefused("receipt_not_owner") from exc
-    if not isinstance(receipt, dict) or receipt.get("status") != "succeeded":
-        raise LoopPauseReleaseRefused("receipt_not_owner")
-    if receipt.get("request_id") != owner:
-        raise LoopPauseReleaseRefused("receipt_not_owner")
-    result = receipt.get("result")
-    if (
-        not isinstance(result, dict)
-        or result.get("status") != "succeeded"
-        or result.get("request_id") != owner
-        or result.get("operation") not in RECEIPT_OPERATIONS
-        or result.get("from_game") != SOURCE_GAME
-        or result.get("to_game") == SOURCE_GAME
-    ):
-        # The proof must be a succeeded move *away* from Sorengame: the park
-        # belongs to the switch that stopped it, not to any later one.
-        raise LoopPauseReleaseRefused("receipt_not_owner")
-    if canonical.get("request_id") == owner:
-        # The owning request is still the live canonical request, so it is not
-        # a consumed switch and its own fresh-start must release the park.
-        raise LoopPauseReleaseRefused("receipt_not_owner")
-    return owner
+        try:
+            receipt = store.receipts.load(owner)
+        except (StateCorruptError, OSError, ValueError) as exc:
+            raise LoopPauseReleaseRefused("receipt_not_owner") from exc
+        if not isinstance(receipt, dict) or receipt.get("status") != "succeeded":
+            raise LoopPauseReleaseRefused("receipt_not_owner")
+        if receipt.get("request_id") != owner:
+            raise LoopPauseReleaseRefused("receipt_not_owner")
+        result = receipt.get("result")
+        if (
+            not isinstance(result, dict)
+            or result.get("status") != "succeeded"
+            or result.get("request_id") != owner
+            or result.get("operation") not in RECEIPT_OPERATIONS
+            or result.get("from_game") != SOURCE_GAME
+            or result.get("to_game") == SOURCE_GAME
+        ):
+            # The proof must be a succeeded move *away* from Sorengame: the park
+            # belongs to the switch that stopped it, not to any later one.
+            raise LoopPauseReleaseRefused("receipt_not_owner")
+        if canonical.get("request_id") == owner:
+            # The owning request is still the live canonical request, so it is not
+            # a consumed switch and its own fresh-start must release the park.
+            raise LoopPauseReleaseRefused("receipt_not_owner")
+        return owner
+    # docich#6112: a switch that rolled back has no candidate left, but its
+    # terminal failure may still own this park. Release only on that proof,
+    # which now also covers the real #6112 receipt shapes (docich#6125).
+    return _failed_switch_owner(canonical, store, marker, record)
 
 
 def _backup(marker: Path, directory: Path, *, clock) -> None:

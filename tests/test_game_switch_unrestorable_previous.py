@@ -27,29 +27,43 @@ class _UnrestorableAdapter:
     name = "cli"
     agent_enabled = False
 
-    def __init__(self, *, gone=True, restore_refused=True):
+    def __init__(self, *, gone=True, restore_refused=True, materialize_error=None,
+                 cleanup_error=None, alive_override=None):
         self.gone = gone
         self.restore_refused = restore_refused
+        self.materialize_error = materialize_error
+        self.cleanup_error = cleanup_error
+        self.alive_override = alive_override
+        self.calls = []
 
     def preflight(self, deadline, cancel):
         return None
 
     def materialize_runtime(self, deadline, cancel):
+        self.calls.append("materialize_runtime")
+        if self.materialize_error is not None:
+            raise self.materialize_error
         return None
 
     def readiness(self, deadline, cancel):
         return None
 
     def alive(self, deadline, cancel):
+        if self.alive_override is not None:
+            return self.alive_override
         return not self.gone
 
     def cleanup_runtime(self, deadline, cancel):
+        self.calls.append("cleanup_runtime")
+        if self.cleanup_error is not None:
+            raise self.cleanup_error
         return None
 
     def start_agent(self, deadline, cancel):
         return None
 
     def stop_agent(self, deadline, cancel):
+        self.calls.append("stop_agent")
         return None
 
     def request_round_boundary(self, deadline, cancel):
@@ -113,6 +127,71 @@ class UnrestorablePreviousRecoveryTests(unittest.TestCase):
             "lease_id": "df2bab67-3caf-42b2-b9d0-ba1c27391c07",
         })
         self.assertEqual(
+            (state.get("last_result") or {}).get("released_reason"),
+            "restore-refused-runtime-gone",
+        )
+        # docich#6125: the abandon must run the confirmed teardown first so
+        # the dead runtime's tmux session/windows and resolver markers are
+        # collected instead of leaking.
+        self.assertEqual(adapter.calls, ["stop_agent", "cleanup_runtime"])
+
+    def test_an_unconfirmed_teardown_keeps_the_previous(self):
+        adapter = _UnrestorableAdapter(
+            gone=True, restore_refused=True,
+            cleanup_error=RuntimeError("tmux session kill failed"),
+        )
+        result = self._coordinator(adapter).recover(timeout_s=10)
+
+        # Teardown could not be confirmed, so the runtime must stay tracked:
+        # fail closed in `failed` with `previous` retained, never abandon.
+        self.assertEqual(result.status, "failed")
+        state, _missing = self.store.canonical.load()
+        self.assertEqual(state["phase"], "failed")
+        self.assertEqual(state.get("previous"), self.previous)
+        self.assertNotEqual(
+            (state.get("last_result") or {}).get("released_reason"),
+            "restore-refused-runtime-gone",
+        )
+
+    def test_a_materialize_failure_with_a_dead_runtime_fails_closed(self):
+        # NetHack-shaped fixture: the runtime is dead but the death proof is
+        # inconclusive (gone=None) or reports survivors (gone=False), and the
+        # restore itself would fail at materialize anyway.  Either way the
+        # previous must be retained in `failed`, never silently dropped.
+        for gone in (False, None):
+            with self.subTest(gone=gone):
+                adapter = _UnrestorableAdapter(
+                    gone=gone, restore_refused=True,
+                    materialize_error=RuntimeError("nethack launcher refused"),
+                    alive_override=False,
+                )
+                result = self._coordinator(adapter).recover(timeout_s=10)
+
+                self.assertEqual(result.status, "failed")
+                state, _missing = self.store.canonical.load()
+                self.assertEqual(state["phase"], "failed")
+                self.assertEqual(state.get("previous"), self.previous)
+                self.assertNotEqual(
+                    (state.get("last_result") or {}).get("released_reason"),
+                    "restore-refused-runtime-gone",
+                )
+
+    def test_a_materialize_failure_on_the_restore_path_fails_closed(self):
+        # The restorable variant reaches the replace-restore path, where the
+        # NetHack launcher's materialize failure must still leave `failed`
+        # with `previous` intact.
+        adapter = _UnrestorableAdapter(
+            gone=True, restore_refused=False,
+            materialize_error=RuntimeError("nethack launcher refused"),
+            alive_override=False,
+        )
+        result = self._coordinator(adapter).recover(timeout_s=10)
+
+        self.assertEqual(result.status, "failed")
+        state, _missing = self.store.canonical.load()
+        self.assertEqual(state["phase"], "failed")
+        self.assertEqual(state.get("previous"), self.previous)
+        self.assertNotEqual(
             (state.get("last_result") or {}).get("released_reason"),
             "restore-refused-runtime-gone",
         )
