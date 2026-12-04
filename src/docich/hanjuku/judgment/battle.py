@@ -2705,14 +2705,8 @@ def _hold_melee_egg(mem, cur, labels):
     return healthy or _melee_continuation_evidence(mem, cur) is not None
 
 
-def _conserved_army_recheck(mem, cur):
-    """Briefly reobserve unread troops after a real healthy conservation menu.
-
-    g745 Coco/Semillon1436 conserved; 1446's clipped army invalidated both
-    counts and immediately reopened the egg. This grants two observations
-    per battle, not stale troop counts or permission to continue melee.
-    HP danger, a summon, a pending tactic or a spent egg bypasses the wait.
-    """
+def _conserved_army_recheck_available(mem, cur):
+    """Whether the bounded unread-army reobservation may apply, without consuming it."""
     from ..os_layer.roster import run_identity
     rescue = cur.get('survival') or {}
     identity = run_identity(mem.get('_run_identity'))
@@ -2739,16 +2733,34 @@ def _conserved_army_recheck(mem, cur):
     scope = [identity, cur.get('ally'), cur.get('enemy'),
              cur.get('start_ally_hp'), cur.get('start_enemy_hp')]
     claim = cur.get('conserved_army_recheck')
+    return (claim is None or (isinstance(claim, dict) and claim.get('scope') == scope
+            and type(claim.get('observations')) is int
+            and 0 <= claim['observations'] < 2))
+
+
+def _conserved_army_recheck(mem, cur):
+    """Briefly reobserve unread troops after a real healthy conservation menu.
+
+    g745 Coco/Semillon1436 conserved; 1446's clipped army invalidated both
+    counts and immediately reopened the egg. This grants two observations
+    per battle, not stale troop counts or permission to continue melee.
+    HP danger, a summon, a pending tactic or a spent egg bypasses the wait.
+    """
+    from ..os_layer.roster import run_identity
+    identity = run_identity(mem.get('_run_identity'))
+    scope = [identity, cur.get('ally'), cur.get('enemy'),
+             cur.get('start_ally_hp'), cur.get('start_enemy_hp')]
+    claim = cur.get('conserved_army_recheck')
+    if not _conserved_army_recheck_available(mem, cur):
+        if claim is not None and (not isinstance(claim, dict) or claim.get('scope') != scope
+                                  or type(claim.get('observations')) is not int
+                                  or not 0 <= claim['observations'] < 2):
+            cur['conserved_army_recheck'] = {'scope': scope, 'observations': 2}
+        return False
     if claim is None:
         claim = cur['conserved_army_recheck'] = {'scope': scope, 'observations': 0}
-    if (not isinstance(claim, dict) or claim.get('scope') != scope
-            or type(claim.get('observations')) is not int
-            or not 0 <= claim['observations'] < 2):
-        cur['conserved_army_recheck'] = {'scope': scope, 'observations': 2}
-        return False  # corrupt/foreign/exhausted claims never refill on animation
     claim['observations'] += 1
     return True
-
 
 def _retreat_immediate_loss(cur):
     """Ally HP in the immediate-loss band: no card wait or spend detour (#4999).
@@ -2972,6 +2984,9 @@ def _egg_before_retreat(mem, cur, *, menu=False):
     if (rescue.get('conserving_melee') is True
             and _hold_melee_egg(mem, cur, set(rescue.get('conserved_labels') or ()))):
         return False
+    if (rescue.get('conserving_melee') is True
+            and _conserved_army_recheck_available(mem, cur)):
+        return False  # unread troops get their bounded reobservation before reopening the egg
     hp = cur.get('ally_hp')
     spent = _egg_attempt_spent(rescue, hp)
     return (not cur.get('egg_battle') and not cur.get('event_duel')
