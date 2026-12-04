@@ -560,7 +560,7 @@ def simulate_symbol(
             cost_bps=gross - net,
             net_bps=net,
             forced_close=forced,
-            settle_date=_date_for_ts_ms(bar.ts_ms + BAR_MS),
+            settle_date=bar.utc_date,
         ))
         position = None
 
@@ -1142,9 +1142,13 @@ def facts_entry(result_or_payload: object) -> dict[str, object]:
     if isinstance(result_or_payload, BacktestResult):
         result = result_or_payload
         is_stats = result.is_stats
-        oos_pass = result.oos_stats is not None and result.oos_stats.trades >= 5 and result.oos_stats.net_mean_bps is not None and result.oos_stats.net_mean_bps > 0
-        oos_decision = "pass" if oos_pass else ("oos_insufficient" if result.oos_reason_code == "oos_insufficient" else "fail")
-        oos_reason = None if oos_pass else ("oos_insufficient" if oos_decision == "oos_insufficient" else "backtest_reject:G6")
+        if result.oos_stats is None:
+            oos_decision = result.decision
+            oos_reason = result.reason_code
+        else:
+            oos_pass = result.oos_stats.trades >= 5 and result.oos_stats.net_mean_bps is not None and result.oos_stats.net_mean_bps > 0
+            oos_decision = "pass" if oos_pass else ("oos_insufficient" if result.oos_reason_code == "oos_insufficient" else "fail")
+            oos_reason = None if oos_pass else ("oos_insufficient" if oos_decision == "oos_insufficient" else "backtest_reject:G6")
         gates = {gate.gate: gate.passed for gate in result.gates}
         rounded = {
             "trades": is_stats.trades if is_stats else 0,
