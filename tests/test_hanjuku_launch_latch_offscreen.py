@@ -100,6 +100,24 @@ def _exit_confirm_frame(month=8, gold=72):
     return c.frame()
 
 
+def _blinking_month_menu_frame(mark=False):
+    """The same month menu plus a tiny bottom-edge marker: a two-digest blink.
+
+    docich#6163 (g1494): the live screen flipped between two frame digests on
+    a 37 px bottom-edge element while every readable line stayed identical.
+    """
+    from test_hanjuku_chart_bot import Canvas, MONTH_GRID
+    c = Canvas()
+    c.text(48, 15, '1ねん 8のつき 72G')
+    for label, (x, y) in MONTH_GRID.items():
+        c.text(x, y, label)
+    if mark:
+        for i in range(8):
+            c.put(124 + i, 214, (255, 255, 255))
+            c.put(124 + i, 215, (255, 255, 255))
+    return c.frame()
+
+
 def _incident_memory():
     """The g1373 shape: latch held on an active chart order, month settled."""
     mem = memory()
@@ -278,6 +296,65 @@ def test_the_unowned_exit_outranks_the_monthly_status_scan():
     assert actions == [pad('a')], f'expected the exit confirm A, got {actions}'
     policy = state.get('policy') or {}
     assert policy.get('month_exit') is True, 'month_exit was not set'
+
+
+def test_the_escape_survives_a_two_digest_blink_and_reaches_the_budget():
+    """docich#6163 (g1494): the screen flipped between two frame digests every
+    observation, so the exact-digest guard discarded the episode each flip
+    and presses never reached 24 (screen_stalled at 300 s). The blink pair
+    must count as one screen so the B budget fills."""
+    from docich.hanjuku_bot import decide
+    mem = _incident_memory()
+    # The bounded monthly status scan owns a hand-readable menu until its
+    # attempts are spent; seed the exhausted budget like the exit tests.
+    mem['recruit_month_scan_attempts'] = {'scope': [1, '1-8'], 'count': 2}
+    frame_a = _blinking_month_menu_frame(mark=False)
+    frame_b = _blinking_month_menu_frame(mark=True)
+    assert frame_a.digest() != frame_b.digest()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    armed = False
+    presses = 0
+    for i in range(160):
+        actions, state = decide(frame_b if i % 2 else frame_a, state)
+        escape = (state.get('policy') or {}).get('month_menu_unowned_escape')
+        if isinstance(escape, dict):
+            armed = True
+            presses = max(presses, int(escape.get('presses') or 0))
+        if presses >= 24:
+            break
+    assert armed, 'the ownerless month menu never escaped'
+    assert presses >= 24, \
+        f'the blink pair never let the B budget fill (presses={presses})'
+
+
+def test_the_escape_is_dropped_when_the_new_digest_never_returns():
+    """docich#6163: the blink tolerance must not keep the episode on a real
+    screen change. A foreign digest admitted provisionally joins the pair
+    only when a known member returns; a stable different screen ends the
+    episode within MONTH_MENU_UNOWNED_BLINK_LIMIT observations."""
+    from docich.hanjuku_bot import decide
+    from docich.hanjuku.orchestrator import MONTH_MENU_UNOWNED_BLINK_LIMIT
+    mem = _incident_memory()
+    mem['recruit_month_scan_attempts'] = {'scope': [1, '1-8'], 'count': 2}
+    frame = _month_menu_frame()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    for _ in range(160):
+        actions, state = decide(frame, state)
+        if (state.get('policy') or {}).get('month_menu_unowned_escape'):
+            break
+    assert isinstance((state.get('policy') or {}).get('month_menu_unowned_escape'), dict), \
+        'the ownerless month menu never escaped'
+    # A persistent different screen (new digest, never alternating back).
+    other = _month_menu_frame(gold=71)
+    assert other.digest() != frame.digest()
+    dropped_after = None
+    for i in range(MONTH_MENU_UNOWNED_BLINK_LIMIT + 4):
+        actions, state = decide(other, state)
+        if not isinstance((state.get('policy') or {}).get('month_menu_unowned_escape'), dict):
+            dropped_after = i + 1
+            break
+    assert dropped_after is not None and dropped_after <= MONTH_MENU_UNOWNED_BLINK_LIMIT + 1, \
+        f'a persistent different digest kept the escape for {dropped_after} observations'
 
 
 def test_a_pending_soldier_receipt_settles_on_a_never_ready_menu():
