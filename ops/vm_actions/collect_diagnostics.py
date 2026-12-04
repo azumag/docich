@@ -67,6 +67,12 @@ Observed sources (all read-only):
     trailing identical-signature run, so a corner that keeps repeating one
     operation stays diagnosable. Reasons, chart steps, names, hashes, runtime
     identifiers and log bodies are never read out.
+  - run-soren-live/speedrun/hanjuku-speedrun/ timer, records, attempts.jsonl
+    and attempts/*/{manifest,archive_state}.json, projected to fixed enums,
+    counts, elapsed times and byte counts only. r2.env contributes lstat
+    metadata only and is never opened. Runtime/attempt identifiers, paths,
+    filenames and non-code strings are never emitted, and archive locks are
+    never probed.
   - the owned channel-point prediction round (state_dir/hanjuku_predictions.json
     plus at most three bounded records under runtimes/<runtime_id>/): a fixed
     enum naming which external record is decisive when the round stops
@@ -136,6 +142,7 @@ Exit 0 with JSON on stdout on success; nonzero (no usable stdout) on crash,
 in which case the gateway refuses fail-closed.
 """
 import base64
+import collections
 import configparser
 import datetime as dt
 import fcntl
@@ -13849,6 +13856,645 @@ def _read_hanjuku_record(path):
         os.close(fd)
 
 
+# Fixed vocabulary duplicated from the hanjuku-speedrun RTA modules.  The
+# collector deliberately does not import that package: its normal readers may
+# quarantine/rewrite damaged files, take locks, or read r2.env.
+_SPEEDRUN_GAME = "hanjuku-speedrun"
+_SPEEDRUN_SEGMENTS = 12
+_SPEEDRUN_TIMER_STATUSES = frozenset({"pending", "running", "finished", "dnf"})
+_SPEEDRUN_ENVS = frozenset({"soren", "local"})
+_SPEEDRUN_DNF_REASONS = frozenset({"game_over", "stalled", "stopped"})
+_SPEEDRUN_START_SOURCES = frozenset({"name_screen"})
+_SPEEDRUN_STALE_SEC = 30
+_SPEEDRUN_MAX_ATTEMPT_DIRS = 256
+_SPEEDRUN_MAX_ENTRIES = 20000
+_SPEEDRUN_TIMER_LIMIT = 64 * 1024
+_SPEEDRUN_RECORDS_LIMIT = 256 * 1024
+_SPEEDRUN_HISTORY_LIMIT = 4 * 1024 * 1024
+_SPEEDRUN_HISTORY_LINE_LIMIT = 16 * 1024
+_SPEEDRUN_HISTORY_ROWS = 2000
+_SPEEDRUN_SMALL_JSON_LIMIT = 256 * 1024
+_SPEEDRUN_ARCHIVE_CODES = frozenset({
+    "invalid_attempt_id", "gzip_pending", "frames_tar_failed", "internal_error",
+    "head_failed", "head_missing", "size_mismatch", "missing_attempt",
+    "unsafe_directory", "local_changed", "put_failed", "not_ended", "invalid_attempt",
+    "unconfigured", "invalid_env", "unreadable_env", "insecure_permissions", "invalid_config",
+    "invalid_credentials", "missing_host", "file_unreadable", "invalid_endpoint",
+    "insecure_endpoint", "invalid_object_key", "invalid_bucket", "network",
+    "invalid_content_length",
+})
+_SPEEDRUN_HTTP_CODE_RE = re.compile(r"http_[1-5][0-9]{2}")
+
+
+def _speedrun_open_no_follow(path):
+    """Open one regular file with every path component pinned nofollow."""
+    directory_fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
+    file_fd = None
+    try:
+        parts = Path(path).absolute().parts[1:]
+        for part in parts[:-1]:
+            following = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                dir_fd=directory_fd)
+            os.close(directory_fd)
+            directory_fd = following
+        file_fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                          dir_fd=directory_fd)
+        os.close(directory_fd)
+        return file_fd
+    except BaseException:
+        if file_fd is not None:
+            try:
+                os.close(file_fd)
+            except OSError:
+                pass
+        try:
+            os.close(directory_fd)
+        except OSError:
+            pass
+        raise
+
+
+def _speedrun_read_fd(file_fd, limit):
+    chunks = []
+    size = 0
+    while True:
+        remaining = limit + 1 - size
+        if remaining <= 0:
+            raise ValueError('record grew')
+        chunk = os.read(file_fd, min(65536, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+        if size > limit:
+            raise ValueError('record grew')
+    return b''.join(chunks)
+
+
+def _speedrun_read_json(path, limit):
+    """Bounded nofollow JSON object reader used only by the speedrun section."""
+    file_fd = _speedrun_open_no_follow(path)
+    try:
+        info = os.fstat(file_fd)
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
+            raise ValueError('invalid bounded record')
+        raw = _speedrun_read_fd(file_fd, limit)
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError('not object')
+        return data, info.st_mtime
+    finally:
+        os.close(file_fd)
+
+
+def _speedrun_valid_component(value):
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        if len(value.encode('utf-8', 'replace')) > 128:
+            return False
+        if value in {'.', '..'} or '\x00' in value or '/' in value or '\\' in value:
+            return False
+        return Path(value).name == value
+    except (TypeError, ValueError):
+        return False
+
+
+def _speedrun_int(value, minimum, maximum):
+    if type(value) is not int or not minimum <= value <= maximum:
+        return None
+    return value
+
+
+def _speedrun_prune(value, depth=0):
+    """Omit schema defaults; top-level ``status``/``active`` are explicit."""
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            item = _speedrun_prune(item, depth + 1)
+            if depth == 0 and key in {'status', 'active'}:
+                out[key] = item
+                continue
+            if item is None or item is False:
+                continue
+            if type(item) in (int, float) and item == 0:
+                continue
+            if isinstance(item, dict) and not item:
+                continue
+            out[key] = item
+        return out
+    if isinstance(value, list):
+        return [_speedrun_prune(item, depth + 1) for item in value]
+    return value
+
+
+def _speedrun_game_active(state_dir):
+    try:
+        switch, _mtime = _speedrun_read_json(
+            Path(state_dir) / 'game_switch.json', _SPEEDRUN_SMALL_JSON_LIMIT)
+    except (OSError, ValueError, UnicodeError, TypeError):
+        return False, {}
+    active = switch.get('active')
+    if (switch.get('phase') == 'ready' and isinstance(active, dict)
+            and active.get('game') == _SPEEDRUN_GAME):
+        return True, active
+    return False, active if isinstance(active, dict) else {}
+
+
+def _speedrun_timer_projection(data_dir, now, active, active_record):
+    empty = {
+        'state': 'absent', 'status': None, 'env': None, 'attempt_no': None,
+        'generation': None, 'runtime_matches_active': None,
+        'attempt_id_consistent': None, 'current_index': None,
+        'splits_count': None, 'start_source': None, 'dnf_reason': None,
+        'pb_eligible': None, 'total_ms': None, 'heartbeat_age_sec': None,
+        'heartbeat_future': False, 'file_age_sec': None, 'stale': None,
+    }
+    path = Path(data_dir) / 'timer.json'
+    try:
+        timer, modified = _speedrun_read_json(path, _SPEEDRUN_TIMER_LIMIT)
+    except FileNotFoundError:
+        return dict(empty), {}
+    except (OSError, ValueError, UnicodeError, TypeError):
+        return {**empty, 'state': 'invalid'}, {}
+    if (timer.get('schema') != 1 or timer.get('game') != _SPEEDRUN_GAME
+            or timer.get('status') not in _SPEEDRUN_TIMER_STATUSES
+            or not isinstance(timer.get('runtime_id'), str)):
+        return {**empty, 'state': 'invalid'}, timer
+
+    now_int = int(now)
+    runtime_id = timer.get('runtime_id')
+    attempt_no = _speedrun_int(timer.get('attempt_no'), 1, 1000000)
+    attempt_id = timer.get('attempt_id')
+    if isinstance(attempt_id, str):
+        expected = (f'a{attempt_no:04d}-{runtime_id}' if attempt_no is not None else None)
+        attempt_id_consistent = expected is not None and attempt_id == expected
+    else:
+        attempt_id_consistent = None
+    heartbeat_ms = timer.get('heartbeat_at_ms')
+    heartbeat_age = None
+    heartbeat_future = False
+    if type(heartbeat_ms) is int and heartbeat_ms >= 0:
+        heartbeat_future = heartbeat_ms > now_int * 1000 + 60000
+        heartbeat_age = min(max(0, now_int - heartbeat_ms // 1000), 7 * 86400)
+    status = timer.get('status')
+    start_source = timer.get('start_source')
+    dnf_reason = timer.get('dnf_reason')
+    total_ms = (_speedrun_int(timer.get('total_ms'), 0, 10**10)
+                if status in {'finished', 'dnf'} else None)
+    stale = None
+    if (active and timer.get('env') == 'soren' and status in {'pending', 'running'}
+            and not heartbeat_future and heartbeat_age is not None):
+        stale = heartbeat_age > _SPEEDRUN_STALE_SEC
+    try:
+        file_age = min(max(0, int(now_int - modified)), 7 * 86400)
+    except (TypeError, ValueError, OverflowError):
+        file_age = None
+    return {
+        'state': 'ok',
+        'status': status,
+        'env': timer.get('env') if timer.get('env') in _SPEEDRUN_ENVS else None,
+        'attempt_no': attempt_no,
+        'generation': _speedrun_int(timer.get('generation'), 1, 10**9),
+        'runtime_matches_active': (runtime_id == active_record.get('runtime_id')) if active else None,
+        'attempt_id_consistent': attempt_id_consistent,
+        'current_index': _speedrun_int(timer.get('current_index'), 0, _SPEEDRUN_SEGMENTS),
+        'splits_count': min(len(timer.get('splits')), 99) if isinstance(timer.get('splits'), list) else None,
+        'start_source': (start_source if start_source in _SPEEDRUN_START_SOURCES
+                         else 'other' if isinstance(start_source, str) else None),
+        'dnf_reason': (dnf_reason if dnf_reason in _SPEEDRUN_DNF_REASONS
+                       else 'other' if isinstance(dnf_reason, str) else None),
+        'pb_eligible': timer.get('pb_eligible') if type(timer.get('pb_eligible')) is bool else None,
+        'total_ms': total_ms,
+        'heartbeat_age_sec': heartbeat_age,
+        'heartbeat_future': heartbeat_future,
+        'file_age_sec': file_age,
+        'stale': stale,
+    }, timer
+
+
+def _speedrun_records_projection(data_dir):
+    result = {'state': 'absent', 'next_attempt_no': None,
+              'pb_total_ms': None, 'sum_of_best_ms': None, 'rebuilt': False}
+    try:
+        records, _mtime = _speedrun_read_json(
+            Path(data_dir) / 'records.json', _SPEEDRUN_RECORDS_LIMIT)
+    except FileNotFoundError:
+        return result
+    except (OSError, ValueError, UnicodeError, TypeError):
+        return {**result, 'state': 'invalid'}
+    pb = records.get('pb') if isinstance(records.get('pb'), dict) else {}
+    return {
+        'state': 'ok',
+        'next_attempt_no': _speedrun_int(records.get('next_attempt_no'), 1, 10**9),
+        'pb_total_ms': _speedrun_int(pb.get('total_ms'), 0, 10**10),
+        'sum_of_best_ms': _speedrun_int(records.get('sum_of_best_ms'), 0, 10**10),
+        'rebuilt': records.get('rebuilt') is True,
+    }
+
+
+def _speedrun_history_projection(data_dir):
+    result = {'state': 'absent', 'rows': 0, 'bytes': 0}
+    rows = collections.deque(maxlen=_SPEEDRUN_HISTORY_ROWS)
+    path = Path(data_dir) / 'attempts.jsonl'
+    try:
+        meta = os.lstat(path)
+    except FileNotFoundError:
+        return result, []
+    except OSError:
+        return {**result, 'state': 'invalid'}, []
+    result['bytes'] = max(0, int(meta.st_size))
+    if stat.S_ISLNK(meta.st_mode) or not stat.S_ISREG(meta.st_mode):
+        return {**result, 'state': 'invalid'}, []
+    if meta.st_size > _SPEEDRUN_HISTORY_LIMIT:
+        return {**result, 'state': 'oversize', 'rows': 0}, []
+    try:
+        file_fd = _speedrun_open_no_follow(path)
+    except FileNotFoundError:
+        return result, []
+    except OSError:
+        return {**result, 'state': 'invalid'}, []
+    try:
+        try:
+            if not stat.S_ISREG(os.fstat(file_fd).st_mode):
+                return {**result, 'state': 'invalid'}, []
+            raw = _speedrun_read_fd(file_fd, _SPEEDRUN_HISTORY_LIMIT)
+        except ValueError:
+            return {**result, 'state': 'oversize', 'rows': 0}, []
+        except OSError:
+            return {**result, 'state': 'invalid', 'rows': 0}, []
+    finally:
+        os.close(file_fd)
+    damaged = False
+    for line in raw.splitlines(keepends=True):
+        if not line.strip():
+            continue
+        if len(line) > _SPEEDRUN_HISTORY_LINE_LIMIT:
+            damaged = True
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, UnicodeError):
+            damaged = True
+            continue
+        if not isinstance(row, dict):
+            damaged = True
+            continue
+        rows.append({
+            'attempt_id': row.get('attempt_id'),
+            'status': row.get('status'),
+            'archived': row.get('archived') is True,
+        })
+    rows = list(rows)
+    result['rows'] = len(rows)
+    result['state'] = 'damaged' if damaged else 'ok'
+    return result, rows
+
+
+def _speedrun_attempt_dirs(data_dir):
+    path = Path(data_dir) / 'attempts'
+    try:
+        meta = os.lstat(path)
+    except (FileNotFoundError, OSError):
+        return [], False
+    if stat.S_ISLNK(meta.st_mode) or not stat.S_ISDIR(meta.st_mode):
+        return [], False
+    names = []
+    truncated = False
+    try:
+        with os.scandir(path) as entries:
+            for entry in entries:
+                try:
+                    if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                name = entry.name
+                if name.startswith('.') or not _speedrun_valid_component(name):
+                    continue
+                if len(names) >= _SPEEDRUN_MAX_ATTEMPT_DIRS:
+                    truncated = True
+                    break
+                names.append(name)
+    except OSError:
+        pass
+    return names, truncated
+
+
+def _speedrun_real_dir(path):
+    try:
+        meta = os.lstat(path)
+    except (FileNotFoundError, OSError):
+        return False
+    return not stat.S_ISLNK(meta.st_mode) and stat.S_ISDIR(meta.st_mode)
+
+
+def _speedrun_attempt_layout(data_dir, attempt_id):
+    attempts_dir = Path(data_dir) / 'attempts'
+    attempt_dir = attempts_dir / attempt_id
+    spool_dir = attempt_dir / 'spool'
+    valid = (_speedrun_real_dir(attempts_dir)
+             and _speedrun_real_dir(attempt_dir))
+    return attempts_dir, attempt_dir, spool_dir, valid
+
+
+def _speedrun_spool_has_files(path, budget):
+    """Whether a spool has a regular file; budget exhaustion means True."""
+    path = Path(path)
+    attempt_dir = path.parent
+    attempts_dir = attempt_dir.parent
+    if not (_speedrun_real_dir(attempts_dir)
+            and _speedrun_real_dir(attempt_dir)
+            and _speedrun_real_dir(path)):
+        return False, False
+    stack = [path]
+    while stack:
+        if budget[0] <= 0:
+            return True, True
+        current = stack.pop()
+        try:
+            entries = os.scandir(current)
+        except OSError:
+            continue
+        try:
+            with entries:
+                for entry in entries:
+                    if budget[0] <= 0:
+                        return True, True
+                    budget[0] -= 1
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            return True, False
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return False, False
+
+
+def _speedrun_storage_usage(data_dir):
+    result = {'scan_complete': True, 'files': 0, 'apparent_bytes': 0,
+              'allocated_bytes': 0, 'symlink_entries': 0}
+    try:
+        root_st = os.lstat(data_dir)
+    except OSError:
+        result['scan_complete'] = False
+        return result
+    seen = set()
+
+    def account(st):
+        result['files'] += 1
+        if not stat.S_ISLNK(st.st_mode):
+            result['apparent_bytes'] += max(0, int(st.st_size))
+        key = (int(st.st_dev), int(st.st_ino))
+        if key not in seen:
+            seen.add(key)
+            result['allocated_bytes'] += _storage_allocated_bytes(st)
+
+    account(root_st)
+    if not stat.S_ISDIR(root_st.st_mode) or stat.S_ISLNK(root_st.st_mode):
+        result['scan_complete'] = False
+        return result
+    stack = [Path(data_dir)]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = os.scandir(current)
+        except OSError:
+            result['scan_complete'] = False
+            continue
+        try:
+            with entries:
+                for entry in entries:
+                    if result['files'] >= _SPEEDRUN_MAX_ENTRIES:
+                        result['scan_complete'] = False
+                        return result
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        result['scan_complete'] = False
+                        continue
+                    account(st)
+                    if stat.S_ISLNK(st.st_mode):
+                        result['symlink_entries'] += 1
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        stack.append(Path(entry.path))
+        except OSError:
+            result['scan_complete'] = False
+    return result
+
+
+def _speedrun_r2_env_state(home):
+    try:
+        meta = os.lstat(Path(home) / '.config' / 'docich' / 'r2.env')
+    except FileNotFoundError:
+        return 'absent'
+    except OSError:
+        return 'unreadable'
+    if not stat.S_ISREG(meta.st_mode):
+        return 'not_regular'
+    if meta.st_mode & 0o077:
+        return 'insecure_mode'
+    return 'present'
+
+
+def _speedrun_archive_projection(data_dir, rows, dir_names, dir_truncated, timer, now):
+    attempts_root = Path(data_dir) / 'attempts'
+    try:
+        attempts_meta = os.lstat(attempts_root)
+        attempts_root_bad = (stat.S_ISLNK(attempts_meta.st_mode)
+                             or not stat.S_ISDIR(attempts_meta.st_mode))
+    except FileNotFoundError:
+        attempts_root_bad = False
+    except OSError:
+        attempts_root_bad = True
+    ids = []
+    for row in rows:
+        attempt_id = row.get('attempt_id')
+        if (_speedrun_valid_component(attempt_id) and attempt_id not in ids):
+            ids.append(attempt_id)
+    for name in dir_names:
+        if name not in ids:
+            ids.append(name)
+
+    pending = archived = failed = backoff_active = 0
+    dropped_for_cap = 0
+    error_counts = {}
+    spool_budget = [_SPEEDRUN_MAX_ENTRIES]
+    spool_budget_exhausted = False
+    now_ms = int(now) * 1000
+    for attempt_id in ids:
+        if attempts_root_bad:
+            continue
+        row = {}
+        for candidate in reversed(rows):
+            if candidate.get('attempt_id') == attempt_id:
+                row = candidate
+                break
+        _attempts_dir, attempt_dir, spool_dir, layout_valid = _speedrun_attempt_layout(
+            data_dir, attempt_id)
+        manifest = {}
+        if layout_valid:
+            try:
+                manifest, _mtime = _speedrun_read_json(
+                    attempt_dir / 'manifest.json', _SPEEDRUN_SMALL_JSON_LIMIT)
+            except (OSError, ValueError, UnicodeError, TypeError):
+                manifest = {}
+        status = row.get('status')
+        if not (isinstance(status, str) and status in _SPEEDRUN_TIMER_STATUSES):
+            candidate = manifest.get('status') or manifest.get('result')
+            status = candidate if isinstance(candidate, str) else None
+        if (isinstance(timer, dict) and timer.get('status') == 'running'
+                and timer.get('attempt_id') == attempt_id):
+            status = 'running'
+        is_archived = row.get('archived') is True or manifest.get('archived') is True
+        if not layout_valid:
+            has_files = False
+        elif spool_budget_exhausted:
+            has_files = True
+        else:
+            has_files, spool_budget_exhausted = _speedrun_spool_has_files(
+                spool_dir, spool_budget)
+        if status in {'finished', 'dnf'}:
+            if is_archived and not has_files:
+                archived += 1
+            else:
+                pending += 1
+        archive_state = {}
+        if layout_valid:
+            try:
+                archive_state, _mtime = _speedrun_read_json(
+                    attempt_dir / 'archive_state.json', _SPEEDRUN_SMALL_JSON_LIMIT)
+            except (OSError, ValueError, UnicodeError, TypeError):
+                archive_state = {}
+        last_error = archive_state.get('last_error')
+        if last_error:
+            failed += 1
+            if (isinstance(last_error, str) and len(last_error) <= 64
+                    and (last_error in _SPEEDRUN_ARCHIVE_CODES
+                         or _SPEEDRUN_HTTP_CODE_RE.fullmatch(last_error))):
+                code = last_error
+            else:
+                code = 'other'
+            error_counts[code] = error_counts.get(code, 0) + 1
+        retry_at = archive_state.get('next_retry_at_ms')
+        if type(retry_at) is int and retry_at > now_ms:
+            backoff_active += 1
+        dropped = archive_state.get('dropped_for_cap')
+        if type(dropped) is int and dropped > 0:
+            dropped_for_cap = min(10**9, dropped_for_cap + dropped)
+
+    ranked = sorted(error_counts.items(), key=lambda item: (-item[1], item[0]))
+    last_errors = dict(ranked[:4])
+    remainder = sum(count for _code, count in ranked[4:])
+    if remainder:
+        last_errors['other'] = last_errors.get('other', 0) + remainder
+    return {
+        'pending': pending,
+        'archived': archived,
+        'failed': failed,
+        'backoff_active': backoff_active,
+        'dropped_for_cap': dropped_for_cap,
+        'last_errors': last_errors,
+        'attempt_dirs': len(dir_names),
+        'attempt_dirs_truncated': dir_truncated,
+    }
+
+
+def _speedrun_quarantined_files(data_dir):
+    count = 0
+    try:
+        with os.scandir(data_dir) as entries:
+            for entry in entries:
+                if count >= 1000:
+                    break
+                try:
+                    if ('.corrupt-' in entry.name
+                            and entry.is_file(follow_symlinks=False)):
+                        count += 1
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return count
+
+
+def _collect_hanjuku_speedrun(state_dir, now, *, home):
+    """Read-only fixed projection of the speedrun RTA records.
+
+    This deliberately reimplements the file reads.  The RTA package's normal
+    readers can repair/quarantine files, create locks, or read credentials;
+    diagnostics must only observe fixed enums, counts, ages and bytes.
+    """
+    active = False
+    active_record = {}
+    try:
+        active, active_record = _speedrun_game_active(state_dir)
+    except Exception:
+        active = False
+        active_record = {}
+    try:
+        speedrun_dir = Path(state_dir) / 'speedrun'
+        for component in (speedrun_dir, speedrun_dir / 'hanjuku-speedrun'):
+            try:
+                comp_st = os.lstat(component)
+            except FileNotFoundError:
+                return {'status': 'absent', 'active': active}
+            except OSError:
+                return {'status': 'unavailable', 'active': active}
+            if stat.S_ISLNK(comp_st.st_mode) or not stat.S_ISDIR(comp_st.st_mode):
+                return {'status': 'unavailable', 'active': active}
+        data_dir = speedrun_dir / 'hanjuku-speedrun'
+
+        timer, timer_raw = _speedrun_timer_projection(data_dir, now, active, active_record)
+        records = _speedrun_records_projection(data_dir)
+        history, rows = _speedrun_history_projection(data_dir)
+        dir_names, dir_truncated = _speedrun_attempt_dirs(data_dir)
+        archive = _speedrun_archive_projection(
+            data_dir, rows, dir_names, dir_truncated, timer_raw, now)
+        archive['r2_env'] = _speedrun_r2_env_state(home)
+        storage = _speedrun_storage_usage(data_dir)
+        full = {
+            'status': 'ok',
+            'active': active,
+            'timer': timer,
+            'records': records,
+            'history': history,
+            'archive': archive,
+            'storage': storage,
+            'quarantined_files': _speedrun_quarantined_files(data_dir),
+        }
+        if not active:
+            full = {
+                'status': 'ok',
+                'active': False,
+                'timer': {
+                    'status': timer.get('status'),
+                    'attempt_no': timer.get('attempt_no'),
+                },
+                'archive': {
+                    'pending': archive.get('pending'),
+                    'failed': archive.get('failed'),
+                    'r2_env': archive.get('r2_env'),
+                },
+                'storage': {
+                    'apparent_bytes': storage.get('apparent_bytes'),
+                    'scan_incomplete': storage.get('scan_complete') is False,
+                },
+                'quarantined_files': full['quarantined_files'],
+            }
+        return _speedrun_prune(full)
+    except Exception:
+        return {'status': 'unavailable', 'active': active}
+
+
 HANJUKU_DAMAGE_CARDS = frozenset({
     'イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース', 'ダンスライン',
     'グリンボー', 'カルゲンジー', 'ピッグローラー', 'ラピニアール', 'カンケリン',
@@ -18370,6 +19016,8 @@ def main(argv):
         "hanjuku_tactical": _collect_hanjuku_tactical(
             program_state_dir, time.time(), decision_plans=decision_plans),
         "hanjuku_projection_recovery": _collect_hanjuku_projection_recovery(_program_state_dir()),
+        "hanjuku_speedrun": _collect_hanjuku_speedrun(
+            program_state_dir, now, home=_host_metrics_home()),
         "tmux_servers": _collect_tmux_servers(),
         "pulse_sink_inputs": _collect_pulse_sink_inputs(),
         "pulse_source_outputs": _collect_pulse_source_outputs(),

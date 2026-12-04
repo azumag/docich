@@ -1450,6 +1450,94 @@ SHA・request/lease/runtime識別子・自由文を出力しない。worker/queu
 
 半熟の投影採用は `HANJUKU_PROJECTION_RECOVERY` に登録する既存game windowに属するguard paneです。共有19worker表やAI queueを増やしません。`hanjuku_projection_recovery` は同active identityのreceiptとguard/playerのkernel起動時刻を照合し、固定status・presence・identity一致・生存booleanだけを返します。PID・argv・native source・runtime/lease識別子・自由文は出力しません。`healthy` はready receiptとlive process birth/投影stateの一致であり、公開映像・音声の視聴証明ではありません。別epoch・欠落・symlink・PID再利用・state不同はunavailable/unverifiedです。
 
+### 半熟英雄スピードラン RTA 記録（hanjuku_speedrun）
+
+`hanjuku_speedrun` は `run-soren-live/speedrun/hanjuku-speedrun/` にある
+speedrun RTA の保存記録を、読み取り専用で固定語彙へ投影する。collector は
+`docich.hanjuku_speedrun.rta.*` を import せず、timer / records / attempts.jsonl /
+attempts 配下の manifest と archive_state だけを bounded に読む。repair、
+quarantine、書き込み、mkdir、lock 取得、archive.lock / attempts.jsonl.lock の probe は
+行わない。runtime_id・attempt_id・ファイル名・パス・`reason`・`bot_version`・
+`chart_edition`・その他の自由文は出力しない。
+
+トップレベルの `status` は `ok` / `absent` / `unavailable`。`absent` はデータ
+ディレクトリ未作成、`unavailable` は symlink・非ディレクトリ・読み取り不能・
+想定外例外である。`active` は `game_switch.json` が `phase=ready` かつ
+`active.game=hanjuku-speedrun` のときだけ true で、読めなければ false である。
+`active=false` では縮約形になり、`timer.status` / `timer.attempt_no` /
+`archive.{pending,failed,r2_env}` / `storage.apparent_bytes` /
+`quarantined_files` だけを返す。storage の走査が incomplete のときだけ
+`storage.scan_incomplete=true` を出し、完走時の `scan_complete` は出さない。
+どちらの形でも、null・false・0・空 dict のキーは省略し、空になった入れ子
+dict 自体も省略する。ただしトップレベルの `status` と `active` だけは常に出し、
+入れ子の `status` はこの例外に含めない。読む側は、欠けたキーを
+null / false / 0 と解釈する。compact JSON の上限は、データディレクトリ無しで
+64B、active=falseの最悪構成で256B、active=trueの最悪構成で1088Bである。
+
+`timer` の `state` は timer.json の `ok` / `absent` / `invalid` で、symlink、
+64KiB超過、JSON破損、schema/game/status/runtime_id の不一致を `invalid` とする。
+有効なときだけ `status`（`pending` / `running` / `finished` / `dnf`）、`env`
+（`soren` / `local`）、`attempt_no`、`generation`、現在セグメントの
+`current_index`（0〜12）、`splits_count`、`start_source`（`name_screen` か
+その他を示す `other`）、`dnf_reason`（`game_over` / `stalled` / `stopped` か
+その他を示す `other`）、`pb_eligible`、終了済みだけの `total_ms` を返す。
+`runtime_matches_active` は active な runtime と timer の runtime が一致するかだけ、
+`attempt_id_consistent` は attempt_id が `aNNNN-runtime_id` 形と一致するかだけを示し、
+識別子そのものは出さない。
+
+`heartbeat_age_sec` は heartbeat の経過秒（上限7日）、`heartbeat_future` は
+heartbeat が60秒より先の未来にあること、`file_age_sec` は timer.json の mtime の
+経過秒（負値を0にクランプし、上限7日）である。`stale` は次の3条件をすべて満たすときだけ boolean になる:
+`env=soren`、`status` が `pending` / `running`、`active=true`。このとき
+`heartbeat_age_sec > 30` なら true である。heartbeat が未来なら fresh/stale を
+判定せず null（省略）とする。`heartbeat_age_sec` だけ古く `file_age_sec` が新しい
+場合は screenshot 観測が更新されていない可能性、両方古い場合は bot の観測ループが
+止まっている可能性として読み分ける。
+
+`records` は records.json の `state`（`ok` / `absent` / `invalid`）、
+`next_attempt_no`、`pb_total_ms`、`sum_of_best_ms`、復旧再構築フラグ `rebuilt`
+だけを返す。`history` は attempts.jsonl の `state`（`ok` / `absent` / `damaged` /
+`oversize` / `invalid`）、読めた dict 行数 `rows`（上限2000）、ファイルサイズ
+`bytes` を返す。store と同じく最新2000行を保持し、改行を含めて16KiBを超える行や
+壊れた行があれば `damaged` とするが、collector は修復せず、読めた行だけを archive
+集計に使う。4MiB超過では `oversize` で内容を読まない。
+
+`archive.pending` / `archived` / `failed` は
+`python3 -m docich.hanjuku_speedrun.rta.archive status` と同じ定義である。
+finished/dnf のうち archived かつ spool にファイルが無いものを `archived`、それ以外を
+`pending`、archive_state に `last_error` があるものを `failed` と数える。
+`backoff_active` は `next_retry_at_ms` が未来の件数、`dropped_for_cap` は cap で
+落とされた件数の合計（上限10^9）である。`last_errors` は固定エラーコードと
+`http_[1-5][0-9][0-9]` だけを件数の多い順に最大4種出し、残りと未知・自由文は
+`other` に合算する。現行 `archive.py` は多くの SigV4 エラーを
+`put_failed` / `head_failed` に包むため、`last_errors` に直接現れるのは主に
+`put_failed` / `head_failed` や endpoint 系コードである。`attempt_dirs` は走査した
+有効な attempt ディレクトリ数（上限256）、`attempt_dirs_truncated` は上限に達したことである。lock 状態は出さない。
+この CLI は r2.env を読み、archive.lock を取得しうるため、診断の代わりに本番で
+実行してはいけない。collector は manifest を 4MiB ではなく 256KiB で打ち切るため、
+履歴行も無い孤児 attempt が巨大な manifest を持つ場合だけ、CLIでは archived と
+読めるものを pending 側に数える差がありうる。また `attempts/` や `attempts/<id>` が
+symlink の場合も collector はリンク先を辿らないため、symlink を含む異常配置では CLI と
+件数が異なりうる。
+
+`r2_env` は `<home>/.config/docich/r2.env` の `lstat` だけから、
+`absent` / `present` / `insecure_mode` / `not_regular` / `unreadable` を返す。
+collector はこのファイルを open しない。存在と権限が正しくても認証情報や endpoint の
+正しさは保証しない。設定不正は最初の upload 失敗後に `last_errors` の固定コードとして
+現れる。
+
+`storage` はデータディレクトリ全体（attempt spool を含む）について、走査完了の
+`scan_complete`、エントリ数 `files`、見掛けバイト `apparent_bytes`、割当バイト
+`allocated_bytes`、symlink エントリ数 `symlink_entries` を返す。symlink は辿らず、
+走査は有界である。`quarantined_files` はデータディレクトリ直下の regular fileで、
+名前に `.corrupt-` を含むものの件数だけを返し、名前は出さない。
+
+この節は severity の計算を変えない。`hanjuku_tactical.reason=record_not_ready` は
+speedrun active 時にも従来どおり返るが、これは壊れではなく tactical 節が
+`hanjuku-hero` 専用のためである。`game_switch.active_game` と併せて読み、
+speedrun の記録はこの `hanjuku_speedrun` 節で見る。
+
+
 ### 半熟英雄の予想が所有する round の停滞分類
 
 `hanjuku_predictions` に `ownership` を足す（round を所有している＝`round` が在り state が読める場合だけ）。
