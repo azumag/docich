@@ -102,6 +102,12 @@ BRAIN_BOT_PY = textwrap.dedent('''\
     GAME = 'hanjuku-hero'
 
 
+    def observation_interval_ms(state, actions=None):
+        if status_panel_feedback(state, actions):
+            return 500
+        return 1500
+
+
     def side_effects(runtime, records, state, meta, obs, frame):
         for label, effect in (
                 ('persist_failed', lambda: persist(

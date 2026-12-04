@@ -1245,6 +1245,17 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
          "                        frame_sha256=frame.digest(), frame=frame)),\n"
          "                    ('rta_failed', lambda: rta_hook.observe(runtime, records, state, meta, "
          "screenshot=Path(obs['screenshot']))),\n", 1),
+        ("    if status_panel_feedback(state, actions):\n"
+         "        return 500\n",
+         "    if status_panel_feedback(state, actions):\n"
+         "        return 500\n"
+         "    if (state.get('phase') in {'concert', 'event', 'dialogue'}\n"
+         "            and state.get('screen_kind') == 'text'\n"
+         "            and isinstance((state.get('policy') or {}).get('event_text_watch'), dict)):\n"
+         "        # Speedrun-only: event_text_watch exists only after the reviewed\n"
+         "        # same-line counter has accepted the narration as unguarded. Poll\n"
+         "        # that passive wait at 500 ms instead of the generic 1500 ms.\n"
+         "        return 500\n", 1),
     ),
     # origin/main scans every generation runtime and trusts the game name
     # recorded inside it.  The copy must never use the original corner's
