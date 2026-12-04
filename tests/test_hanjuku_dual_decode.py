@@ -33,14 +33,17 @@ class DualDecodeTest(unittest.TestCase):
         brain = _brain()
         from docich.hanjuku_pixels import Frame
         source = Frame(299, 224, bytes((i * 7) % 256 for i in range(299 * 224 * 3)))
-        parses = []
+        reads = []
 
-        def silent(frame):
-            parses.append(frame)
-            return type("S", (), {"text": ""})()
+        def silent(frame, **kwargs):
+            reads.append(frame)
+            return []
 
+        import docich.hanjuku.os_layer.font as font
         with mock.patch.object(brain, "read_png", return_value=source), \
-                mock.patch("docich.hanjuku_screen.parse", side_effect=silent):
+                mock.patch.object(font, "read_lines", side_effect=silent), \
+                mock.patch("docich.hanjuku_screen.parse",
+                           side_effect=AssertionError("full parse is decision work")):
             frame = brain._decode_frame(Path("/tmp/x.png"))
         self.assertEqual((frame.width, frame.height), (256, 224))
-        self.assertEqual(len(parses), 2)
+        self.assertEqual(len(reads), 2)

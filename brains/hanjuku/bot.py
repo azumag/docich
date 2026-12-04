@@ -786,12 +786,17 @@ def _decode_frame(path):
     when it produced almost no text.
     """
     from docich.hanjuku_pixels import Frame
-    from docich.hanjuku_screen import parse
+    from docich.hanjuku.os_layer.font import joined, light, read_lines, row_masks
+
+    def text_len(frame):
+        masks = row_masks(frame, light)
+        return len(joined(read_lines(frame, masks=masks)) or '')
+
     raw = read_png(path)          # module-level binding (tests patch it)
     primary = raw.resized()
     primary_text_len = 0
     try:
-        primary_text_len = len((parse(primary).text or ''))
+        primary_text_len = text_len(primary)
         if primary_text_len >= 40:
             return primary
     except Exception:
@@ -810,7 +815,7 @@ def _decode_frame(path):
             out[di:di + 3] = source.rgb[si:si + 3]
     alternate = Frame(width, height, bytes(out))
     try:
-        better = len((parse(alternate).text or '')) > primary_text_len
+        better = text_len(alternate) > primary_text_len
     except Exception:
         return primary
     return alternate if better else primary
