@@ -88,6 +88,18 @@ def _month_menu_frame(month=8, gold=72):
     return c.frame()
 
 
+def _exit_confirm_frame(month=8, gold=72):
+    """A fresh month-menu frame with the hand on the measured exit row."""
+    from test_hanjuku_chart_bot import Canvas, MONTH_GRID
+    c = Canvas()
+    c.text(48, 15, f'1ねん {month}のつき {gold}G')
+    for label, (x, y) in MONTH_GRID.items():
+        c.text(x, y, label)
+    x, y = MONTH_GRID['も〜おしまい!']
+    c.hand(x - 22, y - 6)
+    return c.frame()
+
+
 def _incident_memory():
     """The g1373 shape: latch held on an active chart order, month settled."""
     mem = memory()
@@ -192,6 +204,47 @@ def test_the_escape_survives_the_cursor_move_and_finishes_the_exit():
     kept = (state.get('policy') or {}).get('month_menu_unowned_escape')
     assert isinstance(kept, dict), 'the escape was dropped on the cursor-move frame'
     assert int(kept.get('presses') or 0) > 24, 'the exit steps are not counted'
+
+
+def test_the_unowned_exit_confirms_a_and_marks_month_exit():
+    """docich#6153: the full PR #6150 chain - ownerless B budget, cursor move
+    on a new digest, then a fresh frame with the hand on も〜おしまい! must
+    return A and set month_exit, not just keep pressing."""
+    from docich.hanjuku_bot import decide
+    mem = _incident_memory()
+    # The bounded monthly status scan (house.step month_open) owns any
+    # hand-readable month menu until its two attempts are spent; by exit
+    # time it has normally already run, so seed the exhausted budget and
+    # let the measured exit row reach month_step.
+    mem['recruit_month_scan_attempts'] = {'scope': [1, '1-8'], 'count': 2}
+    frame = _month_menu_frame()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    for _ in range(160):
+        actions, state = decide(frame, state)
+        if (state.get('policy') or {}).get('month_menu_unowned_escape'):
+            break
+    escape = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(escape, dict), 'the ownerless month menu never escaped'
+    # Spend the whole B budget so the measured exit owns the frame.
+    while int((state.get('policy') or {}).get('month_menu_unowned_escape', {}).get('presses') or 0) < 24:
+        actions, state = decide(frame, state)
+    # A cursor move changes the digest; the episode must survive it and the
+    # bounded exit steps must keep counting.
+    moved = _month_menu_frame(gold=71)
+    actions, state = decide(moved, state)
+    kept = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(kept, dict), 'the escape was dropped on the cursor-move frame'
+    assert int(kept.get('presses') or 0) > 24, 'the exit steps are not counted'
+    # The blind walk positions only; a fresh frame must show the exact target
+    # row under the hand before the confirm A is allowed (month.py:347-355).
+    actions, state = decide(_exit_confirm_frame(), state)
+    assert actions == [pad('a')], f'expected the exit confirm A, got {actions}'
+    policy = state.get('policy') or {}
+    assert policy.get('month_exit') is True, 'month_exit was not set'
+    assert any(r.get('decision') == 'month_blind_nav_confirmed'
+               for r in state.get('_records') or ())
+
+
 def test_a_pending_soldier_receipt_settles_on_a_never_ready_menu():
     """docich#6053: the menu-wait bound only counts ready frames; a parked
     payment confirmation kept 'pending' forever. The absolute bound settles
