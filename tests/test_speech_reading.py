@@ -175,6 +175,28 @@ class TestHomophonePhrases(unittest.TestCase):
         self.assertEqual(norm("下手投げ。"), "下手投げ。")
         self.assertEqual(norm("川の下手。"), "川の下手。")
         self.assertEqual(norm("下手くそ。"), "へたくそ。")
+    def test_o_tonage_nai_inflections_are_not_dai_ninki(self):
+        # docich#6129: the negative inflections stay おとなげない.
+        for source in ("大人気なかった。", "大人気なければ。", "大人気なかろう。", "大人気なさ。"):
+            self.assertEqual(norm(source), source)
+        self.assertEqual(norm("大人気の店。"), "だいにんきの店。")
+
+    def test_shimote_place_noun_keeps_its_reading(self):
+        # docich#6129: 川の下手で / 舞台の下手だ・です is the place noun.
+        for source in ("川の下手で釣る。", "舞台の下手です。", "舞台の下手だ。"):
+            self.assertEqual(norm(source), source)
+        self.assertEqual(norm("料理の下手な人。"), "料理のへたな人。")
+
+    def test_getemono_and_shitate_compounds_keep_their_reading(self):
+        # docich#6129: 下手物 (げてもの) / 下手出し・下手ひねり / 下手寄り.
+        for source in ("下手物を買う。", "下手出し投げ。", "下手ひねり。", "下手寄り。"):
+            self.assertEqual(norm(source), source)
+
+    def test_kara_ni_passive_and_potential_are_not_sora(self):
+        # docich#6129: 空にされる / 空にできる / 空にせよ are から.
+        for source in ("城が空にされた。", "空にできる。", "空にせよ。"):
+            self.assertEqual(norm(source), source)
+        self.assertEqual(norm("空に浮かぶ。"), "そらに浮かぶ。")
     def test_soba_kawase(self):
         self.assertEqual(norm("為替と相場。"), "かわせとそうば。")
 
