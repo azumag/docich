@@ -214,6 +214,26 @@ class _PreparedSymbol:
     oos_days: int
 
 
+def make_replay_window(start_ms: object, end_ms: object) -> _Window:
+    """Build a validated millisecond window for offline replay callers.
+
+    The bounds are bar-start timestamps, with ``end_ms`` exclusive.  Date
+    labels are informational UTC bounds; simulations compare only the integer
+    millisecond bounds.
+    """
+    try:
+        start = int(start_ms)
+        end = int(end_ms)
+    except (TypeError, ValueError) as exc:
+        raise ValueError("replay window bounds must be integer milliseconds") from exc
+    if start < 0 or end < start:
+        raise ValueError("replay window must satisfy 0 <= start_ms <= end_ms")
+    start_date = datetime.fromtimestamp(start / 1000, tz=timezone.utc).date().isoformat()
+    end_label_ms = max(start, end - 1)
+    end_date = datetime.fromtimestamp(end_label_ms / 1000, tz=timezone.utc).date().isoformat()
+    return _Window(start, end, start_date, end_date)
+
+
 @dataclass(frozen=True)
 class _SyntheticBook:
     bid: Decimal
