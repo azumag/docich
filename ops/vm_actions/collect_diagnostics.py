@@ -17513,9 +17513,17 @@ def _headroom_compact_budget(payload, text, *, trim_arrays=True):
     # dedicated cascade decides what to drop (and it preserves retro_scores),
     # so stubbing auxiliary sections there would change that contract.
     if HEADROOM_COMPACT_BYTES < compact_size() <= HARD_JSON_BYTES:
+        # A tiny auxiliary section is not worth stubbing: the hard-ceiling
+        # cascade already accounts for it, and changing which section it may
+        # drop would alter that contract (docich#5754 regression).
         for key in HEADROOM_AUX_SECTIONS:
-            if key in payload:
-                payload[key] = {"status": "output_omitted", "reason": "headroom_compact"}
+            value = payload.get(key)
+            if value is None:
+                continue
+            if len(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                               separators=(",", ":"))) < 1024:
+                continue
+            payload[key] = {"status": "output_omitted", "reason": "headroom_compact"}
     if trim_arrays and compact_size() <= HARD_JSON_BYTES:
         host = payload.get("host_metrics")
         if isinstance(host, dict):
