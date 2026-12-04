@@ -1809,6 +1809,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1713-month-dialog-voicing-advance",
             "hanjuku-chart-v1714-unowned-escape-blink-pair",
             "hanjuku-chart-v1715-battle-panel-egg-evidence",
+            "hanjuku-chart-v1716-spent-panel-egg-gray",
                 "hanjuku-chart-v1706-soldier-receipt-settle",
                 "hanjuku-chart-v1691-card-unclassified-bound",
                 "hanjuku-chart-v1692-sortie-walk-inflight",

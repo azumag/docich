@@ -835,24 +835,24 @@ def _human_hp(frame: Frame, line: TextLine, x0: int) -> int | None:
     return int(text) if re.fullmatch(r' *[0-9]{1,3}', text) else None
 
 
-# 通常戦闘パネル下端の卵アイコン。色は卵種別ごとに変わり、白卵は灰色に
-# 近いため、色相ではなくパネル紙色（232/238 系）と異なる画素の有無で読む。
-# 卵なしの実測ではこの内側は紙色一色で、卵ありは輪郭と内部で60-150画素
-# 埋まる。外側の茶色い枠線を除く x 範囲に限る。
+# 通常戦闘パネル下端の卵アイコン。使用可能な卵は種別ごとの色付きで、
+# 使用済み・破損の卵は灰色のシルエットになる。灰色シルエットを使用可能と
+# 誤認しないよう、紙色との差ではなく彩度のある内部画素だけを数える。
+# 外側の茶色い枠線を除く x 範囲に限る。
 PANEL_EGG_X = {'enemy': (98, 111), 'ally': (228, 241)}
 PANEL_EGG_MIN_PIXELS = 40
+PANEL_EGG_MIN_SATURATION = 20
 
 
 def _panel_egg(frame: Frame, side: str) -> bool:
     x0, x1 = PANEL_EGG_X[side]
-    changed = 0
+    colored = 0
     for y in range(192, 207):
         for x in range(x0, x1):
             pixel = frame.pixel(x, y)
-            high, low = max(pixel), min(pixel)
-            if high < 225 or high - low >= 12:
-                changed += 1
-    return changed >= PANEL_EGG_MIN_PIXELS
+            if max(pixel) - min(pixel) >= PANEL_EGG_MIN_SATURATION:
+                colored += 1
+    return colored >= PANEL_EGG_MIN_PIXELS
 
 
 def _battle(frame: Frame) -> Battle | None:
