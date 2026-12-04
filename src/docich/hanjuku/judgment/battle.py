@@ -857,22 +857,12 @@ def _ordinary_general_losing_battle(cur):
         return True
     if type(start) is int and start > 0 and hp < enemy_hp and hp * 5 <= start * 2:
         return True
-    # survival の早期トリガと同じ局面では、開いた救済メニューで切り札だけを
-    # 温存させない。バースト被弾・前戦からの消耗・開幕劣勢では、静的海域の
-    # 「敗色」へ落ちる前に使わないと次の被弾で間に合わない。
+    # survival を開いた致命的ペースのバースト被弾では、静的条件の「敗色」へ
+    # 落ちるまで切り札を温存すると次の被弾で間に合わない。消耗開戦や開幕劣勢は
+    # メニュー確認の対象だが、敵が既に低HPの有利側まで札使用へ緩めない。
     if (_ally_burst_danger(cur, hp)
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
         return True
-    if (_carryover_wear(cur)
-            and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
-        return True
-    if type(start) is int and start > 0 and type(cur.get('start_enemy_hp')) is int:
-        balance = _melee_balance(cur)
-        ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
-        if (start < cur['start_enemy_hp'] and not cur.get('planned_cards')
-                and not (ours is not None and theirs is not None and ours >= theirs
-                         and start * 10 > cur['start_enemy_hp'] * 9)):
-            return True
     return _combat_behind(cur)
 
 
