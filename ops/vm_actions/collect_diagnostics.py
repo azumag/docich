@@ -17321,6 +17321,15 @@ _SECTION_BYTES_TOP_N = 5
 # _compact_hanjuku_headroom (orders/retries/sorties 4, recent_decisions 2)
 # were lowered so the trim pass engages before the hard-ceiling band and a
 # hot run lands near 60% instead of ~81%.
+# docich#5754: auxiliary evidence that may be stubbed while the envelope is in
+# the headroom band. These sections are profile/title/attribution summaries;
+# the incidents they describe are also in logs and in the sections kept whole.
+HEADROOM_AUX_SECTIONS = (
+    "soren91_drop_profile",
+    "stream_title_attempts",
+    "opencode_session_attribution",
+    "opencode_retention",
+)
 HEADROOM_COMPACT_BYTES = 43 * 1024
 HEADROOM_HOST_SAMPLES = 3
 SYS_TMP_EXTENSION_KEEP = 4
@@ -17498,6 +17507,13 @@ def _headroom_compact_budget(payload, text, *, trim_arrays=True):
     corners = payload.get("corners")
     if isinstance(corners, dict):
         payload["corners"] = _compact_corners_headroom(corners)
+    # docich#5754: only after the fixed sections are compacted, and only
+    # while the envelope is still in the band, stub the auxiliary
+    # evidence. The key stays present so readers see why.
+    if compact_size() > HEADROOM_COMPACT_BYTES:
+        for key in HEADROOM_AUX_SECTIONS:
+            if key in payload:
+                payload[key] = {"status": "output_omitted", "reason": "headroom_compact"}
     if trim_arrays and compact_size() <= HARD_JSON_BYTES:
         host = payload.get("host_metrics")
         if isinstance(host, dict):
