@@ -1,7 +1,11 @@
+import contextlib
 import copy
 import importlib.util
+import io
 import json
 import os
+import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -6460,3 +6464,718 @@ def test_issue5754_representative_envelope_stays_below_seventy_percent():
     retro = compacted['corners']['retro_corner']
     assert retro['decision_plans'] == {'status': 'output_omitted',
                                        'reason': 'headroom_compact'}
+
+
+class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
+    """Read-only projection contract for the hanjuku-speedrun RTA records."""
+
+    def setUp(self):
+        self.module = load_collector()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.state = self.root / 'run-soren-live'
+        self.data = self.state / 'speedrun' / 'hanjuku-speedrun'
+        self.home = self.root / 'home'
+        self.home.mkdir(parents=True)
+        self.now = int(time.time())
+        self.runtime_id = 'g7-deadbeef'
+        self.attempt_id = 'a0003-g7-deadbeef'
+
+    def write_json(self, path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value, separators=(',', ':')), encoding='utf-8')
+
+    def write_game(self, *, active=True, runtime_id=None):
+        self.state.mkdir(parents=True, exist_ok=True)
+        game = 'hanjuku-speedrun' if active else 'hanjuku-hero'
+        self.write_json(self.state / 'game_switch.json', {
+            'phase': 'ready',
+            'active': {'game': game, 'runtime_id': runtime_id or self.runtime_id,
+                       'generation': 7, 'lease_id': 'lease'},
+        })
+
+    def timer_document(self, **updates):
+        timer = {
+            'schema': 1,
+            'game': 'hanjuku-speedrun',
+            'runtime_id': self.runtime_id,
+            'generation': 7,
+            'attempt_id': self.attempt_id,
+            'attempt_no': 3,
+            'status': 'running',
+            'started_at_ms': (self.now - 100) * 1000,
+            'start_source': 'name_screen',
+            'current_index': 2,
+            'splits': [{'segment_ms': 1000}, {'segment_ms': 2000}],
+            'pb_eligible': True,
+            'heartbeat_at_ms': self.now * 1000,
+            'env': 'soren',
+        }
+        timer.update(updates)
+        return timer
+
+    def write_timer(self, **updates):
+        self.write_json(self.data / 'timer.json', self.timer_document(**updates))
+
+    def write_records(self, **updates):
+        records = {
+            'schema': 1,
+            'game': 'hanjuku-speedrun',
+            'next_attempt_no': 4,
+            'pb': {'total_ms': 123456},
+            'sum_of_best_ms': 120000,
+        }
+        records.update(updates)
+        self.write_json(self.data / 'records.json', records)
+
+    def write_history(self, rows=(), *, extra=b''):
+        self.data.mkdir(parents=True, exist_ok=True)
+        body = b''.join(json.dumps(row, separators=(',', ':')).encode() + b'\n'
+                        for row in rows) + extra
+        (self.data / 'attempts.jsonl').write_bytes(body)
+
+    def write_archive_state(self, attempt_id, state):
+        self.write_json(self.data / 'attempts' / attempt_id / 'archive_state.json', state)
+
+    def write_manifest(self, attempt_id, manifest):
+        self.write_json(self.data / 'attempts' / attempt_id / 'manifest.json', manifest)
+
+    def collect(self, *, state=None, now=None, home=None):
+        return self.module._collect_hanjuku_speedrun(
+            state or self.state, self.now if now is None else now,
+            home=self.home if home is None else home)
+
+    def reset_state(self):
+        if self.state.exists():
+            shutil.rmtree(self.state)
+        self.state.mkdir(parents=True)
+
+    def compact_bytes(self, section):
+        return len(json.dumps(section, separators=(',', ':'), sort_keys=True,
+                              ensure_ascii=False).encode('utf-8'))
+
+    def test_t1_running_projection(self):
+        self.write_game(active=True)
+        self.write_timer()
+        self.write_records()
+        row = {'attempt_id': self.attempt_id, 'status': 'running', 'archived': False}
+        self.write_history([row])
+        spool = self.data / 'attempts' / self.attempt_id / 'spool'
+        spool.mkdir(parents=True)
+        (spool / 'x.jsonl').write_text('{}\n', encoding='utf-8')
+
+        output = self.collect()
+        self.assertEqual(output['status'], 'ok')
+        self.assertIs(output['active'], True)
+        timer = output['timer']
+        self.assertEqual(timer['state'], 'ok')
+        self.assertEqual(timer['status'], 'running')
+        self.assertEqual(timer['attempt_no'], 3)
+        self.assertEqual(timer['generation'], 7)
+        self.assertEqual(timer['current_index'], 2)
+        self.assertEqual(timer['splits_count'], 2)
+        self.assertIs(timer['runtime_matches_active'], True)
+        self.assertIs(timer['attempt_id_consistent'], True)
+        # False is a schema default and is omitted; semantically this is stale=false.
+        self.assertNotIn('stale', timer)
+        self.assertEqual(output['records']['next_attempt_no'], 4)
+        self.assertEqual(output['history']['rows'], 1)
+
+    def test_t2_stale_conditions(self):
+        self.write_game(active=True)
+        self.write_timer(heartbeat_at_ms=(self.now - 31) * 1000)
+        timer = self.collect()['timer']
+        self.assertIs(timer['stale'], True)
+        self.assertEqual(timer['heartbeat_age_sec'], 31)
+
+        self.write_timer(heartbeat_at_ms=(self.now - 31) * 1000, env='local')
+        self.assertNotIn('stale', self.collect()['timer'])
+
+        self.write_timer(heartbeat_at_ms=(self.now - 31) * 1000)
+        self.write_game(active=False)
+        inactive = self.collect()
+        self.assertIs(inactive['active'], False)
+        self.assertNotIn('stale', inactive.get('timer', {}))
+
+        self.write_game(active=True)
+        self.write_timer(status='finished', heartbeat_at_ms=(self.now - 31) * 1000,
+                         total_ms=1234)
+        self.assertNotIn('stale', self.collect()['timer'])
+
+        self.write_timer(heartbeat_at_ms=(self.now + 120) * 1000)
+        timer = self.collect()['timer']
+        self.assertIs(timer['heartbeat_future'], True)
+        self.assertNotIn('stale', timer)
+
+    def test_t3_never_emits_runtime_attempt_or_path_fragments(self):
+        self.write_game(active=True)
+        self.write_timer()
+        self.write_records()
+        output = self.collect()
+        encoded = json.dumps(output, ensure_ascii=False)
+        self.assertNotIn('deadbeef', encoded)
+        self.assertNotIn('a0003', encoded)
+        self.assertNotIn(self.root.name, encoded)
+        self.assertNotIn(str(self.data), encoded)
+
+    def test_t4_never_emits_free_text(self):
+        self.write_game(active=True)
+        self.write_timer(
+            status='dnf', total_ms=999, reason='R2_SECRET_ACCESS_KEY=abc',
+            bot_version='SECRET-CANARY', chart_edition='SECRET-CANARY',
+            dnf_reason='SECRET-CANARY', start_source='x' * 200)
+        self.write_archive_state(self.attempt_id, {
+            'last_error': 'R2_SECRET_ACCESS_KEY=abc',
+            'next_retry_at_ms': (self.now + 60) * 1000,
+        })
+        output = self.collect()
+        encoded = json.dumps(output, ensure_ascii=False)
+        self.assertNotIn('SECRET-CANARY', encoded)
+        self.assertNotIn('abc', encoded)
+        self.assertNotIn('reason', output['timer'])
+        self.assertNotIn('bot_version', output['timer'])
+        self.assertNotIn('chart_edition', output['timer'])
+        self.assertEqual(output['timer']['dnf_reason'], 'other')
+        self.assertEqual(output['timer']['start_source'], 'other')
+        self.assertEqual(output['archive']['last_errors'], {'other': 1})
+
+    def test_t5_r2_env_is_lstat_only(self):
+        self.write_game(active=True)
+        self.write_timer()
+        r2 = self.home / '.config' / 'docich' / 'r2.env'
+        r2.parent.mkdir(parents=True)
+        r2.write_text('R2_SECRET_ACCESS_KEY=canary\n', encoding='utf-8')
+        real_open = os.open
+        real_builtin_open = open
+        real_read_text = Path.read_text
+        real_read_bytes = Path.read_bytes
+        real_path_open = Path.open
+        real_io_open = io.open
+
+        def target(value):
+            return str(value) == str(r2)
+
+        def guarded_os_open(file, *args, **kwargs):
+            if target(file):
+                raise AssertionError('r2.env opened')
+            return real_open(file, *args, **kwargs)
+
+        def guarded_builtin_open(file, *args, **kwargs):
+            if target(file):
+                raise AssertionError('r2.env opened')
+            return real_builtin_open(file, *args, **kwargs)
+
+        def guarded_read_text(instance, *args, **kwargs):
+            if target(instance):
+                raise AssertionError('r2.env read')
+            return real_read_text(instance, *args, **kwargs)
+
+        def guarded_read_bytes(instance, *args, **kwargs):
+            if target(instance):
+                raise AssertionError('r2.env read')
+            return real_read_bytes(instance, *args, **kwargs)
+
+        def guarded_path_open(instance, *args, **kwargs):
+            if target(instance):
+                raise AssertionError('r2.env opened')
+            return real_path_open(instance, *args, **kwargs)
+
+        def guarded_io_open(file, *args, **kwargs):
+            if target(file):
+                raise AssertionError('r2.env opened')
+            return real_io_open(file, *args, **kwargs)
+
+        patches = (
+            mock.patch.object(self.module.os, 'open', guarded_os_open),
+            mock.patch('builtins.open', guarded_builtin_open),
+            mock.patch.object(Path, 'read_text', guarded_read_text),
+            mock.patch.object(Path, 'read_bytes', guarded_read_bytes),
+            mock.patch.object(Path, 'open', guarded_path_open),
+            mock.patch('io.open', guarded_io_open),
+        )
+        with contextlib.ExitStack() as stack:
+            for patch in patches:
+                stack.enter_context(patch)
+            os.chmod(r2, 0o600)
+            output = self.collect()
+            self.assertEqual(output['archive']['r2_env'], 'present')
+            os.chmod(r2, 0o644)
+            self.assertEqual(self.collect()['archive']['r2_env'], 'insecure_mode')
+            r2.unlink()
+            r2.mkdir()
+            self.assertEqual(self.collect()['archive']['r2_env'], 'not_regular')
+            r2.rmdir()
+            self.assertEqual(self.collect()['archive']['r2_env'], 'absent')
+            self.assertNotIn('canary', json.dumps(self.collect()))
+
+    def test_t6_damaged_records_are_never_written_or_repaired(self):
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        (self.data / 'timer.json').write_text('{', encoding='utf-8')
+        (self.data / 'records.json').write_text('{', encoding='utf-8')
+        long_line = b'{' + b' ' * (17 * 1024) + b'}\n'
+        (self.data / 'attempts.jsonl').write_bytes(
+            b'not-json\n' + long_line + b'{"attempt_id":"ok","status":"finished"}\n')
+
+        def snapshot():
+            result = {}
+            for path in [self.data, *self.data.rglob('*')]:
+                meta = path.lstat()
+                result[str(path.relative_to(self.data))] = (
+                    meta.st_size, meta.st_mtime_ns, stat.S_IMODE(meta.st_mode))
+            return result
+
+        before = snapshot()
+        output = self.collect()
+        after = snapshot()
+        self.assertEqual(before, after)
+        self.assertEqual(output['timer']['state'], 'invalid')
+        self.assertEqual(output['records']['state'], 'invalid')
+        self.assertEqual(output['history']['state'], 'damaged')
+        names = set(after)
+        self.assertFalse(any('.corrupt-' in name for name in names))
+        self.assertFalse(any(name.endswith('.lock') for name in names))
+
+    def test_t7_symlinks_and_non_regular_files_are_not_followed(self):
+        self.write_game(active=True)
+        target = self.root / 'elsewhere'
+        target.mkdir()
+        self.data.parent.mkdir(parents=True)
+        self.data.symlink_to(target, target_is_directory=True)
+        self.assertEqual(self.collect()['status'], 'unavailable')
+
+        self.reset_state()
+        self.write_game(active=True)
+        ext_speedrun = self.root / 'ext-speedrun'
+        ext_spool = ext_speedrun / 'hanjuku-speedrun' / 'attempts' / self.attempt_id / 'spool'
+        ext_spool.mkdir(parents=True)
+        (ext_spool / 'payload.bin').write_bytes(b'x' * 12345)
+        (self.state / 'speedrun').symlink_to(ext_speedrun, target_is_directory=True)
+        output = self.collect()
+        self.assertEqual(output, {'status': 'unavailable', 'active': True})
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        (self.data / 'attempts').symlink_to(target, target_is_directory=True)
+        output = self.collect()
+        self.assertEqual(output['archive'].get('attempt_dirs', 0), 0)
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        real_timer = self.root / 'real-timer.json'
+        real_timer.write_text('{}', encoding='utf-8')
+        (self.data / 'timer.json').symlink_to(real_timer)
+        self.assertEqual(self.collect()['timer']['state'], 'invalid')
+
+        self.reset_state()
+        self.write_game(active=True)
+        (self.data / 'timer.json').mkdir(parents=True)
+        self.assertEqual(self.collect()['timer']['state'], 'invalid')
+
+        self.reset_state()
+        self.write_game(active=True)
+        spool = self.data / 'attempts' / self.attempt_id / 'spool'
+        spool.mkdir(parents=True)
+        (spool / 'link.jsonl').symlink_to(self.root / 'missing-target')
+        output = self.collect()
+        self.assertGreaterEqual(output['storage'].get('symlink_entries', 0), 1)
+
+    def test_t7b_history_ids_do_not_traverse_attempt_symlinks(self):
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        attempt = 'a0101-g7-deadbeef'
+        self.write_history([{'attempt_id': attempt, 'status': 'finished', 'archived': False}])
+        external_root = self.root / 'external-attempts'
+        external_spool = external_root / attempt / 'spool'
+        external_spool.mkdir(parents=True)
+        for index in range(4):
+            (external_spool / f'd{index}').mkdir()
+        (self.data / 'attempts').symlink_to(external_root, target_is_directory=True)
+
+        output = self.collect()
+        self.assertEqual(output['archive'].get('pending', 0), 0)
+        self.assertEqual(output['archive'].get('archived', 0), 0)
+        self.assertEqual(output['archive'].get('failed', 0), 0)
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        attempts = self.data / 'attempts'
+        attempts.mkdir()
+        retained = 'a0102-g7-deadbeef'
+        rows = [
+            {'attempt_id': attempt, 'status': 'finished', 'archived': False},
+            {'attempt_id': retained, 'status': 'finished', 'archived': True},
+        ]
+        self.write_history(rows)
+        (attempts / attempt).symlink_to(external_root / attempt, target_is_directory=True)
+        retained_spool = attempts / retained / 'spool'
+        retained_spool.mkdir(parents=True)
+
+        with mock.patch.object(self.module, '_SPEEDRUN_MAX_ENTRIES', 2):
+            output = self.collect()
+        self.assertEqual(output['archive'].get('archived', 0), 1)
+        self.assertEqual(output['archive'].get('pending', 0), 1)
+
+    def test_t8_bounds_are_enforced_quickly(self):
+        started = time.monotonic()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        (self.data / 'timer.json').write_bytes(b' ' * (65 * 1024))
+        self.assertEqual(self.collect()['timer']['state'], 'invalid')
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        with (self.data / 'attempts.jsonl').open('wb') as stream:
+            stream.truncate(self.module._SPEEDRUN_HISTORY_LIMIT + 1)
+        history = self.collect()['history']
+        self.assertEqual(history['state'], 'oversize')
+        self.assertEqual(history.get('rows', 0), 0)
+
+        self.reset_state()
+        self.write_game(active=True)
+        for index in range(300):
+            (self.data / 'attempts' / f'a{index:04d}-x').mkdir(parents=True)
+        archive = self.collect()['archive']
+        self.assertEqual(archive['attempt_dirs'], 256)
+        self.assertIs(archive['attempt_dirs_truncated'], True)
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.write_timer()
+        self.write_records()
+        self.write_history([{'attempt_id': self.attempt_id, 'status': 'running'}])
+        (self.data / 'extra.json').write_text('{}', encoding='utf-8')
+        with mock.patch.object(self.module, '_SPEEDRUN_MAX_ENTRIES', 3):
+            storage = self.collect()['storage']
+            self.assertIsNot(storage.get('scan_complete'), True)
+        self.assertLess(time.monotonic() - started, 5.0)
+
+    def test_t8b_history_keeps_the_newest_rows_and_counts_newline_bytes(self):
+        self.write_game(active=True)
+        first = 'a0001-g7-deadbeef'
+        rows = [{'attempt_id': first, 'status': 'finished', 'archived': False}]
+        rows.extend(
+            {'attempt_id': f'a{index:04d}-g7-deadbeef', 'status': 'running', 'archived': False}
+            for index in range(1001, 3001))
+        self.write_history(rows)
+
+        output = self.collect()
+        self.assertEqual(output['history']['rows'], 2000)
+        self.assertNotIn('pending', output['archive'])
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        row = json.dumps({'attempt_id': 'a0002-g7-deadbeef', 'status': 'finished'},
+                         separators=(',', ':')).encode()
+        oversized = row + b' ' * (self.module._SPEEDRUN_HISTORY_LINE_LIMIT - len(row)) + b'\n'
+        self.assertEqual(len(oversized), self.module._SPEEDRUN_HISTORY_LINE_LIMIT + 1)
+        valid = json.dumps({'attempt_id': 'a0003-g7-deadbeef', 'status': 'running'},
+                           separators=(',', ':')).encode() + b'\n'
+        (self.data / 'attempts.jsonl').write_bytes(oversized + valid)
+        output = self.collect()
+        self.assertEqual(output['history']['state'], 'damaged')
+        self.assertEqual(output['history']['rows'], 1)
+
+    def test_t9_archive_status_parity(self):
+        self.write_game(active=True)
+        self.write_timer(status='running', attempt_id='a0008-g7-deadbeef')
+        rows = [
+            {'attempt_id': 'a0001-g7-deadbeef', 'status': 'finished', 'archived': True},
+            {'attempt_id': 'a0002-g7-deadbeef', 'status': 'dnf', 'archived': False},
+            {'attempt_id': 'a0003-g7-deadbeef', 'status': 'finished', 'archived': True},
+            {'attempt_id': 'a0004-g7-deadbeef', 'status': 'finished', 'archived': False},
+            {'attempt_id': 'a0005-g7-deadbeef', 'status': 'finished', 'archived': True},
+            {'attempt_id': 'a0007-g7-deadbeef', 'status': 'running', 'archived': False},
+            {'attempt_id': 'a0008-g7-deadbeef', 'status': 'finished', 'archived': True},
+        ]
+        self.write_history(rows)
+        for row in rows:
+            attempt = row['attempt_id']
+            if attempt == 'a0005-g7-deadbeef':
+                continue  # retention already removed this directory; the row remains
+            self.write_manifest(attempt, {
+                'status': row['status'], 'archived': row['archived']})
+            if attempt in {'a0002-g7-deadbeef', 'a0003-g7-deadbeef'}:
+                spool = self.data / 'attempts' / attempt / 'spool'
+                spool.mkdir(parents=True, exist_ok=True)
+                (spool / 'x.jsonl').write_text('{}\n', encoding='utf-8')
+        self.write_archive_state('a0004-g7-deadbeef', {
+            'last_error': 'network', 'next_retry_at_ms': (self.now + 600) * 1000,
+            'dropped_for_cap': 2,
+        })
+        self.write_manifest('a0006-g7-deadbeef', {
+            'status': 'finished', 'archived': False})
+
+        ours = self.collect()['archive']
+        copy_root = self.root / 'parity-copy' / 'speedrun' / 'hanjuku-speedrun'
+        copy_root.parent.mkdir(parents=True)
+        shutil.copytree(self.data, copy_root, symlinks=True)
+        archive = importlib.import_module('docich.hanjuku_speedrun.rta.archive')
+        missing_env = self.root / 'definitely-missing-r2.env'
+        with mock.patch.dict(os.environ, {'DOCICH_R2_ENV_FILE': str(missing_env)}):
+            reference = archive.status(copy_root)
+        self.assertEqual(ours['pending'], reference['pending'])
+        self.assertEqual(ours['archived'], reference['archived'])
+        self.assertEqual(ours['failed'], reference['failed'])
+        self.assertEqual((ours['pending'], ours['archived'], ours['failed']), (4, 2, 1))
+
+    def test_t10_fixed_vocabulary_stays_in_sync_and_http_codes_are_bounded(self):
+        module = self.module
+        timer = importlib.import_module('docich.hanjuku_speedrun.rta.timer')
+        store = importlib.import_module('docich.hanjuku_speedrun.rta.store')
+        self.assertEqual(module._SPEEDRUN_TIMER_STATUSES, timer.STATUSES)
+        self.assertEqual(module._SPEEDRUN_SEGMENTS, timer.SEGMENT_COUNT)
+        self.assertEqual(module._SPEEDRUN_DNF_REASONS,
+                         frozenset(set(timer.DNF_REASONS.values()) | {'stopped'}))
+        self.assertEqual(module._SPEEDRUN_ENVS, frozenset(store.ENVIRONMENTS))
+        self.assertEqual(module._SPEEDRUN_TIMER_LIMIT, store.MAX_TIMER_BYTES)
+        self.assertEqual(module._SPEEDRUN_RECORDS_LIMIT, store.MAX_RECORDS_BYTES)
+        self.assertEqual(module._SPEEDRUN_HISTORY_LIMIT, store.MAX_ATTEMPTS_BYTES)
+        self.assertEqual(module._SPEEDRUN_HISTORY_LINE_LIMIT, store.MAX_ATTEMPT_LINE_BYTES)
+        self.assertEqual(module._SPEEDRUN_HISTORY_ROWS, store.MAX_ATTEMPT_ROWS)
+
+        code_re = re.compile(r"(?:ArchiveError|ConfigError|SigV4Error)\('([a-z_]+)'\)")
+        return_re = re.compile(r"return None, '([a-z_]+)'")
+        found = set()
+        for relative in ('src/docich/hanjuku_speedrun/rta/archive.py',
+                         'src/docich/hanjuku_speedrun/rta/sigv4.py'):
+            text = (ROOT / relative).read_text(encoding='utf-8')
+            found.update(code_re.findall(text))
+            found.update(return_re.findall(text))
+        self.assertLessEqual(found, module._SPEEDRUN_ARCHIVE_CODES)
+        self.assertIn("SigV4Error(f'http_{status}')",
+                      (ROOT / 'src/docich/hanjuku_speedrun/rta/sigv4.py').read_text(encoding='utf-8'))
+
+        self.write_game(active=True)
+        self.write_timer()
+        for index, code in enumerate(('http_403', 'http_4031', 'http_x'), 1):
+            self.write_archive_state(f'a{index:04d}-g7-deadbeef', {'last_error': code})
+        errors = self.collect()['archive']['last_errors']
+        self.assertEqual(errors.get('http_403'), 1)
+        self.assertEqual(errors.get('other'), 2)
+        self.assertNotIn('http_4031', errors)
+        self.assertNotIn('http_x', errors)
+
+    def test_t11_compact_byte_budget_and_default_omission(self):
+        self.write_game(active=True)
+        r2 = self.home / '.config' / 'docich' / 'r2.env'
+        r2.parent.mkdir(parents=True, exist_ok=True)
+        r2.write_text('redacted\n', encoding='utf-8')
+        os.chmod(r2, 0o644)
+        attempt_no = 1000000
+        worst_attempt_id = f'a{attempt_no:04d}-g7-deadbeef'
+        self.write_timer(
+            status='finished', attempt_no=attempt_no, attempt_id=worst_attempt_id,
+            generation=10**9, total_ms=10**10,
+            heartbeat_at_ms=(self.now - 604800) * 1000,
+            current_index=12, splits=[{}] * 99, dnf_reason='game_over',
+            start_source='name_screen', pb_eligible=True)
+        old_timer_time = self.now - 604800
+        os.utime(self.data / 'timer.json', (old_timer_time, old_timer_time))
+        self.write_records(next_attempt_no=10**9, rebuilt=True,
+                           pb={'total_ms': 10**10}, sum_of_best_ms=10**10)
+
+        rows = []
+        for index in range(1, 2001):
+            rows.append({
+                'attempt_id': f'a{index:04d}-g7-deadbeef',
+                'status': 'finished',
+                'archived': index <= 1000,
+            })
+        self.write_history(rows)
+        with (self.data / 'attempts.jsonl').open('ab') as stream:
+            stream.truncate(self.module._SPEEDRUN_HISTORY_LIMIT)
+
+        codes = ('invalid_content_length', 'insecure_permissions',
+                 'invalid_credentials', 'insecure_endpoint', 'network')
+        for index in range(2, 1002):
+            self.write_archive_state(f'a{index:04d}-g7-deadbeef', {
+                'last_error': codes[(index - 2) % len(codes)],
+                'next_retry_at_ms': (self.now + 600) * 1000,
+                'dropped_for_cap': 10**9 if index == 2 else 0,
+            })
+        for index in range(3000, 3257):
+            (self.data / 'attempts' / f'x{index}').mkdir(parents=True, exist_ok=True)
+
+        storage_worst = {
+            'scan_complete': True,
+            'files': self.module._SPEEDRUN_MAX_ENTRIES,
+            'apparent_bytes': 99_999_999_999,
+            'allocated_bytes': 99_999_999_999,
+            'symlink_entries': self.module._SPEEDRUN_MAX_ENTRIES - 1,
+        }
+        with mock.patch.object(self.module, '_speedrun_storage_usage', return_value=storage_worst), \
+                mock.patch.object(self.module, '_speedrun_quarantined_files', return_value=1000):
+            active_output = self.collect()
+        active_size = self.compact_bytes(active_output)
+        self.assertLessEqual(active_size, 1088)
+        self.assertEqual(active_output['timer']['file_age_sec'], 604800)
+        self.assertEqual(active_output['timer']['heartbeat_age_sec'], 604800)
+        self.assertEqual(active_output['timer']['generation'], 10**9)
+        self.assertEqual(active_output['history']['rows'], 2000)
+        self.assertEqual(active_output['history']['bytes'],
+                         self.module._SPEEDRUN_HISTORY_LIMIT)
+        self.assertEqual(active_output['archive']['pending'], 1000)
+        self.assertEqual(active_output['archive']['archived'], 1000)
+        self.assertEqual(active_output['archive']['failed'], 1000)
+        self.assertEqual(active_output['archive']['backoff_active'], 1000)
+        self.assertEqual(active_output['archive']['dropped_for_cap'], 10**9)
+        self.assertEqual(set(active_output['archive']['last_errors']), {
+            'invalid_content_length', 'insecure_permissions',
+            'invalid_credentials', 'insecure_endpoint', 'other',
+        })
+        self.assertEqual(active_output['archive']['r2_env'], 'insecure_mode')
+
+        self.reset_state()
+        self.write_game(active=False)
+        self.write_timer(status='finished', attempt_no=attempt_no,
+                         attempt_id=worst_attempt_id, total_ms=10**10)
+        archive_worst = {
+            'pending': 9999,
+            'archived': 9999,
+            'failed': 9999,
+            'backoff_active': 9999,
+            'dropped_for_cap': 10**9,
+            'last_errors': {'invalid_content_length': 9999},
+            'attempt_dirs': 256,
+            'attempt_dirs_truncated': True,
+        }
+        inactive_storage_worst = {
+            'scan_complete': False,
+            'files': self.module._SPEEDRUN_MAX_ENTRIES,
+            'apparent_bytes': 9_999_999_999,
+            'allocated_bytes': 99_999_999_999,
+            'symlink_entries': self.module._SPEEDRUN_MAX_ENTRIES - 1,
+        }
+        with mock.patch.object(self.module, '_speedrun_archive_projection', return_value=archive_worst), \
+                mock.patch.object(self.module, '_speedrun_storage_usage', return_value=inactive_storage_worst), \
+                mock.patch.object(self.module, '_speedrun_quarantined_files', return_value=1000):
+            inactive_output = self.collect()
+        inactive_size = self.compact_bytes(inactive_output)
+        self.assertLessEqual(inactive_size, 256)
+        self.assertIn('status', inactive_output)
+        self.assertIn('active', inactive_output)
+        self.assertIs(inactive_output['active'], False)
+        self.assertEqual(inactive_output['timer'], {
+            'status': 'finished', 'attempt_no': attempt_no,
+        })
+        self.assertEqual(inactive_output['archive'], {
+            'pending': 9999, 'failed': 9999, 'r2_env': 'insecure_mode',
+        })
+        self.assertNotIn('backoff_active', inactive_output['archive'])
+        self.assertEqual(inactive_output['storage'], {
+            'apparent_bytes': 9_999_999_999, 'scan_incomplete': True,
+        })
+        self.assertEqual(inactive_output['quarantined_files'], 1000)
+
+        def bad_defaults(value, path=()):
+            bad = []
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    top_level_contract = not path and key in {'status', 'active'}
+                    if not top_level_contract and (
+                            item is None or item is False or item == 0
+                            or isinstance(item, dict) and not item):
+                        bad.append((*path, key))
+                    bad.extend(bad_defaults(item, (*path, key)))
+            elif isinstance(value, list):
+                for index, item in enumerate(value):
+                    bad.extend(bad_defaults(item, (*path, index)))
+            return bad
+
+        self.assertEqual(bad_defaults(active_output), [])
+        self.assertEqual(bad_defaults(inactive_output), [])
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        missing_timer_output = self.collect()
+        self.assertEqual(missing_timer_output['timer']['state'], 'absent')
+        self.assertNotIn('status', missing_timer_output['timer'])
+        self.assertEqual(bad_defaults(missing_timer_output), [])
+        self.write_json(self.data / 'timer.json', {})
+        invalid_timer_output = self.collect()
+        self.assertEqual(invalid_timer_output['timer']['state'], 'invalid')
+        self.assertNotIn('status', invalid_timer_output['timer'])
+        self.assertEqual(bad_defaults(invalid_timer_output), [])
+
+        self.reset_state()
+        self.write_game(active=False)
+        self.data.mkdir(parents=True)
+        omission_output = self.collect()
+        self.assertNotIn('timer', omission_output)
+        self.assertNotIn('pending', omission_output.get('archive', {}))
+        self.assertNotIn('failed', omission_output.get('archive', {}))
+        self.assertNotIn('backoff_active', omission_output.get('archive', {}))
+        self.assertNotIn('quarantined_files', omission_output)
+        self.assertEqual(bad_defaults(omission_output), [])
+
+        absent_state = self.root / 'empty-state'
+        absent_state.mkdir()
+        absent_output = self.collect(state=absent_state)
+        self.assertLessEqual(self.compact_bytes(absent_output), 64)
+        self.assertEqual(set(absent_output), {'status', 'active'})
+        self.assertEqual(bad_defaults(absent_output), [])
+
+    def test_t12_speedrun_active_does_not_change_hanjuku_tactical_gate(self):
+        self.write_game(active=True)
+        output = self.module._collect_hanjuku_tactical(self.state, self.now)
+        self.assertEqual(output, {
+            'status': 'unavailable', 'basis': 'bot_record', 'age_sec': None,
+            'reason': 'record_not_ready',
+        })
+
+    def test_t13_main_wires_section_and_byte_accounting(self):
+        module = self.module
+        absent_state = self.root / 'main-state'
+        absent_state.mkdir()
+        captured = {}
+
+        def fake_collect(name):
+            if name == '_collect_soren91_manual_evidence':
+                return {'active': False}
+            if name == '_collect_opencode_retention':
+                return {'attempt': {'present': False}, 'timer': {}}
+            if name == '_collect_ai':
+                return {'queue_giveups': 0, 'attempts': 0, 'failures': 0,
+                        'rate_limits': 0, 'fallbacks': 0, 'all_failed': 0,
+                        'budget_exhausted': 0}
+            return {}
+
+        def budget(payload):
+            captured['payload'] = copy.deepcopy(payload)
+            return json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                              separators=(',', ':'))
+
+        with contextlib.ExitStack() as stack:
+            for name, value in list(vars(module).items()):
+                if name.startswith('_collect_') and callable(value) and name != '_collect_hanjuku_speedrun':
+                    stack.enter_context(mock.patch.object(
+                        module, name,
+                        side_effect=lambda *args, _name=name, **kwargs: fake_collect(_name)))
+            stack.enter_context(mock.patch.object(module, '_program_state_dir', lambda: absent_state))
+            stack.enter_context(mock.patch.object(module, '_host_metrics_home', lambda: self.home))
+            stack.enter_context(mock.patch.object(
+                module, '_severity_report', lambda *args, **kwargs: {'status': 'ok', 'triggers': []}))
+            stack.enter_context(mock.patch.object(module, '_prediction_projection', lambda *args, **kwargs: {}))
+            stack.enter_context(mock.patch.object(module, '_lawsim_projection', lambda *args, **kwargs: {}))
+            stack.enter_context(mock.patch.object(module, '_nethack_evidence_player', lambda: None))
+            stack.enter_context(mock.patch.object(module, '_diagnostics_budget', budget))
+            stdout = io.StringIO()
+            with mock.patch('sys.stdout', stdout):
+                result = module.main(['collect_diagnostics.py', str(self.root)])
+
+        self.assertEqual(result, 0)
+        output = json.loads(stdout.getvalue())
+        self.assertIn('hanjuku_speedrun', output)
+        self.assertEqual(output['hanjuku_speedrun'], {'status': 'absent', 'active': False})
+        self.assertIn('hanjuku_speedrun', output['meta']['section_bytes']['top'])
+        self.assertNotIn('hanjuku_speedrun', module._HARD_KEEP)
+        self.assertNotIn('hanjuku_speedrun', module._HARD_DROP_ORDER)
+        self.assertIn('hanjuku_speedrun', captured['payload'])
