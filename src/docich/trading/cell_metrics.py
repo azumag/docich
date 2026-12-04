@@ -118,7 +118,7 @@ JST = dt.timezone(dt.timedelta(hours=9), "JST")
 SCHEMA_VERSION = 1
 FEE_AWARE_MIN_MODEL_VERSION = 2  # paper-cost-v2/v3: buys already carry the fee
 FEE_FREE_BUY_MODEL = "paper-cost-v1"
-MAKER_MIN_MODEL_VERSION = 4  # paper-cost-v4: maker buys carry a negative (rebate) fee  # buys recorded fee_rate 0 and carry no fee
+MAKER_MIN_MODEL_VERSION = 4  # paper-cost-v4: maker buys carry a negative (rebate) fee
 BTC_JPY_BUY_FEE_RATE = D("0.0010")
 JPY_PAIR_BUY_FEE_RATE = D("0.0012")
 DUST_COST_THRESHOLD_JPY = D("1")
