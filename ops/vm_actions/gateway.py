@@ -1517,10 +1517,10 @@ def reconcile_presynced(cfg, repo, target, sha):
             # The helper re-checks the gate immediately before its first live
             # write. Record an A/B that started after our pre-check as a
             # durable refusal too; the operation log already has its verdict.
-            try:
-                _enforce_ab_gate(cfg, repo, f'reconcile-{opid}-helper', log=out)
-            except ValueError:
-                pass
+            # A refused re-check is the fixed ab_gate_refused reason, while a
+            # clear re-check falls through to the generic helper failure below
+            # (the helper may have raced a gate that cleared in between).
+            _enforce_ab_gate(cfg, repo, f'reconcile-{opid}-helper', log=out)
         if rc != 0:
             raise ValueError('presynced reconcile refused')
         # #3344: the protected-main fetch above also grows production .git;
