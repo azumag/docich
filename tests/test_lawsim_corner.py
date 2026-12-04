@@ -496,9 +496,11 @@ def test_lawsim_view_has_throttled_canvas_scene():
 
     assert '<canvas id="scene">' in HTML
     assert "visibilitychange" in HTML
-    assert "setInterval(sceneTick,250)" in HTML
-    # canvas must sit behind header / #board (contract: never hides them)
-    assert re.search(r"canvas#scene\{[^}]*z-index:-1", HTML)
+    assert "setInterval(sceneTick,100)" in HTML
+    # the isometric city canvas is the main left pane; the side panel is a
+    # separate flex sibling and is never covered by the canvas
+    assert "#city{" in HTML and "#board{" in HTML
+    assert re.search(r"canvas#scene\{[^}]*inset:0", HTML)
 
 
 def test_lawsim_narration_is_bounded_and_covers_session():
