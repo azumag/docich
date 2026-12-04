@@ -257,8 +257,7 @@ def patch_misread_kanji(text: str, voicevox_kana: str) -> str:
                     matches.append(end)
             matched = -1
             if matches:
-                matched = matches[0]
-                if wide_sync and len(matches) > 1:
+                if wide_sync:
                     nxt_expected, nxt_particle = _next_expected_reading(tokens, index)
                     if nxt_expected:
                         confirmed = []
@@ -274,7 +273,12 @@ def patch_misread_kanji(text: str, voicevox_kana: str) -> str:
                                     break
                         if confirmed:
                             matched = confirmed[0]
-                pos = matched
+                    else:
+                        matched = matches[0]
+                else:
+                    matched = matches[0]
+                if matched >= 0:
+                    pos = matched
             if matched < 0:
                 pending.append((index, expected, particle, token))
                 # Resync: find where the NEXT readable token starts so the
@@ -282,14 +286,12 @@ def patch_misread_kanji(text: str, voicevox_kana: str) -> str:
                 nxt_expected, nxt_particle = _next_expected_reading(tokens, index)
                 resync = -1
                 if nxt_expected:
-                    for q in range(pos + 1, min(pos + 14, len(kana) + 1)):
+                    resync_end = pos + delta_limit + 1 if wide_sync else pos + 14
+                    for q in range(pos + 1, min(resync_end, len(kana) + 1)):
                         if _slice_matches(kana, q, nxt_expected, nxt_particle) >= 0:
                             resync = q
                             break
-                pos = (
-                    resync if resync >= 0
-                    else pos + len(_normalize_kana(expected, particle=particle))
-                )
+                pos = resync if resync >= 0 else pos + len(expected)
                 continue
             # Token matched; flush nothing (pending tokens already recorded).
         for index, expected, particle, token in pending:

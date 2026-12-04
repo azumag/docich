@@ -169,6 +169,47 @@ class TestPatchMisreadKanji(unittest.TestCase):
             patched = speech_sudachi.patch_misread_kanji(text, kana)
         self.assertIs(patched, text)
 
+    def test_misread_after_long_ascii_does_not_patch_following_kanji(self):
+        tokens = [
+            _FakeToken("Bitcoin", "Bitcoin", "名詞", 0, 7),
+            _FakeToken("乱高下", "ランコウゲ", "名詞", 7, 10),
+            _FakeToken("相場", "ソウバ", "名詞", 10, 12),
+        ]
+        text = "Bitcoin乱高下相場"
+        kana = "ビーアイティーシーオーアイエヌランダカクダリソウバ"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertEqual(patched, "Bitcoinらんこうげ相場")
+
+    def test_annotation_reading_does_not_hide_preceding_kanji_misread(self):
+        tokens = [
+            _FakeToken("ABCD", "ABCD", "名詞", 0, 4),
+            _FakeToken("、", "", "補助記号", 4, 5),
+            _FakeToken("乱高下", "ランコウゲ", "名詞", 5, 8),
+            _FakeToken("（", "", "補助記号", 8, 9),
+            _FakeToken("らんこうげ", "ランコウゲ", "名詞", 9, 14),
+            _FakeToken("）", "", "補助記号", 14, 15),
+            _FakeToken("です", "デス", "助動詞", 15, 17),
+            _FakeToken("。", "", "補助記号", 17, 18),
+        ]
+        text = "ABCD、乱高下（らんこうげ）です。"
+        kana = "エービーシーディーランダカクダリランコーゲデス"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertEqual(patched, "ABCD、らんこうげ（らんこうげ）です。")
+
+    def test_fallback_position_uses_raw_long_vowel_reading_length(self):
+        tokens = [
+            _FakeToken("乱高下", "ランコウゲ", "名詞", 0, 3),
+            _FakeToken("相場", "ソウバ", "名詞", 3, 5),
+            _FakeToken("決定", "ケッテイ", "名詞", 5, 7),
+        ]
+        text = "乱高下相場決定"
+        kana = "ランダカクダリ" + "タ" * 11 + "ケッテイ"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertEqual(patched, "らんこうげそうば決定")
+
     def test_sudachi_unavailable_is_noop(self):
         with mock.patch.object(speech_sudachi, "_tokens", return_value=[]):
             text = "乱高下が激しい相場です"
