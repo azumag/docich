@@ -18,9 +18,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from docich.trading import paper as paper_module  # noqa: E402
 from docich.trading.ledger import PaperLedger  # noqa: E402
 from docich.trading.market_data import MarketFrame  # noqa: E402
-from docich.trading.models import AllocationDecision  # noqa: E402
+from docich.trading.models import AllocationDecision, MarketInfo  # noqa: E402
 from docich.trading.paper import PaperBroker  # noqa: E402
-from docich.trading.worker import run_worker_cycle  # noqa: E402
+from docich.trading.worker import _maker_limit_decision, run_worker_cycle  # noqa: E402
 
 from test_trading_worker import NOW, OneSymbolGateway, _global, _top  # noqa: E402
 
@@ -184,3 +184,110 @@ def test_taker_mode_restores_the_immediate_v3_fill(g, monkeypatch):
     result = _cycle(g, now=NOW)
     assert result.new_fill_count == 1
     assert _rows(g) == []
+
+
+def test_a_close_in_the_placement_bar_cannot_fill_the_order(g):
+    """The bar observed at placement is not evidence of a through-trade."""
+    _cycle(g, now=NOW)
+    ledger = _ledger(g)
+    try:
+        [order] = ledger.open_resting_orders()
+        assert order.placed_bar_start == NOW
+    finally:
+        ledger.close()
+    # Same 5m bar (last bar still starts at NOW), now closing below the limit.
+    result = _cycle(g, now=NOW + 60,
+                    frame=_frame("103.8", last_at=NOW, base="104"), index=2)
+    assert result.new_fill_count == 0
+    assert _rows(g)[0][2] == "open"
+    assert _summary(g)["maker_filled"] == 0
+
+
+def test_a_recorded_opportunity_is_not_placed_twice_in_the_same_bar(g):
+    _cycle(g, now=NOW)
+    result = _cycle(g, now=NOW + 60, bid="103.7", ask="103.8", index=2)
+    assert result.new_fill_count >= 1
+    assert _rows(g)[0][2:] == ("filled", "ask_through")
+    # The same bar's buy decision reaches placement again after the fill; the
+    # recorded opportunity must not be re-placed or counted as maker_placed.
+    status = json.loads(
+        (g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
+    assert "already_ordered" in status["skipped_reason_codes"]
+    assert status["worker_summary"]["maker_placed"] == 0
+    _cycle(g, now=NOW + 120, index=3)
+    assert [row[2] for row in _rows(g)] == ["filled"]
+    summary = _summary(g)
+    assert summary["maker_placed"] == 0 and summary["maker_filled"] == 0
+
+
+def _decision(opportunity_id: str, *, price: str = "100") -> AllocationDecision:
+    return AllocationDecision(opportunity_id, "momentum-v1", "BTC/JPY", "buy", "JPY",
+                              D("1"), D(price), D(price), D(price), "momentum_breakout")
+
+
+def test_place_resting_order_rejects_an_already_recorded_opportunity(tmp_path):
+    ledger = PaperLedger(tmp_path / "paper.sqlite3")
+    try:
+        decision = _decision("dup-1")
+        first = ledger.place_resting_order(
+            decision, experiment_key="exp", signal_context=None, now=NOW,
+            expires_at=NOW + 600, placed_bar_start=NOW)
+        assert first is not None and first.placed_bar_start == NOW
+        assert ledger.place_resting_order(
+            decision, experiment_key="exp", signal_context=None, now=NOW + 60,
+            expires_at=NOW + 660) is None
+        assert ledger.close_resting_order(first.order_id, status="cancelled",
+                                          reason="test", now=NOW + 60)
+        # A closed order still blocks re-placement of the same opportunity.
+        assert ledger.place_resting_order(
+            decision, experiment_key="exp", signal_context=None, now=NOW + 120,
+            expires_at=NOW + 720) is None
+        # A recorded fill blocks placement too.
+        filled = _decision("dup-2")
+        ledger.record_fill(filled, timestamp=NOW)
+        assert ledger.place_resting_order(
+            filled, experiment_key="exp", signal_context=None, now=NOW,
+            expires_at=NOW + 600) is None
+        assert ledger.open_resting_orders() == []
+    finally:
+        ledger.close()
+
+
+def test_fill_resting_order_closes_and_fills_in_one_step(tmp_path):
+    ledger = PaperLedger(tmp_path / "paper.sqlite3")
+    try:
+        decision = _decision("fill-1")
+        order = ledger.place_resting_order(
+            decision, experiment_key="exp", signal_context=None, now=NOW,
+            expires_at=NOW + 600, placed_bar_start=NOW)
+        assert order is not None
+        fill = ledger.fill_resting_order(
+            order.order_id, decision, timestamp=NOW + 300,
+            close_reason="ask_through", cost_context={"model": "paper-cost-v4"})
+        assert fill is not None and fill.opportunity_id == "fill-1"
+        rows = ledger._conn.execute(
+            "SELECT status, close_reason FROM paper_resting_orders").fetchall()
+        assert rows == [("filled", "ask_through")]
+        # Not open anymore: a second fill attempt is a no-op, not a duplicate.
+        assert ledger.fill_resting_order(
+            order.order_id, decision, timestamp=NOW + 600,
+            close_reason="ask_through") is None
+        assert len(ledger.recent_fills(limit=10)) == 1
+    finally:
+        ledger.close()
+
+
+def test_maker_limit_decision_rejects_orders_below_exchange_minimums():
+    # amount * limit (50) fits the reference notional, so _cap_reduced_buy
+    # returns early — the limit-priced exchange minimums must still apply.
+    decision = AllocationDecision("min-1", "momentum-v1", "BTC/JPY", "buy", "JPY",
+                                  D("0.5"), D("104"), D("52"), D("52"),
+                                  "momentum_breakout")
+    market = MarketInfo("BTC/JPY", "BTC", "JPY", True, True, amount_step=D("0.1"),
+                        min_amount=D("1"), min_cost=D("100"))
+    placed, reason = _maker_limit_decision(decision, market, D("100"))
+    assert placed is None and reason == "below_min_amount"
+    market = MarketInfo("BTC/JPY", "BTC", "JPY", True, True, amount_step=D("0.1"),
+                        min_amount=D("0.1"), min_cost=D("100"))
+    placed, reason = _maker_limit_decision(decision, market, D("100"))
+    assert placed is None and reason == "below_min_cost"
