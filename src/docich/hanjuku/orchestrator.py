@@ -2848,11 +2848,20 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             and not (isinstance(mem.get('shop'), dict)
                      and (mem['shop'].get('soldier_receipt') or {}).get('status') == 'pending'))
     escape = mem.get('month_menu_unowned_escape')
-    if isinstance(escape, dict) and escape.get('digest') != digest:
-        # A changed frame is a new episode: the old press budget must not
-        # carry over, and a flickering screen cannot stay in escape mode.
-        mem.pop('month_menu_unowned_escape', None)
-        escape = None
+    if isinstance(escape, dict):
+        exit_drive = int(escape.get('presses') or 0) >= MONTH_MENU_UNOWNED_BUDGET
+        if (kind != 'month_menu' or not unowned_menu
+                or (not exit_drive and escape.get('digest') != digest)):
+            # docich#6126: the B phase still treats a changed frame as a new
+            # episode - the old press budget must not carry over and a
+            # flickering screen cannot stay in escape mode - and leaving the
+            # unowned month menu ends it. Once the measured exit drives, its
+            # own cursor moves change the digest on every frame and the
+            # confirm A only arrives on a later fresh frame, so the episode
+            # persists while this unowned month menu remains; every step is
+            # counted toward the hard limit below.
+            mem.pop('month_menu_unowned_escape', None)
+            escape = None
     if (not actions and unowned_menu and isinstance(escape, dict)):
         # docich#6100: the episode already fired once; while this exact
         # screen persists, keep cancelling every observation instead of
@@ -2863,16 +2872,16 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             actions = [pad('b')]
             streak = 0
         else:
-            exit_actions = month_flow.unowned_exit_step(screen, mem)
-            if exit_actions:
-                actions = exit_actions
-                streak = 0
-            elif presses < MONTH_MENU_UNOWNED_HARD_LIMIT:
-                escape['presses'] = presses + 1
-                actions = [pad('b')]
-                streak = 0
-            else:
+            # docich#6126: count every drive step - cursor moves used to
+            # leave ``presses`` frozen below the hard limit, so an exit
+            # that never confirmed looped forever.
+            escape['presses'] = presses + 1
+            if escape['presses'] > MONTH_MENU_UNOWNED_HARD_LIMIT:
                 mem.pop('month_menu_unowned_escape', None)
+            else:
+                exit_actions = month_flow.unowned_exit_step(screen, mem)
+                actions = exit_actions if exit_actions else [pad('b')]
+                streak = 0
     elif (not actions and kind == 'month_menu' and streak > MONTH_MENU_UNOWNED_STALL
             and unowned_menu):
         # docich#6053 (g1373): every month_menu owner returned [] while the

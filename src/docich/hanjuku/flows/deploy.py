@@ -3566,20 +3566,25 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 # its own event so audits that count
                 # card_list_unreadable_depart see only real limit-reached
                 # departures; the same sample is reused by that record.
+                # docich#6126: the limit-reaching tick departs, so the hold
+                # record belongs to the sub-limit readings only - recording
+                # both made one unreadable reading count as a hold AND a
+                # departure.
                 misses = mem.setdefault('card_unreadable', {})
                 misses[order['step']] = misses.get(order['step'], 0) + 1
                 partial = _partial_card_select(screen)
-                _record(mem, 'card_list_unreadable_hold',
-                        **_deploy_context(order, mem),
-                        observed_metric={'wanted': list(wanted),
-                                         'picked': list(picked),
-                                         'card': card,
-                                         'misses': misses[order['step']],
-                                         'screen': screen.kind,
-                                         'screen_text': getattr(screen, 'text', '')[:200],
-                                         'partial_cards': (partial or {}).get('visible_cards', []),
-                                         'partial_stock': (partial or {}).get('visible_stock', {})},
-                        reason='切り札一覧を実測構造として読めないため携行札の選択を保留')
+                if misses[order['step']] < NORMAL_CARD_UNREADABLE_LIMIT:
+                    _record(mem, 'card_list_unreadable_hold',
+                            **_deploy_context(order, mem),
+                            observed_metric={'wanted': list(wanted),
+                                             'picked': list(picked),
+                                             'card': card,
+                                             'misses': misses[order['step']],
+                                             'screen': screen.kind,
+                                             'screen_text': getattr(screen, 'text', '')[:200],
+                                             'partial_cards': (partial or {}).get('visible_cards', []),
+                                             'partial_stock': (partial or {}).get('visible_stock', {})},
+                            reason='切り札一覧を実測構造として読めないため携行札の選択を保留')
                 # Owner 2026-11-10: depart without the planned cards rather
                 # than cancelling the sortie (シュゼット/バーミセリ lost their
                 # sorties to six unreadable readings each). Closing the list
@@ -3594,7 +3599,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     _record(mem, 'card_list_unreadable_depart',
                             **_deploy_context(order, mem),
                             observed_metric={'screen': screen.kind,
-                                             'readings': CARD_UNREADABLE_LIMIT,
+                                             'readings': NORMAL_CARD_UNREADABLE_LIMIT,
                                              'attempt': attempts + 1,
                                              'wanted': list(wanted),
                                              'picked': list(picked),
