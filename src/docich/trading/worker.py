@@ -25,6 +25,7 @@ from .market_cache import load_cache, prune_cache, save_cache, store_frames
 from .market_data import MarketFrame
 from .models import AllocationDecision, MarketInfo, Opportunity, SkipReason
 from .notifications import deliver_pending_notifications
+from .ohlcv_store import OhlcvStore, ohlcv_db_path, spread_samples_from_books
 from . import paper as paper_module
 from .paper import PaperBroker, PaperFillSkipped
 from .performance import build_performance
@@ -315,6 +316,7 @@ def _run_arbitrage_phase(
     event_path,
     now: float,
     observation_now_fn=time.time,
+    book_top_store: OhlcvStore | None = None,
 ) -> tuple[int, int, list[str]]:
     """Scan and persist complete public-data multi-leg observations."""
     triangle_symbols = find_triangle_symbols(markets)
@@ -325,6 +327,7 @@ def _run_arbitrage_phase(
     try:
         circuit_statuses = gateway.fetch_circuit_break_statuses(triangle_symbols)
         depth_books = gateway.fetch_depth_books(triangle_symbols, now=now, limit=BOOK_LIMIT)
+        _record_book_top_samples(book_top_store, depth_books)
         expected = set(triangle_symbols)
         if set(circuit_statuses) != expected or set(depth_books) != expected:
             raise ValueError("arbitrage public data set is incomplete")
@@ -443,12 +446,28 @@ def _cap_reduced_buy(
     ), None
 
 
+def _record_book_top_samples(store: OhlcvStore | None, books) -> None:
+    """Best-effort spread evidence; persistence failure must never stop trading."""
+    if store is None or not isinstance(books, dict) or not books:
+        return
+    try:
+        samples = spread_samples_from_books(books)
+    except Exception:
+        return
+    for symbol, observed_at_ms, spread in samples:
+        try:
+            store.record_book_top(symbol, observed_at_ms, spread)
+        except Exception:
+            pass
+
+
 def _fetch_cycle_books(
     gateway: Any,
     symbols: list[str],
     *,
     now: float,
     limit: int = BOOK_LIMIT,
+    book_top_store: OhlcvStore | None = None,
 ) -> dict[str, object]:
     """Fetch one executable book per symbol, isolating each symbol's failure.
 
@@ -487,8 +506,9 @@ def _fetch_cycle_books(
             rows = list(pool.map(fetch_one, ordered))
     else:
         rows = [fetch_one(symbol) for symbol in ordered]
-    return {symbol: book for symbol, book in rows if book is not None}
-
+    books = {symbol: book for symbol, book in rows if book is not None}
+    _record_book_top_samples(book_top_store, books)
+    return books
 
 
 def _maker_trigger(order, frame, book) -> str | None:
@@ -562,6 +582,11 @@ def run_worker_cycle(
     prev_seq, prev_generated, prev_freshness, prev_coverage = _preserved_snapshot(previous)
     market_cache = load_cache((state_dir / "market_cache.json"))
     prune_cache(market_cache, now=now)
+    book_top_store = None
+    try:
+        book_top_store = OhlcvStore(ohlcv_db_path(g.state_dir))
+    except Exception:
+        book_top_store = None
     try:
         write_public_status(
             status_path,
@@ -746,7 +771,7 @@ def run_worker_cycle(
                 maker_broker = PaperBroker(ledger, markets=markets)
                 resting_books = _fetch_cycle_books(
                     gateway, sorted({order.decision.symbol for order in open_resting}),
-                    now=decision_now)
+                    now=decision_now, book_top_store=book_top_store)
                 for order in open_resting:
                     symbol = order.decision.symbol
                     if decision_now >= order.expires_at:
@@ -807,6 +832,7 @@ def run_worker_cycle(
             }
             held_books = _fetch_cycle_books(
                 gateway, sorted(cost_basis), now=decision_now,
+                book_top_store=book_top_store,
             ) if cost_basis else {}
             exit_opportunities = () if unknown_exit_policy else scan_exit_opportunities(
                 frames, common_basis, now=decision_now,
@@ -863,6 +889,7 @@ def run_worker_cycle(
                 gateway,
                 [item.symbol for item in allocation.decisions if item.symbol not in books],
                 now=decision_now,
+                book_top_store=book_top_store,
             ))
             new_fill_count = maker_fill_count
             fill_skip_codes: list[SkipReason] = []
@@ -1002,7 +1029,7 @@ def run_worker_cycle(
         else:
             arbitrage_candidate_count, new_settlement_count, arbitrage_errors = _run_arbitrage_phase(
                 gateway=gateway, markets=markets, ledger=ledger, event_path=event_path, now=now,
-                observation_now_fn=observation_now_fn,
+                observation_now_fn=observation_now_fn, book_top_store=book_top_store,
             )
             errors.extend(arbitrage_errors)
         rejected_codes = [item.reason_code for item in selection.rejected]
@@ -1094,6 +1121,11 @@ def run_worker_cycle(
         )
     finally:
         ledger.close()
+        if book_top_store is not None:
+            try:
+                book_top_store.close()
+            except Exception:
+                pass
 
 def _write_cycle_failure_status(
     g: GlobalConfig, *, cycle_index: int, now: float, last_success_at: float | None

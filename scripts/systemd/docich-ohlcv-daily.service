@@ -1,0 +1,16 @@
+[Unit]
+Description=docich crypto backtest public OHLCV daily collection
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=__DOCICH_ROOT__
+Environment=PYTHONPATH=__DOCICH_ROOT__/src
+ExecStart=__DOCICH_ROOT__/.venv-trading/bin/python3 -m docich.trading.ohlcv_daily --config __DOCICH_ROOT__/config/docich.soren-live.toml
+UMask=0077
+TimeoutStartSec=3600
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=true
+PrivateTmp=true
