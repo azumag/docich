@@ -886,6 +886,7 @@ def _gate_payload(result: BacktestResult) -> dict[str, object]:
         "oos_days": result.oos_days,
         "is_stats": result.is_stats.payload() if result.is_stats else None,
         "oos_stats": result.oos_stats.payload() if result.oos_stats else None,
+        "comparison_v3_stats": result.comparison_v3_stats.payload() if result.comparison_v3_stats else None,
         "gates": [
             {"gate": gate.gate, "passed": gate.passed, "reason_code": gate.reason_code, "detail": gate.detail}
             for gate in result.gates
