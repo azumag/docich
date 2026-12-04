@@ -1,0 +1,197 @@
+"""Tests for Sudachi-based misreading patch (speech_sudachi + speech hook)."""
+import io
+import json
+import sys
+import tempfile
+import unittest
+import urllib.parse
+import wave
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from docich import speech, speech_sudachi  # noqa: E402
+
+
+def _wav_bytes(frames: int = 160) -> bytes:
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\x00\x00" * frames)
+    return buf.getvalue()
+
+
+class _FakeToken:
+    """Minimal stand-in for a Sudachi Morpheme."""
+
+    def __init__(self, surface, reading, pos, begin, end):
+        self._surface = surface
+        self._reading = reading
+        self._pos = pos
+        self._begin = begin
+        self._end = end
+
+    def surface(self):
+        return self._surface
+
+    def reading_form(self):
+        return self._reading
+
+    def part_of_speech(self):
+        return (self._pos,)
+
+    def begin(self):
+        return self._begin
+
+    def end(self):
+        return self._end
+
+
+def _tokens_for_arakoudaka():
+    # 乱高下が激しい相場です (SplitMode.C equivalent)
+    return [
+        _FakeToken("乱高下", "ランコウゲ", "名詞", 0, 3),
+        _FakeToken("が", "ガ", "助詞", 3, 4),
+        _FakeToken("激しい", "ハゲシイ", "形容詞", 4, 7),
+        _FakeToken("相場", "ソウバ", "名詞", 7, 9),
+        _FakeToken("です", "デス", "助動詞", 9, 11),
+    ]
+
+
+class TestPatchMisreadKanji(unittest.TestCase):
+    def test_misread_kanji_replaced_others_kept(self):
+        text = "乱高下が激しい相場です"
+        # OpenJTalk misread 乱高下 as ランダカクダリ; the rest is correct.
+        kana = "ランダカクダリガハゲシイソウバデス"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=_tokens_for_arakoudaka()):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertEqual(patched, "らんこうげが激しい相場です")
+
+    def test_matching_reading_returns_original(self):
+        text = "乱高下が激しい相場です"
+        kana = "ランコウゲガハゲシイソウバデス"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=_tokens_for_arakoudaka()):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertIs(patched, text)
+
+    def test_long_vowel_and_particle_wobble_no_patch(self):
+        # Correct readings expressed with ー and ワ-for-は wobble must not
+        # trigger a rewrite.
+        tokens = [
+            _FakeToken("今日", "キョウ", "名詞", 0, 2),
+            _FakeToken("は", "ハ", "助詞", 2, 3),
+            _FakeToken("いい", "イイ", "形容詞", 3, 5),
+            _FakeToken("天気", "テンキ", "名詞", 5, 7),
+            _FakeToken("です", "デス", "助動詞", 7, 9),
+        ]
+        text = "今日はいい天気です"
+        # キョー (long mark), ワ for particle は, テー? keep テンキ as is.
+        kana = "キョーワイーテンキデス"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertIs(patched, text)
+
+    def test_sudachi_unavailable_is_noop(self):
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=[]):
+            text = "乱高下が激しい相場です"
+            self.assertIs(
+                speech_sudachi.patch_misread_kanji(text, "ランダカクダリデス"), text
+            )
+
+    def test_empty_inputs_are_noop(self):
+        self.assertEqual(speech_sudachi.patch_misread_kanji("", "カナ"), "")
+        self.assertEqual(speech_sudachi.patch_misread_kanji("文", ""), "文")
+
+
+class TestSpeechSudachiHook(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.cfg = speech.SpeechConfig(urls=("http://voicevox.invalid",))
+
+    def _run_synth(self, cfg, audio_query_responses, patch_result=None):
+        calls = {"audio_query": 0, "synthesis": 0, "query_texts": []}
+
+        def fake_post(url, data, timeout):
+            if "/audio_query" in url:
+                calls["audio_query"] += 1
+                calls["query_texts"].append(
+                    urllib.parse.parse_qs(urllib.parse.urlparse(url).query)["text"][0]
+                )
+                item = audio_query_responses.pop(0)
+                if isinstance(item, Exception):
+                    raise item
+                return json.dumps(item).encode()
+            if "/synthesis" in url:
+                calls["synthesis"] += 1
+                return _wav_bytes()
+            raise AssertionError(f"unexpected POST {url}")
+
+        patches = [
+            mock.patch.object(speech, "_http_post_bytes", side_effect=fake_post),
+            mock.patch.object(speech, "_http_get_bytes", return_value=b"[]"),
+        ]
+        if patch_result is not None:
+            patches.append(
+                mock.patch.object(
+                    speech.speech_sudachi,
+                    "patch_misread_kanji",
+                    return_value=patch_result,
+                )
+            )
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        out = self.root / "out.wav"
+        speech.synthesize("テストです", out, cfg)
+        self.assertTrue(out.is_file())
+        return calls
+
+    def test_no_kana_field_single_query(self):
+        # Existing servers without a kana field must not re-query.
+        calls = self._run_synth(
+            self.cfg,
+            [{"accent_phrases": [], "speedScale": 1.0}],
+            patch_result="テストです",
+        )
+        self.assertEqual(calls["audio_query"], 1)
+
+    def test_misread_triggers_single_requery_with_patched_text(self):
+        q1 = {"kana": "テストデス", "accent_phrases": [], "speedScale": 1.0}
+        q2 = {"kana": "テストデス", "accent_phrases": [], "speedScale": 1.0}
+        calls = self._run_synth(
+            self.cfg, [q1, q2], patch_result="てすとです"
+        )
+        self.assertEqual(calls["audio_query"], 2)
+        self.assertEqual(calls["query_texts"], ["テストです。", "てすとです"])
+        self.assertEqual(calls["synthesis"], 1)
+
+    def test_requery_failure_falls_back_to_first_query(self):
+        q1 = {"kana": "テストデス", "accent_phrases": [], "speedScale": 1.0}
+        calls = self._run_synth(
+            self.cfg,
+            [q1, speech.SpeechError("boom")],
+            patch_result="てすとです",
+        )
+        self.assertEqual(calls["audio_query"], 2)
+        self.assertEqual(calls["synthesis"], 1)
+
+    def test_sudachi_fix_disabled_no_requery(self):
+        cfg = speech.SpeechConfig(urls=self.cfg.urls, sudachi_fix=False)
+        q1 = {"kana": "テストデス", "accent_phrases": [], "speedScale": 1.0}
+        calls = self._run_synth(cfg, [q1], patch_result="てすとです")
+        self.assertEqual(calls["audio_query"], 1)
+
+    def test_env_flag_parsing(self):
+        env = {"VOICEVOX_URLS": "http://x.invalid"}
+        self.assertTrue(speech.SpeechConfig.from_env(env=env).sudachi_fix)
+        env["VOICEVOX_SUDACHI_FIX"] = "0"
+        self.assertFalse(speech.SpeechConfig.from_env(env=env).sudachi_fix)
+
+
+if __name__ == "__main__":
+    unittest.main()
