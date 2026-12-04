@@ -69,6 +69,22 @@
 入力テキストファイルは変更しない。これは実音声の発音・アクセントの受入確認ではない。
 `--kana` 等の新しい指定は追加せず、辞書適用後にも残る誤読は実音声で別途確認する。
 
+#### Sudachi 誤読パッチ (`src/docich/speech_sudachi.py`)
+
+辞書で追いつかない誤分割漢字（例: 乱高下→ランダカクダリ）を自動補正する。
+`audio_query` 応答の `kana` と SudachiPy `SplitMode.C` の `reading_form` を
+突合し、読みが明確に食い違う漢字トークンだけをひらがな読みに置き換えて
+`audio_query` を最大1回だけ再実行する。一致した漢字は漢字のまま残るため
+VOICEVOX 本来のイントネーションを維持する。字幕/CC テキストには影響しない。
+
+- 有効化: `VOICEVOX_SUDACHI_FIX`（既定 `"1"`、`"0"` で無効化）
+- 依存: `sudachipy` + `sudachidict-core`（任意依存・fail-open。
+  未導入・初期化失敗・再クエリ失敗時は1回目の query をそのまま使う）
+- 導入: `python3 -m pip install -r requirements-voicevox-sudachi.txt`
+  （speech 合成が動く環境、通常は本番 VM のみ）
+- SplitMode.C でも連語として取れない語は `config/voicevox_word_replace.txt`
+  に最小限補完する（例: `ある種` → `あるしゅ`）
+
 ### 2.2 今回実装しないもの (S2/S3)
 
 - キューと再生は本番で広く使われている `say_enqueue.sh` のまま。docich は
