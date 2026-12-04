@@ -48,7 +48,10 @@ class TwicaCommonEnableEpochTests(unittest.TestCase):
         self.assertIn("_select_shared_only", python)
         self.assertIn("collect_status", python)
         self.assertIn("arm_stream(True, shared_only=shared_only)", python)
-        self.assertIn('["sudo", "-n", "systemctl", "restart", SHARED_OVERLAY_UNIT]', python)
+        # The restart target is owner-resolved (ADR 0006 stage 3): the literal
+        # unit name must not be hardcoded in the command.
+        self.assertIn('"restart", unit]', python)
+        self.assertIn("_resolve_overlay_unit", python)
         self.assertIn("SHARED_OVERLAY_HEALTH", python)
 
     def test_workflow_enable_is_push_production_epoch_gated(self):

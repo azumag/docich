@@ -4,12 +4,21 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import time
 import urllib.request
 
 ROOT = Path('/home/ubuntu/soren')
 DOCICH_STATE = Path('/home/ubuntu/docich/run-soren-live')
+# Legacy default; the live target is resolved per call from
+# DOCICH_SHARED_OVERLAY_OWNER (ADR 0006 stage 3, ledger PR 6b).
 UNIT = 'soren-shared-overlay.service'
+ENV_FILE = Path('/home/ubuntu/soren/.env')
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT / 'src') not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT / 'src'))
+from docich.shared_overlay_owner import resolve_unit as _resolve_overlay_unit
 
 EXIT_HEALTH_UNREACHABLE = 20
 EXIT_BROWSER_NOT_READY = 21
@@ -102,9 +111,10 @@ def ready():
     return readiness()[0]
 
 
-def reload_shared_overlay(*, timeout=45):
+def reload_shared_overlay(*, timeout=45, unit=None):
+    target = unit or _resolve_overlay_unit(env_file=ENV_FILE)
     before = snapshot()
-    subprocess.run(['sudo', '-n', 'systemctl', 'restart', UNIT], check=True,
+    subprocess.run(['sudo', '-n', 'systemctl', 'restart', target], check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
     deadline = time.monotonic() + timeout
     last_exit_code = EXIT_HEALTH_UNREACHABLE

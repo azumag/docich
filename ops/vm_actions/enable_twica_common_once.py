@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
 from docich.config import load_global
+from docich.shared_overlay_owner import resolve_unit as _resolve_overlay_unit
 from docich.status import collect_status
 from docich.twica_state import fresh, legacy_clients, state_directory, status
 
@@ -98,7 +99,10 @@ def _select_shared_only(clients: list[dict], runtime_snapshot: dict) -> bool:
 
 
 
+# Legacy default; the live target is resolved per call from
+# DOCICH_SHARED_OVERLAY_OWNER (ADR 0006 stage 3, ledger PR 6b).
 SHARED_OVERLAY_UNIT = "soren-shared-overlay.service"
+SHARED_OVERLAY_ENV_FILE = Path("/home/ubuntu/soren/.env")
 SHARED_OVERLAY_HEALTH = "http://127.0.0.1:8092/healthz"
 
 
@@ -125,7 +129,8 @@ def _shared_overlay_health_ready() -> bool:
 
 
 def _restart_shared_overlay() -> None:
-    command = ["sudo", "-n", "systemctl", "restart", SHARED_OVERLAY_UNIT]
+    unit = _resolve_overlay_unit(env_file=SHARED_OVERLAY_ENV_FILE)
+    command = ["sudo", "-n", "systemctl", "restart", unit]
     try:
         result = subprocess.run(
             command,
@@ -143,7 +148,7 @@ def _restart_shared_overlay() -> None:
     while time.monotonic() < deadline:
         try:
             active = subprocess.run(
-                ["systemctl", "is-active", "--quiet", SHARED_OVERLAY_UNIT],
+                ["systemctl", "is-active", "--quiet", unit],
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
