@@ -47,7 +47,7 @@ STATE_FILENAME = "lawsim_corner.json"
 #: ``lawsim_corner.json`` 内の runtime identity 鍵（diagnostics 投影が
 #: 稼働中 runtime を辿るための固定名）。
 RUNTIME_IDENTITY_KEY = "lawsim_runtime_identity"
-DEFAULT_DURATION_MINUTES = 3
+DEFAULT_DURATION_MINUTES = 4
 MAX_DURATION_MINUTES = 14
 RUNTIME_IDENTITY_KEYS = ("game", "runtime_id", "generation", "lease_id")
 PENDING_SWITCH_STATUSES = frozenset({"queued", "in_progress", "busy"})
@@ -362,7 +362,7 @@ class LawSimCornerManager:
             if self.clock() < next_at:
                 return
             request_id = state.get("rotation_request_id")
-            from .lawsim_narration import announcement
+            from .lawsim_narration import FRAME_INTERVAL_SECONDS, announcement
             result = announcement(
                 self.g, request_id=request_id if isinstance(request_id, str) else None,
                 audio_enabled=True, frame_index=idx,
@@ -401,7 +401,7 @@ class LawSimCornerManager:
             narr["frames"] = idx + 1
             state["narration"] = narr
             state["narration_next_frame"] = idx + 1
-            state["narration_next_at"] = next_at + 12
+            state["narration_next_at"] = next_at + FRAME_INTERVAL_SECONDS
             self._save(state)
         except Exception:
             pass

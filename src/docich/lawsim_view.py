@@ -38,9 +38,9 @@ from .communist_law_simulator import (
 
 DEFAULT_PORT = 8808
 VIEW_NAME = "lawsim-view"
-#: design: 1 frame 12 秒。最長バンク（1 start + 11 turns + 1 end）で
-#: 168 秒 ≈ 既定 duration 3 分に収まる。
-PAGE_SECONDS = 12
+#: design: 1 frame 16 秒。最長バンク（1 start + 11 turns + 1 end）で
+#: 208 秒 ≈ 既定 duration 4 分に収まる。
+PAGE_SECONDS = 16
 MAX_RUNTIME_ID_CHARS = 128
 MAX_PAYLOAD_BYTES = 256 * 1024
 
