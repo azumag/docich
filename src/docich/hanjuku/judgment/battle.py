@@ -3637,8 +3637,6 @@ def _own_egg_empty(mem, battle):
     receipt, so neither this gate nor _egg_recheck invents a decrement.
     """
     ally = battle.get('ally') if isinstance(battle, dict) else None
-    if isinstance(battle, dict) and battle.get('ally_panel_egg_seen') is True:
-        return False  # the current battle panel directly shows the egg icon
     uses = observed_uses((mem.get('egg_uses') or {}).get(ally)) if ally else None
     if uses is not None and uses > 0:
         if ally in (mem.get('egg_zero_owners') or []):
@@ -3680,11 +3678,13 @@ def _own_egg_positive(mem, battle):
     rec = egg_memory.record(mem, ally) if ally else None
     if rec is not None and rec.get('broken') is True:
         return False
+    uses = observed_uses((mem.get('egg_uses') or {}).get(ally)) if ally else None
+    if uses == 0 or ally in (mem.get('egg_zero_owners') or []):
+        return False  # an observed zero is narrower evidence than the possession icon
     if isinstance(battle, dict) and battle.get('ally_panel_egg_seen') is True:
         return True   # current panel evidence outranks a stale no-egg/status row
     if rec is not None and rec.get('present') is False:
         return False
-    uses = observed_uses((mem.get('egg_uses') or {}).get(ally)) if ally else None
     return uses is not None and uses > 0
 
 

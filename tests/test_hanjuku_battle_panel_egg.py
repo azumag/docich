@@ -24,16 +24,25 @@ def test_panel_parser_reads_colored_eggs_and_rejects_gray_spent_shells():
     assert (spent.enemy_egg, spent.ally_egg) == (False, False)
 
 
-def test_panel_icon_overrides_stale_zero_and_opens_survival_menu():
+def test_panel_icon_supplies_missing_positive_evidence_but_not_a_zero_count():
     screen = parse(read_png(ROOT / "g713-venus-cashew-healthy.png"))
-    mem = {'chapter': 1,
-           'egg_uses': {'ヴィーナス': 0},
-           'egg_zero_owners': ['ヴィーナス']}
+
+    mem = {'chapter': 1}
     assert battle_step(screen, mem) == []
-    actions = battle_step(screen, mem)
+    assert battle_step(screen, mem) == [pad('b')]
     cur = mem['battle']
     assert cur['ally_panel_egg_seen'] is True
     assert cur['own_egg_positive_observed'] is True
     assert cur['own_egg_zero_observed'] is False
-    assert actions == [pad('b')]
-    assert cur['command_open_pending']['owner'] == 'survival'
+    assert 'battle_egg_before_retreat' in [r['decision'] for r in mem['_records']]
+
+    mem = {'chapter': 1,
+           'egg_uses': {'ヴィーナス': 0},
+           'egg_zero_owners': ['ヴィーナス']}
+    assert battle_step(screen, mem) == []
+    assert battle_step(screen, mem) == [pad('b')]
+    cur = mem['battle']
+    assert cur['ally_panel_egg_seen'] is True
+    assert cur['own_egg_positive_observed'] is False
+    assert cur['own_egg_zero_observed'] is True
+    assert 'battle_egg_before_retreat' not in [r['decision'] for r in mem['_records']]
