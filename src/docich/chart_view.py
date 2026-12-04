@@ -334,7 +334,10 @@ def build_view_payload(stored: dict) -> dict:
         "signals": signal_rows,
         "frames": frame_rows,
         "candles": candle_rows,
-        "render": "candles" if candles_enabled() else "line",
+        # docich#5228: the flag only switches the presentation; a payload with
+        # no candles stays on the line so an empty candle list can never
+        # blank the chart during the soak.
+        "render": "candles" if candles_enabled() and candle_rows else "line",
         "fps": fps,
         "frameMs": max(16, round(1000.0 / fps)),
         "caveatFooter": CAVEAT_FOOTER,
