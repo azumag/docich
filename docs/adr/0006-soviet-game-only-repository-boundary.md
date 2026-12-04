@@ -1,6 +1,6 @@
 # ADR: soviet_now をソ連ゲーム専用に縮小し、配信共通基盤を docich に移す
 
-- 状態: **段階的移行を継続中**（2026-12-02 更新）。第1段階（表示テンプレート）は本番適用済み。第2段階は docich 側実装（`soren_corner_stats` / `soren_corner_text` / `broadcast_dashboard_cards` / `broadcast_event_overlay`）と soviet_now 側の `DOCICH_ROOT` 優先動的読込が**コード上は委譲済み**だが、本番実測・旧ローカル実装撤去は未了。第3段階の shared overlay service、第4段階の音声・ラジオ・コメントは未移行。`#826` prepass バイパスは外部ゲームコーナー汎用・既定 ON で適用済み。台帳外だった podcast / radio-archive / title-day / 非ゲーム worker 群も移行対象として台帳へ追記済み。**最終形は soviet_now をソ連ゲーム専用にし、他ゲームの表示・配信共通コード・旧互換経路を残さない完全分離**とする（台帳: `docs/operations/common-migration-ledger.md`）。
+- 状態: **段階的移行を継続中**（2026-12-05 更新）。第1段階（表示テンプレート）は本番適用済み。第2段階は docich 側実装（`soren_corner_stats` / `soren_corner_text` / `broadcast_dashboard_cards` / `broadcast_event_overlay`）と soviet_now 側の `DOCICH_ROOT` 優先動的読込が**コード上は委譲済み**だが、本番実測・旧ローカル実装撤去は未了。第3段階の shared overlay service は本番移行済み（旧実装撤去は PR 8）。第4段階の音声・ラジオ・コメントは未移行。`#826` prepass バイパスは外部ゲームコーナー汎用・既定 ON で適用済み。台帳外だった podcast / radio-archive / title-day / 非ゲーム worker 群も移行対象として台帳へ追記済み。**最終形は soviet_now をソ連ゲーム専用にし、他ゲームの表示・配信共通コード・旧互換経路を残さない完全分離**とする（台帳: `docs/operations/common-migration-ledger.md`）。
 - 所有者: 共通配信・音声・オーバーレイ・ゲーム切替・半熟英雄などは **docich**。ソ連ゲームの盤面、ルール、戦略、ゲーム固有の入力と評価のみ **soviet_now**。
 - 原則: データ・契約の変更は生存するゲームと共通FFmpeg／音声を止めず、互換経路と回帰テストを伴う。独立の運用系に二重の「正典」を残さない。
 
@@ -33,12 +33,17 @@
 - soviet_now には非ゲーム要素（`deploy/podcast/`、`deploy/radio-archive/`、`deploy/title-day/`、非ゲーム worker 群）が残存し、最終形では docich へ移す対象として台帳に記録した。
 - ADR 0007 段階 F（旧 `direct_stream` 撤去）・段階 G（OBS 撤去）は未適用で、対象ファイルは soviet_now に残存。
 
-VM 実測（最終実測 2026-11-09 18:00 JST、再実測待ち）:
+VM 実測（shared overlay service は 2026-12-05 01:13 JST 実測、その他は最終実測 2026-11-09 18:00 JST、再実測待ち）:
 
 - 表示テンプレート: 実描画は `/home/ubuntu/docich/overlays/direct_broadcast_overlay.html`。soviet_now 側のコピーはフォールバック。
 - 表示 state: shared overlay の `/__soren_overlay/broadcast/state` は docich の builder が応答する（`nextCorner` を含む）。
 - encoder: `docich-stream.service` が唯一の所有者（ADR 0007 段階 E 適用済み）。
-- shared overlay service: `soren-shared-overlay.service` が `/home/ubuntu/soren` のコードで稼働。未移行。
+- shared overlay service: **本番移行済み**（デプロイ基準 docich `291d169b`、gitlink bump PR #6172 適用済み）。2026-12-05 01:13:14 JST の切替はロールバック不要で成功した。
+  - 中断時間: `systemctl` 切替 2.749 秒、`/healthz` down→全 ready 5.935 秒、X root 実フレーム欠け約 4.6〜5.2 秒。
+  - 切替後: `docich-shared-overlay.service` は `active` / `enabled`（MainPID `3957649`、`resolved_unit=docich-shared-overlay.service`）。`/healthz` は `ready` / `browserReady` / `windowReady` / `layoutReady` / `overlayReady` がすべて `true`。
+  - X11 `:99`: Shared overlay window `0x1400004`（PID `3957755`）、ゲーム窓 `docich-present-g1502-4fed04bc` は `0x2000008`（PID `3692698`）のまま。
+  - PID 不変: encoder `docich-stream.service` (`3602539`)、Xvfb (`1095463`)、RTMP relay (`349239`)、`audio_worker` (`2368909`, `2369806`)、ゲーム関連 (`3692314`, `3692370`, `3692402`, `3692698`, `3697696`)。
+  - 残件: 旧実装撤去（PR 8）と旧 unit の `disable` + `reset-failed` 整理は follow-up。
 - 音声・ラジオ・コメント・BGM: `soren-runtime.service` 配下の soviet_now コード。未移行。
 - 半熟の表示データ整形: 本番で docich 版が実際に使われているかは VM 実測待ち（コード上は委譲経路あり）。
 
