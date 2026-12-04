@@ -119,6 +119,8 @@ def test_an_ordinary_battle_outside_losing_pressure_keeps_the_existing_refusal()
     gate = rules._card_damage_gate(mem, cur, 'ゼンマイン', listed_cards=['ゼンマイン'])
     assert rules._ordinary_general_losing_battle(cur) is False
     assert gate['allowed'] is False
+    assert rules._card_refusal_retired(gate['role'], cur, survival=False) is False
+    assert rules._card_refusal_retired(gate['role'], cur, survival=True) is False
     # Retreat-banned critical HP in an ordinary battle must spend usable cards.
     critical_mem = memory('ゼンマイン', enemy='クミン', enemy_hp=60, ally_hp=6)
     critical_gate = rules._card_damage_gate(

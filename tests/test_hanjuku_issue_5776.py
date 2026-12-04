@@ -66,15 +66,17 @@ def test_survival_list_selects_a_retired_low_hp_refusal():
     assert 'ゼンマイン' not in (cur.get('card_damage_refusals') or {})
 
 
-def test_survival_list_keeps_the_refusal_above_the_low_hp_band():
+def test_survival_list_retires_the_nonlethal_refusal_before_the_low_hp_band():
+    # owner 2026-12-05: 「使おうとしてはキャンセル」を繰り返し、ピンチまで
+    # 使わない実害が残った。救済一覧へ届いた非致死拒否は低HP帯を待たず撤回する。
     mem = _survival_list_memory(14, enemy_hp=10)
 
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
 
     cur = mem['battle']
-    assert cur['cards_selected'] == []
-    assert cur['card_flow'] is None
-    assert cur['card_damage_refusals']['ゼンマイン']
+    assert cur['cards_selected'] == ['ゼンマイン']
+    assert cur['card_flow']['stage'] == 'announce'
+    assert 'ゼンマイン' not in (cur.get('card_damage_refusals') or {})
 
 
 def test_losing_normal_general_survival_list_selects_noriutool():

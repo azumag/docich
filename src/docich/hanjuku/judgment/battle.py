@@ -863,7 +863,10 @@ def _ordinary_general_losing_battle(cur):
     if (_ally_burst_danger(cur, hp)
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
         return True
-    return _combat_behind(cur)
+    # 「敗色」とみなす70%帯まで待つと、少しずつ押し負ける戦闘では
+    # 開く→拒否→閉じるを繰り返して間に合わない。救済経路では、現在の
+    # HP/兵数/戦闘値で少しでも劣勢なら非致死拒否を撤回する。
+    return _combat_behind(cur) or _behind(cur)
 
 
 def _card_damage_gate(mem, cur, card, *, listed_cards=None):
@@ -1884,6 +1887,46 @@ def _worn_resource_possible(cur):
     return cur.get('own_egg_zero_observed') is not True
 
 
+# Low-max-HP egg holders can die before the absolute HP12 rescue floor even
+# when their high combat stat makes the hp*combat heuristic look favorable.
+FRAGILE_EGG_MAX_HP = 30
+FRAGILE_EGG_REMAINING_TENTHS = 8
+
+
+def _fragile_low_max_hp_egg_risk(cur):
+    """A fragile initial egg holder is losing enough HP that melee may end it.
+
+    The combat-weighted melee heuristic is useful for ordinary generals, but a
+    27HP holder such as マスカット has only a few hit points of margin.  At 80%
+    or less of max HP and behind on live HP, open the resource menu before the
+    absolute critical-HP floor.  This is a menu inspection trigger only; the
+    live menu still decides whether the egg is actually present and worth using.
+    """
+    if not isinstance(cur, dict):
+        return False
+    if (cur.get('event_duel') or cur.get('egg_battle') or cur.get('card_summon_observed')
+            or cur.get('enemy_summon_observed') or cur.get('planned_cards')
+            or _boss_battle(cur) or cur.get('enemy') in chart.BOSSES.values()
+            or cur.get('enemy') in reference.BOSS_GENERALS):
+        return False
+    hp, enemy = cur.get('ally_hp'), cur.get('enemy_hp')
+    if not (type(hp) is int and type(enemy) is int and hp > 0 and enemy > 0 and hp < enemy):
+        return False
+    _, ally_max, exclusion = _egg_max_hp(cur)
+    if exclusion or type(ally_max) is not int or ally_max > FRAGILE_EGG_MAX_HP:
+        return False
+    ally_name = 'しゅじんこう' if cur.get('ally') == NAME else cur.get('ally')
+    meta = GENERAL_EGGS.get(ally_name)
+    initial_holder = isinstance(meta, (tuple, list)) and meta and meta[0] is True
+    observed_holder = bool(cur.get('own_egg_positive_observed') or cur.get('egg_white_seen')
+                           or cur.get('egg_available_unused'))
+    if not (initial_holder or observed_holder):
+        return False
+    if _one_hit_lethal(cur) or _hp1_resource_hold(cur):
+        return False
+    return hp * 10 <= ally_max * FRAGILE_EGG_REMAINING_TENTHS
+
+
 def _survival_needed(cur):
     hp, enemy, start = (cur.get(k) for k in ('ally_hp', 'enemy_hp', 'start_ally_hp'))
     if any(type(n) is not int or n <= 0 for n in (hp, enemy)):
@@ -1905,6 +1948,9 @@ def _survival_needed(cur):
     # holds keep their no-waste protection.
     if (_ally_burst_danger(cur, hp)
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
+        cur['survival_needed_observed'] = True
+        return True
+    if _fragile_low_max_hp_egg_risk(cur):
         cur['survival_needed_observed'] = True
         return True
     if type(start) is not int or start <= 0:
@@ -2680,6 +2726,11 @@ def _hold_melee_egg(mem, cur, labels):
                 or _hp_only_clear_margin(mem, cur) is not None)
     if _healthy_melee_margin_evidence(mem, cur) is not None:
         return True
+    continuation = _melee_continuation_evidence(mem, cur)
+    if continuation is not None:
+        return True
+    if _fragile_low_max_hp_egg_risk(cur):
+        return False  # generic hp*combat comfort is not enough for a 27HP egg holder
     hp, enemy = cur.get('ally_hp'), cur.get('enemy_hp')
     ours, theirs = cur.get('ally_soldiers'), cur.get('enemy_soldiers')
     maximum = max((n for n in (general_max_hp('しゅじんこう' if cur.get('ally') == NAME
@@ -2702,7 +2753,7 @@ def _hold_melee_egg(mem, cur, labels):
                 and scores[0] > 2 * scores[1]
                 and not cur.get('card_flow') and not cur.get('card_damage_rescue_needed')
                 and not _hero_losing_melee(cur))
-    return healthy or _melee_continuation_evidence(mem, cur) is not None
+    return healthy
 
 
 def _conserved_army_recheck_available(mem, cur):
@@ -3083,7 +3134,9 @@ def _default_retreat_needed(cur):
     if _critical_survival_needed(cur):
         return True
     hp, enemy, start = (cur.get(k) for k in ('ally_hp', 'enemy_hp', 'start_ally_hp'))
-    ref = (max(start, int(cur.get('ref_ally_hp') or 0)) if cur.get('ally') == NAME else start)
+    start_known = type(start) is int and start > 0
+    ref = ((max(start, int(cur.get('ref_ally_hp') or 0)) if cur.get('ally') == NAME else start)
+           if start_known else None)
     rescue = cur.get('survival') or {}
     if ((((_unarmed_clash_risk(cur) or _unarmed_wall_risk(cur))
           and not cur.get('card_damage_rescue_needed'))
@@ -3106,8 +3159,8 @@ def _default_retreat_needed(cur):
         # name keeps the existing half-pool threshold.
         threat = _summon_enemy_hp(cur) or enemy
         behind = hp < threat if _monster_panel_enemy(cur) else hp * 2 <= threat
-        return hp <= GENERAL_CRITICAL_RETREAT_HP or behind or hp * 2 <= ref
-    return hp <= GENERAL_CRITICAL_RETREAT_HP or (hp < enemy and hp * 4 <= ref)
+        return hp <= GENERAL_CRITICAL_RETREAT_HP or behind or (type(ref) is int and hp * 2 <= ref)
+    return hp <= GENERAL_CRITICAL_RETREAT_HP or (type(ref) is int and hp < enemy and hp * 4 <= ref)
 
 
 def _hero_retreat_needed(cur):
@@ -3765,7 +3818,10 @@ def _own_egg_needed(mem, battle, general_reading=None):
     ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
     comfortable = (healthy and type(ours) is int and type(theirs) is int
                    and ours * 10 > theirs * BEHIND_EGG_RATIO_TENTHS)
-    if not healthy:
+    fragile_egg_risk = _fragile_low_max_hp_egg_risk(battle)
+    if fragile_egg_risk:
+        rule = 'fragile_low_max_hp'
+    elif not healthy:
         rule = 'ally_wounded'    # 大破中は敵より上でも温存しない
     elif not combat_known:
         rule = 'combat_unknown'
@@ -3773,7 +3829,7 @@ def _own_egg_needed(mem, battle, general_reading=None):
         rule = 'soldier_force'
     else:
         rule = 'hp_only'
-    return (strong or not comfortable), {
+    return (strong or fragile_egg_risk or not comfortable), {
         **strong_evidence,
         **balance,
         'strong_rule': strong_evidence.get('rule'),
@@ -3785,4 +3841,5 @@ def _own_egg_needed(mem, battle, general_reading=None):
         'enemy_soldiers': enemy_soldiers if measured else None,
         'ally_force': ally_force, 'enemy_force': enemy_force, 'healthy': healthy,
         'ratio_tenths': BEHIND_EGG_RATIO_TENTHS, 'rule': rule,
+        'fragile_low_max_hp': fragile_egg_risk,
     }

@@ -317,3 +317,39 @@ def test_the_hp_drop_retry_can_reselect_the_visible_egg_in_the_menu():
     assert cur['survival']['egg_attempts'] == 3
     assert cur['survival']['egg_attempt_hp'] == 20
     assert cur['survival']['egg_wait'] == 0
+
+def test_muscat_low_max_hp_egg_is_not_hidden_by_high_combat_score():
+    """マスカット(最大27/戦闘15/初期卵あり)はhp*戦闘の見かけ有利で卵を温存しない。"""
+    cur = duel(ally='マスカット', enemy='バジル', hp=21, enemy_hp=24)
+    cur.update(start_ally_hp=27, start_enemy_hp=24)
+    assert p._behind(cur) is False  # 21*9 > 24*3: 従来ヒューリスティックは有利側
+    assert p._survival_needed(cur) is True
+    needed, evidence = p._own_egg_needed({'battle': cur}, cur, (21, 27))
+    assert needed is True
+    assert evidence['rule'] == 'fragile_low_max_hp'
+    assert evidence['fragile_low_max_hp'] is True
+
+
+def test_muscat_fragile_window_requires_losing_hp_and_a_real_margin_gap():
+    cur = duel(ally='マスカット', enemy='バジル', hp=22, enemy_hp=24)
+    cur.update(start_ally_hp=27, start_enemy_hp=24)
+    assert p._survival_needed(cur) is False  # まだ最大HPの8割超
+    cur['ally_hp'] = 21
+    cur['enemy_hp'] = 20
+    assert p._survival_needed(cur) is False  # HPで後れていない
+
+def test_muscat_fragile_menu_does_not_conserve_available_white_egg():
+    from test_hanjuku_survival import menu
+    cur = duel(ally='マスカット', enemy='バジル', hp=21, enemy_hp=24)
+    cur.update(start_ally_hp=27, start_enemy_hp=24)
+    mem = {'chapter': 1, 'battle': cur}
+    assert p._hold_melee_egg(mem, cur, {'きりふだ', 'たまごをつかう'}) is False
+    assert p.battle_menu_step(menu(('たまごをつかう', 'たいきゃく')), mem) == [p.pad('a')]
+    assert cur['survival']['egg_attempted'] is True
+
+
+def test_fragile_survival_with_unread_start_hp_does_not_crash_retreat_judgment():
+    cur = duel(ally='マスカット', enemy='バジル', hp=21, enemy_hp=24)
+    cur.update(start_ally_hp=None, start_enemy_hp=24)
+    assert p._survival_needed(cur) is True
+    assert p._default_retreat_needed(cur) is False
