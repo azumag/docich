@@ -3733,6 +3733,14 @@ def _pause_owner(state_dir, name, now):
     raw = _read_text_capped(marker, 512)
     if raw is None:
         return "unknown"
+    owner_raw = _read_text_capped(state_dir / f"{name}.paused.owner.json", 512)
+    if owner_raw is not None:
+        try:
+            owner_data = json.loads(owner_raw.strip())
+        except (TypeError, ValueError):
+            owner_data = None
+        if isinstance(owner_data, dict) and owner_data.get("owner") == "operator":
+            return "operator_owned"
     value = raw.strip()
     if value.startswith("lifecycle:"):
         request_id = _pause_record_owner(state_dir, name)

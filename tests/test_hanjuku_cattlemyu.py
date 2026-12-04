@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from docich import hanjuku_policy as policy, hanjuku_chart as chart, hanjuku_chart_adjust as adjust
-from docich.hanjuku_font import TextLine
+from docich.hanjuku_font import TextLine, UNKNOWN
 from docich.hanjuku_screen import Screen, Battle
 from docich.hanjuku.state.regions import plan as _plan_region
 
@@ -38,6 +38,19 @@ def test_measured_inventory_accepts_five_event_cards():
     screen.kind = 'card_select'
     assert policy._measured_card_select(screen)['rows'] == [{'y':55,'card':RARE,'stock':5}]
     assert RARE in policy.CARD_NAMES and RARE in adjust.CARD_NAMES
+
+
+def test_measured_inventory_accepts_unknown_in_static_footer():
+    def line(y, x, text):
+        return TextLine(y, tuple((x + i*8, ch) for i, ch in enumerate(text)))
+    screen = Screen(lines=[line(31,136,'きりふだセレクト'),line(31,208,'あと3こ'),
+                           line(55,160,RARE),line(55,232,'5'),
+                           line(127,136,'バトルよ' + UNKNOWN + 'のきりふだです')],
+                    hand=(138,49,156,62), text='')
+    screen.kind = 'card_select'
+    inventory = policy._measured_card_select(screen)
+    assert inventory is not None
+    assert inventory['rows'] == [{'y':55,'card':RARE,'stock':5}]
 
 
 @pytest.mark.parametrize('month', ['1-10', None])

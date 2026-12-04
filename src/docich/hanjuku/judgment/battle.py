@@ -816,6 +816,27 @@ def _card_control_chain_pending(cur):
     return any(card in CARD_CONTROL_SETUP for card in pending)
 
 
+def _ally_burst_danger(cur, hp):
+    """Persistent latch for a burst drop that already met the danger rule.
+
+    Only the latest drop can arm the latch.  The battle maximum preserves it
+    across same-HP re-reads while a menu opens, but must not arm it later for
+    a small hit in a battle that was not dangerous when the burst landed.
+    """
+    if not isinstance(cur, dict) or type(hp) is not int:
+        return False
+    last = cur.get('last_ally_hp_drop')
+    if type(last) is int and last >= 6 and hp <= last * 2:
+        cur['ally_burst_danger_observed'] = True
+    if cur.get('ally_burst_danger_observed') is not True:
+        return False
+    maximum = cur.get('max_ally_hp_drop')
+    if type(maximum) is int and maximum > 0 and hp > maximum * 2:
+        cur.pop('ally_burst_danger_observed', None)
+        return False
+    return True
+
+
 def _ordinary_general_losing_battle(cur):
     """通常将軍戦で、敗北へ向かう局面として救済判定が開く状態か。"""
     if not isinstance(cur, dict):
@@ -835,6 +856,12 @@ def _ordinary_general_losing_battle(cur):
             or hp * 10 <= enemy_hp * BEHIND_EGG_RATIO_TENTHS):
         return True
     if type(start) is int and start > 0 and hp < enemy_hp and hp * 5 <= start * 2:
+        return True
+    # survival を開いた致命的ペースのバースト被弾では、静的条件の「敗色」へ
+    # 落ちるまで切り札を温存すると次の被弾で間に合わない。消耗開戦や開幕劣勢は
+    # メニュー確認の対象だが、敵が既に低HPの有利側まで札使用へ緩めない。
+    if (_ally_burst_danger(cur, hp)
+            and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
         return True
     return _combat_behind(cur)
 
@@ -1876,8 +1903,7 @@ def _survival_needed(cur):
     # before the static ratios/HP floor are reached (owner 2026-11-30: 卵や
     # 切り札を使わずに押し切られて負ける).  One-hit-lethal and hp1 resource
     # holds keep their no-waste protection.
-    drop = cur.get('last_ally_hp_drop')
-    if (type(drop) is int and drop >= 6 and hp <= drop * 2
+    if (_ally_burst_danger(cur, hp)
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
         cur['survival_needed_observed'] = True
         return True
@@ -3191,10 +3217,8 @@ def _command_open_wait(mem, cur, screen_kind=None):
         return None
     pending['waits'] = pending.get('waits', 0) + 1
     limit = COMMAND_OPEN_BATTLE_WAITS if screen_kind == 'battle' else COMMAND_OPEN_WAITS
-    drop = cur.get('last_ally_hp_drop')
     if (_critical_survival_needed(cur)
-            or (type(drop) is int and type(hp_now) is int
-                and drop >= 6 and hp_now <= drop * 2)):
+            or (type(hp_now) is int and _ally_burst_danger(cur, hp_now))):
         limit = 1
     if pending['waits'] > limit:
         cur.pop('command_open_pending', None)

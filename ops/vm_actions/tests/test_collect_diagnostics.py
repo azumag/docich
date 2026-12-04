@@ -167,6 +167,26 @@ def test_rotation_excluded_map_collapses_non_string_reasons():
         assert module._rotation_excluded_projection({"yosou-oh": reason}) == {"yosou-oh": "unknown"}
 
 
+def test_pause_owner_record_marks_an_operator_pause(tmp_path):
+    module = load_collector()
+    (tmp_path / "radio_worker.paused").write_text("")
+    (tmp_path / "radio_worker.paused.owner.json").write_text(json.dumps({"owner": "operator"}))
+    assert module._pause_owner(tmp_path, "radio_worker", 1000) == "operator_owned"
+
+
+def test_pause_owner_without_an_owner_record_stays_unknown(tmp_path):
+    module = load_collector()
+    (tmp_path / "radio_worker.paused").write_text("")
+    assert module._pause_owner(tmp_path, "radio_worker", 1000) == "unknown"
+
+
+def test_pause_owner_with_a_malformed_owner_record_stays_unknown(tmp_path):
+    module = load_collector()
+    (tmp_path / "radio_worker.paused").write_text("")
+    (tmp_path / "radio_worker.paused.owner.json").write_text("{not json")
+    assert module._pause_owner(tmp_path, "radio_worker", 1000) == "unknown"
+
+
 def test_rotation_excluded_map_is_absent_and_bounded(tmp_path):
     module = load_collector()
     (tmp_path / "corner_rotation.json").write_text(json.dumps({"status": "waiting"}))
