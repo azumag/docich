@@ -51,6 +51,19 @@ def test_general_rescue_and_retreat_keep_short_feedback_across_opening_frames(fl
     assert entry.observation_interval_ms(state) == 1500
 
 
+@pytest.mark.parametrize('kind', ['unknown', 'text'])
+def test_unreadable_established_melee_keeps_short_feedback(kind):
+    state = melee_state()
+    state['screen_kind'] = kind
+    state['policy']['battle'].update({
+        'ally': 'ミルフィーユ', 'enemy': 'ミモザ',
+        'survival': {'opens': 1, 'pending_opens': 0, 'menu_ticks': 0, 'exhausted': True},
+    })
+    assert entry.observation_interval_ms(state) == 250
+    state['policy']['battle']['ally_hp'] = 0
+    assert entry.observation_interval_ms(state) == 1500
+
+
 @pytest.mark.parametrize('flow', [
     {'survival': {'pending_opens': 3, 'menu_ticks': 12, 'exhausted': True}},
     {'hero_retreat': {'opens': 3, 'exhausted': True}},
