@@ -1177,9 +1177,10 @@ def _measured_card_select(screen, frame=None):
     # The description line is a static label, not data: an OCR dropout of one
     # glyph ('バトルよ' + 'のきりふだです' with う missing) rejected the whole
     # panel and cost the sortie (g1163 2026-11-10 07:4x: 15 holds an hour).
+    # 静的ラベルなので UNKNOWN 混入も欠落と同じ扱いにする（#6181）。
     note = cells(127, 136)
     note_text = ''.join(ch for _, ch in note)
-    if not note_text.startswith('バトル') or len(note_text) < 10 or UNKNOWN in note_text:
+    if not note_text.startswith('バトル') or len(note_text) < 10:
         return None
     rows = []
     empty_tail = False
