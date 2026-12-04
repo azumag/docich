@@ -92,12 +92,14 @@ def _month_dialog_unread(screen: Screen) -> bool:
               if sum(1 for line in rows.values()
                      if any(cx == x and ch == UNKNOWN for cx, ch in line.cells)) >= 2}
     for y, line in rows.items():
-        unknown = [x for x, ch in line.cells if ch == UNKNOWN and x not in border]
+        cells = [(x, ch) for x, ch in line.cells if x not in border
+                 and not (y == 207 and x in (120, 128) and ch == UNKNOWN)]
+        unknown = [x for x, ch in cells if ch == UNKNOWN]
         if not unknown:
             continue
         below = rows.get(y + 8)
         known_below = {x for x, ch in (below.cells if below else ()) if ch != UNKNOWN}
-        if len(unknown) < len(line.cells) or not set(unknown) <= known_below:
+        if len(unknown) < len(cells) or not set(unknown) <= known_below:
             return True
     return False
 

@@ -120,6 +120,29 @@ def test_a_fully_unread_row_that_is_not_voicing_marks_blocks_the_advance():
     assert all(m != [policy.pad('a')] for m in stuck(mem, screen))
 
 
+def test_voicing_marks_on_a_second_dialogue_line_do_not_block_the_advance():
+    c = Canvas()
+    c.text(48, 15, '26ねん 1のつき 8053G')
+    for label, (x, y) in MONTH_GRID.items():
+        c.text(x, y, label)
+    for x in (0, 248):
+        for y in range(167, 215):
+            c.put(x, y, (255, 255, 255))
+    c.text(24, 183, 'それでは こうこくを うたせていただきます。')
+    c.text(24, 199, 'すぐに きぼうしゃが あつまりますよ!')
+    c.tile(120, 207, 0x0123456789ABCDEF)
+    c.tile(128, 207, 0x0123456789ABCDEF)
+    screen = parse(c.frame())
+    assert screen.kind == 'month_menu' and screen.hand is None
+    mem = {'month': '1-1', '_records': []}
+    assert policy._month_menu_move(screen, mem, 'も〜おしまい!') == [policy.pad('a')]
+    assert any(r['decision'] == 'month_text_advance' for r in mem['_records'])
+    from docich.hanjuku_bot import decide
+    actions, state = decide(c.frame(), {'policy': {'month': '1-1', 'chapter': 8}, 'phase': 'month_menu'})
+    assert actions == [policy.pad('a')]
+    assert any(r['decision'] == 'month_text_advance' for r in state['_records'])
+
+
 def test_ignored_navigation_is_retried_after_a_short_hold_not_150_s():
     # 2026-10-11 1-11 / 2-1: moves and the cancel B were ignored right after
     # the month menu appeared; the hold lasted until the 150 s bot fallback.
