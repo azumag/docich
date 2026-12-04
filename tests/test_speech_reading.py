@@ -162,11 +162,27 @@ class TestHomophonePhrases(unittest.TestCase):
         self.assertEqual(norm("空を見上げる。"), "そらを見上げる。")
         self.assertEqual(norm("夜空を見上げる。"), "夜空を見上げる。")
 
+    def test_kara_ni_suru_conjugations_are_not_sora(self):
+        # docich#6129: からにする passive/potential/imperative forms.
+        self.assertEqual(norm("城が空にされた。"), "城が空にされた。")
+        self.assertEqual(norm("空にできる。"), "空にできる。")
+        self.assertEqual(norm("空にせよ。"), "空にせよ。")
+        self.assertEqual(norm("空にする。"), "空にする。")
+        self.assertEqual(norm("空に浮かぶ。"), "そらに浮かぶ。")
+
     def test_o_tonage_nai_is_not_dai_ninki(self):
         # docich#6103: 大人気ない/なく is おとなげない.
         self.assertEqual(norm("大人気ない。"), "大人気ない。")
         self.assertEqual(norm("大人気なく。"), "大人気なく。")
         self.assertEqual(norm("大人気の店。"), "だいにんきの店。")
+
+    def test_o_tonage_nai_conjugations_are_not_dai_ninki(self):
+        # docich#6129: past/conditional/probability forms of おとなげない.
+        self.assertEqual(norm("大人気なかった。"), "大人気なかった。")
+        self.assertEqual(norm("大人気なければ。"), "大人気なければ。")
+        self.assertEqual(norm("大人気なかろう。"), "大人気なかろう。")
+        self.assertEqual(norm("大人気の店。"), "だいにんきの店。")
+        self.assertEqual(norm("大人気だ。"), "だいにんきだ。")
 
     def test_shitate_and_shimote_are_not_heta(self):
         # docich#6103: したて/しもて readings keep their kanji.
@@ -175,6 +191,19 @@ class TestHomophonePhrases(unittest.TestCase):
         self.assertEqual(norm("下手投げ。"), "下手投げ。")
         self.assertEqual(norm("川の下手。"), "川の下手。")
         self.assertEqual(norm("下手くそ。"), "へたくそ。")
+
+    def test_no_shimote_noun_wa_not_heta(self):
+        # docich#6129: 場所名詞「しもて」の だ/で must not become へた.
+        self.assertEqual(norm("川の下手で釣る。"), "川の下手で釣る。")
+        self.assertEqual(norm("舞台の下手です。"), "舞台の下手です。")
+        self.assertEqual(norm("舞台の下手だ。"), "舞台の下手だ。")
+
+    def test_shitate_compounds_are_not_heta(self):
+        # docich#6129: げてもの/したて〜/しもて〜 readings keep kanji.
+        self.assertEqual(norm("下手物を作る。"), "下手物を作る。")
+        self.assertEqual(norm("下手出し投げ。"), "下手出し投げ。")
+        self.assertEqual(norm("下手ひねり。"), "下手ひねり。")
+        self.assertEqual(norm("下手寄りの配置。"), "下手寄りの配置。")
     def test_soba_kawase(self):
         self.assertEqual(norm("為替と相場。"), "かわせとそうば。")
 

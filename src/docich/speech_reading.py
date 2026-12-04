@@ -168,19 +168,27 @@ HOMOPHONE_PHRASES: tuple[tuple[str, str], ...] = (
 _REGEX_RULES: tuple[tuple["re.Pattern[str]", str], ...] = (
     # docich#6103: 大人気 is だいにんき, but 大人気ない/なく/なさ is
     # おとなげない — a plain replace would corrupt those.
-    (re.compile(r"大人気(?!な[いく]|なさ)"), "だいにんき"),
+    # docich#6129: the same おとなげない conjugations must also be excluded
+    # for the past/conditional/probability stems (なかった/なければ/なかろう).
+    (re.compile(r"大人気(?!な(?:[いく]|かっ|けれ|かろ|さ))"), "だいにんき"),
     # docich#6103: 下手 is へた only in confident adjectival shapes.
     # 下手人 (げにん) / 下手に出る・下手に回る (したて) / 下手投げ (したて) /
     # 下手側・下手から (しもて) all keep their own reading.
-    (re.compile(r"(?<!の)下手(?!人|に出|に回|投げ|から|側|打)"), "へた"),
+    # docich#6129: 下手物 (げてもの) / 下手出し投げ・下手ひねり (したて〜) /
+    # 下手寄り (しもて〜) are added to the exclusion list.
+    (re.compile(r"(?<!の)下手(?!人|に出|に回|投げ|から|側|打|物|出し|ひねり|寄)"), "へた"),
     # の下手 is しもて (川の下手) unless it is the adjective (料理の下手な人).
-    (re.compile(r"(?<=の)下手(な|くそ|すぎ|だ|で)"), r"へた\1"),
+    # docich#6129: の下手だ/で is the place noun (舞台の下手だ/で釣る), so the
+    # confident adjectival endings are limited to な/くそ/すぎ.
+    (re.compile(r"(?<=の)下手(な|くそ|すぎ)"), r"へた\1"),
     # Standalone 空 + particle reads そら — but only when 空 is not the tail
     # of a kanji compound (夜空/上空/大空/青空/星空/晴空/真空 would corrupt).
     # docich#6103: 空になる/空にする/空を切る are から/くう, never そら.
+    # docich#6129: からにする passive/potential/imperative (空にされた/
+    # 空にできる/空にせよ) are also excluded via さ/でき/せ.
     (re.compile(r"(?<![一-龯々])空を(?!切)"), "そらを"),
     (re.compile(r"(?<![一-龯々])空が(?!ら)"), "そらが"),
-    (re.compile(r"(?<![一-龯々])空に(?!な|し|す)"), "そらに"),
+    (re.compile(r"(?<![一-龯々])空に(?!な|し|す|さ|せ|でき)"), "そらに"),
 )
 
 # [数詞]+円札 not covered by the fixed dictionary (四千円札, 二万円札, ...).
