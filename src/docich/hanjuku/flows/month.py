@@ -383,7 +383,7 @@ def _month_menu_move(screen: Screen, mem, label: str):
                 'tick': int(mem.get('tick') or 0)}
     mem.pop('month_blind_opened', None)
     move = guarded_menu_to(screen, mem, label, key='month_nav')
-    if move == []:
+    if move == [] or (move is None and screen.hand is None):
         return _month_text_advance(screen, mem, label) or move
     return move
 
