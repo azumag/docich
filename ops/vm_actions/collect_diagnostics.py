@@ -2933,8 +2933,14 @@ def _browser_owner_label(argv):
     if ("shared_overlay.mjs" in joined
             or "start_shared_overlay_service.sh" in joined
             or "soren-shared-overlay" in joined
+            or "docich-shared-overlay" in joined
             or "shared_overlay" in normalized
-            or "soren_shared_overlay" in normalized):
+            or "soren_shared_overlay" in normalized
+            or "docich_shared_overlay" in normalized):
+        # One owner role covers both migration units (ADR 0006 stage 3):
+        # soren-shared-overlay.service and docich-shared-overlay.service are
+        # the same shared overlay, so diagnostics and the memory alert keep
+        # working unchanged after the owner flag flips.
         return "soren-shared-overlay"
     if ("soviet_local" in joined
             or "soviet_local" in normalized
@@ -8514,6 +8520,12 @@ def _project_corner_state(data):
             "hanjuku-chart-v1701-dying-egg-priority",
             "hanjuku-chart-v1707-general-list-press-ceiling",
             "hanjuku-chart-v1708-unreadable-block-order-hold",
+            "hanjuku-chart-v1709-month-menu-unowned-exit",
+            "hanjuku-chart-v1710-card-unreadable-hold",
+            "hanjuku-chart-v1711-card-unreadable-depart-record",
+            "hanjuku-chart-v1712-unowned-exit-outranks-house",
+            "hanjuku-chart-v1713-month-dialog-voicing-advance",
+            "hanjuku-chart-v1714-unowned-escape-blink-pair",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
@@ -17320,6 +17332,15 @@ _SECTION_BYTES_TOP_N = 5
 # _compact_hanjuku_headroom (orders/retries/sorties 4, recent_decisions 2)
 # were lowered so the trim pass engages before the hard-ceiling band and a
 # hot run lands near 60% instead of ~81%.
+# docich#5754: auxiliary evidence that may be stubbed while the envelope is in
+# the headroom band. These sections are profile/title/attribution summaries;
+# the incidents they describe are also in logs and in the sections kept whole.
+HEADROOM_AUX_SECTIONS = (
+    "soren91_drop_profile",
+    "stream_title_attempts",
+    "opencode_session_attribution",
+    "opencode_retention",
+)
 HEADROOM_COMPACT_BYTES = 43 * 1024
 HEADROOM_HOST_SAMPLES = 3
 SYS_TMP_EXTENSION_KEEP = 4
@@ -17497,6 +17518,24 @@ def _headroom_compact_budget(payload, text, *, trim_arrays=True):
     corners = payload.get("corners")
     if isinstance(corners, dict):
         payload["corners"] = _compact_corners_headroom(corners)
+    # docich#5754: only after the fixed sections are compacted, and only
+    # while the envelope is still in the band, stub the auxiliary
+    # evidence. The key stays present so readers see why.
+    # docich#5754: only inside the headroom band. Above the hard ceiling the
+    # dedicated cascade decides what to drop (and it preserves retro_scores),
+    # so stubbing auxiliary sections there would change that contract.
+    if HEADROOM_COMPACT_BYTES < compact_size() <= HARD_JSON_BYTES:
+        # A tiny auxiliary section is not worth stubbing: the hard-ceiling
+        # cascade already accounts for it, and changing which section it may
+        # drop would alter that contract (docich#5754 regression).
+        for key in HEADROOM_AUX_SECTIONS:
+            value = payload.get(key)
+            if value is None:
+                continue
+            if len(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                               separators=(",", ":"))) < 1024:
+                continue
+            payload[key] = {"status": "output_omitted", "reason": "headroom_compact"}
     if trim_arrays and compact_size() <= HARD_JSON_BYTES:
         host = payload.get("host_metrics")
         if isinstance(host, dict):

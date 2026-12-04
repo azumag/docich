@@ -246,16 +246,20 @@ class RefusalTests(ReleaseFixture):
     def test_without_a_soren_candidate_refuses(self):
         self.write_receipt()
         self.write_canonical(candidate=None, retiring=[])
-        self.assert_refused("no_soren_candidate")
+        # docich#6125: with no seat at all the failed-switch proof runs, and a
+        # succeeded receipt in a still-failed phase proves no ownership.
+        self.assert_refused("receipt_not_owner")
 
-    def test_a_non_soren_retiring_seat_does_not_prove_a_candidate(self):
+    def test_a_non_soren_retiring_seat_still_refuses(self):
         self.write_receipt()
         self.write_canonical(
             candidate=None,
             retiring=[runtime(game="moon-buggy", adapter="retro", generation=4)],
             next_generation=5,
         )
-        self.assert_refused("no_soren_candidate")
+        # docich#6125: any remaining seat - even a non-Soren one - means a
+        # runtime may still be live, so the failed-switch proof refuses.
+        self.assert_refused("game_still_active")
 
     def test_a_live_broker_request_refuses(self):
         # The proven recovery archives the broker records before releasing, so
@@ -445,6 +449,190 @@ class RealCoordinatorIntegrationTests(unittest.TestCase):
             self.assertEqual(released["released"], "soren_loop_pause")
             self.assertFalse(marker.exists())
 
+
+class FailedSwitchReleaseTests(ReleaseFixture):
+    """docich#6112/#6125: a rolled-back switch leaves a park with no candidate.
+
+    The real #6112 receipts are a *failed* ``nethack -> sorengame`` restore
+    (``to_game == "sorengame"``) and the earlier *succeeded*
+    ``sorengame -> nethack`` departure that actually parked the loop.  The
+    failed path must accept both once canonical settles to ``idle``.
+    """
+
+    def write_failed_receipt(self, error_code="rollback_failed",
+                             from_game="nethack", to_game="sorengame",
+                             result_request_id=None, **overrides):
+        receipt = {
+            "request_id": REQUEST_ID,
+            "operation": "switch",
+            "target": to_game,
+            "payload_hash": "a" * 64,
+            "generation": GENERATION,
+            "runtime_id": f"g{GENERATION}-abcdef",
+            "runtime_dir": str(runtime_directory(self.state_dir, f"g{GENERATION}-abcdef")),
+            "game_window": runtime_names(GENERATION).game_window,
+            "agent_window": runtime_names(GENERATION).agent_window,
+            "adapter_session": runtime_names(GENERATION).adapter_session,
+            "status": "failed",
+            "result": {
+                "status": "failed",
+                "request_id": result_request_id or REQUEST_ID,
+                "operation": "switch",
+                "from_game": from_game,
+                "to_game": to_game,
+                "generation": GENERATION,
+                "error_code": error_code,
+                "detail": "previous runtimeの復旧に失敗しました",
+            },
+            "created_at": "2026-10-11T00:00:00Z",
+        }
+        receipt.update(overrides)
+        return self.store.receipts.save(receipt)
+
+    def test_releases_when_the_failed_restore_settled_to_idle(self):
+        # The real #6112 shape: the failed nethack -> sorengame restore owns
+        # (or shares) the park proof and canonical holds no seat at all.
+        self.write_canonical(phase="idle", candidate=None)
+        self.write_failed_receipt()
+
+        before = self.snapshot()
+        result = self.release()
+
+        self.assertEqual(result["status"], "completed")
+        self.assertFalse(self.marker.exists())
+        removed = set(before) - set(self.snapshot())
+        self.assertEqual(removed, {str(self.marker.relative_to(self.root))})
+
+    def test_releases_a_failed_sorengame_departure_receipt(self):
+        # The other real shape: a failed sorengame -> <other> switch whose
+        # rollback also died, leaving from_game == "sorengame".
+        self.write_canonical(phase="idle", candidate=None)
+        self.write_failed_receipt(from_game="sorengame", to_game="nethack")
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "completed")
+        self.assertFalse(self.marker.exists())
+
+    def test_releases_the_succeeded_sorengame_departure_after_idle(self):
+        # #6112 case 1: the park belongs to the *succeeded* sorengame ->
+        # nethack switch; the later failed restore has settled to idle, so no
+        # Soren candidate remains to feed the consumed-switch proof.
+        self.write_canonical(phase="idle", candidate=None)
+        receipt = self.write_receipt()
+        receipt["result"]["to_game"] = "nethack"
+        receipt["target"] = "nethack"
+        self.store.receipts.save(receipt)
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "completed")
+        self.assertFalse(self.marker.exists())
+
+    def test_a_succeeded_receipt_does_not_release_while_failed_phase_remains(self):
+        # The succeeded-departure proof only holds once the failed restore
+        # settled; a still-failed canonical keeps the park.
+        self.write_canonical(phase="failed", candidate=None)
+        self.write_receipt()
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["reason"], "receipt_not_owner")
+        self.assertTrue(self.marker.exists())
+
+    def test_a_failed_receipt_for_unrelated_games_refuses(self):
+        # Neither endpoint names sorengame, so the dead request cannot have
+        # parked the loop pause.
+        self.write_canonical(phase="idle", candidate=None)
+        self.write_failed_receipt(from_game="moon-buggy", to_game="robots")
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["reason"], "receipt_not_owner")
+        self.assertTrue(self.marker.exists())
+
+    def test_a_failed_receipt_for_another_request_refuses(self):
+        self.write_canonical(phase="idle", candidate=None)
+        self.write_failed_receipt(result_request_id=OTHER_REQUEST)
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["reason"], "receipt_not_owner")
+        self.assertTrue(self.marker.exists())
+
+    def test_a_live_broker_handover_refuses_the_failed_path(self):
+        self.write_canonical(phase="idle", candidate=None)
+        self.write_failed_receipt()
+        (self.soren / "tmp" / "state" / "game_lifecycle" / "request.json").write_text(
+            json.dumps({"request_id": OTHER_REQUEST, "status": "stopping"})
+        )
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["reason"], "handover_in_flight")
+        self.assertTrue(self.marker.exists())
+
+    def test_a_live_seat_still_refuses(self):
+        self.write_canonical(phase="failed", candidate=None,
+                             active=runtime(generation=GENERATION + 1),
+                             next_generation=GENERATION + 2)
+        self.write_failed_receipt()
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["reason"], "game_still_active")
+        self.assertTrue(self.marker.exists())
+
+    def test_pending_retiring_runtime_still_refuses(self):
+        self.write_canonical(phase="failed", candidate=None, retiring=[runtime()])
+        self.write_failed_receipt()
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["reason"], "game_still_active")
+        self.assertTrue(self.marker.exists())
+
+    def test_a_previous_soren_seat_still_refuses(self):
+        # #6112 case 3: right after the rollback_failed the unrestorable
+        # sorengame previous is still seated, so nothing may be released.
+        self.write_canonical(phase="failed", candidate=None,
+                             previous=runtime(generation=GENERATION - 1))
+        self.write_failed_receipt()
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["reason"], "game_still_active")
+        self.assertTrue(self.marker.exists())
+
+    def test_the_live_canonical_request_cannot_release_its_own_park(self):
+        # A stable phase cannot hold request_id (validate_state), so the live
+        # canonical request only exists in a failure phase that kept it.
+        self.write_canonical(phase="failed", candidate=None,
+                             operation="switch", request_id=REQUEST_ID)
+        self.write_failed_receipt()
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["reason"], "receipt_not_owner")
+        self.assertTrue(self.marker.exists())
+
+    def test_an_unknown_error_code_is_not_released(self):
+        self.write_canonical(phase="idle", candidate=None)
+        self.write_failed_receipt(error_code="invalid_game")
+
+        result = self.release()
+
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["reason"], "receipt_not_owner")
+        self.assertTrue(self.marker.exists())
 
 if __name__ == "__main__":
     unittest.main()

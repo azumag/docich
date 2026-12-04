@@ -17,6 +17,7 @@ corner or the game switch.
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 from .communist_law_simulator import (
@@ -26,13 +27,16 @@ from .communist_law_simulator import (
     progress_frames,
     status_text,
 )
+from .lawsim_story import frame_story
 from .lawsim_view import PAGE_SECONDS as FRAME_INTERVAL_SECONDS
-from .overlay_queue import OVERLAY_BODY_LIMIT, append_event
-from .trading.soren_output import enqueue_audio_text
+from .overlay_queue import OVERLAY_BODY_LIMIT, OVERLAY_TITLE_LIMIT, append_event
+from .trading.soren_output import enqueue_audio_text, resolve_soren_root
 
 TITLE = "共産主義法律シミュレーター"
 CONTEXT = "lawsim:session"
 MAX_SPEECH = 280
+#: Soren rejects a fence lifetime above 120 seconds (same bound as trpg).
+FENCE_LIFETIME_S = 120
 
 
 def _delta_bits(deltas):
@@ -68,59 +72,7 @@ def _session_text(data, *, frame_index=None):
         frame = frames[frame_index]
         if not isinstance(frame, dict):
             return ""
-        kind = frame.get("kind")
-        if kind == "start":
-            bits = [f"{title}。"]
-            if republic:
-                bits.append(f"{republic}。")
-            text = frame.get("text") or frame.get("heading") or ""
-            if text:
-                bits.append(str(text))
-            return " ".join(" ".join(bits).split())
-        if kind == "end":
-            return " ".join(str(final_status or frame.get("text") or "").split())
-        turn = None
-        frame_index_value = frame.get("index")
-        if (type(frame_index_value) is int and not isinstance(frame_index_value, bool)):
-            idx = frame_index_value - 1
-            if 0 <= idx < len(turns) and isinstance(turns[idx], dict):
-                turn = turns[idx]
-        if turn is None:
-            pos = frame_index - 1
-            if 0 <= pos < len(turns) and isinstance(turns[pos], dict):
-                turn = turns[pos]
-        if not isinstance(turn, dict):
-            return ""
-        name = turn.get("lawName") or turn.get("heading")
-        delta_bits = _delta_bits(turn.get("deltas"))
-        plan_gain = turn.get("planGain")
-        if isinstance(plan_gain, int) and not isinstance(plan_gain, bool) and plan_gain:
-            delta_bits.append(f"計画前倒し{plan_gain:+d}")
-        events = turn.get("events")
-        event_bits = []
-        if isinstance(events, list):
-            for ev in events:
-                text = ev.get("text") if isinstance(ev, dict) else str(ev)
-                if text:
-                    event_bits.append(f"警告: {text}。")
-        parts = []
-        if name:
-            parts.append(f"第{turn.get('turn', frame_index)}回会議。「{name}」を可決。")
-        summary = turn.get("summary")
-        if isinstance(summary, str) and summary.strip():
-            parts.append(f"{summary.strip()}。")
-        if delta_bits:
-            parts.append("効果は、" + "、".join(delta_bits) + "。")
-        if event_bits:
-            parts.append(" ".join(event_bits))
-        metrics = turn.get("metricsAfter")
-        if isinstance(metrics, dict):
-            current = "、".join(
-                f"{METRIC_LABELS.get(key, key)}{metrics.get(key)}"
-                for key in metrics
-            )
-            parts.append(f"現在の指標: {current}。")
-        return " ".join(" ".join(parts).split())
+        return frame_story(data, frame_index)
     parts = [f"{title}。{republic}。" if republic else f"{title}。"]
     if frames and isinstance(frames[0], dict):
         parts.append(str(frames[0].get("text") or frames[0].get("heading") or ""))
@@ -158,16 +110,22 @@ def frame_narration_text(data, frame_index, *, limit=MAX_SPEECH):
     return narration_text(data, limit=limit, frame_index=frame_index)
 
 
-def speech(g, text, *, context=CONTEXT, speaker=None, audio_enabled=True):
+def speech(g, text, *, context=CONTEXT, speaker=None, audio_enabled=True,
+           request_id=None, runtime_fence=None):
     if not audio_enabled or not text:
         return "skipped"
+    dedup_scope = CONTEXT if not request_id else f"lawsim:{request_id}"
+    kwargs = {}
+    if runtime_fence is not None:
+        kwargs["runtime_fence"] = runtime_fence
     try:
         enqueue_audio_text(
             g,
             text,
             context=context,
             speaker=speaker or "",
-            dedup_scope=CONTEXT,
+            dedup_scope=dedup_scope,
+            **kwargs,
         )
         return "sent"
     except Exception:
@@ -175,24 +133,35 @@ def speech(g, text, *, context=CONTEXT, speaker=None, audio_enabled=True):
 
 
 def announce(g, payload, *, request_id=None, audio_enabled=False, overlay=None,
-            frame_index=None, **kwargs):
+            frame_index=None, runtime_fence=None, **kwargs):
     result = {"overlay": "skipped", "speech": "skipped", "frame_index": frame_index}
     text = narration_text(payload, frame_index=frame_index)
     if overlay is not None:
         try:
-            append_event(g, title=TITLE, body=text[:OVERLAY_BODY_LIMIT],
-                        category="prediction", source_id=request_id)
+            event = {
+                "ts": int(time.time()),
+                "category": "game",
+                "level": "info",
+                "title": TITLE[:OVERLAY_TITLE_LIMIT],
+                "body": text[:OVERLAY_BODY_LIMIT],
+            }
+            if isinstance(request_id, str) and request_id:
+                event["source_id"] = f"lawsim:{request_id}"
+            overlay(resolve_soren_root(g), event)
             result["overlay"] = "sent"
         except Exception:
             result["overlay"] = "failed"
     if audio_enabled and text:
-        result["speech"] = speech(g, text, context=CONTEXT, audio_enabled=True)
+        result["speech"] = speech(g, text, context=CONTEXT, audio_enabled=True,
+                                  request_id=request_id,
+                                  runtime_fence=runtime_fence)
     return result
 
 
-def announcement(g, *, audio_enabled=False, frame_index=None, **kwargs):
+def announcement(g, *, request_id=None, audio_enabled=False, frame_index=None, **kwargs):
     try:
-        from .lawsim_corner import STATE_FILENAME, RUNTIME_IDENTITY_KEY
+        from .lawsim_corner import (
+            STATE_FILENAME, RUNTIME_IDENTITY_KEY, RUNTIME_IDENTITY_KEYS)
         from .naming import runtime_directory
         state = json.loads(
             (Path(g.state_dir) / STATE_FILENAME).read_text(encoding="utf-8")
@@ -202,6 +171,15 @@ def announcement(g, *, audio_enabled=False, frame_index=None, **kwargs):
         if not isinstance(runtime_id, str) or not runtime_id:
             return {"overlay": "skipped", "speech": "skipped",
                     "frame_index": frame_index, "frame_count": 0}
+        request_id = request_id or state.get("rotation_request_id")
+        if not isinstance(request_id, str):
+            request_id = None
+        fence = None
+        if isinstance(identity, dict):
+            fence = {key: identity.get(key) for key in RUNTIME_IDENTITY_KEYS}
+            fence["expires_at"] = time.time() + FENCE_LIFETIME_S
+        kwargs.setdefault("runtime_fence", fence)
+        kwargs.setdefault("overlay", append_event)
         for name in ("lawsim_session.json", "session.json"):
             path = runtime_directory(Path(g.state_dir), runtime_id) / name
             if path.exists():
@@ -212,11 +190,15 @@ def announcement(g, *, audio_enabled=False, frame_index=None, **kwargs):
                 try:
                     overlay = render_overlay(session_data)
                     frames = progress_frames(session_data)
+                    from .lawsim_view import RULES_TEXT
                     payload = {
                         "title": overlay["title"],
                         "republic": overlay["republic"],
                         "finalStatus": overlay["finalStatus"],
                         "finalStatusText": status_text(overlay["finalStatus"]),
+                        "initialMetrics": overlay["initialMetrics"],
+                        "finalMetrics": overlay["finalMetrics"],
+                        "rules": dict(RULES_TEXT),
                         "frames": [
                             {
                                 "index": f.get("index"),
@@ -239,7 +221,7 @@ def announcement(g, *, audio_enabled=False, frame_index=None, **kwargs):
                     payload = stored.get("payload", stored) if isinstance(stored, dict) else stored
                 frame_count = len(payload.get("frames", [])) if isinstance(payload, dict) else 0
                 result = announce(
-                    g, payload, request_id=state.get("rotation_request_id"),
+                    g, payload, request_id=request_id,
                     audio_enabled=audio_enabled, frame_index=frame_index, **kwargs,
                 )
                 if isinstance(result, dict):

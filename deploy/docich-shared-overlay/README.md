@@ -42,12 +42,22 @@ bash -n bin/docich-shared-overlay-run
 python3 -m pytest tests/test_docich_shared_overlay_ownership.py -q
 node --test tests/test_docich_shared_overlay.mjs
 systemd-analyze verify deploy/docich-shared-overlay/docich-shared-overlay.service
+bin/docich-shared-overlay-install --status      # read-only snapshot
 ```
+
+`bin/docich-shared-overlay-install` mirrors `bin/docich-stream-install`:
+`--status` reports the unit placement/hash, `is-enabled`/`is-active`, the
+runner's executability, the `DOCICH_SHARED_OVERLAY_OWNER` enum (never other
+`.env` values), the legacy unit's state, the `:99` X11 socket and
+`127.0.0.1:8092/healthz` reachability. `--install --confirm-unit-placement`
+copies the unit to `/etc/systemd/system` (root:root 0644) and runs
+`daemon-reload` only — it never enables, starts, restarts, stops or disables
+anything, and refuses to overwrite a different installed unit.
 
 ## Cutover (owner operation, not part of this PR)
 
-1. Stage the unit: copy `deploy/docich-shared-overlay/docich-shared-overlay.service`
-   to `/etc/systemd/system/` and `daemon-reload` (do **not** enable/start yet).
+1. Stage the unit: `bin/docich-shared-overlay-install --install --confirm-unit-placement`
+   (places the unit and `daemon-reload`; do **not** enable/start yet).
 2. Set `DOCICH_SHARED_OVERLAY_OWNER=docich` in `/home/ubuntu/soren/.env`.
 3. `systemctl stop soren-shared-overlay.service && systemctl start docich-shared-overlay.service`
    (expect the documented 5〜15 s gap with rails/sidebar missing).

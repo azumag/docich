@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
 
 from . import speech_reading
+from . import speech_sudachi
 from .onair_text import normalize_literal_escapes
 
 
@@ -68,6 +69,10 @@ class SpeechConfig:
     # dictionary wins on duplicate keys).  Used to keep the soviet_now
     # submodule dictionary active alongside the repo-local one.
     word_replace_fallback_file: Path | None = None
+    # When True, compare audio_query ``kana`` against Sudachi readings and
+    # re-query once with only the misread kanji rewritten to hiragana.
+    # Fail-open: no sudachipy / no kana / any error keeps the first query.
+    sudachi_fix: bool = True
     # SAY_CONTEXT_LABEL propagated by say_enqueue.sh / voicevox_tts.sh;
     # feeds speech_reading.normalize_for_speech context defaults (e.g. the
     # standalone 札 -> ふだ/さつ decision for card vs market content).
@@ -170,6 +175,7 @@ class SpeechConfig:
             ny_pause_len=_float("VOICEVOX_NY_PAUSE_LEN", DEFAULT_NY_PAUSE_LEN),
             word_replace_file=replace_file,
             word_replace_fallback_file=replace_fallback_file,
+            sudachi_fix=env.get("VOICEVOX_SUDACHI_FIX", "1") != "0",
             context_label=(env.get("SAY_CONTEXT_LABEL", "") or "").strip(),
             probe_timeout=max(0.2, _float("VOICEVOX_PROBE_TIMEOUT", DEFAULT_PROBE_TIMEOUT)),
             backoff_base_sec=max(1.0, _float("VOICEVOX_BACKOFF_BASE_SEC", DEFAULT_BACKOFF_BASE_SEC)),
@@ -723,6 +729,29 @@ def _synthesize_one_at_url(
         raise SpeechError("audio_query 応答を解析できません") from exc
     if "detail" in query:
         raise SpeechError("audio_query failed")
+
+    if config.sudachi_fix:
+        kana = query.get("kana")
+        if isinstance(kana, str) and kana.strip():
+            try:
+                patched = speech_sudachi.patch_misread_kanji(text, kana)
+            except Exception:
+                patched = text
+            if patched != text:
+                try:
+                    retry_params = urllib.parse.urlencode(
+                        {"text": patched, "speaker": config.speaker}
+                    )
+                    retry_raw = _http_post_bytes(
+                        f"{url}/audio_query?{retry_params}",
+                        "",
+                        config.timeout,
+                    )
+                    retry_query = json.loads(retry_raw.decode("utf-8"))
+                    if isinstance(retry_query, dict) and "detail" not in retry_query:
+                        query = retry_query
+                except Exception:
+                    pass  # fall back to the first query
 
     if config.pitch:
         query["pitchScale"] = query.get("pitchScale", 0.0) + config.pitch

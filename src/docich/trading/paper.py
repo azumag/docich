@@ -362,11 +362,14 @@ class PaperBroker:
         trigger: str,
         placed_at: float,
         signal_context: Mapping[str, object] | None = None,
-    ) -> PaperFill:
+        resting_order_id: str | None = None,
+    ) -> PaperFill | None:
         """Record a resting maker buy that filled at its limit (``decision.price``).
 
         The recorded price carries the maker fee: ``limit x (1 + MAKER_FEE_RATE)``
         (a rebate lowers the cost).  No slippage: a maker order fills at its limit.
+        With ``resting_order_id`` the order's ``filled`` status and the fill are
+        written in one ledger transaction; returns None when it was not open.
         """
         if decision.side != "buy":
             raise TradingValidationError("only maker buys are simulated")
@@ -384,9 +387,19 @@ class PaperBroker:
             "fee_source": "maker_constant",
             "placed_at": str(float(placed_at)),
         }
-        return self.ledger.record_fill(
-            replace(decision, price=limit * (D("1") + MAKER_FEE_RATE)),
+        adjusted = replace(decision, price=limit * (D("1") + MAKER_FEE_RATE))
+        if resting_order_id is None:
+            return self.ledger.record_fill(
+                adjusted,
+                timestamp=timestamp,
+                signal_context=signal_context,
+                cost_context=cost_context,
+            )
+        return self.ledger.fill_resting_order(
+            resting_order_id,
+            adjusted,
             timestamp=timestamp,
+            close_reason=trigger,
             signal_context=signal_context,
             cost_context=cost_context,
         )

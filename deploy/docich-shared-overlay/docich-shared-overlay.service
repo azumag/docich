@@ -26,7 +26,10 @@ ExecStart=/home/ubuntu/docich/bin/docich-shared-overlay-run
 Restart=always
 RestartSec=5
 SuccessExitStatus=75
-RestartPreventExitStatus=75
+# docich#6105: 2 is the invalid-configuration exit of the runner. It must
+# show as failed (never 75, which is a clean legacy-idle stop) while still
+# being excluded from restart so a typo cannot loop.
+RestartPreventExitStatus=75 2
 KillSignal=SIGTERM
 TimeoutStopSec=15
 KillMode=control-group

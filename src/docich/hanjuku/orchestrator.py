@@ -65,6 +65,21 @@ BATTLE_COMMAND_MENU_HOLD_MAX = 30
 # (never a purchase), so an ownerless frame gets it at the same ~60 s bound
 # the map idle already uses, repeating each window until an owner returns.
 MONTH_MENU_UNOWNED_STALL = 40
+# docich#6100 (g1433, third recurrence after g1373/g1403): one B per ~40
+# observations never freed the frame before screen_stalled. While the same
+# unowned screen persists, B is pressed every observation for this budget -
+# cancel is the only key that cannot start a purchase - then the measured
+# も〜おしまい! exit takes over for a bounded tail.
+MONTH_MENU_UNOWNED_BUDGET = 24
+MONTH_MENU_UNOWNED_HARD_LIMIT = 84
+# docich#6163 (g1494): the unowned month menu blinked between two frame
+# digests every observation, so the escape's exact-digest guard discarded
+# the episode on every flip and presses never reached the B budget. A digest
+# outside the episode's pair is admitted only provisionally: it joins the
+# pair once a known member returns (the alternation that proves a blink),
+# and a foreign digest that holds the frame this many observations without
+# a return ends the episode as a real screen change.
+MONTH_MENU_UNOWNED_BLINK_LIMIT = 4
 # A message box over the field that no flow claims is acknowledged sooner:
 # the fallback presses A there anyway (g1067 11:13: a castle-progress notice).
 FIELD_TEXT_HOLD_MAX = 4
@@ -2517,7 +2532,18 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         from .flows import map_registration
         actions = map_registration.step(screen, mem, frame)
     if actions is None and not concert_house_event:
-        actions = hanjuku_house.step(screen, mem, frame)
+        # docich#6159: while the unowned month-menu escape is driving the
+        # measured exit, the monthly status scan must not take the frame.
+        # Its menu_to('メインメニュー') step answered the hand-readable
+        # confirm frame with pad('left'), the created house owner then made
+        # the menu "bounded_wait" and the escape episode was dropped before
+        # month_exit was set. month_step drives the same bounded
+        # も〜おしまい! walk on these frames; the escape block below stays
+        # the backstop when it returns [].
+        escape = mem.get('month_menu_unowned_escape')
+        if not (kind == 'month_menu' and isinstance(escape, dict)
+                and int(escape.get('presses') or 0) >= MONTH_MENU_UNOWNED_BUDGET):
+            actions = hanjuku_house.step(screen, mem, frame)
     if actions is not None:
         pass
     elif phase=='name' and kind!='name_entry':
@@ -2832,14 +2858,99 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                 reason='月一メニューで兵数・募集の確認が進まず無入力のまま停滞したため、購入せずBで閉じて再観測する')
         army_owned = False
         recruit_guard = None
-    if (not actions and kind == 'month_menu' and streak > MONTH_MENU_UNOWNED_STALL
-            and not bounded_wait and not army_owned and recruit_guard is None
+    unowned_menu = (kind == 'month_menu' and not bounded_wait
+            and not army_owned and recruit_guard is None
             and not trade_guard_hold and not bijin_guard_hold and not event_guarded
             and not mem.get('_map_registration_hold')
             and not isinstance(mem.get('orphan_battle_menu'), dict)
             and not _post_month_menu_owns(mem)
             and not (isinstance(mem.get('shop'), dict)
-                     and (mem['shop'].get('soldier_receipt') or {}).get('status') == 'pending')):
+                     and (mem['shop'].get('soldier_receipt') or {}).get('status') == 'pending'))
+    escape = mem.get('month_menu_unowned_escape')
+    if isinstance(escape, dict):
+        # docich#6163 (g1494): the episode used to require one exact digest,
+        # so a screen blinking between two frames (the g1494 menu flipped
+        # between two digests every observation) discarded the episode on
+        # every flip and presses never reached the B budget. Match the
+        # run-level stasis clock and the other unchanged-screen watches: the
+        # last two distinct digests of the episode are one screen. A digest
+        # outside that pair is admitted only provisionally - it joins the
+        # pair once a known member returns (the alternation that proves a
+        # blink); a foreign digest that keeps the frame without a return
+        # ends the episode as a real screen change.
+        recent = [d for d in (escape.get('recent') or [])
+                  if isinstance(d, str)][:2]
+        if not recent and isinstance(escape.get('digest'), str):
+            recent = [escape['digest']]
+        driving_exit = int(escape.get('presses') or 0) >= MONTH_MENU_UNOWNED_BUDGET
+        if digest in recent:
+            foreign = escape.get('foreign')
+            escape['recent'] = ([digest] + [d for d in recent if d != digest])[:2]
+            escape['digest'] = digest
+            if isinstance(foreign, str):
+                # A known member returned after the foreign sighting: the two
+                # digests alternate, so the foreign frame is the blink's other
+                # half and joins the ring.
+                escape['recent'] = ([digest, foreign]
+                                     + [d for d in escape['recent']
+                                        if d not in (digest, foreign)])[:2]
+                escape.pop('foreign', None)
+                escape.pop('foreign_n', None)
+        elif driving_exit and unowned_menu:
+            # docich#6126: once the B budget is spent the escape drives the
+            # measured exit, which moves the cursor and therefore changes the
+            # digest on purpose. Keep the episode while this is still an
+            # unowned month menu so the confirmation frame can accept the
+            # cursor position; only a different screen (or a real owner) ends
+            # it. A flickering screen is still bounded by the hard limit.
+            escape['digest'] = digest
+            escape['recent'] = [digest]
+            escape.pop('foreign', None)
+            escape.pop('foreign_n', None)
+        else:
+            foreign = escape.get('foreign')
+            foreign_n = int(escape.get('foreign_n') or 0)
+            if foreign == digest:
+                foreign_n += 1
+                if foreign_n >= MONTH_MENU_UNOWNED_BLINK_LIMIT:
+                    mem.pop('month_menu_unowned_escape', None)
+                    escape = None
+                else:
+                    escape['foreign_n'] = foreign_n
+                    escape['digest'] = digest
+            elif foreign is None and len(recent) < 2:
+                escape['foreign'] = digest
+                escape['foreign_n'] = 1
+                escape['digest'] = digest
+            else:
+                mem.pop('month_menu_unowned_escape', None)
+                escape = None
+    if (not actions and unowned_menu and isinstance(escape, dict)):
+        # docich#6100: the episode already fired once; while this exact
+        # screen persists, keep cancelling every observation instead of
+        # waiting another ~40-frame window, then drive the measured exit.
+        presses = int(escape.get('presses') or 0)
+        if presses < MONTH_MENU_UNOWNED_BUDGET:
+            escape['presses'] = presses + 1
+            actions = [pad('b')]
+            streak = 0
+        else:
+            exit_actions = month_flow.unowned_exit_step(screen, mem)
+            if exit_actions:
+                # docich#6126: the exit steps are bounded too. Without this the
+                # cursor move / A sequence could return actions forever and the
+                # hard limit would never be reached.
+                escape['presses'] = presses + 1
+                actions = exit_actions
+                streak = 0
+            elif presses < MONTH_MENU_UNOWNED_HARD_LIMIT:
+                escape['presses'] = presses + 1
+                actions = [pad('b')]
+                streak = 0
+            else:
+                mem.pop('month_menu_unowned_escape', None)
+    elif (not actions and kind == 'month_menu' and streak > MONTH_MENU_UNOWNED_STALL
+            and unowned_menu):
         # docich#6053 (g1373): every month_menu owner returned [] while the
         # launch latch deferred the house scan, and the 100-observation
         # backstop's lone B never freed the frame before screen_stalled. An
@@ -2848,6 +2959,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # housekeeping, it is no reason to keep an unowned menu frozen.
         mem.pop('month_nav', None)
         mem.pop('house_nav', None)
+        mem['month_menu_unowned_escape'] = {'digest': digest, 'presses': 1,
+                                            'recent': [digest]}
         decision_log._record(mem, 'month_menu_unowned_escape', screen=kind, phase=phase,
                 observed_metric={'streak': streak},
                 reason='所有者のいない月一メニューが無入力で停滞したため、購入せずBで閉じて再観測する')

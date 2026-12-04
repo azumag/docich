@@ -92,12 +92,14 @@ def _month_dialog_unread(screen: Screen) -> bool:
               if sum(1 for line in rows.values()
                      if any(cx == x and ch == UNKNOWN for cx, ch in line.cells)) >= 2}
     for y, line in rows.items():
-        unknown = [x for x, ch in line.cells if ch == UNKNOWN and x not in border]
+        cells = [(x, ch) for x, ch in line.cells if x not in border
+                 and not (y == 207 and x in (120, 128) and ch == UNKNOWN)]
+        unknown = [x for x, ch in cells if ch == UNKNOWN]
         if not unknown:
             continue
         below = rows.get(y + 8)
         known_below = {x for x, ch in (below.cells if below else ()) if ch != UNKNOWN}
-        if len(unknown) < len(line.cells) or not set(unknown) <= known_below:
+        if len(unknown) < len(cells) or not set(unknown) <= known_below:
             return True
     return False
 
@@ -1259,12 +1261,9 @@ def _partial_card_select(screen):
     visible_cards = []
     visible_stock = {}
     try:
-        for line in screen.lines:
-            for x, ch in (getattr(line, 'cells', []) or []):
-                pass
         # Try to find card names in the screen text
         text = getattr(screen, 'text', '') or ''
-        for name in ALL_CARD_NAMES if 'ALL_CARD_NAMES' in globals() else []:
+        for name in sorted(ALL_CARD_NAMES) if 'ALL_CARD_NAMES' in globals() else []:
             if name in text:
                 visible_cards.append(name)
         # Try to extract stock numbers from rows
@@ -1281,7 +1280,7 @@ def _partial_card_select(screen):
                 except ValueError:
                     stock = None
                 # find card name in this row
-                for name in (ALL_CARD_NAMES if 'ALL_CARD_NAMES' in globals() else []):
+                for name in (sorted(ALL_CARD_NAMES) if 'ALL_CARD_NAMES' in globals() else []):
                     if any(name in str(getattr(line, 'text', '')) for line in screen.lines if line.y == y):
                         if stock is not None:
                             visible_stock[name] = stock

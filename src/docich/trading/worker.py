@@ -204,7 +204,11 @@ def _performance_summary(
                 cash=performance.get("cash_jpy"),
                 positions_value=performance.get("positions_value_jpy"),
                 nav=performance.get("nav_jpy"),
-                fee_model_version="paper-cost-v3+legacy-v1-restore",
+                fee_model_version=(
+                    "paper-cost-v4+legacy-v1-restore"
+                    if paper_module.PAPER_ENTRY_EXECUTION == "maker"
+                    else "paper-cost-v3+legacy-v1-restore"
+                ),
                 quote_currency="JPY",
                 complete=performance.get("complete") is True,
                 reason_code=performance.get("ledger_reason_code"),
@@ -491,15 +495,20 @@ def _maker_trigger(order, frame, book) -> str | None:
     """How a resting maker BUY filled, or None (design 2026-12-03 M1).
 
     A buy limit fills only when the market traded STRICTLY below it after the
-    order was placed: a 5m close of a bar that started at/after placement, or the
-    cycle's best ask.  An equal price never fills (queue position is unknown).
+    order was placed: a 5m close of a bar that started strictly after both the
+    placement second and the newest bar already observed at placement (the
+    +1s clock skew in ``frame_from_ohlcv`` cannot count either), or the cycle's
+    best ask.  An equal price never fills (queue position is unknown).
     The frames carry closes only, so a dip inside a bar that closed back above
     the limit is not counted (conservative).
     """
     limit = order.decision.price
+    threshold = order.created_at
+    if order.placed_bar_start is not None:
+        threshold = max(threshold, float(order.placed_bar_start))
     if frame is not None:
         for stamp, close in zip(frame.timestamps, frame.closes):
-            if float(stamp) >= order.created_at and close < limit:
+            if float(stamp) > threshold and close < limit:
                 return "close_through"
     top = best_bid_ask(book)
     if top is not None and top[1] < limit:
@@ -513,6 +522,13 @@ def _maker_limit_decision(decision: AllocationDecision, market: MarketInfo | Non
     adjusted, reason = _cap_reduced_buy(decision, market, limit)
     if reason is not None or adjusted is None:
         return None, reason or "below_min_amount"
+    # ``_cap_reduced_buy`` returns early when the amount fits the reference
+    # cap, so the exchange minimums must be rechecked at the (lower) limit.
+    if market is not None:
+        if market.min_amount is not None and adjusted.amount < market.min_amount:
+            return None, "below_min_amount"
+        if market.min_cost is not None and adjusted.amount * limit < market.min_cost:
+            return None, "below_min_cost"
     quote_notional = adjusted.amount * limit
     reference = (quote_notional * decision.reference_notional / decision.quote_notional
                  if decision.quote_notional > 0 else quote_notional)
@@ -746,12 +762,12 @@ def run_worker_cycle(
                     trigger = _maker_trigger(order, frames.get(symbol), resting_books.get(symbol))
                     if trigger is None:
                         continue
-                    if not ledger.close_resting_order(order.order_id, status="filled",
-                                                      reason=trigger, now=decision_now):
-                        continue
                     fill = maker_broker.fill_maker(
                         order.decision, timestamp=decision_now, trigger=trigger,
-                        placed_at=order.created_at, signal_context=order.signal_context)
+                        placed_at=order.created_at, signal_context=order.signal_context,
+                        resting_order_id=order.order_id)
+                    if fill is None:
+                        continue
                     maker_counts["maker_filled"] += 1
                     if append_public_event(event_path, build_fill_event(
                             fill, reason_context=order.signal_context)):
@@ -915,10 +931,21 @@ def run_worker_cycle(
                             fill_skip_codes.append(SkipReason(
                                 cap_reason or "below_min_amount", symbol=decision.symbol, side="buy"))
                             continue
+                        placed_frame = frames.get(decision.symbol)
                         order = ledger.place_resting_order(
                             placed, experiment_key=experiment_key(gate_step.active),
                             signal_context=signal_context, now=decision_now,
-                            expires_at=decision_now + paper_module.MAKER_TTL_S)
+                            expires_at=decision_now + paper_module.MAKER_TTL_S,
+                            placed_bar_start=(
+                                float(placed_frame.timestamps[-1])
+                                if placed_frame is not None and placed_frame.timestamps
+                                else None))
+                        if order is None:
+                            # The same 5m-bar opportunity is already recorded
+                            # (filled/cancelled resting order or a fill).
+                            fill_skip_codes.append(SkipReason(
+                                "already_ordered", symbol=decision.symbol, side="buy"))
+                            continue
                         resting_by_symbol[decision.symbol] = order.order_id
                         maker_counts["maker_placed"] += 1
                         continue

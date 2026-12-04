@@ -343,7 +343,7 @@ def test_view_payload_rederives_the_trace_from_the_session(tmp_path):
     assert payload["frames"][0]["kind"] == "start" and payload["frames"][-1]["kind"] == "end"
     assert payload["statusEntry"]["totalFrames"] == 13
     assert payload["caveatFooter"].strip()
-    assert payload["pageSeconds"] == 12
+    assert payload["pageSeconds"] == 16
 
 
 def test_view_payload_fails_closed_on_missing_unreadable_or_tampered_files(tmp_path):
@@ -496,9 +496,11 @@ def test_lawsim_view_has_throttled_canvas_scene():
 
     assert '<canvas id="scene">' in HTML
     assert "visibilitychange" in HTML
-    assert "setInterval(sceneTick,250)" in HTML
-    # canvas must sit behind header / #board (contract: never hides them)
-    assert re.search(r"canvas#scene\{[^}]*z-index:-1", HTML)
+    assert "setInterval(sceneTick,100)" in HTML
+    # the isometric city canvas is the main left pane; the side panel is a
+    # separate flex sibling and is never covered by the canvas
+    assert "#city{" in HTML and "#board{" in HTML
+    assert re.search(r"canvas#scene\{[^}]*inset:0", HTML)
 
 
 def test_lawsim_narration_is_bounded_and_covers_session():
@@ -536,8 +538,55 @@ def test_lawsim_speech_matches_real_enqueue_signature(monkeypatch):
                       "dedup_scope": lawsim_narration.CONTEXT}]
 
 
+def test_lawsim_narration_end_to_end_enqueues_audio(tmp_path, monkeypatch):
+    # Regression: the real announcement() path (lawsim_corner.json +
+    # runtimes/<id>/lawsim_session.json -> _narrate_due -> announce ->
+    # enqueue_audio_text) must not die on a duplicate request_id kwarg and
+    # must scope dedup to the rotation request.
+    import inspect
+    from types import SimpleNamespace
+    from docich import lawsim_narration
+    from docich.trading import soren_output
+
+    run_dir = tmp_path / "run"
+    runtime_id = "g7-abc123def"
+    rt_dir = run_dir / "runtimes" / runtime_id
+    rt_dir.mkdir(parents=True)
+    (rt_dir / "lawsim_session.json").write_bytes(_stored_body(0))
+    (run_dir / "lawsim_corner.json").write_text(json.dumps({
+        "rotation_request_id": "req-abc",
+        "lawsim_runtime_identity": {
+            "game": "lawsim", "runtime_id": runtime_id,
+            "generation": 7, "lease_id": "lease-1",
+        },
+    }), encoding="utf-8")
+
+    g = SimpleNamespace(state_dir=run_dir)
+    real_sig = inspect.signature(soren_output.enqueue_audio_text)
+    calls = []
+
+    def stub(*args, **kwargs):
+        real_sig.bind(*args, **kwargs)
+        calls.append(kwargs)
+
+    monkeypatch.setattr(lawsim_narration, "enqueue_audio_text", stub)
+    manager = LawSimCornerManager(g, audio_enabled=True, clock=lambda: 1000.0)
+    state = {"started_at": 1000.0, "narration_next_at": 1000.0,
+             "narration_next_frame": 0, "narration_frame_count": 0,
+             "rotation_request_id": "req-abc"}
+
+    manager._narrate_due(state)
+
+    assert state["narration"]["enqueued"] > 0
+    assert calls, "enqueue_audio_text was never reached"
+    assert all("lawsim:req-abc" == c["dedup_scope"] for c in calls)
+    fence = calls[0].get("runtime_fence")
+    assert isinstance(fence, dict) and fence.get("runtime_id") == runtime_id
+    assert fence.get("expires_at", 0) > time.time()
+
+
 def test_lawsim_narration_frame_timing_contract(tmp_path, monkeypatch):
-    # started_at + k*12s schedule; at most one bounded frame per due tick;
+    # started_at + k*16s schedule; at most one bounded frame per due tick;
     # stop at narration_frame_count; nothing enqueued past the end.
     from types import SimpleNamespace
 
@@ -559,18 +608,18 @@ def test_lawsim_narration_frame_timing_contract(tmp_path, monkeypatch):
 
     manager._narrate_due(state)          # t=1000: frame 0
     assert frames == [0]
-    assert state["narration_next_at"] == 1012.0
+    assert state["narration_next_at"] == 1016.0
 
     now[0] = 1005.0                      # not yet due: no enqueue
     manager._narrate_due(state)
     assert frames == [0]
 
-    now[0] = 1012.0                      # t=1012: frame 1, fixed 12s step
+    now[0] = 1016.0                      # t=1016: frame 1, fixed 16s step
     manager._narrate_due(state)
     assert frames == [0, 1]
-    assert state["narration_next_at"] == 1024.0
+    assert state["narration_next_at"] == 1032.0
 
-    now[0] = 1024.0                      # frame_count reached: no more enqueues
+    now[0] = 1032.0                      # frame_count reached: no more enqueues
     manager._narrate_due(state)
     assert frames == [0, 1]
     assert state["narration_next_frame"] == 2
@@ -645,7 +694,7 @@ def test_view_html_shows_rules_goal_law_card_and_next_agenda():
     assert "次の議題" in HTML
 
 
-def test_narration_uses_japanese_metric_labels():
+def test_narration_uses_japanese_story_line():
     from docich.lawsim_narration import narration_text
 
     text = narration_text(
@@ -669,8 +718,7 @@ def test_narration_uses_japanese_metric_labels():
         },
         frame_index=1,
     )
-    assert "生産+5" in text
-    assert "計画前倒し+4" in text
-    assert "テスト法律の内容" in text
+    assert "L" in text
+    assert "生産" in text
     assert "production" not in text
 

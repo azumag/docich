@@ -1,0 +1,7 @@
+#!/bin/sh
+# Place (never start) docich-shared-overlay.service and report cutover preconditions.
+# See docs/adr/0006-soviet-game-only-repository-boundary.md and `--help`.
+set -eu
+ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+export PYTHONPATH="$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -m docich.shared_overlay_install "$@"

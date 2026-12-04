@@ -5469,11 +5469,17 @@ class GameSwitchCoordinator:
     ) -> SwitchResult:
         warnings = list(warnings or [])
         state, _migrated = self.store.canonical.load()
+        # Rollback clears ``active`` before restoring ``previous``.  A failed
+        # restore must still name the game the request switched away from:
+        # ``previous`` is that quiesced source runtime, and losing the identity
+        # here writes ``from_game=None`` into the terminal receipt, which the
+        # rotation evidence and owner recovery both reject as unproven.
+        source = state.get("active") or state.get("previous")
         last_result = {
             "request_id": acceptance.request_id,
             "operation": str(acceptance.receipt["operation"]),
             "status": "failed",
-            "from_game": state.get("active")["game"] if state.get("active") else None,
+            "from_game": source.get("game") if isinstance(source, dict) else None,
             "to_game": acceptance.receipt.get("target"),
             "generation": acceptance.generation,
             "error_code": error_code,
@@ -6007,6 +6013,61 @@ class GameSwitchCoordinator:
                 except Exception as exc:
                     return self._recover_fail_locked(
                         tx, state, warnings, _safe_detail(exc), ERROR_QUIESCE_FAILED)
+            if (isinstance(previous, Mapping) and active is None and not abandon
+                    and not cleanup_pending and state.get("candidate") is None
+                    and not state.get("retiring")):
+                # docich#6112: some adapters can never restore a stopped
+                # runtime (NetHack refuses on purpose: the launcher would
+                # create a NEW adventure instead of resuming). Recording such
+                # a runtime as `previous` and failing the rollback therefore
+                # strands canonical in `failed` forever: `recover` retries a
+                # restore that is impossible by design, while `switch`,
+                # `start` and `stop` all refuse a failed phase. Abandon the
+                # previous only when the adapter says restore is impossible
+                # AND every process of that runtime is provably gone.
+                unrestorable = False
+                death_proof = None
+                try:
+                    previous_adapter = self._make_adapter(
+                        RuntimeSpec.from_runtime(self.store.state_dir, previous), deadline)
+                except Exception:
+                    previous_adapter = None
+                if previous_adapter is not None:
+                    refuse = getattr(previous_adapter, "can_restore_stopped_runtime", None)
+                    if callable(refuse):
+                        try:
+                            unrestorable = self._call_adapter(
+                                lambda cancel: refuse(deadline, cancel), deadline,
+                                self.step_timeouts.probe_s, "restore_refused") is False
+                        except Exception:
+                            unrestorable = False
+                    gone = getattr(previous_adapter, "runtime_processes_gone", None)
+                    if unrestorable and callable(gone):
+                        try:
+                            death_proof = self._call_adapter(
+                                lambda cancel: gone(deadline, cancel), deadline,
+                                self.step_timeouts.probe_s, "previous_processes_gone")
+                        except Exception:
+                            death_proof = None
+                if unrestorable and death_proof is True:
+                    # docich#6125: abandoning `previous` without teardown
+                    # leaves the runtime's tmux session/windows and resolver
+                    # markers behind.  Confirm stop_agent + cleanup_runtime +
+                    # liveness just like the hanjuku terminal path; an
+                    # unconfirmed teardown keeps the failed phase and the
+                    # previous seat instead of dropping it silently.
+                    try:
+                        if not self._teardown_runtime(previous_adapter, deadline):
+                            raise AdapterError(
+                                "unrestorable previousのteardownを確認できません")
+                    except Exception as exc:
+                        return self._recover_fail_locked(
+                            tx, state, warnings, _safe_detail(exc),
+                            ERROR_QUIESCE_FAILED)
+                    abandon = True
+                    released_terminal = {key: previous[key] for key in
+                                         ("game", "runtime_id", "generation", "lease_id")}
+                    release_detail = "restore-refused-runtime-gone"
             if previous is not None and not abandon:
                 return self._recover_from_previous_locked(
                     tx, previous, deadline, warnings, cleanup_pending

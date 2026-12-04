@@ -1391,13 +1391,14 @@ def test_reveal_loop_stops_enqueueing_parts_once_the_slot_moves(
     case = mystery_case.generate(4321)
     state = _reveal_state(now)
     session = _fresh_reveal_session(case)
-    # The slot is ours for the first check, then moves away during part
-    # one's dwell — every later ``_slot_interrupted`` reports ``"moved"``.
+    # The slot is ours for the pre-publish guard (#6104) and for part one's
+    # own check, then moves away during that dwell — every later
+    # ``_slot_interrupted`` reports ``"moved"``.
     calls = {"n": 0}
 
     def interrupted(_state):
         calls["n"] += 1
-        return None if calls["n"] == 1 else "moved"
+        return None if calls["n"] <= 2 else "moved"
 
     manager._slot_interrupted = interrupted
     manager._phase_reveal(state, case, session)
@@ -1407,6 +1408,38 @@ def test_reveal_loop_stops_enqueueing_parts_once_the_slot_moves(
     # ``_speak`` and their narration was never queued.
     assert [item["kind"] for item in quiet_narration] == ["reveal"]
 
+
+def test_reveal_skips_the_first_publish_when_the_slot_already_moved(
+        tmp_path, quiet_narration, monkeypatch):
+    """docich#6104: the step-1 board write happens before the loop guard, so
+    a reveal that starts with the slot already moved still wrote the board and
+    refreshed the next owner's radio flag. Nothing may be written at all."""
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
+    manager = _reveal_manager(g, switch, now,
+                              lambda s: now.__setitem__(0, now[0] + s))
+    case = mystery_case.generate(4321)
+    state = _reveal_state(now)
+    session = _fresh_reveal_session(case)
+
+    writes = []
+    flags = []
+
+    def record_view(*args, **kwargs):
+        writes.append(kwargs)
+
+    def record_flag(*args, **kwargs):
+        flags.append(args)
+
+    manager._slot_interrupted = lambda _state: "moved"
+    monkeypatch.setattr(manager, '_write_view', record_view)
+    monkeypatch.setattr(manager, '_refresh_program_flag', record_flag)
+
+    manager._phase_reveal(state, case, session)
+
+    assert writes == []
+    assert flags == []
+    assert quiet_narration == []
+    assert session["reveal_done"] is True
 
 def test_reveal_part_wait_does_not_double_count_the_speech_estimate(
         tmp_path, quiet_narration):

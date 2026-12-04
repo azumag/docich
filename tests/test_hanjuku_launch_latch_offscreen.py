@@ -88,6 +88,36 @@ def _month_menu_frame(month=8, gold=72):
     return c.frame()
 
 
+def _exit_confirm_frame(month=8, gold=72):
+    """A fresh month-menu frame with the hand on the measured exit row."""
+    from test_hanjuku_chart_bot import Canvas, MONTH_GRID
+    c = Canvas()
+    c.text(48, 15, f'1ねん {month}のつき {gold}G')
+    for label, (x, y) in MONTH_GRID.items():
+        c.text(x, y, label)
+    x, y = MONTH_GRID['も〜おしまい!']
+    c.hand(x - 22, y - 6)
+    return c.frame()
+
+
+def _blinking_month_menu_frame(mark=False):
+    """The same month menu plus a tiny bottom-edge marker: a two-digest blink.
+
+    docich#6163 (g1494): the live screen flipped between two frame digests on
+    a 37 px bottom-edge element while every readable line stayed identical.
+    """
+    from test_hanjuku_chart_bot import Canvas, MONTH_GRID
+    c = Canvas()
+    c.text(48, 15, '1ねん 8のつき 72G')
+    for label, (x, y) in MONTH_GRID.items():
+        c.text(x, y, label)
+    if mark:
+        for i in range(8):
+            c.put(124 + i, 214, (255, 255, 255))
+            c.put(124 + i, 215, (255, 255, 255))
+    return c.frame()
+
+
 def _incident_memory():
     """The g1373 shape: latch held on an active chart order, month settled."""
     mem = memory()
@@ -131,6 +161,200 @@ def test_ownerless_month_menu_releases_the_latch_and_escapes_before_stall():
     assert actions == [pad('b')]
     assert max_streak < 100, f'no-input streak reached {max_streak}: stall path still reachable'
     assert (state.get('policy') or {}).get('sortie_launch_pending') is None
+
+
+def test_unowned_month_menu_escape_persists_b_then_drives_measured_exit():
+    """docich#6100 (g1433): one B per ~40 observations never freed the frame
+    before screen_stalled. After the first escape the same unchanged screen
+    gets B every observation, then the measured も〜おしまい! exit takes over."""
+    from docich.hanjuku_bot import decide
+    mem = _incident_memory()
+    frame = _month_menu_frame()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    escape_seen = False
+    b_run = 0
+    max_b_run = 0
+    saw_exit_drive = False
+    for _ in range(160):
+        actions, state = decide(frame, state)
+        policy = state.get('policy') or {}
+        if not escape_seen and any(
+                r.get('decision') == 'month_menu_unowned_escape'
+                for r in state.get('_records') or ()):
+            escape_seen = True
+        if isinstance(policy.get('month_menu_unowned_escape'), dict):
+            if actions == [pad('b')]:
+                b_run += 1
+            else:
+                b_run = 0
+            max_b_run = max(max_b_run, b_run)
+            if actions and actions != [pad('b')]:
+                saw_exit_drive = True
+                break
+    assert escape_seen, 'the ownerless month menu never escaped'
+    assert max_b_run >= 3, \
+        f'escape did not keep pressing B every observation (max run {max_b_run})'
+    assert saw_exit_drive, 'the measured も〜おしまい! exit never took over'
+
+
+def test_the_escape_survives_the_cursor_move_and_finishes_the_exit():
+    """docich#6126: the measured exit moves the cursor, which changes the
+    screen digest. Before the fix that change dropped the escape and the
+    frame fell back to the 40-observation stall; the episode must survive it."""
+    from docich.hanjuku_bot import decide
+    mem = _incident_memory()
+    frame = _month_menu_frame()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    for _ in range(120):
+        actions, state = decide(frame, state)
+        if (state.get('policy') or {}).get('month_menu_unowned_escape'):
+            break
+    escape = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(escape, dict), 'the ownerless month menu never escaped'
+    presses = int(escape.get('presses') or 0)
+    assert presses >= 1
+    # Spend the B budget so the episode is driving the measured exit.
+    while int((state.get('policy') or {}).get('month_menu_unowned_escape', {}).get('presses') or 0) < 24:
+        decide(frame, state)
+    # A cursor move changes the frame digest; the episode must be kept.
+    moved = _month_menu_frame(gold=71)
+    actions, state = decide(moved, state)
+    kept = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(kept, dict), 'the escape was dropped on the cursor-move frame'
+    assert int(kept.get('presses') or 0) > 24, 'the exit steps are not counted'
+
+
+def test_the_unowned_exit_confirms_a_and_marks_month_exit():
+    """docich#6153: the full PR #6150 chain - ownerless B budget, cursor move
+    on a new digest, then a fresh frame with the hand on も〜おしまい! must
+    return A and set month_exit, not just keep pressing."""
+    from docich.hanjuku_bot import decide
+    mem = _incident_memory()
+    # The bounded monthly status scan (house.step month_open) owns any
+    # hand-readable month menu until its two attempts are spent; by exit
+    # time it has normally already run, so seed the exhausted budget and
+    # let the measured exit row reach month_step.
+    mem['recruit_month_scan_attempts'] = {'scope': [1, '1-8'], 'count': 2}
+    frame = _month_menu_frame()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    for _ in range(160):
+        actions, state = decide(frame, state)
+        if (state.get('policy') or {}).get('month_menu_unowned_escape'):
+            break
+    escape = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(escape, dict), 'the ownerless month menu never escaped'
+    # Spend the whole B budget so the measured exit owns the frame.
+    while int((state.get('policy') or {}).get('month_menu_unowned_escape', {}).get('presses') or 0) < 24:
+        actions, state = decide(frame, state)
+    # A cursor move changes the digest; the episode must survive it and the
+    # bounded exit steps must keep counting.
+    moved = _month_menu_frame(gold=71)
+    actions, state = decide(moved, state)
+    kept = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(kept, dict), 'the escape was dropped on the cursor-move frame'
+    assert int(kept.get('presses') or 0) > 24, 'the exit steps are not counted'
+    # The blind walk positions only; a fresh frame must show the exact target
+    # row under the hand before the confirm A is allowed (month.py:347-355).
+    actions, state = decide(_exit_confirm_frame(), state)
+    assert actions == [pad('a')], f'expected the exit confirm A, got {actions}'
+    policy = state.get('policy') or {}
+    assert policy.get('month_exit') is True, 'month_exit was not set'
+    assert any(r.get('decision') == 'month_blind_nav_confirmed'
+               for r in state.get('_records') or ())
+
+
+def test_the_unowned_exit_outranks_the_monthly_status_scan():
+    """docich#6159: with the house scan budget unspent, the hand-readable
+    confirm frame used to be taken by house.step's month_open first
+    (menu_to('メインメニュー') -> pad('left')), the created house owner made
+    the menu bounded_wait, and the escape episode was dropped before
+    month_exit was set. The escape's exit drive must outrank the scan."""
+    from docich.hanjuku_bot import decide
+    mem = _incident_memory()
+    # Deliberately no recruit_month_scan_attempts seed: the monthly status
+    # scan still has budget, so only the orchestrator ordering keeps it off
+    # the exit frames.
+    frame = _month_menu_frame()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    for _ in range(160):
+        actions, state = decide(frame, state)
+        if (state.get('policy') or {}).get('month_menu_unowned_escape'):
+            break
+    escape = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(escape, dict), 'the ownerless month menu never escaped'
+    # Spend the whole B budget so the measured exit owns the frame.
+    while int((state.get('policy') or {}).get('month_menu_unowned_escape', {}).get('presses') or 0) < 24:
+        actions, state = decide(frame, state)
+    # A cursor move changes the digest; the episode must survive it.
+    moved = _month_menu_frame(gold=71)
+    actions, state = decide(moved, state)
+    kept = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(kept, dict), 'the escape was dropped on the cursor-move frame'
+    # The hand-readable confirm frame must reach the measured exit, not the
+    # monthly status scan's menu_to('メインメニュー').
+    actions, state = decide(_exit_confirm_frame(), state)
+    assert actions == [pad('a')], f'expected the exit confirm A, got {actions}'
+    policy = state.get('policy') or {}
+    assert policy.get('month_exit') is True, 'month_exit was not set'
+
+
+def test_the_escape_survives_a_two_digest_blink_and_reaches_the_budget():
+    """docich#6163 (g1494): the screen flipped between two frame digests every
+    observation, so the exact-digest guard discarded the episode each flip
+    and presses never reached 24 (screen_stalled at 300 s). The blink pair
+    must count as one screen so the B budget fills."""
+    from docich.hanjuku_bot import decide
+    mem = _incident_memory()
+    # The bounded monthly status scan owns a hand-readable menu until its
+    # attempts are spent; seed the exhausted budget like the exit tests.
+    mem['recruit_month_scan_attempts'] = {'scope': [1, '1-8'], 'count': 2}
+    frame_a = _blinking_month_menu_frame(mark=False)
+    frame_b = _blinking_month_menu_frame(mark=True)
+    assert frame_a.digest() != frame_b.digest()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    armed = False
+    presses = 0
+    for i in range(160):
+        actions, state = decide(frame_b if i % 2 else frame_a, state)
+        escape = (state.get('policy') or {}).get('month_menu_unowned_escape')
+        if isinstance(escape, dict):
+            armed = True
+            presses = max(presses, int(escape.get('presses') or 0))
+        if presses >= 24:
+            break
+    assert armed, 'the ownerless month menu never escaped'
+    assert presses >= 24, \
+        f'the blink pair never let the B budget fill (presses={presses})'
+
+
+def test_the_escape_is_dropped_when_the_new_digest_never_returns():
+    """docich#6163: the blink tolerance must not keep the episode on a real
+    screen change. A foreign digest admitted provisionally joins the pair
+    only when a known member returns; a stable different screen ends the
+    episode within MONTH_MENU_UNOWNED_BLINK_LIMIT observations."""
+    from docich.hanjuku_bot import decide
+    from docich.hanjuku.orchestrator import MONTH_MENU_UNOWNED_BLINK_LIMIT
+    mem = _incident_memory()
+    mem['recruit_month_scan_attempts'] = {'scope': [1, '1-8'], 'count': 2}
+    frame = _month_menu_frame()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    for _ in range(160):
+        actions, state = decide(frame, state)
+        if (state.get('policy') or {}).get('month_menu_unowned_escape'):
+            break
+    assert isinstance((state.get('policy') or {}).get('month_menu_unowned_escape'), dict), \
+        'the ownerless month menu never escaped'
+    # A persistent different screen (new digest, never alternating back).
+    other = _month_menu_frame(gold=71)
+    assert other.digest() != frame.digest()
+    dropped_after = None
+    for i in range(MONTH_MENU_UNOWNED_BLINK_LIMIT + 4):
+        actions, state = decide(other, state)
+        if not isinstance((state.get('policy') or {}).get('month_menu_unowned_escape'), dict):
+            dropped_after = i + 1
+            break
+    assert dropped_after is not None and dropped_after <= MONTH_MENU_UNOWNED_BLINK_LIMIT + 1, \
+        f'a persistent different digest kept the escape for {dropped_after} observations'
 
 
 def test_a_pending_soldier_receipt_settles_on_a_never_ready_menu():

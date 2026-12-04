@@ -14,3 +14,4 @@
 docich	ドキッチ
 NetHack	ネットハック
 nethack	ネットハック
+ある種	あるしゅ

@@ -140,7 +140,7 @@ class TestHomophonePhrases(unittest.TestCase):
     def test_unambiguous_phrases(self):
         self.assertEqual(
             norm("一日中と一日も。人間と時間。"),
-            "いちにちちゅうといちにちも。にんげんとじかん。",
+            "いちにちじゅうといちにちも。にんげんとじかん。",
         )
 
     def test_umaiku_and_umaku(self):
@@ -150,6 +150,53 @@ class TestHomophonePhrases(unittest.TestCase):
         self.assertEqual(norm("下手なプレイ。"), "へたなプレイ。")
         self.assertEqual(norm("下手人は誰だ。"), "下手人は誰だ。")
 
+    def test_ichi_nichi_juu_is_the_standard_reading(self):
+        # docich#6103: the standard reading is いちにちじゅう (連濁).
+        self.assertEqual(norm("一日中遊んだ。"), "いちにちじゅう遊んだ。")
+
+    def test_kara_and_kuu_idioms_are_not_sora(self):
+        # docich#6103: 空になる/空にする/空を切る are から/くう.
+        self.assertEqual(norm("城が空になる。"), "城が空になる。")
+        self.assertEqual(norm("手持ちを空にする。"), "手持ちを空にする。")
+        self.assertEqual(norm("空を切る。"), "空を切る。")
+        self.assertEqual(norm("空を見上げる。"), "そらを見上げる。")
+        self.assertEqual(norm("夜空を見上げる。"), "夜空を見上げる。")
+
+    def test_o_tonage_nai_is_not_dai_ninki(self):
+        # docich#6103: 大人気ない/なく is おとなげない.
+        self.assertEqual(norm("大人気ない。"), "大人気ない。")
+        self.assertEqual(norm("大人気なく。"), "大人気なく。")
+        self.assertEqual(norm("大人気の店。"), "だいにんきの店。")
+
+    def test_shitate_and_shimote_are_not_heta(self):
+        # docich#6103: したて/しもて readings keep their kanji.
+        self.assertEqual(norm("下手に出る。"), "下手に出る。")
+        self.assertEqual(norm("下手に回る。"), "下手に回る。")
+        self.assertEqual(norm("下手投げ。"), "下手投げ。")
+        self.assertEqual(norm("川の下手。"), "川の下手。")
+        self.assertEqual(norm("下手くそ。"), "へたくそ。")
+    def test_o_tonage_nai_inflections_are_not_dai_ninki(self):
+        # docich#6129: the negative inflections stay おとなげない.
+        for source in ("大人気なかった。", "大人気なければ。", "大人気なかろう。", "大人気なさ。"):
+            self.assertEqual(norm(source), source)
+        self.assertEqual(norm("大人気の店。"), "だいにんきの店。")
+
+    def test_shimote_place_noun_keeps_its_reading(self):
+        # docich#6129: 川の下手で / 舞台の下手だ・です is the place noun.
+        for source in ("川の下手で釣る。", "舞台の下手です。", "舞台の下手だ。"):
+            self.assertEqual(norm(source), source)
+        self.assertEqual(norm("料理の下手な人。"), "料理のへたな人。")
+
+    def test_getemono_and_shitate_compounds_keep_their_reading(self):
+        # docich#6129: 下手物 (げてもの) / 下手出し・下手ひねり / 下手寄り.
+        for source in ("下手物を買う。", "下手出し投げ。", "下手ひねり。", "下手寄り。"):
+            self.assertEqual(norm(source), source)
+
+    def test_kara_ni_passive_and_potential_are_not_sora(self):
+        # docich#6129: 空にされる / 空にできる / 空にせよ are から.
+        for source in ("城が空にされた。", "空にできる。", "空にせよ。"):
+            self.assertEqual(norm(source), source)
+        self.assertEqual(norm("空に浮かぶ。"), "そらに浮かぶ。")
     def test_soba_kawase(self):
         self.assertEqual(norm("為替と相場。"), "かわせとそうば。")
 

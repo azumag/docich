@@ -116,7 +116,7 @@ def apply_replacements(text: str, pairs: Iterable[tuple[str, str]]) -> str:
 # to layer (c) / VOICEVOX.
 HOMOPHONE_PHRASES: tuple[tuple[str, str], ...] = (
     # 一日: duration readings only (date ついたち stays kanji for VOICEVOX)
-    ("一日中", "いちにちちゅう"),
+    ("一日中", "いちにちじゅう"),
     ("一日も", "いちにちも"),
     # 一時: いちじ compounds only
     ("一時停止", "いちじていし"),
@@ -129,7 +129,8 @@ HOMOPHONE_PHRASES: tuple[tuple[str, str], ...] = (
     ("辛口", "からくち"),
     ("辛抱", "しんぼう"),
     # 人気 compounds (bare 人気 can be ひとけ in 人け readings)
-    ("大人気", "だいにんき"),
+    # 大人気 is だいにんき except 大人気ない/なく/なさ (おとなげない):
+    # the guard lives in _REGEX_RULES below.
     ("超人気", "ちょうにんき"),
     ("人気者", "にんきもの"),
     # 空 compounds and sky readings
@@ -165,11 +166,28 @@ HOMOPHONE_PHRASES: tuple[tuple[str, str], ...] = (
 
 # Rules needing a guard the plain-replace list cannot express.
 _REGEX_RULES: tuple[tuple["re.Pattern[str]", str], ...] = (
-    # 下手 is へた except in 下手人（げにん, "the culprit")
-    (re.compile(r"下手(?!人)"), "へた"),
+    # docich#6103: 大人気 is だいにんき, but 大人気ない/なく/なさ is
+    # おとなげない — a plain replace would corrupt those.
+    # docich#6129: the negative forms (なかった/なければ/なかろう) and the
+    # nominal なさ all read おとなげない.
+    (re.compile(r"大人気(?!な(?:[いく]|かっ|けれ|かろ|さ))"), "だいにんき"),
+    # docich#6103: 下手 is へた only in confident adjectival shapes.
+    # 下手人 (げにん) / 下手に出る・下手に回る (したて) / 下手投げ (したて) /
+    # 下手側・下手から (しもて) all keep their own reading.
+    # docich#6129: 下手物 (げてもの) / 下手出し・下手ひねり (したて) /
+    # 下手寄り (しもて) keep their readings too.
+    (re.compile(r"(?<!の)下手(?!人|に出|に回|投げ|から|側|打|物|出し|ひねり|寄)"), "へた"),
+    # の下手 is しもて (川の下手) unless it is the adjective (料理の下手な人).
+    # docich#6129: 川の下手で / 舞台の下手だ・です is the place noun しもて,
+    # so only the adjectival and abusive shapes convert.
+    (re.compile(r"(?<=の)下手(な|くそ|すぎ)"), r"へた\1"),
     # Standalone 空 + particle reads そら — but only when 空 is not the tail
     # of a kanji compound (夜空/上空/大空/青空/星空/晴空/真空 would corrupt).
-    (re.compile(r"(?<![一-龯々])空([をがに])"), r"そら\1"),
+    # docich#6103: 空になる/空にする/空を切る are から/くう, never そら.
+    (re.compile(r"(?<![一-龯々])空を(?!切)"), "そらを"),
+    (re.compile(r"(?<![一-龯々])空が(?!ら)"), "そらが"),
+    # docich#6129: 空にされる/空にできる/空にせよ are から, never そら.
+    (re.compile(r"(?<![一-龯々])空に(?!な|し|す|さ|せ|でき)"), "そらに"),
 )
 
 # [数詞]+円札 not covered by the fixed dictionary (四千円札, 二万円札, ...).

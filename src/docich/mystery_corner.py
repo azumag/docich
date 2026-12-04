@@ -1579,7 +1579,12 @@ class MysteryCornerManager:
         if not verify_reveal(revealed, case):
             raise MysteryCornerError("mystery reveal does not match the case")
         session["revealed"] = True
-        self._write_view(state, case, session, phase="reveal", reveal_step=1)
+        # docich#6104: the slot guard must run before the first board
+        # write too. A moved slot belongs to another corner now, so even
+        # the step-1 publish and its radio flag refresh must be skipped
+        # (the runner loop below guards the remaining parts).
+        if self._slot_interrupted(state) != "moved":
+            self._write_view(state, case, session, phase="reveal", reveal_step=1)
         from .mystery_narration import (
             reveal_motive_text,
             reveal_reasoning_text,

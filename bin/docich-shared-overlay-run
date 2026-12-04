@@ -17,14 +17,21 @@ set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 RUNTIME_REPO="${SOREN_RUNTIME_REPO:-/home/ubuntu/soren}"
 ENV_FILE="${SOREN_ENV_FILE:-$RUNTIME_REPO/.env}"
+# docich#6105: keep an explicit SOREN_RUNTIME_REPO (unit Environment or
+# caller env) across the .env load; .env only fills it in when unset.
+explicit_repo="${SOREN_RUNTIME_REPO:-}"
 if [ -f "$ENV_FILE" ]; then
 	set -a
 	# shellcheck disable=SC1090
 	. "$ENV_FILE"
 	set +a
 fi
+if [ -n "$explicit_repo" ]; then
+	SOREN_RUNTIME_REPO="$explicit_repo"
+fi
 # An explicit SOREN_RUNTIME_REPO (unit Environment or caller env) wins; a
-# value inside .env is honored as well, matching docich-stream-run semantics.
+# value inside .env is honored only when nothing else set it (docich#6105:
+# sourcing .env used to overwrite the caller/unit value).
 RUNTIME_REPO="${SOREN_RUNTIME_REPO:-$RUNTIME_REPO}"
 export SOREN_RUNTIME_REPO="$RUNTIME_REPO"
 export DOCICH_ROOT="${DOCICH_ROOT:-$ROOT}"
@@ -35,7 +42,11 @@ case "$OWNER" in
 	soviet|soren) exit 75 ;;
 	*)
 		echo "[DOCICH-SHARED-OVERLAY] invalid DOCICH_SHARED_OVERLAY_OWNER='$OWNER'" >&2
-		exit 75
+		# docich#6105: 75 is the clean "legacy owner still runs" status and
+		# is declared SuccessExitStatus, so a typo that exits 75 looks like a
+		# normal stop. A configuration error must surface as a failed unit
+		# (2 is also RestartPreventExitStatus, so it will not loop).
+		exit 2
 		;;
 esac
 

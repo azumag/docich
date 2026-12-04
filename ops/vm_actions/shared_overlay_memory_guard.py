@@ -19,7 +19,15 @@ import sys
 import time
 from pathlib import Path
 
+# Legacy default; the measured unit is resolved per call from
+# DOCICH_SHARED_OVERLAY_OWNER (ADR 0006 stage 3, ledger PR 6b).
 UNIT = 'soren-shared-overlay.service'
+ENV_FILE = Path('/home/ubuntu/soren/.env')
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT / 'src') not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT / 'src'))
+from docich.shared_overlay_owner import resolve_unit as _resolve_overlay_unit
 DEFAULT_LIMIT_BYTES = 4 * 1024 ** 3
 DEFAULT_COOLDOWN_SECONDS = 6 * 3600
 STATE_PATH = Path('/home/ubuntu/soren/tmp/state/shared_overlay_memory_guard.json')
@@ -41,8 +49,9 @@ def parse_memory_current(text):
     return int(value)
 
 
-def memory_current(unit=UNIT, *, run=subprocess.run):
-    completed = run(['systemctl', 'show', unit, '-p', 'MemoryCurrent', '--value'],
+def memory_current(unit=None, *, run=subprocess.run):
+    target = unit or _resolve_overlay_unit(env_file=ENV_FILE)
+    completed = run(['systemctl', 'show', target, '-p', 'MemoryCurrent', '--value'],
                     capture_output=True, text=True, timeout=10, check=False)
     return parse_memory_current(getattr(completed, 'stdout', ''))
 

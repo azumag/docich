@@ -751,6 +751,24 @@ class TestFailureRollback(CoordinatorTestBase):
         self.assertEqual(state["active"]["generation"], 4)
         self.assertEqual(self.mirror_text(), "nethack")
 
+    def test_rollback_failure_receipt_keeps_source_from_game(self):
+        # Rollback clears ``active`` before the restore attempt, so a naive
+        # ``state.active`` lookup writes ``from_game=None`` into the terminal
+        # receipt.  Rotation evidence and owner recovery both reject that
+        # identity-less receipt as unproven (#6112).
+        self.behaviors["nethack"]["materialize_error"] = FailOn(AdapterError("rollback boom"), 2)
+        self.behaviors["robots"]["readiness_error"] = game_switch.ReadinessTimeoutError("slow")
+        self.coordinator.start("nethack")
+        result = self.coordinator.switch("robots")
+        self.assertEqual(result.status, "failed")
+        self.assertEqual(result.error_code, game_switch.ERROR_ROLLBACK_FAILED)
+        self.assertEqual(result.from_game, "nethack")
+
+        receipt = self.store.receipts.load(result.request_id)
+        self.assertEqual(receipt["result"]["from_game"], "nethack")
+        self.assertEqual(receipt["result"]["to_game"], "robots")
+        self.assertEqual(receipt["result"]["status"], "failed")
+
     def test_program_view_probe_failure_is_replaced_not_failed(self):
         # The synthetic PAPER dashboard has no game state: a stranded or
         # ownership-mismatched session must be torn down and restored as a

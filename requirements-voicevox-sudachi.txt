@@ -1,0 +1,8 @@
+# Optional dependency for the VOICEVOX Sudachi misreading patch
+# (src/docich/speech_sudachi.py, VOICEVOX_SUDACHI_FIX, default on).
+# The synthesis pipeline is fail-open: without these packages the first
+# audio_query result is used unchanged, so the core runtime does not need
+# this file.  Install only where docich speech synthesis runs (production VM):
+#   python3 -m pip install -r requirements-voicevox-sudachi.txt
+sudachipy==0.7.0
+sudachidict-core==20261015

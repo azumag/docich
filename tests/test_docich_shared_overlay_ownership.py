@@ -93,10 +93,13 @@ class SharedOverlayOwnerGateTest(unittest.TestCase):
         result = self._run(repo)
         self.assertEqual(result.returncode, 75, result.stdout + result.stderr)
 
-    def test_invalid_owner_exits_nonzero_with_stderr(self):
+    def test_invalid_owner_fails_loudly_instead_of_exiting_75(self):
+        # docich#6105: 75 is SuccessExitStatus (a clean legacy-idle stop), so a
+        # typo exiting 75 would look like a normal shutdown in systemd.
         repo = self._runtime_repo("DOCICH_SHARED_OVERLAY_OWNER=bogus\n")
         result = self._run(repo)
-        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(result.returncode, (0, 75), result.stdout + result.stderr)
+        self.assertEqual(result.returncode, 2)
         self.assertIn("invalid DOCICH_SHARED_OVERLAY_OWNER", result.stderr)
 
     def test_docich_owner_passes_gate_then_attach_display_check(self):
