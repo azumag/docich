@@ -15,6 +15,7 @@ import gzip
 import json
 import os
 from pathlib import Path
+import stat
 import time
 
 from . import spool, store
@@ -29,13 +30,55 @@ def segments_path(runtime, attempt_id):
     return spool.attempt_dir(runtime, attempt_id) / 'segments.json'
 
 
-def _attempt_source(directory, attempt_id):
-    """The timer document for the attempt, or the JSONL row as a fallback."""
+def _load_attempts_readonly(directory):
+    """Read ``attempts.jsonl`` without the store module's repair write.
+
+    ``compute_segments_at`` is used by the offline report and must leave the
+    attempt tree byte-for-byte untouched, so malformed rows are skipped here
+    instead of triggering the normal quarantine-and-rebuild path.
+    """
+    path = Path(directory) / store.ATTEMPTS_FILE
+    try:
+        meta = os.lstat(path)
+    except (OSError, TypeError, ValueError):
+        return []
+    if not stat.S_ISREG(meta.st_mode) or os.path.islink(path):
+        return []
+    if meta.st_size > store.MAX_ATTEMPTS_BYTES:
+        return []
+    rows = []
+    try:
+        with path.open('r', encoding='utf-8') as stream:
+            for line in stream:
+                if not line.strip():
+                    continue
+                if len(line.encode('utf-8')) > store.MAX_ATTEMPT_LINE_BYTES:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict):
+                    rows.append(row)
+    except (OSError, UnicodeError):
+        return rows
+    return rows
+
+
+def _attempt_source(directory, attempt_id, *, readonly=False):
+    """The timer document for the attempt, or the JSONL row as a fallback.
+
+    Read-only callers use a non-repairing history load.  Writers keep the
+    store module's normal locked load so malformed history is quarantined and
+    rebuilt exactly as before.
+    """
     timer = spool.read_json(Path(directory) / store.TIMER_FILE,
                             limit=store.MAX_TIMER_BYTES)
     if isinstance(timer, dict) and timer.get('attempt_id') == attempt_id:
         return timer
-    for row in reversed(store.load_attempts_in(directory)):
+    rows = (_load_attempts_readonly(directory) if readonly
+            else store.load_attempts_in(directory))
+    for row in reversed(rows):
         if isinstance(row, dict) and row.get('attempt_id') == attempt_id:
             return row
     return {}
@@ -217,18 +260,13 @@ def build_segments(runtime, attempt_id):
     return build_segments_at(store.data_dir(runtime), attempt_id)
 
 
-def build_segments_at(directory, attempt_id):
-    """Build the segment summary from a speedrun data directory.
-
-    The archive job uses this when the attempt's runtime directory is gone;
-    the timer, attempts history and spool are all under ``directory``.
-    """
+def _compute_segments_at(directory, attempt_id, *, readonly):
     directory = Path(directory)
     attempt_id = spool._component(attempt_id, 'attempt_id')
-    source = _attempt_source(directory, attempt_id)
+    source = _attempt_source(directory, attempt_id, readonly=readonly)
     skeletons = _segment_skeletons(_splits(source))
     spool_path = spool.spool_dir_in(directory, attempt_id)
-    if spool_path.is_dir():
+    if spool_path.is_dir() and not spool_path.is_symlink():
         observations, trace_bots, trace_charts = _scan_trace(spool_path, skeletons)
     else:
         observations, trace_bots, trace_charts = 0, [], []
@@ -245,7 +283,7 @@ def build_segments_at(directory, attempt_id):
         if isinstance(value, str) and value and value not in chart_editions:
             chart_editions.append(value)
     dropped = spool.read_json(spool.dropped_path_in(directory, attempt_id))
-    document = {
+    return {
         'schema': SCHEMA,
         'game': store.GAME,
         'attempt_id': attempt_id,
@@ -264,8 +302,30 @@ def build_segments_at(directory, attempt_id):
         'trace_observations': observations,
         'segments': skeletons,
         'dropped': dropped if isinstance(dropped, dict) else None,
-        'built_at_ms': int(time.time() * 1000),
     }
+
+
+def compute_segments_at(directory, attempt_id):
+    """Compute the segment summary without creating or changing any file.
+
+    The document is exactly what :func:`build_segments_at` writes except for
+    the write-time ``built_at_ms`` stamp when the history is already clean.
+    Malformed history rows are skipped read-only; the normal quarantine/repair
+    behaviour belongs to writers, not to this offline calculation.
+    """
+    return _compute_segments_at(directory, attempt_id, readonly=True)
+
+
+def build_segments_at(directory, attempt_id):
+    """Build the segment summary from a speedrun data directory.
+
+    The archive job uses this when the attempt's runtime directory is gone;
+    the timer, attempts history and spool are all under ``directory``.  This
+    writer deliberately keeps the store's normal history repair/quarantine
+    behaviour instead of the offline reader's non-repairing load.
+    """
+    document = dict(_compute_segments_at(directory, attempt_id, readonly=False))
+    document['built_at_ms'] = int(time.time() * 1000)
     spool.write_json(
         spool.attempt_dir_in(directory, attempt_id) / 'segments.json', document)
     return document
