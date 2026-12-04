@@ -6,11 +6,14 @@
 ## 呼び方
 
 ```bash
-cd /home/user/docich && devin -p --permission-mode accept-edits --respect-workspace-trust false -- "<指示>"
+cd /home/user/docich && devin -p --permission-mode dangerous --respect-workspace-trust false -- "<指示>"
 ```
 
 - `-p`：非対話モード。結果は標準出力に出る。
-- 権限モード：読むだけの作業は `normal`、ファイルを編集する作業は `accept-edits`。`dangerous` / `autonomous` は使わない。
+- 権限モード：**`dangerous`（全部を自動で許可）**。オーナーが許可（2026-12-04、「クラウドなので何でも許可してよい」）。
+  `accept-edits` では `git add` などのコマンドが確認待ちになり、非対話モードでは全部拒否されるため。読むだけの作業は `normal` でもよい。
+- 権限が広い代わりに、指示に必ず次の線を書く：push は作業ブランチ（`claude/...`）だけ・force-push しない、
+  PR のマージ・main への push・本番を操作するワークフロー（VM operations など）の実行はしない、秘密情報を読んだり出力したりしない。
 - `--respect-workspace-trust false`：非対話モードは信頼の確認を出せないため、実行のたびに付ける（その1回だけに効く）。
   **オーナーが `/home/user/docich` に限って許可した**（2026-12-04）。ほかのフォルダでは付けない。Devin の設定ファイルで信頼を切る方法は使わない。
 - 指示に必ず書くこと：日本語で報告、AGENTS.md に従う（関係するテストだけ実行、秘密情報を書かない）、何をコミットするか、push してよいか、最後に報告してほしい内容（SHA、変更ファイル、実行したテストと件数）。
