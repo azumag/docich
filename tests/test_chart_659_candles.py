@@ -48,6 +48,49 @@ def test_open_falls_back_to_close_when_the_source_has_only_a_close():
     assert payload["candles"][0]["open"] == 0.5
 
 
+def test_explicit_null_open_and_volume_fall_back_instead_of_erroring():
+    payload = chart_view.build_view_payload(_stored([
+        {"timestamp": 0.0, "open": None, "high": 1.0, "low": 0.0,
+         "close": 0.5, "volume": None},
+    ]))
+    row = payload["candles"][0]
+    assert row["open"] == 0.5
+    assert row["volume"] == 0.0
+
+
+def _candle_at(timestamp):
+    return {"timestamp": timestamp, "open": 1.0, "high": 2.0,
+            "low": 0.5, "close": 1.5, "volume": 1.0}
+
+
+def test_gap_detection_uses_the_lower_median_for_an_even_step_count():
+    # docich#6128: steps [60, 120] must use 60 as the base interval, not 120.
+    payload = chart_view.build_view_payload(_stored([
+        _candle_at(0.0), _candle_at(60.0), _candle_at(180.0),
+    ]))
+    rows = payload["candles"]
+    assert rows[2]["gap_before"] is True
+    assert not rows[1]["gap_before"]
+
+
+def test_gap_detection_marks_every_gap_when_half_the_steps_are_missing():
+    # docich#6128: steps [60, 120, 60, 120] -> base interval 60, two gaps.
+    payload = chart_view.build_view_payload(_stored([
+        _candle_at(0.0), _candle_at(60.0), _candle_at(180.0),
+        _candle_at(240.0), _candle_at(360.0),
+    ]))
+    rows = payload["candles"]
+    assert rows[2]["gap_before"] is True
+    assert rows[4]["gap_before"] is True
+    assert not rows[1]["gap_before"] and not rows[3]["gap_before"]
+
+
+def test_the_line_renderer_breaks_the_line_at_gap_before_bars():
+    # docich#6128: the default line mode must not bridge missing intervals.
+    assert "c.gap_before" in chart_view.HTML
+    assert "(i&&!c.gap_before)?CTX.lineTo" in chart_view.HTML
+
+
 def test_the_newest_bar_is_forming_and_missing_intervals_are_marked():
     payload = chart_view.build_view_payload(_stored(_candles()))
     rows = payload["candles"]

@@ -19,6 +19,7 @@ import os
 import json
 from pathlib import Path
 import re
+import statistics
 import uuid
 
 from .corner_659 import (
@@ -119,7 +120,7 @@ function draw(){
    });
   }else{
    CTX.strokeStyle='#5f92bd';CTX.lineWidth=1.4;CTX.beginPath();
-   candles.forEach((c,i)=>{const x=i*step+step/2;i?CTX.lineTo(x,y(c.close)):CTX.moveTo(x,y(c.close));});CTX.stroke();
+   candles.forEach((c,i)=>{const x=i*step+step/2;(i&&!c.gap_before)?CTX.lineTo(x,y(c.close)):CTX.moveTo(x,y(c.close));});CTX.stroke();
   }
  }
  // Future-signal filter: only signals that have appeared by the current frame.
@@ -212,7 +213,7 @@ def _mark_candle_phases(rows: list[dict]) -> None:
         for left, right in zip(rows, rows[1:])
         if right["timestamp"] > left["timestamp"]
     ]
-    interval = sorted(steps)[len(steps) // 2] if steps else 0.0
+    interval = statistics.median_low(steps) if steps else 0.0
     for index, row in enumerate(rows):
         row["closed"] = index < len(rows) - 1
         row["gap_before"] = bool(
@@ -303,13 +304,21 @@ def build_view_payload(stored: dict) -> dict:
     for item in candles:
         if not isinstance(item, dict):
             raise ChartViewError("chart candle invalid")
+        # docich#6128: an explicit JSON null means "no value", not a type error;
+        # fall back to the close / zero like a missing key does.
+        open_value = item.get("open")
+        if open_value is None:
+            open_value = item.get("close")
+        volume = item.get("volume")
+        if volume is None:
+            volume = 0.0
         candle_rows.append({
             "timestamp": _finite_float(item.get("timestamp"), "candle timestamp"),
-            "open": _finite_float(item.get("open", item.get("close")), "candle open"),
+            "open": _finite_float(open_value, "candle open"),
             "low": _finite_float(item.get("low"), "candle low"),
             "high": _finite_float(item.get("high"), "candle high"),
             "close": _finite_float(item.get("close"), "candle close"),
-            "volume": _finite_float(item.get("volume", 0.0), "candle volume"),
+            "volume": _finite_float(volume, "candle volume"),
         })
     _mark_candle_phases(candle_rows)
 
