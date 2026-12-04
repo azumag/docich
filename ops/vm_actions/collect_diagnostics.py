@@ -8526,6 +8526,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1712-unowned-exit-outranks-house",
             "hanjuku-chart-v1713-month-dialog-voicing-advance",
             "hanjuku-chart-v1714-unowned-escape-blink-pair",
+            "hanjuku-chart-v1715-battle-panel-egg-evidence",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

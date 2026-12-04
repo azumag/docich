@@ -540,6 +540,8 @@ class Battle:
     enemy_hp: int | None
     ally: str | None
     ally_hp: int | None
+    enemy_egg: bool = False
+    ally_egg: bool = False
 
 
 # ぶつかり合いの連打ゲージ (青ゲージ)。gcgx battle.html: ぶつかった際にバーが
@@ -833,6 +835,26 @@ def _human_hp(frame: Frame, line: TextLine, x0: int) -> int | None:
     return int(text) if re.fullmatch(r' *[0-9]{1,3}', text) else None
 
 
+# 通常戦闘パネル下端の卵アイコン。色は卵種別ごとに変わり、白卵は灰色に
+# 近いため、色相ではなくパネル紙色（232/238 系）と異なる画素の有無で読む。
+# 卵なしの実測ではこの内側は紙色一色で、卵ありは輪郭と内部で60-150画素
+# 埋まる。外側の茶色い枠線を除く x 範囲に限る。
+PANEL_EGG_X = {'enemy': (98, 111), 'ally': (228, 241)}
+PANEL_EGG_MIN_PIXELS = 40
+
+
+def _panel_egg(frame: Frame, side: str) -> bool:
+    x0, x1 = PANEL_EGG_X[side]
+    changed = 0
+    for y in range(192, 207):
+        for x in range(x0, x1):
+            pixel = frame.pixel(x, y)
+            high, low = max(pixel), min(pixel)
+            if high < 225 or high - low >= 12:
+                changed += 1
+    return changed >= PANEL_EGG_MIN_PIXELS
+
+
 def _battle(frame: Frame) -> Battle | None:
     lines = read_lines(frame, predicate=dark, rect=(0, 160, 256, 200))
     for line in lines:
@@ -841,7 +863,9 @@ def _battle(frame: Frame) -> Battle | None:
             enemy_hp, ally_hp = _human_hp(frame, line, 88), _human_hp(frame, line, 216)
             if (enemy_hp is not None and ally_hp is not None
                     and str(enemy_hp) == left[-1] and str(ally_hp) == right[-1]):
-                return Battle(left[0], enemy_hp, right[0], ally_hp)
+                return Battle(left[0], enemy_hp, right[0], ally_hp,
+                              enemy_egg=_panel_egg(frame, 'enemy'),
+                              ally_egg=_panel_egg(frame, 'ally'))
     return None
 
 
