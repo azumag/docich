@@ -78,13 +78,18 @@ def test_the_offscreen_watch_only_counts_while_a_latch_is_held():
     assert mem['sortie_launch_screen']['same'] == 1
 
 
-def _month_menu_frame(month=8, gold=72):
+def _month_menu_frame(month=8, gold=72, blink=False):
     """The month menu with no readable cursor: every owner returns []."""
     from test_hanjuku_chart_bot import Canvas, MONTH_GRID
     c = Canvas()
     c.text(48, 15, f'1ねん {month}のつき {gold}G')
     for label, (x, y) in MONTH_GRID.items():
         c.text(x, y, label)
+    if blink:
+        # One otherwise irrelevant pixel stands in for the cursor/edge pixels
+        # whose visible phase alternates on the real menu. The parsed text and
+        # ownership stay identical; only the frame digest changes.
+        c.put(255, 223, (0, 0, 0))
     return c.frame()
 
 
@@ -278,6 +283,67 @@ def test_the_unowned_exit_outranks_the_monthly_status_scan():
     assert actions == [pad('a')], f'expected the exit confirm A, got {actions}'
     policy = state.get('policy') or {}
     assert policy.get('month_exit') is True, 'month_exit was not set'
+
+
+def test_two_image_blink_keeps_the_unowned_escape_until_the_measured_exit(monkeypatch):
+    """docich#6163: the menu alternated two frame digests forever. Treating
+    only one exact digest as the episode reset the B budget every other
+    observation; the same two-digest ring used by the stasis clock must keep
+    it alive until unowned_exit_step takes over."""
+    from docich.hanjuku_bot import decide
+    from docich.hanjuku.flows import month as month_flow
+    mem = _incident_memory()
+    frames = (_month_menu_frame(), _month_menu_frame(blink=True))
+    assert frames[0].digest() != frames[1].digest()
+    calls = []
+    measured = month_flow.unowned_exit_step
+
+    def spy(screen, policy):
+        calls.append(policy.get('month_menu_unowned_escape'))
+        return measured(screen, policy)
+
+    monkeypatch.setattr(month_flow, 'unowned_exit_step', spy)
+    state = {'policy': mem, 'phase': 'month_menu'}
+    escape_seen = False
+    max_presses = 0
+    final_escape = None
+    for index in range(100):
+        _actions, state = decide(frames[index % 2], state)
+        policy = state.get('policy') or {}
+        escape = policy.get('month_menu_unowned_escape')
+        if isinstance(escape, dict):
+            escape_seen = True
+            final_escape = dict(escape)
+            max_presses = max(max_presses, int(escape.get('presses') or 0))
+        if calls:
+            break
+    assert escape_seen, 'the ownerless month menu never escaped'
+    assert max_presses >= 24, f'blink reset the episode at presses={max_presses}'
+    assert calls, 'the measured unowned exit never took over'
+    assert final_escape is not None
+    assert len(final_escape.get('digests') or ()) <= 2
+    assert set(final_escape.get('digests') or ()) == {
+        frames[0].digest(), frames[1].digest()}
+
+
+def test_a_digest_outside_the_blink_pair_still_drops_the_unowned_escape():
+    """A genuinely new month-menu image is not part of the two-digest blink
+    ring: the pre-fix discard behaviour is unchanged for that screen change."""
+    from docich.hanjuku_bot import decide
+    mem = _incident_memory()
+    frames = (_month_menu_frame(), _month_menu_frame(blink=True))
+    state = {'policy': mem, 'phase': 'month_menu'}
+    for index in range(100):
+        _actions, state = decide(frames[index % 2], state)
+        if (state.get('policy') or {}).get('month_menu_unowned_escape'):
+            break
+    escape = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(escape, dict), 'the ownerless month menu never escaped'
+    assert int(escape.get('presses') or 0) < 24
+    outside = _month_menu_frame(gold=71)
+    assert outside.digest() not in set(escape.get('digests') or ())
+    _actions, state = decide(outside, state)
+    assert 'month_menu_unowned_escape' not in (state.get('policy') or {})
 
 
 def test_a_pending_soldier_receipt_settles_on_a_never_ready_menu():

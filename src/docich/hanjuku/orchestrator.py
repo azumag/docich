@@ -1930,6 +1930,15 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     updated.pop('_records',None)
     updated.pop('_experience',None)
     screen=parse(frame,phase=phase)
+    digest=frame.digest()
+    # Mirror hanjuku_run's stasis evidence: the two most recent distinct
+    # frame digests are one potentially blinking screen. Keep this ring in the
+    # decision state so an unowned month-menu escape can be seeded with the
+    # blink pair already observed during its no-input wind-up.
+    recent_frame_digests=[d for d in (state.get('recent_frame_digests') or [])
+                          if isinstance(d,str)][:2]
+    updated['recent_frame_digests']=([digest]
+        + [d for d in recent_frame_digests if d!=digest])[:2]
     for sent in overtaken_frames or ():
         # (sha256, Frame): an earlier A reached this frame, not the one it was decided on.
         battle_menus_flow.count_overtaken_monster_turn(parse(sent[1], phase=classify(sent[1])), mem, sent[0])
@@ -2859,19 +2868,37 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             and not (isinstance(mem.get('shop'), dict)
                      and (mem['shop'].get('soldier_receipt') or {}).get('status') == 'pending'))
     escape = mem.get('month_menu_unowned_escape')
-    if isinstance(escape, dict) and escape.get('digest') != digest:
-        # docich#6126: once the B budget is spent the escape drives the
-        # measured exit, which moves the cursor and therefore changes the
-        # digest on purpose. Keep the episode while this is still an
-        # unowned month menu so the confirmation frame can accept the
-        # cursor position; only a different screen (or a real owner) ends
-        # it. A flickering screen is still bounded by the hard limit.
-        driving_exit = int(escape.get('presses') or 0) >= MONTH_MENU_UNOWNED_BUDGET
-        if driving_exit and unowned_menu:
+    if isinstance(escape, dict):
+        # docich#6163: the month menu's cursor/edge pixels can alternate
+        # between exactly two images. hanjuku_run's stasis clock treats the
+        # two most recent distinct digests as one unchanged screen; use the
+        # same ring here so that blink does not look like a new menu and
+        # discard the episode before the B budget is spent. A digest outside
+        # the pair remains a different screen and drops the episode exactly
+        # as the single-digest check did.
+        escape_digests = [d for d in (escape.get('digests') or [])
+                          if isinstance(d, str)][:2]
+        if not escape_digests and isinstance(escape.get('digest'), str):
+            escape_digests = [escape['digest']]
+        if digest in escape_digests:
+            escape['digests'] = ([digest]
+                + [d for d in escape_digests if d != digest])[:2]
             escape['digest'] = digest
         else:
-            mem.pop('month_menu_unowned_escape', None)
-            escape = None
+            # docich#6126: once the B budget is spent the escape drives the
+            # measured exit, which moves the cursor and therefore changes the
+            # digest on purpose. Keep the episode while this is still an
+            # unowned month menu so the confirmation frame can accept the
+            # cursor position; only a different screen (or a real owner) ends
+            # it. A flickering screen is still bounded by the hard limit.
+            driving_exit = int(escape.get('presses') or 0) >= MONTH_MENU_UNOWNED_BUDGET
+            if driving_exit and unowned_menu:
+                escape['digests'] = ([digest]
+                    + [d for d in escape_digests if d != digest])[:2]
+                escape['digest'] = digest
+            else:
+                mem.pop('month_menu_unowned_escape', None)
+                escape = None
     if (not actions and unowned_menu and isinstance(escape, dict)):
         # docich#6100: the episode already fired once; while this exact
         # screen persists, keep cancelling every observation instead of
@@ -2906,7 +2933,13 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # housekeeping, it is no reason to keep an unowned menu frozen.
         mem.pop('month_nav', None)
         mem.pop('house_nav', None)
-        mem['month_menu_unowned_escape'] = {'digest': digest, 'presses': 1}
+        escape_digests = [d for d in (updated.get('recent_frame_digests') or [])
+                          if isinstance(d, str)][:2]
+        if digest not in escape_digests:
+            escape_digests = ([digest]
+                + [d for d in escape_digests if d != digest])[:2]
+        mem['month_menu_unowned_escape'] = {
+            'digest': digest, 'digests': escape_digests[:2], 'presses': 1}
         decision_log._record(mem, 'month_menu_unowned_escape', screen=kind, phase=phase,
                 observed_metric={'streak': streak},
                 reason='所有者のいない月一メニューが無入力で停滞したため、購入せずBで閉じて再観測する')
