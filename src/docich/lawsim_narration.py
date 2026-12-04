@@ -27,6 +27,7 @@ from .communist_law_simulator import (
     progress_frames,
     status_text,
 )
+from .lawsim_story import frame_story
 from .lawsim_view import PAGE_SECONDS as FRAME_INTERVAL_SECONDS
 from .overlay_queue import OVERLAY_BODY_LIMIT, OVERLAY_TITLE_LIMIT, append_event
 from .trading.soren_output import enqueue_audio_text, resolve_soren_root
@@ -56,30 +57,6 @@ def _delta_bits(deltas):
     return bits
 
 
-def _top_delta_bits(deltas, *, limit=3):
-    """Top ``limit`` non-zero metric deltas by absolute magnitude."""
-    if not isinstance(deltas, dict):
-        return []
-    scored = []
-    for key, value in deltas.items():
-        try:
-            magnitude = abs(float(value)) if value else 0.0
-        except (TypeError, ValueError):
-            continue
-        scored.append((magnitude, key, value))
-    scored.sort(key=lambda item: item[0], reverse=True)
-    bits = []
-    for _, key, value in scored[:limit]:
-        if not value:
-            continue
-        label = METRIC_LABELS.get(key, key)
-        if isinstance(value, int) and not isinstance(value, bool):
-            bits.append(f"{label}{value:+d}")
-        else:
-            bits.append(f"{label}{value}")
-    return bits
-
-
 def _session_text(data, *, frame_index=None):
     if not isinstance(data, dict):
         return ""
@@ -95,52 +72,7 @@ def _session_text(data, *, frame_index=None):
         frame = frames[frame_index]
         if not isinstance(frame, dict):
             return ""
-        kind = frame.get("kind")
-        if kind == "start":
-            bits = [f"{title}。"]
-            if republic:
-                bits.append(f"{republic}。")
-            text = frame.get("text") or frame.get("heading") or ""
-            if text:
-                bits.append(str(text))
-            return " ".join(" ".join(bits).split())
-        if kind == "end":
-            return " ".join(str(final_status or frame.get("text") or "").split())
-        turn = None
-        frame_index_value = frame.get("index")
-        if (type(frame_index_value) is int and not isinstance(frame_index_value, bool)):
-            idx = frame_index_value - 1
-            if 0 <= idx < len(turns) and isinstance(turns[idx], dict):
-                turn = turns[idx]
-        if turn is None:
-            pos = frame_index - 1
-            if 0 <= pos < len(turns) and isinstance(turns[pos], dict):
-                turn = turns[pos]
-        if not isinstance(turn, dict):
-            return ""
-        name = turn.get("lawName") or turn.get("heading")
-        delta_bits = _top_delta_bits(turn.get("deltas"))
-        plan_gain = turn.get("planGain")
-        if isinstance(plan_gain, int) and not isinstance(plan_gain, bool) and plan_gain:
-            delta_bits.append(f"計画前倒し{plan_gain:+d}")
-        events = turn.get("events")
-        event_bits = []
-        if isinstance(events, list):
-            for ev in events[:1]:
-                text = ev.get("text") if isinstance(ev, dict) else str(ev)
-                if text:
-                    event_bits.append(f"警告: {text}。")
-        parts = []
-        if name:
-            parts.append(f"第{turn.get('turn', frame_index)}回会議。「{name}」を可決。")
-        summary = turn.get("summary")
-        if isinstance(summary, str) and summary.strip():
-            parts.append(f"{summary.strip()}。")
-        if delta_bits:
-            parts.append("効果は、" + "、".join(delta_bits) + "。")
-        if event_bits:
-            parts.append(" ".join(event_bits))
-        return " ".join(" ".join(parts).split())
+        return frame_story(data, frame_index)
     parts = [f"{title}。{republic}。" if republic else f"{title}。"]
     if frames and isinstance(frames[0], dict):
         parts.append(str(frames[0].get("text") or frames[0].get("heading") or ""))
@@ -258,11 +190,15 @@ def announcement(g, *, request_id=None, audio_enabled=False, frame_index=None, *
                 try:
                     overlay = render_overlay(session_data)
                     frames = progress_frames(session_data)
+                    from .lawsim_view import RULES_TEXT
                     payload = {
                         "title": overlay["title"],
                         "republic": overlay["republic"],
                         "finalStatus": overlay["finalStatus"],
                         "finalStatusText": status_text(overlay["finalStatus"]),
+                        "initialMetrics": overlay["initialMetrics"],
+                        "finalMetrics": overlay["finalMetrics"],
+                        "rules": dict(RULES_TEXT),
                         "frames": [
                             {
                                 "index": f.get("index"),
