@@ -250,6 +250,12 @@ class BitbankPublicGateway:
             )
         return frames
 
+    def fetch_ohlcv(self, symbol, *, timeframe: str = "5m", since: int | None = None, limit: int | None = None):
+        """Fetch public OHLCV rows without exposing any private exchange method."""
+        exchange = self._exchange_for_thread()
+        rows = exchange.fetch_ohlcv(str(symbol), timeframe=timeframe, since=since, limit=limit)
+        return list(rows) if isinstance(rows, (list, tuple)) else []
+
     def _fetch_recent_ohlcv(self, exchange, symbol, *, timeframe: str, limit: int, now: float):
         """Fetch ``limit`` recent bars, merging across the UTC date boundary.
 

@@ -33,6 +33,7 @@ from docich.hanjuku_run import append_log
 from docich import hanjuku_run
 from docich.hanjuku.os_layer.commands import menu_navigation_feedback, status_panel_feedback
 from docich.hanjuku.os_layer.navigation import map_cursor_feedback, nav_hold_feedback
+from docich.hanjuku.judgment.battle import _unreadable_power_mash_ready
 
 BOT_STATE_LIMIT = 256 * 1024   # the bot's own memory file, not a boundary record
 
@@ -433,6 +434,8 @@ def observation_interval_ms(state, actions=None):
     living=all(type(battle.get(k)) is int and battle[k]>0 for k in ('ally_hp','enemy_hp'))
     if (living and not policy.get('egg_battle')
             and (state.get('screen_kind') == 'battle'
+                 or (_unreadable_power_mash_ready(policy, battle)
+                     and state.get('screen_kind') in {'unknown', 'text'})
                  or (battle.get('card_flow') and state.get('screen_kind') in
                      {'unknown', 'text', 'battle_menu'})
                  or (command_pending and state.get('screen_kind') in

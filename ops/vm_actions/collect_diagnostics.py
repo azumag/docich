@@ -8538,6 +8538,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1716-spent-panel-egg-gray",
             "hanjuku-chart-v1717-conserved-panel-egg-order",
             "hanjuku-chart-v1718-panel-egg-zero-wins",
+            "hanjuku-chart-v1719-unreadable-melee-power",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

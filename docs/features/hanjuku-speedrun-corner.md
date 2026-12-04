@@ -712,3 +712,14 @@ PR 1 の範囲は実装済み。確認済みの内容と、元コーナー側に
 - 未確認: 実 run での区間確定（bot は約4.5ゲーム時間・戦闘83回でも第1話が終わらず、章末セーブに届かなかった。不具合ではなく未到達）、RetroArch＋Xvfb 経路、本物の R2・VM。
 - この試験で直した不具合: ローカルドライバの終了処理、bot が観測しない終端での完走/DNF の読み上げ、DNF 後の再起動による trace の汚染、再起動での `archived` 消失。レビュー指摘の LOW（`--dry-run` の副作用、読み上げ区間の欠落、`need_fullpath`）も修正済み。
 - 注意: ROM を `games/roms/` に置くと `tests/hanjuku_speedrun/test_hanjuku_retro_registration.py` の一部が失敗する（ROM 有無で候補が変わるテストの隔離不足。ROM を置かない CI では通る）。
+
+## 付録I. PR 6a report の実装状況（2026-12-05）
+
+- `src/docich/hanjuku_speedrun/rta/report.py` を追加し、`python3 -m docich.hanjuku_speedrun.rta.report --attempt <id> [--compare <id>] [--data-dir DIR | --bundle DIR [--compare-bundle DIR]] [--output PATH] [--top N] [--gap-ms MS]` で試走の分析・比較 Markdown を出力する実装を入れた。`--gap-ms` は観測の抜けとみなすしきい値（既定 30000 ms、厳密にこの値より大きい抜けだけを出す）。
+- オフライン専用。R2 への接続、署名、`archive.load_config`、資格情報ファイルの読み込みは行わない。R2 に退避した試走を見るときは、Cloudflare ダッシュボードや rclone 等で `manifest.json` / `segments.json` / `spool/` を手作業で取得し、そのディレクトリを `--bundle` に指定する。
+- `segments.json` があればそれを使い、無い場合は `--data-dir`（または既定データディレクトリ）で `timer.json` / `attempts.jsonl` に該当試走があるときだけ `report_segments.compute_segments_at` でメモリ上に計算する。`attempts/<id>/` が無くても timer/history の行だけから計算できる。レポートは data-dir モードではデータディレクトリ全体（`timer.json`、`attempts.jsonl`、全試走の `attempts/`）へ書き込まず、`--output` がその配下なら exit 2 で拒否する。`attempts/` や試走ディレクトリ、spool が symlink の入力は拒否または読み飛ばす。区間が得られないときは「区間情報なし」と明記し、トレース全体の集計に落ちる。
+- トレース集計（`scan_trace`）は 1 パスで読み（data-dir モードで `segments.json` が無い場合は `compute_segments_at` と合わせて 2 回走査）、長い保留、観測の抜け（既定 30 秒超）、判断名の頻度、phase 別経過時間、month、戦闘数、bot/chart 版を集計する。判断名の表の「出現観測数」は実行回数ではなく、その判断名を含む観測行の数（観測ごとに重複排除・最大6件）である。出撃の失敗はトレースに記録がないため、推測せず常に「未計測」と出力する。
+- `hold_reason` の集計は、同じ理由文字列が連続した区間をトレースの経過時刻から合成したもので、実トレースでの裏付けはまだ無い。終了時刻が確定できない区間（理由切替時の時刻欠落、単一行での時刻逆行・EOF 等）は 0 ms の実測値として数えない。DNF などで最後の確定 split より後ろの時刻は、トレース集計（長い保留・観測の抜け・判断名）では最後の確定章ではなく「未確定区間」（第12話より後は「第12話以降」）として集計する。なお `segments.json` を表示する区間表では、既存仕様により最終確定章の phase・戦闘数・月数・観測数へ含まれうるため、表の注記と `⚠ 合計超過` で示す。
+- 比較モードの差は「対象 − 比較」で、`+` は対象のほうが遅い。環境や chart 版の違い、結合区間の食い違い、DNF・未計測の合計差は警告または「未計測/比較不能」として扱う。片方にしかない区間は表に「片方のみ（比較不能）」として出し、phase は両方で観測があるとき和集合で比較する。月数が空リストの区間は 0 か月ではなく未計測として扱う。
+- `report_segments.py` では、書き込みを伴わない `compute_segments_at` と、従来どおり `segments.json` を書く `build_segments_at` を分けた。`compute_segments_at` は通常ファイルと確認した `attempts.jsonl` だけを読み、壊れた行を読み飛ばし、修復・隔離・ロックファイルを作らない。`build_segments_at` は従来どおり `store.load_attempts_in` 経由なので、書き込み処理としての修復・隔離挙動は維持される。symlink の `spool/` は両方で区間計算の入力から除外する。
+- 合成データの限定テスト `tests/test_speedrun_rta_report.py` を追加した。実ランのトレース、R2 から取得した実バンドル、VM 上のデータでは未検証。

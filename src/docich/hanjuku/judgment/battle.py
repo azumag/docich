@@ -1281,6 +1281,39 @@ def _combat_behind(cur):
             and ours * 10 <= theirs * BEHIND_EGG_RATIO_TENTHS)
 
 
+def _unreadable_power_mash_ready(mem, cur):
+    """Active human melee whose correct unknown-frame input is the A burst.
+
+    A battle panel often becomes unreadable exactly while the generals clash.
+    Never invent that permission for an in-flight card/rescue/retreat menu:
+    those owners still need their bounded B/A sequences.  Once the melee was
+    already pushed, forced by its hold budget, or the rescue menu was exhausted,
+    the battle has no safer action left and an unreadable frame must not revert
+    to minutes of passive waiting.
+    """
+    if not isinstance(mem, dict) or not isinstance(cur, dict):
+        return False
+    if mem.get('egg_battle') or cur.get('egg_battle') or cur.get('card_summon_observed'):
+        return False
+    if not all(type(cur.get(key)) is int and cur[key] > 0 for key in ('ally_hp', 'enemy_hp')):
+        return False
+    if cur.get('card_flow') or cur.get('command_open_pending'):
+        return False
+    rescue = cur.get('survival') if isinstance(cur.get('survival'), dict) else {}
+    retreat = cur.get('hero_retreat') if isinstance(cur.get('hero_retreat'), dict) else {}
+    preempt = cur.get('okunote_egg_preempt') if isinstance(cur.get('okunote_egg_preempt'), dict) else {}
+    if rescue.get('pending_opens', 0) > 0 or rescue.get('menu_ticks', 0) > 0:
+        return False
+    if (retreat.get('opens', 0) > 0 and not retreat.get('exhausted')
+            and not retreat.get('unavailable')):
+        return False
+    if ((preempt.get('stage') in {'opening', 'menu', 'selected'} and not preempt.get('exhausted'))
+            or preempt.get('close_pending')):
+        return False
+    return bool(cur.get('event_duel') or cur.get('power_mash') or cur.get('melee_forced')
+                or rescue.get('exhausted'))
+
+
 def _summon_pair_behind(cur: dict):
     """Complete summon HP pair when general HPs cannot ground a comparison."""
     if not (cur.get('egg_battle') or cur.get('card_summon_observed')):

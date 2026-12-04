@@ -22,6 +22,7 @@ tmux 常駐 (architecture.md §2) を主に systemd --user ユニットで包む
 | `docich-nethack-daily-improve.timer` | 毎日05:10 JSTに日次改善候補を1回実行 |
 | `docich-paper-improve.service` | 暗号資産PAPER戦略改善を `paper-improve-scheduled`（gate付き）で1回実行するoneshot。ゲーム操作なし |
 | `docich-paper-improve.timer` | 毎日06:20 JSTに1回実行（Persistent）。停止は `trading/paper_improve_scheduled.disabled` を置く（`docs/operations/paper-experiment-feedback.md`） |
+| `docich-ohlcv-daily.service` / `docich-ohlcv-daily.timer` | 暗号資産バックテスト用の公開5分足OHLCVを毎日09:15 JST (00:15 UTC) に取得し、非公開sqliteを365日保持するoneshot+timer。ゲートや配信表示は行わない |
 | `docich-host-metrics.service` | ホスト指標 (load/CPU/meminfo/PSI/disk/固定unit状態) を1回だけ採取するoneshot。ゲーム・配信・他unitは操作しない |
 | `docich-host-metrics.timer` | 毎分00秒に1点採取し、候補順（`~/.local/state/docich/host-metrics` → `~/.local/share/docich/host-metrics` → `~/docich-host-metrics`）で最初に書けた ring (0600/0700、最大240点・256KiB) へ追記 |
 | `docich-soren-deadline-audit.service` | Soren deadline monitor JSONLを1回走査し、安全代替がある誤配置だけを既存audit filerへ渡すoneshot。ゲーム・配信は操作しない |
@@ -53,7 +54,9 @@ for f in \
   docich-nethack-daily-improve.service \
   docich-nethack-daily-improve.timer \
   docich-paper-improve.service \
-  docich-paper-improve.timer
+  docich-paper-improve.timer \
+  docich-ohlcv-daily.service \
+  docich-ohlcv-daily.timer
 do
   sed "s|__DOCICH_ROOT__|${DOCICH_ROOT}|g" "scripts/systemd/${f}" \
     > ~/.config/systemd/user/"${f}"
@@ -88,6 +91,10 @@ systemctl --user enable --now docich-nethack-daily-improve.timer
 # 暗号資産PAPER戦略改善を毎日06:20 JSTに1回、コーナー完了と無関係に実行する。
 # 緊急停止は <state_dir>/trading/paper_improve_scheduled.disabled を置く。
 systemctl --user enable --now docich-paper-improve.timer
+
+# バックテスト用の公開5分足を毎日09:15 JST (00:15 UTC) に取得する。
+# 初回は最大90日分をbackfillし、以後は前日分と欠損日だけを再取得する。
+systemctl --user enable --now docich-ohlcv-daily.timer
 
 # ゲーム切替の呼び出し元が停止しても、期限切れdrainingとFIFOを復旧する。
 # 期限前の試合終了待ちは変更せず、共通配信基盤も再起動しない。

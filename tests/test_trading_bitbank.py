@@ -127,6 +127,23 @@ class TestBitbankPublicGateway(unittest.TestCase):
         self.assertEqual(markets["BTC/JPY"].taker_fee_rate, Decimal("0.001"))
 
 
+    def test_fetch_ohlcv_delegates_public_args_and_returns_rows(self):
+        class OhlcvExchange(FakeExchange):
+            def __init__(self):
+                super().__init__({})
+                self.ohlcv_args = None
+
+            def fetch_ohlcv(self, symbol, timeframe="1m", since=None, limit=None):
+                self.ohlcv_args = (symbol, timeframe, since, limit)
+                return [[123, "1", "2", "0.5", "1.5", "10"]]
+
+        exchange = OhlcvExchange()
+        rows = BitbankPublicGateway(exchange=exchange).fetch_ohlcv(
+            "BTC/JPY", timeframe="5m", since=123, limit=288
+        )
+        self.assertEqual(exchange.ohlcv_args, ("BTC/JPY", "5m", 123, 288))
+        self.assertEqual(rows, [[123, "1", "2", "0.5", "1.5", "10"]])
+
     def test_fetch_depth_books_preserves_multiple_public_levels(self):
         class BookExchange(FakeExchange):
             def fetch_order_book(self, symbol, limit=20):
