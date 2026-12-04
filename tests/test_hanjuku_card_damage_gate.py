@@ -90,8 +90,8 @@ def test_burst_damage_retires_card_refusal_before_the_battle_is_already_lost():
     from docich.hanjuku.judgment import battle as rules
     mem = memory('ゼンマイン', enemy='クミン', enemy_hp=27, ally_hp=22)
     cur = mem['battle']
-    cur['last_ally_hp_drop'] = 12
-    cur['max_ally_hp_drop'] = 12
+    cur['last_ally_hp_drop'] = 0      # menu-open wait re-read the same HP
+    cur['max_ally_hp_drop'] = 12      # the earlier burst remains battle evidence
     assert rules._survival_needed(cur) is True
     gate = rules._card_damage_gate(mem, cur, 'ゼンマイン', listed_cards=['ゼンマイン'])
     assert gate['allowed'] is False

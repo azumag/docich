@@ -816,6 +816,19 @@ def _card_control_chain_pending(cur):
     return any(card in CARD_CONTROL_SETUP for card in pending)
 
 
+def _ally_burst_drop(cur):
+    """Largest HP drop observed in this battle.
+
+    ``last_ally_hp_drop`` returns to 0 when the same HP is re-read while a
+    menu is opening.  Burst danger is a battle-level fact once observed, so
+    menu waits and card-use gates must not lose it on that re-read.
+    """
+    last = cur.get('last_ally_hp_drop') if isinstance(cur, dict) else None
+    maximum = cur.get('max_ally_hp_drop') if isinstance(cur, dict) else None
+    return max(last if type(last) is int else 0,
+               maximum if type(maximum) is int else 0)
+
+
 def _ordinary_general_losing_battle(cur):
     """通常将軍戦で、敗北へ向かう局面として救済判定が開く状態か。"""
     if not isinstance(cur, dict):
@@ -839,7 +852,7 @@ def _ordinary_general_losing_battle(cur):
     # survival の早期トリガと同じ局面では、開いた救済メニューで切り札だけを
     # 温存させない。バースト被弾・前戦からの消耗・開幕劣勢では、静的海域の
     # 「敗色」へ落ちる前に使わないと次の被弾で間に合わない。
-    drop = cur.get('last_ally_hp_drop')
+    drop = _ally_burst_drop(cur)
     if (type(drop) is int and drop >= 6 and hp <= drop * 2
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
         return True
@@ -1893,7 +1906,7 @@ def _survival_needed(cur):
     # before the static ratios/HP floor are reached (owner 2026-11-30: 卵や
     # 切り札を使わずに押し切られて負ける).  One-hit-lethal and hp1 resource
     # holds keep their no-waste protection.
-    drop = cur.get('last_ally_hp_drop')
+    drop = _ally_burst_drop(cur)
     if (type(drop) is int and drop >= 6 and hp <= drop * 2
             and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
         cur['survival_needed_observed'] = True
@@ -3208,7 +3221,7 @@ def _command_open_wait(mem, cur, screen_kind=None):
         return None
     pending['waits'] = pending.get('waits', 0) + 1
     limit = COMMAND_OPEN_BATTLE_WAITS if screen_kind == 'battle' else COMMAND_OPEN_WAITS
-    drop = cur.get('last_ally_hp_drop')
+    drop = _ally_burst_drop(cur)
     if (_critical_survival_needed(cur)
             or (type(drop) is int and type(hp_now) is int
                 and drop >= 6 and hp_now <= drop * 2)):
