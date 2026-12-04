@@ -84,6 +84,20 @@ def test_a_critical_ordinary_battle_may_open_its_first_card():
     assert gate['allowed'] is True and gate['role'] == 'critical_card_spend'
 
 
+def test_burst_damage_retires_card_refusal_before_the_battle_is_already_lost():
+    # owner 2026-12-05: ピンチへ入ってから開くのでは遅い。survival を開く
+    # バースト被弾の時点で、非致死を理由にした切り札拒否は撤回する。
+    from docich.hanjuku.judgment import battle as rules
+    mem = memory('ゼンマイン', enemy='クミン', enemy_hp=27, ally_hp=22)
+    cur = mem['battle']
+    cur['last_ally_hp_drop'] = 12
+    cur['max_ally_hp_drop'] = 12
+    assert rules._survival_needed(cur) is True
+    gate = rules._card_damage_gate(mem, cur, 'ゼンマイン', listed_cards=['ゼンマイン'])
+    assert gate['allowed'] is False
+    assert rules._card_refusal_retired(gate['role'], cur, survival=True) is True
+
+
 def test_an_ordinary_battle_outside_losing_pressure_keeps_the_existing_refusal():
     from docich.hanjuku.judgment import battle as rules
     mem = memory('ゼンマイン', enemy='クミン', enemy_hp=27, ally_hp=22)
