@@ -17325,6 +17325,7 @@ _SECTION_BYTES_TOP_N = 5
 # the headroom band. These sections are profile/title/attribution summaries;
 # the incidents they describe are also in logs and in the sections kept whole.
 HEADROOM_AUX_SECTIONS = (
+    "soren91_drop_profile",
     "stream_title_attempts",
     "opencode_session_attribution",
     "opencode_retention",
