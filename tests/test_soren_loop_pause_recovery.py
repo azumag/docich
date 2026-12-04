@@ -612,7 +612,10 @@ class FailedSwitchReleaseTests(ReleaseFixture):
         self.assertTrue(self.marker.exists())
 
     def test_the_live_canonical_request_cannot_release_its_own_park(self):
-        self.write_canonical(phase="idle", candidate=None, request_id=REQUEST_ID)
+        # A stable phase cannot hold request_id (validate_state), so the live
+        # canonical request only exists in a failure phase that kept it.
+        self.write_canonical(phase="failed", candidate=None,
+                             operation="switch", request_id=REQUEST_ID)
         self.write_failed_receipt()
 
         result = self.release()

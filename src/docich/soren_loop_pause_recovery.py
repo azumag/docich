@@ -276,7 +276,15 @@ def prove_owner(canonical: object, store: GameSwitchStore, marker: Path, record:
         raise LoopPauseReleaseRefused("game_still_active")
     if _soren_seat(canonical.get("previous")):
         raise LoopPauseReleaseRefused("game_still_active")
-    seats = [canonical.get("candidate"), *(canonical.get("retiring") or [])]
+    # Only the candidate seat and retiring entries the coordinator marked as
+    # the failed candidate feed the consumed-switch proof.  Any other retiring
+    # runtime is still pending teardown and may be live, so it keeps the park
+    # via the failed-switch path's ``game_still_active`` refusal (docich#6140).
+    seats = [canonical.get("candidate")] + [
+        seat
+        for seat in (canonical.get("retiring") or [])
+        if isinstance(seat, dict) and seat.get("cleanup_role") == "failed_candidate"
+    ]
     if phase in RELEASE_PHASES and any(_soren_seat(seat) for seat in seats):
         # The consumed-switch proof: a Soren failed candidate is still
         # seated (the recovery this release feeds) and R's receipt is a
