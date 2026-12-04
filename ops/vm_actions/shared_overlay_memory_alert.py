@@ -30,7 +30,14 @@ def assess(wrapper):
             or browsers.get("scan_complete") != 1):
         return {"available": 0, "severity": "unknown", "renderer_rss_mb": None}
     owners = browsers.get("by_owner")
-    shared = owners.get("soren-shared-overlay") if isinstance(owners, dict) else None
+    shared = None
+    if isinstance(owners, dict):
+        # The shared overlay owner role is aggregated under the legacy label;
+        # accept the docich unit's label too so a split emission cannot read
+        # as "no overlay running" after the owner flag flips (ADR 0006 6b).
+        shared = owners.get("soren-shared-overlay")
+        if shared is None:
+            shared = owners.get("docich-shared-overlay")
     if not isinstance(shared, dict):
         return {"available": 0, "severity": "unknown", "renderer_rss_mb": None}
     value = shared.get("renderer_rss_mb")

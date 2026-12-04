@@ -78,6 +78,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 4 | soviet_now | 旧 stats / 半熟 renderer を削除 | 3 + 実測 | なし |
 | 5 | docich | overlay HTML / state の契約テストを移管し、soviet CI を縮小 | 2 | なし |
 | 6 | docich | `docich-shared-overlay.service` と runner を追加（配置のみ） | — | なし → **コード実装済み・配置/切替待ち**（`overlays/shared_overlay*.mjs` 等 + `bin/docich-shared-overlay-run` + unit。VM 実測なし。切替は 7） |
+| 6b | docich | 運用ツールの owner 認識対応（`DOCICH_SHARED_OVERLAY_OWNER` 解決ヘルパー、reload / memory guard / twica enable / diagnostics / memory alert）と `bin/docich-shared-overlay-install` + `shared_overlay_install.py`（`--status` 読取専用・`--install` は unit 配置と daemon-reload のみ、enable/start 系は一切実行しない） | 6 | なし（既定 `soren` で挙動不変） |
 | 7 | soviet_now | overlay service の所有者を docich へ切り替え | 6 | 5〜15 秒、枠・サイドバーが欠ける |
 | 8 | soviet_now | 旧 overlay 実装を削除 | 7 + 実測 | なし |
 | 9 | docich | queue / lock / fence / dedupe の契約と共通ライブラリを移設 | — | なし |

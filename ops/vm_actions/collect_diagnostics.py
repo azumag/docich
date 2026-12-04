@@ -2933,8 +2933,14 @@ def _browser_owner_label(argv):
     if ("shared_overlay.mjs" in joined
             or "start_shared_overlay_service.sh" in joined
             or "soren-shared-overlay" in joined
+            or "docich-shared-overlay" in joined
             or "shared_overlay" in normalized
-            or "soren_shared_overlay" in normalized):
+            or "soren_shared_overlay" in normalized
+            or "docich_shared_overlay" in normalized):
+        # One owner role covers both migration units (ADR 0006 stage 3):
+        # soren-shared-overlay.service and docich-shared-overlay.service are
+        # the same shared overlay, so diagnostics and the memory alert keep
+        # working unchanged after the owner flag flips.
         return "soren-shared-overlay"
     if ("soviet_local" in joined
             or "soviet_local" in normalized

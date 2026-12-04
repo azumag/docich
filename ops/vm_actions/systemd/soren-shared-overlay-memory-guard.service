@@ -1,7 +1,7 @@
 [Unit]
 Description=Reload the shared overlay browser when its memory exceeds the limit (docich#5112)
 Documentation=https://github.com/azumag/docich/issues/5112
-After=soren-shared-overlay.service
+After=soren-shared-overlay.service docich-shared-overlay.service
 
 [Service]
 Type=oneshot
