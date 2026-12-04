@@ -2524,7 +2524,18 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         from .flows import map_registration
         actions = map_registration.step(screen, mem, frame)
     if actions is None and not concert_house_event:
-        actions = hanjuku_house.step(screen, mem, frame)
+        # docich#6159: while the unowned month-menu escape is driving the
+        # measured exit, the monthly status scan must not take the frame.
+        # Its menu_to('メインメニュー') step answered the hand-readable
+        # confirm frame with pad('left'), the created house owner then made
+        # the menu "bounded_wait" and the escape episode was dropped before
+        # month_exit was set. month_step drives the same bounded
+        # も〜おしまい! walk on these frames; the escape block below stays
+        # the backstop when it returns [].
+        escape = mem.get('month_menu_unowned_escape')
+        if not (kind == 'month_menu' and isinstance(escape, dict)
+                and int(escape.get('presses') or 0) >= MONTH_MENU_UNOWNED_BUDGET):
+            actions = hanjuku_house.step(screen, mem, frame)
     if actions is not None:
         pass
     elif phase=='name' and kind!='name_entry':

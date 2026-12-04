@@ -245,6 +245,41 @@ def test_the_unowned_exit_confirms_a_and_marks_month_exit():
                for r in state.get('_records') or ())
 
 
+def test_the_unowned_exit_outranks_the_monthly_status_scan():
+    """docich#6159: with the house scan budget unspent, the hand-readable
+    confirm frame used to be taken by house.step's month_open first
+    (menu_to('メインメニュー') -> pad('left')), the created house owner made
+    the menu bounded_wait, and the escape episode was dropped before
+    month_exit was set. The escape's exit drive must outrank the scan."""
+    from docich.hanjuku_bot import decide
+    mem = _incident_memory()
+    # Deliberately no recruit_month_scan_attempts seed: the monthly status
+    # scan still has budget, so only the orchestrator ordering keeps it off
+    # the exit frames.
+    frame = _month_menu_frame()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    for _ in range(160):
+        actions, state = decide(frame, state)
+        if (state.get('policy') or {}).get('month_menu_unowned_escape'):
+            break
+    escape = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(escape, dict), 'the ownerless month menu never escaped'
+    # Spend the whole B budget so the measured exit owns the frame.
+    while int((state.get('policy') or {}).get('month_menu_unowned_escape', {}).get('presses') or 0) < 24:
+        actions, state = decide(frame, state)
+    # A cursor move changes the digest; the episode must survive it.
+    moved = _month_menu_frame(gold=71)
+    actions, state = decide(moved, state)
+    kept = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(kept, dict), 'the escape was dropped on the cursor-move frame'
+    # The hand-readable confirm frame must reach the measured exit, not the
+    # monthly status scan's menu_to('メインメニュー').
+    actions, state = decide(_exit_confirm_frame(), state)
+    assert actions == [pad('a')], f'expected the exit confirm A, got {actions}'
+    policy = state.get('policy') or {}
+    assert policy.get('month_exit') is True, 'month_exit was not set'
+
+
 def test_a_pending_soldier_receipt_settles_on_a_never_ready_menu():
     """docich#6053: the menu-wait bound only counts ready frames; a parked
     payment confirmation kept 'pending' forever. The absolute bound settles

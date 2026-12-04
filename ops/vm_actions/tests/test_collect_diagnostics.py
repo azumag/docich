@@ -1805,6 +1805,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1709-month-menu-unowned-exit",
             "hanjuku-chart-v1710-card-unreadable-hold",
             "hanjuku-chart-v1711-card-unreadable-depart-record",
+            "hanjuku-chart-v1712-unowned-exit-outranks-house",
                 "hanjuku-chart-v1706-soldier-receipt-settle",
                 "hanjuku-chart-v1691-card-unclassified-bound",
                 "hanjuku-chart-v1692-sortie-walk-inflight",
