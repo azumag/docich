@@ -3569,17 +3569,6 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 misses = mem.setdefault('card_unreadable', {})
                 misses[order['step']] = misses.get(order['step'], 0) + 1
                 partial = _partial_card_select(screen)
-                _record(mem, 'card_list_unreadable_hold',
-                        **_deploy_context(order, mem),
-                        observed_metric={'wanted': list(wanted),
-                                         'picked': list(picked),
-                                         'card': card,
-                                         'misses': misses[order['step']],
-                                         'screen': screen.kind,
-                                         'screen_text': getattr(screen, 'text', '')[:200],
-                                         'partial_cards': (partial or {}).get('visible_cards', []),
-                                         'partial_stock': (partial or {}).get('visible_stock', {})},
-                        reason='切り札一覧を実測構造として読めないため携行札の選択を保留')
                 # Owner 2026-11-10: depart without the planned cards rather
                 # than cancelling the sortie (シュゼット/バーミセリ lost their
                 # sorties to six unreadable readings each). Closing the list
@@ -3594,7 +3583,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     _record(mem, 'card_list_unreadable_depart',
                             **_deploy_context(order, mem),
                             observed_metric={'screen': screen.kind,
-                                             'readings': CARD_UNREADABLE_LIMIT,
+                                             'readings': NORMAL_CARD_UNREADABLE_LIMIT,
                                              'attempt': attempts + 1,
                                              'wanted': list(wanted),
                                              'picked': list(picked),
@@ -3624,6 +3613,17 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                   observed_metric={'attempts': attempts},
                                   reason='切り札一覧を閉じても進めないため出撃を取り消して次の指示へ進む')
                     return [pad('b'), pad('b')]
+                _record(mem, 'card_list_unreadable_hold',
+                        **_deploy_context(order, mem),
+                        observed_metric={'wanted': list(wanted),
+                                         'picked': list(picked),
+                                         'card': card,
+                                         'misses': misses[order['step']],
+                                         'screen': screen.kind,
+                                         'screen_text': getattr(screen, 'text', '')[:200],
+                                         'partial_cards': (partial or {}).get('visible_cards', []),
+                                         'partial_stock': (partial or {}).get('visible_stock', {})},
+                        reason='切り札一覧を実測構造として読めないため携行札の選択を保留')
             return _hold_deploy(screen, mem, order,
                                 '切り札一覧の名前・数量・配置またはカーソルが実測構造と一致しないため保留', card=card)
         mem.get('card_unreadable', {}).pop(order['step'], None)
