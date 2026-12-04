@@ -132,5 +132,6 @@ def test_foreign_identity_saved_claim_and_owner_zero_are_not_released():
     assert not p._conserved_army_recheck(mem, cur)  # no budget revival after foreign scope
     mem = conserved(); mem['egg_uses'] = {'ココット': 0}
     p._card_battle_reading(native(1446), mem['battle'], mem)
+    mem['battle']['ally_panel_egg_seen'] = False  # zero-owner check without contradictory current icon evidence
     assert not p._conserved_army_recheck(mem, mem['battle'])
     assert p._own_egg_empty(mem, mem['battle'])

@@ -439,6 +439,8 @@ def _card_battle_reading(screen, cur, mem=None):
     else:
         cur['last_ally_hp_drop'] = 0
     cur['enemy_hp'], cur['ally_hp'] = b.enemy_hp, b.ally_hp
+    cur['enemy_panel_egg_seen'] = bool(getattr(b, 'enemy_egg', False))
+    cur['ally_panel_egg_seen'] = bool(getattr(b, 'ally_egg', False))
     if mem is not None:
         _remember_general_for_summon(mem, cur, b.ally, b.ally_hp)
     # Trigger B: HP re-observation invalidates a stale conserve latch.
