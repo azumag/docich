@@ -17325,7 +17325,6 @@ _SECTION_BYTES_TOP_N = 5
 # the headroom band. These sections are profile/title/attribution summaries;
 # the incidents they describe are also in logs and in the sections kept whole.
 HEADROOM_AUX_SECTIONS = (
-    "soren91_drop_profile",
     "stream_title_attempts",
     "opencode_session_attribution",
     "opencode_retention",
@@ -17510,7 +17509,10 @@ def _headroom_compact_budget(payload, text, *, trim_arrays=True):
     # docich#5754: only after the fixed sections are compacted, and only
     # while the envelope is still in the band, stub the auxiliary
     # evidence. The key stays present so readers see why.
-    if compact_size() > HEADROOM_COMPACT_BYTES:
+    # docich#5754: only inside the headroom band. Above the hard ceiling the
+    # dedicated cascade decides what to drop (and it preserves retro_scores),
+    # so stubbing auxiliary sections there would change that contract.
+    if HEADROOM_COMPACT_BYTES < compact_size() <= HARD_JSON_BYTES:
         for key in HEADROOM_AUX_SECTIONS:
             if key in payload:
                 payload[key] = {"status": "output_omitted", "reason": "headroom_compact"}
