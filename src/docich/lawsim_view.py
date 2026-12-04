@@ -35,6 +35,7 @@ from .communist_law_simulator import (
     render_overlay,
     validate_status,
 )
+from .lawsim_story import frame_story
 
 DEFAULT_PORT = 8808
 VIEW_NAME = "lawsim-view"
@@ -64,6 +65,7 @@ canvas#scene{position:absolute;inset:0;width:100%;height:100%}
 #rules[hidden]{display:none}
 .rules-title{font-size:12px;line-height:1.3;color:#f4d9a0;font-weight:700;letter-spacing:.1em;margin-bottom:4px}
 .rules-line{font-size:12.5px;line-height:1.55;color:#e6d8c8}
+#telop{position:absolute;left:8px;right:8px;bottom:6px;z-index:2;background:rgba(10,13,18,0.78);border:1px solid #3d2c38;border-radius:6px;color:#f0e2c8;font-size:11.5px;line-height:1.45;padding:4px 9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #board{flex:1;min-width:0;height:100%;border:1px solid #3d2c38;border-radius:10px;background:linear-gradient(150deg,#1d141d99,#120d16cc);padding:7px 12px 6px;overflow:hidden;display:flex;flex-direction:column}
 #lawline{display:flex;align-items:center;gap:8px;font-weight:700;color:#f4d9a0;font-size:13px;line-height:1.3;white-space:nowrap;overflow:hidden;margin-bottom:4px;flex:none}
 #cat{border:1px solid #5a4a3a;background:#1d1420;color:#e8c96a;padding:1px 8px;border-radius:99px;font-size:10px;font-weight:600;white-space:nowrap}
@@ -115,6 +117,7 @@ canvas#scene{position:absolute;inset:0;width:100%;height:100%}
 <div id="main">
 <div id="city"><canvas id="scene"></canvas>
 <div id="rules" hidden><div class="rules-title">この会期のルール</div><div class="rules-line" id="rules-goal"></div><div class="rules-line" id="rules-collapse"></div><div class="rules-line" id="rules-premise"></div></div>
+<div id="telop"></div>
 </div>
 <section id="board">
 <div id="lawline"><span id="cat" hidden></span><span id="lawline-text"></span></div>
@@ -543,6 +546,7 @@ function render(data,index){
  if(turn){agenda.textContent=frame.index<totalTurns?`次の議題: ${data.turns[frame.index].lawName}`:'これが最後の議題。次は閉会と結果発表';}
  else{agenda.textContent=frame.kind==='start'?'':'—— 会期終了 ——';}
  document.getElementById('statusline2').textContent=turn&&frame.index<totalTurns?'状態: 審議続行中':'';
+ document.getElementById('telop').textContent=frame.telop||'';
  document.getElementById('caveat').textContent=data.caveatFooter;
  const dots=document.getElementById('page-dots');dots.replaceChildren();
  for(let i=0;i<data.frames.length;i++){const d=document.createElement('i');d.className='page-dot'+(i===index?' on':'');dots.append(d);}
@@ -682,7 +686,7 @@ def load_payload(payload_file) -> dict:
             }
         )
         before = turn["metricsAfter"]
-    return {
+    result = {
         "ok": True,
         "corner": CORNER_ID,
         "sessionIndex": stored["session_index"],
@@ -717,6 +721,11 @@ def load_payload(payload_file) -> dict:
         "caveatFooter": CAVEAT_FOOTER,
         "pageSeconds": PAGE_SECONDS,
     }
+    result["frames"] = [
+        {**frame, "telop": frame_story(result, position)}
+        for position, frame in enumerate(result["frames"])
+    ]
+    return result
 
 
 def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,

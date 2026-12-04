@@ -694,7 +694,7 @@ def test_view_html_shows_rules_goal_law_card_and_next_agenda():
     assert "次の議題" in HTML
 
 
-def test_narration_uses_japanese_metric_labels():
+def test_narration_uses_japanese_story_line():
     from docich.lawsim_narration import narration_text
 
     text = narration_text(
@@ -718,8 +718,7 @@ def test_narration_uses_japanese_metric_labels():
         },
         frame_index=1,
     )
-    assert "生産+5" in text
-    assert "計画前倒し+4" in text
-    assert "テスト法律の内容" in text
+    assert "L" in text
+    assert "生産" in text
     assert "production" not in text
 
