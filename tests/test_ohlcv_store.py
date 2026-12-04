@@ -1,0 +1,368 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from decimal import Decimal
+import json
+import sqlite3
+import sys
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+from docich import config
+from docich.trading.depth import DepthBook, DepthLevel
+from docich.trading.market_data import MarketFrame
+from docich.trading.models import MarketInfo
+from docich.trading.ohlcv_daily import collect_daily_ohlcv, resolve_target_symbols
+from docich.trading.ohlcv_store import (
+    BAR_MS,
+    BARS_PER_DAY,
+    OhlcvStore,
+    day_start_ms,
+    ohlcv_db_path,
+    trading_ohlcv_db_path,
+)
+from docich.trading.worker import run_worker_cycle
+
+D = Decimal
+DAY = "2026-12-01"
+NOW = datetime(2026, 12, 5, 3, 4, tzinfo=timezone.utc).timestamp()
+WORKER_NOW = 1_800_000_000.0
+
+
+def _rows(day: str = DAY, count: int = BARS_PER_DAY) -> list[list[object]]:
+    start = day_start_ms(day)
+    return [
+        [start + index * BAR_MS, "100", "101", "99", "100.5", "1"]
+        for index in range(count)
+    ]
+
+
+def _table_names(path: Path) -> set[str]:
+    conn = sqlite3.connect(path)
+    try:
+        return {
+            str(row[0]) for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            )
+        }
+    finally:
+        conn.close()
+
+
+def test_schema_is_created_with_private_permissions(tmp_path):
+    db = tmp_path / "state" / "trading" / "ohlcv" / "ohlcv_5m.sqlite"
+    with OhlcvStore(db):
+        pass
+    assert {"bars", "days", "book_top_5m"} <= _table_names(db)
+    assert db.parent.stat().st_mode & 0o777 == 0o700
+    assert db.stat().st_mode & 0o777 == 0o600
+    assert ohlcv_db_path(tmp_path / "state") == db
+    assert trading_ohlcv_db_path(tmp_path / "state" / "trading") == db
+
+
+def test_same_symbol_and_timestamp_upsert_is_idempotent(tmp_path):
+    with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
+        row = _rows(count=1)[0]
+        assert store.upsert_bars("BTC/JPY", [row]) == 1
+        assert store.upsert_bars("BTC/JPY", [row]) == 1
+        bars = store.bars_for_day("BTC/JPY", DAY)
+        assert len(bars) == 1
+        replacement = [row[0], "100", "102", "99", "101.5", "2"]
+        store.upsert_bars("BTC/JPY", [replacement])
+        bars = store.bars_for_day("BTC/JPY", DAY)
+        assert len(bars) == 1
+        assert bars[0]["close"] == D("101.5")
+
+
+def test_288_contiguous_valid_bars_make_a_complete_day(tmp_path):
+    with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
+        status = store.store_day("BTC/JPY", DAY, _rows(), fetched_at=NOW)
+        assert status.bar_count == BARS_PER_DAY
+        assert status.complete is True
+        persisted = store.day_status("BTC/JPY", DAY)
+        assert persisted is not None and persisted.complete is True
+        assert store.complete_days("BTC/JPY", DAY, DAY) == [DAY]
+        start = day_start_ms(DAY)
+        assert len(store.bars_between("BTC/JPY", start, start + BAR_MS)) == 2
+
+
+def test_missing_bar_makes_day_incomplete(tmp_path):
+    with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
+        rows = _rows()[:-1]
+        status = store.store_day("BTC/JPY", DAY, rows, fetched_at=NOW)
+        assert status.bar_count == BARS_PER_DAY - 1
+        assert status.complete is False
+        assert store.missing_or_incomplete_days("BTC/JPY", DAY, DAY) == [DAY]
+
+
+def test_invalid_high_low_relationship_makes_day_incomplete(tmp_path):
+    with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
+        rows = _rows()
+        rows[10] = [rows[10][0], "100", "98", "99", "100.5", "1"]
+        status = store.store_day("BTC/JPY", DAY, rows, fetched_at=NOW)
+        assert status.bar_count == BARS_PER_DAY
+        assert status.complete is False
+
+
+def test_non_contiguous_timestamps_make_day_incomplete(tmp_path):
+    with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
+        rows = _rows()
+        # Keep 288 rows inside the UTC day, but replace one aligned slot with
+        # a non-aligned timestamp so the series is no longer exactly 5 minutes.
+        replacement = [rows[0][0] + 60_000, *rows[0][1:]]
+        rows = [row for index, row in enumerate(rows) if index != 7] + [replacement]
+        status = store.store_day("BTC/JPY", DAY, rows, fetched_at=NOW)
+        assert status.bar_count == BARS_PER_DAY
+        assert status.complete is False
+
+
+def test_zero_close_or_negative_volume_makes_day_incomplete(tmp_path):
+    for column, value in ((4, "0"), (5, "-1")):
+        with OhlcvStore(tmp_path / f"ohlcv-{column}.sqlite") as store:
+            rows = _rows()
+            rows[3][column] = value
+            assert store.store_day("BTC/JPY", DAY, rows, fetched_at=NOW).complete is False
+
+
+def test_prune_removes_data_older_than_365_days(tmp_path):
+    old_day = "2024-12-01"
+    keep_day = "2025-12-05"
+    with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
+        store.store_day("BTC/JPY", old_day, _rows(old_day, 1), fetched_at=NOW)
+        store.store_day("BTC/JPY", keep_day, _rows(keep_day, 1), fetched_at=NOW)
+        old_bucket = store.record_book_top("BTC/JPY", day_start_ms(old_day), "10")
+        keep_bucket = store.record_book_top("BTC/JPY", day_start_ms(keep_day), "11")
+        deleted = store.prune_old_days(now=NOW, retention_days=365)
+        assert deleted["bars"] == 1
+        assert deleted["days"] == 1
+        assert deleted["book_top_5m"] == 1
+        assert store.bars_for_day("BTC/JPY", old_day) == []
+        assert store.day_status("BTC/JPY", old_day) is None
+        assert store.book_top("BTC/JPY", old_bucket) is None
+        assert store.bars_for_day("BTC/JPY", keep_day)
+        assert store.book_top("BTC/JPY", keep_bucket) is not None
+
+
+def test_book_top_aggregates_exact_median_max_and_sample_count(tmp_path):
+    bucket = (WORKER_NOW * 1000) // BAR_MS * BAR_MS
+    with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
+        for offset, spread in ((1_000, "30"), (2_000, "10"), (3_000, "20")):
+            assert store.record_book_top("BTC/JPY", int(bucket) + offset, spread) == int(bucket)
+        top = store.book_top("BTC/JPY", int(bucket))
+        assert top is not None
+        assert top.spread_bps_median == D("20")
+        assert top.spread_bps_max == D("30")
+        assert top.samples == 3
+        assert store.book_tops_between("BTC/JPY", int(bucket), int(bucket))[0].samples == 3
+
+
+def test_book_top_rejects_invalid_spread_without_writing(tmp_path):
+    with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
+        for bad in ("-1", "NaN"):
+            try:
+                store.record_book_top("BTC/JPY", 300_000, bad)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("invalid spread was accepted")
+        assert store.book_top("BTC/JPY", 300_000) is None
+
+
+class _OhlcvGateway:
+    def __init__(self):
+        self.calls = []
+
+    def fetch_ohlcv(self, symbol, *, timeframe, since, limit):
+        self.calls.append((symbol, timeframe, since, limit))
+        day = datetime.fromtimestamp(since / 1000, tz=timezone.utc).date().isoformat()
+        return _rows(day)
+
+
+def test_daily_collection_backfills_missing_window_and_is_idempotent(tmp_path):
+    trading_dir = tmp_path / "state" / "trading"
+    gateway = _OhlcvGateway()
+    sleeps = []
+    result = collect_daily_ohlcv(
+        trading_dir,
+        gateway=gateway,
+        symbols=["BTC/JPY"],
+        now=NOW,
+        backfill_days=2,
+        sleep_s=0.01,
+        sleep_fn=sleeps.append,
+    )
+    assert result["error_count"] == 0
+    assert result["fetched_day_count"] == 2
+    assert result["complete_day_count"] == 2
+    assert len(gateway.calls) == 2
+    assert sleeps == [0.01, 0.01]
+    assert all(call[1] == "5m" and call[3] == 288 for call in gateway.calls)
+
+    gateway.calls.clear()
+    second = collect_daily_ohlcv(
+        trading_dir,
+        gateway=gateway,
+        symbols=["BTC/JPY"],
+        now=NOW,
+        backfill_days=2,
+        sleep_s=0,
+    )
+    assert second["fetched_day_count"] == 0
+    assert gateway.calls == []
+
+
+def test_daily_collection_isolates_one_symbol_failure(tmp_path):
+    class FailingGateway(_OhlcvGateway):
+        def fetch_ohlcv(self, symbol, **kwargs):
+            if symbol == "ETH/JPY":
+                raise RuntimeError("public API unavailable")
+            return super().fetch_ohlcv(symbol, **kwargs)
+
+    result = collect_daily_ohlcv(
+        tmp_path / "state" / "trading",
+        gateway=FailingGateway(),
+        symbols=["BTC/JPY", "ETH/JPY"],
+        now=NOW,
+        backfill_days=1,
+        sleep_s=0,
+    )
+    assert result["error_count"] == 1
+    assert result["errors"][0]["symbol"] == "ETH/JPY"
+    assert result["errors"][0]["error"] == "RuntimeError"
+    assert result["complete_day_count"] == 1
+
+
+def test_target_symbols_are_status_slots_and_fill_history_union(tmp_path):
+    trading_dir = tmp_path / "trading"
+    trading_dir.mkdir(parents=True)
+    (trading_dir / "status.json").write_text(
+        json.dumps({"eligible_symbols": ["BTC/JPY"]}), encoding="utf-8"
+    )
+    slot = trading_dir / "slots" / "ETH_JPY"
+    slot.mkdir(parents=True)
+    (slot / "slot.json").write_text(
+        json.dumps({"schema_version": 1, "symbol": "ETH/JPY", "created_at": 1.0}),
+        encoding="utf-8",
+    )
+    (trading_dir / "paper_strategy_evaluation_history.json").write_text(
+        json.dumps({"entries": [{"symbol_scope": {"mode": "include", "symbols": ["XRP/JPY"]}}]}),
+        encoding="utf-8",
+    )
+    conn = sqlite3.connect(trading_dir / "paper.sqlite3")
+    try:
+        conn.execute("CREATE TABLE paper_fills (symbol TEXT)")
+        conn.execute("INSERT INTO paper_fills VALUES ('SOL/JPY')")
+        conn.commit()
+    finally:
+        conn.close()
+    assert resolve_target_symbols(trading_dir) == ["BTC/JPY", "ETH/JPY", "SOL/JPY", "XRP/JPY"]
+
+
+def _market(symbol: str) -> MarketInfo:
+    base, quote = symbol.split("/")
+    return MarketInfo(
+        symbol=symbol,
+        base=base,
+        quote=quote,
+        spot=True,
+        active=True,
+        amount_step=D("1"),
+        min_amount=D("1"),
+        min_cost=D("1"),
+        market_order_enabled=True,
+    )
+
+
+def _frame(symbol: str) -> MarketFrame:
+    timestamps = tuple(WORKER_NOW - (23 - index) * 300 for index in range(24))
+    closes = tuple([D("100")] * 23 + [D("104")])
+    return MarketFrame(
+        symbol=symbol,
+        timeframe_seconds=300,
+        timestamps=timestamps,
+        closes=closes,
+        volumes=tuple(D("1") for _ in range(24)),
+    )
+
+
+def _book(symbol: str) -> DepthBook:
+    return DepthBook(
+        symbol,
+        bids=(DepthLevel(D("103.9"), D("1000")),),
+        asks=(DepthLevel(D("104.1"), D("1000")),),
+        as_of=WORKER_NOW,
+    )
+
+
+class _WorkerGateway:
+    max_workers = 1
+
+    def discover_markets(self):
+        return {"BTC/JPY": _market("BTC/JPY")}
+
+    def fetch_market_frames(self, symbols, *, timeframe, limit, now):
+        symbol = list(symbols)[0]
+        return {symbol: _frame(symbol)}
+
+    def fetch_depth_books(self, symbols, *, now, limit=20):
+        symbol = list(symbols)[0]
+        return {symbol: _book(symbol)}
+
+
+def _global(root: Path):
+    cfg = root / "docich.toml"
+    cfg.write_text(
+        "[paths]\nstate_dir = \"run\"\n"
+        "[trading]\npaper_worker_enabled = true\ninterval_s = 60\npaper_capital_jpy = 10000\n",
+        encoding="utf-8",
+    )
+    return config.load_global(root, config_path=cfg)
+
+
+def test_worker_cycle_records_book_top_spread(tmp_path):
+    g = _global(tmp_path)
+    result = run_worker_cycle(
+        g,
+        gateway=_WorkerGateway(),
+        cycle_index=1,
+        now=WORKER_NOW,
+        observation_now_fn=lambda: WORKER_NOW,
+    )
+    assert result.worker_state == "paper_worker_idle"
+    bucket = int(WORKER_NOW * 1000) // BAR_MS * BAR_MS
+    with OhlcvStore(ohlcv_db_path(g.state_dir)) as store:
+        top = store.book_top("BTC/JPY", bucket)
+    assert top is not None
+    # bid 103.9 / ask 104.1 around mid 104.0 is approximately 19.23 bps.
+    assert D("19.2") < top.spread_bps_median < D("19.3")
+    assert top.samples >= 1
+
+
+def test_worker_cycle_survives_book_top_store_failure(tmp_path):
+    g = _global(tmp_path)
+    with mock.patch("docich.trading.worker.OhlcvStore", side_effect=sqlite3.Error("db unavailable")):
+        result = run_worker_cycle(
+            g,
+            gateway=_WorkerGateway(),
+            cycle_index=1,
+            now=WORKER_NOW,
+            observation_now_fn=lambda: WORKER_NOW,
+        )
+    assert result.worker_state == "paper_worker_idle"
+    assert (g.state_dir / "trading" / "status.json").is_file()
+
+
+def test_worker_cycle_survives_book_top_record_failure(tmp_path):
+    g = _global(tmp_path)
+    with mock.patch.object(OhlcvStore, "record_book_top", side_effect=sqlite3.Error("write failed")):
+        result = run_worker_cycle(
+            g,
+            gateway=_WorkerGateway(),
+            cycle_index=1,
+            now=WORKER_NOW,
+            observation_now_fn=lambda: WORKER_NOW,
+        )
+    assert result.worker_state == "paper_worker_idle"
+    assert (g.state_dir / "trading" / "status.json").is_file()
