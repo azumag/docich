@@ -2849,10 +2849,18 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                      and (mem['shop'].get('soldier_receipt') or {}).get('status') == 'pending'))
     escape = mem.get('month_menu_unowned_escape')
     if isinstance(escape, dict) and escape.get('digest') != digest:
-        # A changed frame is a new episode: the old press budget must not
-        # carry over, and a flickering screen cannot stay in escape mode.
-        mem.pop('month_menu_unowned_escape', None)
-        escape = None
+        # docich#6126: once the B budget is spent the escape drives the
+        # measured exit, which moves the cursor and therefore changes the
+        # digest on purpose. Keep the episode while this is still an
+        # unowned month menu so the confirmation frame can accept the
+        # cursor position; only a different screen (or a real owner) ends
+        # it. A flickering screen is still bounded by the hard limit.
+        driving_exit = int(escape.get('presses') or 0) >= MONTH_MENU_UNOWNED_BUDGET
+        if driving_exit and unowned_menu:
+            escape['digest'] = digest
+        else:
+            mem.pop('month_menu_unowned_escape', None)
+            escape = None
     if (not actions and unowned_menu and isinstance(escape, dict)):
         # docich#6100: the episode already fired once; while this exact
         # screen persists, keep cancelling every observation instead of
@@ -2865,6 +2873,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         else:
             exit_actions = month_flow.unowned_exit_step(screen, mem)
             if exit_actions:
+                # docich#6126: the exit steps are bounded too. Without this the
+                # cursor move / A sequence could return actions forever and the
+                # hard limit would never be reached.
+                escape['presses'] = presses + 1
                 actions = exit_actions
                 streak = 0
             elif presses < MONTH_MENU_UNOWNED_HARD_LIMIT:

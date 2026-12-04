@@ -167,6 +167,31 @@ def test_unowned_month_menu_escape_persists_b_then_drives_measured_exit():
     assert saw_exit_drive, 'the measured も〜おしまい! exit never took over'
 
 
+def test_the_escape_survives_the_cursor_move_and_finishes_the_exit():
+    """docich#6126: the measured exit moves the cursor, which changes the
+    screen digest. Before the fix that change dropped the escape and the
+    frame fell back to the 40-observation stall; the episode must survive it."""
+    from docich.hanjuku_bot import decide
+    mem = _incident_memory()
+    frame = _month_menu_frame()
+    state = {'policy': mem, 'phase': 'month_menu'}
+    for _ in range(120):
+        actions, state = decide(frame, state)
+        if (state.get('policy') or {}).get('month_menu_unowned_escape'):
+            break
+    escape = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(escape, dict), 'the ownerless month menu never escaped'
+    presses = int(escape.get('presses') or 0)
+    assert presses >= 1
+    # Spend the B budget so the episode is driving the measured exit.
+    while int((state.get('policy') or {}).get('month_menu_unowned_escape', {}).get('presses') or 0) < 24:
+        decide(frame, state)
+    # A cursor move changes the frame digest; the episode must be kept.
+    moved = _month_menu_frame(gold=71)
+    actions, state = decide(moved, state)
+    kept = (state.get('policy') or {}).get('month_menu_unowned_escape')
+    assert isinstance(kept, dict), 'the escape was dropped on the cursor-move frame'
+    assert int(kept.get('presses') or 0) > 24, 'the exit steps are not counted'
 def test_a_pending_soldier_receipt_settles_on_a_never_ready_menu():
     """docich#6053: the menu-wait bound only counts ready frames; a parked
     payment confirmation kept 'pending' forever. The absolute bound settles
