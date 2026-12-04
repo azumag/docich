@@ -7,6 +7,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich.hanjuku.flows import deploy  # noqa: E402
 from docich.hanjuku.os_layer import readers  # noqa: E402
+from docich.hanjuku.strategy.kit import NORMAL_CARD_UNREADABLE_LIMIT  # noqa: E402
+from test_hanjuku_sortie_evidence import menu  # noqa: E402
 
 
 class _Line:
@@ -44,13 +46,27 @@ def test_partial_select_returns_none_for_other_screens():
 
 
 def test_a_hold_is_not_recorded_as_a_departure(monkeypatch):
+    # docich#6152: exercise deploy_step itself. The first
+    # NORMAL_CARD_UNREADABLE_LIMIT - 1 unreadable readings record only
+    # card_list_unreadable_hold; the limit-reaching reading records only
+    # card_list_unreadable_depart, never both on the same tick.
     seen = []
     _records(monkeypatch, seen)
-    # The hold branch records before the limit is reached; the departure
-    # record lives inside the limit branch only.
-    source = Path(deploy.__file__).read_text()
-    hold_at = source.index("'card_list_unreadable_hold'")
-    depart_at = source.index("'card_list_unreadable_depart'")
-    limit_at = source.index('>= NORMAL_CARD_UNREADABLE_LIMIT')
-    assert hold_at < limit_at < depart_at, (hold_at, limit_at, depart_at)
-    assert seen == []
+    mem = {'chapter': 1, 'active': '1-A2', 'variant': 'chart',
+           'orders': {'1-A2': 'pending'}, 'picked': [], '_records': []}
+    screen = menu('card_select', ['クースカン1'], True)
+
+    def events():
+        return [event for event, _ in seen
+                if event in {'card_list_unreadable_hold', 'card_list_unreadable_depart'}]
+
+    for _ in range(NORMAL_CARD_UNREADABLE_LIMIT - 1):
+        deploy.deploy_step(screen, mem)
+    assert events() == ['card_list_unreadable_hold'] * (NORMAL_CARD_UNREADABLE_LIMIT - 1)
+
+    deploy.deploy_step(screen, mem)
+    assert events() == (['card_list_unreadable_hold'] * (NORMAL_CARD_UNREADABLE_LIMIT - 1)
+                        + ['card_list_unreadable_depart'])
+    depart = [kwargs for event, kwargs in seen if event == 'card_list_unreadable_depart']
+    assert len(depart) == 1
+    assert depart[0]['observed_metric']['readings'] == NORMAL_CARD_UNREADABLE_LIMIT
