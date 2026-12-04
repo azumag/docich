@@ -94,6 +94,81 @@ class TestPatchMisreadKanji(unittest.TestCase):
             patched = speech_sudachi.patch_misread_kanji(text, kana)
         self.assertIs(patched, text)
 
+    def test_yotsugana_reading_variants_do_not_patch(self):
+        # Sudachi often preserves ぢ/づ while OpenJTalk/VOICEVOX emits the
+        # modern pronunciation じ/ず.  They are the same reading for this
+        # comparison and must not look like a misreading.
+        tokens = [
+            _FakeToken("続く", "ツヅク", "動詞", 0, 2),
+            _FakeToken("縮む", "チヂム", "動詞", 2, 4),
+            _FakeToken("。", "", "補助記号", 4, 5),
+        ]
+        text = "続く縮む。"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, "ツズクチジム")
+        self.assertIs(patched, text)
+
+    def test_long_vowel_pairs_cover_the_remaining_vowel_rows(self):
+        cases = [
+            ("アア", "アー"), ("カア", "カー"),
+            ("ウウ", "ウー"), ("フウ", "フー"), ("グウ", "グー"),
+            ("ズウ", "ズー"), ("ブウ", "ブー"), ("プウ", "プー"),
+            ("ムウ", "ムー"), ("ヌウ", "ヌー"), ("ルウ", "ルー"),
+            ("キイ", "キー"), ("シイ", "シー"), ("チイ", "チー"),
+            ("ニイ", "ニー"), ("ヒイ", "ヒー"), ("ミイ", "ミー"),
+            ("リイ", "リー"),
+        ]
+        for spelled, long_mark in cases:
+            with self.subTest(spelled=spelled):
+                self.assertEqual(
+                    speech_sudachi._normalize_kana(spelled),
+                    speech_sudachi._normalize_kana(long_mark),
+                )
+
+    def test_digit_expansion_before_kanji_does_not_patch(self):
+        tokens = [
+            _FakeToken("2026", "2026", "名詞", 0, 4),
+            _FakeToken("年", "ネン", "名詞", 4, 5),
+            _FakeToken("の", "ノ", "助詞", 5, 6),
+            _FakeToken("相場", "ソウバ", "名詞", 6, 8),
+            _FakeToken("が", "ガ", "助詞", 8, 9),
+            _FakeToken("動く", "ウゴク", "動詞", 9, 11),
+        ]
+        text = "2026年の相場が動く"
+        kana = "ニセンニジュウロクネンノソウバガウゴク"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertIs(patched, text)
+
+    def test_ascii_word_expansion_before_kanji_does_not_patch(self):
+        tokens = [
+            # Reported edge shape: an ASCII-only reading token immediately
+            # before kanji while VOICEVOX expands the letters into many kana.
+            _FakeToken("Bitcoinの", "Bitcoin", "名詞", 0, 8),
+            _FakeToken("価格", "カカク", "名詞", 8, 10),
+            _FakeToken("が", "ガ", "助詞", 10, 11),
+            _FakeToken("上がる", "アガル", "動詞", 11, 14),
+        ]
+        text = "Bitcoinの価格が上がる"
+        # Unknown Latin tokens can be spelled out letter by letter, well beyond
+        # the small six-mora resync window used for ordinary token boundaries.
+        kana = "ビーアイティーシーオーアイエヌノカカクガアガル"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertIs(patched, text)
+
+    def test_wide_alnum_sync_prefers_candidate_confirmed_by_next_token(self):
+        tokens = [
+            _FakeToken("Garudamax", "Garudamax", "名詞", 0, 9),
+            _FakeToken("が", "ガ", "助詞", 9, 10),
+            _FakeToken("上がる", "アガル", "動詞", 10, 13),
+        ]
+        text = "Garudamaxが上がる"
+        kana = "ガルーダマックスガアガル"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertIs(patched, text)
+
     def test_sudachi_unavailable_is_noop(self):
         with mock.patch.object(speech_sudachi, "_tokens", return_value=[]):
             text = "乱高下が激しい相場です"
@@ -113,7 +188,9 @@ class TestSpeechSudachiHook(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.cfg = speech.SpeechConfig(urls=("http://voicevox.invalid",))
 
-    def _run_synth(self, cfg, audio_query_responses, patch_result=None):
+    def _run_synth(
+        self, cfg, audio_query_responses, patch_result=None, text="テストです"
+    ):
         calls = {"audio_query": 0, "synthesis": 0, "query_texts": []}
 
         def fake_post(url, data, timeout):
@@ -147,7 +224,7 @@ class TestSpeechSudachiHook(unittest.TestCase):
             p.start()
             self.addCleanup(p.stop)
         out = self.root / "out.wav"
-        speech.synthesize("テストです", out, cfg)
+        speech.synthesize(text, out, cfg)
         self.assertTrue(out.is_file())
         return calls
 
@@ -169,6 +246,18 @@ class TestSpeechSudachiHook(unittest.TestCase):
         self.assertEqual(calls["audio_query"], 2)
         self.assertEqual(calls["query_texts"], ["テストです。", "てすとです"])
         self.assertEqual(calls["synthesis"], 1)
+
+    def test_yotsugana_matching_readings_do_not_requery(self):
+        q1 = {"kana": "ツズクチジム", "accent_phrases": [], "speedScale": 1.0}
+        tokens = [
+            _FakeToken("続く", "ツヅク", "動詞", 0, 2),
+            _FakeToken("縮む", "チヂム", "動詞", 2, 4),
+            _FakeToken("。", "", "補助記号", 4, 5),
+        ]
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            calls = self._run_synth(self.cfg, [q1], text="続く縮む")
+        self.assertEqual(calls["audio_query"], 1)
+        self.assertEqual(calls["query_texts"], ["続く縮む。"])
 
     def test_requery_failure_falls_back_to_first_query(self):
         q1 = {"kana": "テストデス", "accent_phrases": [], "speedScale": 1.0}

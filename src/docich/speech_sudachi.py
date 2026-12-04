@@ -25,19 +25,43 @@ _KANJI_RE = re.compile(r"[㐀-䶿一-鿿々〆ヵヶ]")
 
 # Long-vowel folds applied identically to both sides so オウ/オー and
 # エイ/エー compare equal.  Second mora collapses onto the first; a stray
-# ー is dropped afterwards.
-_LONG_VOWEL_PAIRS = frozenset(
-    "おお こお そお とお のお ほお もお よお ろお ごお ぞお どお ぼお ぽお "
-    "おう こう そう とう のう ほう もう よう ろう ごう ぞう どう ぼう ぽう "
-    "くう すう つう ゆう "
-    "ええ けえ せえ てえ ねえ へえ めえ れえ げえ ぜえ でえ べえ ぺえ いい "
-    "えい けい せい てい ねい へい めい れい げい ぜい でい べい ぺい "
-    "ゅう ょう".split()
-)
+# ー is dropped afterwards.  Generate the table from the kana rows so the
+# rows omitted from the original table (ア/カ/…, ウ/フ/グ/…, イ/キ/シ/…) cannot drift out of sync.
+_LONG_VOWEL_FIRST_CHARS = {
+    "あ": "あかさたなはまやらわがざだばぱぁゃゎ",
+    "い": "いきしちにひみりゐぎじぢびぴぃ",
+    "う": "うくすつぬふむゆるぐずづぶぷゅぅゔ",
+    "え": "えけせてねへめれゑげぜでべぺぇ",
+    "お": "おこそとのほもよろをごぞどぼぽぉょ",
+}
+_KANA_VOWEL = {
+    first: vowel
+    for vowel, first_chars in _LONG_VOWEL_FIRST_CHARS.items()
+    for first in first_chars
+}
+
+
+def _build_long_vowel_pairs() -> frozenset[str]:
+    pairs = set()
+    for vowel, first_chars in _LONG_VOWEL_FIRST_CHARS.items():
+        for first in first_chars:
+            pairs.add(first + vowel)
+            if vowel == "え":
+                pairs.add(first + "い")
+            elif vowel == "お":
+                pairs.add(first + "う")
+    return frozenset(pairs)
+
+
+_LONG_VOWEL_PAIRS = _build_long_vowel_pairs()
 
 # Particle kana whose surface spelling differs from pronunciation; relaxed
 # only when the Sudachi token itself is a particle.
 _PARTICLE_EQUIV = str.maketrans({"は": "わ", "へ": "え", "を": "お"})
+_YOTSUGANA_EQUIV = str.maketrans({"ぢ": "じ", "づ": "ず"})
+_ASCII_ALNUM_RE = re.compile(r"[A-Za-z0-9]")
+_RESYNC_DELTA_LIMIT = 6
+_ALNUM_RESYNC_DELTA_LIMIT = 32
 
 
 def _kata_to_hira(text: str) -> str:
@@ -60,14 +84,66 @@ def _fold_long_vowels(kana: str) -> str:
     return "".join(chars)
 
 
+def _raw_kana(raw: str) -> str:
+    """Kana-only hiragana skeleton; long vowels stay explicit for matching."""
+    kept = "".join(_KANA_RE.findall(raw or ""))
+    return _kata_to_hira(kept).translate(_YOTSUGANA_EQUIV)
+
+
 def _normalize_kana(raw: str, *, particle: bool = False) -> str:
     """AquesTalk kana -> comparable hiragana skeleton (no accents/breaks)."""
-    kept = "".join(_KANA_RE.findall(raw or ""))
-    kept = _kata_to_hira(kept).replace("ー", "")
+    kept = _raw_kana(raw).replace("ー", "")
     kept = _fold_long_vowels(kept)
     if particle:
         kept = kept.translate(_PARTICLE_EQUIV)
     return kept
+
+
+def _long_vowel_continuations(first: str) -> frozenset[str]:
+    vowel = _KANA_VOWEL.get(first)
+    if vowel is None:
+        return frozenset()
+    continuations = {vowel}
+    if vowel == "え":
+        continuations.add("い")
+    elif vowel == "お":
+        continuations.add("う")
+    return frozenset(continuations)
+
+
+def _compare_char(ch: str, particle: bool) -> str:
+    return ch.translate(_PARTICLE_EQUIV) if particle else ch
+
+
+def _reading_match_end(kana: str, pos: int, expected: str, particle: bool) -> int:
+    """Match one token reading without folding vowels across its boundary.
+
+    ``kana`` and ``expected`` are raw kana skeletons.  A long-vowel pair inside
+    the token may be written either as that pair or as ``first + ー``; because
+    the token end is decided while matching, a same-vowel pair across two
+    tokens (for example ``が`` + ``上がる``) is never folded together.
+    """
+    i = 0
+    j = pos
+    while i < len(expected):
+        if j >= len(kana):
+            return -1
+        first = expected[i]
+        if _compare_char(first, particle) != _compare_char(kana[j], particle):
+            return -1
+        expected_next = expected[i + 1] if i + 1 < len(expected) else ""
+        kana_next = kana[j + 1] if j + 1 < len(kana) else ""
+        continuations = _long_vowel_continuations(first)
+        if expected_next and kana_next:
+            expected_long = expected_next == "ー" or expected_next in continuations
+            kana_long = kana_next == "ー" or kana_next in continuations
+            if expected_long and kana_long:
+                i += 2
+                j += 2
+                continue
+        i += 1
+        j += 1
+    return j
 
 
 def _has_kanji(surface: str) -> bool:
@@ -105,7 +181,7 @@ def _tokens(text: str):
 
 
 def _expected_reading(token) -> tuple[str, bool]:
-    """(normalized expected kana, is_particle) for one Sudachi token."""
+    """(raw expected kana, is_particle) for one Sudachi token."""
     try:
         reading = token.reading_form() or ""
     except Exception:
@@ -115,19 +191,22 @@ def _expected_reading(token) -> tuple[str, bool]:
         particle = bool(pos) and str(pos[0]).startswith("助詞")
     except Exception:
         particle = False
-    return _normalize_kana(reading, particle=particle), particle
+    return _raw_kana(reading), particle
+
+
+def _next_expected_reading(tokens, index: int) -> tuple[str, bool]:
+    for j in range(index + 1, len(tokens)):
+        expected, particle = _expected_reading(tokens[j])
+        if expected:
+            return expected, particle
+    return "", False
 
 
 def _slice_matches(kana: str, pos: int, expected: str, particle: bool) -> int:
-    """Return end offset when ``kana[pos:pos+len(expected)]`` equals expected."""
+    """Return the raw-kana end offset when a token reading matches at ``pos``."""
     if not expected:
         return pos
-    end = pos + len(expected)
-    if end > len(kana):
-        return -1
-    if _normalize_kana(kana[pos:end], particle=particle) == expected:
-        return end
-    return -1
+    return _reading_match_end(kana, pos, expected, particle)
 
 
 def patch_misread_kanji(text: str, voicevox_kana: str) -> str:
@@ -147,44 +226,70 @@ def patch_misread_kanji(text: str, voicevox_kana: str) -> str:
         tokens = _tokens(text)
         if not tokens:
             return text
-        # First pass uses the non-particle normalization for the whole stream;
-        # particle tokens re-check their slice with the relaxed mapping, so a
-        # single global kana string cannot carry per-token flags.  We compare
-        # slices through _slice_matches which normalizes the slice itself.
-        kana = _normalize_kana(voicevox_kana)
+        # Keep the stream in raw kana.  Folding it globally could merge a
+        # vowel across a token boundary; _slice_matches applies long-vowel and
+        # particle equivalence only inside the token currently being aligned.
+        kana = _raw_kana(voicevox_kana)
         pos = 0
         misread = []  # (begin, end, hiragana_reading)
         pending = []  # (index, expected, particle, token)
+        alnum_expansion_ahead = False
         for index, token in enumerate(tokens):
             expected, particle = _expected_reading(token)
             surface = token.surface()
             if not expected:
-                # Punctuation/symbols contribute no kana.
+                # Punctuation/symbols contribute no kana.  ASCII letters and
+                # digits do contribute kana in VOICEVOX, but Sudachi often has
+                # no kana reading for them; allow the next readable token a
+                # wider one-shot resync window instead of losing alignment.
+                if _ASCII_ALNUM_RE.search(surface or ""):
+                    alnum_expansion_ahead = True
                 continue
+            delta_limit = (
+                _ALNUM_RESYNC_DELTA_LIMIT if alnum_expansion_ahead else _RESYNC_DELTA_LIMIT
+            )
+            wide_sync = alnum_expansion_ahead
+            alnum_expansion_ahead = False
+            matches = []
+            for delta in range(0, delta_limit + 1):
+                end = _slice_matches(kana, pos + delta, expected, particle)
+                if end >= 0:
+                    matches.append(end)
             matched = -1
-            for delta in range(0, 7):
-                matched = _slice_matches(kana, pos + delta, expected, particle)
-                if matched >= 0:
-                    pos = matched
-                    break
+            if matches:
+                matched = matches[0]
+                if wide_sync and len(matches) > 1:
+                    nxt_expected, nxt_particle = _next_expected_reading(tokens, index)
+                    if nxt_expected:
+                        confirmed = []
+                        for candidate_end in matches:
+                            for next_delta in range(0, _RESYNC_DELTA_LIMIT + 1):
+                                if _slice_matches(
+                                    kana,
+                                    candidate_end + next_delta,
+                                    nxt_expected,
+                                    nxt_particle,
+                                ) >= 0:
+                                    confirmed.append(candidate_end)
+                                    break
+                        if confirmed:
+                            matched = confirmed[0]
+                pos = matched
             if matched < 0:
                 pending.append((index, expected, particle, token))
                 # Resync: find where the NEXT readable token starts so the
                 # misread span is consumed whole instead of drifting.
-                nxt_expected = ""
-                nxt_particle = False
-                for j in range(index + 1, len(tokens)):
-                    e2, p2 = _expected_reading(tokens[j])
-                    if e2:
-                        nxt_expected, nxt_particle = e2, p2
-                        break
+                nxt_expected, nxt_particle = _next_expected_reading(tokens, index)
                 resync = -1
                 if nxt_expected:
                     for q in range(pos + 1, min(pos + 14, len(kana) + 1)):
                         if _slice_matches(kana, q, nxt_expected, nxt_particle) >= 0:
                             resync = q
                             break
-                pos = resync if resync >= 0 else pos + len(expected)
+                pos = (
+                    resync if resync >= 0
+                    else pos + len(_normalize_kana(expected, particle=particle))
+                )
                 continue
             # Token matched; flush nothing (pending tokens already recorded).
         for index, expected, particle, token in pending:
