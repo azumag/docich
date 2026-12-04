@@ -2674,6 +2674,26 @@ def _recruit_guard_step(screen, mem, reason):
     return [pad('b')]
 
 
+def _requeue_unpaid_month_sub(mem, sub, shop, *, screen_kind, reason):
+    """Return an opened-but-unpaid egg/recruit slot to 'pending' retry wait.
+
+    'opened' is only meaningful while a month_sub tracks the transaction;
+    once the sub is popped without a confirmed payment the slot must go back
+    to 'pending' or nothing will ever settle or retry it this month.
+    """
+    unpaid = not (sub.get('stage') == MonthSubStage.RECOVERING or sub.get('confirm_sent')
+                  or sub.get('paid_candidates') or sub.get('recruit_paid_gold') is not None
+                  or sub.get('payment_interrupted'))
+    if (unpaid and sub.get('kind') in ('egg', 'recruit')
+            and shop.get('key') == sub.get('key')
+            and shop.get(sub['kind']) == 'opened'):
+        shop[sub['kind']] = 'pending'
+        _record(mem, 'month_sub_requeued', month=sub.get('key'),
+                observed_metric={'kind': sub['kind'], 'screen': screen_kind,
+                                 'presses': sub.get('presses')},
+                reason=reason)
+
+
 def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
     """Screens inside measured egg recovery / unmeasured general recruitment.
 
@@ -2693,6 +2713,15 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
         except (AttributeError, TypeError, ValueError):
             launches = 0
         if launches == 0:
+            # docich#6209: the sub is popped here, so an opened-but-unpaid
+            # egg/recruit slot must re-queue exactly like the
+            # MONTH_SUB_EXIT_KINDS path below — otherwise shop[kind] stays
+            # 'opened' with no month_sub left to settle it and the month's
+            # extras never run again.
+            _requeue_unpaid_month_sub(mem, sub, mem.get('shop') or {},
+                                      screen_kind=screen.kind,
+                                      reason='ボスフェーズで dispatch が枯渇しているため月一処理を中断したが'
+                                             '支払い確定前のため、当月の再試行待ちへ戻す')
             _flow(mem).pop('month_sub', None)
             _record(mem, 'month_sub_yielded_to_dispatch', screen=screen.kind,
                     observed_metric={'stage': sub.get('stage'),
@@ -2709,17 +2738,8 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
         # staying 'opened' unreachable (the queue ledger keeps the intent
         # and the attempt count either way).
         shop = mem.get('shop') or {}
-        unpaid = not (sub.get('stage') == MonthSubStage.RECOVERING or sub.get('confirm_sent')
-                      or sub.get('paid_candidates') or sub.get('recruit_paid_gold') is not None
-                      or sub.get('payment_interrupted'))
-        if (unpaid and sub.get('kind') in ('egg', 'recruit')
-                and shop.get('key') == sub.get('key')
-                and shop.get(sub['kind']) == 'opened'):
-            shop[sub['kind']] = 'pending'
-            _record(mem, 'month_sub_requeued', month=sub.get('key'),
-                    observed_metric={'kind': sub['kind'], 'screen': kind,
-                                     'presses': sub.get('presses')},
-                    reason='月一の実行中に別画面へ移ったが支払い確定前のため、当月の再試行待ちへ戻す')
+        _requeue_unpaid_month_sub(mem, sub, shop, screen_kind=kind,
+                                  reason='月一の実行中に別画面へ移ったが支払い確定前のため、当月の再試行待ちへ戻す')
         goal_kind = {'egg': 'egg_recover', 'recruit': 'recruit'}.get(sub.get('kind'))
         if goal_kind:
             goals.note_attempt(mem, goal_kind, 'interrupted')

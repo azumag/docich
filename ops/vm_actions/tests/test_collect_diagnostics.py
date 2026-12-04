@@ -1837,6 +1837,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1717-conserved-panel-egg-order",
             "hanjuku-chart-v1718-panel-egg-zero-wins",
             "hanjuku-chart-v1719-unreadable-melee-power",
+            "hanjuku-chart-v1720-yield-requeue-unpaid-month-sub",
                 "hanjuku-chart-v1706-soldier-receipt-settle",
                 "hanjuku-chart-v1691-card-unclassified-bound",
                 "hanjuku-chart-v1692-sortie-walk-inflight",
