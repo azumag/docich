@@ -226,6 +226,7 @@ def git_clean(root:Path)->bool:
 def load_config(path:Path):
     config_ok(path)
     cfg=json.loads(path.read_text())
+    _validate_reconcile_timeout(cfg)
     state=Path(cfg['state'])
     if not state.is_absolute(): raise ValueError('state must be absolute')
     state.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -1214,6 +1215,32 @@ RECONCILE_ROOT_HELPER = 'ops/vm_actions/reconcile_presynced_root.py'
 RECONCILE_SUBMODULE_HELPER = 'ops/vm_actions/reconcile_presynced_submodule.py'
 RECONCILE_ENV = {'PATH':'/usr/local/bin:/usr/bin:/bin','HOME':'/tmp','LANG':'C.UTF-8'}
 RECONCILE_TIMEOUT = 600
+# docich#6175: the helper budget is a validated config knob so the owner can
+# raise it with evidence on a slow/loaded VM instead of editing the installed
+# gateway. Values outside the bound are rejected at config load (fail-closed);
+# the constant remains the default when the key is absent.
+RECONCILE_TIMEOUT_MIN = 60
+RECONCILE_TIMEOUT_MAX = 3600
+
+
+def _validate_reconcile_timeout(cfg) -> None:
+    if 'reconcile_timeout_seconds' not in cfg:
+        return
+    value = cfg['reconcile_timeout_seconds']
+    if (isinstance(value, bool) or not isinstance(value, int)
+            or not RECONCILE_TIMEOUT_MIN <= value <= RECONCILE_TIMEOUT_MAX):
+        raise ValueError('invalid reconcile timeout')
+
+
+def _reconcile_timeout(cfg) -> int:
+    # Validated in load_config; the defensive fallback keeps manually built
+    # configs (tests) on the documented default.
+    value = cfg.get('reconcile_timeout_seconds')
+    if isinstance(value, bool) or not isinstance(value, int):
+        return RECONCILE_TIMEOUT
+    if not RECONCILE_TIMEOUT_MIN <= value <= RECONCILE_TIMEOUT_MAX:
+        return RECONCILE_TIMEOUT
+    return value
 
 def _reconcile_payload():
     raw = sys.stdin.buffer.read(RECONCILE_PAYLOAD_MAX + 1)
@@ -1271,12 +1298,12 @@ def _reviewed_helper(root: Path, sha: str, relpath: str) -> bytes:
         raise ValueError('reviewed reconcile helper missing')
     return script
 
-def _run_reviewed_helper(script: bytes, argv: list[str], log) -> int:
+def _run_reviewed_helper(script: bytes, argv: list[str], log, timeout: int = RECONCILE_TIMEOUT) -> int:
     try:
         p = subprocess.run(
             [sys.executable, '-', *argv], input=script,
             stdout=subprocess.DEVNULL, stderr=log,
-            env=RECONCILE_ENV, timeout=RECONCILE_TIMEOUT,
+            env=RECONCILE_ENV, timeout=timeout,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         raise ValueError('presynced reconcile refused')
@@ -1289,7 +1316,7 @@ GIT_GC_MAX_OUTPUT = 8192
 
 def git_gc_state_file(cfg,repo): return state_root(cfg)/'git-gc'/f'{repo}.json'
 
-def _post_op_git_gc(cfg, repo, root: Path, sha: str, prune_mode: str, log=None):
+def _post_op_git_gc(cfg, repo, root: Path, sha: str, prune_mode: str, log=None, timeout: int = RECONCILE_TIMEOUT):
     """Best-effort post-fetch gc through the reviewed helper (#3344).
 
     The helper is read from the exact reviewed ``sha`` like the reconcile
@@ -1313,7 +1340,7 @@ def _post_op_git_gc(cfg, repo, root: Path, sha: str, prune_mode: str, log=None):
              str(GIT_GC_INTERVAL_SECONDS), str(GIT_GC_WARN_SIZE_KIB), prune_mode],
             input=script, stdout=subprocess.PIPE,
             stderr=log if log is not None else subprocess.DEVNULL,
-            env=RECONCILE_ENV, timeout=RECONCILE_TIMEOUT)
+            env=RECONCILE_ENV, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return {'status': 'error', 'reason': 'helper_failed'}
     lines = (proc.stdout or b'')[-GIT_GC_MAX_OUTPUT:].decode('utf-8', 'replace').splitlines()
@@ -1476,13 +1503,15 @@ def reconcile_presynced(cfg, repo, target, sha):
             raise ValueError('reviewed candidate object missing')
         root_helper = _reviewed_helper(root, sha, RECONCILE_ROOT_HELPER)
         sub_helper = _reviewed_helper(root, sha, RECONCILE_SUBMODULE_HELPER)
-        rc = _run_reviewed_helper(root_helper, [str(root), old_root, sha], out)
+        helper_timeout = _reconcile_timeout(cfg)
+        rc = _run_reviewed_helper(root_helper, [str(root), old_root, sha], out, timeout=helper_timeout)
         if rc != 0:
             raise ValueError('presynced reconcile refused')
         rc = _run_reviewed_helper(
             sub_helper,
             [str(root), old_root, old_sub, new_sub, RECONCILE_SUBMODULE, *attest],
             out,
+            timeout=helper_timeout,
         )
         if rc == AB_GATE_HELPER_RC:
             # The helper re-checks the gate immediately before its first live
@@ -1496,7 +1525,7 @@ def reconcile_presynced(cfg, repo, target, sha):
             raise ValueError('presynced reconcile refused')
         # #3344: the protected-main fetch above also grows production .git;
         # same bounded gc hook, grace mode, diagnostics to the op log.
-        gc_verdict = _post_op_git_gc(cfg,repo,root,sha,'grace',out)
+        gc_verdict = _post_op_git_gc(cfg,repo,root,sha,'grace',out,timeout=helper_timeout)
     return {'status':'reconciled','sha':sha,'output':'withheld','operation_id':opid,'git_gc':gc_verdict}
 
 
