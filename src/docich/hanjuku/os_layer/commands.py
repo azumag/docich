@@ -250,6 +250,7 @@ def menu_navigation_feedback(state, actions):
             return False
         buttons, hold = action.get('buttons'), action.get('hold_ms')
         measured_grid_side = (selection_confirmed and reading.get('kind') == 'month_menu'
+                              and isinstance(buttons, list) and len(buttons) == 1
                               and buttons[0] in ('left', 'right'))
         if not (action.get('type') == 'pad' and isinstance(buttons, list) and len(buttons) == 1
                 and buttons[0] in ('up', 'down', 'left', 'right')

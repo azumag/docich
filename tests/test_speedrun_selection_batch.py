@@ -3,6 +3,8 @@ from docich.hanjuku.flows import month, prompts
 from docich.hanjuku.os_layer.commands import (MENU_NAV_RELEASE_MS, menu_confirm_batch,
                                              menu_navigation_feedback, menu_navigation_reading,
                                              menu_to, pad)
+from docich.hanjuku_speedrun.hanjuku.flows import month as speed_month, prompts as speed_prompts
+from docich.hanjuku_speedrun.hanjuku.os_layer import commands as speed_commands
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.screen import Screen
 
@@ -47,11 +49,11 @@ def yes_no_screen():
 def test_month_menu_batches_the_complete_visible_move_and_confirm_only_for_speedrun():
     screen = month_screen()
     mem = memory()
-    actions = month._month_menu_move(screen, mem, 'も〜おしまい!')
+    actions = speed_month._month_menu_move(screen, mem, 'も〜おしまい!')
     assert actions == [pad('down'), dict(WAIT), pad('down'), dict(WAIT), pad('down'),
                        dict(WAIT), pad('right'), dict(WAIT), pad('a')]
     assert mem['month_select_opened'] == 'も〜おしまい!'
-    assert month._month_opened(actions, mem, 'も〜おしまい!') is True
+    assert speed_month._month_opened(actions, mem, 'も〜おしまい!') is True
     assert 'month_select_opened' not in mem
 
 
@@ -87,12 +89,12 @@ def test_month_grid_confirm_batch_gets_fast_feedback():
     screen = month_screen()
     mem = memory()
     actions = [pad('down'), dict(WAIT), pad('right'), dict(WAIT), pad('a')]
-    assert menu_navigation_feedback(feedback_state(screen, mem), actions) is True
+    assert speed_commands.menu_navigation_feedback(feedback_state(screen, mem), actions) is True
     assert menu_navigation_feedback(feedback_state(screen, memory(ORIGINAL_IDENT)), actions) is False
 
 
 def test_decline_prompt_batches_adjacent_move_and_confirm_for_speedrun():
-    actions = prompts.yes_no_step(yes_no_screen(), memory())
+    actions = speed_prompts.yes_no_step(yes_no_screen(), memory())
     assert actions == batch('down', 1, confirm=True)
 
 
@@ -120,6 +122,8 @@ def test_feedback_rejects_malformed_confirm_batches_even_for_speedrun():
     wrong_release = [pad('down'), {'type': 'wait', 'ms': 50}, pad('a')]
     wrong_button = [pad('down'), dict(WAIT), pad('b')]
     long_hold = [pad('down'), dict(WAIT), {**pad('a'), 'hold_ms': 200}]
-    assert menu_navigation_feedback(state, wrong_release) is False
-    assert menu_navigation_feedback(state, wrong_button) is False
-    assert menu_navigation_feedback(state, long_hold) is False
+    malformed_move = [{'type': 'pad', 'buttons': [], 'hold_ms': 100}, dict(WAIT), pad('a')]
+    assert speed_commands.menu_navigation_feedback(state, malformed_move) is False
+    assert speed_commands.menu_navigation_feedback(state, wrong_release) is False
+    assert speed_commands.menu_navigation_feedback(state, wrong_button) is False
+    assert speed_commands.menu_navigation_feedback(state, long_hold) is False
