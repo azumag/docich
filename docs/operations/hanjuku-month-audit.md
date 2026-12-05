@@ -273,6 +273,11 @@ g1373 2026-11-29 のブカティーニでは、ボス戦のコマンド欄が配
   `general_statuses.location=castle` で確認する。将軍不明ならissue化しない。
 - `month_done` / `month_confirm(うむッ!)` は「月一終了」、
   terminal declined/leftover は「キャンセル」として1回だけ保存。
+- docich#6242: `month_confirm` は退出確認専用になり、armed exit
+  （`observed_metric.exit_armed`）または同月 `month_done` の証拠がある
+  場合だけ月一終了として扱う。商人入口・月一取引の支払い確認・未所有の
+  確認など他の yes/no は `month_yes_no_confirm` として記録され、
+  この監査の対象決定には含まれない。
 - 同じ章・月は1回だけ。所持金・必要残し・候補・試行済み・増築済み・
   flow/計画/在城/統計を1件32KB以内で残す。
 - 所持金または必要予約が未読なら、`CHIKUJOU_AFFORDABILITY_WAIT` 回だけ入力せず再観測する。読み直せた場合は通常判定へ戻り、上限後は支出せず `chikujou='unverified'` で月を閉じる。

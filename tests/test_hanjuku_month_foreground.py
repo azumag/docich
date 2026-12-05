@@ -105,8 +105,13 @@ def test_unowned_month_confirmation_is_declined_without_payment_or_survey_takeov
     assert not _flow(state['policy']).get('month_sub')
     actions, state = decide(confirmation_canvas('いかんッ!').frame(), state)
     assert actions == [policy.pad('a')]
-    confirmed = [row for row in state['_records'] if row['decision'] == 'month_confirm']
+    # docich#6242: an unowned yes/no is not the month-exit confirmation, so it
+    # is recorded under its own name and can never read as outcome='ended'.
+    confirmed = [row for row in state['_records'] if row['decision'] == 'month_yes_no_confirm']
     assert len(confirmed) == 1 and confirmed[0]['choice'] == 'いかんッ!'
+    assert not any(row['decision'] == 'month_confirm' for row in state['_records'])
+    metric = confirmed[0]['observed_metric']
+    assert metric['exit_armed'] is False and metric['merchant_confirm_armed'] is False
     assert state['policy']['gold'] == 59
     assert tuple(state['policy']['stats'][key] for key in ('battles', 'wins')) == (183, 183)
     assert state['policy']['shop'].get('bought', []) == []
@@ -123,8 +128,63 @@ def test_owned_month_exit_still_confirms_the_visible_yes_choice():
     actions, state = decide(confirmation_canvas().frame(), {'policy': mem})
     assert actions == [policy.pad('a')]
     assert state['policy']['month_exit'] is False
-    assert any(row['decision'] == 'month_confirm' and row['choice'] == 'うむッ!'
-               for row in state['_records'])
+    record = next(row for row in state['_records'] if row['decision'] == 'month_confirm')
+    assert record['choice'] == 'うむッ!'
+    # docich#6242 D4: the exit confirmation names the armed flags and the
+    # screen's yes/no context so a stray うむッ! can be traced to its owner.
+    metric = record['observed_metric']
+    assert metric['exit_armed'] is True
+    assert metric['merchant_confirm_armed'] is False
+    assert metric['month_sub'] is None
+    assert 'うむッ' in metric['prompt']
+
+
+def test_merchant_entry_confirm_is_not_a_month_confirm():
+    # docich#6242 D1: the merchant (しょうにん) entry asks the same
+    # うむッ!/いかんッ! prompt. Answering it must not record month_confirm,
+    # which the month audit reads as the month ending.
+    mem = monthly_memory()
+    mem['month_merchant_confirm'] = True
+    actions, state = decide(confirmation_canvas().frame(), {'policy': mem})
+    assert actions == [policy.pad('a')]
+    assert not state['policy'].get('month_merchant_confirm')
+    records = [row for row in state['_records']
+               if row['decision'] in ('month_confirm', 'month_yes_no_confirm')]
+    assert len(records) == 1
+    assert records[0]['decision'] == 'month_yes_no_confirm'
+    assert records[0]['choice'] == 'うむッ!'
+    metric = records[0]['observed_metric']
+    assert metric['exit_armed'] is False
+    assert metric['merchant_confirm_armed'] is True
+
+
+def test_same_frame_sub_pop_never_confirms_the_month_exit():
+    # docich#6242 D1 guard: even with month_exit armed, a month_sub popped on
+    # this very frame means the visible yes/no belongs to the dead
+    # transaction — it must not be recorded as month_confirm. decide() counts
+    # the observation as tick 1, matching the pop marker set for this frame.
+    mem = monthly_memory()
+    mem['month_exit'] = True
+    _flow(mem)['month_sub_popped'] = 1
+    actions, state = decide(confirmation_canvas().frame(), {'policy': mem})
+    assert actions == [policy.pad('a')]
+    records = [row for row in state['_records']
+               if row['decision'] in ('month_confirm', 'month_yes_no_confirm')]
+    assert len(records) == 1
+    assert records[0]['decision'] == 'month_yes_no_confirm'
+    assert records[0]['observed_metric']['exit_armed'] is False
+    assert records[0]['observed_metric']['month_sub_popped'] is True
+    # A stale marker from an earlier frame does not suppress a real exit.
+    mem = monthly_memory()
+    mem['month_exit'] = True
+    _flow(mem)['month_sub_popped'] = 0
+    actions, state = decide(confirmation_canvas().frame(), {'policy': mem})
+    assert actions == [policy.pad('a')]
+    records = [row for row in state['_records']
+               if row['decision'] in ('month_confirm', 'month_yes_no_confirm')]
+    assert len(records) == 1
+    assert records[0]['decision'] == 'month_confirm'
+    assert records[0]['observed_metric']['exit_armed'] is True
 
 
 @pytest.mark.parametrize('kind,button,decision', [
