@@ -339,6 +339,26 @@ def test_an_unconfirmed_order_does_not_lend_its_mass_release_to_the_next_order()
     plan = _plan_region(mem)
     plan['active'] = f'I:c9:{C}>{D}:6'
     plan['orders'] = {step: 'launched_unconfirmed'}
-    assert corridor._front_mass_release_valid(mem, C, 2) is False
-    assert C not in mem['front_mass_release']
+    assert corridor._front_mass_release_valid(mem, C, 2, step=plan['active']) is False
+    assert corridor._front_mass_release_valid(mem, C, 2, step=step) is True
+
+
+def test_an_unstarted_mass_release_survives_an_unrelated_active_order():
+    """A roster probe or refill move may run before the released attack."""
+    mem = memory(['ローズマリー', 'ベーグル'])
+    step = f'I:c9:{C}>{D}:0'
+    _plan_region(mem)['active'] = f'I:c9:{A}>{B}:0'
+    mem['front_mass_release'] = {C: {'step': step, 'count': 2, 'tick': mem['tick']}}
+    found = attacks(mem)
+    assert found and found[0]['step'] == step
+    assert (mem.get('front_mass_release') or {}).get(C, {}).get('step') == step
+    assert not decided(mem, 'front_wait_mass')
+
+
+def test_a_different_unstarted_order_does_not_inherit_the_mass_release():
+    mem = memory(['ローズマリー', 'ベーグル'])
+    step = f'I:c9:{C}>{D}:5'
+    mem['front_mass_release'] = {C: {'step': step, 'count': 2, 'tick': mem['tick']}}
+    assert corridor._front_mass_release_valid(mem, C, 2, step=f'I:c9:{C}>{D}:6') is False
+    assert (mem.get('front_mass_release') or {}).get(C, {}).get('step') == step
 

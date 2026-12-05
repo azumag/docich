@@ -512,7 +512,9 @@ def orders(mem) -> list[dict]:
             if (not _finish and _repelled_alone(mem, target)
                     and isinstance(_front_names_now, list)
                     and _front_count is not None and 0 < _front_count < _mass):
-                mass_released = _front_mass_release_valid(mem, source, _front_count)
+                candidate_step = _step(mem, source, target)
+                mass_released = _front_mass_release_valid(mem, source, _front_count,
+                                                          step=candidate_step)
                 if not mass_released:
                     mass_expired = _front_mass_expired(mem, source, _front_count)
             if (not _finish and _repelled_alone(mem, target)
@@ -1106,13 +1108,16 @@ def _note_front_mass_release(mem, castle, step, count):
         'step': step, 'count': count, 'tick': int(mem.get('tick') or 0)}
 
 
-def _front_mass_release_valid(mem, castle, count=None) -> bool:
+def _front_mass_release_valid(mem, castle, count=None, step=None) -> bool:
     """The pinned timeout is live for this order and resident count.
 
     The release exists so cursor restoration/selection can span observations:
     the one-tick expiry receipt alone would otherwise re-arm the wait on the
-    next frame. It dies with the order, with a changed resident count, and is
-    cleared by the pair-ready/ownership cleanup in ``orders``.
+    next frame. It applies only while the pinned step is either the active
+    order or the same still-unstarted candidate being judged; a roster probe
+    or move that runs first does not consume it, and a differently numbered
+    attack never inherits it. It dies with the order, with a changed resident
+    count, and is cleared by the pair-ready/ownership cleanup in ``orders``.
     """
     releases = mem.get('front_mass_release')
     row = releases.get(castle) if isinstance(releases, dict) else None
@@ -1121,13 +1126,13 @@ def _front_mass_release_valid(mem, castle, count=None) -> bool:
     if count is not None and row.get('count') != count:
         releases.pop(castle, None)
         return False
-    step = row.get('step')
+    pinned = row.get('step')
     plan = _plan_region(mem)
-    status = (plan.get('orders') or {}).get(step)
-    if plan.get('active') == step and status in (None, 'pending', 'launched_unconfirmed'):
-        return True
-    releases.pop(castle, None)
-    return False
+    status = (plan.get('orders') or {}).get(pinned)
+    if status not in (None, 'pending', 'launched_unconfirmed'):
+        releases.pop(castle, None)
+        return False
+    return step is None or pinned == step or plan.get('active') == pinned
 
 
 def _front_mass_expired(mem, castle, count=None) -> bool:
