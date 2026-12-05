@@ -209,17 +209,19 @@ function windows(x0,x1,y,h,cols,rows,lit,color){
   poly([pt(u0,v0),pt(u1,v0),pt(u1,v1),pt(u0,v1)],color);
  }
 }
-function drawIndustry(x,y,m,f){
+function drawIndustry(x,y,v,f){
+ const m=clamp01(v/100);
  const n=1+Math.round(m*3);
  for(let i=0;i<n;i++){
-  const bx=x+((i%2)?0.2:-0.2),by=y+(((i*7)%3)-1)*0.15;
+  const bx=x+0.5+((i%2)?0.2:-0.2),by=y+0.5+(((i*7)%3)-1)*0.15;
   const h=1+Math.round(m*3)+(i===0?1:0);
   box(bx-0.27,by-0.27,bx+0.27,by+0.27,h,'#6a4a38','#463026','#38261e');
   box(bx+0.1,by-0.32,bx+0.26,by-0.16,h+0.8,'#7a5c48','#4e3a2c','#3c2c22');
   if(m>0.35)smoke(bx+0.18,by-0.24,h+0.8,f,i);
  }
 }
-function drawHousing(x,y,m){
+function drawHousing(x,y,v){
+ const m=clamp01(v/100);
  const h=1+Math.round(m*3);
  box(x+0.18,y+0.18,x+0.82,y+0.82,h,'#5a6a7a','#3c4a58','#2c3644');
  windows(x+0.18,x+0.82,y+0.82,h,4,Math.max(1,Math.round(h*1.4)),clamp01(m*1.15),'#ffd98a');
@@ -228,7 +230,8 @@ function drawHousing(x,y,m){
    CX.fillStyle='#8a3a3a';CX.beginPath();CX.arc(p[0],p[1],1.8,0,7);CX.fill();}
  }
 }
-function drawAdmin(x,y,m,f){
+function drawAdmin(x,y,v,f){
+ const m=clamp01(v/100);
  const h=2+Math.round(m*2);
  box(x+0.22,y+0.22,x+0.78,y+0.78,h,'#6a3a3a','#46262a','#341a20');
  const top=iso(x+0.5,y+0.5,h);
@@ -315,14 +318,14 @@ function drawPortTile(x,y){tile(x,y,'#3a3428');}
 const ANCHOR_KEY={production:1,support:1,discipline:1,reserves:1,blackMarket:1,planProgress:1};
 function drawZone(x,y,z,m,sup,plan,res,bm,f){
  if(z==='river')drawRiver(x,y,f);
- else if(z==='port')drawPortTile(x,y);
+ else if(z==='port'){drawPortTile(x,y);drawPort(x,y,res,f);}
  else if(z==='monument')drawMonument(x,y,plan,f);
  else if(z==='plaza')drawPlaza(x,y,sup);
  else if(z==='market'){tile(x,y,'#2a1e2e');if(bm>15&&(x+y)%2===0)drawMarket(x,y,bm);}
  else if(z==='industry'){tile(x,y,'#2c2620');drawIndustry(x,y,m.production,f);}
  else if(z==='housing'){tile(x,y,'#28303a');drawHousing(x,y,m.support);}
  else if(z==='admin'){tile(x,y,'#2e2430');drawAdmin(x,y,m.discipline,f);}
- else if(z==='garden'){const corner=(x===2||x===4)&&(y===2||y===4);corner?drawPark(x,y,sup):drawGarden(x,y,sup);}
+ else if(z==='garden')drawGarden(x,y,sup);
 }
 function anchorPos(key){
  const A={planProgress:[3,3,4],production:[5,1,4],support:[0,4,3],discipline:[1,0,4],reserves:[4,6,2],blackMarket:[6,5,2]};
