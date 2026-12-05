@@ -98,10 +98,10 @@ def test_same_second_cursor_carries_pre_cursor_fifo_basis(tmp_path):
     from docich.trading.performance import build_performance
 
     db = _create_db(tmp_path / "same-second.sqlite3", [
-        # Deliberately insert the sell first: FIFO must use the canonical
-        # (filled_at, fill_id) order, not SQLite rowid insertion order.
-        ("b_sell", "X", "sell", "10", "12", "1000", ""),
+        # Same timestamp: buy is recorded before sell in ledger rowid order,
+        # and the cursor sits on the buy so only the sell falls in the interval.
         ("a_buy", "X", "buy", "10", "10", "1000", ""),
+        ("b_sell", "X", "sell", "10", "12", "1000", ""),
     ])
     cursor = (1000.0, "a_buy")
     fills = ci.fills_in_interval(db, cursor, now=1000.0)
@@ -118,6 +118,18 @@ def test_same_second_cursor_carries_pre_cursor_fifo_basis(tmp_path):
     )
     assert performance["interval_realized_pnl_jpy"] == "20"
     assert performance["theoretical_benchmark"]["reason"] == "history_not_configured"
+
+
+def test_interval_realized_replays_same_timestamp_buy_then_sell_by_rowid(tmp_path):
+    from docich.trading import corner_interval as ci
+
+    db = _create_db(tmp_path / "same-second-lab.sqlite3", [
+        # "paper:lab-exit:..." sorts lexically before "paper:lab:..." ('-' < ':'),
+        # so FIFO replay must follow ledger rowid order rather than fill_id order.
+        ("paper:lab:avax:entry-1", "AVAX/JPY", "buy", "10", "100", "1000", ""),
+        ("paper:lab-exit:avax:exit-1", "AVAX/JPY", "sell", "10", "110", "1000", ""),
+    ])
+    assert ci.interval_realized(db, cursor=None, now=1000.0) == Decimal("100")
 
 
 def _tier_db(path: Path) -> Path:

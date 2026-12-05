@@ -214,7 +214,7 @@ def _rows(db_path: Path) -> list[dict[str, object]]:
             }
             for r in conn.execute(
                 "SELECT fill_id, symbol, side, amount, price, filled_at, reason_code"
-                " FROM paper_fills ORDER BY filled_at ASC, fill_id ASC"
+                " FROM paper_fills ORDER BY filled_at ASC, rowid ASC"
             )
         ]
     finally:
@@ -240,10 +240,10 @@ def interval_realized(db_path: Path, cursor: tuple[float, str] | None, now: floa
     realized = ZERO
     lots: dict[str, list[Decimal]] = {}
 
-    rows = sorted(
-        _rows(db_path),
-        key=lambda row: (float(row["filled_at"]), str(row["fill_id"])),
-    )
+    # Replay lots in ledger insertion order (filled_at, rowid) so same-cycle
+    # maker buy -> exit sell fills are never inverted by fill_id lexical order,
+    # while keeping (filled_at, fill_id) > cursor for interval membership.
+    rows = _rows(db_path)
     for r in rows:
         filled = float(r["filled_at"])
         if filled > now:
