@@ -83,6 +83,17 @@ def test_spare_cash_may_buy_random_observed_cards_reproducibly(ready):
         assert b.merchant_card_spendable(ready, ready['shop'], header, name, rows[name]) >= rows[name]
 
 
+def test_daichi_swim_reference_price_allows_random_purchase(ready):
+    # #6204: ダイチスイム is a normal 2G card (2,7-10話). Without the reference
+    # price it never entered RICH_RANDOM_CARDS and even a 2G listing was skipped.
+    ready['card_stock'] = {name: 99 for name in b.RICH_MERCHANT_CARDS}
+    ready['card_stock']['ダイチスイム'] = 0
+    rows = {'ダイチスイム': 2}
+    b.plan_bargains(ready, ready['shop'], listing(1000).header, listed=rows)
+    assert dict(ready['shop']['items']) == {'ダイチスイム': b.RICH_RANDOM_MAX_COPIES}
+    assert ready['shop']['rich_random_cards'] == ['ダイチスイム']
+
+
 def test_random_names_are_never_selected_below_rich_threshold(ready):
     b.plan_bargains(ready, ready['shop'], listing(999).header,
                     listed={'ダンスライン': 5, 'ラピニアール': 12})
