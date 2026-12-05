@@ -341,6 +341,8 @@ KEY_OWNERSHIP = {
     'arrival_status_probe_history': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # プローブ履歴(手順セッション付随)
     'battle_draw_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 描画途中ホールドの自己消去型カウンタ
     'battle_menu_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    # docich#6220: 守備将軍の連戦引き継ぎで「前の戦闘で正の味方HPを実測済み」を次の戦闘レコードへ一度だけ渡す receipt (flows.battle.py が書き、次レコード作成時に pop で消費)。章寿命は連戦をまたぐため。
+    'battle_ally_hp_verified': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     'phase_a_escape': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 既定Aが効かない同一文面の有限エスケープ  # 戦闘メニュー停滞監視の自己消去型カウンタ
     'battle_menu_pending_ticks': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 戦闘メニューpending手順の待機tick
     'egg_battle_menu_pending_ticks': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 卵戦コマンドpending手順の待機tick
