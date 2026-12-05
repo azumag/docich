@@ -53,6 +53,16 @@ class BroadcastTemplateOwnershipTest(unittest.TestCase):
         # Neither may fall back to the shared worker-card navy.
         self.assertNotEqual(paper_bg.group(1).lower(), "#051422")
         self.assertNotEqual(live_bg.group(1).lower(), "#051422")
+        # LIVE trade cards must stand out from PAPER and default cards:
+        # brighter amber border/glow, tinted header band, and explicit title color
+        # (not left on the default cool-white .toast-title color).
+        self.assertIn("box-shadow:", live)
+        live_head = _declarations(html, ".toast.live-trade .toast-head")
+        self.assertIn("background:", live_head)
+        live_title = _declarations(html, ".toast.live-trade .toast-title")
+        live_title_color = re.search(r"color:\s*(#[0-9a-fA-F]{6})", live_title)
+        self.assertTrue(live_title_color)
+        self.assertNotEqual(live_title_color.group(1).lower(), "#e3eef7")
         self.assertIn("card.classList.add(liveTrade ? 'live-trade' : 'paper-trade')", html)
         # `実売｜` must not be swallowed by the PAPER pattern: PAPER's regex is
         # anchored at the start, so `実` prefixed titles never match it.
