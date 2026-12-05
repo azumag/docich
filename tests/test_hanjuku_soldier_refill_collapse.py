@@ -154,8 +154,21 @@ def test_a_zero_plan_made_with_the_count_known_is_not_second_guessed():
     assert not records(mem, 'soldier_refill_replanned')
 
 
-def test_a_zero_plan_is_recomputed_after_the_months_count_is_measured():
+def test_a_key_only_measurement_does_not_reopen_the_zero_plan():
     mem = memory(23)
+    state = shop(soldiers=0, soldiers_target=0, soldiers_done=True,
+                 variant='soldier_refill_only', reserve=0,
+                 soldier_replan_after_measurement=True)
+    e._limit_soldier_refill(mem, state, header(58))
+    assert state['soldiers'] == 0 and state['soldiers_done'] is True
+    assert not records(mem, 'soldier_refill_replanned')
+
+
+def test_a_zero_plan_is_recomputed_after_the_months_count_is_measured():
+    identity = {'game': 'hanjuku-hero', 'generation': 6,
+                'runtime_id': 'collapse-test', 'lease_id': 'collapse-test'}
+    mem = memory(23, _run_identity=dict(identity),
+                 soldiers_seen_scope=[dict(identity), 6, '6-5'])
     state = shop(soldiers=0, soldiers_target=0, soldiers_done=True,
                  variant='soldier_refill_only', reserve=0,
                  soldier_replan_after_measurement=True)

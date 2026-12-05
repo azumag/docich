@@ -310,7 +310,7 @@ def _limit_soldier_refill(mem, shop, header, *, payment=False):
         budget = max(0, gold - held)
     if budget is not None:
         cap = min(cap, budget)
-    if (not payment and known and shop.get('variant') == 'soldier_refill_only'
+    if (not payment and _soldier_count_current(mem, header) and shop.get('variant') == 'soldier_refill_only'
             and shop.get('soldier_replan_after_measurement')
             and not shop.get('refill_outcome')):
         current = shop.get('soldiers')
