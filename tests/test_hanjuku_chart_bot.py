@@ -359,8 +359,16 @@ def test_charted_boss_kit_waits_for_clash_then_chains_cards():
     assert mem['battle'].get('strategy_variant') != 'clash_kit_open_timing'
     # The menu ask is retried instead of handing the turn back to melee, and
     # it stays bounded (g462 17:59:31: two idle frames dropped the first card).
-    for _ in range(policy.CARD_MENU_OPEN_RETRIES):
+    # 間隔を置いた開放リトライ設計 (docich#6202): B はメニューをトグルする
+    # ため連打すると開き途中のメニューを取消す。各Bの後は描画待ちを空け、
+    # 窓の境界でのみ再送する（旧: 連続B）。
+    draw = policy.CARD_MENU_OPEN_DRAW_WAITS
+    for frame in range(1, draw):
+        assert policy.battle_step(screen(70), mem) == []      # 描画待ちは入力しない
+    for retry in range(policy.CARD_MENU_OPEN_RETRIES):
         assert policy.battle_step(screen(70), mem) == [policy.pad('b')]
+        for frame in range(1, draw):
+            assert policy.battle_step(screen(70), mem) == []
     assert policy.battle_step(screen(60), mem) == []
     assert mem['battle'].get('card_flow') is None
     assert mem['battle']['cards_unclassified'] == []
@@ -1450,7 +1458,7 @@ def test_unconfirmed_card_flow_is_bounded_after_return_to_battle(stage):
     # (g462 17:59:29); the list stages tolerate the picker box's bounded
     # draw frames (#4645), and the announced card gives up as soon as the
     # second observation carries no receipt.
-    limit = (policy.CARD_MENU_OPEN_RETRIES + 1 if stage == 'menu'
+    limit = ((policy.CARD_MENU_OPEN_RETRIES + 1) * policy.CARD_MENU_OPEN_DRAW_WAITS if stage == 'menu'
              else policy.CARD_LIST_OPEN_WAITS if stage in ('down', 'list') else 2)
     for _ in range(limit):
         policy.battle_step(screen, mem)

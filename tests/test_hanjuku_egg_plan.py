@@ -133,6 +133,10 @@ def test_a_spare_dropper_opens_the_battle_to_force_the_egg_drop():
     # 1-C2 はダイチスイム/ブラッキーを携行するが、キッシュへの戦術はチャートに無い。
     state = mem('1-C2', ally='ココット')
     view = opening(state, 'キッシュ', 26, 'ココット', 24)
+    # 間隔を置いた開放リトライ設計 (docich#6202): 初回Bは opening() 内で計画済み。
+    # 描画待ちの間は入力せず、窓の境界でだけ再送する（旧: 直後の観測で即座にB）。
+    for _ in range(policy.CARD_MENU_OPEN_DRAW_WAITS - 1):
+        assert policy.battle_step(view, state) == []
     assert policy.battle_step(view, state) == [policy.pad('b')]
     assert state['battle']['card_flow']['card'] == 'ブラッキー'
     assert state['battle']['card_flow']['tactic_id'].startswith('eggdrop:')
@@ -174,6 +178,10 @@ def test_egg_drop_opener_precedes_an_override_that_would_spend_the_first_turn():
     state = mem('1-C2', ally='ココット', cards=['ダイチスイム', 'ブラッキー'])
     view = opening(state, 'キッシュ', 26, 'ココット', 24)
     assert state['battle']['egg_plan']['dropper'] == 'ブラッキー'
+    # 間隔を置いた開放リトライ設計 (docich#6202): 初回Bは opening() 内で計画済み。
+    # 描画待ちの間は入力せず、窓の境界でだけ再送する（旧: 直後の観測で即座にB）。
+    for _ in range(policy.CARD_MENU_OPEN_DRAW_WAITS - 1):
+        assert policy.battle_step(view, state) == []
     assert policy.battle_step(view, state) == [policy.pad('b')]
     assert state['battle']['card_flow']['card'] == 'ブラッキー'
     assert state['battle']['card_flow']['tactic_id'].startswith('eggdrop:')
@@ -198,6 +206,10 @@ def test_egg_drop_opener_still_precedes_a_one_hit_melee_above_one_hp():
     state = mem('1-C2', ally='ココット')
     view = opening(state, 'キッシュ', 2, 'ココット', 24)
     assert state['battle']['egg_plan']['dropper'] == 'ブラッキー'
+    # 間隔を置いた開放リトライ設計 (docich#6202): 初回Bは opening() 内で計画済み。
+    # 描画待ちの間は入力せず、窓の境界でだけ再送する（旧: 直後の観測で即座にB）。
+    for _ in range(policy.CARD_MENU_OPEN_DRAW_WAITS - 1):
+        assert policy.battle_step(view, state) == []
     assert policy.battle_step(view, state) == [policy.pad('b')]
     assert state['battle']['card_flow']['tactic_id'].startswith('eggdrop:')
     assert not state['battle'].get('one_hit_finish')
@@ -211,6 +223,10 @@ def test_egg_drop_opener_is_independent_of_enemy_ai_egg_threat():
     plan = state['battle']['egg_plan']
     assert plan['has_egg'] is True and plan['threat'] is False
     assert plan['max_hp_sum'] == 148 and plan['dropper'] == 'フットバース'
+    # 間隔を置いた開放リトライ設計 (docich#6202): 初回Bは opening() 内で計画済み。
+    # 描画待ちの間は入力せず、窓の境界でだけ再送する（旧: 直後の観測で即座にB）。
+    for _ in range(policy.CARD_MENU_OPEN_DRAW_WAITS - 1):
+        assert policy.battle_step(view, state) == []
     assert policy.battle_step(view, state) == [policy.pad('b')]
     assert state['battle']['card_flow']['tactic_id'].startswith('eggdrop:')
 

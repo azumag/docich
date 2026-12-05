@@ -119,6 +119,10 @@ def test_retreat_open_preserves_an_unselected_card_flow(monkeypatch):
     assert cur['card_flow']['card'] == 'キャトルミュー'
     assert 'hero_retreat' not in cur
 
+    # 間隔を置いた開放リトライ設計 (docich#6202): 描画待ちの間は入力せず、
+    # 窓の境界でだけBを再送する（旧: 最初のbattle観測で即座にB）。
+    for _ in range(p.CARD_MENU_OPEN_DRAW_WAITS - 1):
+        assert p.battle_step(battle_screen(mem), mem) == []
     assert p.battle_step(battle_screen(mem), mem) == [p.pad('b')]
     assert cur['card_flow']['card'] == 'キャトルミュー'
     assert 'hero_retreat' not in cur
