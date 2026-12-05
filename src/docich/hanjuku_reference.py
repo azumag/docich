@@ -31,7 +31,7 @@ CARDS: dict[str, dict] = {
     'イッテツーン': {'id': 0, 'general_damage': 10, 'monster_damage': 32, 'boss_damage': 16,
                      'soldier_damage': 0, 'egg_drop': 8, 'price': 1, 'effect': ''},
     'ダイチスイム': {'id': 1, 'general_damage': 6, 'monster_damage': 22, 'boss_damage': 8,
-                     'soldier_damage': 3, 'egg_drop': 1, 'price': None, 'effect': ''},
+                     'soldier_damage': 3, 'egg_drop': 1, 'price': 2, 'effect': ''},
     'ブラッキー': {'id': 2, 'general_damage': 22, 'monster_damage': 50, 'boss_damage': 20,
                    'soldier_damage': 0, 'egg_drop': 3, 'price': None, 'effect': ''},
     'フットバース': {'id': 3, 'general_damage': 6, 'monster_damage': 48, 'boss_damage': 2,
