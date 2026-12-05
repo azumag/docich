@@ -415,11 +415,18 @@ def orders(mem) -> list[dict]:
                 (mem.get('front_guard_hold') or {}).pop(source, None)
                 (mem.get('front_guard_expired_tick') or {}).pop(source, None)
             _finish = _defender_nearly_dead(mem, target)
+            _roster_recheck_needed = (
+                not _finish and _repelled_alone(mem, target)
+                and isinstance(_front_names_now, list)
+                and _front_count is not None and 0 < _front_count < _keep + 2
+                and ((not _front_roster_is_exact)
+                     or _front_roster_stale(mem, source)))
             if (isinstance(_front_names_now, list)
                     and NAME in _front_names_now
                     and len(_front_names_now) < 4
                     and len([g for g in _front_names_now if g != NAME]) <= 1
-                    and not _front_roster_stale(mem, source)):
+                    and not _front_roster_stale(mem, source)
+                    and not _roster_recheck_needed):
                 # The hero stands at the front (PR #5255), and deploy refuses
                 # any attack that would leave him alone (_keeps_hero_company).
                 # Skip minting an attack that will immediately close with
@@ -439,6 +446,7 @@ def orders(mem) -> list[dict]:
                     and not (isinstance(_front_names_now, list)
                              and NAME in _front_names_now
                              and _front_roster_stale(mem, source))
+                    and not _roster_recheck_needed
                     and not (_front_guard_expired(mem, source)
                              and not _reinforcements_known(mem, source)
                              and not _defended_recently(mem, source))):
