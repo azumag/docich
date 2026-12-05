@@ -145,3 +145,33 @@ def test_a_walked_hidden_fourth_attacker_still_sends():
     assert actions != [policy.pad('b'), policy.pad('b')]
     assert not decided(mem, 'front_mass_confirmed')
     assert _plan_region(mem)['orders'].get(step) != 'done'
+
+
+def test_a_started_walk_finishes_and_restores_the_prescan_cursor():
+    """A non-wrapping list must not confirm the deep row the scan stopped on."""
+    mem = _memory()
+    mem['defense_seen'] = {C: mem['tick'] - 10}       # need four non-hero residents
+    roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット', 'ゼウス', 'ミュスカデ']
+    rw = RosterWalk(roster, wrap=False)
+    selected = None
+    saw_restore = False
+    for _ in range(60):
+        before = rw.names[rw.i]
+        mem['tick'] += 1
+        with chart.map_context(mem):
+            actions = policy.deploy_step(rw.screen(), mem)
+        buttons = [a.get('buttons', [None])[0] for a in actions
+                   if isinstance(a, dict) and a.get('type') == 'pad']
+        saw_restore = saw_restore or 'up' in buttons
+        downs = buttons.count('down')
+        ups = buttons.count('up')
+        rw.press(downs - ups)
+        if 'a' in buttons:
+            selected = before
+            break
+    scan = mem.get('general_list_scan') or {}
+    assert scan.get('end') == 'stalled'
+    assert scan.get('names') == roster
+    assert _world(mem)['garrison'][C] == roster
+    assert saw_restore
+    assert selected == 'ローズマリー'
