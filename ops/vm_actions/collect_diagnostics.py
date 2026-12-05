@@ -8560,6 +8560,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1731-missing-card-egg-rescue",
             "hanjuku-chart-v1732-front-attack-before-probes",
             "hanjuku-chart-v1732-speedrun-front-attack-before-probes",
+            "hanjuku-chart-v1733-discharge-wage-arithmetic",
+            "hanjuku-chart-v1733-speedrun-discharge-wage-arithmetic",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
