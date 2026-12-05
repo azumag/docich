@@ -721,6 +721,56 @@ DISCHARGE_EXIT_LIMIT = 4         # B presses per month once the balance is paid 
 UNSCOPED_REFILL_LIMIT = 32       # holds before cancelling an unscoped refill editor
 
 
+_NEGATIVE_DISCHARGE_GOLD = re.compile(r'(?:(\d+)わ)?(\d+)ねん(\d+)のつきー(\d+)G')
+
+
+def _negative_discharge_gold(screen):
+    """The signed negative header balance on a forced-discharge screen.
+
+    The normal header parser intentionally accepts only non-negative digits.
+    In this menu the debt itself is visible as ``ー24G``; keeping that exact
+    first value lets the flow stop after the verified wages cover it even
+    when the positive balance's plus sign is not readable.
+    """
+    matches = list(_NEGATIVE_DISCHARGE_GOLD.finditer(screen.text or ''))
+    if len(matches) != 1:
+        return None
+    amount = int(matches[0].group(4))
+    return -amount if amount > 0 else None
+
+
+def _estimated_discharge_balance(state):
+    initial = state.get('initial_negative_gold')
+    recovered = state.get('recovered_wages')
+    if (type(initial) is not int or initial >= 0
+            or type(recovered) is not int or recovered < 0):
+        return None
+    return initial + recovered
+
+
+def _estimated_paid_up_exit(screen, mem, state, key):
+    """Leave once verified wages arithmetically cover the measured debt."""
+    estimate = _estimated_discharge_balance(state)
+    if estimate is None or estimate < 0 or state.get('estimate_rejected'):
+        return None
+    attempts = int(state.get('estimated_exits') or 0)
+    metric = {'month': key, 'initial_negative_gold': state.get('initial_negative_gold'),
+              'recovered_wages': state.get('recovered_wages'),
+              'estimated_balance': estimate, 'estimated_exits': attempts,
+              'selected': screen.selected}
+    if attempts >= DISCHARGE_EXIT_LIMIT:
+        state['estimate_rejected'] = True
+        _record(mem, 'discharge_estimate_rejected', observed_metric=metric,
+                reason='賃金加算では残高が非負のはずだがBで抜けないため、今月は推定退出を止め解雇を続ける')
+        return None
+    state['estimated_exits'] = attempts + 1
+    metric['estimated_exits'] = state['estimated_exits']
+    _record(mem, 'discharge_exit', strategy_variant='wage_arithmetic_leave_with_b',
+            observed_metric=metric,
+            reason='初期の負債額と解雇確認済み賃金の合計で残高が0以上になるため、これ以上解雇せずBで画面を出る')
+    return [pad('b')]
+
+
 def discharge_candidates(screen):
     """Read the forced-discharge list, or None when any row is not proven.
 
@@ -813,6 +863,10 @@ def discharge_step(screen: Screen, mem, frame=None):
     if state.get('key') != key or type(state.get('presses')) is not int:
         state = {'key': key, 'presses': 0, 'exits': 0}
     mem['discharge'] = state
+    negative_gold = _negative_discharge_gold(screen)
+    if negative_gold is not None and type(state.get('initial_negative_gold')) is not int:
+        state['initial_negative_gold'] = negative_gold
+        state['recovered_wages'] = 0
     if paid_up:
         pending = state.pop('pending_target', None)
         if pending is not None:
@@ -845,6 +899,10 @@ def discharge_step(screen: Screen, mem, frame=None):
                 'month': key, 'gold': gold, 'roster': list(roster)[:4]},
                 reason='将軍が1人だけになるため、これ以上解雇せずBで画面を出る')
         return [pad('b')]
+    if negative_gold is None:
+        estimated_exit = _estimated_paid_up_exit(screen, mem, state, key)
+        if estimated_exit is not None:
+            return estimated_exit
     names = discharge_candidates(screen)
     if names is None or screen.selected not in names:
         # An unread name/cursor is not proof that this is the weakest entry.
@@ -960,11 +1018,22 @@ def discharge_step(screen: Screen, mem, frame=None):
                     state.pop(field, None)
                 state['phase'] = 'scan'
                 return []
+            wage = fixed_wage(pending)
+            if type(wage) is int:
+                recovered = state.get('recovered_wages')
+                state['recovered_wages'] = (recovered if type(recovered) is int and recovered >= 0 else 0) + wage
             _record(mem, 'discharge_verified', general=pending,
-                    observed_metric={'month': key, 'basis': 'complete_list_removal'},
+                    observed_metric={'month': key, 'basis': 'complete_list_removal',
+                                     'wage': wage,
+                                     'recovered_wages': state.get('recovered_wages'),
+                                     'estimated_balance': _estimated_discharge_balance(state)},
                     reason='完全な解雇候補一覧から前の対象が消えたことを確認')
             state.pop('pending_target', None)
             state.pop('removal_held', None)
+            if negative_gold is None:
+                estimated_exit = _estimated_paid_up_exit(screen, mem, state, key)
+                if estimated_exit is not None:
+                    return estimated_exit
         if state['presses'] >= DISCHARGE_LIMIT:
             if not state.get('held'):
                 state['held'] = True
