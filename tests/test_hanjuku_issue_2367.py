@@ -328,15 +328,18 @@ def test_verified_wages_stop_discharge_once_the_measured_debt_is_covered():
     # The positive sign is still unreadable on the last frame, so the old flow
     # would have gone on to dismiss セルリアク too.
     state = {'policy': {'chapter': 1, 'orders': {}, 'picked': []}}
+    records = []
     for name, gold in [('ココット', 'ー4G'), ('ガルバンゾー', 'ー3G'), ('チコリ', 'ー1G')]:
         actions, state = decide(discharge_frame([name], gold=gold), state)
         assert actions == [p.pad('a')]
+        records.extend(state['_records'])
     actions, state = decide(discharge_frame(['セルリアク']), state)
     assert actions == [p.pad('b')]
-    generals = [r['general'] for r in state['_records']
+    records.extend(state['_records'])
+    generals = [r['general'] for r in records
                 if r['decision'] == 'discharge_general']
     assert generals == ['ココット', 'ガルバンゾー', 'チコリ']
-    exits = [r for r in state['_records'] if r['decision'] == 'discharge_exit']
+    exits = [r for r in records if r['decision'] == 'discharge_exit']
     assert exits[-1]['strategy_variant'] == 'wage_arithmetic_leave_with_b'
     assert exits[-1]['observed_metric']['initial_negative_gold'] == -4
     assert exits[-1]['observed_metric']['recovered_wages'] == 5
