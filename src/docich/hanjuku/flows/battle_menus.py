@@ -1564,7 +1564,7 @@ def battle_menu_step(screen: Screen, mem):
     probe = _disabled_defense_probe(screen, mem, cur)
     if probe is not None:
         return probe
-    if (_white_egg_available(screen)
+    if (_white_egg_available(screen) and not getattr(screen, 'egg_rows', None)
             and (cur.get('survival') or _survival_needed(cur))):
         res = _survival_menu(screen, mem, cur)
         if res is not None:
