@@ -46,6 +46,11 @@ from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_AB
 
 
 MONTH_TEXT_ADVANCE_LIMIT = 6    # A presses per unread message over the month menu
+# Selection batching skips the fresh observation between movement and A.  In
+# the month menu it is limited to rows whose first A cannot itself dismiss a
+# general, start a purchase, or open a payment editor; transaction rows keep
+# the old confirm-on-fresh-frame ordering even in the speedrun fork.
+MONTH_SELECTION_BATCH_LABELS = frozenset({'しょうにん', 'も〜おしまい!'})
 # An unread recruitment-payment confirmation stays fail-closed, but not forever:
 # after this many observations the bounded transaction aborts instead of owning
 # the monthly scene while the no-input fallback presses around it (#5681).
@@ -441,8 +446,10 @@ def _month_menu_move(screen: Screen, mem, label: str):
     move = guarded_menu_to(screen, mem, label, key='month_nav')
     if move == [] or (move is None and screen.hand is None):
         return _month_text_advance(screen, mem, label) or move
-    confirm_batch = (_month_menu_confirm_batch(screen, label, move, mem)
-                     or menu_confirm_batch(screen, label, move, mem))
+    confirm_batch = None
+    if label in MONTH_SELECTION_BATCH_LABELS:
+        confirm_batch = (_month_menu_confirm_batch(screen, label, move, mem)
+                         or menu_confirm_batch(screen, label, move, mem))
     if confirm_batch is not None:
         # The caller applies the same opened-state as a fresh-frame A.  The
         # strict helper only fires in the speedrun copy, on a fully visible

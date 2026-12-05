@@ -57,6 +57,13 @@ def test_month_menu_batches_the_complete_visible_move_and_confirm_only_for_speed
     assert 'month_select_opened' not in mem
 
 
+def test_month_menu_transaction_rows_keep_fresh_frame_confirmation():
+    mem = memory()
+    actions = speed_month._month_menu_move(month_screen(), mem, 'へいしほじゅう')
+    assert actions == pad('down')
+    assert 'month_select_opened' not in mem
+
+
 def test_original_corner_keeps_movement_and_confirmation_separate():
     screen = month_screen()
     mem = memory(ORIGINAL_IDENT)
