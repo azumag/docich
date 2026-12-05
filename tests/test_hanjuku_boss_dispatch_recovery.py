@@ -91,14 +91,62 @@ def test_yielded_unpaid_recruit_sub_requeues_instead_of_orphaning_opened():
                for r in mem['_records'])
 
 
-def test_yielded_paid_recruit_sub_keeps_opened_for_settlement():
+def _payment_confirm_screen():
+    c = Canvas()
+    c.text(24, 183, '50Gかかりますが よろしいでしょうか?')
+    c.text(184, 183, 'うむッ!')
+    c.text(184, 199, 'いかんッ!')
+    c.hand(162, 177)
+    return parse(c.frame())
+
+
+def test_yield_defers_on_a_payment_confirmation_frame():
+    # docich#6242: ch9 30-6 — the yield popped the recruit sub on the payment
+    # confirmation frame and the same frame's yes/no fell through to
+    # month_step, which pressed うむッ! untracked: 50G was paid while the
+    # requeue had already filed the slot 'pending', opening a double-payment
+    # path on retry. The yield must defer while うむッ/いかんッ is up so the
+    # sub itself owns the confirmation answer.
+    mem = _yield_mem()
+    screen = _payment_confirm_screen()
+    month_flow.month_sub_step(screen, mem, boss_dispatch=True)
+    # The yield itself must not fire: the sub keeps owning the confirmation
+    # frame (what the sub then decides on it is the ordinary recruit logic's
+    # job, covered by the unpaid/paid cases above).
+    assert 'month_sub' in _flow(mem)
+    assert not any(r['decision'] == 'month_sub_yielded_to_dispatch'
+                   for r in mem['_records'])
+    assert not any(r['decision'] == 'month_sub_requeued'
+                   for r in mem['_records'])
+    assert any(r['decision'] == 'month_sub_yield_deferred'
+               for r in mem['_records'])
+
+
+def test_yield_fires_on_the_next_non_confirm_frame_after_a_deferral():
+    mem = _yield_mem(month_sub={'kind': 'recruit', 'key': '1-6', 'presses': 2,
+                                'yield_deferred_confirm': True})
+    plain = Screen([], None, '', kind='month_menu')
+    assert month_flow.month_sub_step(plain, mem, boss_dispatch=True) is None
+    assert mem['shop']['recruit'] == 'pending'
+    assert any(r['decision'] == 'month_sub_yielded_to_dispatch'
+               for r in mem['_records'])
+
+
+def test_yielded_paid_recruit_sub_closes_unverified_against_double_payment():
+    # docich#6242 review: keeping the slot 'opened' orphaned it (no sub ever
+    # settles it), while re-queueing as 'pending' would pay the 50G fee a
+    # second time. The safe terminal is 'unverified' — the recruitment intro
+    # resume path (month_sub_resumed) re-arms tracking only when the dialogue
+    # and the cash evidence are actually observed again.
     mem = _yield_mem(month_sub={'kind': 'recruit', 'key': '1-6', 'presses': 2,
                                 'recruit_paid_gold': 50})
     screen = Screen([], None, '', kind='month_menu')
     assert month_flow.month_sub_step(screen, mem, boss_dispatch=True) is None
-    assert mem['shop']['recruit'] == 'opened'
+    assert mem['shop']['recruit'] == 'unverified'
     assert not any(r['decision'] == 'month_sub_requeued'
                    for r in mem['_records'])
+    assert any(r['decision'] == 'month_sub_unverified'
+               for r in mem['_records'])
 
 
 def test_yielded_egg_sub_requeues_the_same_way():
@@ -109,6 +157,22 @@ def test_yielded_egg_sub_requeues_the_same_way():
     assert mem['shop']['egg'] == 'pending'
     assert any(r['decision'] == 'month_sub_requeued'
                for r in mem['_records'])
+
+
+def test_yielded_confirm_sent_egg_sub_keeps_the_receipt_baseline():
+    # docich#6242 review round 2: an egg recovery interrupted after its
+    # confirmation must keep gold_before/quoted_cost as the egg_receipt
+    # baseline, or _settle_unverified_egg can never reconcile the close.
+    mem = _yield_mem(shop={'key': '1-6', 'egg': 'opened'},
+                     month_sub={'kind': 'egg', 'key': '1-6', 'presses': 1,
+                                'confirm_sent': True, 'left_menu': True,
+                                'gold_before': 500, 'quoted_cost': 100})
+    screen = Screen([], None, '', kind='month_menu')
+    assert month_flow.month_sub_step(screen, mem, boss_dispatch=True) is None
+    assert mem['shop']['egg'] == 'unverified'
+    receipt = mem['shop'].get('egg_receipt')
+    assert isinstance(receipt, dict) and receipt.get('before') == 500
+    assert receipt.get('cost') == 100
 
 
 def _chikujou_yield_mem(**overrides):

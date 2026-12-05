@@ -138,8 +138,12 @@ def test_interrupted_paid_egg_sub_is_not_silently_requeued():
     m = mem(shop={'key': '1-6', 'egg': 'opened'},
             month_sub={'kind': 'egg', 'key': '1-6', 'stage': 'recovering'})
     assert month.month_sub_step(Screen([], None, '', kind='battle'), m) is None
-    assert m['shop']['egg'] == 'opened'           # payment may have happened
+    # docich#6242 design change: payment may have happened, so the slot closes
+    # 'unverified' (reconciled against later balances / never retried) instead
+    # of staying 'opened' orphaned with no sub left to settle it.
+    assert m['shop']['egg'] == 'unverified'
     assert not records(m, 'month_sub_requeued')
+    assert records(m, 'month_sub_unverified')
     assert records(m, 'month_sub_lost')
 
 
