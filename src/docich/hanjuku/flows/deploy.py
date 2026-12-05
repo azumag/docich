@@ -1989,23 +1989,25 @@ def _corridor_roster_recheck(screen, mem, order):
     and let the refill moves run. The bounds mirror the planner's, so a
     nearly dead defender or an expired wait still marches the lone general.
     """
-    if (order.get('front_roster_recheck') is not True or order.get('corridor') is not True
-            or order.get('roster_probe') is True
+    if (order.get('corridor') is not True or order.get('roster_probe') is True
             or (_plan_region(mem).get('orders') or {}).get(order['step']) == 'launched_unconfirmed'):
+        return None
+    source = _source(order, mem)
+    scan = mem.get('general_list_scan')
+    same_scan = (isinstance(scan, dict) and scan.get('step') == order['step']
+                 and scan.get('castle') == source)
+    if order.get('front_roster_recheck') is not True and not same_scan:
         return None
     present = _present_generals(screen)
     if present is None:
         return None                         # the normal path bounds the hold
     from ..strategy import corridor
-    source, target = _source(order, mem), order['target']
+    target = order['target']
     keep = 2 if ((corridor._flip_prone(mem, target)
                   or corridor._defended_recently(mem, source))
                  and order.get('purpose') != 'retake') else 1
     mass = keep + 2
     visible_count = len([g for g in present if g != NAME])
-    scan = mem.get('general_list_scan')
-    same_scan = (isinstance(scan, dict) and scan.get('step') == order['step']
-                 and scan.get('castle') == source)
     if visible_count >= mass and not same_scan:
         return None                         # even the untouched lower bound already allows the pair
 
