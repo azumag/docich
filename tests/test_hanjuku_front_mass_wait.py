@@ -276,3 +276,23 @@ def test_an_attack_on_a_fresh_reading_carries_no_recheck_flag():
     mem = memory(['ローズマリー', 'ベーグル', 'キャロット'])
     arms = attacks(mem)
     assert arms and all(not a.get('front_roster_recheck') for a in arms)
+
+
+def test_a_full_page_lower_bound_does_not_count_as_a_thin_front():
+    """g1502 ch9: カラ's first page was どうし+3 with a scroll arrow.
+
+    The hero took one visible row, so the page showed only three attackers;
+    treating that lower bound as the whole roster made need=4 impossible to
+    evaluate and the in-flight attack was retracted before departure. A full
+    page must instead open a roster-recheck sortie and scan the hidden rows.
+    """
+    mem = memory(['ローズマリー', 'ベーグル'])
+    mem['defense_seen'] = {C: mem['tick'] - 10}       # keep two home: mass is four
+    mem['world']['garrison_partial'] = {C: [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット']}
+    mem['world']['garrison_tick'] = {C: mem['tick'] - 20}
+    mem['world']['garrison_partial_tick'] = {C: mem['tick'] - 1}
+    found = attacks(mem)
+    assert found and found[0].get('front_roster_recheck') is True
+    assert decided(mem, 'front_roster_uncertain')
+    assert not decided(mem, 'front_wait_mass')
+    assert not decided(mem, 'front_mass_retracted')

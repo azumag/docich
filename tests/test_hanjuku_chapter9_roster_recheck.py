@@ -12,6 +12,7 @@ from docich import hanjuku_chart as chart
 from docich import hanjuku_policy as policy
 
 from test_hanjuku_off_chart import _move_list
+from test_hanjuku_general_list_scan import RosterWalk
 from docich.hanjuku.state.regions import plan as _plan_region, world as _world
 from docich.hanjuku.strategy import corridor
 
@@ -83,3 +84,64 @@ def test_a_nearly_dead_defender_is_still_finished():
     mem = _memory()
     mem['castle_defenders'] = {D: {'hp': 5, 'general': 'マサラ'}}
     assert _step(mem, ['ローズマリー', 'ベーグル']) == [policy.pad('a')]
+
+
+def test_the_recheck_walk_does_not_stop_at_the_planned_general():
+    """The named row is visible on page one, but the hidden rows decide the pair."""
+    mem = _memory()
+    mem['defense_seen'] = {C: mem['tick'] - 10}       # need four non-hero residents
+    roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット', 'ゼウス', 'ミュスカデ']
+    rw = RosterWalk(roster)
+    for _ in range(40):
+        mem['tick'] += 1
+        with chart.map_context(mem):
+            actions = policy.deploy_step(rw.screen(), mem)
+        downs = sum(1 for a in actions
+                    if isinstance(a, dict) and a.get('buttons') == ['down'])
+        rw.press(downs)
+        if (mem.get('general_list_scan') or {}).get('end'):
+            break
+    scan = mem.get('general_list_scan') or {}
+    assert scan.get('end') in ('wrapped', 'stalled')
+    assert scan.get('end') != 'named'
+    assert scan.get('names') == roster
+
+
+def test_a_full_page_is_walked_before_the_pair_wait_is_judged():
+    """The first page alone cannot prove a hero-plus-three front is thin."""
+    mem = _memory()
+    mem['defense_seen'] = {C: mem['tick'] - 10}       # need four non-hero residents
+    actions = _step(mem, [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット'])
+    pads = [a for a in actions if isinstance(a, dict) and a.get('type') == 'pad']
+    assert pads and all(p['buttons'] == ['down'] for p in pads)
+    assert not any(p['buttons'] in (['a'], ['b']) for p in pads)
+    assert (mem.get('general_list_scan') or {}).get('end') is None
+    assert not decided(mem, 'front_mass_confirmed')
+
+
+def test_the_recheck_counts_attackers_not_the_hero_row():
+    """A walked roster of hero+3 is thin when the front must keep two home."""
+    mem = _memory()
+    mem['defense_seen'] = {C: mem['tick'] - 10}       # need four non-hero residents
+    step = _plan_region(mem)['active']
+    roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット']
+    mem['general_list_scan'] = {'step': step, 'castle': C, 'end': 'wrapped',
+                                'names': list(roster), 'tick': mem['tick']}
+    actions = _step(mem, roster)
+    assert actions == [policy.pad('b'), policy.pad('b')]
+    assert decided(mem, 'front_mass_confirmed')
+    assert _plan_region(mem)['orders'][step] == 'done'
+
+
+def test_a_walked_hidden_fourth_attacker_still_sends():
+    """Rows below the first page can make the pair possible."""
+    mem = _memory()
+    mem['defense_seen'] = {C: mem['tick'] - 10}       # need four non-hero residents
+    step = _plan_region(mem)['active']
+    roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット', 'ゼウス']
+    mem['general_list_scan'] = {'step': step, 'castle': C, 'end': 'wrapped',
+                                'names': list(roster), 'tick': mem['tick']}
+    actions = _step(mem, roster[:4])
+    assert actions != [policy.pad('b'), policy.pad('b')]
+    assert not decided(mem, 'front_mass_confirmed')
+    assert _plan_region(mem)['orders'].get(step) != 'done'

@@ -1871,7 +1871,9 @@ def _general_list_scan(screen, mem, order):
                  # down forever.
                  or scan.get('presses', 0) >= 4 * limit)):
         scan['end'] = 'limit'
-    if not scan['end']:
+    if not scan['end'] and order.get('front_roster_recheck') is not True:
+        # A pair-wait recheck is the exception to the named-general shortcut:
+        # the hidden rows below him are exactly what decides the sortie.
         found = _planned_general_on_page(screen, mem, order, present)
         if found:
             scan['end'], scan['general'] = 'named', found
@@ -1941,18 +1943,20 @@ def _corridor_list_end(screen, mem, order):
 
 
 def _corridor_roster_recheck(screen, mem, order):
-    """A stale-roster attack re-judges the pair wait on the fresh list.
+    """A roster-uncertain attack re-judges the pair wait on the walked list.
 
     ``corridor.orders`` lifts the repelled-front pair wait when the front's
-    resident read is too old to trust, purely so the sortie opens the list
-    and reads it again (``front_roster_recheck``). Sending the cursor's
-    general anyway is what emptied the front and serialised the march in #4498
-    (g1270: ``front_roster_stale`` 290x while ``order_start`` gaps grew to
-    261 obs). When the fresh list still shows fewer than ``_keep + 2``
-    residents and the wait itself has not run out, the read is the answer
-    the plan asked for: record it, close the menu, and let the refill moves
-    run. The bounds mirror the planner's, so a nearly dead defender or an
-    expired wait still marches the lone general.
+    resident evidence is too old or only a full-page lower bound, purely so
+    the sortie opens the list and reads it again (``front_roster_recheck``).
+    A full first page can hide the rows that make the pair possible; counting
+    it as the whole roster cancelled the sortie before departure (g1502 ch9:
+    カラ listed どうし/ミュスカデ/ヴィーナス/コンポート plus a scroll arrow,
+    while ゼウス and other residents were below the window). Walk the list
+    before deciding. When the complete list still shows fewer than
+    ``_keep + 2`` non-hero residents and the wait itself has not run out,
+    the read is the answer the plan asked for: record it, close the menu,
+    and let the refill moves run. The bounds mirror the planner's, so a
+    nearly dead defender or an expired wait still marches the lone general.
     """
     if (order.get('front_roster_recheck') is not True or order.get('corridor') is not True
             or order.get('roster_probe') is True
@@ -1967,16 +1971,48 @@ def _corridor_roster_recheck(screen, mem, order):
                   or corridor._defended_recently(mem, source))
                  and order.get('purpose') != 'retake') else 1
     mass = keep + 2
-    if not (0 < len(present) < mass):
+    visible_count = len([g for g in present if g != NAME])
+    if visible_count >= mass:
+        return None                         # even the lower bound already allows the pair
+
+    scan = mem.get('general_list_scan')
+    same_scan = (isinstance(scan, dict) and scan.get('step') == order['step']
+                 and scan.get('castle') == source)
+    if len(present) >= GENERAL_LIST_FULL or (same_scan and not scan.get('end')):
+        walk = _general_list_scan(screen, mem, order)
+        if walk is not None:
+            _note_general_select(screen, mem, order, 'scan')
+            return _deploy_input(screen, mem, order, walk,
+                                 '2人待ちの判定のため、出撃元の将軍一覧を下へ送って画面外の将軍を読む')
+        scan = mem.get('general_list_scan')
+        same_scan = (isinstance(scan, dict) and scan.get('step') == order['step']
+                     and scan.get('castle') == source)
+
+    scan_complete = same_scan and scan.get('end') in ('wrapped', 'stalled')
+    short_complete = len(present) < GENERAL_LIST_FULL and not same_scan
+    if scan_complete:
+        roster = list(scan.get('names') or [])
+    elif short_complete:
+        roster = list(present)
+    else:
+        return None                         # an inconclusive walk never proves the front thin
+    count = len([g for g in roster if g != NAME])
+    if scan_complete:
+        # The walk is useful beyond this one decision: store the complete
+        # roster so the planner does not reopen and rescan the same page for
+        # every successive corridor step.
+        _observe_garrison(screen, mem, order, complete=True)
+    if not (0 < count < mass):
         return None
     if (not corridor._repelled_alone(mem, target)
             or corridor._defender_nearly_dead(mem, target)
-            or corridor._front_mass_expired(mem, source, len(present))):
+            or corridor._front_mass_expired(mem, source, count)):
         return None                         # the pair wait ran out: march alone
     _observe_garrison(screen, mem, order, complete=True)
     _record(mem, 'front_mass_confirmed', **_deploy_context(order, mem), castle=source,
-            observed_metric={'present': present[:8], 'need': mass},
-            reason='出撃一覧で前線の在城を読み直したところ2人同時に出せる人数に足りないため、出さずに増援を待つ')
+            observed_metric={'present': roster[:8], 'need': mass,
+                             'scan_end': scan.get('end') if scan_complete else None},
+            reason='出撃一覧を最後まで読んで前線の在城を確認したところ、2人同時に出せる人数に足りないため出さずに増援を待つ')
     _finish_order(mem, 'done', source=source,
                   reason='前線の在城一覧を読み直した結果2人待ちの条件が続いているため、この出撃を閉じて増援を優先する')
     return [pad('b'), pad('b')]

@@ -373,7 +373,7 @@ def orders(mem) -> list[dict]:
             hop = target
             if _attackers_marching(mem, target) >= SQUAD:
                 continue                   # the vanguard is full; nobody waits for six
-            _front_names_now = _front_names(mem, source)
+            _front_names_now, _front_roster_is_exact = _front_reading(mem, source)
             _front_count = (len([g for g in _front_names_now if g != NAME])
                             if isinstance(_front_names_now, list) else None)
             # A castle we took moments ago must not be emptied by the attack
@@ -472,15 +472,27 @@ def orders(mem) -> list[dict]:
             # yields so the attack opens the castle's sortie list and reads
             # the residents again (see ``_front_roster_stale``). The guard
             # above still keeps the last measured resident home.
+            _front_count_uncertain = (not _front_roster_is_exact
+                                      and isinstance(_front_names_now, list)
+                                      and _front_count is not None
+                                      and 0 < _front_count < _mass)
             if (not _finish and _repelled_alone(mem, target)
                     and isinstance(_front_names_now, list)
                     and _front_count is not None and 0 < _front_count < _mass
-                    and _front_roster_stale(mem, source)):
-                _record_only(mem, 'front_roster_stale', target=source,
-                             observed_metric={'residents': list(_front_names_now)[:8],
-                                              'read_tick': _front_read_tick(mem, source),
-                                              'tick': int(mem.get('tick') or 0)},
-                             reason='前線の在城一覧が古いため2人待ちをせず出撃を始め、出撃一覧で在城を読み直す')
+                    and (_front_count_uncertain or _front_roster_stale(mem, source))):
+                if _front_count_uncertain:
+                    _record_only(mem, 'front_roster_uncertain', target=source,
+                                 observed_metric={'residents': list(_front_names_now)[:8],
+                                                  'need': _mass,
+                                                  'read_tick': _front_read_tick(mem, source),
+                                                  'tick': int(mem.get('tick') or 0)},
+                                 reason='前線の在城一覧が1ページ分の下限しかなく2人待ちの人数を確定できないため、出撃一覧を最後まで読んで確認する')
+                else:
+                    _record_only(mem, 'front_roster_stale', target=source,
+                                 observed_metric={'residents': list(_front_names_now)[:8],
+                                                  'read_tick': _front_read_tick(mem, source),
+                                                  'tick': int(mem.get('tick') or 0)},
+                                 reason='前線の在城一覧が古いため2人待ちをせず出撃を始め、出撃一覧で在城を読み直す')
                 _finish = True
                 # The read is what this sortie is for: the deploy re-judges the
                 # pair wait on the fresh list instead of always sending
@@ -1111,6 +1123,33 @@ def _front_mass_expired(mem, castle, count=None) -> bool:
 
 
 
+def _front_reading(mem, castle):
+    """The newest resident evidence for ``castle`` and whether it is exact.
+
+    A complete roster is exact. A full page is only a lower bound: it proves
+    the visible names are present, never that the rows below the window are
+    absent. The pair wait needs that distinction; treating the page as the
+    roster undercounts a front whose first rows include the hero.
+    """
+    world = _world(mem)
+    full = (world.get('garrison') or {}).get(castle)
+    partial = (world.get('garrison_partial') or {}).get(castle)
+    if isinstance(full, list) and isinstance(partial, list):
+        tick = (world.get('garrison_tick') or {}).get(castle)
+        ptick = (world.get('garrison_partial_tick') or {}).get(castle)
+        if type(tick) is int and type(ptick) is int:
+            return (partial, False) if ptick > tick else (full, True)
+        if type(tick) is int:
+            return full, True              # the page predates tick tracking
+        names = max(full, partial, key=len)  # legacy/unstamped: keep v700 rule
+        return names, names is full
+    if isinstance(full, list):
+        return full, True
+    if isinstance(partial, list):
+        return partial, False
+    return None, False
+
+
 def _front_names(mem, castle):
     """The measured resident list for ``castle`` (roster or page).
 
@@ -1123,22 +1162,7 @@ def _front_names(mem, castle):
     an older page still listed four names, so ``_front_names`` reported four
     and the pair wait let the attack leave only one defender.
     """
-    world = _world(mem)
-    full = (world.get('garrison') or {}).get(castle)
-    partial = (world.get('garrison_partial') or {}).get(castle)
-    if isinstance(full, list) and isinstance(partial, list):
-        tick = (world.get('garrison_tick') or {}).get(castle)
-        ptick = (world.get('garrison_partial_tick') or {}).get(castle)
-        if type(tick) is int and type(ptick) is int:
-            return partial if ptick > tick else full
-        if type(tick) is int:
-            return full                    # the page predates tick tracking
-        return max(full, partial, key=len)  # legacy/unstamped: keep v700 rule
-    if isinstance(full, list):
-        return full
-    if isinstance(partial, list):
-        return partial
-    return None
+    return _front_reading(mem, castle)[0]
 
 
 FRONT_ROSTER_STALE_TICKS = 600   # observations before a front's resident list is re-read

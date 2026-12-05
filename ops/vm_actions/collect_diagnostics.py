@@ -8552,6 +8552,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1723-chikujou-abort-scroll-state",
             "hanjuku-chart-v1724-chikujou-yield-requeue",
             "hanjuku-chart-v1725-payment-confirm-yield-guard",
+            "hanjuku-chart-v1726-front-roster-walk",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
