@@ -8565,6 +8565,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1736-trade-guard-lease",
             "hanjuku-chart-v1736-speedrun-trade-guard-lease",
             "hanjuku-chart-v1737-month-status-refill-replan",
+            "hanjuku-chart-v1737-speedrun-month-status-refill-replan",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
