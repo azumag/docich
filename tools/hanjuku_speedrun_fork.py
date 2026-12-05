@@ -240,6 +240,14 @@ TEST_SKIPS: dict[str, str] = {
 #: contract as :data:`SOURCE_PATCHES`: the exact count is checked so an
 #: upstream change is an error instead of a silent miss.
 TEST_SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
+    # Speedrun-only gameplay patch: the frozen original corner keeps its card
+    # timing, while the copy treats a dying confirmed-egg holder as an urgent
+    # egg rescue even when planned cards exist (docich#6212).
+    'src/docich/hanjuku/judgment/battle.py': (
+        ("            and (_critical_survival_needed(cur) or not cur.get('planned_cards'))\n",
+         "            and (_critical_survival_needed(cur) or _dying_with_egg(mem, cur)\n"
+         "                 or not cur.get('planned_cards'))\n", 1),
+    ),
     # The speedrun config intentionally disables [hanjuku.predictions] (§2.5),
     # but the prediction module is part of the copied logic.  Enable it only
     # inside these test fixtures so the copy's logic is still exercised.
