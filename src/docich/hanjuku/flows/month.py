@@ -40,7 +40,7 @@ from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_AB
                                 _prepare_recruit_egg_check,
                                 _prioritise_recruit, _recruit_cash_floor, _recruit_dialog_cash_ready,
                                 _recruit_egg_ready, _recruit_fee_observed, _recruit_spare_after_necessities, _recruit_units,
-                                _refresh_egg_priority, _soldier_count_current, _soldier_count_scope,
+                                _refresh_egg_priority, _release_egg_reserve, _soldier_count_current, _soldier_count_scope,
                                 _soldiers_enough, _stop_uneconomic_recruit, _stop_unneeded_recruit,
                                 low_army_first, refill_outcome)
 
@@ -967,7 +967,7 @@ def month_step(screen: Screen, mem):
         if shop:
             shop['egg'] = 'not_needed'
             if shop.get('egg_priority') or shop.get('egg_before_recruit'):
-                shop['reserve'] = 0
+                _release_egg_reserve(shop)
         _record(mem, 'egg_recover_not_needed', reason='ゲームが回復不要と表示したため支払わず説明を閉じる')
         return [pad('a')]
     # Finish the tracked egg/recruit flow before opening another one;
@@ -2595,6 +2595,8 @@ def _finish_month_sub(screen, mem, shop) -> bool:
             and (shop.get('egg_priority') or shop.get('egg_before_recruit'))):
         # The next clamp uses the actual balance after recovery. Its old
         # estimate is already paid and must not be reserved a second time.
+        # No replan arming here: a paid recovery can be one general's, and
+        # 'done' never re-holds another depleted egg's money from troops.
         shop['reserve'] = 0
     if (shop and type(gold) is int and not shop.get('soldiers_done')
             and (_house_repair_reserve(shop) or (paid and sub['kind'] == 'recruit'))):

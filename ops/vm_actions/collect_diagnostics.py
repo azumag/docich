@@ -8568,6 +8568,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1738-speedrun-recruit-cash-floor-60",
             "hanjuku-chart-v1739-survival-egg-first",
             "hanjuku-chart-v1739-speedrun-survival-egg-first",
+            "hanjuku-chart-v1740-month-status-refill-replan",
+            "hanjuku-chart-v1740-speedrun-month-status-refill-replan",
             "hanjuku-chart-v1741-roster-launch-miss-clear",
             "hanjuku-chart-v1741-speedrun-roster-launch-miss-clear",
             "hanjuku-chart-v1706-soldier-receipt-settle",

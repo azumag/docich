@@ -13,7 +13,7 @@ from copy import deepcopy
 import pytest
 
 from docich import hanjuku_commentary as commentary, hanjuku_policy as policy
-from docich.hanjuku.flows import month as monthly
+from docich.hanjuku.flows import house as house_flow, month as monthly
 from docich.hanjuku.strategy import economy
 from docich.hanjuku_bot import decide
 from docich.hanjuku_screen import parse
@@ -78,6 +78,23 @@ def decisions(state):
 
 def outcomes(mem):
     return [r for r in mem.get('_records') or [] if r['decision'] == 'soldier_refill_outcome']
+
+
+
+
+def test_a_pending_launch_does_not_skip_the_monthly_status_scan():
+    step_id = 'A:3:M1'
+    order = {'step': step_id, 'purpose': 'retake', 'source': 'ヘリオポリス',
+             'target': 'ラグナグ', 'general': 'デュオニソス', 'cards': [], 'note': '奪還'}
+    mem = {'chapter': 3, 'month': '3-9', 'sortie_launch_pending': step_id}
+    from docich.hanjuku.state.regions import plan as _plan_region
+    _plan_region(mem)['chart_plan'] = {'orders': [order]}
+    _plan_region(mem)['orders'] = {step_id: 'pending'}
+    _plan_region(mem)['active'] = step_id
+    screen = parse(month())
+    actions = house_flow.step(screen, mem, month())
+    assert actions is not None
+    assert not any(r['decision'] == 'house_deferred_sortie' for r in mem.get('_records') or [])
 
 
 def test_monthly_roster_survey_waits_for_the_free_army_count_check():
