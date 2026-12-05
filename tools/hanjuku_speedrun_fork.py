@@ -240,14 +240,6 @@ TEST_SKIPS: dict[str, str] = {
 #: contract as :data:`SOURCE_PATCHES`: the exact count is checked so an
 #: upstream change is an error instead of a silent miss.
 TEST_SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
-    # Speedrun-only gameplay patch: the frozen original corner keeps its card
-    # timing, while the copy treats a dying confirmed-egg holder as an urgent
-    # egg rescue even when planned cards exist (docich#6212).
-    'src/docich/hanjuku/judgment/battle.py': (
-        ("            and (_critical_survival_needed(cur) or not cur.get('planned_cards'))\n",
-         "            and (_critical_survival_needed(cur) or _dying_with_egg(mem, cur)\n"
-         "                 or not cur.get('planned_cards'))\n", 1),
-    ),
     # The speedrun config intentionally disables [hanjuku.predictions] (§2.5),
     # but the prediction module is part of the copied logic.  Enable it only
     # inside these test fixtures so the copy's logic is still exercised.
@@ -1241,6 +1233,14 @@ def _rewrite_import(
 # Each entry is (exact source text, replacement, expected occurrences); a
 # mismatch is an error, so a change in the original is noticed, not skipped.
 SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
+    # Speedrun-only gameplay patch: the frozen original corner keeps its card
+    # timing, while the copy treats a dying confirmed-egg holder as an urgent
+    # egg rescue even when planned cards exist (docich#6212).
+    'src/docich/hanjuku/judgment/battle.py': (
+        ("            and (_critical_survival_needed(cur) or not cur.get('planned_cards'))\n",
+         "            and (_critical_survival_needed(cur) or _dying_with_egg(mem, cur)\n"
+         "                 or not cur.get('planned_cards'))\n", 1),
+    ),
     # The speedrun bot records a split-timer side effect after ``persist``.
     # Both anchors are matched against the *transformed* copy, so the import
     # already names ``docich.hanjuku_speedrun``.  A missing anchor is an error:
@@ -1356,6 +1356,7 @@ SOURCE_PATCH_GUARDS = {
 #: fixture repository is allowed to lack them (it has no writer to hook), but
 #: the checkout that owns this tool must never ship a copy without it.
 REQUIRED_SOURCE_PATCH_MARKERS = {
+    'src/docich/hanjuku_speedrun/hanjuku/judgment/battle.py': '_critical_survival_needed(cur) or _dying_with_egg(mem, cur)',
     'src/docich/hanjuku_speedrun/hanjuku_run.py': 'before_rotate',
     'src/docich/hanjuku_speedrun/hanjuku_resume.py': '_runtime_game(runtime) not in',
     'src/docich/hanjuku_speedrun/hanjuku_resume_recovery.py': '_runtime_game(runtime) not in',

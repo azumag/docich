@@ -1050,3 +1050,12 @@ def test_committed_copy_matches_its_recorded_source():
         [sys.executable, str(repo_root / 'tools' / 'hanjuku_speedrun_fork.py'), 'check'],
         cwd=repo_root, capture_output=True, text=True)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_dying_egg_priority_patch_is_a_speedrun_source_patch():
+    source = "            and (_critical_survival_needed(cur) or not cur.get('planned_cards'))\n"
+    patched = tool._apply_source_patches('src/docich/hanjuku/judgment/battle.py', source)
+    assert "_dying_with_egg(mem, cur)" in patched
+    assert "not cur.get('planned_cards')" in patched
+    assert tool.REQUIRED_SOURCE_PATCH_MARKERS[
+        'src/docich/hanjuku_speedrun/hanjuku/judgment/battle.py'] in patched
