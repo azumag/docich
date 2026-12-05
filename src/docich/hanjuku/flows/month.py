@@ -2851,7 +2851,25 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
             launches = int((_map_flow._month_sorties(mem).get('launches') or 0))
         except (AttributeError, TypeError, ValueError):
             launches = 0
-        if launches == 0:
+        if launches == 0 and screen.has('うむッ') and screen.has('いかんッ'):
+            # docich#6242: a yield on the payment confirmation frame pops the
+            # sub and lets the same frame's yes/no fall through to month_step,
+            # whose month_exit/month_merchant path then presses うむッ! — the
+            # fee is paid with no sub tracking it, while the requeue above
+            # already filed the slot as 'pending'. The retry then opens the
+            # transaction again and pays a second time. Defer the yield for
+            # this frame instead: the sub itself owns the confirmation, and
+            # the next (non-confirm) frame still yields normally. The
+            # confirmation resolves in one press, so the deferral cannot
+            # starve the boss dispatch.
+            if not sub.get('yield_deferred_confirm'):
+                sub['yield_deferred_confirm'] = True
+                _record(mem, 'month_sub_yield_deferred', screen=screen.kind,
+                        observed_metric={'stage': sub.get('stage'),
+                                         'kind': sub.get('kind')},
+                        reason='支払い確認のうむッ/いかんッが提示されているため、'
+                               '確認応答を追跡なしで月処理へ落とさないよう出撃への譲りを1フレーム遅らせる')
+        elif launches == 0:
             # docich#6209: the sub is popped here, so an opened-but-unpaid
             # egg/recruit slot must re-queue exactly like the
             # MONTH_SUB_EXIT_KINDS path below — otherwise shop[kind] stays
