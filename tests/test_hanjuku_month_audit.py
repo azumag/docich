@@ -2108,6 +2108,60 @@ def test_chikujou_terminal_decline_ignores_other_month_sub(runtime_dir):
     assert records[0]['kind'] == 'chikujou_cancelled_with_resources'
 
 
+def test_chikujou_leftover_after_dispatch_yield_is_not_high_confidence(runtime_dir):
+    """docich#6240: the boss-dispatch yield popped the sub and re-queued the
+    unpaid slot to 'check'; the orphaned castle list the leftover handler
+    then closes is the designed deferral, not a proven missed build."""
+    value = _chikujou_state()
+    value['policy']['shop']['chikujou'] = 'check'
+    value['policy']['shop']['chikujou_yielded'] = True
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [{'decision': 'chikujou_leftover', 'month': '1-1',
+                    'at': 1000}], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    record = records[0]
+    assert record['kind'] == 'chikujou_cancelled_with_resources'
+    assert record['confidence'] == 'medium'
+    assert record['confidence_reasons'] == ['chikujou_yielded_to_dispatch']
+    assert record['chikujou_yielded_to_dispatch'] is True
+    assert record['chikujou_event']['yielded_to_dispatch'] is True
+
+
+def test_chikujou_leftover_without_yield_stays_high_confidence(runtime_dir):
+    """A leftover close with no dispatch yield is still a real cancelled
+    build: the medium downgrade must not mask genuine missed builds."""
+    value = _chikujou_state()
+    value['policy']['shop']['chikujou'] = 'check'
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [{'decision': 'chikujou_leftover', 'month': '1-1',
+                    'at': 1000}], now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    assert records[0]['kind'] == 'chikujou_cancelled_with_resources'
+    assert records[0]['confidence'] == 'high'
+    assert records[0]['chikujou_yielded_to_dispatch'] is False
+
+
+def test_chikujou_month_end_after_dispatch_yield_is_not_high_confidence(runtime_dir):
+    """docich#6240: dispatch stayed starved so the re-queued 'check' never
+    reopened; the month end is the same designed deferral."""
+    value = _chikujou_state()
+    value['policy']['shop']['chikujou'] = 'check'
+    value['policy']['shop']['chikujou_yielded'] = True
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [{'decision': 'month_done', 'month': '1-1',
+                    'reason': '月一の購入を終了', 'at': 1000}],
+                  now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    record = records[0]
+    assert record['kind'] == 'chikujou_available_at_end'
+    assert record['confidence'] == 'medium'
+    assert record['confidence_reasons'] == ['chikujou_yielded_to_dispatch']
+    assert record['chikujou_event']['yielded_to_dispatch'] is True
+
+
 def _chikujou_candidates(mem):
     from docich.hanjuku.strategy import economy
     return sorted(economy._chikujou_candidates(mem))

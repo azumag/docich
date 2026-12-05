@@ -2593,6 +2593,9 @@ def _finish_month_sub(screen, mem, shop) -> bool:
                         and not sub.get('aborted') and _chikujou_affordable(gold, reserve)
                         and any(c not in tried for c in _chikujou_candidates(mem)))
                 shop['chikujou'] = 'check' if more else 'done'
+                # A verified build settles what the dispatch yield deferred;
+                # a later unexplained miss is a real one again (docich#6240).
+                shop.pop('chikujou_yielded', None)
             elif sub.get('declined') and type(gold) is int and gold == before:
                 # A castle refused only on its own read price leaves the
                 # others: each castle's price follows its own general's 内政.
@@ -2745,21 +2748,55 @@ def _recruit_guard_step(screen, mem, reason):
 
 
 def _requeue_unpaid_month_sub(mem, sub, shop, *, screen_kind, reason):
-    """Return an opened-but-unpaid egg/recruit slot to 'pending' retry wait.
+    """Return an opened-but-unpaid slot to its month's retry wait.
 
     'opened' is only meaningful while a month_sub tracks the transaction;
     once the sub is popped without a confirmed payment the slot must go back
-    to 'pending' or nothing will ever settle or retry it this month.
+    to 'pending' (egg/recruit) or 'check' (chikujou) or nothing will ever
+    settle or retry it this month.
     """
     unpaid = not (sub.get('stage') == MonthSubStage.RECOVERING or sub.get('confirm_sent')
                   or sub.get('paid_candidates') or sub.get('recruit_paid_gold') is not None
                   or sub.get('payment_interrupted'))
-    if (unpaid and sub.get('kind') in ('egg', 'recruit')
+    kind = sub.get('kind')
+    if kind == 'chikujou':
+        if not isinstance(shop, dict):
+            return
+        _note_chikujou_tried(shop, sub)
+        if shop.get('key') != sub.get('key') or shop.get('chikujou') != 'opened':
+            return
+        # docich#6240: the yield/lost paths pop the sub here, so an
+        # 'opened' chikujou slot orphaned exactly like the egg/recruit one
+        # did before #6209 — _month_chikujou only runs on 'check', so the
+        # month's build slot died silently. An unpaid sub re-queues to
+        # 'check' and retries inside the existing refused-skip / open-limit /
+        # menu-wait bounds; a sub whose payment may already have been sent
+        # closes 'unverified' instead, because reopening could pay a second
+        # build. The yield flag lets the month audit name the deferral
+        # instead of filing a reason-less missed build.
+        shop['chikujou_yielded'] = True
+        if unpaid:
+            shop['chikujou'] = 'check'
+            _record(mem, 'month_sub_requeued', month=sub.get('key'),
+                    observed_metric={'kind': kind, 'screen': screen_kind,
+                                     'presses': sub.get('presses')},
+                    reason=reason)
+        else:
+            shop['chikujou'] = 'unverified'
+            _record(mem, 'month_sub_unverified', month=sub.get('key'),
+                    observed_metric={'kind': kind, 'screen': screen_kind,
+                                     'presses': sub.get('presses'),
+                                     'confirm_sent': sub.get('confirm_sent'),
+                                     'upgraded': sub.get('upgraded')},
+                    reason='築城の確認送信済みで支払い未確定のまま追跡を失ったため、'
+                           '二重支払いを避け当月は未確認で閉じる')
+        return
+    if (unpaid and kind in ('egg', 'recruit')
             and shop.get('key') == sub.get('key')
-            and shop.get(sub['kind']) == 'opened'):
-        shop[sub['kind']] = 'pending'
+            and shop.get(kind) == 'opened'):
+        shop[kind] = 'pending'
         _record(mem, 'month_sub_requeued', month=sub.get('key'),
-                observed_metric={'kind': sub['kind'], 'screen': screen_kind,
+                observed_metric={'kind': kind, 'screen': screen_kind,
                                  'presses': sub.get('presses')},
                 reason=reason)
 
