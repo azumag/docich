@@ -42,9 +42,11 @@ def test_menu_nav_batch_rejects_wrong_shape(kind):
     # Mixed directions are not a single-column batch.
     mixed = [pad('down'), dict(WAIT), pad('up')]
     assert menu_navigation_feedback(menu_state(kind), mixed) is False
-    # A confirm can never ride the batch path.
+    # A confirm may ride only the reviewed month/yes-no batch path.
     confirm = [pad('down'), dict(WAIT), pad('a')]
-    assert menu_navigation_feedback(menu_state(kind), confirm) is False
+    assert menu_navigation_feedback(menu_state('castle_menu'), confirm) is False
+    assert menu_navigation_feedback(menu_state('month_menu'), confirm) is True
+    assert menu_navigation_feedback(menu_state('yes_no'), confirm) is True
 
 
 def test_single_press_feedback_still_works():

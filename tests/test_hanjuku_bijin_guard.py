@@ -367,7 +367,7 @@ def test_yes_no_step_applies_the_floor_to_the_bijin_request_too():
     screen = parse(monthly_event_pixels(gold='1ねん 6のつき 999G', rows=rows))
     mem = {'_records': []}
     assert screen.kind == 'yes_no'
-    assert policy.yes_no_step(screen, mem) == [policy.pad('down')]
+    assert policy.yes_no_step(screen, mem) == [policy.pad('down'), {'type': 'wait', 'ms': 60}, policy.pad('a')]
     screen = parse(monthly_event_pixels(gold='1ねん 6のつき 999G', rows=rows, selected=1))
     assert policy.yes_no_step(screen, mem) == [policy.pad('a')]
     record = mem['_records'][-1]

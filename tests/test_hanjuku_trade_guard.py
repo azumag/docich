@@ -104,7 +104,8 @@ def test_measured_yes_no_accepts_only_a_weak_general():
     assert policy.yes_no_step(yn('アルファルファ', 'yes'), mem) == [policy.pad('a')]
     assert mem['_records'][-1]['strategy_variant'] == 'accept_weak_general_trade'
     mem = {'chapter': 1}
-    assert policy.yes_no_step(yn('ゼウス', 'yes'), mem) == [policy.pad('down')]
+    assert policy.yes_no_step(yn('ゼウス', 'yes'), mem) == [
+        policy.pad('down'), {'type': 'wait', 'ms': 60}, policy.pad('a')]
 
 
 def trade_pixels(*, question=True, rows=('そうする', 'やめる'), selected=0,
