@@ -8958,7 +8958,7 @@ def _project_lawsim_counters(data):
                                      ("enqueued", "delivery_failed", "skipped", "frames")),
         "overlay_announcements": _project_counts(data.get("overlay_announcements"),
                                                  ("sent", "failed", "skipped")),
-    }}
+    }
 
 
 def _project_mystery_corner(data, state_dir):
