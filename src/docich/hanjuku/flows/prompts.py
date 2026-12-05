@@ -200,7 +200,7 @@ def trade_guard_step(screen: Screen, mem, *, phase=None):
     # menu phases keep the old boundary. This mirrors the 美女 fix (#2632).
     monthly_scene = phase in ('concert', 'event')
     if _flow(mem).get('month_sub') or (phase not in (None, 'dialogue')
-                                and not (monthly_scene and trade_seen)):
+                                and not (monthly_scene and (trade_seen or isinstance(guard, dict)))):
         mem.pop('trade_guard', None)
         return None   # a monthly owner keeps its dialogue (measured yes/no still declines)
     if trade_seen and screen.kind in ('text', 'unknown'):
@@ -249,13 +249,16 @@ def trade_guard_step(screen: Screen, mem, *, phase=None):
                              for _, y, word in options))
     if suspect_choice:
         guard['choice_seen'] = True
+    offer_question = (_trade_named_general(flat) is not None
+                      or 'どーだ' in flat or 'どうだ' in flat)
     if (not guard.get('choice_seen') and screen.hand is None and screen.kind == 'text'
-            and flat and UNKNOWN not in flat and any(tok in flat for tok in TRADE_GUARD_TOKENS)):
+            and flat and UNKNOWN not in flat and any(tok in flat for tok in TRADE_GUARD_TOKENS)
+            and not offer_question):
         return None   # positively readable trade prose, before a choice
     cur = _current(screen)
     if pair is None or cur not in pair or not 0 <= cur[0] - screen.hand[2] <= 8:
         guard['held'] = True
-        if not guard.get('unread_choice_recorded'):
+        if suspect_choice and not guard.get('unread_choice_recorded'):
             guard['unread_choice_recorded'] = True
             _record(mem, 'situation_held', screen=screen.kind,
                     observed_metric={'trade_guard': True, 'text': screen.text[-80:]},
@@ -588,13 +591,16 @@ def yes_no_step(screen: Screen, mem):
                       'generals': generals, 'generals_read': type(generals) is int,
                       'gold_floor': DUEL_DECLINE_GOLD,
                       'generals_floor': DUEL_DECLINE_GENERALS}
-    elif _is_general_trade_prompt(text):
+    elif mem.get('trade_guard') or _is_general_trade_prompt(text):
         # Owner rule (2026-09-28): the general trade (花いちもんめ) almost
         # always offers an unfair deal (odoru7094: ろくでもないのしか手に
         # 入らないのでやってはいけない), so decline it. Measured question
         # (倒転王国 月イチイベント): 「ここで将軍同士のトレードをしようじゃ
         # ないか。そちらの◯◯将軍と我が軍のイキのいいのとではどーだ?」
         accept, metric = trade_accept_weak(mem, _trade_named_general(text))
+        if not _is_general_trade_prompt(text):
+            metric = dict(metric or {})
+            metric['basis'] = 'armed_trade_guard'
         if accept:
             choice, reason = 'うむッ!', '指定された将軍が弱い（最大HP50未満・戦闘10未満、チャート外）ため花いちもんめを受ける'
             variant = 'accept_weak_general_trade'
