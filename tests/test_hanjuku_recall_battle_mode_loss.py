@@ -45,6 +45,25 @@ def test_a_battle_during_destination_steering_marks_battle_return(stage):
     assert _flow(mem)['recall']['battle_return'] is True
 
 
+def test_the_orchestrator_marks_battle_return_while_combat_owns_the_screen(monkeypatch):
+    """Regression: combat frames are not routed to camp_recall_step, so the
+    marker must be stamped by the orchestrator before ownership is chosen."""
+    from docich.hanjuku import orchestrator
+    from docich.hanjuku.os_layer import screen as screen_module
+
+    mem = memory(stage='y_route', goal='キカンドン')
+    monkeypatch.setattr(orchestrator, 'classify', lambda _frame: 'battle')
+    monkeypatch.setattr(screen_module, 'parse', lambda _frame, phase=None: BATTLE)
+
+    class DummyFrame:
+        def digest(self):
+            return 'battle-frame'
+
+    _actions, state = orchestrator.decide(DummyFrame(), {'phase': 'field', 'step': 0, 'policy': mem})
+
+    assert _flow(state['policy'])['recall']['battle_return'] is True
+
+
 @pytest.mark.parametrize('stage', recall_flow.MOVE_MODE_STAGES)
 def test_a_post_battle_map_never_resumes_the_move_mode(stage):
     """The incident: dest resumed Y on a plain post-battle field, opened a
