@@ -240,6 +240,21 @@ def _collapsed_army(mem, shop, header, target):
             and type(target) is int and count * 2 <= target)
 
 
+def _unaffordable_live_recovery(shop, gold):
+    """A live egg recovery this month's gold cannot pay keeps its hold.
+
+    The collapsed rebuild may pass a recovery hold the month can actually pay
+    (#4555), but the accumulating hold of a recovery it cannot pay is never
+    troop money: spending it guarantees the egg stays broken (owner 2026-09-28,
+    test_unaffordable_recovery_never_consumes_its_money_on_troops).
+    """
+    if shop.get('egg') in ('done', 'not_needed', 'skipped', None) or not shop.get('reserve'):
+        return False
+    if type(gold) is not int or gold < 0:
+        return False
+    return gold < _egg_estimate(shop)
+
+
 def _collapsed_refill_budget(shop, gold):
     """Cash bound a collapsed army's refill may use: all but the repair money."""
     repair = _house_repair_reserve(shop)
@@ -288,7 +303,7 @@ def _limit_soldier_refill(mem, shop, header, *, payment=False):
         held = _month_held_reserve(shop)
         if low_army_first(shop):
             held -= shop.get('reserve', 0)  # the egg hold waits behind a low army
-        if collapsed:
+        if collapsed and not _unaffordable_live_recovery(shop, gold):
             repair = _house_repair_reserve(shop)
             held = repair if type(repair) is int else held
         budget = max(0, gold - held)

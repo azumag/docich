@@ -122,6 +122,26 @@ def test_the_recruit_branch_keeps_the_full_holds_when_not_collapsed():
     assert budget == 9999 - 100 - 50 - 1450
 
 
+def test_a_collapsed_rebuild_never_eats_an_unaffordable_recovery_hold():
+    mem = memory(20)
+    state = shop(soldiers=30, reserve=45, egg='pending', egg_cost=50,
+                 hero_repair_reserve=0)
+    e._limit_soldier_refill(mem, state, header(45))
+    # 45G cannot pay the 50G recovery this month: the accumulating hold is
+    # not troop money even for a collapsed army.
+    assert state['soldiers'] == 0 and state['soldiers_done'] is True
+
+
+def test_a_collapsed_rebuild_may_pass_an_affordable_recovery_hold():
+    mem = memory(20)
+    state = shop(soldiers=30, reserve=50, egg='pending', egg_cost=50,
+                 hero_repair_reserve=50)
+    e._limit_soldier_refill(mem, state, header(170))
+    # 170G can pay the 50G recovery this month, so the collapse rebuild may
+    # use the balance ahead of the egg hold; only the repair money stays.
+    assert state['soldiers'] == 30
+
+
 def test_a_zero_plan_is_recomputed_after_the_months_count_is_measured():
     mem = memory(23)
     state = shop(soldiers=0, soldiers_target=0, soldiers_done=True,
