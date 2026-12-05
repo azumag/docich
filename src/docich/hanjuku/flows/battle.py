@@ -21,7 +21,7 @@ from ... import hanjuku_chart as chart, hanjuku_experience as experience
 from ... import hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ..decision_log import _record, _tally
-from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_LIST_OPEN_WAITS, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
+from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
                                OPENING_RESOURCE_MENU_LIMIT,
                                _conserved_army_recheck,
                                ENTRY_RETURN_KINDS, GENERAL_CRITICAL_RETREAT_HP, HERO_RECALL_MIN_HP,
@@ -1274,10 +1274,18 @@ def battle_step(screen: Screen, mem):
     if cur.get('card_flow'):
         flow = cur['card_flow']
         if flow.get('read_kit'):
-            # Open the command menu with the existing bounded B retries; no
-            # selection is ever made from a read-only kit flow.
+            # Open the command menu with bounded, spaced B retries; no
+            # selection is ever made from a read-only kit flow.  B toggles the
+            # menu, so consecutive presses cancel the open they wait for.
             flow['battle_frames_without_receipt'] = int(flow.get('battle_frames_without_receipt') or 0) + 1
-            if flow['battle_frames_without_receipt'] <= CARD_MENU_OPEN_RETRIES:
+            waited = flow['battle_frames_without_receipt']
+            since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
+            retries = int(flow.get('menu_open_retries') or 0)
+            if since_b < CARD_MENU_OPEN_DRAW_WAITS:
+                return []
+            if retries < CARD_MENU_OPEN_RETRIES:
+                flow['menu_open_last_b_frame'] = waited
+                flow['menu_open_retries'] = retries + 1
                 return [pad('b')]
             _defense_kit_read_unread(mem, cur, 'コマンドメニューが開かないため上限')
             return [pad('b')]
@@ -1320,9 +1328,33 @@ def battle_step(screen: Screen, mem):
             flow['battle_frames_without_receipt'] = flow.get('battle_frames_without_receipt', 0) + 1
             waited = flow['battle_frames_without_receipt']
             opening = stage == 'menu'
-            if opening and waited <= CARD_MENU_OPEN_RETRIES:
-                return [pad('b')]
-            if waited >= (CARD_MENU_OPEN_RETRIES + 1 if opening else 2):
+            if opening:
+                # docich#6202: B toggles the command menu.  Firing the retry
+                # on consecutive battle frames cancels the open that is still
+                # drawing (measured B-to-menu latency up to ~5 s, #6213), so
+                # the menu never appears and the confirmation wait burns the
+                # rescue window of a fast lethal battle (g1502 2026-12-05
+                # 01:42: B,B in the first two seconds, melee frame at the
+                # selection press, death 15 s later with the card unused).
+                # Wait out the draw window after each B before concluding the
+                # press was not received.
+                since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
+                retries = int(flow.get('menu_open_retries') or 0)
+                if since_b < CARD_MENU_OPEN_DRAW_WAITS:
+                    return []
+                if retries < CARD_MENU_OPEN_RETRIES:
+                    flow['menu_open_last_b_frame'] = waited
+                    flow['menu_open_retries'] = retries + 1
+                    _record(mem, 'battle_card_menu_open_retry', **_battle_labels(cur),
+                            card=flow.get('card'),
+                            observed_metric={'retry': retries + 1,
+                                             'battle_frames_without_receipt': waited},
+                            resulting_event='menu_open_retry_not_yet_confirmed',
+                            reason='開放Bから描画待ちを空けてもメニューが開かないため、開き途中の取消しを避け間隔を置いて再送する')
+                    return [pad('b')]
+                _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
+                return []
+            if waited >= 2:
                 _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
             return []
     if melee_followup:
