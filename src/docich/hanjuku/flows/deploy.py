@@ -2034,10 +2034,16 @@ def _corridor_roster_recheck(screen, mem, order):
         roster = None
 
     count = len([g for g in roster if g != NAME]) if roster is not None else None
-    thin = (count is not None and 0 < count < mass
-            and corridor._repelled_alone(mem, target)
-            and not corridor._defender_nearly_dead(mem, target)
-            and not corridor._front_mass_expired(mem, source, count))
+    wait_applies = (count is not None and 0 < count < mass
+                    and corridor._repelled_alone(mem, target)
+                    and not corridor._defender_nearly_dead(mem, target))
+    released = False
+    if wait_applies:
+        released = corridor._front_mass_release_valid(mem, source, count)
+        if not released and corridor._front_mass_expired(mem, source, count):
+            corridor._note_front_mass_release(mem, source, order['step'], count)
+            released = True
+    thin = wait_applies and not released
     if not thin:
         if scan_end:
             restored = _restore_roster_scan_cursor(screen, mem, order, scan)

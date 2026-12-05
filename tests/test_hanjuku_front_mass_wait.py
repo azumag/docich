@@ -69,6 +69,9 @@ def test_the_pair_wait_is_bounded():
     mem['tick'] += corridor.FRONT_MASS_WAIT
     assert attacks(mem), 'a front that cannot refill must still attack'
     assert decided(mem, 'front_mass_timeout')
+    release = (mem.get('front_mass_release') or {}).get(C)
+    assert release and release['count'] == 2
+    assert release['step'].startswith(f'I:c9:{C}>{D}:')
 
 
 def test_a_nearly_dead_defender_is_attacked_alone():
@@ -296,3 +299,35 @@ def test_a_full_page_lower_bound_does_not_count_as_a_thin_front():
     assert decided(mem, 'front_roster_uncertain')
     assert not decided(mem, 'front_wait_mass')
     assert not decided(mem, 'front_mass_retracted')
+
+
+def test_a_released_mass_wait_is_not_retracted_by_the_planner():
+    """The planner respects the timeout pinned by the in-flight recheck."""
+    mem = memory(['ローズマリー', 'ベーグル'])
+    step = f'I:c9:{C}>{D}:5'
+    plan = _plan_region(mem)
+    plan['active'] = step
+    plan['orders'] = {step: 'pending'}
+    mem['front_mass_release'] = {C: {'step': step, 'count': 2, 'tick': mem['tick']}}
+    assert attacks(mem)
+    assert _plan_region(mem).get('active') == step
+    assert not decided(mem, 'front_mass_retracted')
+
+
+def test_a_resident_count_change_discards_the_mass_release():
+    mem = memory(['ローズマリー', 'ベーグル'])
+    step = f'I:c9:{C}>{D}:5'
+    mem['front_mass_release'] = {C: {'step': step, 'count': 2, 'tick': mem['tick']}}
+    mem['front_mass_count'] = {C: 2}
+    assert corridor._front_mass_expired(mem, C, 3) is False
+    assert C not in mem['front_mass_release']
+
+
+def test_a_finished_order_discards_its_mass_release():
+    mem = memory(['ローズマリー', 'ベーグル'])
+    step = f'I:c9:{C}>{D}:5'
+    mem['front_mass_release'] = {C: {'step': step, 'count': 2, 'tick': mem['tick']}}
+    plan = _plan_region(mem)
+    plan['orders'] = {step: 'done'}
+    assert corridor._front_mass_release_valid(mem, C, 2) is False
+    assert C not in mem['front_mass_release']

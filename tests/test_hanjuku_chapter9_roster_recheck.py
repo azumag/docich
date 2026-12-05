@@ -175,3 +175,30 @@ def test_a_started_walk_finishes_and_restores_the_prescan_cursor():
     assert _world(mem)['garrison'][C] == roster
     assert saw_restore
     assert selected == 'ローズマリー'
+
+
+def test_an_expired_wait_survives_cursor_restore_until_selection():
+    """The timeout permit is pinned across the frames spent returning the cursor."""
+    mem = _memory()
+    mem['defense_seen'] = {C: mem['tick'] - 10}       # need four non-hero residents
+    step = _plan_region(mem)['active']
+    roster = [chart.HERO, 'ローズマリー', 'ベーグル', 'キャロット']
+    mem['front_mass_hold'] = {C: mem['tick'] - corridor.FRONT_MASS_WAIT}
+    mem['front_mass_count'] = {C: 3}
+    rw = RosterWalk(roster, wrap=False)
+    selected = None
+    for _ in range(60):
+        before = rw.names[rw.i]
+        mem['tick'] += 1
+        with chart.map_context(mem):
+            actions = policy.deploy_step(rw.screen(), mem)
+        buttons = [a.get('buttons', [None])[0] for a in actions
+                   if isinstance(a, dict) and a.get('type') == 'pad']
+        rw.press(buttons.count('down') - buttons.count('up'))
+        if 'a' in buttons:
+            selected = before
+            break
+    assert (mem.get('general_list_scan') or {}).get('end') == 'stalled'
+    assert (mem.get('front_mass_release') or {}).get(C, {}).get('step') == step
+    assert not decided(mem, 'front_mass_confirmed')
+    assert selected == 'ローズマリー'
