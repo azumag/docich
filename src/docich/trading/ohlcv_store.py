@@ -21,6 +21,10 @@ BAR_MS = 5 * 60 * 1000
 BARS_PER_DAY = 288
 DEFAULT_BACKFILL_DAYS = 90
 DEFAULT_RETENTION_DAYS = 365
+# Raw book-top samples are only needed while their 5-minute bucket can still
+# receive observations.  Once a bucket has been closed for this long the
+# aggregate ``book_top_5m`` row is final and the samples can be dropped.
+BOOK_TOP_SAMPLE_GRACE_S = 86400.0
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS bars (
@@ -159,6 +163,7 @@ class OhlcvStore:
             pass
         self._conn = sqlite3.connect(self.path, timeout=5.0)
         self._conn.execute("PRAGMA busy_timeout = 5000")
+        self._conn.execute("PRAGMA journal_mode = WAL")
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -245,8 +250,42 @@ class OhlcvStore:
         *,
         fetched_at: float | None = None,
     ) -> DayStatus:
-        """Upsert one day's fetched rows and refresh its completeness marker."""
-        self.upsert_bars(symbol, rows)
+        """Upsert one day's fetched rows and refresh its completeness marker.
+
+        Only bars inside ``utc_date`` that sit exactly on the 5-minute grid are
+        stored; rows for other days or off-grid timestamps are ignored.  In the
+        same transaction any previously stored off-grid/out-of-day rows for
+        this symbol and date are removed, so a refetch can repair a day that a
+        stray row would otherwise keep permanently incomplete.
+        """
+        key = _valid_symbol(symbol)
+        day = date.fromisoformat(str(utc_date))
+        day_iso = day.isoformat()
+        start_ms = day_start_ms(day_iso)
+        end_ms = start_ms + 86400 * 1000
+        accepted: list[tuple[int, str, str, str, str, str]] = []
+        for row in rows:
+            parsed = _parse_bar(row)
+            if parsed is None:
+                continue
+            ts_ms = parsed[0]
+            if ts_ms < start_ms or ts_ms >= end_ms or ts_ms % BAR_MS != 0:
+                continue
+            accepted.append(parsed)
+        with self._conn:
+            self._conn.execute(
+                """DELETE FROM bars
+                     WHERE symbol = ? AND utc_date = ?
+                       AND (ts_ms < ? OR ts_ms >= ? OR ts_ms % ? != 0)""",
+                (key, day_iso, start_ms, end_ms, BAR_MS),
+            )
+            for ts_ms, open_, high, low, close, volume in accepted:
+                self._conn.execute(
+                    """INSERT OR REPLACE INTO bars
+                         (symbol, ts_ms, open, high, low, close, volume, utc_date)
+                         VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (key, ts_ms, open_, high, low, close, volume, day_iso),
+                )
         return self.evaluate_day(symbol, utc_date, fetched_at=fetched_at)
 
     def day_status(self, symbol: object, utc_date: str) -> DayStatus | None:
@@ -334,13 +373,13 @@ class OhlcvStore:
         ).fetchall()
         return [str(row[0]) for row in rows]
 
-    def record_book_top(self, symbol: object, observed_at_ms: object, spread_bps: object) -> int:
-        """Record one spread observation in its 5-minute bucket.
-
-        Samples are kept in a private side table so the median remains exact
-        when a worker observes a bucket more than once.  The public contract is
-        the aggregate row in ``book_top_5m``.  Returns the bucket start.
-        """
+    @staticmethod
+    def _book_top_parts(
+        symbol: object,
+        observed_at_ms: object,
+        spread_bps: object,
+    ) -> tuple[str, int, str]:
+        """Validate one observation into ``(symbol, bucket_start_ms, spread)``."""
         key = _valid_symbol(symbol)
         if isinstance(observed_at_ms, bool):
             raise ValueError("observed_at_ms must be an integer millisecond timestamp")
@@ -353,26 +392,64 @@ class OhlcvStore:
         spread = _finite_decimal(spread_bps)
         if spread is None or spread < 0:
             raise ValueError("spread_bps must be a finite non-negative decimal")
-        bucket = bucket_start_ms(int(observed_float))
+        return key, bucket_start_ms(int(observed_float)), str(spread)
+
+    def _write_book_top_samples(self, prepared: Iterable[tuple[str, int, str]]) -> None:
+        """Insert samples and refresh each touched bucket's aggregate at once."""
+        touched: list[tuple[str, int]] = []
+        seen: set[tuple[str, int]] = set()
         with self._conn:
-            self._conn.execute(
-                "INSERT INTO book_top_samples (symbol, ts_ms, spread_bps) VALUES (?, ?, ?)",
-                (key, bucket, str(spread)),
-            )
-            rows = self._conn.execute(
-                "SELECT spread_bps FROM book_top_samples WHERE symbol = ? AND ts_ms = ?",
-                (key, bucket),
-            ).fetchall()
-            values = [D(str(row[0])) for row in rows]
-            median = _median_decimal(values)
-            maximum = max(values)
-            self._conn.execute(
-                """INSERT OR REPLACE INTO book_top_5m
-                     (symbol, ts_ms, spread_bps_median, spread_bps_max, samples)
-                     VALUES (?, ?, ?, ?, ?)""",
-                (key, bucket, str(median), str(maximum), len(values)),
-            )
+            for key, bucket, spread in prepared:
+                self._conn.execute(
+                    "INSERT INTO book_top_samples (symbol, ts_ms, spread_bps) VALUES (?, ?, ?)",
+                    (key, bucket, spread),
+                )
+                if (key, bucket) not in seen:
+                    seen.add((key, bucket))
+                    touched.append((key, bucket))
+            for key, bucket in touched:
+                rows = self._conn.execute(
+                    "SELECT spread_bps FROM book_top_samples WHERE symbol = ? AND ts_ms = ?",
+                    (key, bucket),
+                ).fetchall()
+                values = [D(str(row[0])) for row in rows]
+                median = _median_decimal(values)
+                maximum = max(values)
+                self._conn.execute(
+                    """INSERT OR REPLACE INTO book_top_5m
+                         (symbol, ts_ms, spread_bps_median, spread_bps_max, samples)
+                         VALUES (?, ?, ?, ?, ?)""",
+                    (key, bucket, str(median), str(maximum), len(values)),
+                )
+
+    def record_book_top(self, symbol: object, observed_at_ms: object, spread_bps: object) -> int:
+        """Record one spread observation in its 5-minute bucket.
+
+        Samples are kept in a private side table so the median remains exact
+        when a worker observes a bucket more than once.  The public contract is
+        the aggregate row in ``book_top_5m``.  Returns the bucket start.
+        """
+        key, bucket, spread = self._book_top_parts(symbol, observed_at_ms, spread_bps)
+        self._write_book_top_samples([(key, bucket, spread)])
         return bucket
+
+    def record_book_tops(self, samples: Iterable[object]) -> int:
+        """Batch variant of :meth:`record_book_top` in a single transaction.
+
+        Each item is a ``(symbol, observed_at_ms, spread_bps)`` triple; malformed
+        items are skipped rather than failing the whole batch (same convention
+        as :meth:`upsert_bars`).  Returns the number of samples written.
+        """
+        prepared: list[tuple[str, int, str]] = []
+        for item in samples:
+            try:
+                symbol, observed_at_ms, spread_bps = item  # type: ignore[misc]
+                prepared.append(self._book_top_parts(symbol, observed_at_ms, spread_bps))
+            except (TypeError, ValueError):
+                continue
+        if prepared:
+            self._write_book_top_samples(prepared)
+        return len(prepared)
 
     def book_top(self, symbol: object, ts_ms: object) -> BookTop | None:
         row = self._conn.execute(
@@ -424,6 +501,14 @@ class OhlcvStore:
             ):
                 cursor = self._conn.execute(f"DELETE FROM {table} WHERE {where}", params)
                 deleted[table] = max(0, int(cursor.rowcount))
+            # Raw samples for long-closed 5-minute buckets are dead weight: the
+            # aggregate row is already final.  Keep only samples observed within
+            # the grace window so a late write cannot resurrect a stale bucket.
+            compact_cutoff_ms = int((moment - BOOK_TOP_SAMPLE_GRACE_S) * 1000)
+            cursor = self._conn.execute(
+                "DELETE FROM book_top_samples WHERE ts_ms < ?", (compact_cutoff_ms,)
+            )
+            deleted["book_top_samples_compacted"] = max(0, int(cursor.rowcount))
         return deleted
 
 
