@@ -57,7 +57,7 @@ def test_the_budget_bounds_only_the_preemption():
     mem['world']['garrison'][C] = ['リーキ', 'ベーグル']
     for _ in range(corridor.PROBE_BUDGET):
         out = orders(mem)
-        assert out and probe_in(out, mem) is not None, 'the tour is still planned while budgeted'
+        assert out and out[0].get('source_probe') is True, 'the tour goes first while budgeted'
     before = len(decided(mem, 'roster_probe'))
     out = orders(mem)
     assert out, 'a real move must still be planned'
@@ -117,7 +117,7 @@ def test_a_general_showing_up_in_a_castle_list_rearms_the_budget():
     mem['corridor_drained'] = {c: {'kind': 'empty', 'tick': 1000, 'month': '23-5'}
                                for c in (A, B)}
     out = orders(mem)
-    assert out and probe_in(out, mem) is not None, 'a found general re-arms the tour'
+    assert out and out[0].get('source_probe') is True, 'a found general re-arms the tour'
 
 
 def test_a_just_read_drained_castle_is_not_reprobed():
@@ -158,7 +158,7 @@ def test_a_new_month_rearms_the_budget():
         orders(mem)
     mem['month'] = '23-6'
     out = orders(mem)
-    assert out and probe_in(out, mem) is not None
+    assert out and out[0].get('source_probe') is True
 
 
 def test_a_wave_with_no_order_still_gets_one_idle_probe():
