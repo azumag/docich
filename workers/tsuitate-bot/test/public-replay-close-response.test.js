@@ -23,8 +23,8 @@ const state = {
   knownEnemies: [],
 };
 
-test("v18 prefers a response next to the king over a farther block", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v18");
+test("v19 prefers a response next to the king over a farther block", () => {
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v19");
   const choice = chooseMove(state, { profile, seed: "fixture:20" });
   assert.equal(choice.usi, "5h4h");
   assert.notEqual(choice.usi, "5h4g");

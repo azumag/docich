@@ -23,8 +23,8 @@ const state = {
   knownEnemies: [],
 };
 
-test("v18 probes the visible king escape before a blind block", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v18");
+test("v19 probes the visible king escape before a blind block", () => {
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v19");
   const choice = chooseMove(state, { profile, seed: "fixture:52" });
   assert.equal(choice.usi, "6a7a");
   assert.equal(choice.features.kingMove, 1);
@@ -43,8 +43,11 @@ test("v18 probes the visible king escape before a blind block", () => {
   assert.equal(fallback.usi, "P*5b");
 });
 
-test("the final attempt still uses the response pool instead of a king probe", () => {
+test("v19 uses hypothesis coverage to order even the final response-pool attempt", () => {
+  // This fixture has no non-king move. v19 no longer treats every king move as
+  // a worse final guess than every blind drop: adjacent-checker coverage makes
+  // the king move the higher-coverage response here. It remains ordering only.
   const last = chooseMove({ ...state, attemptBudget: 1 }, { profile, seed: "fixture:52" });
-  assert.equal(last.features.kingMove, 0);
-  assert.equal(last.usi, "P*5b");
+  assert.equal(last.features.kingMove, 1);
+  assert.equal(last.usi, "6a5b");
 });
