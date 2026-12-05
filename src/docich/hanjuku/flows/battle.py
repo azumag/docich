@@ -179,6 +179,21 @@ def _battle_start_ally_hp(mem, ally, ally_hp):
     return (fallback if type(fallback) is int and fallback > 0 else None), True
 
 
+def _ally_zero_unverified(cur):
+    """A battle-panel ally HP of 0 is a failed read while this fight has
+    never measured a positive ally HP (docich#6220).
+
+    ``battle_start`` already refuses a zero opening reading
+    (``_battle_start_ally_hp``, #5983), but the continued panel reading had
+    no matching guard: the same misread 0 was written as a measurement and
+    ``battle_step`` ended the fight's input every frame. A fight always
+    opens above zero HP, so a 0 is only a real measurement once a positive
+    HP was seen in this battle; until then it stays unread.
+    """
+    return (isinstance(cur, dict) and cur.get('ally_hp_unread') is True
+            and cur.get('ally_hp_positive_seen') is not True)
+
+
 def _defender_successor(mem, cur, b):
     """Two stable living-general panels can continue a known castle defense.
 
@@ -188,7 +203,8 @@ def _defender_successor(mem, cur, b):
     """
     maximum = general_max_hp('しゅじんこう' if b.ally == NAME else b.ally)
     eligible = (cur.get('side') == 'defense' and bool(cur.get('castle'))
-                and cur.get('ally_hp') == 0 and (cur.get('enemy_hp') or 0) > 0
+                and (cur.get('ally_hp') == 0 or _ally_zero_unverified(cur))
+                and (cur.get('enemy_hp') or 0) > 0
                 and b.enemy == cur.get('enemy') and b.ally != cur.get('ally')
                 and maximum is not None and 0 < b.ally_hp <= maximum)
     reading = [b.enemy, b.ally]
@@ -242,6 +258,11 @@ def _attack_defender_successor(mem, cur, b):
     reset_battle_controls(mem)
     _plan_region(mem)['attack'] = context
     mem['battle_seen'] = reading
+    # docich#6220: the same ally continues and the just-ended record measured
+    # ally_hp > 0, so the new record's opening panel may legitimately read 0
+    # (the fight's death frame). Carry that verification into the next
+    # battle record so the unread-zero guard does not mask a real loss.
+    mem['battle_ally_hp_verified'] = b.ally
     _record(mem, 'attack_defender_successor', ally=b.ally, enemy=b.enemy,
             castle=context['castle'], previous_enemy=beaten,
             observed_metric={'ally_hp': b.ally_hp, 'enemy_hp': b.enemy_hp},
@@ -297,7 +318,7 @@ def _unlocated_successor(mem, cur, b):
     eligible = (scope is not None and isinstance(proof, dict) and proof.get('scope') == scope
                 and type(proof.get('tick')) is int and 0 < now - proof['tick'] <= 32
                 and type(proof.get('enemy_hp')) is int
-                and type(cur.get('ally_hp')) is int and cur['ally_hp'] == 0
+                and (cur.get('ally_hp') == 0 or _ally_zero_unverified(cur))
                 and type(cur.get('enemy_hp')) is int and cur['enemy_hp'] > 0
                 and b.enemy == cur['enemy'] and b.ally != cur['ally']
                 and type(maximum) is int and 0 < b.ally_hp <= maximum
@@ -416,6 +437,18 @@ def _card_battle_reading(screen, cur, mem=None):
         if mem is not None:
             egg_bait.cancel(mem, cur, '本人HPまたは戦闘パネルが未確認になったため召喚待ちを終了')
         return
+    # docich#6220: a battle that opened on an unread ally HP keeps treating a
+    # continued 0 as unread — never as a measurement — until a positive HP
+    # proves the panel trustworthy. enemy_hp stays live so card timings and
+    # the enemy-0 finish still work while the ally side is unverified.
+    ally_zero_unread = b.ally_hp == 0 and _ally_zero_unverified(cur)
+    if ally_zero_unread and mem is not None and not cur.get('ally_hp_zero_unread_noted'):
+        cur['ally_hp_zero_unread_noted'] = True
+        _record(mem, 'battle_ally_hp_zero_unread', **_battle_labels(cur),
+                enemy=cur.get('enemy'), ally=cur.get('ally'),
+                observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
+                                 'start_ally_hp': cur.get('start_ally_hp')},
+                reason='開戦の味方HP未読が続く戦闘で味方HP=0を実測とせず、未読のまま戦闘判断を継続')
     previous = cur.get('enemy_hp')
     maximum = general_max_hp(cur.get('enemy'))
     if (cur.get('side') == 'defense' and type(previous) is int
@@ -424,7 +457,7 @@ def _card_battle_reading(screen, cur, mem=None):
         # lower HP panel is already behind an open card/command menu.
         cur['defender_enemy_hp_drop'] = max(int(cur.get('defender_enemy_hp_drop') or 0),
                                             previous - b.enemy_hp)
-    cur['card_hp_unread'] = False
+    cur['card_hp_unread'] = ally_zero_unread
     cur['card_context_unclassified'] = False
     cur['card_combatants_changed'] = False
     cur['card_summon_observed'] = False
@@ -432,13 +465,21 @@ def _card_battle_reading(screen, cur, mem=None):
     if mem is not None:
         mem['egg_battle'] = False
     prev_ally = cur.get('ally_hp')
-    if type(prev_ally) is int and prev_ally > b.ally_hp:
+    if not ally_zero_unread and type(prev_ally) is int and prev_ally > b.ally_hp:
         drop = prev_ally - b.ally_hp
         cur['last_ally_hp_drop'] = drop
         cur['max_ally_hp_drop'] = max(int(cur.get('max_ally_hp_drop') or 0), drop)
     else:
         cur['last_ally_hp_drop'] = 0
-    cur['enemy_hp'], cur['ally_hp'] = b.enemy_hp, b.ally_hp
+    cur['enemy_hp'] = b.enemy_hp
+    if ally_zero_unread:
+        if cur.get('ally_hp') == 0:
+            # A stored 0 is the same unverified read (a pre-#6220 hotload).
+            cur.pop('ally_hp', None)
+    else:
+        cur['ally_hp'] = b.ally_hp
+        if b.ally_hp > 0:
+            cur['ally_hp_positive_seen'] = True
     cur['enemy_panel_egg_seen'] = bool(getattr(b, 'enemy_egg', False))
     cur['ally_panel_egg_seen'] = bool(getattr(b, 'ally_egg', False))
     if mem is not None:
@@ -920,6 +961,10 @@ def battle_step(screen: Screen, mem):
                                **context}
         if ally_hp_unread:
             cur['ally_hp_unread'] = True
+        # docich#6220: a defender-successor handoff already measured this
+        # ally above 0 in the fight it just closed; consume that receipt once.
+        if mem.pop('battle_ally_hp_verified', None) == b.ally:
+            cur['ally_hp_positive_seen'] = True
         if seed_handoff is not None:
             cur['panel'] = 'boss_entry_measured'
             cur['precombat'] = False
@@ -1042,7 +1087,7 @@ def battle_step(screen: Screen, mem):
         # unchanged while hero 66->55). Do not wait for an enemy HP drop
         # before starting the carried post-clash boss sequence.
         cur['clashed'] = True
-    if b.enemy_hp == 0 or b.ally_hp == 0:
+    if b.enemy_hp == 0 or (b.ally_hp == 0 and not _ally_zero_unverified(cur)):
         if (cur.get('card_flow') or {}).get('stage') == 'menu':
             # A panel at zero is the end of the fight: drop the opening card
             # that has not reached the command menu yet instead of pushing B
@@ -2127,12 +2172,15 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     mem.pop('battle', None)
     _plan_region(mem)['attack'] = None
     enemy_hp, ally_hp = cur.get('enemy_hp'), cur.get('ally_hp')
-    if ally_hp == 0:
+    # docich#6220: a 0 that was never verified by a positive ally HP reading
+    # (the battle opened on the #5983 unread-zero) is not a defeat receipt.
+    ally_zero_unverified = _ally_zero_unverified(cur)
+    if ally_hp == 0 and not ally_zero_unverified:
         from ..os_layer.roster import defeated
         defeated(mem, cur.get('ally'))  # uncertain for this general; not proof of death
     if enemy_hp == 0 and ally_hp not in (None, 0):
         outcome = 'win'
-    elif ally_hp == 0 and enemy_hp not in (None, 0):
+    elif ally_hp == 0 and enemy_hp not in (None, 0) and not ally_zero_unverified:
         outcome = 'loss'
     else:
         outcome = 'unclassified'

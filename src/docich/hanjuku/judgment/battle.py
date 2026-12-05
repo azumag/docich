@@ -1295,7 +1295,14 @@ def _unreadable_power_mash_ready(mem, cur):
         return False
     if mem.get('egg_battle') or cur.get('egg_battle') or cur.get('card_summon_observed'):
         return False
-    if not all(type(cur.get(key)) is int and cur[key] > 0 for key in ('ally_hp', 'enemy_hp')):
+    ally_hp, enemy_hp = cur.get('ally_hp'), cur.get('enemy_hp')
+    # docich#6220: a battle that opened on the unread-zero (#5983) and never
+    # measured a positive ally HP keeps ally_hp unset; the opening itself
+    # proves the general was alive, so the live-melee mash stays available.
+    ally_alive = (type(ally_hp) is int and ally_hp > 0) or (
+        ally_hp is None and cur.get('ally_hp_unread') is True
+        and cur.get('ally_hp_positive_seen') is not True)
+    if not (ally_alive and type(enemy_hp) is int and enemy_hp > 0):
         return False
     if cur.get('card_flow') or cur.get('command_open_pending'):
         return False

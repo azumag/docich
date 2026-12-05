@@ -2636,6 +2636,10 @@ def _egg_general_reading(screen, mem, battle):
     if type(full) is not int or full <= 0 or rows[0].hp > full:
         return None
     battle['ally_hp'] = rows[0].hp
+    if rows[0].hp > 0:
+        # docich#6220: a positive reading from the summon menu verifies the
+        # ally HP just like the battle panel does.
+        battle['ally_hp_positive_seen'] = True
     # Keep the general's own panel separate from the summoned monster's HP.
     # The battle object is replaced at every opponent/general transition.
     _remember_general_for_summon(mem, battle, ally, rows[0].hp)
