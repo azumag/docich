@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v18";
+export const BRAIN_VERSION = "tsuitate-brain-v19";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -26,6 +26,14 @@ const CLOSE_RESPONSE_PRIORITY = 2;
 // at 18; the final single attempt still uses the response pool. Ordering only:
 // this threshold never claims any move is legal.
 const ESCAPE_EXPOSURE_LIMIT = 48;
+// Weighted single-checker hypotheses are only ordering evidence. Fresh capture
+// evidence is strong but not proof that the piece is the checker; adjacent
+// hypotheses dominate because short-range pieces caused most observed checks.
+const CHECK_HYPOTHESIS_RESPONSE_WEIGHT = 2;
+const CHECK_HYPOTHESIS_RESPONSE_THRESHOLD = 0.3;
+const CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET = 4;
+const FRESH_EVIDENCE_HYPOTHESIS_WEIGHT = 50;
+const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0.001;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
 const SQUARE = /^[1-9][a-i]$/;
 const USI_MOVE = /^(?:[1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i])$/;
@@ -301,6 +309,108 @@ function shortRayRetries(observation, candidates, rejected, forbidden) {
     && adjacent.has(candidate.usi.replace(/\+$/, "")));
 }
 
+
+// Weighted single-checker hypotheses are built only from own pieces, own-view
+// capture evidence and the public in-check flag. They are ordering evidence,
+// never a claim that a hidden square is occupied or a move is legal. Promoted
+// minor pieces are represented by their gold-like movement rather than tracked
+// as separate hidden roles.
+const HYP_ROLES = ["P", "L", "N", "S", "G", "B", "R", "K", "+B", "+R"];
+const MAX_CHECK_HYPOTHESIS_PRIORS = 128;
+const hf = (s) => Number(s[0]);
+const hr = (s) => s.charCodeAt(1) - 96;
+const hsq = (x, y) => `${x}${String.fromCharCode(96 + y)}`;
+
+function hypAttacks(piece, target, occupied, enemyForward) {
+  const dx = hf(target) - hf(piece.square);
+  const dy = hr(target) - hr(piece.square);
+  const ax = Math.abs(dx); const ay = Math.abs(dy);
+  const forward = dy * enemyForward;
+  if (ax === 0 && ay === 0) return false;
+  switch (piece.role) {
+    case "P": return dx === 0 && forward === 1;
+    case "N": return ax === 1 && forward === 2;
+    case "S": return (forward === 1 && ax <= 1) || (forward === -1 && ax === 1);
+    case "G": return (forward === 1 && ax <= 1) || (dy === 0 && ax === 1) || (dx === 0 && forward === -1);
+    case "K": return Math.max(ax, ay) === 1;
+    case "+B": if (ax + ay === 1) return true; break;
+    case "+R": if (ax === 1 && ay === 1) return true; break;
+    default: break;
+  }
+  const ray = piece.role === "L" ? dx === 0 && forward > 0
+    : piece.role.endsWith("B") ? ax === ay
+      : piece.role.endsWith("R") && (dx === 0 || dy === 0);
+  if (!ray) return false;
+  for (let step = 1; step < Math.max(ax, ay); step += 1) {
+    if (occupied.has(hsq(hf(piece.square) + Math.sign(dx) * step,
+      hr(piece.square) + Math.sign(dy) * step))) return false;
+  }
+  return true;
+}
+
+function hypContext(observation) {
+  const kings = observation.pieces.filter((piece) => piece.role === "K");
+  const own = new Set(observation.pieces.map((piece) => piece.square));
+  const freshEnemies = new Set(observation.knownEnemies.filter((item) => item.age === 0)
+    .map((item) => item.square));
+  const evidenceAge = new Map(observation.knownEnemies.map((item) => [item.square, item.age]));
+  return { king: kings.length === 1 ? kings[0].square : null, own,
+    occupied: new Set([...own, ...freshEnemies]), evidenceAge,
+    enemyForward: observation.color === "b" ? 1 : -1 };
+}
+
+function hypPieces(observation, context) {
+  if (observation.inCheck !== true || !context.king) return [];
+  const hypotheses = [];
+  for (let y = 1; y <= 9; y += 1) for (let x = 1; x <= 9; x += 1) {
+    const origin = hsq(x, y);
+    if (context.own.has(origin)) continue;
+    for (const role of HYP_ROLES) {
+      const piece = { square: origin, role };
+      if (hypAttacks(piece, context.king, context.occupied, context.enemyForward)) hypotheses.push(piece);
+    }
+  }
+  return hypotheses.length > MAX_CHECK_HYPOTHESIS_PRIORS ? [] : hypotheses;
+}
+
+function hypCrosses(from, to, obstacle) {
+  const dx = hf(to) - hf(from); const dy = hr(to) - hr(from);
+  if (dx !== 0 && dy !== 0 && Math.abs(dx) !== Math.abs(dy)) return false;
+  for (let step = 1; step < Math.max(Math.abs(dx), Math.abs(dy)); step += 1) {
+    if (hsq(hf(from) + Math.sign(dx) * step, hr(from) + Math.sign(dy) * step) === obstacle) return true;
+  }
+  return false;
+}
+
+function hypWeight(piece, king, context) {
+  const evidenceWeight = context?.evidenceAge?.get(piece.square) === 0
+    ? FRESH_EVIDENCE_HYPOTHESIS_WEIGHT : 1;
+  const distance = Math.max(Math.abs(hf(piece.square) - hf(king)), Math.abs(hr(piece.square) - hr(king)));
+  return evidenceWeight * (distance === 1 ? 1 : DISTANT_CHECK_HYPOTHESIS_WEIGHT);
+}
+
+function hypCoverage(candidate, context, hypotheses) {
+  if (!context.king || !hypotheses.length) return { covered: 0, total: 0, fraction: null, uncovered: null };
+  const drop = candidate.usi[1] === "*";
+  const from = candidate.usi.slice(0, 2); const to = candidate.usi.slice(2, 4);
+  const king = candidate.role === "K" ? to : context.king;
+  const after = new Set(context.occupied);
+  if (!drop) after.delete(from);
+  after.add(to);
+  let covered = 0;
+  let total = 0;
+  for (const checker of hypotheses) {
+    const weight = hypWeight(checker, context.king, context);
+    total += weight;
+    if (drop && checker.square === to) continue;
+    if (!drop && hypCrosses(from, to, checker.square)) continue;
+    if (!drop && checker.square === to) { covered += weight; continue; }
+    if (!hypAttacks(checker, king, after, context.enemyForward)) covered += weight;
+  }
+  const fraction = total ? covered / total : null;
+  return { covered, total, fraction, uncovered: fraction === null ? null : 1 - fraction };
+}
+
 function validRecentMoves(raw) {
   return Array.isArray(raw) ? raw.slice(-64).filter((move) => typeof move === "string" && USI_MOVE.test(move)) : [];
 }
@@ -446,6 +556,8 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   const escapes = prioritizeEscapes ? escapeCandidates : [];
   const responses = observation.inCheck === true ? checkResponses(observation, available) : available;
   const retries = shortRayRetries(observation, generated, rejected, forbidden);
+  const checkContext = observation.inCheck === true ? hypContext(observation) : null;
+  const checkHypotheses = checkContext ? hypPieces(observation, checkContext) : [];
   // Capture evidence outranks the ray-shortening heuristic: an own piece that
   // vanished without our move proves an opponent piece on that square, so a
   // move there recaptures it (or reaches an empty square without a foul) while
@@ -465,10 +577,27 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     const age = recaptureAge.get(candidate.usi.slice(2, 4));
     return age !== undefined && age <= RECAPTURE_AGE_LIMIT;
   }) : [];
+
+  // Only a known sufficient budget may spend an early attempt on a speculative
+  // capture/block instead of a visible escape. Once the response pool is already
+  // in use, hypothesis coverage still orders it; an unknown budget stays on the
+  // conservative escape-first ordering.
+  const hypothesisProbe = observation.inCheck === true && prioritizeEscapes && checkContext
+    && Number.isInteger(observation.attemptBudget) && observation.attemptBudget >= CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET;
+  const strongResponses = hypothesisProbe
+    ? responses.filter((candidate) => {
+      if (candidate.role === "K" || candidate.usi[1] === "*") return false;
+      const coverage = hypCoverage(candidate, checkContext, checkHypotheses);
+      const kingPiece = observation.pieces.find((piece) => piece.role === "K");
+      const destination = candidate.usi.slice(2, 4);
+      const close = kingPiece && Math.max(Math.abs(file(destination) - file(kingPiece.square)),
+        Math.abs(rank(destination) - rank(kingPiece.square))) <= 1;
+      return close && coverage.fraction !== null && coverage.fraction >= CHECK_HYPOTHESIS_RESPONSE_THRESHOLD;
+    }) : [];
   // Preserve the existing fallback for incomplete own-king observations or
   // exhausted response candidates; geometry cannot prove mate or legality.
   const candidates = recaptures.length ? recaptures
-    : escapes.length ? [...evidenceResponses, ...escapes]
+    : escapes.length ? [...evidenceResponses, ...strongResponses, ...escapes]
       : retries.length ? retries : responses.length ? responses : available;
   if (!candidates.length) return null;
   const scored = candidates.map((candidate) => {
@@ -478,7 +607,10 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     const score = legacy ? 0
       : FEATURE_NAMES.reduce((sum, name) => sum + values[name] * selectedProfile.weights[name], 0)
         - pathPenalty - DEEP_PATH_PENALTY * Math.max(0, unknownPath - 1);
-    return { usi: candidate.usi, role: candidate.role, features: values, score, priority: 0 };
+    const coverage = checkContext ? hypCoverage(candidate, checkContext, checkHypotheses) : { fraction: null, uncovered: null };
+    const adjustedScore = observation.inCheck === true && coverage.uncovered !== null
+      ? score - CHECK_HYPOTHESIS_RESPONSE_WEIGHT * coverage.uncovered : score;
+    return { usi: candidate.usi, role: candidate.role, features: values, score: adjustedScore, priority: 0 };
   });
   // A drop needs its destination to be empty, while a path-safe non-king move
   // to the same unknown square can capture a hidden occupant. Defer only that
