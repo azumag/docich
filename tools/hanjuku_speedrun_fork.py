@@ -1233,6 +1233,10 @@ def _rewrite_import(
 # Each entry is (exact source text, replacement, expected occurrences); a
 # mismatch is an error, so a change in the original is noticed, not skipped.
 SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
+    'src/docich/hanjuku/version.py': (
+        ("BOT_VERSION = 'hanjuku-chart-v1730-mass-release-scope'",
+         "BOT_VERSION = 'hanjuku-chart-v1731-missing-card-egg-rescue'", 1),
+    ),
     # Speedrun-only gameplay patch: the frozen original corner keeps its card
     # timing, while the copy treats a dying confirmed-egg holder as an urgent
     # egg rescue even when planned cards exist (docich#6212).
@@ -1246,7 +1250,9 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
          "            cur['card_flow'] = None\n"
          "            if (not any(card in names for card in SURVIVAL_CARDS)\n"
          "                    and _survival_needed(cur)\n"
-         "                    and _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur)\n"
+         "                    and (_own_egg_positive(mem, cur) or cur.get('egg_white_seen')\n"
+         "                         or cur.get('own_egg_positive_observed'))\n"
+         "                    and not _own_egg_empty(mem, cur)\n"
          "                    and not _egg_attempt_spent(cur.get('survival') or {}, cur.get('ally_hp'))):\n"
          "                rescue = _survival_state(mem, cur)\n"
          "                rescue['listed_cards'] = list(names)\n"
@@ -1383,6 +1389,7 @@ SOURCE_PATCH_GUARDS = {
 #: the checkout that owns this tool must never ship a copy without it.
 REQUIRED_SOURCE_PATCH_MARKERS = {
     'src/docich/hanjuku_speedrun/hanjuku/flows/battle_menus.py': 'battle_card_missing_egg_rescue',
+    'src/docich/hanjuku_speedrun/hanjuku/version.py': 'hanjuku-chart-v1731-missing-card-egg-rescue',
     'src/docich/hanjuku_speedrun/hanjuku/judgment/battle.py': '_critical_survival_needed(cur) or _dying_with_egg(mem, cur)',
     'src/docich/hanjuku_speedrun/hanjuku_run.py': 'before_rotate',
     'src/docich/hanjuku_speedrun/hanjuku_resume.py': '_runtime_game(runtime) not in',

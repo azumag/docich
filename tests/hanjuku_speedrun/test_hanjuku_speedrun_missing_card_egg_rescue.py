@@ -16,10 +16,9 @@ def test_missing_card_returns_to_the_open_menu_for_the_egg():
            'ally_hp': 30, 'enemy_hp': 65, 'start_ally_hp': 30, 'start_enemy_hp': 65,
            'side': 'attack', 'step': 'I:c9:カラ>イソ:0', 'planned_cards': ['クースカン'],
            'cards_used': [], 'cards_selected': [], 'cards_unclassified': [],
-           'card_evidence_version': 1,
+           'card_evidence_version': 1, 'egg_white_seen': True,
            'card_flow': {'card': 'クースカン', 'stage': 'list', 'list_observations': 1}}
-    mem = {'chapter': 9, '_records': [], 'battle': cur,
-           'egg_uses': {'ソーピニヨン': 3}}
+    mem = {'chapter': 9, '_records': [], 'battle': cur}
     empty = Screen([], None, 'なにももってない', kind='text', frame_sha256='1' * 64)
 
     assert p.card_list_step(empty, mem) == [p.pad('b')]
