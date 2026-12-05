@@ -454,11 +454,10 @@ def _record_book_top_samples(store: OhlcvStore | None, books) -> None:
         samples = spread_samples_from_books(books)
     except Exception:
         return
-    for symbol, observed_at_ms, spread in samples:
-        try:
-            store.record_book_top(symbol, observed_at_ms, spread)
-        except Exception:
-            pass
+    try:
+        store.record_book_tops(samples)
+    except Exception:
+        pass
 
 
 def _fetch_cycle_books(

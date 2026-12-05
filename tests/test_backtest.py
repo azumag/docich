@@ -454,7 +454,7 @@ def test_run_store_backtest_uses_only_complete_days_and_book_top_spread(tmp_path
     assert result.decision == "accepted"
     assert result.is_days == 30
     assert result.oos_days == 14
-    assert result.oos_range == ("2026-10-31", "2026-11-14")
+    assert result.oos_range == ("2026-10-31", "2026-11-13")  # inclusive last day, like make_replay_window
     assert result.spread_sources["BTC/JPY"] == "book_top_5m"
     assert result.spread_bps["BTC/JPY"] == D("20")
 
@@ -479,3 +479,100 @@ def test_complete_store_rows_normalize_for_replay(tmp_path):
     assert len(bars) == 1
     assert bars[0].close == D("100")
     assert bars[0].utc_date == day
+
+
+def _sparse_day_bars(day: str, count: int = 12) -> list[list[object]]:
+    """A few contiguous bars at the start of one UTC day (date counting only)."""
+    return rows([100] * count, start_ts=day_start_ms(day))
+
+
+def test_run_backtest_unavailable_when_oos_window_lacks_complete_days():
+    # 44 complete IS days (2026-09-17..2026-10-30), a 13-day hole, then a
+    # single complete day (2026-11-13).  The relevant-day total is 45 (>=44)
+    # but the 14-day OOS window holds only one complete day, so the symbol
+    # must be unavailable instead of reaching G6 as oos_insufficient.
+    complete_days = [date(2026, 9, 17) + timedelta(days=index) for index in range(44)]
+    complete_days.append(date(2026, 11, 13))
+    bars = [
+        bar
+        for day in complete_days
+        for bar in _sparse_day_bars(day.isoformat())
+    ]
+    result = run_backtest(
+        experiment(), {"BTC/JPY": bars}, scope="symbol", include_v3_comparison=False
+    )
+    assert result.decision == "unavailable"
+    assert result.reason_code == "backtest_unavailable"
+    assert result.gate_allows_candidate is True
+
+
+def test_run_backtest_unavailable_when_is_days_below_thirty():
+    # Only 43 complete days in total (29 IS + 14 OOS) already fails the
+    # combined 44-day floor; this pins the boundary from the short side.
+    complete_days = [date(2026, 9, 17) + timedelta(days=index) for index in range(29)]
+    complete_days += [date(2026, 10, 16) + timedelta(days=index) for index in range(14)]
+    bars = [
+        bar
+        for day in complete_days
+        for bar in _sparse_day_bars(day.isoformat())
+    ]
+    result = run_backtest(
+        experiment(), {"BTC/JPY": bars}, scope="symbol", include_v3_comparison=False
+    )
+    assert result.decision == "unavailable"
+    assert result.reason_code == "backtest_unavailable"
+
+
+def test_replay_frame_rejects_window_spanning_a_missing_day():
+    day1 = day_start_ms("2026-12-01")
+    day3 = day_start_ms("2026-12-03")  # 2026-12-02 is absent
+    bars = normalize_bars(rows([100] * 24, start_ts=day1) + rows([100] * 24, start_ts=day3))
+    try:
+        replay_frame("BTC/JPY", bars, len(bars) - 1)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("replay_frame accepted a window spanning a data gap")
+
+
+def test_simulate_symbol_skips_lookbacks_that_span_a_gap():
+    spec = experiment(exit_threshold="0")
+    pattern = [100, 99.75, 101]
+    closes = [pattern[index % 3] for index in range(48)]
+    contiguous = rows(closes, start_ts=day_start_ms("2026-12-01"))
+    control_trades, _t, _o, _to = simulate_symbol(
+        contiguous, spec, symbol="BTC/JPY", spread_bps="20"
+    )
+    assert control_trades != ()
+
+    day1 = day_start_ms("2026-12-01")
+    day3 = day_start_ms("2026-12-03")
+    gapped = rows(closes[:24], start_ts=day1) + rows(closes[24:], start_ts=day3)
+    trades, _t, _o, timed_out = simulate_symbol(
+        gapped, spec, symbol="BTC/JPY", spread_bps="20"
+    )
+    # Every 25-bar lookback still contains the missing 2026-12-02, so no bar
+    # is eligible for entry or exit evaluation at all.
+    assert timed_out is False
+    assert trades == ()
+
+
+def test_run_backtest_ranges_span_union_of_per_symbol_windows():
+    # BTC's last complete day is 2026-11-13, ETH's is 2026-11-12, so each
+    # symbol derives a different T.  The reported ranges cover the union.
+    btc_days = [date(2026, 10, 1) + timedelta(days=index) for index in range(44)]
+    eth_days = [date(2026, 9, 30) + timedelta(days=index) for index in range(44)]
+    bars = {
+        "BTC/JPY": [bar for day in btc_days for bar in _sparse_day_bars(day.isoformat())],
+        "ETH/JPY": [bar for day in eth_days for bar in _sparse_day_bars(day.isoformat())],
+    }
+    result = run_backtest(
+        experiment(),
+        bars,
+        scope="common",
+        spread_bps="20",
+        include_v3_comparison=False,
+        bootstrap_iterations=50,
+    )
+    assert result.is_range == ("2026-08-31", "2026-10-30")
+    assert result.oos_range == ("2026-10-30", "2026-11-13")
