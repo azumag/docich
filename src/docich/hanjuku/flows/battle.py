@@ -44,7 +44,8 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal,
                                _hp1_resource_hold, _opening_resource_menu,
                                _early_resource_rescue_needed, _own_egg_empty, _own_egg_positive, _strong_card_tactics, _strong_enemy, _survival_needed,
-                               _survival_state, _tactic_enemy_ok, reset_battle_controls,
+                               _survival_state, _tactic_enemy_ok, _unreadable_power_mash_ready,
+                               reset_battle_controls,
                                HERO_SURVIVAL_REOPEN_LIMIT)
 from ..os_layer.commands import _human_menu_open, pad
 from ..os_layer.navigation import forget_target_placement
@@ -870,6 +871,73 @@ def _mark_defense_seen(mem, cur):
         mem.setdefault('defense_seen', {})[cur['castle']] = int(mem.get('tick') or 0)
 
 
+# docich#6213: the command-open confirmation wait lives past the
+# unreadable-panel early return in battle_step, so a pending menu-open B
+# used to leak for the rest of the fight (ch8 27-6: ~12 s of zero input
+# after the retreat-open B, pending never aged, popped or recorded). Age
+# the pending on the unreadable frames themselves; past the bound the
+# unconfirmed open is settled and the reviewed unreadable-melee A burst
+# may resume. The bound covers the measured B-to-menu latency (max ~5 s).
+COMMAND_OPEN_UNREADABLE_WAITS = 8
+
+
+def _settle_unreadable_command_open(mem, cur, pending):
+    """Expire a menu-open B whose panel never became readable again.
+
+    The pending only records that a B was planned. For the retreat owner the
+    dead open also releases the flow's in-flight mark (see below) so
+    ``_unreadable_power_mash_ready`` is not pinned by a menu that was never
+    confirmed; the other owners keep their own bounded ledgers.
+    """
+    owner = pending.get('owner')
+    if owner == 'retreat':
+        # hero_retreat has no "observation owed" counter: opens > 0 pins
+        # _unreadable_power_mash_ready until exhausted/unavailable, and an
+        # unconfirmed open would hold that gate for the rest of the fight.
+        # The survival/defender flows keep their own pending_opens/menu_ticks
+        # ledgers, which the menu path still resolves on a readable frame.
+        flow = cur.get('hero_retreat')
+        if isinstance(flow, dict):
+            flow['unavailable'] = True
+    cur.pop('command_open_pending', None)
+    cur['command_open_unreadable_expired'] = True
+    _record(mem, 'battle_command_open_unreadable_expired', **_battle_labels(cur),
+            observed_metric={'owner': owner,
+                             'unreadable_waits': pending.get('unreadable_waits'),
+                             'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
+            reason='開くBの確認が未読可パネルのまま上限を超えたため、未確認の開放待ちを清算して白兵へ戻す')
+
+
+def _unreadable_battle_frame(screen, mem, cur):
+    """One 'battle'-classified frame whose HP panel cannot be read.
+
+    ``_command_open_wait`` sits past this early return, so while the panel
+    stays unreadable a pending open never aged, never popped and never
+    reached the unreadable-melee fallback (docich#6213). A missing panel
+    with no dead open still holds: only after an expired pending does the
+    same reviewed A burst used for 'unknown' frames resume an established
+    melee.
+    """
+    pending = cur.get('command_open_pending')
+    if isinstance(pending, dict):
+        waits = int(pending.get('unreadable_waits') or 0) + 1
+        pending['unreadable_waits'] = waits
+        if waits <= COMMAND_OPEN_UNREADABLE_WAITS:
+            return []
+        _settle_unreadable_command_open(mem, cur, pending)
+    if cur.get('command_open_unreadable_expired') and _unreadable_power_mash_ready(mem, cur):
+        _record(mem, 'battle_melee', **_battle_labels(cur),
+                enemy=cur.get('enemy'), enemy_hp=cur.get('enemy_hp'),
+                ally_hp=cur.get('ally_hp'),
+                observed_metric={'melee_balance': _melee_balance(cur),
+                                 'screen': screen.kind},
+                melee_control_mode='unreadable_power_mash',
+                a_frames_sent=POWER_TAPS * 3,
+                reason='開放待ちの清算後もパネルが未読可で白兵が続くため、確立済みのA連打入力を再開')
+        return _power_mash(mem, cur)
+    return []
+
+
 def battle_step(screen: Screen, mem):
     b = screen.battle
     if (b is None or not b.enemy or not b.ally or UNKNOWN in b.enemy or UNKNOWN in b.ally
@@ -884,6 +952,7 @@ def battle_step(screen: Screen, mem):
             mem['battle'].pop('unlocated_successor_seen', None)
             mem['battle'].pop('unlocated_zero_candidate', None)
             mem['battle'].pop('finished_replacement_seen', None)
+            return _unreadable_battle_frame(screen, mem, mem['battle'])
         return []  # partial panel must not replace the last clear HP/context
     _migrate_card_evidence(mem)
     cur = mem.get('battle')
