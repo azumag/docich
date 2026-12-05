@@ -14,7 +14,7 @@ from .shop import _observe_soldier_receipt
 from ..judgment.battle import _hold_general_loss_metric, _migrate_card_evidence
 from ..judgment.events import trade_accept_weak
 from ..os_layer.font import UNKNOWN
-from ..os_layer.commands import menu_to, pad
+from ..os_layer.commands import menu_confirm_batch, menu_to, pad
 from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _current, _egg_row, _is_bijin_request,
                                 _is_general_trade_prompt, _is_goninja_prompt, _options,
                                 _summer_bonus_rows, _trade_named_general)
@@ -614,13 +614,14 @@ def yes_no_step(screen: Screen, mem):
     if not isinstance(hold, dict):
         hold = None
     key = f'{choice}:{text[-40:]}'
-    if move == 'here':
+    confirm_batch = menu_confirm_batch(screen, choice, move, mem)
+    if move == 'here' or confirm_batch is not None:
         mem.pop('yes_no_unread', None)
         if variant == 'chapter_end_save':
             _arm_chapter_end_save(mem)
         _record(mem, 'prompt', choice=choice, prompt=text[-40:], reason=reason,
                 strategy_variant=variant, observed_metric=metric)
-        return [pad('a')]
+        return [pad('a')] if move == 'here' else confirm_batch
     if move is not None:
         # The cursor moved off the game's default (upper) row toward the
         # computed choice, so a later forced answer may confirm that row

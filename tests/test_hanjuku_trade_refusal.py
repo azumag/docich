@@ -17,6 +17,10 @@ from test_hanjuku_chart_bot import Canvas, GREEN, _fewer_generals_than_castles_m
 from test_hanjuku_month_foreground import monthly_canvas, monthly_memory
 
 
+def move_confirm(direction):
+    return [policy.pad(direction), {'type': 'wait', 'ms': policy.MENU_NAV_RELEASE_MS}, policy.pad('a')]
+
+
 def confirmation(*, background=False, cursor='accept', trade=True, both_choices=True,
                  prompt='しょうぐんをぼしゅうしますか?', gold=None):
     canvas = monthly_canvas() if background else Canvas((50, 30, 10))
@@ -70,11 +74,9 @@ def owned_state(owner):
 def test_trade_refusal_overrides_monthly_acceptance_owner(background, owner):
     state = owned_state(owner)
     actions, state = decide(confirmation(background=background), state)
-    assert actions == [policy.pad('down')]
+    assert actions == move_confirm('down')
     assert not any(row['decision'] == 'month_sub_step' for row in state['_records'])
 
-    actions, state = decide(confirmation(background=background, cursor='decline'), state)
-    assert actions == [policy.pad('a')]
     refusal = [row for row in state['_records']
                if row['strategy_variant'] == 'decline_general_trade']
     assert len(refusal) == 1 and refusal[0]['choice'] == 'いかんッ!'

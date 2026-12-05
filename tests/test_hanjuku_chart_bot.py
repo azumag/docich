@@ -476,8 +476,10 @@ def test_decline_the_general_trade_prompt():
     c3.text(184, 199, 'いかんッ!')
     c3.hand(162, 177)
     mem3 = {'_records': []}
-    assert policy.yes_no_step(parse(c3.frame()), mem3)[0]['buttons'] == ['down']
-    assert mem3['_records'] == []
+    actions = policy.yes_no_step(parse(c3.frame()), mem3)
+    assert [action['buttons'] for action in actions if action.get('buttons')] == [['down'], ['a']]
+    assert mem3['_records'][-1]['strategy_variant'] == 'decline_general_trade'
+    assert mem3['_records'][-1]['choice'] == 'いかんッ!'
 
     # An unrelated unclassified prompt still proceeds by default.
     c4 = Canvas()
@@ -2476,7 +2478,10 @@ def test_menu_nav_guard_never_cuts_off_navigation_that_keeps_closing_in():
     for on in ('しょうにん', 'しょうぐんかいこ', 'ちくじょう'):
         actions = policy.month_step(parse(month_canvas(59, on=on)), mem)
         approaches.append((on, [a['buttons'] for a in actions if a.get('buttons')]))
-    assert [buttons for _, buttons in approaches] == [[['down']], [['down']]*2, [['down']]]
+    assert [buttons for _, buttons in approaches] == [
+        [['down'], ['down'], ['down'], ['right'], ['a']],
+        [['down'], ['down'], ['a']],
+        [['down'], ['right'], ['a']]]
     # Reaching the row ends the navigation the reviewed way, with no A guess.
     assert policy.month_step(parse(month_canvas(59, on='も〜おしまい!')), mem) == [policy.pad('a')]
     assert mem['month_exit'] is True

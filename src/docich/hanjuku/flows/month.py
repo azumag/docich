@@ -20,7 +20,8 @@ from .egg_recovery import MONTH_SUB_EXIT_KINDS, _egg_recovery_step, _individual_
 from .shop import quantity_step
 from ..judgment.battle import _egg_quantities_unknown, _own_egg_empty
 from ..state import egg_memory
-from ..os_layer.commands import MENU_NAV_PRESS_LIMIT, guarded_menu_to, menu_to, pad
+from ..os_layer.commands import (MENU_NAV_BATCH_MAX, MENU_NAV_PRESS_LIMIT, MENU_NAV_RELEASE_MS,
+                                guarded_menu_to, menu_confirm_batch, menu_to, pad)
 from ..os_layer.readers import (RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _current, _month_dialog_body,
                                 _month_dialog_unread, _month_menu_quiet, _options, month_menu_ready)
 from ..os_layer.world import NAME, _owned
@@ -44,6 +45,11 @@ from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_AB
 
 
 MONTH_TEXT_ADVANCE_LIMIT = 6    # A presses per unread message over the month menu
+# Selection batching skips the fresh observation between movement and A.  In
+# the month menu it is limited to rows whose first A cannot itself dismiss a
+# general, start a purchase, or open a payment editor; transaction rows keep
+# the old confirm-on-fresh-frame ordering in both corners.
+MONTH_SELECTION_BATCH_LABELS = frozenset({'しょうにん', 'も〜おしまい!'})
 # An unread recruitment-payment confirmation stays fail-closed, but not forever:
 # after this many observations the bounded transaction aborts instead of owning
 # the monthly scene while the no-input fallback presses around it (#5681).
@@ -263,9 +269,11 @@ def _month_opened(move, mem, label: str):
     """
     if move == 'here':
         return True
-    if isinstance(move, list) and mem.get('month_blind_opened') == label:
-        mem.pop('month_blind_opened', None)
-        return True
+    if isinstance(move, list):
+        for marker in ('month_blind_opened', 'month_select_opened'):
+            if mem.get(marker) == label:
+                mem.pop(marker, None)
+                return True
     return False
 
 
@@ -288,6 +296,58 @@ def blind_nav_active(mem) -> bool:
     state = mem.get('month_blind_nav')
     return (isinstance(state, dict)
             and int(state.get('tries') or 0) < MONTH_BLIND_NAV_LIMIT)
+
+
+def _month_menu_confirm_batch(screen: Screen, label: str, move, mem):
+    """Measured two-column month-menu move+confirm batch.
+
+    Unlike the generic reader, this uses the fixed 4x2 month grid, so it can
+    cross one column after the vertical walk.  It still requires a readable
+    current row and target row; blind navigation never carries an A.
+    """
+    if screen.kind != 'month_menu':
+        return None
+    target = _month_menu_row_col(screen, label)
+    current = _current(screen)
+    if target is None or current is None or not current[2]:
+        return None
+    row_offset = current[1] - 47
+    if row_offset % 16 or not 0 <= row_offset <= 48:
+        return None
+    start = (row_offset // 16, 1 if current[0] >= 128 else 0)
+    if start == target:
+        return None
+    vertical = target[0] - start[0]
+    directions = (['down'] * vertical if vertical > 0 else ['up'] * -vertical)
+    if target[1] != start[1]:
+        directions.append('right' if target[1] else 'left')
+    if not 1 <= len(directions) <= MENU_NAV_BATCH_MAX:
+        return None
+    first = move if isinstance(move, dict) else move[0] if isinstance(move, list) and move else None
+    buttons = first.get('buttons') if isinstance(first, dict) else None
+    if (not isinstance(first, dict) or first.get('type') != 'pad'
+            or buttons != [directions[0]] or first.get('hold_ms') != 100):
+        return None
+    if isinstance(move, list):
+        if len(move) % 2 != 1:
+            return None
+        for index, action in enumerate(move):
+            if index % 2 == 0:
+                if (not isinstance(action, dict) or action.get('type') != 'pad'
+                        or action.get('buttons') != [directions[0]]
+                        or action.get('hold_ms') != 100):
+                    return None
+            elif (not isinstance(action, dict) or set(action) != {'type', 'ms'}
+                  or action.get('type') != 'wait'
+                  or action.get('ms') != MENU_NAV_RELEASE_MS):
+                return None
+    actions = []
+    for direction in directions:
+        if actions:
+            actions.append({'type': 'wait', 'ms': MENU_NAV_RELEASE_MS})
+        actions.append(pad(direction))
+    actions.extend([{'type': 'wait', 'ms': MENU_NAV_RELEASE_MS}, pad('a')])
+    return actions
 
 
 def _month_menu_move(screen: Screen, mem, label: str):
@@ -385,6 +445,16 @@ def _month_menu_move(screen: Screen, mem, label: str):
     move = guarded_menu_to(screen, mem, label, key='month_nav')
     if move == [] or (move is None and screen.hand is None):
         return _month_text_advance(screen, mem, label) or move
+    confirm_batch = None
+    if label in MONTH_SELECTION_BATCH_LABELS:
+        confirm_batch = (_month_menu_confirm_batch(screen, label, move, mem)
+                         or menu_confirm_batch(screen, label, move, mem))
+    if confirm_batch is not None:
+        # The caller applies the same opened-state as a fresh-frame A.  The
+        # strict helper only fires on a fully visible path whose directional
+        # run reaches the target exactly.
+        mem['month_select_opened'] = label
+        return confirm_batch
     return move
 
 
