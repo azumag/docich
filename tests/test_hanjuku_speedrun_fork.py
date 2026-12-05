@@ -1059,3 +1059,12 @@ def test_dying_egg_priority_patch_is_a_speedrun_source_patch():
     assert "not cur.get('planned_cards')" in patched
     assert tool.REQUIRED_SOURCE_PATCH_MARKERS[
         'src/docich/hanjuku_speedrun/hanjuku/judgment/battle.py'] in patched
+
+
+
+def test_missing_card_egg_rescue_patch_is_a_speedrun_source_patch():
+    source = "            cur['card_flow'] = None\n            return [pad('b'), pad('b')]\n"
+    patched = tool._apply_source_patches('src/docich/hanjuku/flows/battle_menus.py', source)
+    assert 'battle_card_missing_egg_rescue' in patched
+    assert tool.REQUIRED_SOURCE_PATCH_MARKERS[
+        'src/docich/hanjuku_speedrun/hanjuku/flows/battle_menus.py'] in patched
