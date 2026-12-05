@@ -223,6 +223,32 @@ def test_the_monthly_scene_phases_own_trade_wording(phase):
     assert mem['trade_guard']['tick'] == 1
 
 
+def test_an_armed_concert_trade_guard_survives_the_unlabeled_question_frame():
+    mem = {'tick': 1}
+    assert policy.trade_guard_step(text('トレードをしようじゃないか'), mem, phase='concert') is None
+    mem['tick'] = 2
+    assert policy.trade_guard_step(
+        text('そちらのゼウスしょうぐんとイキのいいのとではどーだ?'), mem,
+        phase='concert') == []
+    assert 'trade_guard' in mem
+
+
+def test_an_armed_trade_guard_declines_a_yes_no_even_without_trade_wording():
+    from docich.hanjuku_font import TextLine as T
+    lines = [T(183, tuple((184 + 8 * j, ch) for j, ch in enumerate('うむッ!'))),
+             T(199, tuple((184 + 8 * j, ch) for j, ch in enumerate('いかんッ!')))]
+    screen = Screen(lines=lines, hand=(162, 177, 182, 189),
+                    text='うむッ!いかんッ!', kind='yes_no')
+    mem = {'tick': 1, 'chapter': 1}
+    _offer(mem, 'ゼウス')
+    mem.pop('_records', None)
+    assert policy.yes_no_step(screen, mem) == [
+        policy.pad('down'), {'type': 'wait', 'ms': 60}, policy.pad('a')]
+    rec = mem['_records'][-1]
+    assert rec['strategy_variant'] == 'decline_general_trade'
+    assert rec['observed_metric']['basis'] == 'armed_trade_guard'
+
+
 def test_a_combat_phase_trade_lookalike_is_not_owned():
     mem = {'tick': 1}
     assert policy.trade_guard_step(text('トレードをしよう'), mem, phase='battle') is None
@@ -314,8 +340,18 @@ def test_readable_trade_dialogue_without_choices_still_advances():
     actions, state = decide_trade(canvas.frame(), {'policy': {'chapter': 1}})
     assert actions == [policy.pad('a')]
     assert not state['policy']['trade_guard']['chosen']
-    actions, state = decide_trade(trade_pixels(rows=(), hand=False), state)
+
+
+def test_the_offer_question_without_choices_does_not_advance():
+    from test_hanjuku_chart_bot import Canvas, GREEN
+    canvas = Canvas((0, 0, 0))
+    canvas.rgb[144 * 256 * 3:] = bytes(GREEN) * (256 * 80)
+    canvas.text(24, 183, 'トレードをしようじゃないか')
+    actions, state = decide_trade(canvas.frame(), {'policy': {'chapter': 1}})
     assert actions == [policy.pad('a')]
+    actions, state = decide_trade(trade_pixels(rows=(), hand=False), state)
+    assert actions == []
+    assert 'trade_guard' in state['policy']
 
 
 def test_trade_guard_expiry_keeps_its_observation_boundary():
