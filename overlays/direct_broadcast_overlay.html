@@ -621,12 +621,14 @@ html, body { color: #deedf7; font-family: "Noto Sans JP", "Segoe UI", sans-serif
 }
 .toast.paper-pnl .toast-time { flex: 0 0 auto; padding-top: 2px; }
 .toast.paper-pnl .toast-body { -webkit-line-clamp: 2; }
-/* Card background tells the venue: PAPER (sandbox) is cool teal, LIVE (real money) is warm amber. */
+/* Card background tells the venue: PAPER (sandbox) is cool teal, LIVE (real money) is brighter warm amber. */
 .toast.paper-trade { background: #062329; border-color: #2d7f8c; }
 .toast.paper-trade .toast-head { border-bottom-color: #1f5a64; color: #7be0ec; }
-.toast.live-trade { background: #2b1706; border-color: #d28a2c; }
-.toast.live-trade .toast-head { border-bottom-color: #7a4a14; color: #fbbf24; }
-.toast.live-trade .toast-body { color: #f1d9b5; }
+.toast.live-trade { background: #3f1f07; border-color: #f59e0b; box-shadow: inset 0 0 0 1px rgba(251, 191, 36, .35), 0 0 8px rgba(245, 158, 11, .28); }
+.toast.live-trade .toast-head { background: rgba(245, 158, 11, .16); border-bottom-color: #b46918; color: #fcd34d; }
+.toast.live-trade .toast-title { color: #fde68a; font-weight: 700; }
+.toast.live-trade .toast-time { color: #f6c564; }
+.toast.live-trade .toast-body { color: #fef3c7; }
 /* Live cards also carry troop/garrison/order observations absent from the mock.
    Let the card claim its measured height rather than crop it at 390px. */
 html[data-hanjuku-active="1"] .feed-panel.panel-g { flex: 0 0 auto; }
