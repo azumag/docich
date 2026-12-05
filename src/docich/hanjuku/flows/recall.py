@@ -543,6 +543,21 @@ def _mark_recall_interrupted(mem):
     _flow(mem)['recall_interrupted'] = int(mem.get('tick') or 0)
 
 
+def note_battle_interruption(screen, mem):
+    """Mark a recall interrupted by combat even when combat owns the screen.
+
+    ``camp_recall_step`` only runs on frames the recall owns, so a defense that
+    starts while the destination picker or its Y view is open otherwise never
+    receives the ``battle_return`` marker. The router calls this observer on
+    every frame; it records state only and never claims input.
+    """
+    if screen.kind in {'battle', 'battle_menu', 'egg_battle_menu', 'monster_menu',
+                       'egg_choice_menu', 'attack_started', 'defense_started',
+                       'boss_attack_started'} or mem.get('battle'):
+        _mark_recall_interrupted(mem)
+        _mark_recall_battle(mem)
+
+
 def _mark_recall_battle(mem):
     """A combat foreground interrupted field nav or menu work (docich#5134).
 
