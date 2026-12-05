@@ -344,3 +344,72 @@ def test_missing_log_still_leaves_last_scan_liveness_state(tmp_path):
     state = audit.load_state(runtime / audit.STATE_FILE)
     assert state['last_scan']['at'] == 7100
     assert state['last_scan']['status'] == 'missing_log'
+
+
+def _clone_event(event):
+    return json.loads(json.dumps(event))
+
+
+def test_confirmed_events_survive_a_busy_ignored_tail(tmp_path):
+    prev, curr = crossing_transition()
+    good = monitor_event(prev, curr)
+    wall = [high_support(x) for x in (-3.0, -2.0, -1.0, 0.0, 1.0, 2.0, 3.0)]
+    for index, row in enumerate(wall):
+        row['id'] = f'wall-{index}'
+    no_alt_prev, no_alt_curr = crossing_transition(supports=wall)
+    ignored = monitor_event(no_alt_prev, no_alt_curr, ts=1700000001)
+    rows = [good]
+    for index in range(600):
+        row = _clone_event(ignored)
+        row['turn'] = 1000 + index
+        row['next_turn'] = 1001 + index
+        row['ts'] = 1700000002 + index
+        rows.append(row)
+    log = tmp_path / 'deadline_misplacement_monitor.jsonl'
+    write_jsonl(log, rows)
+    runtime = tmp_path / 'audit'
+
+    first = audit.scan_log(log, runtime, now=9000)
+    assert first['confirmed'] == 1
+    assert first['ignored'] == 600
+    assert first['recorded'] == 1
+
+    second = audit.scan_log(log, runtime, now=9100)
+    assert second['confirmed'] == 0
+    assert second['recorded'] == 0
+    assert second['duplicates'] == len(rows)
+    assert len(month_audit.load_incidents(runtime)) == 1
+
+
+def test_existing_incident_log_is_a_dedupe_boundary_after_state_loss(tmp_path):
+    runtime = scan_one(tmp_path)
+    (runtime / audit.STATE_FILE).unlink()
+    log = tmp_path / 'deadline_misplacement_monitor.jsonl'
+
+    second = audit.scan_log(log, runtime, now=7100)
+
+    assert second['confirmed'] == 0
+    assert second['recorded'] == 0
+    assert second['duplicates'] == 1
+    assert len(month_audit.load_incidents(runtime)) == 1
+
+
+def test_scan_spawns_at_most_one_detached_issue_filer(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(audit.month_audit, 'spawn_issue_filer',
+                        lambda path, record: calls.append((path, record)) or True)
+    prev, curr = crossing_transition()
+    first = monitor_event(prev, curr)
+    second = _clone_event(first)
+    second['turn'] = 43
+    second['next_turn'] = 44
+    second['ts'] = 1700000001
+    log = tmp_path / 'deadline_misplacement_monitor.jsonl'
+    write_jsonl(log, [first, second])
+    runtime = tmp_path / 'audit'
+
+    result = audit.scan_log(log, runtime, spawn=True, now=9200)
+
+    assert result['recorded'] == 2
+    assert result['reported'] == 1
+    assert len(calls) == 1
