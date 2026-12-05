@@ -331,3 +331,14 @@ def test_a_finished_order_discards_its_mass_release():
     plan['orders'] = {step: 'done'}
     assert corridor._front_mass_release_valid(mem, C, 2) is False
     assert C not in mem['front_mass_release']
+
+def test_an_unconfirmed_order_does_not_lend_its_mass_release_to_the_next_order():
+    mem = memory(['ローズマリー', 'ベーグル'])
+    step = f'I:c9:{C}>{D}:5'
+    mem['front_mass_release'] = {C: {'step': step, 'count': 2, 'tick': mem['tick']}}
+    plan = _plan_region(mem)
+    plan['active'] = f'I:c9:{C}>{D}:6'
+    plan['orders'] = {step: 'launched_unconfirmed'}
+    assert corridor._front_mass_release_valid(mem, C, 2) is False
+    assert C not in mem['front_mass_release']
+

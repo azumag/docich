@@ -1989,14 +1989,14 @@ def _corridor_roster_recheck(screen, mem, order):
     and let the refill moves run. The bounds mirror the planner's, so a
     nearly dead defender or an expired wait still marches the lone general.
     """
-    if (order.get('corridor') is not True or order.get('roster_probe') is True
-            or (_plan_region(mem).get('orders') or {}).get(order['step']) == 'launched_unconfirmed'):
-        return None
     source = _source(order, mem)
     scan = mem.get('general_list_scan')
     same_scan = (isinstance(scan, dict) and scan.get('step') == order['step']
                  and scan.get('castle') == source)
-    if order.get('front_roster_recheck') is not True and not same_scan:
+    if (((order.get('front_roster_recheck') is not True and not same_scan)
+            or order.get('corridor') is not True
+            or order.get('roster_probe') is True
+            or (_plan_region(mem).get('orders') or {}).get(order['step']) == 'launched_unconfirmed')):
         return None
     present = _present_generals(screen)
     if present is None:
