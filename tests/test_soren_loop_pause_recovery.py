@@ -261,6 +261,39 @@ class RefusalTests(ReleaseFixture):
         # runtime may still be live, so the failed-switch proof refuses.
         self.assert_refused("game_still_active")
 
+    def test_a_failed_candidate_mixed_with_another_retiring_runtime_refuses(self):
+        # docich#6218: rollback prepends ``{**candidate, "cleanup_role":
+        # "failed_candidate"}`` onto an existing retiring list, so the Soren
+        # failed candidate can share the array with another game's runtime
+        # whose teardown is still pending.  The consumed-switch proof must
+        # not release the park while that runtime may still be live.
+        self.write_receipt()
+        self.write_canonical(
+            candidate=None,
+            retiring=[
+                {**runtime(), "cleanup_role": "failed_candidate"},
+                runtime(game="moon-buggy", adapter="retro", generation=4),
+            ],
+            next_generation=5,
+        )
+        self.assert_refused("game_still_active")
+
+    def test_a_soren_candidate_with_another_retiring_runtime_refuses(self):
+        # docich#6218: the same mix reached through the candidate seat - a
+        # Soren candidate plus a retiring entry that is not the marked failed
+        # candidate (here ``failed_boundary_active``, game_switch.py:4309).
+        self.write_receipt()
+        self.write_canonical(
+            retiring=[
+                {
+                    **runtime(game="moon-buggy", adapter="retro", generation=4),
+                    "cleanup_role": "failed_boundary_active",
+                }
+            ],
+            next_generation=5,
+        )
+        self.assert_refused("game_still_active")
+
     def test_a_live_broker_request_refuses(self):
         # The proven recovery archives the broker records before releasing, so
         # a non-empty broker must refuse rather than race that handover.
