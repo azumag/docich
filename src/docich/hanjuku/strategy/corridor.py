@@ -593,9 +593,10 @@ def orders(mem) -> list[dict]:
                                 {order['source'] for order in out})
     if locate is not None:
         out.insert(len(attacks), locate)
-    # The budget bounds only the preemption: a probe may jump the queue while
-    # real orders wait, not forever. With nothing else to do the tour is the
-    # only thing that can find anybody, and an empty plan leaves the bot
+    # The budget bounds only the preemption: a probe may precede reinforcement
+    # moves while they wait, not forever, and never a ready front attack. With
+    # nothing else to do the tour is the only thing that can find anybody, and
+    # an empty plan leaves the bot
     # standing on the field map (g1163 2026-11-12 13:1x: 169 consecutive
     # no-input map plans, five minutes without a single press).
     if out and _attackers_marching(mem, target) > 0:
@@ -620,7 +621,7 @@ def orders(mem) -> list[dict]:
         # nothing to execute (g1163 2026-11-13 10:24:30: probe counts 1-6 in
         # one tick). Returning the order already minted at this tick keeps the
         # step the executor sees and spends one visit per observation.
-        out.insert(0, minted)
+        out.insert(len(attacks), minted)
         return out
     front_refill_ready = bool(
         front and _front_thin(mem, front, target=target, lost=lost)
@@ -635,7 +636,7 @@ def orders(mem) -> list[dict]:
         # budget was spent and the list was never opened).
         _probe_spend(mem, 'roster_probe_due', budgeted=False)
         _remember_probe(mem, due)
-        out.insert(0, due)
+        out.insert(len(attacks), due)
         return out
     if out and not _probe_budget_left(mem):
         return out
@@ -672,7 +673,8 @@ def orders(mem) -> list[dict]:
     if idle:
         mem[PROBE]['idle_step'] = probe['step']
     _remember_probe(mem, probe)
-    out.insert(0, probe)                # the re-read goes first: the tour is priority
+    # Ready attacks go first; the re-read still precedes reinforcement moves.
+    out.insert(len(attacks), probe)
     return out
 
 
@@ -946,9 +948,10 @@ def _roster_probe(mem, routes_by, target, lost):
     When the country's general count exceeds ``in garrison + unknown +
     marching``, somebody is standing in a castle the plan stopped visiting.
     A drained mark is what stops the visit, so the oldest mark gets one
-    re-read order ahead of the regular sorties; the visit either launches
-    whoever is found or re-marks the castle, and the next cycle picks the
-    next-oldest mark, rotating the tour through the castles (docich#3963).
+    re-read order ahead of reinforcement moves (never ahead of a ready
+    attack); the visit either launches whoever is found or re-marks the
+    castle, and the next cycle picks the next-oldest mark, rotating the tour
+    through the castles (docich#3963).
     ``_drained`` already yields to a march that may still be on the road,
     so a castle expecting an arrival is not probed.
     """

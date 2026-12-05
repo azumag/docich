@@ -44,6 +44,12 @@ def decided(mem, name):
     return [rec for rec in mem.get('_records') or [] if rec.get('decision') == name]
 
 
+def probe_in(out, mem):
+    """The minted rear re-read in a plan whose front attack now comes first."""
+    minted = (mem.get(corridor.PROBE) or {}).get('mint_order') or {}
+    return next((order for order in out if order.get('step') == minted.get('step')), None)
+
+
 def test_the_budget_bounds_only_the_preemption():
     """With a real order waiting, the tour may not jump the queue forever."""
     mem = memory([A, B, C], [A, B])          # C still has generals
@@ -51,7 +57,7 @@ def test_the_budget_bounds_only_the_preemption():
     mem['world']['garrison'][C] = ['リーキ', 'ベーグル']
     for _ in range(corridor.PROBE_BUDGET):
         out = orders(mem)
-        assert out and out[0].get('source_probe') is True, 'the tour goes first while budgeted'
+        assert out and probe_in(out, mem) is not None, 'the tour is still planned while budgeted'
     before = len(decided(mem, 'roster_probe'))
     out = orders(mem)
     assert out, 'a real move must still be planned'
@@ -111,7 +117,7 @@ def test_a_general_showing_up_in_a_castle_list_rearms_the_budget():
     mem['corridor_drained'] = {c: {'kind': 'empty', 'tick': 1000, 'month': '23-5'}
                                for c in (A, B)}
     out = orders(mem)
-    assert out and out[0].get('source_probe') is True, 'a found general re-arms the tour'
+    assert out and probe_in(out, mem) is not None, 'a found general re-arms the tour'
 
 
 def test_a_just_read_drained_castle_is_not_reprobed():
@@ -152,7 +158,7 @@ def test_a_new_month_rearms_the_budget():
         orders(mem)
     mem['month'] = '23-6'
     out = orders(mem)
-    assert out and out[0].get('source_probe') is True
+    assert out and probe_in(out, mem) is not None
 
 
 def test_a_wave_with_no_order_still_gets_one_idle_probe():
@@ -215,10 +221,11 @@ def test_a_budgeted_probe_is_minted_once_per_observation():
     mem['world']['garrison'][C] = ['リーキ', 'ベーグル']
     mem['country_general_count'] = {'count': 32, 'scope': [9, '23-5']}
     first = orders(mem)
-    assert first and first[0].get('source_probe') is True
+    probe = probe_in(first, mem)
+    assert probe is not None
     count = mem[corridor.PROBE]['count']
     second = orders(mem)
-    assert second and second[0].get('step') == first[0]['step'], \
+    assert probe_in(second, mem) and probe_in(second, mem).get('step') == probe['step'], \
         'the same observation must see the probe step it minted'
     assert mem[corridor.PROBE]['count'] == count, 'the visit is counted once'
 
@@ -230,12 +237,14 @@ def test_a_pending_probe_is_reused_on_the_next_observation():
     mem['world']['garrison'][C] = ['リーキ', 'ベーグル']
     mem['country_general_count'] = {'count': 32, 'scope': [9, '23-5']}
     first = orders(mem)
+    probe = probe_in(first, mem)
+    assert probe is not None
     plan_orders = _plan_region(mem)['orders']
-    plan_orders[first[0]['step']] = 'pending'
+    plan_orders[probe['step']] = 'pending'
     count = mem[corridor.PROBE]['count']
     mem['tick'] += 1
     later = orders(mem)
-    assert later and later[0].get('step') == first[0]['step']
+    assert probe_in(later, mem) and probe_in(later, mem).get('step') == probe['step']
     assert mem[corridor.PROBE]['count'] == count
 
 
@@ -246,9 +255,11 @@ def test_a_started_probe_is_not_reused():
     mem['world']['garrison'][C] = ['リーキ', 'ベーグル']
     mem['country_general_count'] = {'count': 32, 'scope': [9, '23-5']}
     first = orders(mem)
-    _plan_region(mem)['orders'][first[0]['step']] = 'launched'
+    probe = probe_in(first, mem)
+    assert probe is not None
+    _plan_region(mem)['orders'][probe['step']] = 'launched'
     second = orders(mem)
-    assert second and second[0].get('step') != first[0]['step']
+    assert probe_in(second, mem) and probe_in(second, mem).get('step') != probe['step']
     assert mem[corridor.PROBE]['count'] == 2
 
 
