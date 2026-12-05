@@ -168,7 +168,7 @@ worker（radio/chat/improve_daemon）は起動時に `core/config.sh` の `VAR="
 - unknown drift の無条件上書き。drift は fail-closed とし、原因診断から修復する。
 - secret・token・Authorization header・prompt 本文・生成本文・環境変数の Actions 出力。
 
-production deployment は owner-only control plane（`ops/vm_actions/` + `.github/workflows/vm-operations.yml`）を維持する。soviet_now の開発・merge は soviet_now 側で行い、VM 反映は docich 経路を正本とする。
+production deployment は owner-only control plane（`ops/vm_actions/` + `.github/workflows/vm-operations.yml`）を維持する。ただし protected main への push による固定 production deploy に限り、owner の Devin GitHub App（`devin-ai-integration[bot]`）が merge した commit も owner の push と同じく自動 deploy する（2026-12-05 owner 決定: bot merge で本番反映が止まる事案の解消）。手動の workflow_dispatch operation は従来どおり owner-only で、bot identity では実行できない。soviet_now の開発・merge は soviet_now 側で行い、VM 反映は docich 経路を正本とする。
 
 ## 10. Runtime diagnostics contract
 

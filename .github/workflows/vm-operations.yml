@@ -72,7 +72,11 @@ concurrency:
 
 jobs:
   operate:
-    if: ${{ github.actor_id == 9018513 && github.triggering_actor == 'azumag' && github.ref == 'refs/heads/main' && github.ref_protected == true }}
+    # Owner pushes and owner dispatches deploy/operate as before. Merges by
+    # the owner's Devin GitHub App also auto-deploy on the fixed push path
+    # (owner decision 2026-12-05); authorize.py independently re-checks both
+    # identities and keeps workflow_dispatch owner-only.
+    if: ${{ github.ref == 'refs/heads/main' && github.ref_protected == true && ((github.actor_id == 9018513 && github.triggering_actor == 'azumag') || (github.event_name == 'push' && github.actor_id == 158243242 && github.triggering_actor == 'devin-ai-integration[bot]')) }}
     environment: vm-operations
     runs-on: ubuntu-24.04
     timeout-minutes: 20
