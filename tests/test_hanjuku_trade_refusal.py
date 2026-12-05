@@ -155,12 +155,12 @@ def test_trade_words_without_both_choices_do_not_take_over_recruit_dialogue():
 
 
 @pytest.mark.parametrize('background', [False, True])
-@pytest.mark.parametrize('gold', [49, 59, None])
+@pytest.mark.parametrize('gold', [49, 59, 60, None])
 def test_nontrade_unpaid_recruit_confirmation_still_checks_its_balance(background, gold):
     frame = confirmation(background=background, trade=False, gold=gold)
     actions, state = decide(frame, owned_state('recruit'))
     expected = ([] if gold is None and not background else
-                [policy.pad('b')] if gold in (49, 59) else [policy.pad('a')])
+                [policy.pad('b')] if gold in (49, 59) or (gold is None and background) else [policy.pad('a')])
     assert actions == expected
     assert not _flow(state['policy'])['month_sub'].get('recruit_paid_gold')
     assert not any(row['strategy_variant'] == 'decline_general_trade'
