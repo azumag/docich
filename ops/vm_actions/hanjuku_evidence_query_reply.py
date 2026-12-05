@@ -8,7 +8,51 @@ import re
 import sys
 
 BASE = "https://github.com/azumag/docich"
-
+FIXED_REJECTION_REASONS = {
+    "archive_too_large",
+    "canonical_unverified",
+    "ciphertext_too_large",
+    "crypto_failed",
+    "crypto_unavailable",
+    "duplicate_json_key",
+    "file_too_large",
+    "frame_count_limit",
+    "frame_scan_limit",
+    "installed_source_mismatch",
+    "invalid_command",
+    "invalid_configuration",
+    "invalid_frame",
+    "invalid_identity",
+    "invalid_json",
+    "invalid_recipient",
+    "invalid_record",
+    "invalid_request",
+    "invalid_runtime_id",
+    "invalid_terminal",
+    "json_too_deep",
+    "line_too_large",
+    "nonfinite_json",
+    "not_completed",
+    "operation_rejected",
+    "output_directory_not_private",
+    "production_unverified",
+    "query_budget_exceeded",
+    "query_too_large",
+    "record_count_limit",
+    "record_identity_mismatch",
+    "required_file_missing",
+    "runtime_active",
+    "runtime_scan_limit",
+    "snapshot_budget_exceeded",
+    "source_changed",
+    "switch_busy",
+    "uncalibrated_frame_format",
+    "unexpected_png_chunk",
+    "unexpected_png_filter",
+    "unsafe_file",
+    "unsafe_lock",
+    "untrusted_installation",
+}
 
 def reply(env):
     def checked(key, pattern):
@@ -28,6 +72,9 @@ def reply(env):
     elif runtime != "":
         raise ValueError("invalid_reply_metadata")
     outcome = checked("UPLOAD_OUTCOME", r"success|failure|cancelled|skipped")
+    rejection = env.get("REJECTION_REASON", "")
+    if rejection and rejection not in FIXED_REJECTION_REASONS:
+        raise ValueError("invalid_reply_metadata")
     lines = [f"Hanjuku evidence {mode}: {'success' if outcome == 'success' else 'not available'}",
              f"Request: {BASE}/issues/1339#issuecomment-{comment}",
              f"Run: {BASE}/actions/runs/{run}/attempts/{attempt}",
@@ -40,8 +87,11 @@ def reply(env):
         lines += [f"Artifact ID: `{artifact}` (retention: 1 day)",
                   f"Artifact SHA-256: `{digest}`"]
     else:
-        # Never turn stderr/source data into a public explanation.
+        # Never turn stderr/source data into a public explanation. The reason
+        # is a fixed EvidenceError code selected by the workflow, not stderr.
         lines.append("No result artifact was published. See the run status.")
+        if rejection:
+            lines.append(f"Fixed rejection reason: `{rejection}`")
     return {"body": "\n\n".join(lines)}
 
 

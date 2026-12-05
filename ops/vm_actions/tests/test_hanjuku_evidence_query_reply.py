@@ -34,6 +34,16 @@ class ReplyTests(unittest.TestCase):
             self.assertNotIn("secret", body)
             self.assertNotIn("Artifact ID:", body)
 
+    def test_failure_includes_only_whitelisted_fixed_rejection_reason(self):
+        body = reply.reply(self.env(UPLOAD_OUTCOME="failure", ARTIFACT_ID="", ARTIFACT_DIGEST="",
+                                    REJECTION_REASON="installed_source_mismatch"))["body"]
+        self.assertIn("Fixed rejection reason: `installed_source_mismatch`", body)
+        self.assertNotIn("Artifact ID:", body)
+        for bad in ("secret", "operation rejected", "not-in-the-table"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                reply.reply(self.env(UPLOAD_OUTCOME="failure", ARTIFACT_ID="", ARTIFACT_DIGEST="",
+                                     REJECTION_REASON=bad))
+
     def test_invalid_metadata_is_rejected(self):
         for key, value in (("SOURCE_COMMENT_ID", "1339\n@someone"), ("RUN_ID", "../1"),
                            ("RUN_ATTEMPT", "0"), ("RUN_SHA", "main"), ("QUERY_MODE", "exec"),
@@ -60,6 +70,7 @@ class ReplyTests(unittest.TestCase):
         self.assertIn('github.actor_id == 9018513',workflow)
         self.assertIn('steps.upload.outputs.artifact-id',workflow)
         self.assertIn('steps.upload.outputs.artifact-digest',workflow)
+        self.assertIn('REJECTION_REASON=%s\\n' ,workflow)
         self.assertIn('--input "$work/reply.json" > /dev/null',workflow)
         self.assertLess(workflow.index('uses: actions/upload-artifact@'),workflow.index('Return fixed result metadata'))
         self.assertLess(workflow.index('Return fixed result metadata'),workflow.index('Clear runner staging'))

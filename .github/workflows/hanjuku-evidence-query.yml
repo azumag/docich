@@ -133,6 +133,10 @@ jobs:
               "hanjuku_evidence_query docich production $SHA list" \
               > "$work/output/candidates.json" 2> "$work/transport.stderr"); then
             rm -f "$work/output/candidates.json"
+            reason=operation_rejected
+            fixed="$(sed -n '1s/^Hanjuku evidence operation rejected: \([a-z0-9_][a-z0-9_]*\)$/\1/p' "$work/transport.stderr" | head -n 1)"
+            if [[ "$fixed" =~ ^[a-z0-9_]{1,64}$ ]]; then reason="$fixed"; fi
+            printf 'REJECTION_REASON=%s\n' "$reason" >> "$GITHUB_ENV"
             echo '::error::Hanjuku evidence list rejected or unavailable'
             exit 1
           fi
@@ -198,6 +202,10 @@ jobs:
               "hanjuku_evidence_query docich production $SHA export $RUNTIME_ID" \
               > "$work/output/evidence.zip" 2> "$work/transport.stderr"); then
             rm -f "$work/output/evidence.zip"
+            reason=operation_rejected
+            fixed="$(sed -n '1s/^Hanjuku evidence operation rejected: \([a-z0-9_][a-z0-9_]*\)$/\1/p' "$work/transport.stderr" | head -n 1)"
+            if [[ "$fixed" =~ ^[a-z0-9_]{1,64}$ ]]; then reason="$fixed"; fi
+            printf 'REJECTION_REASON=%s\n' "$reason" >> "$GITHUB_ENV"
             echo '::error::Hanjuku evidence export rejected or unavailable'
             exit 1
           fi

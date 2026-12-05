@@ -280,6 +280,22 @@ class GatewayTests(EvidenceFixture, unittest.TestCase):
 
 
 class EntryWorkflowTests(unittest.TestCase):
+    def test_main_emits_only_fixed_evidence_error_code(self):
+        script = """
+import sys
+sys.path.insert(0, sys.argv[1])
+import hanjuku_evidence_gateway as g
+def fail(*args):
+    raise g.evidence.EvidenceError('installed_source_mismatch')
+g.export = fail
+raise SystemExit(g.main(None, '/not-production'))
+"""
+        result = subprocess.run([sys.executable, "-I", "-c", script, str(HERE)],
+                                input=b"DO_NOT_PRINT_REQUEST", capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stdout, b"")
+        self.assertEqual(result.stderr, b"Hanjuku evidence operation rejected: installed_source_mismatch\n")
+
     def test_main_errors_never_emit_request_or_exception(self):
         script = """
 import sys
@@ -294,7 +310,7 @@ raise SystemExit(g.main(None, '/not-production'))
                                 input=b"DO_NOT_PRINT_REQUEST", capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, b"")
-        self.assertEqual(result.stderr, b"Hanjuku evidence export rejected\n")
+        self.assertEqual(result.stderr, b"Hanjuku evidence operation rejected\n")
 
     @unittest.skipIf(system_openssl_is_libressl(), LIBRESSL_SKIP_REASON)
     def test_main_success_emits_only_returned_ciphertext(self):
