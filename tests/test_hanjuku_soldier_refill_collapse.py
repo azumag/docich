@@ -11,8 +11,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
+from docich import hanjuku_policy as policy
 from docich.hanjuku.flows import month as monthly
 from docich.hanjuku.strategy import economy as e
+from docich.hanjuku_screen import parse
+from test_hanjuku_chart_bot import month_canvas
 
 
 def memory(soldiers, **extra):
@@ -178,3 +181,55 @@ def test_a_zero_plan_is_recomputed_after_the_months_count_is_measured():
     rec = records(mem, 'soldier_refill_replanned')[-1]
     assert rec['observed_metric']['before'] == 0
     assert rec['observed_metric']['after'] == 27
+
+
+def _held_zero_plan(gold, count):
+    """A month whose count was read before the plan, zeroed by the egg hold."""
+    identity = {'game': 'hanjuku-hero', 'generation': 6,
+                'runtime_id': 'release-test', 'lease_id': 'release-test'}
+    mem = {'chapter': 1, 'month': '1-7', '_run_identity': dict(identity),
+           'egg_uses': {'ゼウス': 1, 'どうし': 1},
+           'soldiers_seen': count, 'soldiers_seen_key': '1-7',
+           'soldiers_seen_scope': [dict(identity), 1, '1-7']}
+    screen = parse(month_canvas(gold, on='たまごのかいふく'))
+    state = e._soldier_refill_plan(mem, screen.header, '1-7')
+    assert state['soldiers'] == 0 and state['soldiers_done'] is True
+    assert state['reserve'] == gold
+    assert not state.get('soldier_replan_after_measurement')
+    return mem, state
+
+
+def test_recovery_not_needed_reopens_a_zero_plan_made_with_the_count_known():
+    # g1506 2-10: 23 soldiers, 58G, egg hold -> not needed -> closed unbought.
+    mem, state = _held_zero_plan(58, 23)
+    assert policy.month_step(parse(month_canvas(58, on='たまごのかいふく')), mem) == [policy.pad('a')]
+    screen = parse(month_canvas(58, on='たまごのかいふく'))
+    screen.text += 'おはらいのひつようなたまごはありませんぞ'
+    policy.month_step(screen, mem)
+    assert state['egg'] == 'not_needed' and state['reserve'] == 0
+    policy.month_step(parse(month_canvas(58, on='へいしほじゅう')), mem)
+    assert state['soldiers'] == 27 and state['soldiers_done'] is False
+    assert records(mem, 'soldier_refill_replanned')[-1]['observed_metric']['after'] == 27
+
+
+def test_a_released_hold_replans_once_and_leaves_the_recruit_trim_alone():
+    mem, state = _held_zero_plan(58, 23)
+    e._release_egg_reserve(state)
+    state['egg'] = 'not_needed'
+    head = {'year': 1, 'month': 7, 'gold': 58}
+    e._limit_soldier_refill(mem, state, head)
+    assert state['soldiers'] == 27
+    state['soldiers'] = 8  # the recruit fee trims the plan afterwards
+    e._limit_soldier_refill(mem, state, head)
+    assert state['soldiers'] == 8
+    assert len(records(mem, 'soldier_refill_replanned')) == 1
+
+
+def test_a_release_does_not_reopen_a_finished_or_unrelated_zero():
+    for extra in ({'refill_outcome': 'cancelled'}, {'reserve': 0},
+                  {'variant': 'chart'}, {'soldier_receipt': {'status': 'paid'}}):
+        _, state = _held_zero_plan(58, 23)
+        state.update(extra)
+        e._release_egg_reserve(state)
+        assert state['reserve'] == 0
+        assert not state.get('soldier_replan_after_release'), extra
