@@ -2387,6 +2387,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # A planned summon-preemption must not become a blind A on an unfinished
     # command menu, or be replaced by an old monthly/house transaction.
     battle_flow.note_duel_event(screen, mem)
+    recall_flow.note_battle_interruption(screen, mem)
     # A camp recall already in flight outranks the sortie plan's castle jump
     # on the field map and on the camp menu. The jump's confirm A otherwise
     # consumed the frame and the recall was dropped before its first approach
