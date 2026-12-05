@@ -512,9 +512,8 @@ def orders(mem) -> list[dict]:
             if (not _finish and _repelled_alone(mem, target)
                     and isinstance(_front_names_now, list)
                     and _front_count is not None and 0 < _front_count < _mass):
-                candidate_step = _step(mem, source, target)
                 mass_released = _front_mass_release_valid(mem, source, _front_count,
-                                                          step=candidate_step)
+                                                           step=_step(mem, source, hop, ''))
                 if not mass_released:
                     mass_expired = _front_mass_expired(mem, source, _front_count)
             if (not _finish and _repelled_alone(mem, target)
