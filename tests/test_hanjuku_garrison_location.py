@@ -71,28 +71,37 @@ def orders(mem):
         return corridor.orders(mem)
 
 
+def _probe(out, mem):
+    """The rear probe planned behind any ready front attack."""
+    minted = (mem.get(corridor.PROBE) or {}).get('mint_order') or {}
+    return next((order for order in out if order.get('step') == minted.get('step')), None)
+
+
 def test_unaccounted_generals_probe_the_castle_nearest_the_front():
     # owner 指示 2026-11-29: 第9話の道中では、無関係な後方城のプローブより
     # 前線に近い城の補充・観測を先に回す（PR #5692 の設計変更）。
     # 旧設計は「最古に drained になった城」から巡回を始めていた（A = アルマムーン）。
     mem = memory([A, B, C], {A: 1000, B: 4000})
     out = orders(mem)
-    assert out and out[0]['source'] != A
-    assert out[0]['source'] == B
+    probe = _probe(out, mem)
+    assert probe is not None and probe['source'] != A
+    assert probe['source'] == B
 
 
 def test_the_tour_rotates_as_marks_are_rewritten():
     mem = memory([A, B, C], {A: 4000, B: 1000})
     out = orders(mem)
-    assert out and out[0]['source'] == B
+    probe = _probe(out, mem)
+    assert probe is not None and probe['source'] == B
     # The visit reads B's list (the step settles) and re-marks B at the current
     # tick; the next observation moves on to A. A probe that is still pending
     # is reused instead of budgeting a second visit.
-    _plan_region(mem)['orders'][out[0]['step']] = 'done'
+    _plan_region(mem)['orders'][probe['step']] = 'done'
     mem['tick'] += 1
     corridor.mark_drained(mem, B, 'empty')
     out = orders(mem)
-    assert out and out[0]['source'] == A
+    probe = _probe(out, mem)
+    assert probe is not None and probe['source'] == A
 
 
 def test_no_probe_when_the_count_is_fully_known():
