@@ -248,8 +248,14 @@ def _collapsed_refill_budget(shop, gold):
 
 def _limit_soldier_refill(mem, shop, header, *, payment=False):
     # Never rewrite a dispatched purchase or its pending payment receipt.
-    if (shop.get('soldier_receipt') or shop.get('soldiers_done') is True
-            or _flow(mem).get('month_sub')):
+    if shop.get('soldier_receipt') or _flow(mem).get('month_sub'):
+        return
+    # A zero plan closes with soldiers_done before the month's count is even
+    # measured; that unpaid close is exactly what the replan below reopens.
+    # Every other finished refill (paid, cancelled, limited) stays final.
+    if (shop.get('soldiers_done') is True
+            and not (not payment and shop.get('variant') == 'soldier_refill_only'
+                     and not shop.get('refill_outcome'))):
         return
     target = _soldier_target(mem, shop, header)
     key = (_month_key(header) if isinstance(header, dict)
