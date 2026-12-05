@@ -2847,6 +2847,11 @@ def _requeue_unpaid_month_sub(mem, sub, shop, *, screen_kind, reason):
             # a second time, so close the month 'unverified' — the same
             # terminal the chikujou side uses, which the egg/recruit
             # settlement paths already reconcile against later balances.
+            # Keep the egg payment expectation first: without the receipt
+            # baseline _settle_unverified_egg can never reconcile the close
+            # against a later balance (second review round).
+            if kind == 'egg':
+                _keep_egg_receipt(shop, sub)
             shop[kind] = 'unverified'
             _record(mem, 'month_sub_unverified', month=sub.get('key'),
                     observed_metric={'kind': kind, 'screen': screen_kind,

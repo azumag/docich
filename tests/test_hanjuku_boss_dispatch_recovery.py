@@ -159,6 +159,22 @@ def test_yielded_egg_sub_requeues_the_same_way():
                for r in mem['_records'])
 
 
+def test_yielded_confirm_sent_egg_sub_keeps_the_receipt_baseline():
+    # docich#6242 review round 2: an egg recovery interrupted after its
+    # confirmation must keep gold_before/quoted_cost as the egg_receipt
+    # baseline, or _settle_unverified_egg can never reconcile the close.
+    mem = _yield_mem(shop={'key': '1-6', 'egg': 'opened'},
+                     month_sub={'kind': 'egg', 'key': '1-6', 'presses': 1,
+                                'confirm_sent': True, 'left_menu': True,
+                                'gold_before': 500, 'quoted_cost': 100})
+    screen = Screen([], None, '', kind='month_menu')
+    assert month_flow.month_sub_step(screen, mem, boss_dispatch=True) is None
+    assert mem['shop']['egg'] == 'unverified'
+    receipt = mem['shop'].get('egg_receipt')
+    assert isinstance(receipt, dict) and receipt.get('before') == 500
+    assert receipt.get('cost') == 100
+
+
 def _chikujou_yield_mem(**overrides):
     """A chikujou month_sub mid-transaction while boss dispatch is starved."""
     mem = _yield_mem(shop={'key': '1-6', 'chikujou': 'opened',
