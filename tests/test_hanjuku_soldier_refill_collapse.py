@@ -120,3 +120,15 @@ def test_the_recruit_branch_keeps_the_full_holds_when_not_collapsed():
     state = shop(reserve=100, hero_repair_reserve=50, recruit_reserve=1450)
     budget = monthly._month_soldier_budget(mem, state, header(9999), 9999)
     assert budget == 9999 - 100 - 50 - 1450
+
+
+def test_a_zero_plan_is_recomputed_after_the_months_count_is_measured():
+    mem = memory(23)
+    state = shop(soldiers=0, soldiers_target=0, soldiers_done=True,
+                 variant='soldier_refill_only', reserve=0)
+    e._limit_soldier_refill(mem, state, header(58))
+    assert state['soldiers'] == 27
+    assert state['soldiers_done'] is False
+    rec = records(mem, 'soldier_refill_replanned')[-1]
+    assert rec['observed_metric']['before'] == 0
+    assert rec['observed_metric']['after'] == 27

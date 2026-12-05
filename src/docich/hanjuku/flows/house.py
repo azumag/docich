@@ -1481,7 +1481,7 @@ def _step_once(screen, mem, frame):
         # owner 2026-11-27 (#5702): 出撃の開始から発射確認までの間は、家来一覧や
         # 状態確認の探索より発射確認を優先する（メニューを開くとマップの▲が見えない）。
         launch_step = active_sortie_launch_priority(mem)
-        if launch_step:
+        if launch_step and not monthly:
             _record(mem, 'deferred_sortie',
                     observed_metric={'step': launch_step},
                     reason='出撃の開始から発射確認までのため、家来・状態の探索を見送る')
