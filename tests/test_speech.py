@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import time
 import unittest
 import urllib.parse
 import wave
@@ -656,3 +657,73 @@ class TestEndpointChain(SpeechBase):
         self.assertEqual(rc, 0)
         self.assertIn("disabled", buf.getvalue())
         self.assertTrue(json.loads(state.read_text())["endpoints"]["http://x:1"]["disabled"])
+
+    def test_backoff_delay_huge_failures_is_capped_without_overflow(self):
+        cfg = self._cfg(["http://a"])
+        self.assertEqual(speech.backoff_delay(1025, cfg), 900.0)
+        self.assertEqual(speech.backoff_delay(10**9, cfg), 900.0)
+        mult_one = self._cfg(["http://a"], backoff_mult=1.0)
+        self.assertEqual(speech.backoff_delay(1025, mult_one), 30.0)
+        self.assertEqual(speech.backoff_delay(10**9, mult_one), 30.0)
+        int_mult = self._cfg(["http://a"], backoff_mult=2)
+        self.assertEqual(speech.backoff_delay(10**9, int_mult), 900.0)
+        zero_base = self._cfg(["http://a"], backoff_base_sec=0.0)
+        self.assertEqual(speech.backoff_delay(1025, zero_base), 0.0)
+
+    def test_record_failure_from_1024_writes_capped_finite_backoff(self):
+        cfg = self._cfg(["http://a"])
+        cfg.state_file.parent.mkdir(parents=True, exist_ok=True)
+        before = time.time()
+        cfg.state_file.write_text(json.dumps({
+            "endpoints": {"http://a": {"failures": 1024, "next_retry_at": before - 1}},
+            "events": [],
+        }), encoding="utf-8")
+        self.assertEqual(speech.record_failure(cfg, "http://a", "boom"), 900.0)
+        state = speech.load_endpoint_state(cfg.state_file)
+        ep = state["endpoints"]["http://a"]
+        self.assertEqual(ep["failures"], 1025)
+        self.assertEqual(ep["backoff_sec"], 900.0)
+        self.assertGreater(ep["next_retry_at"], time.time())
+
+    def test_failure_at_1024_still_falls_back_to_second_endpoint(self):
+        cfg = self._cfg(["http://primary:50021", "http://fallback:50021"])
+        cfg.state_file.parent.mkdir(parents=True, exist_ok=True)
+        cfg.state_file.write_text(json.dumps({
+            "endpoints": {"http://primary:50021": {"failures": 1024, "next_retry_at": time.time() - 1}},
+            "events": [],
+        }), encoding="utf-8")
+        get_p, post_p, gets, posts = self._chain_http(down={"http://primary"})
+        out = self.root / "fallback-after-1024.wav"
+        with get_p, post_p:
+            speech.synthesize("こんにちは。", out, cfg)
+        self.assertTrue(out.is_file())
+        self.assertTrue(any(p.startswith("http://fallback") for p in posts))
+        state = speech.load_endpoint_state(cfg.state_file)
+        self.assertEqual(state["endpoints"]["http://primary:50021"]["failures"], 1025)
+        self.assertEqual(state["endpoints"]["http://primary:50021"]["backoff_sec"], 900.0)
+        self.assertEqual(state["active_url"], "http://fallback:50021")
+
+    def test_state_bookkeeping_errors_do_not_stop_fallback_or_success_result(self):
+        cfg = self._cfg(["http://primary:50021", "http://fallback:50021"])
+        get_p, post_p, _, posts = self._chain_http(down={"http://primary"})
+        out = self.root / "state-error-fallback.wav"
+        with get_p, post_p, mock.patch.object(
+            speech, "_update_endpoint_state", side_effect=RuntimeError("state write exploded")
+        ):
+            served = speech.synthesize_chunks(["こんにちは。"], out, cfg)
+        self.assertEqual(served, "http://fallback:50021")
+        self.assertTrue(out.is_file())
+        self.assertTrue(any(p.startswith("http://fallback") for p in posts))
+
+    def test_record_failure_calculation_error_leaves_state_file_unchanged(self):
+        cfg = self._cfg(["http://a"])
+        cfg.state_file.parent.mkdir(parents=True, exist_ok=True)
+        original = json.dumps({
+            "endpoints": {"http://a": {"failures": 3, "next_retry_at": 123.0}},
+            "events": [],
+        })
+        cfg.state_file.write_text(original, encoding="utf-8")
+        with mock.patch.object(speech, "backoff_delay", side_effect=ArithmeticError("boom")):
+            with self.assertRaises(ArithmeticError):
+                speech.record_failure(cfg, "http://a", "failure")
+        self.assertEqual(cfg.state_file.read_text(encoding="utf-8"), original)
