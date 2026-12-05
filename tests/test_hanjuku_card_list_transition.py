@@ -88,7 +88,9 @@ def test_open_unclassified_distinguishes_the_menu_and_list_stages():
     mem = transition_memory()
     cur = mem['battle']
     cur['card_flow']['stage'] = 'menu'
-    for _ in range(p.CARD_MENU_OPEN_RETRIES + 1):
+    # 間隔を置いた開放リトライ設計: 各Bの後に描画待ちを挟むため、
+    # 打ち切りは (RETRIES + 1) * DRAW_WAITS フレームになる（旧: 連続Bで RETRIES + 1）。
+    for _ in range((p.CARD_MENU_OPEN_RETRIES + 1) * p.CARD_MENU_OPEN_DRAW_WAITS):
         p.battle_step(transition_panel(mem), mem)
     record = mem['_records'][-1]
     assert record['decision'] == 'battle_card_open_unclassified'

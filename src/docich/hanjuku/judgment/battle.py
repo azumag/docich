@@ -1201,7 +1201,14 @@ def _card_damage_recheck_resources(mem, cur):
 
 
 CARD_OPEN_ATTEMPTS = 2        # initial chart opening plus one bounded retry
-CARD_MENU_OPEN_RETRIES = 4    # B repeats while the command menu has not opened yet
+CARD_MENU_OPEN_RETRIES = 2    # spaced B retries while the command menu has not opened yet
+# Battle frames to wait after each open B before the next one.  The measured
+# B-to-menu latency is up to ~5 s (#6213), and B toggles the menu: a retry
+# fired while the first open is still drawing cancels the opening menu
+# (g1502 2026-12-05 01:42: the opening card flow pressed B twice in the first
+# two seconds, the menu never appeared, and the lethal battle's rescue window
+# was spent waiting for a confirmation that could never come).
+CARD_MENU_OPEN_DRAW_WAITS = 8
 CARD_LIST_OPEN_WAITS = 4      # battle panels tolerated while the card list draws (#4645)
 CARD_LIST_CURSOR_LIMIT = 10  # same finite list budget as survival selections
 CARD_ANNOUNCE_LIMIT = 6      # shared by chart and survival confirmation waits
