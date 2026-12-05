@@ -20,6 +20,7 @@ import time
 from statistics import fmean, pstdev
 from typing import Mapping, Sequence
 
+from . import backtest_store
 from .ai_text import AiTextError, ai_failure_reason_code, extract_json_object, generate_text
 from .corner_script import build_facts
 from .dashboard import load_snapshot
@@ -395,6 +396,22 @@ def _research_hypotheses(facts: Mapping[str, object]) -> list[dict[str, str]]:
     return result
 
 
+def _eligible_symbols(trading_dir) -> tuple[str, ...]:
+    try:
+        raw = json.loads((Path(trading_dir) / "status.json").read_text(encoding="utf-8")).get("eligible_symbols")
+    except (OSError, ValueError, TypeError):
+        return ()
+    if not isinstance(raw, list):
+        return ()
+    return tuple(sorted({str(item) for item in raw if str(item).strip()}))
+
+
+def _common_backtest_symbols(trading_dir, layout) -> tuple[str, ...]:
+    symbols = _eligible_symbols(trading_dir)
+    dedicated = set(layout.dedicated) if layout is not None and getattr(layout, "ok", False) else set()
+    return tuple(symbol for symbol in symbols if symbol not in dedicated)
+
+
 def build_improve_prompt(facts: Mapping[str, object]) -> str:
     trusted_facts = dict(facts)
     trusted_facts.pop("research", None)
@@ -419,6 +436,8 @@ def build_improve_prompt(facts: Mapping[str, object]) -> str:
         "cost_model.round_trip_cost_bps は往復あたりの推定執行コスト（手数料+スリッページ、約定価格に込み）です。"
         "期待エッジがこのコストを明確に上回らない高回転の取引条件は作らないでください。"
         "closed_sells が大きく realized_pnl_jpy が負の実験は、コスト負けの典型として扱ってください。\n"
+        "バックテスト結果は過去の IS 期間の丸めた要約。OOS の数値は示していない。表示された差は小さな改善を意味しないため、"
+        "同じ条件の微調整ではなく、費用に勝てる明確な仮説を 1 案だけ作ること。\n"
         f"{EDGE_RULES_TEXT}"
         "trade_activity があれば、現行実験の売買の頻度です。exits_per_day は1日あたりの決済数、"
         "entry_signal_bars / bars は直近の5分足のうち現行の買い条件が成立した本数です。"
@@ -676,6 +695,10 @@ def _run_paper_improve(
             "note": "約定価格は費用込み。round_trips.realized_jpy は費用込みの実現損益。",
         }
         try:
+            facts["backtest"] = backtest_store.backtest_facts_payload(target, scope="common", limit=6)
+        except Exception:
+            pass  # optional evidence; never fails the improvement run
+        try:
             from .paper_improve_slots import common_trade_activity
             activity = common_trade_activity(target, active_experiment, slot_layout, now=moment)
             if activity is not None:
@@ -772,6 +795,49 @@ def _run_paper_improve(
         return generation_failure("changed experiment requires a new experiment_id", "validate", 75,
                                   reason_code="candidate-invalid")
 
+    backtest_result = None
+    if experiment is not None:
+        publish("running", "backtest", 82, "候補を過去データで検査中")
+        try:
+            backtest_result = backtest_store.run_candidate_backtest(
+                target,
+                experiment,
+                _common_backtest_symbols(target, slot_layout),
+                scope="common",
+                now=moment,
+            )
+        except Exception:
+            # Persistence/replay failures are fail-open by design in PR4; the
+            # pure engine itself already maps missing data to unavailable.
+            backtest_result = None
+        if backtest_result is not None:
+            reject_reason = backtest_store.backtest_rejection_reason(target, backtest_result)
+            if reject_reason is not None:
+                detail = f"候補をバックテストで不採用: {reject_reason}"
+                if activated_before_generation is not None:
+                    publish("improved", "done", 100, "保存済み候補を開始。次候補はバックテスト不合格です",
+                            changed=True, decision="pending-activated", reason_code=reject_reason)
+                    return {
+                        "status": "improved", "kind": "strategy-experiment", "changed": True,
+                        "activated": True, "activated_from": "pending", "pending_queued": False,
+                        "experiment": activated_before_generation,
+                        "generation_status": "rejected", "generation_reason": detail,
+                        "reason_code": reject_reason,
+                        "backtest": {"decision": backtest_result.decision,
+                                     "reason_code": backtest_result.reason_code},
+                    }
+                publish("rejected", "done", 100, detail, changed=False,
+                        decision="rejected", reason_code=reject_reason)
+                return {
+                    "status": "rejected",
+                    "kind": "strategy-experiment",
+                    "changed": False,
+                    "decision": "rejected",
+                    "reason_code": reject_reason,
+                    "experiment": experiment_to_payload(experiment),
+                    "backtest": {"decision": backtest_result.decision, "reason_code": backtest_result.reason_code},
+                }
+
     publish("running", "save", 90, "検証済み戦略をPAPERへ反映中")
     try:
         if experiment is not None:
@@ -784,6 +850,9 @@ def _run_paper_improve(
                     **({"layout": staging_layout}
                        if staging_layout.dedicated or not staging_layout.ok else {}),
                 )
+            if backtest_result is not None:
+                result = {**result, "backtest": {"decision": backtest_result.decision,
+                                                 "reason_code": backtest_result.reason_code}}
             if activated_before_generation is not None:
                 result = {**result, "status": "improved", "kind": "strategy-experiment",
                           "changed": True, "activated": True, "activated_from": "pending",

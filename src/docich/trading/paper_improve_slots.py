@@ -26,6 +26,7 @@ import tempfile
 import time
 from typing import Callable, Mapping, Sequence
 
+from . import backtest_store
 from .ai_text import AiTextError, ai_failure_reason_code, extract_json_object
 from .experiment_control import (
     experiment_key, experiment_lock, stage_candidate, usable_pending_experiment,
@@ -355,6 +356,11 @@ def build_symbol_facts(trading_dir, targets: Sequence[SlotTarget], *, now: float
         }
         if target.active is not None:
             entry["active_experiment"] = experiment_to_payload(target.active)
+        try:
+            entry["backtest"] = backtest_store.backtest_facts_payload(
+                root, scope="symbol", symbol=target.symbol, limit=6)
+        except Exception:
+            pass  # optional evidence; never fails the improvement run
         signal = entry_signal_bars(closes, rules)
         if signal is not None:
             entry["entry_signal"] = signal
@@ -402,6 +408,8 @@ def build_slot_prompt(symbol_facts: Mapping[str, Mapping], *, common_experiment)
         "- recent_round_trips は直近の決済です（pnl_bps は平均取得原価に対する損益率、hold_minutes は保有時間）。\n"
         "- entry_signal は、直近の5分足 bars 本のうち、現行の買い条件が成立した本数 entry_signal_bars です。\n"
         "- market はその銘柄の直近の値動きの大きさです（5分足の騰落率の標準偏差、最大の下落と上昇、値幅）。\n"
+        "- バックテスト結果は過去の IS 期間の丸めた要約。OOS の数値は示していない。表示された差は小さな改善を意味しないため、"
+        "同じ条件の微調整ではなく、費用に勝てる明確な仮説を 1 案だけ作ること。\n"
         "**決済が少なすぎる戦略は、評価も改善も進みません。** exits_per_day_14d が少ない銘柄、"
         "entry_signal_bars が少ない銘柄では、その銘柄の値動きの大きさ（market）に合わせて"
         "買い条件が成立する回数を増やすことを、損益の改善と並ぶ目的にしてください。"
@@ -661,6 +669,23 @@ def run_slot_improve(
                 candidate = accepted.get(target.symbol)
                 if candidate is None:
                     continue
+                try:
+                    backtest_result = backtest_store.run_candidate_backtest(
+                        root,
+                        candidate,
+                        (target.symbol,),
+                        scope="symbol",
+                        now=clock(),
+                    )
+                except Exception:
+                    # PR4 is record-only/fail-open; an unexpected wiring error
+                    # must not make an otherwise valid candidate impossible to stage.
+                    backtest_result = None
+                if backtest_result is not None:
+                    reject_reason = backtest_store.backtest_rejection_reason(root, backtest_result)
+                    if reject_reason is not None:
+                        results[target.symbol] = reject_reason
+                        continue
                 try:
                     results[target.symbol] = _stage(
                         root, target, candidate, capital_jpy=capital_jpy, now=clock())
