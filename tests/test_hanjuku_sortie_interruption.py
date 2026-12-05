@@ -125,6 +125,24 @@ def test_a_general_listed_in_an_intervening_own_castle_continues_his_order():
     assert p.next_order(mem) == order
 
 
+def test_a_move_listed_in_an_intervening_own_castle_continues_to_its_target():
+    """A staffing move has not completed when the march stops in another own castle."""
+    mem = memory(); mem['tick'] = 5000
+    mem['captured'] = ['アルマムーン', 'ナキューメラ', 'カストーラ']
+    mem['sorties'] = {'A:1:M1': {'general': 'ゼウス', 'target': 'カストーラ', 'status': 'en_route',
+                                 'source': 'アルマムーン', 'tick': mem['tick'] - 10,
+                                 'purpose': 'move'}}
+    order = {'step': 'A:1:M1', 'general': 'ゼウス', 'source': 'アルマムーン', 'target': 'カストーラ',
+             'cards': [], 'after': None, 'note': 't', 'purpose': 'move'}
+    _plan_region(mem)['chart_plan'] = {'request_id': 'x', 'orders': [order]}
+    assert p._continue_transit_sorties(mem, 'ナキューメラ', ['ゼウス']) == ['A:1:M1']
+    sortie = _sorties(mem)['A:1:M1']
+    assert sortie['status'] == 'arrived' and sortie['target'] == 'ナキューメラ'
+    assert sortie['transit_to'] == 'カストーラ'
+    assert _plan_region(mem)['source_override']['A:1:M1'] == 'ナキューメラ'
+    assert _plan_region(mem)['orders']['A:1:M1'] == 'pending'
+
+
 def test_a_stale_general_listed_mid_route_is_a_transit_arrival():
     """Owner 2026-11-02 (g1097): no sortie-age bound — a roster is only read
     when the castle is visited, so a general listed mid-route is a transit

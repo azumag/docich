@@ -4206,7 +4206,10 @@ def _transit_sorties(mem, castle, names):
         source = sortie.get('source')
         if (sortie.get('status') not in ('en_route', 'launched_unconfirmed')
                 or sortie.get('general') not in listed
-                or sortie.get('purpose') in ('house', 'move')
+                # A house dispatch is resolved by its own return flow. A move,
+                # by contrast, still has a specific staffing destination: if the
+                # march stopped in another own castle, continue it from there.
+                or sortie.get('purpose') == 'house'
                 or sortie.get('target') in (None, castle)
                 # The castle he left is not a transit: a sortie still listed at
                 # its own source never departed, and the source verification
