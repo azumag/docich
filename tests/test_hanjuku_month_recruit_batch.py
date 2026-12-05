@@ -82,6 +82,21 @@ def test_batch_stops_when_the_remaining_cash_cannot_cover_another_fee_and_reserv
     assert any(r['decision'] == 'recruit_batch_end' for r in mem['_records'])
 
 
+def test_batch_stops_below_the_owner_minimum_recruit_gold_floor():
+    mem, shop = planned(1200)
+    paid_round(mem, shop, 109, 59)
+    assert shop['recruit_batch']['left'] == 0 and shop['recruit'] == 'done'
+    end = [r for r in mem['_records'] if r['decision'] == 'recruit_batch_end']
+    assert end and end[0]['observed_metric']['gold'] == 59
+    assert not any(r['decision'] == 'recruit_batch_continue' for r in mem['_records'])
+
+
+def test_recruit_cash_floor_is_60g_unless_necessary_reserves_are_higher():
+    assert policy._recruit_cash_floor({'reserve': 0, 'recruit_priority': False}) == 60
+    assert policy._recruit_cash_floor({'reserve': 0, 'hero_repair_reserve': 20,
+                                       'recruit_priority': False}) == 70
+
+
 def test_single_missing_general_does_not_create_a_batch():
     mem = _short_recruit_memory()
     mem['recruit_roster'].update(names=['どうし', 'ゼウス', 'ヴィーナス', 'ヘルメス'],
