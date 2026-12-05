@@ -340,8 +340,18 @@ def test_readable_trade_dialogue_without_choices_still_advances():
     actions, state = decide_trade(canvas.frame(), {'policy': {'chapter': 1}})
     assert actions == [policy.pad('a')]
     assert not state['policy']['trade_guard']['chosen']
-    actions, state = decide_trade(trade_pixels(rows=(), hand=False), state)
+
+
+def test_the_offer_question_without_choices_does_not_advance():
+    from test_hanjuku_chart_bot import Canvas, GREEN
+    canvas = Canvas((0, 0, 0))
+    canvas.rgb[144 * 256 * 3:] = bytes(GREEN) * (256 * 80)
+    canvas.text(24, 183, 'トレードをしようじゃないか')
+    actions, state = decide_trade(canvas.frame(), {'policy': {'chapter': 1}})
     assert actions == [policy.pad('a')]
+    actions, state = decide_trade(trade_pixels(rows=(), hand=False), state)
+    assert actions == []
+    assert 'trade_guard' in state['policy']
 
 
 def test_trade_guard_expiry_keeps_its_observation_boundary():

@@ -258,7 +258,7 @@ def trade_guard_step(screen: Screen, mem, *, phase=None):
     cur = _current(screen)
     if pair is None or cur not in pair or not 0 <= cur[0] - screen.hand[2] <= 8:
         guard['held'] = True
-        if not guard.get('unread_choice_recorded'):
+        if suspect_choice and not guard.get('unread_choice_recorded'):
             guard['unread_choice_recorded'] = True
             _record(mem, 'situation_held', screen=screen.kind,
                     observed_metric={'trade_guard': True, 'text': screen.text[-80:]},
