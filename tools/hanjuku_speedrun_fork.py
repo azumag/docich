@@ -1236,6 +1236,32 @@ SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
     # Speedrun-only gameplay patch: the frozen original corner keeps its card
     # timing, while the copy treats a dying confirmed-egg holder as an urgent
     # egg rescue even when planned cards exist (docich#6212).
+    # Speedrun-only gameplay patch: when the live card list proves the planned
+    # card is absent and no rescue card is visible, keep the already-open menu
+    # session alive for the egg instead of spending a second close/open cycle
+    # while melee continues (docich#6212).
+    'src/docich/hanjuku/flows/battle_menus.py': (
+        ("            cur['card_flow'] = None\n"
+         "            return [pad('b'), pad('b')]\n",
+         "            cur['card_flow'] = None\n"
+         "            if (not any(card in names for card in SURVIVAL_CARDS)\n"
+         "                    and _survival_needed(cur)\n"
+         "                    and _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur)\n"
+         "                    and not _egg_attempt_spent(cur.get('survival') or {}, cur.get('ally_hp'))):\n"
+         "                rescue = _survival_state(mem, cur)\n"
+         "                rescue['listed_cards'] = list(names)\n"
+         "                rescue['cards_checked'] = int(rescue.get('cards_checked') or 0) + 1\n"
+         "                rescue['cards_exhausted'] = True\n"
+         "                _record(mem, 'battle_card_missing_egg_rescue', **_battle_labels(cur),\n"
+         "                        card=flow['card'],\n"
+         "                        observed_metric={'listed_cards': names,\n"
+         "                                         'ally_hp': cur.get('ally_hp'),\n"
+         "                                         'enemy_hp': cur.get('enemy_hp')},\n"
+         "                        resulting_event='egg_rescue_not_yet_selected',\n"
+         "                        reason='空の実切り札一覧を確認したため、メニューを閉じず親メニューで卵の救済へ進む')\n"
+         "                return [pad('b')]\n"
+         "            return [pad('b'), pad('b')]\n", 1),
+    ),
     'src/docich/hanjuku/judgment/battle.py': (
         ("            and (_critical_survival_needed(cur) or not cur.get('planned_cards'))\n",
          "            and (_critical_survival_needed(cur) or _dying_with_egg(mem, cur)\n"
@@ -1356,6 +1382,7 @@ SOURCE_PATCH_GUARDS = {
 #: fixture repository is allowed to lack them (it has no writer to hook), but
 #: the checkout that owns this tool must never ship a copy without it.
 REQUIRED_SOURCE_PATCH_MARKERS = {
+    'src/docich/hanjuku_speedrun/hanjuku/flows/battle_menus.py': 'battle_card_missing_egg_rescue',
     'src/docich/hanjuku_speedrun/hanjuku/judgment/battle.py': '_critical_survival_needed(cur) or _dying_with_egg(mem, cur)',
     'src/docich/hanjuku_speedrun/hanjuku_run.py': 'before_rotate',
     'src/docich/hanjuku_speedrun/hanjuku_resume.py': '_runtime_game(runtime) not in',
