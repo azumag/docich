@@ -21,6 +21,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -35,8 +36,9 @@ AUDIT_DIR_REL = Path("tmp") / "state" / "soren_deadline_audit"
 DEFAULT_SOREN_ROOT = Path("/home/ubuntu/soren")
 
 MAX_LOG_BYTES = 8 * 1024 * 1024
-MAX_STATE_BYTES = 128 * 1024
-MAX_SEEN_EVENTS = 500
+MAX_STATE_BYTES = 384 * 1024
+MAX_SEEN_EVENTS = 2048
+MAX_SPAWN_PER_SCAN = 1
 MAX_PIECES = 80
 MAX_TEXT = 160
 
@@ -517,6 +519,23 @@ def record_confirmed(audit_dir: Path, confirmed: dict[str, Any], *, spawn: bool 
     return {"status": "reported" if filed else "recorded", "incident": record}
 
 
+_INCIDENT_ID_RE = re.compile(rb'"incident_id":"([A-Za-z0-9_.-]{1,128})"')
+
+
+def recorded_incident_ids(audit_dir: Path) -> set[str]:
+    ids = set()
+    for name in (f'{month_audit.LOG_NAME}.jsonl', f'{month_audit.LOG_NAME}.previous.jsonl'):
+        path = Path(audit_dir) / name
+        try:
+            if path.is_symlink() or not path.is_file():
+                continue
+            ids.update(match.group(1).decode('ascii')
+                       for match in _INCIDENT_ID_RE.finditer(path.read_bytes()))
+        except (OSError, UnicodeDecodeError):
+            continue
+    return ids
+
+
 def _initial_state() -> dict[str, Any]:
     return {"schema": SCHEMA, "seen": []}
 
@@ -627,6 +646,8 @@ def scan_log(log_path: Path, audit_dir: Path, *, state_path: Path | None = None,
             save_state(state_path, state)
         return result
     result["lines"] = len(lines)
+    spawn_budget = MAX_SPAWN_PER_SCAN if spawn else 0
+    recorded_ids = recorded_incident_ids(audit_dir) if not dry_run else set()
     for line in lines:
         if not line.strip():
             continue
@@ -649,8 +670,13 @@ def scan_log(log_path: Path, audit_dir: Path, *, state_path: Path | None = None,
                 _remember(state, event_id, incident_id=None, status="ignored", now=now)
             seen_ids.add(event_id)
             continue
-        result["confirmed"] += 1
         incident_id = f"soren-deadline-{event_id}"
+        if not dry_run and incident_id in recorded_ids:
+            result["duplicates"] += 1
+            _remember(state, event_id, incident_id=incident_id, status="confirmed", now=now)
+            seen_ids.add(event_id)
+            continue
+        result["confirmed"] += 1
         if dry_run:
             record = build_incident(confirmed, audit_dir, now=now)
             result["incidents"].append({
@@ -661,7 +687,7 @@ def scan_log(log_path: Path, audit_dir: Path, *, state_path: Path | None = None,
             })
         else:
             try:
-                recorded = record_confirmed(audit_dir, confirmed, spawn=spawn, now=now)
+                recorded = record_confirmed(audit_dir, confirmed, spawn=spawn_budget > 0, now=now)
             except Exception as exc:
                 # This scanner is operational evidence collection, not a game
                 # dependency. A filesystem/audit-pipeline failure is counted
@@ -673,8 +699,10 @@ def scan_log(log_path: Path, audit_dir: Path, *, state_path: Path | None = None,
                 continue
             record = recorded["incident"]
             result["recorded"] += 1
+            recorded_ids.add(str(record.get("incident_id") or incident_id))
             if recorded.get("status") == "reported":
                 result["reported"] += 1
+                spawn_budget = max(0, spawn_budget - 1)
             result["incidents"].append({
                 "incident_id": record.get("incident_id"),
                 "verification": confirmed["verification"],
