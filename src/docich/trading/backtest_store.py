@@ -272,8 +272,10 @@ def consecutive_unavailable_warning(
         else:
             successful.add(day)
     # A real judgment on a day breaks the consecutive-unavailable meaning of
-    # that day even when another candidate was unavailable later the same day.
-    bad -= successful
+    # that day and clears any older consecutive-unavailable streak.
+    if successful:
+        latest_ok = max(successful)
+        bad = {day for day in bad if day > latest_ok}
     ordered = sorted(bad, reverse=True)
     if len(ordered) < 2 or ordered[0] - ordered[1] != timedelta(days=1):
         return None
