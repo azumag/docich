@@ -72,7 +72,7 @@ def _rows(db_path: Path) -> list[tuple[str, str, str, Decimal, Decimal, float, o
         raw = conn.execute(
             f"""SELECT fill_id, symbol, side, amount, price, filled_at,
                       {"cost_context" if "cost_context" in columns else "NULL"}
-                 FROM paper_fills ORDER BY filled_at, fill_id"""
+                 FROM paper_fills ORDER BY filled_at, rowid"""
         ).fetchall()
     except _PerformanceLedgerError:
         raise
