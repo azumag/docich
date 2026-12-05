@@ -2734,6 +2734,31 @@ def _chikujou_snapshot(after, before, record, records):
     }
 
 
+def _month_confirm_is_exit(record, after, records):
+    """docich#6242: a bare ``month_confirm`` is any month-menu yes/no.
+
+    The same うむッ!/いかんッ! prompt gates the merchant entry and in-flight
+    sub payments, and a dispatch yield can drop the sub tracker on that very
+    frame — ch9 30-6 filed ``chikujou_available_at_end`` on a recruit fee
+    confirm while the month kept running. Only an armed-exit confirmation
+    (``observed_metric.exit_armed``) or a same-month ``month_done`` in the
+    evidence may close the month for the build audit.
+    """
+    metric = record.get('observed_metric')
+    metric = metric if isinstance(metric, dict) else {}
+    if metric.get('exit_armed') is True:
+        return True
+    month = record.get('month')
+    if not isinstance(month, str):
+        mem = after.get('policy') if isinstance(after, dict) else None
+        month = mem.get('month') if isinstance(mem, dict) else None
+    for row in records or ():
+        if (isinstance(row, dict) and row.get('decision') == 'month_done'
+                and row.get('month') in (None, month)):
+            return True
+    return False
+
+
 def _chikujou_event(record, after, before, records):
     if not isinstance(record, dict):
         return None
@@ -2742,6 +2767,8 @@ def _chikujou_event(record, after, before, records):
         return None
     if decision not in ('month_done', 'month_confirm', 'chikujou_declined',
                          'chikujou_leftover'):
+        return None
+    if decision == 'month_confirm' and not _month_confirm_is_exit(record, after, records):
         return None
     snapshot = _chikujou_snapshot(after, before, record, records)
     if not snapshot or not snapshot.get('buildable'):
