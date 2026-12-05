@@ -1124,7 +1124,7 @@ def _front_mass_release_valid(mem, castle, count=None) -> bool:
     step = row.get('step')
     plan = _plan_region(mem)
     status = (plan.get('orders') or {}).get(step)
-    if plan.get('active') == step or status in (None, 'pending', 'launched_unconfirmed'):
+    if plan.get('active') == step and status in (None, 'pending', 'launched_unconfirmed'):
         return True
     releases.pop(castle, None)
     return False
