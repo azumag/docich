@@ -2595,7 +2595,9 @@ def _finish_month_sub(screen, mem, shop) -> bool:
             and (shop.get('egg_priority') or shop.get('egg_before_recruit'))):
         # The next clamp uses the actual balance after recovery. Its old
         # estimate is already paid and must not be reserved a second time.
-        _release_egg_reserve(shop)
+        # No replan arming here: a paid recovery can be one general's, and
+        # 'done' never re-holds another depleted egg's money from troops.
+        shop['reserve'] = 0
     if (shop and type(gold) is int and not shop.get('soldiers_done')
             and (_house_repair_reserve(shop) or (paid and sub['kind'] == 'recruit'))):
         # g508: a confirmed 50G fee plus a further 12G deduction left 94G;
