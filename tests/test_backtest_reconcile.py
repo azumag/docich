@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
 import sqlite3
 import sys
+from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
+from docich.trading import backtest_reconcile  # noqa: E402
+from docich.trading.backtest import BacktestTrade, summarize_trades  # noqa: E402
 from docich.trading.backtest_reconcile import main  # noqa: E402
 from docich.trading.ledger import PaperLedger  # noqa: E402
 from docich.trading.ohlcv_store import BAR_MS, OhlcvStore, day_start_ms  # noqa: E402
@@ -239,6 +243,137 @@ def test_reconcile_report_gate_summary_and_inputs_are_not_modified(tmp_path, cap
         "missing_symbol_days": 0,
         "complete_ratio": 1.0,
     }
+
+
+D = Decimal
+
+
+def _fill(side: str, strategy_id: str, amount: str, price: str, at: float):
+    return backtest_reconcile.PaperFillRow(
+        SYMBOL, side, strategy_id, D(amount), D(price), at, None
+    )
+
+
+def test_paper_net_mean_bps_is_per_exit_simple_mean_not_amount_weighted():
+    # Two exits with very different notionals: the simple per-exit mean must
+    # match summarize_trades, while the amount-weighted view stays separate.
+    fills = (
+        _fill("buy", f"lab:{EXPERIMENT_ID}:entry", "1", "100", 110.0),
+        _fill("buy", f"lab:{EXPERIMENT_ID}:entry", "99", "100", 111.0),
+        _fill("sell", f"lab-exit:{EXPERIMENT_ID}:exit", "1", "200", 120.0),
+        _fill("sell", f"lab-exit:{EXPERIMENT_ID}:exit", "99", "100", 121.0),
+    )
+    paper = backtest_reconcile.PaperState("ok", None, fills, ())
+    metrics = backtest_reconcile._paper_actual_metrics(
+        paper, EXPERIMENT_ID, [SYMBOL], start=100.0, end=200.0
+    )
+    # net bps per exit: +10000 and 0 -> simple mean 5000; weighted -> 100.
+    assert metrics["net_mean_bps"] == 5000
+    assert metrics["weighted_net_mean_bps"] == 100
+    assert metrics["carryover_only_exit_count"] == 0
+
+
+def test_paper_metrics_attribute_only_self_bought_inventory():
+    # 100 units carried over from another experiment at 10 plus 1 self buy at
+    # 100; the exit sells everything at 100.  Only the self unit's P&L (zero)
+    # belongs to this experiment.
+    fills = (
+        _fill("buy", "other:strategy", "100", "10", 105.0),
+        _fill("buy", f"lab:{EXPERIMENT_ID}:entry", "1", "100", 110.0),
+        _fill("sell", f"lab-exit:{EXPERIMENT_ID}:exit", "101", "100", 120.0),
+    )
+    paper = backtest_reconcile.PaperState("ok", None, fills, ())
+    metrics = backtest_reconcile._paper_actual_metrics(
+        paper, EXPERIMENT_ID, [SYMBOL], start=100.0, end=200.0
+    )
+    assert metrics["realized_pnl_jpy"] == 0
+    assert metrics["carryover_pnl_jpy"] > 0
+    assert metrics["net_mean_bps"] == 0
+    assert metrics["carryover_only_exit_count"] == 0
+
+
+def test_paper_metrics_exclude_carryover_only_exit_from_net_mean():
+    # The experiment exits inventory it never bought itself: the sale is real
+    # but its return belongs to the acquiring experiment.
+    fills = (
+        _fill("buy", "other:strategy", "10", "50", 105.0),
+        _fill("sell", f"lab-exit:{EXPERIMENT_ID}:exit", "10", "60", 120.0),
+    )
+    paper = backtest_reconcile.PaperState("ok", None, fills, ())
+    metrics = backtest_reconcile._paper_actual_metrics(
+        paper, EXPERIMENT_ID, [SYMBOL], start=100.0, end=200.0
+    )
+    assert metrics["exit_fill_count"] == 1
+    assert metrics["carryover_only_exit_count"] == 1
+    assert metrics["net_mean_bps"] is None
+    assert metrics["carryover_pnl_jpy"] == 100
+
+
+def _reconcile_trade(forced_close: bool) -> BacktestTrade:
+    return BacktestTrade(
+        symbol=SYMBOL,
+        cost_model="v4",
+        entry_rule_id="entry",
+        exit_rule_id="forced_close" if forced_close else "exit",
+        entry_at=100.0,
+        exit_at=200.0,
+        entry_reference_price=D("100"),
+        exit_reference_price=D("101"),
+        entry_price=D("100"),
+        exit_price=D("101"),
+        gross_bps=D("100"),
+        cost_bps=D("1"),
+        net_bps=D("99"),
+        forced_close=forced_close,
+        settle_date="2026-02-16",
+    )
+
+
+def test_comparison_payload_excludes_forced_close_from_exit_matching():
+    trades = (_reconcile_trade(False), _reconcile_trade(True))
+    stats = summarize_trades(trades)
+    replay = {"trades": trades, "stats": stats}
+    actual = {
+        "entry_events": [], "exit_events": [],
+        "round_trip_count": 0, "entry_fill_count": 0, "exit_fill_count": 0,
+        "fill_count": 0, "settled_days": 0, "forced_close_count": 0,
+        "resting_orders_by_status": {}, "net_mean_bps": None,
+    }
+    payload = backtest_reconcile._comparison_payload(replay, actual)
+    assert payload["backtest"]["trade_count"] == 2
+    assert payload["backtest"]["regular_trade_count"] == 1
+    assert payload["backtest"]["forced_close_count"] == 1
+    assert payload["diff"]["regular_exit_fill_count"] == 1
+    assert payload["timing"]["exit_time_mismatch_count"] == 1
+    assert payload["timing"]["forced_close_excluded_from_exit_match"] == 1
+
+
+def test_experiment_status_counts_unavailable_timeout_and_coverage_independently():
+    ohlcv = SimpleNamespace(available=True)
+    full_coverage = {"expected_symbol_days": 3, "complete_symbol_days": 3}
+    empty_coverage = {"expected_symbol_days": 3, "complete_symbol_days": 0}
+
+    # unavailable gate + replay timeout must both be counted.
+    status, deltas, coverage_zero = backtest_reconcile._experiment_status(
+        SimpleNamespace(decision="unavailable"), {"timed_out": True}, ohlcv, full_coverage
+    )
+    assert status == "partial"
+    assert deltas == {"partial": 1, "backtest_unavailable": 1, "backtest_timeout": 1, "ok": 0}
+    assert coverage_zero is False
+
+    # A clean gate is still partial when the active period has zero coverage.
+    status, deltas, coverage_zero = backtest_reconcile._experiment_status(
+        SimpleNamespace(decision="accepted"), {"timed_out": False}, ohlcv, empty_coverage
+    )
+    assert status == "partial"
+    assert deltas["ok"] == 0 and deltas["partial"] == 1
+    assert coverage_zero is True
+
+    # All conditions clear -> ok.
+    status, deltas, coverage_zero = backtest_reconcile._experiment_status(
+        SimpleNamespace(decision="accepted"), {"timed_out": False}, ohlcv, full_coverage
+    )
+    assert status == "ok" and deltas["ok"] == 1 and coverage_zero is False
 
 
 def test_spec_unavailable_is_recorded_and_other_experiments_continue(tmp_path, capsys):

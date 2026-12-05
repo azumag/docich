@@ -40,6 +40,7 @@ FALLBACK_SPREAD_BPS = D("20")
 MIN_PROXY_SPREAD_BPS = D("2")
 MIN_COMPLETE_DAYS = 44
 OOS_DAYS = 14
+MIN_IS_DAYS = MIN_COMPLETE_DAYS - OOS_DAYS
 MAX_IS_LOOKBACK_DAYS = 74
 COMMON_MIN_TRADES = 30
 COMMON_MIN_SETTLED_DAYS = 10
@@ -447,6 +448,13 @@ def replay_frame(symbol: str, bars: Sequence[NormalizedBar], end_index: int) -> 
     """Build exactly the 25-bar past-only frame visible at one bar close."""
     start = max(0, end_index - HISTORY_LIMIT + 1)
     window = bars[start:end_index + 1]
+    # ``load_complete_symbol_bars`` concatenates only complete UTC days, so a
+    # missing day leaves a multi-day hole between neighbouring bars.  A frame
+    # that spans such a hole would feed lookback indicators production-impossible
+    # inputs, so the window must be one unbroken run of 5-minute bars.
+    for previous, current in zip(window, window[1:]):
+        if current.ts_ms - previous.ts_ms != BAR_MS:
+            raise MarketFrameError(f"{symbol} history contains a non-contiguous gap")
     rows = [bar.ohlcv_row() for bar in window]
     # OHLCV timestamps are bucket starts.  The decision is made when the bar
     # closes, so inject that close time as ``now``; this keeps frame freshness
@@ -470,20 +478,13 @@ def _prepare_symbol(symbol: str, rows: Iterable[object]) -> _PreparedSymbol | No
         return None
     last_day = complete_dates[-1]
     end_ms = _next_day_ms(day_start_ms(last_day))
-    end_dt = datetime.fromtimestamp(end_ms / 1000, tz=timezone.utc)
     oos_start_ms = end_ms - OOS_DAYS * 86400 * 1000
     is_start_ms = end_ms - MAX_IS_LOOKBACK_DAYS * 86400 * 1000
     is_end_ms = oos_start_ms
-    oos_start_date = datetime.fromtimestamp(oos_start_ms / 1000, tz=timezone.utc).date().isoformat()
-    is_start_date = datetime.fromtimestamp(is_start_ms / 1000, tz=timezone.utc).date().isoformat()
-    is_end_date = (datetime.fromtimestamp(is_end_ms / 1000, tz=timezone.utc).date()).isoformat()
-    end_date = end_dt.date().isoformat()
     relevant_days = len({
         bar.utc_date for bar in bars
         if is_start_ms <= bar.ts_ms < end_ms
     })
-    if relevant_days < MIN_COMPLETE_DAYS:
-        return None
     is_days = len({
         bar.utc_date for bar in bars
         if is_start_ms <= bar.ts_ms < is_end_ms
@@ -492,11 +493,19 @@ def _prepare_symbol(symbol: str, rows: Iterable[object]) -> _PreparedSymbol | No
         bar.utc_date for bar in bars
         if oos_start_ms <= bar.ts_ms < end_ms
     })
+    # The design requires a full 14-day OOS horizon plus at least 30 complete
+    # IS days (44 complete days in total).  A symbol whose recent days are
+    # missing must be unavailable rather than rejected by G6, otherwise a
+    # single surviving OOS day would masquerade as an insufficient sample.
+    if relevant_days < MIN_COMPLETE_DAYS or is_days < MIN_IS_DAYS or oos_days < OOS_DAYS:
+        return None
+    # ``make_replay_window`` labels ``end_ms`` (exclusive) by the last included
+    # day, keeping is_range/oos_range consistent with every other replay caller.
     return _PreparedSymbol(
         symbol=str(symbol),
         bars=bars,
-        is_window=_Window(is_start_ms, is_end_ms, is_start_date, is_end_date),
-        oos_window=_Window(oos_start_ms, end_ms, oos_start_date, end_date),
+        is_window=make_replay_window(is_start_ms, is_end_ms),
+        oos_window=make_replay_window(oos_start_ms, end_ms),
         is_days=is_days,
         oos_days=oos_days,
     )
@@ -1044,7 +1053,8 @@ def run_backtest(
         oos_reason = "oos_insufficient"
     elif not gates[-1].passed:
         oos_reason = "backtest_reject:G6"
-    first = prepared[symbols[0]]
+    # Each symbol derives T from its own last complete day, so the reported
+    # ranges span the union of every symbol's replayed IS/OOS windows.
     return BacktestResult(
         experiment_id=spec.experiment_id,
         scope=normalized_scope,
@@ -1063,8 +1073,14 @@ def run_backtest(
         profit_concentration=profit_concentration(is_stats.symbol_net_bps),
         is_days=max(item.is_days for item in prepared.values()),
         oos_days=max(item.oos_days for item in prepared.values()),
-        is_range=(first.is_window.start_date, first.is_window.end_date),
-        oos_range=(first.oos_window.start_date, first.oos_window.end_date),
+        is_range=(
+            min(item.is_window.start_date for item in prepared.values()),
+            max(item.is_window.end_date for item in prepared.values()),
+        ),
+        oos_range=(
+            min(item.oos_window.start_date for item in prepared.values()),
+            max(item.oos_window.end_date for item in prepared.values()),
+        ),
         spread_bps=spreads,
         spread_sources=sources,
         gates=gates,

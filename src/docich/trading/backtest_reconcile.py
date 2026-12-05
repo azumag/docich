@@ -110,7 +110,14 @@ class OhlcvReadOnly:
             self.reason_code = "ohlcv_missing"
             return
         try:
-            self._conn = sqlite3.connect(self.path.resolve().as_uri() + "?mode=ro", uri=True)
+            resolved = self.path.resolve()
+            # The store runs in WAL mode.  A checkpointed store has no -wal
+            # sidecar, so immutable=1 lets SQLite read the main file without
+            # creating -shm/-wal in the input directory.  When a -wal exists
+            # (live writer or a crashed writer with un-checkpointed frames)
+            # fall back to mode=ro so WAL content is still read correctly.
+            suffix = "?mode=ro&immutable=1" if not resolved.with_name(resolved.name + "-wal").exists() else "?mode=ro"
+            self._conn = sqlite3.connect(resolved.as_uri() + suffix, uri=True)
             tables = {
                 str(row[0])
                 for row in self._conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
@@ -663,10 +670,13 @@ def _paper_actual_metrics(
     lots: dict[str, _Lot] = {}
     entry_events: list[dict[str, object]] = []
     exit_events: list[dict[str, object]] = []
+    exit_net_values: list[Decimal] = []
     ignored_unpaired = 0
     closed_sells = 0
+    carryover_only_exits = 0
     realized_pnl = D("0")
-    cost_basis_total = D("0")
+    carryover_pnl = D("0")
+    own_cost_basis_total = D("0")
     exit_rule_counts: dict[str, int] = {}
 
     for row in paper.fills:
@@ -698,25 +708,42 @@ def _paper_actual_metrics(
         sold = min(row.amount, lot.held)
         average = lot.cost / lot.held
         pnl = sold * (row.price - average)
-        if lot.self_amount == lot.held:
-            own_amount, own_cost = sold, average * sold
-        elif sold == lot.held:
-            own_amount, own_cost = lot.self_amount, lot.self_cost
+        # ``self_amount``/``self_cost`` isolate the portion of inventory this
+        # experiment bought itself.  Sells deplete the lot pro-rata, so the
+        # own share of a sale is the same fraction of ``self_amount``.
+        if lot.self_amount > 0:
+            if lot.self_amount == lot.held:
+                own_amount, own_cost = sold, lot.self_cost * (sold / lot.self_amount)
+            elif sold == lot.held:
+                own_amount, own_cost = lot.self_amount, lot.self_cost
+            else:
+                own_amount = sold * lot.self_amount / lot.held
+                own_cost = sold * lot.self_cost / lot.held
         else:
-            own_amount = sold * lot.self_amount / lot.held
-            own_cost = sold * lot.self_cost / lot.held
+            own_amount, own_cost = D("0"), D("0")
+        own_pnl = own_amount * row.price - own_cost
 
         if is_exit:
             closed_sells += 1
-            realized_pnl += pnl
-            cost_basis_total += sold * average
+            realized_pnl += own_pnl
+            carryover_pnl += pnl - own_pnl
+            own_cost_basis_total += own_cost
+            if own_amount > 0:
+                own_average = own_cost / own_amount
+                net_bps: Decimal | None = (row.price / own_average - D("1")) * BPS
+                exit_net_values.append(net_bps)
+            else:
+                # The exit sold only carried-over inventory; its return belongs
+                # to whichever experiment acquired it, not to this one.
+                net_bps = None
+                carryover_only_exits += 1
             rule_id = row.strategy_id[len(exit_prefix):]
             exit_rule_counts[rule_id] = exit_rule_counts.get(rule_id, 0) + 1
             exit_events.append({
                 "symbol": row.symbol,
                 "at": row.filled_at,
                 "rule_id": rule_id,
-                "net_bps": (row.price / average - D("1")) * BPS,
+                "net_bps": _decimal_or_none(net_bps),
             })
 
         if sold == lot.held:
@@ -747,7 +774,11 @@ def _paper_actual_metrics(
         datetime.fromtimestamp(float(event["at"]), tz=timezone.utc).date().isoformat()
         for event in exit_events
     })
-    mean_bps = None if cost_basis_total <= 0 else realized_pnl / cost_basis_total * BPS
+    # ``net_mean_bps`` deliberately mirrors ``summarize_trades``: a plain
+    # per-exit arithmetic mean so the diff against the backtest is like-for-like.
+    # ``weighted_net_mean_bps`` keeps the amount-weighted view for reference.
+    mean_bps = None if not exit_net_values else sum(exit_net_values, D("0")) / D(len(exit_net_values))
+    weighted_bps = None if own_cost_basis_total <= 0 else realized_pnl / own_cost_basis_total * BPS
     return {
         "fill_count": len(entry_events) + len(exit_events),
         "entry_fill_count": len(entry_events),
@@ -756,7 +787,10 @@ def _paper_actual_metrics(
         "settled_days": len(settle_days),
         "forced_close_count": 0,
         "realized_pnl_jpy": _decimal_or_none(realized_pnl),
+        "carryover_pnl_jpy": _decimal_or_none(carryover_pnl),
+        "carryover_only_exit_count": carryover_only_exits,
         "net_mean_bps": _decimal_or_none(mean_bps),
+        "weighted_net_mean_bps": _decimal_or_none(weighted_bps),
         "ignored_unpaired_exit_count": ignored_unpaired,
         "exit_rule_counts": dict(sorted(exit_rule_counts.items())),
         "resting_order_count": resting_total,
@@ -812,10 +846,15 @@ def _comparison_payload(
 ) -> dict[str, object]:
     trades: tuple[BacktestTrade, ...] = replay["trades"]  # type: ignore[assignment]
     stats = replay["stats"]
+    # PAPER has no period-end forced close, so exit-side comparisons use only
+    # regular exits; forced closes stay visible in the overall counts.
+    regular_trades = tuple(trade for trade in trades if not trade.forced_close)
     backtest_payload = {
         "trade_count": len(trades),
+        "regular_trade_count": len(regular_trades),
         "entry_fill_count": len(trades),
         "exit_fill_count": len(trades),
+        "regular_exit_fill_count": len(regular_trades),
         "fill_count": len(trades) * 2,
         "settled_days": stats.settled_days,
         "forced_close_count": stats.forced_close,
@@ -831,7 +870,7 @@ def _comparison_payload(
     ]
     expected_exits = [
         {"symbol": trade.symbol, "at": trade.exit_at, "rule_id": trade.exit_rule_id}
-        for trade in trades
+        for trade in regular_trades
     ]
     entry_time_matches, entry_rule_matches = _match_events(expected_entries, actual.get("entry_events", ()))
     exit_time_matches, exit_rule_matches = _match_events(expected_exits, actual.get("exit_events", ()))
@@ -849,6 +888,7 @@ def _comparison_payload(
             "trade_count": len(trades) - int(actual.get("round_trip_count") or 0),
             "entry_fill_count": len(trades) - int(actual.get("entry_fill_count") or 0),
             "exit_fill_count": len(trades) - int(actual.get("exit_fill_count") or 0),
+            "regular_exit_fill_count": len(regular_trades) - int(actual.get("exit_fill_count") or 0),
             "fill_count": len(trades) * 2 - int(actual.get("fill_count") or 0),
             "settled_days": stats.settled_days - int(actual.get("settled_days") or 0),
             "forced_close_count": stats.forced_close - int(actual.get("forced_close_count") or 0),
@@ -869,8 +909,9 @@ def _comparison_payload(
             "entry_time_mismatch_count": len(trades) - entry_time_matches,
             "entry_rule_match_count": entry_rule_matches,
             "exit_time_match_count": exit_time_matches,
-            "exit_time_mismatch_count": len(trades) - exit_time_matches,
+            "exit_time_mismatch_count": len(regular_trades) - exit_time_matches,
             "exit_reason_match_count": exit_rule_matches,
+            "forced_close_excluded_from_exit_match": stats.forced_close,
         },
     }
 
@@ -924,6 +965,37 @@ def _coverage_payload(
         "missing_symbol_days": missing,
         "complete_ratio": _rate(ratio),
     }
+
+
+def _experiment_status(
+    gate_result: BacktestResult,
+    replay: Mapping[str, object],
+    ohlcv: OhlcvReadOnly,
+    coverage: Mapping[str, object],
+) -> tuple[str, dict[str, int], bool]:
+    """Classify one reconciled experiment and return its status-count deltas.
+
+    The unavailable/timeout/coverage conditions are independent: an
+    ``unavailable`` gate decision must not mask a replay timeout, and a gate
+    that ran cleanly still cannot be ``ok`` when the active period has no
+    complete OHLCV coverage at all.
+    """
+    unavailable = gate_result.decision == "unavailable" or not ohlcv.available
+    timed_out = gate_result.decision == "timeout" or bool(replay.get("timed_out"))
+    expected = int(coverage.get("expected_symbol_days") or 0)
+    complete = int(coverage.get("complete_symbol_days") or 0)
+    coverage_zero = expected > 0 and complete == 0
+    deltas = {"partial": 0, "backtest_unavailable": 0, "backtest_timeout": 0, "ok": 0}
+    if unavailable or timed_out or coverage_zero:
+        deltas["partial"] = 1
+    else:
+        deltas["ok"] = 1
+    if unavailable:
+        deltas["backtest_unavailable"] = 1
+    if timed_out:
+        deltas["backtest_timeout"] = 1
+    status = "partial" if deltas["partial"] else "ok"
+    return status, deltas, coverage_zero
 
 
 def reconcile_experiments(
@@ -1020,20 +1092,21 @@ def reconcile_experiments(
             )
             comparison = _comparison_payload(replay, actual)
             stats = replay["stats"]
-            status = "ok"
-            if gate_result.decision == "unavailable" or not ohlcv.available:
-                status = "partial"
-                counts["partial"] += 1
-                counts["backtest_unavailable"] += 1
-            elif gate_result.decision == "timeout" or replay["timed_out"]:
-                status = "partial"
-                counts["partial"] += 1
-                counts["backtest_timeout"] += 1
-            else:
-                counts["ok"] += 1
+            coverage = _coverage_payload(
+                ohlcv,
+                symbols,
+                start=replay["window"]["start_ms"] / 1000.0,
+                end=replay["window"]["end_ms"] / 1000.0,
+            )
+            status, status_counts, coverage_zero = _experiment_status(
+                gate_result, replay, ohlcv, coverage
+            )
+            for key, value in status_counts.items():
+                counts[key] += value
             base.update({
                 "status": status,
                 "skip_reason": None,
+                "ohlcv_coverage_zero": coverage_zero,
                 "symbols": list(symbols),
                 "symbol_source": symbols_resolution.source,
                 "period": {
@@ -1043,12 +1116,7 @@ def reconcile_experiments(
                     "evaluated_utc": datetime.fromtimestamp(record.evaluated_at, tz=timezone.utc).isoformat(),
                     "gate_horizon_utc": datetime.fromtimestamp(horizon_ms / 1000, tz=timezone.utc).isoformat(),
                 },
-                "data_coverage": _coverage_payload(
-                    ohlcv,
-                    symbols,
-                    start=replay["window"]["start_ms"] / 1000.0,
-                    end=replay["window"]["end_ms"] / 1000.0,
-                ),
+                "data_coverage": coverage,
                 "gate": _gate_payload(gate_result),
                 "active_period_replay": {
                     "timed_out": replay["timed_out"],

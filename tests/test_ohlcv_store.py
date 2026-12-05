@@ -14,7 +14,7 @@ from docich import config
 from docich.trading.depth import DepthBook, DepthLevel
 from docich.trading.market_data import MarketFrame
 from docich.trading.models import MarketInfo
-from docich.trading.ohlcv_daily import collect_daily_ohlcv, resolve_target_symbols
+from docich.trading.ohlcv_daily import collect_daily_ohlcv, main as ohlcv_daily_main, resolve_target_symbols
 from docich.trading.ohlcv_store import (
     BAR_MS,
     BARS_PER_DAY,
@@ -110,11 +110,12 @@ def test_non_contiguous_timestamps_make_day_incomplete(tmp_path):
     with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
         rows = _rows()
         # Keep 288 rows inside the UTC day, but replace one aligned slot with
-        # a non-aligned timestamp so the series is no longer exactly 5 minutes.
+        # a non-aligned timestamp.  Off-grid rows are rejected at ingest, so
+        # only the 287 aligned rows are stored and the day stays incomplete.
         replacement = [rows[0][0] + 60_000, *rows[0][1:]]
         rows = [row for index, row in enumerate(rows) if index != 7] + [replacement]
         status = store.store_day("BTC/JPY", DAY, rows, fetched_at=NOW)
-        assert status.bar_count == BARS_PER_DAY
+        assert status.bar_count == BARS_PER_DAY - 1
         assert status.complete is False
 
 
@@ -232,6 +233,114 @@ def test_daily_collection_isolates_one_symbol_failure(tmp_path):
     assert result["errors"][0]["symbol"] == "ETH/JPY"
     assert result["errors"][0]["error"] == "RuntimeError"
     assert result["complete_day_count"] == 1
+
+
+def test_store_day_filters_off_grid_and_foreign_rows_and_repairs(tmp_path):
+    db = tmp_path / "ohlcv.sqlite"
+    off_grid = [day_start_ms(DAY) + 60_000, "100", "101", "99", "100.5", "1"]
+    other_day = [day_start_ms("2026-12-02"), "100", "101", "99", "100.5", "1"]
+    with OhlcvStore(db) as store:
+        # Off-grid and other-day rows in the fetch payload are ignored.
+        status = store.store_day("BTC/JPY", DAY, _rows() + [off_grid, other_day], fetched_at=NOW)
+        assert status.bar_count == BARS_PER_DAY
+        assert status.complete is True
+        assert store.bars_for_day("BTC/JPY", "2026-12-02") == []
+
+        # A stray off-grid row written by an older code path must not keep the
+        # day permanently incomplete: the next store_day removes it.
+        store.upsert_bars("BTC/JPY", [off_grid])
+        status = store.store_day("BTC/JPY", DAY, _rows(), fetched_at=NOW)
+        assert status.bar_count == BARS_PER_DAY
+        assert status.complete is True
+        assert store.complete_days("BTC/JPY", DAY, DAY) == [DAY]
+
+
+def test_store_uses_wal_journal_mode(tmp_path):
+    db = tmp_path / "ohlcv.sqlite"
+    with OhlcvStore(db) as store:
+        mode = store._conn.execute("PRAGMA journal_mode").fetchone()[0]
+    assert mode == "wal"
+
+
+def test_record_book_tops_batch_aggregates_and_skips_malformed(tmp_path):
+    bucket = int(WORKER_NOW * 1000) // BAR_MS * BAR_MS
+    with OhlcvStore(tmp_path / "ohlcv.sqlite") as store:
+        written = store.record_book_tops([
+            ("BTC/JPY", int(bucket) + 1_000, "30"),
+            ("BTC/JPY", int(bucket) + 2_000, "10"),
+            ("ETH/JPY", int(bucket) + 1_000, "20"),
+            ("BTC/JPY", "not-a-timestamp", "5"),
+            ("BTC/JPY", int(bucket) + 3_000, "-1"),
+        ])
+        assert written == 3
+        btc = store.book_top("BTC/JPY", int(bucket))
+        assert btc is not None
+        assert btc.samples == 2
+        assert btc.spread_bps_median == D("20")
+        assert btc.spread_bps_max == D("30")
+        eth = store.book_top("ETH/JPY", int(bucket))
+        assert eth is not None and eth.samples == 1
+
+
+def test_prune_old_days_compacts_closed_book_top_samples(tmp_path):
+    db = tmp_path / "ohlcv.sqlite"
+    old_bucket = day_start_ms("2026-11-01")  # closed well over a day before NOW
+    recent_bucket = int(NOW * 1000) // BAR_MS * BAR_MS
+    with OhlcvStore(db) as store:
+        store.record_book_top("BTC/JPY", old_bucket, "10")
+        store.record_book_top("BTC/JPY", recent_bucket, "11")
+        store.record_book_top("BTC/JPY", recent_bucket + 1_000, "12")
+        deleted = store.prune_old_days(now=NOW, retention_days=365)
+        assert deleted["book_top_samples_compacted"] == 1
+        # The aggregate rows are retained for the full retention window.
+        assert store.book_top("BTC/JPY", old_bucket) is not None
+        assert store.book_top("BTC/JPY", recent_bucket) is not None
+    conn = sqlite3.connect(db)
+    try:
+        rows = conn.execute(
+            "SELECT ts_ms FROM book_top_samples WHERE symbol = 'BTC/JPY' ORDER BY ts_ms"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert [int(row[0]) for row in rows] == [int(recent_bucket), int(recent_bucket)]
+
+
+def test_daily_main_returns_nonzero_only_when_every_symbol_fails(tmp_path, capsys):
+    class _AlwaysFails:
+        def fetch_ohlcv(self, symbol, **kwargs):
+            raise RuntimeError("public API unavailable")
+
+    rc = ohlcv_daily_main(
+        ["--state-dir", str(tmp_path / "state"), "--symbols", "BTC/JPY", "--now", str(NOW), "--backfill-days", "1", "--sleep-s", "0"],
+        gateway_factory=lambda: _AlwaysFails(),
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 1
+    assert out["error_count"] > 0
+    assert out["fetched_day_count"] == 0
+
+    class _PartialGateway(_OhlcvGateway):
+        def fetch_ohlcv(self, symbol, **kwargs):
+            if symbol == "ETH/JPY":
+                raise RuntimeError("public API unavailable")
+            return super().fetch_ohlcv(symbol, **kwargs)
+
+    rc = ohlcv_daily_main(
+        ["--state-dir", str(tmp_path / "state2"), "--symbols", "BTC/JPY,ETH/JPY", "--now", str(NOW), "--backfill-days", "1", "--sleep-s", "0"],
+        gateway_factory=lambda: _PartialGateway(),
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert out["error_count"] == 1
+    assert out["complete_day_count"] == 1
+
+    rc = ohlcv_daily_main(
+        ["--state-dir", str(tmp_path / "state3"), "--symbols", "BTC/JPY", "--now", str(NOW), "--backfill-days", "1", "--sleep-s", "0"],
+        gateway_factory=_OhlcvGateway,
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 0
+    assert out["error_count"] == 0
 
 
 def test_target_symbols_are_status_slots_and_fill_history_union(tmp_path):
@@ -356,7 +465,7 @@ def test_worker_cycle_survives_book_top_store_failure(tmp_path):
 
 def test_worker_cycle_survives_book_top_record_failure(tmp_path):
     g = _global(tmp_path)
-    with mock.patch.object(OhlcvStore, "record_book_top", side_effect=sqlite3.Error("write failed")):
+    with mock.patch.object(OhlcvStore, "record_book_tops", side_effect=sqlite3.Error("write failed")):
         result = run_worker_cycle(
             g,
             gateway=_WorkerGateway(),

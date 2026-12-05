@@ -238,7 +238,21 @@ def main(argv: list[str] | None = None, *, gateway_factory=None) -> int:
         sleep_s=args.sleep_s,
     )
     print(json.dumps(result, ensure_ascii=False, sort_keys=True, separators=(",", ":")))
-    return 0
+    # Exit non-zero only when every target symbol failed and nothing was
+    # stored.  Partial failures return 0: the JSON report carries
+    # ``error_count``/``errors`` for observability, incomplete days stay
+    # eligible for the next daily run, and systemd only needs the hard-failure
+    # signal to notice a fully broken collection.
+    symbols = {str(item) for item in result.get("symbols") or ()}
+    errored_symbols = {
+        str(item.get("symbol")) for item in result.get("errors") or () if isinstance(item, Mapping)
+    }
+    total_failure = (
+        bool(symbols)
+        and symbols <= errored_symbols
+        and int(result.get("fetched_day_count") or 0) == 0
+    )
+    return 1 if total_failure else 0
 
 
 if __name__ == "__main__":
