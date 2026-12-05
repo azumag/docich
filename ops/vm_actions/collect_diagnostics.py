@@ -8564,6 +8564,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1733-speedrun-discharge-wage-arithmetic",
             "hanjuku-chart-v1736-trade-guard-lease",
             "hanjuku-chart-v1736-speedrun-trade-guard-lease",
+            "hanjuku-chart-v1738-recruit-cash-floor-60",
+            "hanjuku-chart-v1738-speedrun-recruit-cash-floor-60",
             "hanjuku-chart-v1737-month-status-refill-replan",
             "hanjuku-chart-v1737-speedrun-month-status-refill-replan",
             "hanjuku-chart-v1706-soldier-receipt-settle",

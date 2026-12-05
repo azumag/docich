@@ -29,7 +29,8 @@ from ..strategy import goals
 from ..strategy.bargains import HOLD_CAP, RICH_MERCHANT_GOLD, held, plan_bargains
 from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_ABANDON_BACKS,
                                    MONTH_SUB_ABORT_B_LIMIT, MONTH_SUB_LIMIT,
-                                MONTH_SUB_MENU_WAIT, RECRUIT_CANDIDATE_LIMIT, RECRUIT_COST, SOLDIER_ENOUGH,
+                                MONTH_SUB_MENU_WAIT, RECRUIT_CANDIDATE_LIMIT, RECRUIT_COST, RECRUIT_MINIMUM_GOLD,
+                                SOLDIER_ENOUGH,
                                 WAGE_SPEND_HOLD, _army_count_increment, _batch_active, _chikujou_affordable, _chikujou_candidates, _chikujou_reserve,
                                 _collapsed_army, _collapsed_refill_budget,
                                 _defer_recruit_cash, _defer_recruit_for_egg, _depleted_eggs, _egg_before_soldiers,
@@ -2472,7 +2473,7 @@ def _continue_recruit_batch(mem, shop, sub, paid, gold):
     batch['done'] = int(batch.get('done') or 0) + 1
     held = _month_held_reserve(shop)
     if (batch['left'] > 0 and type(gold) is int and type(held) is int
-            and gold >= RECRUIT_COST + held):
+            and gold >= max(RECRUIT_MINIMUM_GOLD, RECRUIT_COST + held)):
         shop['recruit'] = 'pending'
         shop['recruit_reserve'] = RECRUIT_COST * batch['left']
         _record(mem, 'recruit_batch_continue', month=sub.get('key'),
