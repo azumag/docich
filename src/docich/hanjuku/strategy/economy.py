@@ -270,6 +270,7 @@ def _limit_soldier_refill(mem, shop, header, *, payment=False):
     # Every other finished refill (paid, cancelled, limited) stays final.
     if (shop.get('soldiers_done') is True
             and not (not payment and shop.get('variant') == 'soldier_refill_only'
+                     and shop.get('soldier_replan_after_measurement')
                      and not shop.get('refill_outcome'))):
         return
     target = _soldier_target(mem, shop, header)
@@ -310,6 +311,7 @@ def _limit_soldier_refill(mem, shop, header, *, payment=False):
     if budget is not None:
         cap = min(cap, budget)
     if (not payment and known and shop.get('variant') == 'soldier_refill_only'
+            and shop.get('soldier_replan_after_measurement')
             and not shop.get('refill_outcome')):
         current = shop.get('soldiers')
         if type(current) is int and 0 <= current < cap:
@@ -1667,6 +1669,12 @@ def _soldier_refill_plan(mem, header, key):
     shop = mem['shop'] = {'key': key, 'items': [], 'soldiers': soldiers, 'merchant_done': False,
                           'variant': 'soldier_refill_only', 'soldiers_done': soldiers == 0,
                           'gold_start': gold}
+    if not _soldier_count_current(mem, header):
+        # The zero/small plan was sized without this month's real count: after
+        # the free measurement lands it may be replanned once. A plan made
+        # with the count already known is deliberate and must not be second-
+        # guessed (docich#6270 review: fully stocked merchant month).
+        shop['soldier_replan_after_measurement'] = True
     _plan_extras(mem, shop, reserve, recruit)
     _record(mem, 'month_plan', chart_step=month_chart_step(mem), strategy_variant='soldier_refill_only',
             month=key, gold=gold,
