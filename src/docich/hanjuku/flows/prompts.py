@@ -249,8 +249,11 @@ def trade_guard_step(screen: Screen, mem, *, phase=None):
                              for _, y, word in options))
     if suspect_choice:
         guard['choice_seen'] = True
+    offer_question = (_trade_named_general(flat) is not None
+                      or 'どーだ' in flat or 'どうだ' in flat)
     if (not guard.get('choice_seen') and screen.hand is None and screen.kind == 'text'
-            and flat and UNKNOWN not in flat and any(tok in flat for tok in TRADE_GUARD_TOKENS)):
+            and flat and UNKNOWN not in flat and any(tok in flat for tok in TRADE_GUARD_TOKENS)
+            and not offer_question):
         return None   # positively readable trade prose, before a choice
     cur = _current(screen)
     if pair is None or cur not in pair or not 0 <= cur[0] - screen.hand[2] <= 8:
