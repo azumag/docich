@@ -22,7 +22,7 @@ from test_hanjuku_boss_dispatch_starved import boss_phase_mem, BOSS, STARVE
 from test_hanjuku_off_chart import map_screen
 from test_hanjuku_recruit_paid_stall import recruit_memory
 from test_hanjuku_chart_bot import Canvas
-from docich.hanjuku_screen import parse
+from docich.hanjuku_screen import Screen, parse
 
 
 def test_general_jump_does_not_arm_while_boss_dispatch_is_starved():
@@ -65,6 +65,59 @@ def test_unread_recruit_payment_confirmation_aborts_after_a_bound():
     assert _flow(mem)['month_sub'].get('aborted') is True
     assert any(r['decision'] == 'month_sub_unread_confirm_abort'
                for r in mem['_records'])
+
+
+def _yield_mem(**overrides):
+    """A recruit month_sub mid-transaction while boss dispatch is starved."""
+    mem = boss_phase_mem(month='1-6',
+                         shop={'key': '1-6', 'recruit': 'opened'},
+                         month_sub={'kind': 'recruit', 'key': '1-6', 'presses': 2})
+    mem.update(overrides)
+    return mem
+
+
+def test_yielded_unpaid_recruit_sub_requeues_instead_of_orphaning_opened():
+    # docich#6209: 27-4 ch8 — the yield popped month_sub but left
+    # shop['recruit']='opened', so nothing settled or retried it and the
+    # month's extras never ran.
+    mem = _yield_mem()
+    screen = Screen([], None, '', kind='month_menu')
+    assert month_flow.month_sub_step(screen, mem, boss_dispatch=True) is None
+    assert mem['shop']['recruit'] == 'pending'
+    assert 'month_sub' not in _flow(mem)
+    assert any(r['decision'] == 'month_sub_yielded_to_dispatch'
+               for r in mem['_records'])
+    assert any(r['decision'] == 'month_sub_requeued'
+               for r in mem['_records'])
+
+
+def test_yielded_paid_recruit_sub_keeps_opened_for_settlement():
+    mem = _yield_mem(month_sub={'kind': 'recruit', 'key': '1-6', 'presses': 2,
+                                'recruit_paid_gold': 50})
+    screen = Screen([], None, '', kind='month_menu')
+    assert month_flow.month_sub_step(screen, mem, boss_dispatch=True) is None
+    assert mem['shop']['recruit'] == 'opened'
+    assert not any(r['decision'] == 'month_sub_requeued'
+                   for r in mem['_records'])
+
+
+def test_yielded_egg_sub_requeues_the_same_way():
+    mem = _yield_mem(shop={'key': '1-6', 'egg': 'opened'},
+                     month_sub={'kind': 'egg', 'key': '1-6', 'presses': 1})
+    screen = Screen([], None, '', kind='month_menu')
+    assert month_flow.month_sub_step(screen, mem, boss_dispatch=True) is None
+    assert mem['shop']['egg'] == 'pending'
+    assert any(r['decision'] == 'month_sub_requeued'
+               for r in mem['_records'])
+
+
+def test_month_sub_continues_when_a_sortie_already_launched():
+    mem = _yield_mem(month_sorties={'scope': [1, '1-6'], 'launches': 1})
+    screen = Screen([], None, '', kind='month_menu')
+    month_flow.month_sub_step(screen, mem, boss_dispatch=True)
+    assert 'month_sub' in _flow(mem)
+    assert not any(r['decision'] == 'month_sub_yielded_to_dispatch'
+                   for r in mem['_records'])
 
 
 def test_decide_measures_dispatch_starvation_before_screen_owners(monkeypatch):
