@@ -785,7 +785,19 @@ def month_step(screen: Screen, mem):
     if screen.has('うむッ') and screen.has('いかんッ'):
         # "よろしいですかな?" after も〜おしまい! confirms our own exit; the
         # same prompt also gates the merchant (しょうにん) we just opened.
-        choice = ('うむッ!' if (mem.get('month_exit') or _flow(mem).get('month_sub')
+        active_sub = _flow(mem).get('month_sub')
+        merchant_armed = bool(mem.get('month_merchant_confirm'))
+        # docich#6242: this prompt is shared by the exit confirm, the merchant
+        # entry and in-flight sub payments — a dispatch yield can pop the sub
+        # on this very frame, leaving the fee confirm to fall through here.
+        # Only an armed month_exit that no sub, merchant claim or same-frame
+        # sub pop owns is a month-end confirmation; the rest is recorded as a
+        # generic yes/no so the month audit never reads it as the month ending.
+        popped_tick = _flow(mem).get('month_sub_popped')
+        same_frame_pop = (mem.get('tick') is not None and popped_tick == mem.get('tick'))
+        exit_armed = (bool(mem.get('month_exit')) and not active_sub
+                      and not merchant_armed and not same_frame_pop)
+        choice = ('うむッ!' if (mem.get('month_exit') or active_sub
                                or mem.pop('month_merchant_confirm', None))
                   else 'いかんッ!')
         scope = _soldier_count_scope(mem, screen.header)
@@ -835,7 +847,22 @@ def month_step(screen: Screen, mem):
                 # the roster-first field sequence for the current month.
                 from .post_month_status import arm as arm_post_month_status
                 arm_post_month_status(mem)
-            _record(mem, 'month_confirm', choice=choice, reason='月初メニュー終了の確認')
+            confirm_metric = {'exit_armed': exit_armed,
+                              'merchant_confirm_armed': merchant_armed,
+                              'month_sub_popped': same_frame_pop,
+                              'month_sub': (active_sub.get('kind')
+                                            if isinstance(active_sub, dict) else None),
+                              'prompt': screen.text[-60:],
+                              'selected': screen.selected}
+            if exit_armed:
+                _record(mem, 'month_confirm', month=(shop or {}).get('key'),
+                        choice=choice, observed_metric=confirm_metric,
+                        reason='月初メニュー終了の確認')
+            else:
+                _record(mem, 'month_yes_no_confirm', month=(shop or {}).get('key'),
+                        choice=choice, observed_metric=confirm_metric,
+                        reason='退出確認ではない月初メニュー上の yes/no'
+                               '（商人入口・月一取引の支払い確認・未所有の確認など）')
             return move if isinstance(move, list) else [pad('a')]
         return [move] if move else [pad('b')]
     count_check = _month_army_count_check(screen, mem, shop)
@@ -931,7 +958,7 @@ def month_step(screen: Screen, mem):
                 reason=f'商人の予定品があるのに月初メニューから商人へ入らなかった理由を記録する (理由: {gate})')
     if (_flow(mem).get('month_sub', {}).get('kind') == 'egg'
             and screen.has('おはらいのひつような') and screen.has('たまごはありませんぞ')):
-        _flow(mem).pop('month_sub')
+        _drop_month_sub(mem)
         from ..os_layer.roster import dirty_status
         dirty_status(mem, _egg_recovery_targets(mem), fields=('egg',))
         mem.pop('egg_recheck', None)
@@ -2475,7 +2502,7 @@ def _finish_month_sub(screen, mem, shop) -> bool:
         return True
     if (sub['kind'] == 'chikujou' and shop and sub.get('key') is not None
             and shop.get('key') is not None and sub['key'] != shop['key']):
-        _flow(mem).pop('month_sub')
+        _drop_month_sub(mem)
         _record(mem, 'chikujou', month=sub.get('key'), deviation_reason='month_changed',
                 observed_metric={'castle': sub.get('chosen'), 'menu_month': shop.get('key')},
                 reason='保存中の築城と現在の月が異なるため、前月の費用や試行城を今月へ持ち越さない')
@@ -2532,6 +2559,7 @@ def _finish_month_sub(screen, mem, shop) -> bool:
         if wait < MONTH_SUB_MENU_WAIT:
             return False
     sub = _flow(mem).pop('month_sub')
+    _flow(mem)['month_sub_popped'] = mem.get('tick')
     unpaid_egg = not paid and _unpaid_egg_return(screen, mem, shop, sub)
     if sub['kind'] == 'egg' and sub.get('key') == mem.get('month'):
         from ..os_layer.roster import dirty_status
@@ -2787,6 +2815,17 @@ def _recruit_guard_step(screen, mem, reason):
     return [pad('b')]
 
 
+def _drop_month_sub(mem):
+    """Pop the tracked month sub and mark the frame it died on.
+
+    docich#6242: a yes/no still on screen after the pop belongs to the dead
+    transaction (a fee/entry confirm), never to the month exit. ``month_step``
+    reads the marker to keep that frame's うむッ! out of ``month_confirm``.
+    """
+    _flow(mem).pop('month_sub', None)
+    _flow(mem)['month_sub_popped'] = mem.get('tick')
+
+
 def _requeue_unpaid_month_sub(mem, sub, shop, *, screen_kind, reason):
     """Return an opened-but-unpaid slot to its month's retry wait.
 
@@ -2908,10 +2947,17 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
                                       screen_kind=screen.kind,
                                       reason='ボスフェーズで dispatch が枯渇しているため月一処理を中断したが'
                                              '支払い確定前のため、当月の再試行待ちへ戻す')
-            _flow(mem).pop('month_sub', None)
-            _record(mem, 'month_sub_yielded_to_dispatch', screen=screen.kind,
+            _drop_month_sub(mem)
+            _record(mem, 'month_sub_yielded_to_dispatch', month=sub.get('key'),
+                    screen=screen.kind,
                     observed_metric={'stage': sub.get('stage'),
-                                     'kind': sub.get('kind')},
+                                     'kind': sub.get('kind'),
+                                     'month_exit': bool(mem.get('month_exit')),
+                                     'month_merchant_confirm': bool(mem.get('month_merchant_confirm')),
+                                     'yes_no_prompt': bool(screen.has('うむッ')
+                                                           and screen.has('いかんッ')),
+                                     'prompt': screen.text[-60:],
+                                     'selected': screen.selected},
                     reason='ボスフェーズで dispatch が枯渇しているため月一処理を中断し、'
                            'マップを出撃計画へ明け渡す')
             return None
@@ -2930,7 +2976,7 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
         if goal_kind:
             goals.note_attempt(mem, goal_kind, 'interrupted')
         _note_chikujou_tried(shop, sub)
-        _flow(mem).pop('month_sub')
+        _drop_month_sub(mem)
         _record(mem, 'month_sub_lost', screen=kind, observed_metric=sub,
                 reason='月一の実行中に月一メニューへ戻らず別画面になったため追跡をやめる')
         return None
@@ -3075,7 +3121,7 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
                 if status == 'unverified':
                     _keep_egg_receipt(shop, sub)
             _note_chikujou_tried(shop, sub)
-            _flow(mem).pop('month_sub', None)
+            _drop_month_sub(mem)
             _record(mem, 'month_sub_abandoned', screen=kind,
                     observed_metric={'backs': backs, 'kind': sub.get('kind'),
                                      'shop_status': status},
@@ -3100,6 +3146,10 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
     if sub['kind'] == 'chikujou':
         return _chikujou_step(screen, mem, sub)
     if kind == 'yes_no' or (screen.has('うむッ') and screen.has('いかんッ')):
+        # docich#6242: answering this prompt may send the fee. Mark the sub so
+        # a later yield/loss closes the slot 'unverified' instead of
+        # re-queueing 'pending' into a second payment.
+        sub['confirm_sent'] = True
         move = menu_to(screen, 'うむッ!')
         if move and move != 'here':
             return [move]
