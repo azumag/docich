@@ -7,6 +7,7 @@ False を返し、HP30 の将軍が戦闘力12の敵に 1〜2 撃で倒されて
 敗北した。
 """
 from docich import hanjuku_policy as p
+from docich.hanjuku_screen import Battle, Screen
 from test_hanjuku_survival import menu
 
 
@@ -66,3 +67,21 @@ def test_confirmed_empty_egg_still_checks_cards_first():
     assert cur['survival']['egg_attempted'] is False
     assert cur['survival']['cards_checked'] == 1
     assert cur.get('card_flow', {}).get('stage') == 'list'
+
+
+def test_dying_general_with_planned_cards_opens_the_egg_menu_before_cards():
+    """docich#6212: 開幕札の予定があっても、倒れかけで確定卵が残るなら
+    札フローを待たず実メニューの卵確認へ進む。"""
+    mem = _mem(ally_hp=30, enemy_hp=65, egg_uses={'ガルバンゾー': 1},
+               planned_cards=['クースカン'])
+    cur = mem['battle']
+    screen = Screen([], None, '', kind='battle', battle=Battle(
+        cur['enemy'], cur['enemy_hp'], cur['ally'], cur['ally_hp']))
+
+    actions = p.battle_step(screen, mem)
+    decisions = [rec.get('decision') for rec in mem['_records']]
+    assert actions == [p.pad('b')]
+    assert 'battle_egg_before_retreat' in decisions
+    assert 'battle_card' not in decisions
+    assert not cur.get('card_flow')
+    assert cur['command_open_pending']['owner'] == 'survival'
