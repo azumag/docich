@@ -8961,6 +8961,174 @@ def _project_lawsim_counters(data):
     }
 
 
+# Fixed session-phase vocabulary of the mystery corner case runner
+# (src/docich/mystery_corner.py ``_phase_*``). Anything else projects as null.
+_MYSTERY_PHASES = frozenset({
+    "intro", "investigate", "interrogate", "deduction", "prediction", "reveal",
+})
+# Room ids are engine-generated ``[a-z0-9_]`` tokens bounded to 32 chars
+# (mystery_case ``_short``); suspect indices are small non-negative ints.
+_MYSTERY_ROOM_ID = re.compile(r"[a-z0-9_-]{1,32}\Z")
+_MYSTERY_MAX_REVEALED = 64
+_MYSTERY_LEDGER_FILENAME = "mystery_history.json"
+# mystery_participation.MAX_BYTES: the ledger writer refuses payloads above
+# this, so a larger file is not a ledger this projection should trust.
+_MYSTERY_LEDGER_MAX_BYTES = 256 * 1024
+_MYSTERY_LEDGER_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
+# Session ``prediction.status`` is the Helix prediction status verbatim
+# (ACTIVE/LOCKED/RESOLVED/CANCELED) or the corner's own "skipped"/"unknown".
+_MYSTERY_PREDICTION_STATUSES = frozenset({
+    "ACTIVE", "LOCKED", "RESOLVED", "CANCELED", "SKIPPED", "UNKNOWN",
+})
+
+
+def _bounded_count(value):
+    """Non-negative integer counter; bools, negatives and junk become None."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _bounded_seed(value):
+    """Case seed bound: 0 <= seed < 2**64 (mystery_case generation rule)."""
+    if (isinstance(value, bool) or not isinstance(value, int)
+            or not 0 <= value < 2**64):
+        return None
+    return value
+
+
+def _project_mystery_prediction(value):
+    """Poll/prediction outcome summary: fixed enums and bools only.
+
+    ``reason`` free text and predictor identities never leave the state file
+    through this projection; only the settlement flags the ledger records.
+    """
+    if not isinstance(value, dict):
+        return None
+    status = value.get("status")
+    status = status.upper() if isinstance(status, str) else None
+    return {
+        "status": status if status in _MYSTERY_PREDICTION_STATUSES else None,
+        "resolved": (value.get("resolved")
+                     if type(value.get("resolved")) is bool else None),
+        "hit": value.get("hit") if type(value.get("hit")) is bool else None,
+        "hit_by_users": (value.get("hit_by_users")
+                         if type(value.get("hit_by_users")) is bool else None),
+    }
+
+
+def _project_mystery_revealed(value, *, rooms):
+    """Bounded revealed-room ids or suspect indices; junk items are dropped."""
+    if not isinstance(value, list):
+        return []
+    out = []
+    for item in value[:_MYSTERY_MAX_REVEALED]:
+        if rooms:
+            ok = isinstance(item, str) and _MYSTERY_ROOM_ID.fullmatch(item) is not None
+        else:
+            ok = (type(item) is int and 0 <= item <= 1000)
+        if ok:
+            out.append(item)
+    return out
+
+
+def _project_mystery_session(session):
+    """The ``session`` block of mystery_corner.json, field by field."""
+    if not isinstance(session, dict):
+        session = {}
+    phase = session.get("phase")
+    return {
+        "phase": phase if phase in _MYSTERY_PHASES else None,
+        "seed": _bounded_seed(session.get("seed")),
+        "case_version": _bounded_count(session.get("case_version")),
+        "polls_held": _bounded_count(session.get("polls_held")),
+        "votes_total": _bounded_count(session.get("votes_total")),
+        "participants": _bounded_count(session.get("participants")),
+        "revealed_rooms": _project_mystery_revealed(
+            session.get("revealed_rooms"), rooms=True),
+        "revealed_suspects": _project_mystery_revealed(
+            session.get("revealed_suspects"), rooms=False),
+        "prediction": _project_mystery_prediction(session.get("prediction")),
+        "dossier_complete": (session.get("dossier_complete")
+                             if type(session.get("dossier_complete")) is bool else None),
+        "reveal_done": (session.get("reveal_done")
+                        if type(session.get("reveal_done")) is bool else None),
+    }
+
+
+def _read_mystery_ledger(state_dir):
+    """Read ``mystery_history.json`` read-only; None when absent or untrusted."""
+    path = Path(state_dir) / _MYSTERY_LEDGER_FILENAME
+    try:
+        if not path.is_file() or path.is_symlink():
+            return None
+        if path.stat().st_size > _MYSTERY_LEDGER_MAX_BYTES:
+            return None
+    except OSError:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _project_mystery_ledger_entry(value):
+    """One run-ledger entry (mystery_participation.record_run shape), bounded."""
+    if not isinstance(value, dict):
+        return None
+    outcome = value.get("outcome")
+    end_reason = value.get("end_reason")
+    error_code = value.get("error_code")
+    commitment = value.get("commitment")
+    culprit_index = value.get("culprit_index")
+    return {
+        "seed": _bounded_seed(value.get("seed")),
+        "commitment": (commitment
+                       if isinstance(commitment, str)
+                       and re.fullmatch(r"[0-9a-f]{64}", commitment) else None),
+        "culprit_index": (culprit_index
+                          if type(culprit_index) is int
+                          and not isinstance(culprit_index, bool)
+                          and culprit_index >= 0 else None),
+        "started_at": _bounded_time(value.get("started_at")),
+        "ended_at": _bounded_time(value.get("ended_at")),
+        "outcome": outcome if outcome in _MYSTERY_LEDGER_OUTCOMES else None,
+        "participants": _bounded_count(value.get("participants")),
+        "votes_total": _bounded_count(value.get("votes_total")),
+        "polls": _bounded_count(value.get("polls")),
+        "prediction": _project_mystery_prediction(value.get("prediction")),
+        "end_reason": (_bounded_str(end_reason, 64)
+                       if isinstance(end_reason, str) else None),
+        "error_code": (_bounded_str(error_code, 64)
+                       if isinstance(error_code, str) else None),
+    }
+
+
+def _project_mystery_corner(data, state_dir):
+    """Mystery corner case-session counters plus run-ledger summary (#2494).
+
+    Projects the ``session`` block of ``mystery_corner.json`` — phase, seed,
+    engine version, poll/vote/participant counts, revealed room/suspect ids,
+    the prediction outcome and the dossier/reveal completion flags — and reads
+    ``mystery_history.json`` for ``entry_count`` and a bounded ``latest_entry``.
+    This makes poll issuance and participation, prediction settlement/refund
+    and commitment-checked ledger recording verifiable from diagnostics.
+
+    Viewer identities, case text, poll bodies, announcement/script content and
+    narration never leave the state files through this projection, and nothing
+    here mutates any file.
+    """
+    session = data.get("session") if isinstance(data, dict) else None
+    out = _project_mystery_session(session)
+    ledger = _read_mystery_ledger(state_dir)
+    entries = ledger.get("entries") if isinstance(ledger, dict) else None
+    entries = entries if isinstance(entries, list) else []
+    out["entry_count"] = len(entries)
+    out["latest_entry"] = _project_mystery_ledger_entry(entries[-1] if entries else None)
+    return out
+
+
 _GAME_OUTCOMES = frozenset({"win", "loss", "draw", "unknown"})
 _GAME_REASONS = frozenset({
     "normal", "checkmate", "stalemate", "resign", "timeout", "foul_limit", "repetition",
@@ -10036,6 +10204,8 @@ def _collect_corner_files(state_dir, payload, now):
                 entry.update(_project_corner_state(data))
             if name == "lawsim_corner":
                 entry["counters"] = _project_lawsim_counters(data)
+            if name == "mystery_corner":
+                entry.update(_project_mystery_corner(data, state_dir))
             if name == "retro_corner":
                 entry["saved_checkpoint"] = _collect_hanjuku_checkpoint(state_dir, data)
                 settle_code = data.get("last_error_code")
