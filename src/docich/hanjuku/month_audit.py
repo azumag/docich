@@ -2721,6 +2721,11 @@ def _chikujou_snapshot(after, before, record, records):
                             if isinstance(refused_castles, list) else []),
         'cost_declined': cost_declined,
         'reserve_skipped': reserve_skipped,
+        # docich#6240: the month's build slot was yielded to a starved boss
+        # dispatch and re-queued unpaid (flows.month._requeue_unpaid_month_sub).
+        # The leftover close / month end that follows is a designed deferral,
+        # not a proven missed build, so it stays countable at medium.
+        'yielded_to_dispatch': bool(shop.get('chikujou_yielded')),
         'menu_unreadable': _chikujou_menu_unreadable(records, month),
         'affordability_unverified': _chikujou_affordability_unverified(records, month),
         'held_for': _chikujou_hold(shop, records, month),
@@ -2919,6 +2924,14 @@ def _build_chikujou_incident(runtime, state, after, event, now):
         # row or the payment, so it is not a proven missed build.
         confidence = 'medium'
         confidence_reasons = [f'chikujou_{unverified_hold}']
+    elif event.get('yielded_to_dispatch'):
+        # docich#6240: the sub was popped by the boss-dispatch yield (or the
+        # month_sub_lost path) and the unpaid slot re-queued to 'check'. The
+        # orphaned castle list the leftover handler then closes — or a month
+        # that ends before dispatch frees — is the designed deferral itself,
+        # so it must not file as a high-confidence missed build.
+        confidence = 'medium'
+        confidence_reasons = ['chikujou_yielded_to_dispatch']
     signals = [kind, 'chikujou_candidate']
     for name in _signals(context, counts, confirmed, departures, battle_count):
         if name not in signals:
@@ -2946,6 +2959,7 @@ def _build_chikujou_incident(runtime, state, after, event, now):
         'chikujou_reserve_skipped': reserve_skipped,
         'chikujou_scan_exhausted': scan_exhausted,
         'chikujou_unverified_hold': unverified_hold,
+        'chikujou_yielded_to_dispatch': bool(event.get('yielded_to_dispatch')),
         'chikujou_refused_skips': event.get('refused_skips'),
         'chikujou_refused_castles': list(event.get('refused_castles') or []),
         'chapter': mem.get('chapter'),
