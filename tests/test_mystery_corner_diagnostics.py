@@ -1,5 +1,6 @@
 """#2494/#6244: the mystery corner session and run ledger are projected read-only."""
 
+import hashlib
 import importlib.util
 import json
 import time
@@ -17,6 +18,8 @@ def load_collector():
 
 
 _COMMITMENT = "a" * 64
+_SESSION_COMMITMENT = hashlib.sha256(
+    b"docich-mystery-v1:5:123456789").hexdigest()
 
 
 def _session(**overrides):
@@ -92,7 +95,8 @@ def test_mystery_session_and_ledger_are_projected(tmp_path):
     output = module._project_mystery_corner(data, tmp_path)
 
     assert output["phase"] == "prediction"
-    assert output["seed"] == 123456789
+    assert output["seed"] is None
+    assert output["commitment"] == _SESSION_COMMITMENT
     assert output["case_version"] == 5
     assert output["polls_held"] == 4
     assert output["votes_total"] == 17
@@ -113,6 +117,19 @@ def test_mystery_session_and_ledger_are_projected(tmp_path):
     assert latest["prediction"]["status"] == "RESOLVED"
 
 
+def test_mystery_pre_reveal_seed_is_not_projected(tmp_path):
+    module = load_collector()
+    _state_file(tmp_path, session=_session(phase="prediction", reveal_done=False))
+    data = json.loads((tmp_path / "mystery_corner.json").read_text())
+
+    output = module._project_mystery_corner(data, tmp_path)
+
+    assert output["seed"] is None
+    assert output["commitment"] == _SESSION_COMMITMENT
+    assert output["reveal_done"] is False
+    assert "123456789" not in json.dumps(output)
+
+
 def test_mystery_projection_is_visible_through_collect_programs(tmp_path):
     module = load_collector()
     _state_file(tmp_path, session=_session(phase="reveal", reveal_done=True))
@@ -124,6 +141,8 @@ def test_mystery_projection_is_visible_through_collect_programs(tmp_path):
     assert entry["present"] is True and entry["readable"] is True
     assert entry["phase"] == "reveal"
     assert entry["reveal_done"] is True
+    assert entry["seed"] == 123456789
+    assert entry["commitment"] == _SESSION_COMMITMENT
     assert entry["entry_count"] == 1
     assert entry["latest_entry"]["outcome"] == "completed"
     assert entry["latest_entry"]["seed"] == 123456789
@@ -153,6 +172,7 @@ def test_mystery_hostile_session_values_are_dropped(tmp_path):
 
     assert output["phase"] is None
     assert output["seed"] is None
+    assert output["commitment"] is None
     assert output["case_version"] is None
     assert output["polls_held"] is None
     assert output["votes_total"] is None
@@ -179,6 +199,7 @@ def test_mystery_missing_session_still_reports_the_ledger(tmp_path):
     output = module._project_mystery_corner(state, tmp_path)
 
     assert output["phase"] is None and output["seed"] is None
+    assert output["commitment"] is None
     assert output["revealed_rooms"] == [] and output["revealed_suspects"] == []
     assert output["entry_count"] == 1
     assert output["latest_entry"]["outcome"] == "completed"

@@ -8981,6 +8981,9 @@ _MYSTERY_LEDGER_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted
 _MYSTERY_PREDICTION_STATUSES = frozenset({
     "ACTIVE", "LOCKED", "RESOLVED", "CANCELED", "SKIPPED", "UNKNOWN",
 })
+# mystery_case.COMMITMENT_PREFIX. The commitment is public from the intro;
+# the seed is not until the reveal has completed.
+_MYSTERY_COMMITMENT_PREFIX = "docich-mystery-v1"
 
 
 def _bounded_count(value):
@@ -8996,6 +8999,15 @@ def _bounded_seed(value):
             or not 0 <= value < 2**64):
         return None
     return value
+
+
+def _project_mystery_commitment(case_version, seed):
+    """Public commitment for a valid case identity; otherwise None."""
+    if (_bounded_count(case_version) is None or case_version < 1
+            or _bounded_seed(seed) is None):
+        return None
+    payload = f"{_MYSTERY_COMMITMENT_PREFIX}:{case_version}:{seed}"
+    return hashlib.sha256(payload.encode()).hexdigest()
 
 
 def _project_mystery_prediction(value):
@@ -9038,10 +9050,15 @@ def _project_mystery_session(session):
     if not isinstance(session, dict):
         session = {}
     phase = session.get("phase")
+    seed = _bounded_seed(session.get("seed"))
+    case_version = _bounded_count(session.get("case_version"))
+    reveal_done = (session.get("reveal_done")
+                   if type(session.get("reveal_done")) is bool else None)
     return {
         "phase": phase if phase in _MYSTERY_PHASES else None,
-        "seed": _bounded_seed(session.get("seed")),
-        "case_version": _bounded_count(session.get("case_version")),
+        "seed": seed if reveal_done is True else None,
+        "commitment": _project_mystery_commitment(case_version, seed),
+        "case_version": case_version,
         "polls_held": _bounded_count(session.get("polls_held")),
         "votes_total": _bounded_count(session.get("votes_total")),
         "participants": _bounded_count(session.get("participants")),
@@ -9052,8 +9069,7 @@ def _project_mystery_session(session):
         "prediction": _project_mystery_prediction(session.get("prediction")),
         "dossier_complete": (session.get("dossier_complete")
                              if type(session.get("dossier_complete")) is bool else None),
-        "reveal_done": (session.get("reveal_done")
-                        if type(session.get("reveal_done")) is bool else None),
+        "reveal_done": reveal_done,
     }
 
 
@@ -9109,12 +9125,15 @@ def _project_mystery_ledger_entry(value):
 def _project_mystery_corner(data, state_dir):
     """Mystery corner case-session counters plus run-ledger summary (#2494).
 
-    Projects the ``session`` block of ``mystery_corner.json`` — phase, seed,
-    engine version, poll/vote/participant counts, revealed room/suspect ids,
-    the prediction outcome and the dossier/reveal completion flags — and reads
-    ``mystery_history.json`` for ``entry_count`` and a bounded ``latest_entry``.
-    This makes poll issuance and participation, prediction settlement/refund
-    and commitment-checked ledger recording verifiable from diagnostics.
+    Projects the ``session`` block of ``mystery_corner.json`` — phase, the
+    public commitment, engine version, poll/vote/participant counts, revealed
+    room/suspect ids, the prediction outcome and the dossier/reveal completion
+    flags — and reads ``mystery_history.json`` for ``entry_count`` and a
+    bounded ``latest_entry``. The seed itself is projected only after
+    ``reveal_done``; before that the commitment is enough to correlate the
+    case with the public board without disclosing the answer. This makes poll
+    issuance and participation, prediction settlement/refund and
+    commitment-checked ledger recording verifiable from diagnostics.
 
     Viewer identities, case text, poll bodies, announcement/script content and
     narration never leave the state files through this projection, and nothing
