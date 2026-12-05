@@ -66,3 +66,4 @@ def test_confirmed_empty_egg_still_checks_cards_first():
     assert cur['survival']['egg_attempted'] is False
     assert cur['survival']['cards_checked'] == 1
     assert cur.get('card_flow', {}).get('stage') == 'list'
+
