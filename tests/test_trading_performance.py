@@ -877,3 +877,41 @@ def test_snapshot_id_is_shared_by_nav_status_notifications_and_dashboard(tmp_pat
     dashboard = build_dashboard_snapshot(trading, now=1010.0)
     assert dashboard["performance"]["snapshot_id"] == "paper:7:1010000000"
     assert dashboard["performance"]["nav_jpy"] == summary["nav_jpy"]
+
+
+def test_same_timestamp_buy_then_sell_replays_in_rowid_order_not_fill_id_order(tmp_path):
+    """Same-cycle maker buy and exit sell share filled_at; fill_id lexical order can invert them."""
+    db = tmp_path / "paper.sqlite3"
+    ledger = PaperLedger(db)
+    broker = _zero_cost_broker(ledger)
+    same_ts = dt.datetime(2026, 12, 6, 12, 0, tzinfo=JST).timestamp()
+    # "lab-exit:..." sorts lexically before "lab:..." ('-' < ':'), so ORDER BY
+    # filled_at, fill_id would replay the sell before the buy and mark the
+    # ledger partial/unpaired_sell.
+    buy_fill = broker.fill(
+        _decision("lab:avax_261201:entry-2:BTC/JPY:1", "buy", "2", "100"),
+        timestamp=same_ts,
+    )
+    sell_fill = broker.fill(
+        _decision("lab-exit:avax_261201:exit-3:BTC/JPY:1", "sell", "1", "120"),
+        timestamp=same_ts,
+    )
+    assert sell_fill.fill_id < buy_fill.fill_id
+    ledger.close()
+
+    perf = build_performance(
+        db,
+        capital_reference="1000",
+        positions={"BTC/JPY": D("1")},
+        prices={"BTC/JPY": "110"},
+        now=same_ts + 10.0,
+    )
+    assert perf["complete"] is True
+    assert perf["ledger_status"] == "ok"
+    assert perf["ledger_reason_code"] == "ok"
+    assert perf["unpaired_sell_count"] == 0
+    assert perf["realized_total_jpy"] == "20"
+    assert perf["unrealized_pnl_jpy"] == "10"
+    assert perf["cumulative_pnl_jpy"] == "30"
+    assert realized_pnl_for_fill(db, sell_fill.fill_id) == D("20")
+    assert realized_pnl_map(db)[sell_fill.fill_id] == D("20")

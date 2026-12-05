@@ -74,6 +74,20 @@ def test_no_safe_card_returns_to_parent_menu_and_uses_egg(cards):
     assert p.battle_menu_step(menu(), mem) == [p.pad('b')]
 
 
+def test_white_egg_menu_stays_with_survival_before_okunote():
+    mem = memory(27, 29)
+    mem['battle']['survival'] = {
+        'opens': 1, 'menu_ticks': 0, 'cards_checked': 0,
+        'cards_attempted': [], 'egg_attempted': False, 'egg_priority': True}
+    screen = menu()
+    screen.hidden_battle_commands = True
+    assert p.battle_menu_step(screen, mem) == [p.pad('a')]
+    assert mem['battle']['egg_selected'] == 1
+    assert mem['battle']['survival']['egg_attempted']
+    assert not any(r.get('decision') == 'battle_okunote_risk_declined'
+                   for r in mem.get('_records', []))
+
+
 def test_rescue_prefers_a_card_that_drops_the_enemy_egg():
     # gcgx: 卵落 > (敵+味方 max HP) mod 16, with the fixed char.csv HP
     # (クミン27 + ココット24 = 51 -> 余り3): グリンボー(4) drops, ブラッキー(3)
