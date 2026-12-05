@@ -339,6 +339,6 @@ def test_an_unconfirmed_order_does_not_lend_its_mass_release_to_the_next_order()
     plan = _plan_region(mem)
     plan['active'] = f'I:c9:{C}>{D}:6'
     plan['orders'] = {step: 'launched_unconfirmed'}
-    assert corridor._front_mass_release_valid(mem, C, 2) is False
-    assert C not in mem['front_mass_release']
+    assert corridor._front_mass_release_valid(mem, C, 2, step=plan['active']) is False
+    assert corridor._front_mass_release_valid(mem, C, 2, step=step) is True
 

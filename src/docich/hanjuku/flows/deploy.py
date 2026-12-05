@@ -2041,7 +2041,7 @@ def _corridor_roster_recheck(screen, mem, order):
                     and not corridor._defender_nearly_dead(mem, target))
     released = False
     if wait_applies:
-        released = corridor._front_mass_release_valid(mem, source, count)
+        released = corridor._front_mass_release_valid(mem, source, count, step=order['step'])
         if not released and corridor._front_mass_expired(mem, source, count):
             corridor._note_front_mass_release(mem, source, order['step'], count)
             released = True
