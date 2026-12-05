@@ -132,14 +132,21 @@ def test_yield_fires_on_the_next_non_confirm_frame_after_a_deferral():
                for r in mem['_records'])
 
 
-def test_yielded_paid_recruit_sub_keeps_opened_for_settlement():
+def test_yielded_paid_recruit_sub_closes_unverified_against_double_payment():
+    # docich#6242 review: keeping the slot 'opened' orphaned it (no sub ever
+    # settles it), while re-queueing as 'pending' would pay the 50G fee a
+    # second time. The safe terminal is 'unverified' — the recruitment intro
+    # resume path (month_sub_resumed) re-arms tracking only when the dialogue
+    # and the cash evidence are actually observed again.
     mem = _yield_mem(month_sub={'kind': 'recruit', 'key': '1-6', 'presses': 2,
                                 'recruit_paid_gold': 50})
     screen = Screen([], None, '', kind='month_menu')
     assert month_flow.month_sub_step(screen, mem, boss_dispatch=True) is None
-    assert mem['shop']['recruit'] == 'opened'
+    assert mem['shop']['recruit'] == 'unverified'
     assert not any(r['decision'] == 'month_sub_requeued'
                    for r in mem['_records'])
+    assert any(r['decision'] == 'month_sub_unverified'
+               for r in mem['_records'])
 
 
 def test_yielded_egg_sub_requeues_the_same_way():

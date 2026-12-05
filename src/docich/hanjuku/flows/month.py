@@ -822,6 +822,14 @@ def month_step(screen: Screen, mem):
             return move
         if opened:
             if choice == 'うむッ!':
+                # docich#6242: a yes/no answered while a month_sub tracks its
+                # transaction is that transaction's own confirmation (recruit
+                # fee / egg recovery). Mark it so a later yield/lost pop knows
+                # the payment may already have left and must close 'unverified'
+                # instead of re-queueing a second payment as 'pending'.
+                active_sub = _flow(mem).get('month_sub')
+                if isinstance(active_sub, dict) and active_sub.get('kind') in ('egg', 'recruit'):
+                    active_sub['confirm_sent'] = True
                 mem['month_exit'] = False
                 # An observed exit, not the earlier purchase-complete flag, arms
                 # the roster-first field sequence for the current month.
@@ -2823,14 +2831,30 @@ def _requeue_unpaid_month_sub(mem, sub, shop, *, screen_kind, reason):
                     reason='築城の確認送信済みで支払い未確定のまま追跡を失ったため、'
                            '二重支払いを避け当月は未確認で閉じる')
         return
-    if (unpaid and kind in ('egg', 'recruit')
+    if (kind in ('egg', 'recruit')
             and shop.get('key') == sub.get('key')
             and shop.get(kind) == 'opened'):
-        shop[kind] = 'pending'
-        _record(mem, 'month_sub_requeued', month=sub.get('key'),
-                observed_metric={'kind': kind, 'screen': screen_kind,
-                                 'presses': sub.get('presses')},
-                reason=reason)
+        if unpaid:
+            shop[kind] = 'pending'
+            _record(mem, 'month_sub_requeued', month=sub.get('key'),
+                    observed_metric={'kind': kind, 'screen': screen_kind,
+                                     'presses': sub.get('presses')},
+                    reason=reason)
+        else:
+            # docich#6242 review: the confirmation answer may already have
+            # paid the fee, but the pop happens before the balance or the
+            # candidate line can prove it. Re-opening as 'pending' would pay
+            # a second time, so close the month 'unverified' — the same
+            # terminal the chikujou side uses, which the egg/recruit
+            # settlement paths already reconcile against later balances.
+            shop[kind] = 'unverified'
+            _record(mem, 'month_sub_unverified', month=sub.get('key'),
+                    observed_metric={'kind': kind, 'screen': screen_kind,
+                                     'presses': sub.get('presses'),
+                                     'confirm_sent': sub.get('confirm_sent'),
+                                     'recruit_paid_gold': sub.get('recruit_paid_gold')},
+                    reason='確認応答済みで支払い未確定のまま追跡を失ったため、'
+                           '二重支払いを避け当月は未確認で閉じる')
 
 
 def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
