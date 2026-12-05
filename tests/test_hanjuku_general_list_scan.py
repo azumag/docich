@@ -312,6 +312,34 @@ def test_a_completed_roster_settles_a_blind_launch_probe():
     assert record['general'] == 'ゼウス' and record['observed_metric']['castle'] == 'アルマムーン'
 
 
+def test_a_roster_confirmed_launch_clears_an_earlier_launch_miss():
+    """docich#6276: a roster-confirmed launch must clear launch_miss, the same
+    way confirm_sortie_launch_from_field does. Before the fix the miss from an
+    earlier general's attempt on the same step survived the confirmation, so
+    the next general's single miss hit LAUNCH_MISS_LIMIT and failed the step
+    (g1506 ch1 4-6: パプリカ miss 22:38:47, ビシソワーズ confirmed 22:41:54,
+    ラズベリー failed 23:06:52 with misses: 2)."""
+    from docich.hanjuku.state.regions import world as _world, plan as _plan_region, sorties as _sorties, flow as _flow
+    mem = memory()
+    _plan_region(mem)['orders']['1-A3'] = 'launched'
+    mem['sorties'] = {'1-A3': {'general': 'ゼウス', 'source': 'アルマムーン',
+                               'target': 'スペンソニア', 'status': 'en_route', 'tick': 400}}
+    _flow(mem)['launch_probe'] = {'1-A3': {
+        'general': 'ゼウス', 'source': 'アルマムーン', 'target': 'スペンソニア',
+        'reads': 3, 'baseline': [], 'blind': True, 'tick': 400}}
+    _flow(mem)['launch_miss'] = {'1-A3': 1}
+    gone = [g for g in ROSTER if g != 'ゼウス']
+    mem['general_list_scan'] = {'step': '1-C1', 'castle': 'アルマムーン',
+                                'end': 'wrapped', 'names': gone, 'presses': 6,
+                                'tick': mem['tick']}
+    walk(mem, [general_list(gone, 0)])
+    assert '1-A3' not in (_flow(mem).get('launch_probe') or {})
+    assert _plan_region(mem)['orders']['1-A3'] == 'launched'
+    assert not (_flow(mem).get('launch_miss') or {}).get('1-A3')
+    (record,) = [r for r in mem['_records'] if r['decision'] == 'sortie_launch_confirmed']
+    assert record['general'] == 'ゼウス'
+
+
 def test_a_completed_roster_still_listing_him_rolls_the_launch_back():
     from docich.hanjuku.state.regions import flow as _flow
     mem = memory()

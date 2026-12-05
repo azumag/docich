@@ -3687,8 +3687,12 @@ def settle_launch_probes_from_roster(mem, castle, generals, *, complete=True):
             sortie['launch_confirmed'] = True
             sortie.pop('launch_kept', None)
         _note_sortie_launch(mem, sortie if isinstance(sortie, dict) else probe)
-        # The launch is confirmed: the equivalent-order miss budget it may
-        # have accrued belongs to a failed attempt, not to this one.
+        # The launch is confirmed: the miss budgets it may have accrued belong
+        # to a failed attempt, not to this one (docich#6276: the roster path
+        # used to clear only equivalent_launch_miss, so a launch_miss from an
+        # earlier general's attempt survived a confirmed launch and killed the
+        # next attempt at the limit).
+        (_flow(mem).get('launch_miss') or {}).pop(step, None)
         for key, row in list((mem.get('equivalent_launch_miss') or {}).items()):
             if isinstance(row, dict) and row.get('step') == step:
                 (mem.get('equivalent_launch_miss') or {}).pop(key, None)
