@@ -485,6 +485,39 @@ class AuthorizeTests(unittest.TestCase):
         self.assertEqual(p.returncode,0,p.stderr)
         data=json.loads(p.stdout); self.assertEqual((data['operation'],data['target'],data['ref']),('deploy','production','a'*40))
 
+    def merge_bot_push(self, **overrides):
+        values=dict(GITHUB_EVENT_NAME='push',INPUT_OPERATION='',INPUT_TARGET='',INPUT_REF='',
+                    GITHUB_ACTOR='devin-ai-integration[bot]',GITHUB_ACTOR_ID='158243242',
+                    GITHUB_TRIGGERING_ACTOR='devin-ai-integration[bot]')
+        values.update(overrides)
+        return self.run_auth(**values)
+
+    def test_devin_merge_bot_push_is_fixed_to_production_deploy(self):
+        # Owner decision 2026-12-05: PRs merged by the owner's Devin GitHub App
+        # auto-deploy like owner pushes, so bot merges cannot silently strand
+        # main undeployed the way #6247 did.
+        p=self.merge_bot_push()
+        self.assertEqual(p.returncode,0,p.stderr)
+        data=json.loads(p.stdout); self.assertEqual((data['operation'],data['target'],data['ref']),('deploy','production','a'*40))
+
+    def test_devin_merge_bot_workflow_dispatch_is_denied(self):
+        # Only the fixed push deploy path widens: manual operations
+        # (exec/restart/configure/...) stay owner-only.
+        p=self.merge_bot_push(GITHUB_EVENT_NAME='workflow_dispatch',
+                              INPUT_OPERATION='deploy',INPUT_TARGET='preview',INPUT_REF='feature/test')
+        self.assertNotEqual(p.returncode,0)
+        self.assertIn('authorization denied',p.stderr)
+
+    def test_devin_merge_bot_requires_exact_actor_id(self):
+        p=self.merge_bot_push(GITHUB_ACTOR_ID='42')
+        self.assertNotEqual(p.returncode,0)
+
+    def test_devin_merge_bot_requires_bot_triggering_actor(self):
+        # A rerun requested by a different actor must not inherit the merge
+        # bot's trust: actor and triggering actor must both be the app.
+        p=self.merge_bot_push(GITHUB_TRIGGERING_ACTOR='azumag')
+        self.assertNotEqual(p.returncode,0)
+
     def test_owned_round_recovery_requires_separate_fixed_owner_confirmation(self):
         for overrides in (
             dict(INPUT_TARGET="preview"), dict(INPUT_REF="feature"), dict(INPUT_CONFIRM=""),
@@ -1199,6 +1232,11 @@ class WorkflowPolicyTests(unittest.TestCase):
         self.assertIn("environment: vm-operations",text)
         self.assertIn("github.actor_id == 9018513",text)
         self.assertIn("github.triggering_actor == 'azumag'",text)
+        # Owner decision 2026-12-05: the owner's Devin merge app also passes
+        # the job gate, but only for push events (the fixed auto-deploy path).
+        self.assertIn("github.actor_id == 158243242",text)
+        self.assertIn("github.triggering_actor == 'devin-ai-integration[bot]'",text)
+        self.assertIn("github.event_name == 'push'",text)
         self.assertIn("github.ref_protected == true",text)
         self.assertIn("GITHUB_REPOSITORY_PRIVATE: ${{ github.event.repository.private }}",text)
         self.assertIn("persist-credentials: false",text)

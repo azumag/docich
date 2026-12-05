@@ -3,6 +3,12 @@ import json, os, re, sys
 
 OWNER='azumag'
 OWNER_ID='9018513'
+# The owner's Devin GitHub App merges reviewed PRs to protected main. Those
+# merges must deploy like owner pushes (owner decision 2026-12-05), but the
+# app identity is trusted only for the fixed push deploy path: manual
+# workflow_dispatch operations stay owner-only.
+MERGE_BOT='devin-ai-integration[bot]'
+MERGE_BOT_ID='158243242'
 REPOSITORY='azumag/docich'
 REPOSITORY_ID='1327276249'
 WORKFLOW='.github/workflows/vm-operations.yml'
@@ -25,19 +31,24 @@ def main():
     repo_private=env.get('GITHUB_REPOSITORY_PRIVATE','').lower()
     if repo_private not in {'true','false'}:
         fail('invalid repository visibility context')
+    event=env.get('GITHUB_EVENT_NAME')
+    owner_actor=(env.get('GITHUB_ACTOR')==OWNER
+                 and env.get('GITHUB_ACTOR_ID')==OWNER_ID
+                 and env.get('GITHUB_TRIGGERING_ACTOR')==OWNER)
+    merge_bot_push=(event=='push'
+                    and env.get('GITHUB_ACTOR')==MERGE_BOT
+                    and env.get('GITHUB_ACTOR_ID')==MERGE_BOT_ID
+                    and env.get('GITHUB_TRIGGERING_ACTOR')==MERGE_BOT)
     checks=[
         repo==REPOSITORY,
         env.get('GITHUB_REPOSITORY_ID')==REPOSITORY_ID,
         env.get('GITHUB_REPOSITORY_OWNER')==OWNER,
         env.get('GITHUB_REPOSITORY_OWNER_ID')==OWNER_ID,
-        env.get('GITHUB_ACTOR')==OWNER,
-        env.get('GITHUB_ACTOR_ID')==OWNER_ID,
-        env.get('GITHUB_TRIGGERING_ACTOR')==OWNER,
+        owner_actor or merge_bot_push,
         env.get('GITHUB_REF')=='refs/heads/main',
         env.get('GITHUB_WORKFLOW_REF')==f'{repo}/{WORKFLOW}@refs/heads/main',
     ]
     if not all(checks): fail('VM Actions authorization denied')
-    event=env.get('GITHUB_EVENT_NAME')
     sha=env.get('GITHUB_SHA','')
     if not SHA_RE.fullmatch(sha): fail('invalid workflow SHA')
     if event=='push':
