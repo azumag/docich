@@ -1,4 +1,4 @@
-"""Speedrun-only move+confirm batches on fully visible menu paths."""
+"""Move+confirm batches on fully visible menu paths."""
 from docich.hanjuku.flows import month, prompts
 from docich.hanjuku.os_layer.commands import (MENU_NAV_RELEASE_MS, menu_confirm_batch,
                                              menu_navigation_feedback, menu_navigation_reading,
@@ -46,7 +46,7 @@ def yes_no_screen():
     return Screen(lines, (162, 177, 182, 190), '100Gでいい?', kind='yes_no')
 
 
-def test_month_menu_batches_the_complete_visible_move_and_confirm_only_for_speedrun():
+def test_month_menu_batches_the_complete_visible_move_and_confirm():
     screen = month_screen()
     mem = memory()
     actions = speed_month._month_menu_move(screen, mem, 'も〜おしまい!')
@@ -64,13 +64,13 @@ def test_month_menu_transaction_rows_keep_fresh_frame_confirmation():
     assert 'month_select_opened' not in mem
 
 
-def test_original_corner_keeps_movement_and_confirmation_separate():
+def test_month_menu_batching_is_shared_by_the_original_corner():
     screen = month_screen()
     mem = memory(ORIGINAL_IDENT)
     actions = month._month_menu_move(screen, mem, 'も〜おしまい!')
-    assert actions == pad('down')
-    assert 'month_select_opened' not in mem
-    assert actions['buttons'] != ['a']
+    assert actions == [pad('down'), dict(WAIT), pad('down'), dict(WAIT), pad('down'),
+                       dict(WAIT), pad('right'), dict(WAIT), pad('a')]
+    assert mem['month_select_opened'] == 'も〜おしまい!'
 
 
 def test_incomplete_horizontal_or_irregular_paths_never_attach_a_confirm():
@@ -97,7 +97,7 @@ def test_month_grid_confirm_batch_gets_fast_feedback():
     mem = memory()
     actions = [pad('down'), dict(WAIT), pad('right'), dict(WAIT), pad('a')]
     assert speed_commands.menu_navigation_feedback(feedback_state(screen, mem), actions) is True
-    assert menu_navigation_feedback(feedback_state(screen, memory(ORIGINAL_IDENT)), actions) is False
+    assert menu_navigation_feedback(feedback_state(screen, memory(ORIGINAL_IDENT)), actions) is True
 
 
 def test_decline_prompt_batches_adjacent_move_and_confirm_for_speedrun():
@@ -105,9 +105,9 @@ def test_decline_prompt_batches_adjacent_move_and_confirm_for_speedrun():
     assert actions == batch('down', 1, confirm=True)
 
 
-def test_decline_prompt_original_corner_still_reobserves_before_confirming():
+def test_decline_prompt_batching_is_shared_by_the_original_corner():
     actions = prompts.yes_no_step(yes_no_screen(), memory(ORIGINAL_IDENT))
-    assert actions == [pad('down')]
+    assert actions == batch('down', 1, confirm=True)
 
 
 def feedback_state(screen, mem):
@@ -116,11 +116,11 @@ def feedback_state(screen, mem):
             'menu_navigation_reading': {**reading, 'step': 8}}
 
 
-def test_move_confirm_batch_gets_fast_feedback_only_with_speedrun_identity():
+def test_move_confirm_batch_gets_fast_feedback_in_both_corners():
     screen = yes_no_screen()
     actions = batch('down', 1, confirm=True)
     assert menu_navigation_feedback(feedback_state(screen, memory()), actions) is True
-    assert menu_navigation_feedback(feedback_state(screen, memory(ORIGINAL_IDENT)), actions) is False
+    assert menu_navigation_feedback(feedback_state(screen, memory(ORIGINAL_IDENT)), actions) is True
 
 
 def test_feedback_rejects_malformed_confirm_batches_even_for_speedrun():

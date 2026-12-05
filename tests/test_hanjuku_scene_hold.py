@@ -99,7 +99,7 @@ def test_a_move_already_sent_marks_the_cursor_off_default():
     then blinks out, the forced answer confirms without walking down again
     (a second down could wrap back to the accept row)."""
     screen = Screen([_line(167, 24, 'しょうぐんどうしのトレードだ!'),
-                     _line(183, 184, 'うむッ!'), _line(199, 184, 'いかんッ!')],
+                     _line(183, 184, 'うむッ!'), _line(201, 184, 'いかんッ!')],
                     (162, 177, 180, 190), TRADE, kind='yes_no')
     mem = {}
     assert P.yes_no_step(screen, mem) == [P.pad('down')]

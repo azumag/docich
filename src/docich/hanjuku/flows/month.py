@@ -21,8 +21,7 @@ from .shop import quantity_step
 from ..judgment.battle import _egg_quantities_unknown, _own_egg_empty
 from ..state import egg_memory
 from ..os_layer.commands import (MENU_NAV_BATCH_MAX, MENU_NAV_PRESS_LIMIT, MENU_NAV_RELEASE_MS,
-                                guarded_menu_to, menu_confirm_batch, menu_to, pad,
-                                speedrun_selection_batching)
+                                guarded_menu_to, menu_confirm_batch, menu_to, pad)
 from ..os_layer.readers import (RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _current, _month_dialog_body,
                                 _month_dialog_unread, _month_menu_quiet, _options, month_menu_ready)
 from ..os_layer.world import NAME, _owned
@@ -49,7 +48,7 @@ MONTH_TEXT_ADVANCE_LIMIT = 6    # A presses per unread message over the month me
 # Selection batching skips the fresh observation between movement and A.  In
 # the month menu it is limited to rows whose first A cannot itself dismiss a
 # general, start a purchase, or open a payment editor; transaction rows keep
-# the old confirm-on-fresh-frame ordering even in the speedrun fork.
+# the old confirm-on-fresh-frame ordering in both corners.
 MONTH_SELECTION_BATCH_LABELS = frozenset({'しょうにん', 'も〜おしまい!'})
 # An unread recruitment-payment confirmation stays fail-closed, but not forever:
 # after this many observations the bounded transaction aborts instead of owning
@@ -300,13 +299,13 @@ def blind_nav_active(mem) -> bool:
 
 
 def _month_menu_confirm_batch(screen: Screen, label: str, move, mem):
-    """Measured two-column month-menu move+confirm batch for the speedrun copy.
+    """Measured two-column month-menu move+confirm batch.
 
     Unlike the generic reader, this uses the fixed 4x2 month grid, so it can
     cross one column after the vertical walk.  It still requires a readable
     current row and target row; blind navigation never carries an A.
     """
-    if not speedrun_selection_batching(mem) or screen.kind != 'month_menu':
+    if screen.kind != 'month_menu':
         return None
     target = _month_menu_row_col(screen, label)
     current = _current(screen)
@@ -452,8 +451,8 @@ def _month_menu_move(screen: Screen, mem, label: str):
                          or menu_confirm_batch(screen, label, move, mem))
     if confirm_batch is not None:
         # The caller applies the same opened-state as a fresh-frame A.  The
-        # strict helper only fires in the speedrun copy, on a fully visible
-        # same-column path whose directional run reaches the target exactly.
+        # strict helper only fires on a fully visible path whose directional
+        # run reaches the target exactly.
         mem['month_select_opened'] = label
         return confirm_batch
     return move
