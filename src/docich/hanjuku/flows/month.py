@@ -1709,6 +1709,38 @@ def _chikujou_unread_metric(screen, sub, rows=None, names=None):
     return metric
 
 
+def _chikujou_scroll_abort_state(state):
+    """Bounded snapshot of the castle-list scan for a ``month_sub_abort``.
+
+    docich#6234: a chikujou sub can hit ``CHIKUJOU_SUB_LIMIT`` while an
+    affordable untried castle remains buildable; the abort record kept only
+    the screen tail, so a direction oscillation and a label-match failure
+    could not be told apart. Snapshot the ``build_scroll`` state that
+    ``_chikujou_scroll`` maintains; ``None`` when the scan never ran.
+    """
+    if not isinstance(state, dict):
+        return None
+    snapshot = {}
+    for key in ('direction', 'mode'):
+        value = state.get(key)
+        if isinstance(value, str):
+            snapshot[key] = value
+    for key in ('presses', 'same', 'since_new_row', 'input_episodes', 'wait'):
+        value = state.get(key)
+        if type(value) is int:
+            snapshot[key] = value
+    for key in ('end_down', 'end_up', 'catalog_unreliable'):
+        value = state.get(key)
+        if type(value) is bool:
+            snapshot[key] = value
+    for key in ('seen_keys', 'seen'):
+        value = state.get(key)
+        if isinstance(value, list):
+            snapshot[key] = [item for item in value
+                             if isinstance(item, (str, int))][:16]
+    return snapshot
+
+
 CHIKUJOU_DEFER_LIMIT = 2   # 月内で築城探索を出撃へ譲る回数の上限(owner 2026-11-27 #5733)
 
 
@@ -2862,7 +2894,12 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
     if sub.get('aborted') or sub['presses'] > limit:
         if not sub.get('aborted'):
             sub['aborted'] = True
-            _record(mem, 'month_sub_abort', screen=kind, observed_metric={'text': screen.text[-40:]},
+            metric = {'text': screen.text[-40:]}
+            if sub.get('kind') == 'chikujou':
+                # docich#6234: keep the castle-scan state so the next abort
+                # distinguishes direction oscillation from label mismatch.
+                metric['build_scroll'] = _chikujou_scroll_abort_state(sub.get('build_scroll'))
+            _record(mem, 'month_sub_abort', screen=kind, observed_metric=metric,
                     reason='月一の未測定画面が上限回数で終わらないためBで離脱')
         backs = int(sub.get('abort_backs') or 0) + 1
         sub['abort_backs'] = backs
