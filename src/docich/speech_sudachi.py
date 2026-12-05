@@ -194,12 +194,34 @@ def _expected_reading(token) -> tuple[str, bool]:
     return _raw_kana(reading), particle
 
 
-def _next_expected_reading(tokens, index: int) -> tuple[str, bool]:
+def _next_expected_reading(tokens, index: int) -> tuple[str, bool, bool]:
+    """(expected kana, is_particle, crossed_alnum) of the next readable token.
+
+    ``crossed_alnum`` is True when at least one skipped token between
+    ``index`` and that readable token has an ASCII alnum surface, meaning
+    VOICEVOX may have spelled the alnum out into far more kana than the
+    ordinary resync window covers.
+    """
+    crossed_alnum = False
     for j in range(index + 1, len(tokens)):
         expected, particle = _expected_reading(tokens[j])
         if expected:
-            return expected, particle
-    return "", False
+            return expected, particle, crossed_alnum
+        try:
+            surface = tokens[j].surface() or ""
+        except Exception:
+            surface = ""
+        if _ASCII_ALNUM_RE.search(surface):
+            crossed_alnum = True
+    return "", False, crossed_alnum
+
+
+def _reading_occurs(kana: str, pos: int, expected: str, particle: bool) -> bool:
+    """True when ``expected`` matches anywhere in ``kana`` from ``pos`` on."""
+    for q in range(pos, len(kana) + 1):
+        if _slice_matches(kana, q, expected, particle) >= 0:
+            return True
+    return False
 
 
 def _slice_matches(kana: str, pos: int, expected: str, particle: bool) -> int:
@@ -258,11 +280,18 @@ def patch_misread_kanji(text: str, voicevox_kana: str) -> str:
             matched = -1
             if matches:
                 if wide_sync:
-                    nxt_expected, nxt_particle = _next_expected_reading(tokens, index)
+                    nxt_expected, nxt_particle, crossed_alnum = (
+                        _next_expected_reading(tokens, index)
+                    )
                     if nxt_expected:
+                        next_limit = (
+                            _ALNUM_RESYNC_DELTA_LIMIT
+                            if crossed_alnum
+                            else _RESYNC_DELTA_LIMIT
+                        )
                         confirmed = []
                         for candidate_end in matches:
-                            for next_delta in range(0, _RESYNC_DELTA_LIMIT + 1):
+                            for next_delta in range(0, next_limit + 1):
                                 if _slice_matches(
                                     kana,
                                     candidate_end + next_delta,
@@ -273,6 +302,17 @@ def patch_misread_kanji(text: str, voicevox_kana: str) -> str:
                                     break
                         if confirmed:
                             matched = confirmed[0]
+                        elif (
+                            len(matches) == 1
+                            and len(expected) >= 2
+                            and not _reading_occurs(
+                                kana, pos, nxt_expected, nxt_particle
+                            )
+                        ):
+                            # The next readable token's reading appears nowhere
+                            # in the remaining kana, so it is itself misread and
+                            # cannot confirm or veto this candidate.
+                            matched = matches[0]
                     else:
                         matched = matches[0]
                 else:
@@ -283,7 +323,7 @@ def patch_misread_kanji(text: str, voicevox_kana: str) -> str:
                 pending.append((index, expected, particle, token))
                 # Resync: find where the NEXT readable token starts so the
                 # misread span is consumed whole instead of drifting.
-                nxt_expected, nxt_particle = _next_expected_reading(tokens, index)
+                nxt_expected, nxt_particle, _ = _next_expected_reading(tokens, index)
                 resync = -1
                 if nxt_expected:
                     resync_end = pos + delta_limit + 1 if wide_sync else pos + 14

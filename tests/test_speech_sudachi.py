@@ -169,6 +169,37 @@ class TestPatchMisreadKanji(unittest.TestCase):
             patched = speech_sudachi.patch_misread_kanji(text, kana)
         self.assertIs(patched, text)
 
+    def test_wide_sync_keeps_kanji_when_next_token_is_misread(self):
+        # #6219: BTC価格乱高下 — 価格 is read correctly but the following
+        # 乱高下 is misread (ランダカクダリ), so next-token confirmation can
+        # never succeed.  The correctly-read kanji must not be hiraganized.
+        tokens = [
+            _FakeToken("BTC", "BTC", "名詞", 0, 3),
+            _FakeToken("価格", "カカク", "名詞", 3, 5),
+            _FakeToken("乱高下", "ランコウゲ", "名詞", 5, 8),
+        ]
+        text = "BTC価格乱高下"
+        kana = "ビーティーシーカカクランダカクダリ"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertEqual(patched, "BTC価格らんこうげ")
+
+    def test_wide_sync_confirms_across_interleaved_alnum(self):
+        # #6219: BTC価格12345円 — a second alnum token sits between 価格 and
+        # 円, so the next readable token's reading is ~18 mora past the
+        # candidate end, beyond the ordinary 6-mora confirmation window.
+        tokens = [
+            _FakeToken("BTC", "BTC", "名詞", 0, 3),
+            _FakeToken("価格", "カカク", "名詞", 3, 5),
+            _FakeToken("12345", "12345", "名詞", 5, 10),
+            _FakeToken("円", "エン", "名詞", 10, 11),
+        ]
+        text = "BTC価格12345円"
+        kana = "ビーティーシーカカクイチマンニセンサンビャクヨンジューゴエン"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertIs(patched, text)
+
     def test_misread_after_long_ascii_does_not_patch_following_kanji(self):
         tokens = [
             _FakeToken("Bitcoin", "Bitcoin", "名詞", 0, 7),
