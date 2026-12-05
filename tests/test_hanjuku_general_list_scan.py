@@ -73,9 +73,12 @@ class RosterWalk:
         return general_list(self.names[w:w + self.W], self.i - w)
 
     def press(self, n):
-        for _ in range(n):
-            if self.wrap or self.i < len(self.names) - 1:
-                self.i = (self.i + 1) % len(self.names)
+        for _ in range(abs(n)):
+            if n >= 0:
+                if self.wrap or self.i < len(self.names) - 1:
+                    self.i = (self.i + 1) % len(self.names)
+            elif self.wrap or self.i > 0:
+                self.i = (self.i - 1) % len(self.names)
 
     def step(self, mem):
         mem['tick'] += 1
@@ -85,7 +88,9 @@ class RosterWalk:
         actions = policy.deploy_step(screen, mem)
         downs = sum(1 for a in actions
                     if isinstance(a, dict) and a.get('buttons') == ['down'])
-        self.press(downs)
+        ups = sum(1 for a in actions
+                  if isinstance(a, dict) and a.get('buttons') == ['up'])
+        self.press(downs - ups)
         return actions
 
     def run(self, mem, limit=80):
