@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -322,10 +323,15 @@ def _push_event(data: dict, event: dict) -> None:
 def backoff_delay(failures: int, config: SpeechConfig) -> float:
     """Delay before retrying an endpoint after ``failures`` consecutive failures."""
 
-    if failures <= 0:
+    if failures <= 0 or config.backoff_base_sec <= 0 or config.backoff_max_sec <= 0:
         return 0.0
-    delay = config.backoff_base_sec * (config.backoff_mult ** (failures - 1))
-    return float(min(config.backoff_max_sec, delay))
+    try:
+        delay = float(config.backoff_base_sec) * (float(config.backoff_mult) ** (failures - 1))
+    except OverflowError:
+        return float(config.backoff_max_sec)
+    if not math.isfinite(delay) or delay >= config.backoff_max_sec:
+        return float(config.backoff_max_sec)
+    return float(delay)
 
 
 def record_failure(config: SpeechConfig, url: str, error: object) -> float:
@@ -428,8 +434,30 @@ def _chain_log(config: SpeechConfig, message: str) -> None:
         if path.stat().st_size > CHAIN_LOG_MAX_BYTES:
             data = path.read_bytes()[-CHAIN_LOG_MAX_BYTES // 2 :]
             path.write_bytes(data[data.find(b"\n") + 1 :])
-    except OSError:
-        pass
+    except OSError as exc:
+        print(f"voicevox chain log failed: {exc}: {message}", file=sys.stderr)
+
+
+def _log_state_error(config: SpeechConfig, action: str, url: str, exc: Exception) -> None:
+    message = f"STATE {action} {url} failed: {exc}"
+    try:
+        _chain_log(config, message)
+    except Exception as log_exc:
+        print(f"voicevox chain log failed: {log_exc}: {message}", file=sys.stderr)
+
+
+def _record_failure_safely(config: SpeechConfig, url: str, error: object) -> None:
+    try:
+        record_failure(config, url, error)
+    except Exception as exc:
+        _log_state_error(config, "record_failure", url, exc)
+
+
+def _record_success_safely(config: SpeechConfig, url: str, elapsed_ms: float) -> None:
+    try:
+        record_success(config, url, elapsed_ms)
+    except Exception as exc:
+        _log_state_error(config, "record_success", url, exc)
 
 
 def plan_endpoints(config: SpeechConfig, state: dict | None = None, now: float | None = None) -> list[dict]:
@@ -840,10 +868,10 @@ def synthesize_chunks(chunks: list[str], output: Path, config: SpeechConfig) -> 
             _synthesize_chunks_at_url(url, chunks, output, config)
         except SpeechError as exc:
             errors.append(f"{url}: {exc}")
-            record_failure(config, url, exc)
+            _record_failure_safely(config, url, exc)
             continue
         elapsed_ms = (time.monotonic() - t0) * 1000.0
-        record_success(config, url, elapsed_ms)
+        _record_success_safely(config, url, elapsed_ms)
         if item["position"] != 1 or item["status"] != "ready":
             _chain_log(config, f"OK {url} pos={item['position']} was={item['status']} ms={elapsed_ms:.0f}")
         return url
