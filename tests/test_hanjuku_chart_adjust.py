@@ -1137,8 +1137,8 @@ def test_unpriced_adjusted_cards_resize_soldiers_from_gold_after_merchant():
     mem = stuck_memory()
     policy.map_step(map_screen(), mem, FRAME)
     doc = adjusted_doc(mem['chart_adjust']['request_id'])
-    # ダイチスイム is a valid purchase whose price was never measured.
-    doc['purchases'] = {'month': [1, 8], 'cards': [['ダイチスイム', 5]], 'soldiers': 80}
+    # カンケリン is a valid purchase whose price is not measured yet.
+    doc['purchases'] = {'month': [1, 8], 'cards': [['カンケリン', 5]], 'soldiers': 80}
     mem['_adjusted'] = adjust.validate(doc)
     policy.map_step(map_screen(), mem, FRAME)
     mem['_adjusted'] = None
@@ -1146,7 +1146,7 @@ def test_unpriced_adjusted_cards_resize_soldiers_from_gold_after_merchant():
     header = {'chapter': 1, 'year': 1, 'month': 8, 'gold': 60}
     shop = policy._plan(mem, header)
     [plan] = decisions(mem, 'month_plan')
-    assert plan['plan']['unpriced_cards'] == ['ダイチスイム']
+    assert plan['plan']['unpriced_cards'] == ['カンケリン']
     assert shop['soldiers'] == 50 and shop['soldiers_from_gold']  # provisional only
     # The merchant really charged for the cards: 80G remain on screen.
     shop['merchant_done'] = True
