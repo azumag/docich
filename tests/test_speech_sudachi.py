@@ -200,6 +200,39 @@ class TestPatchMisreadKanji(unittest.TestCase):
             patched = speech_sudachi.patch_misread_kanji(text, kana)
         self.assertIs(patched, text)
 
+    def test_wide_sync_next_misread_scan_starts_after_candidate(self):
+        # #6284: BTC expands to kana containing シ before 価格. That leading
+        # expansion must not veto the single correctly-read 価格 candidate when
+        # the following 市 is itself misread as イチ.
+        tokens = [
+            _FakeToken("BTC", "BTC", "名詞", 0, 3),
+            _FakeToken("価格", "カカク", "名詞", 3, 5),
+            _FakeToken("市", "シ", "名詞", 5, 6),
+        ]
+        text = "BTC価格市"
+        kana = "ビーティーシーカカクイチ"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertEqual(patched, "BTC価格し")
+
+    def test_crossed_alnum_resync_reaches_next_token_before_fallback(self):
+        # #6284: after a misread, the next-token resync must use the widened
+        # alnum window too. Here the correct 円 starts 19 mora into the kana;
+        # the narrow 14-mora window misses it and the length fallback then
+        # advances beyond it, incorrectly treating the correctly-read 円 as
+        # another misread token.
+        long_reading = "アイウエオカキクケコサシスセソタチツテト"
+        tokens = [
+            _FakeToken("一二三四五六七八九十", long_reading, "名詞", 0, 10),
+            _FakeToken("12345", "12345", "名詞", 10, 15),
+            _FakeToken("円", "エン", "名詞", 15, 16),
+        ]
+        text = "一二三四五六七八九十12345円"
+        kana = "ラ" + "イチマンニセンサンビャクヨンジューゴ" + "エン"
+        with mock.patch.object(speech_sudachi, "_tokens", return_value=tokens):
+            patched = speech_sudachi.patch_misread_kanji(text, kana)
+        self.assertEqual(patched, "あいうえおかきくけこさしすせそたちつてと12345円")
+
     def test_misread_after_long_ascii_does_not_patch_following_kanji(self):
         tokens = [
             _FakeToken("Bitcoin", "Bitcoin", "名詞", 0, 7),
