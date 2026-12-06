@@ -54,20 +54,90 @@ def test_a_redraw_of_the_same_turn_keeps_its_choice_and_is_not_counted():
     assert mem['monster_stall']['turns'] == {choice: MONSTER_STALL_TURNS}
 
 
+def run_ally_hps(sc, mem, hps):
+    actions = []
+    for hp in hps:
+        sc.egg_rows[0].hp = hp
+        actions.append(turn(sc, mem)[0])
+    return actions
+
+
 def test_a_stall_returns_the_summon_after_the_bounded_total_turns():
     # docich#4738: a summon that never moves the enemy panel returns instead
-    # of grinding to death.  The 2026-11-22 finishing guard keeps it instead
-    # when the enemy is nearly dead / the summon is far ahead, so this case
-    # uses an even HP trade.
-    sc, mem = view(ally_hp=60, enemy_hp=60), {'chapter': 3, 'tick': 1}
-    actions = [turn(sc, mem)[0] for _ in range(MONSTER_STALL_RETURN_TURNS + 1)]
+    # of grinding to death, but only once it is both behind and losing HP.
+    sc, mem = view(ally_hp=55, enemy_hp=60), {'chapter': 3, 'tick': 1}
+    hps = [55 - 5 * i for i in range(MONSTER_STALL_RETURN_TURNS + 1)]
+    actions = run_ally_hps(sc, mem, hps)
     assert actions[-1] == 'retreat'
     assert all(a in ('skill1', 'skill2') for a in actions[:-1])
     assert mem['monster_stall'].get('returned') == 'bounded'
-    # The return latches: a redrawn menu keeps returning without recounting.
+    assert mem['monster_stall'].get('ally_hp_start') == 55
+    # The return latches: a redrawn menu keeps returning without recounting,
+    # even if a redraw fails to read ally HP.
     turns = dict(mem['monster_stall']['turns'])
     assert turn(sc, mem)[0] == 'retreat'
     assert mem['monster_stall']['turns'] == turns
+    sc.egg_rows[0].hp = None
+    assert turn(sc, mem, observations=1)[0] == 'retreat'
+    assert mem['monster_stall']['turns'] == turns
+
+
+def test_a_stall_that_heals_back_does_not_return():
+    sc, mem = view(ally_hp=55, enemy_hp=60), {'chapter': 3, 'tick': 1}
+    hps = [55, 50, 45, 45, 50, 55, 55]
+    actions = run_ally_hps(sc, mem, hps)
+    assert 'retreat' not in actions
+    assert mem['monster_stall'].get('not_behind_keep') is True
+
+
+def test_unchosen_turn_stall_backfills_ally_hp_start_and_requires_new_loss():
+    sc, mem = view(ally_hp=45, enemy_hp=60), {'chapter': 3, 'tick': 1}
+    mem['monster_stall'] = {'scope': ['なると', 'ラズベリー'], 'enemy_hp': 60,
+                            'turns': {'skill1': 3, 'skill2': 3}}
+    assert turn(sc, mem)[0] in ('skill1', 'skill2')
+    assert mem['monster_stall']['ally_hp_start'] == 45
+    assert not mem['monster_stall'].get('returned')
+    sc.egg_rows[0].hp = 40
+    assert turn(sc, mem)[0] == 'retreat'
+    assert mem['monster_stall'].get('returned') == 'bounded'
+
+
+def test_an_advantaged_stall_does_not_return_the_summon():
+    sc, mem = view(ally_hp=200, enemy_hp=100), {'chapter': 3, 'tick': 1}
+    actions = run_ally_hps(sc, mem, [200] * (MONSTER_STALL_RETURN_TURNS + 2))
+    assert 'retreat' not in actions
+    assert mem['monster_stall'].get('not_behind_keep') is True
+
+
+def test_an_even_stall_does_not_return_the_summon():
+    sc, mem = view(ally_hp=60, enemy_hp=60), {'chapter': 3, 'tick': 1}
+    actions = run_ally_hps(sc, mem, [60] * (MONSTER_STALL_RETURN_TURNS + 2))
+    assert 'retreat' not in actions
+    assert mem['monster_stall'].get('not_behind_keep') is True
+
+
+def test_an_unread_ally_hp_does_not_return_the_summon():
+    sc, mem = view(ally_hp=None, enemy_hp=60), {'chapter': 3, 'tick': 1}
+    actions = run_ally_hps(sc, mem, [None] * (MONSTER_STALL_RETURN_TURNS + 2))
+    assert 'retreat' not in actions
+    assert mem['monster_stall'].get('ally_hp_start') is None
+    assert mem['monster_stall'].get('not_behind_keep') is True
+
+
+def test_a_behind_but_unhurt_stall_does_not_return_the_summon():
+    sc, mem = view(ally_hp=40, enemy_hp=60), {'chapter': 3, 'tick': 1}
+    actions = run_ally_hps(sc, mem, [40] * (MONSTER_STALL_RETURN_TURNS + 2))
+    assert 'retreat' not in actions
+    assert mem['monster_stall'].get('not_behind_keep') is True
+
+
+def test_a_stall_returns_once_an_accumulated_budget_becomes_disadvantaged_and_losing():
+    sc, mem = view(ally_hp=120, enemy_hp=60), {'chapter': 3, 'tick': 1}
+    hps = [120] * MONSTER_STALL_RETURN_TURNS + [55]
+    actions = run_ally_hps(sc, mem, hps)
+    assert actions[:-1] and 'retreat' not in actions[:-1]
+    assert actions[-1] == 'retreat'
+    assert mem['monster_stall'].get('returned') == 'bounded'
 
 
 def test_a_stall_keeps_tanking_when_the_bound_general_is_wounded(monkeypatch):

@@ -4002,14 +4002,13 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
     Counts our own decided turns per skill while the enemy panel HP stays the
     same for this ally/enemy pair; any HP change starts over. When both skills
     have spent their turns the choice is kept while ``return_risk`` shields a
-    measured wounded/weak general; otherwise the stall is bounded by
-    MONSTER_STALL_RETURN_TURNS total own turns and the summon then returns,
-    because a summon that cannot move the enemy panel is only spending its own
-    HP and the general's exposure is forced once it falls. ``attackless``
-    marks a menu whose verified table rows are both zero for this opponent:
-    there the comparison budget shrinks to one turn per skill and the menu
-    then returns the summon instead of repeating commands that cannot damage
-    the enemy.
+    measured wounded/weak general, while the enemy is finishable, or while the
+    summon is not both behind in HP and losing HP since this stall began. Only
+    that disadvantaged-and-losing summon returns: an attackless menu returns
+    after one turn per verified skill, and other stalls are bounded by
+    MONSTER_STALL_RETURN_TURNS total own turns. A summon that is even, ahead,
+    unread, or not yet losing HP keeps fighting rather than giving up a battle
+    it may still win.
     """
     if owner != 'ally' or ally is None or enemy is None or skill_count < 2:
         return action
@@ -4017,13 +4016,31 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
         return action
     scope = [ally.name, enemy.name]
     stall = mem.get('monster_stall')
-    if not isinstance(stall, dict) or stall.get('scope') != scope or stall.get('enemy_hp') != enemy.hp:
+    created = (not isinstance(stall, dict) or stall.get('scope') != scope
+               or stall.get('enemy_hp') != enemy.hp)
+    if created:
         stall = mem['monster_stall'] = {'scope': scope, 'enemy_hp': enemy.hp, 'turns': {}}
+    ally_hp = ally.hp if type(ally.hp) is int else None
+    # count_unchosen_monster_turn creates a stall dict without ally_hp_start;
+    # backfill from the first readable ally HP so prior unmeasured damage never
+    # triggers an ungrounded return.
+    if created or (ally_hp is not None and type(stall.get('ally_hp_start')) is not int):
+        stall['ally_hp_start'] = ally_hp
+    ally_hp_start = stall.get('ally_hp_start')
+    disadvantaged_and_losing = (ally_hp is not None and enemy.hp > 0
+                                and 0 < ally_hp < enemy.hp
+                                and type(ally_hp_start) is int and ally_hp < ally_hp_start)
     turns = stall['turns']
     finishing = (type(ally.hp) is int and type(enemy.hp) is int and enemy.hp > 0
                  and (enemy.hp <= MONSTER_FINISH_ENEMY_HP
                       or ally.hp >= enemy.hp * MONSTER_FINISH_HP_RATIO))
     tick = mem.get('tick')
+    if stall.get('returned'):
+        # Once a stall return is decided for this pair and enemy HP, keep it
+        # latched across cursor movement, unread ally HP redraws, or legacy
+        # stall dicts without ally_hp_start.
+        stall['last'], stall['tick'] = 'retreat', tick
+        return 'retreat'
     if (type(tick) is int and type(stall.get('tick')) is int and stall.get('last') in ('skill1', 'skill2')
             and 0 <= tick - stall['tick'] <= MONSTER_STALL_SAME_TURN_TICKS):
         return stall['last']                  # the same turn, redrawn: keep its choice
@@ -4038,7 +4055,7 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
                                          'attackless': attackless},
                         reason=f'{needed}ターン使っても敵のHPが変わらないため、もう一方の技を試す')
             action = other
-        elif attackless:
+        elif attackless and disadvantaged_and_losing:
             if not stall.get('returned'):
                 stall['returned'] = True
                 _record(mem, 'monster_skill_stall', strategy_variant='monster_stall_return',
@@ -4057,17 +4074,37 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
                                          'ally_hp': ally.hp, 'enemy_hp': enemy.hp,
                                          'turns': dict(turns)},
                         reason='敵HPが残りわずか／味方が優勢のため、召喚獣を戻さず押し切る')
+        elif attackless:
+            if not stall.get('not_behind_keep'):
+                stall['not_behind_keep'] = True
+                _record(mem, 'monster_skill_stall',
+                        strategy_variant='monster_stall_not_behind_keep',
+                        observed_metric={'ally': ally.name, 'enemy': enemy.name,
+                                         'ally_hp': ally.hp, 'ally_hp_start': ally_hp_start,
+                                         'enemy_hp': enemy.hp, 'turns': dict(turns),
+                                         'attackless': True},
+                        reason='不利かつHP減少中ではないため、召喚獣を戻さず維持する')
         elif (not return_risk
                 and turns.get('skill1', 0) + turns.get('skill2', 0) >= MONSTER_STALL_RETURN_TURNS):
-            if not stall.get('returned'):
-                stall['returned'] = 'bounded'
-                _record(mem, 'monster_skill_stall', strategy_variant='monster_stall_bounded_return',
-                        observed_metric={'ally': ally.name, 'enemy': enemy.name, 'enemy_hp': enemy.hp,
-                                         'turns': dict(turns)},
-                        reason=f'両技とも{MONSTER_STALL_RETURN_TURNS}ターン敵のHPを動かせないため、'
-                               'これ以上削られる前に召喚獣を戻す')
-            stall['last'], stall['tick'] = 'retreat', tick
-            return 'retreat'
+            if disadvantaged_and_losing:
+                if not stall.get('returned'):
+                    stall['returned'] = 'bounded'
+                    _record(mem, 'monster_skill_stall', strategy_variant='monster_stall_bounded_return',
+                            observed_metric={'ally': ally.name, 'enemy': enemy.name, 'enemy_hp': enemy.hp,
+                                             'turns': dict(turns)},
+                            reason=f'両技とも{MONSTER_STALL_RETURN_TURNS}ターン敵のHPを動かせないため、'
+                                   'これ以上削られる前に召喚獣を戻す')
+                stall['last'], stall['tick'] = 'retreat', tick
+                return 'retreat'
+            if not stall.get('not_behind_keep'):
+                stall['not_behind_keep'] = True
+                _record(mem, 'monster_skill_stall',
+                        strategy_variant='monster_stall_not_behind_keep',
+                        observed_metric={'ally': ally.name, 'enemy': enemy.name,
+                                         'ally_hp': ally.hp, 'ally_hp_start': ally_hp_start,
+                                         'enemy_hp': enemy.hp, 'turns': dict(turns),
+                                         'attackless': False},
+                        reason='不利かつHP減少中ではないため、召喚獣を戻さず維持する')
         elif not stall.get('recorded'):
             stall['recorded'] = True
             _record(mem, 'monster_skill_stall', strategy_variant='monster_stall_both',
