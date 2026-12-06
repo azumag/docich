@@ -200,8 +200,6 @@ def test_corrupt_saved_read_budget_cannot_refill_or_confirm(value):
 
 def test_measured_empty_army_gets_a_plan_even_before_a_future_chart_purchase(monkeypatch):
     mem=memory();observe_count(mem,0);mem.pop('shop')
-    monkeypatch.setattr(economy,'_charted_purchase_ahead',lambda *a:True)
-    monkeypatch.setattr(p.chart,'purchase_for',lambda *a:None)
     shop=economy._plan(mem,screen().header)
     assert shop is not None
     economy._low_army_refill(mem,shop,screen().header)

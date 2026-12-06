@@ -926,7 +926,7 @@ def month_step(screen: Screen, mem):
         shop['merchant_done'] = True
         # Owner 2026-11-29: the reason must be readable straight from the
         # decision payload. plan_bargains records the concrete cause
-        # (unknown_stock / charted_purchase_ahead / necessities_pending /
+        # (unknown_stock / necessities_pending /
         # holding_full / insufficient_funds); the old 'gold' metric is kept.
         skip_reason = shop.get('bargain_skip_reason') or 'no_plan'
         _record(mem, 'month_merchant_skipped', month=shop.get('key'),

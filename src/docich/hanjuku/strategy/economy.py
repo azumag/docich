@@ -576,7 +576,7 @@ def _extras_reserve(mem, header):
     else:
         # 卵へ温存（兵士は今月見送り）。給与の留保はしない (Issue #2367)。
         reserve = min(cost, gold)
-    return reserve, not _charted_purchase_ahead(mem, header)
+    return reserve, True
 
 
 def _egg_recheck(mem):
@@ -1413,194 +1413,6 @@ def _plan_extras(mem, shop, reserve, recruit):
                         '使用回数が減った卵の全回復費を兵士より先に確保し、必要な兵士の補充の後に余りがあれば将軍を募集'))
 
 
-def _adjusted_plan(mem, header, key):
-    """Month purchases from an adopted adjusted chart (#1085 L2).
-
-    Cards reuse the merchant flow (unlisted/unaffordable items are skipped
-    and recorded there). An adjusted chart may buy cards whose price was never
-    measured, so the soldier count here is only a provisional estimate: after
-    the merchant, ``month_step`` recomputes it from the gold read on screen
-    (``_recalc_soldiers``) before opening the refill. General recruitment has
-    no measured menu yet, so it is recorded as a deviation and not attempted.
-    """
-    spec = (_plan_region(mem).get('chart_plan') or {}).get('purchases')
-    if not spec or key != f'{spec["month"][0]}-{spec["month"][1]}':
-        return None
-    gold = header['gold']
-    items = [list(i) for i in spec['cards']]
-    target = min(spec['soldiers'], 99)
-    unpriced = sorted({name for name, _ in items if name not in KNOWN_PRICES})
-    reserve, recruit = _extras_reserve(mem, header)
-    left = gold - sum(KNOWN_PRICES.get(name, 0) * qty for name, qty in items) - reserve
-    soldiers = max(0, min(target, left))
-    shop = mem['shop'] = {'key': key, 'items': items, 'soldiers': soldiers, 'merchant_done': False,
-                          'variant': 'chart_adjusted', 'soldiers_done': target == 0,
-                          'soldiers_target': target, 'soldiers_from_gold': True,
-                          'gold_start': gold}
-    _plan_extras(mem, shop, reserve, recruit)
-    _record(mem, 'month_plan', chart_step='adjusted-month', strategy_variant='chart_adjusted',
-            month=key, gold=gold,
-            plan={'cards': items, 'soldiers_provisional': soldiers, 'unpriced_cards': unpriced},
-            deviation_reason=('recruit_owner_rule' if spec.get('generals') else None),
-            expected_metric={'adjusted_cards': [list(i) for i in spec['cards']],
-                             'adjusted_soldiers': spec['soldiers'],
-                             'adjusted_generals': spec.get('generals', 0)},
-            reason=spec.get('note') or '調整チャートの月次購入')
-    return shop
-
-
-def _charted_purchase_ahead(mem, header):
-    """True while a charted month purchase still lies ahead.
-
-    Kept for the callers that only need the boolean (the recruit reservation
-    and the no-purchase-month plan). The spare-cash planners use
-    ``_charted_purchase_reserve`` instead: a future month reserves its
-    ``chart_gold``, it does not stop every optional purchase by itself.
-    """
-    if not header:
-        return False
-    here = (header['year'], header['month'])
-    planned = [tuple(p.get('month') or ()) for p in chart.purchases(mem.get('chapter') or 0)]
-    adjusted = ((_plan_region(mem).get('chart_plan') or {}).get('purchases') or {}).get('month')
-    if adjusted:
-        planned.append(tuple(adjusted))
-    return any(plan > here for plan in planned)
-
-
-def _adjusted_purchase_cost(spec):
-    """Gold an adopted adjusted purchase month needs, or None when unpriced.
-
-    ``_adjusted_plan`` spends the charted cards first and then at most
-    ``min(soldiers, 99)`` at 1G each. A kind without a known price (event or
-    treasure only) cannot be reserved safely: the caller must keep the old
-    stop for that month.
-    """
-    cards = spec.get('cards')
-    if cards is None:
-        cards = ()
-    soldiers = spec.get('soldiers', 0)
-    if (not isinstance(cards, (list, tuple))
-            or type(soldiers) is not int or soldiers < 0):
-        return None
-    total = 0
-    for row in cards:
-        if (not isinstance(row, (list, tuple)) or len(row) != 2
-                or not isinstance(row[0], str) or row[0] not in KNOWN_PRICES
-                or type(row[1]) is not int or row[1] < 0):
-            return None
-        total += KNOWN_PRICES[row[0]] * row[1]
-    return total + min(soldiers, 99)
-
-
-def _charted_purchase_reserve(mem, header):
-    """Gold to keep for this chapter's remaining charted purchase months.
-
-    Owner 2026-11-29: a future chart month reserves the ``chart_gold`` it will
-    need (or the adjusted plan's card cost + soldiers); only the surplus above
-    that reserve may buy optional strong cards. A month with ``cards: ()``
-    (soldier refill only) therefore no longer freezes every spare-cash buy.
-
-    Returns ``0`` when nothing future remains. Returns ``None`` when the month,
-    a plan, or its amount cannot be read/derived: callers keep the old safe
-    stop instead of spending a budget they cannot prove.
-    """
-    if not isinstance(header, dict):
-        return None
-    year, month = header.get('year'), header.get('month')
-    if type(year) is not int or type(month) is not int:
-        return None
-    here = (year, month)
-    chapter = mem.get('chapter') or 0
-    try:
-        plans = chart.purchases(chapter)
-    except (AttributeError, TypeError):
-        return None
-    if not isinstance(plans, (list, tuple)):
-        return None
-    reserved = {}
-    for plan in plans:
-        if not isinstance(plan, dict):
-            return None
-        when = plan.get('month')
-        if (not isinstance(when, (list, tuple)) or len(when) != 2
-                or any(type(part) is not int for part in when)):
-            return None
-        when = tuple(when)
-        if when <= here:
-            continue
-        cost = plan.get('chart_gold')
-        if type(cost) is not int or cost < 0:
-            return None
-        reserved[when] = cost
-    adjusted = (_plan_region(mem).get('chart_plan') or {}).get('purchases')
-    if adjusted is not None:
-        if not isinstance(adjusted, dict):
-            return None
-        when = adjusted.get('month')
-        if (not isinstance(when, (list, tuple)) or len(when) != 2
-                or any(type(part) is not int for part in when)):
-            return None
-        when = tuple(when)
-        if when > here:
-            cost = _adjusted_purchase_cost(adjusted)
-            if cost is None:
-                return None
-            # The adopted plan supersedes the base chart for that month.
-            reserved[when] = cost
-    return sum(reserved.values())
-
-
-def _charted_current_purchase_cost(mem, header):
-    """Gold this month's own charted purchase still needs (docich#5891).
-
-    A boss-card rebuy row is written before the month's charted cards, so it
-    competes with them for the same purse. Reserving only future months let a
-    rebuy spend money the current chart row was going to need (Devin's review
-    of #5888: 2,641G with a 2,545G future reserve still paid 48G of rebuy).
-
-    Returns 0 when this month has no charted purchase, and None when the month
-    or its amount cannot be read (the caller keeps its safe stop).
-    """
-    if not isinstance(header, dict):
-        return None
-    year, month = header.get('year'), header.get('month')
-    if type(year) is not int or type(month) is not int:
-        return None
-    here = (year, month)
-    chapter = mem.get('chapter') or 0
-    try:
-        plans = chart.purchases(chapter)
-    except (AttributeError, TypeError):
-        return None
-    if not isinstance(plans, (list, tuple)):
-        return None
-    cost = 0
-    for plan in plans:
-        if not isinstance(plan, dict):
-            return None
-        when = plan.get('month')
-        if (not isinstance(when, (list, tuple)) or len(when) != 2
-                or any(type(part) is not int for part in when)):
-            return None
-        if tuple(when) != here:
-            continue
-        gold = plan.get('chart_gold')
-        if type(gold) is not int or gold < 0:
-            return None
-        cost = max(cost, gold)
-    adjusted = (_plan_region(mem).get('chart_plan') or {}).get('purchases')
-    if isinstance(adjusted, dict):
-        when = adjusted.get('month')
-        if (isinstance(when, (list, tuple)) and len(when) == 2
-                and all(type(part) is int for part in when) and tuple(when) == here):
-            adopted = _adjusted_purchase_cost(adjusted)
-            # An adapted row without a known price cannot be reserved here; the
-            # charted chart_gold (if any) is still held.
-            if adopted is not None:
-                cost = max(cost, adopted)
-    return cost
-
-
 def _plan(mem, header):
     from .bargains import plan_bargains
     shop = plan_bargains(mem, _base_month_plan(mem, header), header)
@@ -1627,83 +1439,7 @@ def _base_month_plan(mem, header):
         _reserve_general_repair(mem, shop, (header or {}).get('gold'))
         _limit_soldier_refill(mem, shop, header)
         return shop
-    adjusted = _adjusted_plan(mem, header, key) if header else None
-    if adjusted:
-        return adjusted
-    spec = None
-    if header:
-        spec = chart.purchase_for(mem.get('chapter') or 0, header['year'], header['month'])
-    ahead = _charted_purchase_ahead(mem, header)
-    if not spec:
-        if ahead:
-            if _soldier_count_current(mem, header) and mem['soldiers_seen'] <= LOW_ARMY:
-                return _soldier_refill_plan(mem, header, key)
-            gold = header.get('gold')
-            if type(gold) is not int or gold < 0:
-                return None          # an unreadable wallet cannot size a plan
-            # Owner 2026-11-29: a future chart reserves its chart_gold; it no
-            # longer makes the month buy nothing. The month still refuses
-            # soldiers, recruits and building, but the surplus above the
-            # reserve may buy strong cards (``plan_bargains``), read the
-            # inventory and rebuy a measured short boss card.
-            reserve, _ = _extras_reserve(mem, header)
-            shop = mem['shop'] = {'key': key, 'items': [], 'soldiers': 0,
-                'merchant_done': False, 'soldiers_done': True,
-                'gold_start': gold, 'variant': 'charted_reserve_spare',
-                'reserve': reserve,
-                'egg': 'pending' if reserve else None,
-                'egg_priority': bool(_egg_recovery_targets(mem)),
-                'egg_cost': _egg_measured_cost(mem)}
-            _reserve_hero_repair(mem, shop, gold)
-            _reserve_general_repair(mem, shop, gold)
-            # Recruitment stays a necessity ahead of optional cards; with no
-            # measured shortage this returns without reserving anything.
-            _prioritise_recruit(mem, shop, gold)
-            from .boss_cards import plan_boss_card_rebuy
-            plan_boss_card_rebuy(mem, shop)
-            _record(mem, 'month_plan', chart_step=month_chart_step(mem), month=key,
-                    gold=gold, strategy_variant='charted_reserve_spare',
-                    plan={'cards': [], 'reserved': reserve},
-                    reason='将来のチャート購入額を確保したうえで、余剰資金の切り札購入と在庫観測だけを行う')
-            return shop
-        return _soldier_refill_plan(mem, header, key)
-    gold = header['gold']
-    if gold >= spec['chart_gold']:
-        items = [list(i) for i in spec['cards']]
-        variant, deviation = 'chart', None
-        # Unpriced cards would overstate the gold left for soldiers.
-        leftover = (gold - sum(KNOWN_PRICES[name] * qty for name, qty in items)
-                    if all(name in KNOWN_PRICES for name, _ in items) else None)
-    else:
-        items, left = [], gold
-        for name, qty in spec['priority']:
-            if name not in KNOWN_PRICES:
-                break
-            n = min(qty, left // KNOWN_PRICES[name])
-            if n:
-                items.append([name, n])
-                left -= n * KNOWN_PRICES[name]
-        leftover = left
-        variant = 'budget_boss_kit_first'
-        deviation = f"所持金{gold}Gがチャート想定{spec['chart_gold']}G未満"
-    # With a later charted purchase ahead, its budget wins: the chart's own
-    # soldier count is the ceiling. Otherwise the gold left goes to soldiers.
-    limit = spec['soldiers'] if ahead else SOLDIER_CAP
-    reserve, recruit = _extras_reserve(mem, header)
-    if leftover is None:
-        reserve = 0          # unpriced cards: no measured room for the egg
-    soldiers = (spec['soldiers'] if leftover is None
-                else max(0, min(limit, leftover - reserve)))
-    shop = mem['shop'] = {'key': key, 'items': items, 'soldiers': soldiers, 'merchant_done': False,
-                          'variant': variant,
-                          'soldiers_done': soldiers == 0, 'gold_start': gold}
-    _plan_extras(mem, shop, reserve, recruit)
-    _record(mem, 'month_plan', chart_step=month_chart_step(mem), strategy_variant=variant, month=key, gold=gold,
-            plan={'cards': items, 'soldiers': shop['soldiers']}, deviation_reason=deviation,
-            expected_metric={'chart_cards': [list(i) for i in spec['cards']],
-                             'chart_soldiers': spec['soldiers'], 'chart_gold': spec['chart_gold']},
-            reason=spec['note'])
-    return shop
+    return _soldier_refill_plan(mem, header, key)
 
 
 def _soldier_refill_plan(mem, header, key):
@@ -1931,18 +1667,8 @@ def _merchant_spendable(mem, shop, header):
 
 
 def _merchant_alarm_spendable(mem, shop, header):
-    """Month-end evidence budget after future chart purchases are held back.
-
-    ``_merchant_spendable`` is the payment-time balance before callers apply
-    their own chart holds. The no-purchase alarm must use the money that was
-    actually available to this month's merchant cards, so future charted
-    ``chart_gold`` is subtracted here; unreadable reserves stay fail-closed.
-    """
-    spendable = _merchant_spendable(mem, shop, header)
-    reserve = _charted_purchase_reserve(mem, header)
-    if spendable is None or reserve is None:
-        return None
-    return max(0, spendable - reserve)
+    """Month-end evidence budget available to this month's merchant cards."""
+    return _merchant_spendable(mem, shop, header)
 
 
 def _goninja_budget(mem, header):

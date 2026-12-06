@@ -214,8 +214,6 @@ def test_unanswered_refill_request_is_bounded_and_not_rearmed():
 def test_month_without_a_chart_purchase_still_plans_the_low_army_refill(monkeypatch):
     mem = memory()
     mem.pop('shop')
-    monkeypatch.setattr(economy, '_charted_purchase_ahead', lambda *a: True)
-    monkeypatch.setattr(p.chart, 'purchase_for', lambda *a: None)
     shop = economy._plan(mem, screen(120).header)
     assert shop is not None
     economy._low_army_refill(mem, shop, screen(120).header)
