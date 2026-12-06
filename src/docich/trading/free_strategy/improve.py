@@ -1,33 +1,10 @@
-"""Daily improvement loop and LIVE promotion judgement for free PAPER strategies.
+"""Deterministic maintenance and LIVE promotion judgement for free PAPER strategies.
 
-Owner decision 2026-11-27: free strategies run like the regular PAPER strategies -- a
-new candidate every day while there is room, learning from the cost-inclusive results of
-earlier candidates -- and a candidate that proves itself is promoted to LIVE.
-
-``run_improve`` (``docich free-strategy improve``, the daily timer):
-
-1. stops when ``free-strategies/improve.disabled`` exists;
-2. retires risk-stopped candidates (``paused`` with ``drawdown_limit``): their deadline is
-   moved to now, so the next worker cycle settles them and their observation slot frees up;
-3. judges every candidate for promotion and writes ``free-strategies/promotion.json``;
-4. generates one new candidate when a slot is free, with the bounded results of the
-   previous candidates in the prompt (at most one provider request per UTC day, as before).
-
-Promotion judgement (rule ``free-v1``): the JST day returns of a candidate's PAPER equity
-(the last observation of each whole day against the previous day's) go through the same
-e-process as rule v3 (``promotion_shadow.e_process``: E >= 5 with at least 5 day blocks,
-0.2% per day null).  Only whole days after the candidate was created count.  A candidate
-that is quarantined, or whose evaluation is stale, is never eligible.  When a free
-strategy is already LIVE, the challenger must also beat that LIVE strategy's day returns
-on the same days (0 on a day without a LIVE record).  The judgement only writes the
-report and, for the best eligible candidate, starts its LIVE mirror (below).
-
-LIVE mirror: the promoted artifact is kept running as one more PAPER experiment (365 days,
-outside the two research slots, ``store.create(mirror=True)``).  Each worker cycle writes
-its position weights to ``live_weights.json``; the LIVE worker follows them
-(``trading/live/free_mirror.py``) and never runs the code.  A new candidate replaces the
-mirror only when it beats the mirror's own day returns on the same days and the mirror is
-at least ``MIRROR_MIN_HOLD_S`` (7 days) old.
+Built-in LLM/DSH generation and the systemd timer path are retired.  ``run_improve``
+only performs deterministic maintenance: retire risk-stopped candidates, judge promotion
+from recorded PAPER equity, write the promotion report, and keep the LIVE mirror artifact
+updated.  External agents may register or inspect candidates through the CLI; this module
+never calls a provider.
 """
 from __future__ import annotations
 
@@ -41,21 +18,15 @@ import time
 from typing import Callable, Mapping
 
 from .. import promotion_shadow as shadow
-from .contract import StrategyError, decode
-from .generation import generate
-from .store import MAX_OBSERVED_EXPERIMENTS, LabStore
+from .contract import decode
+from .store import LabStore
 
 RULE_ID = "free-v1"
-DISABLED_FILENAME = "improve.disabled"
 PROMOTION_FILENAME = "promotion.json"
-DEFAULT_DAYS = 7
 MIRROR_DAYS = 365
 MIRROR_CAPITAL = "10000"
 MIRROR_MIN_HOLD_S = 7 * 86400
-DEFAULT_BRIEF = ("暗号資産の現物を対象に、5分足の値動きと出来高から検証可能な仮説を1つ立てる。"
-                 "往復の費用（約0.3%）を上回る値幅を狙い、取引が全く起きない設計は避ける。")
 JST = dt.timezone(dt.timedelta(hours=9), "JST")
-MAX_PRIOR = 8
 
 
 def _day(epoch: float) -> str:
@@ -79,26 +50,6 @@ def equity_day_returns(store: LabStore, identity: str, *, capital: Decimal,
             blocks.append((day, float(value / previous - 1)))
         previous = value
     return blocks
-
-
-def _results(store: LabStore) -> list[dict]:
-    """Bounded cost-inclusive results of the latest candidates, newest first."""
-    rows = store.db.execute("""SELECT e.id, e.phase, e.last_error, e.created_at, a.payload, v.report
-        FROM experiments e JOIN artifacts a ON e.artifact=a.digest
-        LEFT JOIN evaluations v ON e.id=v.experiment
-        ORDER BY e.created_at DESC, e.id LIMIT ?""", (MAX_PRIOR,)).fetchall()
-    results = []
-    for identity, phase, last_error, created_at, payload, report in rows:
-        artifact = decode(payload, limit=512 * 1024)
-        if artifact.get("family") == "ops_smoke":
-            continue
-        data = decode(report) if report else {}
-        results.append({"name": artifact["name"], "family": artifact["family"],
-                        "thesis": artifact["thesis"][:200], "phase": phase,
-                        "stop_reason": last_error, "net_pnl_jpy": data.get("net_pnl_jpy"),
-                        "max_drawdown_fraction": data.get("max_drawdown_fraction"),
-                        "fill_count": data.get("fill_count", 0)})
-    return results
 
 
 def retire_risk_stopped(store: LabStore, *, now: float) -> int:
@@ -203,14 +154,11 @@ def read_report(trading_dir) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def run_improve(trading_dir, *, image: str, symbols: list[str], brief: str = DEFAULT_BRIEF,
-                capital: str = "10000", days: int = DEFAULT_DAYS,
-                now_fn: Callable[[], float] = time.time, text_fn=None,
+def run_improve(trading_dir, *, now_fn: Callable[[], float] = time.time,
                 live_returns: Mapping[str, float] | None = None,
                 live_artifact: str | None = None) -> dict:
+    """Run deterministic maintenance; no generation, provider call, or timer kill-switch."""
     directory = Path(trading_dir) / "free-strategies"
-    if (directory / DISABLED_FILENAME).exists():
-        return {"mode": "PAPER", "status": "skipped", "reason": "disabled"}
     now = float(now_fn())
     store = LabStore(directory / "lab.sqlite3")
     try:
@@ -224,24 +172,13 @@ def run_improve(trading_dir, *, image: str, symbols: list[str], brief: str = DEF
             None if mirror is None else {"experiment": mirror["experiment"], "artifact": mirror["artifact"],
                                          "promoted_at": mirror["promoted_at"]})
         write_report(directory, report)
-        prior = _results(store)
-        room = len(store.research_observed_ids()) < MAX_OBSERVED_EXPERIMENTS
     finally:
         store.close()
-    summary = {"mode": "PAPER", "retired": retired,
-               "mirror": None if report.get("mirror") is None else report["mirror"]["experiment"],
-               "promotion_candidate": None if report["candidate"] is None
-               else report["candidate"]["experiment"]}
-    if not room:
-        return {**summary, "status": "skipped", "reason": "experiment_capacity"}
-    try:
-        result = generate(Path(trading_dir), image=image, symbols=symbols, brief=brief,
-                          capital=capital, days=days, now_fn=now_fn, text_fn=text_fn,
-                          prior_results=prior)
-    except StrategyError as exc:
-        return {**summary, "status": "failed", "reason": str(exc)}
-    return {**summary, **result}
+    return {"mode": "PAPER", "status": "ok", "retired": retired,
+            "mirror": None if report.get("mirror") is None else report["mirror"]["experiment"],
+            "promotion_candidate": None if report["candidate"] is None
+            else report["candidate"]["experiment"]}
 
 
 __all__ = ["run_improve", "judge_promotion", "equity_day_returns", "retire_risk_stopped",
-           "read_report", "RULE_ID", "PROMOTION_FILENAME", "DISABLED_FILENAME"]
+           "read_report", "RULE_ID", "PROMOTION_FILENAME"]

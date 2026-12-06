@@ -1687,6 +1687,8 @@ def _melee_step(mem, cur):
         rescue = _survival_state(mem, cur)
         reopens = int(rescue.get('hero_reopens') or 0)
         if (rescue.get('menu_ticks', 0) == 0 and not rescue.get('egg_attempted')
+                and not rescue.get('critical_open_recheck')
+                and not cur.get('command_open_pending')
                 and reopens < HERO_SURVIVAL_REOPEN_LIMIT):
             rescue.update(hero_reopens=reopens + 1, exhausted=False,
                           pending_opens=0, menu_ticks=0)

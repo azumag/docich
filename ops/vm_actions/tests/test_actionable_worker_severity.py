@@ -143,6 +143,24 @@ class ActionableWorkerSeverityTests(unittest.TestCase):
         workers["unregistered_health"] = {"alive": 0, "paused": 0, "stale_only": 0, "unknown": 0}
         self.assertEqual(self.severity(workers), "warn")
 
+
+    def test_category_aggregates_survive_omitted_worker_details(self):
+        data = {
+            "workers": {
+                "details": {},
+                "paused": ["direct_stream"],
+                "stale_pid_files": [],
+                "pause_ownership": {"lifecycle_owned": 0, "operator_owned": 0, "unknown": 1},
+                "paused_categories": {"stream": 1},
+                "stale_categories": {},
+                "unregistered": [],
+                "unregistered_health": {"alive": 0, "paused": 0, "stale_only": 0, "unknown": 0},
+            }
+        }
+        out = self.summarizer.summarize_worker_state(data)
+        self.assertIn("paused_stream=1", out)
+        self.assertIn("pause_owner_unknown=1", out)
+
     def test_summary_exposes_only_fixed_ownership_counts(self):
         data = {
             "workers": {

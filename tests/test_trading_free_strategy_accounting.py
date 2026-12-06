@@ -14,7 +14,6 @@ from docich.trading.depth import DepthBook, DepthLevel  # noqa: E402
 from docich.trading.free_strategy.broker import settle_observation  # noqa: E402
 from docich.trading.free_strategy.contract import Artifact, StrategyError  # noqa: E402
 from docich.trading.free_strategy.evaluation import evaluate  # noqa: E402
-from docich.trading.free_strategy.generation import generate  # noqa: E402
 from docich.trading.free_strategy.service import build_context, run_cycle  # noqa: E402
 from docich.trading.free_strategy.store import LabStore  # noqa: E402
 from docich.trading.market_data import MarketFrame  # noqa: E402
@@ -332,31 +331,6 @@ def test_evaluation_keeps_intrabucket_drawdown_after_recovery(tmp_path):
         assert report["equity_jpy"] == "10000"
     finally:
         store.close()
-
-
-def test_generation_daily_budget_allows_only_one_provider_request(tmp_path):
-    calls = []
-
-    def provider(prompt: str) -> str:
-        calls.append(prompt)
-        return json.dumps({
-            "source": "def decide(context): return {'schema_version': 1, 'target_positions': [], 'state': {}, 'reason': 'wait'}",
-            "name": "generated",
-            "family": "daily-budget",
-            "thesis": "one provider request per UTC day",
-        })
-
-    first = generate(
-        tmp_path, image=IMAGE, symbols=["BTC/JPY"], brief="test daily budget",
-        now_fn=lambda: 10 * 86400 + 100.0, text_fn=provider,
-    )
-    second = generate(
-        tmp_path, image=IMAGE, symbols=["BTC/JPY"], brief="test daily budget",
-        now_fn=lambda: 10 * 86400 + 200.0, text_fn=provider,
-    )
-    assert first["status"] == "registered"
-    assert second == {"status": "skipped", "reason": "generation_daily_budget"}
-    assert len(calls) == 1
 
 
 def test_cycle_accepts_twelve_symbols_without_a_symbol_cap(tmp_path):

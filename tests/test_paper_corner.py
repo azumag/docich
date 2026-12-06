@@ -250,6 +250,8 @@ def test_delayed_boundary_runs_all_nine_narrations(tmp_path):
     assert all(p['body'] for p in output)
     assert all(str(kw.get('event_id', '')).startswith('paper-corner:') for kw in voice)
     assert '切り替えました' in saved['reports']['opening']['text']
+    assert saved['reports']['opening']['text'].startswith('PAPER・暗号資産コーナーです。')
+    assert '模擬売買コーナー' not in saved['reports']['opening']['text']
     assert json.loads(mgr.presentation.read_text())['mode']=='compact'
     assert mgr.tick()=='not-due'
 

@@ -337,7 +337,7 @@ class PaperCornerManager:
                 text += '集計が古いため、最新状況は確認待ちです。'
             return text
         except (OSError, ValueError, TypeError, KeyError, ArithmeticError):
-            return '現在の模擬売買集計は確認待ちです。'
+            return '現在の集計は確認待ちです。'
 
     def _event_id(self, state, key) -> str:
         """Delivery/dedupe key for one announcement (never expires)."""
@@ -369,7 +369,7 @@ class PaperCornerManager:
             self.save(state)
 
     def opening_text(self) -> str:
-        return ('PAPER・暗号資産の模擬売買コーナーです。ゲーム画面を取引ダッシュボードに'
+        return ('PAPER・暗号資産コーナーです。ゲーム画面を取引ダッシュボードに'
                 '切り替えました。相場・BOTの判断・保有の順で、話すネタが尽きるまでお送りします。'
                 + self.summary())
 
@@ -1132,7 +1132,7 @@ class PaperCornerManager:
                 # kill a match mid-game). Tell viewers the switch is
                 # pending so the continuing game is not confusing.
                 self.announce(state, 'switch-notice',
-                              'まもなくPAPER・暗号資産の模擬売買コーナーのため、試合終了後に画面を切り替えます。')
+                              'まもなくPAPER・暗号資産コーナーのため、試合終了後に画面を切り替えます。')
                 result = self._invoke_transition(
                     self.coordinator.switch, PAPER_VIEW_NAME, request_id=request_id
                 )
