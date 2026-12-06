@@ -17,8 +17,10 @@ from typing import Mapping
 from .paper import DEFAULT_SLIPPAGE_BPS, DEFAULT_TAKER_FEE_RATE
 
 HISTORY_FILE = "dashboard_session_history.json"
+LIVE_HISTORY_FILE = "dashboard_live_session_history.json"
 MAX_SESSIONS = 8
 MODEL_VERSION = "paper-performance-v1"
+LIVE_MODEL_VERSION = "live-performance-v1"
 
 
 def _finite(value: object) -> float | None:
@@ -74,13 +76,13 @@ def model_fingerprint(model: Mapping[str, object]) -> str:
     return hashlib.sha256(raw).hexdigest()[:24]
 
 
-def session_identity(corner_state: Mapping[str, object] | None) -> dict[str, object] | None:
+def session_identity(corner_state: Mapping[str, object] | None, *, prefix: str = "paper") -> dict[str, object] | None:
     if not isinstance(corner_state, Mapping):
         return None
     started = _finite(corner_state.get("started_at"))
     if started is None or started <= 0:
         return None
-    key = f"paper:{int(started * 1000)}"
+    key = f"{prefix}:{int(started * 1000)}"
     return {
         "key": key,
         "started_at": started,
@@ -135,13 +137,15 @@ def update_session_history(
     *,
     model: Mapping[str, object],
     now: float,
+    history_file: str = HISTORY_FILE,
+    session_prefix: str = "paper",
 ) -> None:
-    """Record the latest valuation for the current PAPER corner session."""
-    identity = session_identity(corner_state)
+    """Record the latest valuation for the current corner session."""
+    identity = session_identity(corner_state, prefix=session_prefix)
     if identity is None or not performance:
         return
     fingerprint = model_fingerprint(model)
-    path = Path(trading_dir) / HISTORY_FILE
+    path = Path(trading_dir) / history_file
     sessions = _read_history(path)
     entry = {
         **identity,
@@ -163,12 +167,15 @@ def update_session_history(
 def build_prior_comparison(
     trading_dir: Path,
     corner_state: Mapping[str, object] | None,
+    *,
+    history_file: str = HISTORY_FILE,
+    session_prefix: str = "paper",
 ) -> dict[str, object]:
     """Read-only comparison between the latest session and the prior one."""
-    identity = session_identity(corner_state)
+    identity = session_identity(corner_state, prefix=session_prefix)
     if identity is None:
         return {"status": "unavailable", "reason": "session_unavailable", "label": "比較不可"}
-    sessions = _read_history(Path(trading_dir) / HISTORY_FILE)
+    sessions = _read_history(Path(trading_dir) / history_file)
     current_key = str(identity["key"])
     current = next((item for item in sessions if item.get("key") == current_key), None)
     prior_items = [item for item in sessions if item.get("key") != current_key]
@@ -220,3 +227,36 @@ def build_prior_comparison(
             ),
         },
     }
+
+
+def live_evaluation_model() -> dict[str, object]:
+    """Fingerprint the read-only LIVE accounting/valuation model."""
+    return {
+        "version": LIVE_MODEL_VERSION,
+        "accounting": "live_average_cost_plus_public_market_value",
+        "execution": "recorded_bitbank_fills",
+    }
+
+
+def update_live_session_history(
+    trading_dir: Path,
+    corner_state: Mapping[str, object] | None,
+    performance: Mapping[str, object],
+    *,
+    now: float,
+) -> None:
+    update_session_history(
+        trading_dir, corner_state, performance,
+        model=live_evaluation_model(), now=now,
+        history_file=LIVE_HISTORY_FILE, session_prefix="live",
+    )
+
+
+def build_live_prior_comparison(
+    trading_dir: Path,
+    corner_state: Mapping[str, object] | None,
+) -> dict[str, object]:
+    return build_prior_comparison(
+        trading_dir, corner_state,
+        history_file=LIVE_HISTORY_FILE, session_prefix="live",
+    )
