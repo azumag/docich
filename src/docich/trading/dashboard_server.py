@@ -14,10 +14,11 @@ import ipaddress
 import json
 import socketserver
 import time
+import urllib.parse
 from pathlib import Path
 
 from .dashboard_live import LiveMarketSampler
-from .dashboard_snapshot import build_dashboard_snapshot
+from .dashboard_snapshot import build_dashboard_snapshot, build_live_dashboard_snapshot
 from .timeframe_chart import TimeframeChartSampler
 
 ASSETS = Path(__file__).resolve().parent / "dashboard_assets"
@@ -69,7 +70,9 @@ def make_handler(trading_dir: Path, *, live_sampler=None, timeframe_sampler=None
             self._send(200, body, ctype)
 
         def do_GET(self):  # noqa: N802
-            path = self.path.split("?", 1)[0]
+            split = urllib.parse.urlsplit(self.path)
+            path = split.path
+            query = urllib.parse.parse_qs(split.query)
             if path in ("/", "/index.html"):
                 return self._file("index.html", _HTML)
             if path == "/dashboard.css":
@@ -81,10 +84,22 @@ def make_handler(trading_dir: Path, *, live_sampler=None, timeframe_sampler=None
             if path == "/dashboard_timeframes.js":
                 return self._file("dashboard_timeframes.js", _JS)
             if path == "/api/trading/dashboard":
+                requested = str((query.get("mode") or [""])[0])
+                if requested not in ("paper", "live"):
+                    try:
+                        corner = json.loads((trading_dir.parent / "paper_corner.json").read_text(encoding="utf-8"))
+                        requested = str(corner.get("display_mode") or "paper")
+                    except (OSError, ValueError):
+                        requested = "paper"
+                mode = requested if requested in ("paper", "live") else "paper"
                 try:
-                    payload = build_dashboard_snapshot(trading_dir, now=time.time())
+                    if mode == "live":
+                        payload = build_live_dashboard_snapshot(trading_dir, now=time.time())
+                    else:
+                        payload = build_dashboard_snapshot(trading_dir, now=time.time())
+                    payload["mode"] = mode
                 except Exception:
-                    payload = {"schema_version": 1, "error": "snapshot unavailable"}
+                    payload = {"schema_version": 1, "mode": mode, "error": "snapshot unavailable"}
                 return self._json(payload)
             if path == "/api/trading/live":
                 try:

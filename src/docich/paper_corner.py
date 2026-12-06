@@ -196,6 +196,12 @@ class PaperCornerManager:
         if state.get('status') == 'active':
             from .corner_ownership import bind_runtime
             bind_runtime(self.store, state, PAPER_VIEW_NAME)
+            if state.get('display_mode') not in ('paper', 'live'):
+                state['display_mode'] = 'paper'
+        elif 'display_mode' in state:
+            # The dashboard must never keep the LIVE theme after the corner
+            # ended, failed, or restored the game view.
+            state['display_mode'] = 'paper'
         self.path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(self.path, state)
 
@@ -987,7 +993,7 @@ class PaperCornerManager:
             requested_at = self.clock()
             state = {'status': 'waiting', 'date': now.date().isoformat(),
                      'requested_at': requested_at, 'narration_schema': NARRATION_SCHEMA,
-                     'delivery_scope': self.delivery_scope}
+                     'delivery_scope': self.delivery_scope, 'display_mode': 'paper'}
             self.save(state)
             wait_boundary = True
         if wait_boundary and state.get('status') == 'waiting':
@@ -1150,7 +1156,7 @@ class PaperCornerManager:
                 return 'not-due'
             state = {'status': 'waiting', 'date': now.date().isoformat(),
                      'requested_at': self.clock(), 'narration_schema': NARRATION_SCHEMA,
-                     'delivery_scope': self.delivery_scope}
+                     'delivery_scope': self.delivery_scope, 'display_mode': 'paper'}
             self.save(state)
         if state['status'] == 'waiting':
             # A legacy waiting request has emitted no narration yet; it can
@@ -1225,7 +1231,8 @@ class PaperCornerManager:
             self.announce(state, 'opening', self.opening_text())
             write_presentation(self.presentation, 'detailed', now=self.clock())
             started = self.clock()
-            state.update(status='active', started_at=started, last_progress_at=started)
+            state.update(status='active', started_at=started, last_progress_at=started,
+                     display_mode='paper')
             self.save(state)
             try:
                 # Narration is an add-on; a fallback-generation failure must not
@@ -1250,6 +1257,32 @@ class PaperCornerManager:
         # M2 (Issue #2454): capture the generation-time boundary (last fill in
         # the interval) once per corner run so the cursor advances to exactly
         # the population that was explained (no silent skip of late arrivals).
+        if "live_interval_last_fill" not in state:
+            try:
+                from .trading.live.ledger import LiveLedger
+                from .trading.live.paths import live_layout
+                from .trading.live import views as _live_views
+
+                _layout = live_layout(self.trading_dir.parent)
+                if _layout.ledger_path.is_file():
+                    _live_ledger = LiveLedger.open_readonly(_layout)
+                    try:
+                        _live_fills = _live_views.all_fills(_live_ledger)
+                    finally:
+                        _live_ledger.close()
+                    if _live_fills:
+                        _last_live = max(_live_fills, key=lambda fill: (float(fill.executed_at), str(fill.fill_id)))
+                        state["live_interval_last_fill"] = [
+                            float(_last_live.executed_at), str(_last_live.fill_id)
+                        ]
+                    else:
+                        state["live_interval_last_fill"] = None
+                else:
+                    state["live_interval_last_fill"] = None
+                self.save(state)
+            except Exception:
+                state["live_interval_last_fill"] = None
+                self.save(state)
         if "interval_last_fill" not in state:
             try:
                 from .trading.corner_interval import (
@@ -1313,6 +1346,21 @@ class PaperCornerManager:
                           'overlay': False, 'speech': False, 'drained': False}
                 state.setdefault('reports', {})[key] = report
                 self.save(state)
+            state['display_mode'] = 'live' if slot == 'live' else 'paper'
+            if slot == 'live':
+                try:
+                    from .trading.dashboard_snapshot import build_live_dashboard_snapshot
+                    from .trading.session_comparison import update_live_session_history
+
+                    _live_snapshot = build_live_dashboard_snapshot(self.trading_dir, now=self.clock())
+                    if _live_snapshot.get('available'):
+                        update_live_session_history(
+                            self.trading_dir, state, _live_snapshot.get('performance') or {},
+                            now=self.clock(),
+                        )
+                except Exception:
+                    pass
+            self.save(state)
             self.announce(state, key, item['text'])
             # Generate the next slot while this segment plays so generation
             # and speech overlap instead of serialising. The worker only
@@ -1325,6 +1373,7 @@ class PaperCornerManager:
                 pending = None
                 return 'pending'
             report['drained'] = True
+            state['display_mode'] = 'paper'
             topic = report.get('topic')
             if topic:
                 covered = self._covered_topics(state)
@@ -1361,8 +1410,41 @@ class PaperCornerManager:
                     _conn.close()
             except Exception:
                 pass
+        _live_boundary = state.get("live_interval_last_fill")
+        if _live_boundary is not None and not state.get("ai_failure_reason"):
+            try:
+                from .trading.corner_interval import _upsert_cursor_exclusive, _ensure_cursor_table
+                import sqlite3 as _sqlite3
+
+                _db_path = self.trading_dir / "paper.sqlite3"
+                _filled_at, _fill_id = float(_live_boundary[0]), str(_live_boundary[1])
+                _ensure_cursor_table(_db_path)
+                _conn = _sqlite3.connect(
+                    f"file:{str(_db_path.resolve())}?mode=rw", uri=True
+                )
+                try:
+                    _conn.row_factory = _sqlite3.Row
+                    _upsert_cursor_exclusive(_conn, "live", _filled_at, _fill_id, self.clock())
+                    _conn.commit()
+                finally:
+                    _conn.close()
+            except Exception:
+                pass
+        try:
+            from .trading.dashboard_snapshot import build_live_dashboard_snapshot
+            from .trading.session_comparison import update_live_session_history
+
+            _live_snapshot = build_live_dashboard_snapshot(self.trading_dir, now=self.clock())
+            if _live_snapshot.get("available"):
+                update_live_session_history(
+                    self.trading_dir, state, _live_snapshot.get("performance") or {},
+                    now=self.clock(),
+                )
+        except Exception:
+            pass
         # Clean up the stored boundary.
         state.pop("interval_last_fill", None)
+        state.pop("live_interval_last_fill", None)
         self.save(state)
         # Preserve the existing final queue monitor as the last restore gate.
         if not self._wait_for_speech(state):
