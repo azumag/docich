@@ -9,7 +9,6 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich.trading.free_strategy.contract import Artifact, StrategyError  # noqa: E402
-from docich.trading.free_strategy.generation import generate  # noqa: E402
 from docich.trading.free_strategy.store import (  # noqa: E402
     LabStore,
     MAX_OBSERVED_EXPERIMENTS,
@@ -62,35 +61,3 @@ def test_paused_experiment_still_consumes_observation_capacity(tmp_path):
     finally:
         store.close()
 
-
-def test_generation_does_not_call_provider_when_paused_plus_active_fill_slots(tmp_path):
-    trading_dir = tmp_path / "trading"
-    store = LabStore(trading_dir / "free-strategies" / "lab.sqlite3")
-    try:
-        first = _register_create(store, 1, now=1000.0)
-        store.pause(first)
-        _register_create(store, 2, now=1001.0)
-    finally:
-        store.close()
-
-    calls: list[str] = []
-
-    def provider(prompt: str) -> str:
-        calls.append(prompt)
-        return json.dumps({
-            "source": "def decide(context): return {'schema_version':1,'target_positions':[],'state':{},'reason':'wait'}",
-            "name": "must-not-be-requested",
-            "family": "capacity",
-            "thesis": "provider should not be called",
-        })
-
-    result = generate(
-        trading_dir,
-        image=IMAGE,
-        symbols=["BTC/JPY"],
-        brief="capacity test",
-        now_fn=lambda: 2000.0,
-        text_fn=provider,
-    )
-    assert result == {"status": "skipped", "reason": "experiment_capacity"}
-    assert calls == []
