@@ -8576,6 +8576,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1742-speedrun-roster-launch-miss-clear",
             "hanjuku-chart-v1743-transit-status-continue",
             "hanjuku-chart-v1743-speedrun-transit-status-continue",
+            "hanjuku-chart-v1744-recruit-intro-resume",
+            "hanjuku-chart-v1744-speedrun-recruit-intro-resume",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
