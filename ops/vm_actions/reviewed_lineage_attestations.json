@@ -109,6 +109,17 @@
       "source_commit": "6cbb81a89dc8e83166ecd77f8c3a7c9d34f9b66c",
       "source_pr": 3315,
       "reason": "Live /home/ubuntu/soren/tests/test_hanjuku_gap_browser.mjs (7020 bytes, mode 100644) is the exact blob of soviet_now 6cbb81a89 (#764), projected by docich #3315, and is outside old_sub..new_sub for the same stale-projection reason as tests/test_docich_corner_stats.py above. This entry authorizes discarding exactly these bytes+mode; reconcile converges the path to the old baseline and the canonical deploy applies the reviewed new_sub content. Any other bytes, path, mode or gitlink pair stays refused."
+    },
+    {
+      "projection": "games/soviet_now",
+      "old_sub": "2270c2cfcad5a0045f0eec5e93985d27c8e738a2",
+      "new_sub": "c1a16256e0ff6584d2424ed572e7a41164a39fd5",
+      "path": "docs/corner-statistics.md",
+      "mode": "100644",
+      "sha256": "30eb7a35c86532d289473758f02fc33898e3f607087a882226d88eaa1b175765",
+      "source_commit": "5a5653434ca38a36a0aa5dd6665944cdc85676b6",
+      "source_pr": 771,
+      "reason": "Live /home/ubuntu/soren/docs/corner-statistics.md (9135 bytes, mode 100644, mtime 2026-11-04 16:15:51 JST) is the exact reviewed blob of soviet_now 5a5653434 (#771). It is stale behind the recorded old gitlink 2270c2cf, which already contains the later #775 rewrite, so the blob is outside the forward old_sub..new_sub lineage even though it is reviewed main content. This entry authorizes discarding exactly these bytes+mode: reconcile converges the path to the old baseline and the canonical deploy applies the reviewed new_sub content. Any other bytes, path, mode or gitlink pair stays refused."
     }
   ]
 }
