@@ -8600,6 +8600,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1767-speedrun-camp-recall-yroute-cursor",
             "hanjuku-chart-v1773-hero-melee-trade-loss",
             "hanjuku-chart-v1773-speedrun-hero-melee-trade-loss",
+            "hanjuku-chart-v1774-corridor-move-batch",
+            "hanjuku-chart-v1774-speedrun-corridor-move-batch",
             "hanjuku-chart-v1763-confirmed-month-sub-yield",
             "hanjuku-chart-v1763-speedrun-confirmed-month-sub-yield",
             "hanjuku-chart-v1770-all-priority-bargains",
