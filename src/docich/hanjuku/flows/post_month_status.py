@@ -1189,6 +1189,8 @@ def _assign(mem, name, castle, *, evidence):
     row = (_flow(mem).get('post_month_status') or {}).get('statuses', {}).get(name)
     if isinstance(row, dict):
         row.update(castle=castle, castle_evidence=evidence)
+    from ..strategy.orders import _continue_transit_sorties
+    _continue_transit_sorties(mem, castle, [name])
     unknown = _world(mem).get('general_location_unknown')
     if isinstance(unknown, list) and name in unknown:
         unknown.remove(name)
