@@ -18744,6 +18744,11 @@ def _diagnostics_budget(payload):
             text = _nethack_history_budget(payload)
             if len(text.encode("utf-8")) <= HARD_JSON_BYTES:
                 break
+    # #6269: an envelope can enter the headroom band only after the hard
+    # ceiling cascade has dropped a section. Re-run the bounded headroom pass
+    # at the end; the hard ceiling order above is unchanged, and payloads still
+    # over that ceiling remain outside the pass by the helper's own gate.
+    text = _headroom_compact_budget(payload, text, trim_arrays=True)
     # JSON whitespace is not evidence. Keep the new bounded summary without
     # pushing previously fitting envelopes over their byte budget; all values
     # and the existing conservative detail-reduction order stay unchanged.
