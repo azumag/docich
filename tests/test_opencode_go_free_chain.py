@@ -87,8 +87,8 @@ def test_dotenv_values_override_webui_defaults():
 
 def test_live_profile_chains_include_free_go_models():
     profile = _toml_agents("config/docich.soren-live.toml")
+    assert profile["retro_corner"]["improve_agents"] == ""
     chains = {
-        "retro_corner.improve_agents": profile["retro_corner"]["improve_agents"],
         "paper_corner.script_agents": profile["paper_corner"]["script_agents"],
         "paper_corner.improve_agents": profile["paper_corner"]["improve_agents"],
     }

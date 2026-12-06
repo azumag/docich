@@ -51,7 +51,6 @@ from .naming import (
     validate_game_name,
     validate_runtime_id,
 )
-from .procs import user_bus_env
 from .trading.soren_output import enqueue_chat
 
 STATE_SCHEMA_VERSION = 1
@@ -492,7 +491,6 @@ class RetroCornerManager:
         active_game_reader: Callable[[], str | None] | None = None,
         ensure_runtime: Callable[[], None] | None = None,
         chat: Callable[[str], None] | None = None,
-        spawn=None,
         rng: random.Random | None = None,
         stream_game: Callable[[str], None] | None = None,
         agent_repair: Callable[[str], bool | None] | None = None,
@@ -522,7 +520,6 @@ class RetroCornerManager:
         self._ensure_runtime = ensure_runtime or self._default_ensure_runtime
         self._default_chat = lambda text: enqueue_chat(self.g, text, source="retro-corner")
         self._chat = chat or self._default_chat
-        self._spawn = spawn or self._default_spawn_improve_proc
         self._rng = rng or random.Random()
         self._stream_game = stream_game or self._default_stream_game
         self._agent_repair = agent_repair or self._default_repair_active_agent
@@ -1958,139 +1955,6 @@ class RetroCornerManager:
             detail=detail if isinstance(detail, str) else None,
         )
 
-    def _default_spawn_improve_proc(self, argv: list[str], log_path: Path) -> None:
-        import subprocess
-
-        Path(log_path).parent.mkdir(parents=True, exist_ok=True)
-        # 終了時改善の LLM 実実行は live 設定の improve_agents 非空が合意の記録。
-        # 子プロセスへ明示許可を引き継ぐ (tick の service 環境には無いため)。
-        env = dict(os.environ)
-        env["DOCICH_ALLOW_REAL_AI"] = "1"
-        if sys.platform == "linux" and os.environ.get("INVOCATION_ID"):
-            # setsid/start_new_session は systemd の cgroup を抜けない。
-            # retro-corner.service は KillMode=control-group の oneshot なので、
-            # 子を同じ cgroup で起動すると tick 終了時に改善も殺される。
-            # 改善とそのAI子プロセスを独立した bounded user service に投入し、
-            # 投入失敗時は親cgroupへ安全にフォールバックしない。
-            # systemd-run --user は user manager の bus を XDG_RUNTIME_DIR から
-            # 解決するため、timer 起動の unit 環境に依存せず spawn 側で既定化する
-            # (#947: Failed to connect to bus: No medium found)。
-            import uuid
-
-            repo_root = getattr(self.g, "repo_root", _repo_root())
-            command = [
-                "systemd-run", "--user", "--quiet", "--collect",
-                f"--unit=docich-retro-improve-{uuid.uuid4().hex}",
-                "--property=Type=exec",
-                # Bounded wait on the cross-corner improve lane (1800s) plus
-                # the job's own work budget.
-                "--property=RuntimeMaxSec=3600",
-                "--property=TimeoutStopSec=30",
-                "--property=UMask=0077",
-                f"--working-directory={repo_root}",
-                f"--property=StandardOutput=append:{Path(log_path).resolve()}",
-                f"--property=StandardError=append:{Path(log_path).resolve()}",
-                "--setenv=DOCICH_ALLOW_REAL_AI=1",
-                f"--setenv=PYTHONPATH={repo_root / 'src'}",
-            ]
-            if env.get("PATH"):
-                command.append(f"--setenv=PATH={env['PATH']}")
-            try:
-                submitted = subprocess.run(
-                    [*command, "--", *argv],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    stdin=subprocess.DEVNULL,
-                    env=user_bus_env(),
-                )
-            except subprocess.TimeoutExpired as exc:
-                raw = exc.stderr
-                if isinstance(raw, bytes):
-                    raw = raw.decode("utf-8", "replace")
-                detail = _safe_detail((raw or "").strip())
-                raise RetroCornerError(
-                    "改善ジョブの起動がタイムアウトしました (systemd-run 30s)"
-                    + (f": {detail}" if detail else "")
-                ) from exc
-            if submitted.returncode != 0:
-                # The operator needs the exit status and systemd's own message;
-                # the full argv only pushed them past the 240-char durable limit.
-                detail = _safe_detail((submitted.stderr or "").strip())
-                raise RetroCornerError(
-                    f"改善ジョブの起動に失敗しました (rc={submitted.returncode})"
-                    + (f": {detail}" if detail else "")
-                )
-            return
-        with open(log_path, "ab") as log_fh:
-            subprocess.Popen(
-                argv,
-                stdin=subprocess.DEVNULL,
-                stdout=log_fh,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-                cwd=str(getattr(self.g, "repo_root", _repo_root())),
-                env=env,
-            )
-
-    @staticmethod
-    def _spawn_window_args(state: dict[str, object]) -> list[str]:
-        """確定したコーナー期間のepoch秒引数 (不正なら空でstate読みへ戻す)。"""
-        values = []
-        for key in ("started_at", "ends_at"):
-            raw = state.get(key)
-            if not isinstance(raw, str) or not raw:
-                return []
-            try:
-                values.append(dt.datetime.fromisoformat(raw).timestamp())
-            except (ValueError, TypeError, OverflowError, OSError):
-                return []
-        return ["--started-at", f"{values[0]:.6f}", "--ends-at", f"{values[1]:.6f}"]
-
-    def _spawn_improve_once(self, state: dict[str, object]) -> None:
-        """終了時改善ジョブを切り離して起動する。失敗しても finish を壊さない。"""
-        if is_hanjuku(state.get('game')):
-            state['improve_job'] = {'spawned': False, 'reason': 'hanjuku-improvement-deferred'}
-            return
-        if state.get("game") == "nethack":
-            state["improve_job"] = {
-                "spawned": False,
-                "reason": "nethack-improvement-not-supported",
-            }
-            return
-        agents = (self.config.improve_agents or "").strip()
-        date_str = state.get("date")
-        if not agents or not isinstance(date_str, str) or not date_str:
-            return
-        try:
-            dt.date.fromisoformat(date_str)
-        except ValueError:
-            state["improve_job"] = {"spawned": False, "error": f"日付が不正です: {date_str}"}
-            return
-        log_path = Path(self.g.state_dir) / "logs" / f"retro-corner-improve-{date_str}.log"
-        argv = [
-            sys.executable, "-m", "docich", "--config", str(self.g.config_path),
-            "retro-corner", "improve-once", "--date", date_str,
-        ]
-        # 日次複数ゲームでは select_game(日付) が実走ゲームと一致しないため、
-        # 終了したゲームを argv で明示する (state は次コーナーで上書きされる)。
-        game = state.get("game")
-        if isinstance(game, str) and game:
-            argv += ["--game", game]
-        # queue dispatchでは次コーナーが共有stateを上書きし得るため、確定済みの
-        # コーナー期間も明示して競合させる (job側のstate読みを不要にする)。
-        argv += self._spawn_window_args(state)
-        request_id = state.get("rotation_request_id")
-        if (state.get("game") == "moon-buggy"
-                and isinstance(request_id, str) and request_id):
-            argv += ["--request-id", request_id]
-        try:
-            self._spawn(argv, log_path)
-            state["improve_job"] = {"spawned": True, "date": date_str, "log": str(log_path)}
-        except Exception as exc:
-            state["improve_job"] = {"spawned": False, "error": _safe_detail(exc)}
-
     def improve_once(
         self,
         date_str: str,
@@ -2242,7 +2106,6 @@ class RetroCornerManager:
             # 投稿する。improve 起動の成否に結果まとめは依存させない。
             if self.announce_end_result:
                 self._announce_end_result_locked(state, completed_at)
-            self._spawn_improve_once(state)
             self._write_state(state)
             return self._state_result(state)
         except Exception as exc:
