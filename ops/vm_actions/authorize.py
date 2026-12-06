@@ -14,7 +14,7 @@ REPOSITORY_ID='1327276249'
 WORKFLOW='.github/workflows/vm-operations.yml'
 OPS={'deploy','exec','configure_jev','disable_jev','configure_jev_route_direct','configure_jev_route_vercel',
      'configure_jev_route_clef','configure_jev_route_clef_reuse',
-     'disable_jev_route','status','bootstrap','diagnostics','cpu_profile','audio_gap_measure','reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable',
+     'disable_jev_route','status','bootstrap','diagnostics','probe_projection_blob_state','cpu_profile','audio_gap_measure','reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable',
      'restart_chat_kick_workers','restart_webui',
      'recover_soren_game','recover_soren_round','recover_bgm_mute','recover_hanjuku_projection',
      'release_soren_loop_pause','browser_profile_reclaim','restart_hanjuku_agent'}
@@ -65,6 +65,8 @@ def main():
             fail('arbitrary VM exec is disabled when the repository is public')
         if op=='bootstrap' and target!='production': fail('bootstrap is production-only')
         if op=='diagnostics' and target!='production': fail('diagnostics is production-only')
+        if op=='probe_projection_blob_state' and (target!='production' or ref!='main'):
+            fail('probe_projection_blob_state requires production/main')
         if op=='cpu_profile' and (target!='production' or ref!='main'):
             fail('cpu_profile requires production/main')
         if op=='audio_gap_measure' and (target!='production' or ref!='main'):
@@ -115,7 +117,7 @@ def main():
                                             'reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable','restart_webui',
                                             'restart_chat_kick_workers',
                                             'recover_soren_game','recover_soren_round','recover_bgm_mute','recover_hanjuku_projection',
-                                            'release_soren_loop_pause','restart_hanjuku_agent'} and confirm!='production':
+                                            'release_soren_loop_pause','restart_hanjuku_agent','probe_projection_blob_state'} and confirm!='production':
             fail('production confirmation required')
         # diagnostics, cpu_profile and audio_gap_measure are bounded read-only
         # operations, so they
