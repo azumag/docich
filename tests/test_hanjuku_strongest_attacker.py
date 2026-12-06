@@ -37,7 +37,7 @@ def memory():
 def test_the_interim_attack_sends_the_strongest_spare():
     mem = memory()
     home = chart.home_castle(1)
-    source, general = p._interim_source(mem, 'スペンソニア', None, p._owned(mem), set())
+    source, general = p._interim_source(mem, 'キカンドン', None, p._owned(mem), set())
     assert source == home
     assert general == 'ポセイドン'
 
@@ -47,10 +47,10 @@ def test_the_choice_may_leave_the_hero_alone():
     _world(mem)['garrison'][chart.home_castle(1)] = ['どうし', 'ビシソワーズ', 'ポセイドン']
     # Owner 2026-11-17: the hero alone satisfies the guard, so the strongest
     # spare goes even when the hero is left alone.
-    source, general = p._interim_source(mem, 'スペンソニア', None, p._owned(mem), set())
+    source, general = p._interim_source(mem, 'キカンドン', None, p._owned(mem), set())
     assert (source, general) == (chart.home_castle(1), 'ポセイドン')
     _world(mem)['garrison'][chart.home_castle(1)].append('ミルフィーユ')
-    source, general = p._interim_source(mem, 'スペンソニア', None, p._owned(mem), set())
+    source, general = p._interim_source(mem, 'キカンドン', None, p._owned(mem), set())
     assert general == 'ポセイドン'
 
 
