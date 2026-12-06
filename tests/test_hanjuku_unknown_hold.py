@@ -158,3 +158,28 @@ def test_press_records_carry_hold_diagnostics():
     assert rec['observed_metric']['phase'] == 'event'
     assert rec['observed_metric']['variant'] == 'chart_unavailable'
     assert rec['observed_metric']['digest'] == 'frozen-frame'[:16]
+
+
+def test_legacy_single_a_is_bounded_instead_of_passing_through():
+    """docich#6299: battle_intro's generic confirm must not become a blind streak."""
+    mem = {}
+    action = [O.pad('a')]
+    for _ in range(O.UNKNOWN_HOLD_ADVANCE - 1):
+        assert O.unknown_hold_advance(screen(), mem, action, 'same', 'battle_intro') == []
+    assert O.unknown_hold_advance(screen(), mem, action, 'same', 'battle_intro') == [O.pad('a')]
+
+    outcomes = [O.unknown_hold_advance(screen(), mem, action, 'same', 'battle_intro')
+                for _ in range(O.UNKNOWN_HOLD_ADVANCE * (O.UNKNOWN_HOLD_BURST_MAX + 1))]
+    assert sum(out == [O.pad('a')] for out in outcomes) == O.UNKNOWN_HOLD_BURST_MAX - 1
+    assert outcomes[-1] == []
+
+
+def test_legacy_non_a_actions_still_pass_during_the_hold_and_cap():
+    mem = {}
+    action = [O.pad('b')]
+    for _ in range(O.UNKNOWN_HOLD_ADVANCE - 1):
+        assert O.unknown_hold_advance(screen(), mem, action, 'same', 'battle_intro') == action
+    outcomes = [O.unknown_hold_advance(screen(), mem, action, 'same', 'battle_intro')
+                for _ in range(O.UNKNOWN_HOLD_ADVANCE * (O.UNKNOWN_HOLD_BURST_MAX + 2))]
+    assert sum(out == [O.pad('a')] for out in outcomes) == O.UNKNOWN_HOLD_BURST_MAX
+    assert outcomes[-1] == action

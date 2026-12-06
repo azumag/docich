@@ -2213,7 +2213,7 @@ BLIND_A_REVIEWED_DECISIONS = frozenset({
     'monster_menu_choice', 'starter_navigation', 'prompt',
     'event_text_advance', 'month_text_advance', 'summon_dialogue_paced',
     'chapter_end_save_accept', 'victory_menu_advance', 'egg_choice_select',
-    'battle_okunote_select', 'battle_hero_retreat_select',
+    'battle_okunote_select', 'battle_hero_retreat_select', 'unknown_hold_advance',
 })
 
 
