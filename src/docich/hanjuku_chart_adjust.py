@@ -129,6 +129,7 @@ def request_id(mem) -> str:
     basis = {'chapter': mem.get('chapter'), 'captured': sorted(mem.get('captured') or []),
              'orders': dict(sorted((k, v) for k, v in (_plan_region(mem).get('orders') or {}).items()
                                    if not str(k).startswith(INTERIM_PREFIX)
+                                   and not str(k).startswith('M:')
                                    and ':M' not in str(k)))}
     raw = json.dumps(basis, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
