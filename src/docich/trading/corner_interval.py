@@ -124,7 +124,7 @@ def first_cursor(db_path: Path) -> tuple[float, str] | None:
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
-            "SELECT filled_at, fill_id FROM paper_fills ORDER BY filled_at ASC, fill_id ASC"
+            "SELECT filled_at, fill_id FROM paper_fills ORDER BY filled_at ASC, rowid ASC"
             " LIMIT 1"
         ).fetchone()
     finally:
@@ -185,17 +185,15 @@ def fills_in_interval(db_path: Path, cursor: tuple[float, str] | None, now: floa
     """
     now = time.time() if now is None else float(now)
     rows = _rows(db_path)
+    boundary_rowid = _cursor_rowid(rows, cursor)
     out = []
     for r in rows:
         filled_at = float(r["filled_at"])
         if filled_at > now:
             continue
-        if cursor is not None:
-            # Strictly after the last included fill (M5 key comparison).
-            if (filled_at, str(r["fill_id"])) <= cursor:
-                continue
+        if not _after_cursor(r, cursor, boundary_rowid):
+            continue
         out.append(r)
-    out.sort(key=lambda r: (float(r["filled_at"]), str(r["fill_id"])))
     return out
 
 
@@ -204,6 +202,7 @@ def _rows(db_path: Path) -> list[dict[str, object]]:
     try:
         return [
             {
+                "rowid": int(r["rowid"]),
                 "fill_id": r["fill_id"],
                 "symbol": r["symbol"],
                 "side": r["side"],
@@ -213,12 +212,40 @@ def _rows(db_path: Path) -> list[dict[str, object]]:
                 "reason_code": r["reason_code"],
             }
             for r in conn.execute(
-                "SELECT fill_id, symbol, side, amount, price, filled_at, reason_code"
+                "SELECT rowid, fill_id, symbol, side, amount, price, filled_at, reason_code"
                 " FROM paper_fills ORDER BY filled_at ASC, rowid ASC"
             )
         ]
     finally:
         conn.close()
+
+
+def _cursor_rowid(rows: list[Mapping[str, object]], cursor: tuple[float, str] | None) -> int | None:
+    if cursor is None:
+        return None
+    for row in rows:
+        if (float(row["filled_at"]), str(row["fill_id"])) == cursor:
+            try:
+                return int(row["rowid"])
+            except (KeyError, TypeError, ValueError):
+                return None
+    return None
+
+
+def _after_cursor(row: Mapping[str, object], cursor: tuple[float, str] | None, cursor_rowid: int | None) -> bool:
+    if cursor is None:
+        return True
+    filled_at = float(row["filled_at"])
+    if filled_at != float(cursor[0]):
+        return filled_at > float(cursor[0])
+    if cursor_rowid is not None:
+        try:
+            return int(row["rowid"]) > cursor_rowid
+        except (KeyError, TypeError, ValueError):
+            pass
+    # Corrupt legacy state whose boundary fill is absent keeps the old total
+    # ordering as a conservative fallback. Normal ledger rows resolve rowid.
+    return str(row["fill_id"]) > str(cursor[1])
 
 
 def realized_for_fill(db_path: Path, fill_id: str) -> Decimal | None:
@@ -244,11 +271,12 @@ def interval_realized(db_path: Path, cursor: tuple[float, str] | None, now: floa
     # maker buy -> exit sell fills are never inverted by fill_id lexical order,
     # while keeping (filled_at, fill_id) > cursor for interval membership.
     rows = _rows(db_path)
+    boundary_rowid = _cursor_rowid(rows, cursor)
     for r in rows:
         filled = float(r["filled_at"])
         if filled > now:
             continue
-        in_interval = cursor is None or (filled, str(r["fill_id"])) > cursor
+        in_interval = _after_cursor(r, cursor, boundary_rowid)
         symbol = str(r["symbol"])
         side = str(r.get("side"))
         amount = Decimal(str(r.get("amount") or ZERO))
@@ -284,6 +312,31 @@ def _pick_record(fill: Mapping[str, object]) -> dict[str, object]:
         "signal_context": fill.get("signal_context"),
     }
 
+
+
+def _state_change_ids(fills: list[Mapping[str, object]]) -> set[str]:
+    lots: dict[str, list[Decimal]] = {}
+    ids: set[str] = set()
+    # fills_in_interval preserves ledger insertion order. Synthetic inputs
+    # without rowid are likewise replayed in their given order; never use the
+    # fill_id string as a same-second ordering proxy.
+    for r in fills:
+        symbol = str(r["symbol"])
+        side = str(r.get("side"))
+        amount_v = Decimal(str(r.get("amount")) or ZERO)
+        price = Decimal(str(r.get("price")) or ZERO)
+        held, cost = lots.setdefault(symbol, [ZERO, ZERO])
+        if side == "buy":
+            if held == ZERO:
+                ids.add(str(r["fill_id"]))
+            lots[symbol] = [held + amount_v, cost + amount_v * price]
+        elif side == "sell":
+            sold = min(amount_v, held)
+            if held > ZERO:
+                if held - sold == ZERO:
+                    ids.add(str(r["fill_id"]))
+                lots[symbol] = [held - sold, cost - (average := cost / held * sold)]
+    return ids
 
 def select_picks(
     db_path: Path,
@@ -322,30 +375,7 @@ def select_picks(
     def amount(r: Mapping[str, object]) -> Decimal:
         return abs(Decimal(str(r.get("amount")) or ZERO))
 
-    def state_change_ids(fills: list[Mapping[str, object]]) -> set[str]:
-        lots: dict[str, list[Decimal]] = {}
-        ids: set[str] = set()
-        for r in sorted(
-            fills, key=lambda x: (float(x["filled_at"]), str(x["fill_id"]))
-        ):
-            symbol = str(r["symbol"])
-            side = str(r.get("side"))
-            amount_v = Decimal(str(r.get("amount")) or ZERO)
-            price = Decimal(str(r.get("price")) or ZERO)
-            held, cost = lots.setdefault(symbol, [ZERO, ZERO])
-            if side == "buy":
-                if held == ZERO:
-                    ids.add(str(r["fill_id"]))
-                lots[symbol] = [held + amount_v, cost + amount_v * price]
-            elif side == "sell":
-                sold = min(amount_v, held)
-                if held > ZERO:
-                    if held - sold == ZERO:
-                        ids.add(str(r["fill_id"]))
-                    lots[symbol] = [held - sold, cost - (average := cost / held * sold)]
-        return ids
-
-    change_ids = state_change_ids(all_fills)
+    change_ids = _state_change_ids(all_fills)
 
     def is_state_change(r: Mapping[str, object]) -> bool:
         return str(r["fill_id"]) in change_ids

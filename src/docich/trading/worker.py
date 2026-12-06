@@ -11,6 +11,7 @@ from typing import Any, Mapping
 
 from ..config import GlobalConfig
 from .arbitrage import TopOfBook, find_triangle_symbols, scan_triangular_arbitrage
+from .backtest_store import backtest_warning_state
 from .corner_interval import get_cursor
 from .events import append_public_event, build_fill_event, build_settlement_event
 from .experiment_control import ExperimentStep, assess_experiment, experiment_key, experiment_lock
@@ -292,6 +293,16 @@ def _status_payload(
             "new_settlement_count": int(new_settlement_count),
             "error_codes": list(error_codes),
         }
+    else:
+        worker_summary = dict(worker_summary)
+    try:
+        backtest_warning = backtest_warning_state(g.state_dir / "trading", now=now)
+    except Exception:
+        backtest_warning = None
+    if backtest_warning is None:
+        worker_summary.pop("backtest_warning", None)
+    else:
+        worker_summary["backtest_warning"] = backtest_warning
     return build_public_status(
         worker_state=worker_state,
         last_cycle_at=now,

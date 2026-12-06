@@ -37,6 +37,7 @@ GATE_DISABLED_FILENAME = "backtest_gate.disabled"
 RESULTS_LIMIT = 20
 TRIAL_WINDOW_DAYS = 14
 TRIAL_WARNING_COUNT = 30
+TRIALS_LIMIT = 1000
 STORE_SCHEMA_VERSION = 1
 
 # PR4 records every candidate but must not reject it.  PR5 flips this constant
@@ -136,6 +137,10 @@ def result_record(
     return record
 
 
+def _result_scope_key(row: Mapping[str, object]) -> tuple[str, str]:
+    return (str(row.get("scope") or ""), str(row.get("symbol") or ""))
+
+
 def record_backtest_result(
     trading_dir: Path,
     result: BacktestResult,
@@ -144,12 +149,20 @@ def record_backtest_result(
     symbol: str | None = None,
     executed_at: float | None = None,
 ) -> dict[str, object]:
-    """Prepend one result and keep only the newest twenty private rows."""
+    """Prepend one result and keep the newest twenty rows per result slot."""
     root = Path(trading_dir)
     record = result_record(result, spec, symbol=symbol, executed_at=executed_at)
     path = root / RESULTS_FILENAME
-    entries = [record, *_entries(path)]
-    _atomic_json(path, {"schema_version": STORE_SCHEMA_VERSION, "entries": entries[:RESULTS_LIMIT]})
+    counts: dict[tuple[str, str], int] = {}
+    entries = []
+    for row in [record, *_entries(path)]:
+        key = _result_scope_key(row)
+        count = counts.get(key, 0)
+        if count >= RESULTS_LIMIT:
+            continue
+        counts[key] = count + 1
+        entries.append(row)
+    _atomic_json(path, {"schema_version": STORE_SCHEMA_VERSION, "entries": entries})
     return record
 
 
@@ -198,7 +211,7 @@ def record_backtest_trial(
         "recorded_at": stamp,
     }
     entries = [row, *_entries(path)]
-    _atomic_json(path, {"schema_version": STORE_SCHEMA_VERSION, "entries": entries})
+    _atomic_json(path, {"schema_version": STORE_SCHEMA_VERSION, "entries": entries[:TRIALS_LIMIT]})
     return row
 
 
@@ -260,29 +273,42 @@ def _row_day(row: Mapping[str, object]) -> date | None:
 def consecutive_unavailable_warning(
     entries: Iterable[Mapping[str, object]],
 ) -> dict[str, object] | None:
-    """Flag two newest consecutive days that produced only unavailable/timeout rows."""
-    bad: set[date] = set()
-    successful: set[date] = set()
+    """Flag two newest consecutive bad days in any one backtest slot."""
+    grouped: dict[tuple[str, str], list[Mapping[str, object]]] = {}
     for row in entries:
-        day = _row_day(row)
-        if day is None:
-            continue
-        if row.get("decision") in {"unavailable", "timeout"}:
-            bad.add(day)
-        else:
-            successful.add(day)
-    # A real judgment on a day breaks the consecutive-unavailable meaning of
-    # that day and clears any older consecutive-unavailable streak.
-    if successful:
-        latest_ok = max(successful)
-        bad = {day for day in bad if day > latest_ok}
-    ordered = sorted(bad, reverse=True)
-    if len(ordered) < 2 or ordered[0] - ordered[1] != timedelta(days=1):
+        grouped.setdefault(_result_scope_key(row), []).append(row)
+    candidates = []
+    for key, rows in grouped.items():
+        bad: set[date] = set()
+        successful: set[date] = set()
+        for row in rows:
+            day = _row_day(row)
+            if day is None:
+                continue
+            if row.get("decision") in {"unavailable", "timeout"}:
+                bad.add(day)
+            else:
+                successful.add(day)
+        # A real judgment in this same slot breaks its consecutive-unavailable
+        # meaning and clears only that slot's older streak. Another slot's
+        # success must never suppress this slot's warning.
+        if successful:
+            latest_ok = max(successful)
+            bad = {day for day in bad if day > latest_ok}
+        ordered = sorted(bad, reverse=True)
+        if len(ordered) >= 2 and ordered[0] - ordered[1] == timedelta(days=1):
+            candidates.append((ordered[0], key, ordered))
+    if not candidates:
         return None
-    return {
+    _latest, (scope, symbol), ordered = max(candidates, key=lambda item: item[0])
+    warning = {
         "kind": "backtest_unavailable_or_timeout",
         "days": [ordered[1].isoformat(), ordered[0].isoformat()],
+        "scope": scope,
     }
+    if symbol:
+        warning["symbol"] = symbol
+    return warning
 
 
 def backtest_warning_state(trading_dir: Path, *, now: float | None = None) -> dict[str, object] | None:
@@ -298,34 +324,19 @@ def backtest_warning_state(trading_dir: Path, *, now: float | None = None) -> di
 
 
 def update_backtest_status_warning(trading_dir: Path, *, now: float | None = None) -> dict[str, object] | None:
-    """Best-effort merge of the warning into private ``status.json``.
+    """Return the current warning without writing ``status.json``.
 
-    The worker owns the surrounding status document.  This function preserves
-    every existing key and updates only ``worker_summary.backtest_warning``;
-    failures are deliberately non-fatal because a warning must never block the
-    improvement lane.
+    The paper worker is the single writer of the public status document.  It
+    rederives this value from the bounded result/trial stores on every cycle;
+    keeping this compatibility helper read-only avoids a concurrent stale
+    whole-document replace from the improvement lane.
     """
     root = Path(trading_dir)
     stamp = time.time() if now is None else float(now)
-    warning = backtest_warning_state(root, now=stamp)
-    path = root / "status.json"
     try:
-        payload = _read_json(path)
-        if not payload:
-            payload = {"schema_version": 1}
-        summary = payload.get("worker_summary")
-        worker_summary = dict(summary) if isinstance(summary, Mapping) else {}
-        had = worker_summary.get("backtest_warning")
-        if warning is None:
-            worker_summary.pop("backtest_warning", None)
-        else:
-            worker_summary["backtest_warning"] = warning
-        if had != warning:
-            payload["worker_summary"] = worker_summary
-            _atomic_json(path, payload)
+        return backtest_warning_state(root, now=stamp)
     except Exception:
-        pass
-    return warning
+        return None
 
 
 def paper_fill_spreads_by_symbol(trading_dir: Path, symbols: Sequence[str]) -> dict[str, tuple[object, ...]]:
@@ -416,7 +427,6 @@ def run_candidate_backtest(
             scope=result.scope,
             recorded_at=stamp,
         )
-    update_backtest_status_warning(root, now=stamp)
     return result
 
 
