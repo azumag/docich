@@ -74,9 +74,9 @@ def test_the_pair_wait_is_bounded():
     assert release['step'].startswith(f'I:c9:{C}>{D}:')
 
 
-def test_a_nearly_dead_defender_is_attacked_alone():
+def test_a_low_hp_defender_does_not_bypass_the_pair_wait():
     mem = memory(['ローズマリー', 'ベーグル'], defender_hp=5)
-    assert attacks(mem), 'a finish beats the pair wait'
+    assert attacks(mem) == []
 
 
 def test_a_retake_also_waits_for_a_pair():
@@ -218,14 +218,6 @@ def test_defense_seen_for_a_castle_no_longer_ours_is_dropped():
     attacks(mem)
     assert 'イソ' not in mem['defense_seen']
     assert mem['defense_seen'].get(C) == 4000
-
-
-def test_finish_pending_reads_the_current_panel():
-    mem = memory(['ローズマリー'])
-    mem['castle_defenders'] = {D: {'hp': 3, 'general': 'グリッシーニ'}}
-    assert corridor.finish_pending(mem) is True
-    mem['castle_defenders'] = {D: {'hp': 60, 'general': 'グリッシーニ'}}
-    assert corridor.finish_pending(mem) is False
 
 
 def test_a_page_for_a_castle_no_longer_ours_is_dropped():
