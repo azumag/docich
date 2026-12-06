@@ -267,7 +267,8 @@ def test_retro_scores_survives_the_real_hard_ceiling_boundary():
 
     text = collect_diagnostics._diagnostics_budget(payload)
 
-    assert payload["corners"]["retro_corner"]["decision_plans"] == {"status": "output_omitted"}
+    assert payload["corners"]["retro_corner"]["decision_plans"] == {
+        "status": "output_omitted", "reason": "headroom_compact"}
     assert payload["corners"]["retro_scores"] == projection
     assert len(text.encode("utf-8")) <= hard
 

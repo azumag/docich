@@ -116,52 +116,52 @@ def test_risk_stopped_candidates_are_retired(tmp_path):
         store.close()
 
 
-def test_run_improve_generates_with_prior_results_and_writes_the_report(tmp_path):
-    lab = tmp_path / "free-strategies"
-    store = LabStore(lab / "lab.sqlite3")
+def test_retire_inactive_ends_only_old_zero_fill_candidates(tmp_path):
+    store = LabStore(tmp_path / "lab.sqlite3")
     try:
-        old = _create(store, 1)
+        young = _create(store, 1, now=START)
+        old = _create(store, 2, now=START - 3 * DAY)
         with store.transaction():
-            store.db.execute("INSERT INTO evaluations VALUES (?,?,?)", (old, START, json.dumps(
-                {"net_pnl_jpy": "-120", "max_drawdown_fraction": "0.03", "fill_count": 4}).encode()))
+            store.db.execute("UPDATE experiments SET phase='paper_validating' WHERE id=?", (old,))
+        assert improve.retire_inactive(store, now=START + DAY) == 1
+        assert store.experiment(young)["end_at"] > START + DAY
+        assert store.experiment(old)["end_at"] == START + DAY
+
+        filled = _create(store, 3, now=START - 3 * DAY)
+        with store.transaction():
+            store.db.execute("INSERT INTO fills VALUES (?,?,?,?)",
+                             ("fill-1", filled, START, b"{}"))
+        assert improve.retire_inactive(store, now=START + DAY) == 0
+        assert store.experiment(filled)["end_at"] > START + DAY
     finally:
         store.close()
-    prompts = []
-
-    def text_fn(prompt):
-        prompts.append(prompt)
-        return json.dumps({"source": "def decide(context): return {'schema_version':1,"
-                                     "'target_positions':[],'state':{},'reason':'x'}",
-                           "name": "next", "family": "breakout", "thesis": "learn from cand-1"})
-
-    result = improve.run_improve(tmp_path, image=IMAGE, symbols=["BTC/JPY"],
-                                 now_fn=lambda: START + 2 * DAY, text_fn=text_fn)
-    assert result["status"] == "registered"
-    assert '"net_pnl_jpy":"-120"' in prompts[0] and "cand-1" in prompts[0]
-    assert improve.read_report(tmp_path)["rule"] == improve.RULE_ID
 
 
-def test_run_improve_respects_the_stop_file_and_capacity(tmp_path):
+def test_retire_inactive_excludes_live_mirrors(tmp_path):
+    store = LabStore(tmp_path / "lab.sqlite3")
+    try:
+        artifact = _artifact(1)
+        store.register(artifact)
+        mirror = store.create(artifact.digest, now=START - 3 * DAY, capital="10000", days=30, mirror=True)
+        assert improve.retire_inactive(store, now=START + DAY) == 0
+        assert store.experiment(mirror)["end_at"] > START + DAY
+    finally:
+        store.close()
+
+
+def test_run_improve_is_deterministic_and_writes_the_report(tmp_path):
     lab = tmp_path / "free-strategies"
-    lab.mkdir()
-    (lab / improve.DISABLED_FILENAME).write_text("")
-    assert improve.run_improve(tmp_path, image=IMAGE, symbols=["BTC/JPY"],
-                               text_fn=lambda prompt: "")["reason"] == "disabled"
-    (lab / improve.DISABLED_FILENAME).unlink()
     store = LabStore(lab / "lab.sqlite3")
     try:
         _create(store, 1)
-        _create(store, 2)
     finally:
         store.close()
 
-    def never(prompt):
-        raise AssertionError("no provider call when every slot is used")
-
-    result = improve.run_improve(tmp_path, image=IMAGE, symbols=["BTC/JPY"],
-                                 now_fn=lambda: START + DAY, text_fn=never)
-    assert result["reason"] == "experiment_capacity"
-    assert improve.read_report(tmp_path) is not None
+    result = improve.run_improve(tmp_path, now_fn=lambda: START + 2 * DAY)
+    assert result["status"] == "ok"
+    assert result["retired"] == 0
+    assert result["retired_inactive"] == 0
+    assert improve.read_report(tmp_path)["rule"] == improve.RULE_ID
 
 
 # ---- LIVE mirror ------------------------------------------------------------------------------
@@ -174,8 +174,7 @@ def test_a_promoted_candidate_becomes_the_live_mirror_outside_the_research_slots
         _equity(store, strong, _growth(0.02, 7))
     finally:
         store.close()
-    result = improve.run_improve(tmp_path, image=IMAGE, symbols=["BTC/JPY"],
-                                 now_fn=lambda: START + 12 * DAY, text_fn=lambda prompt: "")
+    result = improve.run_improve(tmp_path, now_fn=lambda: START + 12 * DAY)
     store = LabStore(lab / "lab.sqlite3")
     try:
         mirror = store.mirror()

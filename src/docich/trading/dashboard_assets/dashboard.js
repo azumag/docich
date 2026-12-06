@@ -41,10 +41,16 @@ function setPnl(id, value, fallback = "-") {
   el.textContent = fmtMoney(n, true);
   el.className = `v ${pnlClass(n)}`.trim();
 }
-function renderBenchmark(perf) {
+function renderBenchmark(perf, liveMode = false) {
   const target = $("benchmark");
   const sub = $("benchmark-sub");
   const benchmark = perf && perf.theoretical_benchmark;
+  if (liveMode) {
+    target.textContent = "LIVE対象外";
+    target.className = "v muted";
+    sub.textContent = "PAPER理論値は表示しません";
+    return;
+  }
   if (!target || !sub || !benchmark || !["ready", "partial"].includes(String(benchmark.status))) {
     if (target) {
       target.textContent = "比較待ち";
@@ -102,6 +108,18 @@ function renderArbitrageProbe(data) {
   const sub = $("arbprobe-sub");
   if (!target || !sub) return;
   const probe = data && data.arbitrage_probe;
+  if (data && data.mode === "live") {
+    const perf = data.performance || {};
+    const trips = ((data.decision || {}).safety_trips || []).length;
+    const roundTrips = Number(perf.round_trips ?? 0);
+    const wins = Number(perf.wins ?? 0);
+    target.textContent = trips ? "安全停止中" : `往復 ${wins}/${roundTrips}`;
+    target.className = `v ${trips ? "warn" : "pos"}`;
+    sub.textContent = trips ? "新規買い停止" : "LIVE実績";
+    target.title = "LIVEの往復勝率と安全装置状態";
+    sub.title = target.title;
+    return;
+  }
   if (!probe || !["complete", "failed"].includes(String(probe.status))) {
     target.textContent = "観測待ち";
     target.className = "v muted";
@@ -233,7 +251,7 @@ function renderPaperFill(data) {
   const fills = data && Array.isArray(data.fills) ? data.fills : [];
   const f = fills[0];
   if (!f) {
-    $("paperfill").textContent = "模擬約定なし";
+    $("paperfill").textContent = data && data.mode === "live" ? "実約定なし" : "模擬約定なし";
     return;
   }
   const side = String(f.side).toLowerCase() === "sell" ? "売" : "買";
@@ -293,9 +311,23 @@ function renderOrders(data) {
 function render(data) {
   if (!data || data.schema_version !== 1) return;
   render.lastData = data;
+  const liveMode = data.mode === "live";
+  const app = $("app");
+  if (app) app.dataset.mode = liveMode ? "live" : "paper";
+  document.body.dataset.mode = liveMode ? "live" : "paper";
+  const modeBadge = $("mode-badge");
+  if (modeBadge) modeBadge.textContent = liveMode ? "LIVE / 実取引" : "PAPER / 模擬";
+  const fillTag = $("fills-mode-tag");
+  if (fillTag) fillTag.textContent = liveMode ? "LIVE" : "PAPER";
+  const freeTag = $("free-mode-tag");
+  if (freeTag) freeTag.textContent = liveMode ? "LIVE連携" : "独立PAPER";
+  const benchmarkLabel = $("benchmark-label");
+  if (benchmarkLabel) benchmarkLabel.textContent = liveMode ? "区間実績 / 理論値" : "区間実績 / 理論値";
+  const arbLabel = $("arb-label");
+  if (arbLabel) arbLabel.innerHTML = liveMode ? "LIVE安全/往復" : '裁定試算 <span class="tiny">独立</span>';
   const h = data.header || {}, p = data.portfolio || {}, perf = data.performance || {};
   const ch = data.chart || {}, dec = data.decision || {};
-  $("title").textContent = h.title || "暗号通貨コーナー";
+  $("title").textContent = h.title || (liveMode ? "暗号通貨コーナー実取引結果" : "暗号通貨コーナー");
   $("clock").textContent = jst(h.generated_at || (Date.now() / 1000)) + " JST";
   $("state").textContent = "状態:" + (h.worker_state || "unknown") + " #" + (h.snapshot_seq ?? "?");
   const age = h.data_age_sec;
@@ -308,7 +340,7 @@ function render(data) {
   $("equity").className = perf.equity_jpy === null || perf.equity_jpy === undefined ? "v muted" : "v";
   setPnl("totalpnl", perf.cumulative_pnl_jpy, "価格不足");
   setPnl("todaypnl", perf.interval_realized_pnl_jpy, "-");
-  renderBenchmark(perf);
+  renderBenchmark(perf, liveMode);
   renderPriorComparison(data);
   renderArbitrageProbe(data);
   setPnl("unrealized", perf.unrealized_pnl_jpy, "価格不足");
@@ -379,9 +411,11 @@ function renderLive(data) {
           `<span class="price">${esc(fmtNum(t.price))}</span><span class="amount">${esc(fmtNum(t.amount))}</span></div>`;
       }).join("")
     : `<div class="muted">市場約定を取得待ち</div>`;
+  const liveMode = render.lastData && render.lastData.mode === "live";
   $("chartnote").textContent = available
     ? "5分足保存値 + bitbank公開現在値（表示専用・約2秒更新）。売買判断周期は変更しません。"
-    : "5分足の保存済み終値。PAPER台帳と公開価格から損益計算。";
+    : (liveMode ? "5分足の保存済み終値。LIVE台帳と公開価格から損益計算。"
+                : "5分足の保存済み終値。PAPER台帳と公開価格から損益計算。");
   if (render.lastData) {
     const ch = render.lastData.chart || {};
     $("range").textContent = ch.count

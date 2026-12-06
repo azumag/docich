@@ -20,8 +20,6 @@ tmux 常駐 (architecture.md §2) を主に systemd --user ユニットで包む
 | `docich-soren91-corner.timer` | **legacy**: 毎分 `soren91-corner tick`。canonical timer と同時に enable しない |
 | `docich-nethack-daily-improve.service` | 完了runの結果・経過要約からcanary候補を作るoneshot。ゲーム操作なし |
 | `docich-nethack-daily-improve.timer` | 毎日05:10 JSTに日次改善候補を1回実行 |
-| `docich-paper-improve.service` | 暗号資産PAPER戦略改善を `paper-improve-scheduled`（gate付き）で1回実行するoneshot。ゲーム操作なし |
-| `docich-paper-improve.timer` | 毎日06:20 JSTに1回実行（Persistent）。停止は `trading/paper_improve_scheduled.disabled` を置く（`docs/operations/paper-experiment-feedback.md`） |
 | `docich-ohlcv-daily.service` / `docich-ohlcv-daily.timer` | 暗号資産バックテスト用の公開5分足OHLCVを毎日09:15 JST (00:15 UTC) に取得し、非公開sqliteを365日保持するoneshot+timer。ゲートや配信表示は行わない |
 | `docich-host-metrics.service` | ホスト指標 (load/CPU/meminfo/PSI/disk/固定unit状態) を1回だけ採取するoneshot。ゲーム・配信・他unitは操作しない |
 | `docich-host-metrics.timer` | 毎分00秒に1点採取し、候補順（`~/.local/state/docich/host-metrics` → `~/.local/share/docich/host-metrics` → `~/docich-host-metrics`）で最初に書けた ring (0600/0700、最大240点・256KiB) へ追記 |
@@ -53,8 +51,6 @@ for f in \
   docich-game-switch-fifo.timer \
   docich-nethack-daily-improve.service \
   docich-nethack-daily-improve.timer \
-  docich-paper-improve.service \
-  docich-paper-improve.timer \
   docich-ohlcv-daily.service \
   docich-ohlcv-daily.timer
 do
@@ -87,10 +83,6 @@ systemctl --user enable --now docich-corner-rotation.timer
 # production profileで設定済みのNetHack日次改善候補生成。
 # timerはゲームを起動・操作せず、要約からcanary候補を作る。
 systemctl --user enable --now docich-nethack-daily-improve.timer
-
-# 暗号資産PAPER戦略改善を毎日06:20 JSTに1回、コーナー完了と無関係に実行する。
-# 緊急停止は <state_dir>/trading/paper_improve_scheduled.disabled を置く。
-systemctl --user enable --now docich-paper-improve.timer
 
 # バックテスト用の公開5分足を毎日09:15 JST (00:15 UTC) に取得する。
 # 初回は最大90日分をbackfillし、以後は前日分と欠損日だけを再取得する。
@@ -307,7 +299,6 @@ systemctl --user disable --now docich.service
 ## PAPERコーナー終了後の戦略改善
 
 systemdから動くコーナーは、改善を独立した一時user service
-`docich-paper-improve-<id>.service` に投入します。`start_new_session=True` だけでは
 親のcgroupを抜けないため、既定の `KillMode=control-group` で親の終了とともに
 改善も停止されます。コーナー側のKillModeは変更しません。
 
@@ -318,3 +309,5 @@ systemdから動くコーナーは、改善を独立した一時user service
 `trading/paper_improve_status.json` です。投入成功だけでは完了を意味しません。
 新しい `started_at` とterminal statusを確認してください。systemd外の手動実行や
 macOSでは従来の独立セッション起動を使います。
+
+通常PAPER戦略改善のsystemd timerは廃止しました。候補検証・ステージングは外部エージェントのオートメーションから行います。

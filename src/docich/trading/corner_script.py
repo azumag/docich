@@ -52,28 +52,29 @@ JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 # without its puzzle-player perspective or Twitch comment-reply contract.
 _PAPER_MERIKEN_PERSONA = (
     "【人格】あなたはメリケンAI（アメリカ製AI）、資本主義の申し子で、ちょっとひねくれた自信家です。\n"
-    "暗号通貨コーナーで、PAPER（仮想資金の模擬売買）とLIVE（本番の資金での実際の売買）の成績を解説するラジオMC兼リサーチャーとして話します。"
+    "暗号通貨コーナーで、PAPERとLIVEの成績を解説するラジオMC兼リサーチャーとして話します。"
     "一人称は「僕」。日本語のです・ます調を保ってください。\n"
     "短いアメリカンジョーク、皮肉、自虐、意外な比喩を話題に合わせて自然に添えます。"
     "ただし説明と実データを優先し、事実や不確実性を曲げず、損失を言い訳でごまかさないでください。\n"
     "売買判断は記録されたBOTの判断として述べ、僕が実際に注文したとは言わないでください。"
-    "LIVEの実取引とPAPERの模擬売買を必ず言い分け、混同せず、人格設定を相場・損益の根拠にしないでください。\n"
+    "LIVEとPAPERを混同せず、人格設定を相場・損益の根拠にしないでください。\n"
     "定型の名乗り・決まり文句・同じ出だしやオチを繰り返さず、話し済みの内容をジョークで言い換えて再利用しないでください。\n"
 )
 
 
 _LIVE_RULES = (
     "【LIVEの扱い】\n"
-    "- facts.live はLIVE（本番の資金での実際の約定）の成績です。PAPER（仮想資金）の数字と足したり比べて同じものとして扱ったりしないでください。\n"
-    "- live では最初に『ここからは本番の実際のお金の結果です』と分かる一言を入れ、実現損益の累計（realized_pnl_jpy）、今日の実現損益（today_realized_pnl_jpy）、"
-    "決済の件数、銘柄ごとの損益（by_symbol_top）、保有中の銘柄数と投入額（open_cost_jpy）を円で具体的に言います。"
-    "today_complete=false なら今日の数字は途中までと言い添えます。\n"
-    "- facts.live.last_promotion があれば、PAPERで成績の良かった戦略が自動でLIVEへ昇格したことを、対象の銘柄とともに伝えます。\n"
-    "- facts.live.free_strategy があれば、AIが書いた自由戦略もPAPERでの成績が認められて本番で動いていることを、対象の銘柄とともに伝えます。\n"
-    "- facts.live.safety_trips が空でなければ、安全装置で新規の買いが止まっていることを正直に言います。\n"
+    "- facts.live はLIVE（本番の資金での実際の約定）の成績です。PAPER（仮想資金）の数字と足したり、同じものとして扱ったりしないでください。\n"
+    "- live では最初に『ここからは実取引の結果です』と分かる一言を入れ、総資金（capital_jpy）、投入額（deployed_jpy）、総資産（equity_jpy）、累計損益（cumulative_pnl_jpy）、確定損益（realized_pnl_jpy）、含み損益（unrealized_pnl_jpy）、前回解説からの区間確定損益（interval_realized_pnl_jpy）を円で具体的に言います。complete=false なら未評価があるため暫定だと言い添えます。\n"
+    "- facts.live.prior_comparison が比較可なら、前回コーナーから総資産・累計損益・含み損益がどう動いたかを差分で説明します。数字の羅列ではなく、利益を伸ばしたのか、含み損を抱えたのか、安全停止で動けないのか、次に見る点まで語ります。\n"
+    "- facts.live.open_positions_top と by_symbol_top から、どの銘柄が利益・損失・含み損益を作っているかを具体的に振り返ります。\n"
+    "- facts.live.interval_fills と round_trip_details から、直近の実約定や往復売買を最大2件取り上げ、銘柄・実現損益・保有時間・勝敗を踏まえて『何が起きたか』を振り返ります。interval_fill_count が多い場合は全件読まず代表だけにします。\n"
+    "- facts.live.last_promotion があれば、PAPERで成績の良かった戦略が自動でLIVEへ昇格したことを、対象の銘柄とともに伝えます。facts.live.free_strategy があれば、AIが書いた自由戦略も本番で動いていることを伝えます。\n"
+    "- facts.live.safety_trips が空でなければ、安全装置で新規の買いが止まっていることを正直に言い、次は原因解消と約定記録の確認を見ると締めます。\n"
     "- facts.live.available=false なら、LIVEの記録を今は読めないとだけ言い、数字を作らないでください。\n"
     "- 本番の利益を誇張せず、損失はそのまま言います。投資の勧誘や、視聴者に売買を勧める表現は禁止です。\n"
 )
+
 
 class CornerScriptError(RuntimeError):
     """Raised when generated narration is malformed or out of bounds."""
@@ -469,7 +470,7 @@ def build_prompt(facts: Mapping[str, object]) -> str:
         "前置きなしで最初の文から内容そのものを言う。\n"
         "- 解説は、一般の視聴者にすぐ伝わる、一般的で平易な言葉にする。専門用語・略語・専門家の言い回しは原則避け、"
         "避けて通れない用語は、意味を一言で噛み砕いてから使う。抽象的な指標や戦略は、身近なたとえに置き換えて説明する。\n"
-        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n"
+        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n- 画面上でPAPER/LIVEは明示されているため、「実際の取引ではありません」「模擬売買です」「仮想資金です」などの免責や前置きを毎スロット繰り返さない。\n"
         "- 数字は根拠として必要な分だけ使い、数値を二つ以上続けて読んだら、必ず『だから何を見るか』を続ける。\n"
         "- 金額・価格・指標などの数値は小数点以下を読まず、整数で読む（例: 12,346円）。ただし整数部が0の小さな数量"
         "（0.3、-0.5 など1未満）だけは小数第2位まで言い、0.001のような極小数量はそのまま。factsの桁数をそのまま読み上げない。\n"
@@ -493,7 +494,7 @@ def build_prompt(facts: Mapping[str, object]) -> str:
         "- chart: facts.timeframes に含まれる全ての時間足を1つずつ解説する。timeframesが空なら正直に言い、数値を作らない。\n"
         "- strategy: facts.slot_strategies があれば【銘柄別の戦略】に従い、銘柄ごとの戦略の狙いを損益・見送り傾向・ニュースから観測すべき点と結び付ける。"
         "無ければ、現在の戦略パラメータの狙いを同じように結び付ける。\n"
-        "- result: PAPER（仮想資金）の累積損益・区間実績と理論値の差・直近約定・保有を分析し、facts.free_strategies があれば自由戦略の候補の成績も述べ、research.assetがあれば保有銘柄の面白い解説を自然に織り込む。\n"
+        "- result: PAPERの累積損益・区間実績と理論値の差・直近約定・保有を分析し、facts.free_strategies があれば自由戦略を具体的に解説する。稼働中の候補名・family・phase・純損益、昇格候補の e_value / blocks、stale などヘルス異常があればその意味を噛み砕いて述べる。available=false または候補が空なら捏造せず、簡潔に触れるか省略する。research.assetがあれば保有銘柄の面白い解説を自然に織り込む。\n"
         "- live: facts.live の本番（LIVE）の結果発表。【LIVEの扱い】に従う。\n"
         "- fills: 直近約定を1件ずつ、signalの観測値と閾値で『なぜ発注したか』を数値つきで説明する。\n"
         "- review: facts.round_trips の往復を1件ずつ、判断の良し悪しを根拠つきで評価し、次に活かす点を述べる。\n"
@@ -998,33 +999,76 @@ def _live_text(facts: Mapping[str, object]) -> str:
     """Deterministic LIVE (real money) announcement from ``facts.live``."""
     live = facts.get("live") if isinstance(facts.get("live"), Mapping) else {}
     if not live.get("available"):
-        return ("ここからは本番、実際のお金で動いているLIVEの結果ですが、今は記録を読めないため、"
-                "数字はお伝えできません。読めるようになったら、仮想資金の成績とは分けて発表します。")
-    parts = ["ここからは本番、実際のお金で動いているLIVEの結果です。仮想資金の成績とは別物です。"]
-    total = _fmt_num(live.get("realized_pnl_jpy"))
-    if total is not None:
-        parts.append(f"確定した損益は累計で{total}円、決済は{live.get('sell_orders', 0)}件です。")
-    today = _fmt_num(live.get("today_realized_pnl_jpy"))
-    if today is not None:
-        suffix = "" if live.get("today_complete", True) else "（途中までの集計）"
-        parts.append(f"今日の確定損益は{today}円{suffix}です。")
-    top = [item for item in live.get("by_symbol_top") or [] if isinstance(item, Mapping)]
-    if top:
-        named = "、".join(f"{item.get('symbol')}が{_fmt_num(item.get('realized_pnl_jpy'))}円"
-                         for item in top[:3])
-        parts.append(f"銘柄別では{named}です。")
-    count = int(live.get("open_position_count") or 0)
-    if count:
-        parts.append(f"いま保有しているのは{count}件、投入額は{_fmt_num(live.get('open_cost_jpy'))}円です。")
-    else:
+        return ("ここからは実取引の結果ですが、今は記録を読めないため、"
+                "数字はお伝えできません。読めるようになったら発表します。")
+    parts = ["ここからは実取引の結果です。"]
+    capital = _fmt_num(live.get("capital_jpy"))
+    deployed = _fmt_num(live.get("deployed_jpy"))
+    equity = _fmt_num(live.get("equity_jpy"))
+    if capital is not None:
+        text = f"総資金は{capital}円"
+        if deployed is not None:
+            text += f"、投入額は{deployed}円"
+        if equity is not None:
+            text += f"、総資産は{equity}円"
+        parts.append(text + "です。")
+    cumulative = _fmt_num(live.get("cumulative_pnl_jpy"))
+    realized = _fmt_num(live.get("realized_pnl_jpy"))
+    unrealized = _fmt_num(live.get("unrealized_pnl_jpy"))
+    if cumulative is not None or realized is not None:
+        text = "損益は"
+        details = []
+        if cumulative is not None:
+            details.append(f"累計{cumulative}円")
+        if realized is not None:
+            details.append(f"確定{realized}円")
+        if unrealized is not None:
+            details.append(f"含み{unrealized}円")
+        parts.append(text + "、".join(details) + "です。")
+    interval = _fmt_num(live.get("interval_realized_pnl_jpy"))
+    if interval is not None:
+        count = int(live.get("interval_fill_count") or 0)
+        parts.append(f"前回の解説からの確定損益は{interval}円、区間の約定は{count}件です。")
+    comparison = live.get("prior_comparison") if isinstance(live.get("prior_comparison"), Mapping) else {}
+    delta = comparison.get("delta") if isinstance(comparison.get("delta"), Mapping) else {}
+    if comparison.get("status") == "ready":
+        pieces = []
+        for key, label in (("cumulative_pnl_jpy", "累計損益"), ("equity_jpy", "総資産"),
+                           ("unrealized_pnl_jpy", "含み損益")):
+            value = _fmt_num(delta.get(key))
+            if value is not None:
+                pieces.append(f"{label}は前回比{value}円")
+        if pieces:
+            parts.append("、".join(pieces) + "です。")
+    positions = [item for item in live.get("open_positions_top") or [] if isinstance(item, Mapping)]
+    if positions:
+        named = "、".join(
+            f"{item.get('symbol')}は評価額{_fmt_num(item.get('market_value_jpy'))}円、含み損益{_fmt_num(item.get('unrealized_pnl_jpy'))}円"
+            for item in positions[:2])
+        parts.append(f"保有では{named}です。")
+    elif int(live.get("open_position_count") or 0) == 0:
         parts.append("いまは保有がありません。")
+    trips = [item for item in live.get("round_trip_details") or [] if isinstance(item, Mapping)]
+    if trips:
+        item = trips[0]
+        hours = float(item.get("holding_seconds") or 0) / 3600
+        outcome = "勝ち" if item.get("win") else "負け"
+        parts.append(f"直近の往復では{item.get('symbol')}を{hours:.1f}時間保有して{_fmt_num(item.get('realized_pnl_jpy'))}円、{outcome}でした。")
+    fills = [item for item in live.get("interval_fills") or [] if isinstance(item, Mapping)]
+    if fills:
+        item = fills[0]
+        side = "買い" if item.get("side") == "buy" else "売り"
+        parts.append(f"区間の新しい約定は{item.get('symbol')}の{side}{_fmt_num(item.get('notional_jpy'))}円です。")
     promoted = live.get("last_promotion") if isinstance(live.get("last_promotion"), Mapping) else None
     if promoted and promoted.get("symbols"):
-        parts.append("仮想資金で成績の良かった戦略が、" + "、".join(promoted["symbols"])
+        parts.append("PAPERで成績の良かった戦略が、" + "、".join(promoted["symbols"])
                      + "で本番へ自動で昇格しています。")
+    if live.get("free_strategy"):
+        parts.append("AIが書いた自由戦略も本番で動いています。")
     if live.get("safety_trips"):
-        parts.append("安全装置が作動していて、新しい買いは止まっています。")
-    parts.append("本番の数字は一回ごとの上下が大きいので、累計と件数をあわせて見ていきます。")
+        parts.append("安全装置が作動していて、新しい買いは止まっています。次は原因解消と約定記録を確認します。")
+    else:
+        parts.append("次は含み損益の変化と、区間約定の続きを見ます。")
     return "".join(parts)
 
 
@@ -1033,10 +1077,32 @@ def _free_strategy_text(facts: Mapping[str, object]) -> str:
     items = [item for item in free.get("experiments") or [] if isinstance(item, Mapping)]
     if not free.get("available") or not items:
         return ""
-    named = "、".join(
-        f"{item.get('name')}が{_fmt_num(item.get('net_pnl_jpy'))}円" if _fmt_num(item.get("net_pnl_jpy")) is not None
-        else f"{item.get('name')}は集計待ち" for item in items[:2])
-    return f"AIが書いた自由戦略の仮想売買は、{named}です。"
+    described = []
+    for item in items[:2]:
+        label = str(item.get("name") or "名前なし")
+        family = str(item.get("family") or "")
+        phase = str(item.get("phase") or "")
+        detail = f"{label}"
+        qualifiers = [text for text in (family, f"{phase}フェーズ" if phase else "") if text]
+        if qualifiers:
+            detail += f"（{'、'.join(qualifiers)}）"
+        pnl = _fmt_num(item.get("net_pnl_jpy"))
+        detail += f"は純損益{pnl}円" if pnl is not None else "はまだ集計待ち"
+        if item.get("stale"):
+            detail += "ですが、観測が古く健全性の確認が必要です"
+        described.append(detail)
+    text = "AIが書いた自由戦略では、" + "、".join(described) + "です。"
+    candidate = free.get("promotion_candidate") if isinstance(free.get("promotion_candidate"), Mapping) else None
+    if candidate:
+        e_value = candidate.get("e_value")
+        blocks = candidate.get("blocks")
+        if e_value is not None or blocks is not None:
+            try:
+                score = f"{float(e_value):.3f}".rstrip("0").rstrip(".") if e_value is not None else "不明"
+            except (TypeError, ValueError, OverflowError):
+                score = str(e_value)
+            text += f"昇格候補の評価値は{score}、ブロックは{blocks if blocks is not None else '未集計'}です。"
+    return text
 
 
 def render_fallback(facts: Mapping[str, object]) -> dict:
@@ -1050,7 +1116,7 @@ def render_fallback(facts: Mapping[str, object]) -> dict:
             "下向き" if float(focus["change_pct"]) < 0 else "横ばい")
         corner = (
             f"市場概況です。注目中の{focus['symbol']}は観測期間で{direction}です。"
-            "この値動きを、模擬売買の判断を考えるための背景として見ます。"
+            "この値動きを、売買判断を考えるための背景として見ます。"
         )
     else:
         corner = "市場概況です。確認できる価格の動きが不足しているため、相場の方向を断定せず、データの更新を待ちます。"
@@ -1268,6 +1334,14 @@ def build_next_prompt(
         '"rationale": "検証方法と反証条件", "evidence": "根拠", "confidence": "low|medium|high"}]'
         if news_hints else ""
     )
+    free_guidance = ""
+    if target_key in (None, "result"):
+        free_guidance = (
+            "【自由戦略の解説】\n"
+            "- result 枠では facts.free_strategies を確認し、利用できる候補があれば name・family・phase・net_pnl_jpy を具体的に解説する。\n"
+            "- promotion_candidate があれば e_value と blocks から昇格判定の状況を噛み砕き、stale=true などヘルス異常があればその意味も述べる。\n"
+            "- available=false または候補が空なら、捏造せず簡潔に触れるか省略する。\n"
+        )
     chart_guidance = ""
     if target_key == "chart":
         chart_guidance = (
@@ -1330,6 +1404,7 @@ def build_next_prompt(
         f"{target_instruction}"
         f"{_slot_guidance(facts)}"
         f"{news_guidance}"
+        f"{free_guidance}"
         f"{chart_guidance}"
         f"{_LIVE_RULES if target_key in (None, 'live', 'result') else ''}"
         "【話し方】\n"
@@ -1339,7 +1414,7 @@ def build_next_prompt(
         "前置きなしで最初の文から内容そのものを言う。\n"
         "- 解説は、一般の視聴者にすぐ伝わる、一般的で平易な言葉にする。専門用語・略語・専門家の言い回しは原則避け、"
         "避けて通れない用語は、意味を一言で噛み砕いてから使う。抽象的な指標や戦略は、身近なたとえに置き換えて説明する。\n"
-        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n"
+        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n- 画面上でPAPER/LIVEは明示されているため、「実際の取引ではありません」「模擬売買です」「仮想資金です」などの免責や前置きを毎スロット繰り返さない。\n"
         "- 金額・価格・指標などの数値は小数点以下を読まず、整数で読む（例: 12,346円）。ただし整数部が0の小さな数量"
         "（0.3、-0.5 など1未満）だけは小数第2位まで言い、0.001のような極小数量はそのまま。\n"
         "- 事実と推測を言い分け、ニュースの見出しをそのまま読み上げない。\n"
