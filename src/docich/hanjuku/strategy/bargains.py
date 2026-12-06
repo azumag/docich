@@ -38,7 +38,7 @@ CARD_PURCHASE_PRIORITY = (
 )
 BARGAIN_ORDER = tuple(name for name in CARD_PURCHASE_PRIORITY
                       if name in BARGAIN_TARGETS)
-BARGAIN_CASH_BUFFER = 30
+BARGAIN_CASH_BUFFER = 0
 BARGAIN_MONTHLY_GOLD = 200
 BARGAIN_MONTHLY_COPIES = 8
 # A cart that sells a priority card at or below 60% of its reference price
@@ -224,7 +224,7 @@ def _necessities_pending(mem, shop):
     # an extra already planned before the recruit step may still be bought
     # when _merchant_spendable() keeps the fee (see merchant_card_spendable).
     recruit = (shop.get('recruit_priority')
-               and shop.get('recruit') not in ('done', 'not_needed'))
+               and shop.get('recruit') in ('check', 'pending', 'opened'))
     return bool(_egg_necessity_pending(mem, shop) or recruit)
 
 
