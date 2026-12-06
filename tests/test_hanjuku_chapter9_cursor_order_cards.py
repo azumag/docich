@@ -54,6 +54,18 @@ def test_the_enemy_egg_threshold_still_caps_the_kit():
     assert _step(mem, measured_card_select(('グリンボー',), selected=0, remaining='1')) == [policy.pad('down')]
 
 
+def test_boss_only_balmung_is_skipped_in_cursor_order():
+    mem = _card_memory()
+    rows = ('バルムンク', 'フットバース')
+    screen = measured_card_select(rows, selected=0, stocks=[2, 2])
+    assert _step(mem, screen) == [policy.pad('down')]
+    assert mem['picked'] == []
+
+    screen = measured_card_select(rows, selected=1, stocks=[2, 2])
+    assert _step(mem, screen) == [policy.pad('a')]
+    assert mem['picked'] == ['フットバース']
+
+
 def test_other_chapters_keep_the_planned_cards():
     mem = _card_memory(chapter=8)
     _step(mem, measured_card_select(selected=0))

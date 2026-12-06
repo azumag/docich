@@ -72,6 +72,9 @@ def _deploy_cards(order, mem):
     cards = list(rare_kit if rare_kit is not None else
                  _plan_region(mem).get('card_override', {}).get(order['step'],
                                                             order.get('cards') or ()))
+    if (not _is_boss_order(order, mem)
+            and (_plan_region(mem).get('orders') or {}).get(order['step']) not in ('launched', 'launched_unconfirmed')):
+        cards = [card for card in cards if card not in reference.BOSS_ONLY_CARDS]
     # One planned copy leaves the kit per drop entry. g454 12:22: a planned
     # イッテツーン x2 had one copy already picked and the second recorded as
     # dropped; removing every copy of the card shrank the plan below what the

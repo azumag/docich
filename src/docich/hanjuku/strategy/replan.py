@@ -1065,7 +1065,7 @@ def _stock_cards(mem, wanted):
         reserved = {}
     ranked = sorted(((n, q) for n, q in stock.items()
                      if type(q) is int and q > int(reserved.get(n) or 0)
-                     and isinstance(n, str)),
+                     and isinstance(n, str) and n not in reference.BOSS_ONLY_CARDS),
                     key=lambda row: -row[1])
     return [n for n, _ in ranked[:2]]
    # same opener as a lost melee's retry

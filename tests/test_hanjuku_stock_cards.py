@@ -17,6 +17,12 @@ def test_an_empty_wanted_kit_falls_back_to_the_best_stocked_cards():
     assert replan._stock_cards(mem, ['イッテツーン', 'イッテツーン']) == ['バグストーム', 'ノリウツール']
 
 
+def test_the_stock_fallback_never_plans_boss_only_balmung():
+    mem = {'card_stock': {'イッテツーン': 0, 'バルムンク': 99, 'ノリウツール': 1}}
+    assert replan._stock_cards(mem, ['イッテツーン']) == ['ノリウツール']
+    assert replan._stock_cards({'card_stock': {'バルムンク': 99}}, None) == []
+
+
 def test_an_unread_stock_keeps_the_plan():
     assert replan._stock_cards({}, ['イッテツーン']) == ['イッテツーン']
     assert replan._stock_cards({'card_stock': {}}, ['イッテツーン']) == ['イッテツーン']
