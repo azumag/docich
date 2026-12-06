@@ -2048,49 +2048,6 @@ class RetroCornerManager:
                 return []
         return ["--started-at", f"{values[0]:.6f}", "--ends-at", f"{values[1]:.6f}"]
 
-    def _spawn_improve_once(self, state: dict[str, object]) -> None:
-        """終了時改善ジョブを切り離して起動する。失敗しても finish を壊さない。"""
-        if is_hanjuku(state.get('game')):
-            state['improve_job'] = {'spawned': False, 'reason': 'hanjuku-improvement-deferred'}
-            return
-        if state.get("game") == "nethack":
-            state["improve_job"] = {
-                "spawned": False,
-                "reason": "nethack-improvement-not-supported",
-            }
-            return
-        agents = (self.config.improve_agents or "").strip()
-        date_str = state.get("date")
-        if not agents or not isinstance(date_str, str) or not date_str:
-            return
-        try:
-            dt.date.fromisoformat(date_str)
-        except ValueError:
-            state["improve_job"] = {"spawned": False, "error": f"日付が不正です: {date_str}"}
-            return
-        log_path = Path(self.g.state_dir) / "logs" / f"retro-corner-improve-{date_str}.log"
-        argv = [
-            sys.executable, "-m", "docich", "--config", str(self.g.config_path),
-            "retro-corner", "improve-once", "--date", date_str,
-        ]
-        # 日次複数ゲームでは select_game(日付) が実走ゲームと一致しないため、
-        # 終了したゲームを argv で明示する (state は次コーナーで上書きされる)。
-        game = state.get("game")
-        if isinstance(game, str) and game:
-            argv += ["--game", game]
-        # queue dispatchでは次コーナーが共有stateを上書きし得るため、確定済みの
-        # コーナー期間も明示して競合させる (job側のstate読みを不要にする)。
-        argv += self._spawn_window_args(state)
-        request_id = state.get("rotation_request_id")
-        if (state.get("game") == "moon-buggy"
-                and isinstance(request_id, str) and request_id):
-            argv += ["--request-id", request_id]
-        try:
-            self._spawn(argv, log_path)
-            state["improve_job"] = {"spawned": True, "date": date_str, "log": str(log_path)}
-        except Exception as exc:
-            state["improve_job"] = {"spawned": False, "error": _safe_detail(exc)}
-
     def improve_once(
         self,
         date_str: str,
@@ -2242,7 +2199,6 @@ class RetroCornerManager:
             # 投稿する。improve 起動の成否に結果まとめは依存させない。
             if self.announce_end_result:
                 self._announce_end_result_locked(state, completed_at)
-            self._spawn_improve_once(state)
             self._write_state(state)
             return self._state_result(state)
         except Exception as exc:

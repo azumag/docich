@@ -18,8 +18,6 @@ tmux 常駐 (architecture.md §2) を主に systemd --user ユニットで包む
 | `docich-game-switch-fifo.timer` | ゲーム切替FIFOを30秒ごとに独立監視するtimer |
 | `docich-soren91-corner.service` | **legacy**: rotation 無効時のSoren91定時コーナー用oneshot。canonical rotation と併用しない |
 | `docich-soren91-corner.timer` | **legacy**: 毎分 `soren91-corner tick`。canonical timer と同時に enable しない |
-| `docich-nethack-daily-improve.service` | 完了runの結果・経過要約からcanary候補を作るoneshot。ゲーム操作なし |
-| `docich-nethack-daily-improve.timer` | 毎日05:10 JSTに日次改善候補を1回実行 |
 | `docich-ohlcv-daily.service` / `docich-ohlcv-daily.timer` | 暗号資産バックテスト用の公開5分足OHLCVを毎日09:15 JST (00:15 UTC) に取得し、非公開sqliteを365日保持するoneshot+timer。ゲートや配信表示は行わない |
 | `docich-host-metrics.service` | ホスト指標 (load/CPU/meminfo/PSI/disk/固定unit状態) を1回だけ採取するoneshot。ゲーム・配信・他unitは操作しない |
 | `docich-host-metrics.timer` | 毎分00秒に1点採取し、候補順（`~/.local/state/docich/host-metrics` → `~/.local/share/docich/host-metrics` → `~/docich-host-metrics`）で最初に書けた ring (0600/0700、最大240点・256KiB) へ追記 |
@@ -49,8 +47,6 @@ for f in \
   docich-retro-corner.timer \
   docich-game-switch-fifo.service \
   docich-game-switch-fifo.timer \
-  docich-nethack-daily-improve.service \
-  docich-nethack-daily-improve.timer \
   docich-ohlcv-daily.service \
   docich-ohlcv-daily.timer
 do
@@ -82,7 +78,6 @@ systemctl --user enable --now docich-corner-rotation.timer
 
 # production profileで設定済みのNetHack日次改善候補生成。
 # timerはゲームを起動・操作せず、要約からcanary候補を作る。
-systemctl --user enable --now docich-nethack-daily-improve.timer
 
 # バックテスト用の公開5分足を毎日09:15 JST (00:15 UTC) に取得する。
 # 初回は最大90日分をbackfillし、以後は前日分と欠損日だけを再取得する。
