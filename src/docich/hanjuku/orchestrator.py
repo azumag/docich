@@ -1251,10 +1251,15 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     # waiting the full six frames again just costs frames (g1163 2026-11-12
     # 22:1x: 66 no-input `unknown` frames in ten minutes, mostly three-frame
     # episodes). The first episode is unchanged.
+    legacy_single_a = (isinstance(actions, list) and len(actions) == 1
+                       and isinstance(actions[0], dict) and actions[0].get('type') == 'pad'
+                       and actions[0].get('buttons') == ['a'])
     limit = UNKNOWN_HOLD_ADVANCE - 1 if watch.get('pressed') else UNKNOWN_HOLD_ADVANCE
     if watch['n'] < limit and not (
             (in_battle or plain) and watch['total'] >= UNKNOWN_BATTLE_ADVANCE):
-        return actions
+        # The generic legacy confirm is itself an unreviewed blind A on this
+        # unreadable screen; only the bounded press below may send it.
+        return [] if legacy_single_a else actions
     presses = int(watch.get('presses') or 0)
     if presses >= UNKNOWN_HOLD_BURST_MAX:
         # Further A presses would be blind input on a screen that never reacts.
@@ -1267,7 +1272,7 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
                                  'variant': mem.get('variant'),
                                  'digest': digest[:16], 'presses': presses},
                 reason='読めない画面にAを複数回送っても変化しないため、これ以上の盲目的な入力を止める')
-        return actions
+        return [] if legacy_single_a else actions
     watch['presses'] = presses + 1
     watch['pressed'] = True
     watch['n'] = 0

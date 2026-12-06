@@ -3902,6 +3902,7 @@ def test_summarize_flow_preserves_recall_boss_move_identity_fields():
     ('battle_intro', 'starter_navigation'),
     ('battle_intro', 'prompt'),
     ('battle_intro', 'event_text_advance'),
+    ('battle_intro', 'unknown_hold_advance'),
     ('battle_intro', 'chapter_end_save_accept'),
 ])
 def test_blind_a_streak_resets_at_a_reviewed_decision(runtime_dir, phase, decision):
