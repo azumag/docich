@@ -305,8 +305,9 @@ def patch_misread_kanji(text: str, voicevox_kana: str) -> str:
                         elif (
                             len(matches) == 1
                             and len(expected) >= 2
+                            and nxt_expected != expected
                             and not _reading_occurs(
-                                kana, pos, nxt_expected, nxt_particle
+                                kana, matches[0], nxt_expected, nxt_particle
                             )
                         ):
                             # The next readable token's reading appears nowhere
@@ -323,10 +324,13 @@ def patch_misread_kanji(text: str, voicevox_kana: str) -> str:
                 pending.append((index, expected, particle, token))
                 # Resync: find where the NEXT readable token starts so the
                 # misread span is consumed whole instead of drifting.
-                nxt_expected, nxt_particle, _ = _next_expected_reading(tokens, index)
+                nxt_expected, nxt_particle, crossed_alnum = _next_expected_reading(tokens, index)
                 resync = -1
                 if nxt_expected:
-                    resync_end = pos + delta_limit + 1 if wide_sync else pos + 14
+                    if wide_sync or crossed_alnum:
+                        resync_end = pos + _ALNUM_RESYNC_DELTA_LIMIT + 1
+                    else:
+                        resync_end = pos + 14
                     for q in range(pos + 1, min(resync_end, len(kana) + 1)):
                         if _slice_matches(kana, q, nxt_expected, nxt_particle) >= 0:
                             resync = q

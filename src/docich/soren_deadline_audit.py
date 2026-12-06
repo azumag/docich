@@ -38,6 +38,7 @@ DEFAULT_SOREN_ROOT = Path("/home/ubuntu/soren")
 MAX_LOG_BYTES = 8 * 1024 * 1024
 MAX_STATE_BYTES = 384 * 1024
 MAX_SEEN_EVENTS = 2048
+MAX_PENDING_FILE = 1024
 MAX_SPAWN_PER_SCAN = 1
 MAX_PIECES = 80
 MAX_TEXT = 160
@@ -537,7 +538,7 @@ def recorded_incident_ids(audit_dir: Path) -> set[str]:
 
 
 def _initial_state() -> dict[str, Any]:
-    return {"schema": SCHEMA, "seen": []}
+    return {"schema": SCHEMA, "seen": [], "pending_file": []}
 
 
 def load_state(path: Path) -> dict[str, Any]:
@@ -550,7 +551,10 @@ def load_state(path: Path) -> dict[str, Any]:
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         return _initial_state()
     seen = data.get("seen")
-    state = {"schema": SCHEMA, "seen": seen if isinstance(seen, list) else []}
+    pending = data.get("pending_file")
+    state = {"schema": SCHEMA, "seen": seen if isinstance(seen, list) else [],
+             "pending_file": [item for item in (pending if isinstance(pending, list) else [])
+                              if isinstance(item, str)][-MAX_PENDING_FILE:]}
     if isinstance(data.get("last_scan"), dict):
         state["last_scan"] = data["last_scan"]
     return state
@@ -559,7 +563,9 @@ def load_state(path: Path) -> dict[str, Any]:
 def save_state(path: Path, state: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     seen = [entry for entry in (state.get("seen") or []) if isinstance(entry, dict)]
-    out = {"schema": SCHEMA, "seen": seen[-MAX_SEEN_EVENTS:]}
+    pending = [item for item in (state.get("pending_file") or []) if isinstance(item, str)]
+    out = {"schema": SCHEMA, "seen": seen[-MAX_SEEN_EVENTS:],
+           "pending_file": pending[-MAX_PENDING_FILE:]}
     if isinstance(state.get("last_scan"), dict):
         out["last_scan"] = state["last_scan"]
     atomic_write_json(path, out)
@@ -571,6 +577,41 @@ def _remember(state: dict[str, Any], event_id: str, *, incident_id: str | None,
     seen.append({"event_id": event_id, "incident_id": incident_id,
                  "status": status, "at": now})
     state["seen"] = seen[-MAX_SEEN_EVENTS:]
+
+
+def _enqueue_pending_file(state: dict[str, Any], incident_id: Any) -> None:
+    if not isinstance(incident_id, str) or not incident_id:
+        return
+    pending = [item for item in (state.get("pending_file") or []) if isinstance(item, str)]
+    if incident_id not in pending:
+        pending.append(incident_id)
+    state["pending_file"] = pending[-MAX_PENDING_FILE:]
+
+
+def _drain_pending_file(state: dict[str, Any], audit_dir: Path, spawn_budget: int) -> tuple[int, int]:
+    pending = [item for item in (state.get("pending_file") or []) if isinstance(item, str)]
+    if spawn_budget <= 0 or not pending:
+        return spawn_budget, 0
+    incidents = {}
+    for record in month_audit.load_incidents(audit_dir):
+        if isinstance(record, dict) and isinstance(record.get("incident_id"), str):
+            incidents[record["incident_id"]] = record
+    remaining = []
+    spawned = 0
+    for incident_id in pending:
+        if spawn_budget <= 0:
+            remaining.append(incident_id)
+            continue
+        record = incidents.get(incident_id)
+        if record is None or record.get("auto_file") is not True:
+            continue
+        if month_audit.spawn_issue_filer(audit_dir, record):
+            spawn_budget -= 1
+            spawned += 1
+        else:
+            remaining.append(incident_id)
+    state["pending_file"] = remaining[-MAX_PENDING_FILE:]
+    return spawn_budget, spawned
 
 
 def _read_log_tail(path: Path) -> list[str]:
@@ -648,6 +689,9 @@ def scan_log(log_path: Path, audit_dir: Path, *, state_path: Path | None = None,
     result["lines"] = len(lines)
     spawn_budget = MAX_SPAWN_PER_SCAN if spawn else 0
     recorded_ids = recorded_incident_ids(audit_dir) if not dry_run else set()
+    if not dry_run:
+        spawn_budget, drained = _drain_pending_file(state, audit_dir, spawn_budget)
+        result["reported"] += drained
     for line in lines:
         if not line.strip():
             continue
@@ -703,6 +747,8 @@ def scan_log(log_path: Path, audit_dir: Path, *, state_path: Path | None = None,
             if recorded.get("status") == "reported":
                 result["reported"] += 1
                 spawn_budget = max(0, spawn_budget - 1)
+            else:
+                _enqueue_pending_file(state, record.get("incident_id") or incident_id)
             result["incidents"].append({
                 "incident_id": record.get("incident_id"),
                 "verification": confirmed["verification"],
