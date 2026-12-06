@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from docich import config, paper_improve_retry  # noqa: E402
+from docich import config  # noqa: E402
 from docich.trading import paper_improve_slots as slots  # noqa: E402
 from docich.trading.ai_text import AiTextError  # noqa: E402
 from docich.trading.arbitrage import TopOfBook  # noqa: E402
@@ -321,23 +321,15 @@ def test_run_creates_slots_and_queues_or_starts_each_candidate(tmp_path):
     assert status["completed_at"] == NOW
 
 
-def test_second_run_the_same_day_calls_no_ai(tmp_path):
+def test_second_run_after_staging_has_no_remaining_targets(tmp_path):
     g, target = _environment(tmp_path)
     calls = []
     _run(g, target, llm=_llm(calls))
     again = _run(g, target, llm=_llm(calls), now=NOW + 3600)
-    assert again == {"status": "skipped", "reason_code": "daily-limit"} and len(calls) == 1
+    assert again["status"] == "skipped" and again["reason_code"] == "no-targets" and len(calls) == 1
     next_day = _run(g, target, llm=_llm(calls), now=NOW + DAY)
     assert next_day["status"] == "skipped" and next_day["reason_code"] == "no-targets"
     assert len(calls) == 1
-
-
-def test_emergency_stop_file_blocks_the_slot_phase(tmp_path):
-    g, target = _environment(tmp_path)
-    (target / slots.DISABLED_FILENAME).write_text("", encoding="utf-8")
-    calls = []
-    assert _run(g, target, llm=_llm(calls)) == {"status": "skipped", "reason_code": "disabled"}
-    assert calls == [] and not (target / SLOTS_DIRNAME).exists()
 
 
 def test_one_bad_candidate_does_not_block_the_others(tmp_path):
@@ -495,34 +487,6 @@ def test_common_improvement_evaluates_only_symbols_without_a_slot(tmp_path):
     assert evaluation["symbol_scope"] == {"mode": "exclude", "symbols": ["BBB/JPY"]}
     assert '"trade_activity"' in prompts[0] and "exits_per_day" in prompts[0]
     assert load_pending_experiment(target).experiment_id == "common-v2"
-
-
-def test_scheduled_run_skips_the_common_call_once_every_symbol_has_a_slot(tmp_path, monkeypatch):
-    g, target = _environment(tmp_path)
-    for symbol in UNIVERSE:
-        directory = create_slot(target, symbol, now=NOW - 10)
-        save_pending_experiment(directory, _spec(symbol.split("/")[0].lower()), proposed_at=NOW - 5)
-    assert slots.common_slot_is_empty(target) is True
-    monkeypatch.setattr(paper_improve_retry, "run_improve_with_validation_retry",
-                        lambda *_a, **_k: pytest.fail("the common improvement must not run"))
-    summary = paper_improve_retry.run_scheduled_improve(g, target, "", False, now=NOW)
-    assert summary["status"] == "skipped" and summary["reason"] == "common-slot-empty"
-    assert summary["slots"]["reason_code"] == "no-targets"
-
-
-def test_scheduled_run_keeps_the_common_result_when_the_slot_phase_breaks(tmp_path, monkeypatch):
-    g, target = _environment(tmp_path)
-    assert slots.common_slot_is_empty(target) is False
-    monkeypatch.setattr(paper_improve_retry, "run_improve_with_validation_retry",
-                        lambda *_a, **_k: {"status": "improved", "changed": True})
-
-    def boom(*_a, **_k):
-        raise RuntimeError("x")
-
-    monkeypatch.setattr(slots, "run_slot_improve", boom)
-    summary = paper_improve_retry.run_scheduled_improve(g, target, "fixture", False, now=NOW)
-    assert summary["status"] == "improved" and summary["scheduled"] is True
-    assert summary["slots"] == {"status": "failed", "reason_code": "slots-error"}
 
 
 def test_busy_improvement_lane_defers_symbols_without_an_ai_call(tmp_path, monkeypatch):

@@ -21,7 +21,6 @@ from .game_switch import (GameSwitchError, GameSwitchStore,
                           TERMINAL_RECEIPT_STATUSES, atomic_write_json,
                           new_request_id, validate_request_id)
 from .overlay_queue import OVERLAY_BODY_LIMIT
-from .procs import user_bus_env
 from .tmux import Tmux
 from .trading.presentation import write_presentation
 from .trading.soren_output import send_overlay, enqueue_paper_corner_speech
@@ -95,7 +94,7 @@ def _safe_detail(value: BaseException | str) -> str:
 
 class PaperCornerManager:
     def __init__(self, g, *, clock=time.time, sleep=time.sleep, overlay=send_overlay, speech=enqueue_paper_corner_speech,
-                 coordinator=None, spawn=None, stream_game=None, stream_paper=None):
+                 coordinator=None, stream_game=None, stream_paper=None):
         self.g, self.clock, self.sleep = g, clock, sleep
         self.overlay, self.speech = overlay, speech
         import tomllib
@@ -115,7 +114,6 @@ class PaperCornerManager:
         if type(script_timeout) is not int or not 1 <= script_timeout <= 1800:
             raise ValueError('invalid paper corner script timeout')
         self.script_timeout = script_timeout
-        self._spawn = spawn or self._default_spawn_improve_proc
         self._stream_game = stream_game or self._default_stream_game
         self._stream_paper = stream_paper or self._default_stream_paper
         self.path = g.state_dir / 'paper_corner.json'
@@ -765,100 +763,6 @@ class PaperCornerManager:
         item = prefetch['box'].get('item')
         return item if isinstance(item, dict) else None
 
-    def _default_spawn_improve_proc(self, argv, log_path) -> None:
-        import subprocess
-
-        Path(log_path).parent.mkdir(parents=True, exist_ok=True)
-        # The parent only spawns when improve_agents is configured; the child
-        # needs the explicit real-AI gate (the tick service env lacks it).
-        env = dict(os.environ)
-        env['DOCICH_ALLOW_REAL_AI'] = '1'
-        if sys.platform == 'linux' and os.environ.get('INVOCATION_ID'):
-            # setsid does not escape a systemd cgroup: the corner's default
-            # KillMode=control-group kills detached children when tick exits.
-            # Give improvement its own bounded service, including AI children.
-            import uuid
-
-            command = [
-                'systemd-run', '--user', '--quiet', '--collect',
-                f'--unit=docich-paper-improve-{uuid.uuid4().hex}',
-                # Bounded wait on the cross-corner improve lane (1800s) plus
-                # the job's own work budget.
-                '--property=Type=exec', '--property=RuntimeMaxSec=3600',
-                '--property=TimeoutStopSec=30', '--property=UMask=0077',
-                f'--working-directory={self.g.repo_root}',
-                f'--property=StandardOutput=append:{Path(log_path).resolve()}',
-                '--property=StandardError=inherit',
-                '--setenv=DOCICH_ALLOW_REAL_AI=1',
-                f'--setenv=PYTHONPATH={self.g.repo_root / "src"}',
-            ]
-            if env.get('PATH'):
-                command.append(f'--setenv=PATH={env["PATH"]}')
-            # Do not fall back to the parent's cgroup on submission failure.
-            # Do not pass arbitrary inherited credentials on the command line.
-            # systemd-run --user resolves the user manager bus from
-            # XDG_RUNTIME_DIR; a timer-launched tick unit does not reliably
-            # inherit it, so default it here and keep systemd's own stderr in
-            # the durable failure record (#947).
-            try:
-                wrapper = self.g.repo_root / "ops" / "vm_actions" / "run_paper_improve_with_ai_env.sh"
-                if not wrapper.is_file():
-                    raise PaperCornerError("PAPER AI改善wrapperが見つかりません")
-                submitted = subprocess.run(
-                    [*command, '--', '/usr/bin/bash', str(wrapper), '--', *argv],
-                    check=False, timeout=30,
-                    stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                    env=user_bus_env(),
-                )
-            except subprocess.TimeoutExpired as exc:
-                raw = exc.stderr
-                if isinstance(raw, bytes):
-                    raw = raw.decode('utf-8', 'replace')
-                detail = _safe_detail((raw or '').strip())
-                raise PaperCornerError(
-                    '改善ジョブの起動がタイムアウトしました (systemd-run 30s)'
-                    + (f': {detail}' if detail else '')
-                ) from exc
-            if submitted.returncode != 0:
-                detail = _safe_detail((submitted.stderr or '').strip())
-                raise PaperCornerError(
-                    f'改善ジョブの起動に失敗しました (rc={submitted.returncode})'
-                    + (f': {detail}' if detail else '')
-                )
-            return
-        with open(log_path, 'ab') as log_fh:
-            subprocess.Popen(
-                argv,
-                stdin=subprocess.DEVNULL,
-                stdout=log_fh,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-                cwd=str(self.g.repo_root),
-                env=env,
-            )
-
-    def _spawn_improve_once(self, state) -> None:
-        """Detach the end-of-corner improvement job. Never fails the corner."""
-        agents = (self.improve_agents or '').strip()
-        date_str = state.get('date')
-        if not agents or not isinstance(date_str, str) or not date_str:
-            return
-        try:
-            dt.date.fromisoformat(date_str)
-        except ValueError:
-            state['improve_job'] = {'spawned': False, 'error': f'日付が不正です: {date_str}'}
-            return
-        log_path = self.g.state_dir / 'logs' / f'paper-corner-improve-{date_str}.log'
-        argv = [
-            sys.executable, '-m', 'docich', '--config', str(self.g.config_path),
-            'trading', 'paper-improve', '--date', date_str, '--agents', agents,
-        ]
-        try:
-            self._spawn(argv, log_path)
-            state['improve_job'] = {'spawned': True, 'date': date_str, 'log': str(log_path)}
-        except Exception as exc:
-            state['improve_job'] = {'spawned': False, 'error': _safe_detail(exc)}
-
     def tick(self):
         from .corner_catalog import rotation_enabled
         if rotation_enabled(self.g):
@@ -1098,7 +1002,6 @@ class PaperCornerManager:
             state.update(status='completed', completed_at=self.clock(),
                          last_error=None,
                          detail='operator switched during corner; restore skipped')
-            self._spawn_improve_once(state)
             self._clear_paper_flag()
             self.save(state)
             return 'completed'
@@ -1107,7 +1010,6 @@ class PaperCornerManager:
             write_presentation(self.presentation, 'compact', now=self.clock())
             self._announce_stream_restore(previous)
             state.update(status='completed', completed_at=self.clock(), last_error=None)
-            self._spawn_improve_once(state)
             self._clear_paper_flag()
             self.save(state)
             return 'completed'
@@ -1160,7 +1062,6 @@ class PaperCornerManager:
         state.pop('switch_request_id', None)
         state.pop('switch_status', None)
         state.update(status='completed', completed_at=self.clock(), last_error=None)
-        self._spawn_improve_once(state)
         self._clear_paper_flag()
         self.save(state)
         return 'completed'
