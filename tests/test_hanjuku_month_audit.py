@@ -2669,6 +2669,28 @@ def test_corner_stall_uses_terminal_policy_float_seconds_and_wide_decision_windo
     assert [row['decision'] for row in record['decisions']['before']] == ['situation_held']
 
 
+def test_input_stall_decision_window_uses_input_idle_time(runtime_dir):
+    final_state = state(2, '5-2', 456)
+    (runtime_dir / 'hanjuku_bot.json').write_text(
+        json.dumps(final_state, ensure_ascii=False), encoding='utf-8')
+    note(runtime_dir, 350, 'situation_held', reason='最後の入力へつながる判断')
+    run = {
+        'unchanged_seconds': 0.0,
+        'observed_monotonic': 1000.0,
+        'last_input_monotonic': 300.0,
+        'actions_sent': 12,
+        'phase': 'field',
+        'terminal_evidence': {'terminal_reason': 'input_stalled',
+                              'frame_sha256': 'e' * 64, 'tick': 456},
+    }
+
+    record = audit.record_corner_stall(
+        runtime_dir, reason='input_stalled', run=run, identity=IDENTITY,
+        now=1000, spawn=False)
+
+    assert [row['decision'] for row in record['decisions']['before']] == ['situation_held']
+
+
 def test_corner_stall_is_recorded_once(runtime_dir):
     value = state(10, '1-1', 0)
     value['terminal_reason'] = 'input_stalled'

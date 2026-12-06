@@ -6055,7 +6055,16 @@ def record_corner_stall(runtime, *, reason, run, identity, rotation_request_id=N
         mem = run.get('policy') if isinstance(run.get('policy'), dict) else {}
         context = _context(context_state) if context_state else None
     unchanged_seconds = _bounded_seconds(run.get('unchanged_seconds'))
-    stall_seconds = unchanged_seconds if type(unchanged_seconds) in (int, float) else 300.0
+    input_idle_seconds = None
+    if reason == 'input_stalled':
+        for source in (run, evidence):
+            observed = source.get('observed_monotonic') if isinstance(source, dict) else None
+            last_input = source.get('last_input_monotonic') if isinstance(source, dict) else None
+            if type(observed) in (int, float) and type(last_input) in (int, float):
+                input_idle_seconds = _bounded_seconds(observed - last_input)
+                break
+    stall_seconds = max((value for value in (unchanged_seconds, input_idle_seconds)
+                         if type(value) in (int, float)), default=300.0)
     decision_window = max(600.0, stall_seconds + 180.0)
     rows = _read_decisions(runtime, max(0.0, now - decision_window), now, identity)
     counts = _decision_counts(rows)
