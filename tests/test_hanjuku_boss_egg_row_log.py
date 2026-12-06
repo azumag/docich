@@ -108,10 +108,12 @@ def test_an_exhausted_card_scroll_re_arms_after_a_gap():
     mem['battle'].update(planned_cards=['エンジェリン'], summon_card_scroll=3,
                          summon_card_exhausted_tick=0)
     acts = B.egg_battle_step(screen(text='こうげきもうこうげき'), mem)
-    assert acts == [B.pad('down')]
-    assert mem['battle']['summon_card_scroll'] == 1
+    assert acts == [B.pad('up')]
+    assert mem['battle']['summon_card_scroll'] == 0
+    assert mem['battle']['summon_card_recenter'] == B.SUMMON_CARD_SCROLL_LIMIT - 1
     assert mem['battle']['summon_card_rearms'] == 1
     assert any(r['decision'] == 'battle_summon_card_rearm' for r in mem['_records'])
+    assert any(r['decision'] == 'battle_summon_card_recenter' for r in mem['_records'])
 
 
 def test_a_fresh_scroll_exhaustion_holds_the_attack_for_the_rearm_grace(monkeypatch):
@@ -138,11 +140,16 @@ def test_a_fresh_scroll_exhaustion_holds_the_attack_for_the_rearm_grace(monkeypa
     # The grace is a wait, not a spent budget: once the gap elapses the re-arm
     # re-opens the bounded scroll instead of attacking.
     mem['tick'] = 100 + B.SUMMON_CARD_REARM_TICKS
-    assert B.egg_battle_step(screen(text='こうげきもうこうげき'), mem) == [B.pad('down')]
-    assert mem['battle']['summon_card_scroll'] == 1
+    assert B.egg_battle_step(screen(text='こうげきもうこうげき'), mem) == [B.pad('up')]
+    assert mem['battle']['summon_card_scroll'] == 0
+    assert mem['battle']['summon_card_recenter'] == B.SUMMON_CARD_SCROLL_LIMIT - 1
     assert mem['battle']['summon_card_rearms'] == 1
     assert not mem['battle'].get('summon_card_scroll_out')
     assert any(r['decision'] == 'battle_summon_card_rearm' for r in mem['_records'])
+    assert any(r['decision'] == 'battle_summon_card_recenter' for r in mem['_records'])
+    for key in ('up', 'up', 'down'):
+        assert B.egg_battle_step(screen(text='こうげきもうこうげき'), mem) == [B.pad(key)]
+    assert mem['battle']['summon_card_scroll'] == 1
     assert not any(r['decision'] == 'battle_boss_card_missed' for r in mem['_records'])
 
 
