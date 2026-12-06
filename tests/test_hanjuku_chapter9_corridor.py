@@ -194,11 +194,11 @@ def test_move_supply_stays_on_the_last_castle_until_its_surplus_is_sent():
             return [o['source'] for o in corridor.orders(mem)
                     if o['purpose'] == 'move' and not o.get('corridor_hero')]
 
-    send('N2a', 1000)
+    send('N2a', 998)
     assert move_sources()[0] == n2
-    send('N2b', 1001)
+    send('N2b', 999)
     assert move_sources()[0] == n2
-    send('N2c', 1002)
+    send('N2c', 1000)
     assert move_sources()[0] == n1
 
 

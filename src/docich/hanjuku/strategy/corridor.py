@@ -332,9 +332,9 @@ def _move_supply_count(mem, source) -> int:
     """Measured non-hero bodies still available for moves out of ``source``.
 
     A castle roster is not rewritten the instant a sortie is launched. Count
-    the measured list, then remove only the movers this wave already took who
-    are still visible in that list; once a fresher roster drops the name it is
-    not subtracted twice.
+    the measured list, then remove only departed movers who are still visible
+    in that list; once a fresher roster drops the name it is not subtracted
+    twice.
     """
     names = _front_names(mem, source)
     if not isinstance(names, list):
@@ -353,7 +353,7 @@ def _move_supply_count(mem, source) -> int:
 
 
 def _latest_move_source(mem):
-    """The source castle of the newest non-hero move sortie, when known."""
+    """The source and tick of the newest non-hero move sortie, when known."""
     latest = None
     latest_tick = -1
     for _, sortie, src, _ in _march(mem):
@@ -362,7 +362,13 @@ def _latest_move_source(mem):
         tick = sortie.get('tick')
         if type(tick) is int and tick >= latest_tick:
             latest, latest_tick = src, tick
-    return latest
+    return (latest, latest_tick) if latest is not None else (None, None)
+
+
+# The measured same-castle relaunch advantage is tens of observations. After
+# this age the picker is no longer meaningfully "already there", so a stale
+# move must not pin supply behind the front refill contract.
+STICKY_MOVE_MAX_AGE = 60
 
 
 def orders(mem) -> list[dict]:
@@ -616,7 +622,12 @@ def orders(mem) -> list[dict]:
     if hero_order is not None:
         hero.append((2, hero_order))
     attacks.sort(key=lambda item: item[0])
-    sticky = _latest_move_source(mem)
+    latest_source, latest_tick = _latest_move_source(mem)
+    current_tick = mem.get('tick')
+    sticky_age = ((current_tick - latest_tick)
+                  if type(current_tick) is int and type(latest_tick) is int else None)
+    sticky = (latest_source if sticky_age is not None and 0 <= sticky_age <= STICKY_MOVE_MAX_AGE
+              else None)
     supplies = {order['source']: _move_supply_count(mem, order['source'])
                 for _, order in moves}
     sticky_valid = (sticky in supplies and supplies.get(sticky, 0) > 0)
