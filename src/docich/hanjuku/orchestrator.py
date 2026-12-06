@@ -2446,8 +2446,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # did not open the menu, the recall has to re-centre the tent; the
         # sortie's castle jump otherwise consumed the frame (g1190 77-10
         # 178836 camp_enter -> 178838 castle_jump_confirm).
-        field_picker = ((stage in {RecallStage.TO_CAMP, RecallStage.DEST, RecallStage.MENU}
-                         and kind in ('map', 'map_target') and phase != 'concert'))
+        field_picker = ((stage in {RecallStage.TO_CAMP, RecallStage.DEST, RecallStage.MENU,
+                                   RecallStage.Y_ROUTE}
+                         and kind in ('map', 'map_target', 'world_map') and phase != 'concert'))
         # At the coverage-timeout frame the recall deliberately outranks the
         # foreign jump/launch owner for one observation; otherwise that owner
         # would consume every frame forever and the bounded preemption terminal
