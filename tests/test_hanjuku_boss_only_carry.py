@@ -44,7 +44,7 @@ def test_a_non_boss_deploy_plan_strips_a_boss_only_card():
     step = 'I:x:2'
     order = {'step': step, 'general': 'ゼウス', 'source': 'イーピヨル',
              'target': 'ドンダム', 'cards': ['バルムンク', 'ミックミー'], 'after': None}
-    mem = {'chapter': 3, 'tick': 100, '_records': []}
+    mem = {'chapter': 2, 'tick': 100, '_records': []}
     assert 'バルムンク' not in p._deploy_cards(order, mem)
     assert 'ミックミー' in p._deploy_cards(order, mem)
 

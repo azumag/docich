@@ -122,6 +122,18 @@ def test_an_adopted_adjusted_attack_falls_back_to_cards_in_stock():
     assert planned == ['ミックミー', 'ノリウツール', 'ノリウツール']
 
 
+def test_a_chapter2_adjusted_attack_never_falls_back_to_boss_only_balmung():
+    mem = {'chapter': 2, 'tick': 100, '_records': [],
+           'card_stock': {'ミックミー': 0, 'バルムンク': 9, 'バグストーム': 2}}
+    order = _adopt_adjusted_order(mem, ['ミックミー'])
+    assert order['cards'] == ['バグストーム']
+
+    only_balmung = {'chapter': 2, 'tick': 100, '_records': [],
+                    'card_stock': {'ミックミー': 0, 'バルムンク': 9}}
+    order = _adopt_adjusted_order(only_balmung, ['ミックミー'])
+    assert order['cards'] == []
+
+
 def test_an_adopted_adjusted_order_keeps_its_cards_when_stock_is_unread():
     planned = ['ミックミー', 'ノリウツール']
     mem = {'chapter': 2, 'tick': 100, '_records': []}
