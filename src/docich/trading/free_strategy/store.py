@@ -12,7 +12,7 @@ import uuid
 
 from .contract import Artifact, StrategyError, decode, encode, quantity
 
-MAX_OBSERVED_EXPERIMENTS = 2
+MAX_OBSERVED_EXPERIMENTS = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS artifacts (digest TEXT PRIMARY KEY, payload BLOB NOT NULL);

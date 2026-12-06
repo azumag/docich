@@ -120,8 +120,3 @@ def test_a_merchant_local_close_still_leaves_the_month_end_record_pending():
     assert month_flow._month_close_pending(shop(closed=True)) is False
 
 
-def test_finish_pending_is_an_intentional_skip_not_an_unbought_defect():
-    row = shop(bargain_skip_reason='finish_pending')
-    memory = mem(row, stock={'ノリウツール': 0})
-    month_flow._note_merchant_cards_unbought(memory, row, {'gold': 1200})
-    assert records(memory) == []

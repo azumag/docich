@@ -2037,8 +2037,7 @@ def _corridor_roster_recheck(screen, mem, order):
 
     count = len([g for g in roster if g != NAME]) if roster is not None else None
     wait_applies = (count is not None and 0 < count < mass
-                    and corridor._repelled_alone(mem, target)
-                    and not corridor._defender_nearly_dead(mem, target))
+                    and corridor._repelled_alone(mem, target))
     released = False
     if wait_applies:
         released = corridor._front_mass_release_valid(mem, source, count, step=order['step'])

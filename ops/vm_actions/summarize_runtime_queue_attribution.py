@@ -257,6 +257,19 @@ def attribute_queue_giveups(data):
     aggregate = _integer(queues or {}, "queue_giveups_15m")
     recent = (ai or {}).get("recent_events") if isinstance(ai, dict) else None
 
+    aggregate_components = ai.get("queue_giveup_components") if isinstance(ai, dict) else None
+    if isinstance(aggregate_components, dict):
+        fixed = {component: 0 for component in ATTRIBUTION_COMPONENTS}
+        valid = True
+        for component in COMPONENTS:
+            value = aggregate_components.get(component, 0)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                valid = False
+                break
+            fixed[component] = value
+        if valid and sum(fixed.values()) == aggregate:
+            return fixed, True, True
+
     counts = {component: 0 for component in ATTRIBUTION_COMPONENTS}
     if not isinstance(recent, list):
         counts["unknown"] = aggregate

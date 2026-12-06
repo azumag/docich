@@ -38,7 +38,8 @@ def pick_paper_persona(event_id: str, *, corner_owner: str = "") -> str:
     return PAPER_PERSONA_MERIKEN if _is_paper_corner_delivery(event_id, corner_owner=corner_owner) else PAPER_PERSONA_CHUKA
 
 
-_PAPER_CORNER_INTRO = "PAPER・暗号資産の模擬売買コーナーです。"
+_PAPER_CORNER_INTRO = "PAPER・暗号資産コーナーです。"
+_LEGACY_PAPER_CORNER_INTRO = "PAPER・暗号資産の模擬売買コーナーです。"
 _PAPER_CORNER_CHATTER = (
     "ここからは数字だけでなく、BOTが何を待っているのかも見ていきます。売買回数を増やすこと自体が目的ではなく、条件がそろわない時に何もしないのも立派な判断です。チャートが動いていても、勢い・平均からの乖離・資金上限などが噛み合わなければ見送ります。むしろ、何もしていない時間に理由が説明できるかがBOTの健全性を見るポイントです。",
     "短い値動きはかなり賑やかに見えますが、数秒の上下だけで飛びつくと往復ビンタになりやすいところです。画面のローソク足では細かな揺れを楽しみつつ、売買ロジック側は別の時間軸で条件を確認します。表示が細かくなっても、BOTまでせっかちにするわけではありません。この距離感は意外と大事です。",
@@ -63,8 +64,11 @@ def _paper_corner_speech_text(text: str, event_id: str, *, corner_owner: str = "
         return body
     parts = key.split(":")
     suffix = parts[-1]
-    if suffix != "opening" and body.startswith(_PAPER_CORNER_INTRO):
-        body = body[len(_PAPER_CORNER_INTRO):].lstrip()
+    if suffix != "opening":
+        for intro in (_PAPER_CORNER_INTRO, _LEGACY_PAPER_CORNER_INTRO):
+            if body.startswith(intro):
+                body = body[len(intro):].lstrip()
+                break
     # Preamble removal is generation-side too (corner_script.parse_*), but a
     # durable/replayed text or a model that ignores the prompt must still not
     # open with 「結論からお伝えしますと、」 on air.

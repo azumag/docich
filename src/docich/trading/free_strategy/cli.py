@@ -16,8 +16,7 @@ from typing import Callable
 from ..exchanges.bitbank_ccxt import BitbankPublicGateway
 from .contract import Artifact, StrategyError, decode, read_source
 from .evaluation import evaluate, public_summary
-from .generation import generate
-from .improve import DEFAULT_BRIEF, DEFAULT_DAYS, run_improve
+from .improve import run_improve
 from .service import run_cycle
 from .store import LabStore
 
@@ -54,21 +53,9 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
     register.add_argument("--parameters-json", default="{}", metavar="JSON")
     register.add_argument("--initial-state-json", default="{}", metavar="JSON")
     register.add_argument("--capital", default="10000")
-    register.add_argument("--days", type=int, default=30)
+    register.add_argument("--days", type=int, default=7)
 
-    generated = sub.add_parser("generate", help="text-only providerからPAPER候補を1件生成する")
-    generated.add_argument("--image", required=True, metavar="SHA256")
-    generated.add_argument("--symbols", required=True, metavar="CSV")
-    generated.add_argument("--brief", required=True)
-    generated.add_argument("--capital", default="10000")
-    generated.add_argument("--days", type=int, default=30)
-
-    improved = sub.add_parser("improve", help="定期改善: 停止中候補の整理・昇格判定・成績を踏まえた新候補の生成")
-    improved.add_argument("--image", required=True, metavar="SHA256")
-    improved.add_argument("--symbols", required=True, metavar="CSV")
-    improved.add_argument("--brief", default=DEFAULT_BRIEF)
-    improved.add_argument("--capital", default="10000")
-    improved.add_argument("--days", type=int, default=DEFAULT_DAYS)
+    sub.add_parser("improve", help="退役整理・昇格判定・LIVEミラー更新を実行する")
     cycle = sub.add_parser("cycle", help="隔離PAPER cycleを1回実行する")
     cycle.add_argument("--image", required=True, metavar="SHA256")
 
@@ -94,7 +81,6 @@ def run_args(
     args,
     *,
     now_fn: Callable[[], float] = time.time,
-    text_fn=None,
     gateway_factory=lambda: BitbankPublicGateway(timeout_ms=10_000),
     cycle_fn=run_cycle,
 ) -> dict:
@@ -105,29 +91,8 @@ def run_args(
     if action == "status":
         return public_summary(lab_path, now=float(now_fn()))
 
-    if action == "generate":
-        return generate(
-            trading_dir,
-            image=args.image,
-            symbols=_symbols(args.symbols),
-            brief=args.brief,
-            capital=args.capital,
-            days=args.days,
-            now_fn=now_fn,
-            text_fn=text_fn,
-        )
-
     if action == "improve":
-        return run_improve(
-            trading_dir,
-            image=args.image,
-            symbols=_symbols(args.symbols),
-            brief=args.brief,
-            capital=args.capital,
-            days=args.days,
-            now_fn=now_fn,
-            text_fn=text_fn,
-        )
+        return run_improve(trading_dir, now_fn=now_fn)
 
     if action == "cycle":
         return cycle_fn(
@@ -179,7 +144,6 @@ def main(
     argv: list[str] | None = None,
     *,
     now_fn: Callable[[], float] = time.time,
-    text_fn=None,
     gateway_factory=lambda: BitbankPublicGateway(timeout_ms=10_000),
     cycle_fn=run_cycle,
 ) -> int:
@@ -189,7 +153,6 @@ def main(
         payload = run_args(
             args,
             now_fn=now_fn,
-            text_fn=text_fn,
             gateway_factory=gateway_factory,
             cycle_fn=cycle_fn,
         )
