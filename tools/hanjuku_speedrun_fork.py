@@ -1229,14 +1229,18 @@ def _rewrite_import(
     return lines, None
 
 
+# Regex patch for BOT_VERSION so bumping hanjuku-hero's version does not force
+# regenerating the speedrun fork on every PR (owner 2026-12-06: sync speedrun
+# only when explicitly requested).
+_BOT_VERSION_PATCH_RE = re.compile(
+    r"^(BOT_VERSION\s*=\s*['\"]hanjuku-chart-v\d+-)(?!speedrun-)([^'\"]+['\"])$",
+    re.MULTILINE,
+)
+
 # Source patches for dynamic module names that no AST rule can resolve.
 # Each entry is (exact source text, replacement, expected occurrences); a
 # mismatch is an error, so a change in the original is noticed, not skipped.
 SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
-    'src/docich/hanjuku/version.py': (
-        ("BOT_VERSION = 'hanjuku-chart-v1747-trade-guard-yesno-consume'",
-         "BOT_VERSION = 'hanjuku-chart-v1747-speedrun-trade-guard-yesno-consume'", 1),
-    ),
     # Speedrun-only gameplay patch: the frozen original corner keeps its card
     # timing, while the copy treats a dying confirmed-egg holder as an urgent
     # egg rescue even when planned cards exist (docich#6212).
@@ -1389,7 +1393,7 @@ SOURCE_PATCH_GUARDS = {
 #: the checkout that owns this tool must never ship a copy without it.
 REQUIRED_SOURCE_PATCH_MARKERS = {
     'src/docich/hanjuku_speedrun/hanjuku/flows/battle_menus.py': 'battle_card_missing_egg_rescue',
-    'src/docich/hanjuku_speedrun/hanjuku/version.py': 'hanjuku-chart-v1747-speedrun-trade-guard-yesno-consume',
+    'src/docich/hanjuku_speedrun/hanjuku/version.py': '-speedrun-',
     'src/docich/hanjuku_speedrun/hanjuku/judgment/battle.py': '_critical_survival_needed(cur) or _dying_with_egg(mem, cur)',
     'src/docich/hanjuku_speedrun/hanjuku_run.py': 'before_rotate',
     'src/docich/hanjuku_speedrun/hanjuku_resume.py': '_runtime_game(runtime) not in',
@@ -1432,6 +1436,12 @@ def _apply_source_patches(path: str, text: str) -> str:
         # hook; the real module always does, and then the exact anchors below
         # are enforced.
         return text
+    if path == 'src/docich/hanjuku/version.py':
+        patched, count = _BOT_VERSION_PATCH_RE.subn(r'\1speedrun-\2', text)
+        if count != 1:
+            raise ToolError(
+                f'{path}: BOT_VERSION patch expected 1 match, found {count}')
+        text = patched
     for old, new, count in SOURCE_PATCHES.get(path, ()):
         found = text.count(old)
         if found != count:
@@ -1692,7 +1702,7 @@ def _build(source_ref: str, repo: Path, *, include_tests: bool = True
                 path, data, sha, module_map,
             )
             diagnostics.extend(file_diagnostics)
-            if path in SOURCE_PATCHES:
+            if path in SOURCE_PATCHES or path == 'src/docich/hanjuku/version.py':
                 text = _apply_source_patches(path, text)
             else:
                 # An unresolved dynamic module name outside the patch table

@@ -107,3 +107,22 @@ def test_check_refuses_a_real_copy_without_the_hook(tmp_path, monkeypatch):
     )
     with pytest.raises(tool.ToolError):
         tool.command_check(args)
+
+
+def test_bot_version_patch_rewrites_any_version_without_pin_update():
+    source = "BOT_VERSION = 'hanjuku-chart-v9999-future-fix'\n"
+    patched = tool._apply_source_patches('src/docich/hanjuku/version.py', source)
+    assert patched == "BOT_VERSION = 'hanjuku-chart-v9999-speedrun-future-fix'\n"
+    marker = tool.REQUIRED_SOURCE_PATCH_MARKERS[
+        'src/docich/hanjuku_speedrun/hanjuku/version.py']
+    assert marker in patched
+
+
+@pytest.mark.parametrize('bad_source', [
+    "BOT_VERSION = 'hanjuku-chart-v9999-speedrun-already'\n",
+    "BOT_VERSION = 'unexpected-format'\n",
+    "NO_VERSION = 1\n",
+])
+def test_bot_version_patch_fails_closed_on_unexpected_format(bad_source):
+    with pytest.raises(tool.ToolError):
+        tool._apply_source_patches('src/docich/hanjuku/version.py', bad_source)
