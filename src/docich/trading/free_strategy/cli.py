@@ -53,7 +53,7 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
     register.add_argument("--parameters-json", default="{}", metavar="JSON")
     register.add_argument("--initial-state-json", default="{}", metavar="JSON")
     register.add_argument("--capital", default="10000")
-    register.add_argument("--days", type=int, default=30)
+    register.add_argument("--days", type=int, default=7)
 
     sub.add_parser("improve", help="退役整理・昇格判定・LIVEミラー更新を実行する")
     cycle = sub.add_parser("cycle", help="隔離PAPER cycleを1回実行する")

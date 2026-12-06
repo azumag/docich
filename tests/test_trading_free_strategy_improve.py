@@ -116,6 +116,39 @@ def test_risk_stopped_candidates_are_retired(tmp_path):
         store.close()
 
 
+def test_retire_inactive_ends_only_old_zero_fill_candidates(tmp_path):
+    store = LabStore(tmp_path / "lab.sqlite3")
+    try:
+        young = _create(store, 1, now=START)
+        old = _create(store, 2, now=START - 3 * DAY)
+        with store.transaction():
+            store.db.execute("UPDATE experiments SET phase='paper_validating' WHERE id=?", (old,))
+        assert improve.retire_inactive(store, now=START + DAY) == 1
+        assert store.experiment(young)["end_at"] > START + DAY
+        assert store.experiment(old)["end_at"] == START + DAY
+
+        filled = _create(store, 3, now=START - 3 * DAY)
+        with store.transaction():
+            store.db.execute("INSERT INTO fills VALUES (?,?,?,?)",
+                             ("fill-1", filled, START, b"{}"))
+        assert improve.retire_inactive(store, now=START + DAY) == 0
+        assert store.experiment(filled)["end_at"] > START + DAY
+    finally:
+        store.close()
+
+
+def test_retire_inactive_excludes_live_mirrors(tmp_path):
+    store = LabStore(tmp_path / "lab.sqlite3")
+    try:
+        artifact = _artifact(1)
+        store.register(artifact)
+        mirror = store.create(artifact.digest, now=START - 3 * DAY, capital="10000", days=30, mirror=True)
+        assert improve.retire_inactive(store, now=START + DAY) == 0
+        assert store.experiment(mirror)["end_at"] > START + DAY
+    finally:
+        store.close()
+
+
 def test_run_improve_is_deterministic_and_writes_the_report(tmp_path):
     lab = tmp_path / "free-strategies"
     store = LabStore(lab / "lab.sqlite3")
@@ -127,6 +160,7 @@ def test_run_improve_is_deterministic_and_writes_the_report(tmp_path):
     result = improve.run_improve(tmp_path, now_fn=lambda: START + 2 * DAY)
     assert result["status"] == "ok"
     assert result["retired"] == 0
+    assert result["retired_inactive"] == 0
     assert improve.read_report(tmp_path)["rule"] == improve.RULE_ID
 
 

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import sys
 
@@ -43,21 +42,23 @@ def test_paused_experiment_still_consumes_observation_capacity(tmp_path):
         first = _register_create(store, 1, now=1000.0)
         store.pause(first)
         second = _register_create(store, 2, now=1001.0)
+        third = _register_create(store, 3, now=1002.0)
+        fourth = _register_create(store, 4, now=1003.0)
 
-        assert MAX_OBSERVED_EXPERIMENTS == 2
-        assert store.observed_ids() == [first, second]
-        assert store.active_ids() == [second]
+        assert MAX_OBSERVED_EXPERIMENTS == 4
+        assert store.observed_ids() == [first, second, third, fourth]
+        assert store.active_ids() == [second, third, fourth]
 
-        third = _artifact(3)
-        store.register(third)
+        fifth = _artifact(5)
+        store.register(fifth)
         with pytest.raises(StrategyError, match="experiment_capacity"):
-            store.create(third.digest, now=1002.0, capital="10000", days=1)
+            store.create(fifth.digest, now=1004.0, capital="10000", days=1)
 
         # Completing the paused observation frees exactly one research slot.
         with store.transaction():
             store.db.execute("UPDATE experiments SET phase='review_due' WHERE id=?", (first,))
-        third_id = store.create(third.digest, now=1003.0, capital="10000", days=1)
-        assert store.observed_ids() == [second, third_id]
+        fifth_id = store.create(fifth.digest, now=1005.0, capital="10000", days=1)
+        assert store.observed_ids() == [second, third, fourth, fifth_id]
     finally:
         store.close()
 

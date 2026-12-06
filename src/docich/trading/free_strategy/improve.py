@@ -60,6 +60,28 @@ def retire_risk_stopped(store: LabStore, *, now: float) -> int:
     return cursor.rowcount
 
 
+def retire_inactive(store: LabStore, *, now: float, min_age_s: float = 48 * 3600) -> int:
+    """Retire old research candidates that never produced a fill; mirrors are exempt."""
+    cutoff = float(now) - float(min_age_s)
+    rows = store.db.execute(
+        """SELECT id FROM experiments
+        WHERE phase IN ('research', 'paper_validating') AND created_at<=? AND end_at>?
+        AND NOT EXISTS (SELECT 1 FROM fills WHERE fills.experiment=experiments.id)""",
+        (cutoff, float(now)),
+    ).fetchall()
+    mirrors = set(store.mirror_ids())
+    identities = [row[0] for row in rows if row[0] not in mirrors]
+    if not identities:
+        return 0
+    marks = ",".join("?" for _ in identities)
+    with store.transaction():
+        cursor = store.db.execute(
+            f"UPDATE experiments SET end_at=?, revision=revision+1 WHERE id IN ({marks})",
+            (float(now), *identities),
+        )
+    return cursor.rowcount
+
+
 def judge_promotion(store: LabStore, *, now: float,
                     live_returns: Mapping[str, float] | None = None,
                     live_artifact: str | None = None) -> dict:
@@ -163,6 +185,7 @@ def run_improve(trading_dir, *, now_fn: Callable[[], float] = time.time,
     store = LabStore(directory / "lab.sqlite3")
     try:
         retired = retire_risk_stopped(store, now=now)
+        retired_inactive = retire_inactive(store, now=now)
         mirror = store.mirror()
         if mirror is not None and live_returns is None:
             live_returns = mirror_day_returns(store, mirror, now=now)
@@ -175,10 +198,11 @@ def run_improve(trading_dir, *, now_fn: Callable[[], float] = time.time,
     finally:
         store.close()
     return {"mode": "PAPER", "status": "ok", "retired": retired,
+            "retired_inactive": retired_inactive,
             "mirror": None if report.get("mirror") is None else report["mirror"]["experiment"],
             "promotion_candidate": None if report["candidate"] is None
             else report["candidate"]["experiment"]}
 
 
-__all__ = ["run_improve", "judge_promotion", "equity_day_returns", "retire_risk_stopped",
+__all__ = ["run_improve", "judge_promotion", "equity_day_returns", "retire_risk_stopped", "retire_inactive",
            "read_report", "RULE_ID", "PROMOTION_FILENAME"]
