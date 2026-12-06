@@ -1062,6 +1062,7 @@ def _stock_cards(mem, wanted):
     # Generic fallback must not consume cards reserved for a pending boss kit.
     # The strong opener above already subtracts those copies; apply the same
     # constraint when no wanted card is held and we rank the remaining stock.
+    # Boss-only cards are never ordinary fallback stock, however abundant.
     if generic:
         from .boss_cards import boss_kit
         kit = boss_kit(mem)
@@ -1070,7 +1071,7 @@ def _stock_cards(mem, wanted):
         reserved = {}
     ranked = sorted(((n, q) for n, q in stock.items()
                      if type(q) is int and q > int(reserved.get(n) or 0)
-                     and isinstance(n, str)),
+                     and isinstance(n, str) and n not in reference.BOSS_ONLY_CARDS),
                     key=lambda row: -row[1])
     return [n for n, _ in ranked[:2]]
    # same opener as a lost melee's retry

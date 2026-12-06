@@ -2367,6 +2367,7 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
         # under the egg-ID cap is taken with one batched A run. The previous
         # one-pick-per-observation loop spent a full cycle confirming each A.
         if (row['stock'] >= need and card_id is not None
+                and row['card'] not in reference.BOSS_ONLY_CARDS
                 and total + need * card_id < ENEMY_EGG_CARD_ID_SUM):
             picked.extend([row['card']] * need)
             _plan_region(mem)['card_override'][step] = list(picked)
@@ -2383,7 +2384,9 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
             for _ in range(need - 1):
                 actions.extend([{'type': 'wait', 'ms': CARD_PICK_RELEASE_MS}, pad('a')])
             return actions
-        if row['stock'] > 0 and card_id is not None and total + card_id < ENEMY_EGG_CARD_ID_SUM:
+        if (row['stock'] > 0 and card_id is not None
+                and row['card'] not in reference.BOSS_ONLY_CARDS
+                and total + card_id < ENEMY_EGG_CARD_ID_SUM):
             picked.append(row['card'])
             _plan_region(mem)['card_override'][step] = list(picked)
             note_card_carried(mem, row['card'], row['stock'], 1)
