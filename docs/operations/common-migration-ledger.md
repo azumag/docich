@@ -89,7 +89,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 14 | soviet_now | ラジオを切り替え、旧実装を削除 | 13 | 同上 |
 | 15 | docich | コメントを移設 | 11 | 返信が数秒遅れる |
 | 16 | soviet_now | コメントを切り替え、旧実装を削除 | 15 | 同上 |
-| 17 | docich | BGM を移設 | — | 数秒無音 |
+| 17 | docich | BGM を移設 | — | なし（配置準備のみ）→ **コード・unit・配置CLI追加済み**（PR 18 切替待ち） |
 | 18 | soviet_now | BGM を切り替え、旧実装を削除 | 17 | 同上 |
 | 19 | docich | status / event overlay の renderer を移設 | 3 | なし → **コード実装済み**（`broadcast_dashboard_cards.py` / `broadcast_event_overlay.py`）。本番実測待ち |
 | 20 | 両方 | 第5段階: 残骸削除、`soren-runtime` の worker 縮小、ADR 更新、pin | all | なし |
