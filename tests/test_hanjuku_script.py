@@ -206,11 +206,8 @@ def test_actions_are_bounded_pad_only_and_black_transition_waits():
     assert decide(frame((0,0,0)),state)[0]==[]
 
 
-def test_scripted_corner_defers_improvement_without_spawning(manager):
-    # Reuse the real manager fixture from the registration contract.
-    state={'game':'hanjuku-hero','date':'2026-09-22'}
-    manager._spawn_improve_once(state)
-    assert state['improve_job']=={'spawned':False,'reason':'hanjuku-improvement-deferred'}
+def test_scripted_corner_does_not_spawn_improvement(manager):
+    assert not hasattr(manager, '_spawn_improve_once')
 
 
 from test_hanjuku_retro_registration import manager
