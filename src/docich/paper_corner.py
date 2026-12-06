@@ -205,6 +205,29 @@ class PaperCornerManager:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(self.path, state)
 
+    def _advance_interval_cursor(self, state, corner_key, boundary):
+        """Advance a narration cursor only for a successfully completed corner."""
+        if boundary is None or state.get('ai_failure_reason'):
+            return False
+        try:
+            from .trading.corner_interval import _upsert_cursor_exclusive, _ensure_cursor_table
+            import sqlite3 as _sqlite3
+
+            db_path = self.trading_dir / "paper.sqlite3"
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            filled_at, fill_id = float(boundary[0]), str(boundary[1])
+            _ensure_cursor_table(db_path)
+            conn = _sqlite3.connect(f"file:{str(db_path.resolve())}?mode=rw", uri=True)
+            try:
+                conn.row_factory = _sqlite3.Row
+                _upsert_cursor_exclusive(conn, corner_key, filled_at, fill_id, self.clock())
+                conn.commit()
+            finally:
+                conn.close()
+            return True
+        except Exception:
+            return False
+
     def reconcile_terminal_failure(self):
         """Persist proven recovery before a later corner changes the display.
 
@@ -1349,7 +1372,7 @@ class PaperCornerManager:
             state['display_mode'] = 'live' if slot == 'live' else 'paper'
             if slot == 'live':
                 try:
-                    from .trading.dashboard_snapshot import build_live_dashboard_snapshot
+                    from .trading.dashboard_live_snapshot import build_live_dashboard_snapshot
                     from .trading.session_comparison import update_live_session_history
 
                     _live_snapshot = build_live_dashboard_snapshot(self.trading_dir, now=self.clock())
@@ -1391,47 +1414,11 @@ class PaperCornerManager:
         # (fail-closed: a failed explanation never advances the cursor).
         # Use the generation-time boundary stored in state, not a recompute.
         _boundary = state.get("interval_last_fill")
-        if _boundary is not None and not state.get("ai_failure_reason"):
-            try:
-                from .trading.corner_interval import _upsert_cursor_exclusive, _ensure_cursor_table
-                import sqlite3 as _sqlite3
-
-                _db_path = self.trading_dir / "paper.sqlite3"
-                _filled_at, _fill_id = float(_boundary[0]), str(_boundary[1])
-                _ensure_cursor_table(_db_path)
-                _conn = _sqlite3.connect(
-                    f"file:{str(_db_path.resolve())}?mode=rw", uri=True
-                )
-                try:
-                    _conn.row_factory = _sqlite3.Row
-                    _upsert_cursor_exclusive(_conn, "paper", _filled_at, _fill_id, self.clock())
-                    _conn.commit()
-                finally:
-                    _conn.close()
-            except Exception:
-                pass
+        self._advance_interval_cursor(state, "paper", _boundary)
         _live_boundary = state.get("live_interval_last_fill")
-        if _live_boundary is not None and not state.get("ai_failure_reason"):
-            try:
-                from .trading.corner_interval import _upsert_cursor_exclusive, _ensure_cursor_table
-                import sqlite3 as _sqlite3
-
-                _db_path = self.trading_dir / "paper.sqlite3"
-                _filled_at, _fill_id = float(_live_boundary[0]), str(_live_boundary[1])
-                _ensure_cursor_table(_db_path)
-                _conn = _sqlite3.connect(
-                    f"file:{str(_db_path.resolve())}?mode=rw", uri=True
-                )
-                try:
-                    _conn.row_factory = _sqlite3.Row
-                    _upsert_cursor_exclusive(_conn, "live", _filled_at, _fill_id, self.clock())
-                    _conn.commit()
-                finally:
-                    _conn.close()
-            except Exception:
-                pass
+        self._advance_interval_cursor(state, "live", _live_boundary)
         try:
-            from .trading.dashboard_snapshot import build_live_dashboard_snapshot
+            from .trading.dashboard_live_snapshot import build_live_dashboard_snapshot
             from .trading.session_comparison import update_live_session_history
 
             _live_snapshot = build_live_dashboard_snapshot(self.trading_dir, now=self.clock())

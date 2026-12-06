@@ -64,16 +64,17 @@ _PAPER_MERIKEN_PERSONA = (
 
 _LIVE_RULES = (
     "【LIVEの扱い】\n"
-    "- facts.live はLIVE（本番の資金での実際の約定）の成績です。PAPER（仮想資金）の数字と足したり比べて同じものとして扱ったりしないでください。\n"
-    "- live では最初に『ここからは本番の実際のお金の結果です』と分かる一言を入れ、実現損益の累計（realized_pnl_jpy）、今日の実現損益（today_realized_pnl_jpy）、"
-    "決済の件数、銘柄ごとの損益（by_symbol_top）、保有中の銘柄数と投入額（open_cost_jpy）を円で具体的に言います。"
-    "today_complete=false なら今日の数字は途中までと言い添えます。\n"
-    "- facts.live.last_promotion があれば、PAPERで成績の良かった戦略が自動でLIVEへ昇格したことを、対象の銘柄とともに伝えます。\n"
-    "- facts.live.free_strategy があれば、AIが書いた自由戦略もPAPERでの成績が認められて本番で動いていることを、対象の銘柄とともに伝えます。\n"
-    "- facts.live.safety_trips が空でなければ、安全装置で新規の買いが止まっていることを正直に言います。\n"
+    "- facts.live はLIVE（本番の資金での実際の約定）の成績です。PAPER（仮想資金）の数字と足したり、同じものとして扱ったりしないでください。\n"
+    "- live では最初に『ここからは実取引の結果です』と分かる一言を入れ、総資金（capital_jpy）、投入額（deployed_jpy）、総資産（equity_jpy）、累計損益（cumulative_pnl_jpy）、確定損益（realized_pnl_jpy）、含み損益（unrealized_pnl_jpy）、前回解説からの区間確定損益（interval_realized_pnl_jpy）を円で具体的に言います。complete=false なら未評価があるため暫定だと言い添えます。\n"
+    "- facts.live.prior_comparison が比較可なら、前回コーナーから総資産・累計損益・含み損益がどう動いたかを差分で説明します。数字の羅列ではなく、利益を伸ばしたのか、含み損を抱えたのか、安全停止で動けないのか、次に見る点まで語ります。\n"
+    "- facts.live.open_positions_top と by_symbol_top から、どの銘柄が利益・損失・含み損益を作っているかを具体的に振り返ります。\n"
+    "- facts.live.interval_fills と round_trip_details から、直近の実約定や往復売買を最大2件取り上げ、銘柄・実現損益・保有時間・勝敗を踏まえて『何が起きたか』を振り返ります。interval_fill_count が多い場合は全件読まず代表だけにします。\n"
+    "- facts.live.last_promotion があれば、PAPERで成績の良かった戦略が自動でLIVEへ昇格したことを、対象の銘柄とともに伝えます。facts.live.free_strategy があれば、AIが書いた自由戦略も本番で動いていることを伝えます。\n"
+    "- facts.live.safety_trips が空でなければ、安全装置で新規の買いが止まっていることを正直に言い、次は原因解消と約定記録の確認を見ると締めます。\n"
     "- facts.live.available=false なら、LIVEの記録を今は読めないとだけ言い、数字を作らないでください。\n"
     "- 本番の利益を誇張せず、損失はそのまま言います。投資の勧誘や、視聴者に売買を勧める表現は禁止です。\n"
 )
+
 
 class CornerScriptError(RuntimeError):
     """Raised when generated narration is malformed or out of bounds."""
@@ -998,33 +999,76 @@ def _live_text(facts: Mapping[str, object]) -> str:
     """Deterministic LIVE (real money) announcement from ``facts.live``."""
     live = facts.get("live") if isinstance(facts.get("live"), Mapping) else {}
     if not live.get("available"):
-        return ("ここからは本番、実際のお金で動いているLIVEの結果ですが、今は記録を読めないため、"
-                "数字はお伝えできません。読めるようになったら、仮想資金の成績とは分けて発表します。")
-    parts = ["ここからは本番、実際のお金で動いているLIVEの結果です。仮想資金の成績とは別物です。"]
-    total = _fmt_num(live.get("realized_pnl_jpy"))
-    if total is not None:
-        parts.append(f"確定した損益は累計で{total}円、決済は{live.get('sell_orders', 0)}件です。")
-    today = _fmt_num(live.get("today_realized_pnl_jpy"))
-    if today is not None:
-        suffix = "" if live.get("today_complete", True) else "（途中までの集計）"
-        parts.append(f"今日の確定損益は{today}円{suffix}です。")
-    top = [item for item in live.get("by_symbol_top") or [] if isinstance(item, Mapping)]
-    if top:
-        named = "、".join(f"{item.get('symbol')}が{_fmt_num(item.get('realized_pnl_jpy'))}円"
-                         for item in top[:3])
-        parts.append(f"銘柄別では{named}です。")
-    count = int(live.get("open_position_count") or 0)
-    if count:
-        parts.append(f"いま保有しているのは{count}件、投入額は{_fmt_num(live.get('open_cost_jpy'))}円です。")
-    else:
+        return ("ここからは実取引の結果ですが、今は記録を読めないため、"
+                "数字はお伝えできません。読めるようになったら発表します。")
+    parts = ["ここからは実取引の結果です。"]
+    capital = _fmt_num(live.get("capital_jpy"))
+    deployed = _fmt_num(live.get("deployed_jpy"))
+    equity = _fmt_num(live.get("equity_jpy"))
+    if capital is not None:
+        text = f"総資金は{capital}円"
+        if deployed is not None:
+            text += f"、投入額は{deployed}円"
+        if equity is not None:
+            text += f"、総資産は{equity}円"
+        parts.append(text + "です。")
+    cumulative = _fmt_num(live.get("cumulative_pnl_jpy"))
+    realized = _fmt_num(live.get("realized_pnl_jpy"))
+    unrealized = _fmt_num(live.get("unrealized_pnl_jpy"))
+    if cumulative is not None or realized is not None:
+        text = "損益は"
+        details = []
+        if cumulative is not None:
+            details.append(f"累計{cumulative}円")
+        if realized is not None:
+            details.append(f"確定{realized}円")
+        if unrealized is not None:
+            details.append(f"含み{unrealized}円")
+        parts.append(text + "、".join(details) + "です。")
+    interval = _fmt_num(live.get("interval_realized_pnl_jpy"))
+    if interval is not None:
+        count = int(live.get("interval_fill_count") or 0)
+        parts.append(f"前回の解説からの確定損益は{interval}円、区間の約定は{count}件です。")
+    comparison = live.get("prior_comparison") if isinstance(live.get("prior_comparison"), Mapping) else {}
+    delta = comparison.get("delta") if isinstance(comparison.get("delta"), Mapping) else {}
+    if comparison.get("status") == "ready":
+        pieces = []
+        for key, label in (("cumulative_pnl_jpy", "累計損益"), ("equity_jpy", "総資産"),
+                           ("unrealized_pnl_jpy", "含み損益")):
+            value = _fmt_num(delta.get(key))
+            if value is not None:
+                pieces.append(f"{label}は前回比{value}円")
+        if pieces:
+            parts.append("、".join(pieces) + "です。")
+    positions = [item for item in live.get("open_positions_top") or [] if isinstance(item, Mapping)]
+    if positions:
+        named = "、".join(
+            f"{item.get('symbol')}は評価額{_fmt_num(item.get('market_value_jpy'))}円、含み損益{_fmt_num(item.get('unrealized_pnl_jpy'))}円"
+            for item in positions[:2])
+        parts.append(f"保有では{named}です。")
+    elif int(live.get("open_position_count") or 0) == 0:
         parts.append("いまは保有がありません。")
+    trips = [item for item in live.get("round_trip_details") or [] if isinstance(item, Mapping)]
+    if trips:
+        item = trips[0]
+        hours = float(item.get("holding_seconds") or 0) / 3600
+        outcome = "勝ち" if item.get("win") else "負け"
+        parts.append(f"直近の往復では{item.get('symbol')}を{hours:.1f}時間保有して{_fmt_num(item.get('realized_pnl_jpy'))}円、{outcome}でした。")
+    fills = [item for item in live.get("interval_fills") or [] if isinstance(item, Mapping)]
+    if fills:
+        item = fills[0]
+        side = "買い" if item.get("side") == "buy" else "売り"
+        parts.append(f"区間の新しい約定は{item.get('symbol')}の{side}{_fmt_num(item.get('notional_jpy'))}円です。")
     promoted = live.get("last_promotion") if isinstance(live.get("last_promotion"), Mapping) else None
     if promoted and promoted.get("symbols"):
         parts.append("仮想資金で成績の良かった戦略が、" + "、".join(promoted["symbols"])
                      + "で本番へ自動で昇格しています。")
+    if live.get("free_strategy"):
+        parts.append("AIが書いた自由戦略も本番で動いています。")
     if live.get("safety_trips"):
-        parts.append("安全装置が作動していて、新しい買いは止まっています。")
-    parts.append("本番の数字は一回ごとの上下が大きいので、累計と件数をあわせて見ていきます。")
+        parts.append("安全装置が作動していて、新しい買いは止まっています。次は原因解消と約定記録を確認します。")
+    else:
+        parts.append("次は含み損益の変化と、区間約定の続きを見ます。")
     return "".join(parts)
 
 

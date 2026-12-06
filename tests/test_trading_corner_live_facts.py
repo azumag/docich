@@ -62,6 +62,21 @@ def test_live_facts_report_realized_and_today_in_yen(ws):
     assert facts["today_complete"] is True
     assert facts["sell_orders"] == 2
     assert facts["by_symbol_top"] == [{"symbol": "OAS/JPY", "realized_pnl_jpy": "50"}]
+    assert facts["capital_jpy"] == "10000"
+    assert facts["deployed_jpy"] == "0"
+    assert facts["equity_jpy"] == "10050"
+    assert facts["complete"] is True
+    assert facts["cumulative_pnl_jpy"] == "50"
+    assert facts["unrealized_pnl_jpy"] == "0"
+    assert facts["interval_realized_pnl_jpy"] == "50"
+    assert facts["interval_fill_count"] == 3
+    assert len(facts["interval_fills"]) == 3
+    assert facts["interval_fills"][0]["side"] == "sell"
+    assert facts["round_trip_details"][0]["symbol"] == "OAS/JPY"
+    assert facts["round_trip_details"][0]["realized_pnl_jpy"] == "50"
+    assert facts["round_trip_details"][0]["win"] is True
+    assert facts["round_trip_details"][0]["holding_seconds"] > 0
+    assert facts["prior_comparison"]["status"] == "unavailable"
     assert "_id'" not in str(facts)  # no order/fill/intent/position ids
 
 
@@ -72,9 +87,34 @@ def test_free_strategy_facts_without_a_lab_are_unavailable(ws):
 def test_the_corner_has_a_live_slot_with_a_real_money_fallback():
     assert SEGMENT_KEYS.index("live") == SEGMENT_KEYS.index("result") + 1
     assert "LIVE" in SEGMENT_LABELS["live"]
-    text = render_fallback({"live": {"available": True, "realized_pnl_jpy": "1234",
+    text = render_fallback({"live": {"available": True, "capital_jpy": "10000", "deployed_jpy": "500",
+                                     "equity_jpy": "10250", "realized_pnl_jpy": "1234",
+                                     "cumulative_pnl_jpy": "1400", "unrealized_pnl_jpy": "166",
+                                     "interval_realized_pnl_jpy": "234", "interval_fill_count": 2,
                                      "today_realized_pnl_jpy": "-56", "today_complete": False,
-                                     "sell_orders": 7, "by_symbol_top": [], "open_position_count": 0,
+                                     "sell_orders": 7, "by_symbol_top": [], "open_position_count": 1,
+                                     "open_positions_top": [{"symbol": "OAS/JPY", "market_value_jpy": "650",
+                                                             "unrealized_pnl_jpy": "166"}],
+                                     "round_trip_details": [{"symbol": "OAS/JPY", "realized_pnl_jpy": "100",
+                                                             "holding_seconds": 7200, "win": True}],
+                                     "interval_fills": [{"symbol": "OAS/JPY", "side": "sell",
+                                                         "notional_jpy": "600", "at": 1.0}],
+                                     "prior_comparison": {"status": "ready", "delta": {
+                                         "cumulative_pnl_jpy": "200", "equity_jpy": "150",
+                                         "unrealized_pnl_jpy": "30"}},
                                      "last_promotion": {"symbols": ["OAS/JPY"]}}})["live"]
-    assert "実際のお金" in text and "1,234円" in text and "途中まで" in text and "OAS/JPY" in text
+    assert "実取引の結果" in text and "1,234円" in text and "OAS/JPY" in text
+    assert "総資金は10,000円" in text and "総資産は10,250円" in text
+    assert "前回の解説からの確定損益は234円" in text
+    assert "前回比200円" in text and "2.0時間保有" in text
     assert "数字はお伝えできません" in render_fallback({})["live"]
+
+
+def test_live_prompt_requires_detailed_values_interval_positions_roundtrips_and_next_focus():
+    from docich.trading.corner_script import build_next_prompt
+
+    prompt = build_next_prompt({}, target_key="live")
+    for text in ("capital_jpy", "deployed_jpy", "equity_jpy", "cumulative_pnl_jpy",
+                 "interval_realized_pnl_jpy", "prior_comparison", "open_positions_top",
+                 "interval_fills", "round_trip_details", "何が起きたか", "次に見る点"):
+        assert text in prompt
