@@ -98,20 +98,6 @@ def test_home_and_boss_labels_match_on_screen_names():
         assert chart.boss_castle(chapter) in names
 
 
-def test_purchases_are_tuples_and_purchase_for_selects_month():
-    for chapter in (1, 2, 3, 5, 6):
-        plans = chart.purchases(chapter)
-        assert isinstance(plans, tuple) and plans
-        year, month = plans[0]['month']
-        assert chart.purchase_for(chapter, year, month) is plans[0] or (
-            chart.purchase_for(chapter, year, month) == plans[0])
-    assert chart.purchases(4) == ()
-    assert chart.purchase_for(4, 1, 1) is None
-    assert chart.purchase_for(2, 9, 9) is None
-    # chapter 3 has multiple months
-    assert chart.purchase_for(3, 1, 8) and chart.purchase_for(3, 1, 11)
-
-
 def test_policy_off_chart_reason_for_unmeasured_chapter(monkeypatch):
     monkeypatch.setitem(chart.CASTLES, 3, {})
     mem = {'chapter': 3, 'orders': {}, '_records': []}

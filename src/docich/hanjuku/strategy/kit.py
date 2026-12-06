@@ -357,12 +357,6 @@ def _buy_targets(mem):
     kit = boss_kit(mem)
     if kit is not None:
         targets.update(kit[1])
-    chapter = mem.get('chapter')
-    if type(chapter) is int:
-        for plan in chart.purchases(chapter):
-            for row in plan.get('cards') or ():
-                if row:
-                    targets.add(row[0])
     return targets
 
 

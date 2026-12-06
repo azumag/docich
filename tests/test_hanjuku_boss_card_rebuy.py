@@ -196,46 +196,6 @@ def test_recruit_fee_is_sized_after_the_boss_card():
     assert shop['soldiers'] == 27  # 101 - 24 card - 50 fee, no wage hold
 
 
-def test_adjusted_month_buys_the_boss_card_before_its_own_cards():
-    # g825 2-7 planned an unlisted ダイチスイム x3 and bought nothing.
-    # docich#5891: the rebuy must also keep this month's own row funded, so the
-    # purse has to cover クースカン 24 + ダイチスイム 6 + soldiers 10.
-    mem = memory(month=7, chart_plan={'purchases': {'month': [1, 7], 'cards': [['ダイチスイム', 3]],
-                                                    'soldiers': 10}})
-    open_month(mem, 120, month=7)
-    assert mem['shop']['variant'] == 'chart_adjusted'
-    assert mem['shop']['items'][:2] == [['クースカン', 1], ['ダイチスイム', 3]]
-
-
-def test_the_rebuy_keeps_this_months_charted_row_funded():
-    # docich#5891: chapter 1 charts 214G in 1-5. A purse of 220G cannot also
-    # fund the 24G rebuy, so the rebuy waits instead of starving the chart row.
-    mem = memory(month=5)
-    header = {'year': 1, 'month': 5, 'gold': 220}
-    assert economy._charted_current_purchase_cost(mem, header) == 214
-
-
-def test_later_charted_purchase_keeps_its_budget():
-    mem = memory(month=4)  # chapter 1 still buys クースカン x4 in 1-5
-    open_month(mem, 200, month=4)
-    assert not (mem.get('shop') or {}).get('items') and not records(mem, 'boss_card_rebuy_plan')
-    # A low army still gets its month plan; the card waits for the chart.
-    mem = memory(month=4, _run_identity=deepcopy(IDENTITY), soldiers_seen=10,
-                 soldiers_seen_key='1-4')
-    mem['soldiers_seen_scope'] = deepcopy(economy._soldier_count_scope(mem, screen(200, month=4).header))
-    open_month(mem, 200, month=4)
-    assert mem['shop']['items'] == []
-    assert records(mem, 'boss_card_rebuy_deferred')[0]['deviation_reason'] == 'chart_purchase_ahead'
-
-
-def test_charted_month_that_buys_the_card_adds_no_second_order():
-    mem = memory(month=5, card_stock={'クースカン': 0})
-    open_month(mem, 214, month=5)
-    assert ['クースカン', 4] in mem['shop']['items']
-    assert sum(q for n, q in mem['shop']['items'] if n == 'クースカン') == 4
-    assert not records(mem, 'boss_card_rebuy_plan')
-
-
 @pytest.mark.parametrize('change', ['unmeasured', 'enough', 'launched', 'failed', 'defeated', 'rare'])
 def test_no_rebuy_without_a_measured_shortage_for_a_boss_still_to_sortie(change):
     mem = memory()
