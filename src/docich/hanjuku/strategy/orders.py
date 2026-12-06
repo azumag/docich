@@ -189,9 +189,9 @@ def _boss_companion_source(order, mem):
         # ただし他に送れる城が無い場合は従来どおり home を使う（候補がゼロになると
         # ボスへ一切出撃できなくなるため）。
         blocked = set(routes.BOSS_BLOCKED_SOURCES.get(chapter, ()))
-        if blocked and any(c not in blocked
+        if blocked and (chapter == 2 or any(c not in blocked
                            and _order_hero_alternatives(order, mem, garrison.get(c))
-                           for c in owned):
+                           for c in owned)):
             owned = owned - blocked
         best = {c: names[0] for c in owned
                 if (names := _order_hero_alternatives(order, mem, garrison.get(c), relaxed=False))}

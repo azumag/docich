@@ -815,3 +815,56 @@ def test_a_roster_read_without_status_rows_writes_nothing():
     mem = {'chapter': 9, 'tick': 500, '_records': [], 'garrison': {'マランマ': []}}
     routes.observed_roster(mem, 'マランマ', ['オレガノ'])
     assert not any(r['decision'] == 'roster_resident_confirmed' for r in mem['_records'])
+
+
+def ch2_mem(garrison=None, captured=None):
+    owned = list(captured or [c for c in chart.castles(2) if not chart.is_boss_castle(c)])
+    mem = {'chapter': 2, 'month': '30-1', 'tick': 50000,
+           'captured': list(owned), 'lost': [], 'orders': {},
+           'world': {'sorties': {}, 'garrison': garrison or {}},
+           'house_eggs': {}, 'general_location_unknown': [], '_records': []}
+    return mem
+
+
+def test_chapter2_guron_cannot_attack_the_boss_directly():
+    mem = ch2_mem()
+    assert not routes.allowed(mem, 'グロン', 'ボス')
+    assert not routes.order_allowed(
+        mem, {'target': 'ボス', 'purpose': 'attack'}, 'グロン')
+    assert routes.allowed(mem, 'スペランザ', 'ボス')
+    assert routes.order_allowed(
+        mem, {'target': 'ボス', 'purpose': 'attack'}, 'スペランザ')
+
+
+def test_chapter2_guron_still_uses_non_boss_routes():
+    mem = ch2_mem(captured=['グロン'])
+    for target in ('スペランザ', 'ドミノーラ'):
+        assert routes.allowed(mem, 'グロン', target)
+        assert routes.order_allowed(
+            mem, {'target': target, 'purpose': 'attack'}, 'グロン')
+    owned_move = ch2_mem(captured=['グロン', 'スペランザ'])
+    assert routes.order_allowed(
+        owned_move, {'target': 'スペランザ', 'purpose': 'move'}, 'グロン')
+
+
+def test_chapter2_boss_wave_never_selects_guron_as_source():
+    mem = ch2_mem(garrison={
+        'グロン': ['ゼウス', 'ヴィーナス'],
+        'スペランザ': ['ソーピニヨン', 'シナモン'],
+    })
+    waves = [o for o in replan.interim_candidates(mem).values()
+             if o.get('target') == chart.boss_castle(2)]
+    assert waves
+    assert all(o.get('source') != 'グロン' for o in waves)
+
+
+def test_chapter2_boss_companion_never_falls_back_to_guron():
+    order = {'target': chart.boss_castle(2), 'purpose': 'attack', 'source': 'グロン'}
+    mem = ch2_mem(garrison={
+        'グロン': ['ゼウス', 'ヴィーナス'],
+        'スペランザ': ['ソーピニヨン', 'シナモン'],
+    })
+    assert orders._boss_companion_source(order, mem) == 'スペランザ'
+
+    only_guron = ch2_mem(garrison={'グロン': ['ゼウス', 'ヴィーナス']}, captured=['グロン'])
+    assert orders._boss_companion_source(order, only_guron) is None

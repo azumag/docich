@@ -1471,7 +1471,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             # castle is available (owner 2026-11-28, orders.py:188-195).
             boss_target = chart.boss_castle(chapter)
             allowed_owned = [c for c in owned if routes.allowed(mem, c, boss_target)]
-            if chapter == 1 or allowed_owned:
+            if chapter in (1, 2) or allowed_owned:
                 owned = allowed_owned
         boss_xy = next((xy for name, xy in cells.items() if chart.is_boss_castle(name)), None)
         garrison = _world(mem).get('garrison') or {}
@@ -2704,7 +2704,7 @@ def _boss_last_general_source(mem, owned, free, reading):
     for castle in owned:
         if castle in besieged or not free.get(castle):
             continue
-        if chapter == 1 and not routes.allowed(mem, castle, boss):
+        if chapter in (1, 2) and not routes.allowed(mem, castle, boss):
             # owner 2026-12-06: the bounded exception is still a boss march;
             # a blocked source (第1話 アルマムーン/ナキューメラ/ジョンリギ)
             # would camp on the cliff, so the starvation must break through
