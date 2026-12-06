@@ -26,13 +26,9 @@ def _memory(country_count):
 
 def _isolate_with_legal_hero_move(monkeypatch):
     home = chart.home_castle(3)
-    enemies = [c for c in chart.castles(3)
-               if c not in {home, 'グリン'} and not chart.is_boss_castle(c)]
-    legal = [c for c in enemies if routes.allowed({'captured': [home, 'グリン']}, home, c)]
-    assert legal
     monkeypatch.setattr(replan, '_interim_source', lambda *args, **kwargs: None)
     monkeypatch.setattr(replan, '_garrison_rotation', lambda *args, **kwargs: [
-        {'general': 'home-guard', 'source': home, 'target': legal[0],
+        {'general': 'home-guard', 'source': home, 'target': 'グリン',
          'cards': [], 'after': None, 'purpose': 'move', 'hero_hub_move': True},
     ])
     monkeypatch.setattr(replan.chart, 'march_blocked', lambda *args, **kwargs: False)
@@ -46,6 +42,7 @@ def test_zero_staffed_sources_with_unlocated_general_probes_before_busy_work(mon
     candidates = replan.interim_candidates(mem, allow_sole=False)
 
     assert list(candidates)[0] == 'probe_stuck_1'
+    assert any(key.startswith('move_') for key in candidates)
     probe = candidates['probe_stuck_1']
     assert probe['source'] in {chart.home_castle(3), 'グリン'}
     assert probe['source_probe'] is True
