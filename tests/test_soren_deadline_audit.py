@@ -413,3 +413,31 @@ def test_scan_spawns_at_most_one_detached_issue_filer(tmp_path, monkeypatch):
     assert result['recorded'] == 2
     assert result['reported'] == 1
     assert len(calls) == 1
+
+
+def test_scan_drains_unfiled_incidents_one_per_later_scan(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(audit.month_audit, 'spawn_issue_filer',
+                        lambda path, record: calls.append((path, record)) or True)
+    prev, curr = crossing_transition()
+    first = monitor_event(prev, curr)
+    second = _clone_event(first)
+    second['turn'] = 43
+    second['next_turn'] = 44
+    second['ts'] = 1700000001
+    log = tmp_path / 'deadline_misplacement_monitor.jsonl'
+    write_jsonl(log, [first, second])
+    runtime = tmp_path / 'audit'
+
+    first_scan = audit.scan_log(log, runtime, spawn=True, now=9200)
+    second_scan = audit.scan_log(log, runtime, spawn=True, now=9300)
+    third_scan = audit.scan_log(log, runtime, spawn=True, now=9400)
+
+    assert first_scan['recorded'] == 2
+    assert first_scan['reported'] == 1
+    assert second_scan['recorded'] == 0
+    assert second_scan['reported'] == 1
+    assert third_scan['recorded'] == 0
+    assert third_scan['reported'] == 0
+    assert len(calls) == 2
+    assert len(month_audit.load_incidents(runtime)) == 2
