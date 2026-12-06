@@ -17,7 +17,7 @@ HOOK = ROOT / "ops" / "vm_actions" / "ensure_host_metrics_timer.sh"
 
 SERVICE = "docich-host-metrics.service"
 TIMER = "docich-host-metrics.timer"
-NETHACK_STEP = "- name: Ensure NetHack daily improvement timer"
+ANCHOR_STEP = "- name: Ensure corner rotation timer"
 HOST_STEP = "- name: Ensure host metrics timer"
 RESTART_STEP = "- name: Restart radio worker after reviewed Soren runtime update"
 
@@ -215,19 +215,19 @@ class WorkflowHookTests(unittest.TestCase):
                 return line.strip()
         self.fail("workflow step has no if: guard")
 
-    def test_host_metrics_step_follows_nethack_with_the_same_guard(self):
-        nethack = self.block(NETHACK_STEP, HOST_STEP)
+    def test_host_metrics_step_follows_corner_rotation_with_the_same_guard(self):
+        anchor = self.block(ANCHOR_STEP, HOST_STEP)
         host = self.block(HOST_STEP, RESTART_STEP)
-        self.assertEqual(self.guard(host), self.guard(nethack))
+        self.assertEqual(self.guard(host), self.guard(anchor))
         self.assertIn("steps.deploy_initial.outcome == 'success'", host)
         self.assertIn("steps.deploy_retry.outcome == 'success'", host)
         self.assertIn("steps.auth.outputs.target == 'production'", host)
-        # The new step is inserted directly after the NetHack step.
-        self.assertNotIn("- name:", nethack)
+        # The new step is inserted directly after the corner rotation step.
+        self.assertNotIn("- name:", anchor)
 
     def test_host_metrics_step_invokes_the_fixed_hook_via_production_exec(self):
         host = self.block(HOST_STEP, RESTART_STEP)
-        nethack = self.block(NETHACK_STEP, HOST_STEP)
+        anchor = self.block(ANCHOR_STEP, HOST_STEP)
         self.assertIn("control/ops/vm_actions/ensure_host_metrics_timer.sh",
                       host)
         self.assertIn('"exec docich production $SHA"', host)
@@ -238,7 +238,7 @@ class WorkflowHookTests(unittest.TestCase):
         self.assertEqual(
             [line.strip() for line in host.splitlines()
              if line.strip().startswith("ssh_args=")],
-            [line.strip() for line in nethack.splitlines()
+            [line.strip() for line in anchor.splitlines()
              if line.strip().startswith("ssh_args=")],
         )
         self.assertEqual(

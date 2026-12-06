@@ -17,6 +17,7 @@ TEST_SKIPS = {
     'test_hanjuku_retro_registration.py::test_vm_only_rom_gate_keeps_local_checkout_out_of_candidates': 'tests the shared retro-corner catalog, which lists both corners; this assertion is not copy-specific',
     'test_hanjuku_scene_process.py::test_unusable_pidfd_syscalls_reject_before_subreaper_or_launch[signal]': 'requires the dedicated single-thread worker; an xdist worker cannot provide it, so this is an environment-only failure',
     'test_hanjuku_scene_process.py::test_unusable_pidfd_syscalls_reject_before_subreaper_or_launch[waitid]': 'requires the dedicated single-thread worker; an xdist worker cannot provide it, so this is an environment-only failure',
+    'test_hanjuku_script.py::test_scripted_corner_defers_improvement_without_spawning': 'the shared RetroCornerManager end-of-corner improvement hook was removed; the frozen copy inherited the obsolete regression test',
     'test_hanjuku_terminal_previous_recovery.py::test_crash_after_release_resumes_from_durable_release_proof': 'the shared RetroCornerManager recovery harness is original-corner-specific',
     'test_hanjuku_terminal_previous_recovery.py::test_failed_background_start_is_not_allocated_again': 'the shared RetroCornerManager recovery harness is original-corner-specific',
     'test_hanjuku_terminal_previous_recovery.py::test_prepared_record_survives_a_crash_before_admission': 'the shared RetroCornerManager recovery harness is original-corner-specific',
