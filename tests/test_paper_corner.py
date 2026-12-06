@@ -1042,3 +1042,17 @@ def test_display_mode_is_recorded_and_reset_outside_active_corner(tmp_path):
     invalid = {'status': 'active', 'started_at': 100.0, 'display_mode': 'unexpected'}
     mgr.save(invalid)
     assert json.loads(mgr.path.read_text())['display_mode'] == 'paper'
+
+
+def test_live_interval_cursor_advances_only_after_successful_explanation(tmp_path):
+    from docich.trading.corner_interval import get_cursor
+
+    g = setup(tmp_path)
+    mgr = manager(g)
+    state = {'status': 'active', 'started_at': 100.0}
+    assert mgr._advance_interval_cursor(state, 'live', [200.0, 'fill-a']) is True
+    assert get_cursor(mgr.trading_dir / 'paper.sqlite3', 'live') == (200.0, 'fill-a')
+
+    failed = dict(state, ai_failure_reason='AiTextError:gate')
+    assert mgr._advance_interval_cursor(failed, 'live', [300.0, 'fill-b']) is False
+    assert get_cursor(mgr.trading_dir / 'paper.sqlite3', 'live') == (200.0, 'fill-a')

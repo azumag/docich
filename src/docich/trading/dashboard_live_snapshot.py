@@ -154,6 +154,7 @@ def _live_realized_sales(ledger) -> dict[str, dict[str, object]]:
             row = sales.setdefault(fill.exchange_order_id, {
                 "at": 0.0, "key": (0.0, ""), "symbol": fill.symbol,
                 "amount": _LIVE_ZERO, "pnl": _LIVE_ZERO, "accounted": True,
+                "position_id": position_id,
             })
             row["at"] = max(float(row["at"]), float(fill.executed_at))
             if key > tuple(row["key"]):
