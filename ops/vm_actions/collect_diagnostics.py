@@ -8596,6 +8596,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1757-speedrun-okunote-melee-conserve",
             "hanjuku-chart-v1762-unknown-hold-single-a",
             "hanjuku-chart-v1762-speedrun-unknown-hold-single-a",
+            "hanjuku-chart-v1766-menu-terminal-review",
+            "hanjuku-chart-v1766-speedrun-menu-terminal-review",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

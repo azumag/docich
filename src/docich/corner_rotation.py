@@ -1184,7 +1184,11 @@ class CornerRotationManager:
                 record = read_record(
                     runtime_directory(Path(self.g.state_dir), runtime_id)
                     / "hanjuku_run.json")
-            except Exception:
+            except Exception as exc:
+                print(f"[corner-rotation] terminal owner runtime read failed: {type(exc).__name__}",
+                      file=sys.stderr)
+                return
+            if record.get("runtime_id") != runtime_id:
                 return
             reason = record.get("terminal_reason")
             if reason not in {"game_over", "screen_stalled", "input_stalled", "game_clear"}:
@@ -1255,8 +1259,9 @@ class CornerRotationManager:
                     raise RotationError("unknown adapter state", kind="adapter-state")
                 try:
                     self._notice_unowned_terminal(state, corner_id, adapter, raw, now)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    print(f"[corner-rotation] terminal owner check failed: {type(exc).__name__}",
+                          file=sys.stderr)
                 own = pending and raw.get("rotation_request_id") == pending["request_id"]
                 if status in BUSY and not own:
                     if status in {"restoring", "failed"}:
