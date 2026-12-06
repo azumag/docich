@@ -8588,6 +8588,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1748-speedrun-ch1-boss-routing",
             "hanjuku-chart-v1749-nonboss-boss-only-cards",
             "hanjuku-chart-v1749-speedrun-nonboss-boss-only-cards",
+            "hanjuku-chart-v1754-mechanical-boss-order-reuse",
+            "hanjuku-chart-v1754-speedrun-mechanical-boss-order-reuse",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

@@ -3167,6 +3167,20 @@ def _mechanical_boss_plan(mem, rid):
     live = {step for step, sortie in ((mem.get('world') or {}).get('sorties') or {}).items()
             if isinstance(sortie, dict)
             and sortie.get('status') in ('en_route', 'launched_unconfirmed')}
+    # Synthetic hero moves embed the request id in their step names. Reuse the
+    # still-pending step for the same actor/leg across rebuilds; otherwise every
+    # boss no-start replan adds another copy of the same move to ``plan.orders``.
+    reusable_moves = {}
+    previous_plan = plan_region.get('chart_plan') or {}
+    for row in previous_plan.get('orders') or ():
+        if not isinstance(row, dict):
+            continue
+        step = row.get('step')
+        key = (row.get('general'), row.get('source'), row.get('target'))
+        if (isinstance(step, str) and step.startswith('M:')
+                and step not in live and status.get(step) in (None, 'pending')
+                and all(isinstance(part, str) and part for part in key)):
+            reusable_moves.setdefault(key, step)
     for order in base:
         step = order.get('step')
         if step in live:
@@ -3220,7 +3234,8 @@ def _mechanical_boss_plan(mem, rid):
                     route = routes.path(mem, current, source, owned)
                     hops = tuple(zip(route, route[1:])) if route else ()
                 for hop_src, hop_dst in hops:
-                    move_step = f"M:{rid}:{hop_src}>{hop_dst}"
+                    move_step = reusable_moves.get((hero, hop_src, hop_dst),
+                                                   f"M:{rid}:{hop_src}>{hop_dst}")
                     if move_step not in seen:
                         seen.add(move_step)
                         chosen.append({'step': move_step, 'source': hop_src,
@@ -3260,6 +3275,12 @@ def _mechanical_boss_plan(mem, rid):
     live = {step for step, sortie in ((mem.get('world') or {}).get('sorties') or {}).items()
             if isinstance(sortie, dict)
             and sortie.get('status') in ('en_route', 'launched_unconfirmed')}
+    chosen_steps = {order.get('step') for order in chosen}
+    for step, state in list(status.items()):
+        if (isinstance(step, str) and step.startswith('M:')
+                and step not in chosen_steps and step not in live
+                and state in (None, 'pending', 'failed')):
+            status.pop(step, None)
     for order in chosen:
         step = order['step']
         if status.get(step) in (None, 'failed'):
