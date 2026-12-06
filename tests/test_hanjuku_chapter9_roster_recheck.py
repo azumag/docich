@@ -6,7 +6,7 @@ the lone resident anyway — the front emptied and the supply moves
 serialised behind dead sorties (``order_start`` gaps of 150/178/261
 observations). A ``front_roster_recheck`` order that still finds fewer than
 ``_keep + 2`` residents closes without sending; the bounds the planner
-already owns (nearly dead defender, expired wait) still march.
+already owns (expired wait) still march.
 """
 from docich import hanjuku_chart as chart
 from docich import hanjuku_policy as policy
@@ -82,10 +82,11 @@ def test_an_expired_pair_wait_still_sends():
     assert decided(mem, 'front_mass_timeout')
 
 
-def test_a_nearly_dead_defender_is_still_finished():
+def test_a_nearly_dead_defender_does_not_override_the_pair_wait():
     mem = _memory()
     mem['castle_defenders'] = {D: {'hp': 5, 'general': 'マサラ'}}
-    assert _step(mem, ['ローズマリー', 'ベーグル']) == [policy.pad('a')]
+    assert _step(mem, ['ローズマリー', 'ベーグル']) == [policy.pad('b'), policy.pad('b')]
+    assert decided(mem, 'front_mass_confirmed')
 
 
 def test_the_recheck_walk_does_not_stop_at_the_planned_general():

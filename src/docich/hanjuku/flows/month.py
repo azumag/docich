@@ -642,8 +642,6 @@ def _note_merchant_cards_unbought(mem, shop, header):
     if (not isinstance(shop, dict) or shop.get('merchant_cards_unbought_recorded')
             or shop.get('bought')):
         return
-    if shop.get('bargain_skip_reason') == 'finish_pending':
-        return
     gold_start = shop.get('gold_start')
     gold_end = (header or {}).get('gold') if isinstance(header, dict) else None
     golds = [value for value in (gold_start, gold_end) if type(value) is int and value >= 0]
