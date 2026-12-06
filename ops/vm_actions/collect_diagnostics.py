@@ -8586,6 +8586,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1747-speedrun-trade-guard-yesno-consume",
             "hanjuku-chart-v1748-ch1-boss-routing",
             "hanjuku-chart-v1748-speedrun-ch1-boss-routing",
+            "hanjuku-chart-v1749-okunote-melee-conserve",
+            "hanjuku-chart-v1749-speedrun-okunote-melee-conserve",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
