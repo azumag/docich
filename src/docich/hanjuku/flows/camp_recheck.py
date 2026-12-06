@@ -94,6 +94,7 @@ _ALLOWED_KINDS = {
     CampRecheckStage.RECHECK_CLOSE: {'text', 'unknown'},
     RecallStage.MENU: {'text', 'unknown'},
     RecallStage.DEST: {'world_map', 'map_target', 'map', 'text', 'unknown'},
+    RecallStage.Y_ROUTE: {'world_map', 'map_target', 'map', 'text', 'unknown'},
     RecallStage.AWAIT_DISPATCH: {'world_map', 'map_target', 'map', 'text', 'unknown'},
     # docich#5665: a dispatch wait whose proof window ran out demotes here;
     # the stale wait owns the same screens while it retries the proof.
@@ -127,7 +128,8 @@ def _owner_shape(mem, state):
                 and type(state.get('recheck_tick')) is int and 0 <= state['recheck_tick'] <= now)
     return (stage in {CampRecheckStage.RECHECK_STATUS, CampRecheckStage.RECHECK_READ,
                       CampRecheckStage.RECHECK_CLOSE, RecallStage.MENU, RecallStage.DEST,
-                      RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}
+                      RecallStage.Y_ROUTE, RecallStage.AWAIT_DISPATCH,
+                      RecallStage.AWAIT_DISPATCH_STALE}
             and (_clean_name(actor) or actor is None and stage in {CampRecheckStage.RECHECK_STATUS, CampRecheckStage.RECHECK_READ})
             and roster_receipts.run_identity(state.get('anonymous_identity')) == identity
             and type(state.get('anonymous_chapter')) is int and state['anonymous_chapter'] == chapter)
@@ -556,10 +558,15 @@ def _defer(mem, state, reason, *, status=RecallVerificationStatus.NEEDS_OBSERVAT
         if _valid_camp(mem, state):
             row['camp_observation'] = state['camp_observation']
     recall = _flow(mem).get('recall')
+    discarded = False
     if isinstance(state, dict) and (_flow(mem).get('camp_recheck') is state or _new_owner(state)):
         _pop_owner_state(mem, state)
+        discarded = True
     elif not (isinstance(recall, dict) and recall.get('relay')):
         _flow(mem).pop('recall', None)
+        discarded = True
+    if discarded and (mem.get('y_jump') or {}).get('step') == 'RECALL':
+        mem.pop('y_jump', None)  # orphaned recall jumps must not keep a dead owner
     mem['uncertain'] = True
     _record(mem, 'retreat_recheck_unconfirmed', chart_step=None, general=actor,
             resulting_event=status, reason=reason)
