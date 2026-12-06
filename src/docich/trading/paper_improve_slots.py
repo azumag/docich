@@ -48,7 +48,6 @@ from .symbol_slots import (
 D = Decimal
 STATUS_FILENAME = "paper_improve_slots_status.json"
 STATE_FILENAME = "paper_improve_slots_state.json"
-DISABLED_FILENAME = "paper_improve_scheduled.disabled"
 IMPROVE_MIN_CLOSED_SELLS = 10
 IMPROVE_MAX_AGE_S = 7 * 86400
 ACTIVITY_WINDOW_S = 14 * 86400
@@ -567,15 +566,6 @@ def run_slot_improve(
             except Exception:
                 pass
         return summary
-
-    if not dry_run:
-        if (root / DISABLED_FILENAME).exists():
-            return {"status": "skipped", "reason_code": "disabled"}
-        previous = _read_json(root / STATUS_FILENAME)
-        last_start = _finite(previous.get("started_at"))
-        if (previous.get("status") not in _NOT_AN_ATTEMPT and last_start is not None
-                and -DAILY_LIMIT_S < started_at - last_start < DAILY_LIMIT_S):
-            return {"status": "skipped", "reason_code": "daily-limit"}
 
     with _singleflight(g.state_dir) as single:
         if not single:
