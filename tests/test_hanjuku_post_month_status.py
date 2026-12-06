@@ -936,6 +936,26 @@ def test_task_menu_still_owns_the_roster_text_panel():
     assert state['stage'] == 'task_select'
 
 
+def test_task_menu_open_failure_releases_the_field():
+    # docich#6340: the task menu used the same bounded X retries as open_menu,
+    # but had no terminal branch after they were spent. A map whose menu never
+    # opened therefore held the month with [] forever.
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='task_menu', job={'kind': 'locate', 'name': 'ゼウス'},
+                 tasks=[], steps=0, open_tries=post.OPEN_MENU_TRIES,
+                 phase_reads=post.OPEN_MENU_GIVEUP_READS)
+    field = Screen([], None, '', kind='map')
+    assert post.step(field, mem, None) is None
+    assert 'post_month_status' not in _flow(mem)
+    assert _flow(mem)['post_month_status_last']['failed'] == 'menu_never_opened'
+    assert mem['post_month_open_failures'] == 1
+    giveups = [r for r in mem['_records'] if r['decision'] == 'post_month_open_giveup']
+    assert len(giveups) == 1
+    assert giveups[0]['observed_metric']['stage'] == 'task_menu'
+
+
 def test_blocked_status_releases_the_field_instead_of_holding_it():
     scene = parse(event_dialogue_frame())
     field = Screen([], None, '', kind='map')
