@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from docich.hanjuku.flows.shop import quantity_step
+from docich.hanjuku.flows.shop import SHOP_UNREADABLE_LIMIT, quantity_step
 from docich.hanjuku.os_layer.commands import menu_navigation_reading, pad
 from docich.hanjuku.os_layer.font import UNKNOWN
 from docich.hanjuku.os_layer.pixels import read_png
@@ -75,3 +75,18 @@ def test_unread_or_wrong_payment_layout_keeps_screen_kind_cadence(change):
     # keeps the slow interval.
     expected = 1500 if change == 'kind' else 250
     assert entry.observation_interval_ms(state(screen), [pad('up')]) == expected
+
+
+def test_an_unreadable_merchant_quantity_is_cancelled_after_a_bound():
+    screen = native()
+    screen.hand = None
+    mem = {'chapter': 9, 'month': '22-7', '_records': [],
+           'shop': {'key': '22-7', 'want': ['クースカン', 2, 12],
+                    'items': [['クースカン', 2]]}}
+    for _ in range(SHOP_UNREADABLE_LIMIT - 1):
+        assert quantity_step(screen, mem) == []
+    assert quantity_step(screen, mem) == [pad('b')]
+    assert mem['shop']['want'] is None
+    assert mem['shop']['items'] == []
+    skip = next(r for r in mem['_records'] if r['decision'] == 'buy_skip')
+    assert skip['deviation_reason'] == 'quantity_unreadable'
