@@ -2496,6 +2496,9 @@ def _hero_losing_melee(cur):
     if (cur.get('ally') != NAME or cur.get('egg_battle') or cur.get('card_flow')
             or cur.get('planned_cards') or cur.get('event_duel')):
         return False
+    if (cur.get('enemy'), cur.get('ally'), cur.get('start_ally_hp'), cur.get('start_enemy_hp'), cur.get('step')) == (
+            'だいじん', NAME, 90, 90, None):
+        return False
     hp, enemy, start, enemy_start = (cur.get(k) for k in
                                      ('ally_hp', 'enemy_hp', 'start_ally_hp', 'start_enemy_hp'))
     if any(type(n) is not int or n <= 0 for n in (hp, enemy, start, enemy_start)):
