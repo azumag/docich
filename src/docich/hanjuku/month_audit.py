@@ -110,6 +110,10 @@ BOSS_ENTRY_EGG_CLEARED_DECISIONS = frozenset({
     'chapter_scope_cleared'})
 CAMP_ABANDON_MONTHS = 3
 RECALL_KIKAN_COOLDOWN_SECONDS = 900
+# owner 2026-12-06: the same screen stalling again after recovery is a new
+# occurrence, but the same episode re-seen in the sliding records window must
+# not re-file. Per stuck screen, one incident per 30 minutes.
+SEMANTIC_STALL_ISSUE_COOLDOWN_SECONDS = 1800
 BATTLE_MENU_ACTIONS = frozenset({
     'battle_egg_general_attack', 'battle_egg_break_bait',
     'battle_egg_retreat_attempt', 'battle_egg_opening_preempt',
@@ -261,6 +265,8 @@ SIGNAL_LABELS = {
     'battle_menu_no_resource': '卵・切り札・退却・奥の手を実行せず閉じた',
     'sortie_without_cards': '切り札在庫があるのに非携行で出撃',
     'card_inventory_ignored': '切り札在庫を携行していない',
+    'semantic_stall': '同一画面が停滞',
+    'no_input_fallback': '無入力のフォールバック',
     'unknown': '原因未分類',
 }
 SIGNAL_ORDER = tuple(SIGNAL_LABELS)
@@ -3246,6 +3252,162 @@ def _track_recall_kikan(runtime, state, after, records, now, on_sealed=None):
 
 
 
+def _track_semantic_stall(runtime, state, after, records, now, on_sealed=None):
+    """File the observation-only semantic stall as its own incident.
+
+    owner 2026-12-06: `semantic_stall_observed` (orchestrator, #4528) used to
+    be evidence only -- the 2.5 h defence-egg command box and the merchant
+    screen freeze were visible in the decisions log but reached nobody. One
+    incident per stuck screen per cooldown; the episode key is the screen
+    identity (chapter/phase/kind/text), so a recurrence after recovery files
+    again while the sliding records window cannot re-file the same episode.
+    """
+    rows = [row for row in records or ()
+            if isinstance(row, dict) and row.get('decision') == 'semantic_stall_observed']
+    if not rows:
+        return
+    row = rows[-1]
+    mem = after.get('policy') or {}
+    chapter = mem.get('chapter')
+    metric = row.get('observed_metric') if isinstance(row.get('observed_metric'), dict) else {}
+    text = metric.get('text') or ''
+    key = '|'.join(str(part or '') for part in (
+        chapter, row.get('phase'), row.get('screen'), text[:80]))
+    table = state.setdefault('semantic_stall_events', {})
+    if not isinstance(table, dict):
+        table = state['semantic_stall_events'] = {}
+    last = table.get(key)
+    if isinstance(last, dict) and float(now) - float(last.get('at') or 0) < SEMANTIC_STALL_ISSUE_COOLDOWN_SECONDS:
+        last['count'] = int(last.get('count') or 1) + 1
+        last['last_at'] = float(now)
+        return
+    incident = _build_semantic_stall_incident(runtime, state, after, row, now)
+    _append_incident(runtime, incident, on_sealed)
+    table[key] = {'at': float(now), 'kind': 'semantic_stall', 'count': 1}
+    if len(table) > 30:
+        for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
+            table.pop(stale, None)
+
+
+def _track_no_input_fallback(runtime, state, after, records, now, on_sealed=None):
+    """File the generic no-input fallback reaching its frozen-screen bound.
+
+    owner 2026-12-06: the fallback is the last resort below every owner and
+    hold escape -- if it fires, some owner held the screen without input for
+    the whole bound. Episode key is chapter/phase/screen plus the frozen frame
+    digest prefix, so a genuinely different frozen screen is a new episode.
+    """
+    rows = [row for row in records or ()
+            if isinstance(row, dict) and row.get('decision') == 'no_input_fallback']
+    if not rows:
+        return
+    row = rows[-1]
+    mem = after.get('policy') or {}
+    chapter = mem.get('chapter')
+    metric = row.get('observed_metric') if isinstance(row.get('observed_metric'), dict) else {}
+    digest = str(metric.get('frame_sha256') or '')[:12]
+    key = '|'.join(str(part or '') for part in (
+        chapter, row.get('phase'), row.get('screen'), digest))
+    table = state.setdefault('no_input_fallback_events', {})
+    if not isinstance(table, dict):
+        table = state['no_input_fallback_events'] = {}
+    last = table.get(key)
+    if isinstance(last, dict) and float(now) - float(last.get('at') or 0) < SEMANTIC_STALL_ISSUE_COOLDOWN_SECONDS:
+        last['count'] = int(last.get('count') or 1) + 1
+        last['last_at'] = float(now)
+        return
+    incident = _build_semantic_stall_incident(runtime, state, after, row, now,
+                                              kind='no_input_fallback')
+    _append_incident(runtime, incident, on_sealed)
+    table[key] = {'at': float(now), 'kind': 'no_input_fallback', 'count': 1}
+    if len(table) > 30:
+        for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
+            table.pop(stale, None)
+
+
+def _build_semantic_stall_incident(runtime, state, after, row, now,
+                                   kind='semantic_stall'):
+    mem = after.get('policy') or {}
+    context = _context(after)
+    rows = _read_decisions(runtime, max(0.0, float(now) - 120), now,
+                           state.get('identity'))
+    counts = _decision_counts(rows)
+    metric = row.get('observed_metric') if isinstance(row.get('observed_metric'), dict) else {}
+    observed = state.get('observed') if isinstance(state.get('observed'), dict) else None
+    if observed is not None:
+        month = _month_summary(observed, now)
+    else:
+        month = {'chapter': mem.get('chapter'), 'month': mem.get('month'),
+                 'first_at': now, 'last_at': now, 'closed_at': now,
+                 'duration_s': 0.0, 'first_tick': mem.get('tick'),
+                 'last_tick': mem.get('tick'), 'duration_ticks': None,
+                 'observations': 0, 'max_gap_s': 0.0, 'started_clean': True}
+    identity = state.get('identity') or {}
+    if kind == 'no_input_fallback':
+        event = {
+            'screen': _bounded_text(row.get('screen'), 32),
+            'phase': _bounded_text(row.get('phase'), 32),
+            'frozen_observations': metric.get('frozen_observations'),
+        }
+        reasons = ['同一画面で入力0件の観測が上限を超え、既定入力のフォールバックに到達した']
+    else:
+        event = {
+            'screen': _bounded_text(row.get('screen'), 32),
+            'phase': _bounded_text(row.get('phase'), 32),
+            'text': _bounded_text(metric.get('text'), 120),
+            'observations': metric.get('observations'),
+            'limit': metric.get('limit'),
+        }
+        reasons = ['同一の画面種別・文言・メニュー行が上限まで連続観測された']
+    record = {
+        'schema': SCHEMA,
+        'event': kind,
+        'kind': kind,
+        'confidence': 'high',
+        'confidence_reasons': reasons,
+        'chapter': mem.get('chapter'),
+        'month': mem.get('month'),
+        'month_summary': month,
+        kind: event,
+        'sorties': {
+            'confirmed': None,
+            'departures': None,
+            'order_start': counts.get('order_start', 0),
+            'order_launched': counts.get('order_launched', 0),
+        },
+        'plan': copy.deepcopy((context or {}).get('plan') or {}),
+        'world': copy.deepcopy((context or {}).get('world') or {}),
+        'flow': copy.deepcopy((context or {}).get('flow') or {}),
+        'stats': copy.deepcopy((context or {}).get('stats') or {}),
+        'battles': {},
+        'signals': [kind],
+        'decisions': {
+            'total': len(rows),
+            'counts': counts,
+            'coverage': None,
+            'before': _decision_rows(rows, 30),
+            'after': None,
+        },
+        'evidence': {
+            'runtime_dir': str(Path(runtime).name),
+            'decisions': 'hanjuku_decisions.jsonl',
+            'events': 'hanjuku_events.jsonl',
+            'frames': 'hanjuku_frames/',
+            'bot_version': after.get('bot_version'),
+            'identity': identity,
+        },
+        'context_missing': context is None,
+        'created_at': float(now),
+    }
+    raw = (f"{identity.get('runtime_id')}|{identity.get('generation')}|{kind}|"
+           f"{event.get('phase')}|{event.get('screen')}|{event.get('text') or ''}|{int(float(now))}")
+    record['incident_id'] = hashlib.sha256(raw.encode('utf-8')).hexdigest()[:20]
+    record['signature'] = kind
+    record['fingerprint'] = _fingerprint(mem.get('chapter'), kind, [kind])
+    record['auto_file'] = True
+    return _shrink(record)
+
+
 def _battle_menu_key(after):
     mem = after.get('policy') if isinstance(after, dict) else None
     mem = mem if isinstance(mem, dict) else {}
@@ -5690,6 +5852,10 @@ def observe(runtime, before, after, records=None, *, now=None, on_sealed=None, a
             runtime, state, after, records, now, on_sealed)),
         ('_track_recall_kikan', lambda: _track_recall_kikan(
             runtime, state, after, records, now, on_sealed)),
+        ('_track_semantic_stall', lambda: _track_semantic_stall(
+            runtime, state, after, records, now, on_sealed)),
+        ('_track_no_input_fallback', lambda: _track_no_input_fallback(
+            runtime, state, after, records, now, on_sealed)),
         ('_track_battle_menu', lambda: _track_battle_menu(
             runtime, state, before, after, records, now, on_sealed)),
         ('_track_sortie_cards', lambda: _track_sortie_cards(
@@ -6350,6 +6516,25 @@ def render(record):
         body.append(f"- 出撃: 確定 {sorties.get('confirmed')} / 発射 {sorties.get('departures')} / order_start {sorties.get('order_start')} / order_launched {sorties.get('order_launched')}")
     body.append('')
     fault = record.get('fault') or {}
+    if kind == 'no_input_fallback':
+        fallback_event = record.get('no_input_fallback') or {}
+        body += [
+            '### 無入力のフォールバック',
+            '',
+            f"- 画面: {BT}{fallback_event.get('screen')}{BT} / phase: {BT}{fallback_event.get('phase')}{BT}",
+            f"- 無入力の連続観測: {fallback_event.get('frozen_observations')}回",
+            '',
+        ]
+    if kind == 'semantic_stall':
+        stall_event = record.get('semantic_stall') or {}
+        body += [
+            '### 同一画面の停滞',
+            '',
+            f"- 画面: {BT}{stall_event.get('screen')}{BT} / phase: {BT}{stall_event.get('phase')}{BT}",
+            f"- 連続観測: {stall_event.get('observations')}回（上限 {stall_event.get('limit')}）",
+            f"- 文面: {_md(stall_event.get('text'))}",
+            '',
+        ]
     if kind in ('brain_error', 'y_jump_stall', 'progress_stall', 'merchant_cards_unbought'):
         body += [
             ('### brain例外' if kind == 'brain_error'
@@ -6889,6 +7074,18 @@ def _issue_title(record):
         stay = record.get('camp_stay') or {}
         return (f"[半熟英雄] 野営放置: ch{record.get('chapter')} "
                 f"{stay.get('general') or '将軍不明'} ({stay.get('months')}ヶ月)")[:100]
+    if kind == 'no_input_fallback':
+        stall = record.get('no_input_fallback') or {}
+        where = stall.get('screen') or '不明'
+        phase = stall.get('phase') or '不明'
+        return (f"[半熟英雄] 無入力停滞がフォールバックに到達: ch{record.get('chapter')} "
+                f"{phase}/{where}")[:100]
+    if kind == 'semantic_stall':
+        stall = record.get('semantic_stall') or {}
+        where = stall.get('screen') or '不明'
+        phase = stall.get('phase') or '不明'
+        return (f"[半熟英雄] 同一画面が停滞: ch{record.get('chapter')} "
+                f"{phase}/{where}")[:100]
     if kind == 'blind_a_streak':
         battle = record.get('battle_event') or {}
         return (f"[半熟英雄] 読めない画面でAを連打: ch{record.get('chapter')} "
