@@ -40,7 +40,6 @@ WORKERS = (
     ("show_status_overlay_watch", False, "overlay", None, "pid"),
     ("soren_overlay_watch", False, "overlay", None, "pid"),
     ("obs_capture_watchdog", False, "stream", None, "pid"),
-    ("direct_stream", False, "stream", None, "pid"),
     ("stream_noon_audit", False, "stream", None, "pid"),
     ("youtube_broadcast_guard", False, "stream", None, "pid"),
 )
