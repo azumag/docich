@@ -3933,11 +3933,16 @@ def _collect_workers(soren, now):
     stale_pid_files = []
     unregistered = []
     pause_ownership = {key: 0 for key in PAUSE_OWNERS}
+    paused_categories = {}
+    stale_categories = {}
     unregistered_health = {key: 0 for key in UNREGISTERED_HEALTH}
     unregistered_flags = {"alive": 0, "stale": 0, "paused": 0}
     details = {}
     seen_pids = {}
-    for name, is_required, _category, pid_rel, _kind in WORKERS:
+    for name, is_required, category, pid_rel, _kind in WORKERS:
+        paused_categories[category] = 0
+        stale_categories[category] = 0
+    for name, is_required, category, pid_rel, _kind in WORKERS:
         rel = pid_rel or default_pid_relpath(name)
         pid, stale = _parse_pid_file(soren / rel)
         is_paused = (state_dir / f"{name}.paused").is_file()
@@ -3950,9 +3955,11 @@ def _collect_workers(soren, now):
             zombies.append(name)
         if stale:
             stale_pid_files.append(name)
+            stale_categories[category] += 1
         if is_paused:
             paused.append(name)
             pause_ownership[pause_owner] += 1
+            paused_categories[category] += 1
         elif not alive:
             stopped.append(name)
         if alive:
@@ -4027,6 +4034,8 @@ def _collect_workers(soren, now):
         "stopped": sorted(stopped),
         "paused": sorted(paused),
         "pause_ownership": pause_ownership,
+        "paused_categories": paused_categories,
+        "stale_categories": stale_categories,
         "duplicates": sorted(duplicates),
         "zombies": sorted(zombies),
         "stale_pid_files": sorted(stale_pid_files),
@@ -4278,6 +4287,7 @@ def _collect_ai(soren, now):
     attempts = successes = failures = rate_limits = winners = 0
     all_failed = queue_giveups = gate_giveups = 0
     all_failed_components = {component: 0 for component in AI_COMPONENTS}
+    queue_giveup_components = {component: 0 for component in AI_COMPONENTS}
     budget_exhausted = 0
     budget_exhausted_components = {component: 0 for component in AI_COMPONENTS}
     budget_exhausted_detail_sampled = 0
@@ -4406,6 +4416,7 @@ def _collect_ai(soren, now):
             all_failed_components[_ai_component_bucket(label)] += 1
         elif kind == "queue_giveup":
             queue_giveups += 1
+            queue_giveup_components[_ai_component_bucket(label)] += 1
         elif kind == "gate_giveup":
             gate_giveups += 1
         else:
@@ -4451,6 +4462,7 @@ def _collect_ai(soren, now):
         "all_failed_components": all_failed_components,
         "recent_events_omitted": False,
         "queue_giveups": queue_giveups,
+        "queue_giveup_components": queue_giveup_components,
         "gate_giveups": gate_giveups,
         "budget_exhausted": budget_exhausted,
         "budget_exhausted_components": budget_exhausted_components,
