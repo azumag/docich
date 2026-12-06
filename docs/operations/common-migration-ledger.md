@@ -81,7 +81,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 6b | docich | 運用ツールの owner 認識対応（`DOCICH_SHARED_OVERLAY_OWNER` 解決ヘルパー、reload / memory guard / twica enable / diagnostics / memory alert）と `bin/docich-shared-overlay-install` + `shared_overlay_install.py`（`--status` 読取専用・`--install` は unit 配置と daemon-reload のみ、enable/start 系は一切実行しない） | 6 | なし（既定 `soren` で挙動不変） |
 | 7 | soviet_now | overlay service の所有者を docich へ切り替え | 6 | **実測済み**（2026-12-05 01:13 JST。`systemctl` 切替 2.749 秒、healthz down→全 ready 5.935 秒、X root 実フレーム欠け約 4.6〜5.2 秒。ロールバック不要） |
 | 8 | soviet_now | 旧 overlay 実装を削除 | 7 + 実測 | なし |
-| 9 | docich | queue / lock / fence / dedupe の契約と共通ライブラリを移設 | — | なし |
+| 9 | docich | queue / lock / fence / dedupe の契約と共通ライブラリを移設 | — | なし → **コード移設済み**（PR 10 委譲待ち） |
 | 10 | soviet_now | queue / fence を docich 委譲 | 9 | 0 秒（次呼出から） |
 | 11 | docich | TTS / say consumer と audio worker を移設 | 9,10 | 切替時に 2〜5 秒の無音 |
 | 12 | soviet_now | audio worker を切り替え、旧実装を削除 | 11 | 同上 |
@@ -89,7 +89,7 @@ soviet_now に残すのは、ソ連ゲームの盤面・ルール・戦略・ゲ
 | 14 | soviet_now | ラジオを切り替え、旧実装を削除 | 13 | 同上 |
 | 15 | docich | コメントを移設 | 11 | 返信が数秒遅れる |
 | 16 | soviet_now | コメントを切り替え、旧実装を削除 | 15 | 同上 |
-| 17 | docich | BGM を移設 | — | 数秒無音 |
+| 17 | docich | BGM を移設 | — | なし（配置準備のみ）→ **コード・unit・配置CLI追加済み**（PR 18 切替待ち） |
 | 18 | soviet_now | BGM を切り替え、旧実装を削除 | 17 | 同上 |
 | 19 | docich | status / event overlay の renderer を移設 | 3 | なし → **コード実装済み**（`broadcast_dashboard_cards.py` / `broadcast_event_overlay.py`）。本番実測待ち |
 | 20 | 両方 | 第5段階: 残骸削除、`soren-runtime` の worker 縮小、ADR 更新、pin | all | なし |

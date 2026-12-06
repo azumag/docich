@@ -13,8 +13,9 @@ WORKFLOW = ROOT / ".github" / "workflows" / "vm-operations.yml"
 class RestartSorenBgmTest(unittest.TestCase):
     def test_script_is_fixed_scope_and_fail_closed(self):
         text = SCRIPT.read_text(encoding="utf-8")
-        self.assertIn('unit="soren-bgm.service"', text)
-        self.assertIn('expected_exec="/home/ubuntu/soren/bgm_worker.sh"', text)
+        self.assertIn('python3 -m docich.bgm_owner', text)
+        self.assertIn('soren-bgm.service) expected_exec="/home/ubuntu/soren/bgm_worker.sh"', text)
+        self.assertIn('docich-bgm.service) expected_exec="/home/ubuntu/docich/bin/docich-bgm-run"', text)
         self.assertIn('sudo -n systemctl restart "$unit"', text)
         self.assertIn('tagged > 1', text)
         self.assertNotIn("pkill", text)
