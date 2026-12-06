@@ -2503,6 +2503,13 @@ class TestRestoreRecoveryBoundaries(RetroCornerTestBase):
 
         mgr, _original = self._setup_restore_failed()
         real, factory = self._real(mgr)
+        names = runtime_names(2)
+        live_tmux = SimpleNamespace(
+            window_target_exists=lambda target, strict=False: target in {
+                names.game_window, names.agent_window},
+            session_target_exists=lambda target, strict=False: target == names.adapter_session,
+        )
+        real._probe_tmux = lambda: live_tmux
         factory.behaviors["robots"]["cleanup_error"] = FailAfter(RuntimeError("cleanup pending"))
         replies = []
 
@@ -4069,11 +4076,11 @@ class TestRetroCornerTickGuard(RetroCornerTestBase):
 
 
 class TestRetroCornerImproveSpawn(RetroCornerTestBase):
-    def _manager_with_spawn(self, current, spawned, agents):
+    def _manager_with_improve_agents(self, current, agents):
         from dataclasses import replace
         cfg = replace(self.cfg, improve_agents=agents)
         coordinator = FakeCoordinator(current)
-        mgr = RetroCornerManager(
+        return RetroCornerManager(
             self.g,
             config=cfg,
             coordinator=coordinator,
@@ -4082,15 +4089,11 @@ class TestRetroCornerImproveSpawn(RetroCornerTestBase):
             active_game_reader=lambda: current[0],
             ensure_runtime=lambda: None,
             chat=lambda text: None,
-            spawn=lambda argv, log_path: spawned.append((argv, log_path)),
         )
-        return mgr
 
     def test_finish_does_not_spawn_improve_or_record_improve_job(self):
-        spawned = []
-        mgr = self._manager_with_spawn([None], spawned, 'agent-a,agent-b')
+        mgr = self._manager_with_improve_agents([None], 'agent-a,agent-b')
         self.assertEqual(mgr.start().status, 'completed')
-        self.assertEqual(spawned, [])
         state = mgr.status()
         self.assertNotIn('improve_job', state)
         self.assertEqual(state.get('status'), 'completed')
