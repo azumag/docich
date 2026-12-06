@@ -100,8 +100,8 @@ def test_monthly_plan_opens_merchant_without_a_chart_card_order():
 
 def test_actual_cart_stock_replaces_unavailable_provisional_candidates(ready):
     b.plan_bargains(ready, ready['shop'], listing().header)
-    # The priority order starts with エンジェリン (owner 2026-11-25).
-    assert ready['shop']['items'][0][0] == 'エンジェリン'
+    # The priority order starts with ファバード (owner 2026-11-25).
+    assert ready['shop']['items'][0][0] == 'ファバード'
     # This vendor has only ミックミー: do not walk away just because the
     # first two provisional candidates consumed the preliminary budget.
     assert p.shop_step(listing(rows=(('ミックミー', 40),)), ready) == [p.pad('a')]
@@ -216,10 +216,18 @@ def test_gold_and_copy_caps_also_apply_to_deeply_discounted_stock(ready):
     assert sum(prices[n] * q for n, q in ready['shop']['items']) <= b.BARGAIN_MONTHLY_GOLD
 
 
-@pytest.mark.parametrize('rows', [(('ノリウツール', 19),), (('イッテツーン', 1),)])
-def test_expensive_or_weak_only_stock_is_not_an_optional_purchase(ready, rows):
+def test_overpriced_only_stock_is_not_an_optional_purchase(ready):
+    rows = (('ノリウツール', 19),)
     assert p.shop_step(listing(999, rows), ready) == [p.pad('b')]
     assert not ready['shop'].get('bought') and ready['shop']['items'] == []
+
+
+def test_weak_priority_card_is_now_an_optional_purchase(ready):
+    # 2026-12-06 owner rule: イッテツーン is one of the 16 purchase-priority
+    # kinds even though it remains outside the strong-card combat roles.
+    rows = (('イッテツーン', 1),)
+    assert p.shop_step(listing(999, rows), ready) == [p.pad('a')]
+    assert ready['shop']['want'] == ['イッテツーン', 1, 1]
 
 
 def test_exact_quote_rechecks_cash_and_does_not_repeat_after_hotload(ready):
@@ -600,3 +608,61 @@ def test_an_adopted_adjusted_chart_reserves_cards_and_soldiers():
     # An unpriced kind cannot be reserved safely: keep the old stop.
     mem['plan']['chart_plan']['purchases']['cards'] = [['場外札', 1]]
     assert _charted_purchase_reserve(mem, {'year': 1, 'month': 4, 'gold': 9999}) is None
+
+
+def test_all_sixteen_priority_kinds_are_bargain_targets_in_priority_order():
+    assert set(b.BARGAIN_TARGETS) == set(b.CARD_PURCHASE_PRIORITY)
+    assert b.BARGAIN_ORDER == b.CARD_PURCHASE_PRIORITY
+
+
+def test_nonrich_merchant_buys_a_newly_unified_priority_card(ready):
+    rows = (('ファバード', 40),)
+    b.plan_bargains(ready, ready['shop'], listing(300, rows).header, listed=dict(rows))
+    assert dict(ready['shop']['items']) == {'ファバード': 1}
+
+
+def test_cheap_listing_detects_the_newly_unified_priority_cards():
+    assert 'ファバード' in b.cheap_listing({'ファバード': 24})
+    assert 'ハリケーン' in b.cheap_listing({'ハリケーン': 22})
+    assert 'ビッグウェイブ' in b.cheap_listing({'ビッグウェイブ': 52})
+    assert b.cheap_listing({'ファバード': 25}) == []
+
+
+def _cheap_rows(price=24):
+    return {name: max(1, min(price, int(b.KNOWN_PRICES[name] * b.CHEAP_VENDOR_RATIO)))
+            for name in b.CARD_PURCHASE_PRIORITY}
+
+
+def _cheap_plan(ready, gold, price=24):
+    month_pass_spent(ready)
+    rows = _cheap_rows(price)
+    header = listing(gold).header
+    b.plan_bargains(ready, ready['shop'], header, listed=rows)
+    return rows, dict(ready['shop']['items'])
+
+
+def test_cheap_vendor_below_1000_keeps_the_normal_200g_8_copy_caps(ready):
+    rows, planned = _cheap_plan(ready, 999)
+    assert sum(rows[n] * q for n, q in planned.items()) <= b.BARGAIN_MONTHLY_GOLD
+    assert sum(planned.values()) <= b.BARGAIN_MONTHLY_COPIES
+
+
+def test_cheap_vendor_from_1000_to_4999_is_capped_at_500g_not_unlimited(ready):
+    rows, planned = _cheap_plan(ready, 3000)
+    total = sum(rows[n] * q for n, q in planned.items())
+    assert b.BARGAIN_MONTHLY_GOLD < total <= 500
+    name, qty = ready['shop']['items'][0]
+    spendable = b.merchant_card_spendable(ready, ready['shop'], listing(3000).header,
+                                          name, rows[name])
+    assert qty * rows[name] <= spendable < (qty + 1) * rows[name]
+
+
+def test_cheap_vendor_from_5000_is_unlimited_by_funds_and_holding_room(ready):
+    rows, planned = _cheap_plan(ready, 5000)
+    total = sum(rows[n] * q for n, q in planned.items())
+    assert total > 500
+    assert planned['ファバード'] == b.HOLD_CAP
+    name, qty = ready['shop']['items'][0]
+    assert name == 'ファバード' and qty == b.HOLD_CAP
+    assert b.merchant_card_spendable(ready, ready['shop'], listing(5000).header,
+                                    name, rows[name]) == qty * rows[name]
