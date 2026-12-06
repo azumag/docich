@@ -168,6 +168,10 @@ def order_allowed(mem, order, source):
         if order.get('roster_probe') is True:
             return True
         if chart.is_boss_castle(target):
+            # 第4話は従来どおり home fallback を残し、deploy gate では塞がない。
+            # 第2話（および第1話）だけ採用済み注文でも blocked source を拒否する。
+            if mem.get('chapter') == 4:
+                return True
             return allowed(mem, source, target)
         if mem.get('chapter') == 1:
             if order.get('purpose') == 'move':
