@@ -328,6 +328,43 @@ def _hero_moved(mem, wave) -> bool:
         sortie['tick'] >= wave['tick'] and sortie.get('general') == NAME for _, sortie, _, _ in _march(mem))
 
 
+def _move_supply_count(mem, source) -> int:
+    """Measured non-hero bodies still available for moves out of ``source``.
+
+    A castle roster is not rewritten the instant a sortie is launched. Count
+    the measured list, then remove only the movers this wave already took who
+    are still visible in that list; once a fresher roster drops the name it is
+    not subtracted twice.
+    """
+    names = _front_names(mem, source)
+    if not isinstance(names, list):
+        return 0
+    remaining = [general for general in names if general != NAME]
+    departed = {'launched_unconfirmed', 'en_route', 'arrived', 'overdue',
+                'arrived_house', 'redirected_house'}
+    for _, sortie, src, _ in _march(mem):
+        if (src != source or sortie.get('purpose') != 'move'
+                or sortie.get('general') == NAME or sortie.get('status') not in departed):
+            continue
+        general = sortie.get('general')
+        if general in remaining:
+            remaining.remove(general)
+    return len(remaining)
+
+
+def _latest_move_source(mem):
+    """The source castle of the newest non-hero move sortie, when known."""
+    latest = None
+    latest_tick = -1
+    for _, sortie, src, _ in _march(mem):
+        if sortie.get('purpose') != 'move' or sortie.get('general') == NAME:
+            continue
+        tick = sortie.get('tick')
+        if type(tick) is int and tick >= latest_tick:
+            latest, latest_tick = src, tick
+    return latest
+
+
 def orders(mem) -> list[dict]:
     if not mechanical(mem):
         return []
@@ -579,7 +616,32 @@ def orders(mem) -> list[dict]:
     if hero_order is not None:
         hero.append((2, hero_order))
     attacks.sort(key=lambda item: item[0])
-    moves.sort(key=lambda item: item[0])      # nearest the front first
+    sticky = _latest_move_source(mem)
+    supplies = {order['source']: _move_supply_count(mem, order['source'])
+                for _, order in moves}
+    sticky_valid = (sticky in supplies and supplies.get(sticky, 0) > 0)
+
+    def move_order_key(item):
+        distance, order = item
+        source = order['source']
+        supply = supplies.get(source, 0)
+        # Keep draining the castle the last move just left: the picker is
+        # already there, so a remaining surplus can leave in short succession
+        # instead of paying a castle-to-camera round trip after every body.
+        # The stickiness is bounded by that measured surplus. Without it, keep
+        # the castle immediately behind the front responsive first; among the
+        # farther rear castles prefer a concentration with several bodies over
+        # single-body scatter, then fall back to front proximity.
+        sticky_rank = 0 if sticky_valid and source == sticky else 1
+        if distance == 3 and supply > 0:
+            group, concentration = 0, 0
+        elif supply >= 2:
+            group, concentration = 1, -supply
+        else:
+            group, concentration = 2, 0
+        return sticky_rank, group, concentration, distance, source
+
+    moves.sort(key=move_order_key)
     # The hero's post move outranks the staging moves: a hero left in the
     # front castle is where a recruit arrives under the enemy, and the owner
     # 2026-11-15 saw him stay there while the wave kept re-issuing moves

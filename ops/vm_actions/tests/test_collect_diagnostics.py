@@ -1780,7 +1780,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
     from docich.hanjuku.version import BOT_VERSION
 
     module = load_collector()
-    versions = (BOT_VERSION, "hanjuku-chart-v1762-speedrun-unknown-hold-single-a",
+    versions = (BOT_VERSION, "hanjuku-chart-v1765-speedrun-corridor-move-batch",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
                 "hanjuku-chart-v130-summer-cursor-evidence",
