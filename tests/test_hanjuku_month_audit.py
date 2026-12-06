@@ -3975,3 +3975,43 @@ def test_other_decisions_do_not_file_semantic_stall(runtime_dir):
     audit.observe(runtime_dir, audit.capture(value), value, [_kikan_record()], now=1000)
     assert not any(row.get('kind') == 'semantic_stall'
                    for row in audit.load_incidents(runtime_dir))
+
+
+def _no_input_fallback_record(phase='field', screen='world_map', digest='ab12'):
+    return {'decision': 'no_input_fallback', 'screen': screen, 'phase': phase,
+            'observed_metric': {'frozen_observations': 101, 'frame_sha256': digest + 'cd34'},
+            'reason': '同一画面で入力0件の観測が上限を超えたため、フェーズ別の既定入力で保留を解消する',
+            'at': 1000}
+
+
+def test_no_input_fallback_is_recorded_and_titled(runtime_dir):
+    value = state(1, '1-1', 0)
+    audit.observe(runtime_dir, audit.capture(value), value, [_no_input_fallback_record()],
+                  now=1000)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    record = records[0]
+    assert record['kind'] == 'no_input_fallback'
+    assert record['auto_file'] is True
+    assert record['no_input_fallback']['screen'] == 'world_map'
+    title = audit._issue_title(record)
+    assert '無入力停滞' in title
+    assert 'ch1' in title
+    assert '### 無入力のフォールバック' in audit.render(record)
+
+
+def test_no_input_fallback_is_reported_once_per_episode(runtime_dir):
+    value = state(1, '1-1', 0)
+    record = _no_input_fallback_record()
+    audit.observe(runtime_dir, audit.capture(value), value, [record], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [record], now=1100)
+    assert len(audit.load_incidents(runtime_dir)) == 1
+
+
+def test_no_input_fallback_different_frame_is_a_new_episode(runtime_dir):
+    value = state(1, '1-1', 0)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_no_input_fallback_record(digest='aa00')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_no_input_fallback_record(digest='bb11')], now=1100)
+    assert len(audit.load_incidents(runtime_dir)) == 2
