@@ -504,6 +504,19 @@ def test_t22_white_row_clears_the_unavailable_latch():
     assert mem['battle']['egg_menu_unavailable_seen'] is False
 
 
+def test_t22b_later_unavailable_row_clears_the_white_latch(runtime_dir):
+    # #6271 の再現形: 卵選択後に召喚戦中の白行を再測しても、終盤の通常メニューが
+    # 卵行の使用不可を証明したら、古い白行で敗北を起票しない。
+    mem = memory(egg_white_seen=True, egg_selected=1, egg_battle=True,
+                 egg_summon_seen=True)
+    mem['egg_uses'] = {'キッシュ': 3}
+    BM.battle_menu_step(_normal_menu_screen(['きりふだ', 'たいきゃく']), mem)
+    assert mem['battle']['egg_menu_unavailable_seen'] is True
+    assert mem['battle']['egg_white_seen'] is False
+    incidents = run_battle(runtime_dir, mem)
+    assert incidents == []
+
+
 def test_t23_hidden_grey_command_rows_measure_unavailable():
     mem = memory(egg_white_seen=False, egg_selected=0, egg_battle=False)
     screen = _normal_menu_screen([], hidden_battle_commands=True)
