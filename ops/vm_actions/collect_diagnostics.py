@@ -8598,6 +8598,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1762-speedrun-unknown-hold-single-a",
             "hanjuku-chart-v1767-camp-recall-yroute-cursor",
             "hanjuku-chart-v1767-speedrun-camp-recall-yroute-cursor",
+            "hanjuku-chart-v1774-ch2-guron-boss-block",
+            "hanjuku-chart-v1774-speedrun-ch2-guron-boss-block",
             "hanjuku-chart-v1763-confirmed-month-sub-yield",
             "hanjuku-chart-v1763-speedrun-confirmed-month-sub-yield",
             "hanjuku-chart-v1706-soldier-receipt-settle",

@@ -45,6 +45,8 @@ CHAPTER1_BOSS_BLOCKED_SOURCES = frozenset({'アルマムーン', 'ナキュー�
 # 必ず他の城を経由する。
 BOSS_BLOCKED_SOURCES = {
     1: CHAPTER1_BOSS_BLOCKED_SOURCES,
+    # 第2話でグロンからボス城へ直接行けない。
+    2: frozenset({'グロン'}),
     4: frozenset({'アルマムーン'}),
 }
 
@@ -86,19 +88,14 @@ def allowed(mem, source, target):
         return (source, target) not in CHAPTER8_BLOCKED_LEGS
     if chapter == 9:
         return (chart.is_boss_castle(target) or (source, target) in legs(9))
-    if chapter == 1:
+    if chapter in BOSS_BLOCKED_SOURCES:
         # owner 2026-11-27: 第1話で「間に城があるため直接行けない」leg だけを塞ぐ。
-        # 全 leg を実測表に絞ると既存の偵察・補充の計画と衝突するため、
-        # まずは実際に問題になった組を明示的に拒否する。
-        if (source, target) in CHAPTER1_BLOCKED_LEGS:
+        # owner 2026-12-06: ボス城への到達不可は章ごとの BOSS_BLOCKED_SOURCES で
+        # 一元判定し、第2話グロン・第4話アルマムーンも同じ gate を通す。
+        if chapter == 1 and (source, target) in CHAPTER1_BLOCKED_LEGS:
             return False
         if chart.is_boss_castle(target):
-            return source not in CHAPTER1_BOSS_BLOCKED_SOURCES
-        return True
-    if chapter == 4:
-        # owner 2026-11-28: 第4話のボス（四季王城 x4）はアルマムーンから直接行けない。
-        if chart.is_boss_castle(target):
-            return source not in BOSS_BLOCKED_SOURCES[4]
+            return source not in BOSS_BLOCKED_SOURCES[chapter]
         return True
     return (chapter != 3 or chart.is_boss_castle(target)
             or (source, target) in legs(3)
@@ -165,14 +162,17 @@ def order_allowed(mem, order, source):
         if order.get('purpose') == 'move':
             return transfer_allowed(mem, source, target) or allowed(mem, source, target)
         return allowed(mem, source, target)
-    if mem.get('chapter') == 1:
-        # owner 2026-12-06: 第1話も直接行軍の可否を注文へ反映する。
-        # roster probe は一覧を開くだけで行軍しないため常に許す。
+    if mem.get('chapter') in BOSS_BLOCKED_SOURCES:
+        # roster probe は一覧を開くだけで行軍しないため常に許す。ボス城への
+        # 注文だけ章ごとの blocked source を適用し、他城への移動・攻撃は変えない。
         if order.get('roster_probe') is True:
             return True
-        if order.get('purpose') == 'move':
-            return transfer_allowed(mem, source, target)
-        return allowed(mem, source, target)
+        if chart.is_boss_castle(target):
+            return allowed(mem, source, target)
+        if mem.get('chapter') == 1:
+            if order.get('purpose') == 'move':
+                return transfer_allowed(mem, source, target)
+            return allowed(mem, source, target)
     if not is_road(mem.get('chapter')):
         return True
     if source not in owned:
