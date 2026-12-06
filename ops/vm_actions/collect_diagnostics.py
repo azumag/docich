@@ -8590,6 +8590,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1749-speedrun-nonboss-boss-only-cards",
             "hanjuku-chart-v1753-stale-garrison-probe",
             "hanjuku-chart-v1753-speedrun-stale-garrison-probe",
+            "hanjuku-chart-v1760-mechanical-boss-order-reuse",
+            "hanjuku-chart-v1760-speedrun-mechanical-boss-order-reuse",
             "hanjuku-chart-v1757-okunote-melee-conserve",
             "hanjuku-chart-v1757-speedrun-okunote-melee-conserve",
             "hanjuku-chart-v1706-soldier-receipt-settle",
