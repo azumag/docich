@@ -1234,8 +1234,8 @@ def _rewrite_import(
 # mismatch is an error, so a change in the original is noticed, not skipped.
 SOURCE_PATCHES: dict[str, tuple[tuple[str, str, int], ...]] = {
     'src/docich/hanjuku/version.py': (
-        ("BOT_VERSION = 'hanjuku-chart-v1742-roster-launch-miss-clear'",
-         "BOT_VERSION = 'hanjuku-chart-v1742-speedrun-roster-launch-miss-clear'", 1),
+        ("BOT_VERSION = 'hanjuku-chart-v1743-trade-guard-yesno-consume'",
+         "BOT_VERSION = 'hanjuku-chart-v1743-speedrun-trade-guard-yesno-consume'", 1),
     ),
     # Speedrun-only gameplay patch: the frozen original corner keeps its card
     # timing, while the copy treats a dying confirmed-egg holder as an urgent
@@ -1389,7 +1389,7 @@ SOURCE_PATCH_GUARDS = {
 #: the checkout that owns this tool must never ship a copy without it.
 REQUIRED_SOURCE_PATCH_MARKERS = {
     'src/docich/hanjuku_speedrun/hanjuku/flows/battle_menus.py': 'battle_card_missing_egg_rescue',
-    'src/docich/hanjuku_speedrun/hanjuku/version.py': 'hanjuku-chart-v1742-speedrun-roster-launch-miss-clear',
+    'src/docich/hanjuku_speedrun/hanjuku/version.py': 'hanjuku-chart-v1743-speedrun-trade-guard-yesno-consume',
     'src/docich/hanjuku_speedrun/hanjuku/judgment/battle.py': '_critical_survival_needed(cur) or _dying_with_egg(mem, cur)',
     'src/docich/hanjuku_speedrun/hanjuku_run.py': 'before_rotate',
     'src/docich/hanjuku_speedrun/hanjuku_resume.py': '_runtime_game(runtime) not in',
