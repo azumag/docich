@@ -9,7 +9,7 @@ from ..decision_log import _record
 from ..os_layer.commands import fort_list_batch, menu_to, pad
 from ..os_layer.navigation import (Y_JUMP_LIMIT, Y_JUMP_TOTAL_LIMIT,
                                    _drop_stale_y_jump, _ensure_recall_y_goal_failure,
-                                   _start_y_jump, y_jump_unreachable)
+                                   _start_y_jump, _y_jump_step, y_jump_unreachable)
 from ..os_layer.readers import (_canonical_general, _current, _cursor, _options,
                                 fort_list_open, is_camp_menu, is_fort_menu)
 from ..os_layer.world import NAME, _owned
@@ -598,7 +598,7 @@ def _recall_move_mode_lost(mem, state, screen):
     _reset_boss_jump(mem)                # drop the stale RECALL jump receipt/count
     (mem.get('y_jumped_res') or {}).pop('RECALL', None)
     stage = state.get('stage')
-    _flow(mem).pop('recall', None)
+    _pop_owner_recall_state(mem, state)
     mem['uncertain'] = True
     # docich#6022: the move mode died before the dispatch A was ever sent, so
     # this is an interruption like a battle cover — not the recall's own
@@ -1011,6 +1011,11 @@ def _plan_cliff_escape(mem, state, frame):
             reason='野営が崖に接しているため、城へ向かう前に崖と垂直方向の開けた隣接地点へ移動させる')
 
 
+def _pop_owner_recall_state(mem, state):
+    from .camp_recheck import _pop_owner_state
+    _pop_owner_state(mem, state)
+
+
 def _visible_move_abort(mem, state, goal, steps, why):
     _flow(mem).pop('recall', None)
     mem['uncertain'] = True
@@ -1269,7 +1274,7 @@ def _switch_y_route_goal(mem, state, goal):
 def _release_y_route(mem, state, screen, decision, reason, metric):
     """Leave a bounded failed Y route without reviving the forbidden きかん path."""
     _record(mem, decision, observed_metric=metric, reason=reason)
-    _flow(mem).pop('recall', None)
+    _pop_owner_recall_state(mem, state)
     mem['uncertain'] = True
     if not state.get('hero'):
         _arm_recall_skip(mem, state)
@@ -1286,7 +1291,7 @@ def _y_route_budget_exhausted(mem):
             or int((mem.get('tally') or {}).get(f'yjump:{key}') or 0) >= Y_JUMP_TOTAL_LIMIT)
 
 
-def _y_route_step(screen, mem, state):
+def _y_route_step(screen, mem, state, frame=None):
     """Camp recall through the whole-map jump (owner 2026-11-19: no きかん)."""
     goal = state.get('goal')
     if not goal:
@@ -1349,7 +1354,12 @@ def _y_route_step(screen, mem, state):
         state['steps'] = 0
         return []
     if not mem.get('y_jump') and screen.kind in ('map', 'world_map'):
-        return _start_y_jump(mem, {'step': 'RECALL'}, goal, 'target')
+        already_open = screen.kind == 'world_map'
+        actions = _start_y_jump(mem, {'step': 'RECALL'}, goal, 'target',
+                                open_view=not already_open)
+        if already_open:
+            return _y_jump_step(mem, frame) if frame is not None else []
+        return actions
     return []
 
 

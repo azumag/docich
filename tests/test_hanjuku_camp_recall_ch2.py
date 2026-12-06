@@ -11,6 +11,7 @@ branch). A boss redirect / boss_move keeps its own dedicated route.
 from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import map as map_flow
 from docich.hanjuku.flows import recall as recall_flow
+from docich.hanjuku.os_layer import navigation as nav
 from docich.hanjuku.state.regions import flow as _flow
 from docich.hanjuku_screen import Screen
 
@@ -140,12 +141,14 @@ def test_world_map_flags_bind_the_goal_and_delegate_to_the_y_route(monkeypatch):
     mem = memory(chapter=2)
     _flow(mem)['recall'].update(stage='dest', steps=0,
                                 map_y_route=True, camp_world=[400, 500])
-    monkeypatch.setattr(map_flow, 'world_cursor', lambda _: None)
+    monkeypatch.setattr(map_flow, 'world_cursor', lambda *_: None)
+    monkeypatch.setattr(nav, 'world_cursor', lambda *_: None)
     monkeypatch.setattr(map_flow, 'world_flags', lambda *_:
                         {'アルマムーン': 'own', 'ドミノーラ': 'own'})
     monkeypatch.setattr(map_flow, 'world_markers', lambda _: [])
     view = _Screen([], None, '', kind='world_map')
-    assert map_flow.world_map_step(view, mem, FRAME) == [recall_flow.pad('y')]
+    actions = map_flow.world_map_step(view, mem, FRAME)
+    assert all('y' not in action.get('buttons', ()) for action in actions)
     state = _flow(mem)['recall']
     assert state['stage'] == 'y_route' and 'map_y_route' not in state
     # ドミノーラ (486,495) is nearer to camp_world [400,500] than アルマムーン.
@@ -159,7 +162,7 @@ def test_world_map_without_a_goal_backs_out_and_never_uses_kikan(monkeypatch):
     きかん."""
     mem = memory(chapter=2)
     _flow(mem)['recall'].update(stage='dest', steps=0, map_y_route=True)
-    monkeypatch.setattr(map_flow, 'world_cursor', lambda _: None)
+    monkeypatch.setattr(map_flow, 'world_cursor', lambda *_: None)
     monkeypatch.setattr(map_flow, 'world_flags', lambda *_:
                         {'アルマムーン': 'enemy', 'ドミノーラ': 'enemy'})
     monkeypatch.setattr(map_flow, 'world_markers', lambda _: [])
@@ -176,7 +179,7 @@ def test_world_map_still_fading_waits_a_frame(monkeypatch):
     """An unreadable flag survey must not abort the recall."""
     mem = memory(chapter=2)
     _flow(mem)['recall'].update(stage='dest', steps=0, map_y_route=True)
-    monkeypatch.setattr(map_flow, 'world_cursor', lambda _: None)
+    monkeypatch.setattr(map_flow, 'world_cursor', lambda *_: None)
     monkeypatch.setattr(map_flow, 'world_flags', lambda *_: {})
     monkeypatch.setattr(map_flow, 'world_markers', lambda _: [])
     view = _Screen([], None, '', kind='world_map')
