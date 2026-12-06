@@ -8624,6 +8624,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1777-speedrun-chikujou-decline-continue",
             "hanjuku-chart-v1778-all-priority-bargains",
             "hanjuku-chart-v1778-speedrun-all-priority-bargains",
+            "hanjuku-chart-v1779-no-enemy-hp-finish",
+            "hanjuku-chart-v1779-speedrun-no-enemy-hp-finish",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

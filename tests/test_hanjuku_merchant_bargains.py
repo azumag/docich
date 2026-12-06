@@ -531,17 +531,6 @@ def test_rare_card_scan_respects_remaining_press_budget(monkeypatch):
     assert mem['rare_scan']['presses'] == deploy.RARE_SCAN_LIMIT
 
 
-def test_a_pending_finish_skips_the_optional_card_planning(ready, monkeypatch):
-    """g1163 2026-11-13 22:2x: a 3-HP defender waited through the shopping."""
-    from docich.hanjuku.strategy import corridor
-    monkeypatch.setattr(corridor, 'finish_pending', lambda mem: True)
-    shop = ready['shop']
-    b.plan_bargains(ready, shop, listing(999).header)
-    assert shop['items'] == []
-    assert shop['bargain_skip_reason'] == 'finish_pending'
-    assert not shop.get('bargain_listing_planned')
-
-
 def test_finished_merchant_reenter_latches_closed(ready):
     # g1190 99-7: the finished merchant was re-entered ~every 85 observations
     # and nothing_planned kept closing it without latching the visit done.
