@@ -69,7 +69,7 @@ def test_live_loop_has_no_provider_or_adapter_dependency():
         assert banned not in blob
     corner = (Path(improve.__file__).parent / "retro_corner.py").read_text(
         encoding="utf-8")
-    assert "hanjuku-improvement-deferred" in corner
+    assert "_spawn_improve_once(state)" not in corner
 
 
 def test_exact_schema_proposal_binds_run_identity():
