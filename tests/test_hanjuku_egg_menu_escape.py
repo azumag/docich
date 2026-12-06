@@ -45,3 +45,19 @@ def test_a_non_egg_menu_is_left_alone():
     s = Screen(kind='battle_menu', text='こうげき', hand=None, lines=[])
     mem = _mem()
     assert B.egg_menu_escape(s, mem) is None
+
+
+def test_carried_card_rearm_wait_is_not_forced_into_attack():
+    s = _screen()
+    mem = _mem()
+    mem['battle'].update(planned_cards=['エンジェリン'], summon_card_scroll=3,
+                         summon_card_recenter=1, summon_card_rearms=1,
+                         summon_card_exhausted_tick=0)
+    assert B.egg_menu_escape(s, mem) is None
+
+
+def test_spent_card_reveal_failure_allows_the_bounded_escape():
+    s = _screen()
+    mem = _mem()
+    mem['battle'].update(planned_cards=['エンジェリン'], summon_card_reveal_failed=True)
+    assert B.egg_menu_escape(s, mem) == [B.pad('up')]

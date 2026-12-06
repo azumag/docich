@@ -3146,6 +3146,7 @@ def _summon_card_rearm(mem, battle):
         return False
     battle['summon_card_rearms'] = rearms + 1
     battle['summon_card_scroll'] = 0
+    battle['summon_card_recenter'] = SUMMON_CARD_SCROLL_LIMIT
     battle['summon_card_exhausted_tick'] = now
     battle.pop('summon_card_scroll_out', None)
     _record(mem, 'battle_summon_card_rearm', **_battle_labels(battle),
@@ -3180,6 +3181,15 @@ def egg_menu_escape(screen, mem):
     sent = int(state.get('sent') or 0) if same else 0
     mem['egg_menu_escape'] = {'ident': ident, 'n': n, 'sent': sent}
     if n < EGG_MENU_ESCAPE_HOLD:
+        return None
+    cards_left = _remaining_carried_cards(mem, battle) if isinstance(battle, dict) else []
+    if (cards_left and isinstance(battle, dict)
+            and not battle.get('summon_card_reveal_failed')
+            and not battle.get('summon_card_row_unread')):
+        # The egg-battle controller deliberately returns [] while it reveals or
+        # re-opens a carried card.  Treat that as an owned wait, not as a frozen
+        # menu: forcing こうげき here spends the turn before the bounded re-arm
+        # can expose きりふだ (g1532 ch3 boss fights, docich#6365/#6366).
         return None
     row = _battle_menu_to(screen, 'もうこうげき')
     if row is None:
@@ -3638,6 +3648,18 @@ def egg_battle_step(screen: Screen, mem):
                     # be confirmed during the re-arm grace (#5632 filed
                     # card_miss on the same observation that armed it).
                     rearm_pending = True
+            recenter = int(battle.get('summon_card_recenter') or 0)
+            if recenter:
+                battle['summon_card_recenter'] = recenter - 1
+                _record(mem, 'battle_summon_card_recenter', **_battle_labels(battle),
+                        observed_metric={'remaining_up': recenter - 1,
+                                         'cards_left': list(cards_left),
+                                         'rearms': int(battle.get('summon_card_rearms') or 0),
+                                         'cursor_y': screen.menu_cursor,
+                                         'screen_kind': screen.kind,
+                                         'text': (screen.text or '')[:60]},
+                        reason='切り札揭示スクロールの再開前に、下端に残ったカーソルを上端へ戻して同じ下行入力を空転させない')
+                return [pad('up')]
             if scrolls < SUMMON_CARD_SCROLL_LIMIT:
                 battle['summon_card_scroll'] = scrolls + 1
                 _record(mem, 'battle_summon_card_scroll', **_battle_labels(battle),
@@ -3721,6 +3743,7 @@ def egg_battle_step(screen: Screen, mem):
                 battle.pop('summon_card_exhausted_tick', None)
                 battle.pop('summon_card_scroll_out', None)
                 battle.pop('summon_card_reveal_failed', None)
+                battle.pop('summon_card_recenter', None)
                 battle.pop('summon_card_row_unread_stall', None)
                 battle.pop('summon_card_row_unread', None)
                 battle['summon_card_opens'] = int(battle.get('summon_card_opens') or 0) + 1
