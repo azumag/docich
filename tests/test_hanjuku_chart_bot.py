@@ -186,39 +186,10 @@ def _planned_mem():
             'orders': {'1-B1': 'launched'}}
 
 
-def test_budget_plan_prioritises_boss_kit_and_records_deviation():
-    mem = _planned_mem()
-    shop = policy._plan(mem, {'year': 1, 'month': 5, 'gold': 137})
-    assert shop['items'][:3] == [['クースカン', 1], ['ノリウツール', 1], ['イッテツーン', 6]]
-    rec = mem['_records'][-1]
-    assert rec['strategy_variant'] == 'budget_boss_kit_first'
-    assert '214' in rec['deviation_reason'] and rec['expected_metric']['chart_gold'] == 214
-    full = policy._plan(_planned_mem(), {'year': 1, 'month': 5, 'gold': 214})
-    assert full['items'] == [list(i) for i in chart.CHAPTER_1_PURCHASES['cards']]
-    assert full['soldiers'] == 41  # no wage reserve
-    # Before the charted month, the 214G is reserved. A wallet that does not
-    # cover it plans nothing; a surplus above it may buy strong cards
-    # (owner 2026-11-29: the future purchase no longer freezes the merchant).
-    reserved = policy._plan(_planned_mem(), {'year': 1, 'month': 4, 'gold': 250})
-    assert reserved['items'] == []
-    assert reserved['bargain_skip_reason'] == 'charted_purchase_ahead'
-    spare = policy._plan(_planned_mem(), {'year': 1, 'month': 4, 'gold': 999})
-    assert spare['items'] and spare.get('bargain_skip_reason') is None
-    # Afterwards every month refills soldiers with the gold left (up to 99).
-    refill = policy._plan(_planned_mem(), {'year': 1, 'month': 6, 'gold': 999})
-    # BARGAIN_ORDER follows the 2026-11-25 purchase priority across all
-    # 16 owner-selected kinds, within the monthly 200G/8-copy caps.
-    assert refill['items'] == [['ファバード', 1], ['エンジェリン', 2],
-                               ['ハリケーン', 1], ['マグネガキン', 1],
-                               ['クースカン', 1]]
-    assert refill['soldiers'] == 99  # optional cards do not take the refill budget
-    assert refill['variant'] == 'soldier_refill_only'
-
-
 def test_uncovered_month_refills_soldiers_and_plans_spare_cash_cards():
     mem = _planned_mem()
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 130})
-    assert shop['items'] == [['ノリウツール', 1], ['イッテツーン', 1]]
+    assert shop['items'] == [['ファバード', 1], ['エンジェリン', 1], ['イッテツーン', 1], ['グリンボー', 1]]
     assert shop['soldiers'] == 50 and shop['soldiers_done'] is False
     rec = next(r for r in mem['_records'] if r['decision'] == 'month_plan')
     assert rec['strategy_variant'] == 'soldier_refill_only'
@@ -226,7 +197,7 @@ def test_uncovered_month_refills_soldiers_and_plans_spare_cash_cards():
     assert rec['plan'] == {'cards': [], 'soldiers': 50}
     extra = mem['_records'][-1]
     assert extra['strategy_variant'] == 'spare_cash_strong_cards'
-    assert extra['plan'] == {'cards': [['ノリウツール', 1], ['イッテツーン', 1]]}
+    assert extra['plan'] == {'cards': [['ファバード', 1], ['エンジェリン', 1], ['イッテツーン', 1], ['グリンボー', 1]]}
     # No gold left: the month closes without opening the refill.
     assert policy._plan({'chapter': 1}, {'year': 1, 'month': 8, 'gold': 0})['soldiers_done'] is True
     c = Canvas()
@@ -240,23 +211,6 @@ def test_uncovered_month_refills_soldiers_and_plans_spare_cash_cards():
     # A separately prepared post-merchant state still opens the refill.
     refill_mem['shop'].update(items=[], merchant_done=True)
     assert policy.month_step(parse(c.frame()), refill_mem)[0]['buttons'] == ['down']
-
-
-def test_a_charted_purchase_still_ahead_keeps_its_own_soldier_budget():
-    # 1ねん7つきのチャート(兵士0)は、後続の807G/1738G予定を温存するための配分。
-    # 後に購入月がある間は残金を99人へ回さず、チャート人数が上限になる。
-    mem = {'chapter': 3}
-    shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 475})
-    assert shop['items'] == [list(i) for i in chart.CHAPTER_3_PURCHASES[0]['cards']]
-    assert shop['soldiers'] == chart.CHAPTER_3_PURCHASES[0]['soldiers'] == 0
-    assert shop['soldiers_done'] is True
-    # 9のつきは11のつきの購入予定が残るので、残金でも兵士補充はしない。
-    # 2026-11-29: 台帳と余剰資金の切り札購入のため shop 自体は作るが、
-    # 1738G の予約が残金を上回るので切り札も計画しない。
-    shop = policy._plan({'chapter': 3}, {'year': 1, 'month': 9, 'gold': 900})
-    assert shop['soldiers'] == 0 and shop['soldiers_done'] is True
-    assert shop['items'] == []
-    assert shop['bargain_skip_reason'] == 'charted_purchase_ahead'
 
 
 def test_battle_result_uses_only_visible_hp_and_captures_on_attack_win():
@@ -2430,7 +2384,9 @@ def test_spending_month_menu_navigation_that_never_moves_is_bounded_too():
     # The same screen without the monthly survey: the reviewed spending policy
     # gets the identical bounded retry instead of pressing down forever.
     mem = {'chapter': 1, 'orders': {}, 'picked': [],
-           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2}}
+           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2},
+           'shop': {'key': '1-7', 'items': [], 'merchant_done': True,
+                    'soldiers': 50, 'soldiers_done': False}}
     frame = month_canvas(59, on='しょうにん')
     for _ in range(policy.MENU_NAV_PRESS_LIMIT):
         assert [a['buttons'] for a in policy.month_step(parse(frame), mem)] == [['down']]
@@ -2517,7 +2473,9 @@ def test_menu_nav_guard_never_cuts_off_navigation_that_keeps_closing_in():
 
 def test_menu_nav_guard_restarts_once_the_cursor_moves():
     mem = {'chapter': 1, 'orders': {}, 'picked': [],
-           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2}}
+           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2},
+           'shop': {'key': '1-7', 'items': [], 'merchant_done': True,
+                    'soldiers': 50, 'soldiers_done': False}}
     frame = month_canvas(59, on='しょうにん')
     for _ in range(policy.MENU_NAV_PRESS_LIMIT):
         assert [a['buttons'] for a in policy.month_step(parse(frame), mem)] == [['down']]
@@ -2715,19 +2673,6 @@ def test_paid_recovery_ritual_has_bounded_longer_wait_without_inferring_stock():
     assert mem['egg_uses'] == {'どうし':1,'ココット':3}
     _flow(mem)['month_sub']['presses']=policy.EGG_RITUAL_LIMIT
     assert policy.month_sub_step(parse(c.frame()), mem) == [policy.pad('b')]
-
-
-def test_recovery_only_month_preserves_later_chart_budget(monkeypatch):
-    # 2026-11-29: a future chart month still creates a shop, but only for the
-    # egg reserve and surplus cards. Soldiers, recruits and building stay off.
-    monkeypatch.setattr(policy, '_charted_purchase_ahead', lambda *args: True)
-    monkeypatch.setattr(policy.chart, 'purchase_for', lambda *args: None)
-    mem={'chapter':3,'egg_uses':{'どうし':2}, 'soldiers_seen': 60, 'soldiers_seen_key': '1-7'}
-    shop=policy._plan(mem,{'year':1,'month':7,'gold':300})
-    assert shop['reserve']==50 and shop['egg']=='pending'
-    assert shop['items']==[] and shop['soldiers']==0
-    assert shop['recruit'] == 'deferred_roster' and shop.get('chikujou') is None
-    assert shop['variant']=='charted_reserve_spare' and shop['merchant_done'] is False
 
 
 def test_no_recovery_needed_message_is_closed_without_paying_or_reopening():
@@ -4139,15 +4084,6 @@ def test_short_generals_keep_hero_egg_and_wage_reserves():
     assert mem['shop']['soldiers'] == 0
 
 
-def test_short_generals_can_reserve_even_before_a_future_chart_purchase():
-    mem = _short_recruit_memory(); mem['chapter'] = 3; mem['month'] = '1-6'
-    mem['recruit_roster'].update(chapter=3, month='1-6')
-    mem['castle_income']['アルマムーン'].update(chapter=3, month='1-6')
-    shop = policy._plan(mem, {'year': 1, 'month': 6, 'gold': 79})
-    assert shop['recruit_priority'] and shop['recruit_reserve'] == 50
-    assert shop['soldiers'] == 0
-
-
 def test_recruit_join_is_verified_at_the_heros_observed_castle():
     mem = {'chapter': 1, 'garrison': {'アルマムーン': [], 'ジョンリギ': ['どうし']},
            'month_sub': {'kind': 'recruit', 'gold_before': 100, 'key': '1-7',
@@ -4350,10 +4286,12 @@ def test_recruit_and_castle_cannot_spend_broken_hero_house_fund():
     policy._plan(mem, {'year': 1, 'month': 7, 'gold': 80}).update(
         egg='not_needed', soldiers=0, soldiers_done=True, soldiers_before_recruit_done=True)
     policy.month_step(parse(month_canvas(80, on='しょうぐんぼしゅう')), mem)
-    # The house fund plus wage/recruit holds exceed 80G; the row stays open
-    # for a same-menu reserve release and the failing eval is recorded.
+    # The recruit is deferred before any castle/card spending. Optional money
+    # may move only after the 50G broken-hero house reserve remains protected.
+    assert mem['shop']['recruit'] == 'deferred_cash'
+    assert mem['shop']['recruit_reserve'] == 0
     assert mem['shop']['chikujou'] == 'check'
-    assert mem['shop']['chikujou_last_eval']['affordable'] is False
+    assert mem['shop']['hero_repair_reserve'] == 50
     assert 'month_sub' not in _flow(mem)
 
 
@@ -4516,10 +4454,15 @@ def test_missing_priority_recruit_menu_has_a_bound_and_keeps_the_fee():
     mem = _fewer_generals_than_castles_memory()
     policy._plan(mem, {'year': 1, 'month': 7, 'gold': 166})['egg'] = 'not_needed'
     sc = parse(month_canvas(166, on='へいしほじゅう'))
-    sc.lines = [line for line in sc.lines if 'しょうぐんぼしゅう' not in line.known]
+    # The OCR model stores both columns of a menu row in one TextLine. Remove
+    # only the recruitment cells; dropping the whole line would also remove
+    # the merchant and test a different missing-menu shape.
+    sc.lines = [type(line)(y=line.y, cells=tuple((x, ch) for x, ch in line.cells if x < 128))
+                if line.y == 47 else line for line in sc.lines]
     for _ in range(6):
         assert policy.month_step(sc, mem) == []
-    assert policy.month_step(sc, mem) == [policy.pad('a')]
+    actions = policy.month_step(sc, mem)
+    assert [a['buttons'] for a in actions if a.get('type') == 'pad'] == [['up'], ['a']]
     assert mem['shop']['recruit'] == 'unverified'
     assert mem['shop']['recruit_reserve'] == 50
     assert mem['shop']['soldiers'] == 50

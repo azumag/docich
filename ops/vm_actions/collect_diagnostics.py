@@ -8628,6 +8628,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1779-speedrun-no-enemy-hp-finish",
             "hanjuku-chart-v1781-ch2-guron-boss-block",
             "hanjuku-chart-v1781-speedrun-ch2-guron-boss-block",
+            "hanjuku-chart-v1782-bargain-necessities",
+            "hanjuku-chart-v1782-speedrun-bargain-necessities",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

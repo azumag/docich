@@ -31,14 +31,6 @@ IDENTITY = {'game': 'hanjuku-hero', 'generation': 7,
             'runtime_id': 'g7-synthetic', 'lease_id': 'synthetic-lease'}
 
 
-@pytest.fixture(autouse=True)
-def no_later_chart_purchase(monkeypatch):
-    # A later charted purchase reserves its cash and would stop the spare-cash
-    # plan for reasons unrelated to this bug; the plan itself is covered by
-    # test_hanjuku_merchant_bargains.
-    monkeypatch.setattr(bargains, '_charted_purchase_ahead', lambda mem, header: False)
-
-
 def month_memory(*, egg='pending', recruit=False, gold=9999, stock_count=0):
     mem = {
         'chapter': 1, 'month': '1-7', 'tick': 100,

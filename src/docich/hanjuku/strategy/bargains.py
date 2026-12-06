@@ -10,8 +10,7 @@ from ..state.regions import flow as _flow
 import random
 
 from ..decision_log import _record
-from .economy import (KNOWN_PRICES, UNPRICED_CARDS, _charted_purchase_ahead,
-                      _charted_purchase_reserve, _egg_recovery_targets,
+from .economy import (KNOWN_PRICES, UNPRICED_CARDS, _egg_recovery_targets,
                       _merchant_spendable, low_army_first)
 
 
@@ -39,7 +38,7 @@ CARD_PURCHASE_PRIORITY = (
 )
 BARGAIN_ORDER = tuple(name for name in CARD_PURCHASE_PRIORITY
                       if name in BARGAIN_TARGETS)
-BARGAIN_CASH_BUFFER = 30
+BARGAIN_CASH_BUFFER = 0
 BARGAIN_MONTHLY_GOLD = 200
 BARGAIN_MONTHLY_COPIES = 8
 # A cart that sells a priority card at or below 60% of its reference price
@@ -225,7 +224,7 @@ def _necessities_pending(mem, shop):
     # an extra already planned before the recruit step may still be bought
     # when _merchant_spendable() keeps the fee (see merchant_card_spendable).
     recruit = (shop.get('recruit_priority')
-               and shop.get('recruit') not in ('done', 'not_needed'))
+               and shop.get('recruit') in ('check', 'pending', 'opened'))
     return bool(_egg_necessity_pending(mem, shop) or recruit)
 
 
@@ -316,13 +315,8 @@ def bargain_spendable(mem, shop, header, *, rich=False):
             return None
         if row[0] in extras and not _rich_card(shop, row[0]):
             spent += row[1] * row[2]
-    # Owner 2026-11-29: keep the future chart months' chart_gold, not the
-    # whole wallet. A month whose reserve cannot be derived stops as before.
-    reserve = _charted_purchase_reserve(mem, header)
-    if reserve is None:
-        return None
     funds = (cash - max(soldiers, before_recruit) - committed
-             - BARGAIN_CASH_BUFFER - reserve)
+             - BARGAIN_CASH_BUFFER)
     if rich:
         if shop.get('rich_merchant') is not True:
             return None
@@ -426,20 +420,12 @@ def plan_bargains(mem, shop, header, *, listed=None):
     budget = bargain_spendable(mem, shop, header)
     rich = shop.get('rich_merchant') is True and shop.get('cheap_vendor') is not True
     rich_budget = bargain_spendable(mem, shop, header, rich=True) if rich else 0
-    ahead = _charted_purchase_ahead(mem, header)
     if budget is None or (rich and rich_budget is None):
-        # Malformed saved reservations leave the plan (and shop) untouched;
-        # only a future chart makes the stop name itself in the month log.
-        _mark_skip(shop, 'charted_purchase_ahead' if ahead else 'unreadable_budget')
-        return shop
-    reserve = _charted_purchase_reserve(mem, header) if ahead else 0
-    if reserve is None:
-        # Cannot derive the future month's need: keep the old safe stop.
-        _mark_skip(shop, 'charted_purchase_ahead')
+        # Malformed saved reservations leave the plan (and shop) untouched.
+        _mark_skip(shop, 'unreadable_budget')
         return shop
     if budget <= 0 and (not rich or rich_budget <= 0):
-        # The budgets are already net of the future chart reserve.
-        _mark_skip(shop, 'charted_purchase_ahead' if reserve > 0 else 'insufficient_funds')
+        _mark_skip(shop, 'insufficient_funds')
         return shop
     if listed is None and budget < min(KNOWN_PRICES[n] for n in BARGAIN_TARGETS) and not rich_budget:
         _mark_skip(shop, 'insufficient_funds')
@@ -670,7 +656,6 @@ def plan_bargains(mem, shop, header, *, listed=None):
                                  'extra_copy_cap': BARGAIN_MONTHLY_COPIES,
                                  'seen': dict(seen_basis),
                                  'unknown_stock': list(unknown),
-                                 'charted_reserve': reserve,
                                  'planned_cards_seen_total':
                                      sum(value for value in seen_basis.values()
                                          if type(value) is int)},

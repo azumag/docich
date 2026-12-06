@@ -90,7 +90,7 @@ def test_the_month_plan_captures_the_initial_merchant_budget():
               'card_stock': {name: 0 for name in b.BARGAIN_TARGETS},
               'soldiers_seen': 100, 'soldiers_seen_key': '99-5'}
     row = p._plan(memory, {'year': 99, 'month': 5, 'gold': 1200})
-    assert row['merchant_spendable_start'] == 1170  # unknown payroll keeps the 30G floor
+    assert row['merchant_spendable_start'] == 1200  # no cash buffer/wage hold remains after the budget simplification
 
 
 def test_a_refusal_inferred_cap_is_not_proof_of_a_full_lineup():
@@ -112,16 +112,6 @@ def test_a_complete_inventory_read_clears_the_refusal_inferred_cap():
     assert memory['card_stock']['ノリウツール'] == 0
 
 
-def test_future_chart_reserve_is_not_counted_as_merchant_cash(monkeypatch):
-    from docich.hanjuku.strategy import economy
-    monkeypatch.setattr(economy, '_charted_purchase_reserve', lambda mem, header: 900)
-    memory = {'chapter': 1, 'month': '99-5', 'tick': 1, 'egg_uses': {},
-              'card_stock': {name: 0 for name in b.BARGAIN_TARGETS},
-              'soldiers_seen': 100, 'soldiers_seen_key': '99-5'}
-    row = p._plan(memory, {'year': 99, 'month': 5, 'gold': 1200})
-    assert row['merchant_spendable_start'] == 270  # 1170 after payroll floor, less 900 reserved
-
-
 def test_a_merchant_local_close_still_leaves_the_month_end_record_pending():
     row = shop(closed=True, merchant_closed=True)
     assert month_flow._month_close_pending(row) is True
@@ -130,20 +120,3 @@ def test_a_merchant_local_close_still_leaves_the_month_end_record_pending():
     assert month_flow._month_close_pending(shop(closed=True)) is False
 
 
-def test_current_chart_cards_use_the_payment_time_raw_balance(monkeypatch):
-    from docich.hanjuku.strategy import economy
-    monkeypatch.setattr(economy, '_charted_purchase_reserve', lambda mem, header: 900)
-    spec = {'chart_gold': 100, 'cards': [('ノリウツール', 1)],
-            'priority': [('ノリウツール', 1)], 'soldiers': 0, 'note': 'test'}
-    monkeypatch.setattr(economy.chart, 'purchase_for', lambda chapter, year, month: spec)
-    memory = {'chapter': 1, 'month': '99-5', 'tick': 1, 'egg_uses': {},
-              'card_stock': {name: 0 for name in b.BARGAIN_TARGETS},
-              'soldiers_seen': 100, 'soldiers_seen_key': '99-5'}
-    row = p._plan(memory, {'year': 99, 'month': 5, 'gold': 1200})
-    assert row['variant'] == 'chart'
-    assert row['merchant_spendable_start'] == 270
-    assert row['merchant_chart_spendable_start'] == 1170
-    row['listed'] = {'ノリウツール': 400}
-    month_flow._note_merchant_cards_unbought(memory, row, {'gold': 1200})
-    hit = records(memory)[0]
-    assert hit['observed_metric']['spendable_used'] == 1170

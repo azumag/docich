@@ -3779,13 +3779,10 @@ def _adopt_plan(mem, doc, rid):
             # the game refuses to dispatch its last defender, so the order is
             # a read-only roster probe even if the plan called it a sortie.
             order['roster_probe'] = True
-    purchases = doc.get('purchases')
     _supersede_unstarted_steps(mem, orders)
     _plan_region(mem)['chart_plan'] = {
         'request_id': rid, 'source': doc.get('source'), 'orders': orders,
-        'recruitment': doc.get('recruitment'),
-        'purchases': ({**purchases, 'month': list(purchases['month']),
-                       'cards': [list(c) for c in purchases['cards']]} if purchases else None)}
+        'recruitment': doc.get('recruitment')}
     from .orders import _clear_stale_pending_overrides
     _clear_stale_pending_overrides(mem)
     mem['chart_plan_tick'] = int(mem.get('tick') or 0)

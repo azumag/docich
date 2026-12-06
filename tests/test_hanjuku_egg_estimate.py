@@ -18,8 +18,6 @@ from docich.hanjuku.state.regions import flow as _flow
 @pytest.fixture(autouse=True)
 def plain_month(monkeypatch):
     """A month the chart buys nothing for: the plan is only eggs and soldiers."""
-    monkeypatch.setattr(policy, '_charted_purchase_ahead', lambda *a: False)
-    monkeypatch.setattr(policy.chart, 'purchase_for', lambda *a: None)
 
 
 def plan(gold, uses=None, recheck=(), count=40):

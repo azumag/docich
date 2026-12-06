@@ -732,7 +732,7 @@ def quantity_step(screen: Screen, mem, soldiers=False):
                 'gold_before': (header or {}).get('gold'),
                 'soldiers_before': count if fresh else None}
             year, month = (int(p) for p in shop.get('key', '0-0').split('-'))
-            expected = (chart.purchase_for(mem.get('chapter') or 0, year, month) or {}).get('soldiers')
+            expected = shop.get('soldiers')
             _record(mem, 'soldier_refill', qty=value, chart_step=month_chart_step(mem),
                     strategy_variant=shop.get('variant', 'chart'),
                     expected_metric=expected,

@@ -21,7 +21,6 @@ MESSAGE = 'う〜んそれいじょうもてないようですな!'
 
 @pytest.fixture
 def ready(monkeypatch):
-    monkeypatch.setattr(b, '_charted_purchase_ahead', lambda mem, header: False)
     mem = memory(complete=True)
     mem['egg_uses'] = {}
     mem['egg_zero_owners'] = []

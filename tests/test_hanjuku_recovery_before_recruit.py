@@ -260,7 +260,8 @@ def test_optional_recruit_fee_never_shrinks_the_necessary_soldier_plan():
     # keeps the need and defers the optional recruitment instead.
     assert shop['soldiers_before_recruit'] == 50
     shop['egg'] = 'not_needed'
-    assert policy.month_step(parse(month_canvas(80, on='しょうぐんぼしゅう')), mem) == [policy.pad('down')]
+    actions = policy.month_step(parse(month_canvas(80, on='しょうぐんぼしゅう')), mem)
+    assert [a['buttons'] for a in actions if a.get('type') == 'pad'] == [['left'], ['a']]
     assert shop['soldiers'] == 50 and shop['soldiers_done'] is False
     assert shop['recruit'] == 'deferred_cash' and shop['recruit_reserve'] == 0
     assert 'month_sub' not in _flow(mem)
