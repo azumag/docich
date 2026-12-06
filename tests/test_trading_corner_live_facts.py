@@ -76,5 +76,5 @@ def test_the_corner_has_a_live_slot_with_a_real_money_fallback():
                                      "today_realized_pnl_jpy": "-56", "today_complete": False,
                                      "sell_orders": 7, "by_symbol_top": [], "open_position_count": 0,
                                      "last_promotion": {"symbols": ["OAS/JPY"]}}})["live"]
-    assert "実際のお金" in text and "1,234円" in text and "途中まで" in text and "OAS/JPY" in text
+    assert "実取引の結果" in text and "1,234円" in text and "途中まで" in text and "OAS/JPY" in text
     assert "数字はお伝えできません" in render_fallback({})["live"]
