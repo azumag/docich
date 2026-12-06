@@ -738,6 +738,25 @@ def test_roster_waits_for_transient_marker_then_records_castle_without_select():
     assert state['tasks'] == []
 
 
+def test_roster_triangle_assignment_continues_a_move_stopped_in_transit():
+    mem = memory(captured=['アルマムーン', 'ナキューメラ', 'カストーラ'], tick=5000)
+    step = 'A:move:M1'
+    _world(mem)['sorties'] = {step: {'general': 'マカデミア', 'target': 'カストーラ',
+                                     'status': 'en_route', 'source': 'アルマムーン',
+                                     'tick': 4900, 'purpose': 'move'}}
+    _plan_region(mem)['orders'] = {step: 'launched'}
+
+    assert post._assign(mem, 'マカデミア', 'ナキューメラ', evidence='roster_triangle') is True
+
+    sortie = _world(mem)['sorties'][step]
+    assert sortie['status'] == 'arrived'
+    assert sortie['target'] == 'ナキューメラ'
+    assert sortie['transit_to'] == 'カストーラ'
+    assert _plan_region(mem)['source_override'][step] == 'ナキューメラ'
+    assert _plan_region(mem)['orders'][step] == 'pending'
+    assert any(r['decision'] == 'sortie_transit_continue' for r in mem['_records'])
+
+
 def test_roster_marker_missing_is_bounded_and_never_guesses_a_castle():
     mem = memory()
     post.arm(mem)
