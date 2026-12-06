@@ -2311,13 +2311,31 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                 _stage(state, 'task_select', seeks=0)
                 return [pad('a')]
             return move_actions(direction) if direction else []
-        if screen.kind == 'map' and _open_retry_due(state, screen.kind):
-            if int(state.get('phase_reads') or 0) > 6:
-                _log(mem, 'post_month_open_retry', screen=screen.kind,
-                     observed_metric={'phase_reads': state['phase_reads'],
-                                      'open_tries': state.get('open_tries')},
-                     reason='月次確認のメニューを開くXが所定の読み取り位置を過ぎても済んでいないため、再試行する')
-            return [pad('x')]
+        if screen.kind == 'map':
+            if _open_retry_due(state, screen.kind):
+                if int(state.get('phase_reads') or 0) > 6:
+                    _log(mem, 'post_month_open_retry', screen=screen.kind,
+                         observed_metric={'phase_reads': state['phase_reads'],
+                                          'open_tries': state.get('open_tries')},
+                         reason='月次確認のメニューを開くXが所定の読み取り位置を過ぎても済んでいないため、再試行する')
+                return [pad('x')]
+            tries = state.get('open_tries')
+            tries = tries if type(tries) is int and tries >= 0 else 0
+            if (tries >= OPEN_MENU_TRIES
+                    and int(state.get('phase_reads') or 0) > OPEN_MENU_GIVEUP_READS):
+                state['failure'] = 'menu_never_opened'
+                fails = int(mem.get('post_month_open_failures') or 0) + 1
+                if fails >= POST_MONTH_FAILURE_SKIP_AFTER:
+                    mem['post_month_open_failures'] = 0
+                    mem['post_month_skip_arms'] = POST_MONTH_SKIP_ARMS
+                else:
+                    mem['post_month_open_failures'] = fails
+                _log(mem, 'post_month_open_giveup', screen=screen.kind,
+                     observed_metric={'phase_reads': state.get('phase_reads'),
+                                      'open_tries': tries, 'stage': stage},
+                     reason='将軍別タスクのメニューが一度も開かないまま再試行を使い切ったため、当月の月次確認を中止して出撃計画へ返す')
+                _finish(mem, state)
+                return None
         return []
     if stage == PostMonthStage.TASK_SELECT:
         names = house.roster(screen)
