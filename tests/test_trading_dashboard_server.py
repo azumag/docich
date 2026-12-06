@@ -100,6 +100,33 @@ def test_server_serves_page_snapshot_live_feed_and_is_read_only(tmp_path):
         httpd.server_close()
 
 
+def test_dashboard_mode_defaults_to_corner_state_and_query_override(tmp_path):
+    trading_dir = tmp_path / "trading"
+    trading_dir.mkdir(parents=True)
+    (tmp_path / "paper_corner.json").write_text(json.dumps({
+        "status": "active", "started_at": 100.0, "display_mode": "live"
+    }), encoding="utf-8")
+    handler = dashboard_server.make_handler(trading_dir, live_sampler=FakeLiveSampler())
+    httpd = dashboard_server._ReusableServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{port}"
+    try:
+        auto = json.loads(urllib.request.urlopen(base + "/api/trading/dashboard", timeout=5).read())
+        assert auto["mode"] == "live"
+        assert auto["header"]["title"] == "暗号通貨コーナー実取引結果"
+        assert auto["disclaimer"] == "LIVE / 実取引（bitbank本番口座・約定記録ベース）"
+        forced = json.loads(urllib.request.urlopen(base + "/api/trading/dashboard?mode=paper", timeout=5).read())
+        assert forced["mode"] == "paper"
+        assert forced["disclaimer"].startswith("PAPER /")
+        live = json.loads(urllib.request.urlopen(base + "/api/trading/dashboard?mode=live", timeout=5).read())
+        assert live["mode"] == "live"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_live_reader_normalizes_public_ticker_and_recent_trades():
     class Exchange:
         def fetch_ticker(self, symbol):

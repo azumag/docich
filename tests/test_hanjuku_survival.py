@@ -178,6 +178,9 @@ def test_tutorial_does_not_attempt_unavailable_menu():
 
 def test_unreadable_cursor_and_missing_menu_are_bounded():
     mem = memory()
+    # The hero's losing-trade recheck is covered separately; this contract is
+    # the generic unreadable/missing-menu bound.
+    mem['battle']['ally'] = 'クミン'
     for _ in range(3):
         assert p.battle_step(battle(mem), mem) == [p.pad('b')]
         # docich#6034: a fully readable battle panel verifiably has no menu

@@ -253,6 +253,8 @@ def test_delayed_boundary_runs_all_nine_narrations(tmp_path):
     assert all(p['body'] for p in output)
     assert all(str(kw.get('event_id', '')).startswith('paper-corner:') for kw in voice)
     assert '切り替えました' in saved['reports']['opening']['text']
+    assert saved['reports']['opening']['text'].startswith('PAPER・暗号資産コーナーです。')
+    assert '模擬売買コーナー' not in saved['reports']['opening']['text']
     assert json.loads(mgr.presentation.read_text())['mode']=='compact'
     assert mgr.tick()=='not-due'
 
@@ -1024,3 +1026,19 @@ def test_non_systemd_improve_preserves_detached_launch(tmp_path, monkeypatch):
     mgr._default_spawn_improve_proc(['python', '-m', 'docich'], g.state_dir / 'logs' / 'improve.log')
     assert calls[0][1]['start_new_session']
     assert calls[0][1]['env']['DOCICH_ALLOW_REAL_AI'] == '1'
+
+
+def test_display_mode_is_recorded_and_reset_outside_active_corner(tmp_path):
+    g = setup(tmp_path)
+    mgr = manager(g)
+    active = {'status': 'active', 'started_at': 100.0, 'display_mode': 'live'}
+    mgr.save(active)
+    assert json.loads(mgr.path.read_text())['display_mode'] == 'live'
+
+    completed = dict(active, status='completed')
+    mgr.save(completed)
+    assert json.loads(mgr.path.read_text())['display_mode'] == 'paper'
+
+    invalid = {'status': 'active', 'started_at': 100.0, 'display_mode': 'unexpected'}
+    mgr.save(invalid)
+    assert json.loads(mgr.path.read_text())['display_mode'] == 'paper'
