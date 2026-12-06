@@ -256,6 +256,31 @@ class TestPaperWorkerFills(unittest.TestCase):
         status = json.loads((g.state_dir / "trading" / "status.json").read_text(encoding="utf-8"))
         return list(status["skipped_reason_codes"])
 
+
+    def test_worker_cycle_rederives_backtest_warning_into_status(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            g = _global(Path(tmp))
+            trading_dir = g.state_dir / "trading"
+            trading_dir.mkdir(parents=True, exist_ok=True)
+            rows = [
+                {"scope": "common", "decision": "timeout", "executed_at": NOW},
+                {"scope": "common", "decision": "unavailable", "executed_at": NOW - 86400},
+            ]
+            (trading_dir / "paper_backtest_results.json").write_text(
+                json.dumps({"schema_version": 1, "entries": rows}), encoding="utf-8"
+            )
+            run_worker_cycle(
+                g, gateway=FakeStrategyGateway(), cycle_index=1, now=NOW,
+                observation_now_fn=lambda: NOW,
+            )
+            status = json.loads((trading_dir / "status.json").read_text(encoding="utf-8"))
+            warning = status["worker_summary"].get("backtest_warning")
+            self.assertIsNotNone(warning)
+            self.assertEqual(
+                warning["unavailable_or_timeout"]["kind"],
+                "backtest_unavailable_or_timeout",
+            )
+
     def test_book_fetch_uses_twenty_levels(self):
         with tempfile.TemporaryDirectory() as tmp:
             g = _global(Path(tmp))

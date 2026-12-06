@@ -405,6 +405,49 @@ def test_results_are_capped_at_twenty_newest_rows_and_use_private_permissions(tm
     assert (target / backtest_store.RESULTS_FILENAME).stat().st_mode & 0o777 == 0o600
 
 
+
+
+def test_result_cap_is_per_slot_so_symbol_rows_do_not_evict_common_history(tmp_path):
+    target = tmp_path / "trading"
+    target.mkdir()
+    spec = _spec("candidate")
+    for index in range(20):
+        result = _result("rejected", "backtest_reject:G2", experiment_id=f"common{index:02d}", scope="common")
+        backtest_store.record_backtest_result(target, result, spec, executed_at=NOW + index)
+    symbol_result = _result("rejected", "backtest_reject:G2", experiment_id="symbol-new", scope="symbol", symbols=("AAA/JPY",))
+    backtest_store.record_backtest_result(target, symbol_result, spec, symbol="AAA/JPY", executed_at=NOW + 100)
+    rows = backtest_store.load_backtest_results(target)
+    assert len(rows) == 21
+    assert rows[0]["experiment_id"] == "symbol-new"
+    assert any(row["experiment_id"] == "common00" for row in rows)
+
+
+def test_unavailable_warning_is_not_cleared_by_another_slot_success(tmp_path):
+    rows = []
+    for offset, decision in ((0, "timeout"), (1, "unavailable")):
+        rows.append({
+            "scope": "common",
+            "decision": decision,
+            "executed_at": NOW - offset * 86400,
+        })
+    rows.insert(0, {"scope": "symbol", "symbol": "AAA/JPY", "decision": "accepted", "executed_at": NOW})
+    warning = backtest_store.consecutive_unavailable_warning(rows)
+    assert warning is not None
+    assert warning["scope"] == "common"
+
+
+def test_backtest_trials_are_capped(tmp_path):
+    target = tmp_path / "trading"
+    target.mkdir()
+    for index in range(backtest_store.TRIALS_LIMIT + 5):
+        backtest_store.record_backtest_trial(
+            target, experiment_id=f"exp{index}", scope="common", recorded_at=NOW + index,
+        )
+    rows = backtest_store.load_backtest_trials(target)
+    assert len(rows) == backtest_store.TRIALS_LIMIT
+    assert rows[0]["experiment_id"] == f"exp{backtest_store.TRIALS_LIMIT + 4}"
+
+
 def test_trials_over_thirty_in_fourteen_days_set_status_warning(tmp_path):
     target = tmp_path / "trading"
     target.mkdir()
@@ -414,8 +457,7 @@ def test_trials_over_thirty_in_fourteen_days_set_status_warning(tmp_path):
         )
     warning = backtest_store.update_backtest_status_warning(target, now=NOW)
     assert warning["oos_trials"]["count"] == 31
-    status = json.loads((target / "status.json").read_text(encoding="utf-8"))
-    assert status["worker_summary"]["backtest_warning"]["oos_trials"]["count"] == 31
+    assert not (target / "status.json").exists()
 
 
 def test_two_consecutive_unavailable_days_set_status_warning(tmp_path):
@@ -430,11 +472,10 @@ def test_two_consecutive_unavailable_days_set_status_warning(tmp_path):
     (target / backtest_store.RESULTS_FILENAME).write_text(json.dumps({"schema_version": 1, "entries": rows}), encoding="utf-8")
     warning = backtest_store.update_backtest_status_warning(target, now=NOW)
     assert warning["unavailable_or_timeout"]["kind"] == "backtest_unavailable_or_timeout"
-    status = json.loads((target / "status.json").read_text(encoding="utf-8"))
-    assert "backtest_unavailable_or_timeout" in status["worker_summary"]["backtest_warning"]["unavailable_or_timeout"]["kind"]
+    assert not (target / "status.json").exists()
 
 
-def test_consecutive_unavailable_warning_is_written_by_candidate_runs(tmp_path, monkeypatch):
+def test_consecutive_unavailable_warning_is_computed_by_candidate_runs(tmp_path, monkeypatch):
     target = tmp_path / "trading"
     target.mkdir()
     spec = _spec("candidate")
@@ -442,9 +483,9 @@ def test_consecutive_unavailable_warning_is_written_by_candidate_runs(tmp_path, 
     monkeypatch.setattr(backtest_store, "run_backtest", _fake_engine(unavailable))
     backtest_store.run_candidate_backtest(target, spec, ["AAA/JPY"], scope="symbol", now=NOW - 86400)
     backtest_store.run_candidate_backtest(target, spec, ["AAA/JPY"], scope="symbol", now=NOW)
-    status = json.loads((target / "status.json").read_text(encoding="utf-8"))
-    warning = status["worker_summary"]["backtest_warning"]
+    warning = backtest_store.backtest_warning_state(target, now=NOW)
     assert warning["unavailable_or_timeout"]["kind"] == "backtest_unavailable_or_timeout"
+    assert not (target / "status.json").exists()
 
 
 def test_worker_status_allowlist_preserves_backtest_warning():
