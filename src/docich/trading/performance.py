@@ -45,7 +45,7 @@ class _PerformanceLedgerError(RuntimeError):
         self.reason_code = reason_code
 
 
-def _rows(db_path: Path) -> list[tuple[str, str, str, Decimal, Decimal, float, object]]:
+def _rows(db_path: Path) -> list[tuple[int, str, str, str, Decimal, Decimal, float, object]]:
     target = Path(db_path)
     try:
         metadata = target.stat()
@@ -70,7 +70,7 @@ def _rows(db_path: Path) -> list[tuple[str, str, str, Decimal, Decimal, float, o
         if not required.issubset(columns):
             raise _PerformanceLedgerError("ledger_schema_invalid")
         raw = conn.execute(
-            f"""SELECT fill_id, symbol, side, amount, price, filled_at,
+            f"""SELECT rowid, fill_id, symbol, side, amount, price, filled_at,
                       {"cost_context" if "cost_context" in columns else "NULL"}
                  FROM paper_fills ORDER BY filled_at, rowid"""
         ).fetchall()
@@ -82,8 +82,8 @@ def _rows(db_path: Path) -> list[tuple[str, str, str, Decimal, Decimal, float, o
         if conn is not None:
             conn.close()
 
-    result: list[tuple[str, str, str, Decimal, Decimal, float, object]] = []
-    for fill_id, symbol, side, amount_text, price_text, filled_at, cost_context in raw:
+    result: list[tuple[int, str, str, str, Decimal, Decimal, float, object]] = []
+    for rowid, fill_id, symbol, side, amount_text, price_text, filled_at, cost_context in raw:
         amount = _dec(amount_text)
         price = _dec(price_text)
         try:
@@ -105,7 +105,7 @@ def _rows(db_path: Path) -> list[tuple[str, str, str, Decimal, Decimal, float, o
                 raise _PerformanceLedgerError(exc.reason_code) from exc
             if correction is not None:
                 price *= D("1") + correction
-        result.append((fill_id, symbol, side, amount, price, stamp, cost_context))
+        result.append((int(rowid), fill_id, symbol, side, amount, price, stamp, cost_context))
     return result
 
 
@@ -489,7 +489,8 @@ def build_performance(
     when every open position has both a usable public price and ledger cost
     basis. ``interval_realized`` is the realized P/L for fills since
     ``interval_start`` (epoch seconds) or a strict (timestamp, fill_id)
-    cursor. When ``interval_start`` is None the previous JST-midnight
+    cursor resolved to ledger (filled_at, rowid) order. When
+    ``interval_start`` is None the previous JST-midnight
     ``today_realized`` semantics apply.
     """
     try:
@@ -513,13 +514,26 @@ def build_performance(
     else:
         interval_start_ts = float(interval_start) if interval_start is not None else None
     day_start = interval_start_ts if interval_start_ts is not None else _day_start_epoch(now)
+    # Resolve the cursor to its ledger rowid so same-second fills compare in
+    # (filled_at, rowid) order, matching corner_interval's population contract.
+    # A cursor fill absent from the ledger keeps the legacy fill_id fallback.
+    cursor_rowid = None
+    if interval_cursor is not None:
+        cursor_rowid = next(
+            (
+                rowid for rowid, fill_id, _symbol, _side, _amount, _price,
+                filled_at, _cost_context in fills
+                if (filled_at, fill_id) == interval_cursor
+            ),
+            None,
+        )
     lots: dict[str, list[Decimal]] = {}
     realized_total = ZERO
     realized_interval = ZERO
 
     unpaired_sells = 0
     trade_cash = ZERO
-    for fill_id, symbol, side, amount, price, filled_at, _cost_context in fills:
+    for rowid, fill_id, symbol, side, amount, price, filled_at, _cost_context in fills:
         held, cost = lots.setdefault(symbol, [ZERO, ZERO])
         if side == "buy":
             lots[symbol][0] = held + amount
@@ -541,7 +555,12 @@ def build_performance(
         pnl = sold * (price - average)
         realized_total += pnl
         if interval_cursor is not None:
-            in_interval = (filled_at, fill_id) > interval_cursor
+            if filled_at != interval_cursor[0]:
+                in_interval = filled_at > interval_cursor[0]
+            elif cursor_rowid is not None:
+                in_interval = rowid > cursor_rowid
+            else:
+                in_interval = (filled_at, fill_id) > interval_cursor
         else:
             in_interval = filled_at >= day_start
         if in_interval:
@@ -676,7 +695,7 @@ def realized_pnl_for_fill(db_path: Path, fill_id: str) -> Decimal | None:
         fills = _rows(db_path)
     except _PerformanceLedgerError:
         return None
-    for current_id, symbol, side, amount, price, _filled_at, _cost_context in fills:
+    for _rowid, current_id, symbol, side, amount, price, _filled_at, _cost_context in fills:
         held, cost = lots.setdefault(symbol, [ZERO, ZERO])
         if side == "buy":
             lots[symbol][0] = held + amount
@@ -721,7 +740,7 @@ def realized_pnl_map(db_path: Path) -> dict[str, Decimal]:
         fills = _rows(db_path)
     except _PerformanceLedgerError:
         return result
-    for current_id, symbol, side, amount, price, _filled_at, _cost_context in fills:
+    for _rowid, current_id, symbol, side, amount, price, _filled_at, _cost_context in fills:
         held, cost = lots.setdefault(symbol, [ZERO, ZERO])
         if side == "buy":
             lots[symbol][0] = held + amount

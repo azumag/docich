@@ -915,3 +915,65 @@ def test_same_timestamp_buy_then_sell_replays_in_rowid_order_not_fill_id_order(t
     assert perf["cumulative_pnl_jpy"] == "30"
     assert realized_pnl_for_fill(db, sell_fill.fill_id) == D("20")
     assert realized_pnl_map(db)[sell_fill.fill_id] == D("20")
+
+
+def _minimal_fills_db(path: Path, rows: list[tuple]) -> Path:
+    conn = sqlite3.connect(path)
+    conn.execute(
+        "CREATE TABLE paper_fills("
+        "fill_id TEXT PRIMARY KEY, symbol TEXT, side TEXT, amount TEXT, price TEXT,"
+        " filled_at REAL, reason_code TEXT)"
+    )
+    conn.executemany("INSERT INTO paper_fills VALUES(?,?,?,?,?,?,?)", rows)
+    conn.commit()
+    conn.close()
+    return path
+
+
+def test_interval_cursor_same_second_rowid_inverts_fill_id_order(tmp_path):
+    """docich#6292: the interval boundary must follow ledger (filled_at, rowid)
+    order, not (filled_at, fill_id) dictionary order.
+
+    The cursor sits on the buy, which has the lexically LAST fill_id but the
+    FIRST ledger rowid. The same-second sell sorts before the cursor fill_id,
+    so the legacy comparison dropped it from the interval P/L.
+    """
+    db = _minimal_fills_db(tmp_path / "paper.sqlite3", [
+        ("paper:zzz:entry", "X", "buy", "10", "10", 1000.0, ""),
+        ("paper:aaa:exit", "X", "sell", "10", "12", 1000.0, ""),
+    ])
+    assert "paper:aaa:exit" < "paper:zzz:entry"
+
+    perf = build_performance(
+        db,
+        capital_reference="1000",
+        positions={},
+        prices={},
+        now=1000.0,
+        interval_start=(1000.0, "paper:zzz:entry"),
+    )
+
+    assert perf["realized_total_jpy"] == "20"
+    assert perf["interval_realized_pnl_jpy"] == "20"
+
+
+def test_interval_cursor_absent_fill_keeps_legacy_fill_id_fallback(tmp_path):
+    """When the cursor fill is not in the ledger, same-second membership falls
+    back to the legacy (filled_at, fill_id) comparison."""
+    db = _minimal_fills_db(tmp_path / "paper.sqlite3", [
+        ("paper:zzz:entry", "X", "buy", "10", "10", 1000.0, ""),
+        ("paper:aaa:exit", "X", "sell", "10", "12", 1000.0, ""),
+    ])
+
+    perf = build_performance(
+        db,
+        capital_reference="1000",
+        positions={},
+        prices={},
+        now=1000.0,
+        interval_start=(1000.0, "paper:qqq:missing"),
+    )
+
+    # "paper:aaa:exit" < "paper:qqq:missing", so the sell stays outside.
+    assert perf["realized_total_jpy"] == "20"
+    assert perf["interval_realized_pnl_jpy"] == "0"
