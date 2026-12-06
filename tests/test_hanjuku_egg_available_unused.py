@@ -63,6 +63,14 @@ def test_a_white_row_reobserved_after_a_selection_counts_as_available():
              'egg_selected': 1}) is True
 
 
+def test_an_unavailable_row_after_a_reobserved_white_row_is_not_a_leftover():
+    # #6271: 卵使用後に再度白行を読んでも、終盤の実メニューが卵行の使用不可を
+    # 測定していれば、古い白行を残存卵の証拠にしない。
+    assert battle_flow._egg_available_unused(
+        {}, {'ally': 'ビシソワーズ', 'egg_white_seen': True,
+             'egg_menu_unavailable_seen': True, 'egg_selected': 1}) is False
+
+
 def test_a_melee_only_summon_keeps_the_egg_and_is_not_a_miss():
     assert battle_flow._egg_available_unused(
         {}, {'ally': 'ビシソワーズ', 'egg_white_seen': True,

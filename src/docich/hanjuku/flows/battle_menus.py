@@ -1451,6 +1451,10 @@ def battle_menu_step(screen: Screen, mem):
         elif _normal_menu_proves_egg_unavailable(
                 screen, _labels, _scroll_evidence, _stale_battle_actor(screen, cur)):
             cur['egg_menu_unavailable_seen'] = True
+            # This is a newer measurement than any earlier white-row latch:
+            # after the egg row becomes unavailable, that older row no longer
+            # proves a remaining usable egg (#6271).
+            cur['egg_white_seen'] = False
     if (_screen_egg_empty(screen, mem, cur) and not _own_egg_empty(mem, cur)
             and not _scroll_owned):
         _record(mem, 'battle_egg_actor_unconfirmed',
