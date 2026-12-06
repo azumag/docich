@@ -32,7 +32,7 @@ from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
                                _defense_move_pick, _defense_priority_castles, _defense_score,
                                _garrison_plan, _post_conquest_wait,
                                _source_list_open, _source_location_recheck, _source_location_recheck_due,
-                               _unplaced_castle_generals)
+                               _unplaced_castle_generals, _staffed_sortie_sources)
 
 
 def _march_blocked(chapter, source, target, owned):
@@ -2289,7 +2289,23 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # candidate ever offered, and the recruits never entered a castle list.
     # One read-only probe from the home castle to the nearest enemy castle
     # opens that list; whatever it shows, the next plan is built from it.
-    if not out and not _army_below_floor(mem):
+    hidden_roster_probe = False
+    if not chart.guard_free(chapter) and _staffed_sortie_sources(mem) == 0:
+        garrison_now = _world(mem).get('garrison') or {}
+        located_now = {
+            general
+            for names in garrison_now.values()
+            if isinstance(names, (list, tuple))
+            for general in names
+            if isinstance(general, str) and general
+        }
+        in_flight_now, _ = _en_route(mem)
+        located_now.update(general for general in in_flight_now
+                           if isinstance(general, str) and general)
+        totals_now = mem.get('country_general_count')
+        total_now = totals_now.get('count') if isinstance(totals_now, dict) else None
+        hidden_roster_probe = type(total_now) is int and total_now > len(located_now)
+    if (not out or hidden_roster_probe) and not _army_below_floor(mem):
         home = chart.home_castle(chapter)
         garrison_map = _world(mem).get('garrison') or {}
         # Count each known general once. A general still marching is already
@@ -2401,6 +2417,13 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                     # not resolve, and the garrison stayed at four castles.
                     'roster_probe': True,
                     'note': f'暫定: 膠着のため{source}の将軍一覧を読んでから{target}へ出撃する'}
+    if hidden_roster_probe and 'probe_stuck_1' in out:
+        probe = out.pop('probe_stuck_1')
+        # docich#6267/#6272: when every cached castle is a singleton, the
+        # ordinary orders it produced are not legal launch sources. Read the
+        # stalest roster first; otherwise monthly scan/rearms can keep the
+        # probe behind work that can never dispatch.
+        out = {'probe_stuck_1': probe, **out}
     return out
 
 
