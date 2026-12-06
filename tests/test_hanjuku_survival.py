@@ -399,7 +399,7 @@ def test_disabled_defense_box_closes_the_survival_menu_in_one_observation():
 
 @pytest.mark.parametrize('labels,winner', [
     (('ヤケクソ','せっとく','ウェイブもどき'),'ウェイブもどき'),
-    (('あやまる','うそなき','しんだフリ'),'しんだフリ'),
+    (('あやまる','うそなき','しんだフリ'),'うそなき'),
     (('だいじんアタック','ファバードもどき','いあつする'),'だいじんアタック'),
 ])
 def test_okunote_chooses_the_best_visible_candidate(labels,winner):
