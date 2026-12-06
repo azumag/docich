@@ -218,6 +218,9 @@ def _boss_companion_source(order, mem):
     for castle in castles:
         if castle not in owned:
             continue
+        if (chapter in routes.BOSS_BLOCKED_SOURCES
+                and not routes.allowed(mem, castle, order.get('target'))):
+            continue
         names = _known_roster(mem, garrison, castle)
         if not _order_hero_alternatives(order, mem, names):
             continue
@@ -866,7 +869,9 @@ def _ready(order, mem) -> bool:
             and order.get('general') == chart_adjust.PROBE_GENERAL):
         cells = chart.castles(mem.get('chapter') or 0)
         return _source(order, mem) in cells and order.get('target') in cells
-    if (routes.legs_constrained(mem.get('chapter')) and not chart.is_boss_castle(order.get('target'))
+    if (routes.legs_constrained(mem.get('chapter'))
+            and not (order.get('roster_probe') is True
+                     and chart.is_boss_castle(order.get('target')))
             and not routes.order_allowed(mem, order,
                                          _source(order, mem) if 'step' in order else order.get('source'))):
         return False
@@ -1695,7 +1700,13 @@ def _redirect_blocked_sources(mem):
         if blocker and chart.is_boss_castle(target):
             blocker_names = _known_roster(mem, _world(mem).get('garrison') or {}, blocker)
             if blocker_names is not None and len(set(blocker_names)) < chart.sender_min(chapter):
-                if overrides.get(step) == blocker:
+                # owner 2026-12-06: clearing the override falls back to the
+                # baked source, but a measured blocked source (第1話の
+                # アルマムーン/ナキューメラ/ジョンリギ) can never march at the
+                # boss. Keep the override so the order waits for the blocker
+                # to be reinforced instead of reverting to an impossible leg.
+                if (overrides.get(step) == blocker
+                        and routes.order_allowed(mem, order, source)):
                     overrides.pop(step, None)
                 continue
         if step in overrides:
@@ -2946,7 +2957,11 @@ def _follow_general(mem, order, garrison, owned):
                         reason='ボスへ最も近い適格な卵持ち代役の城を出撃元にする')
             return
         if (general and general != NAME and base_source in owned
-                and general in (_known_roster(mem, garrison, base_source) or ())):
+                and general in (_known_roster(mem, garrison, base_source) or ())
+                and routes.order_allowed(mem, order, base_source)):
+            # owner 2026-12-06: a baked source the general is recorded in only
+            # outranks the override when it may actually march at the target —
+            # a measured blocked boss source (第1話の3城) never may.
             overrides = _plan_region(mem).get('source_override') or {}
             override_src = overrides.get(order['step'])
             if override_src and general not in (_known_roster(mem, garrison, override_src) or ()):
@@ -3699,7 +3714,9 @@ def _source(order, mem):
     # fell back to the home castle 96 times in ten minutes because each rebuild
     # forgot the decision and aimed at the unopenable castle again.
     local = step.rsplit(':', 1)[-1] if isinstance(step, str) else None
-    return override.get(local, order['source'])
+    # A synthetic or partial order may carry no source at all; answer None
+    # instead of raising so a readiness gate can treat it as unjudgeable.
+    return override.get(local, order.get('source'))
 
 
 def _give_up_source(mem, order):
@@ -3738,7 +3755,9 @@ def _give_up_source(mem, order):
                           observed_metric={'source': source, 'menu_miss': misses, 'home': home},
                           reason='出撃元の城を選べず、本城も将軍1人のため出撃できないので指示を諦める')
             return
-    if source != home and home in _owned(mem) and not _plan_region(mem).get('source_override', {}).get(step):
+    if (source != home and home in _owned(mem)
+            and not _plan_region(mem).get('source_override', {}).get(step)
+            and routes.order_allowed(mem, order, home)):
         _plan_region(mem).setdefault('source_override', {})[step] = home
         _plan_region(mem)['source_override'].setdefault(step.rsplit(':', 1)[-1], home)
         garrison.pop(source, None)

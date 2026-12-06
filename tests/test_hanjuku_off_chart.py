@@ -232,10 +232,15 @@ def test_the_surplus_joins_the_boss_waves_instead_of_a_staging_move():
     # as a pointless sortie while the boss is the only target, so it is gone.
     assert not [c for c in candidates.values() if '空の' in (c.get('note') or '')]
     assert any(c['target'] == 'けっかい' for c in candidates.values())
-    # v305: the hero keeps two others; with only two there nobody leaves him.
+    # owner 2026-12-06: 第1話の本城はボスへ直接行軍できないので、余剰は空城
+    # 埋めではなくボス方面への中継移動（アルマムーン→ジョンリギ）として出る。
     _world(mem)['garrison']['アルマムーン'] = ['どうし', 'ゼウス', 'アルテミス']
-    moves = [c for c in policy.interim_candidates(mem).values() if c['purpose'] == 'move']
-    assert all(c['source'] != 'アルマムーン' for c in moves)
+    candidates = list(policy.interim_candidates(mem).values())
+    moves = [c for c in candidates if c['purpose'] == 'move']
+    assert not [c for c in moves if '空の' in (c.get('note') or '')]
+    relay = [c for c in moves if c.get('interim_relay') is True
+             and c['source'] == 'アルマムーン']
+    assert relay and all(c['target'] != 'アルマムーン' for c in moves)
 
 
 def test_boss_waves_carry_stock_cards_but_never_invent_empty_stock():
@@ -246,11 +251,15 @@ def test_boss_waves_carry_stock_cards_but_never_invent_empty_stock():
     }
 
     def memory(card_stock):
+        # owner 2026-12-06: 第1話のボス波はブロック元（アルマムーン等）からは
+        # 出せない。波のカード積み込みを見るこのテストは、実測 leg を持つ
+        # スペンソニアに波の要員を配置する。
         return {
             'chapter': 1, 'captured': sorted(targets), 'orders': {}, '_records': [],
             'card_stock': dict(card_stock),
             'garrison': {
-                'アルマムーン': ['どうし', 'ゼウス', 'アルテミス', 'クミン', 'ポセイドン'],
+                'アルマムーン': ['どうし'],
+                'スペンソニア': ['ゼウス', 'アルテミス', 'クミン', 'ポセイドン'],
                 'キカンドン': [], 'ゴーメン': ['ココット'],
             },
         }

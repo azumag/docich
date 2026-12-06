@@ -52,7 +52,7 @@ def test_boss_wave_pick_uses_garrison_partial_roster():
     assert waves[0]['general'] in {'ソーピニヨン', 'シナモン'}
 
 
-def test_redirect_blocked_sources_does_not_redirect_boss_order_to_understaffed_blocker():
+def test_redirect_blocked_sources_never_falls_back_to_a_blocked_boss_source():
     owned = [c for c in chart.castles(1) if not chart.is_boss_castle(c)]
     step = 'A:live:Mboss1'
     mem = {
@@ -93,10 +93,11 @@ def test_redirect_blocked_sources_does_not_redirect_boss_order_to_understaffed_b
         '_records': [],
     }
     picked = orders.next_order(mem)
-    assert step not in (_plan_region(mem).get('source_override') or {})
-    assert picked is not None
-    assert picked['step'] == step
-    assert orders._source(picked, mem) == 'アルマムーン'
+    # owner 2026-12-06: the baked source アルマムーン is a measured blocked boss
+    # source, so the override must NOT fall back to it even while スペンソニア
+    # is understaffed — the order waits for the relay reinforcement instead.
+    assert (_plan_region(mem).get('source_override') or {}).get(step) == 'スペンソニア'
+    assert picked is None
 
 
 def test_boss_wave_pick_still_falls_back_to_unread_probe_when_partial_has_single_general():
@@ -177,8 +178,10 @@ def test_redirect_blocked_sources_skips_move_and_clears_stale_blocker_override()
     overrides = _plan_region(mem).get('source_override') or {}
     assert step_move not in overrides
     assert step_move_other not in overrides
+    # owner 2026-12-06: アルマムーン→スペンソニア is a measured impossible leg,
+    # so that move order can never become ready; the legal ゴーメン move goes.
     assert picked is not None
-    assert picked['step'] == step_move
+    assert picked['step'] == step_move_other
 
 
 def test_redirect_blocked_sources_still_redirects_non_move_attack():
@@ -230,7 +233,7 @@ def test_next_order_clears_stale_companion_override_when_boss_wave_actor_at_part
                     'step': step,
                     'purpose': 'attack',
                     'general': 'シナモン',
-                    'source': 'アルマムーン',
+                    'source': 'スペンソニア',
                     'target': chart.boss_castle(1),
                     'cards': [],
                     'after': None,
@@ -245,10 +248,14 @@ def test_next_order_clears_stale_companion_override_when_boss_wave_actor_at_part
                 'キカンドン': [],
                 'ゴーメン': ['ヴィーナス'],
                 'ジョンリギ': ['チコリ'],
-                'スペンソニア': ['ソーピニヨン'],
+                # スペンソニア has only a partial read below: a full read here
+                # would replace it and the actor-at-baked-source case is lost.
                 'ナキューメラ': ['ゼウス'],
             },
-            'garrison_partial': {'アルマムーン': ['どうし', 'セルリアク', 'シナモン']},
+            # owner 2026-12-06: アルマムーン is a blocked boss source in chapter
+            # 1, so the actor-at-baked-source case is exercised at スペンソニア,
+            # the one castle with a measured boss leg.
+            'garrison_partial': {'スペンソニア': ['どうし', 'セルリアク', 'シナモン']},
         },
         'house_eggs': {},
         'general_location_unknown': [],
@@ -259,7 +266,7 @@ def test_next_order_clears_stale_companion_override_when_boss_wave_actor_at_part
     assert not any(r.get('decision') == 'boss_companion_source' for r in mem['_records'])
     assert picked is not None
     assert picked['step'] == step
-    assert orders._source(picked, mem) == 'アルマムーン'
+    assert orders._source(picked, mem) == 'スペンソニア'
 
 
 def test_boss_companion_source_skips_one_general_castle_and_uses_partial_source():
@@ -272,7 +279,9 @@ def test_boss_companion_source_skips_one_general_castle_and_uses_partial_source(
         'captured': list(owned),
         'lost': [],
         'orders': {boss['step']: 'pending'},
-        'source_override': {boss['step']: 'アルマムーン'},
+        # owner 2026-12-06: アルマムーン is a blocked boss source in chapter 1,
+        # so the partial-roster companion case lives at ゴーメン instead.
+        'source_override': {boss['step']: 'ゴーメン'},
         'world': {
             'sorties': {},
             'garrison': {
@@ -283,13 +292,16 @@ def test_boss_companion_source_skips_one_general_castle_and_uses_partial_source(
                 'スペンソニア': ['ソーピニヨン'],
                 'ナキューメラ': ['ゼウス'],
             },
-            'garrison_partial': {'アルマムーン': ['どうし', 'セルリアク', 'シナモン']},
+            'garrison_partial': {'ゴーメン': ['どうし', 'セルリアク', 'シナモン']},
         },
         'house_eggs': {},
         'general_location_unknown': [],
         '_records': [],
     }
-    assert orders._boss_companion_source(boss, mem) == 'アルマムーン'
+    assert orders._boss_companion_source(boss, mem) == 'ゴーメン'
     mem['world']['garrison_partial'] = {}
-    mem['world']['garrison']['アルマムーン'] = []
+    mem['world']['garrison']['ゴーメン'] = []
+    assert orders._boss_companion_source(boss, mem) is None
+    # A companion measured only at a blocked source is never used.
+    mem['world']['garrison_partial'] = {'アルマムーン': ['どうし', 'セルリアク', 'シナモン']}
     assert orders._boss_companion_source(boss, mem) is None
