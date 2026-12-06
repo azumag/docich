@@ -58,10 +58,10 @@ def test_unknown_reference_price_is_not_assumed_without_a_listing(ready):
     assert chosen.get('ピッグローラー', 0) <= b.RICH_RANDOM_MAX_COPIES
 
 
-def test_requested_special_cards_only_use_rich_budget(ready):
+def test_requested_special_cards_are_priority_even_below_rich_threshold(ready):
     shop = ready['shop']
     b.plan_bargains(ready, shop, listing(999).header, listed={'フットバース': 15})
-    assert shop['items'] == []
+    assert dict(shop['items']) == {'フットバース': 1}
 
 
 def test_spare_cash_may_buy_random_observed_cards_reproducibly(ready):

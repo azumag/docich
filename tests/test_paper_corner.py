@@ -27,9 +27,6 @@ soren_root = "{tmp_path}/soren"
 enabled = true
 start_hour = 22
 ''')
-    wrapper = tmp_path / 'ops/vm_actions/run_paper_improve_with_ai_env.sh'
-    wrapper.parent.mkdir(parents=True, exist_ok=True)
-    wrapper.write_bytes((ROOT / 'ops/vm_actions/run_paper_improve_with_ai_env.sh').read_bytes())
     return load_global(tmp_path,cfg)
 
 
@@ -253,6 +250,8 @@ def test_delayed_boundary_runs_all_nine_narrations(tmp_path):
     assert all(p['body'] for p in output)
     assert all(str(kw.get('event_id', '')).startswith('paper-corner:') for kw in voice)
     assert '切り替えました' in saved['reports']['opening']['text']
+    assert saved['reports']['opening']['text'].startswith('PAPER・暗号資産コーナーです。')
+    assert '模擬売買コーナー' not in saved['reports']['opening']['text']
     assert json.loads(mgr.presentation.read_text())['mode']=='compact'
     assert mgr.tick()=='not-due'
 
@@ -537,32 +536,6 @@ def test_restore_skips_live_game_without_view_evidence(tmp_path):
     assert json.loads(mgr.path.read_text())['status'] == 'completed'
 
 
-def test_improve_job_spawns_after_restore_when_configured(tmp_path):
-    g = setup(tmp_path)
-    cfg = tmp_path / 'config.toml'
-    cfg.write_text(cfg.read_text().replace(
-        '[paper_corner]\nenabled = true',
-        '[paper_corner]\nimprove_agents = "opencode:x"\nenabled = true'))
-    g = load_global(tmp_path, cfg)
-    now = [datetime(2026, 9, 8, 22, tzinfo=ZoneInfo('Asia/Tokyo')).timestamp()]
-    spawned = []
-    mgr = manager(g, clock=lambda: now[0], sleep=lambda s: None,
-                  overlay=lambda g, p: None, speech=lambda g, t, **kw: None,
-                  coordinator=FakeCoordinator(active='paper-view'),
-                  spawn=lambda argv, log: spawned.append((argv, log)))
-    mgr._active_game = lambda: 'paper-view'
-    mgr.save({'status': 'failed', 'date': '2026-09-08', 'previous_game': 'sorengame',
-              'started_at': now[0] - 3600, 'ends_at': now[0] - 1800})
-    assert mgr.tick() == 'completed'
-    assert len(spawned) == 1
-    argv, log_path = spawned[0]
-    assert 'paper-improve' in argv and '--date' in argv and '2026-09-08' in argv
-    assert argv[argv.index('--agents') + 1] == 'opencode:x'
-    assert str(log_path).endswith('paper-corner-improve-2026-09-08.log')
-    state = json.loads(mgr.path.read_text())
-    assert state['improve_job']['spawned'] is True
-
-
 def test_improve_direct_chain_is_shared_by_parent_and_child(tmp_path, monkeypatch):
     from docich.trading.cli import _paper_corner_improve_agents
 
@@ -576,15 +549,9 @@ def test_improve_direct_chain_is_shared_by_parent_and_child(tmp_path, monkeypatc
         'enabled = true'))
     monkeypatch.setenv('DOCICH_PAPER_IMPROVE_DIRECT_ENABLED', '1')
     g = load_global(tmp_path, cfg)
-    spawned = []
-    mgr = manager(g, spawn=lambda argv, log: spawned.append((argv, log)))
+    mgr = manager(g)
     assert mgr.improve_agents == _paper_corner_improve_agents(g)
     assert mgr.improve_agents == 'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8'
-    state = {'date': '2026-10-06'}
-    mgr._spawn_improve_once(state)
-    argv, _ = spawned[0]
-    assert argv[argv.index('--agents') + 1] == mgr.improve_agents
-    assert state['improve_job']['spawned'] is True
 
 
 def test_improve_direct_off_keeps_legacy_chain(tmp_path, monkeypatch):
@@ -653,22 +620,6 @@ def test_improve_direct_rejects_invalid_or_non_direct_chain(tmp_path, monkeypatc
     g = load_global(tmp_path, cfg)
     with pytest.raises(TradingCliError):
         manager(g)
-
-
-def test_improve_job_not_spawned_when_unconfigured(tmp_path):
-    g = setup(tmp_path)
-    now = [datetime(2026, 9, 8, 22, tzinfo=ZoneInfo('Asia/Tokyo')).timestamp()]
-    spawned = []
-    mgr = manager(g, clock=lambda: now[0], sleep=lambda s: None,
-                  overlay=lambda g, p: None, speech=lambda g, t, **kw: None,
-                  coordinator=FakeCoordinator(active='paper-view'),
-                  spawn=lambda argv, log: spawned.append((argv, log)))
-    mgr._active_game = lambda: 'paper-view'
-    mgr.save({'status': 'failed', 'date': '2026-09-08', 'previous_game': 'sorengame',
-              'started_at': now[0] - 3600, 'ends_at': now[0] - 1800})
-    assert mgr.tick() == 'completed'
-    assert spawned == []
-    assert 'improve_job' not in json.loads(mgr.path.read_text())
 
 
 def test_restore_skips_operator_moved_on(tmp_path):
@@ -914,113 +865,31 @@ def test_base_prewarm_is_noop(tmp_path):
     assert 'script_job' not in state
 
 
-def test_systemd_improve_submission_is_independent_and_bounded(tmp_path, monkeypatch):
-    import subprocess
+def test_display_mode_is_recorded_and_reset_outside_active_corner(tmp_path):
     g = setup(tmp_path)
     mgr = manager(g)
-    monkeypatch.setattr(sys, 'platform', 'linux')
-    monkeypatch.setenv('INVOCATION_ID', 'parent-corner')
-    monkeypatch.setenv('PRIVATE_TEST_TOKEN', 'must-not-forward')
-    # Reproduce the tick service environment that caused the production
-    # failures: no user-bus variables at all (#947).
-    monkeypatch.delenv('XDG_RUNTIME_DIR', raising=False)
-    monkeypatch.delenv('DBUS_SESSION_BUS_ADDRESS', raising=False)
-    calls = []
-    def fake_run(argv, **kw):
-        calls.append((argv, kw))
-        return subprocess.CompletedProcess(argv, 0, '', '')
-    monkeypatch.setattr(subprocess, 'run', fake_run)
-    monkeypatch.setattr(subprocess, 'Popen', lambda *a, **kw: (_ for _ in ()).throw(AssertionError('child in parent cgroup')))
-    child = ['/python', '-m', 'docich', 'trading', 'paper-improve']
-    log = g.state_dir / 'logs' / 'improve.log'
-    mgr._default_spawn_improve_proc(child, log)
-    argv, kwargs = calls[0]
-    assert argv[:4] == ['systemd-run', '--user', '--quiet', '--collect']
-    assert '--property=Type=exec' in argv
-    assert '--property=RuntimeMaxSec=3600' in argv
-    assert '--property=TimeoutStopSec=30' in argv
-    assert '--setenv=DOCICH_ALLOW_REAL_AI=1' in argv
-    assert f'--setenv=PYTHONPATH={g.repo_root / "src"}' in argv
-    assert f'--property=StandardOutput=append:{log.resolve()}' in argv
-    child_argv = argv[argv.index('--') + 1:]
-    assert child_argv[:3] == [
-        '/usr/bin/bash',
-        str(g.repo_root / 'ops/vm_actions/run_paper_improve_with_ai_env.sh'),
-        '--',
-    ]
-    assert child_argv[3:] == child
-    assert 'must-not-forward' not in str(argv)
-    assert kwargs['check'] is False
-    assert kwargs['timeout'] == 30
-    # The submission must carry the user-bus environment itself; the tick unit
-    # it runs under does not reliably provide it (#947).
-    assert kwargs['env']['XDG_RUNTIME_DIR'] == f'/run/user/{os.getuid()}'
+    active = {'status': 'active', 'started_at': 100.0, 'display_mode': 'live'}
+    mgr.save(active)
+    assert json.loads(mgr.path.read_text())['display_mode'] == 'live'
+
+    completed = dict(active, status='completed')
+    mgr.save(completed)
+    assert json.loads(mgr.path.read_text())['display_mode'] == 'paper'
+
+    invalid = {'status': 'active', 'started_at': 100.0, 'display_mode': 'unexpected'}
+    mgr.save(invalid)
+    assert json.loads(mgr.path.read_text())['display_mode'] == 'paper'
 
 
-def test_failed_systemd_submission_is_recorded_without_unsafe_fallback(tmp_path, monkeypatch):
-    import subprocess
+def test_live_interval_cursor_advances_only_after_successful_explanation(tmp_path):
+    from docich.trading.corner_interval import get_cursor
+
     g = setup(tmp_path)
     mgr = manager(g)
-    mgr.improve_agents = 'test-agent'
-    monkeypatch.setattr(sys, 'platform', 'linux')
-    monkeypatch.setenv('INVOCATION_ID', 'parent-corner')
-    def fail(*a, **kw):
-        raise subprocess.CalledProcessError(1, 'systemd-run')
-    monkeypatch.setattr(subprocess, 'run', fail)
-    monkeypatch.setattr(subprocess, 'Popen', lambda *a, **kw: (_ for _ in ()).throw(AssertionError('unsafe fallback')))
-    state = {'date': '2026-09-19'}
-    mgr._spawn_improve_once(state)
-    assert state['improve_job']['spawned'] is False
+    state = {'status': 'active', 'started_at': 100.0}
+    assert mgr._advance_interval_cursor(state, 'live', [200.0, 'fill-a']) is True
+    assert get_cursor(mgr.trading_dir / 'paper.sqlite3', 'live') == (200.0, 'fill-a')
 
-
-def test_rejected_systemd_submission_keeps_the_systemd_message(tmp_path, monkeypatch):
-    """The durable record must classify the failure, not only flag it (#947)."""
-    import subprocess
-    g = setup(tmp_path)
-    mgr = manager(g)
-    mgr.improve_agents = 'test-agent'
-    monkeypatch.setattr(sys, 'platform', 'linux')
-    monkeypatch.setenv('INVOCATION_ID', 'parent-corner')
-    def rejected(argv, **kw):
-        return subprocess.CompletedProcess(
-            argv, 1, '', 'Failed to connect to bus: No medium found\n')
-    monkeypatch.setattr(subprocess, 'run', rejected)
-    monkeypatch.setattr(subprocess, 'Popen', lambda *a, **kw: (_ for _ in ()).throw(AssertionError('unsafe fallback')))
-    state = {'date': '2026-09-19'}
-    mgr._spawn_improve_once(state)
-    assert state['improve_job']['spawned'] is False
-    error = state['improve_job']['error']
-    assert 'rc=1' in error
-    assert 'No medium found' in error
-
-
-def test_missing_improvement_wrapper_fails_closed_before_systemd_submission(tmp_path, monkeypatch):
-    import subprocess
-    g = setup(tmp_path)
-    (g.repo_root / 'ops/vm_actions/run_paper_improve_with_ai_env.sh').unlink()
-    mgr = manager(g)
-    mgr.improve_agents = 'test-agent'
-    monkeypatch.setattr(sys, 'platform', 'linux')
-    monkeypatch.setenv('INVOCATION_ID', 'parent-corner')
-
-    def unexpected(*args, **kwargs):
-        raise AssertionError('missing wrapper must not submit or fall back')
-
-    monkeypatch.setattr(subprocess, 'run', unexpected)
-    monkeypatch.setattr(subprocess, 'Popen', unexpected)
-    state = {'date': '2026-10-06'}
-    mgr._spawn_improve_once(state)
-    assert state['improve_job']['spawned'] is False
-    assert 'wrapper' in state['improve_job']['error']
-
-
-def test_non_systemd_improve_preserves_detached_launch(tmp_path, monkeypatch):
-    import subprocess
-    g = setup(tmp_path)
-    mgr = manager(g)
-    monkeypatch.delenv('INVOCATION_ID', raising=False)
-    calls = []
-    monkeypatch.setattr(subprocess, 'Popen', lambda argv, **kw: calls.append((argv, kw)))
-    mgr._default_spawn_improve_proc(['python', '-m', 'docich'], g.state_dir / 'logs' / 'improve.log')
-    assert calls[0][1]['start_new_session']
-    assert calls[0][1]['env']['DOCICH_ALLOW_REAL_AI'] == '1'
+    failed = dict(state, ai_failure_reason='AiTextError:gate')
+    assert mgr._advance_interval_cursor(failed, 'live', [300.0, 'fill-b']) is False
+    assert get_cursor(mgr.trading_dir / 'paper.sqlite3', 'live') == (200.0, 'fill-a')

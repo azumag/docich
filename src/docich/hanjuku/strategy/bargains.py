@@ -21,11 +21,13 @@ from .economy import (KNOWN_PRICES, UNPRICED_CARDS, _charted_purchase_ahead,
 # four — マグネガキン halves egg/boss attack (STRONG_CARDS), エンジェリン
 # fully heals and refills the egg, ころぼぐんだん is the cheap egg-dropper
 # of the recommended sets.
-BARGAIN_TARGETS = {'ノリウツール': 3, 'クースカン': 3, 'ゼンマイン': 2, 'ミックミー': 2,
-                   'マグネガキン': 2, 'エンジェリン': 2, 'ころぼぐんだん': 2}
+BARGAIN_TARGETS = {'ファバード': 1, 'エンジェリン': 2, 'ハリケーン': 1, 'ビッグウェイブ': 1,
+                   'マグネガキン': 2, 'ドデカヘー': 1, 'リューキーシ': 1, 'ミックミー': 2,
+                   'ゼンマイン': 2, 'クースカン': 3, 'ノリウツール': 3, 'イッテツーン': 1,
+                   'グリンボー': 1, 'フットバース': 1, 'ころぼぐんだん': 2, 'ブラッキー': 1}
 # Owner 2026-11-25: 切り札購入の優先度。商人から買う切り札はこの16種で、
-# この順に買う。目標在庫・価格上限・予算の規則は変えない（非リッチ商人は
-# BARGAIN_TARGETS の7種、リッチ商人は全16種を一覧の実売価格で確認して買う）。
+# この順に買う。2026-12-06 の owner 指示で、通常商人・格安行商人・リッチ商人の
+# 余剰購入対象はすべてこの16種に統一する。
 # 2026-11-06 の9種と 2026-11-02 の行商人7種を1本の順序に統合し、価格降順の
 # 並べ替え (v1415) を置き換える。ピッグローラーはこの優先度から外れる
 # (余剰資金のランダム買い足しだけが対象)。
@@ -40,16 +42,12 @@ BARGAIN_ORDER = tuple(name for name in CARD_PURCHASE_PRIORITY
 BARGAIN_CASH_BUFFER = 30
 BARGAIN_MONTHLY_GOLD = 200
 BARGAIN_MONTHLY_COPIES = 8
-# A cart that sells the strong cards at about half price after the month's own
-# merchant visit (g1097 2026-11-03 00:57: クースカン12 ゼンマイン16 ミックミー20
-# against 24/32/40, right after the monthly duel) is a chance, not a second
-# month: the single listing pass of the month was already spent and the bot
-# left in the same observation with 9987G unused. It gets one pass of its own
-# with larger caps; every payment check below still applies.
+# A cart that sells a priority card at or below 60% of its reference price
+# after the month's own merchant visit is a chance, not a second month: the
+# single listing pass of the month was already spent. It gets one pass of its
+# own; the wallet band decides whether the normal 200G/8-copy caps, a 500G
+# cap, or no monthly cap applies. Every payment check below still applies.
 CHEAP_VENDOR_RATIO = 0.6
-CHEAP_VENDOR_GOLD = 1000
-CHEAP_VENDOR_COPIES = 16
-CHEAP_VENDOR_TARGET_FACTOR = 2
 # Owner 2026-11-06: at 1000G+ stock all explicitly requested cards, while
 # keeping cash for essential spending. Random other cards use only leftover cash.
 # Owner 2026-11-25: the requested set is the owner's purchase priority above.
@@ -71,7 +69,7 @@ def _purchase_rank(name):
 
 def _rich_card(shop, name):
     random_cards = shop.get('rich_random_cards', [])
-    return (shop.get('rich_merchant') is True
+    return (shop.get('rich_merchant') is True and shop.get('cheap_vendor') is not True
             and (name in RICH_MERCHANT_CARDS
                  or (isinstance(random_cards, list) and name in random_cards)))
 
@@ -180,11 +178,30 @@ def _rich_room(mem, name):
     return hold_room(mem, name)
 
 
-def _caps(shop):
+def _cheap_vendor_tier(gold):
+    if type(gold) is not int:
+        return 'normal'
+    if gold >= 5000:
+        return 'unlimited'
+    if gold >= 1000:
+        return 'capped_500'
+    return 'normal'
+
+
+def _caps(shop, header=None):
     """(monthly gold, monthly copies, per-card target factor) for this visit."""
     if isinstance(shop, dict) and shop.get('cheap_vendor') is True:
-        return CHEAP_VENDOR_GOLD, CHEAP_VENDOR_COPIES, CHEAP_VENDOR_TARGET_FACTOR
+        tier = _cheap_vendor_tier((header or {}).get('gold'))
+        if tier == 'unlimited':
+            return 10 ** 9, HOLD_CAP * len(CARD_PURCHASE_PRIORITY), 1
+        if tier == 'capped_500':
+            return 500, HOLD_CAP * len(CARD_PURCHASE_PRIORITY), 1
     return BARGAIN_MONTHLY_GOLD, BARGAIN_MONTHLY_COPIES, 1
+
+
+def _cheap_unbounded(shop, header):
+    return (isinstance(shop, dict) and shop.get('cheap_vendor') is True
+            and _cheap_vendor_tier((header or {}).get('gold')) in ('capped_500', 'unlimited'))
 
 
 def cheap_listing(listed):
@@ -307,8 +324,11 @@ def bargain_spendable(mem, shop, header, *, rich=False):
     funds = (cash - max(soldiers, before_recruit) - committed
              - BARGAIN_CASH_BUFFER - reserve)
     if rich:
-        return max(0, funds) if shop.get('rich_merchant') is True else None
-    return max(0, min(_caps(shop)[0] - spent, funds))
+        if shop.get('rich_merchant') is not True:
+            return None
+        if shop.get('cheap_vendor') is not True:
+            return max(0, funds)
+    return max(0, min(_caps(shop, header)[0] - spent, funds))
 
 
 def merchant_card_spendable(mem, shop, header, name, price):
@@ -338,10 +358,12 @@ def merchant_card_spendable(mem, shop, header, name, price):
         room = unknown_stock_ask(name)
     bought = shop.get('bought', [])  # validated by bargain_spendable
     used = sum(q for n, q, _ in bought if n in extras and not _rich_card(shop, n))
-    _, copy_cap, factor = _caps(shop)
+    _, copy_cap, factor = _caps(shop, header)
     if rich:
         copies = (min(room, RICH_RANDOM_MAX_COPIES)
                   if name in (shop.get('rich_random_cards') or []) else room)
+    elif _cheap_unbounded(shop, header) and held(mem, name) is not None:
+        copies = max(0, min(copy_cap - used, room))
     else:
         copies = max(0, min(copy_cap - used, BARGAIN_TARGETS[name] * factor, room))
     return min(cash, copies * price)
@@ -402,7 +424,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
     shop.pop('bargain_deferred', None)
     shop.pop('bargain_skip_reason', None)
     budget = bargain_spendable(mem, shop, header)
-    rich = shop.get('rich_merchant') is True
+    rich = shop.get('rich_merchant') is True and shop.get('cheap_vendor') is not True
     rich_budget = bargain_spendable(mem, shop, header, rich=True) if rich else 0
     ahead = _charted_purchase_ahead(mem, header)
     if budget is None or (rich and rich_budget is None):
@@ -441,7 +463,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
     for name, qty, _ in shop.get('bought', []):
         bought[name] = bought.get(name, 0) + qty
     added, copies = [], 0
-    _, copy_cap, factor = _caps(shop)
+    _, copy_cap, factor = _caps(shop, header)
     # Basis the plan actually used per card (the ledger's field stock). The
     # ledger already includes this visit's purchases, so the billed ``bought``
     # rows are never added here; they only size the monthly gold/copy caps.
@@ -452,8 +474,8 @@ def plan_bargains(mem, shop, header, *, listed=None):
     # so a cheap first item cannot consume all cash before other requested
     # kinds get a chance. Stop at 99 held copies of each, or the real budget.
     # Owner 2026-11-22: a rich merchant (1000G+) buys every strong card it
-    # knows, BARGAIN_TARGETS included, up to 99; the monthly 200G/8-copy caps
-    # belong to the ordinary merchant only.
+    # knows up to 99; the monthly 200G/8-copy caps belong to the ordinary
+    # merchant and the low-wallet cheap vendor only.
     rich_targets = [*RICH_MERCHANT_CARDS,
                     *(name for name in BARGAIN_TARGETS if name not in RICH_MERCHANT_CARDS)]
     # Owner 2026-11-25: buy in the owner's purchase-priority order, not by the
@@ -462,7 +484,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
     # and hotloads.
     rich_targets.sort(key=_purchase_rank)
     if rich and listed is None:
-        # #4988 moved the BARGAIN_TARGETS pass behind ``not rich``. Without a
+        # #4988 moved the ordinary-target pass behind ``not rich``. Without a
         # listing there is no real price, but an empty ``items`` list means the
         # month never opens the merchant (flows/month.py: month_merchant_skipped)
         # and the listing pass below never runs: a rich month then buys nothing
@@ -557,6 +579,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
                 remaining -= qty * listed[name]
         shop['rich_random_cards'] = random_names
     if not rich:
+        cheap_unbounded = _cheap_unbounded(shop, header)
         for name in BARGAIN_ORDER:
             target = BARGAIN_TARGETS[name]
             if name in queued or (name in bought and not cheap_pass):
@@ -582,7 +605,9 @@ def plan_bargains(mem, shop, header, *, listed=None):
             else:
                 target = target * factor
                 need = max(0, target - count)
-                if not need and budget > 0:
+                if cheap_unbounded:
+                    need = copy_cap
+                elif not need and budget > 0:
                     # Owner (2026-11-05): 目標在庫に達していても、チャートに関係なく
                     # 余剰資金で買い足す。月次の金額・枚数上限と実売価格の確認は同じ。
                     need = copy_cap

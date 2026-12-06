@@ -295,3 +295,10 @@ def build_dashboard_snapshot(trading_dir: Path, *, now: float | None = None) -> 
         "free_strategies": free_strategies,
         "disclaimer": DISCLAIMER,
     }
+
+
+# LIVE snapshots live in a separate module so the PAPER worker/CLI do not depend
+# on the LIVE ledger package.  The re-export keeps the public builder easy to find.
+from .dashboard_live_snapshot import (  # noqa: E402,F401
+    LIVE_DISCLAIMER, LIVE_TITLE, build_live_dashboard_snapshot,
+)

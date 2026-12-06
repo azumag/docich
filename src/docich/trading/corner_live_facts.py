@@ -52,8 +52,69 @@ def live_facts(state_dir, *, now: float) -> dict:
             return {"available": False, "reason": "no_ledger"}
         ledger = LiveLedger.open_readonly(layout)
         free_live = None
+        sales = {}
+        interval_fills = []
+        interval_fill_count = 0
+        round_trip_rows = []
+        position_times = {}
         try:
+            from .dashboard_live_snapshot import _live_cursor, _live_realized_sales
+            from .live import views as live_views
+
             view = live_overview(ledger, now=now)
+            sales = _live_realized_sales(ledger)
+            cursor = _live_cursor(Path(state_dir) / "trading")
+            fills = live_views.all_fills(ledger)
+            interval_selected = []
+            for fill in fills:
+                key = (float(fill.executed_at), str(fill.fill_id))
+                if cursor is not None and key <= cursor:
+                    continue
+                interval_selected.append(fill)
+            interval_fill_count = len(interval_selected)
+            interval_fills = [
+                {"symbol": str(fill.symbol), "side": str(fill.side),
+                 "notional_jpy": _yen(fill.quote_notional), "at": float(fill.executed_at)}
+                for fill in sorted(interval_selected,
+                                   key=lambda fill: (float(fill.executed_at), str(fill.fill_id)),
+                                   reverse=True)[:20]
+            ]
+            with ledger.read_cursor() as cur:
+                for position_key, symbol, opened_at, closed_at in cur.execute(
+                        "SELECT position_id, symbol, opened_at, closed_at FROM positions"):
+                    position_times[position_key] = {
+                        "symbol": str(symbol), "opened_at": float(opened_at),
+                        "closed_at": None if closed_at is None else float(closed_at),
+                    }
+            grouped_trips = {}
+            for row in sales.values():
+                position_key = row.get("position_id")
+                times = position_times.get(position_key)
+                if not times:
+                    continue
+                opened_at = times.get("opened_at")
+                closed_at = times.get("closed_at") or row.get("at")
+                if opened_at is None or closed_at is None:
+                    continue
+                item = grouped_trips.setdefault(position_key, {
+                    "symbol": str(row.get("symbol") or times.get("symbol")),
+                    "pnl": Decimal(0),
+                    "opened_at": float(opened_at),
+                    "closed_at": float(row.get("at") or closed_at),
+                    "final_closed_at": float(closed_at),
+                })
+                item["pnl"] += _dec(row.get("pnl")) or Decimal(0)
+                item["closed_at"] = max(item["closed_at"], float(row.get("at") or closed_at))
+                item["final_closed_at"] = max(item["final_closed_at"], float(closed_at))
+            round_trip_rows = [{
+                "symbol": item["symbol"],
+                "realized_pnl_jpy": _yen(item["pnl"]),
+                "holding_seconds": max(0, int(item["final_closed_at"] - item["opened_at"])),
+                "win": item["pnl"] > 0,
+                "closed_at": item["closed_at"],
+            } for item in grouped_trips.values()]
+            round_trip_rows.sort(key=lambda item: float(item.get("closed_at") or 0), reverse=True)
+            round_trip_rows = round_trip_rows[:6]
             digest = ledger.active_policy_set_digest()
             if digest is not None:
                 active = ledger.load_policy_set(digest)
@@ -63,6 +124,14 @@ def live_facts(state_dir, *, now: float) -> dict:
             ledger.close()
         if not view.get("ledger_readable"):
             return {"available": False, "reason": "ledger_unreadable"}
+        try:
+            from .dashboard_live_snapshot import build_live_dashboard_snapshot
+
+            live_snapshot = build_live_dashboard_snapshot(Path(state_dir) / "trading", now=now)
+        except Exception:
+            live_snapshot = {}
+        snap_performance = live_snapshot.get("performance") if isinstance(live_snapshot.get("performance"), Mapping) else {}
+        snap_portfolio = live_snapshot.get("portfolio") if isinstance(live_snapshot.get("portfolio"), Mapping) else {}
         trade = view.get("trade_pnl") or {}
         rows = [row for row in trade.get("rows") or [] if isinstance(row, Mapping)]
         start = _day_start(now)
@@ -86,6 +155,19 @@ def live_facts(state_dir, *, now: float) -> dict:
         return {
             "available": True,
             "mode_label": "LIVE（本番の資金・実際の約定）",
+            "capital_jpy": _yen(snap_portfolio.get("capital_jpy")),
+            "deployed_jpy": _yen(snap_portfolio.get("deployed_jpy")),
+            "equity_jpy": _yen(snap_performance.get("equity_jpy")),
+            "complete": snap_performance.get("complete") is True,
+            "cumulative_pnl_jpy": _yen(snap_performance.get("cumulative_pnl_jpy")),
+            "unrealized_pnl_jpy": _yen(snap_performance.get("unrealized_pnl_jpy")),
+            "interval_realized_pnl_jpy": _yen(snap_performance.get("interval_realized_pnl_jpy")),
+            "interval_fill_count": interval_fill_count,
+            "interval_fills": interval_fills,
+            "prior_comparison": live_snapshot.get("prior_comparison") if isinstance(live_snapshot.get("prior_comparison"), Mapping) else None,
+            "open_positions_top": [dict(item) for item in snap_portfolio.get("positions") or []
+                                   if isinstance(item, Mapping)][:MAX_SYMBOLS],
+            "round_trip_details": round_trip_rows,
             "realized_pnl_jpy": _yen(trade.get("total")),
             "realized_complete": bool(trade.get("complete")),
             "today_realized_pnl_jpy": _yen(today),

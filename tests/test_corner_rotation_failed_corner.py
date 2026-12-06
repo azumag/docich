@@ -1129,3 +1129,84 @@ def test_the_stale_owner_release_refuses_unproven_or_released_owners(tmp_path):
     # A wrong fingerprint is never permission.
     with pytest.raises(CancelRefused):
         release(manager.g, expected="0" * 64, manager=manager)
+
+
+def _stale_corner_file(tmp_path, clock, adapters, corner='a'):
+    state_file = tmp_path / "retro_corner.json"
+    state_file.write_text("{}")
+    stale = clock[0] - 3600
+    import os
+    os.utime(state_file, (stale, stale))
+    adapters[corner].state_path = state_file
+    return state_file
+
+
+def _terminal_runtime(tmp_path, runtime_id, *, record_runtime_id=None, terminal='input_stalled'):
+    directory = tmp_path / "run" / "runtimes" / runtime_id
+    directory.mkdir(parents=True)
+    (directory / "hanjuku_run.json").write_text(json.dumps({
+        "game": "hanjuku-hero", "runtime_id": record_runtime_id or runtime_id,
+        "generation": 3599, "lease_id": "lease", "terminal_reason": terminal,
+    }), encoding="utf-8")
+
+
+def test_unowned_terminal_fallback_requires_the_same_runtime_id(tmp_path):
+    manager, clock, _executor, adapters = build(
+        tmp_path,
+        storages={"a": Store(default_receipt=TERMINAL_RECEIPT),
+                  "b": Store(default_receipt=TERMINAL_RECEIPT)},
+    )
+    _stale_corner_file(tmp_path, clock, adapters)
+    _terminal_runtime(tmp_path, "g3599-deadbeef")
+    manager.tick()
+    adapters["a"].states = [{
+        "status": "active", "game": "hanjuku-hero",
+        "rotation_request_id": "req-terminal",
+        "bot_runtime_id": "g3599-deadbeef",
+    }]
+
+    manager.tick()
+
+    assert last_failure(ledger(manager))["reason_code"] == "terminal-owner-absent"
+
+
+def test_unowned_terminal_fallback_rejects_a_mismatched_runtime_record(tmp_path):
+    manager, clock, _executor, adapters = build(
+        tmp_path,
+        storages={"a": Store(default_receipt=TERMINAL_RECEIPT),
+                  "b": Store(default_receipt=TERMINAL_RECEIPT)},
+    )
+    _stale_corner_file(tmp_path, clock, adapters)
+    _terminal_runtime(tmp_path, "g3599-deadbeef", record_runtime_id="g3598-other")
+    manager.tick()
+    adapters["a"].states = [{
+        "status": "active", "game": "hanjuku-hero",
+        "rotation_request_id": "req-terminal",
+        "bot_runtime_id": "g3599-deadbeef",
+    }]
+
+    manager.tick()
+
+    assert not [r for r in (ledger(manager).get("failed_corners") or [])
+                if r.get("reason_code") == "terminal-owner-absent"]
+
+
+def test_unowned_terminal_check_exception_is_logged(tmp_path, monkeypatch, capsys):
+    manager, _clock, _executor, adapters = build(
+        tmp_path,
+        storages={"a": Store(default_receipt=TERMINAL_RECEIPT),
+                  "b": Store(default_receipt=TERMINAL_RECEIPT)},
+    )
+    manager.tick()
+    adapters["a"].states = [{
+        "status": "active", "game": "hanjuku-hero",
+        "rotation_request_id": "req-terminal",
+        "bot_runtime_id": "g3599-deadbeef",
+    }]
+
+    def boom(*args):
+        raise RuntimeError("synthetic")
+    monkeypatch.setattr(manager, "_notice_unowned_terminal", boom)
+    manager.tick()
+
+    assert "terminal owner check failed: RuntimeError" in capsys.readouterr().err
