@@ -8570,6 +8570,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1739-speedrun-survival-egg-first",
             "hanjuku-chart-v1740-month-status-refill-replan",
             "hanjuku-chart-v1740-speedrun-month-status-refill-replan",
+            "hanjuku-chart-v1741-month-scan-notice-owner",
+            "hanjuku-chart-v1741-speedrun-month-scan-notice-owner",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

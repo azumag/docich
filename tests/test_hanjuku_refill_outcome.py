@@ -113,6 +113,41 @@ def test_monthly_roster_survey_waits_for_the_free_army_count_check():
     assert 'house' not in state['policy']
 
 
+def main_menu_notice(*lines):
+    c = canvas(96, None)
+    for text, y in zip(lines, (183, 199)):
+        c.text(24, y, text)
+    return c.frame()
+
+
+NOTICE_FRAMES = {
+    'full': ('ステータスやじかんのながれなど', 'メインのメニューにうつりますぞ!'),
+    'typing': ('ステータスやじかんの',),
+    'blank': (),
+}
+
+
+@pytest.mark.parametrize('lines', NOTICE_FRAMES.values(), ids=NOTICE_FRAMES)
+def test_army_count_check_does_not_start_on_the_way_to_the_survey(lines):
+    """g1506 4-9 (2026-12-06): the survey chose メインメニュー, the monthly flow
+    took the minister's line, started the count check there, and the main menu
+    then cancelled the month's refill with 1 soldier left."""
+    mem = {'chapter': 1, 'month': '5-6', 'gold': 96, 'orders': {}, 'picked': [],
+           'stats': {'battles': 10, 'wins': 5}, '_run_identity': deepcopy(IDENTITY)}
+    state = {'policy': mem, 'screen_kind': 'unknown'}
+    _, state = step(state, month())
+    actions, state = step(state, month(on='メインメニュー'))
+    assert actions == [policy.pad('a')]
+    actions, state = step(state, main_menu_notice(*lines))
+    assert actions == ([policy.pad('a')] if len(lines) == 2 else [])
+    _, state = step(state, main_menu())
+    p = state['policy']
+    assert _flow(p).get('house')
+    assert 'army_count_check' not in _flow(p)
+    assert not outcomes(p)
+    assert not (p.get('shop') or {}).get('soldiers_done')
+
+
 def measured(count):
     state = new_month()
     for frame in (month(), month(on='へいしほじゅう'), count_intro(count)):

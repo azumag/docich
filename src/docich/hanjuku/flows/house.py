@@ -1453,6 +1453,29 @@ def _step_chain(screen, mem, frame):
     return actions
 
 
+# The minister's line drawn over the monthly menu after メインメニュー is chosen
+# (measured live g1506 4-9, 2026-12-06 08:50; it takes one A).
+MAIN_MENU_NOTICE = 'ステータスやじかんのながれなどメインのメニューにうつりますぞ!'
+
+
+def _main_menu_handoff(screen, mem):
+    """Keep the frames between choosing メインメニュー and its arrival.
+
+    Releasing them let month_step start the free army count on the survey's own
+    way out; the main menu then read as a foreign owner and the whole month's
+    refill was cancelled (1 soldier left, 95G unspent). Any other foreground
+    text is still the monthly policy's (None).
+    """
+    from ..os_layer.readers import _month_dialog_body
+    from .month import _month_text_advance
+    body = _month_dialog_body(screen)
+    if not MAIN_MENU_NOTICE.startswith(body) and 'メインのメニューにうつりますぞ' not in body:
+        return None
+    if 'メインのメニューにうつりますぞ' not in body:
+        return []  # blank or still being typed
+    return _month_text_advance(screen, mem, 'メインメニュー') or []
+
+
 def _step_once(screen, mem, frame):
     """Actions, or None to let battle/month/ordinary map policy run.
 
@@ -1670,6 +1693,8 @@ def _step_once(screen, mem, frame):
                 if state['age'] >= STEP_LIMIT or state['total'] >= SESSION_LIMIT:
                     _exit(mem, '月初の前面を読み取れないため募集確認を有限に終了',
                           limit='step' if state['age'] >= STEP_LIMIT else 'session')
+                elif phase == 'open_roster':
+                    return _main_menu_handoff(screen, mem)
             return None
         if phase in ('level_status', 'leave_status'):
             # The country-status visit returned to the monthly row; reopen
