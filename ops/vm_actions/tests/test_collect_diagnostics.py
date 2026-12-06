@@ -1780,7 +1780,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
     from docich.hanjuku.version import BOT_VERSION
 
     module = load_collector()
-    versions = (BOT_VERSION, "hanjuku-chart-v1762-speedrun-unknown-hold-single-a",
+    versions = (BOT_VERSION, "hanjuku-chart-v1775-speedrun-menu-terminal-review",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
                 "hanjuku-chart-v130-summer-cursor-evidence",
@@ -6471,6 +6471,38 @@ def test_issue5754_representative_envelope_stays_below_seventy_percent():
     retro = compacted['corners']['retro_corner']
     assert retro['decision_plans'] == {'status': 'output_omitted',
                                        'reason': 'headroom_compact'}
+
+
+def test_issue6269_hard_cascade_landing_in_headroom_band_gets_final_compact():
+    module = load_collector()
+    payload = {
+        'status': 'ok', 'meta': {'generated_at': 1},
+        'ai': {'recent_events': [], 'recent_events_omitted': False,
+               'anomalous_components': {}},
+        'workers': {'details': {}}, 'queues': {},
+        'nethack_history': {
+            'daily': {'records': [], 'omitted_records': 0, 'output_omitted': False},
+            'completed_runs': {'records': [], 'omitted_records': 0,
+                               'output_omitted': False}},
+        'nethack_xlog': {},
+        'soren91_drop_profile': {'profileStatus': 'unavailable', 'detail': 'p' * 1300},
+        'stream_title_attempts': {'rows': [{'x': 't' * 1800}]},
+        'opencode_session_attribution': {'rows': [{'x': 'a' * 1800}]},
+        'opencode_retention': {'rows': [{'x': 'r' * 1800}]},
+        'storage_breakdown': {}, 'host_metrics': {}, 'hanjuku_tactical': {},
+        'corners': {'bulk': {'x': 'c' * 10000}},
+        'prediction': {}, 'lawsim': {'evidence': 'x' * 45000},
+    }
+    assert _diagnostics_json_bytes(payload) > module.HARD_JSON_BYTES
+
+    rendered = module._diagnostics_budget(copy.deepcopy(payload))
+    compacted = json.loads(rendered)
+
+    assert compacted['corners']['bulk']['output_omitted'] == 'hard_ceiling'
+    assert len(rendered.encode('utf-8')) < 52428
+    for key in module.HEADROOM_AUX_SECTIONS:
+        assert compacted[key] == {'status': 'output_omitted',
+                                  'reason': 'headroom_compact'}
 
 
 class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):

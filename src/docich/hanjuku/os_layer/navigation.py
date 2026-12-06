@@ -656,7 +656,7 @@ def y_jump_unreachable(mem, goal):
     return type(tick) is not int or now - tick < Y_JUMP_UNREACHABLE_TICKS
 
 
-def _start_y_jump(mem, order, name, mode, goal_cell=None):
+def _start_y_jump(mem, order, name, mode, goal_cell=None, *, open_view=True):
     key = f"{order['step']}:{mode}"
     jumps = mem.setdefault('y_jumps', {})
     _tally(mem, f'yjump:{key}')
@@ -673,7 +673,7 @@ def _start_y_jump(mem, order, name, mode, goal_cell=None):
     _record(mem, 'y_jump_open', chart_step=order['step'], target=name,
             observed_metric={'cursor': mem.get('cursor'), 'mode': mode, 'attempt': jumps[key]},
             reason='全体マップ（Y）で目的の城を直接選ぶ')
-    return [pad('y')]
+    return [pad('y')] if open_view else []
 
 
 def _cell_pair(value):

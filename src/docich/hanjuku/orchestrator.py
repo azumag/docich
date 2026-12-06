@@ -186,7 +186,21 @@ MENU_HOLD_KINDS = frozenset({
     'sealed_castle', 'boss_attack_started', 'field_encounter_started',
     'attack_started', 'defense_started', 'barrier_removed',
     'field_card_list',
+    # Battle resource menus are panel text over the same animated battle/map
+    # background. The semantic key only feeds the no-input watchdog; bounded
+    # command-open waits and enemy-owned display holds are decided elsewhere.
+    'monster_menu', 'okunote_menu', 'egg_choice_menu',
 })
+
+
+def _no_input_hold_key(kind, screen, digest):
+    """Identity key for the no-input watchdog on one parsed screen."""
+    if kind == 'text' and screen.text:
+        return f'text:{screen.text}'
+    if kind in MENU_HOLD_KINDS and screen.text:
+        return (f'menu:{kind}:{screen.text}:{screen.menu_cursor}'
+                f':{screen.selected}:{screen.hand}')
+    return digest
 
 
 def _same_event_line(watch, key):
@@ -2446,8 +2460,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # did not open the menu, the recall has to re-centre the tent; the
         # sortie's castle jump otherwise consumed the frame (g1190 77-10
         # 178836 camp_enter -> 178838 castle_jump_confirm).
-        field_picker = ((stage in {RecallStage.TO_CAMP, RecallStage.DEST, RecallStage.MENU}
-                         and kind in ('map', 'map_target') and phase != 'concert'))
+        field_picker = ((stage in {RecallStage.TO_CAMP, RecallStage.DEST, RecallStage.MENU,
+                                   RecallStage.Y_ROUTE}
+                         and kind in ('map', 'map_target', 'world_map') and phase != 'concert'))
         # At the coverage-timeout frame the recall deliberately outranks the
         # foreign jump/launch owner for one observation; otherwise that owner
         # would consume every frame forever and the bounded preemption terminal
@@ -2836,13 +2851,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # key (see MENU_HOLD_KINDS) so background animation cannot restart the
     # count. Cursor position and hand location are part of the key, so moving
     # the selection still counts as a real change and restarts the streak.
-    if kind=='text' and screen.text:
-        hold_key=f'text:{screen.text}'
-    elif kind in MENU_HOLD_KINDS and screen.text:
-        hold_key=(f'menu:{kind}:{screen.text}:{screen.menu_cursor}'
-                  f':{screen.selected}:{screen.hand}')
-    else:
-        hold_key=digest
+    hold_key = _no_input_hold_key(kind, screen, digest)
     frozen=[d for d in (updated.get('no_input_frames') or []) if isinstance(d,str)][:2]
     # A raw digest in the recent list is still evidence of the same screen:
     # it keeps a blinking menu counted and stays compatible with state written
