@@ -1904,7 +1904,8 @@ def test_a_map_that_plans_nothing_resumes_within_a_minute():
     # 101 frozen observations (~159 s) before the generic 100-observation
     # backstop pressed a key, so the month's first sortie lost the whole idle.
     # The map bound is the shorter one, and the fallback's key ends the streak.
-    from docich.hanjuku_bot import MAP_HOLD_KINDS, MAP_NO_INPUT_HOLD_MAX, NO_INPUT_HOLD_MAX, pad
+    from docich.hanjuku_bot import (MAP_HOLD_KINDS, MAP_NO_INPUT_HOLD_MAX,
+                                    NO_INPUT_HOLD_MAX, WORLD_MAP_NO_INPUT_CLOSE, pad)
     from docich import hanjuku_bot as bot, hanjuku_screen as screen
     from hanjuku_frame_read_cache import reuse_frame_reads
     from test_hanjuku_no_input_gate import hold
@@ -1913,8 +1914,12 @@ def test_a_map_that_plans_nothing_resumes_within_a_minute():
         actions, state = hold(frame, MAP_NO_INPUT_HOLD_MAX + 1)
     assert state['screen_kind'] in MAP_HOLD_KINDS
     assert MAP_NO_INPUT_HOLD_MAX < NO_INPUT_HOLD_MAX
-    assert not any(actions[:-1])
-    assert actions[-1] == [pad('b')]
+    # 全体マップは旗の点滅で生ダイジェストが毎観測変わり汎用streakが蓄積しない
+    # ため、kind単位の無入力エピソードが WORLD_MAP_NO_INPUT_CLOSE でBを押す。
+    # 1分の契約より早い脱出であり、以降はYと交互に閉じを試みる。
+    assert not any(actions[:WORLD_MAP_NO_INPUT_CLOSE - 1])
+    assert actions[WORLD_MAP_NO_INPUT_CLOSE - 1] == [pad('b')]
+    assert actions[-1] in ([pad('b')], [pad('y')])
     assert state['no_input_streak'] == 0
 
 
