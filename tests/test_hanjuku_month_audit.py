@@ -3924,3 +3924,54 @@ def test_blind_a_held_frames_do_not_bridge_the_gap(runtime_dir):
         audit.observe(runtime_dir, audit.capture(value), value, [],
                       now=at, actions=actions)
     assert _blind_kinds(runtime_dir) == []
+
+
+def _semantic_stall_record(text='よろしいでっか?', phase='event', screen='text'):
+    return {'decision': 'semantic_stall_observed', 'screen': screen, 'phase': phase,
+            'observed_metric': {'observations': 40, 'limit': 40, 'text': text,
+                                'menu_rows': []},
+            'reason': '同一の画面種別・文言・メニュー行・phaseが連続して観測されたため、操作を変えず停滞を記録する',
+            'at': 1000}
+
+
+def test_semantic_stall_is_recorded_and_titled(runtime_dir):
+    value = state(2, '2-1', 0)
+    seen = []
+    audit.observe(runtime_dir, audit.capture(value), value, [_semantic_stall_record()],
+                  now=1000, on_sealed=seen.append)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    record = records[0]
+    assert record['kind'] == 'semantic_stall'
+    assert record['auto_file'] is True
+    assert record['confidence'] == 'high'
+    assert record['semantic_stall']['text'] == 'よろしいでっか?'
+    assert record['semantic_stall']['screen'] == 'text'
+    title = audit._issue_title(record)
+    assert '同一画面が停滞' in title
+    assert 'ch2' in title
+    assert '### 同一画面の停滞' in audit.render(record)
+
+
+def test_semantic_stall_is_reported_once_per_episode(runtime_dir):
+    value = state(2, '2-1', 0)
+    record = _semantic_stall_record()
+    audit.observe(runtime_dir, audit.capture(value), value, [record], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [record], now=1100)
+    assert len(audit.load_incidents(runtime_dir)) == 1
+
+
+def test_semantic_stall_recurrence_after_cooldown_files_again(runtime_dir):
+    value = state(2, '2-1', 0)
+    record = _semantic_stall_record()
+    audit.observe(runtime_dir, audit.capture(value), value, [record], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [record],
+                  now=1000 + audit.SEMANTIC_STALL_ISSUE_COOLDOWN_SECONDS + 1)
+    assert len(audit.load_incidents(runtime_dir)) == 2
+
+
+def test_other_decisions_do_not_file_semantic_stall(runtime_dir):
+    value = state(2, '2-1', 0)
+    audit.observe(runtime_dir, audit.capture(value), value, [_kikan_record()], now=1000)
+    assert not any(row.get('kind') == 'semantic_stall'
+                   for row in audit.load_incidents(runtime_dir))
