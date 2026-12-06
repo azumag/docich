@@ -3933,11 +3933,16 @@ def _collect_workers(soren, now):
     stale_pid_files = []
     unregistered = []
     pause_ownership = {key: 0 for key in PAUSE_OWNERS}
+    paused_categories = {}
+    stale_categories = {}
     unregistered_health = {key: 0 for key in UNREGISTERED_HEALTH}
     unregistered_flags = {"alive": 0, "stale": 0, "paused": 0}
     details = {}
     seen_pids = {}
-    for name, is_required, _category, pid_rel, _kind in WORKERS:
+    for name, is_required, category, pid_rel, _kind in WORKERS:
+        paused_categories[category] = 0
+        stale_categories[category] = 0
+    for name, is_required, category, pid_rel, _kind in WORKERS:
         rel = pid_rel or default_pid_relpath(name)
         pid, stale = _parse_pid_file(soren / rel)
         is_paused = (state_dir / f"{name}.paused").is_file()
@@ -3950,9 +3955,11 @@ def _collect_workers(soren, now):
             zombies.append(name)
         if stale:
             stale_pid_files.append(name)
+            stale_categories[category] += 1
         if is_paused:
             paused.append(name)
             pause_ownership[pause_owner] += 1
+            paused_categories[category] += 1
         elif not alive:
             stopped.append(name)
         if alive:
@@ -4027,6 +4034,8 @@ def _collect_workers(soren, now):
         "stopped": sorted(stopped),
         "paused": sorted(paused),
         "pause_ownership": pause_ownership,
+        "paused_categories": paused_categories,
+        "stale_categories": stale_categories,
         "duplicates": sorted(duplicates),
         "zombies": sorted(zombies),
         "stale_pid_files": sorted(stale_pid_files),
@@ -4278,6 +4287,7 @@ def _collect_ai(soren, now):
     attempts = successes = failures = rate_limits = winners = 0
     all_failed = queue_giveups = gate_giveups = 0
     all_failed_components = {component: 0 for component in AI_COMPONENTS}
+    queue_giveup_components = {component: 0 for component in AI_COMPONENTS}
     budget_exhausted = 0
     budget_exhausted_components = {component: 0 for component in AI_COMPONENTS}
     budget_exhausted_detail_sampled = 0
@@ -4406,6 +4416,7 @@ def _collect_ai(soren, now):
             all_failed_components[_ai_component_bucket(label)] += 1
         elif kind == "queue_giveup":
             queue_giveups += 1
+            queue_giveup_components[_ai_component_bucket(label)] += 1
         elif kind == "gate_giveup":
             gate_giveups += 1
         else:
@@ -4451,6 +4462,7 @@ def _collect_ai(soren, now):
         "all_failed_components": all_failed_components,
         "recent_events_omitted": False,
         "queue_giveups": queue_giveups,
+        "queue_giveup_components": queue_giveup_components,
         "gate_giveups": gate_giveups,
         "budget_exhausted": budget_exhausted,
         "budget_exhausted_components": budget_exhausted_components,
@@ -8602,10 +8614,16 @@ def _project_corner_state(data):
             "hanjuku-chart-v1773-speedrun-hero-melee-trade-loss",
             "hanjuku-chart-v1774-corridor-move-batch",
             "hanjuku-chart-v1774-speedrun-corridor-move-batch",
+            "hanjuku-chart-v1775-menu-terminal-review",
+            "hanjuku-chart-v1775-speedrun-menu-terminal-review",
             "hanjuku-chart-v1763-confirmed-month-sub-yield",
             "hanjuku-chart-v1763-speedrun-confirmed-month-sub-yield",
-            "hanjuku-chart-v1770-all-priority-bargains",
-            "hanjuku-chart-v1770-speedrun-all-priority-bargains",
+            "hanjuku-chart-v1776-month-sub-exit-row",
+            "hanjuku-chart-v1776-speedrun-month-sub-exit-row",
+            "hanjuku-chart-v1777-chikujou-decline-continue",
+            "hanjuku-chart-v1777-speedrun-chikujou-decline-continue",
+            "hanjuku-chart-v1778-all-priority-bargains",
+            "hanjuku-chart-v1778-speedrun-all-priority-bargains",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
@@ -18047,6 +18065,23 @@ def _cpu_profile_detail_drop(payload):
     return payload
 
 
+def _host_metrics_floor_fits_hard_ceiling(payload):
+    """Whether the protected host-metrics floor can fit under the hard ceiling."""
+    section = payload.get("host_metrics")
+    if (not isinstance(section, dict)
+            or not isinstance(section.get("samples"), list)):
+        return True
+    samples = section["samples"]
+    floor = _host_metrics_trim_samples(samples, 1)
+    if len(samples) <= len(floor):
+        return True
+    original_samples = samples
+    section["samples"] = floor
+    floor_text = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    section["samples"] = original_samples
+    return len(floor_text.encode("utf-8")) <= HARD_JSON_BYTES
+
+
 def _host_metrics_hard_trim(payload, text):
     """Shed the oldest ring samples before any whole section is dropped.
 
@@ -18400,7 +18435,7 @@ def _compact_corners_headroom(section):
     return _compact_null_empty(section)
 
 
-def _headroom_compact_budget(payload, text, *, trim_arrays=True):
+def _headroom_compact_budget(payload, text, *, trim_arrays=True, preserve_host_floor=False):
     """Apply default/duplicate compaction in the collector-side headroom band."""
     def compact_size():
         compact = json.dumps(payload, sort_keys=True, ensure_ascii=False,
@@ -18448,7 +18483,7 @@ def _headroom_compact_budget(payload, text, *, trim_arrays=True):
         host = payload.get("host_metrics")
         if isinstance(host, dict):
             payload["host_metrics"] = _compact_host_metrics_headroom(
-                host, trim_arrays=True)
+                host, trim_arrays=not preserve_host_floor)
         hanjuku = payload.get("hanjuku_tactical")
         if isinstance(hanjuku, dict):
             payload["hanjuku_tactical"] = _compact_hanjuku_headroom(
@@ -18716,6 +18751,7 @@ def _diagnostics_budget(payload):
     # guest-OS hang and cannot be recreated after the reboot. Trim only against
     # the hard ceiling (and only the oldest samples) before any whole section is
     # dropped, so this section can never evict `corners` for a small overflow.
+    host_floor_fits = _host_metrics_floor_fits_hard_ceiling(payload)
     text = _host_metrics_hard_trim(payload, text)
     # #2884: ``corners`` is still the first whole section the drop order takes,
     # so a single fat entry must not be allowed to cost every other corner its
@@ -18754,6 +18790,12 @@ def _diagnostics_budget(payload):
             text = _nethack_history_budget(payload)
             if len(text.encode("utf-8")) <= HARD_JSON_BYTES:
                 break
+    # #6269: an envelope can enter the headroom band only after the hard
+    # ceiling cascade has dropped a section. Re-run the bounded headroom pass
+    # at the end; the hard ceiling order above is unchanged, and payloads still
+    # over that ceiling remain outside the pass by the helper's own gate.
+    text = _headroom_compact_budget(payload, text, trim_arrays=True,
+                                             preserve_host_floor=not host_floor_fits)
     # JSON whitespace is not evidence. Keep the new bounded summary without
     # pushing previously fitting envelopes over their byte budget; all values
     # and the existing conservative detail-reduction order stay unchanged.

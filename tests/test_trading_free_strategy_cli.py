@@ -54,34 +54,6 @@ def test_register_status_evaluate_pause_and_resume_are_paper_only(tmp_path):
     assert resumed == {"mode": "PAPER", "status": "paper_validating", "experiment": identity}
 
 
-def test_generate_uses_text_only_provider_and_daily_budget(tmp_path):
-    trading_dir = tmp_path / "trading"
-    calls = []
-
-    def text_fn(prompt: str) -> str:
-        calls.append(prompt)
-        return json.dumps({
-            "source": SOURCE,
-            "name": "generated",
-            "family": "cli-generated",
-            "thesis": "generated only for PAPER",
-        })
-
-    argv = _args(
-        trading_dir,
-        "generate",
-        "--image", IMAGE,
-        "--symbols", "BTC/JPY",
-        "--brief", "try a different hypothesis",
-        "--days", "1",
-    )
-    first = run_args(argv, now_fn=lambda: 2_000.0, text_fn=text_fn)
-    second = run_args(argv, now_fn=lambda: 2_001.0, text_fn=text_fn)
-    assert first["mode"] == "PAPER" and first["status"] == "registered"
-    assert second == {"status": "skipped", "reason": "generation_daily_budget"}
-    assert len(calls) == 1
-
-
 def test_cycle_delegates_to_isolated_paper_service(tmp_path):
     trading_dir = tmp_path / "trading"
     gateway = object()
@@ -120,3 +92,17 @@ def test_main_redacts_unexpected_exception_text(tmp_path, capsys):
     assert json.loads(output) == {
         "error": "free_strategy_cli_failed", "mode": "PAPER", "status": "error"
     }
+
+
+def test_generate_subcommand_is_removed_and_improve_is_deterministic(tmp_path):
+    parser = build_parser()
+    try:
+        parser.parse_args(["--trading-dir", str(tmp_path), "generate"])
+        raise AssertionError("generate must be removed")
+    except SystemExit as exc:
+        assert exc.code == 2
+
+    result = run_args(_args(tmp_path, "improve"), now_fn=lambda: 4_000.0)
+    assert result["mode"] == "PAPER"
+    assert result["status"] == "ok"
+    assert "promotion_candidate" in result
