@@ -34,9 +34,16 @@ from .strategy_lab import experiment_to_payload
 RESULTS_FILENAME = "paper_backtest_results.json"
 TRIALS_FILENAME = "backtest_trials.json"
 GATE_DISABLED_FILENAME = "backtest_gate.disabled"
+HEALTH_FILENAME = "backtest_health.json"
 RESULTS_LIMIT = 20
 TRIAL_WINDOW_DAYS = 14
 TRIAL_WARNING_COUNT = 30
+# Trials only feed the 14-day OOS warning; keep a bounded tail far beyond the
+# window so the JSON file cannot grow without limit.
+TRIAL_RETENTION_DAYS = 90
+# Daily per-slot health rollup retained well beyond the result ring buffer so
+# the unavailable/timeout warning survives 20-row eviction.
+HEALTH_RETENTION_DAYS = 60
 STORE_SCHEMA_VERSION = 1
 
 # PR4 records every candidate but must not reject it.  PR5 flips this constant
@@ -150,6 +157,7 @@ def record_backtest_result(
     path = root / RESULTS_FILENAME
     entries = [record, *_entries(path)]
     _atomic_json(path, {"schema_version": STORE_SCHEMA_VERSION, "entries": entries[:RESULTS_LIMIT]})
+    _record_backtest_health(root, record)
     return record
 
 
@@ -198,6 +206,11 @@ def record_backtest_trial(
         "recorded_at": stamp,
     }
     entries = [row, *_entries(path)]
+    cutoff = stamp - TRIAL_RETENTION_DAYS * 86400.0
+    entries = [
+        item for item in entries
+        if (ts := _trial_timestamp(item)) is None or ts >= cutoff
+    ]
     _atomic_json(path, {"schema_version": STORE_SCHEMA_VERSION, "entries": entries})
     return row
 
@@ -257,13 +270,19 @@ def _row_day(row: Mapping[str, object]) -> date | None:
     return datetime.fromtimestamp(stamp, tz=timezone.utc).date()
 
 
-def consecutive_unavailable_warning(
-    entries: Iterable[Mapping[str, object]],
-) -> dict[str, object] | None:
-    """Flag two newest consecutive days that produced only unavailable/timeout rows."""
+def _result_slot_key(row: Mapping[str, object]) -> tuple[str, str]:
+    """(scope, symbol) slot identity; ``common`` ignores any carried symbol."""
+    scope = str(row.get("scope") or "common")
+    if scope == "symbol":
+        return (scope, str(row.get("symbol") or ""))
+    return (scope, "")
+
+
+def _unavailable_streak_days(rows: Iterable[Mapping[str, object]]) -> tuple[date, date] | None:
+    """The two newest consecutive all-bad days inside one slot, if any."""
     bad: set[date] = set()
     successful: set[date] = set()
-    for row in entries:
+    for row in rows:
         day = _row_day(row)
         if day is None:
             continue
@@ -279,16 +298,145 @@ def consecutive_unavailable_warning(
     ordered = sorted(bad, reverse=True)
     if len(ordered) < 2 or ordered[0] - ordered[1] != timedelta(days=1):
         return None
-    return {
+    return ordered[1], ordered[0]
+
+
+def _unavailable_warning_payload(scope: str, symbol: str, streak: tuple[date, date]) -> dict[str, object]:
+    warning: dict[str, object] = {
         "kind": "backtest_unavailable_or_timeout",
-        "days": [ordered[1].isoformat(), ordered[0].isoformat()],
+        "days": [streak[0].isoformat(), streak[1].isoformat()],
+        "scope": scope,
     }
+    if scope == "symbol" and symbol:
+        warning["symbol"] = symbol
+    return warning
+
+
+def consecutive_unavailable_warning(
+    entries: Iterable[Mapping[str, object]],
+) -> dict[str, object] | None:
+    """Flag two newest consecutive bad days, evaluated per (scope, symbol) slot.
+
+    Slots are grouped before the streak check so one slot's successful
+    judgment can no longer hide another slot's outage.  This is the fallback
+    for stores that predate the daily health rollup.
+    """
+    groups: dict[tuple[str, str], list[Mapping[str, object]]] = {}
+    for row in entries:
+        groups.setdefault(_result_slot_key(row), []).append(row)
+    best: tuple[date, dict[str, object]] | None = None
+    for (scope, symbol), rows in groups.items():
+        streak = _unavailable_streak_days(rows)
+        if streak is None:
+            continue
+        warning = _unavailable_warning_payload(scope, symbol, streak)
+        if best is None or streak[1] > best[0]:
+            best = (streak[1], warning)
+    return best[1] if best is not None else None
+
+
+def _health_slot_key(scope: str, symbol: object) -> str:
+    scope = str(scope or "common")
+    if scope == "symbol":
+        return f"symbol:{symbol or ''}"
+    return scope
+
+
+def _record_backtest_health(trading_dir: Path, record: Mapping[str, object]) -> None:
+    """Fold one result into the bounded daily per-slot health rollup.
+
+    ``paper_backtest_results.json`` is a 20-row prompt-facts ring; the
+    unavailable/timeout warning must survive that eviction, so each recorded
+    result also updates ``backtest_health.json`` (per slot, per UTC day:
+    ``bad`` for unavailable/timeout, ``ok`` for a real judgment).  Best-effort:
+    a health-write failure must never break result persistence.
+    """
+    try:
+        day = str(record.get("utc_date") or "")
+        parsed_day = date.fromisoformat(day)
+    except (TypeError, ValueError):
+        return
+    scope = str(record.get("scope") or "common")
+    symbol = record.get("symbol") if scope == "symbol" else None
+    decision = str(record.get("decision") or "")
+    try:
+        path = Path(trading_dir) / HEALTH_FILENAME
+        payload = _read_json(path)
+        raw_slots = payload.get("slots")
+        slot_map = dict(raw_slots) if isinstance(raw_slots, Mapping) else {}
+        key = _health_slot_key(scope, symbol)
+        raw_slot = slot_map.get(key)
+        slot_row = dict(raw_slot) if isinstance(raw_slot, Mapping) else {}
+        slot_row["scope"] = scope
+        slot_row["symbol"] = symbol
+        raw_days = slot_row.get("days")
+        day_map = dict(raw_days) if isinstance(raw_days, Mapping) else {}
+        raw_day_row = day_map.get(day)
+        day_row = dict(raw_day_row) if isinstance(raw_day_row, Mapping) else {}
+        if decision in {"unavailable", "timeout"}:
+            day_row["bad"] = True
+        elif decision in {"accepted", "rejected"}:
+            day_row["ok"] = True
+        day_map[day] = day_row
+        cutoff = (parsed_day - timedelta(days=HEALTH_RETENTION_DAYS)).isoformat()
+        slot_row["days"] = {d: v for d, v in day_map.items() if str(d) >= cutoff}
+        slot_map[key] = slot_row
+        _atomic_json(path, {"schema_version": STORE_SCHEMA_VERSION, "slots": slot_map})
+    except Exception:
+        pass
+
+
+def load_backtest_health(trading_dir: Path) -> dict[str, object]:
+    return _read_json(Path(trading_dir) / HEALTH_FILENAME)
+
+
+def _health_unavailable_warning(health: Mapping[str, object]) -> dict[str, object] | None:
+    """Same streak rule as ``consecutive_unavailable_warning`` over health days."""
+    slots = health.get("slots")
+    if not isinstance(slots, Mapping):
+        return None
+    best: tuple[date, dict[str, object]] | None = None
+    for slot in slots.values():
+        if not isinstance(slot, Mapping):
+            continue
+        days = slot.get("days")
+        if not isinstance(days, Mapping):
+            continue
+        bad: set[date] = set()
+        successful: set[date] = set()
+        for raw_day, row in days.items():
+            if not isinstance(row, Mapping):
+                continue
+            try:
+                day = date.fromisoformat(str(raw_day))
+            except ValueError:
+                continue
+            if row.get("bad"):
+                bad.add(day)
+            if row.get("ok"):
+                successful.add(day)
+        if successful:
+            latest_ok = max(successful)
+            bad = {d for d in bad if d > latest_ok}
+        ordered = sorted(bad, reverse=True)
+        if len(ordered) < 2 or ordered[0] - ordered[1] != timedelta(days=1):
+            continue
+        scope = str(slot.get("scope") or "common")
+        symbol = str(slot.get("symbol") or "") if scope == "symbol" else ""
+        warning = _unavailable_warning_payload(scope, symbol, (ordered[1], ordered[0]))
+        if best is None or ordered[0] > best[0]:
+            best = (ordered[0], warning)
+    return best[1] if best is not None else None
 
 
 def backtest_warning_state(trading_dir: Path, *, now: float | None = None) -> dict[str, object] | None:
     stamp = time.time() if now is None else float(now)
     warnings: dict[str, object] = {"updated_at": stamp}
-    unavailable = consecutive_unavailable_warning(load_backtest_results(trading_dir))
+    # The health rollup is authoritative once present (it survives the 20-row
+    # result ring); the entries scan remains as the pre-rollup fallback.
+    unavailable = _health_unavailable_warning(load_backtest_health(trading_dir))
+    if unavailable is None:
+        unavailable = consecutive_unavailable_warning(load_backtest_results(trading_dir))
     if unavailable is not None:
         warnings["unavailable_or_timeout"] = unavailable
     trials = oos_trial_warning(load_backtest_trials(trading_dir), now=stamp)

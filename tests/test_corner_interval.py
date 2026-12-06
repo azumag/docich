@@ -48,7 +48,8 @@ def test_first_run_interval_includes_the_first_fill(db):
     from docich.trading import corner_interval as ci
 
     fills = ci.fills_in_interval(db, None, now=5000.0)
-    assert [f["fill_id"] for f in fills] == ["b1", "s1", "b2", "b3", "s2", "s3"]
+    # Ledger (filled_at, rowid) order: s2 commits before b3 at filled_at 1600.
+    assert [f["fill_id"] for f in fills] == ["b1", "s1", "b2", "s2", "b3", "s3"]
     assert ci.interval_realized(db, None, now=5000.0) == Decimal("-1400")
 
 
@@ -83,7 +84,7 @@ def test_fills_in_interval_excludes_cursor_and_before(db):
     cursor = (1000.0, "b1")
     fills = ci.fills_in_interval(db, cursor, now=5000.0)
     ids = [f["fill_id"] for f in fills]
-    assert ids == ["s1", "b2", "b3", "s2", "s3"]
+    assert ids == ["s1", "b2", "s2", "b3", "s3"]
 
 
 def test_interval_realized(db):
@@ -130,6 +131,73 @@ def test_interval_realized_replays_same_timestamp_buy_then_sell_by_rowid(tmp_pat
         ("paper:lab-exit:avax:exit-1", "AVAX/JPY", "sell", "10", "110", "1000", ""),
     ])
     assert ci.interval_realized(db, cursor=None, now=1000.0) == Decimal("100")
+
+
+def test_late_same_second_sell_is_not_dropped_by_cursor(tmp_path):
+    """Regression: a fill committed after the cursor fill at the same
+    filled_at must stay in the interval even when its fill_id sorts before
+    the cursor's ("paper:lab-exit:..." < "paper:lab:...")."""
+    from docich.trading import corner_interval as ci
+
+    db = _create_db(tmp_path / "late-sell.sqlite3", [
+        ("paper:lab:avax:entry-1", "AVAX/JPY", "buy", "10", "100", "1000", ""),
+        ("paper:lab-exit:avax:exit-1", "AVAX/JPY", "sell", "10", "110", "1000", ""),
+    ])
+    cursor = (1000.0, "paper:lab:avax:entry-1")
+    fills = ci.fills_in_interval(db, cursor, now=1000.0)
+    assert [row["fill_id"] for row in fills] == ["paper:lab-exit:avax:exit-1"]
+    assert ci.interval_realized(db, cursor, now=1000.0) == Decimal("100")
+
+
+def test_set_cursor_accepts_same_second_later_rowid_fill(tmp_path):
+    """Regression: the monotone guard compares ledger (filled_at, rowid)
+    order, so the exit sell committed after the buy advances the boundary
+    even though its fill_id is lexically smaller."""
+    from docich.trading import corner_interval as ci
+
+    db = _create_db(tmp_path / "cursor-advance.sqlite3", [
+        ("paper:lab:avax:entry-1", "AVAX/JPY", "buy", "10", "100", "1000", ""),
+        ("paper:lab-exit:avax:exit-1", "AVAX/JPY", "sell", "10", "110", "1000", ""),
+    ])
+    ci.set_cursor(db, "paper", 1000.0, "paper:lab:avax:entry-1", 1.0)
+    ci.set_cursor(db, "paper", 1000.0, "paper:lab-exit:avax:exit-1", 2.0)
+    assert ci.get_cursor(db, "paper") == (1000.0, "paper:lab-exit:avax:exit-1")
+    # A genuinely older key still cannot regress the boundary.
+    ci.set_cursor(db, "paper", 1000.0, "paper:lab:avax:entry-1", 3.0)
+    assert ci.get_cursor(db, "paper") == (1000.0, "paper:lab-exit:avax:exit-1")
+
+
+def test_first_cursor_uses_ledger_rowid_order(tmp_path):
+    from docich.trading import corner_interval as ci
+
+    db = _create_db(tmp_path / "first-order.sqlite3", [
+        # Same filled_at: the first committed row has the lexically larger id.
+        ("z_buy", "X", "buy", "1", "1", "1000", ""),
+        ("a_sell", "X", "sell", "1", "1", "1000", ""),
+    ])
+    assert ci.first_cursor(db) == (1000.0, "z_buy")
+
+
+def test_select_picks_state_change_replays_same_second_fills_in_rowid_order(tmp_path):
+    """Regression: state_change_ids must replay (filled_at, rowid), not
+    (filled_at, fill_id).  Under fill_id order the same-second exit sells
+    sort before their buys, replay with held == 0, and the full close is
+    never flagged as a state change."""
+    from docich.trading import corner_interval as ci
+
+    db = _create_db(tmp_path / "state-change.sqlite3", [
+        ("paper:lab:a:entry", "A/JPY", "buy", "1", "100", "1000", ""),
+        ("paper:lab-exit:a:exit", "A/JPY", "sell", "1", "101", "1000", ""),
+        ("paper:lab:b:entry", "B/JPY", "buy", "10", "100", "1000", ""),
+        ("paper:lab-exit:b:exit", "B/JPY", "sell", "10", "105", "1000", ""),
+    ])
+    fills = ci.fills_in_interval(db, None, now=1000.0)
+    picks = ci.select_picks(db, fills, max_picks=4)
+    picked = [p["fill_id"] for p in picks]
+    # Realized picks the B sell, amount picks the B buy; the state-change
+    # tier must then surface A's full-close sell (rowid order) rather than
+    # A's entry buy (fill_id order).
+    assert picked == ["paper:lab-exit:b:exit", "paper:lab:b:entry", "paper:lab-exit:a:exit"]
 
 
 def _tier_db(path: Path) -> Path:

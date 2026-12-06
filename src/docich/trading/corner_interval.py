@@ -3,15 +3,20 @@
 Boundary cursor is persisted in paper.sqlite3 so a PAPER corner explanation
 can be re-run (after a crash) without explaining fills twice or missing any.
 
-Cursor key: (filled_at, fill_id). ``fill_id`` is the ledger primary key, so the
-key is total-ordered and a retry never re-includes or skips a fill.
+Cursor key: (filled_at, fill_id) as stored, resolved to ledger order
+(filled_at, rowid) at read time. ``fill_id`` is the ledger primary key, so
+the stored key identifies exactly one fill; the rowid resolves same-second
+order even when fill_id dictionary order inverts ledger insertion order
+(e.g. ``paper:lab-exit:...`` sorts before ``paper:lab:...``).
 
 Design for docich#2454 (per DSH confirmed values, #issuecomment-7077954226):
 
 - The boundary is fixed at explanation-generation time: the cursor is the
   "last included fill" (filled_at, fill_id).
-- The interval is half-open [cursor after, now): fills whose key is strictly
-  greater than the cursor and whose filled_at <= now.
+- The interval is half-open (cursor after, now]: fills whose ledger position
+  (filled_at, rowid) is strictly after the cursor fill's and whose
+  filled_at <= now.  When the cursor fill is missing from the ledger the
+  comparison falls back to the legacy (filled_at, fill_id) key order.
 - Saving the cursor IS the "explanation completed" definition. On a retry the
   cursor leaves already-explained fills out and no fill is lost.
 - First run: if no cursor row exists, the lower bound is unset, so the
@@ -27,10 +32,12 @@ M1-M5 / recommended notes (docich#2454 Pre-read review):
 - M3: pick tiers are ①|realized|max -> ②amount max -> ③state change
   (position build / full close) -> ④stop_loss/risk_rejected/deviation.
   One fill per tier, in order.
-- M4: set_cursor only accepts a strictly newer key (monotone guard).
-- M5: fills_in_interval / interval_realized use the (filled_at, fill_id) key
+- M4: set_cursor only accepts a strictly newer key (monotone guard), where
+  "newer" is ledger (filled_at, rowid) order resolved through paper_fills.
+- M5: fills_in_interval / interval_realized use the resolved ledger-order
   boundary, so same-second fills are handled consistently (population and
-  realized window agree).
+  realized window agree) and a fill committed after the cursor fill at the
+  same filled_at is never dropped by fill_id lexical order.
 """
 from __future__ import annotations
 
@@ -124,7 +131,7 @@ def first_cursor(db_path: Path) -> tuple[float, str] | None:
     conn.row_factory = sqlite3.Row
     try:
         row = conn.execute(
-            "SELECT filled_at, fill_id FROM paper_fills ORDER BY filled_at ASC, fill_id ASC"
+            "SELECT filled_at, fill_id FROM paper_fills ORDER BY filled_at ASC, rowid ASC"
             " LIMIT 1"
         ).fetchone()
     finally:
@@ -134,13 +141,35 @@ def first_cursor(db_path: Path) -> tuple[float, str] | None:
     return (float(row["filled_at"]), str(row["fill_id"]))
 
 
+def _cursor_ledger_position(
+    conn: sqlite3.Connection, fill_id: str
+) -> tuple[float, int] | None:
+    """Resolve a stored fill_id cursor to its ledger (filled_at, rowid)."""
+    try:
+        row = conn.execute(
+            "SELECT filled_at, rowid FROM paper_fills WHERE fill_id = ?",
+            (str(fill_id),),
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    if row is None:
+        return None
+    try:
+        return (float(row[0]), int(row[1]))
+    except (TypeError, ValueError):
+        return None
+
+
 def _upsert_cursor_exclusive(conn: sqlite3.Connection, corner_key: str, filled_at: float, fill_id: str, now: float) -> None:
     """Insert/replace the cursor inside an existing transaction (caller commits).
 
     M4: a backward update (new key <= current key) is ignored, so mid-
-    interpretation retries never regress the boundary. The caller must insert
-    the explanation record and commit the cursor in the same connection so the
-    two are atomic.
+    interpretation retries never regress the boundary.  "Newer" is ledger
+    (filled_at, rowid) order resolved through paper_fills, so a same-second
+    fill whose fill_id sorts before the cursor fill still advances the
+    boundary; unresolvable keys fall back to (filled_at, fill_id) order. The
+    caller must insert the explanation record and commit the cursor in the
+    same connection so the two are atomic.
     """
     cur = conn.execute(
         "SELECT high_water_ts, high_water_fill_id FROM paper_corner_explanation_state"
@@ -148,13 +177,17 @@ def _upsert_cursor_exclusive(conn: sqlite3.Connection, corner_key: str, filled_a
         (corner_key,),
     )
     existing = cur.fetchone()
-    new_key = (filled_at, str(fill_id))
     if existing is not None:
         # Support both default tuple rows and sqlite3.Row connections: callers
         # own the transaction and may not have configured a row factory.
         existing_ts = existing[0]
         existing_id = str(existing[1])
-        if new_key <= (existing_ts, existing_id):
+        new_pos = _cursor_ledger_position(conn, str(fill_id))
+        old_pos = _cursor_ledger_position(conn, existing_id)
+        if new_pos is not None and old_pos is not None:
+            if new_pos <= old_pos:
+                return
+        elif (filled_at, str(fill_id)) <= (existing_ts, existing_id):
             return
     conn.execute(
         "INSERT INTO paper_corner_explanation_state (corner_key, high_water_ts, high_water_fill_id, updated_at)"
@@ -176,26 +209,55 @@ def set_cursor(db_path: Path, corner_key: str, filled_at: float, fill_id: str, n
         conn.close()
 
 
-def fills_in_interval(db_path: Path, cursor: tuple[float, str] | None, now: float | None = None) -> list[Mapping[str, object]]:
-    """All fills in [cursor after, now), sorted by (filled_at, fill_id).
+def _cursor_boundary(
+    rows: list[dict[str, object]], cursor: tuple[float, str] | None
+) -> tuple[str, tuple[float, int] | tuple[float, str]] | None:
+    """Resolve the stored cursor to a comparison boundary.
 
-    The lower bound is a strict key comparison: a fill whose (filled_at,
-    fill_id) is <= the cursor is excluded, so the cursor's own fill is never
-    re-explained. When cursor is None the population is the full ledger.
+    Returns ``("ledger", (filled_at, rowid))`` when the cursor fill is found
+    in the ledger — the authoritative position, immune to fill_id lexical
+    inversions at the same filled_at — or ``("legacy", (filled_at, fill_id))``
+    when it is not.  ``None`` means no lower bound (first run).
+    """
+    if cursor is None:
+        return None
+    cursor_id = str(cursor[1])
+    for row in rows:
+        if str(row["fill_id"]) == cursor_id:
+            try:
+                return ("ledger", (float(row["filled_at"]), int(row["rowid"])))
+            except (KeyError, TypeError, ValueError):
+                break
+    return ("legacy", (float(cursor[0]), cursor_id))
+
+
+def _after_boundary(row: Mapping[str, object], boundary: tuple[str, tuple]) -> bool:
+    kind, key = boundary
+    filled = float(row["filled_at"])
+    if kind == "ledger":
+        return (filled, int(row["rowid"])) > key
+    return (filled, str(row["fill_id"])) > key
+
+
+def fills_in_interval(db_path: Path, cursor: tuple[float, str] | None, now: float | None = None) -> list[Mapping[str, object]]:
+    """All fills in (cursor after, now], in ledger (filled_at, rowid) order.
+
+    The lower bound resolves the cursor fill's rowid so same-second fills
+    committed after it are never dropped by fill_id dictionary order.  When
+    the cursor fill is absent from the ledger the legacy (filled_at,
+    fill_id) comparison applies.  When cursor is None the population is the
+    full ledger.
     """
     now = time.time() if now is None else float(now)
     rows = _rows(db_path)
+    boundary = _cursor_boundary(rows, cursor)
     out = []
     for r in rows:
-        filled_at = float(r["filled_at"])
-        if filled_at > now:
+        if float(r["filled_at"]) > now:
             continue
-        if cursor is not None:
-            # Strictly after the last included fill (M5 key comparison).
-            if (filled_at, str(r["fill_id"])) <= cursor:
-                continue
+        if boundary is not None and not _after_boundary(r, boundary):
+            continue
         out.append(r)
-    out.sort(key=lambda r: (float(r["filled_at"]), str(r["fill_id"])))
     return out
 
 
@@ -211,9 +273,10 @@ def _rows(db_path: Path) -> list[dict[str, object]]:
                 "price": r["price"],
                 "filled_at": r["filled_at"],
                 "reason_code": r["reason_code"],
+                "rowid": int(r["rowid"]),
             }
             for r in conn.execute(
-                "SELECT fill_id, symbol, side, amount, price, filled_at, reason_code"
+                "SELECT fill_id, symbol, side, amount, price, filled_at, reason_code, rowid"
                 " FROM paper_fills ORDER BY filled_at ASC, rowid ASC"
             )
         ]
@@ -241,14 +304,16 @@ def interval_realized(db_path: Path, cursor: tuple[float, str] | None, now: floa
     lots: dict[str, list[Decimal]] = {}
 
     # Replay lots in ledger insertion order (filled_at, rowid) so same-cycle
-    # maker buy -> exit sell fills are never inverted by fill_id lexical order,
-    # while keeping (filled_at, fill_id) > cursor for interval membership.
+    # maker buy -> exit sell fills are never inverted by fill_id lexical order.
+    # Interval membership uses the same resolved cursor boundary as
+    # fills_in_interval so a later-committed same-second fill is not dropped.
     rows = _rows(db_path)
+    boundary = _cursor_boundary(rows, cursor)
     for r in rows:
         filled = float(r["filled_at"])
         if filled > now:
             continue
-        in_interval = cursor is None or (filled, str(r["fill_id"])) > cursor
+        in_interval = boundary is None or _after_boundary(r, boundary)
         symbol = str(r["symbol"])
         side = str(r.get("side"))
         amount = Decimal(str(r.get("amount") or ZERO))
@@ -325,9 +390,23 @@ def select_picks(
     def state_change_ids(fills: list[Mapping[str, object]]) -> set[str]:
         lots: dict[str, list[Decimal]] = {}
         ids: set[str] = set()
-        for r in sorted(
-            fills, key=lambda x: (float(x["filled_at"]), str(x["fill_id"]))
-        ):
+        # Replay in ledger (filled_at, rowid) order: fill_id dictionary order
+        # inverts same-second buy -> exit-sell pairs ("paper:lab-exit:..." <
+        # "paper:lab:..."), which would mark the full close as held == 0.
+        # Synthetic inputs without rowid keep their given order.
+        keyed: list[tuple[tuple[float, int], Mapping[str, object]]] = []
+        for r in fills:
+            try:
+                keyed.append(((float(r["filled_at"]), int(r["rowid"])), r))
+            except (KeyError, TypeError, ValueError):
+                keyed = []
+                break
+        sequence = (
+            [r for _key, r in sorted(keyed, key=lambda item: item[0])]
+            if keyed
+            else list(fills)
+        )
+        for r in sequence:
             symbol = str(r["symbol"])
             side = str(r.get("side"))
             amount_v = Decimal(str(r.get("amount")) or ZERO)

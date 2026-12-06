@@ -26,6 +26,7 @@ from .market_data import MarketFrame
 from .models import AllocationDecision, MarketInfo, Opportunity, SkipReason
 from .notifications import deliver_pending_notifications
 from .ohlcv_store import OhlcvStore, ohlcv_db_path, spread_samples_from_books
+from . import backtest_store
 from . import paper as paper_module
 from .paper import PaperBroker, PaperFillSkipped
 from .performance import build_performance
@@ -1103,6 +1104,15 @@ def run_worker_cycle(
             # are and how many symbols the common slot still trades.
             **slot_runtime.slot_summary(slot_steps, markets.keys(), invalid=not slot_layout.ok),
         })
+        # The worker is the single writer of status.json: re-derive the M3
+        # backtest warning here so improvement jobs never need a second,
+        # unlocked writer (and the warning is not erased each cycle).
+        try:
+            backtest_warning = backtest_store.backtest_warning_state(state_dir, now=now)
+        except Exception:
+            backtest_warning = None
+        if backtest_warning is not None:
+            payload["worker_summary"]["backtest_warning"] = backtest_warning
         payload["heartbeat_at"] = float(now)
         _carry_snapshot(payload, snapshot_seq, snapshot_generated, freshness, coverage)
         write_public_status(status_path, payload)

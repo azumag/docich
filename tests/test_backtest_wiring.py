@@ -15,6 +15,8 @@ from docich.trading import backtest_store  # noqa: E402
 from docich.trading import paper_improve_slots as slots  # noqa: E402
 from docich.trading.backtest import BacktestResult, BacktestTrade, GateDetail, summarize_trades  # noqa: E402
 from docich.trading.ledger import PaperLedger  # noqa: E402
+from docich.trading.market_data import MarketFrame  # noqa: E402
+from docich.trading.models import MarketInfo  # noqa: E402
 from docich.trading.paper_improve import run_paper_improve  # noqa: E402
 from docich.trading.strategy_lab import (  # noqa: E402
     experiment_from_mapping, experiment_to_payload, load_pending_experiment, save_strategy_experiment,
@@ -22,6 +24,7 @@ from docich.trading.strategy_lab import (  # noqa: E402
 from docich.trading.strategy_runtime import set_active_experiment  # noqa: E402
 from docich.trading.status import build_public_status  # noqa: E402
 from docich.trading.symbol_slots import SLOTS_DIRNAME  # noqa: E402
+from docich.trading.worker import run_worker_cycle  # noqa: E402
 
 D = Decimal
 NOW = 1_800_000_000.0
@@ -460,3 +463,136 @@ def test_worker_status_allowlist_preserves_backtest_warning():
         worker_summary={"backtest_warning": {"kind": "oos_trials"}, "api_key": "must-not-leak"},
     )
     assert payload["worker_summary"] == {"backtest_warning": {"kind": "oos_trials"}}
+
+
+class _CycleGateway:
+    """Minimal public gateway for run_worker_cycle: fresh frames, no books.
+
+    Without fetch_depth_books/fetch_top_books every candidate skips with
+    book_unavailable, but the cycle still reaches its status write — which is
+    the path under test.
+    """
+
+    def __init__(self, symbols):
+        self.markets = {}
+        self.frames = {}
+        for symbol in symbols:
+            base, quote = symbol.split("/")
+            self.markets[symbol] = MarketInfo(
+                symbol=symbol, base=base, quote=quote, spot=True, active=True,
+                amount_step=D("1"), min_amount=D("1"), min_cost=D("1"),
+                market_order_enabled=True,
+            )
+            timestamps = tuple(NOW - (23 - index) * 300 for index in range(24))
+            self.frames[symbol] = MarketFrame(
+                symbol=symbol, timeframe_seconds=300, timestamps=timestamps,
+                closes=tuple(D("100") for _ in range(24)),
+                volumes=tuple(D("1") for _ in range(24)),
+            )
+
+    def discover_markets(self):
+        return dict(self.markets)
+
+    def fetch_market_frames(self, symbols, *, timeframe, limit, now):
+        return {symbol: self.frames[symbol] for symbol in symbols if symbol in self.frames}
+
+
+def _status_payload(target):
+    return json.loads((target / "status.json").read_text(encoding="utf-8"))
+
+
+def test_worker_cycle_derives_and_keeps_backtest_warning(tmp_path):
+    """Regression (#6283 finding 1): the worker is the single status.json
+    writer, so run_worker_cycle must re-derive backtest_warning itself —
+    otherwise the warning is erased on the next cycle."""
+    g, target = _environment(tmp_path)
+    unavailable = _result("unavailable", "backtest_unavailable", scope="symbol", symbols=("AAA/JPY",))
+    for offset in (1, 0):
+        backtest_store.record_backtest_result(
+            target, unavailable, _spec("candidate"), symbol="AAA/JPY",
+            executed_at=NOW - offset * 86400,
+        )
+    # Deliberately no update_backtest_status_warning call: the cycle itself
+    # must surface the warning.
+    run_worker_cycle(
+        g, gateway=_CycleGateway(UNIVERSE), cycle_index=1, now=NOW,
+        observation_now_fn=lambda: NOW,
+    )
+    status = _status_payload(target)
+    warning = status["worker_summary"].get("backtest_warning")
+    assert warning is not None
+    assert warning["unavailable_or_timeout"]["kind"] == "backtest_unavailable_or_timeout"
+    # A second cycle keeps (re-derives) the warning instead of erasing it.
+    run_worker_cycle(
+        g, gateway=_CycleGateway(UNIVERSE), cycle_index=2, now=NOW + 60,
+        observation_now_fn=lambda: NOW + 60,
+    )
+    status = _status_payload(target)
+    assert status["worker_summary"]["backtest_warning"]["unavailable_or_timeout"]["kind"] == (
+        "backtest_unavailable_or_timeout"
+    )
+
+
+def test_unavailable_warning_is_evaluated_per_symbol_slot(tmp_path):
+    """Regression (#6283 finding 2): another slot's success on the newest bad
+    day must not clear this slot's consecutive-unavailable streak."""
+    target = tmp_path / "trading"
+    target.mkdir()
+    spec = _spec("candidate")
+    rows = []
+    for offset in (1, 0):
+        rows.append(backtest_store.result_record(
+            _result("unavailable", "backtest_unavailable", scope="symbol", symbols=("AAA/JPY",)),
+            spec, symbol="AAA/JPY", executed_at=NOW - offset * 86400,
+        ))
+    rows.append(backtest_store.result_record(
+        _result("accepted", None, scope="symbol", symbols=("BBB/JPY",)),
+        spec, symbol="BBB/JPY", executed_at=NOW,
+    ))
+    (target / backtest_store.RESULTS_FILENAME).write_text(
+        json.dumps({"schema_version": 1, "entries": rows}), encoding="utf-8",
+    )
+    warning = backtest_store.update_backtest_status_warning(target, now=NOW)
+    assert warning["unavailable_or_timeout"]["kind"] == "backtest_unavailable_or_timeout"
+    assert warning["unavailable_or_timeout"]["symbol"] == "AAA/JPY"
+
+
+def test_unavailable_warning_survives_result_ring_eviction(tmp_path):
+    """Regression (#6283 finding 2): the daily health rollup keeps the
+    warning alive after newer rows push the bad days out of the 20-row
+    results ring."""
+    target = tmp_path / "trading"
+    target.mkdir()
+    spec = _spec("candidate")
+    unavailable = _result("unavailable", "backtest_unavailable", scope="symbol", symbols=("AAA/JPY",))
+    for offset in (1, 0):
+        backtest_store.record_backtest_result(
+            target, unavailable, spec, symbol="AAA/JPY",
+            executed_at=NOW - offset * 86400,
+        )
+    accepted = _result("accepted", None, scope="common", symbols=UNIVERSE)
+    for index in range(25):
+        backtest_store.record_backtest_result(
+            target, accepted, spec, executed_at=NOW + 60 + index,
+        )
+    rows = json.loads((target / backtest_store.RESULTS_FILENAME).read_text(encoding="utf-8"))["entries"]
+    assert len(rows) == backtest_store.RESULTS_LIMIT
+    assert not any(row.get("scope") == "symbol" and row.get("symbol") == "AAA/JPY" for row in rows)
+    warning = backtest_store.update_backtest_status_warning(target, now=NOW + 3600)
+    assert warning["unavailable_or_timeout"]["symbol"] == "AAA/JPY"
+
+
+def test_backtest_trials_are_pruned_beyond_retention_window(tmp_path):
+    """Regression (#6283 finding 2): backtest_trials.json must not grow
+    unboundedly; rows older than the retention window are dropped."""
+    target = tmp_path / "trading"
+    target.mkdir()
+    backtest_store.record_backtest_trial(
+        target, experiment_id="old", scope="common",
+        recorded_at=NOW - (backtest_store.TRIAL_RETENTION_DAYS + 10) * 86400,
+    )
+    backtest_store.record_backtest_trial(
+        target, experiment_id="new", scope="common", recorded_at=NOW,
+    )
+    trials = backtest_store.load_backtest_trials(target)
+    assert [row["experiment_id"] for row in trials] == ["new"]
