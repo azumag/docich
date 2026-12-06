@@ -18047,6 +18047,23 @@ def _cpu_profile_detail_drop(payload):
     return payload
 
 
+def _host_metrics_floor_fits_hard_ceiling(payload):
+    """Whether the protected host-metrics floor can fit under the hard ceiling."""
+    section = payload.get("host_metrics")
+    if (not isinstance(section, dict)
+            or not isinstance(section.get("samples"), list)):
+        return True
+    samples = section["samples"]
+    floor = _host_metrics_trim_samples(samples, 1)
+    if len(samples) <= len(floor):
+        return True
+    original_samples = samples
+    section["samples"] = floor
+    floor_text = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    section["samples"] = original_samples
+    return len(floor_text.encode("utf-8")) <= HARD_JSON_BYTES
+
+
 def _host_metrics_hard_trim(payload, text):
     """Shed the oldest ring samples before any whole section is dropped.
 
@@ -18400,7 +18417,7 @@ def _compact_corners_headroom(section):
     return _compact_null_empty(section)
 
 
-def _headroom_compact_budget(payload, text, *, trim_arrays=True):
+def _headroom_compact_budget(payload, text, *, trim_arrays=True, preserve_host_floor=False):
     """Apply default/duplicate compaction in the collector-side headroom band."""
     def compact_size():
         compact = json.dumps(payload, sort_keys=True, ensure_ascii=False,
@@ -18448,7 +18465,7 @@ def _headroom_compact_budget(payload, text, *, trim_arrays=True):
         host = payload.get("host_metrics")
         if isinstance(host, dict):
             payload["host_metrics"] = _compact_host_metrics_headroom(
-                host, trim_arrays=True)
+                host, trim_arrays=not preserve_host_floor)
         hanjuku = payload.get("hanjuku_tactical")
         if isinstance(hanjuku, dict):
             payload["hanjuku_tactical"] = _compact_hanjuku_headroom(
@@ -18716,6 +18733,7 @@ def _diagnostics_budget(payload):
     # guest-OS hang and cannot be recreated after the reboot. Trim only against
     # the hard ceiling (and only the oldest samples) before any whole section is
     # dropped, so this section can never evict `corners` for a small overflow.
+    host_floor_fits = _host_metrics_floor_fits_hard_ceiling(payload)
     text = _host_metrics_hard_trim(payload, text)
     # #2884: ``corners`` is still the first whole section the drop order takes,
     # so a single fat entry must not be allowed to cost every other corner its
@@ -18754,6 +18772,12 @@ def _diagnostics_budget(payload):
             text = _nethack_history_budget(payload)
             if len(text.encode("utf-8")) <= HARD_JSON_BYTES:
                 break
+    # #6269: an envelope can enter the headroom band only after the hard
+    # ceiling cascade has dropped a section. Re-run the bounded headroom pass
+    # at the end; the hard ceiling order above is unchanged, and payloads still
+    # over that ceiling remain outside the pass by the helper's own gate.
+    text = _headroom_compact_budget(payload, text, trim_arrays=True,
+                                             preserve_host_floor=not host_floor_fits)
     # JSON whitespace is not evidence. Keep the new bounded summary without
     # pushing previously fitting envelopes over their byte budget; all values
     # and the existing conservative detail-reduction order stay unchanged.
