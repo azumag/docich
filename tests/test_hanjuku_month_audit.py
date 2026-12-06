@@ -2635,6 +2635,40 @@ def test_corner_stall_is_recorded_and_titled(runtime_dir):
     assert len(stored) == 1
 
 
+def test_corner_stall_uses_terminal_policy_float_seconds_and_wide_decision_window(runtime_dir):
+    final_state = state(
+        2, '5-2', 456,
+        plan={'orders': {'2-B1': 'pending'}, 'chart_plan': {}},
+        world={'garrison': {'アルマムーン': ['どうし', 'カシュー']},
+               'sorties': {}, 'launched_orders': {}, 'gold': 0},
+        flow={'recall': {'stage': 'Y_ROUTE', 'general': 'カシュー'}},
+    )
+    (runtime_dir / 'hanjuku_bot.json').write_text(
+        json.dumps(final_state, ensure_ascii=False), encoding='utf-8')
+    note(runtime_dir, 690, 'situation_held', reason='停滞開始直前の判断')
+    run = {
+        'unchanged_seconds': 301.4,
+        'actions_sent': 12,
+        'phase': 'month_menu',
+        'bot_version': 'synthetic-v1',
+        'terminal_evidence': {'terminal_reason': 'screen_stalled',
+                              'frame_sha256': 'd' * 64, 'tick': 456},
+    }
+
+    record = audit.record_corner_stall(
+        runtime_dir, reason='screen_stalled', run=run, identity=IDENTITY,
+        now=1000, spawn=False)
+
+    assert record['chapter'] == 2
+    assert record['month'] == '5-2'
+    assert record['corner_stall']['unchanged_seconds'] == 301.4
+    assert record['corner_stall']['tick'] == 456
+    assert record['world']['garrison']['アルマムーン'] == ['どうし', 'カシュー']
+    assert record['plan']['orders'] == {'2-B1': 'pending'}
+    assert record['flow']['recall']['stage'] == 'Y_ROUTE'
+    assert [row['decision'] for row in record['decisions']['before']] == ['situation_held']
+
+
 def test_corner_stall_is_recorded_once(runtime_dir):
     value = state(10, '1-1', 0)
     value['terminal_reason'] = 'input_stalled'
