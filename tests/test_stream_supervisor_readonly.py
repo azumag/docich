@@ -128,20 +128,23 @@ class ReadOnlyPurityTest(unittest.TestCase):
 
 
 @unittest.skipUnless(SOREN.is_file(), "soviet_now submodule is not checked out (CI uses submodules: false)")
-class SorenParityTest(unittest.TestCase):
-    def test_read_only_output_is_identical_to_the_legacy_cli(self):
-        with tempfile.TemporaryDirectory(prefix="stream-supervisor-") as tmp:
-            root = Path(tmp)
-            env = {**BASE_ENV, "SOREN_RUNTIME_REPO": str(root), "SOREN_DIRECT_STREAM_STATE_DIR": str(root / "st"),
-                   "SOREN_DIRECT_STREAM_LOG_FILE": str(root / "x.log")}
-            for captions in ("0", "1"):
-                for args in (("config",), ("command",), ("command", "--mode", "record", "--output", str(root / "o.mkv"), "--duration", "9"), ("status",)):
-                    with self.subTest(captions=captions, args=args):
-                        e = {**env, "DOCICH_CC_ENABLED": captions}
-                        legacy = subprocess.run([sys.executable, str(SOREN), *args], capture_output=True, text=True,
-                                                timeout=20, check=False, env=e, cwd=str(SOREN.parents[1]))
-                        ours = supervise(*args, env=e, root=root)
-                        self.assertEqual((ours.returncode, ours.stdout), (legacy.returncode, legacy.stdout))
+class SorenCompatibilityShimTest(unittest.TestCase):
+    def test_legacy_runner_cannot_start_and_status_falls_back_without_docich(self):
+        for action in ("run", "record"):
+            with self.subTest(action=action):
+                proc = subprocess.run([sys.executable, str(SOREN), action], capture_output=True,
+                                      text=True, timeout=20, check=False, env=BASE_ENV,
+                                      cwd=str(SOREN.parents[1]))
+                self.assertEqual(proc.returncode, 2)
+                self.assertIn("legacy runner retired", proc.stderr)
+
+        proc = subprocess.run([sys.executable, str(SOREN), "status"], capture_output=True,
+                              text=True, timeout=20, check=False, env=BASE_ENV,
+                              cwd=str(SOREN.parents[1]))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        data = json.loads(proc.stdout)
+        self.assertEqual(data["backend"], "ffmpeg")
+        self.assertIn("running", data)
 
 
 if __name__ == "__main__":
