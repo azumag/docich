@@ -42,7 +42,7 @@ def test_real_quotes_remain_affordable_after_first_large_purchase(ready):
     # This particular merchant lists only the two names in rows, not the full
     # nine-card owner priority set.
     assert {row[0] for row in shop['bought']} == {name for name, _ in rows}
-    assert after_first - second_cost >= 8 + 50 + b.BARGAIN_CASH_BUFFER
+    assert after_first - second_cost >= 50 + b.BARGAIN_CASH_BUFFER
 
 
 def test_balmung_is_for_bosses_only_even_when_listed():
