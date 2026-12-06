@@ -18,21 +18,21 @@ from types import SimpleNamespace
 from docich.hanjuku.flows import battle_menus
 from docich.hanjuku.flows.battle_menus import (MONSTER_ATTACKLESS_TURNS, MONSTER_STALL_TURNS,
                                                 _monster_stall_switch, monster_menu_step)
-from docich.hanjuku.judgment.events import _monster_menu_attackless
+from docich.hanjuku.judgment.events import _monster_chikyu_choice, _monster_menu_attackless
 from docich.hanjuku.os_layer.screen import parse
 from test_hanjuku_chart_bot import monster_menu_frame
 
 TOUMEI = ('イタズラがき', 'イナイイナイバア')
 
 
-def menu(hp=44, enemy=('ゼウス', 85), cursor=0, skills=TOUMEI):
-    return parse(monster_menu_frame(list(skills), ally=('とうめいにんげん', hp),
+def menu(hp=44, enemy=('ゼウス', 85), cursor=0, skills=TOUMEI, ally_name='とうめいにんげん'):
+    return parse(monster_menu_frame(list(skills), ally=(ally_name, hp),
                                     enemy=enemy, cursor=cursor))
 
 
-def memory():
+def memory(enemy='ゼウス'):
     return {'chapter': 4, 'tick': 0,
-            'battle': {'ally': 'ソーピニヨン', 'enemy': 'ゼウス', 'side': 'defense'}}
+            'battle': {'ally': 'ソーピニヨン', 'enemy': enemy, 'side': 'defense'}}
 
 
 def decide(mem, screen):
@@ -134,22 +134,85 @@ def test_stall_switch_is_the_only_caller_entry_point_for_the_new_rule():
     ally = SimpleNamespace(name='とうめいにんげん', hp=44)
     enemy = SimpleNamespace(name='ゼウス', hp=85)
     # The default stays on skill2 (behind); the switch and the return are both
-    # decided from that same default on later turns.
-    assert _monster_stall_switch(mem, 'ally', ally, enemy, 'skill2', 2,
-                                 attackless=True) == 'skill2'
-    mem['tick'] += 20
-    assert _monster_stall_switch(mem, 'ally', ally, enemy, 'skill2', 2,
-                                 attackless=True) == 'skill1'
-    mem['tick'] += 20
+    # decided from that same default on later turns while the HP loss continues.
+    for hp, expected in ((44, 'skill2'), (31, 'skill1'), (21, 'retreat'), (21, 'retreat')):
+        ally.hp = hp
+        assert _monster_stall_switch(mem, 'ally', ally, enemy, 'skill2', 2,
+                                     attackless=True) == expected
+        mem['tick'] += 20
+    # Once returned, an unread ally HP redraw keeps 'retreat' without recounting.
+    turns = dict(mem['monster_stall']['turns'])
+    ally.hp = None
     assert _monster_stall_switch(mem, 'ally', ally, enemy, 'skill2', 2,
                                  attackless=True) == 'retreat'
-    mem['tick'] += 20
-    assert _monster_stall_switch(mem, 'ally', ally, enemy, 'skill2', 2,
-                                 attackless=True) == 'retreat'
+    assert mem['monster_stall']['turns'] == turns
+    # The same behind-but-unhurt sequence keeps fighting instead of returning.
+    mem = {'tick': 0}
+    ally.hp = 44
+    for expected in ('skill2', 'skill1', 'skill2'):
+        assert _monster_stall_switch(mem, 'ally', ally, enemy, 'skill2', 2,
+                                     attackless=True) == expected
+        mem['tick'] += 20
+    assert mem['monster_stall'].get('not_behind_keep') is True
+    assert not mem['monster_stall'].get('returned')
     # Without the verified table the two-skill budget is unchanged.
     mem = {'tick': 0}
+    ally.hp = 44
     for turn in range(4):
         mem['tick'] += 20
         action = _monster_stall_switch(mem, 'ally', ally, enemy, 'skill1', 2)
         assert action == ('skill1' if turn < MONSTER_STALL_TURNS else 'skill2')
     assert battle_menus.MONSTER_ATTACKLESS_TURNS == 1
+
+
+def decide_hps(hps, *, enemy=('ゼウス', 85), skills=TOUMEI, ally_name='とうめいにんげん'):
+    mem = memory(enemy[0])
+    outcomes = [decide(mem, menu(hp, enemy=enemy, skills=skills, ally_name=ally_name))
+                for hp in hps]
+    return outcomes, mem
+
+
+def variants(records):
+    return [variant for _, variant in records]
+
+
+def test_an_advantaged_zero_row_summon_does_not_return():
+    outcomes, mem = decide_hps((120, 110, 100))
+    assert [choice for choice, _, _ in outcomes] == ['skill1', 'skill2', 'skill1']
+    assert 'retreat' not in [choice for choice, _, _ in outcomes]
+    assert 'monster_stall_not_behind_keep' in variants(outcomes[-1][2])
+    assert not mem['monster_stall'].get('returned')
+
+
+def test_a_finishable_enemy_is_pressed_when_ahead_but_disadvantaged_attackless_returns():
+    outcomes, mem = decide_hps((100, 90, 80), enemy=('ゼウス', 25))
+    assert 'retreat' not in [choice for choice, _, _ in outcomes]
+    assert 'monster_stall_finishing_keep' in variants(outcomes[-1][2])
+    assert not mem['monster_stall'].get('returned')
+
+    losing, losing_mem = decide_hps((20, 15, 10), enemy=('ゼウス', 25))
+    assert [choice for choice, _, _ in losing] == ['skill2', 'skill1', 'retreat']
+    assert losing_mem['monster_stall'].get('returned') is True
+
+
+def test_eggman_zero_rows_do_not_return_while_even_or_ahead():
+    skills = ('エッグチョップ', 'エッグキック')
+    for hps in ((50, 50, 50), (100, 90, 80)):
+        outcomes, mem = decide_hps(hps, enemy=('ゼウス', 50), skills=skills,
+                                   ally_name='エッグマン')
+        assert 'retreat' not in [choice for choice, _, _ in outcomes]
+        assert 'monster_stall_not_behind_keep' in variants(outcomes[-1][2])
+        assert not mem['monster_stall'].get('returned')
+
+
+def test_chikyu_with_an_unknown_enemy_does_not_return_while_ahead():
+    skills = ('だいじしん', 'ハルマゲドン')
+    screen = menu(100, enemy=('なぞのてき', 50), skills=skills, ally_name='ちきゅうちゃん')
+    panel = {row.side: row for row in screen.egg_rows if row.side}
+    assert _monster_chikyu_choice('ally', panel['ally'], panel['enemy'], list(skills)) is None
+
+    outcomes, mem = decide_hps((100, 90, 80), enemy=('なぞのてき', 50), skills=skills,
+                               ally_name='ちきゅうちゃん')
+    assert 'retreat' not in [choice for choice, _, _ in outcomes]
+    assert 'monster_stall_not_behind_keep' in variants(outcomes[-1][2])
+    assert not mem['monster_stall'].get('returned')
