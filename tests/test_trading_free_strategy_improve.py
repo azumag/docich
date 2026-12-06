@@ -116,52 +116,18 @@ def test_risk_stopped_candidates_are_retired(tmp_path):
         store.close()
 
 
-def test_run_improve_generates_with_prior_results_and_writes_the_report(tmp_path):
+def test_run_improve_is_deterministic_and_writes_the_report(tmp_path):
     lab = tmp_path / "free-strategies"
-    store = LabStore(lab / "lab.sqlite3")
-    try:
-        old = _create(store, 1)
-        with store.transaction():
-            store.db.execute("INSERT INTO evaluations VALUES (?,?,?)", (old, START, json.dumps(
-                {"net_pnl_jpy": "-120", "max_drawdown_fraction": "0.03", "fill_count": 4}).encode()))
-    finally:
-        store.close()
-    prompts = []
-
-    def text_fn(prompt):
-        prompts.append(prompt)
-        return json.dumps({"source": "def decide(context): return {'schema_version':1,"
-                                     "'target_positions':[],'state':{},'reason':'x'}",
-                           "name": "next", "family": "breakout", "thesis": "learn from cand-1"})
-
-    result = improve.run_improve(tmp_path, image=IMAGE, symbols=["BTC/JPY"],
-                                 now_fn=lambda: START + 2 * DAY, text_fn=text_fn)
-    assert result["status"] == "registered"
-    assert '"net_pnl_jpy":"-120"' in prompts[0] and "cand-1" in prompts[0]
-    assert improve.read_report(tmp_path)["rule"] == improve.RULE_ID
-
-
-def test_run_improve_respects_the_stop_file_and_capacity(tmp_path):
-    lab = tmp_path / "free-strategies"
-    lab.mkdir()
-    (lab / improve.DISABLED_FILENAME).write_text("")
-    assert improve.run_improve(tmp_path, image=IMAGE, symbols=["BTC/JPY"],
-                               text_fn=lambda prompt: "")["reason"] == "disabled"
-    (lab / improve.DISABLED_FILENAME).unlink()
     store = LabStore(lab / "lab.sqlite3")
     try:
         _create(store, 1)
-        _create(store, 2)
     finally:
         store.close()
 
-    def never(prompt):
-        raise AssertionError("no provider call when every slot is used")
-
-    result = improve.run_improve(tmp_path, image=IMAGE, symbols=["BTC/JPY"],
-                                 now_fn=lambda: START + DAY, text_fn=never)
-    assert result["reason"] == "experiment_capacity"
-    assert improve.read_report(tmp_path) is not None
+    result = improve.run_improve(tmp_path, now_fn=lambda: START + 2 * DAY)
+    assert result["status"] == "ok"
+    assert result["retired"] == 0
+    assert improve.read_report(tmp_path)["rule"] == improve.RULE_ID
 
 
 # ---- LIVE mirror ------------------------------------------------------------------------------
@@ -174,8 +140,7 @@ def test_a_promoted_candidate_becomes_the_live_mirror_outside_the_research_slots
         _equity(store, strong, _growth(0.02, 7))
     finally:
         store.close()
-    result = improve.run_improve(tmp_path, image=IMAGE, symbols=["BTC/JPY"],
-                                 now_fn=lambda: START + 12 * DAY, text_fn=lambda prompt: "")
+    result = improve.run_improve(tmp_path, now_fn=lambda: START + 12 * DAY)
     store = LabStore(lab / "lab.sqlite3")
     try:
         mirror = store.mirror()
