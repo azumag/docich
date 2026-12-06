@@ -6038,7 +6038,9 @@ def record_corner_stall(runtime, *, reason, run, identity, rotation_request_id=N
     runtime = Path(runtime)
     run = run if isinstance(run, dict) else {}
     identity = identity if isinstance(identity, dict) else {}
-    mem = run.get('policy') if isinstance(run.get('policy'), dict) else {}
+    bot_state = _terminal_bot_state(runtime)
+    context_state = bot_state if isinstance(bot_state.get('policy'), dict) else run
+    mem = context_state.get('policy') if isinstance(context_state.get('policy'), dict) else {}
     evidence = terminal_evidence if isinstance(terminal_evidence, dict) else run.get('terminal_evidence')
     evidence = evidence if isinstance(evidence, dict) else {}
     raw_id = (f"{identity.get('runtime_id')}|{identity.get('generation')}|"
@@ -6047,8 +6049,24 @@ def record_corner_stall(runtime, *, reason, run, identity, rotation_request_id=N
     for existing in load_incidents(runtime):
         if existing.get('incident_id') == incident_id:
             return existing
-    context = _context(run) if run else None
-    rows = _read_decisions(runtime, max(0.0, now - 120), now, identity)
+    context = _context(context_state) if context_state else None
+    if context is None and context_state is not run:
+        context_state = run
+        mem = run.get('policy') if isinstance(run.get('policy'), dict) else {}
+        context = _context(context_state) if context_state else None
+    unchanged_seconds = _bounded_seconds(run.get('unchanged_seconds'))
+    input_idle_seconds = None
+    if reason == 'input_stalled':
+        for source in (run, evidence):
+            observed = source.get('observed_monotonic') if isinstance(source, dict) else None
+            last_input = source.get('last_input_monotonic') if isinstance(source, dict) else None
+            if type(observed) in (int, float) and type(last_input) in (int, float):
+                input_idle_seconds = _bounded_seconds(observed - last_input)
+                break
+    stall_seconds = max((value for value in (unchanged_seconds, input_idle_seconds)
+                         if type(value) in (int, float)), default=300.0)
+    decision_window = max(600.0, stall_seconds + 180.0)
+    rows = _read_decisions(runtime, max(0.0, now - decision_window), now, identity)
     counts = _decision_counts(rows)
     departures, launch_events = _departures(rows)
     battle_count = sum(counts.get(name, 0) for name in counts
@@ -6065,14 +6083,15 @@ def record_corner_stall(runtime, *, reason, run, identity, rotation_request_id=N
         'kind': kind,
         'confidence': 'high',
         'confidence_reasons': [],
-        'chapter': mem.get('chapter') if isinstance(mem, dict) else None,
-        'month': mem.get('month') if isinstance(mem, dict) else None,
+        'chapter': (context or {}).get('chapter'),
+        'month': (context or {}).get('month'),
         'corner_stall': {
             'reason': reason,
-            'unchanged_seconds': _bounded_int(run.get('unchanged_seconds'), 0, 10 ** 7),
+            'unchanged_seconds': unchanged_seconds,
+            'tick': (context or {}).get('tick'),
             'actions_sent': _bounded_int(run.get('actions_sent'), 0, 10 ** 9),
             'phase': _bounded_text(run.get('phase'), 32),
-            'bot_version': _bounded_text(run.get('bot_version'), 80),
+            'bot_version': _bounded_text(context_state.get('bot_version') or run.get('bot_version'), 80),
             'chapter': mem.get('chapter') if isinstance(mem, dict) else None,
             'month': mem.get('month') if isinstance(mem, dict) else None,
             'runtime_id': _bounded_text(identity.get('runtime_id'), 64),
@@ -6102,7 +6121,7 @@ def record_corner_stall(runtime, *, reason, run, identity, rotation_request_id=N
             'decisions': 'hanjuku_decisions.jsonl',
             'events': 'hanjuku_events.jsonl',
             'frames': 'hanjuku_frames/',
-            'bot_version': run.get('bot_version'),
+            'bot_version': context_state.get('bot_version') or run.get('bot_version'),
             'identity': identity,
         },
         'created_at': now,
