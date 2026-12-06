@@ -11,7 +11,11 @@ from docich.hanjuku.state.regions import flow as _flow, journal as _journal, wor
 
 
 def memory(chapter=1, after=None):
-    order = {'step': 'A:locked:J1', 'general': 'ヴィーナス', 'source': chart.home_castle(chapter),
+    # These tests exercise the boss-unlock invariant, not routing.  Chapter 1
+    # refuses a boss march from the blocked home castle, so its order leaves
+    # from スペンソニア, the one castle with a measured boss leg.
+    source = 'スペンソニア' if chapter == 1 else chart.home_castle(chapter)
+    order = {'step': 'A:locked:J1', 'general': 'ヴィーナス', 'source': source,
              'target': chart.boss_castle(chapter), 'cards': [], 'after': after, 'note': 'test'}
     mem = {'chapter': chapter, 'tick': 100, 'active': order['step'],
            'chart_plan': {'orders': [order]}, 'orders': {order['step']: 'pending'},
@@ -58,7 +62,7 @@ def test_unsent_confirmation_is_held_without_changing_a_sent_sortie():
 
 def test_complete_unlock_can_be_revoked_by_a_new_enemy_flag():
     order, mem = memory()
-    mem['captured'] = list(set(chart.CASTLE_NAMES[1]) - {order['source'], order['target']})
+    mem['captured'] = list(set(chart.CASTLE_NAMES[1]) - {order['target']})
     assert p._ready(order, mem)
     # A castle off the boss route does not gate the boss order (#3199, owner
     # 2026-11-02), so losing it must not revoke the unlock; the old test took

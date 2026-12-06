@@ -337,9 +337,11 @@ def test_interim_candidates_exclude_boss_and_captured_castles():
     mem = stuck_memory()
     candidates = policy.interim_candidates(mem)
     targets = {c['target'] for c in candidates.values()}
-    # Only one unidentified source can be probed per plan; a second named
-    # sortie must wait until the source list identifies actual members.
-    assert targets == {'ジョンリギ'}
+    # Only unidentified sources are probed; a named sortie must wait until the
+    # source list identifies actual members.  Chapter 1 now refuses the direct
+    # アルマムーン→スペンソニア leg, so スペンソニア's probe leaves from another
+    # castle and no longer collapses into the same dedupe slot as ジョンリギ's.
+    assert targets == {'ジョンリギ', 'スペンソニア'}
     assert all(c['general'] == policy.MOVE_ANY_GENERAL and c['source_probe'] is True
                for c in candidates.values())
     assert all(c['after'] is None for c in candidates.values())
