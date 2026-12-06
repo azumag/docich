@@ -4,4 +4,4 @@ Bump it with every behaviour change so production logs show which policy
 produced a decision (the bot is hot-loaded per observation).
 """
 
-BOT_VERSION = 'hanjuku-chart-v1750-camp-recall-yroute-cursor'
+BOT_VERSION = 'hanjuku-chart-v1755-camp-recall-yroute-cursor'
