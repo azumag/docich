@@ -2367,6 +2367,7 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
         # under the egg-ID cap is taken with one batched A run. The previous
         # one-pick-per-observation loop spent a full cycle confirming each A.
         if (row['stock'] >= need and card_id is not None
+                and row['card'] not in reference.BOSS_ONLY_CARDS
                 and total + need * card_id < ENEMY_EGG_CARD_ID_SUM):
             picked.extend([row['card']] * need)
             _plan_region(mem)['card_override'][step] = list(picked)
@@ -2383,7 +2384,9 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
             for _ in range(need - 1):
                 actions.extend([{'type': 'wait', 'ms': CARD_PICK_RELEASE_MS}, pad('a')])
             return actions
-        if row['stock'] > 0 and card_id is not None and total + card_id < ENEMY_EGG_CARD_ID_SUM:
+        if (row['stock'] > 0 and card_id is not None
+                and row['card'] not in reference.BOSS_ONLY_CARDS
+                and total + card_id < ENEMY_EGG_CARD_ID_SUM):
             picked.append(row['card'])
             _plan_region(mem)['card_override'][step] = list(picked)
             note_card_carried(mem, row['card'], row['stock'], 1)
@@ -2795,7 +2798,7 @@ def _hold_unrouted_sortie(mem, order):
         # back to 'pending' just re-arms the same stale step (docich#5623).
         return _settle_owned_target(mem, order)
     return _hold_guarded_sortie(mem, order, 'sortie_route_unverified',
-            '第3話の既存城間ルートにない直行を取り消し、中継城経由で選び直す',
+            f"第{mem.get('chapter') or 0}話の既存城間ルートにない直行を取り消し、中継城経由で選び直す",
             {'source': _source(order, mem), 'target': order.get('target')})
 
 
@@ -3564,10 +3567,12 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 move = menu_to(screen, chosen)
                 _note_general_select(screen, mem, order, 'move', target=chosen, move=move)
                 return _general_selection_actions(screen, chosen, move) if move else []
+            from ..strategy import routes
+            home = chart.home_castle(mem.get('chapter') or 1)
             if (not _plan_region(mem).get('source_override', {}).get(order['step'])
-                    and chart.home_castle(mem.get('chapter') or 1) in _owned(mem)):
-                _plan_region(mem).setdefault('source_override', {})[order['step']] = chart.home_castle(
-                    mem.get('chapter') or 1)
+                    and home in _owned(mem)
+                    and routes.order_allowed(mem, order, home)):
+                _plan_region(mem).setdefault('source_override', {})[order['step']] = home
                 _plan_region(mem).setdefault('general_override', {}).pop(order['step'], None)
                 _plan_region(mem)['orders'][order['step']] = 'pending'
                 _record(mem, 'order_source_changed', strategy_variant='source_fallback',
