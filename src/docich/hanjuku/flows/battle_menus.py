@@ -1568,13 +1568,12 @@ def battle_menu_step(screen: Screen, mem):
     probe = _disabled_defense_probe(screen, mem, cur)
     if probe is not None:
         return probe
-    if (_white_egg_available(screen) and not getattr(screen, 'egg_rows', None)
-            and (cur.get('survival') or _survival_needed(cur))):
-        res = _survival_menu(screen, mem, cur)
-        if res is not None:
-            return res
+    # A white たまごをつかう row on a survival-needed menu must not be stolen
+    # by the okunote scroll; the normal flow -> survival order below owns it.
     if (screen.hidden_battle_commands or screen.has('おくのて')) and not (
-            flow and 'きりふだ' in _labels):
+            flow and 'きりふだ' in _labels) and not (
+            _white_egg_available(screen) and not getattr(screen, 'egg_rows', None)
+            and (cur.get('survival') or _survival_needed(cur))):
         cur.pop('card_damage_list_blocked', None)
         res = okunote_step(screen, mem)
         if res is not None:
