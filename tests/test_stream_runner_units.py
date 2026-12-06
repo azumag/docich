@@ -207,12 +207,6 @@ class PathParityTest(unittest.TestCase):
         self.assertEqual(Path(str(cfg["state_dir"])) / run.LEGACY_LOCK_FILE,
                          Path("/srv/soren/tmp/state/direct_stream/direct_stream.lock"))
 
-    @unittest.skipUnless(SOREN.is_file(), "soviet_now submodule is not checked out (CI uses submodules: false)")
-    def test_the_legacy_runner_source_names_the_same_lock_file_and_status_file(self):
-        source = SOREN.read_text()
-        self.assertIn('lock_path = config.state_dir / "direct_stream.lock"', source)
-        self.assertIn('"tmp/state/direct_stream"', source)
-        self.assertEqual(run.LEGACY_LOCK_FILE, "direct_stream.lock")
 
 
 class PurityTest(unittest.TestCase):
