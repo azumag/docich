@@ -76,9 +76,6 @@ systemctl --user enable --now docich-corner-rotation.timer
 # production では deploy hook が canonical user unit だけを管理する。
 # system scope (/etc/systemd/system) への手置きは行わない。
 
-# production profileで設定済みのNetHack日次改善候補生成。
-# timerはゲームを起動・操作せず、要約からcanary候補を作る。
-
 # バックテスト用の公開5分足を毎日09:15 JST (00:15 UTC) に取得する。
 # 初回は最大90日分をbackfillし、以後は前日分と欠損日だけを再取得する。
 systemctl --user enable --now docich-ohlcv-daily.timer

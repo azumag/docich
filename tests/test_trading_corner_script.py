@@ -141,7 +141,8 @@ def test_both_prompts_connect_meriken_to_paper_with_grounding_and_no_canned_quip
         assert "ひねくれた自信家" in prompt
         assert "一人称は「僕」" in prompt
         assert "アメリカンジョーク" in prompt
-        assert "PAPER（仮想資金の模擬売買）とLIVE（本番の資金での実際の売買）" in prompt
+        assert "PAPERとLIVEの成績を解説する" in prompt
+        assert "免責や前置きを毎スロット繰り返さない" in prompt
         assert "日本語のです・ます調" in prompt
         assert "以下の実データ(facts)だけを根拠" in prompt
         assert "存在しない数値・銘柄・ニュース・因果関係は絶対に作らない" in prompt
@@ -156,6 +157,47 @@ def test_both_prompts_connect_meriken_to_paper_with_grounding_and_no_canned_quip
     assert covered[0] in prompts[1]
     assert "【重複の禁止】" in prompts[1]
     assert "同じ切り口とみなし、もう一度話さない" in prompts[1]
+
+
+def test_result_prompts_include_free_strategy_details_and_no_fabrication_rule():
+    facts = {"capital_jpy": "10000", "research": {"news_items": []}}
+    full = build_prompt(facts)
+    targeted = build_next_prompt(facts, [], target_key="result")
+    assert "候補名・family・phase・純損益" in full
+    assert "e_value / blocks" in full
+    assert "available=false または候補が空なら捏造せず" in full
+    assert "【自由戦略の解説】" in targeted
+    assert "name・family・phase・net_pnl_jpy" in targeted
+    assert "stale=true などヘルス異常" in targeted
+    assert "available=false または候補が空なら" in targeted
+
+
+def test_free_strategy_fallback_explains_phase_health_and_promotion_state():
+    facts = {"free_strategies": {
+        "available": True,
+        "experiments": [
+            {"name": "alpha", "family": "momentum", "phase": "incubation",
+             "net_pnl_jpy": "123", "stale": True},
+            {"name": "beta", "family": "mean_reversion", "phase": "validate",
+             "net_pnl_jpy": "-45", "stale": False},
+        ],
+        "promotion_candidate": {"e_value": 0.625, "blocks": 12},
+    }}
+    script = render_fallback(facts)
+    text = script["result"]
+    assert "alpha（momentum、incubationフェーズ）は純損益123円" in text
+    assert "観測が古く健全性の確認が必要" in text
+    assert "beta（mean_reversion、validateフェーズ）は純損益-45円" in text
+    assert "昇格候補の評価値は0.625、ブロックは12です" in text
+
+
+def test_live_fallback_is_a_single_natural_transition_without_verbose_disclaimer():
+    script = render_fallback({"live": {"available": True, "realized_pnl_jpy": "10"}})
+    assert script["live"].startswith("ここからは実取引の結果です。")
+    assert "仮想資金の成績とは別物" not in script["live"]
+    missing = render_fallback({"live": {"available": False}})["live"]
+    assert missing.startswith("ここからは実取引の結果ですが")
+    assert "仮想資金の成績とは分けて" not in missing
 
 
 @pytest.mark.parametrize(

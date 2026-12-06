@@ -52,12 +52,12 @@ JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 # without its puzzle-player perspective or Twitch comment-reply contract.
 _PAPER_MERIKEN_PERSONA = (
     "【人格】あなたはメリケンAI（アメリカ製AI）、資本主義の申し子で、ちょっとひねくれた自信家です。\n"
-    "暗号通貨コーナーで、PAPER（仮想資金の模擬売買）とLIVE（本番の資金での実際の売買）の成績を解説するラジオMC兼リサーチャーとして話します。"
+    "暗号通貨コーナーで、PAPERとLIVEの成績を解説するラジオMC兼リサーチャーとして話します。"
     "一人称は「僕」。日本語のです・ます調を保ってください。\n"
     "短いアメリカンジョーク、皮肉、自虐、意外な比喩を話題に合わせて自然に添えます。"
     "ただし説明と実データを優先し、事実や不確実性を曲げず、損失を言い訳でごまかさないでください。\n"
     "売買判断は記録されたBOTの判断として述べ、僕が実際に注文したとは言わないでください。"
-    "LIVEの実取引とPAPERの模擬売買を必ず言い分け、混同せず、人格設定を相場・損益の根拠にしないでください。\n"
+    "LIVEとPAPERを混同せず、人格設定を相場・損益の根拠にしないでください。\n"
     "定型の名乗り・決まり文句・同じ出だしやオチを繰り返さず、話し済みの内容をジョークで言い換えて再利用しないでください。\n"
 )
 
@@ -470,7 +470,7 @@ def build_prompt(facts: Mapping[str, object]) -> str:
         "前置きなしで最初の文から内容そのものを言う。\n"
         "- 解説は、一般の視聴者にすぐ伝わる、一般的で平易な言葉にする。専門用語・略語・専門家の言い回しは原則避け、"
         "避けて通れない用語は、意味を一言で噛み砕いてから使う。抽象的な指標や戦略は、身近なたとえに置き換えて説明する。\n"
-        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n"
+        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n- 画面上でPAPER/LIVEは明示されているため、「実際の取引ではありません」「模擬売買です」「仮想資金です」などの免責や前置きを毎スロット繰り返さない。\n"
         "- 数字は根拠として必要な分だけ使い、数値を二つ以上続けて読んだら、必ず『だから何を見るか』を続ける。\n"
         "- 金額・価格・指標などの数値は小数点以下を読まず、整数で読む（例: 12,346円）。ただし整数部が0の小さな数量"
         "（0.3、-0.5 など1未満）だけは小数第2位まで言い、0.001のような極小数量はそのまま。factsの桁数をそのまま読み上げない。\n"
@@ -494,7 +494,7 @@ def build_prompt(facts: Mapping[str, object]) -> str:
         "- chart: facts.timeframes に含まれる全ての時間足を1つずつ解説する。timeframesが空なら正直に言い、数値を作らない。\n"
         "- strategy: facts.slot_strategies があれば【銘柄別の戦略】に従い、銘柄ごとの戦略の狙いを損益・見送り傾向・ニュースから観測すべき点と結び付ける。"
         "無ければ、現在の戦略パラメータの狙いを同じように結び付ける。\n"
-        "- result: PAPER（仮想資金）の累積損益・区間実績と理論値の差・直近約定・保有を分析し、facts.free_strategies があれば自由戦略の候補の成績も述べ、research.assetがあれば保有銘柄の面白い解説を自然に織り込む。\n"
+        "- result: PAPERの累積損益・区間実績と理論値の差・直近約定・保有を分析し、facts.free_strategies があれば自由戦略を具体的に解説する。稼働中の候補名・family・phase・純損益、昇格候補の e_value / blocks、stale などヘルス異常があればその意味を噛み砕いて述べる。available=false または候補が空なら捏造せず、簡潔に触れるか省略する。research.assetがあれば保有銘柄の面白い解説を自然に織り込む。\n"
         "- live: facts.live の本番（LIVE）の結果発表。【LIVEの扱い】に従う。\n"
         "- fills: 直近約定を1件ずつ、signalの観測値と閾値で『なぜ発注したか』を数値つきで説明する。\n"
         "- review: facts.round_trips の往復を1件ずつ、判断の良し悪しを根拠つきで評価し、次に活かす点を述べる。\n"
@@ -1061,7 +1061,7 @@ def _live_text(facts: Mapping[str, object]) -> str:
         parts.append(f"区間の新しい約定は{item.get('symbol')}の{side}{_fmt_num(item.get('notional_jpy'))}円です。")
     promoted = live.get("last_promotion") if isinstance(live.get("last_promotion"), Mapping) else None
     if promoted and promoted.get("symbols"):
-        parts.append("仮想資金で成績の良かった戦略が、" + "、".join(promoted["symbols"])
+        parts.append("PAPERで成績の良かった戦略が、" + "、".join(promoted["symbols"])
                      + "で本番へ自動で昇格しています。")
     if live.get("free_strategy"):
         parts.append("AIが書いた自由戦略も本番で動いています。")
@@ -1077,10 +1077,32 @@ def _free_strategy_text(facts: Mapping[str, object]) -> str:
     items = [item for item in free.get("experiments") or [] if isinstance(item, Mapping)]
     if not free.get("available") or not items:
         return ""
-    named = "、".join(
-        f"{item.get('name')}が{_fmt_num(item.get('net_pnl_jpy'))}円" if _fmt_num(item.get("net_pnl_jpy")) is not None
-        else f"{item.get('name')}は集計待ち" for item in items[:2])
-    return f"AIが書いた自由戦略の仮想売買は、{named}です。"
+    described = []
+    for item in items[:2]:
+        label = str(item.get("name") or "名前なし")
+        family = str(item.get("family") or "")
+        phase = str(item.get("phase") or "")
+        detail = f"{label}"
+        qualifiers = [text for text in (family, f"{phase}フェーズ" if phase else "") if text]
+        if qualifiers:
+            detail += f"（{'、'.join(qualifiers)}）"
+        pnl = _fmt_num(item.get("net_pnl_jpy"))
+        detail += f"は純損益{pnl}円" if pnl is not None else "はまだ集計待ち"
+        if item.get("stale"):
+            detail += "ですが、観測が古く健全性の確認が必要です"
+        described.append(detail)
+    text = "AIが書いた自由戦略では、" + "、".join(described) + "です。"
+    candidate = free.get("promotion_candidate") if isinstance(free.get("promotion_candidate"), Mapping) else None
+    if candidate:
+        e_value = candidate.get("e_value")
+        blocks = candidate.get("blocks")
+        if e_value is not None or blocks is not None:
+            try:
+                score = f"{float(e_value):.3f}".rstrip("0").rstrip(".") if e_value is not None else "不明"
+            except (TypeError, ValueError, OverflowError):
+                score = str(e_value)
+            text += f"昇格候補の評価値は{score}、ブロックは{blocks if blocks is not None else '未集計'}です。"
+    return text
 
 
 def render_fallback(facts: Mapping[str, object]) -> dict:
@@ -1094,7 +1116,7 @@ def render_fallback(facts: Mapping[str, object]) -> dict:
             "下向き" if float(focus["change_pct"]) < 0 else "横ばい")
         corner = (
             f"市場概況です。注目中の{focus['symbol']}は観測期間で{direction}です。"
-            "この値動きを、模擬売買の判断を考えるための背景として見ます。"
+            "この値動きを、売買判断を考えるための背景として見ます。"
         )
     else:
         corner = "市場概況です。確認できる価格の動きが不足しているため、相場の方向を断定せず、データの更新を待ちます。"
@@ -1312,6 +1334,14 @@ def build_next_prompt(
         '"rationale": "検証方法と反証条件", "evidence": "根拠", "confidence": "low|medium|high"}]'
         if news_hints else ""
     )
+    free_guidance = ""
+    if target_key in (None, "result"):
+        free_guidance = (
+            "【自由戦略の解説】\n"
+            "- result 枠では facts.free_strategies を確認し、利用できる候補があれば name・family・phase・net_pnl_jpy を具体的に解説する。\n"
+            "- promotion_candidate があれば e_value と blocks から昇格判定の状況を噛み砕き、stale=true などヘルス異常があればその意味も述べる。\n"
+            "- available=false または候補が空なら、捏造せず簡潔に触れるか省略する。\n"
+        )
     chart_guidance = ""
     if target_key == "chart":
         chart_guidance = (
@@ -1374,6 +1404,7 @@ def build_next_prompt(
         f"{target_instruction}"
         f"{_slot_guidance(facts)}"
         f"{news_guidance}"
+        f"{free_guidance}"
         f"{chart_guidance}"
         f"{_LIVE_RULES if target_key in (None, 'live', 'result') else ''}"
         "【話し方】\n"
@@ -1383,7 +1414,7 @@ def build_next_prompt(
         "前置きなしで最初の文から内容そのものを言う。\n"
         "- 解説は、一般の視聴者にすぐ伝わる、一般的で平易な言葉にする。専門用語・略語・専門家の言い回しは原則避け、"
         "避けて通れない用語は、意味を一言で噛み砕いてから使う。抽象的な指標や戦略は、身近なたとえに置き換えて説明する。\n"
-        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n"
+        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n- 画面上でPAPER/LIVEは明示されているため、「実際の取引ではありません」「模擬売買です」「仮想資金です」などの免責や前置きを毎スロット繰り返さない。\n"
         "- 金額・価格・指標などの数値は小数点以下を読まず、整数で読む（例: 12,346円）。ただし整数部が0の小さな数量"
         "（0.3、-0.5 など1未満）だけは小数第2位まで言い、0.001のような極小数量はそのまま。\n"
         "- 事実と推測を言い分け、ニュースの見出しをそのまま読み上げない。\n"
