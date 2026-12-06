@@ -2127,13 +2127,15 @@ def _egg_available_unused(mem, cur):
         return False
     if cur.get('egg_melee_only'):
         return False
+    unavailable = (cur.get('egg_menu_unavailable_seen') is True
+                   or cur.get('summon_egg_unavailable') is True)
+    white_available = bool(cur.get('egg_white_seen')) and not unavailable
     selected = cur.get('egg_selected')
     if type(selected) is int and selected > 0:
-        return bool(cur.get('egg_white_seen'))
-    if cur.get('egg_white_seen'):
+        return white_available
+    if white_available:
         return True
-    if (cur.get('egg_menu_unavailable_seen') is True
-            or cur.get('summon_egg_unavailable') is True):
+    if unavailable:
         return False
     # ``own_egg_positive_observed`` is derived from the per-general count
     # ledger, not from a white row. In a summon battle the command menu is the

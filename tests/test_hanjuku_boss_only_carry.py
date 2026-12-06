@@ -40,6 +40,15 @@ def test_a_non_boss_default_tactic_for_a_boss_only_card_is_reserved():
     assert tactics['ミックミー']['boss_only'] is False
 
 
+def test_a_non_boss_deploy_plan_strips_a_boss_only_card():
+    step = 'I:x:2'
+    order = {'step': step, 'general': 'ゼウス', 'source': 'イーピヨル',
+             'target': 'ドンダム', 'cards': ['バルムンク', 'ミックミー'], 'after': None}
+    mem = {'chapter': 2, 'tick': 100, '_records': []}
+    assert 'バルムンク' not in p._deploy_cards(order, mem)
+    assert 'ミックミー' in p._deploy_cards(order, mem)
+
+
 def bound_execution(cards=('バルムンク', 'ミックミー')):
     """A confirmed off-chart sortie: the measured departure kit is the authority."""
     step = 'I:x:1'

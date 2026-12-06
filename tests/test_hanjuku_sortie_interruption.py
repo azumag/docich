@@ -119,10 +119,16 @@ def test_a_general_listed_in_an_intervening_own_castle_continues_his_order():
     # boss path is unlocked, the castle must keep its last defender.
     mem['captured'] = list(set(p.chart.CASTLE_NAMES[1]) - {'アルマムーン', 'けっかい'})
     assert p.next_order(mem) != order
-    # Once the other observed defender is in the garrison, continuing the
-    # original route is allowed from the newly observed source.
+    # owner 2026-12-06: even with the second defender observed, the
+    # continuation never launches from ジョンリギ — its boss leg is measured
+    # impassable in chapter 1. The transit actor relays forward to
+    # スペンソニア instead, where the march can actually start.
     _world(mem)['garrison']['ジョンリギ'] = ['ゼウス', 'リーキ']
-    assert p.next_order(mem) == order
+    assert p.next_order(mem) != order
+    from docich.hanjuku.strategy import replan
+    assert [o for o in replan.interim_candidates(mem).values()
+            if o.get('purpose') == 'move' and o.get('source') == 'ジョンリギ'
+            and o.get('target') == 'スペンソニア']
 
 
 def test_a_move_listed_in_an_intervening_own_castle_continues_to_its_target():

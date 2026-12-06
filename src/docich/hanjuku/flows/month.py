@@ -30,8 +30,8 @@ from ..strategy.bargains import HOLD_CAP, RICH_MERCHANT_GOLD, held, plan_bargain
 from ..strategy.economy import (EGG_RECOVER_COST, EGG_RITUAL_LIMIT, MONTH_SUB_ABANDON_BACKS,
                                    MONTH_SUB_ABORT_B_LIMIT, MONTH_SUB_LIMIT,
                                 MONTH_SUB_MENU_WAIT, RECRUIT_CANDIDATE_LIMIT, RECRUIT_COST, RECRUIT_MINIMUM_GOLD,
-                                SOLDIER_ENOUGH,
-                                WAGE_SPEND_HOLD, _army_count_increment, _batch_active, _chikujou_affordable, _chikujou_candidates, _chikujou_reserve,
+                                LOW_ARMY, SOLDIER_ENOUGH,
+                                WAGE_SPEND_HOLD, _affordable_repair_reserve, _army_count_increment, _batch_active, _chikujou_affordable, _chikujou_candidates, _chikujou_reserve,
                                 _collapsed_army, _collapsed_refill_budget,
                                 _defer_recruit_cash, _defer_recruit_for_egg, _depleted_eggs, _egg_before_soldiers,
                                 _egg_estimate, _egg_measured_cost, _egg_recovery_targets,
@@ -526,7 +526,9 @@ def _month_soldier_budget(mem, shop, header, gold):
     half the refill target, #4555) rebuilds first instead: every hold except
     the house repair money waits, so the plan may use the month's balance.
     """
-    budget = max(0, gold - _month_held_reserve(shop) - shop.get('recruit_reserve', 0))
+    held = _month_held_reserve(shop)
+    budget = (max(0, gold - held - shop.get('recruit_reserve', 0))
+              if type(held) is int else 0)
     if _collapsed_army(mem, shop, header, _soldier_target(mem, shop, header)):
         rebuild = _collapsed_refill_budget(shop, gold)
         if rebuild is not None:
@@ -990,9 +992,10 @@ def month_step(screen: Screen, mem):
         gold = (screen.header or {}).get('gold')
         if type(gold) is not int:
             return []
-        shop['recruit_reserve'] = (0 if shop.get('recruit') == 'done' else
+        held = _month_held_reserve(shop)
+        shop['recruit_reserve'] = (0 if shop.get('recruit') == 'done' or type(held) is not int else
                                    min(RECRUIT_COST * _recruit_units(shop),
-                                       max(0, gold - _month_held_reserve(shop))))
+                                       max(0, gold - held)))
         if not shop.get('soldiers_done'):
             shop['soldiers'] = min(shop.get('soldiers', 0),
                                    _month_soldier_budget(mem, shop, screen.header, gold))
@@ -1228,14 +1231,18 @@ def _refill_month_outcome(mem, shop, header):
         if not current:
             refill_outcome(mem, shop, 'unverified',
                            reason='当月の実兵数を確認できないまま月を終えるため補充しない')
-        elif type(gold) is not int or repair is None:
+        elif type(gold) is not int or gold < 0 or repair is None:
             refill_outcome(mem, shop, 'unverified', reason='所持金または修理予約を読めないため補充しない')
         else:
+            low_army = count <= LOW_ARMY
+            effective_repair = (_affordable_repair_reserve(shop, gold) if low_army
+                                else repair)
             held = {'wage_hold': WAGE_SPEND_HOLD, 'repair': repair,
+                    'effective_repair': effective_repair,
                     'egg_reserve': shop.get('reserve', 0), 'recruit_reserve': shop.get('recruit_reserve', 0),
                     'egg': shop.get('egg'), 'recruit': shop.get('recruit'),
-                    'spendable': _soldier_spendable(mem, shop, header)}
-            if gold - repair <= 0:
+                    'spendable': _soldier_spendable(mem, shop, header, low_army=low_army)}
+            if gold - effective_repair <= 0:
                 refill_outcome(mem, shop, 'insufficient_funds', **held,
                                reason='兵士が不足しているが、修理費を残すと補充に回せる資金がない')
             else:
@@ -2650,8 +2657,11 @@ def _finish_month_sub(screen, mem, shop) -> bool:
             mem.pop('egg_recheck', None)
         if shop and (shop.get('egg_priority') or shop.get('egg_before_recruit')):
             if not shop.get('soldiers_done'):
-                shop['soldiers'] = min(shop.get('soldiers', 0), max(0, gold - shop.get('reserve', 0)
-                    - _house_repair_reserve(shop) - shop.get('recruit_reserve', 0)))
+                repair = _house_repair_reserve(shop)
+                shop['soldiers'] = (0 if repair is None else min(
+                    shop.get('soldiers', 0),
+                    max(0, gold - shop.get('reserve', 0)
+                        - repair - shop.get('recruit_reserve', 0))))
                 shop['soldiers_done'] = shop['soldiers'] == 0
     if sub['kind'] == 'chikujou':
         chosen = sub.get('chosen')
