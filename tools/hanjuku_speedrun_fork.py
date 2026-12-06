@@ -218,6 +218,10 @@ TEST_SKIPS: dict[str, str] = {
     'test_hanjuku_terminal_previous_recovery.py::test_provably_dead_requires_no_window_agent_or_command_port': (
         'the shared RetroCornerManager recovery harness is original-corner-specific'
     ),
+    'test_hanjuku_script.py::test_scripted_corner_defers_improvement_without_spawning': (
+        'the shared RetroCornerManager end-of-corner improvement hook was removed; '
+        'the frozen copy inherited the obsolete regression test'
+    ),
     'test_hanjuku_retro_registration.py::test_live_registration_is_enabled_but_keeps_vm_prerequisites_separate': (
         'tests the shared retro-corner catalog, which lists both corners; '
         'this assertion is not copy-specific'
