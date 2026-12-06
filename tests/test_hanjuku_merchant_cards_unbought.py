@@ -90,7 +90,7 @@ def test_the_month_plan_captures_the_initial_merchant_budget():
               'card_stock': {name: 0 for name in b.BARGAIN_TARGETS},
               'soldiers_seen': 100, 'soldiers_seen_key': '99-5'}
     row = p._plan(memory, {'year': 99, 'month': 5, 'gold': 1200})
-    assert row['merchant_spendable_start'] == 1170  # unknown payroll keeps the 30G floor
+    assert row['merchant_spendable_start'] == 1200  # no cash buffer/wage hold remains after the budget simplification
 
 
 def test_a_refusal_inferred_cap_is_not_proof_of_a_full_lineup():

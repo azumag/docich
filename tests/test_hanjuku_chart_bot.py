@@ -189,7 +189,7 @@ def _planned_mem():
 def test_uncovered_month_refills_soldiers_and_plans_spare_cash_cards():
     mem = _planned_mem()
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 130})
-    assert shop['items'] == [['ノリウツール', 1], ['イッテツーン', 1]]
+    assert shop['items'] == [['ファバード', 1], ['エンジェリン', 1], ['イッテツーン', 1], ['グリンボー', 1]]
     assert shop['soldiers'] == 50 and shop['soldiers_done'] is False
     rec = next(r for r in mem['_records'] if r['decision'] == 'month_plan')
     assert rec['strategy_variant'] == 'soldier_refill_only'
@@ -197,7 +197,7 @@ def test_uncovered_month_refills_soldiers_and_plans_spare_cash_cards():
     assert rec['plan'] == {'cards': [], 'soldiers': 50}
     extra = mem['_records'][-1]
     assert extra['strategy_variant'] == 'spare_cash_strong_cards'
-    assert extra['plan'] == {'cards': [['ノリウツール', 1], ['イッテツーン', 1]]}
+    assert extra['plan'] == {'cards': [['ファバード', 1], ['エンジェリン', 1], ['イッテツーン', 1], ['グリンボー', 1]]}
     # No gold left: the month closes without opening the refill.
     assert policy._plan({'chapter': 1}, {'year': 1, 'month': 8, 'gold': 0})['soldiers_done'] is True
     c = Canvas()
@@ -2384,7 +2384,9 @@ def test_spending_month_menu_navigation_that_never_moves_is_bounded_too():
     # The same screen without the monthly survey: the reviewed spending policy
     # gets the identical bounded retry instead of pressing down forever.
     mem = {'chapter': 1, 'orders': {}, 'picked': [],
-           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2}}
+           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2},
+           'shop': {'key': '1-7', 'items': [], 'merchant_done': True,
+                    'soldiers': 50, 'soldiers_done': False}}
     frame = month_canvas(59, on='しょうにん')
     for _ in range(policy.MENU_NAV_PRESS_LIMIT):
         assert [a['buttons'] for a in policy.month_step(parse(frame), mem)] == [['down']]
@@ -2471,7 +2473,9 @@ def test_menu_nav_guard_never_cuts_off_navigation_that_keeps_closing_in():
 
 def test_menu_nav_guard_restarts_once_the_cursor_moves():
     mem = {'chapter': 1, 'orders': {}, 'picked': [],
-           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2}}
+           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2},
+           'shop': {'key': '1-7', 'items': [], 'merchant_done': True,
+                    'soldiers': 50, 'soldiers_done': False}}
     frame = month_canvas(59, on='しょうにん')
     for _ in range(policy.MENU_NAV_PRESS_LIMIT):
         assert [a['buttons'] for a in policy.month_step(parse(frame), mem)] == [['down']]
@@ -4282,10 +4286,12 @@ def test_recruit_and_castle_cannot_spend_broken_hero_house_fund():
     policy._plan(mem, {'year': 1, 'month': 7, 'gold': 80}).update(
         egg='not_needed', soldiers=0, soldiers_done=True, soldiers_before_recruit_done=True)
     policy.month_step(parse(month_canvas(80, on='しょうぐんぼしゅう')), mem)
-    # The house fund plus wage/recruit holds exceed 80G; the row stays open
-    # for a same-menu reserve release and the failing eval is recorded.
+    # The recruit is deferred before any castle/card spending. Optional money
+    # may move only after the 50G broken-hero house reserve remains protected.
+    assert mem['shop']['recruit'] == 'deferred_cash'
+    assert mem['shop']['recruit_reserve'] == 0
     assert mem['shop']['chikujou'] == 'check'
-    assert mem['shop']['chikujou_last_eval']['affordable'] is False
+    assert mem['shop']['hero_repair_reserve'] == 50
     assert 'month_sub' not in _flow(mem)
 
 
@@ -4448,10 +4454,15 @@ def test_missing_priority_recruit_menu_has_a_bound_and_keeps_the_fee():
     mem = _fewer_generals_than_castles_memory()
     policy._plan(mem, {'year': 1, 'month': 7, 'gold': 166})['egg'] = 'not_needed'
     sc = parse(month_canvas(166, on='へいしほじゅう'))
-    sc.lines = [line for line in sc.lines if 'しょうぐんぼしゅう' not in line.known]
+    # The OCR model stores both columns of a menu row in one TextLine. Remove
+    # only the recruitment cells; dropping the whole line would also remove
+    # the merchant and test a different missing-menu shape.
+    sc.lines = [type(line)(y=line.y, cells=tuple((x, ch) for x, ch in line.cells if x < 128))
+                if line.y == 47 else line for line in sc.lines]
     for _ in range(6):
         assert policy.month_step(sc, mem) == []
-    assert policy.month_step(sc, mem) == [policy.pad('a')]
+    actions = policy.month_step(sc, mem)
+    assert [a['buttons'] for a in actions if a.get('type') == 'pad'] == [['up'], ['a']]
     assert mem['shop']['recruit'] == 'unverified'
     assert mem['shop']['recruit_reserve'] == 50
     assert mem['shop']['soldiers'] == 50
