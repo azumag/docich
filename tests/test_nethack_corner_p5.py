@@ -128,7 +128,7 @@ class TestP5FinishIntegration(unittest.TestCase):
         self.assertTrue(state["end_announced"])
         self.assertEqual(len(mgr._chat.__self__), 1)
         spoken = mgr._chat.__self__[0]
-        self.assertIn("記録上の死因は、killed by a water elemental", spoken)
+        self.assertIn("記録上の死因は、水のエレメンタルに殺されたことです", spoken)
         self.assertIn("通算2回", spoken)
         self.assertIn("回復・退避", spoken)
         self.assertEqual(mgr._voice.__self__, [spoken])
@@ -156,7 +156,7 @@ class TestP5FinishIntegration(unittest.TestCase):
         self.assertEqual(state["retrospective_status"], "error")
         self.assertIn("postmortem unavailable", state["retrospective_error"])
         spoken = mgr._chat.__self__[0]
-        self.assertIn("killed by a grid bug", spoken)
+        self.assertIn("グリッドバグに殺されたこと", spoken)
         self.assertNotIn("改善候補", spoken)
 
     def test_suspended_run_does_not_generate_postmortem(self):

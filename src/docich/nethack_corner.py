@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .config import ConfigError, GlobalConfig, load_game, load_global
 from .corner_boundary import CornerWaitExpired, program_slot
+from .nethack_death_ja import death_reason_ja
 from .nethack_run import NethackRunError, NethackRunStore
 from .nethack_source import (
     SourceEvidenceError, new_session_context, runtime_identity,
@@ -1221,7 +1222,8 @@ class NethackCornerManager(RetroCornerManager):
         if status == "dead":
             reason = state.get("run_death_reason")
             if isinstance(reason, str) and reason:
-                return f"{prefix}終了しました。記録上の死因は、{reason}です。"
+                translated = death_reason_ja(reason) or "英語の未翻訳死因"
+                return f"{prefix}終了しました。記録上の死因は、{translated}です。"
             return f"{prefix}終了しました。死因は記録から確認します。"
         if status == "ended_unknown":
             return f"{prefix}終了しました。終了理由は記録から確定できませんでした。"
