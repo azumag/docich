@@ -8588,6 +8588,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1748-speedrun-ch1-boss-routing",
             "hanjuku-chart-v1749-nonboss-boss-only-cards",
             "hanjuku-chart-v1749-speedrun-nonboss-boss-only-cards",
+            "hanjuku-chart-v1753-stale-garrison-probe",
+            "hanjuku-chart-v1753-speedrun-stale-garrison-probe",
             "hanjuku-chart-v1755-confirmed-month-sub-yield",
             "hanjuku-chart-v1755-speedrun-confirmed-month-sub-yield",
             "hanjuku-chart-v1706-soldier-receipt-settle",
