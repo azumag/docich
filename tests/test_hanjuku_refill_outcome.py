@@ -321,3 +321,21 @@ def test_month_plan_speaks_a_plan_and_an_unpaid_ending_is_never_a_purchase():
     quiet = {'decision': 'soldier_refill_outcome', 'resulting_event': 'insufficient_funds',
              'observed_metric': {'outcome': 'insufficient_funds', 'planned': 0}}
     assert commentary.compose(quiet)[1] is None
+
+
+def test_month_done_negative_gold_is_unverified_not_a_crash():
+    mem, header = _closing_month(1, -1, hero_repair_reserve=50)
+    summary = monthly._refill_month_outcome(mem, mem['shop'], header)
+    assert summary['outcome'] == 'unverified' and summary['soldiers'] == 1
+    [rec] = outcomes(mem)
+    assert rec['resulting_event'] == 'unverified'
+
+
+def test_month_done_low_army_unaffordable_repair_is_not_attempted():
+    mem, header = _closing_month(1, 40, hero_repair_reserve=50)
+    summary = monthly._refill_month_outcome(mem, mem['shop'], header)
+    assert summary['outcome'] == 'not_attempted' and summary['soldiers'] == 1
+    [rec] = outcomes(mem)
+    assert rec['resulting_event'] == 'not_attempted'
+    assert rec['observed_metric']['spendable'] == 40
+    assert rec['observed_metric']['repair'] == 50
