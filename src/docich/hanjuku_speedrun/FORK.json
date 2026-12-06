@@ -137,7 +137,7 @@
   "source_commit": "7a4166243f4268f8eb2143a743955146eb62865e",
   "test_files": {
     "tests/hanjuku_speedrun/__init__.py": "e2be5e4d46ab31c47db8f28294fa6616a12a2d34114e636c5a892951b2d0efd9",
-    "tests/hanjuku_speedrun/conftest.py": "754269118e5613f562f039aca656ee79411196efd57a3be3f0dd1268658536ec",
+    "tests/hanjuku_speedrun/conftest.py": "70ab17e8a9603228e8dd0449aa90d9d403e613cb1d444662a2d887097228d272",
     "tests/hanjuku_speedrun/hanjuku_frame_read_cache.py": "8a29520ef597562a4a2aec810b92893d1d3bdf611621df88ed4de9b88e7837c0",
     "tests/hanjuku_speedrun/hanjuku_speedrun_test_support.py": "119113745ac3ad82d0cf3a1dce0711fe6e42b9cfaa42c131feeeb357083302e0",
     "tests/hanjuku_speedrun/test_hanjuku_adjusted_source_defense.py": "ab5c0caa46c645118402bcaa1ae2e9121292acb5e331dde1ae9c0839e36120ed",

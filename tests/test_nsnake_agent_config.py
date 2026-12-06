@@ -75,8 +75,8 @@ class TestLiveRetroCornerGames(unittest.TestCase):
         cfg = load_retro_corner_config(live_g)
         self.assertIn("ninvaders", cfg.games)
         self.assertIn("nsnake", cfg.games)
-        # bot_eval が ninvaders/nsnake の両方に対応したので、改善 agents は非空。
-        self.assertTrue(cfg.improve_agents.strip())
+        # 自動改善は廃止し、評価・昇格基盤だけを残す。
+        self.assertEqual(cfg.improve_agents.strip(), "")
         self.assertEqual(cfg.target_matches, 3)
 
     def test_default_profile_stays_disabled(self):
