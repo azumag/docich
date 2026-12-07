@@ -1210,6 +1210,8 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
              and type(seen.get('looks')) is int else 1)
     if looks >= SUMMON_DIALOGUE_LOOKS:
         mem.pop('summon_dialogue', None)
+        _record(mem, 'summon_dialogue_advanced',
+                reason='同じ召喚戦会話ページが自動送りの猶予を超えて残ったため、所有者としてAを1回送る')
         return [pad('a')]
     mem['summon_dialogue'] = {'key': key, 'looks': looks}
     if not battle.get('summon_dialogue_paced'):

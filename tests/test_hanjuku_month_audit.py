@@ -1530,6 +1530,23 @@ def test_blind_a_in_boss_window_counts_across_flipping_dialogue_phases(runtime_d
     assert event['a_presses'] >= audit.BLIND_A_BOSS_THRESHOLD
 
 
+def test_blind_a_boss_window_resets_at_each_paced_summon_dialogue_press(runtime_dir):
+    # docich#6401: summon_dialogue_paced is emitted once per battle, while the
+    # owner intentionally sends later page-advance A presses. Each actual press
+    # carries summon_dialogue_advanced, so those inputs are not blind.
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アルファルファ': 4}
+    value['screen_kind'] = 'text'
+    value['phase'] = 'dialogue'
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アルファルファ')],
+                  now=1000, actions=_A)
+    for i in range(1, audit.BLIND_A_BOSS_THRESHOLD + 4):
+        rows = [{'decision': 'summon_dialogue_advanced', 'at': 1000 + i}] if i % 4 == 0 else []
+        audit.observe(runtime_dir, audit.capture(value), value, rows,
+                      now=1000 + i, actions=_A)
+    assert _blind_kinds(runtime_dir) == []
+
+
 def test_blind_a_boss_window_resets_at_season_king_dialogue_evidence(runtime_dir):
     # docich#6393: 四季王戦の台詞読取りを伴うAは戦闘テキスト送りの実証であり、
     # boss_window の未知画面への盲目A連打ではない。
