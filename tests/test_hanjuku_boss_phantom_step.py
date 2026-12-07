@@ -60,3 +60,30 @@ def test_a_normal_castle_step_is_not_touched():
                         'target': 'セレーネ'}])
     O._rearm_phantom_boss_steps(mem)
     assert _plan_region(mem)['orders']['A:x:M1'] == 'launched'
+
+def campaign_memory(tick=20000, started=10000, status='launched'):
+    order = {'step': 'A:x:M2', 'general': 'ラビオリ', 'source': 'アルマムーン',
+             'target': 'バスカビル', 'purpose': 'attack'}
+    return {'chapter': 5, 'tick': tick, '_records': [],
+            'orders': {'A:x:M2': status},
+            'order_start_tick': {'A:x:M2': started},
+            'sorties': {}, 'launched_orders': {'A:x:M2': dict(order)},
+            'chart_plan': {'orders': [order]}}
+
+
+def test_a_phantom_campaign_sortie_reopens_after_the_route_margin():
+    mem = campaign_memory()
+    O._rearm_phantom_campaign_steps(mem)
+    assert _plan_region(mem)['orders']['A:x:M2'] == 'pending'
+    assert not O._world(mem).get('launched_orders')
+    assert decisions(mem, 'campaign_step_rearmed')
+
+
+def test_a_fresh_or_recorded_campaign_sortie_is_left_alone():
+    fresh = campaign_memory(started=19999)
+    O._rearm_phantom_campaign_steps(fresh)
+    assert _plan_region(fresh)['orders']['A:x:M2'] == 'launched'
+    live = campaign_memory()
+    live['sorties']['A:x:M2'] = {'status': 'en_route', 'tick': 19990}
+    O._rearm_phantom_campaign_steps(live)
+    assert _plan_region(live)['orders']['A:x:M2'] == 'launched'

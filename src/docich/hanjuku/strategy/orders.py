@@ -2335,6 +2335,53 @@ def _rearm_phantom_boss_steps(mem):
                 reason='行軍記録が消えたボスstepは完了できないため、次の出撃のために開き直す')
 
 
+CAMPAIGN_STEP_REARM_COOLDOWN = 300
+
+
+def _rearm_phantom_campaign_steps(mem):
+    """Re-open a non-boss launched order whose march record vanished.
+
+    The same bookkeeping hole the boss/site rules close exists for generated
+    attack/move orders: every completion path reads a sortie record, while a
+    launch-less ``launched`` row reserves its target forever. Use the measured
+    route estimate, doubled, before treating the missing record as a phantom;
+    live records, fresh orders and live fights are left alone.
+    """
+    status = _plan_region(mem).get('orders') or {}
+    sorties = _world(mem).get('sorties') or {}
+    now = int(mem.get('tick') or 0)
+    started = mem.get('order_start_tick') or {}
+    rearmed = mem.setdefault('campaign_step_rearm', {})
+    for order in _orders(mem):
+        if not isinstance(order, dict):
+            continue
+        step, target = order.get('step'), order.get('target')
+        if (status.get(step) not in ('launched', 'launched_unconfirmed')
+                or not isinstance(step, str) or not isinstance(target, str)
+                or chart.is_boss_castle(target)
+                or (mem.get('chapter') == 4 and target in chart.boss_sites(4))
+                or step in sorties or _boss_fight_live(mem, step)):
+            continue
+        tick = started.get(step)
+        if type(tick) is not int:
+            continue
+        limit = 2 * march_arrival_limit(mem, order)
+        if now - tick < limit:
+            continue
+        last = rearmed.get(step)
+        if type(last) is int and now - last < CAMPAIGN_STEP_REARM_COOLDOWN:
+            continue
+        rearmed[step] = now
+        status[step] = 'pending'
+        (_world(mem).get('launched_orders') or {}).pop(step, None)
+        _record(mem, 'campaign_step_rearmed', chart_step=step, general=order.get('general'),
+                observed_metric={'target': target, 'source': order.get('source'),
+                                 'launched_for': now - tick, 'limit': limit,
+                                 'sorties': sorted(sorties)},
+                resulting_event=f'rearm:{step}',
+                reason='行軍記録が消えた出撃stepは完了できないため、経路の倍の猶予後に開き直す')
+
+
 def _clear_stale_pending_overrides(mem):
     """Drop stale general_override entries on unstarted pending orders (#4849).
 
@@ -2818,6 +2865,7 @@ def next_order(mem):
     _rearm_phantom_site_steps(mem)
     _rearm_failed_site_steps(mem)
     _rearm_phantom_boss_steps(mem)
+    _rearm_phantom_campaign_steps(mem)
     _relaunch_overdue_boss(mem)
     _relaunch_overdue_march(mem)
     _expire_spent_sorties(mem)
