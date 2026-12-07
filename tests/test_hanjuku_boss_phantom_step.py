@@ -95,6 +95,30 @@ def test_an_exhausted_campaign_relaunch_budget_is_not_bypassed():
     assert _plan_region(mem)['orders']['A:x:M2'] == 'launched'
 
 
+def test_a_full_start_history_marks_a_missing_tick_as_evicted():
+    mem = campaign_memory()
+    mem['order_start_tick'] = {f'x{i}': 10000 + i for i in range(40)}
+    O._rearm_phantom_campaign_steps(mem)
+    assert _plan_region(mem)['orders']['A:x:M2'] == 'pending'
+    record = decisions(mem, 'campaign_step_rearmed')[0]
+    assert record['observed_metric']['start_tick_present'] is False
+
+
+def test_a_sparse_missing_start_tick_is_not_proof_of_age():
+    mem = campaign_memory()
+    mem['order_start_tick'] = {}
+    O._rearm_phantom_campaign_steps(mem)
+    assert _plan_region(mem)['orders']['A:x:M2'] == 'launched'
+
+
+def test_a_confirmed_launch_snapshot_ages_an_unstarted_phantom():
+    mem = campaign_memory()
+    mem['order_start_tick'] = {}
+    mem['launched_orders']['A:x:M2']['departure_binding'] = {'confirm_tick': 10000}
+    O._rearm_phantom_campaign_steps(mem)
+    assert _plan_region(mem)['orders']['A:x:M2'] == 'pending'
+
+
 def test_order_start_eviction_keeps_launched_steps():
     from docich.hanjuku.flows import map as map_flow
     mem = campaign_memory()

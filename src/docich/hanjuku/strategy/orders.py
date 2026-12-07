@@ -2365,10 +2365,26 @@ def _rearm_phantom_campaign_steps(mem):
         if int((mem.get('sortie_relaunch') or {}).get(step) or 0) >= MARCH_RELAUNCH_LIMIT:
             continue
         tick = started.get(step)
-        if type(tick) is not int:
-            continue
+        launch = (_world(mem).get('launched_orders') or {}).get(step) or {}
+        if type(tick) is not int and isinstance(launch, dict):
+            # Pre-bound states may already have lost order_start_tick. The
+            # confirmed launch snapshot carries its own timestamp; failing
+            # that, a full start history means this row was evicted rather
+            # than never instrumented. Sparse fixture/bookkeeping without
+            # either fact is not proof of age.
+            binding = launch.get('departure_binding') or {}
+            for candidate in (launch.get('tick'), launch.get('confirm_tick'),
+                              binding.get('confirm_tick')):
+                if type(candidate) is int:
+                    tick = candidate
+                    break
         limit = 2 * march_arrival_limit(mem, order)
-        launched_for = now - tick
+        if type(tick) is not int:
+            if len(started) < 40:
+                continue
+            launched_for = limit
+        else:
+            launched_for = now - tick
         if launched_for < limit:
             continue
         last = rearmed.get(step)
@@ -2380,6 +2396,7 @@ def _rearm_phantom_campaign_steps(mem):
         _record(mem, 'campaign_step_rearmed', chart_step=step, general=order.get('general'),
                 observed_metric={'target': target, 'source': order.get('source'),
                                  'launched_for': launched_for, 'limit': limit,
+                                 'start_tick_present': type(started.get(step)) is int,
                                  'sorties': sorted(sorties)},
                 resulting_event=f'rearm:{step}',
                 reason='行軍記録が消えた出撃stepは完了できないため、経路の倍の猶予後に開き直す')
