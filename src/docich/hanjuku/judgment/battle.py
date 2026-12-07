@@ -424,6 +424,27 @@ def _migrate_card_evidence(mem):
             reason='旧戦闘の選択済みリストは実使用証拠でないためafter_cardを解禁しない')
 
 
+def _confirm_card_effect(mem, cur, flow, *, observed, expected, reason):
+    """Book a selected card as used from measured post-selection effects."""
+    flow = flow if isinstance(flow, dict) else {}
+    card = flow.get('card')
+    if not isinstance(card, str) or not card:
+        return False
+    cur['card_consumption_complete'] = True
+    used = cur.setdefault('cards_used', [])
+    if card not in used:
+        used.append(card)
+    _record(mem, 'battle_card_effect_confirmed', **_battle_labels(cur),
+            card=card, observed_metric=observed, expected_metric=expected,
+            reason=reason)
+    _note_card_flow_event(mem, cur, 'effect_confirmed', card=card,
+                          evidence=(observed or {}).get('evidence') if isinstance(observed, dict) else None,
+                          ally_hp=cur.get('ally_hp'), enemy_hp=cur.get('enemy_hp'))
+    cur['card_flow'] = None
+    cur.pop('card_pending_confirm', None)
+    return True
+
+
 def _card_use_unclassified(mem, cur, reason, *, selected_interrupted=False):
     flow = cur.get('card_flow') or {}
     card = flow.get('card')

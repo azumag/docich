@@ -31,7 +31,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _begin_card_flow, _bind_battle_strategy,
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
                                _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
-                               _card_miss_evidence,
+                               _card_miss_evidence, _confirm_card_effect,
                                _card_melee_ready, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_wait,
                                _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
@@ -1144,6 +1144,30 @@ def battle_step(screen: Screen, mem):
         preempt_guard.pop('unread_ticks', None)
     _observe_unlocated_zero(mem, cur, b)
     _card_battle_reading(screen, cur, mem)
+    flow = cur.get('card_flow')
+    if isinstance(flow, dict):
+        card = flow.get('card')
+        selected = (flow.get('stage') == 'list'
+                    and (flow.get('selection_planned') is True
+                         or (isinstance(card, str) and card in (cur.get('cards_spend_retry') or []))))
+        opening_hp = flow.get('enemy_hp_at_open')
+        opening_soldiers = flow.get('enemy_soldiers_at_open')
+        if selected and type(opening_hp) is int and type(b.enemy_hp) is int and b.enemy_hp < opening_hp:
+            _confirm_card_effect(
+                mem, cur, flow,
+                observed={'evidence': 'enemy_hp_drop', 'enemy_hp_at_open': opening_hp,
+                          'enemy_hp': b.enemy_hp},
+                expected='敵HPの低下',
+                reason='選択済み切り札の一覧待ち中に敵HP低下を実測したため、使用を確定して戦闘判断へ戻る')
+        elif (selected and type(opening_soldiers) is int and type(cur.get('enemy_soldiers')) is int
+              and cur.get('enemy_soldiers') < opening_soldiers):
+            _confirm_card_effect(
+                mem, cur, flow,
+                observed={'evidence': 'enemy_soldiers_drop',
+                          'enemy_soldiers_at_open': opening_soldiers,
+                          'enemy_soldiers': cur.get('enemy_soldiers')},
+                expected='敵の兵士数の減少',
+                reason='選択済み切り札の一覧待ち中に敵兵士の減少を実測したため、使用を確定して戦闘判断へ戻る')
     cur['own_egg_zero_observed'] = _own_egg_empty(mem, cur)
     cur['own_egg_positive_observed'] = _own_egg_positive(mem, cur)
     from ..os_layer.roster import dirty_status

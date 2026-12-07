@@ -152,6 +152,38 @@ def test_announce_retry_unreadable_list_books_unconfirmed_and_downgrades_loss(tm
     assert '使用未分類（告知未校正）: [\'クースカン\']' in audit.render(incident)
 
 
+def test_announce_retry_battle_panel_hp_drop_confirms_before_reselecting():
+    # docich#6413: the first クースカン halved バゲット 37 -> 19 while its
+    # announce text was unread.  The retry must not keep the consumed card's
+    # list open/waiting while melee continues; the next readable battle panel
+    # is the use receipt and control returns to the fight.
+    mem = memory('クースカン', enemy='バゲット', enemy_hp=37,
+                 ally='ブカティーニ', ally_hp=32)
+    cur = mem['battle']
+    cur['card_flow']['enemy_hp_at_open'] = 37
+    cur['card_flow']['enemy_soldiers_at_open'] = 6
+    visible = ('クースカン', 'ノリウツール')
+    assert p.card_list_step(cards(visible), mem) == [p.pad('a')]
+    assert cur['cards_selected'] == ['クースカン']
+    for _ in range(p.CARD_ANNOUNCE_LIMIT + 1):
+        assert p.card_list_step(cards(visible), mem) == []
+    flow = cur['card_flow']
+    assert flow['stage'] == 'list' and flow['announce_retried'] is True
+
+    cur['enemy_hp'] = 19
+    p.battle_step(transition_panel(mem), mem)
+    assert cur['card_flow'] is None
+    assert cur['cards_used'] == ['クースカン']
+    assert cur['card_consumption_complete'] is True
+    record = next(r for r in reversed(mem['_records'])
+                  if r['decision'] == 'battle_card_effect_confirmed')
+    assert record['card'] == 'クースカン'
+    assert record['observed_metric'] == {'evidence': 'enemy_hp_drop',
+                                          'enemy_hp_at_open': 37,
+                                          'enemy_hp': 19}
+    assert '戦闘判断へ戻る' in record['reason']
+
+
 def test_pre_selection_unreadable_list_does_not_book_cards_unclassified():
     # 対照: 開札前/選択前の flow は従来どおり携行札を消費未確認扱いしない。
     mem = memory('クースカン', enemy='プリンス', enemy_hp=100, ally='どうし', ally_hp=90)
