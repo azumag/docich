@@ -794,6 +794,36 @@ def _boss_phase(mem):
     }
 
 
+def _boss_combat_enemy(row):
+    """Enemy/monster name carried by a measured combat decision.
+
+    Bosses can appear as the opposing summon monster instead of as a normal
+    general panel.  Chapter 5's だいまおう, for example, is measured in the
+    egg-battle menu as ``egg_need.enemy_monster`` while ``enemy`` stays empty.
+    Only return names explicitly measured on that row: the boss-targeted
+    chart step alone is insufficient because field encounters on the march
+    use the same step.
+    """
+    if not isinstance(row, dict):
+        return None
+    enemy = row.get('enemy')
+    if isinstance(enemy, str) and enemy:
+        return enemy
+    metric = row.get('observed_metric')
+    if not isinstance(metric, dict):
+        return None
+    for key in ('enemy', 'enemy_monster', 'enemy_expected'):
+        value = metric.get(key)
+        if isinstance(value, str) and value:
+            return value
+    egg_need = metric.get('egg_need')
+    if isinstance(egg_need, dict):
+        value = egg_need.get('enemy_monster') or egg_need.get('enemy')
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
 def _boss_battle_seen(mem, records, chapter, boss_name):
     """True when this boss phase produced any observed boss fight."""
     from .. import hanjuku_chart as chart
@@ -823,8 +853,8 @@ def _boss_battle_seen(mem, records, chapter, boss_name):
     for record in records or ():
         if not isinstance(record, dict):
             continue
-        if record.get('decision') == 'battle_start':
-            enemy = record.get('enemy')
+        if record.get('decision') in ('battle_start', 'battle_result', 'battle_egg_plan', 'egg_battle'):
+            enemy = _boss_combat_enemy(record)
             if enemy in boss_names or reference.is_boss_target(enemy):
                 return True
         elif record.get('decision') == 'sortie_outcome':
@@ -852,8 +882,8 @@ def _rows_boss_battle(rows, chapter, boss_name):
     for row in rows or ():
         if not isinstance(row, dict):
             continue
-        if row.get('decision') == 'battle_start':
-            enemy = row.get('enemy')
+        if row.get('decision') in ('battle_start', 'battle_result', 'battle_egg_plan', 'egg_battle'):
+            enemy = _boss_combat_enemy(row)
             if enemy in boss_names or reference.is_boss_target(enemy):
                 return True
         elif row.get('decision') == 'sortie_outcome':
