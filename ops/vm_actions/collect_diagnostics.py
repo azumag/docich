@@ -8672,6 +8672,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1802-balloon-inflate-cap",
             "hanjuku-chart-v1803-retreat-ban-reopen-guard",
             "hanjuku-chart-v1803-speedrun-retreat-ban-reopen-guard",
+            "hanjuku-chart-v1804-boss-card-before-egg",
+            "hanjuku-chart-v1804-speedrun-boss-card-before-egg",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
