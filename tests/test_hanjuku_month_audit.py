@@ -1484,6 +1484,16 @@ def test_boss_entry_with_confirmed_carried_card_and_no_use_is_recorded(runtime_d
     assert event['resources'] == ['card']
     assert event['confirmed_cards'] == ['クースカン']
     assert event['cards_remaining'] == ['クースカン']
+    title = audit._issue_title(records[0])
+    assert 'ボス戦で切り札を使わず終了' in title
+    assert '卵を使わず終了' not in title
+    body = audit.render(records[0])
+    assert 'ボス突入で切り札を使わず終了' in body
+    assert '切り札の使用決定なしで' in body
+    assert '卵使用の決定なしで' not in body
+    comment = audit.render_comment(records[0])
+    assert '切り札の使用決定なし' in comment
+    assert '卵使用の決定なし' not in comment
 
 
 def test_boss_entry_ignores_a_resource_use_from_another_step(runtime_dir):

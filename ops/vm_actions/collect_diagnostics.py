@@ -8663,6 +8663,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1797-speedrun-menu-hidden-card-rescue",
             "hanjuku-chart-v1798-boss-wave-spacing-audit",
             "hanjuku-chart-v1798-speedrun-boss-wave-spacing-audit",
+            "hanjuku-chart-v1801-boss-entry-resource-labels",
+            "hanjuku-chart-v1801-speedrun-boss-entry-resource-labels",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

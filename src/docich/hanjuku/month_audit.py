@@ -243,7 +243,9 @@ SIGNAL_LABELS = {
     'battle_retreat_with_resources_with_card': '切り札を残して退却',
     'battle_loss_with_resources_with_egg': '卵を残して敗北',
     'battle_loss_with_resources_with_card': '切り札を残して敗北',
-    'boss_entry_eggs_unused': 'ボス戦で卵を使わず終了',
+    'boss_entry_eggs_unused': 'ボス戦で資源を使わず終了',
+    'boss_entry_eggs_unused_with_egg': 'ボス戦で卵を使わず終了',
+    'boss_entry_eggs_unused_with_card': 'ボス戦で切り札を使わず終了',
     'blind_a_streak': '読めない画面でAを連打',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
@@ -322,7 +324,9 @@ PRIMARY_LABELS = {
     'battle_retreat_with_resources_with_card': '切り札を残して退却',
     'battle_loss_with_resources_with_egg': '卵を残して敗北',
     'battle_loss_with_resources_with_card': '切り札を残して敗北',
-    'boss_entry_eggs_unused': 'ボス戦で卵を使わず終了',
+    'boss_entry_eggs_unused': 'ボス戦で資源を使わず終了',
+    'boss_entry_eggs_unused_with_egg': 'ボス戦で卵を使わず終了',
+    'boss_entry_eggs_unused_with_card': 'ボス戦で切り札を使わず終了',
     'blind_a_streak': '読めない画面でAを連打',
     'battle_retreat_with_egg': '卵を残して退却',
     'battle_retreat_with_card': '切り札を残して退却',
@@ -2059,6 +2063,12 @@ def _boss_entry_confirmed_cards(mem, general, step):
             if isinstance(card, str) and card and card not in cards:
                 cards.append(card)
     return cards[:3]
+
+
+def _boss_entry_resource_names(resources):
+    labels = {'egg': '卵', 'card': '切り札'}
+    names = [labels.get(name, name) for name in (resources or [])]
+    return 'と'.join(names) if names else '卵'
 
 
 def _boss_entry_event(entry, now):
@@ -6906,12 +6916,13 @@ def render(record):
             '',
         ]
     if battle and kind == 'boss_entry_eggs_unused':
+        resource_names = _boss_entry_resource_names(battle.get('resources'))
         body += [
-            '### ボス突入で卵を使わず終了',
+            f"### ボス突入で{resource_names}を使わず終了",
             '',
             f"- 将軍: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
             f" ({battle.get('egg_source') or '不明'})",
-            f"- 卵使用の決定なしで {battle.get('observed_seconds')}秒 / 勝敗は未観測",
+            f"- {resource_names}の使用決定なしで {battle.get('observed_seconds')}秒 / 勝敗は未観測",
             _diag_frames_line(record),
             '',
         ]
@@ -7200,8 +7211,9 @@ def render_comment(record):
                         f" / {battle.get('a_presses')}回 {battle.get('streak_seconds')}秒"
                         f" / 画面の種類は未特定")
     elif record.get('kind') == 'boss_entry_eggs_unused':
+        resource_names = _boss_entry_resource_names(battle.get('resources'))
         lines.insert(5, f"- ボス突入: {battle.get('general') or '不明'} / 卵 {battle.get('egg_uses')}個"
-                        f" ({battle.get('egg_source')}) / 卵使用の決定なし"
+                        f" ({battle.get('egg_source')}) / {resource_names}の使用決定なし"
                         f" {battle.get('observed_seconds')}秒 / 勝敗は未観測")
     elif record.get('kind') in ('battle_retreat_with_resources', 'battle_loss_with_resources'):
         lines.insert(5, f"- 戦闘: {battle.get('outcome')} / 資源 {battle.get('resources')}"
@@ -7306,7 +7318,8 @@ def _issue_title(record):
     if kind == 'boss_entry_eggs_unused':
         battle = record.get('battle_event') or {}
         who = battle.get('general') or battle.get('step') or '不明'
-        return f"[半熟英雄] ボス戦で卵を使わず終了: ch{record.get('chapter')} {who}"[:100]
+        resource_names = _boss_entry_resource_names(battle.get('resources'))
+        return f"[半熟英雄] ボス戦で{resource_names}を使わず終了: ch{record.get('chapter')} {who}"[:100]
     if kind in ('battle_retreat_with_resources', 'battle_loss_with_resources'):
         battle = record.get('battle_event') or {}
         resources = battle.get('resources') or []
