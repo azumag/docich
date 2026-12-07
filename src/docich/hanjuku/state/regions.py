@@ -251,6 +251,7 @@ KEY_OWNERSHIP = {
     'boss_stale_wait': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # #4561 枯渇後のYビュー測定待ち
     'boss_step_probe': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上
     'boss_step_rearm': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上
+    'campaign_step_rearm': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 行軍記録を失った通常出撃stepの再武装管理
     'cards_capped': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # カード上限の戦略記録
     'chapter_transition_pending': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # finish_chapterで立ち次章突入で消費される遷移フラグ
     'chart_adjust': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # チャート補正計画
