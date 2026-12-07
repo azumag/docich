@@ -2362,11 +2362,15 @@ def _rearm_phantom_campaign_steps(mem):
                 or (mem.get('chapter') == 4 and target in chart.boss_sites(4))
                 or step in sorties or _boss_fight_live(mem, step)):
             continue
-        tick = started.get(step)
-        if type(tick) is not int:
+        if int((mem.get('sortie_relaunch') or {}).get(step) or 0) >= MARCH_RELAUNCH_LIMIT:
             continue
+        tick = started.get(step)
         limit = 2 * march_arrival_limit(mem, order)
-        if now - tick < limit:
+        # ``order_start_tick`` is bounded. A missing entry is not a fresh
+        # order: it was evicted only after newer starts, so treat it as past
+        # the route margin rather than orphaning the phantom forever.
+        launched_for = now - tick if type(tick) is int else limit
+        if launched_for < limit:
             continue
         last = rearmed.get(step)
         if type(last) is int and now - last < CAMPAIGN_STEP_REARM_COOLDOWN:
@@ -2376,7 +2380,8 @@ def _rearm_phantom_campaign_steps(mem):
         (_world(mem).get('launched_orders') or {}).pop(step, None)
         _record(mem, 'campaign_step_rearmed', chart_step=step, general=order.get('general'),
                 observed_metric={'target': target, 'source': order.get('source'),
-                                 'launched_for': now - tick, 'limit': limit,
+                                 'launched_for': launched_for, 'limit': limit,
+                                 'start_tick_missing': type(tick) is not int,
                                  'sorties': sorted(sorties)},
                 resulting_event=f'rearm:{step}',
                 reason='行軍記録が消えた出撃stepは完了できないため、経路の倍の猶予後に開き直す')

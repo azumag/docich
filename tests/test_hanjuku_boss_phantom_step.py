@@ -87,3 +87,18 @@ def test_a_fresh_or_recorded_campaign_sortie_is_left_alone():
     live['sorties']['A:x:M2'] = {'status': 'en_route', 'tick': 19990}
     O._rearm_phantom_campaign_steps(live)
     assert _plan_region(live)['orders']['A:x:M2'] == 'launched'
+
+def test_an_exhausted_campaign_relaunch_budget_is_not_bypassed():
+    mem = campaign_memory()
+    mem['sortie_relaunch'] = {'A:x:M2': O.MARCH_RELAUNCH_LIMIT}
+    O._rearm_phantom_campaign_steps(mem)
+    assert _plan_region(mem)['orders']['A:x:M2'] == 'launched'
+
+
+def test_an_evicted_start_tick_is_old_enough_to_rearm():
+    mem = campaign_memory()
+    mem['order_start_tick'] = {}
+    O._rearm_phantom_campaign_steps(mem)
+    assert _plan_region(mem)['orders']['A:x:M2'] == 'pending'
+    record = decisions(mem, 'campaign_step_rearmed')[0]
+    assert record['observed_metric']['start_tick_missing'] is True
