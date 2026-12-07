@@ -2607,8 +2607,8 @@ def test_chikujou_month_end_is_reported_once(runtime_dir):
     assert len(audit.load_incidents(runtime_dir)) == 1
 
 
-def boss_state(chapter=9, month='1-1', tick=0, *, launches=0):
-    value = state(chapter, month, tick)
+def boss_state(chapter=9, month='1-1', tick=0, *, launches=0, world=None):
+    value = state(chapter, month, tick, world=world)
     bosses = set(chart.boss_sites(chapter))
     normal = [name for name in chart.castles(chapter) if name not in bosses]
     value['policy']['captured'] = normal
@@ -2617,11 +2617,12 @@ def boss_state(chapter=9, month='1-1', tick=0, *, launches=0):
     return value
 
 
-def run_boss_month(runtime, chapter, month, start, count, *, launches=0, boss_at=None):
+def run_boss_month(runtime, chapter, month, start, count, *, launches=0, boss_at=None,
+                   world=None):
     last = None
     for index in range(count):
         at = start + index * STEP
-        last = boss_state(chapter, month, index, launches=launches)
+        last = boss_state(chapter, month, index, launches=launches, world=world)
         audit.observe(runtime, audit.capture(last), last, [], now=at)
         if boss_at == index:
             note(runtime, at, 'order_launched', chart_step='A:1:M1',
@@ -2659,6 +2660,40 @@ def test_boss_phase_month_with_a_boss_sortie_is_not_flagged(runtime_dir):
     saved = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())
     assert saved['last_close']['kind'] == 'ok'
     assert saved['pending'] is None
+
+
+def boss_wave_world(roster):
+    return {'garrison': roster,
+            'sorties': {'A:old:M1': {'status': 'en_route', 'tick': 0,
+                                     'general': 'G', 'target': 'ボス',
+                                     'purpose': 'attack'}},
+            'launched_orders': {}, 'gold': 10}
+
+
+def test_boss_zero_with_live_wave_and_no_measured_source_is_unverified(runtime_dir):
+    world = boss_wave_world({'S': ['D']})
+    old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100, world=world)
+    boundary(runtime_dir, old, boss_state(9, '1-2', 200, world=world), 1200)
+    old = run_boss_month(runtime_dir, 9, '1-2', 1200, 100, launches=1, world=world)
+    boundary(runtime_dir, old, boss_state(9, '1-3', 400, world=world), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == 'boss_month_zero_unverified'
+    assert record['confidence'] == 'medium'
+    assert 'active_march_wave' in record['confidence_reasons']
+    assert 'active_march_wave' in record['signals']
+    assert record['auto_file'] is False
+
+
+def test_boss_zero_with_live_wave_and_a_staffed_source_stays_high(runtime_dir):
+    world = boss_wave_world({'S': ['D', 'E']})
+    old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100, world=world)
+    boundary(runtime_dir, old, boss_state(9, '1-2', 200, world=world), 1200)
+    old = run_boss_month(runtime_dir, 9, '1-2', 1200, 100, launches=1, world=world)
+    boundary(runtime_dir, old, boss_state(9, '1-3', 400, world=world), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == 'boss_month_zero_sortie'
+    assert record['confidence'] == 'high'
+    assert record['auto_file'] is True
 
 
 def run_boss_month_tail(runtime, chapter, month, start, count, tail, *,
