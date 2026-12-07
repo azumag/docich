@@ -1973,6 +1973,10 @@ def _hero_retreat_open(mem, cur):
                                      'cards_unclassified': cur.get('cards_unclassified', [])},
                     reason='使用未確認の切り札が残るため、退却より先に救済メニューで1回だけ使用を試行 (#4999)')
             return _human_menu_open(cur, 'survival', mem)
+    if (cur.get('retreat_banned_noted')
+            and (cur.get('survival') or {}).get('exhausted')
+            and int((cur.get('hero_retreat') or {}).get('opens') or 0) > 0):
+        return None
     flow = cur.setdefault('hero_retreat', {})
     flow['opens'] = flow.get('opens', 0) + 1
     interrupted_card_flow = cur.get('card_flow') or {}
