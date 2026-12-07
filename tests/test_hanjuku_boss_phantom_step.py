@@ -131,6 +131,20 @@ def test_a_sparse_missing_start_tick_is_not_proof_of_age():
     assert _plan_region(mem)['orders']['A:x:M2'] == 'launched'
 
 
+def test_a_sparse_missing_start_tick_ages_only_while_observed():
+    mem = campaign_memory()
+    mem['order_start_tick'] = {}
+    O._rearm_phantom_campaign_steps(mem)
+    assert _plan_region(mem)['orders']['A:x:M2'] == 'launched'
+    assert mem['campaign_step_phantom_seen']['A:x:M2'] == 20000
+    mem['tick'] += 10000
+    O._rearm_phantom_campaign_steps(mem)
+    assert _plan_region(mem)['orders']['A:x:M2'] == 'pending'
+    record = decisions(mem, 'campaign_step_rearmed')[0]
+    assert record['observed_metric']['start_tick_present'] is False
+    assert 'A:x:M2' not in mem['campaign_step_phantom_seen']
+
+
 def test_a_confirmed_launch_snapshot_ages_an_unstarted_phantom():
     mem = campaign_memory()
     mem['order_start_tick'] = {}
