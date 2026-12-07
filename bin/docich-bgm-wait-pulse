@@ -15,7 +15,30 @@
 
 set -euo pipefail
 
-PULSE_SERVER="${SOREN_BGM_PULSE_SERVER:-unix:/run/user/$UID/pulse/native}"
+RUNTIME_REPO="${SOREN_RUNTIME_REPO:-/home/ubuntu/soren}"
+ENV_FILE="${SOREN_ENV_FILE:-$RUNTIME_REPO/.env}"
+explicit_repo="${SOREN_RUNTIME_REPO:-}"
+if [ -f "$ENV_FILE" ]; then
+	set -a
+	# shellcheck disable=SC1090
+	. "$ENV_FILE"
+	set +a
+fi
+if [ -n "$explicit_repo" ]; then
+	SOREN_RUNTIME_REPO="$explicit_repo"
+fi
+export SOREN_RUNTIME_REPO="${SOREN_RUNTIME_REPO:-$RUNTIME_REPO}"
+OWNER="${DOCICH_BGM_OWNER:-soren}"
+case "$OWNER" in
+docich) ;;
+soren|soviet) exit 75 ;;
+*)
+	echo "[DOCICH-BGM] invalid DOCICH_BGM_OWNER='$OWNER'" >&2
+	exit 2
+	;;
+esac
+
+PULSE_SERVER="${SOREN_BGM_PULSE_SERVER:-${PULSE_SERVER:-unix:/run/user/$UID/pulse/native}}"
 PULSE_SINK="${SOREN_BGM_SINK:-soren_null}"
 WAIT_SEC="${SOREN_BGM_PULSE_WAIT_SEC:-60}"
 

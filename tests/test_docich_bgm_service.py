@@ -46,6 +46,49 @@ class DocichBgmServiceTests(unittest.TestCase):
         self.assertIn("inputs_signature", runner)
         self.assertIn("REVALIDATE_SECS", runner)
 
+    def test_wait_pulse_owner_gate_precedes_pulseaudio_access(self):
+        env = os.environ.copy()
+        env["DOCICH_BGM_OWNER"] = "soren"
+        env["SOREN_ENV_FILE"] = "/tmp/docich-bgm-test-missing.env"
+        env["PATH"] = "/definitely-missing"
+        result = subprocess.run(["/bin/bash", str(WAIT_PULSE)], env=env, capture_output=True, text=True, timeout=3)
+        self.assertEqual(result.returncode, 75)
+        env["DOCICH_BGM_OWNER"] = "bad"
+        result = subprocess.run(["/bin/bash", str(WAIT_PULSE)], env=env, capture_output=True, text=True, timeout=3)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("invalid DOCICH_BGM_OWNER", result.stderr)
+
+    def test_wait_pulse_inherits_pulse_server_from_unit_environment(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bindir = root / "bin"
+            bindir.mkdir()
+            log = root / "pulse.log"
+            pactl = bindir / "pactl"
+            pactl.write_text(
+                "#!/bin/sh\n"
+                "printf '%s\\n' \"$PULSE_SERVER\" > \"$FAKE_PULSE_LOG\"\n"
+                "if [ \"$1\" = info ]; then exit 0; fi\n"
+                "if [ \"$1\" = list ]; then printf '0\\tsoren_null\\tmodule-null-sink\\n'; exit 0; fi\n"
+                "exit 1\n",
+                encoding="utf-8",
+            )
+            pactl.chmod(0o755)
+            env = os.environ.copy()
+            env.update({
+                "SOREN_ENV_FILE": str(root / "runtime.env"),
+                "PULSE_SERVER": "unix:/run/user/1001/pulse/native",
+                "SOREN_BGM_PULSE_WAIT_SEC": "5",
+                "PATH": f"{bindir}:/usr/bin:/bin",
+                "FAKE_PULSE_LOG": str(log),
+            })
+            env.pop("SOREN_BGM_PULSE_SERVER", None)
+            env.pop("DOCICH_BGM_OWNER", None)
+            (root / "runtime.env").write_text("DOCICH_BGM_OWNER=docich\n", encoding="utf-8")
+            result = subprocess.run(["bash", str(WAIT_PULSE)], env=env, capture_output=True, text=True, timeout=3)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(log.read_text(encoding="utf-8").strip(), "unix:/run/user/1001/pulse/native")
+
     def test_owner_flag_exit_contract(self):
         env = os.environ.copy()
         env.pop("DOCICH_BGM_OWNER", None)
