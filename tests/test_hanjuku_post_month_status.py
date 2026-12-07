@@ -1453,6 +1453,25 @@ def test_unfinished_battle_does_not_rewind_monthly_status():
                    for r in mem['_records'])
 
 
+def test_replacement_battle_panel_does_not_rewind_monthly_status():
+    from docich.hanjuku.flows import battle as battle_flow
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster', names=['どうし'], top_confirmed=True)
+    mem['battle'] = {
+        'ally': 'ゼウス', 'enemy': 'ミント', 'ally_hp': 40, 'enemy_hp': 0,
+        'away': 1, 'cards_used': [], 'card_consumption_complete': True,
+        'step': None, 'castle': None, 'side': None,
+    }
+    battle_flow.battle_end(mem, 'battle', panel_changed=True)
+    assert 'battle' not in mem
+    assert state['stage'] == 'roster'
+    assert state['names'] == ['どうし']
+    assert not any(r['decision'] == 'post_month_battle_resume'
+                   for r in mem['_records'])
+
+
 def test_battle_result_preserves_live_monthly_repair_owner():
     mem = memory()
     post.arm(mem)

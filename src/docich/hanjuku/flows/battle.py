@@ -371,7 +371,7 @@ def _entered_battle_successor(mem, cur, b):
         return False
     context = dict(entry)
     previous_ally, previous_enemy = cur['ally'], cur['enemy']
-    battle_end(mem, 'confirmed_new_entry')
+    battle_end(mem, 'confirmed_new_entry', panel_changed=True)
     reset_battle_controls(mem)
     _plan_region(mem)['attack'] = context
     mem['battle_seen'] = reading
@@ -2763,7 +2763,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     # status owner is still expecting its pre-battle roster or SELECT menu.
     # Restore that owner before the next observation can select a sortie.
     from . import post_month_status
-    post_month_status.resume_after_battle(mem, cur)
+    if not (defense_continues or actor_continues or attack_continues or panel_changed):
+        post_month_status.resume_after_battle(mem, cur)
 
 
 def _maybe_recall_weak_hero(mem, cur, outcome, ally_hp):

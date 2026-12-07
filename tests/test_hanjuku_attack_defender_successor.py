@@ -10,9 +10,11 @@ until the 18:16:39 Y map showed the enemy flag.
 from pathlib import Path
 
 from docich import hanjuku_policy as policy
+from docich.hanjuku.flows import post_month_status as post
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku.os_layer.pixels import read_png
 from docich.hanjuku.os_layer.screen import parse
+from docich.hanjuku.state.regions import flow as _flow
 from docich.hanjuku_screen import Battle, Screen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,6 +62,26 @@ def test_the_next_defender_opens_a_battle_and_the_loss_is_not_a_capture():
     results = [(r['outcome'], r['resulting_event']) for r in decisions(mem, 'battle_result')]
     assert results == [('win', f'attack_continues:{CASTLE}'), ('loss', 'loss')]
     assert CASTLE not in mem['captured']
+
+
+def test_attack_defender_successor_keeps_monthly_status_waiting_for_the_live_battle():
+    mem = memory()
+    mem.update(month='11-2', gold=250, _records=[],
+               month_sorties={'scope': [4, '11-2'], 'launches': 1})
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='status', names=['どうし'], top_confirmed=True)
+    for screen in screens() * 2:
+        policy.battle_step(screen, mem)
+        mem['tick'] += 1
+    assert decisions(mem, 'attack_defender_successor')
+    assert mem['battle']['enemy'] == 'バーミセリ'
+    assert state['stage'] == 'status'
+    assert state['names'] == ['どうし']
+    assert not decisions(mem, 'post_month_battle_resume')
+    for _ in range(2):
+        policy.battle_end(mem, 'map')
+    assert decisions(mem, 'post_month_battle_resume')
 
 
 def test_one_panel_of_a_new_name_is_not_enough():
