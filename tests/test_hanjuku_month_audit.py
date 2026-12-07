@@ -4117,3 +4117,38 @@ def test_no_input_fallback_different_frame_is_a_new_episode(runtime_dir):
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_no_input_fallback_record(digest='bb11')], now=1100)
     assert len(audit.load_incidents(runtime_dir)) == 2
+
+def _card_miss_confidence_battle(history):
+    return {
+        'outcome': 'loss',
+        'ally_hp_at_end': 0, 'enemy_hp_at_end': 30,
+        'card_opened': False,
+        'enemy_summon_observed': True,
+        'critical_survival': {'needed': True, 'enemy_summon': True,
+                              'boss': True, 'behind': True,
+                              'needed_observed': True},
+        'carried_cards': [{'card': 'ミックミー', 'provenance': ['sortie_record'],
+                           'state': 'leftover', 'remaining': True,
+                           'usable_in_battle': True}],
+        'damage_gate': {'allowed': True, 'role': 'damage_not_a_kill'},
+        'card_flow_history': history,
+    }
+
+
+def test_card_miss_with_unclassified_use_is_not_high_confidence():
+    # docich#6366: 使用告知が未校正なら消費可否は不明であり、
+    # 「開かずに攻撃した」高確度Issueにはしない。
+    battle = _card_miss_confidence_battle([
+        {'event': 'select', 'card': 'ミックミー'},
+        {'event': 'use_unclassified', 'card': 'ミックミー'},
+    ])
+    assert audit._card_miss_confidence('ミックミー', battle) == (
+        'medium', ['card_use_unclassified'])
+
+
+def test_card_miss_without_unclassified_use_stays_high_confidence():
+    battle = _card_miss_confidence_battle([
+        {'event': 'gate_evaluation', 'card': 'ミックミー'},
+    ])
+    assert audit._card_miss_confidence('ミックミー', battle) == (
+        'high', ['loss_with_allowed_card_and_survival_need'])
