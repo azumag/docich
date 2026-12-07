@@ -1203,3 +1203,17 @@ def test_second_white_egg_row_after_summon_is_selected_despite_wide_spacing():
     assert mem['battle']['survival']['egg_attempts'] == 2
     assert not any(r.get('decision') == 'battle_survival_unavailable'
                    for r in mem.get('_records', ()))
+
+
+def test_recorded_retreat_ban_suppresses_later_retreat_reopens():
+    mem = memory(12, 50)
+    mem['battle'].update(ally='ココット', enemy='タピオカ', start_ally_hp=24,
+                         side='attack', survival={'exhausted': True})
+    assert p._hero_retreat_open(mem, mem['battle']) == [p.pad('b')]
+    assert mem['battle']['hero_retreat']['opens'] == 1
+    assert p._hero_retreat_menu(menu(), mem, mem['battle']) is None
+    assert mem['battle']['retreat_banned_noted'] is True
+    assert p._hero_retreat_open(mem, mem['battle']) is None
+    assert mem['battle']['hero_retreat']['opens'] == 1
+    assert len([r for r in mem['_records'] if r['decision'] == 'battle_hero_retreat_open']) == 1
+    assert len([r for r in mem['_records'] if r['decision'] == 'battle_retreat_banned']) == 1

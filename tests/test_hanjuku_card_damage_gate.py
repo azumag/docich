@@ -567,7 +567,11 @@ def test_soldier_readability_oscillation_cannot_reopen_cards_forever(monkeypatch
     assert cur['cards_selected'] == ['クースカン', 'クースカン']
     assert cur['cards_used'] == []
     if side == 'attack':
-        assert cur['hero_retreat']['opens'] == 3
+        # Once the game-facing menu has established the retreat ban and the
+        # rescue inventory is exhausted, the first failed probe must not be
+        # reopened merely because soldier readability oscillates.
+        assert cur['hero_retreat']['opens'] == 1
+        assert cur['retreat_banned_noted'] is True
     else:
         assert cur['melee_forced'] is True
         assert not cur.get('okunote_egg_preempt')
