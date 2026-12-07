@@ -113,6 +113,23 @@ def test_month_with_a_departure_is_not_recorded(runtime_dir):
     assert saved['pending'] is None
 
 
+def test_a_live_preexisting_march_wave_is_not_high_confidence_zero(runtime_dir):
+    world = {'garrison': {'S': ['G']},
+             'sorties': {'A:old:M1': {'status': 'en_route', 'tick': 0,
+                                      'general': 'G', 'target': 'T', 'purpose': 'attack'}},
+             'launched_orders': {}, 'gold': 10}
+    old = run_month(runtime_dir, 1, '1-1', 1000, 100, world=world)
+    boundary(runtime_dir, old, state(1, '1-2', 200, launches=0, world=world), 1200)
+    old = run_month(runtime_dir, 1, '1-2', 1200, 100, launches=0, world=world)
+    boundary(runtime_dir, old, state(1, '1-3', 400, launches=0, world=world), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == 'zero_unverified'
+    assert record['confidence'] == 'medium'
+    assert 'active_march_wave' in record['confidence_reasons']
+    assert 'active_march_wave' in record['signals']
+    assert record['auto_file'] is False
+
+
 def test_move_only_month_is_still_zero(runtime_dir):
     old = run_month(runtime_dir, 1, '1-1', 1000, 100)
     boundary(runtime_dir, old, state(1, '1-2', 200), 1200)

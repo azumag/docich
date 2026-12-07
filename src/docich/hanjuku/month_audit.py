@@ -4416,6 +4416,19 @@ def _outcomes(rows):
     return dict(outcomes)
 
 
+def _live_march_wave(context):
+    """A healthy march launched before this month still explains zero new launches."""
+    world = (context or {}).get('world') or {}
+    sorties = world.get('sorties') if isinstance(world.get('sorties'), dict) else {}
+    for row in sorties.values():
+        age = row.get('age_ticks') if isinstance(row, dict) else None
+        if (isinstance(row, dict)
+                and row.get('status') in ('en_route', 'launched_unconfirmed')
+                and type(age) is int and age <= 3000):
+            return True
+    return False
+
+
 def _signals(context, counts, confirmed, departures, battle_count):
     out = []
     flow = (context or {}).get('flow') or {}
@@ -4464,6 +4477,8 @@ def _signals(context, counts, confirmed, departures, battle_count):
             out.append('garrison_stale_possible' if country_count > located_count
                        else 'garrison_confirmed_singletons')
     sorties = world.get('sorties') if isinstance(world.get('sorties'), dict) else {}
+    if _live_march_wave(context):
+        out.append('active_march_wave')
     # Match the world layer's live-march contract: an old arrival/overdue
     # receipt is historical evidence, not a unit that is still on the road.
     if any(
@@ -5751,6 +5766,15 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
         if 'short_boss_phase' not in reasons:
             reasons.append('short_boss_phase')
         confidence = 'low'
+    if (departures == 0 and confirmed == 0 and confidence == 'high'
+            and _live_march_wave(context)):
+        # A wave launched in earlier months can still be marching when the
+        # month closes. Not launching another unit then is wave spacing, not
+        # inaction; keep the evidence as unverified instead of auto-filing a
+        # zero-sortie defect (docich#6362).
+        confidence = 'medium'
+        if 'active_march_wave' not in reasons:
+            reasons.append('active_march_wave')
     if not observed.get('started_clean'):
         kind = 'skipped'
     elif chapter_changed:
