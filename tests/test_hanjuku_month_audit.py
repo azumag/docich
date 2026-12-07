@@ -2608,6 +2608,9 @@ def test_chikujou_month_end_is_reported_once(runtime_dir):
 
 
 def boss_state(chapter=9, month='1-1', tick=0, *, launches=0, world=None):
+    if world is None:
+        world = {'garrison': {'S': ['G', 'H']}, 'sorties': {},
+                 'launched_orders': {}, 'gold': 10}
     value = state(chapter, month, tick, world=world)
     bosses = set(chart.boss_sites(chapter))
     normal = [name for name in chart.castles(chapter) if name not in bosses]
@@ -2670,8 +2673,9 @@ def boss_wave_world(roster):
             'launched_orders': {}, 'gold': 10}
 
 
-def test_boss_zero_with_live_wave_and_no_measured_source_is_unverified(runtime_dir):
+def test_boss_zero_with_no_measured_source_is_unverified(runtime_dir):
     world = boss_wave_world({'S': ['D']})
+    world['sorties'] = {}
     old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100, world=world)
     boundary(runtime_dir, old, boss_state(9, '1-2', 200, world=world), 1200)
     old = run_boss_month(runtime_dir, 9, '1-2', 1200, 100, launches=1, world=world)
@@ -2679,8 +2683,8 @@ def test_boss_zero_with_live_wave_and_no_measured_source_is_unverified(runtime_d
     record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
     assert record['kind'] == 'boss_month_zero_unverified'
     assert record['confidence'] == 'medium'
-    assert 'active_march_wave' in record['confidence_reasons']
-    assert 'active_march_wave' in record['signals']
+    assert 'no_source' in record['confidence_reasons']
+    assert 'no_source' in record['signals']
     assert record['auto_file'] is False
 
 

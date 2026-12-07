@@ -5909,10 +5909,10 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
             reasons.append('short_boss_phase')
         confidence = 'low'
     if (boss_month is not None and boss_departures == 0 and confidence == 'high'
-            and _live_march_wave(context) and _no_measured_sortie_source(context)):
+            and _no_measured_sortie_source(context)):
         confidence = 'medium'
-        if 'active_march_wave' not in reasons:
-            reasons.append('active_march_wave')
+        if 'no_source' not in reasons:
+            reasons.append('no_source')
     if (departures == 0 and confirmed == 0 and confidence == 'high'
             and _live_march_wave(context)):
         # A wave launched in earlier months can still be marching when the
