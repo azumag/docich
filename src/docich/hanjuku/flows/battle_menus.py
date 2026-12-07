@@ -1199,7 +1199,7 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     if (isinstance(battle, dict) and kind == 'text' and screen.text
             and 'エッグモンスター' in screen.text.replace(' ', '')):
         _summon_scene(mem)
-    if (actions not in ([], [pad('a')]) or phase not in ('dialogue', 'field')
+    if (actions not in ([], [pad('a')]) or phase not in ('dialogue', 'field', 'event', 'concert')
             or kind not in ('text', 'unknown')
             or not isinstance(battle, dict) or not battle.get('summon_scene')):
         mem.pop('summon_dialogue', None)

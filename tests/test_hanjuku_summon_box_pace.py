@@ -141,6 +141,21 @@ def test_field_phase_summon_dialogue_is_owned_and_paced():
     assert any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
 
 
+def test_event_and_concert_phase_boss_entry_dialogue_is_owned_and_paced():
+    # docich#6418: a measured boss entry can keep its pre-combat text in the
+    # event/concert phase. The scripted-scene default otherwise sends A every
+    # observation before the summon menu owner can read the box.
+    screen = Screen([], None, 'ハードマン が あらわれた!', kind='text')
+    for phase in ('event', 'concert'):
+        mem = {'battle': {'summon_scene': True}, '_records': []}
+        for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
+            assert menus.summon_dialogue_pace(screen, mem, phase, 'text', [], 'digest') == []
+        assert menus.summon_dialogue_pace(
+            screen, mem, phase, 'text', [], 'digest') == [menus.pad('a')]
+        assert any(r['decision'] == 'summon_dialogue_paced' for r in mem['_records'])
+        assert any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
+
+
 def test_field_phase_summon_dialogue_does_not_override_another_owner():
     screen = Screen([], None, 'あけまつ が あらわれた!', kind='text')
     mem = {'battle': {'summon_scene': True}, '_records': []}
