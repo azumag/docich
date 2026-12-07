@@ -27,6 +27,23 @@
 - 低HPでは引き続き「ふくらむ」。HP9999なら従来どおり「シャウト」。戦闘・相手・将軍のscopeがない場合は旧来の上限基準を維持し、根拠不明の早撃ちをしない。
 - 実測できる正の損失が現れた時点から暫定目標ではなく、実測3回＋25%＋最低512HPの判定を優先する。
 
+### 連続「ふくらむ」の上限（2026-12-08）
+
+敵の毎ターン損害が大きいと、HP が `HP_{n+1} = 2 × HP_n - D` の均衡に入り、実測3回耐久の目標にも上限9999にも永久に届かない場合がある。特に敵が後攻で削ると HP9999 へ張り付けず、`hp // 2 > reserve` も一度も成立しないデッドロックがあり得る。このため、同じ戦闘・相手スコープで解決済みの「ふくらむ」が **連続3回** に達したら、次の判断では目標HP未達でも一度 **「シャウト」** を選ぶ（`rule = inflate_cap_shout`）。
+
+- 「解決済み」は、HP変化を次の技メニューで確認した場合に加え、技メニューが一度閉じて次の自ターンへ進んだ場合（`monster_menu` 離脱）を含む。ふくらむで増えた直後に同量の被ダメージを受け、次ターン開始時HPが同じになる均衡でも確実に数える。
+- 同じメニュー表示の繰り返しフレームや、計画しただけでA確定していない状態は数えない。
+- シャウトが解決すると連続カウンタを0へ戻し、通常の実測・暫定余力判定へ戻る。
+- この上限は実測3回生存の証明ではなく、回復ループが戦闘終了を永久に妨げることを止める進行保証である。
+
+### 通常 battle 記録のない召喚戦
+
+召喚パネル直入り戦・四季王戦前・ホットロード/再接続後など、`mem['battle']` に信頼できる将軍スコープがない戦闘では、従来は生存状態を保持できず目標が事実上9999へ落ちていた。2026-12-08以降は、味方所有が確認できたモンスターメニューで初期化した味方・敵モンスターのペアスコープ（`['menu_pair', ally, enemy]`）を使い、`mem['balloon_finch_survival_menu']` に同じ生存状態を保持する（途中の敵側メニュー表示では破棄されない）。
+
+- 通常の battle 記録がある戦闘では従来どおり `battle['balloon_finch_survival']` を使う。
+- メニュースコープもない完全に未 scoped な呼び出しでは、根拠不明の早撃ちをせず従来の上限フォールバックを維持する。
+- 戦闘終了時の `reset_battle_controls` で `balloon_finch_survival_menu` も破棄する。
+
 ### ファイナルゼリー戦の連続シャウト（2026-11-24 オーナー指示）
 
 相手が **ファイナルゼリー** のときは、上記の耐久判定より優先して次の専用戦術を使う。
@@ -43,15 +60,20 @@
 - 実カーソルで「ふくらむ」のA確定を返した後、味方HPの**増加**を次の技メニューで確認したときのみ、上限切捨てのない「2 × before_hp − after_hp」を記録する。正値は安全側の最大ターン損失、**0なら確定ゼロ損失1回**として別計数する。上限で回復量が切り捨てられるときはゼロ扱いしない。
 - 実カーソルで「シャウト」を選んだ後、after_hp が ceil(before_hp / 2) 以下と観測できた場合、自己HP半減との差を最大2倍して安全側の損失として記録する。自己半減そのものは敵ダメージに含めない。同値なら確定ゼロ損失。未実行／不明なHPでは記録しない。
 - 同じ画面の繰り返し、予測カーソル、技を**計画しただけ**の状態ではサンプルを増やさない。回復が未確認・増えないなどの不整合は、過小な旧推定を破棄する。相手・戦闘・将軍の変更、未読HPでも推定を引き継がない。
-- 状態は battle.balloon_finch_survival に限定し、旧状態に zero_samples がなくても既存の正の損失を保持できるようにする。
+- 実カーソル未確認のA送信はダメージ推定の `pending` にしない。別の未確認 receipt として保持し、HP変化またはメニュー離脱で1ターン分の連続「ふくらむ」カウンタだけを進める。これにより、カーソルが恒久的に読めない画面でも無限ふくらむにはならないが、未確認入力から敵ダメージを捏造しない。
+- 状態は battle.balloon_finch_survival（通常戦）または balloon_finch_survival_menu（通常 battle 記録のない召喚戦）に限定し、旧状態に zero_samples / inflates がなくても既存の正の損失を保持できるようにする。
+
+## 召喚獣メニュー総選択回数の上限
+
+docich#5592 の総選択回数上限を超えた場合、`pad('b')` を送り続けるのではなく、既存の召喚獣撤退（ランプキン・攻撃性能なし召喚獣の帰還）と同じく通常のカーソル移動で3行目の「たまごに もどれ」へ移動してA確定する。通常 battle 記録がない召喚戦では `mem['monster_menu_choices_menu']` に味方・敵モンスターのペアスコープで選択回数を保持し（途中の敵側メニュー表示ではリセットせず）、同じ上限と帰還を適用する。上限到達後は選択カウンタをさらに増やさず、戦闘終了時の `reset_battle_controls` で破棄する。
 
 ## 記録と検証
 
-既存の monster_menu_choice の observed_metric.balloon_survival に rule、incoming_damage、buffered_damage、survival_hits、post_shout_hp、target_hp、damage_samples、zero_loss_samples を記録する。unmeasured_reserve と observed_zero_reserve が**実測3回生存を保証しない**ことを理由欄にも残す。他の召喚獣・一般退却・卵消費判定は変えない。
+既存の monster_menu_choice の observed_metric.balloon_survival に rule、incoming_damage、buffered_damage、survival_hits、post_shout_hp、target_hp、damage_samples、zero_loss_samples、consecutive_inflates を記録する。unmeasured_reserve と observed_zero_reserve が**実測3回生存を保証しない**ことを理由欄にも残す。`inflate_cap_shout` は連続ふくらむ回数を理由欄へ明記する。他の召喚獣・一般退却・卵消費判定は変えない。
 
 対象テスト：
 
-- python -m pytest -q tests/test_hanjuku_balloon_survival.py tests/test_hanjuku_balloon_menu.py
+- python -m pytest -q tests/test_hanjuku_balloon_survival.py tests/test_hanjuku_balloon_menu.py tests/test_hanjuku_monster_menu_total_cap.py
 - python -m pytest -q tests/test_hanjuku_chart_bot.py -k 'balloon or monster'
 
 回帰条件は無測定6143/6144境界、ゼロ損失2回による4096境界、実測200の3回耐久、シャウト後の自己HP半減と残余損失の分離、カーソル未読・相手変更・保存復元・上限切捨て、ファイナルゼリーの999/1000境界とシャウト後も連続シャウトすること、他敵へlatchが漏れないことを含む。合成画面テストやCI成功は本番の実戦成功や生存保証と同一ではない。

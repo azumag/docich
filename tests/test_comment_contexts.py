@@ -425,3 +425,29 @@ def test_provider_non_soviet_game_state_comes_from_the_profile_module(tmp_path):
         'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'hanjuku-hero'}}))
     state = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
     assert state == game_profile.build('hanjuku-hero')['game_state']
+
+
+def test_provider_hanjuku_state_uses_the_same_fresh_runtime_measurement(tmp_path):
+    root = _input_root(tmp_path)
+    identity = {'game': 'hanjuku-hero', 'runtime_id': 'g2-abcdef12',
+                'generation': 2, 'lease_id': 'lease-1'}
+    switch = {'phase': 'ready', 'game': 'sorengame', 'active': identity}
+    (root / 'canonical.json').write_text(json.dumps(switch), encoding='utf-8')
+    (root / 'game_switch.json').write_text(json.dumps(switch), encoding='utf-8')
+    runtime = root / 'runtimes' / identity['runtime_id']
+    runtime.mkdir(parents=True)
+    now = time.time()
+    (runtime / 'hanjuku_run.json').write_text(json.dumps({
+        **identity, 'observed_at': now, 'playing': True}), encoding='utf-8')
+    (runtime / 'hanjuku_bot.json').write_text(json.dumps({
+        'decision_trace': identity,
+        'screen_kind': 'monster_menu',
+        'policy': {'chapter': 3,
+                   'monster_panel': {'ally': 'バルーンフィンチ', 'ally_hp': 1800,
+                                     'enemy': 'ヒュドラ', 'enemy_hp': 1000},
+                   'monster_menu_choice': 'skill1',
+                   'monster_menu_key': ['ふくらむ', 'シャウト', 'たまごにもどれ']},
+    }), encoding='utf-8')
+    state = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
+    assert '第3話' in state and 'バルーンフィンチ' in state
+    assert '選択中の技: ふくらむ' in state
