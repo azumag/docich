@@ -124,6 +124,23 @@ def test_pre_scan_recall_completion_leaves_a_startable_order_its_floor(monkeypat
     assert state['floor_yields'] == 1
 
 
+def test_dirty_marked_during_post_recall_floor_is_merged_when_roster_opens():
+    mem = _persistent_memory('ヘパイストス', 'ゼウス',
+                             month_sorties={'scope': [1, '1-7'], 'launches': 1})
+    mem['general_statuses']['statuses']['ヘパイストス'].update(
+        location='camp', castle=None, broken=True, hp=12, max_hp=49)
+    receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['tasks'] = []
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
+    receipts.dirty_status(mem, ['ヘパイストス'], fields=('hp', 'location'))
+    first = parse(roster(names=('ヘパイストス', 'ゼウス'), selected=0))
+    post.step(first, mem, first)
+    assert 'ヘパイストス' in state['dirty']
+
+
 def test_intact_camp_waits_for_the_scan_instead_of_pre_scan_recall():
     mem = _persistent_memory('ヘパイストス', 'ゼウス')
     mem['general_statuses']['statuses']['ヘパイストス'].update(

@@ -920,6 +920,12 @@ def _apply_manifest(mem, state, names, *, complete, evidence):
         'complete': True, 'tick': now}
 
 
+def _merge_persistent_dirty(mem, state):
+    cache = receipts._persistent_status(mem)
+    state['dirty'] = sorted(set(state.get('dirty') or ())
+                            | set((cache or {}).get('dirty') or ()))
+
+
 def _reset_for_scan(state):
     """Start the normal roster walk after the manifest closed the menu."""
     state['names'] = []
@@ -2012,6 +2018,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
     # same observation, with one budget increment and at most one pad. The
     # stable-highlight/marker gate in 'roster' still needs distinct frames.
     if stage == PostMonthStage.OPEN_MENU and house.roster(screen):
+        _merge_persistent_dirty(mem, state)
         _stage(state, 'roster')
         stage = PostMonthStage.ROSTER
     if stage == PostMonthStage.TASK_MENU and house.roster(screen):
@@ -2318,9 +2325,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             return None
         if not state['tasks']:
             if state.pop('scan_after_tasks', None):
-                cache = receipts._persistent_status(mem)
-                state['dirty'] = sorted(set(state.get('dirty') or ())
-                                        | set((cache or {}).get('dirty') or ()))
+                _merge_persistent_dirty(mem, state)
                 _reset_for_scan(state)
                 _stage(state, 'await_map')
                 _log(mem, 'post_month_scan_resumed_after_recall',
