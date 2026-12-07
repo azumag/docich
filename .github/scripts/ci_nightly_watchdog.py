@@ -71,7 +71,9 @@ def recent_runs(runner: Runner, repo: str, workflow: str) -> list[dict[str, str]
     )
     runs = []
     for line in out.splitlines():
-        fields = line.strip().split("\t")
+        if not line.strip():
+            continue
+        fields = line.split("\t")
         if len(fields) != 4:
             raise QueryError("unexpected workflow run list shape")
         event, created_at, status, conclusion = fields
