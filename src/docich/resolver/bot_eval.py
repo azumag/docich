@@ -20,6 +20,8 @@ from pathlib import Path
 from ..tmux import eval_tmux_argv
 from ..eval_tmux import kill_session, pane_pids, record_pane, register, release
 
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|[\x0e\x0f]")
+
 
 def _tmux(args: list[str]) -> subprocess.CompletedProcess:
     # The headless evaluation only needs a terminfo entry that exists on the
@@ -107,6 +109,7 @@ def run_bot_matches(
     max_turns: int = 3000,
     bot_timeout_s: float = 10.0,
     env: dict | None = None,
+    color_meta_key: str | None = None,
 ) -> dict:
     """Play ``matches`` matches with a command brain; report scores."""
     over = [re.compile(p) for p in game_over_res]
@@ -123,9 +126,14 @@ def run_bot_matches(
     for pane in pane_pids(_tmux, session):
         record_pane(pane)
 
-    def capture() -> str:
+    def capture() -> tuple[str, dict]:
+        if color_meta_key:
+            got = _tmux(["capture-pane", "-e", "-N", "-p", "-t", session])
+            colored = got.stdout if got.returncode == 0 else ""
+            if colored:
+                return ANSI_ESCAPE_RE.sub("", colored), {color_meta_key: colored}
         got = _tmux(["capture-pane", "-p", "-t", session])
-        return got.stdout if got.returncode == 0 else ""
+        return (got.stdout if got.returncode == 0 else ""), {}
 
     def is_over(text: str) -> bool:
         return any(p.search(text) for p in over)
@@ -162,7 +170,7 @@ def run_bot_matches(
             last_score = None
             while turns < max_turns:
                 time.sleep(interval_s)
-                text = capture()
+                text, obs_meta = capture()
                 if not text and _tmux(["list-panes", "-t", session]).returncode != 0:
                     break  # session gone (process exited on its own)
                 if is_over(text):
@@ -171,14 +179,17 @@ def run_bot_matches(
                 seen = parse_score(text)
                 if seen is not None:
                     last_score = seen
+                obs = {"game": label, "text": text}
+                if obs_meta:
+                    obs["meta"] = obs_meta
                 actions = _run_bot_once(
-                    bot_cmd, cwd, {"game": label, "text": text}, env, bot_timeout_s
+                    bot_cmd, cwd, obs, env, bot_timeout_s
                 )
                 if actions:
                     _send_actions(session, actions)
                 turns += 1
             else:
-                score = parse_score(capture())
+                score = parse_score(capture()[0])
             if score is None:
                 # cutoff/transition frames may hide the status line; fall
                 # back to the last score actually seen alive.
@@ -189,7 +200,7 @@ def run_bot_matches(
             for key in retry_keys or []:
                 send_key(key)
                 time.sleep(max(interval_s * 2, 0.5))
-                if not is_over(capture()):
+                if not is_over(capture()[0]):
                     break
     finally:
         kill_session(_tmux, session)
@@ -307,6 +318,7 @@ def _bot_presets() -> dict:
                 "score_res": [r"Score:\s*([0-9]+)"],
                 "interval_s": 0.3,
                 "max_turns": 1200,
+                "color_meta_key": "bastet_color_text",
             },
         },
         "moon-buggy": {

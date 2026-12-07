@@ -120,6 +120,15 @@ def _minimum_candidate_weight(game: str, key: str) -> float:
     return 0.0 if game == "bastet" else MIN_CANDIDATE_WEIGHT
 
 
+def _candidate_weight_bounds(game: str, key: str) -> tuple[float, float]:
+    """Game-specific numeric bounds enforced before any evaluation or staging."""
+    minimum = _minimum_candidate_weight(game, key)
+    maximum = MAX_CANDIDATE_WEIGHT
+    if game == "moon-buggy":
+        minimum, maximum = 2.0, 100.0
+    return minimum, maximum
+
+
 def _lane_path(state_dir) -> Path:
     return Path(state_dir) / "locks" / "corner-improve-lane.lock"
 
@@ -632,7 +641,7 @@ def build_prompt(*, game: str, stats: dict, current: dict, previous: dict) -> st
     basis = stats.get("basis", "live scorelog")
     # Bastet may switch a term off entirely (0), so its floor differs from the
     # other bots; the tail guidance below explains what each key does.
-    floor = _minimum_candidate_weight(game, "")
+    floor, ceiling = _candidate_weight_bounds(game, "")
     game_guidance = ""
     if game == "bastet":
         game_guidance = (
@@ -641,6 +650,12 @@ def build_prompt(*, game: str, stats: dict, current: dict, previous: dict) -> st
             "next_piece_weight は次ピースまでの2手読みの重み (0 で無効) です。"
             "landing_height / row_transitions / column_transitions / holes / well_sums は盤面評価の項で、"
             "rows_cleared は消去ライン1行あたりの加点です。0 でその項を無効にできます。\n"
+        )
+    elif game == "moon-buggy":
+        game_guidance = (
+            "\nMoon Buggy の laser_period は実戦ABBAで固定snapshotとして検証されるため、"
+            "2 以上 100 以下の範囲だけが有効です。2 未満や 100 超の候補は"
+            "評価前に不正値として棄却されます。\n"
         )
     return f"""あなたはレトロゲームコーナーの戦略改善担当です。
 対象ゲーム: {game}
@@ -653,7 +668,7 @@ def build_prompt(*, game: str, stats: dict, current: dict, previous: dict) -> st
 
 今回の成績を踏まえ、平均スコアを上げる方向に数値重みだけを調整した候補を
 1つ提案してください。キー構成は変えず、既存キーの数値のみ変更すること。
-各値は有限なJSON数値で、{floor:g} 以上 {MAX_CANDIDATE_WEIGHT:g} 以下にしてください。{game_guidance}
+各値は有限なJSON数値で、{floor:g} 以上 {ceiling:g} 以下にしてください。{game_guidance}
 出力はJSONオブジェクト1つのみ。説明文は書かず、```jsonフェンスで囲むこと。
 """
 
@@ -691,8 +706,8 @@ def parse_candidate(text: str, allowed_keys: set[str], *, game: str | None = Non
             numeric_value = float(value)
         except (OverflowError, ValueError):
             numeric_value = float("inf")
-        minimum = _minimum_candidate_weight(game or "", key)
-        outside_range = not minimum <= numeric_value <= MAX_CANDIDATE_WEIGHT
+        minimum, maximum = _candidate_weight_bounds(game or "", key)
+        outside_range = not minimum <= numeric_value <= maximum
         if not math.isfinite(numeric_value) or outside_range:
             raise CornerImproveError(
                 f"重みが範囲外です: {key}={value}",
