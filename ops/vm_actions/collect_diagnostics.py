@@ -8667,6 +8667,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1799-speedrun-boss-no-source-audit",
             "hanjuku-chart-v1800-successor-month-scan-hold",
             "hanjuku-chart-v1800-speedrun-successor-month-scan-hold",
+            "hanjuku-chart-v1801-boss-entry-resource-labels",
+            "hanjuku-chart-v1801-speedrun-boss-entry-resource-labels",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
