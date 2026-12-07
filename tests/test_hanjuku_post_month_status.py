@@ -1840,13 +1840,15 @@ def test_interrupted_recall_task_is_requeued_in_the_same_month():
 
 def test_dispatched_recall_task_is_not_requeued():
     # 帰還Aの送信記録がある場合は再送しない（同じ帰還の二重指示を避ける）。
+    # 証跡不足で camp_recheck が roster read を開始できない map は、
+    # 到着確認待ちが占有せず通常の所有者へ返す（docich#6391）。
     from docich.hanjuku.state.regions import flow as _flow
     mem = memory(month='2-12')
     state = _wait_recall_state(mem)
     _flow(mem)['recall_verification'] = {
         'general': 'ヴィーナス', 'input_sent': True,
         'status': 'arrival_unconfirmed', 'requested_tick': 120}
-    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert post.step(Screen([], None, '', kind='map'), mem, None) is None
     assert state['tasks'] == []
     assert not any(r['decision'] == 'post_month_recall_requeued'
                    for r in mem['_records'])
