@@ -587,3 +587,63 @@ def test_cheap_vendor_from_5000_is_unlimited_by_funds_and_holding_room(ready):
     assert name == 'ファバード' and qty == b.HOLD_CAP
     assert b.merchant_card_spendable(ready, ready['shop'], listing(5000).header,
                                     name, rows[name]) == qty * rows[name]
+
+
+def test_cheap_vendor_capped_500_tier_is_latched_after_gold_drops(ready):
+    _cheap_plan(ready, 1100)
+    shop = ready['shop']
+    assert shop['cheap_vendor_tier'] == 'capped_500'
+    shop['bought'] = [['ファバード', 5, 50]]       # 250G spent inside this cart pass
+    assert b.bargain_spendable(ready, shop, listing(850).header) == 250
+
+
+def test_cheap_vendor_unlimited_tier_is_latched_after_gold_drops(ready):
+    _cheap_plan(ready, 5200)
+    shop = ready['shop']
+    assert shop['cheap_vendor_tier'] == 'unlimited'
+    shop['bought'] = [['ファバード', 10, 60]]      # 600G spent inside this cart pass
+    assert b.bargain_spendable(ready, shop, listing(4600).header) == 4550
+
+
+def test_prior_rich_purchases_do_not_consume_the_cheap_vendor_cap(ready):
+    month_pass_spent(ready)
+    ready['shop']['bought'] = [['ファバード', 10, 50]]   # 500G at the earlier rich merchant
+    rows = _cheap_rows()
+    b.plan_bargains(ready, ready['shop'], listing(3000).header, listed=rows)
+    shop = ready['shop']
+    assert shop['cheap_vendor_bought_start'] == 1
+    assert b.bargain_spendable(ready, shop, listing(3000).header) == 500
+    shop['bought'].append(['ファバード', 5, 50])
+    assert b.bargain_spendable(ready, shop, listing(2750).header) == 250
+
+
+def test_cheap_vendor_state_is_not_latched_when_necessities_defer_the_pass(ready):
+    month_pass_spent(ready)
+    ready['shop'].update(egg='pending', egg_priority=True)
+    b.plan_bargains(ready, ready['shop'], listing(3000).header, listed=_cheap_rows())
+    shop = ready['shop']
+    assert 'cheap_vendor' not in shop
+    assert 'cheap_vendor_tier' not in shop
+    assert 'cheap_vendor_bought_start' not in shop
+    assert 'cheap_vendor_planned' not in shop
+
+
+def test_cheap_vendor_state_is_not_latched_when_funds_are_insufficient(ready):
+    month_pass_spent(ready)
+    b.plan_bargains(ready, ready['shop'], listing(50).header, listed=_cheap_rows())
+    shop = ready['shop']
+    assert shop['bargain_skip_reason'] == 'insufficient_funds'
+    assert 'cheap_vendor' not in shop
+    assert 'cheap_vendor_tier' not in shop
+    assert 'cheap_vendor_bought_start' not in shop
+
+
+def test_cheap_vendor_state_is_not_latched_when_stock_is_unreadable(ready):
+    month_pass_spent(ready)
+    ready['card_stock'] = []
+    b.plan_bargains(ready, ready['shop'], listing(3000).header, listed=_cheap_rows())
+    shop = ready['shop']
+    assert shop['bargain_skip_reason'] == 'unreadable_stock'
+    assert 'cheap_vendor' not in shop
+    assert 'cheap_vendor_tier' not in shop
+    assert 'cheap_vendor_bought_start' not in shop

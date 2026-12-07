@@ -3160,6 +3160,42 @@ EGG_MENU_ESCAPE_HOLD = 8      # consecutive identical egg-menu frames
 EGG_MENU_ESCAPE_SENDS = 3     # bounded forced attack-row presses per episode
 
 
+def _summon_card_owned_wait(screen, mem, battle):
+    """True only while egg_battle_step owns a bounded carried-card wait."""
+    if not isinstance(battle, dict) or not _card_usable_here(battle):
+        return False
+    if (battle.get('summon_card_reveal_failed')
+            or battle.get('summon_card_row_unread')
+            or int(battle.get('summon_card_opens') or 0) >= SUMMON_CARD_OPEN_LIMIT):
+        return False
+    cards_left = _remaining_carried_cards(mem, battle)
+    if not cards_left:
+        return False
+    empty_egg = _screen_egg_empty(screen, mem, battle)
+    action = mem.get('egg_action', 'use_egg')
+    if empty_egg or (action == 'use_egg' and 'たまごをつかう' not in (screen.text or '')):
+        action = 'attack'
+    if action != 'attack':
+        return False
+    if int(battle.get('summon_card_recenter') or 0) > 0:
+        return True
+    if (isinstance(battle.get('card_flow'), dict)
+            and isinstance(battle.get('summon_card_flow_stall'), dict)):
+        return True
+    if (isinstance(battle.get('summon_card_row_unread_stall'), dict)
+            and 'きりふだ' in (screen.text or '') and not battle.get('card_flow')):
+        return True
+    if not _summon_card_row_hidden(screen, battle, cards_left=cards_left,
+                                   empty_egg=empty_egg):
+        return False
+    if (int(battle.get('summon_card_scroll') or 0) < SUMMON_CARD_SCROLL_LIMIT
+            or int(battle.get('summon_card_rearms') or 0) >= SUMMON_CARD_REARM_LIMIT):
+        return False
+    now = int(mem.get('tick') or 0)
+    since = battle.get('summon_card_exhausted_tick')
+    return type(since) is int and 0 <= now - since < SUMMON_CARD_REARM_TICKS
+
+
 def egg_menu_escape(screen, mem):
     """Bounded attack-row escape for a held egg battle menu.
 
@@ -3182,14 +3218,10 @@ def egg_menu_escape(screen, mem):
     mem['egg_menu_escape'] = {'ident': ident, 'n': n, 'sent': sent}
     if n < EGG_MENU_ESCAPE_HOLD:
         return None
-    cards_left = _remaining_carried_cards(mem, battle) if isinstance(battle, dict) else []
-    if (cards_left and isinstance(battle, dict)
-            and not battle.get('summon_card_reveal_failed')
-            and not battle.get('summon_card_row_unread')):
-        # The egg-battle controller deliberately returns [] while it reveals or
-        # re-opens a carried card.  Treat that as an owned wait, not as a frozen
-        # menu: forcing こうげき here spends the turn before the bounded re-arm
-        # can expose きりふだ (g1532 ch3 boss fights, docich#6365/#6366).
+    if _summon_card_owned_wait(screen, mem, battle):
+        # The egg-battle controller deliberately returns [] only for a bounded
+        # card-flow wait.  A carried card without that active owner is menu
+        # stagnation and keeps the escape available (docich#6374).
         return None
     row = _battle_menu_to(screen, 'もうこうげき')
     if row is None:
