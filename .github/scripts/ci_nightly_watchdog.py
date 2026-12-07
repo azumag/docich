@@ -71,7 +71,12 @@ def recent_runs(runner: Runner, repo: str, workflow: str) -> list[dict[str, str]
     )
     runs = []
     for line in out.splitlines():
-        fields = line.strip().split("\t")
+        if not line.strip():
+            continue
+        # A queued/running run has an empty conclusion. Keep trailing empty
+        # TSV fields: str.strip() would erase the final tab and misread the
+        # row as malformed, failing the watchdog closed on every in-flight run.
+        fields = line.split("\t")
         if len(fields) != 4:
             raise QueryError("unexpected workflow run list shape")
         event, created_at, status, conclusion = fields

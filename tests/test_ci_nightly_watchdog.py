@@ -102,6 +102,14 @@ def test_decide():
     assert watchdog.decide("missing", alert_open=False) == "alert"
 
 
+def test_in_flight_nightly_with_empty_conclusion_is_not_a_query_failure():
+    runner = FakeRunner(
+        runs=[make_run(hours_ago=2, status="in_progress", conclusion="")]
+    )
+    assert invoke(runner) == watchdog.EXIT_OK
+    assert not any(args[:2] == ["issue", "create"] for args in runner.calls)
+
+
 def test_missing_nightly_opens_alert_and_dispatches_once():
     runner = FakeRunner(runs=[make_run(hours_ago=40)])
     assert invoke(runner) == watchdog.EXIT_OK
