@@ -744,3 +744,26 @@ def test_missing_result_status_fails_closed(tmp_path, monkeypatch):
             margin_pct=10.0, dry_run=False, llm=None, evaluator=None,
         )
     assert json.loads(status_path.read_text())['status'] == 'failed'
+
+
+def test_moon_buggy_candidate_bounds_are_enforced_before_ab_staging():
+    assert parse_candidate('{"laser_period": 2}', {'laser_period'}, game='moon-buggy') == {
+        'laser_period': 2,
+    }
+    assert parse_candidate('{"laser_period": 100}', {'laser_period'}, game='moon-buggy') == {
+        'laser_period': 100,
+    }
+    for payload in ('{"laser_period": 1.999}', '{"laser_period": 100.1}'):
+        with pytest.raises(CornerImproveError) as excinfo:
+            parse_candidate(payload, {'laser_period'}, game='moon-buggy')
+        assert excinfo.value.code == 'llm-values'
+        assert excinfo.value.phase == 'llm'
+
+
+def test_moon_buggy_prompt_states_ab_weight_bounds():
+    prompt = build_prompt(
+        game='moon-buggy', stats={'n': 1, 'mean': 10.0, 'best': 12},
+        current={'laser_period': 2.0}, previous={'laser_period': 3.0},
+    )
+    assert '2 以上 100 以下にしてください' in prompt
+    assert 'laser_period' in prompt
