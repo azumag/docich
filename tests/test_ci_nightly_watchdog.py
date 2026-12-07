@@ -95,6 +95,20 @@ def test_classify_fresh_in_flight_and_missing():
     assert watchdog.classify([make_run(hours_ago=40), make_run(hours_ago=2)], NOW, 30)[0] == "fresh"
 
 
+def test_recent_runs_accepts_an_in_progress_run_without_a_conclusion():
+    runner = FakeRunner(
+        runs=[make_run(hours_ago=1, status="in_progress", conclusion="")]
+    )
+    assert watchdog.recent_runs(runner, "azumag/docich", "ci.yml") == [
+        {
+            "event": "schedule",
+            "created_at": ts(1),
+            "status": "in_progress",
+            "conclusion": "",
+        }
+    ]
+
+
 def test_decide():
     assert watchdog.decide("fresh", alert_open=False) == "ok"
     assert watchdog.decide("fresh", alert_open=True) == "recover"
