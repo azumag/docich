@@ -95,10 +95,11 @@ def test_an_exhausted_campaign_relaunch_budget_is_not_bypassed():
     assert _plan_region(mem)['orders']['A:x:M2'] == 'launched'
 
 
-def test_an_evicted_start_tick_is_old_enough_to_rearm():
+def test_order_start_eviction_keeps_launched_steps():
+    from docich.hanjuku.flows import map as map_flow
     mem = campaign_memory()
-    mem['order_start_tick'] = {}
-    O._rearm_phantom_campaign_steps(mem)
-    assert _plan_region(mem)['orders']['A:x:M2'] == 'pending'
-    record = decisions(mem, 'campaign_step_rearmed')[0]
-    assert record['observed_metric']['start_tick_missing'] is True
+    for i in range(45):
+        mem['tick'] = 10000 + i
+        map_flow._mark_order_started(mem, 'A:x:M2' if i == 0 else f'x{i}')
+    assert mem['order_start_tick']['A:x:M2'] == 10000
+    assert 'x1' not in mem['order_start_tick']

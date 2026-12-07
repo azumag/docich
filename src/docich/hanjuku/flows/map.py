@@ -1220,7 +1220,14 @@ def _mark_order_started(mem, step):
         return
     started = mem.setdefault('order_start_tick', {})
     started[step] = int(mem.get('tick') or 0)
+    status = (_plan_region(mem).get('orders') or {})
+    live = ('launched', 'launched_unconfirmed')
     for stale in list(started)[:-40]:      # del on the temporary list is a no-op
+        # A launched order needs this tick to age a vanished march record.
+        # Evict only settled/unstarted rows; otherwise forty newer starts can
+        # make the phantom rearm lose the very evidence it needs.
+        if status.get(stale) in live:
+            continue
         started.pop(stale, None)
 
 
