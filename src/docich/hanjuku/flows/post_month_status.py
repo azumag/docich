@@ -2318,12 +2318,15 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             return None
         if not state['tasks']:
             if state.pop('scan_after_tasks', None):
+                cache = receipts._persistent_status(mem)
+                state['dirty'] = sorted(set(state.get('dirty') or ())
+                                        | set((cache or {}).get('dirty') or ()))
                 _reset_for_scan(state)
-                _stage(state, 'open_menu')
+                _stage(state, 'await_map')
                 _log(mem, 'post_month_scan_resumed_after_recall',
                      observed_metric={'reopen': list(state.get('dirty') or ())},
-                     reason='壊れた野営将軍の先行的な帰還タスクを終えたため、残りの月次確認を開始する')
-                return [pad('x')]
+                     reason='壊れた野営将軍の先行的な帰還タスクを終えたため、最新の再確認対象を残りの月次確認へ引き継ぐ')
+                return []
             _finish(mem, state)
             return []
         job = state['tasks'].pop(0)
