@@ -34,6 +34,7 @@ import datetime as dt
 import hashlib
 import json
 
+from .state import egg_memory
 from .state.regions import flow as _flow, owned_value
 import os
 from pathlib import Path
@@ -2014,9 +2015,16 @@ def _boss_entry_eggs(mem, general):
     """
     if not isinstance(mem, dict) or not isinstance(general, str) or not general:
         return None, None
+    rec = egg_memory.record(mem, general)
+    if (isinstance(rec, dict)
+            and (rec.get('broken') is True or rec.get('present') is False
+                 or rec.get('uses') == 0 or rec.get('egg') == egg_memory.ROTTEN)):
+        return None, None
+    if general in (mem.get('egg_recheck') or []):
+        return None, None
     ledger = mem.get('egg_uses')
     if isinstance(ledger, dict):
-        uses = ledger.get(general)
+        uses = egg_memory.current_uses(mem, general, rec)
         if type(uses) is int and uses > 0:
             return uses, 'egg_uses_ledger'
     for key in ('general_statuses', 'post_month_status_last'):

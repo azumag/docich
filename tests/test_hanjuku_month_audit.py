@@ -1387,6 +1387,33 @@ def test_boss_entry_reads_eggs_from_status_when_the_ledger_lost_them(runtime_dir
     assert record['battle_event']['egg_source'] == 'post_month_status_last'
 
 
+def test_boss_entry_dirty_ledger_count_is_not_measured_positive(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    value['policy']['egg_recheck'] = ['アテナ']
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_measured_zero_or_broken_egg_is_not_measured_positive(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    value['policy']['egg_memory'] = {
+        'アテナ': {'egg': 'スーパーエッグ', 'uses': 0, 'present': True,
+                   'broken': False, 'observed_tick': 9, 'source': 'status'},
+        'リーキ': {'egg': 'スーパーエッグ', 'uses': 4, 'present': True,
+                  'broken': True, 'observed_tick': 9, 'source': 'status'},
+    }
+    value['policy']['egg_uses']['リーキ'] = 4
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), _boss_entry('リーキ', at=1001.0)], now=1001)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
 def test_boss_entry_without_measured_eggs_is_not_recorded(runtime_dir):
     # ピスタチオ / マンゴスチン: egg None と灰色の卵行。卵なしを「使わなかった」と
     # 数えない。台帳にもステータスにも卵がない将軍も同じ。
