@@ -2385,6 +2385,10 @@ def _stale_sortie_cancel_reconciliation(after, event):
     if not isinstance(sortie, dict):
         return False
     age = sortie.get('age_ticks')
+    tick = sortie.get('tick')
+    now_tick = (after.get('policy') or {}).get('tick')
+    if type(age) is not int and type(tick) is int and type(now_tick) is int:
+        age = now_tick - tick
     return (sortie.get('status') == 'cancelled'
             and not sortie.get('purpose')
             and type(age) is int and age >= 100)
