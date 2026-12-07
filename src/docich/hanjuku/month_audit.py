@@ -1777,12 +1777,38 @@ def _battle_resource_event(record):
     }
 
 
+def _battle_reveal_failed_cards(rows, event):
+    """Carried cards this same battle could not even reveal in the egg menu."""
+    step = event.get('step')
+    if not isinstance(step, str) or not step:
+        return []
+    cards = []
+    for row in rows or ():
+        if not isinstance(row, dict) or row.get('decision') != 'battle_summon_card_reveal_failed':
+            continue
+        if row.get('chart_step') != step:
+            continue
+        metric = row.get('observed_metric')
+        metric = metric if isinstance(metric, dict) else {}
+        for card in [row.get('card'), *(metric.get('cards_left') or ())]:
+            if isinstance(card, str) and card and card not in cards:
+                cards.append(card)
+    return cards[:12]
+
+
 def _build_battle_resource_incident(runtime, state, after, event, now):
     mem = after.get('policy') or {}
     context = _context(after)
     rows = _read_decisions(runtime, max(0.0, float(now) - 120), now,
                            state.get('identity'))
     counts = _decision_counts(rows)
+    unrevealed = _battle_reveal_failed_cards(rows, event)
+    if unrevealed:
+        event['cards_unrevealed'] = unrevealed
+        event['cards_unconfirmed_only'] = _remaining_cards_are_unconfirmed(
+            event.get('cards_remaining'), event.get('cards_unconfirmed_egg_drop'),
+            event.get('cards_unclassified'), event.get('cards_attempted'),
+            event.get('cards_spend_retry'), unrevealed)
     departures, launch_events = _departures(rows)
     month_sorties = (context or {}).get('month_sorties') or {}
     confirmed = month_sorties.get('launches') if isinstance(month_sorties, dict) else None
