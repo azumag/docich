@@ -1147,8 +1147,9 @@ def battle_step(screen: Screen, mem):
     flow = cur.get('card_flow')
     if isinstance(flow, dict):
         card = flow.get('card')
-        selected = (flow.get('selection_planned') is True
-                    or (isinstance(card, str) and card in (cur.get('cards_spend_retry') or [])))
+        selected = (flow.get('stage') == 'list'
+                    and (flow.get('selection_planned') is True
+                         or (isinstance(card, str) and card in (cur.get('cards_spend_retry') or []))))
         opening_hp = flow.get('enemy_hp_at_open')
         opening_soldiers = flow.get('enemy_soldiers_at_open')
         if selected and type(opening_hp) is int and type(b.enemy_hp) is int and b.enemy_hp < opening_hp:
