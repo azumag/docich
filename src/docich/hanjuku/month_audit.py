@@ -4543,6 +4543,34 @@ def _live_march_wave(context):
     return False
 
 
+def _no_measured_sortie_source(context):
+    """No measured castle can legally launch while keeping a defender.
+
+    The boss-month zero check is a gameplay defect only when a launch was
+    actually available.  In the singleton endgame the already-launched wave
+    can be the reason every roster has at most one free defender; waiting for
+    arrivals or the bounded consolidation recovery is then wave spacing, not
+    inaction.  Unknown/missing rosters are not proof either way, so they do
+    not activate this downgrade.
+    """
+    world = (context or {}).get('world') or {}
+    garrison = world.get('garrison') if isinstance(world.get('garrison'), dict) else {}
+    if not garrison:
+        return False
+    sorties = world.get('sorties') if isinstance(world.get('sorties'), dict) else {}
+    busy = {row.get('general') for row in sorties.values()
+            if isinstance(row, dict)
+            and row.get('status') in ('en_route', 'launched_unconfirmed')
+            and isinstance(row.get('general'), str)}
+    for names in garrison.values():
+        if not isinstance(names, (list, tuple)):
+            continue
+        free = {name for name in names if isinstance(name, str) and name not in busy}
+        if len(free) >= 2:
+            return False
+    return True
+
+
 def _signals(context, counts, confirmed, departures, battle_count):
     out = []
     flow = (context or {}).get('flow') or {}
@@ -5880,6 +5908,11 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
         if 'short_boss_phase' not in reasons:
             reasons.append('short_boss_phase')
         confidence = 'low'
+    if (boss_month is not None and boss_departures == 0 and confidence == 'high'
+            and _live_march_wave(context) and _no_measured_sortie_source(context)):
+        confidence = 'medium'
+        if 'active_march_wave' not in reasons:
+            reasons.append('active_march_wave')
     if (departures == 0 and confirmed == 0 and confidence == 'high'
             and _live_march_wave(context)):
         # A wave launched in earlier months can still be marching when the
