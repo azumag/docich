@@ -155,7 +155,7 @@ sudo systemctl disable --now docich-free-strategy-worker.service
 3. 昇格した候補のLIVEミラー用PAPER experimentを更新する。
 
 新しい候補の生成・登録はdocich内の定期ジョブでは行いません。外部エージェントのオートメーションが候補sourceを作成し、
-`docich free-strategy register` で登録してください。メンテナンスが必要な場合も外部オートメーションから次を実行します。
+`docich free-strategy register` で登録してください。`--symbols` を省略した登録は、その時点でactiveなbitbank JPY現物ペア全体を候補universeとして使います。固定listが必要な検証だけ `--symbols` を指定してください。銘柄をworker envへ恒常設定する必要はありません。メンテナンスが必要な場合も外部オートメーションから次を実行します。
 
 ```sh
 bin/docich free-strategy improve --trading-dir /path/to/trading
