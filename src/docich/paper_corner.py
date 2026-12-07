@@ -1158,6 +1158,20 @@ class PaperCornerManager:
             state.update(status='active', started_at=started, last_progress_at=started,
                      display_mode='paper')
             self.save(state)
+            # Record the current LIVE session in history before any script generation
+            # so build_live_prior_comparison sees the current record (Issue #6373 item 1).
+            try:
+                from .trading.dashboard_live_snapshot import build_live_dashboard_snapshot
+                from .trading.session_comparison import update_live_session_history
+
+                _live_snapshot = build_live_dashboard_snapshot(self.trading_dir, now=self.clock())
+                if _live_snapshot.get('available'):
+                    update_live_session_history(
+                        self.trading_dir, state, _live_snapshot.get('performance') or {},
+                        now=self.clock(),
+                    )
+            except Exception:
+                pass
             try:
                 # Narration is an add-on; a fallback-generation failure must not
                 # abort the switch. An empty fallback set still ends cleanly.

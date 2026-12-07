@@ -118,16 +118,20 @@ def _fill_key(fill) -> tuple[float, str]:
 
 
 def _live_realized_sales(ledger) -> dict[str, dict[str, object]]:
-    """Realized sell P&L by exchange order, using the same average-cost replay as the overview.
+    """Realized sell P&L per fill, using the same average-cost replay as the overview.
 
-    The returned mapping is internal only: callers project the allowlisted fields and never
-    expose the order/fill keys themselves.
+    Keyed by the ledger fill id (internal only).  Each value carries its own
+    ``key`` (executed_at, fill_id) so cursor boundaries are judged per fill
+    instead of per order (Issue #6373 item 3).  Unaccounted sells (unlinked
+    position, missing/excess basis, broken) are recorded with ``accounted=False``
+    instead of being silently dropped.
     """
     from .live import views
 
     fills = views.all_fills(ledger)
     with ledger.read_cursor() as cur:
         known_positions = {row[0] for row in cur.execute("SELECT position_id FROM positions")}
+
     grouped: dict[object, list[object]] = {}
     for fill in fills:
         parts = str(fill.symbol).split("/")
@@ -138,29 +142,51 @@ def _live_realized_sales(ledger) -> dict[str, dict[str, object]]:
     sales: dict[str, dict[str, object]] = {}
     for position_id, position_fills in grouped.items():
         if position_id is None:
+            for fill in position_fills:
+                if fill.side != "sell":
+                    continue
+                sales[fill.fill_id] = {
+                    "at": float(fill.executed_at),
+                    "key": _fill_key(fill),
+                    "symbol": fill.symbol,
+                    "amount": Decimal(fill.amount),
+                    "pnl": _LIVE_ZERO,
+                    "accounted": False,
+                    "position_id": None,
+                    "exchange_order_id": fill.exchange_order_id,
+                }
             continue
+
         before = views.CostBasis(_LIVE_ZERO, _LIVE_ZERO, _LIVE_ZERO, None)
         broken = False
         for fill, after in views.cost_basis_steps(position_fills, _LIVE_ZERO):
             if fill.side == "buy":
                 before = after
                 continue
-            if position_id not in known_positions or broken or before.net_base <= 0 or _sold_base(fill) > before.net_base:
+            accounted = True
+            if position_id not in known_positions:
+                accounted = False
+            elif broken:
+                accounted = False
+            elif before.net_base <= 0:
+                accounted = False
+            elif _sold_base(fill) > before.net_base:
+                accounted = False
+            if not accounted:
                 broken = True
-                before = after
-                continue
-            pnl = Decimal(fill.quote_notional) - _sell_quote_fee(fill) - (before.cost - after.cost)
-            key = _fill_key(fill)
-            row = sales.setdefault(fill.exchange_order_id, {
-                "at": 0.0, "key": (0.0, ""), "symbol": fill.symbol,
-                "amount": _LIVE_ZERO, "pnl": _LIVE_ZERO, "accounted": True,
+            pnl = _LIVE_ZERO
+            if accounted:
+                pnl = Decimal(fill.quote_notional) - _sell_quote_fee(fill) - (before.cost - after.cost)
+            sales[fill.fill_id] = {
+                "at": float(fill.executed_at),
+                "key": _fill_key(fill),
+                "symbol": fill.symbol,
+                "amount": Decimal(fill.amount),
+                "pnl": pnl,
+                "accounted": accounted,
                 "position_id": position_id,
-            })
-            row["at"] = max(float(row["at"]), float(fill.executed_at))
-            if key > tuple(row["key"]):
-                row["key"] = key
-            row["amount"] = Decimal(row["amount"]) + Decimal(fill.amount)
-            row["pnl"] = Decimal(row["pnl"]) + pnl
+                "exchange_order_id": fill.exchange_order_id,
+            }
             before = after
     return sales
 
@@ -202,15 +228,15 @@ def _live_recent_fills(ledger, sales: Mapping[str, Mapping[str, object]], *, lim
     try:
         with ledger.read_cursor() as cur:
             rows = cur.execute(
-                "SELECT symbol, side, amount, price, quote_notional, executed_at, exchange_order_id "
+                "SELECT fill_id, symbol, side, amount, price, quote_notional, executed_at, exchange_order_id "
                 "FROM fills ORDER BY executed_at DESC, fill_id DESC LIMIT ?",
                 (int(limit),),
             ).fetchall()
     except Exception:
         return []
     result = []
-    for symbol, side, amount, price, quote, executed_at, order_key in rows:
-        sale = sales.get(order_key) if side == "sell" else None
+    for fill_id, symbol, side, amount, price, quote, executed_at, order_key in rows:
+        sale = sales.get(str(fill_id)) if side == "sell" else None
         realized = sale.get("pnl") if isinstance(sale, Mapping) and sale.get("accounted") is True else None
         result.append({
             "symbol": str(symbol),
@@ -333,6 +359,22 @@ def build_live_dashboard_snapshot(trading_dir: Path, *, now: float | None = None
             if not overview.get("ledger_readable"):
                 return base
             capital = views.capital_quote(ledger, "JPY")
+            # JPY cash: capital (JPY cashflows) + JPY-quoted fills signed notional
+            # - JPY-denominated fees only.  Base-currency fees are already reflected
+            # in position net_base (positions_value); non-JPY pairs must not pollute
+            # JPY cash (Issue #6373 item 2).
+            cash_jpy_value = capital
+            for _fill in views.all_fills(ledger):
+                _parts = str(_fill.symbol).split("/")
+                if len(_parts) != 2 or _parts[1] != "JPY":
+                    continue
+                if _fill.side == "sell":
+                    cash_jpy_value += _fill.quote_notional
+                else:
+                    cash_jpy_value -= _fill.quote_notional
+                if (_fill.fee_status == "known" and _fill.fee_amount is not None
+                        and _fill.fee_currency == "JPY"):
+                    cash_jpy_value -= _fill.fee_amount
             sales = _live_realized_sales(ledger)
             live_fills = _live_recent_fills(ledger, sales, limit=LIVE_MAX_FILLS)
             orders = _live_recent_orders(ledger)
@@ -386,8 +428,7 @@ def build_live_dashboard_snapshot(trading_dir: Path, *, now: float | None = None
     position_rows.sort(key=lambda row: _decimal(row.get("market_value_jpy")) or _LIVE_ZERO, reverse=True)
     displayed = position_rows[:LIVE_MAX_POSITIONS]
 
-    cash_result = _decimal((overview.get("pnl") or {}).get("total")) or _LIVE_ZERO
-    cash = capital + cash_result
+    cash = cash_jpy_value
     trade = overview.get("trade_pnl") if isinstance(overview.get("trade_pnl"), Mapping) else {}
     realized_total = _decimal(trade.get("total"))
     price_complete = unpriced == 0

@@ -40,6 +40,7 @@ def _trade(h, *, key, side, amount, price, at, order_id):
     for before, after in (("PLANNED", "SUBMITTING"), ("SUBMITTING", "ACKED"), ("ACKED", "FILLED")):
         h.ledger.transition_intent(h.lease, intent.intent_id, expected_state=before,
                                    to_state=after, now=at)
+    return intent
 
 
 def test_live_facts_without_a_ledger_are_unavailable(ws):
@@ -50,9 +51,13 @@ def test_live_facts_report_realized_and_today_in_yen(ws):
     h = Harness(ws, symbols=("OAS/JPY",), jpy="10000")
     try:
         h.ledger.record_owner_activation(h.lease, h.ps, operator="test", note="initial", now=NOW - 86400 * 5)
-        _trade(h, key="b1", side="buy", amount="10", price="100", at=NOW - 86400 * 2, order_id="o1")
+        buy_intent = _trade(h, key="b1", side="buy", amount="10", price="100", at=NOW - 86400 * 2, order_id="o1")
         _trade(h, key="s1", side="sell", amount="5", price="120", at=NOW - 86400 * 2 + 60, order_id="o2")
         _trade(h, key="s2", side="sell", amount="5", price="90", at=NOW - 600, order_id="o3")
+        try:
+            h.ledger.close_position(h.lease, buy_intent.position_id, now=NOW - 300)
+        except Exception:
+            pass
     finally:
         h.close()
     facts = live_facts(ws.state, now=NOW)

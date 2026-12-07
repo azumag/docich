@@ -68,6 +68,8 @@ def live_facts(state_dir, *, now: float) -> dict:
             interval_selected = []
             for fill in fills:
                 key = (float(fill.executed_at), str(fill.fill_id))
+                if float(fill.executed_at) > float(now):
+                    continue
                 if cursor is not None and key <= cursor:
                     continue
                 interval_selected.append(fill)
@@ -80,8 +82,10 @@ def live_facts(state_dir, *, now: float) -> dict:
                                    reverse=True)[:20]
             ]
             with ledger.read_cursor() as cur:
-                for position_key, symbol, opened_at, closed_at in cur.execute(
-                        "SELECT position_id, symbol, opened_at, closed_at FROM positions"):
+                for position_key, symbol, opened_at, closed_at, status in cur.execute(
+                        "SELECT position_id, symbol, opened_at, closed_at, status FROM positions"):
+                    if status != "closed":
+                        continue
                     position_times[position_key] = {
                         "symbol": str(symbol), "opened_at": float(opened_at),
                         "closed_at": None if closed_at is None else float(closed_at),
@@ -93,7 +97,7 @@ def live_facts(state_dir, *, now: float) -> dict:
                 if not times:
                     continue
                 opened_at = times.get("opened_at")
-                closed_at = times.get("closed_at") or row.get("at")
+                closed_at = times.get("closed_at")
                 if opened_at is None or closed_at is None:
                     continue
                 item = grouped_trips.setdefault(position_key, {
