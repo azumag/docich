@@ -117,6 +117,12 @@ def _fill_key(fill) -> tuple[float, str]:
     return (float(fill.executed_at), str(fill.fill_id))
 
 
+def _live_fill_order(fill_id: object, executed_at: object) -> tuple[float, int, int, str]:
+    from .live import views
+
+    return views._fill_order(str(fill_id), float(executed_at))
+
+
 def _live_realized_sales(ledger) -> dict[str, dict[str, object]]:
     """Realized sell P&L per fill, using the same average-cost replay as the overview.
 
@@ -148,6 +154,7 @@ def _live_realized_sales(ledger) -> dict[str, dict[str, object]]:
                 sales[fill.fill_id] = {
                     "at": float(fill.executed_at),
                     "key": _fill_key(fill),
+                    "fill_id": str(fill.fill_id),
                     "symbol": fill.symbol,
                     "amount": Decimal(fill.amount),
                     "pnl": _LIVE_ZERO,
@@ -180,6 +187,7 @@ def _live_realized_sales(ledger) -> dict[str, dict[str, object]]:
             sales[fill.fill_id] = {
                 "at": float(fill.executed_at),
                 "key": _fill_key(fill),
+                "fill_id": str(fill.fill_id),
                 "symbol": fill.symbol,
                 "amount": Decimal(fill.amount),
                 "pnl": pnl,
@@ -224,14 +232,14 @@ def _live_recent_orders(ledger, *, limit: int = 6) -> list[dict[str, object]]:
 
 
 def _live_recent_fills(ledger, sales: Mapping[str, Mapping[str, object]], *, limit: int = 5) -> list[dict[str, object]]:
-    """Newest LIVE fills plus their order-level realized sell P&L, with no ids exposed."""
+    """Newest LIVE fills plus their per-fill realized sell P&L, with no ids exposed."""
     try:
         with ledger.read_cursor() as cur:
             rows = cur.execute(
                 "SELECT fill_id, symbol, side, amount, price, quote_notional, executed_at, exchange_order_id "
-                "FROM fills ORDER BY executed_at DESC, fill_id DESC LIMIT ?",
-                (int(limit),),
+                "FROM fills",
             ).fetchall()
+        rows = sorted(rows, key=lambda row: _live_fill_order(row[0], row[6]), reverse=True)[:int(limit)]
     except Exception:
         return []
     result = []
@@ -262,9 +270,11 @@ def _live_cursor(trading_dir: Path) -> tuple[float, str] | None:
 def _live_interval_realized(sales: Mapping[str, Mapping[str, object]], cursor: tuple[float, str] | None) -> Decimal | None:
     total = _LIVE_ZERO
     complete = True
+    cursor_order = None if cursor is None else _live_fill_order(cursor[1], cursor[0])
     for row in sales.values():
         key = tuple(row.get("key") or (0.0, ""))
-        if cursor is not None and key <= cursor:
+        row_order = _live_fill_order(row.get("fill_id") or key[1], row.get("at") or key[0])
+        if cursor_order is not None and row_order <= cursor_order:
             continue
         if row.get("accounted") is not True:
             complete = False

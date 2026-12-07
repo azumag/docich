@@ -134,7 +134,8 @@ def first_cursor(db_path: Path) -> tuple[float, str] | None:
     return (float(row["filled_at"]), str(row["fill_id"]))
 
 
-def _upsert_cursor_exclusive(conn: sqlite3.Connection, corner_key: str, filled_at: float, fill_id: str, now: float) -> None:
+def _upsert_cursor_exclusive(conn: sqlite3.Connection, corner_key: str, filled_at: float, fill_id: str, now: float,
+                             key_fn=None) -> None:
     """Insert/replace the cursor inside an existing transaction (caller commits).
 
     M4: a backward update (new key <= current key) is ignored, so mid-
@@ -154,7 +155,10 @@ def _upsert_cursor_exclusive(conn: sqlite3.Connection, corner_key: str, filled_a
         # own the transaction and may not have configured a row factory.
         existing_ts = existing[0]
         existing_id = str(existing[1])
-        if new_key <= (existing_ts, existing_id):
+        if key_fn is None:
+            if new_key <= (existing_ts, existing_id):
+                return
+        elif key_fn(str(fill_id), float(filled_at)) <= key_fn(existing_id, float(existing_ts)):
             return
     conn.execute(
         "INSERT INTO paper_corner_explanation_state (corner_key, high_water_ts, high_water_fill_id, updated_at)"

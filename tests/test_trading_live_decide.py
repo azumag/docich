@@ -294,7 +294,7 @@ def open_buy(h: Harness, ps, *, symbol="OAS/JPY", amount="10", price="100", key=
 
 
 def fill_position(h: Harness, ps, *, symbol="OAS/JPY", amount="10", price="100",
-                  key="entry-1", fee_amount="0"):
+                  key="entry-1", fee_amount="0", fee_currency=None):
     buy = open_buy(h, ps, symbol=symbol, amount=amount, price=price, key=key)
     order_id = f"o-{key}"
     h.ledger.record_order_observation(
@@ -327,7 +327,7 @@ def fill_position(h: Harness, ps, *, symbol="OAS/JPY", amount="10", price="100",
             executed_at=h.clock.seconds(),
             fee_status="known",
             fee_amount=fee_amount,
-            fee_currency=quote,
+            fee_currency=quote if fee_currency is None else fee_currency,
         ),
         now=h.clock.seconds(),
     )

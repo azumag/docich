@@ -58,7 +58,7 @@ def live_facts(state_dir, *, now: float) -> dict:
         round_trip_rows = []
         position_times = {}
         try:
-            from .dashboard_live_snapshot import _live_cursor, _live_realized_sales
+            from .dashboard_live_snapshot import _live_cursor, _live_fill_order, _live_realized_sales
             from .live import views as live_views
 
             view = live_overview(ledger, now=now)
@@ -66,11 +66,12 @@ def live_facts(state_dir, *, now: float) -> dict:
             cursor = _live_cursor(Path(state_dir) / "trading")
             fills = live_views.all_fills(ledger)
             interval_selected = []
+            cursor_order = None if cursor is None else _live_fill_order(cursor[1], cursor[0])
             for fill in fills:
-                key = (float(fill.executed_at), str(fill.fill_id))
+                key = _live_fill_order(fill.fill_id, fill.executed_at)
                 if float(fill.executed_at) > float(now):
                     continue
-                if cursor is not None and key <= cursor:
+                if cursor_order is not None and key <= cursor_order:
                     continue
                 interval_selected.append(fill)
             interval_fill_count = len(interval_selected)
@@ -78,7 +79,7 @@ def live_facts(state_dir, *, now: float) -> dict:
                 {"symbol": str(fill.symbol), "side": str(fill.side),
                  "notional_jpy": _yen(fill.quote_notional), "at": float(fill.executed_at)}
                 for fill in sorted(interval_selected,
-                                   key=lambda fill: (float(fill.executed_at), str(fill.fill_id)),
+                                   key=lambda fill: _live_fill_order(fill.fill_id, fill.executed_at),
                                    reverse=True)[:20]
             ]
             with ledger.read_cursor() as cur:
