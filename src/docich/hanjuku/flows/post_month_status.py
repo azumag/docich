@@ -1880,14 +1880,13 @@ def step(screen, mem, frame, *, boss_dispatch=False):
     # field map. Stages already inside a bounded sub-transaction (task_jump,
     # locate_*, wait_repair, wait_recall) keep the field; deferring there
     # would abandon a SELECT or a recall mid-flight.
-    if (not state.get('scan_after_tasks')
-            and (state['stage'] in {PostMonthStage.AWAIT_MAP, PostMonthStage.OPEN_MENU, PostMonthStage.TASK_MENU}
+    if (state['stage'] in {PostMonthStage.AWAIT_MAP, PostMonthStage.OPEN_MENU, PostMonthStage.TASK_MENU}
             or (state['stage'] in {PostMonthStage.PROCESS, PostMonthStage.MANIFEST, PostMonthStage.LOCATE_RESET}
-                and state.get('tasks')))):
+                and state.get('tasks'))):
         if (screen.kind in STRAY_MENU_KINDS | {'card_select', 'sortie_confirm'}
                 and _plan_region(mem).get('active') is not None):
             return None
-        if screen.kind == 'map':
+        if screen.kind == 'map' and not state.get('scan_after_tasks'):
             from . import map as map_flow
             from ..strategy import orders as _orders
             if boss_dispatch:

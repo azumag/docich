@@ -80,6 +80,9 @@ def test_broken_camp_recall_precedes_a_dirty_scan_and_keeps_the_floor(monkeypatc
     assert state['stage'] == 'task_menu'
     assert state['job']['name'] == 'ヘパイストス'
     assert 'floor_yields' not in state
+    assert post.step(Screen([], (120, 112), 'しゅつげき ステータス', kind='castle_menu'),
+                     mem, None) == [pad('b')]
+    assert state['stage'] == 'task_menu'
 
 
 def test_pre_scan_recall_completion_resumes_the_deferred_scan():
