@@ -125,8 +125,8 @@ def test_a_live_preexisting_march_wave_is_not_high_confidence_zero(runtime_dir):
     record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
     assert record['kind'] == 'zero_unverified'
     assert record['confidence'] == 'medium'
-    assert 'no_source' in record['confidence_reasons']
-    assert 'no_source' in record['signals']
+    assert 'active_march_wave' in record['confidence_reasons']
+    assert 'active_march_wave' in record['signals']
     assert record['auto_file'] is False
 
 
