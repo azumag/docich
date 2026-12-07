@@ -871,6 +871,48 @@ def test_egg_drop_only_loss_is_not_high_confidence(runtime_dir):
     assert incident['confidence_reasons'] == ['cards_unconfirmed_signature']
 
 
+def test_reveal_failed_remaining_cards_are_not_high_confidence(runtime_dir):
+    # The egg-battle flow already proved the card rows could not be revealed.
+    # Those leftovers are a detection limit, not proof the bot skipped a usable
+    # card. Use non-egg-drop cards so the reveal failure is the only uncertainty.
+    value = state(3, '7-1', 0)
+    step = 'A:1:1'
+    note(runtime_dir, 998.0, 'battle_summon_card_reveal_failed', chart_step=step,
+         card='クースカン', observed_metric={'cards_left': ['クースカン']})
+    record = _battle_record('battle_result', outcome='loss', step=step,
+                            metric={'cards_selected': ['ビッグウェイブ', 'ビッグウェイブ', 'クースカン'],
+                                    'cards_used': [],
+                                    'cards_unclassified': ['ビッグウェイブ', 'ビッグウェイブ'],
+                                    'ally_hp': 0, 'enemy_hp': 100}, general='セミヨン')
+    audit.observe(runtime_dir, audit.capture(value), value, [record], now=1000)
+    incident = audit.load_incidents(runtime_dir)[0]
+    assert incident['confidence'] == 'medium'
+    assert incident['confidence_reasons'] == ['cards_unconfirmed_signature']
+    assert incident['battle_event']['cards_unrevealed'] == ['クースカン']
+    assert audit.file_issue(runtime_dir, gh=FakeGh(),
+                            scanner=lambda path: True)['status'] == 'no_incident'
+
+
+def test_an_older_fights_reveal_failure_does_not_hide_the_next_loss(runtime_dir):
+    # A march can win one road fight and immediately lose the next on the same
+    # chart step. The first fight's reveal failure is not evidence about cards
+    # still readable in the second fight.
+    value = state(3, '7-1', 0)
+    step = 'A:1:1'
+    note(runtime_dir, 970.0, 'battle_summon_card_reveal_failed', chart_step=step,
+         card='クースカン', observed_metric={'cards_left': ['クースカン']})
+    note(runtime_dir, 980.0, 'battle_result', chart_step=step)
+    record = _battle_record('battle_result', outcome='loss', step=step,
+                            metric={'cards_selected': ['ビッグウェイブ', 'ビッグウェイブ', 'クースカン'],
+                                    'cards_used': [],
+                                    'cards_unclassified': ['ビッグウェイブ', 'ビッグウェイブ'],
+                                    'ally_hp': 0, 'enemy_hp': 100}, general='セミヨン')
+    audit.observe(runtime_dir, audit.capture(value), value, [record], now=1000)
+    incident = audit.load_incidents(runtime_dir)[0]
+    assert incident['confidence'] == 'high'
+    assert 'cards_unrevealed' not in incident['battle_event']
+
+
 def test_plain_card_loss_stays_high_confidence(runtime_dir):
     value = state(9, '1-1', 0)
     record = _battle_record('battle_result', outcome='loss',

@@ -1783,6 +1783,8 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
     versions = (BOT_VERSION, "hanjuku-chart-v1785-speedrun-precached-broken-recall",
                 "hanjuku-chart-v1786-speedrun-phantom-campaign-rearm",
                 "hanjuku-chart-v1788-speedrun-summon-dialogue-receipt",
+                "hanjuku-chart-v1788-speedrun-summon-dialogue-receipt",
+                "hanjuku-chart-v1787-speedrun-unrevealed-card-audit",
                 "hanjuku-chart-v1789-speedrun-phantom-observed-age",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
