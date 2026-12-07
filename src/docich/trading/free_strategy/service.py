@@ -177,8 +177,9 @@ def run_cycle(trading_dir: Path, *, image: str, gateway, runner=None, now_fn=tim
                     frames = gateway.fetch_market_frames(symbols, timeframe="5m", limit=144, now=now)
                     # Settlement/evaluation is host-owned and does not depend on
                     # gVisor being available for the next decision.
+                    valuation_symbols = sorted(set(exp["account"]["positions"]) | set(exp["pending"]))
                     statuses, books, observed_at = _valuation_inputs(
-                        gateway, symbols, now_fn=now_fn
+                        gateway, valuation_symbols, now_fn=now_fn
                     )
                     exp = settle_observation(
                         store, identity, markets=markets, books=books,
