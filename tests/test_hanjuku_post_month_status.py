@@ -1889,6 +1889,22 @@ def test_dispatched_unconfirmed_recall_waits_for_the_roster_read():
                    for r in mem['_records'])
 
 
+def test_arrival_wait_releases_an_active_sortie_menu():
+    # docich#6382: a dispatched recall's arrival proof is bookkeeping. While
+    # that proof is still pending, the castle menu opened by the active sortie
+    # belongs to deploy_step; holding it in wait_recall left
+    # しゅつげき/ステータス untouched until the semantic-stall cap.
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12', _run_identity=dict(_ARRIVAL_IDENTITY), tick=200)
+    state = _wait_recall_state(mem)
+    _flow(mem)['recall_verification'] = _arrival_verification()
+    _plan_region(mem)['active'] = '4-B1'
+    screen = Screen([], None, 'しゅつげきステータス', kind='castle_menu')
+    assert post.step(screen, mem, None) is None
+    assert state['stage'] == 'wait_recall'
+    assert state['job'] == {'kind': 'recall', 'name': 'ヴィーナス'}
+
+
 def test_arrival_wait_expires_into_a_named_unconfirmed_result():
     from docich.hanjuku.state.regions import flow as _flow
     mem = memory(month='2-12', _run_identity=dict(_ARRIVAL_IDENTITY))

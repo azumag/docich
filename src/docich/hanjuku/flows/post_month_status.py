@@ -2633,7 +2633,19 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                     from . import camp_recheck as camp_recheck_flow
                     camp_recheck_flow.track_dispatched_arrival(mem, name, verification)
                     arrival = recall_flow.camp_recall_step(screen, mem, frame)
-                    return arrival if arrival is not None else []
+                    if arrival is not None:
+                        return arrival
+                    # docich#6382: once the return A has been dispatched, this
+                    # wait is only bookkeeping for the roster arrival proof.
+                    # It must not consume a sortie foreground opened after the
+                    # recall transaction ended; deploy_step owns those menus.
+                    # camp_recheck still returns []/actions for the roster
+                    # read it actively owns, so releasing only its no-opinion
+                    # frames does not weaken the arrival verification.
+                    if screen.kind in {'castle_menu', 'general_list', 'card_select',
+                                       'sortie_confirm', 'map_target'}:
+                        return None
+                    return []
                 state.pop('recall_arrival_since', None)
                 _log(mem, 'post_month_recall_arrival_unconfirmed', general=name,
                      observed_metric={'waited_ticks': tick - since if type(tick) is int else None,
