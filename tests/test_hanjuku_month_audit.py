@@ -3854,6 +3854,26 @@ def test_stuck_march_keeps_the_existing_age_threshold(age_ticks, expected):
 
     assert ("stuck_march" in signals) is expected
 
+
+
+def test_a_live_move_wave_does_not_hide_zero_attacks():
+    context = {'world': {'captured': ['HOME'], 'sorties': {
+        'move': {'status': 'en_route', 'age_ticks': 10, 'purpose': 'move', 'target': 'HOME'},
+        'visit': {'status': 'en_route', 'age_ticks': 10, 'target': 'HOME'},
+    }}}
+    assert audit._live_march_wave(context) is False
+    context['world']['sorties']['attack'] = {
+        'status': 'en_route', 'age_ticks': 10, 'purpose': 'attack', 'target': 'ENEMY'}
+    assert audit._live_march_wave(context) is True
+
+
+def test_world_summary_prefers_live_marches_over_old_history():
+    sorties = {f'old{i}': {'status': 'arrived', 'tick': 0} for i in range(20)}
+    sorties['live'] = {'status': 'en_route', 'tick': 0}
+    summary = audit._summarize_world({'sorties': sorties}, 10)
+    assert 'live' in summary['sorties']
+
+
 def test_stock_without_an_eligible_card_is_not_a_missed_carry(runtime_dir):
     # owner 2026-11-26: 計画が空のとき自動携行は 卵落 0 の札だけを選ぶ。
     # 卵落 > 0 の札しか無い在庫は「携行できたのに空」ではない。

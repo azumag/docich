@@ -645,7 +645,10 @@ def _summarize_world(world, tick):
             'target': _bounded_text(value.get('target') or value.get('planned_target'), 48),
             'purpose': _bounded_text(value.get('purpose'), 32),
             'age_ticks': age(value),
-        } for step, value in list(sorties.items())[:MAX_LIST] if isinstance(value, dict)},
+        } for step, value in sorted(
+            ((step, value) for step, value in sorties.items() if isinstance(value, dict)),
+            key=lambda item: 0 if item[1].get('status') in ('en_route', 'launched_unconfirmed') else 1
+        )[:MAX_LIST]},
         'launched_orders': {_bounded_text(step, 64) or '?': {
             'target': _bounded_text(value.get('target'), 48),
             'source': _bounded_text(value.get('source'), 48),
@@ -4467,6 +4470,8 @@ def _live_march_wave(context):
         age = row.get('age_ticks') if isinstance(row, dict) else None
         if (isinstance(row, dict)
                 and row.get('status') in ('en_route', 'launched_unconfirmed')
+                and row.get('purpose') != 'move'
+                and row.get('target') not in set(world.get('captured') or ())
                 and type(age) is int and age <= 3000):
             return True
     return False
