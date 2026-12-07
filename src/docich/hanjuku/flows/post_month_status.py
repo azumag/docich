@@ -318,6 +318,17 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
                     if job['kind'] not in ('recall', 'boss_move')]
 
 
+def _pre_scan_recalls(tasks, statuses):
+    urgent = []
+    for job in tasks:
+        name = job.get('name') if isinstance(job, dict) else None
+        row = statuses.get(name) if isinstance(name, str) else None
+        if (job.get('kind') == 'recall' and isinstance(row, dict)
+                and row.get('location') == 'camp' and row.get('broken') is True):
+            urgent.append({**job, 'pre_scan': True})
+    return urgent
+
+
 def _house_freshly_read(mem):
     """Generals whose individual status a same-month house scan already read.
 
@@ -583,6 +594,8 @@ def arm(mem):
     tasks = _tasks(statuses, list(statuses), mem.get('boss_camp_exempt'),
                    camp_stays=_camp_stays(mem), road=_road_skips_checks(mem),
                    boss_unlocked=boss_unlocked, chapter=mem.get('chapter'), mem=mem)
+    pre_scan_recalls = (_pre_scan_recalls(tasks, statuses)
+                        if scan and not manifest_due else [])
     if not scan and not manifest_due and not tasks:
         # Common case: zero input and zero roster navigation this month.
         _flow(mem)['post_month_status_last'] = {
@@ -597,13 +610,15 @@ def arm(mem):
     _flow(mem)['post_month_status'] = {
         'scope': scope, 'identity': identity,
         'stage': (PostMonthStage.MANIFEST if manifest_due
+                  else PostMonthStage.PROCESS if pre_scan_recalls
                   else PostMonthStage.AWAIT_MAP if scan else PostMonthStage.PROCESS),
         'statuses': statuses,
         'dirty': sorted(stale), 'names': [] if (scan or manifest_due) else list(statuses),
         # A fresh walk starts with nothing skipped; after a manifest the scan
         # clears both ledgers through _reset_for_scan.
         'skipped': [], 'walked': [],
-        'tasks': [] if scan else tasks,
+        'tasks': pre_scan_recalls if pre_scan_recalls else ([] if scan else tasks),
+        'scan_after_tasks': bool(pre_scan_recalls),
         'manifest': ({'castle': hero_castle, 'name': NAME,
                       'scope': list(scope), 'waiting': carry,
                       'then_scan': bool(scan), 'then_process': bool(tasks)}
@@ -618,6 +633,7 @@ def arm(mem):
                           'unknown_location': list(unknown),
                           'promoted': promoted,
                           'carry': carry, 'manifest': bool(manifest_due),
+                          'pre_scan_recalls': [job.get('name') for job in pre_scan_recalls],
                           'count_mismatch': count_mismatch},
          reason=('章またぎ待ちは主人公の城の在籍名簿で確認し、変更があり得る将軍だけ個別ステータスを再取得する'
                  if scan else
@@ -1864,9 +1880,10 @@ def step(screen, mem, frame, *, boss_dispatch=False):
     # field map. Stages already inside a bounded sub-transaction (task_jump,
     # locate_*, wait_repair, wait_recall) keep the field; deferring there
     # would abandon a SELECT or a recall mid-flight.
-    if (state['stage'] in {PostMonthStage.AWAIT_MAP, PostMonthStage.OPEN_MENU, PostMonthStage.TASK_MENU}
+    if (not state.get('scan_after_tasks')
+            and (state['stage'] in {PostMonthStage.AWAIT_MAP, PostMonthStage.OPEN_MENU, PostMonthStage.TASK_MENU}
             or (state['stage'] in {PostMonthStage.PROCESS, PostMonthStage.MANIFEST, PostMonthStage.LOCATE_RESET}
-                and state.get('tasks'))):
+                and state.get('tasks')))):
         if (screen.kind in STRAY_MENU_KINDS | {'card_select', 'sortie_confirm'}
                 and _plan_region(mem).get('active') is not None):
             return None
@@ -2300,6 +2317,13 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                 return [pad('b')]
             return None
         if not state['tasks']:
+            if state.pop('scan_after_tasks', None):
+                _reset_for_scan(state)
+                _stage(state, 'open_menu')
+                _log(mem, 'post_month_scan_resumed_after_recall',
+                     observed_metric={'reopen': list(state.get('dirty') or ())},
+                     reason='壊れた野営将軍の先行的な帰還タスクを終えたため、残りの月次確認を開始する')
+                return [pad('x')]
             _finish(mem, state)
             return []
         job = state['tasks'].pop(0)

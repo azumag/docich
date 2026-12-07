@@ -60,6 +60,57 @@ def test_map_yields_to_a_startable_order_until_the_month_has_a_launch():
     assert state['stage'] == 'open_menu'
 
 
+def test_broken_camp_recall_precedes_a_dirty_scan_and_keeps_the_floor(monkeypatch):
+    from docich.hanjuku.strategy import orders as _orders
+    mem = _persistent_memory('ヘパイストス', 'ゼウス',
+                             month_sorties={'scope': [1, '1-7'], 'launches': 0})
+    mem['general_statuses']['statuses']['ヘパイストス'].update(
+        location='camp', castle=None, broken=True, hp=12, max_hp=49)
+    receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
+    monkeypatch.setattr(_orders, 'next_order', lambda _mem: {'step': 'A:test'})
+
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    assert state['stage'] == 'process'
+    assert state['tasks'] == [
+        {'kind': 'recall', 'name': 'ヘパイストス', 'pre_scan': True}]
+    assert state['scan_after_tasks'] is True
+
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
+    assert state['stage'] == 'task_menu'
+    assert state['job']['name'] == 'ヘパイストス'
+    assert 'floor_yields' not in state
+
+
+def test_pre_scan_recall_completion_resumes_the_deferred_scan():
+    mem = _persistent_memory('ヘパイストス', 'ゼウス')
+    mem['general_statuses']['statuses']['ヘパイストス'].update(
+        location='camp', castle=None, broken=True, hp=12, max_hp=49)
+    receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['tasks'] = []
+
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
+    assert state['stage'] == 'open_menu'
+    assert 'scan_after_tasks' not in state
+    assert state['dirty'] == ['ゼウス']
+    assert any(r['decision'] == 'post_month_scan_resumed_after_recall'
+               for r in mem['_records'])
+
+
+def test_intact_camp_waits_for_the_scan_instead_of_pre_scan_recall():
+    mem = _persistent_memory('ヘパイストス', 'ゼウス')
+    mem['general_statuses']['statuses']['ヘパイストス'].update(
+        location='camp', castle=None, broken=False, hp=49, max_hp=49)
+    receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    assert state['stage'] == 'await_map'
+    assert state['tasks'] == []
+    assert state['scan_after_tasks'] is False
+
+
 def test_floor_yield_arms_only_the_current_dispatch_frame():
     """docich#5812: the yielded frame carries a scoped dispatch latch."""
     from docich.hanjuku.strategy.orders import (active_sortie_floor_dispatch,
