@@ -2352,6 +2352,7 @@ def _rearm_phantom_campaign_steps(mem):
     now = int(mem.get('tick') or 0)
     started = mem.get('order_start_tick') or {}
     rearmed = mem.setdefault('campaign_step_rearm', {})
+    first_seen = mem.setdefault('campaign_step_phantom_seen', {})
     for order in _orders(mem):
         if not isinstance(order, dict):
             continue
@@ -2380,10 +2381,21 @@ def _rearm_phantom_campaign_steps(mem):
                     break
         limit = 2 * march_arrival_limit(mem, order)
         if type(tick) is not int:
-            if len(started) < 40:
-                continue
-            launched_for = limit
+            if len(started) >= 40:
+                launched_for = limit
+            else:
+                # Hot-loaded pre-instrumentation state can have neither a start
+                # tick nor a launch snapshot. Do not guess that it is already
+                # old; age only the time this version has continuously observed
+                # the same launch-less row. Otherwise the sparse bookkeeping
+                # guard itself becomes a permanent phantom (#6403).
+                seen = first_seen.get(step)
+                if type(seen) is not int:
+                    first_seen[step] = now
+                    continue
+                launched_for = now - seen
         else:
+            first_seen.pop(step, None)
             launched_for = now - tick
         if launched_for < limit:
             continue
@@ -2391,6 +2403,7 @@ def _rearm_phantom_campaign_steps(mem):
         if type(last) is int and now - last < CAMPAIGN_STEP_REARM_COOLDOWN:
             continue
         rearmed[step] = now
+        first_seen.pop(step, None)
         status[step] = 'pending'
         # Match the overdue-march relaunch cleanup: the next attempt must be
         # free to pick a different general/source/cards, and the stale target

@@ -8644,6 +8644,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1788-speedrun-summon-dialogue-receipt",
             "hanjuku-chart-v1787-unrevealed-card-audit",
             "hanjuku-chart-v1787-speedrun-unrevealed-card-audit",
+            "hanjuku-chart-v1789-phantom-observed-age",
+            "hanjuku-chart-v1789-speedrun-phantom-observed-age",
             "hanjuku-chart-v1790-active-wave-zero-audit",
             "hanjuku-chart-v1790-speedrun-active-wave-zero-audit",
             "hanjuku-chart-v1706-soldier-receipt-settle",
