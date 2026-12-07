@@ -2563,8 +2563,15 @@ def boss_sole_starved(mem) -> bool:
     for castle in owned:
         names = _known_roster(mem, garrison, castle)
         if names is None:
-            return False
+            # An unread roster is not proof that the castle is singleton, but
+            # it must not veto the bounded recovery clock forever either: the
+            # BOSS_SOLE_STARVED_TICKS wait is itself the grace period in which
+            # roster probes/monthly status can replace the missing evidence.
+            # Donor/target selection still requires complete rosters below.
+            continue
         counts.append(len(set(names or ()) - busy))
+    if not counts:
+        return False
     return all(count <= 1 for count in counts) and any(count == 1 for count in counts)
 
 

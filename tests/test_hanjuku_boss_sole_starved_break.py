@@ -92,9 +92,33 @@ def test_singleton_consolidation_is_exact_step_and_chapter_capped():
     assert ORD._boss_sole_consolidation_permitted(order, mem) is False
 
 
-def test_unknown_boss_phase_roster_does_not_count_as_starvation():
+def test_unknown_boss_phase_roster_does_not_veto_measured_starvation():
+    """An unread castle neither proves nor vetoes the bounded recovery clock.
+
+    docich#6379: overdue boss marches left generals location-unknown while the
+    measured boss-only castles were all singleton. Treating every unread
+    roster as a permanent veto kept the consolidation recovery disarmed for
+    hours. The unread castle is still never used as donor/target until its
+    complete roster is read; it only must not stop the clock whose waiting
+    period gives those probes time to land.
+    """
     mem = _ch2_starved_memory()
     mem['world']['garrison'].pop('アウスパジア', None)
+    assert ORD.boss_only_phase(mem) is True
+    assert ORD.boss_sole_starved(mem) is True
+    assert ORD.note_boss_sole_starved(mem) is not None
+
+    mem['tick'] += replan.BOSS_SOLE_STARVED_TICKS
+    assert replan._mechanical_boss_plan(mem, 'rid') is True
+    order = _consolidation(mem['plan']['chart_plan'])
+    assert order is not None
+    assert order['source'] != 'アウスパジア'
+    assert order['target'] != 'アウスパジア'
+
+
+def test_all_unknown_boss_phase_rosters_do_not_count_as_starvation():
+    mem = _ch2_starved_memory()
+    mem['world']['garrison'] = {}
     assert ORD.boss_only_phase(mem) is True
     assert ORD.boss_sole_starved(mem) is False
     assert ORD.note_boss_sole_starved(mem) is None
