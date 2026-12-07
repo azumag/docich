@@ -1260,6 +1260,18 @@ def test_blocked_status_closes_a_stray_castle_menu_before_releasing():
     assert post.step(Screen([], None, '', kind='map'), mem, None) is None
 
 
+def test_stray_menu_backout_yields_to_an_active_sortie_order():
+    # docich#6386: order_start後、target pickerで sortie_attempt が立つ前の
+    # castle/list menu を月次処理がBで閉じると出撃が中断する。
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='task_menu', job={'kind': 'locate', 'name': 'ゼウス'}, steps=0)
+    _plan_region(mem)['active'] = '4-B1'
+    assert post.step(_castle_menu_with_hand(), mem, None) is None
+    assert state['stage'] == 'task_menu'
+
+
 def test_stray_menu_back_out_is_bounded():
     mem = memory()
     post.arm(mem)
@@ -1840,13 +1852,15 @@ def test_interrupted_recall_task_is_requeued_in_the_same_month():
 
 def test_dispatched_recall_task_is_not_requeued():
     # 帰還Aの送信記録がある場合は再送しない（同じ帰還の二重指示を避ける）。
+    # 証跡不足で camp_recheck が roster read を開始できない map は、
+    # 到着確認待ちが占有せず通常の所有者へ返す（docich#6391）。
     from docich.hanjuku.state.regions import flow as _flow
     mem = memory(month='2-12')
     state = _wait_recall_state(mem)
     _flow(mem)['recall_verification'] = {
         'general': 'ヴィーナス', 'input_sent': True,
         'status': 'arrival_unconfirmed', 'requested_tick': 120}
-    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert post.step(Screen([], None, '', kind='map'), mem, None) is None
     assert state['tasks'] == []
     assert not any(r['decision'] == 'post_month_recall_requeued'
                    for r in mem['_records'])
@@ -1900,6 +1914,21 @@ def test_arrival_wait_releases_an_active_sortie_menu():
     _flow(mem)['recall_verification'] = _arrival_verification()
     _plan_region(mem)['active'] = '4-B1'
     screen = Screen([], None, 'しゅつげきステータス', kind='castle_menu')
+    assert post.step(screen, mem, None) is None
+    assert state['stage'] == 'wait_recall'
+    assert state['job'] == {'kind': 'recall', 'name': 'ヴィーナス'}
+
+
+def test_arrival_wait_releases_an_unowned_menu_frame():
+    # docich#6391: once the return A has been dispatched, the wait is only
+    # bookkeeping. camp_recheck returns None when it has no active roster-read
+    # opinion on a leftover main_menu; swallowing that frame here kept the
+    # shop-phase menu frozen until no_input_fallback.
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12', _run_identity=dict(_ARRIVAL_IDENTITY), tick=200)
+    state = _wait_recall_state(mem)
+    _flow(mem)['recall_verification'] = _arrival_verification()
+    screen = Screen([], None, '', kind='main_menu')
     assert post.step(screen, mem, None) is None
     assert state['stage'] == 'wait_recall'
     assert state['job'] == {'kind': 'recall', 'name': 'ヴィーナス'}

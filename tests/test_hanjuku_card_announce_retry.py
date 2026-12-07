@@ -290,3 +290,27 @@ def test_static_unreadable_card_list_is_bounded():
     assert p.card_list_step(_card_screen((), sha=_sha(1)), mem) == [p.pad('b'), p.pad('b')]
     assert mem['battle']['card_flow'] is None
     assert any(r['decision'] == 'battle_card_list_unclassified' for r in mem['_records'])
+
+def test_uncalibrated_card_text_owned_by_card_flow_past_text_fallback(monkeypatch):
+    # docich#6394: 使用告知が未校正の text 画面を card_list_step が所有している
+    # のに、FIELD_TEXT_HOLD_MAX=4 の汎用fallbackが先にAを押していた。
+    from docich.hanjuku import orchestrator
+    from docich.hanjuku.os_layer import screen as screen_mod
+
+    mem = memory(enemy_hp=32, soldiers=(0, 0))
+    mem['battle']['card_flow'].update(stage='announce', selection_planned=True)
+    screen = cards(['ゼンマイン'])
+    monkeypatch.setattr(screen_mod, 'parse', lambda frame, phase=None: screen)
+    monkeypatch.setattr(orchestrator, 'classify', lambda frame: 'field')
+
+    class DummyFrame:
+        def digest(self):
+            return 'card-announce-text'
+
+    state = {'policy': mem}
+    for _ in range(6):
+        actions, state = orchestrator.decide(DummyFrame(), state)
+        assert actions == []
+    assert not any(r.get('decision') == 'no_input_fallback'
+                   for r in state['policy'].get('_records') or [])
+    assert state['policy']['battle'].get('card_flow') is not None
