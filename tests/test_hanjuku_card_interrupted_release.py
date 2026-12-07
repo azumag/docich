@@ -111,7 +111,8 @@ def test_monster_skill_menu_settles_the_interrupted_selected_flow():
                    for i, s in enumerate(['ふくらむ', 'シャウト', 'たまごに もどれ'])],
         egg_rows=[], menu_cursor=160)
 
-    assert menus.monster_menu_step(screen, mem) == [menus.pad('b')]
+    assert menus.monster_menu_step(screen, mem) == [
+        menus.pad('down'), {'type': 'wait', 'ms': 60}, menus.pad('down')]
 
     assert cur['card_flow'] is None
     assert cur['cards_unclassified'] == ['ゼンマイン']

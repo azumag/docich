@@ -19,6 +19,7 @@ from .flows import (battle as battle_flow, battle_menus as battle_menus_flow,
                     prompts as prompts_flow, recall as recall_flow, shop as shop_flow,
                     status_panel)
 from .judgment import battle as battle_judgment
+from .judgment.balloon import balloon_turn_boundary
 from .state.recall_phases import RecallStage
 from .strategy import campaign, card_census as card_census_booking, edition, goals, orders as strategy_orders
 from .os_layer import readers
@@ -2344,6 +2345,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         mem.pop('egg_battle_row_dead',None)
         mem.pop('enemy_general_menu', None)
         mem.pop('enemy_general_menu_pending', None)
+    if (kind not in ('monster_menu', 'monster_menu_pending', 'unknown')
+            and (kind != 'text' or screen.text)):
+        balloon_turn_boundary(mem)
     if kind != 'monster_menu':
         for key in ('monster_menu_key','monster_menu_cursor','monster_menu_hold',
                     'monster_menu_choice','monster_menu_choice_key','monster_panel'):
