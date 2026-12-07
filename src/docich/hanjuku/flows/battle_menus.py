@@ -1400,6 +1400,23 @@ def _remaining_carried_cards(mem, cur):
     return left
 
 
+def _boss_card_priority_cards(mem, cur):
+    """Usable carried cards that must precede another egg turn in a boss fight.
+
+    The boss kit is carried for the boss itself.  Once the battle reaches a
+    summon menu, re-spending the egg first can make those cards unreachable;
+    a reveal failure or the bounded open limit closes this priority instead of
+    looping the menu forever.
+    """
+    if not isinstance(cur, dict) or not _boss_battle(cur) or not _card_usable_here(cur):
+        return []
+    if cur.get('summon_card_reveal_failed') or cur.get('summon_card_row_unread'):
+        return []
+    if int(cur.get('summon_card_opens') or 0) >= SUMMON_CARD_OPEN_LIMIT:
+        return []
+    return _remaining_carried_cards(mem, cur)
+
+
 def _carried_card_left(mem, cur):
     """A card the general actually carries and has not spent yet.
 
@@ -3178,6 +3195,8 @@ def _summon_card_owned_wait(screen, mem, battle):
     action = mem.get('egg_action', 'use_egg')
     if empty_egg or (action == 'use_egg' and 'たまごをつかう' not in (screen.text or '')):
         action = 'attack'
+    if action != 'attack' and _boss_card_priority_cards(mem, battle):
+        action = 'attack'
     if action != 'attack':
         return False
     if int(battle.get('summon_card_recenter') or 0) > 0:
@@ -3572,6 +3591,16 @@ def egg_battle_step(screen: Screen, mem):
             mem['egg_action'] = 'attack'
             if isinstance(battle.get('independent'), dict):
                 battle['independent']['action'] = 'attack'
+    boss_cards_pending = _boss_card_priority_cards(mem, battle)
+    if action != 'attack' and boss_cards_pending:
+        if not battle.get('boss_card_before_egg_noted'):
+            battle['boss_card_before_egg_noted'] = True
+            _record(mem, 'battle_boss_card_before_egg', **_battle_labels(battle),
+                    observed_metric={'cards_left': list(boss_cards_pending),
+                                     'previous_action': action,
+                                     'castle': battle.get('castle')},
+                    reason='ボス戦で携行切り札が未使用のため、再度卵を使う前に切り札行を開く')
+        action = 'attack'
     if action == 'attack':
         battle = (mem.get('battle') if isinstance(mem.get('battle'), dict)
                   else mem.setdefault('egg_retreat_flow', {}))
@@ -4583,7 +4612,11 @@ def monster_menu_step(screen: Screen, mem):
         key = experience.situation_key('monster_menu', mem)
         # Special monster owner tactics must not be overridden by generic
         # retreat/experience: Balloon Finch survival and Akematsu one-shot swap.
-        action = ('retreat' if lampkin_return else
+        boss_card_return = bool(owner == 'ally' and return_index is not None
+                                and isinstance(cur, dict)
+                                and _boss_card_priority_cards(mem, cur))
+        action = ('retreat' if boss_card_return else
+                  'retreat' if lampkin_return else
                   default if special_cycle else
                   'retreat' if powerless else 'skill1' if damage_first else 'skill2' if damage_second
                   else chikyu or lampkin or experience.preferred(exp, key, default=default, kind='monster_menu'))
@@ -4591,9 +4624,13 @@ def monster_menu_step(screen: Screen, mem):
         # living summon can attack, heal or disable the opponent. Returning
         # also exposes its general. Discard saved/learned HP-only retreats;
         # retain the measured two-useless-skills and Lampkin low-HP returns.
-        if action == 'retreat' and not (powerless or lampkin_return):
+        # A boss-kit return is deliberate: the general menu is the only place
+        # where the carried cards can be opened, and egg_battle_step now puts
+        # those cards before another egg.
+        if action == 'retreat' and not (powerless or lampkin_return or boss_card_return):
             action = default
-        if not special_cycle and not damage_first and not damage_second and not chikyu and not lampkin:
+        if (not boss_card_return and not special_cycle and not damage_first
+                and not damage_second and not chikyu and not lampkin):
             action = _monster_stall_switch(mem, owner, ally, enemy, action, len(skill_lines),
                                            attackless=attackless, return_risk=return_risk)
         # Keep the existing telemetry shape. The general's exposure risk is
@@ -4618,12 +4655,15 @@ def monster_menu_step(screen: Screen, mem):
         elif action == 'retreat':
             label = 'たまごに もどれ'
             returned = (mem.get('monster_stall') or {}).get('returned')
-            why = ('両技とも攻撃性能がなく敵のHPも動かないため、無効な攻撃を繰り返さず戻す'
-                   if returned is True else
-                   f'両技で{MONSTER_STALL_RETURN_TURNS}ターン敵のHPを動かせないため、'
-                   'これ以上削られる前に戻す'
-                   if returned == 'bounded' else
-                   '両技に攻撃性能がない召喚獣のため、無効な攻撃を繰り返さず戻す')
+            if boss_card_return:
+                why = 'ボス戦で未使用の携行切り札を開くため、一度卵へ戻り切り札を先に使う'
+            else:
+                why = ('両技とも攻撃性能がなく敵のHPも動かないため、無効な攻撃を繰り返さず戻す'
+                       if returned is True else
+                       f'両技で{MONSTER_STALL_RETURN_TURNS}ターン敵のHPを動かせないため、'
+                       'これ以上削られる前に戻す'
+                       if returned == 'bounded' else
+                       '両技に攻撃性能がない召喚獣のため、無効な攻撃を繰り返さず戻す')
         elif balloon_cycle:
             label = second if action == 'skill2' else first
             if balloon['rule'] == 'final_jelly_shout':
@@ -4738,6 +4778,9 @@ def monster_menu_step(screen: Screen, mem):
                                  'general_return_blocked': protected_return,
                                  'general_return_risk': return_risk,
                                  'monster_attack_policy': policy_evidence,
+                                 'boss_card_return': boss_card_return,
+                                 'boss_cards_pending': (_boss_card_priority_cards(mem, cur)
+                                                        if boss_card_return else []),
                                  'experience_key': key},
                 reason=f'召喚獣の技メニューで「{label}」を選択: {why}')
     action = mem.get('monster_menu_choice')
