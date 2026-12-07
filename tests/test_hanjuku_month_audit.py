@@ -774,6 +774,30 @@ def test_cancel_without_any_launch_is_still_filed(runtime_dir):
     assert audit.load_incidents(runtime_dir)[0]['kind'] == 'sortie_cancelled'
 
 
+def test_stale_unverified_cancel_reconciliation_is_not_filed(runtime_dir):
+    world = {'garrison': {'S': ['G']}, 'launched_orders': {}, 'gold': 10,
+             'sorties': {'A:1:1': {'status': 'cancelled', 'general': 'ヘスティア',
+                                    'purpose': None, 'tick': 0,
+                                    'target': 'ボス'}}}
+    value = state(9, '1-1', 349, launches=0, world=world)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_sortie_record('sortie_cancelled_observed', general='ヘスティア')],
+                  now=1000)
+    assert audit.load_incidents(runtime_dir) == []
+
+
+def test_fresh_purposeful_cancel_is_still_filed(runtime_dir):
+    world = {'garrison': {'S': ['G']}, 'launched_orders': {}, 'gold': 10,
+             'sorties': {'A:1:1': {'status': 'cancelled', 'general': 'ヘスティア',
+                                    'purpose': 'attack', 'age_ticks': 20,
+                                    'target': 'ボス'}}}
+    value = state(9, '1-1', 0, launches=0, world=world)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_sortie_record('sortie_cancelled_observed', general='ヘスティア')],
+                  now=1000)
+    assert audit.load_incidents(runtime_dir)[0]['kind'] == 'sortie_cancelled'
+
+
 def test_failed_order_in_a_month_that_launched_is_not_high(runtime_dir):
     # docich#5162 (owner 2026-11-23): 同月に発射が成立している単発の失敗は
     # high で起票せず、台帳に medium として残す（0 発射の月は high のまま）。
