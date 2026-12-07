@@ -17,7 +17,7 @@ def test_ohlcv_daily_service_is_bounded_public_data_oneshot():
         "--config __DOCICH_ROOT__/config/docich.soren-live.toml"
     ) in text
     assert "UMask=0077" in text
-    assert "TimeoutStartSec=3600" in text
+    assert "TimeoutStartSec=7200" in text
     assert "NoNewPrivileges=true" in text
     assert "PrivateTmp=true" in text
     assert "Restart=" not in text
