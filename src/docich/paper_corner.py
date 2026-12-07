@@ -214,11 +214,15 @@ class PaperCornerManager:
             db_path = self.trading_dir / "paper.sqlite3"
             db_path.parent.mkdir(parents=True, exist_ok=True)
             filled_at, fill_id = float(boundary[0]), str(boundary[1])
+            key_fn = None
+            if corner_key == 'live':
+                from .trading.dashboard_live_snapshot import _live_fill_order
+                key_fn = _live_fill_order
             _ensure_cursor_table(db_path)
             conn = _sqlite3.connect(f"file:{str(db_path.resolve())}?mode=rw", uri=True)
             try:
                 conn.row_factory = _sqlite3.Row
-                _upsert_cursor_exclusive(conn, corner_key, filled_at, fill_id, self.clock())
+                _upsert_cursor_exclusive(conn, corner_key, filled_at, fill_id, self.clock(), key_fn=key_fn)
                 conn.commit()
             finally:
                 conn.close()
@@ -548,6 +552,33 @@ class PaperCornerManager:
             prepared[str(index)] = text[:MAX_SEGMENT_CHARS]
         state['fallback_segments'] = prepared
         self.save(state)
+
+    def _record_live_session_and_refresh_fallback(self, state) -> None:
+        if state.get('status') != 'active' or state.get('started_at') is None:
+            return
+        try:
+            from .trading.corner_script import MAX_SEGMENT_CHARS, SEGMENT_KEYS, build_facts, render_fallback
+            from .trading.dashboard_live_snapshot import build_live_dashboard_snapshot
+            from .trading.session_comparison import update_live_session_history
+
+            snapshot = build_live_dashboard_snapshot(self.trading_dir, now=self.clock())
+            if snapshot.get('available'):
+                update_live_session_history(
+                    self.trading_dir, state, snapshot.get('performance') or {},
+                    now=self.clock(),
+                )
+            segments = render_fallback(build_facts(self.trading_dir, now=self.clock()))
+            text = str(segments.get('live', '')).strip()
+            if not text:
+                text = str(render_fallback({}).get('live', '')).strip()
+            if text:
+                prepared = dict(state.get('fallback_segments') or {})
+                prepared[str(SEGMENT_KEYS.index('live') + 1)] = text[:MAX_SEGMENT_CHARS]
+                state['fallback_segments'] = prepared
+            state['live_fallback_started_at'] = float(state.get('started_at'))
+            self.save(state)
+        except Exception:
+            pass
 
     def _script_agents_for_dispatch(self, env: Mapping[str, str] | None = None) -> str:
         effective = os.environ if env is None else env
@@ -1158,6 +1189,7 @@ class PaperCornerManager:
             state.update(status='active', started_at=started, last_progress_at=started,
                      display_mode='paper')
             self.save(state)
+            self._record_live_session_and_refresh_fallback(state)
             try:
                 # Narration is an add-on; a fallback-generation failure must not
                 # abort the switch. An empty fallback set still ends cleanly.
@@ -1170,6 +1202,8 @@ class PaperCornerManager:
             from .corner_ownership import verify_runtime
             verify_runtime(self.store, state, PAPER_VIEW_NAME)
             write_presentation(self.presentation, 'detailed', now=self.clock())
+            if state.get('live_fallback_started_at') != state.get('started_at'):
+                self._record_live_session_and_refresh_fallback(state)
         if state.get('status') == 'active':
             # Tell the Soren radio a program view is showing (also heals a
             # flag lost to a crash mid-corner).
@@ -1195,7 +1229,10 @@ class PaperCornerManager:
                     finally:
                         _live_ledger.close()
                     if _live_fills:
-                        _last_live = max(_live_fills, key=lambda fill: (float(fill.executed_at), str(fill.fill_id)))
+                        _last_live = max(
+                            _live_fills,
+                            key=lambda fill: _live_views._fill_order(fill.fill_id, float(fill.executed_at)),
+                        )
                         state["live_interval_last_fill"] = [
                             float(_last_live.executed_at), str(_last_live.fill_id)
                         ]

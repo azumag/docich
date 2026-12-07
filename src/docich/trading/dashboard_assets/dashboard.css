@@ -8,7 +8,7 @@ html, body {
 #app {
   width: 960px; height: 540px; display: grid; grid-template-rows: 44px 78px 1fr 22px;
   --bg: #0b1220; --surface: #101a2e; --surface-alt: #0e1830; --line: #22335a;
-  --muted: var(--muted); --badge: #1d4ed8; --accent: #38bdf8;
+  --muted: #8fa6c9; --badge: #1d4ed8; --accent: #38bdf8;
   background: var(--bg);
 }
 #app[data-mode="live"] {

@@ -1042,9 +1042,14 @@ def _live_text(facts: Mapping[str, object]) -> str:
             parts.append("、".join(pieces) + "です。")
     positions = [item for item in live.get("open_positions_top") or [] if isinstance(item, Mapping)]
     if positions:
-        named = "、".join(
-            f"{item.get('symbol')}は評価額{_fmt_num(item.get('market_value_jpy'))}円、含み損益{_fmt_num(item.get('unrealized_pnl_jpy'))}円"
-            for item in positions[:2])
+        _named_parts = []
+        for item in positions[:2]:
+            _mv = _fmt_num(item.get('market_value_jpy'))
+            _up = _fmt_num(item.get('unrealized_pnl_jpy'))
+            _mv_text = f"評価額{_mv}円" if _mv is not None else "評価待ち"
+            _up_text = f"含み損益{_up}円" if _up is not None else "含み損益評価待ち"
+            _named_parts.append(f"{item.get('symbol')}は{_mv_text}、{_up_text}")
+        named = "、".join(_named_parts)
         parts.append(f"保有では{named}です。")
     elif int(live.get("open_position_count") or 0) == 0:
         parts.append("いまは保有がありません。")

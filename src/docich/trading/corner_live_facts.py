@@ -58,7 +58,7 @@ def live_facts(state_dir, *, now: float) -> dict:
         round_trip_rows = []
         position_times = {}
         try:
-            from .dashboard_live_snapshot import _live_cursor, _live_realized_sales
+            from .dashboard_live_snapshot import _live_cursor, _live_fill_order, _live_realized_sales
             from .live import views as live_views
 
             view = live_overview(ledger, now=now)
@@ -66,9 +66,12 @@ def live_facts(state_dir, *, now: float) -> dict:
             cursor = _live_cursor(Path(state_dir) / "trading")
             fills = live_views.all_fills(ledger)
             interval_selected = []
+            cursor_order = None if cursor is None else _live_fill_order(cursor[1], cursor[0])
             for fill in fills:
-                key = (float(fill.executed_at), str(fill.fill_id))
-                if cursor is not None and key <= cursor:
+                key = _live_fill_order(fill.fill_id, fill.executed_at)
+                if float(fill.executed_at) > float(now):
+                    continue
+                if cursor_order is not None and key <= cursor_order:
                     continue
                 interval_selected.append(fill)
             interval_fill_count = len(interval_selected)
@@ -76,12 +79,14 @@ def live_facts(state_dir, *, now: float) -> dict:
                 {"symbol": str(fill.symbol), "side": str(fill.side),
                  "notional_jpy": _yen(fill.quote_notional), "at": float(fill.executed_at)}
                 for fill in sorted(interval_selected,
-                                   key=lambda fill: (float(fill.executed_at), str(fill.fill_id)),
+                                   key=lambda fill: _live_fill_order(fill.fill_id, fill.executed_at),
                                    reverse=True)[:20]
             ]
             with ledger.read_cursor() as cur:
-                for position_key, symbol, opened_at, closed_at in cur.execute(
-                        "SELECT position_id, symbol, opened_at, closed_at FROM positions"):
+                for position_key, symbol, opened_at, closed_at, status in cur.execute(
+                        "SELECT position_id, symbol, opened_at, closed_at, status FROM positions"):
+                    if status != "closed":
+                        continue
                     position_times[position_key] = {
                         "symbol": str(symbol), "opened_at": float(opened_at),
                         "closed_at": None if closed_at is None else float(closed_at),
@@ -93,7 +98,7 @@ def live_facts(state_dir, *, now: float) -> dict:
                 if not times:
                     continue
                 opened_at = times.get("opened_at")
-                closed_at = times.get("closed_at") or row.get("at")
+                closed_at = times.get("closed_at")
                 if opened_at is None or closed_at is None:
                     continue
                 item = grouped_trips.setdefault(position_key, {

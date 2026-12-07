@@ -40,6 +40,7 @@ def _trade(h, *, key, side, amount, price, at, order_id):
     for before, after in (("PLANNED", "SUBMITTING"), ("SUBMITTING", "ACKED"), ("ACKED", "FILLED")):
         h.ledger.transition_intent(h.lease, intent.intent_id, expected_state=before,
                                    to_state=after, now=at)
+    return intent
 
 
 def test_live_facts_without_a_ledger_are_unavailable(ws):
@@ -50,9 +51,13 @@ def test_live_facts_report_realized_and_today_in_yen(ws):
     h = Harness(ws, symbols=("OAS/JPY",), jpy="10000")
     try:
         h.ledger.record_owner_activation(h.lease, h.ps, operator="test", note="initial", now=NOW - 86400 * 5)
-        _trade(h, key="b1", side="buy", amount="10", price="100", at=NOW - 86400 * 2, order_id="o1")
+        buy_intent = _trade(h, key="b1", side="buy", amount="10", price="100", at=NOW - 86400 * 2, order_id="o1")
         _trade(h, key="s1", side="sell", amount="5", price="120", at=NOW - 86400 * 2 + 60, order_id="o2")
         _trade(h, key="s2", side="sell", amount="5", price="90", at=NOW - 600, order_id="o3")
+        try:
+            h.ledger.close_position(h.lease, buy_intent.position_id, now=NOW - 300)
+        except Exception:
+            pass
     finally:
         h.close()
     facts = live_facts(ws.state, now=NOW)
@@ -78,6 +83,37 @@ def test_live_facts_report_realized_and_today_in_yen(ws):
     assert facts["round_trip_details"][0]["holding_seconds"] > 0
     assert facts["prior_comparison"]["status"] == "unavailable"
     assert "_id'" not in str(facts)  # no order/fill/intent/position ids
+
+
+def test_live_facts_exclude_open_round_trips_and_future_fills(ws):
+    h = Harness(ws, symbols=("OAS/JPY",), jpy="10000")
+    try:
+        h.ledger.record_owner_activation(h.lease, h.ps, operator="test", note="initial", now=NOW - 2000)
+        _trade(h, key="open-b", side="buy", amount="10", price="100", at=NOW - 1000, order_id="open-o1")
+        _trade(h, key="open-s1", side="sell", amount="5", price="120", at=NOW - 500, order_id="open-o2")
+        _trade(h, key="open-s2", side="sell", amount="5", price="130", at=NOW + 500, order_id="open-o3")
+    finally:
+        h.close()
+
+    facts = live_facts(ws.state, now=NOW)
+
+    assert facts["available"] is True
+    assert facts["round_trip_details"] == []
+    assert facts["interval_fill_count"] == 2
+    assert len(facts["interval_fills"]) == 2
+    assert all(float(row["at"]) <= NOW for row in facts["interval_fills"])
+
+
+def test_live_fallback_does_not_read_none_position_values_as_yen():
+    text = render_fallback({"live": {
+        "available": True,
+        "open_positions_top": [{"symbol": "OAS/JPY", "market_value_jpy": None,
+                                "unrealized_pnl_jpy": None}],
+    }})["live"]
+
+    assert "None円" not in text
+    assert "評価待ち" in text
+    assert "含み損益評価待ち" in text
 
 
 def test_free_strategy_facts_without_a_lab_are_unavailable(ws):

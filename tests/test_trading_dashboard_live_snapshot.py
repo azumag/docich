@@ -61,6 +61,80 @@ def _sell_position(h, ps, *, symbol="OAS/JPY", amount="5", price="120", key="exi
     return sell
 
 
+def _record_external_fill(h, *, symbol, side, amount, price, key, executed_at=None,
+                          fee_amount="0", fee_currency=None):
+    at = h.clock.seconds() if executed_at is None else float(executed_at)
+    order_id = f"external-{key}"
+    h.ledger.record_order_observation(
+        h.lease,
+        OrderObservation(
+            exchange_order_id=order_id, symbol=symbol, side=side, order_type="limit",
+            amount=amount, status="FULLY_FILLED", executed_amount=amount,
+            remaining_amount="0", price=price,
+        ),
+        now=at,
+    )
+    h.ledger.record_fill(
+        h.lease,
+        FillRecord(
+            fill_id=f"f-{key}", exchange_order_id=order_id, symbol=symbol,
+            side=side, amount=amount, price=price,
+            quote_notional=str(Decimal(amount) * Decimal(price)),
+            executed_at=at, fee_status="known", fee_amount=fee_amount,
+            fee_currency=fee_currency or symbol.split("/")[1],
+        ),
+        now=at,
+    )
+    return order_id
+
+
+def _record_partial_sell(h, ps, *, symbol="OAS/JPY", amount="6", price="120", key="partial",
+                         fill_ids=None, same_timestamp=False):
+    sell = h.ledger.create_intent(
+        h.lease,
+        IntentRequest(
+            decision_key=f"live-test:{key}", symbol=symbol, side="sell", order_type="limit",
+            amount=amount, price=price, policy_digest=ps.policy_for(symbol).digest,
+            rule_id="exit-1",
+        ),
+        now=h.clock.seconds(),
+    )
+    order_id = f"o-{key}"
+    h.ledger.record_order_observation(
+        h.lease,
+        OrderObservation(
+            exchange_order_id=order_id, intent_id=sell.intent_id, symbol=symbol,
+            side="sell", order_type="limit", amount=amount, status="FULLY_FILLED",
+            executed_amount=amount, remaining_amount="0", price=price,
+        ),
+        now=h.clock.seconds(),
+    )
+    fill_keys = []
+    parts = (("2", "first"), ("4", "second"))
+    ids = fill_ids or tuple(f"f-{key}-{suffix}" for _, suffix in parts)
+    for index, ((part_amount, suffix), fill_id) in enumerate(zip(parts, ids)):
+        if index and not same_timestamp:
+            h.clock.advance(1)
+        at = h.clock.seconds()
+        h.ledger.record_fill(
+            h.lease,
+            FillRecord(
+                fill_id=fill_id, exchange_order_id=order_id, symbol=symbol,
+                side="sell", amount=part_amount, price=price,
+                quote_notional=str(Decimal(part_amount) * Decimal(price)),
+                executed_at=at, fee_status="known", fee_amount="0",
+                fee_currency=symbol.split("/")[1],
+            ),
+            now=at,
+        )
+        fill_keys.append((at, fill_id))
+    h.clock.advance(1)
+    for expected, to_state in (("PLANNED", "SUBMITTING"), ("SUBMITTING", "ACKED"), ("ACKED", "FILLED")):
+        h.ledger.transition_intent(h.lease, sell.intent_id, expected_state=expected,
+                                   to_state=to_state, now=h.clock.seconds())
+    return sell, fill_keys
+
+
 @pytest.fixture
 def live_harness(ws):
     h = Harness(ws)
@@ -119,6 +193,108 @@ def test_live_snapshot_uses_only_live_values_and_hides_identifiers(ws, live_harn
     assert "api_key" not in serialized.lower()
 
 
+def test_live_cash_uses_jpy_fill_cashflows_without_base_fee_double_count(ws):
+    h = Harness(ws)
+    try:
+        fill_position(h, h.ps, amount="10", price="100", key="basefee-buy",
+                      fee_amount="1", fee_currency="OAS")
+        _record_external_fill(h, symbol="OAS/ETH", side="buy", amount="2", price="5",
+                              key="nonjpy-buy", fee_amount="0", fee_currency="ETH")
+        moment = h.clock.seconds()
+    finally:
+        h.close()
+    _write_cache(ws)
+
+    snap = build_live_dashboard_snapshot(ws.paper, now=moment)
+
+    assert snap["available"] is True
+    assert snap["performance"]["cash_jpy"] == "9000"
+    assert snap["performance"]["positions_value_jpy"] == "1170"
+    assert snap["performance"]["equity_jpy"] == "10170"
+    assert snap["performance"]["unrealized_pnl_jpy"] == "170"
+    assert snap["performance"]["cumulative_pnl_jpy"] == "170"
+
+
+def test_live_interval_partial_fills_are_accounted_per_fill(ws):
+    h = Harness(ws)
+    try:
+        fill_position(h, h.ps, amount="10", price="100", key="partial-buy")
+        h.clock.advance(60)
+        _, fill_keys = _record_partial_sell(h, h.ps, key="partial-sell")
+        moment = h.clock.seconds()
+    finally:
+        h.close()
+    _write_cache(ws)
+
+    first_at, first_fill_id = fill_keys[0]
+    db = ws.paper / "paper.sqlite3"
+    _ensure_cursor_table(db)
+    conn = sqlite3.connect(db)
+    try:
+        _upsert_cursor_exclusive(conn, "live", first_at, first_fill_id, moment)
+        conn.commit()
+    finally:
+        conn.close()
+
+    snap = build_live_dashboard_snapshot(ws.paper, now=moment)
+
+    assert snap["performance"]["realized_total_jpy"] == "120"
+    assert snap["performance"]["interval_realized_pnl_jpy"] == "80"
+    sell_rows = [row for row in snap["fills"] if row["side"] == "sell"]
+    assert [row["realized_pnl_jpy"] for row in sell_rows] == ["80", "40"]
+
+
+def test_live_interval_uses_numeric_trade_id_order_for_same_second_fills(ws):
+    h = Harness(ws)
+    symbol = "OAS/JPY"
+    try:
+        fill_position(h, h.ps, amount="10", price="100", key="tie-buy")
+        h.clock.advance(60)
+        _, fill_keys = _record_partial_sell(
+            h, h.ps, key="tie-sell", fill_ids=(f"{symbol}:999", f"{symbol}:1000"),
+            same_timestamp=True,
+        )
+        moment = h.clock.seconds()
+    finally:
+        h.close()
+    _write_cache(ws)
+
+    first_at, first_fill_id = fill_keys[0]
+    db = ws.paper / "paper.sqlite3"
+    _ensure_cursor_table(db)
+    conn = sqlite3.connect(db)
+    try:
+        _upsert_cursor_exclusive(conn, "live", first_at, first_fill_id, moment)
+        conn.commit()
+    finally:
+        conn.close()
+
+    snap = build_live_dashboard_snapshot(ws.paper, now=moment)
+
+    assert first_fill_id.endswith(":999")
+    assert snap["performance"]["interval_realized_pnl_jpy"] == "80"
+    sell_rows = [row for row in snap["fills"] if row["side"] == "sell"]
+    assert [row["realized_pnl_jpy"] for row in sell_rows] == ["80", "40"]
+
+
+def test_live_interval_unaccounted_sell_marks_result_incomplete(ws):
+    h = Harness(ws)
+    try:
+        _record_external_fill(h, symbol="OAS/JPY", side="sell", amount="1", price="100",
+                              key="stray-sell", fee_amount="0", fee_currency="JPY")
+        moment = h.clock.seconds()
+    finally:
+        h.close()
+
+    snap = build_live_dashboard_snapshot(ws.paper, now=moment)
+
+    assert snap["available"] is True
+    assert snap["performance"]["realized_total_jpy"] is None
+    assert snap["performance"]["interval_realized_pnl_jpy"] is None
+    assert snap["performance"]["complete"] is False
+    assert snap["performance"]["ledger_reason_code"] == "trade_pnl_incomplete"
+
+
 def test_live_snapshot_marks_unpriced_positions_incomplete(ws, live_harness):
     snap = build_live_dashboard_snapshot(ws.paper, now=1_700_000_060.0)
     assert snap["available"] is True
@@ -172,6 +348,8 @@ def test_live_dashboard_assets_expose_mode_theme_and_labels():
     assert 'id="mode-badge"' in html
     assert 'id="fills-mode-tag"' in html
     assert '#app[data-mode="live"]' in css
+    assert '--muted: #8fa6c9;' in css
+    assert '--muted: var(--muted);' not in css
     for color in ("#1a0d12", "#26131b", "#5c2434", "#dc2626", "#f59e0b"):
         assert color in css
     assert "暗号通貨コーナー実取引結果" in js
