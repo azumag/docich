@@ -2226,6 +2226,7 @@ BLIND_A_REVIEWED_DECISIONS = frozenset({
     'battle_survival_select', 'battle_egg_break_bait', 'battle_menu_plain_command',
     'monster_menu_choice', 'starter_navigation', 'prompt',
     'event_text_advance', 'month_text_advance', 'summon_dialogue_paced',
+    'summon_dialogue_advanced',
     'chapter_end_save_accept', 'victory_menu_advance', 'egg_choice_select',
     'battle_okunote_select', 'battle_hero_retreat_select', 'unknown_hold_advance',
     'season_king_battle_text',

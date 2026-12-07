@@ -8638,6 +8638,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1785-speedrun-precached-broken-recall",
             "hanjuku-chart-v1786-phantom-campaign-rearm",
             "hanjuku-chart-v1786-speedrun-phantom-campaign-rearm",
+            "hanjuku-chart-v1788-summon-dialogue-receipt",
+            "hanjuku-chart-v1788-speedrun-summon-dialogue-receipt",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

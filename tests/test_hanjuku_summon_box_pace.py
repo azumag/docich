@@ -83,6 +83,7 @@ def test_a_summon_dialogue_page_is_acknowledged_only_once_it_stays():
     st, decisions, buttons = run(state(), PAN, KYUU, KYUU, ATTACK, ATTACK, *[KYUU] * 5)
     assert buttons[1:] == [[], [], [], [], [], [], [], ['a'], []]
     assert decisions.count('summon_dialogue_paced') == 1
+    assert decisions.count('summon_dialogue_advanced') == 1
 
 
 def test_a_boss_entry_seed_dialogue_uses_the_paced_a():
@@ -93,6 +94,7 @@ def test_a_boss_entry_seed_dialogue_uses_the_paced_a():
     st, decisions, buttons = run(st, KYUU, KYUU, KYUU, KYUU)
     assert buttons == [[], [], [], ['a']]
     assert decisions.count('summon_dialogue_paced') == 1
+    assert decisions.count('summon_dialogue_advanced') == 1
     assert st['policy']['battle']['panel'] == 'boss_entry_seed'
     assert st['policy']['battle']['summon_scene'] is True
 
@@ -136,6 +138,7 @@ def test_field_phase_summon_dialogue_is_owned_and_paced():
     assert menus.summon_dialogue_pace(
         screen, mem, 'field', 'text', [], 'digest') == [menus.pad('a')]
     assert any(r['decision'] == 'summon_dialogue_paced' for r in mem['_records'])
+    assert any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
 
 
 def test_field_phase_summon_dialogue_does_not_override_another_owner():
