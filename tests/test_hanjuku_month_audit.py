@@ -1353,6 +1353,35 @@ def test_boss_entry_with_confirmed_carried_card_and_no_use_is_recorded(runtime_d
     assert event['cards_remaining'] == ['クースカン']
 
 
+def test_boss_entry_ignores_a_resource_use_from_another_step(runtime_dir):
+    # docich#6381/#6370: boss_window中の ``monster_menu_choice`` は別stepの
+    # 戦闘でも記録される。明示stepが違う決定で卵使用済みにしない。
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    foreign_use = {'decision': 'monster_menu_choice', 'chart_step': 'A:1:other',
+                   'at': 1030.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), foreign_use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['resources'] == ['egg']
+
+
+def test_boss_entry_accepts_a_resource_use_from_the_same_step(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    use = {'decision': 'monster_menu_choice', 'chart_step': 'A:1:boss',
+           'at': 1030.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), use], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
 def test_boss_entry_confirmed_card_use_closes_the_card_window(runtime_dir):
     value = _confirmed_card_boss_state(state(5, '3-4', 10))
     use = {'decision': 'battle_card', 'at': 1030.0, 'observed_metric': {'card': 'クースカン'}}

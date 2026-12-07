@@ -2011,6 +2011,18 @@ def _boss_entry_event(entry, now):
     }
 
 
+def _boss_entry_decision_matches(entry, record):
+    """A resource-use decision may close a boss-entry window only when its
+    explicit actor/step evidence does not belong to a different battle."""
+    step = record.get('chart_step')
+    if isinstance(step, str) and step and entry.get('step') and step != entry.get('step'):
+        return False
+    general = record.get('general')
+    if isinstance(general, str) and general and entry.get('general') and general != entry.get('general'):
+        return False
+    return True
+
+
 def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
     """Boss entry by a general with eggs that never produced a summon decision.
 
@@ -2076,13 +2088,15 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
                           'resources': resources, 'used_resources': [],
                           'confirmed_cards': cards,
                           'egg_uses': uses, 'egg_source': source}
-        elif active is not None and decision in BOSS_ENTRY_EGG_USE_DECISIONS:
+        elif (active is not None and decision in BOSS_ENTRY_EGG_USE_DECISIONS
+                and _boss_entry_decision_matches(active, record)):
             used = active.setdefault('used_resources', [])
             if 'egg' in (active.get('resources') or []) and 'egg' not in used:
                 used.append('egg')
             if all(name in used for name in (active.get('resources') or [])):
                 active = None
-        elif active is not None and decision in {'battle_card', 'battle_card_selected', 'battle_card_effect_confirmed'}:
+        elif (active is not None and decision in {'battle_card', 'battle_card_selected', 'battle_card_effect_confirmed'}
+                and _boss_entry_decision_matches(active, record)):
             used = active.setdefault('used_resources', [])
             if 'card' in (active.get('resources') or []) and 'card' not in used:
                 used.append('card')
