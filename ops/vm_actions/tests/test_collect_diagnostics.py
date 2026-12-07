@@ -1781,6 +1781,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
 
     module = load_collector()
     versions = (BOT_VERSION, "hanjuku-chart-v1785-speedrun-precached-broken-recall",
+                "hanjuku-chart-v1786-speedrun-phantom-campaign-rearm",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
                 "hanjuku-chart-v130-summer-cursor-evidence",
