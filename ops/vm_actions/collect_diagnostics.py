@@ -8648,6 +8648,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1789-speedrun-phantom-observed-age",
             "hanjuku-chart-v1790-active-wave-zero-audit",
             "hanjuku-chart-v1790-speedrun-active-wave-zero-audit",
+            "hanjuku-chart-v1791-stale-sortie-cancel-audit",
+            "hanjuku-chart-v1791-speedrun-stale-sortie-cancel-audit",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

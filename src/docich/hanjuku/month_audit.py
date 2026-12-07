@@ -2372,6 +2372,24 @@ def _track_blind_a(runtime, state, after, actions, now, records=None, on_sealed=
             table.pop(stale, None)
 
 
+def _stale_sortie_cancel_reconciliation(after, event):
+    """An aged unverified launch being settled is bookkeeping, not a fresh cancel."""
+    if not isinstance(event, dict) or event.get('kind') != 'sortie_cancelled':
+        return False
+    step = event.get('step')
+    if not isinstance(step, str) or not step:
+        return False
+    world = ((after.get('policy') or {}).get('world') or {})
+    sorties = world.get('sorties') if isinstance(world.get('sorties'), dict) else {}
+    sortie = sorties.get(step) if isinstance(sorties.get(step), dict) else None
+    if not isinstance(sortie, dict):
+        return False
+    age = sortie.get('age_ticks')
+    return (sortie.get('status') == 'cancelled'
+            and not sortie.get('purpose')
+            and type(age) is int and age >= 100)
+
+
 def _track_sortie(runtime, state, after, records, now, on_sealed=None):
     events = [event for event in (_sortie_event(record) for record in records or ()) if event]
     if not events:
@@ -2390,6 +2408,12 @@ def _track_sortie(runtime, state, after, records, now, on_sealed=None):
                 event[key] = _bounded_text(order.get(key), 48)
     chapter = (after.get('policy') or {}).get('chapter')
     if event['kind'] == 'sortie_cancelled':
+        # docich#6367: a cancelled row with no purpose and hundreds of aged
+        # observations is the settlement of an older unverified launch. The
+        # new order often never reached the input step, so filing it as a fresh
+        # cancellation hides the real phantom-sortie bookkeeping problem.
+        if _stale_sortie_cancel_reconciliation(after, event):
+            return
         # docich#5136 (owner 2026-11-23): a cancellation the bot retries is not a
         # stalled month. Once the month has confirmed launches, the cancelled
         # attempt was transient; filing it as a high-confidence bug buries the
