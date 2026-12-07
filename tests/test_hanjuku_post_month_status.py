@@ -1260,6 +1260,18 @@ def test_blocked_status_closes_a_stray_castle_menu_before_releasing():
     assert post.step(Screen([], None, '', kind='map'), mem, None) is None
 
 
+def test_stray_menu_backout_yields_to_an_active_sortie_order():
+    # docich#6386: order_start後、target pickerで sortie_attempt が立つ前の
+    # castle/list menu を月次処理がBで閉じると出撃が中断する。
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='task_menu', job={'kind': 'locate', 'name': 'ゼウス'}, steps=0)
+    _plan_region(mem)['active'] = '4-B1'
+    assert post.step(_castle_menu_with_hand(), mem, None) is None
+    assert state['stage'] == 'task_menu'
+
+
 def test_stray_menu_back_out_is_bounded():
     mem = memory()
     post.arm(mem)

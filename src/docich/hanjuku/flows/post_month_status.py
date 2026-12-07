@@ -1937,6 +1937,11 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             return recovery
     if state['stage'] in {PostMonthStage.AWAIT_MAP, PostMonthStage.OPEN_MENU, PostMonthStage.TASK_MENU}:
         if screen.kind in STRAY_MENU_KINDS and not house.roster(screen):
+            if _plan_region(mem).get('active'):
+                # docich#6386: an order_start may still be inside the castle/list
+                # before ``sortie_attempt`` is armed on the target picker. Those
+                # menus belong to deploy_step; backing out here cancels the sortie.
+                return None
             backouts = state.get('stray_backouts')
             backouts = backouts if type(backouts) is int and backouts >= 0 else 0
             if backouts < STRAY_MENU_BACKOUTS:
