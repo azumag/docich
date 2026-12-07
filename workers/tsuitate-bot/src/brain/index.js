@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v19";
+export const BRAIN_VERSION = "tsuitate-brain-v20";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -26,14 +26,15 @@ const CLOSE_RESPONSE_PRIORITY = 2;
 // at 18; the final single attempt still uses the response pool. Ordering only:
 // this threshold never claims any move is legal.
 const ESCAPE_EXPOSURE_LIMIT = 48;
-// Weighted single-checker hypotheses are only ordering evidence. Fresh capture
-// evidence is strong but not proof that the piece is the checker; adjacent
-// hypotheses dominate because short-range pieces caused most observed checks.
-const CHECK_HYPOTHESIS_RESPONSE_WEIGHT = 2;
+// Weighted single-checker hypotheses are only ordering evidence. Fresh adjacent
+// capture evidence is strong but not proof that the piece is the checker. Distant
+// hypotheses carry no weight in v20: their large multiplicity was ordering noise,
+// while fresh evidence still has its own response tier outside this coverage score.
+const CHECK_HYPOTHESIS_RESPONSE_WEIGHT = 3;
 const CHECK_HYPOTHESIS_RESPONSE_THRESHOLD = 0.3;
 const CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET = 4;
 const FRESH_EVIDENCE_HYPOTHESIS_WEIGHT = 50;
-const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0.001;
+const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
 const SQUARE = /^[1-9][a-i]$/;
 const USI_MOVE = /^(?:[1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i])$/;
