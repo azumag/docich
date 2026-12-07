@@ -5,7 +5,18 @@ set -euo pipefail
 # Do not touch the game process, RetroArch, PulseAudio, OBS/ffmpeg or shared stream units.
 [[ $# -eq 0 ]] || { echo "no arguments accepted" >&2; exit 2; }
 
-docich_root="${DOCICH_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+if [[ -n "${DOCICH_ROOT:-}" ]]; then
+  docich_root="$DOCICH_ROOT"
+elif [[ -n "${BASH_SOURCE[0]:-}" ]]; then
+  docich_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+elif [[ -f "$PWD/src/docich/bgm_owner.py" ]]; then
+  docich_root="$PWD"
+elif [[ -f "/home/ubuntu/docich/src/docich/bgm_owner.py" ]]; then
+  docich_root="/home/ubuntu/docich"
+else
+  echo "cannot resolve the docich checkout for BGM owner detection" >&2
+  exit 2
+fi
 if ! unit="$(PYTHONPATH="$docich_root/src${PYTHONPATH:+:$PYTHONPATH}" python3 -m docich.bgm_owner --env-file "${SOREN_ENV_FILE:-/home/ubuntu/soren/.env}" 2>/dev/null)"; then
   echo "cannot resolve DOCICH_BGM_OWNER; refusing to restart an ambiguous BGM unit" >&2
   exit 2

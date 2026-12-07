@@ -46,6 +46,7 @@ class RestartSorenBgmTest(unittest.TestCase):
         ffplay_rc=0,
         cmdlines=None,
         appear_after=2,
+        stdin_mode=False,
     ):
         """Run the helper against isolated stubs.
 
@@ -145,6 +146,11 @@ printf '%s\\n' $pids
             counter_dir.mkdir()
             sudo_log = d / "sudo.log"
             pgrep_log = d / "pgrep.log"
+            checkout = d / "checkout"
+            package = checkout / "src" / "docich"
+            package.mkdir(parents=True)
+            (package / "__init__.py").write_text("", encoding="utf-8")
+            (package / "bgm_owner.py").write_text('print("soren-bgm.service")\n', encoding="utf-8")
             env = {
                 **os.environ,
                 "PATH": f"{bindir}:/usr/bin:/bin",
@@ -162,12 +168,29 @@ printf '%s\\n' $pids
                 "FAKE_FFPLAY_RC": str(ffplay_rc),
                 "FAKE_APPEAR_AFTER": str(appear_after),
             }
+            if stdin_mode:
+                command = ["bash", "--noprofile", "--norc", "-euo", "pipefail", "-s"]
+                script_input = SCRIPT.read_text(encoding="utf-8")
+            else:
+                command = ["bash", str(SCRIPT)]
+                script_input = None
             result = subprocess.run(
-                ["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=8
+                command,
+                env=env,
+                input=script_input,
+                capture_output=True,
+                text=True,
+                timeout=8,
+                cwd=str(checkout) if stdin_mode else None,
             )
             result.sudo_log = sudo_log.read_text(encoding="utf-8") if sudo_log.exists() else ""
             result.pgrep_log = pgrep_log.read_text(encoding="utf-8") if pgrep_log.exists() else ""
             return result
+
+    def test_stdin_gateway_execution_resolves_checkout_from_cwd(self):
+        result = self._run(stdin_mode=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.sudo_log, "restart\n")
 
     def test_success_restarts_only_fixed_service(self):
         result = self._run()
