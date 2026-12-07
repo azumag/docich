@@ -3137,6 +3137,11 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         if escape is not None:
             actions = escape
     if (not actions and streak>hold_max and not trade_guard_hold and not bijin_guard_hold
+            # docich#6394: an uncalibrated card announce/list is already owned
+            # by card_list_step and has its own bounded exit. The generic text
+            # fallback fires much sooner and presses A through the evidence
+            # collection before that owner can finish.
+            and not card_list
             and not (kind == 'gift_request' and mem.get('bijin_gift_hold') is True)
             and not (kind == 'gift_request' and bool(mem.get('gift_selection_pending')))
             and not (kind == 'shop_list' and _shop_list_plan_pending(mem))
