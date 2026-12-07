@@ -124,3 +124,22 @@ def test_an_egg_monster_entrance_starts_the_paced_scene():
     st, _, buttons = run(state('リーキ', 'ヴィーナス'), ENTRANCE, KYUU, *[ENTRANCE] * 4)
     assert buttons == [[], [], [], [], [], ['a']]
     assert st['policy']['battle']['summon_scene'] is True
+
+def test_field_phase_summon_dialogue_is_owned_and_paced():
+    # docich#6361: the live classifier can keep a summon battle's text in the
+    # field phase. It is still the same auto-advancing dialogue, so the generic
+    # field/text no-input fallback must not reach it first.
+    screen = Screen([], None, 'あけまつ が あらわれた!', kind='text')
+    mem = {'battle': {'summon_scene': True}, '_records': []}
+    for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
+        assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', [], 'digest') == []
+    assert menus.summon_dialogue_pace(
+        screen, mem, 'field', 'text', [], 'digest') == [menus.pad('a')]
+    assert any(r['decision'] == 'summon_dialogue_paced' for r in mem['_records'])
+
+
+def test_field_phase_summon_dialogue_does_not_override_another_owner():
+    screen = Screen([], None, 'あけまつ が あらわれた!', kind='text')
+    mem = {'battle': {'summon_scene': True}, '_records': []}
+    other = [menus.pad('b')]
+    assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', other, 'digest') is other
