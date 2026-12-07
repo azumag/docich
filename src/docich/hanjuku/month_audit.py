@@ -1782,11 +1782,28 @@ def _battle_reveal_failed_cards(rows, event):
     step = event.get('step')
     if not isinstance(step, str) or not step:
         return []
+    event_at = event.get('at') if type(event.get('at')) in (int, float) else None
+    boundary = None
+    if event_at is not None:
+        for row in rows or ():
+            if not isinstance(row, dict) or row.get('chart_step') != step:
+                continue
+            at = row.get('at')
+            if type(at) not in (int, float) or at >= event_at:
+                continue
+            if row.get('decision') in ('battle_start', 'battle_result'):
+                boundary = at if boundary is None else max(boundary, at)
     cards = []
     for row in rows or ():
         if not isinstance(row, dict) or row.get('decision') != 'battle_summon_card_reveal_failed':
             continue
         if row.get('chart_step') != step:
+            continue
+        at = row.get('at')
+        if boundary is not None and (type(at) not in (int, float) or at < boundary):
+            # The same march can contain more than one fight. A reveal failure
+            # before the previous result/start is evidence for that older fight,
+            # not for the loss currently being audited.
             continue
         metric = row.get('observed_metric')
         metric = metric if isinstance(metric, dict) else {}
