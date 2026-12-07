@@ -2642,10 +2642,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                     # camp_recheck still returns []/actions for the roster
                     # read it actively owns, so releasing only its no-opinion
                     # frames does not weaken the arrival verification.
-                    if screen.kind in {'castle_menu', 'general_list', 'card_select',
-                                       'sortie_confirm', 'map_target'}:
-                        return None
-                    return []
+                    return None
                 state.pop('recall_arrival_since', None)
                 _log(mem, 'post_month_recall_arrival_unconfirmed', general=name,
                      observed_metric={'waited_ticks': tick - since if type(tick) is int else None,

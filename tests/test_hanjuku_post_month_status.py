@@ -1905,6 +1905,21 @@ def test_arrival_wait_releases_an_active_sortie_menu():
     assert state['job'] == {'kind': 'recall', 'name': 'ヴィーナス'}
 
 
+def test_arrival_wait_releases_an_unowned_menu_frame():
+    # docich#6391: once the return A has been dispatched, the wait is only
+    # bookkeeping. camp_recheck returns None when it has no active roster-read
+    # opinion on a leftover main_menu; swallowing that frame here kept the
+    # shop-phase menu frozen until no_input_fallback.
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12', _run_identity=dict(_ARRIVAL_IDENTITY), tick=200)
+    state = _wait_recall_state(mem)
+    _flow(mem)['recall_verification'] = _arrival_verification()
+    screen = Screen([], None, '', kind='main_menu')
+    assert post.step(screen, mem, None) is None
+    assert state['stage'] == 'wait_recall'
+    assert state['job'] == {'kind': 'recall', 'name': 'ヴィーナス'}
+
+
 def test_arrival_wait_expires_into_a_named_unconfirmed_result():
     from docich.hanjuku.state.regions import flow as _flow
     mem = memory(month='2-12', _run_identity=dict(_ARRIVAL_IDENTITY))
