@@ -2,11 +2,16 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import sqlite3
 import sys
+from types import SimpleNamespace
+
+import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich.trading.free_strategy.cli import build_parser, main, run_args  # noqa: E402
+from docich.trading.free_strategy.contract import StrategyError  # noqa: E402
 
 IMAGE = "sha256:" + "a" * 64
 SOURCE = "def decide(context):\n    return {'schema_version': 1, 'target_positions': [], 'state': {}, 'reason': 'wait'}\n"
@@ -52,6 +57,65 @@ def test_register_status_evaluate_pause_and_resume_are_paper_only(tmp_path):
 
     resumed = run_args(_args(trading_dir, "resume", identity), now_fn=lambda: 1_102.0)
     assert resumed == {"mode": "PAPER", "status": "paper_validating", "experiment": identity}
+
+
+def test_register_without_symbols_discovers_active_jpy_spot_universe(tmp_path):
+    trading_dir = tmp_path / "trading"
+    source = tmp_path / "candidate.py"
+    source.write_text(SOURCE, encoding="utf-8")
+
+    def market(*, quote="JPY", active=True, spot=True, enabled=True):
+        return SimpleNamespace(quote=quote, active=active, spot=spot, market_order_enabled=enabled)
+
+    class Gateway:
+        def discover_markets(self):
+            return {
+                "ETH/JPY": market(),
+                "BTC/JPY": market(),
+                "BTC/USDT": market(quote="USDT"),
+                "INACTIVE/JPY": market(active=False),
+                "PERP/JPY": market(spot=False),
+                "NO_MARKET_ORDER/JPY": market(enabled=False),
+            }
+
+    registered = run_args(_args(
+        trading_dir,
+        "register",
+        "--source", str(source),
+        "--image", IMAGE,
+        "--name", "dynamic-symbols",
+        "--family", "cli-contract",
+        "--thesis", "exchange-wide PAPER candidate universe",
+        "--days", "1",
+    ), now_fn=lambda: 1_000.0, gateway_factory=Gateway)
+
+    with sqlite3.connect(trading_dir / "free-strategies" / "lab.sqlite3") as db:
+        payload = json.loads(db.execute(
+            "SELECT payload FROM artifacts WHERE digest=?", (registered["artifact"],)
+        ).fetchone()[0])
+    assert payload["symbols"] == ["BTC/JPY", "ETH/JPY"]
+
+
+def test_register_with_empty_symbols_is_invalid_not_dynamic(tmp_path):
+    trading_dir = tmp_path / "trading"
+    source = tmp_path / "candidate.py"
+    source.write_text(SOURCE, encoding="utf-8")
+
+    def forbidden_gateway_factory():
+        raise AssertionError("empty explicit symbols must not trigger discovery")
+
+    with pytest.raises(StrategyError, match="invalid_symbols"):
+        run_args(_args(
+            trading_dir,
+            "register",
+            "--source", str(source),
+            "--image", IMAGE,
+            "--name", "empty-symbols",
+            "--family", "cli-contract",
+            "--thesis", "empty explicit symbols",
+            "--symbols", "",
+            "--days", "1",
+        ), now_fn=lambda: 1_000.0, gateway_factory=forbidden_gateway_factory)
 
 
 def test_cycle_delegates_to_isolated_paper_service(tmp_path):

@@ -28,6 +28,24 @@ def _symbols(raw: str) -> list[str]:
     return values
 
 
+def _discovered_symbols(gateway) -> list[str]:
+    """Use the current exchange-wide JPY spot universe when no fixed list is given."""
+    try:
+        markets = gateway.discover_markets()
+        values = sorted(
+            symbol for symbol, market in markets.items()
+            if getattr(market, "quote", None) == "JPY"
+            and getattr(market, "active", False) is True
+            and getattr(market, "spot", False) is True
+            and getattr(market, "market_order_enabled", False) is True
+        )
+    except Exception as exc:
+        raise StrategyError("symbols_unavailable") from exc
+    if not values:
+        raise StrategyError("symbols_unavailable")
+    return values
+
+
 def _object(raw: str) -> dict:
     value = decode(raw.encode("utf-8"), limit=16 * 1024)
     if not isinstance(value, dict):
@@ -49,7 +67,7 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
     register.add_argument("--name", required=True)
     register.add_argument("--family", required=True)
     register.add_argument("--thesis", required=True)
-    register.add_argument("--symbols", required=True, metavar="CSV")
+    register.add_argument("--symbols", metavar="CSV")
     register.add_argument("--parameters-json", default="{}", metavar="JSON")
     register.add_argument("--initial-state-json", default="{}", metavar="JSON")
     register.add_argument("--capital", default="10000")
@@ -105,13 +123,14 @@ def run_args(
     store = LabStore(lab_path)
     try:
         if action == "register":
+            symbols = _symbols(args.symbols) if args.symbols is not None else _discovered_symbols(gateway_factory())
             artifact = Artifact.create(
                 source=read_source(Path(args.source).expanduser()),
                 image=args.image,
                 name=args.name,
                 family=args.family,
                 thesis=args.thesis,
-                symbols=_symbols(args.symbols),
+                symbols=symbols,
                 parameters=_object(args.parameters_json),
                 initial_state=_object(args.initial_state_json),
             )

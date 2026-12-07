@@ -145,6 +145,10 @@ class BitbankPublicGateway:
                     setattr(exchange, attr, value)
         return exchange
 
+    def refresh_markets(self):
+        """Refresh cached exchange metadata on the calling thread's instance."""
+        return self._exchange_for_thread().load_markets(True)
+
     def discover_markets(self) -> dict[str, MarketInfo]:
         raw_markets = self._exchange_for_thread().load_markets()
         if not isinstance(raw_markets, Mapping):
