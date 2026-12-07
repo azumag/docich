@@ -79,6 +79,26 @@ def test_a_phantom_campaign_sortie_reopens_after_the_route_margin():
     assert decisions(mem, 'campaign_step_rearmed')
 
 
+def test_a_rearmed_campaign_step_drops_spent_launch_bookkeeping():
+    mem = campaign_memory()
+    step = 'A:x:M2'
+    mem['rare_card_kit'] = {step: {'クースカン': 1}}
+    mem['strong_card_kit'] = {step: {'ミックミー': 1}}
+    mem['dropper_card_kit'] = {step: {'ノリウツール': 1}}
+    mem['sortie_actor_miss'] = {step: 1}
+    mem['general_override'] = {step: 'ラビオリ'}
+    mem['source_override'] = {step: 'アルマムーン'}
+    mem['card_override'] = {step: ['クースカン']}
+    mem['order_context'] = {step: {'actual_general': 'ラビオリ'}}
+    mem['sortie_general'] = {step: 'ラビオリ'}
+    mem['launched'] = {'バスカビル': {'general': 'ラビオリ', 'step': step}}
+    O._rearm_phantom_campaign_steps(mem)
+    for key in ('rare_card_kit', 'strong_card_kit', 'dropper_card_kit', 'sortie_actor_miss',
+                'general_override', 'source_override', 'card_override', 'order_context', 'sortie_general'):
+        assert step not in (mem.get(key) or {})
+    assert not O._world(mem).get('launched')
+
+
 def test_a_fresh_or_recorded_campaign_sortie_is_left_alone():
     fresh = campaign_memory(started=19999)
     O._rearm_phantom_campaign_steps(fresh)

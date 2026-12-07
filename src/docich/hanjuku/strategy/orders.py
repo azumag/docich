@@ -2392,7 +2392,20 @@ def _rearm_phantom_campaign_steps(mem):
             continue
         rearmed[step] = now
         status[step] = 'pending'
+        # Match the overdue-march relaunch cleanup: the next attempt must be
+        # free to pick a different general/source/cards, and the stale target
+        # reservation must not keep the castle occupied behind the scenes.
+        for key in ('rare_card_kit', 'strong_card_kit', 'dropper_card_kit', 'sortie_actor_miss'):
+            (mem.get(key) or {}).pop(step, None)
+        for key in ('general_override', 'source_override', 'card_override'):
+            (_plan_region(mem).get(key) or {}).pop(step, None)
+        _plan_region(mem).setdefault('order_context', {}).pop(step, None)
+        _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
         (_world(mem).get('launched_orders') or {}).pop(step, None)
+        for target_name, entry in list((_world(mem).get('launched') or {}).items()):
+            if isinstance(entry, dict) and entry.get('step') == step:
+                _world(mem)['launched'].pop(target_name, None)
+        clear_sortie_launch_priority(mem, step)
         _record(mem, 'campaign_step_rearmed', chart_step=step, general=order.get('general'),
                 observed_metric={'target': target, 'source': order.get('source'),
                                  'launched_for': launched_for, 'limit': limit,
