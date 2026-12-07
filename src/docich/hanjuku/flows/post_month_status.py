@@ -1886,7 +1886,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         if (screen.kind in STRAY_MENU_KINDS | {'card_select', 'sortie_confirm'}
                 and _plan_region(mem).get('active') is not None):
             return None
-        if screen.kind == 'map' and not state.get('scan_after_tasks'):
+        if screen.kind == 'map':
             from . import map as map_flow
             from ..strategy import orders as _orders
             if boss_dispatch:
@@ -1911,7 +1911,8 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                                           'waves': len(mem.get('boss_wave_generals') or {})},
                          reason='ボス波が飛んでいる間は月次確認を延期し、マップをボス追撃へ明け渡す')
                 return None
-            if (not (map_flow._month_sorties(mem).get('launches') or 0)
+            if (not state.get('scan_after_tasks')
+                    and not (map_flow._month_sorties(mem).get('launches') or 0)
                     and int(state.get('floor_yields') or 0) < SORTIE_FLOOR_YIELDS
                     and _orders.next_order(mem) is not None):
                 # docich#5000: count only the yields that give the planner a
