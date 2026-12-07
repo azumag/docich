@@ -4810,6 +4810,13 @@ def _card_miss_confidence(card, battle):
         return 'medium', ['evidence_complete_but_damage_gate_not_allowed']
     if not need:
         return 'medium', ['evidence_complete_but_survival_need_unproven']
+    if any(isinstance(row, dict) and row.get('event') == 'use_unclassified'
+           and row.get('card') == card for row in history):
+        # docich#6366: ``use_unclassified`` means the card row was selected and
+        # the announce could not be calibrated. That is uncertain consumption
+        # evidence, not proof the card was never given a chance; keep the
+        # occurrence for triage but do not auto-file it as a definite miss.
+        return 'medium', ['card_use_unclassified']
     return 'high', ['loss_with_allowed_card_and_survival_need']
 
 
