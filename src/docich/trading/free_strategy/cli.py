@@ -123,7 +123,7 @@ def run_args(
     store = LabStore(lab_path)
     try:
         if action == "register":
-            symbols = _symbols(args.symbols) if args.symbols else _discovered_symbols(gateway_factory())
+            symbols = _symbols(args.symbols) if args.symbols is not None else _discovered_symbols(gateway_factory())
             artifact = Artifact.create(
                 source=read_source(Path(args.source).expanduser()),
                 image=args.image,

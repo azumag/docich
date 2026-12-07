@@ -42,7 +42,11 @@ def test_enabled_worker_runs_separate_paper_cycle_on_five_minute_cadence(tmp_pat
     mono = iter([10.0, 12.0, 20.0, 23.5])
 
     class Gateway:
-        pass
+        def __init__(self):
+            self.refreshes = 0
+
+        def refresh_markets(self):
+            self.refreshes += 1
 
     gateway = Gateway()
 
@@ -65,6 +69,7 @@ def test_enabled_worker_runs_separate_paper_cycle_on_five_minute_cadence(tmp_pat
     assert result == {"mode": "PAPER", "status": "idle", "completed": 1, "error_codes": [], "cycles": 2}
     assert len(calls) == 2
     assert all(call[1] == IMAGE and call[2] is gateway for call in calls)
+    assert gateway.refreshes == 2
     assert sleeps == [298.0]
 
 

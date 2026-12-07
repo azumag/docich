@@ -23,9 +23,11 @@ class FakeExchange:
     def __init__(self, markets):
         self.markets = markets
         self.calls = 0
+        self.reloads = []
 
-    def load_markets(self):
+    def load_markets(self, reload=False):
         self.calls += 1
+        self.reloads.append(reload)
         return self.markets
 
 
@@ -47,6 +49,12 @@ class TestBitbankPublicGateway(unittest.TestCase):
         self.assertEqual(set(markets), {"BTC/JPY", "ETH/USDT"})
         self.assertEqual(markets["BTC/JPY"].amount_step, Decimal("0.0001"))
         self.assertEqual(exchange.calls, 1)
+
+    def test_refresh_markets_requests_cache_reload(self):
+        exchange = FakeExchange({})
+        gateway = BitbankPublicGateway(exchange=exchange)
+        gateway.refresh_markets()
+        self.assertEqual(exchange.reloads, [True])
 
     def test_integer_amount_precision_is_a_tick_size_not_decimal_digits(self):
         exchange = FakeExchange({
@@ -259,7 +267,7 @@ class _FakeCCXTExchange:
         self.book_calls = []
         registry.append(self)
 
-    def load_markets(self):
+    def load_markets(self, reload=False):
         self.markets = {"BTC/JPY": {"symbol": "BTC/JPY", "id": "btc_jpy"}}
         self.markets_by_id = {"btc_jpy": self.markets["BTC/JPY"]}
         return self.markets

@@ -6,9 +6,12 @@ import sqlite3
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich.trading.free_strategy.cli import build_parser, main, run_args  # noqa: E402
+from docich.trading.free_strategy.contract import StrategyError  # noqa: E402
 
 IMAGE = "sha256:" + "a" * 64
 SOURCE = "def decide(context):\n    return {'schema_version': 1, 'target_positions': [], 'state': {}, 'reason': 'wait'}\n"
@@ -91,6 +94,28 @@ def test_register_without_symbols_discovers_active_jpy_spot_universe(tmp_path):
             "SELECT payload FROM artifacts WHERE digest=?", (registered["artifact"],)
         ).fetchone()[0])
     assert payload["symbols"] == ["BTC/JPY", "ETH/JPY"]
+
+
+def test_register_with_empty_symbols_is_invalid_not_dynamic(tmp_path):
+    trading_dir = tmp_path / "trading"
+    source = tmp_path / "candidate.py"
+    source.write_text(SOURCE, encoding="utf-8")
+
+    def forbidden_gateway_factory():
+        raise AssertionError("empty explicit symbols must not trigger discovery")
+
+    with pytest.raises(StrategyError, match="invalid_symbols"):
+        run_args(_args(
+            trading_dir,
+            "register",
+            "--source", str(source),
+            "--image", IMAGE,
+            "--name", "empty-symbols",
+            "--family", "cli-contract",
+            "--thesis", "empty explicit symbols",
+            "--symbols", "",
+            "--days", "1",
+        ), now_fn=lambda: 1_000.0, gateway_factory=forbidden_gateway_factory)
 
 
 def test_cycle_delegates_to_isolated_paper_service(tmp_path):

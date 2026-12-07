@@ -197,6 +197,9 @@ def run_worker(
         try:
             if gateway is None:
                 gateway = gateway_factory()
+            refresh_markets = getattr(gateway, "refresh_markets", None)
+            if callable(refresh_markets):
+                refresh_markets()
             last = cycle_fn(
                 directory,
                 image=image,
