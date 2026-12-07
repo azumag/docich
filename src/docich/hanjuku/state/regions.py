@@ -41,6 +41,10 @@ KEY_OWNERSHIP = {
     'chikujou_refused': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 築城一覧の拒否候補セット (v1293)
     # 召喚戦（通常battle記録なし）でのおめでとり1回押し receipt (v856)
     'omedetori_cycle_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    # 召喚戦（通常battle記録なし）でのバルーンフィンチ生存状態
+    'balloon_finch_survival_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    # 召喚戦（通常battle記録なし）でのモンスターメニュー選択回数上限カウンタ
+    'monster_menu_choices_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     'camp_battle_tick': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 戦闘中断の記録間隔(v815)
     'departure_miss':    {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
     # Released sent-request cycles before a departure failure may settle the order.

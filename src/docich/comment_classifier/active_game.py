@@ -44,6 +44,29 @@ _DEICTIC_QUESTION_RE = re.compile(r"右|左|上|下|そこ|あそこ|こっち|�
 _PLACEMENT_RE = re.compile(r"置|動か|狙|避け|守|攻め|合体|連鎖|積")
 _CORRECTION_RE = re.compile(r"違う|ちがう|ダメ|だめ|間違")
 _QUESTION_RE = re.compile(r"[?？]")
+# Hanjuku-family vocabulary. It is applied only when the reviewed active-game
+# hint names the original corner or its speedrun copy; body-only and Soviet
+# classification are byte-identical. Everyday words like 城/ボス/たまご/HP are
+# matched only alongside gameplay actions so casual chitchat ("大阪城に行った",
+# "たまごかけごはん食べたの") is not hijacked.
+_COMMENT_FEEDBACK_RE = re.compile(
+    r"コメント|返答|返信|読み上げ|拾|ワーカー|worker|閾値|分類|classifier", re.I)
+_HANJUKU_SPECIFIC_VOCAB_RE = re.compile(
+    r"半熟|何話|何年目|将軍|エッグ|召喚|切り札|きりふだ|ふくら|膨ら|シャウト|"
+    r"退却|築城|バルーン|バルーンフィンチ|ヒュドラ")
+_HANJUKU_CONTEXTUAL_VOCAB_RE = re.compile(
+    r"(?:(?:たまご|タマゴ).{0,10}(?:使|割|戻|出|持|温存))|"
+    r"(?:(?:使|割|戻|出|持|温存).{0,10}(?:たまご|タマゴ))|"
+    r"(?:(?:城|ボス).{0,10}(?:攻|守|戦|倒|落|制圧|出撃|進軍|勝|負))|"
+    r"(?:(?:攻|守|戦|倒|落|制圧|出撃|進軍|どの).{0,10}(?:城|ボス))|"
+    r"(?:(?:HP|エイチピー|兵士).{0,10}(?:増|減|削|回復|残|足|補充|ゼロ|0))",
+    re.I)
+_HANJUKU_ADVICE_RE = re.compile(
+    r"したほうが|した方が|ほうがいい|方がいい|すべき|使おう|使ったほうが|"
+    r"戻そう|攻めよう|守ろう|撃ったほうが|選んだほうが")
+_HANJUKU_STATUS_RE = re.compile(r"ずっと|残ってる|残っている|選んで|終わらない|ループ|増えてない")
+_HANJUKU_STRONG_STATUS_RE = re.compile(r"(?:試合|戦闘).{0,12}終わらない|(?:試合|戦闘|技|選択).{0,8}ループ|ループしてない|HP.{0,8}増えてない", re.I)
+_HANJUKU_QUESTION_RE = re.compile(r"[?？]|(?:ですか|ますか|かな|かい)[。！!]*$")
 
 MAX_HINT_TEXT_CHARS = 80
 
@@ -104,12 +127,19 @@ def sentence(active_hint: dict) -> str:
     )
 
 
-def suggest_category(text: str) -> str | None:
+def suggest_category(
+    text: str,
+    active_kind: str | None = None,
+    *,
+    from_comment_advice: bool = False,
+) -> str | None:
     """Heuristic game-intent suggestion under an active hint, else None.
 
     Only called when body-only classification landed on a non-game category
-    (``general_question`` / ``chitchat`` / ``other``); it never overrides an
-    explicit game, notification, bug-report, or advice category.
+    (``general_question`` / ``chitchat``; for Hanjuku only, generic
+    ``comment_advice`` may also be refined to ``strategy_advice`` when no
+    comment/reply feedback term is present). It never overrides an explicit
+    game, notification, or bug-report category.
     """
     if not isinstance(text, str):
         return None
@@ -117,6 +147,23 @@ def suggest_category(text: str) -> str | None:
         return None
     if _NON_GAME_RE.search(text):
         return None
+    if from_comment_advice:
+        if active_kind in (ORIGINAL, SPEEDRUN) and not _COMMENT_FEEDBACK_RE.search(text):
+            hanjuku_term = bool(_HANJUKU_SPECIFIC_VOCAB_RE.search(text)
+                                or _HANJUKU_CONTEXTUAL_VOCAB_RE.search(text))
+            if hanjuku_term and _HANJUKU_ADVICE_RE.search(text):
+                return "strategy_advice"
+        return None
+    if active_kind in (ORIGINAL, SPEEDRUN) and not _COMMENT_FEEDBACK_RE.search(text):
+        hanjuku_term = bool(_HANJUKU_SPECIFIC_VOCAB_RE.search(text)
+                            or _HANJUKU_CONTEXTUAL_VOCAB_RE.search(text))
+        question = bool(_HANJUKU_QUESTION_RE.search(text))
+        if hanjuku_term and _HANJUKU_ADVICE_RE.search(text):
+            return "strategy_advice"
+        if hanjuku_term and question:
+            return "game_question"
+        if (hanjuku_term and _HANJUKU_STATUS_RE.search(text)) or _HANJUKU_STRONG_STATUS_RE.search(text):
+            return "game_status"
     if _PLACEMENT_RE.search(text) and _QUESTION_RE.search(text):
         return "strategy_advice"
     if _QUESTION_RE.search(text) and _DEICTIC_QUESTION_RE.search(text):
