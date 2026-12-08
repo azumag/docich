@@ -3450,24 +3450,41 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
             **({'hub_first': True} if order.get('hub_first') is True else {}),
         })
     _suppress_recent_failures(mem, orders)
-    if (len(orders) > chart_adjust.MAX_ORDERS
-            and any(chart.is_boss_castle(o.get('target')) for o in orders)):
-        # docich#6483: chapter 9's boss waves plus every rear castle's one-hop
-        # gather move easily exceed MAX_ORDERS (e.g. 6 boss waves + 15 moves =
-        # 21 > 16). ``validate`` rejected the whole document, dropping all six
-        # boss waves and restoring the pre-boss move-only plan on every
-        # ``boss_no_start_replan``. Only a plan carrying boss waves is trimmed:
-        # boss orders and the hero-hub move are kept first, then the highest
-        # priority remaining rows fill the rest. An oversized plan without
-        # boss waves is still rejected by ``validate`` so the month's hero move
-        # falls through to the interim path (test_hanjuku_hero_hub_move_gate).
+    # Owner 2026-12-09: 計画後にチェックして棄却するのは無駄、停滞の原因になる.
+    # A mechanical plan is never refused as a whole. Orders the chart
+    # validation cannot accept are left out one by one (and recorded, so the
+    # generator gap stays visible), and a list longer than MAX_ORDERS is
+    # trimmed by priority: boss waves and the month's hero-hub move first,
+    # then the remaining rows in candidate order. (docich#6483: 6 boss waves +
+    # 15 gather moves used to be refused whole and the boss never started.)
+    accepted, dropped = chart_adjust.acceptable_orders(chapter, orders)
+    orders = accepted
+    trimmed = []
+    if len(orders) > chart_adjust.MAX_ORDERS:
         def _protected(o):
             return chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
         keep = [o for o in orders if _protected(o)][:chart_adjust.MAX_ORDERS]
         room = chart_adjust.MAX_ORDERS - len(keep)
         keep += [o for o in orders if not _protected(o)][:room]
         allowed_ids = {id(o) for o in keep}
+        trimmed = [o.get('step') for o in orders if id(o) not in allowed_ids]
         orders = [o for o in orders if id(o) in allowed_ids]
+    if dropped or trimmed:
+        # The same situation rebuilds the same plan on every call; record each
+        # distinct drop/trim once per window, not on every rebuild (g1133:
+        # 487 identical records).
+        observed = {'dropped': dropped[:8], 'dropped_count': len(dropped),
+                    'trimmed': trimmed[:8], 'trimmed_count': len(trimmed)}
+        signature = repr(observed)
+        now = int(mem.get('tick') or 0)
+        seen = mem.get('mechanical_order_dropped_seen')
+        seen = seen if isinstance(seen, dict) else {}
+        if not (seen.get('signature') == signature and type(seen.get('tick')) is int
+                and 0 <= now - int(seen['tick']) < BOSS_NO_START_REPLAN_TICKS):
+            mem['mechanical_order_dropped_seen'] = {'signature': signature, 'tick': now}
+            _record(mem, 'mechanical_order_dropped', chart_step=None,
+                    observed_metric=observed,
+                    reason='検証で受理できない注文と上限超過分だけを外し、残りの計画は採用する')
     if not orders:
         if preserved is not None:
             _plan_region(mem)['chart_plan'] = preserved

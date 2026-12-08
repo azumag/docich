@@ -137,6 +137,7 @@ KEY_OWNERSHIP = {
     'order_start_blocked_seen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # pending命令の阻止ゲート記録の重複抑止 (docich#6038)
     'boss_no_start_replan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # boss-onlyで候補生成をやり直す有界契機 (v1594)
     'boss_candidate_gap_seen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # boss候補なし理由記録の重複抑止 (v1594)
+    'mechanical_order_dropped_seen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 機械計画の注文除外・切り詰め記録の重複抑止 (v1824)
     'boss_pursuit_fail_streak': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 追撃名簿失敗の連続数 (v1265)
     'boss_pursuit_suspended': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 追撃を一時休止する期限 (v1265)
     'pursuit_lead': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 移動ボスへの先行オフセット (v1268)
