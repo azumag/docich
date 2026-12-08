@@ -190,7 +190,7 @@ def test_defense_summon_battle_never_scrolls_for_cards(monkeypatch):
                    for r in mem.get('_records', []))
 
 
-# --- 5. ボス戦では卵へ戻ってでも携行札を先に使う -------------------------------
+# --- 5. ボス戦では卵を先に使い、卵終了後に携行札へ進む -------------------------
 
 def _monster_screen(cursor=192):
     ally = type('Row', (), {'name': 'ゾンビ', 'hp': 300, 'side': 'ally'})()
@@ -213,12 +213,14 @@ def _boss_monster_memory(**cur):
     return mem
 
 
-def test_boss_summon_returns_once_so_the_carried_card_can_open(monkeypatch):
+def test_boss_summon_is_not_returned_to_open_a_carried_card(monkeypatch):
     monkeypatch.setattr(menus, '_record', lambda mem, event, **kw: None)
     mem = _boss_monster_memory()
-    actions = menus.monster_menu_step(_monster_screen(), mem)
-    assert mem['monster_menu_choice'] == 'retreat'
-    assert mem['battle']['independent']['action'] == 'retreat'
+    actions = menus.monster_menu_step(_monster_screen(cursor=176), mem)
+    assert mem['monster_menu_choice'] != 'retreat'
+    assert mem['battle']['independent']['action'] != 'retreat'
+    assert mem['battle']['ally_egg_summoned'] is True
+    assert mem['battle']['ally_egg_lost'] is False
     assert actions == [menus.pad('a')]
 
 
@@ -230,25 +232,27 @@ def test_non_boss_summon_keeps_its_skill(monkeypatch):
     assert actions != [menus.pad('a')] or mem['monster_menu_choice'] == 'skill1'
 
 
-def test_reveal_failure_does_not_loop_the_boss_card_return(monkeypatch):
+def test_reveal_failure_also_keeps_the_active_boss_summon(monkeypatch):
     monkeypatch.setattr(menus, '_record', lambda mem, event, **kw: None)
     mem = _boss_monster_memory(summon_card_reveal_failed=True)
     menus.monster_menu_step(_monster_screen(), mem)
     assert mem['monster_menu_choice'] != 'retreat'
 
 
-def test_boss_card_is_prioritized_before_reusing_the_egg_row():
-    mem = _summon_memory(castle='ボス')
+def test_boss_card_is_prioritized_after_the_egg_monster_returns_to_the_general():
+    mem = _summon_memory(castle='ボス', ally_egg_summoned=True)
     screen = _summon_screen(text='こうげきもうこうげきたまごをつかう')
     actions = p.egg_battle_step(screen, mem)
     assert actions == [p.pad('down')]
+    assert mem['battle']['ally_egg_lost'] is True
     assert mem['battle']['summon_card_scroll'] == 1
     assert any(r['decision'] == 'battle_boss_card_before_egg'
                for r in mem.get('_records', []))
 
 
-def test_boss_card_priority_owns_the_menu_wait_even_before_egg_action_flips():
-    mem = _summon_memory(castle='ボス', summon_card_recenter=1)
+def test_boss_card_priority_owns_the_menu_wait_after_the_egg_monster_is_lost():
+    mem = _summon_memory(castle='ボス', summon_card_recenter=1,
+                         ally_egg_summoned=True, ally_egg_lost=True)
     mem['egg_action'] = 'use_egg'
     screen = _summon_screen(text='こうげきもうこうげきたまごをつかう')
     assert menus._summon_card_owned_wait(screen, mem, mem['battle']) is True

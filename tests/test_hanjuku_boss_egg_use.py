@@ -7,13 +7,15 @@ from docich.hanjuku_font import TextLine
 
 
 def _egg_menu(cursor=176, *, enemy_name='ハードロボ', enemy_hp=500,
-              ally_name='ヘーゼル', ally_hp=50):
+              ally_name='ヘーゼル', ally_hp=50, include_egg=True):
     rows = [
         TextLine(176, ((176, 'こうげき'),)),
         TextLine(192, ((176, 'もうこうげき'),)),
-        TextLine(208, ((176, 'たまごをつかう'),)),
     ]
-    screen = Screen(rows, None, 'こうげきもうこうげきたまごをつかう',
+    if include_egg:
+        rows.append(TextLine(208, ((176, 'たまごをつかう'),)))
+    text = ''.join(''.join(span[1] for span in line.spans()) for line in rows)
+    screen = Screen(rows, None, text,
                     kind='egg_battle_menu', menu_rows=rows, menu_cursor=cursor)
     screen.egg_rows = [
         EggRow(ally_name, ally_hp, 'ally', 16),
@@ -87,6 +89,75 @@ def test_boss_egg_battle_escalates_stale_attack_latch_to_use_egg():
     assert B.egg_battle_step(screen, mem) == [B.pad('down')]
     assert mem['egg_action'] == 'use_egg'
     assert mem['battle']['independent']['action'] == 'use_egg'
+
+
+def test_boss_with_egg_and_carried_card_uses_the_egg_first():
+    mem = _boss_mem(uses=3)
+    mem['battle']['planned_cards'] = ['キャトルミュー']
+    screen = _egg_menu(cursor=208)
+    assert B.egg_battle_step(screen, mem) == [B.pad('a')]
+    assert mem['egg_action'] == 'use_egg'
+    assert mem['battle']['egg_selected'] == 1
+    assert 'summon_card_scroll' not in mem['battle']
+    assert not any(r['decision'] == 'battle_boss_card_before_egg'
+                   for r in mem['_records'])
+
+
+def test_boss_summon_panel_positive_observation_marks_the_ally_egg_active():
+    mem = _boss_mem(uses=3)
+    mem['battle']['egg_selected'] = 1
+    screen = _egg_menu(ally_name='ゾンビ', ally_hp=300)
+    B._track_ally_egg_lifecycle(screen, mem, mem['battle'], None)
+    assert mem['battle']['ally_egg_summoned'] is True
+    assert mem['battle']['ally_egg_lost'] is False
+
+
+def test_boss_general_panel_positive_observation_marks_the_ally_egg_lost():
+    mem = _boss_mem(uses=3)
+    mem['battle']['ally_egg_summoned'] = True
+    screen = _egg_menu()
+    B._track_ally_egg_lifecycle(screen, mem, mem['battle'], (50, 50))
+    assert mem['battle']['ally_egg_lost'] is True
+    assert any(r['decision'] == 'battle_ally_egg_lost' for r in mem['_records'])
+
+
+def test_boss_switches_to_card_after_the_egg_monster_lost_with_uses_left():
+    mem = _boss_mem(uses=3)
+    mem['battle']['planned_cards'] = ['キャトルミュー']
+    mem['battle']['ally_egg_summoned'] = True
+    screen = _egg_menu(cursor=176)
+    assert B.egg_battle_step(screen, mem) == [B.pad('down')]
+    assert mem['battle']['ally_egg_lost'] is True
+    assert mem['battle']['summon_card_scroll'] == 1
+    assert any(r['decision'] == 'battle_boss_card_before_egg'
+               for r in mem['_records'])
+
+
+def test_boss_switches_to_card_after_the_egg_monster_lost_when_empty():
+    mem = _boss_mem(uses=0)
+    mem['battle']['planned_cards'] = ['キャトルミュー']
+    mem['battle']['ally_egg_summoned'] = True
+    screen = _egg_menu(cursor=176)
+    assert B.egg_battle_step(screen, mem) == [B.pad('down')]
+    assert mem['battle']['ally_egg_lost'] is True
+    assert mem['battle']['summon_card_scroll'] == 1
+
+
+def test_boss_without_an_egg_uses_the_carried_card_from_the_opening():
+    mem = _boss_mem(uses=0)
+    mem['battle']['planned_cards'] = ['キャトルミュー']
+    screen = _egg_menu(cursor=176)
+    assert B.egg_battle_step(screen, mem) == [B.pad('down')]
+    assert mem['egg_action'] == 'attack'
+    assert mem['battle']['summon_card_scroll'] == 1
+
+
+def test_boss_with_the_egg_row_hidden_uses_the_carried_card_from_the_opening():
+    mem = _boss_mem(uses=3)
+    mem['battle']['planned_cards'] = ['キャトルミュー']
+    screen = _egg_menu(cursor=176, include_egg=False)
+    assert B.egg_battle_step(screen, mem) == [B.pad('down')]
+    assert mem['battle']['summon_card_scroll'] == 1
 
 
 def test_own_egg_needed_recognizes_boss_forms_and_boss_castle():

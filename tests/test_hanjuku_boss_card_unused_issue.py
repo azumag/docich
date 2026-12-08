@@ -37,6 +37,22 @@ def test_an_unread_boss_name_is_still_a_boss_by_castle():
     assert battle_flow._boss_card_left_unused({}, cur) == 'ミックミー'
 
 
+def test_an_egg_first_boss_win_is_not_a_card_miss():
+    cur = _battle(ally_egg_summoned=True, egg_selected=1)
+    assert battle_flow._boss_card_left_unused({}, cur) is None
+
+
+def test_dying_before_the_first_egg_command_is_not_a_card_miss():
+    cur = _battle(egg_white_seen=True)
+    assert battle_flow._boss_card_left_unused({}, cur) is None
+
+
+def test_a_lost_egg_monster_makes_the_unused_card_a_miss_again():
+    cur = _battle(ally_egg_summoned=True, ally_egg_lost=True,
+                  egg_selected=1, egg_white_seen=True)
+    assert battle_flow._boss_card_left_unused({}, cur) == 'ミックミー'
+
+
 def test_battle_end_emits_self_contained_card_miss_evidence():
     """docich#5749: the #5747 shape leaves outcome/HP/gate/flow evidence."""
     mem = {'chapter': 1, 'tick': 42,

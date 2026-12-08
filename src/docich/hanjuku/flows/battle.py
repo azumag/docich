@@ -2249,6 +2249,15 @@ def _boss_card_left_unused(mem, cur):
             or chart.is_boss_castle(cur.get('castle')))
     if not boss:
         return None
+    # Boss cards are the fallback after the egg line, not the opening resource.
+    # An egg victory can end while its summon is still on the field, and a
+    # general can die before the first egg command; neither is evidence that
+    # the fallback card was skipped.
+    egg_used = bool(cur.get('ally_egg_summoned') or int(cur.get('egg_selected') or 0) > 0)
+    if egg_used and not cur.get('ally_egg_lost'):
+        return None
+    if not cur.get('ally_egg_lost') and _egg_available_unused(mem, cur):
+        return None
     # The carried kit can come from the sortie plan, a confirmed panel kit or
     # the rare/strong/dropper ledgers; battle_menus owns that union, so reuse
     # it instead of looking only at planned_cards.
