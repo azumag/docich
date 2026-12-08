@@ -5,4 +5,4 @@ produced a decision (the bot is hot-loaded per observation).
 """
 
 
-BOT_VERSION = 'hanjuku-chart-v1821-open-merchant-queue'
+BOT_VERSION = 'hanjuku-chart-v1822-ep9-ide-boss-sortie'

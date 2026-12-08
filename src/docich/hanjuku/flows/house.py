@@ -760,6 +760,8 @@ def _record_castle_location(mem, name, castle, evidence=None):
     """Bind one observed general to a castle without inventing a roster."""
     if not isinstance(name, str) or not name or not isinstance(castle, str) or not castle:
         return
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, castle)
     garrison = _world(mem).setdefault('garrison', {})
     for other, names in list(garrison.items()):
         if other != castle and isinstance(names, list) and name in names:

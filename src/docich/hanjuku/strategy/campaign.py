@@ -4,6 +4,7 @@ Detects chapter changes from observed castles and generals, resets
 chapter-scoped state and repairs legacy home-castle labels.
 """
 from __future__ import annotations
+import unicodedata
 from ..state.regions import (world as _world, plan as _plan_region,
                              chapter_scoped_keys, flow as _flow)
 from ..state.house_phases import MONTH_SCAN_RESUME_PHASES
@@ -148,6 +149,171 @@ def observe_chapter_general(mem, general):
                    reason='次章以降に初登場する敵将軍を確認したため章を進め、前章の座標・出撃・購入状態を初期化')
 
 
+
+def _width_key(name):
+    """Width-folded comparison key for a castle name (NFKC + space/dash strip).
+
+    The game screen writes half-width ``!``/``?`` where the chart spells the
+    full-width ``！``/``？`` (docich#6479: イデ! vs イデ！). NFKC folds both to
+    the same ASCII form; spaces and the long-vowel mark are stripped the same
+    way flows/map.py's ``_castle_key`` does, so every spelling of one castle
+    compares equal.
+    """
+    if not isinstance(name, str):
+        return ''
+    return (unicodedata.normalize('NFKC', name)
+            .replace(' ', '').replace('　', '').replace('ー', ''))
+
+
+def canonical_castle_name(mem, name):
+    """The chapter chart's canonical spelling for a castle name variant.
+
+    Identity for a name already in the chart; resolves ``STATUS_NAMES``
+    aliases first, then width variants (half/full-width ``!``/``?``). Unknown
+    names are returned unchanged so no observation is ever invented.
+    """
+    if not isinstance(name, str) or not name:
+        return name
+    chapter = mem.get('chapter') or 0
+    cells = chart.castles(chapter)
+    if name in cells:
+        return name
+    alias = next((label for label, real in STATUS_NAMES.items()
+                  if real == name and label in cells), None)
+    if alias is not None:
+        return alias
+    key = _width_key(name)
+    hit = next((c for c in cells if _width_key(c) == key), None)
+    if hit is not None:
+        return hit
+    return next((c for c in (chart.CASTLE_NAMES.get(chapter) or ()) if _width_key(c) == key), name)
+
+
+def normalize_castle_names(mem):
+    """Fold width-split castle keys in run state into the canonical chart name.
+
+    docich#6479/#6483: the OCR read half-width イデ! while the chart says
+    イデ！, so ``captured``/``garrison``/``house_eggs``/``general_statuses``
+    split one castle in two. The merge is idempotent and never loses members:
+    list values are unioned (canonical entry first), numeric values keep the
+    max, and a nonempty variant value wins over an empty canonical one.
+    """
+    canon = lambda n: canonical_castle_name(mem, n) if isinstance(n, str) else n
+    changed = False
+    for key in ('captured', 'lost'):
+        vals = mem.get(key)
+        if isinstance(vals, list):
+            out = []
+            for v in vals:
+                c = canon(v)
+                if c not in out:
+                    out.append(c)
+            if out != vals:
+                mem[key] = out
+                changed = True
+
+    def merge_map(mapping, *, dedupe_across_castles=False):
+        nonlocal changed
+        if not isinstance(mapping, dict):
+            return
+        for k in list(mapping.keys()):
+            if not isinstance(k, str):
+                continue
+            c = canon(k)
+            if c == k:
+                continue
+            v = mapping.pop(k)
+            elsewhere = (
+                {g for ok, gs in mapping.items()
+                 if canon(ok) != c and isinstance(gs, list) for g in gs}
+                if dedupe_across_castles else set()
+            )
+            if c in mapping:
+                old = mapping[c]
+                if isinstance(old, list) and isinstance(v, list):
+                    merged = list(old)
+                    for x in v:
+                        if x not in merged and x not in elsewhere:
+                            merged.append(x)
+                    mapping[c] = merged
+                elif isinstance(old, (int, float)) and isinstance(v, (int, float)):
+                    mapping[c] = max(old, v)
+                elif old in (None, [], {}, '') and v not in (None, [], {}, ''):
+                    mapping[c] = ([x for x in v if x not in elsewhere]
+                                  if isinstance(v, list) and dedupe_across_castles else v)
+                # otherwise the canonical entry already holds the better value
+            else:
+                mapping[c] = ([x for x in v if x not in elsewhere]
+                              if isinstance(v, list) and dedupe_across_castles else v)
+            changed = True
+
+    world = _world(mem)
+    for key in ('garrison', 'garrison_partial'):
+        merge_map(world.get(key), dedupe_across_castles=True)
+    for key in ('garrison_tick', 'garrison_observed_at', 'garrison_partial_tick'):
+        merge_map(world.get(key))
+    for key in ('roster_read_due', 'route_probe_read_tick'):
+        merge_map(mem.get(key))
+    def fold_fields(rows, fields):
+        nonlocal changed
+        if not isinstance(rows, dict):
+            return
+        for row in rows.values():
+            if not isinstance(row, dict):
+                continue
+            for f in fields:
+                v = row.get(f)
+                c = canon(v)
+                if isinstance(v, str) and c != v:
+                    row[f] = c
+                    changed = True
+
+    fold_fields(world.get('sorties'), ('source', 'target', 'planned_target', 'transit_to'))
+    fold_fields(world.get('launched_orders'), ('source', 'target'))
+    fold_fields(world.get('castle_location_pending'), ('castle',))
+
+    plan = _plan_region(mem)
+    overrides = plan.get('source_override')
+    if isinstance(overrides, dict):
+        for step, src in list(overrides.items()):
+            if isinstance(src, str):
+                c = canon(src)
+                if c != src:
+                    overrides[step] = c
+                    changed = True
+
+    eggs = mem.get('house_eggs')
+    if isinstance(eggs, dict):
+        for info in eggs.values():
+            if isinstance(info, dict) and isinstance(info.get('castle'), str):
+                c = canon(info['castle'])
+                if c != info['castle']:
+                    info['castle'] = c
+                    changed = True
+    statuses = mem.get('general_statuses')
+    if isinstance(statuses, dict):
+        raw_rows = statuses.get('statuses')
+        iter_rows = (raw_rows.values() if isinstance(raw_rows, dict)
+                     else raw_rows if isinstance(raw_rows, list) else ())
+        for row in iter_rows:
+            if isinstance(row, dict) and isinstance(row.get('castle'), str):
+                c = canon(row['castle'])
+                if c != row['castle']:
+                    row['castle'] = c
+                    changed = True
+    post_month = (_flow(mem).get('post_month_status') or {}).get('statuses')
+    if isinstance(post_month, dict):
+        for row in post_month.values():
+            if isinstance(row, dict) and isinstance(row.get('castle'), str):
+                c = canon(row['castle'])
+                if c != row['castle']:
+                    row['castle'] = c
+                    changed = True
+    if changed:
+        _record(mem, 'castle_names_normalized',
+                reason='城名の半角/全角の揺れで分裂した状態を章の正準名へ統合した')
+    return changed
+
 def _castle_label(mem, name):
     """The chart label for a castle name read from a message.
 
@@ -155,10 +321,7 @@ def _castle_label(mem, name):
     ``STATUS_NAMES`` holds a genuine alias; it existed because chapter 1's
     home castle was read as アルマムーン while the chart said ほんじょう.
     """
-    cells = chart.castles(mem.get('chapter') or 0)
-    if name in cells:
-        return name
-    return next((label for label, real in STATUS_NAMES.items() if real == name and label in cells), name)
+    return canonical_castle_name(mem, name)
 
 
 def _repair_home_name_chapter(mem):

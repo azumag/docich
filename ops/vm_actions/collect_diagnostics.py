@@ -8698,6 +8698,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1820-speedrun-attack-win-progress",
             "hanjuku-chart-v1821-open-merchant-queue",
             "hanjuku-chart-v1821-speedrun-open-merchant-queue",
+            "hanjuku-chart-v1822-ep9-ide-boss-sortie",
+            "hanjuku-chart-v1822-speedrun-ep9-ide-boss-sortie",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
