@@ -265,7 +265,8 @@ def test_nanimomottenai_empty_card_list_backs_out_immediately():
     screen = Screen(lines=[], hand=None, text='なにももってない', kind='text', frame_sha256=_sha(1))
     assert p.card_list_step(screen, mem) == [p.pad('b'), p.pad('b')]
     assert mem['battle']['card_flow'] is None
-    assert 'クースカン' in mem['battle']['cards_missing']
+    assert mem['battle']['cards_empty_observed'] is True
+    assert not mem['battle'].get('cards_missing')
     assert any(r['decision'] == 'battle_card_missing' for r in mem['_records'])
 
 
@@ -278,6 +279,7 @@ def test_nanimomottenai_defense_kit_read_backs_out_immediately():
     assert mem['battle']['card_flow'] is None
     assert mem['battle']['defense_card_menu']['cards'] == []
     assert mem['battle']['defense_egg_kit_read']['read_done'] is True
+    assert mem['battle']['cards_empty_observed'] is True
 
 
 def test_static_unreadable_card_list_is_bounded():

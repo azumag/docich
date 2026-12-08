@@ -860,7 +860,7 @@ def _post_summon_rescue_rearm(mem, cur):
     battle, only while carried cards remain and the enemy general still
     stands; the summon battle itself (live egg_battle flags) is excluded.
     """
-    if (cur.get('side') == 'defense' or cur.get('event_duel')
+    if (cur.get('side') == 'defense' or cur.get('event_duel') or cur.get('cards_empty_observed')
             or mem.get('egg_battle') or cur.get('egg_battle')
             or cur.get('card_summon_observed')):
         return False
@@ -1362,11 +1362,11 @@ def battle_step(screen: Screen, mem):
                                              '選択後の敵HP低下と白兵復帰を実測したため、使用告知は未確認のまま後続札へ進む'))
         else:
             stage = flow.get('stage')
-            if stage != 'menu' and _card_picker_rows(screen):
+            from . import battle_menus
+            if (battle_menus._is_empty_card_list_text(screen)
+                    or (stage != 'menu' and _card_picker_rows(screen))):
                 # 実切り札一覧がHPパネルと併存して battle 分類のまま残る実画面
-                # がある。一覧の選択手順へそのまま渡す ('menu'/'down' の帳簿
-                # ずれは card_list_step 側で現段へ揃える)。
-                from . import battle_menus
+                # がある。空表示は札行を持たないので、行検出だけでは取りこぼす。
                 return battle_menus.card_list_step(screen, mem)
             if stage in ('down', 'list'):
                 # きりふだ行への確定から一覧の描画までは数観測掛かる。間の実
@@ -1437,9 +1437,10 @@ def battle_step(screen: Screen, mem):
     else:
         pressure_reason = None
     pressure = pressure_reason is not None
-    tactics = [*extra, *_tactics(mem, cur.get('step')),
-               *_egg_drop_tactics(mem, cur, b.enemy, egg_plan),
-               *_strong_card_tactics(mem, cur, b.enemy)]
+    tactics = [] if cur.get('cards_empty_observed') else [
+        *extra, *_tactics(mem, cur.get('step')),
+        *_egg_drop_tactics(mem, cur, b.enemy, egg_plan),
+        *_strong_card_tactics(mem, cur, b.enemy)]
     tactics.extend(_carried_opening_tactics(mem, cur, tactics, pressure=pressure,
                                             pressure_reason=pressure_reason))
     # Even old chart/override tactics cannot spend a boss-only card on an ordinary foe.
@@ -1589,7 +1590,7 @@ def battle_step(screen: Screen, mem):
     post_summon = _post_summon_rescue_rearm(mem, cur)
     if _survival_needed(cur) or chain or post_summon:
         rescue = _survival_state(mem, cur)
-        if (chain and rescue.get('exhausted')
+        if (chain and not cur.get('cards_empty_observed') and rescue.get('exhausted')
                 and rescue.get('chain_rearmed_for') != len(cur.get('cards_used') or [])):
             # docich#5998/#5987: 使用確認できた札1枚ごとに一度だけ、使い切り
             # 判定を戻して次の携行札へ進める。確認数が増えない空振りでは

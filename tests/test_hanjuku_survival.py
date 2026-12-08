@@ -141,7 +141,8 @@ def test_empty_battle_card_list_on_a_text_screen_backs_out_instead_of_mashing_a(
     actions, state = decide(c.frame(), state)
     assert actions == [p.pad('b'), p.pad('b')]
     assert not state['policy']['battle'].get('card_flow')
-    assert state['policy']['battle']['cards_missing'] == ['イッテツーン']
+    assert state['policy']['battle']['cards_empty_observed'] is True
+    assert not state['policy']['battle'].get('cards_missing')
     assert state['_records'][-1]['decision'] == 'battle_card_missing'
 
 
@@ -263,10 +264,10 @@ def test_empty_list_is_routed_without_blind_a_and_eventually_falls_back():
     state = {'policy': mem}
     c = Canvas((20,20,20))
     c.text(160,175,'きりふだなし')
-    for i in range(4):
-        actions, state = decide(c.frame(), state)
-        assert actions == ([] if i < 3 else [p.pad('b')])
+    actions, state = decide(c.frame(), state)
+    assert actions == [p.pad('b')]
     assert state['policy']['battle']['survival']['cards_exhausted']
+    assert state['policy']['battle']['cards_empty_observed'] is True
 
 
 def test_chart_tactic_still_has_priority_and_healed_battle_resumes_melee(monkeypatch):
