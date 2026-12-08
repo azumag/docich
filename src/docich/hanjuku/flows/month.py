@@ -953,8 +953,8 @@ def month_step(screen: Screen, mem):
                                  'planned': [list(row) for row in (shop.get('items') or [])[:4]]},
                 reason=f'購入対象が無いため商人を完了扱いにして月を終わらせる (理由: {skip_reason})')
     # Owner (2026-10-17): a low army's refill is bought before the cards.
-    if (shop and not shop.get('cards_held') and not shop['merchant_done']
-            and shop['items'] and not low_army_first(shop)):
+    if (shop and not _flow(mem).get('month_sub') and not shop.get('cards_held')
+            and not shop['merchant_done'] and shop['items'] and not low_army_first(shop)):
         move = _month_menu_move(screen, mem, 'しょうにん')
         opened = _month_opened(move, mem, 'しょうにん')
         if isinstance(move, list) and not opened:

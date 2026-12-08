@@ -420,11 +420,11 @@ def test_the_half_price_pass_is_taken_once_per_month(ready):
     assert ready['shop']['items'] == []                 # no third pass in the same month
 
 
-def test_a_cheap_pass_with_surplus_is_not_blocked_by_pending_necessities(ready):
+def test_a_cheap_pass_still_respects_necessities_and_the_cash_reserve(ready):
     month_pass_spent(ready)
     ready['shop'].update(egg='pending', egg_priority=True)       # recovery comes first
     b.plan_bargains(ready, ready['shop'], listing(9987).header, listed=dict(HALF))
-    assert ready['shop']['items'] and ready['shop'].get('cheap_vendor_planned') is True
+    assert ready['shop']['items'] == [] and not ready['shop'].get('cheap_vendor_planned')
 
 
 def test_bargain_plan_records_only_considered_cards_not_total_holdings(ready):
@@ -621,15 +621,15 @@ def test_prior_rich_purchases_do_not_consume_the_cheap_vendor_cap(ready):
     assert b.bargain_spendable(ready, shop, listing(2750).header) == 250
 
 
-def test_cheap_vendor_state_latches_when_surplus_funds_the_pass(ready):
+def test_cheap_vendor_state_is_not_latched_when_necessities_defer_the_pass(ready):
     month_pass_spent(ready)
     ready['shop'].update(egg='pending', egg_priority=True)
     b.plan_bargains(ready, ready['shop'], listing(3000).header, listed=_cheap_rows())
     shop = ready['shop']
-    assert shop['cheap_vendor'] is True
-    assert shop['cheap_vendor_tier'] in ('capped_500', 'unlimited')
-    assert type(shop['cheap_vendor_bought_start']) is int
-    assert shop['cheap_vendor_planned'] is True
+    assert 'cheap_vendor' not in shop
+    assert 'cheap_vendor_tier' not in shop
+    assert 'cheap_vendor_bought_start' not in shop
+    assert 'cheap_vendor_planned' not in shop
 
 
 def test_cheap_vendor_state_is_not_latched_when_funds_are_insufficient(ready):

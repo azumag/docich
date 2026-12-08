@@ -1572,7 +1572,9 @@ def _chikujou_reserve(mem, shop):
         # g684 2-9: deferral zeroed recruit_reserve, so building spent the
         # fee every month while generals stayed short (7 of 13).
         recruit = max(recruit, RECRUIT_COST)
-    cards = [] if shop.get('merchant_done') else shop.get('items') or []
+    bargain_extras = set(shop.get('bargain_cards') or ())
+    cards = ([] if shop.get('merchant_done') else
+             [row for row in (shop.get('items') or []) if row[0] not in bargain_extras])
     if any(name not in KNOWN_PRICES for name, _ in cards):
         return None  # an unpriced required purchase is not spare money
     return (max(WAGE_RESERVE, _egg_recovery_wage_floor(mem)) + egg + repair + recruit + soldiers
