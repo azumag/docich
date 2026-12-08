@@ -222,7 +222,8 @@ def cheap_listing(listed):
     if not isinstance(listed, dict):
         return []
     return [name for name in BARGAIN_TARGETS
-            if type(listed.get(name)) is int and 0 < listed[name] <= KNOWN_PRICES[name] * CHEAP_VENDOR_RATIO]
+            if name not in UNPRICED_CARDS
+            and type(listed.get(name)) is int and 0 < listed[name] <= KNOWN_PRICES[name] * CHEAP_VENDOR_RATIO]
 
 
 def _egg_necessity_pending(mem, shop):
@@ -402,6 +403,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
     cheap_pass = (isinstance(shop, dict) and listed is not None
                   and shop.get('bargain_listing_planned') is True
                   and shop.get('cheap_vendor_planned') is not True
+                  and (shop.get('merchant_done') or shop.get('closed'))
                   and bool(cheap_listing(listed)))
     if (not isinstance(shop, dict) or shop.get('want') or _flow(mem).get('month_sub')
             or not isinstance(header, dict)
