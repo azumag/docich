@@ -1210,6 +1210,12 @@ def _camp_event(record):
         return None
     if decision == 'camp_escape_move_unconfirmed' and metric.get('escape_move') is not True:
         return None
+    # docich#6495: older records could label a foreign-picker preemption as an
+    # escape failure. The terminal status is the authoritative classification;
+    # a preempted wait is retry evidence, not a defect incident.
+    if (decision == 'camp_escape_move_unconfirmed'
+            and metric.get('status') == 'dispatch_preempted'):
+        return None
     if decision in CAMP_TERMINAL:
         kind, outcome = CAMP_TERMINAL[decision]
     else:

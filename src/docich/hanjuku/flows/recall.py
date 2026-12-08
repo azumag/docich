@@ -3272,16 +3272,19 @@ def _recall_dispatch_step(screen, mem, state):
                 _remember_camp_verify(mem, state)
         else:
             mem['uncertain'] = True
-            if escape_move:
+            if preempted:
+                reason = ('崖離脱のフィールド移動の確認読み取りが他の手順の画面で終わったため、失敗とは断定せず中断として短期保留する'
+                          if escape_move else
+                          '帰還先選択の確認読み取りが他の手順の画面で終わったため、拒否とは断定せず中断として短期保留する')
+                _record(mem, 'camp_recall_preempted', chart_step=None,
+                        observed_metric=terminal_metric,
+                        resulting_event=status,
+                        reason=reason)
+            elif escape_move:
                 _record(mem, 'camp_escape_move_unconfirmed', chart_step=None,
                         observed_metric=terminal_metric,
                         resulting_event='field_move_unconfirmed',
                         reason='崖離脱のフィールド移動の送信・画面遷移を確認できず、次回観測へ未確認として保持')
-            elif preempted:
-                _record(mem, 'camp_recall_preempted', chart_step=None,
-                        observed_metric=terminal_metric,
-                        resulting_event=status,
-                        reason='帰還先選択の確認読み取りが他の手順の画面で終わったため、拒否とは断定せず中断として短期保留する')
             else:
                 reason = ('帰還Aの送信receiptを確認できず、送信段階で未確認として保持'
                           if status == RecallVerificationStatus.DISPATCH_UNCONFIRMED else

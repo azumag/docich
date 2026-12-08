@@ -619,6 +619,10 @@ def test_camp_terminal_decisions_are_classified():
         'camp_escape_move_unconfirmed', event='field_move_unconfirmed',
         metric={'escape_move': False})) is None
     assert audit._camp_event(_camp_record(
+        'camp_escape_move_unconfirmed', event='field_move_unconfirmed',
+        metric={'escape_move': True, 'status': 'dispatch_preempted',
+                'owner_signals': ['identity_mismatch']})) is None
+    assert audit._camp_event(_camp_record(
         'camp_escape_move_dispatched', event='field_move_accepted',
         metric={'escape_move': True})) is None
     group = audit._camp_event(_camp_record(
