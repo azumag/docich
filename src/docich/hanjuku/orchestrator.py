@@ -1225,15 +1225,26 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     run's screen_stalled watch remains the final backstop.
     """
     watch = mem.get('unknown_hold_watch') or {}
+    plain = plain_text_hold(screen)
+    # A message box over the animated field keeps one readable line while the
+    # background pixels change every frame (docich#6441). Digest identity never
+    # stabilizes there, so the generic field/text fallback fired before this
+    # bounded owner. For plain text the parsed line is the episode identity;
+    # unreadable screens keep the two-digest blink identity.
+    hold_identity = (f'text:{screen.text}' if plain and screen.text else digest)
     recent = [d for d in (watch.get('recent') or []) if isinstance(d, str)][:2]
-    same = digest in recent
+    same = hold_identity in recent
     if not same:
-        # A digest outside the two-image blink pair starts a new episode: the
-        # A burst budget and its one-shot stop record both reset.
+        # A key outside the two-image blink pair starts a new episode: the
+        # A burst budget and its one-shot stop record both reset. Plain text
+        # that is still advancing also restarts the consecutive-frame count;
+        # only unreadable battle frames keep the animation-tolerant total.
         watch['presses'] = 0
         watch['capped'] = False
+        if plain:
+            watch['total'] = 0
     watch['n'] = (int(watch.get('n') or 0) + 1) if same else 1
-    watch['recent'] = ([digest] + [d for d in recent if d != digest])[:2]
+    watch['recent'] = ([hold_identity] + [d for d in recent if d != hold_identity])[:2]
     watch['digest'] = digest
     watch['total'] = int(watch.get('total') or 0) + 1
     mem['unknown_hold_watch'] = watch
@@ -1261,7 +1272,6 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     # (measured chapter 12: thousands of field_menu holds on a text panel).
     # Count consecutive plain-text frames like the battle case and send the same
     # bounded A to advance it.
-    plain = plain_text_hold(screen)
     # After one press this screen already proved it does not clear itself:
     # waiting the full six frames again just costs frames (g1163 2026-11-12
     # 22:1x: 66 no-input `unknown` frames in ten minutes, mostly three-frame
