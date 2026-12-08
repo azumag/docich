@@ -1681,6 +1681,11 @@ def _redirect_blocked_sources(mem):
         if not step or step in seen or status.get(step) != 'pending':
             continue
         seen.add(step)
+        if order.get('roster_probe') is True and order.get('source_probe') is True:
+            # A read-only roster probe never marches, so a castle on the way
+            # is irrelevant; re-pointing it would read the wrong list (and
+            # fight _follow_general, which keeps such a probe on its source).
+            continue
         source, target = order.get('source'), order.get('target')
         blocker = (source and target
                    and chart.march_blocker(chapter, source, target, owned))
