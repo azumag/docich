@@ -7,7 +7,8 @@ files it will execute:
 
 Directory targets expand to their ``test_*.py`` files recursively. Files are packed
 largest first onto the lightest shard (longest-processing-time rule), weighted by
-file size; ties are path-ordered. One file is never split across shards.
+file size with measured-cost overrides from ``.github/ci_shard_weights.tsv``;
+ties are path-ordered. One file is never split across shards.
 
 The pytest plugin below remains available for manual/local use:
 
@@ -79,9 +80,43 @@ def expand_targets(targets: list[str], root: Path = ROOT,
     return sorted(files)
 
 
-def weights_by_size(files: list[str], root: Path = ROOT) -> dict[str, int]:
-    """Deterministic file weights; the contract permits test count or file size."""
-    return {relative: max(1, (root / relative).stat().st_size) for relative in files}
+def load_weight_overrides(root: Path = ROOT) -> dict[str, int]:
+    """Load measured-cost overrides, failing loudly when the table is malformed."""
+    table = root / '.github/ci_shard_weights.tsv'
+    if not table.is_file():
+        return {}
+    overrides: dict[str, int] = {}
+    for lineno, raw in enumerate(table.read_text().splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith('#') or line == 'path\tweight':
+            continue
+        parts = line.split('\t')
+        if len(parts) != 2:
+            raise ValueError(f'{table}:{lineno}: expected "path<TAB>weight"')
+        path, weight_text = parts
+        if path.startswith('/') or '..' in Path(path).parts:
+            raise ValueError(f'{table}:{lineno}: weight path must stay inside the repository: {path}')
+        if path in overrides:
+            raise ValueError(f'{table}:{lineno}: duplicate weight path: {path}')
+        try:
+            weight = int(weight_text)
+        except ValueError:
+            raise ValueError(f'{table}:{lineno}: weight is not an integer: {weight_text}') from None
+        if weight <= 0:
+            raise ValueError(f'{table}:{lineno}: weight must be positive: {weight}')
+        overrides[path] = weight
+    return overrides
+
+
+def weights_by_size(files: list[str], root: Path = ROOT,
+                    overrides: dict[str, int] | None = None) -> dict[str, int]:
+    """Deterministic file weights, using measured costs for known slow outliers."""
+    if overrides is None:
+        overrides = load_weight_overrides(root)
+    return {
+        relative: max(1, (root / relative).stat().st_size, overrides.get(relative, 0))
+        for relative in files
+    }
 
 
 def shard_files(targets: list[str], spec: str, root: Path = ROOT,

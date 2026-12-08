@@ -130,6 +130,60 @@ def test_pre_split_uses_deterministic_lpt_file_size_weights(tmp_path):
     assert loads == [100, 105]
 
 
+def test_measured_cost_overrides_raise_slow_files_above_byte_size(tmp_path):
+    tests = tmp_path / 'tests'
+    tests.mkdir()
+    (tests / 'test_slow.py').write_text('#' * 20)
+    (tests / 'test_fast.py').write_text('#' * 200)
+    github = tmp_path / '.github'
+    github.mkdir()
+    (github / 'ci_shard_weights.tsv').write_text(
+        '# comment\n'
+        'path\tweight\n'
+        'tests/test_slow.py\t1000\n'
+    )
+    files = ['tests/test_slow.py', 'tests/test_fast.py']
+    weights = shard.weights_by_size(files, tmp_path)
+    assert weights == {'tests/test_slow.py': 1000, 'tests/test_fast.py': 200}
+
+
+def test_a_malformed_measured_cost_table_fails_loudly(tmp_path):
+    github = tmp_path / '.github'
+    github.mkdir()
+    (github / 'ci_shard_weights.tsv').write_text('tests/test_slow.py\tnot-an-int\n')
+    with pytest.raises(ValueError, match='weight is not an integer'):
+        shard.load_weight_overrides(tmp_path)
+
+
+def test_the_committed_measured_cost_table_is_sorted_and_targets_existing_tests():
+    lines = (ROOT / '.github/ci_shard_weights.tsv').read_text().splitlines()
+    rows = [line.split('\t') for line in lines
+            if line and not line.startswith('#') and line != 'path\tweight']
+    assert rows
+    assert all(len(row) == 2 for row in rows)
+    paths = [row[0] for row in rows]
+    weights = [int(row[1]) for row in rows]
+    assert paths == sorted(paths)
+    assert len(paths) == len(set(paths))
+    assert all(path.startswith('tests/') and path.endswith('.py') for path in paths)
+    assert all((ROOT / path).is_file() for path in paths)
+    assert all(weight > 0 for weight in weights)
+
+
+def test_the_slowest_measured_files_land_on_distinct_real_shards():
+    outliers = [
+        'tests/hanjuku_speedrun/test_hanjuku_map_discovery.py',
+        'tests/test_hanjuku_map_discovery.py',
+        'tests/hanjuku_speedrun/test_hanjuku_boss_card_hold_deadline.py',
+        'tests/hanjuku_speedrun/test_hanjuku_hidden_season_site_priority.py',
+        'tests/hanjuku_speedrun/test_hanjuku_camp_proof_binding.py',
+        'tests/test_hanjuku_camp_proof_binding.py',
+    ]
+    files = shard.expand_targets(['tests'], exclude={'tests/test_hanjuku_scene_process.py'})
+    owner = shard.assign(shard.weights_by_size(files), 12)
+    assert len({owner[path] for path in outliers}) == len(outliers)
+
+
 def test_files_cli_prints_only_the_requested_pre_split_shard():
     outputs = []
     for index in range(1, 7):
