@@ -1,8 +1,9 @@
 """CI scope for the shared broadcast overlay and the PR3 timer tests.
 
 An overlay change is production UI, so it must get the full suite.  The
-speedrun timer tests only cover the Hanjuku corner, so they stay on the
-Hanjuku suite.  tests/test_ci_test_scope.py is intentionally left unchanged.
+speedrun timer tests only cover the generated speedrun copy, so they use the
+speedrun-only Hanjuku job.  tests/test_ci_test_scope.py is intentionally left
+unchanged.
 """
 from __future__ import annotations
 
@@ -41,9 +42,9 @@ def test_an_overlay_change_gets_the_full_suite(changed):
     ['tests/test_speedrun_timer_state.mjs', 'tests/test_speedrun_timer_view.mjs',
      'tests/test_speedrun_timer_overlay.py', 'tests/test_speedrun_timer_state_ownership.py'],
 ])
-def test_the_timer_tests_alone_stay_on_the_hanjuku_suite(changed):
+def test_the_timer_tests_alone_stay_on_the_speedrun_suite(changed):
     suite, _reason = scope.choose_suite(changed, set())
-    assert suite == 'hanjuku'
+    assert suite == 'hanjuku_speedrun'
 
 
 def test_the_ci_scope_test_itself_is_not_a_speedrun_test():
@@ -53,7 +54,8 @@ def test_the_ci_scope_test_itself_is_not_a_speedrun_test():
     assert suite == 'full'
 
 
-def test_the_hanjuku_suite_still_collects_the_browser_timer_test():
-    # The pytest browser test names hanjuku in its content, so the generated
-    # Hanjuku target list keeps it even though the file name does not.
-    assert 'tests/test_speedrun_timer_overlay.py' in scope.hanjuku_targets()
+def test_the_speedrun_suite_still_collects_the_browser_timer_test():
+    # The pytest browser test does not import the generated package, so the
+    # explicit speedrun whitelist keeps it in the speedrun target list.
+    assert 'tests/test_speedrun_timer_overlay.py' in scope.speedrun_targets()
+    assert 'tests/test_speedrun_timer_overlay.py' not in scope.hanjuku_targets()

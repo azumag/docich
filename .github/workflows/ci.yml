@@ -86,6 +86,9 @@ jobs:
     timeout-minutes: 5
     outputs:
       suite: ${{ steps.decide.outputs.suite }}
+      job_name: ${{ steps.decide.outputs.job_name }}
+      speedrun: ${{ steps.decide.outputs.speedrun }}
+      node: ${{ steps.decide.outputs.node }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -100,7 +103,7 @@ jobs:
         run: python3 .github/scripts/ci_test_scope.py decide --base "$BASE_SHA" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
 
   full-suite:
-    name: ${{ needs.test-scope.outputs.suite == 'hanjuku' && 'hanjuku-suite' || 'full-suite' }} (${{ matrix.shard }}/${{ strategy.job-total }})
+    name: ${{ needs.test-scope.outputs.job_name }} (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: test-scope
     if: needs.test-scope.outputs.suite != 'none'
     # Hermetic full-suite contract (issue #79): every tests/test_*.py runs
@@ -110,15 +113,14 @@ jobs:
     # tempfile isolation; tests needing live external state (real tmux
     # server, submodules, browsers, /proc identity) must inject fakes or
     # declare an explicit opt-in/skip gate, never fail the suite.
-    # The suite is cut into three file-level shards that run on separate runners
-    # (.github/scripts/ci_shard.py), each spread over 4 pytest-xdist workers to
-    # match the runner's 4 vCPUs (2 cores with hyper-threading, and the CPU model
-    # varies by run, which alone moves one runner between about 6 and 12 minutes).
-    # The repository is public, so extra runners cost no minutes; three shards
-    # keep the slowest shard comfortably inside the job timeout even as the
-    # suite grows. Collection must stay deterministic: a test whose node ids
-    # depend on uuid4()/time at import time makes the workers disagree and
-    # pytest-xdist aborts the entire run.
+    # The suite is cut into six file-level shards before pytest starts
+    # (.github/scripts/ci_shard.py), so a runner never collects another shard's
+    # files. Each shard is spread over 4 pytest-xdist workers to match the
+    # runner's 4 vCPUs (2 cores with hyper-threading, and the CPU model varies by
+    # run, which alone moves one runner between about 6 and 12 minutes). The
+    # repository is public, so extra runners cost no minutes. Collection must
+    # stay deterministic: a test whose node ids depend on uuid4()/time at import
+    # time makes the workers disagree and pytest-xdist aborts the entire run.
     runs-on: ubuntu-24.04
     # owner 2026-11-28: 3シャードでも 17〜20分かかる回があり、20分上限で
     # 正常な実行が cancel された（#5828 / #5836）。上限は「異常の見張り」なので
@@ -127,9 +129,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6]
     env:
       TEST_SUITE: ${{ needs.test-scope.outputs.suite }}
+      SPEEDRUN: ${{ needs.test-scope.outputs.speedrun }}
       CI_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -144,6 +147,9 @@ jobs:
           cache: pip
           cache-dependency-path: 'requirements*.txt'
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        # Hanjuku-only shards do not need node except when the node-backed
+        # speedrun timer tests themselves changed; full coverage installs it.
+        if: needs.test-scope.outputs.node == 'true'
         with:
           node-version-file: .node-version
       - name: Install test dependencies
@@ -154,7 +160,7 @@ jobs:
         # the .deb files the install stages through ~/apt-debs. The shared
         # restore-keys prefix lets this job reuse any apt cache the
         # presenter-smoke jobs seeded on the same runner image.
-        if: needs.test-scope.outputs.suite != 'hanjuku'
+        if: needs.test-scope.outputs.suite == 'full'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: ~/apt-debs
@@ -169,7 +175,7 @@ jobs:
         # The Hanjuku suite never starts ffmpeg, and installing it can take 100 s
         # on a fast mirror — over 300 s on a slow one, so the install gets a
         # 600 s bound and the same three attempts as the index refresh.
-        if: needs.test-scope.outputs.suite != 'hanjuku'
+        if: needs.test-scope.outputs.suite == 'full'
         run: |
           if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
             # Hosted Ubuntu runners sometimes use a slow Azure apt mirror.
@@ -218,12 +224,22 @@ jobs:
           ffmpeg -version >/dev/null
           ffprobe -version >/dev/null
       - name: Full hermetic test suite (canonical pytest runner)
-        env:
-          PYTHONPATH: .github/scripts
-        run: python3 -m pytest -q -p ci_shard $(python3 .github/scripts/ci_test_scope.py targets "$TEST_SUITE") --durations=50 --durations-min=0.1 -n 4 --dist loadfile --ignore=tests/test_hanjuku_scene_process.py --junitxml="${{runner.temp}}/junit-${{matrix.shard}}.xml"
+        run: |
+          target_args=()
+          if [ "$SPEEDRUN" = "true" ]; then
+            target_args+=(--include-speedrun)
+          fi
+          mapfile -t targets < <(python3 .github/scripts/ci_test_scope.py targets "$TEST_SUITE" "${target_args[@]}")
+          mapfile -t files < <(python3 .github/scripts/ci_shard.py files --shard "$CI_SHARD" --exclude tests/test_hanjuku_scene_process.py "${targets[@]}")
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "shard $CI_SHARD has no test files" >&2
+            exit 1
+          fi
+          printf 'shard %s executes %s pre-split test files\n' "$CI_SHARD" "${#files[@]}"
+          python3 -m pytest -q "${files[@]}" --durations=50 --durations-min=0.1 -n 4 --dist worksteal --junitxml="${{runner.temp}}/junit-${{matrix.shard}}.xml"
       - name: Single-threaded scene-process contracts (serial)
         # Runs on shard 1 only; the file is not part of the sharded collection.
-        if: matrix.shard == 1
+        if: matrix.shard == 1 && needs.test-scope.outputs.suite != 'hanjuku_speedrun'
         # tests/test_hanjuku_scene_process.py proves the scene owner only runs
         # in a process with exactly one thread (/proc/self/task). Every
         # pytest-xdist worker carries an execnet receiver thread, so this file
@@ -242,7 +258,7 @@ jobs:
           retention-days: 7
 
   ci-required:
-    # The one check main's ruleset requires. The test job has two names and may
+    # The one check main's ruleset requires. The test job has scoped names and may
     # be skipped, so branch protection cannot name it directly.
     if: ${{ always() }}
     needs: [test-scope, python-syntax, full-suite, workflow-lint]
