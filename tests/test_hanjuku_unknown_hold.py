@@ -59,6 +59,39 @@ def test_outside_a_battle_a_changing_screen_never_presses():
         assert O.unknown_hold_advance(screen(), mem, [], f'd{i}') == []
 
 
+def test_plain_text_same_line_survives_background_animation():
+    """docich#6441: an animated message box is one held line, not a new screen.
+
+    The full-frame digest changes with the field animation behind the box, so
+    the digest pair never repeats and the generic no-input fallback fired before
+    this owned bounded advance. The line's parsed text is the stable evidence.
+    """
+    mem = {}
+    scr = Screen([], None, 'しろが かんせいした!', kind='text')
+    for i in range(O.UNKNOWN_HOLD_ADVANCE - 1):
+        assert O.unknown_hold_advance(scr, mem, [], f'anim{i}') == []
+    assert O.unknown_hold_advance(scr, mem, [], 'anim-last') == [O.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'unknown_hold_advance'
+
+
+def test_plain_text_new_line_starts_a_new_wait():
+    mem = {}
+    scr = Screen([], None, '一行目', kind='text')
+    for i in range(O.UNKNOWN_HOLD_ADVANCE - 1):
+        assert O.unknown_hold_advance(scr, mem, [], f'first{i}') == []
+    scr = Screen([], None, '二行目', kind='text')
+    for i in range(O.UNKNOWN_HOLD_ADVANCE - 1):
+        assert O.unknown_hold_advance(scr, mem, [], f'second{i}') == []
+    assert O.unknown_hold_advance(scr, mem, [], 'second-last') == [O.pad('a')]
+
+
+def test_plain_text_that_keeps_advancing_is_not_pressed_blindly():
+    mem = {}
+    for i in range(O.UNKNOWN_BATTLE_ADVANCE * 2):
+        scr = Screen([], None, f'進む文{i}', kind='text')
+        assert O.unknown_hold_advance(scr, mem, [], f'line{i}') == []
+
+
 def test_unreadable_established_melee_resumes_as_a_power_burst():
     mem = {'battle': {
         'ally': 'ミルフィーユ', 'enemy': 'ミモザ', 'ally_hp': 40, 'enemy_hp': 66,

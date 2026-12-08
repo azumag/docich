@@ -211,6 +211,7 @@ def test_the_gate_keeps_its_bookkeeping_small_and_versioned():
 def test_an_animated_field_message_is_acknowledged_by_its_text():
     # g1067 11:13-11:23: the castle-progress notice sat over animated water;
     # five distinct digests kept the no-input streak at 1 until input_stalled.
+    # docich#6441: the bounded text owner, not the generic fallback, sends that A.
     import copy
     from pathlib import Path
     from docich.hanjuku_pixels import read_png
@@ -228,4 +229,5 @@ def test_an_animated_field_message_is_acknowledged_by_its_text():
             break
     assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert i <= FIELD_TEXT_HOLD_MAX + 1
-    assert any(r['decision'] == 'no_input_fallback' for r in state['_records'])
+    assert any(r['decision'] == 'unknown_hold_advance' for r in state['_records'])
+    assert not any(r['decision'] == 'no_input_fallback' for r in state['_records'])
