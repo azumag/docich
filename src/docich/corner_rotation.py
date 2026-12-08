@@ -477,7 +477,7 @@ class CornerRotationManager:
 
         return {
             game: corner
-            for corner in self.catalog
+            for corner in getattr(self, "catalog", ())
             if corner.adapter == "text_game"
             for game in corner.games
         }
