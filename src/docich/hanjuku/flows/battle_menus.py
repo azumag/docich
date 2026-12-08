@@ -3565,6 +3565,9 @@ def egg_battle_step(screen: Screen, mem):
         # that never appears held the bot here forever (viewer report
         # 2026-09-28: 持ってないタマゴを使おうとして止まっている). The
         # attack fallback still checks the observed command cursor.
+        if isinstance(battle, dict):
+            battle['egg_menu_unavailable_seen'] = True
+            battle['egg_white_seen'] = False
         if not mem.get('egg_battle_row_dead'):
             mem['egg_battle_row_dead'] = True
             _record(mem, 'situation_held', screen=screen.kind, strategy_variant='egg_unavailable',
