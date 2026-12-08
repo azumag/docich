@@ -120,6 +120,7 @@ def test_a_change_no_test_can_see_runs_no_tests(changed, seams):
     'src/docich/cli.py', 'tests/test_cli.py', 'conftest.py', 'requirements-test.txt', '.node-version',
     'brains/bastet/bot.py', 'config/games/bastet.toml',
     '.github/workflows/ci.yml', '.github/scripts/ci_test_scope.py', '.github/scripts/ci_trigger_paths.py',
+    '.github/scripts/ci_shard.py', '.github/ci_shard_weights.tsv',
 ])
 def test_one_relevant_file_runs_tests_even_beside_documentation(relevant, seams):
     assert scope.choose_suite(['docs/a.md', relevant], seams)[0] == 'full'

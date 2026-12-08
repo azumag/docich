@@ -65,6 +65,7 @@ TEST_RELEVANT = [
     '.github/scripts/ci_test_scope.py',
     '.github/scripts/ci_trigger_paths.py',
     '.github/scripts/ci_shard.py',
+    '.github/ci_shard_weights.tsv',
 ]
 HANJUKU_ONLY = [
     *HANJUKU_MODULES,
