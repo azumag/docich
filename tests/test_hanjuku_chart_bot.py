@@ -223,11 +223,13 @@ def test_battle_result_uses_only_visible_hp_and_captures_on_attack_win():
     assert mem['captured'] == ['キカンドン']
     rec = mem['_records'][-1]
     assert rec['outcome'] == 'win' and rec['resulting_event'] == 'captured:キカンドン'
+    assert mem['stats']['attack_wins'] == 1
     mem = {'chapter': 1, 'battle': {'enemy': 'X', 'ally': 'Y', 'enemy_hp': 5, 'ally_hp': 9,
                                     'castle': 'ゴーメン', 'side': 'attack', 'cards_used': []}}
     policy.battle_end(mem, 'map'); policy.battle_end(mem, 'map')
     assert mem['_records'][-1]['outcome'] == 'unclassified'
     assert mem.get('captured', []) == []
+    assert mem['stats']['attack_wins'] == 0
 
 
 def test_attack_loss_requeues_the_chart_order_with_bounded_retries():

@@ -5353,9 +5353,11 @@ def _progress_advance(state, mem, chapter):
     """Record observed progress in ``state``; return its kind or None.
 
     Only a larger chapter, a newly cleared chapter, a castle name never held
-    in this chapter, or a chart order that just became launched counts.
-    Counts, losses, the chart step visited and the home castle are not progress
-    by themselves.
+    in this chapter, a chart order that just became launched, or a new
+    attack-side battle win counts. Attack wins are forward evidence: a castle
+    siege can need several defender defeats before the capture itself. Counts,
+    losses, defensive wins, the chart step visited and the home castle are not
+    progress by themselves.
     """
     kind = None
     cleared = _progress_cleared(mem)
@@ -5428,6 +5430,17 @@ def _progress_advance(state, mem, chapter):
             orders.append(step)
             if not first_seen:
                 kind = kind or 'chart_step'
+    stats = mem.get('stats') if isinstance(mem.get('stats'), dict) else {}
+    attack_wins = stats.get('attack_wins')
+    attack_wins = attack_wins if type(attack_wins) is int and attack_wins >= 0 else 0
+    known_attack_wins = state.get('attack_wins_max')
+    if type(known_attack_wins) is not int or known_attack_wins < 0:
+        # A missing counter is zero in the post-v1820 ledger. Baseline it here
+        # so hotloaded/resumed memory cannot mistake old wins for new evidence.
+        state['attack_wins_max'] = attack_wins
+    elif attack_wins > known_attack_wins:
+        state['attack_wins_max'] = attack_wins
+        kind = kind or 'attack_win'
     return kind
 
 
@@ -5612,7 +5625,7 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
     identity = _identity(after, mem)
     last = last_progress if isinstance(last_progress, dict) else {}
     last_kind = (last.get('kind')
-                 if last.get('kind') in {'cleared', 'chapter', 'castle', 'chart_step'}
+                 if last.get('kind') in {'cleared', 'chapter', 'castle', 'chart_step', 'attack_win'}
                  else None)
     last_at = last.get('at') if type(last.get('at')) in (int, float) else None
     plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
