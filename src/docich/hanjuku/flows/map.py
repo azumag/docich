@@ -2839,6 +2839,12 @@ def map_step(screen: Screen, mem, frame):
             misses = mem.setdefault('source_miss', {})
             misses[missed['step']] = misses.get(missed['step'], 0) + 1
         mem['uncertain'] = True
+        # g1546 2026-12-09 9話18-3: the しろ-list jump had marked the source
+        # verified; a camp detour and this menu miss led to select_to_hero,
+        # A opened イデ！(the hero's castle) and, with the stale mark, the
+        # ステータス check was skipped: イデ！'s generals were recorded as
+        # サヌト's and sent to オシロガ. A lost position voids the mark.
+        mem.pop('castle_verified', None)
         _record(mem, 'localize', reason='城で決定したがメニューが出ないため位置を再測定',
                 observed_metric=mem.get('cursor'),
                 expected_metric={'menu_miss': mem['menu_miss']})
@@ -3064,6 +3070,10 @@ def map_step(screen: Screen, mem, frame):
             mem.pop('near_goal', None)
             mem['cursor'], mem['uncertain'] = list(goal), False
             mem['expect_menu'] = True
+            # Only the しろ-list SELECT read the castle's name. A cursor placed
+            # by estimate must prove the castle on its ステータス (g1546
+            # 2026-12-09: イデ！'s generals were sent off as サヌト's).
+            mem.pop('castle_verified', None)
             _mark_order_started(mem, order['step'])
             return _deploy_input(screen, mem, order, [pad('a')], '全体マップで選んだ出撃元の屋根に合わせて城を選択')
         if aligned:
@@ -3154,6 +3164,9 @@ def map_step(screen: Screen, mem, frame):
         mem.pop('off_castle', None)
         # If no castle menu follows, the cell was wrong: re-localize.
         mem['expect_menu'] = True
+        # An arrival by estimate never inherits the しろ-list name check
+        # (g1546 2026-12-09: イデ！ taken for サヌト after select_to_hero).
+        mem.pop('castle_verified', None)
         _mark_order_started(mem, order['step'])
         return _deploy_input(screen, mem, order, [pad('a')], '出撃元の城を選択')
     if result is None:
