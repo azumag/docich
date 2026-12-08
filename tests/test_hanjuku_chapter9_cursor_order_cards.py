@@ -66,6 +66,20 @@ def test_boss_only_balmung_is_skipped_in_cursor_order():
     assert mem['picked'] == ['フットバース']
 
 
+def test_unusable_zero_drop_cards_are_skipped_in_cursor_order():
+    for card in ('バグストーム', 'デッドガン', 'ブレイコウ', 'ブラックホール',
+                 'シュプレボイス', 'ファバード', 'ビッグウェイブ'):
+        mem = _card_memory()
+        rows = (card, 'フットバース')
+        screen = measured_card_select(rows, selected=0, stocks=[2, 2])
+        assert _step(mem, screen) == [policy.pad('down')], card
+        assert mem['picked'] == []
+
+        screen = measured_card_select(rows, selected=1, stocks=[2, 2])
+        assert _step(mem, screen) == [policy.pad('a')], card
+        assert mem['picked'] == ['フットバース']
+
+
 def test_other_chapters_keep_the_planned_cards():
     mem = _card_memory(chapter=8)
     _step(mem, measured_card_select(selected=0))
