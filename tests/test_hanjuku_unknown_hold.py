@@ -74,6 +74,17 @@ def test_plain_text_same_line_survives_background_animation():
     assert mem['_records'][-1]['decision'] == 'unknown_hold_advance'
 
 
+def test_plain_text_typewriter_reveal_is_one_episode():
+    mem = {}
+    parts = ['し', 'しろ', 'しろが', 'しろが かんせいした!']
+    outcomes = []
+    for i, text in enumerate(parts):
+        scr = Screen([], None, text, kind='text')
+        outcomes.append(O.unknown_hold_advance(scr, mem, [], f'typing{i}'))
+    assert outcomes == [[], [], [], [O.pad('a')]]
+    assert mem['_records'][-1]['decision'] == 'unknown_hold_advance'
+
+
 def test_plain_text_new_line_starts_a_new_wait():
     mem = {}
     scr = Screen([], None, '一行目', kind='text')
