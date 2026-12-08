@@ -424,6 +424,22 @@ def _is_empty_card_list_text(screen: Screen) -> bool:
     return any(token in compact for token in EMPTY_CARD_LIST_TEXTS)
 
 
+def _mark_cards_empty(mem, cur, screen, source):
+    """Latch this battle's measured empty card list and close every reopen path."""
+    first = not cur.get('cards_empty_observed')
+    cur['cards_empty_observed'] = True
+    rescue = _survival_state(mem, cur)
+    rescue['cards_exhausted'] = True
+    rescue['listed_cards'] = []
+    rescue.pop('cards_exhausted_kit', None)
+    cur.pop('card_damage_list_blocked', None)
+    if first:
+        _record(mem, 'battle_cards_empty_observed', **_battle_labels(cur),
+                observed_metric={'screen': getattr(screen, 'kind', None), 'source': source},
+                resulting_event='cards_unavailable_for_this_battle',
+                reason='戦闘中の切り札一覧が空表示のため、この戦闘では切り札を増やせず再開放しない')
+
+
 def _okunote_last_resort_gate(cur, last_resort, now=None):
     """A last resort that did not dent the summon for a whole turn is not repeated.
 
@@ -765,7 +781,8 @@ def _survival_menu(screen, mem, cur):
     # 悪い).  Re-evaluate the same gates at the current HP; when any carried
     # card becomes spendable, drop the latch once so the きりふだ row opens.
     exhausted_kit = rescue.get('cards_exhausted_kit')
-    if rescue.get('cards_exhausted') and isinstance(exhausted_kit, list) and exhausted_kit:
+    if (not cur.get('cards_empty_observed') and rescue.get('cards_exhausted')
+            and isinstance(exhausted_kit, list) and exhausted_kit):
         retired = []
         for card in exhausted_kit:
             gate = _card_damage_gate(mem, cur, card, listed_cards=exhausted_kit)
@@ -856,6 +873,7 @@ def _survival_menu(screen, mem, cur):
     # rules use a card, keep cards_uncertain, or find it empty.
     attempted = rescue.get('cards_attempted') or []
     final_read = ('きりふだ' in labels and rescue['cards_checked'] >= 3
+                  and not cur.get('cards_empty_observed')
                   and not rescue.get('cards_exhausted') and not rescue.get('final_card_read')
                   and attempted and attempted[-1] in (cur.get('cards_unclassified') or []))
     # 携行が出撃確定で読めているなら、実メニューを開いて同じ一覧を再確認する
@@ -889,8 +907,9 @@ def _survival_menu(screen, mem, cur):
     card_check_limit = (6 if critical else 3) + uses
     if (critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority')) and egg_ready and not safe_card:
         label = 'たまごをつかう'
-    elif ('きりふだ' in labels and (safe_card or not rescue.get('cards_exhausted'))
-            and rescue['cards_checked'] < card_check_limit) or final_read:
+    elif (not cur.get('cards_empty_observed')
+            and (('きりふだ' in labels and (safe_card or not rescue.get('cards_exhausted'))
+                  and rescue['cards_checked'] < card_check_limit) or final_read)):
         label = 'きりふだ'
     elif egg_ready:
         label = 'たまごをつかう'
@@ -950,6 +969,11 @@ def _survival_card_list(screen, mem, cur, flow, names):
     rescue = cur['survival']
     rescue['listed_cards'] = list(names)
     flow['list_ticks'] += 1
+    if not names and _is_empty_card_list_text(screen):
+        _mark_cards_empty(mem, cur, screen, 'survival_card_list')
+        _release_interrupted_card_flow(
+            mem, cur, '戦闘中の切り札一覧が空表示のため救済切り札確認を中断')
+        return [pad('b')]
     # Names can disappear during a fade. Bound the wait and return to the
     # parent menu once, so an empty/unsupported list can still lead to an egg.
     # A name is not an inventory count (g514: two イッテツーン, one
@@ -1374,6 +1398,8 @@ def _card_usable_in_battle(mem, cur, card):
 
 def _remaining_carried_cards(mem, cur):
     """Carried usable cards remaining after subtracting confirmed/attempted copies."""
+    if cur.get('cards_empty_observed'):
+        return []
     missing = set(cur.get('cards_missing') or ())
     used_counts = Counter(c for c in (cur.get('cards_used') or []) if isinstance(c, str))
     selected_counts = Counter(c for c in (cur.get('cards_selected') or []) if isinstance(c, str))
@@ -2326,6 +2352,7 @@ def _defense_card_kit_read(screen, mem, cur, flow, names):
         return [pad('b'), pad('b')]
     if not names:
         if _is_empty_card_list_text(screen):
+            _mark_cards_empty(mem, cur, screen, 'defense_card_kit_read')
             cur['defense_card_menu'] = {**scope, 'cards': [], 'readings': flow['list_ticks']}
             cur['defense_egg_kit_read']['read_done'] = True
             cur['card_flow'] = None
@@ -2439,7 +2466,10 @@ def card_list_step(screen: Screen, mem):
                 else:
                     cur['card_flow'] = None
                 return [pad('b'), pad('b')]
-            cur.setdefault('cards_missing', []).append(flow['card'])
+            if absent:
+                _mark_cards_empty(mem, cur, screen, 'card_list')
+            else:
+                cur.setdefault('cards_missing', []).append(flow['card'])
             cur.pop('card_damage_list_blocked', None)
             if not cur.get('deviation_reason'):
                 cur['strategy_variant'] = 'chart_card_unavailable'
@@ -2514,6 +2544,8 @@ def card_list_step(screen: Screen, mem):
         # scrolled window or a misread into another real card name is not a
         # consumption receipt.
         absent_text = _is_empty_card_list_text(screen)
+        if absent_text and not names:
+            _mark_cards_empty(mem, cur, screen, 'card_announce')
         sha = getattr(screen, 'frame_sha256', None)
         at_select = flow.get('names_at_select')
         card = flow.get('card')

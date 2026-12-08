@@ -1235,7 +1235,7 @@ def _card_damage_recheck_resources(mem, cur):
     and grant the chart loop permission only for this accepted observation.
     """
     blocked = cur.get('card_damage_list_blocked')
-    if not blocked or not cur.get('card_damage_rescue_needed'):
+    if cur.get('cards_empty_observed') or not blocked or not cur.get('card_damage_rescue_needed'):
         return
     signature = _card_damage_key(mem, cur)
     if blocked.get('key') == signature:
@@ -1537,7 +1537,7 @@ def _defense_menu_kit(mem, cur):
     unreadable/empty list is recorded with no names and stays kit_unknown
     (fail-closed); a defense menu we could not read is never an assumed kit.
     """
-    if cur.get('side') != 'defense' or cur.get('step'):
+    if cur.get('side') != 'defense' or cur.get('step') or cur.get('cards_empty_observed'):
         return None
     seen = cur.get('defense_card_menu')
     if not isinstance(seen, dict):
@@ -3721,7 +3721,8 @@ def _card_usable_here(cur):
     「使える資源」として数えない（g1190: 自城の召喚獣戦で きりふだ を
     開こうとして失敗し、おくのてへ移れなかった）。
     """
-    return not (isinstance(cur, dict) and cur.get('side') == 'defense')
+    return not (isinstance(cur, dict)
+                and (cur.get('side') == 'defense' or cur.get('cards_empty_observed')))
 
 
 DEFENDER_SUMMON_OPEN_LIMIT = 3
