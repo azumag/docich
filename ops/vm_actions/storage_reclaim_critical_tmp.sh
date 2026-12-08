@@ -23,7 +23,7 @@ targets=(
 
 target_refs() {
   local path="$1" ps_out line link probe found=0
-  ps_out="$(ps -eo args= 2>/dev/null)" || return 1
+  ps_out="$(ps -eww -o args= 2>/dev/null)" || return 1
   while IFS= read -r line; do
     [[ "$line" == *storage_reclaim_critical_tmp* ]] && continue
     [[ "$line" == *"$path"* ]] && found=$((found + 1))

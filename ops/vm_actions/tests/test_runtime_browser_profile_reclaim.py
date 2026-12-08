@@ -1,9 +1,10 @@
 import json
 import os
 import sys
-import tempfile
 import unittest
 from pathlib import Path
+
+from temp_roots import real_tempdir
 
 VM_ACTIONS = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(VM_ACTIONS))
@@ -32,7 +33,7 @@ def _run(name, reason="game_over"):
 
 class RuntimeBrowserProfileReclaimTests(unittest.TestCase):
     def setUp(self):
-        self.tempdir = tempfile.TemporaryDirectory()
+        self.tempdir = real_tempdir()
         self.state = Path(self.tempdir.name) / "run-soren-live"
         (self.state / "locks").mkdir(parents=True)
         (self.state / "locks" / "game-switch.lock").write_bytes(b"")

@@ -165,6 +165,17 @@ def test_hanjuku_boundary_files_still_start_the_retro_heavy_job(path):
     assert ctp.triggered([path])[RETRO] == {"starts": True, "heavy": True}
 
 
+@pytest.mark.parametrize("path", [
+    "ops/vm_actions/collect_diagnostics.py",
+    "ops/vm_actions/tests/test_hanjuku_checkpoint_diagnostics.py",
+    "ops/vm_actions/tests/test_hanjuku_resume_diagnostics.py",
+])
+def test_collect_diagnostics_and_its_checkpoint_contracts_do_not_start_retro_regressions(path):
+    # The diagnostics contracts run in vm-operations-ci (and the projection-facing
+    # collector contracts in hanjuku-predictions-ci); they are not RetroArch boundary code.
+    assert ctp.triggered([path])[RETRO] == {"starts": False, "heavy": False}
+
+
 def test_every_normal_hanjuku_seam_still_starts_retro_regressions():
     scope = _ci_test_scope()
     paths = ctp.event_paths(_text(RETRO), "pull_request")
