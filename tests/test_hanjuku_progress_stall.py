@@ -88,6 +88,32 @@ def test_losing_and_retaking_a_castle_does_not_reset_the_timer(tmp_path):
     assert fires == [15]
 
 
+def test_an_attack_side_battle_win_resets_the_timer(tmp_path):
+    # g1546 ch9 2026-12-08: カラの攻城は複数の守備将軍を順に倒す必要があり、
+    # 城の奪取前にも攻撃側の勝利自体が前進証拠だった。
+    mem = _mem()
+    mem['stats'] = {'attack_wins': 0}
+    _sample(tmp_path, mem, now=1000.0)
+    for step in range(1, 14):
+        _sample(tmp_path, mem, now=1000.0 + step * 120)
+    mem['stats']['attack_wins'] = 1
+    assert _sample(tmp_path, mem, now=1000.0 + 14 * 120) is None
+    assert _state(tmp_path)['last_progress']['kind'] == 'attack_win'
+    assert _sample(tmp_path, mem, now=1000.0 + 15 * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_total_wins_without_an_attack_win_do_not_reset_the_timer(tmp_path):
+    mem = _mem()
+    mem['stats'] = {'wins': 5, 'attack_wins': 0}
+    fires = []
+    for step in range(20):
+        mem['stats']['wins'] += 1
+        if _sample(tmp_path, mem, now=1000.0 + step * 120) is not None:
+            fires.append(step)
+    assert fires == [15]
+
+
 def test_retaking_the_home_castle_is_not_a_new_name(tmp_path):
     # 本城は最初から自軍で captured に載らない。奪還しても新しい名前ではない。
     mem = _mem(captured=())
