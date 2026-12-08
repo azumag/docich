@@ -126,12 +126,12 @@ def test_strong_card_is_kept_out_of_a_full_id_budget():
     assert policy._strong_card_inventory(mem, order, inventory,
                                          policy._deploy_cards(order, mem)) is False
     assert 'strong_card_kit' not in mem
-    # 予算に収まる候補 (ミックミー17 → 41) なら足せる。
+    # 予算に収まる候補 (ゼンマイン15 → 39) なら足せる。
     order, mem, inventory = _sortie('1-B1')
-    mem['card_stock'].update({'ミックミー': 4})
+    mem['card_stock'].update({'ゼンマイン': 4})
     assert policy._strong_card_inventory(mem, order, inventory,
                                          policy._deploy_cards(order, mem)) is True
-    assert policy._deploy_cards(order, mem) == ['クースカン', 'ノリウツール', 'ミックミー']
+    assert policy._deploy_cards(order, mem) == ['クースカン', 'ノリウツール', 'ゼンマイン']
 
 
 @pytest.mark.parametrize('cards, strong, expected', [

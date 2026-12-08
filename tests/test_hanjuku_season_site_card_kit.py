@@ -41,6 +41,11 @@ def test_the_site_kit_is_not_strict_but_the_chapter_boss_kit_is():
 
 def test_g1075_site_sortie_leaves_the_missing_cards_and_goes_on():
     mem = memory()
+    # Isolate the non-strict missing-card rule from the new unified boss
+    # priority kit (covered by test_hanjuku_boss_carry_priority): freezing the
+    # unchanged chart kit keeps visible lower-priority stock from reordering
+    # this regression's bounded drop sequence.
+    mem['rare_card_kit'] = {'4-B1': ['エンジェリン', 'マグネガキン', 'ファバード']}
     for _ in range(20):
         actions = policy.deploy_step(panel(), mem)
         if mem['_records'][-1]['decision'] == 'sortie_input':

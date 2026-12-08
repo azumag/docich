@@ -164,7 +164,7 @@ def test_card_scroll_decision_records_both_arrow_readings():
     """
     from test_hanjuku_sortie_evidence import measured_card_select, memory
     mem = memory()
-    panel = measured_card_select(('イッテツーン', 'ブラッキー', 'フットバース', 'ノリウツール'),
+    panel = measured_card_select(('イッテツーン', 'ブラッキー', 'ダイチスイム', 'ノリウツール'),
                                  stocks=('11', '1', '1', '2'), selected=3,
                                  more_above=True, more_below=True)
     assert policy.deploy_step(panel, mem) == [policy.pad('a')]

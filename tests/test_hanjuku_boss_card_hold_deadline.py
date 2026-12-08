@@ -67,7 +67,7 @@ def test_strict_unverified_stock_or_capacity_has_one_budget_across_json_and_chan
     unavailable = measured_card_select(('クースカン', 'ノリウツール', 'ブラッキー', 'バルムンク'),
                                       remaining='0')
     if case == 'offscreen':
-        unavailable = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース'))
+        unavailable = measured_card_select(('イッテツーン', 'ダイチスイム', 'ブラッキー', 'グリンボー'))
         mem['card_scroll'] = {'1-B1': p.CARD_SCROLL_LIMIT}
     wanted = deepcopy(p._deploy_cards(boss_order(), mem))
     for i in range(p.CARD_UNREADABLE_LIMIT):
@@ -98,7 +98,7 @@ def test_readable_live_required_card_at_the_deadline_still_uses_normal_selection
         assert p.deploy_step(unread, mem) == []
     from test_hanjuku_sortie_evidence import actor_panel
     # バルムンク(ボス250)の実在庫がある一覧は専用キットになる (test_hanjuku_boss_balmung_generic)。
-    live = actor_panel(measured_card_select(('クースカン', 'ノリウツール', 'ブラッキー', 'ファバード')),
+    live = actor_panel(measured_card_select(('クースカン', 'ノリウツール', 'ブラッキー', 'グリンボー')),
                        'シェーブル')
     assert p.deploy_step(live, mem) == [p.pad('a')]
     assert mem['picked'] == ['クースカン'] and _plan_region(mem)['active'] == '1-B1'

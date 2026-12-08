@@ -1079,7 +1079,7 @@ def test_boss_kit_is_never_dropped_while_a_card_may_be_hidden():
     # prove them out of stock. Proven absence: test_hanjuku_boss_card_proven_absent.
     mem = memory()
     mem['card_scroll'] = {'1-B1': policy.CARD_SCROLL_LIMIT}
-    screen = measured_card_select(('イッテツーン', 'ブラッキー', 'フットバース', 'グリンボー'),
+    screen = measured_card_select(('イッテツーン', 'ブラッキー', 'ダイチスイム', 'グリンボー'),
                                   stocks=('3', '1', '1', '1'))
     order = policy._order(mem)
     # Owner 2026-11-02 (切り札不足でも延期しない, #3201): unproven stock does
@@ -1099,7 +1099,7 @@ def test_boss_kit_is_never_dropped_while_a_card_may_be_hidden():
 def test_a_boss_card_below_a_full_panel_is_reached_by_scrolling_after_visible_ones():
     """g421 13:27: クースカン (bought x4) was below the 4-row panel; the boss sortie held."""
     mem = memory()                                   # 1-B1: クースカン + ノリウツール
-    panel = measured_card_select(('イッテツーン', 'ブラッキー', 'フットバース', 'ノリウツール'),
+    panel = measured_card_select(('イッテツーン', 'ブラッキー', 'ダイチスイム', 'ノリウツール'),
                                  stocks=('11', '1', '1', '2'), selected=3)
     assert policy.deploy_step(panel, mem) == [policy.pad('a')]          # visible ノリウツール first
     assert mem['picked'] == ['ノリウツール']
@@ -1113,7 +1113,7 @@ def test_a_boss_card_below_a_full_panel_is_reached_by_scrolling_after_visible_on
 def test_picking_visible_card_resets_old_search_before_scrolling_to_required_card():
     mem = memory()
     mem['card_scroll'] = {'1-B1': policy.CARD_SCROLL_LIMIT, 'other': 2}
-    panel = measured_card_select(('イッテツーン', 'ブラッキー', 'フットバース', 'ノリウツール'),
+    panel = measured_card_select(('イッテツーン', 'ブラッキー', 'ダイチスイム', 'ノリウツール'),
                                  stocks=('11', '1', '1', '2'), selected=3)
     assert policy.deploy_step(panel, mem) == [policy.pad('a')]
     assert mem['card_scroll'] == {'other': 2}

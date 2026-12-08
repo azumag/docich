@@ -28,12 +28,11 @@ def boss_order(chapter, mem):
     return order
 
 
-def test_reference_ranks_boss_damage_and_leaves_halving_cards_out():
-    damages = [reference.boss_damage_card(c) for c in reference.BOSS_DAMAGE_CARDS]
-    assert reference.BOSS_DAMAGE_CARDS[0] == 'バルムンク' and damages[0] == 250
-    assert damages[1:4] == [100, 100, 100]
-    assert 'クースカン' not in reference.BOSS_DAMAGE_CARDS
-    assert 'ノリウツール' not in reference.BOSS_DAMAGE_CARDS
+def test_reference_keeps_the_unified_boss_carry_priority():
+    assert reference.BOSS_DAMAGE_CARDS == reference.BOSS_CARRY_CARDS
+    assert reference.BOSS_DAMAGE_CARDS[:4] == ('バルムンク', 'グルミー', 'エンジェリン', 'ファバード')
+    assert reference.BOSS_DAMAGE_CARDS[-4:] == ('フットバース', 'ノリウツール', 'クースカン', 'バグストーム')
+    assert reference.boss_damage_card('バルムンク') == 250
     assert reference.BOSS_SACRIFICE_CARDS == ('バグストーム',)
 
 
@@ -89,10 +88,12 @@ def test_a_balmung_measured_this_month_counts_when_the_window_hides_it():
     hidden = inventory([('イッテツーン', 3), ('ダイチスイム', 2), ('ブラッキー', 2), ('フットバース', 2)])
     assert p._boss_balmung_kit(mem, order, hidden) == []
     assert mem['rare_card_kit'][order['step']][0] == 'バルムンク'
-    # 別の月の記録は借りない。
+    # 別の月の記録は借りない。ただし当月探索済みなら、可視の優先度札
+    # (ここではフットバース) はバルムンクがなくても統一優先度で携行する。
     mem = memory(5); order = boss_order(5, mem)
     mem['balmung_held'] = {'month': '1-12', 'stock': 2}
-    assert p._boss_balmung_kit(mem, order, hidden) is None
+    assert p._boss_balmung_kit(mem, order, hidden) == []
+    assert mem['rare_card_kit'][order['step']][0] == 'フットバース'
     # 一覧が不在を証明したら記録は消える。
     mem['balmung_held'] = {'month': '2-6', 'stock': 2}
     p._note_balmung_stock(mem, '2-6', inventory([('イッテツーン', 3), ('ブラッキー', 2)],
@@ -125,17 +126,17 @@ def test_a_monster_boss_sortie_carries_boss_damage_cards_not_halving_cards():
     order, mem = _wave_memory('ココット')
     inv = inventory([('クースカン', 3), ('ハリケーン', 1), ('ノリウツール', 2)])
     p._observe_card_stock(mem, inv)
-    assert p._strong_card_names(mem, order)[:2] == ('バルムンク', 'ハリケーン')
+    assert p._strong_card_names(mem, order)[:2] == ('バルムンク', 'グルミー')
     assert p._strong_card_inventory(mem, order, inv, ['イッテツーン']) is True
     assert mem['strong_card_kit'][order['step']] == 'ハリケーン'
 
 
-def test_halving_cards_are_not_added_to_a_monster_boss_sortie():
+def test_control_cards_are_added_to_a_monster_boss_sortie_by_priority():
     order, mem = _wave_memory('ココット')
     inv = inventory([('クースカン', 3), ('ミックミー', 2), ('ノリウツール', 2)])
     p._observe_card_stock(mem, inv)
-    assert p._strong_card_inventory(mem, order, inv, ['イッテツーン']) is False
-    assert 'strong_card_kit' not in mem
+    assert p._strong_card_inventory(mem, order, inv, ['イッテツーン']) is True
+    assert mem['strong_card_kit'][order['step']] == 'ノリウツール'
 
 
 def test_bug_storm_is_added_only_for_an_eggless_general():
@@ -145,9 +146,9 @@ def test_bug_storm_is_added_only_for_an_eggless_general():
         assert ('バグストーム' in p._strong_card_names(mem, order)) is expected, general
 
 
-def test_boss_generals_and_ordinary_sorties_keep_the_general_strong_cards():
+def test_boss_generals_use_the_boss_priority_and_ordinary_sorties_keep_strong_cards():
     mem = memory(1); order = boss_order(1, mem)
-    assert p._strong_card_names(mem, order) == reference.STRONG_CARDS
+    assert p._strong_card_names(mem, order)[:2] == ('バルムンク', 'グルミー')
     mem = memory(5)
     order = next(o for o in chart.orders(5) if o['target'] != chart.boss_castle(5))
     assert p._strong_card_names(mem, order) == reference.STRONG_CARDS
