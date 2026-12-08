@@ -169,8 +169,8 @@ run_cmd() {
 stale_clone_refs() {
   # Count processes whose args/cwd reference PATH (excludes this script).
   # Non-zero return = scan failed; caller skips (fail-closed).
-  local path="$1" ps_out line cwd found=0
-  if ! ps_out="$(ps -eo args= 2>/dev/null)"; then
+  local path="$1" ps_out line cwd scan_pid scan_state found=0
+  if ! ps_out="$(ps -eww -o args= 2>/dev/null)"; then
     return 1
   fi
   while IFS= read -r line; do
@@ -181,11 +181,15 @@ stale_clone_refs() {
   if [[ -d /proc ]]; then
     for cwd in /proc/[0-9]*/cwd; do
       [[ -L "$cwd" ]] || continue
-      # Other-uid cwd: retry via passwordless sudo. A cwd still present but
-      # unresolvable is a scan failure, never refs=0 (fail-closed).
+      # Unresolvable live cwds fail closed; transient/zombie exits do not.
       line="$(readlink -f "$cwd" 2>/dev/null || sudo -n readlink -f "$cwd" 2>/dev/null || true)"
       if [[ -z "$line" ]]; then
-        [[ -L "$cwd" ]] && return 1
+        if [[ -L "$cwd" ]]; then
+          scan_pid="${cwd#/proc/}"; scan_pid="${scan_pid%/cwd}"
+          scan_state="$(ps -o stat= -p "$scan_pid" 2>/dev/null || true)"
+          [[ "$scan_state" == Z* ]] && continue
+          return 1
+        fi
         continue
       fi
       if [[ "$line" == "$path" || "$line" == "$path"/* ]]; then found=$(( found + 1 )); fi

@@ -1,10 +1,11 @@
 import os
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
+
+from temp_roots import real_tempdir
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -20,9 +21,43 @@ def passwordless_sudo():
         stderr=subprocess.DEVNULL).returncode == 0
 
 
+def wait_for_process_args(proc, needle):
+    # Popen returns before the child necessarily execs; under xdist load a fixed
+    # short sleep can therefore hide the argv reference from the reclaim scan.
+    deadline = time.time() + 5
+    needle = str(needle)
+    while time.time() < deadline:
+        found = subprocess.run(
+            ["ps", "-ww", "-p", str(proc.pid), "-o", "args="],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
+        ).stdout
+        if needle in found:
+            return
+        if proc.poll() is not None:
+            break
+        time.sleep(0.05)
+    raise AssertionError(f"process {proc.pid} did not expose expected argv reference: {needle}")
+
+
+def wait_for_process_cwd(proc, path):
+    deadline = time.time() + 5
+    expected = str(path)
+    while time.time() < deadline:
+        try:
+            actual = os.readlink(f"/proc/{proc.pid}/cwd")
+        except OSError:
+            actual = ""
+        if actual == expected or actual.startswith(expected + "/"):
+            return
+        if proc.poll() is not None:
+            break
+        time.sleep(0.05)
+    raise AssertionError(f"process {proc.pid} did not expose expected cwd: {expected}")
+
+
 class StorageReclaimTests(unittest.TestCase):
     def setUp(self):
-        self.tempdir = tempfile.TemporaryDirectory()
+        self.tempdir = real_tempdir()
         self.base = Path(self.tempdir.name)
         self.soren = self.base / "soren"
         self.tmp = self.soren / "tmp"
@@ -180,7 +215,7 @@ class StorageReclaimTests(unittest.TestCase):
             cwd=str(old), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         try:
-            time.sleep(0.2)
+            wait_for_process_cwd(proc, old)
             result = self.run_helper(apply=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(old.exists(), result.stdout)
@@ -452,7 +487,7 @@ class StorageReclaimTests(unittest.TestCase):
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         try:
-            time.sleep(0.2)
+            wait_for_process_args(proc, stale)
             result = self.run_helper("--stale-clone", spec, apply=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(stale.exists(), result.stdout)
@@ -476,7 +511,7 @@ class StorageReclaimTests(unittest.TestCase):
             cwd=str(stale), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         try:
-            time.sleep(0.2)
+            wait_for_process_cwd(proc, stale)
             result = self.run_helper("--stale-clone", spec, apply=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(stale.exists(), result.stdout)
@@ -563,7 +598,7 @@ class StorageReclaimTests(unittest.TestCase):
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         try:
-            time.sleep(0.2)
+            wait_for_process_args(proc, target)
             result = self.run_helper(apply=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(target.exists(), result.stdout)
@@ -709,9 +744,11 @@ class ControlPlaneWiringTests(unittest.TestCase):
         self.assertIn("stale_clone_refs", text)
         self.assertIn("uncommitted changes present", text)
         # Fail-closed cwd scan: retry other-uid cwds via sudo; an existing but
-        # unresolvable cwd is a scan failure, never refs=0.
+        # unresolvable live cwd is a scan failure, never refs=0. Zombie processes
+        # have no cwd reference and are ignored instead of failing the scan.
         self.assertIn("sudo -n readlink -f", text)
-        self.assertIn('[[ -L "$cwd" ]] && return 1', text)
+        self.assertIn('[[ "$scan_state" == Z* ]] && continue', text)
+        self.assertIn('return 1', text)
         # The live streaming encoder must never join the reclaim allowlist.
         self.assertNotIn('"/home/ubuntu/build"', text)
         self.assertNotIn('"$home_root/build"', text)
