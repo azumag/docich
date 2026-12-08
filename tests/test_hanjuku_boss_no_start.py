@@ -108,3 +108,36 @@ def test_forced_replan_does_not_fabricate_a_wave_when_everything_is_eggless():
     assert not [o for o in boss_orders(mem)
                 if o.get('purpose') == 'attack' and not o.get('source_probe')]
     assert not [r for r in mem['_records'] if r['decision'] == 'order_start']
+
+
+def test_boss_candidate_gap_scopes_ch9_sources_to_the_final_corridor_castle():
+    """Rear corridor pairs are gather material, not legal boss-wave sources.
+
+    #6490: chapter 9 had two measured generals at サヌト while the completed
+    road made イデ！ the only castle whose march can reach the moving boss.
+    The diagnostic called that a generator/filter failure even though the
+    wave picker correctly rejected every rear source.
+    """
+    road = list(chart.corridor(9))
+    final = road[-1]
+    rear = road[3]
+    garrison = {c: [] for c in road}
+    garrison[rear] = ['将軍A', '将軍B']
+    garrison[final] = ['将軍C']
+    mem = {
+        'chapter': 9, 'month': '18-1', 'tick': 1000,
+        'captured': list(road), 'lost': [], 'orders': {},
+        'garrison': garrison,
+        'world': {'sorties': {}, 'garrison': garrison},
+        'general_location_unknown': [],
+        'general_statuses': {'statuses': {}},
+        '_records': [],
+    }
+
+    replan._note_boss_candidate_gap(mem, {})
+
+    gaps = [r for r in mem['_records'] if r['decision'] == 'boss_candidate_gap']
+    assert gaps, mem['_records']
+    metric = gaps[-1]['observed_metric']
+    assert metric['kind'] == 'no_sendable_source'
+    assert metric['pair_sources'] == []
