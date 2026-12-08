@@ -29,17 +29,35 @@ def seams():
     [STRATEGY, 'ops/vm_actions/collect_diagnostics.py', 'ops/vm_actions/tests/test_collect_diagnostics.py'],
     ['brains/hanjuku/bot.py', 'config/games/hanjuku-hero.toml'],
     ['tests/test_hanjuku_goals.py'],
-    # The generated speedrun copy belongs to the Hanjuku suite too.
+    # The shared family test itself runs both target sets through the Hanjuku job.
+    ['tests/test_hanjuku_family.py'],
+])
+def test_hanjuku_only_changes_get_the_hanjuku_suite(changed, seams):
+    assert scope.choose_suite(changed, seams)[0] == 'hanjuku'
+
+
+@pytest.mark.parametrize('changed', [
     ['src/docich/hanjuku_speedrun/hanjuku_run.py'],
     ['brains/hanjuku_speedrun/bot.py', 'config/games/hanjuku-speedrun.toml'],
     ['tools/hanjuku_speedrun_fork.py', 'tests/test_hanjuku_speedrun_fork.py'],
     ['tools/hanjuku_speedrun_fork.py'],
-    ['tests/test_hanjuku_family.py'],
+    ['tests/hanjuku_speedrun/test_hanjuku_goals.py'],
     # PR2 split-timer recordings (Hanjuku suite name outside the package).
     ['tests/test_speedrun_rta_store.py'],
+    ['tests/test_webui_hanjuku_speedrun.py'],
+    ['tests/test_comment_game_profile_speedrun.py'],
+    ['tests/test_game_switch_speedrun_retiring.py'],
 ])
-def test_hanjuku_only_changes_get_the_hanjuku_suite(changed, seams):
-    assert scope.choose_suite(changed, seams)[0] == 'hanjuku'
+def test_speedrun_only_changes_get_the_speedrun_suite(changed, seams):
+    plan = scope.choose_plan(changed, seams)
+    assert plan['suite'] == 'hanjuku_speedrun'
+    assert plan['speedrun'] is True
+
+
+def test_shared_hanjuku_family_test_changes_run_normal_and_speedrun_targets(seams):
+    plan = scope.choose_plan(['tests/test_hanjuku_family.py'], seams)
+    assert plan['suite'] == 'hanjuku'
+    assert plan['speedrun'] is True
 
 
 @pytest.mark.parametrize('outside', [
@@ -72,6 +90,8 @@ def test_any_change_outside_hanjuku_gets_the_full_suite(outside, seams):
     'src/docich/hanjuku_pixels.py',             # compatibility alias
     'src/docich/hanjuku/os_layer/pixels.py',    # the module behind that alias
     'src/docich/hanjuku_policy.py',             # facade over every layer
+    'src/docich/hanjuku_family.py',             # runtime package dispatcher
+    'src/docich/hanjuku_manual_cancel.py',      # shared cancel seam
 ])
 def test_a_module_imported_from_outside_hanjuku_gets_the_full_suite(seam, seams):
     suite, reason = scope.choose_suite([STRATEGY, seam], seams)
@@ -148,39 +168,65 @@ def test_changed_files_reports_both_sides_of_a_move_into_hanjuku(tmp_path):
     assert scope.choose_suite(changed, set())[0] == 'full'
 
 
-def test_decide_writes_only_the_github_output_line_on_stdout():
+def test_decide_writes_only_github_output_lines_on_stdout():
     result = subprocess.run([sys.executable, str(ROOT / '.github/scripts/ci_test_scope.py'), 'decide',
                              '--base', '', '--head', ''],
                             capture_output=True, text=True, check=True)
-    assert result.stdout == 'suite=full\n'
+    assert result.stdout == 'suite=full\njob_name=full-suite\nspeedrun=false\nnode=true\n'
     assert 'not a pull request' in result.stderr
 
 
-def test_hanjuku_suite_keeps_every_hanjuku_test_and_every_test_naming_hanjuku():
+def test_speedrun_timer_changes_are_the_only_hanjuku_changes_needing_node(seams):
+    assert scope.choose_plan(['tests/test_speedrun_timer_state.mjs'], seams)['node'] is True
+    assert scope.choose_plan(['tests/test_speedrun_timer_view.mjs'], seams)['node'] is True
+    assert scope.choose_plan(['tests/test_speedrun_timer_state_ownership.py'], seams)['node'] is True
+    assert scope.choose_plan(['src/docich/hanjuku_speedrun/hanjuku_run.py'], seams)['node'] is False
+    assert scope.choose_plan([STRATEGY], seams)['node'] is False
+
+
+def test_hanjuku_suite_is_ast_scoped_and_excludes_non_hanjuku_product_suites():
     targets = scope.hanjuku_targets()
     assert targets == sorted(set(targets))
-    expected = {path.relative_to(ROOT).as_posix() for path in (ROOT / 'tests').glob('test_*.py')
-                if path.name.startswith('test_hanjuku') or 'hanjuku' in path.read_text(encoding='utf-8')}
-    expected |= {path.relative_to(ROOT).as_posix()
-                 for path in (ROOT / 'tests/hanjuku_speedrun').rglob('test_*.py')}
-    assert set(targets) == expected - {scope.SERIAL_TEST}
-    assert {'tests/test_retro_corner.py', 'tests/test_webui.py', 'tests/test_corner_rotation.py'} <= set(targets)
+    assert 'tests/test_hanjuku_goals.py' in targets
+    assert 'tests/test_webui_hanjuku_resume.py' in targets
+    assert 'tests/test_pr2540_independent_dynamic.py' in targets
     assert 'tests/test_nethack_policy.py' not in targets
+    assert scope.SERIAL_TEST not in targets
+    assert not any(path.startswith('tests/hanjuku_speedrun/') for path in targets)
+    # These files mention or incidentally import Hanjuku, but their primary
+    # coverage belongs to seam-triggered full runs and nightly coverage.
+    assert {'tests/test_retro_corner.py', 'tests/test_webui.py', 'tests/test_corner_rotation.py',
+            'tests/test_soren91_adapter.py', 'tests/test_coordinator.py'}.isdisjoint(targets)
 
 
-def test_hanjuku_suite_includes_the_generated_speedrun_test_package(tmp_path):
+def test_ast_imports_classify_normal_and_speedrun_tests(tmp_path):
+    tests = tmp_path / 'tests'
+    tests.mkdir()
+    (tests / 'test_custom_normal.py').write_text('import docich.hanjuku_policy\n', encoding='utf-8')
+    (tests / 'test_custom_speedrun.py').write_text('import docich.hanjuku_speedrun.rta\n', encoding='utf-8')
+    (tests / 'test_webui.py').write_text('import docich.hanjuku_resume\n', encoding='utf-8')
+    assert scope.hanjuku_targets(tmp_path) == ['tests/test_custom_normal.py']
+    assert scope.speedrun_targets(tmp_path) == ['tests/test_custom_speedrun.py']
+
+
+def test_speedrun_package_is_opt_in_and_can_be_union_with_normal_targets(tmp_path):
     package = tmp_path / 'tests/hanjuku_speedrun'
     package.mkdir(parents=True)
     (package / 'test_timer.py').write_text('def test_timer():\n    assert True\n', encoding='utf-8')
     (tmp_path / 'tests/test_hanjuku_goals.py').write_text('def test_goal():\n    assert True\n',
                                                           encoding='utf-8')
-    assert scope.hanjuku_targets(tmp_path) == [
+    assert scope.hanjuku_targets(tmp_path) == ['tests/test_hanjuku_goals.py']
+    assert scope.speedrun_targets(tmp_path) == ['tests/hanjuku_speedrun/test_timer.py']
+    assert scope.hanjuku_targets(tmp_path, include_speedrun=True) == [
         'tests/hanjuku_speedrun/test_timer.py', 'tests/test_hanjuku_goals.py']
 
 
 def test_targets_command_prints_pytest_arguments():
-    run = lambda suite: subprocess.run(  # noqa: E731
-        [sys.executable, str(ROOT / '.github/scripts/ci_test_scope.py'), 'targets', suite],
-        capture_output=True, text=True, check=True).stdout.split()
+    def run(*args):
+        return subprocess.run(
+            [sys.executable, str(ROOT / '.github/scripts/ci_test_scope.py'), 'targets', *args],
+            capture_output=True, text=True, check=True).stdout.split()
     assert run('full') == ['tests/']
     assert run('hanjuku') == scope.hanjuku_targets()
+    assert run('hanjuku', '--include-speedrun') == scope.hanjuku_targets(include_speedrun=True)
+    assert run('hanjuku_speedrun') == scope.speedrun_targets()

@@ -96,3 +96,69 @@ def test_a_bad_shard_spec_fails_the_run_loudly(tmp_path):
         cwd=project, env=env, capture_output=True, text=True, timeout=60,
     )
     assert result.returncode != 0
+
+
+def test_pre_split_expands_directories_excludes_files_and_covers_them_exactly_once(tmp_path):
+    tests = tmp_path / 'tests'
+    tests.mkdir()
+    for name, size in [('test_big.py', 500), ('test_mid.py', 200), ('test_small.py', 50), ('test_skip.py', 10)]:
+        (tests / name).write_text('#' * size)
+    nested = tests / 'nested'
+    nested.mkdir()
+    (nested / 'test_nested.py').write_text('#' * 20)
+    (nested / 'helper.py').write_text('# not a test\n')
+
+    shards = [shard.shard_files(['tests'], f'{index}/6', root=tmp_path,
+                                exclude={'tests/test_skip.py'})
+              for index in range(1, 7)]
+    assigned = sorted(path for files in shards for path in files)
+    assert assigned == ['tests/nested/test_nested.py', 'tests/test_big.py', 'tests/test_mid.py', 'tests/test_small.py']
+    assert len(assigned) == len(set(assigned))
+    assert all('tests/test_skip.py' not in files for files in shards)
+
+
+def test_pre_split_uses_deterministic_lpt_file_size_weights(tmp_path):
+    tests = tmp_path / 'tests'
+    tests.mkdir()
+    sizes = {'test_a.py': 90, 'test_b.py': 40, 'test_c.py': 40, 'test_d.py': 25, 'test_e.py': 10}
+    for name, size in sizes.items():
+        (tests / name).write_text('#' * size)
+    files = sorted(f'tests/{name}' for name in sizes)
+    owner = shard.assign(shard.weights_by_size(files, tmp_path), 2)
+    loads = [sum(sizes[path.removeprefix('tests/')]
+                 for path in files if owner[path] == index) for index in (1, 2)]
+    assert loads == [100, 105]
+
+
+def test_files_cli_prints_only_the_requested_pre_split_shard():
+    outputs = []
+    for index in range(1, 7):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPTS / 'ci_shard.py'), 'files', '--shard', f'{index}/6',
+             'tests/test_ci_shard.py', 'tests/test_ci_test_scope.py'],
+            capture_output=True, text=True, check=True,
+        )
+        outputs.append(result.stdout.split())
+    flattened = sorted(path for output in outputs for path in output)
+    assert flattened == ['tests/test_ci_shard.py', 'tests/test_ci_test_scope.py']
+    assert all(len(output) <= 1 for output in outputs)
+
+
+def test_files_cli_rejects_a_malformed_shard_instead_of_running_everything():
+    result = subprocess.run(
+        [sys.executable, str(SCRIPTS / 'ci_shard.py'), 'files', '--shard', '3/2', 'tests/test_ci_shard.py'],
+        capture_output=True, text=True,
+    )
+    assert result.returncode != 0
+    assert 'CI_SHARD' in result.stderr
+
+
+def test_the_real_full_suite_pre_split_covers_every_test_file_exactly_once():
+    everything = shard.expand_targets(['tests'], exclude={'tests/test_hanjuku_scene_process.py'})
+    pieces = [shard.shard_files(['tests'], f'{index}/6',
+                                exclude={'tests/test_hanjuku_scene_process.py'})
+              for index in range(1, 7)]
+    flattened = [path for files in pieces for path in files]
+    assert sorted(flattened) == everything
+    assert len(flattened) == len(set(flattened))
+    assert all(piece for piece in pieces)

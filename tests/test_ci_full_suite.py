@@ -19,21 +19,32 @@ def _system_setup() -> str:
     return '\n'.join(line[10:] for line in body.splitlines())
 
 
+def _pytest_step() -> str:
+    text = WORKFLOW.read_text()
+    job = text.split('\n  full-suite:\n', 1)[1].split('\n  ci-required:', 1)[0]
+    step = job.split('      - name: Full hermetic test suite (canonical pytest runner)\n', 1)[1]
+    return step.split('      - name:', 1)[0]
+
+
 def test_full_suite_runs_every_test_on_the_supported_python():
     text = WORKFLOW.read_text()
     # Python 3.11 is no longer a supported target: the suite runs once, on the
     # interpreter the production hosts actually provide.
     assert "python: ['3.11', '3.12']" not in text
     assert "          python-version: '3.12'\n" in text
-    command = next(line.strip()[5:] for line in text.splitlines()
-                   if line.strip().startswith('run: python3 -m pytest'))
-    assert command.split() == ['python3', '-m', 'pytest', '-q', '-p', 'ci_shard',
-                               '$(python3', '.github/scripts/ci_test_scope.py', 'targets',
-                               '"$TEST_SUITE")',
+    step = _pytest_step()
+    assert 'ci_test_scope.py targets "$TEST_SUITE"' in step
+    assert 'ci_shard.py files --shard "$CI_SHARD"' in step
+    assert '--exclude tests/test_hanjuku_scene_process.py' in step
+    command = next(line.strip() for line in step.splitlines()
+                   if line.strip().startswith('python3 -m pytest'))
+    assert command.split() == ['python3', '-m', 'pytest', '-q', '"${files[@]}"',
                                '--durations=50', '--durations-min=0.1',
-                               '-n', '4', '--dist', 'loadfile',
-                               '--ignore=tests/test_hanjuku_scene_process.py',
+                               '-n', '4', '--dist', 'worksteal',
                                '--junitxml="${{runner.temp}}/junit-${{matrix.shard}}.xml"']
+    assert '-p ci_shard' not in step
+    assert '--dist loadfile' not in step
+    assert '--ignore=tests/test_hanjuku_scene_process.py' not in step
     assert 'continue-on-error:' not in text
 
 
@@ -48,22 +59,25 @@ def test_per_test_timings_survive_a_cancelled_run():
     assert '        uses: actions/upload-artifact@' in upload
 
 
-def test_the_suite_is_cut_into_three_shards_that_each_keep_the_whole_contract():
+def test_the_suite_is_cut_into_six_pre_split_shards_that_each_keep_the_whole_contract():
     text = WORKFLOW.read_text()
     job = text.split('\n  full-suite:\n', 1)[1].split('\n  ci-required:', 1)[0]
-    # Three runners, none of which may cancel the others: a red shard must not hide
+    # Six runners, none of which may cancel the others: a red shard must not hide
     # another red shard, and ci-required reads the aggregate result of the matrix.
-    # A third shard costs nothing on a public repository and keeps the slowest
-    # shard inside the job timeout as the suite grows (#4624).
+    # Extra shards cost nothing on a public repository and keep the slowest shard
+    # inside the job timeout as the suite grows.
     assert '      fail-fast: false\n' in job
-    assert '        shard: [1, 2, 3]\n' in job
+    assert '        shard: [1, 2, 3, 4, 5, 6]\n' in job
     assert '      CI_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}\n' in job
-    assert 'PYTHONPATH: .github/scripts' in job
+    step = _pytest_step()
+    assert 'mapfile -t files < <(python3 .github/scripts/ci_shard.py files' in step
+    assert '"${files[@]}"' in step
+    assert 'PYTHONPATH: .github/scripts' not in step
     # The one-thread file is outside the sharded collection, so exactly one shard runs it.
-    assert job.count('tests/test_hanjuku_scene_process.py') >= 2
+    assert '--exclude tests/test_hanjuku_scene_process.py' in step
     serial = job.split('      - name: Single-threaded scene-process contracts (serial)\n', 1)[1]
-    assert '        if: matrix.shard == 1\n' in serial.split('        run:', 1)[0]
-    # The shard plugin ships beside the scope script it is loaded from.
+    assert "        if: matrix.shard == 1 && needs.test-scope.outputs.suite != 'hanjuku_speedrun'\n" in serial.split('        run:', 1)[0]
+    # The shard splitter ships beside the scope script it is loaded from.
     assert (WORKFLOW.parent.parent / 'scripts/ci_shard.py').is_file()
 
 
@@ -83,7 +97,7 @@ def test_single_thread_sensitive_file_runs_on_the_serial_runner():
     # Excluded from the parallel step, but covered by its own serial step: the
     # module proves the scene owner runs in a one-thread process, and every
     # pytest-xdist worker carries an execnet receiver thread.
-    assert f'--ignore={ignored}' in text
+    assert f'--exclude {ignored}' in text
     assert f'run: python3 -m pytest -q {ignored} --junitxml="${{{{runner.temp}}}}/junit-serial.xml"\n' in text
 
 
@@ -112,6 +126,7 @@ def _gate() -> str:
 @pytest.mark.parametrize('suite,scope,syntax,tests,lint,passes', [
     ('full', 'success', 'success', 'success', 'success', True),
     ('hanjuku', 'success', 'success', 'success', 'success', True),
+    ('hanjuku_speedrun', 'success', 'success', 'success', 'success', True),
     ('none', 'success', 'skipped', 'skipped', 'success', True),
     ('full', 'success', 'success', 'failure', 'success', False),
     ('hanjuku', 'success', 'failure', 'success', 'success', False),
@@ -181,7 +196,7 @@ def test_system_dependencies_restore_the_cached_apt_archives():
     assert job.index(cache_name) < job.index('      - name: Install system dependencies\n')
     step = job.split(cache_name, 1)[1].split('      - name:', 1)[0]
     # Same suite guard as the install: a hanjuku-scoped run skips both.
-    assert "        if: needs.test-scope.outputs.suite != 'hanjuku'\n" in step
+    assert "        if: needs.test-scope.outputs.suite == 'full'\n" in step
     assert '        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830\n' in step
     assert '          path: ~/apt-debs\n' in step
     assert '          key: apt-debs-ubuntu-24.04-full-suite-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}\n' in step
