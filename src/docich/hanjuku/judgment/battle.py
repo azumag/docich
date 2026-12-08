@@ -948,6 +948,12 @@ def _card_damage_gate(mem, cur, card, *, listed_cards=None):
         # ownership/target branch above; direct-damage cards still use the
         # measured damage rules below.
         result.update(allowed=True, role='boss_carry_priority')
+    elif (not finished and measured_boss and card == 'ファバード'
+            and estimate['target_kind'] in {'boss_general', 'boss_monster'}
+            and type(estimate.get('raw_damage_min')) is int and estimate['raw_damage_min'] > 0):
+        # ファバードは自軍半減の犠牲札だが、ownerのボス携行優先順では4位の
+        # 100ダメージ札。携行だけして自傷ゲートへ一律拒否される矛盾を防ぐ。
+        result.update(allowed=True, role='boss_carry_priority')
     elif (not finished and cur.get('card_context_unclassified') and not summoned
             and not cur.get('card_combatants_changed') and drop and drop.get('drops')):
         # 卵落 depends on the generals' max HP, not on this panel. g1097 07:11:
