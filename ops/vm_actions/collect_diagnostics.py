@@ -8716,6 +8716,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1831-speedrun-ch9-ambush-right",
             "hanjuku-chart-v1832-shop-list-header-filter",
             "hanjuku-chart-v1832-speedrun-shop-list-header-filter",
+            "hanjuku-chart-v1833-corridor-home-owned-audit",
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
             "hanjuku-chart-v1830-escape-preempted-terminal",
