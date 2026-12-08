@@ -173,20 +173,24 @@ def test_settled_or_deferred_recruit_does_not_block_optional_cards(ready, state)
     assert shop.get('bargain_skip_reason') != 'necessities_pending'
 
 
-def test_pending_recruit_states_still_block_optional_card_planning(ready):
+def test_pending_recruit_with_surplus_still_plans_optional_cards(ready):
+    # docich#6458: the recruit batch fee is already reserved in the budget;
+    # a positive remainder is surplus and must not be blocked by the boolean
+    # necessity state alone.
     shop = ready['shop']
     shop.update(items=[], recruit_priority=True, recruit='pending', recruit_reserve=0)
     b.plan_bargains(ready, shop, listing(300).header)
-    assert shop['items'] == []
-    assert shop['bargain_skip_reason'] == 'necessities_pending'
+    assert shop['items']
+    assert shop.get('bargain_skip_reason') != 'necessities_pending'
 
 
-def test_pending_recruit_still_defers_new_extra_planning(ready):
-    # The merchant may sell an already planned extra, but the recruit menu
-    # keeps priority over planning a new one (chart bot monthly ordering).
+def test_pending_recruit_without_surplus_still_defers_new_extra_planning(ready):
+    # The v1376 close regression stays covered when the reserve consumes the
+    # wallet: empty ``items`` is "not planned yet", not permission to close the
+    # merchant before the recruit step settles.
     shop = ready['shop']
     shop.update(items=[], recruit_priority=True, recruit='check', recruit_reserve=0)
-    b.plan_bargains(ready, shop, listing(999).header)
+    b.plan_bargains(ready, shop, listing(50).header)
     assert shop['items'] == []
     assert shop['bargain_skip_reason'] == 'necessities_pending'
     assert not shop.get('bargain_listing_planned')
@@ -416,11 +420,11 @@ def test_the_half_price_pass_is_taken_once_per_month(ready):
     assert ready['shop']['items'] == []                 # no third pass in the same month
 
 
-def test_a_cheap_pass_still_respects_necessities_and_the_cash_reserve(ready):
+def test_a_cheap_pass_with_surplus_is_not_blocked_by_pending_necessities(ready):
     month_pass_spent(ready)
     ready['shop'].update(egg='pending', egg_priority=True)       # recovery comes first
     b.plan_bargains(ready, ready['shop'], listing(9987).header, listed=dict(HALF))
-    assert ready['shop']['items'] == [] and not ready['shop'].get('cheap_vendor_planned')
+    assert ready['shop']['items'] and ready['shop'].get('cheap_vendor_planned') is True
 
 
 def test_bargain_plan_records_only_considered_cards_not_total_holdings(ready):
@@ -617,15 +621,15 @@ def test_prior_rich_purchases_do_not_consume_the_cheap_vendor_cap(ready):
     assert b.bargain_spendable(ready, shop, listing(2750).header) == 250
 
 
-def test_cheap_vendor_state_is_not_latched_when_necessities_defer_the_pass(ready):
+def test_cheap_vendor_state_latches_when_surplus_funds_the_pass(ready):
     month_pass_spent(ready)
     ready['shop'].update(egg='pending', egg_priority=True)
     b.plan_bargains(ready, ready['shop'], listing(3000).header, listed=_cheap_rows())
     shop = ready['shop']
-    assert 'cheap_vendor' not in shop
-    assert 'cheap_vendor_tier' not in shop
-    assert 'cheap_vendor_bought_start' not in shop
-    assert 'cheap_vendor_planned' not in shop
+    assert shop['cheap_vendor'] is True
+    assert shop['cheap_vendor_tier'] in ('capped_500', 'unlimited')
+    assert type(shop['cheap_vendor_bought_start']) is int
+    assert shop['cheap_vendor_planned'] is True
 
 
 def test_cheap_vendor_state_is_not_latched_when_funds_are_insufficient(ready):

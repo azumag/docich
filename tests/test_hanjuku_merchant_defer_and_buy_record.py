@@ -82,36 +82,34 @@ def finish_egg(shop):
     shop.update(egg='done', egg_priority=False, reserve=0)
 
 
-def test_a_pending_egg_does_not_close_the_merchant():
+def test_a_pending_egg_with_surplus_still_plans_the_merchant():
     frame = month_canvas(9999, on='しょうにん', month=7)
     mem = month_memory(egg='pending')
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     assert 'month_merchant_skipped' not in decisions(state)
-    assert state['policy']['shop']['bargain_deferred'] == 'necessities_pending'
-    deferred = next(r for r in state['_records'] if r['decision'] == 'bargain_deferred')
-    assert deferred['deviation_reason'] == 'necessities_pending'
-    assert deferred['observed_metric']['reason'] == 'necessities_pending'
+    assert 'bargain_deferred' not in state['policy']['shop']
+    assert state['policy']['shop']['items']
 
-    # The recovery is settled: the same month menu must now plan the known
-    # shortage and open the merchant.
+    # The recovery is settled: the same month menu still owns the known
+    # shortage and opens the merchant.
     _flow(state['policy']).pop('month_sub', None)
     finish_egg(state['policy']['shop'])
     actions, state = decide(frame, state, run_identity=dict(IDENTITY))
     shop = state['policy']['shop']
     assert shop['items'], 'the settled month must plan the known shortage'
     assert not shop.get('bargain_deferred')
-    assert 'bargain_plan' in decisions(state)
     assert 'month_merchant_skipped' not in decisions(state)
     assert actions == [policy.pad('a')]
     assert state['policy'].get('month_merchant_confirm') is True
 
 
-def test_a_pending_recruit_does_not_close_the_merchant():
+def test_a_pending_recruit_with_surplus_still_plans_the_merchant():
     frame = month_canvas(9999, on='しょうにん', month=7)
     mem = month_memory(egg='done', recruit=True)
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     assert 'month_merchant_skipped' not in decisions(state)
-    assert state['policy']['shop']['bargain_deferred'] == 'necessities_pending'
+    assert 'bargain_deferred' not in state['policy']['shop']
+    assert state['policy']['shop']['items']
 
     _flow(state['policy']).pop('month_sub', None)
     shop = state['policy']['shop']
