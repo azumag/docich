@@ -360,6 +360,34 @@ def _purchases(raw):
             'generals': generals, 'note': _text(raw.get('note'), 'note', required=False)}
 
 
+def acceptable_orders(chapter, raw_orders):
+    """Split ``raw_orders`` into those ``validate`` accepts and the rest.
+
+    A generator-built plan keeps every order that is valid on its own; one
+    bad row (or a repeated step) is left out instead of refusing the whole
+    plan (owner 2026-12-09). Returns ``(accepted, dropped)`` where
+    ``accepted`` holds the original dicts in order and ``dropped`` lists
+    ``{'step', 'reason'}`` for each refused row.
+    """
+    castles = chart.castles(chapter) if type(chapter) is int else {}
+    base_steps = ({o['step'] for o in chart.orders(chapter)}
+                  if type(chapter) is int and chapter >= 1 else set())
+    accepted, dropped, seen = [], [], set()
+    for raw in raw_orders or ():
+        step = raw.get('step') if isinstance(raw, dict) else None
+        try:
+            order = _order(raw, castles, base_steps)
+        except ValueError as exc:
+            dropped.append({'step': step, 'reason': str(exc)})
+            continue
+        if order['step'] in seen:
+            dropped.append({'step': step, 'reason': 'duplicate step'})
+            continue
+        seen.add(order['step'])
+        accepted.append(raw)
+    return accepted, dropped
+
+
 def validate(doc) -> dict:
     """Return the normalized adjusted chart or raise ``ValueError``."""
     if not isinstance(doc, dict) or doc.get('schema') != SCHEMA:

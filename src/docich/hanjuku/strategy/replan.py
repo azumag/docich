@@ -3450,17 +3450,20 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
             **({'hub_first': True} if order.get('hub_first') is True else {}),
         })
     _suppress_recent_failures(mem, orders)
-    if (len(orders) > chart_adjust.MAX_ORDERS
-            and any(chart.is_boss_castle(o.get('target')) for o in orders)):
-        # docich#6483: chapter 9's boss waves plus every rear castle's one-hop
-        # gather move easily exceed MAX_ORDERS (e.g. 6 boss waves + 15 moves =
-        # 21 > 16). ``validate`` rejected the whole document, dropping all six
-        # boss waves and restoring the pre-boss move-only plan on every
-        # ``boss_no_start_replan``. Only a plan carrying boss waves is trimmed:
-        # boss orders and the hero-hub move are kept first, then the highest
-        # priority remaining rows fill the rest. An oversized plan without
-        # boss waves is still rejected by ``validate`` so the month's hero move
-        # falls through to the interim path (test_hanjuku_hero_hub_move_gate).
+    # Owner 2026-12-09: 計画後にチェックして棄却するのは無駄、停滞の原因になる.
+    # A mechanical plan is never refused as a whole. Orders the chart
+    # validation cannot accept are left out one by one (and recorded, so the
+    # generator gap stays visible), and a list longer than MAX_ORDERS is
+    # trimmed by priority: boss waves and the month's hero-hub move first,
+    # then the remaining rows in candidate order. (docich#6483: 6 boss waves +
+    # 15 gather moves used to be refused whole and the boss never started.)
+    accepted, dropped = chart_adjust.acceptable_orders(chapter, orders)
+    if dropped:
+        _record(mem, 'mechanical_order_dropped', chart_step=None,
+                observed_metric={'dropped': dropped[:8], 'count': len(dropped)},
+                reason='検証で受理できない注文だけを外し、残りの計画は採用する')
+    orders = accepted
+    if len(orders) > chart_adjust.MAX_ORDERS:
         def _protected(o):
             return chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
         keep = [o for o in orders if _protected(o)][:chart_adjust.MAX_ORDERS]

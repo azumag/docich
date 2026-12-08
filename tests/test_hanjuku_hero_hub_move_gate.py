@@ -133,17 +133,22 @@ def test_a_hero_confirmed_elsewhere_is_not_moved(monkeypatch):
     assert not skipped(mem)
 
 
-def test_rejected_full_chart_keeps_hero_move_for_interim(monkeypatch):
-    """An oversized full plan must not consume the month's only hero move."""
+def test_oversized_full_chart_is_trimmed_and_keeps_the_hero_move(monkeypatch):
+    """An oversized plan is trimmed, never refused, and keeps the month's hero move.
+
+    Owner 2026-12-09: refusing a generated plan after the fact only stalls
+    the game, so the rows past MAX_ORDERS are cut with the hero move protected.
+    """
     monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
     mem = memory({'アルマムーン': ['どうし'] + [f'g{i}' for i in range(12)],
                   HUB: [f'h{i}' for i in range(8)]})
     assert len(orders(mem)) > 16
     state = mem.setdefault('chart_adjust', {})
     replan._mechanical_chart(mem, state, 'a' * 16, 'b' * 64)
-    assert not _plan_region(mem).get('chart_plan')
-    assert state['interim_order']['hero_hub_move'] is True
-    assert state['interim_order']['general'] == 'どうし'
+    plan = _plan_region(mem)['chart_plan']
+    assert 1 <= len(plan['orders']) <= 16
+    [hero] = [o for o in plan['orders'] if o.get('hero_hub_move') is True]
+    assert hero['general'] == 'どうし'
     assert mem['hero_hub_move_eval']['planned'] is True
 
 

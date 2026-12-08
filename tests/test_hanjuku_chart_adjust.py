@@ -1439,3 +1439,15 @@ def test_save_records_a_dropped_optional_part_and_keeps_the_plan(tmp_path):
     assert history[0]['event'] == 'adjusted_parts_dropped'
     assert history[0]['parts'] == ['purchases']
     assert history[-1]['event'] == 'adjusted_chart_saved'
+
+
+def test_acceptable_orders_keeps_valid_rows_and_names_each_refused_one():
+    """Owner 2026-12-09: one bad generated row never refuses the whole plan."""
+    good = {'step': 'J1', 'general': 'ココット', 'source': 'ゴーメン',
+            'target': 'スペンソニア', 'cards': [], 'after': None, 'note': ''}
+    bad_castle = dict(good, step='J2', target='どこか')
+    repeated = dict(good)
+    accepted, dropped = adjust.acceptable_orders(1, [good, bad_castle, repeated])
+    assert accepted == [good]
+    assert dropped == [{'step': 'J2', 'reason': 'invalid source/target castle'},
+                       {'step': 'J1', 'reason': 'duplicate step'}]
