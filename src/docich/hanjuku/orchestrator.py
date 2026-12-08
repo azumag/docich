@@ -545,13 +545,20 @@ SCENE_HOLD_FORCE_SEQUENCES = 3 # forced responses per unchanged episode
 
 def live_summon_scene_battle(mem):
     battle = mem.get('battle')
-    return isinstance(battle, dict) and bool(battle.get('summon_scene') or mem.get('summon_scene'))
+    return (isinstance(battle, dict)
+            and bool(battle.get('summon_scene') or mem.get('summon_scene')))
 
 
-def scene_forced_blocked(mem, bounded_wait):
-    if live_summon_scene_battle(mem):
-        return bool(mem.get('_map_registration_hold'))
-    return bool(bounded_wait or mem.get('battle') or mem.get('_map_registration_hold'))
+def scene_forced_blocked(mem, kind):
+    flow = _flow(mem)
+    recall = bool(flow.get('recall'))
+    sortie_or_house = bool(flow.get('sortie_attempt') or owned_value(mem, 'house'))
+    other_bounded = any(owned_value(mem, key) for key in
+                        ('month_sub', 'y_jump', 'resume_egg_ritual'))
+    if live_summon_scene_battle(mem) and kind in ('text', 'unknown'):
+        return bool(mem.get('_map_registration_hold') or recall or other_bounded)
+    return bool(recall or sortie_or_house or other_bounded
+                or mem.get('battle') or mem.get('_map_registration_hold'))
 
 
 def scene_hold_forced_step(screen, mem, phase, kind, actions, *, guarded, blocked):
@@ -2911,7 +2918,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         actions = advance
     forced = scene_hold_forced_step(
         screen, mem, phase, kind, actions, guarded=named_hold,
-        blocked=scene_forced_blocked(mem, bounded_wait))
+        blocked=scene_forced_blocked(mem, kind))
     if forced is not None:
         actions = forced
     semantic_stall_observe(mem, phase, kind, screen, guarded=bounded_wait)

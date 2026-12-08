@@ -265,18 +265,25 @@ def test_a_changed_text_starts_a_new_episode():
 
 
 def test_a_live_summon_battle_does_not_inherit_the_sortie_or_house_block():
-    mem = {'battle': {'summon_scene': True}}
-    assert O.scene_forced_blocked(mem, True) is False
+    mem = {'battle': {'summon_scene': True},
+           'sortie_attempt': {'step': 'launched'}, 'house': {'step': 'probe'}}
+    assert O.scene_forced_blocked(mem, 'unknown') is False
+    assert O.scene_forced_blocked(mem, 'text') is False
+    assert O.scene_forced_blocked(mem, 'yes_no') is True
     mem['_map_registration_hold'] = True
-    assert O.scene_forced_blocked(mem, True) is True
-    assert O.scene_forced_blocked({'battle': {}}, True) is True
-    assert O.scene_forced_blocked({}, True) is True
-    assert O.scene_forced_blocked({}, False) is False
+    assert O.scene_forced_blocked(mem, 'unknown') is True
+    mem.pop('_map_registration_hold')
+    mem['recall'] = {'step': 'probe'}
+    assert O.scene_forced_blocked(mem, 'unknown') is True
+    assert O.scene_forced_blocked({'battle': {}, 'house': {'step': 'probe'}},
+                                  'unknown') is True
+    assert O.scene_forced_blocked({}, 'unknown') is False
 
 
 def test_a_live_summon_battle_scene_gets_the_long_forced_answer():
-    mem = {'battle': {'summon_scene': True}}
-    blocked = O.scene_forced_blocked(mem, True)
+    mem = {'battle': {'summon_scene': True},
+           'sortie_attempt': {'step': 'launched'}, 'house': {'step': 'probe'}}
+    blocked = O.scene_forced_blocked(mem, 'unknown')
     for _ in range(O.SCENE_HOLD_FORCE_MAX - 1):
         assert O.scene_hold_forced_step(_scene(), mem, 'event', 'unknown', [],
                                         guarded=False, blocked=blocked) is None
