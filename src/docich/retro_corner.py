@@ -171,8 +171,15 @@ def load_retro_corner_config(g: GlobalConfig) -> RetroCornerConfig:
         # manual_only rows (hanjuku-speedrun) are started per corner by GameCornerAdapter,
         # which narrows ``games`` to the corner's own game; they must not join the
         # shared lottery list or change its slot interval.
-        raw["games"] = [c.game for c in load_catalog(g)
-                        if c.adapter == "game" and not c.manual_only] or ["gnurobots"]
+        rotation_games = []
+        for corner in load_catalog(g):
+            if corner.manual_only:
+                continue
+            if corner.adapter == "game":
+                rotation_games.append(corner.game)
+            elif corner.adapter == "text_game":
+                rotation_games.extend(corner.games)
+        raw["games"] = rotation_games or ["gnurobots"]
         rotation_has_nethack = any(c.game == "nethack" for c in load_catalog(g))
 
     cfg = RetroCornerConfig(
@@ -475,10 +482,10 @@ class RetroCornerManager:
 
     # Catalog adapters whose durable rotation records ``settle_released_failure``
     # may retire for this manager family (#2352). The retro ``game`` manager
-    # settles only ``game`` records; ``NethackCornerManager`` widens the set to
+    # settles ``game``/``text_game`` records; ``NethackCornerManager`` widens the set to
     # its own ``nethack`` records. A record naming any other adapter never
     # becomes permission here.
-    _released_owner_adapters = frozenset({"game"})
+    _released_owner_adapters = frozenset({"game", "text_game"})
 
     def __init__(
         self,
@@ -622,8 +629,9 @@ class RetroCornerManager:
         if not isinstance(game, str) or not game:
             return
         lead = "今回は" if getattr(self.config, "mode", "daily") == "lottery" else "本日は"
+        heading = "半熟英雄コーナーです。" if is_hanjuku(game) else "テキストベースゲームコーナーです。"
         text = (
-            "レトロゲームコーナーです。" + lead
+            heading + lead
             + corner_intro(self.g, game)
             + describe_strategy_change(self.g.state_dir, game)
         )
@@ -1616,8 +1624,17 @@ class RetroCornerManager:
         known = ledger.get("known_corners")
         record = known.get(corner_id) if isinstance(known, dict) else None
         if (not isinstance(record, dict)
-                or record.get("adapter") not in self._released_owner_adapters
-                or record.get("game") != game):
+                or record.get("adapter") not in self._released_owner_adapters):
+            return False
+        if record.get("adapter") == "text_game":
+            # The catalog row names the parent, while the durable execution
+            # state names the concrete subgame selected inside that parent.
+            # The manager's scoped games are the only proof that the concrete
+            # owner belongs to this text-game row.
+            if (record.get("game") != corner_id
+                    or game not in set(getattr(self.config, "games", ()) or ())):
+                return False
+        elif record.get("game") != game:
             return False
         released = ledger.get("released_requests")
         pointer = released.get(corner_id) if isinstance(released, dict) else None

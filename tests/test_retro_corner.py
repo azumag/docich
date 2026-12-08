@@ -1487,6 +1487,31 @@ class TestPrelaunchQuiesceFailureTerminalization(RetroCornerTestBase):
         self.assertNotIn("switch_status", state)
         self.assertEqual(coordinator.calls, [])
 
+    def test_settle_released_failure_accepts_a_text_parent_for_its_concrete_subgame(self):
+        mgr, coordinator, request_id = self._setup_quiesce_failed()
+        mgr.config = replace(mgr.config, games=["robots", "nsnake"])
+        self._released_ledger(
+            mgr, request_id, corner="text-game", adapter="text_game", game="text-game",
+        )
+
+        self.assertIs(mgr.settle_released_failure(request_id, corner_id="text-game"), True)
+
+        self.assertEqual(mgr._read_state()["status"], "interrupted")
+        self.assertEqual(coordinator.calls, [])
+
+    def test_settle_released_failure_refuses_a_text_parent_record_for_a_foreign_subgame(self):
+        mgr, coordinator, request_id = self._setup_quiesce_failed()
+        before = mgr._read_state()
+        mgr.config = replace(mgr.config, games=["nsnake"])
+        self._released_ledger(
+            mgr, request_id, corner="text-game", adapter="text_game", game="text-game",
+        )
+
+        self.assertIs(mgr.settle_released_failure(request_id, corner_id="text-game"), False)
+
+        self.assertEqual(mgr._read_state(), before)
+        self.assertEqual(coordinator.calls, [])
+
     def test_settle_released_failure_accepts_the_timeout_shape_the_switch_reports(self):
         # A draining boundary that dies on the request deadline finishes with
         # error_code "timeout" and a terminal `failed` receipt (#1681).
@@ -3611,7 +3636,7 @@ class TestRetroCornerAnnounce(RetroCornerTestBase):
         mgr, _ = self._manager_with_chat([None], chats.append)
         self.assertEqual(mgr.start().status, "completed")
         self.assertEqual(len(chats), 2)
-        self.assertIn("レトロゲームコーナー", chats[0])
+        self.assertIn("テキストベースゲームコーナー", chats[0])
         self.assertIn("Robotsをお送りします", chats[0])
         self.assertIn("比較に使える同じゲームの過去戦略記録が見つからない", chats[0])
         self.assertTrue(mgr.status().get("announced"))
@@ -3620,6 +3645,18 @@ class TestRetroCornerAnnounce(RetroCornerTestBase):
         self.assertIn("予定時間になりましたので終了しました", chats[1])
         self.assertIn("約1分間お楽しみいただきました", chats[1])
         self.assertTrue(mgr.status().get("end_announced"))
+
+    def test_hanjuku_announcement_is_not_text_based_game_corner(self):
+        chats = []
+        mgr, _ = self._manager_with_chat([None], chats.append)
+        with (
+            patch.object(mgr, "_scripted_hanjuku", lambda _state: False),
+            patch("docich.retro_corner.corner_intro", return_value="半熟英雄をお送りします。"),
+            patch("docich.retro_corner.describe_strategy_change", return_value=""),
+        ):
+            mgr._announce_start_locked({"game": "hanjuku-hero"})
+        self.assertTrue(chats[0].startswith("半熟英雄コーナーです。"), chats)
+        self.assertNotIn("テキストベースゲームコーナー", chats[0])
 
     def test_strategy_announcement_uses_game_scoped_history_and_all_value_types(self):
         from docich.resolver import strategy_history_dir, strategy_path

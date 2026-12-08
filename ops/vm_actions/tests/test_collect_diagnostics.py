@@ -3599,6 +3599,16 @@ def test_manual_reservation_is_visible_without_automatic_pending(tmp_path):
     assert before == {p.name: p.read_bytes() for p in tmp_path.iterdir()}
 
 
+def test_manual_projection_accepts_text_game_parent(tmp_path):
+    module = load_collector()
+    projection = module._rotation_manual_pending_projection(tmp_path, {"manual_pending": {
+        "corner": "text-game", "state_file": "retro_corner_manual.json",
+        "selected_at": 100, "request_id": "request-1",
+    }}, 200)
+    assert projection["manual_pending_corner"] == "text-game"
+    assert projection["manual_pending_state_file"] == "retro_corner_manual"
+
+
 def test_manual_projection_requires_exact_declared_owner(tmp_path):
     module = load_collector()
     data = {"manual_pending": {

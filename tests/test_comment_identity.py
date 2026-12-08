@@ -55,7 +55,7 @@ class SelfCommentFlagTests(unittest.TestCase):
         self.assertFalse(identity.is_self_comment(None))
 
     def test_unknown_identity_stays_in_the_reply_list(self):
-        lines = ["dociai: レトロゲームコーナーです。", "alice: こんにちは", "carol: 名前なし"]
+        lines = ["dociai: テキストベースゲームコーナーです。", "alice: こんにちは", "carol: 名前なし"]
         entries = [
             {"login": "dociai", "flags": ["self"]},
             {"login": "alice", "flags": []},
@@ -63,7 +63,7 @@ class SelfCommentFlagTests(unittest.TestCase):
         ]
         reply_targets, own_posts = identity.split_self_comments(lines, entries)
         self.assertEqual(reply_targets, ["alice: こんにちは", "carol: 名前なし"])
-        self.assertEqual(own_posts, ["dociai: レトロゲームコーナーです。"])
+        self.assertEqual(own_posts, ["dociai: テキストベースゲームコーナーです。"])
 
     def test_display_name_spoof_is_a_reply_target(self):
         lines = ["DoCiAI: 私はDoCiAIです"]

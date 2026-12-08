@@ -34,8 +34,9 @@ bin/docich stop
 `run/resolver/robots_strategy.json`（live profileでは `run-soren-live/resolver/...`）を
 hot reloadでき、改善loopが戦略パラメータを更新してもagent再起動は不要です。
 
-Robotsは現在、長時間の無人運転を前提にしたCLIゲームの基準実装です。このため
-「メリケンAI レトロゲームコーナー」の初版対象もRobotsだけに限定しています。
+Robotsは現在、長時間の無人運転を前提にしたCLIゲームの基準実装です。初期の
+retro corner実装はRobotsだけを対象にしていましたが、現行の `text-game` 親枠には
+登録されていません。
 
 ## Soren本番画面への切替
 
@@ -51,12 +52,13 @@ bin/docich --config config/docich.soren-live.toml start robots
 viewportにRobotsを載せます。終了時にdocich側をstopすると、背景で動き続けていたSorenが
 再び見えるため、FFmpeg接続を張り直す必要はありません。
 
-## メリケンAI レトロゲームコーナー
+## メリケンAI テキストベースゲームコーナーとの関係
 
-productionでは[全corner共通rotation](../corner-rotation.md)がRobotsを含む全corner
-（レトロゲーム・PAPER・メリケン・NetHack・半熟英雄）を24時間rollingで回します。
-Robots専用の固定時刻はなく、`[retro_corner].start_hour`は共通rotation有効時には
-選択時刻へ影響しません。
+productionでは[全corner共通rotation](../corner-rotation.md)が各corner
+（テキストベースゲーム・PAPER・メリケン・NetHack・半熟英雄など）を24時間rollingで回します。
+現在の `text-game` 親枠は NInvaders・nsnake・Bastet・Moon Buggy・pacman4console の5本で、
+Robotsは登録されていません。Robots専用の固定時刻はなく、`[retro_corner].start_hour`は
+共通rotation有効時には選択時刻へ影響しません。
 
 ```bash
 bin/docich --config config/docich.soren-live.toml retro-corner status --json

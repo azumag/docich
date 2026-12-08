@@ -82,7 +82,7 @@ interval_ms = 1500
 # NethackCoordinatorAdapter が通常の NetHack save boundary を使って途中保存し、
 # 次回のNetHack slotで同じ player_name の冒険を再開する。
 [corner]
-intro = "NetHackを、保存と再開に対応した短時間のレトロゲーム枠でお送りします。"
+intro = "NetHackを、保存と再開に対応した短時間のゲーム枠でお送りします。"
 
 [retro_corner]
 unattended = true

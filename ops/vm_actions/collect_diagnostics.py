@@ -10098,7 +10098,7 @@ def _rotation_manual_pending_projection(state_dir, data, now):
     if not isinstance(manual, dict):
         return out
     out["manual_pending_corner"] = _rotation_enum(
-        manual.get("corner"), (*ROTATION_IMPROVE_GAMES, "paper", "meriken")
+        manual.get("corner"), (*ROTATION_IMPROVE_GAMES, "text-game", "paper", "meriken")
     )
     selected = _rotation_time(manual.get("selected_at"))
     if selected is not None and selected <= now:

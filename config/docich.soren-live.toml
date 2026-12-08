@@ -69,11 +69,7 @@ prediction_handoff_seconds = 180
 # 定期tickは canonical `docich-corner-rotation.timer`（移行期間は
 # `docich-retro-corner.timer` が同unitへのalias）が毎分実行する。
 corners = [
-  { id = "ninvaders", adapter = "game", game = "ninvaders" },
-  { id = "nsnake", adapter = "game", game = "nsnake", target_matches = 1 },
-  { id = "bastet", adapter = "game", game = "bastet" },
-  { id = "moon-buggy", adapter = "game", game = "moon-buggy" },
-  { id = "pacman4console", adapter = "game", game = "pacman4console" },
+  { id = "text-game", adapter = "text_game", game = "text-game", games = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"], target_matches_by_game = { nsnake = 1 } },
   { id = "nethack", adapter = "nethack", game = "nethack" },
   # ROM本体は著作権物のためGit追跡外。自己吸い出しROMはVMにのみ配置し、
   # ROM/core/実行環境が揃ったVMでだけ適格性検査を通過して抽選される。

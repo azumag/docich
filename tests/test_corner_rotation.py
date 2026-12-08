@@ -70,7 +70,7 @@ def state(manager):
 def test_flat_live_catalog_and_financial_boundary():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     catalog = load_catalog(g)
-    assert {c.id for c in catalog} == {"ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
+    assert {c.id for c in catalog} == {"text-game",
                                      "nethack", "hanjuku-hero", "hanjuku-speedrun", "paper", "meriken",
                                      "weather", "tsuitate",
                                      "yosou-oh", "doushi-card", "puyo-corner", "mystery",
@@ -86,8 +86,11 @@ def test_flat_live_catalog_and_financial_boundary():
     assert speedrun.enabled and speedrun.manual_only
     assert (speedrun.adapter, speedrun.game) == ("game", "hanjuku-speedrun")
     assert not any(c.id == "retro" for c in catalog)
-    assert next(c for c in catalog if c.id == "nsnake").target_matches == 1
-    assert all(c.target_matches is None for c in catalog if c.id != "nsnake")
+    text_game = next(c for c in catalog if c.id == "text-game")
+    assert text_game.adapter == "text_game" and text_game.game == "text-game"
+    assert text_game.games == ("ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console")
+    assert text_game.target_matches_by_game == {"nsnake": 1}
+    assert all(c.target_matches is None for c in catalog)
 
 
 def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
@@ -105,7 +108,8 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # 2026-11-25: hanjuku-speedrun 追加 → 20本（manual-only）。
     # #1716: international-politics (newcorner, 同ゲート) → 21本。
     # #1717: english (newcorner, 同ゲート) → 22本。
-    assert len(catalog) == 22
+    # text-game 親枠化で CLI 5枠が1枠になり 18本。
+    assert len(catalog) == 18
     # Issue #698: PR-4 activation (owner-approved) makes ぷよぷよクローン
     # manual-bookable with audio opt-in; auto-rotation still excludes it
     # until a later approved step drops manual_only.
@@ -137,7 +141,7 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # duration_minutes 未指定は doushi_corner.DEFAULT_DURATION_MINUTES(2分) を使う。
     assert doushi.duration_minutes is None
     assert {c.id for c in catalog} >= {
-        "ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console",
+        "text-game",
         "hanjuku-hero", "nethack", "paper", "meriken", "tsuitate", "yosou-oh",
         "doushi-card", "english",
     }
@@ -265,6 +269,46 @@ def test_catalog_rejects_invalid_match_targets(tmp_path, value):
         load_catalog(load_global(tmp_path, path))
 
 
+@pytest.mark.parametrize(
+    "fields",
+    [
+        'games=[]',
+        'games=["nsnake","nsnake"]',
+        'games=["NSNAKE"]',
+        'games=["nsnake"],target_matches_by_game={"moon-buggy"=1}',
+        'games=["nsnake"],target_matches_by_game={nsnake=0}',
+        'games=["nsnake"],target_matches_by_game={nsnake=101}',
+    ],
+)
+def test_catalog_rejects_invalid_text_game_rows(tmp_path, fields):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[corner_rotation]\ncorners=[{id="text-game",adapter="text_game",game="text-game",'
+        + fields + '}]'
+    )
+    with pytest.raises(CornerCatalogError, match="text_game|target_matches_by_game"):
+        load_catalog(load_global(tmp_path, path))
+
+
+def test_catalog_rejects_text_game_fields_on_other_adapters_and_duplicate_rows(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[corner_rotation]\ncorners=['
+        '{id="nsnake",adapter="game",game="nsnake",games=["nsnake"]}'
+        ']'
+    )
+    with pytest.raises(CornerCatalogError, match="require text_game adapter"):
+        load_catalog(load_global(tmp_path, path))
+    path.write_text(
+        '[corner_rotation]\ncorners=['
+        '{id="text-game",adapter="text_game",game="text-game",games=["nsnake"]},'
+        '{id="nsnake",adapter="game",game="nsnake"}'
+        ']'
+    )
+    with pytest.raises(CornerCatalogError, match="must not duplicate corner games"):
+        load_catalog(load_global(tmp_path, path))
+
+
 @pytest.mark.parametrize("adapter,game", [("paper", "paper-view"), ("meriken", "soren91"), ("nethack", "nethack")])
 def test_non_match_adapters_reject_match_targets(tmp_path, adapter, game):
     path = tmp_path / "config.toml"
@@ -297,8 +341,8 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
     eligible, excluded = manager._eligible()
     # PR-4: puyo is enabled + manual_only -> manual-bookable but auto-excluded.
     # mystery (#2492) is auto-eligible. lawsim (#2694) is auto-eligible again.
-    assert len(eligible) == 15
-    assert {"paper", "meriken", "nsnake", "nethack", "hanjuku-hero", "tsuitate",
+    assert len(eligible) == 11
+    assert {"paper", "meriken", "text-game", "nethack", "hanjuku-hero", "tsuitate",
             "yosou-oh", "doushi-card", "mystery", "communist-law-simulator"} <= set(eligible)
     assert excluded == {"puyo-corner": "manual-only", "trpg-corner": "manual-only",
                         "chart-659": "manual-only",
@@ -313,7 +357,7 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
         "state": "playing", "readyForNextRun": False,
     })
     eligible, excluded = manager._eligible()
-    assert len(eligible) == 14 and "tsuitate" not in eligible
+    assert len(eligible) == 10 and "tsuitate" not in eligible
     assert excluded == {"tsuitate": "adapter-unavailable",
                         "puyo-corner": "manual-only",
                         "trpg-corner": "manual-only",
@@ -324,6 +368,51 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
                         "international-politics": "adapter-unavailable",
                         "english": "adapter-unavailable",
                         "hanjuku-speedrun": "manual-only"}
+
+
+def test_text_game_manual_queue_can_pin_one_subgame(tmp_path, monkeypatch):
+    from docich.retro_corner import RetroCornerManager
+
+    g = replace(load_global(ROOT, ROOT / "config/docich.soren-live.toml"), state_dir=tmp_path)
+    monkeypatch.setattr(RetroCornerManager, "_executable_exists", staticmethod(lambda _: True))
+    manager = CornerRotationManager(g)
+    queued = manager.queue_manual("nsnake")
+    assert queued["corner"] == "text-game"
+    assert json.loads((tmp_path / "corner_manual_queue.json").read_text())["game"] == "nsnake"
+    assert manager.queue_manual("nsnake") == queued
+    with pytest.raises(RotationError, match="another manual corner"):
+        manager.queue_manual("bastet")
+
+
+def test_text_game_parent_manual_queue_stays_unpinned(tmp_path, monkeypatch):
+    from docich.retro_corner import RetroCornerManager
+
+    g = replace(load_global(ROOT, ROOT / "config/docich.soren-live.toml"), state_dir=tmp_path)
+    monkeypatch.setattr(RetroCornerManager, "_executable_exists", staticmethod(lambda _: True))
+    manager = CornerRotationManager(g)
+    queued = manager.queue_manual("text-game")
+    assert queued["corner"] == "text-game"
+    assert "game" not in json.loads((tmp_path / "corner_manual_queue.json").read_text())
+
+
+def test_text_game_parent_or_exact_subgame_can_review_and_cancel_pin(tmp_path, monkeypatch):
+    from docich.retro_corner import RetroCornerManager
+
+    g = replace(load_global(ROOT, ROOT / "config/docich.soren-live.toml"), state_dir=tmp_path)
+    monkeypatch.setattr(RetroCornerManager, "_executable_exists", staticmethod(lambda _: True))
+    manager = CornerRotationManager(g)
+    manager.queue_manual("nsnake")
+    assert manager.cancel_queued_manual("text-game")["corner"] == "text-game"
+    assert manager.cancel_queued_manual("nsnake")["corner"] == "text-game"
+    with pytest.raises(RotationError, match="not queued"):
+        manager.cancel_queued_manual("bastet")
+
+    (tmp_path / "corner_manual_queue.json").unlink()
+    trigger = 2_000_000_000
+    manager.queue_manual("nsnake", trigger_at=trigger)
+    assert manager.cancel_scheduled_manual("nsnake")["corner"] == "text-game"
+    manager.queue_manual("nsnake", trigger_at=trigger)
+    assert manager.cancel_scheduled_manual("text-game")["corner"] == "text-game"
 
 
 def test_production_speedrun_is_manual_only_but_bookable(tmp_path, monkeypatch):
@@ -3057,9 +3146,9 @@ def test_recover_cli_reports_a_resolved_latch(tmp_path, capsys):
     assert "not latched" in captured.err
 
 
-@pytest.mark.parametrize("corner_id", ["ninvaders", "nethack", "meriken"])
+@pytest.mark.parametrize("corner_id,target", [("text-game", "ninvaders"), ("nethack", "nethack"), ("meriken", "soren91")])
 def test_rotation_target_override_validation_matches_the_manager_signature(
-        tmp_path, monkeypatch, corner_id):
+        tmp_path, monkeypatch, corner_id, target):
     """A common rotation dispatch always passes the selected game (#986).
 
     ``RetroCornerManager._begin_locked`` calls ``_validate_games([target])``
@@ -3083,7 +3172,7 @@ def test_rotation_target_override_validation_matches_the_manager_signature(
     adapter = manager.adapters[corner_id]
     assert isinstance(adapter.manager, RetroCornerManager)
     # the exact call _begin_locked makes for this dispatch
-    adapter.manager._validate_games([corner.game])
+    adapter.manager._validate_games([target])
 
 
 def test_latch_classifies_corner_side_errors_as_execution_error(setup):
@@ -3681,3 +3770,106 @@ def test_hanjuku_resume_discard_unclaimed(setup):
                            corner='hanjuku-hero'))
     with pytest.raises(AdapterError):
         hanjuku_resume.discard_unclaimed(g, rid)
+
+
+def test_preparent_individual_text_game_identities_migrate_to_pinned_parent(tmp_path, monkeypatch):
+    from docich.retro_corner import RetroCornerManager
+
+    g = replace(load_global(ROOT, ROOT / "config/docich.soren-live.toml"), state_dir=tmp_path)
+    monkeypatch.setattr(RetroCornerManager, "_executable_exists", staticmethod(lambda _: True))
+    manager = CornerRotationManager(g)
+    request_id = "12345678-1234-5678-1234-567812345678"
+    ledger = {
+        "schema_version": 1,
+        "seed": "migration-seed",
+        "slot": 3,
+        "last_seen_at": 1000.0,
+        "next_due_at": 1000.0,
+        "last_slot_at": 990.0,
+        "history": [{"corner": "nsnake", "at": 990.0, "source": "auto"}],
+        "pending": {
+            "corner": "nsnake", "phase": "dispatched", "request_id": request_id,
+            "selected_at": 995.0,
+        },
+        "manual_pending": None,
+        "queued_manual": None,
+        "status": "running",
+        "known_corners": {
+            "nsnake": {"id": "nsnake", "adapter": "game", "game": "nsnake"},
+            "text-game": {"id": "text-game", "adapter": "text_game", "game": "text-game"},
+        },
+        "failed_corners": [{
+            "corner": "nsnake", "request_id": request_id, "at": 998.0,
+            "resolution": "released-unverified",
+        }],
+        "released_requests": {"nsnake": {"request_id": request_id, "at": 998.0}},
+    }
+    manager.path.write_text(json.dumps(ledger))
+
+    migrated = manager.load(1000.0)
+
+    assert migrated["pending"]["corner"] == "text-game"
+    assert migrated["pending"]["game"] == "nsnake"
+    assert migrated["history"][0]["corner"] == "text-game"
+    assert migrated["history"][0]["game"] == "nsnake"
+    assert migrated["failed_corners"][0]["corner"] == "text-game"
+    assert migrated["failed_corners"][0]["game"] == "nsnake"
+    assert list(migrated["released_requests"]) == ["text-game"]
+    assert "nsnake" not in migrated["known_corners"]
+
+
+def test_preparent_manual_inbox_migrates_to_pinned_text_parent(tmp_path, monkeypatch):
+    from docich.retro_corner import RetroCornerManager
+
+    g = replace(load_global(ROOT, ROOT / "config/docich.soren-live.toml"), state_dir=tmp_path)
+    monkeypatch.setattr(RetroCornerManager, "_executable_exists", staticmethod(lambda _: True))
+    manager = CornerRotationManager(g)
+    request = {
+        "corner": "nsnake",
+        "request_id": "12345678-1234-5678-1234-567812345678",
+        "selected_at": 1000.0,
+    }
+    (tmp_path / "corner_manual_queue.json").write_text(json.dumps(request))
+
+    migrated = manager._read_manual_queue()
+
+    assert migrated["corner"] == "text-game"
+    assert migrated["game"] == "nsnake"
+
+
+def test_text_game_pin_outside_parent_is_rejected(tmp_path, monkeypatch):
+    from docich.retro_corner import RetroCornerManager
+
+    g = replace(load_global(ROOT, ROOT / "config/docich.soren-live.toml"), state_dir=tmp_path)
+    monkeypatch.setattr(RetroCornerManager, "_executable_exists", staticmethod(lambda _: True))
+    manager = CornerRotationManager(g)
+    ledger = {
+        "schema_version": 1, "seed": "migration-seed", "slot": 0,
+        "last_seen_at": 1000.0, "next_due_at": 1000.0, "last_slot_at": None,
+        "history": [], "manual_pending": None, "queued_manual": None,
+        "pending": {
+            "corner": "text-game", "game": "nethack", "phase": "selected",
+            "request_id": "12345678-1234-5678-1234-567812345678",
+            "selected_at": 999.0,
+        },
+        "status": "running",
+    }
+    manager.path.write_text(json.dumps(ledger))
+
+    with pytest.raises(RotationError, match="does not belong"):
+        manager.load(1000.0)
+
+
+def test_text_game_manual_queue_rejects_a_paused_pinned_subgame(tmp_path, monkeypatch):
+    from docich.retro_corner import RetroCornerManager
+
+    g = replace(load_global(ROOT, ROOT / "config/docich.soren-live.toml"), state_dir=tmp_path)
+    monkeypatch.setattr(RetroCornerManager, "_executable_exists", staticmethod(lambda _: True))
+    paused = tmp_path / "corners" / "nsnake.paused"
+    paused.parent.mkdir(parents=True)
+    paused.write_text("")
+    manager = CornerRotationManager(g)
+
+    with pytest.raises(RotationError, match="no unique eligible manual corner"):
+        manager.queue_manual("nsnake")
+    assert manager.queue_manual("bastet")["corner"] == "text-game"

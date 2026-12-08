@@ -3,8 +3,12 @@
 ## 構造とcatalog
 
 `config/docich.soren-live.toml` の `[corner_rotation].corners` がproduction登録の正本。
-各レトロゲーム・PAPER・メリケンを同列の項目として登録する。レトロという親枠はない。
-既存設定から移した9件には半熟英雄も有効登録する。ただし半熟英雄はVM限定ROMのため、
+CLI/端末ゲーム5本（NInvaders・nsnake・Bastet・Moon Buggy・pacman4console）は
+`adapter="text_game"` の1つの親枠 `text-game` に登録し、枠の実行時に実行可能な
+サブゲーム1本を `request_id` から決定論的に抽選する。PAPER・メリケン・NetHack・
+半熟英雄は独立した項目のままである。視聴者向け名称は「テキストベースゲームコーナー」。
+カタログ移行前の個別CLI枠で記録された予約・履歴・解放監査は、対象ゲーム名をpinとして保持したまま
+`text-game` のidentityへ引き継ぐ。ただし半熟英雄はVM限定ROMのため、
 ROM/core/adapter適格性を通った項目だけを有効数Nに数える。ゲーム設定の無効化、実行ファイル不足、catalogの
 `paused=true`、`state_dir/corners/<id>.paused` を反映し、Nを固定しない。
 
@@ -19,9 +23,10 @@ ROM/core/adapter適格性を通った項目だけを有効数Nに数える。ゲ
 一意な生存、検査前後のcanonical一致を要求し、現在のSorenを停止しない。
 証拠不足なら旧世代の停止も拒否する。収束後に固定`recover-failed`で予約を解決する。
 
-`adapter="game"`の項目には`target_matches`（整数1〜100）を任意指定できる。
+`adapter="game"`の項目には`target_matches`（整数1〜100）、
+`adapter="text_game"`の項目には`target_matches`または`target_matches_by_game`を任意指定できる。
 省略時は従来の`retro_corner.target_matches`（既定3）を継承する。
-productionの`nsnake`は1試合とし、開始以降のscorelog保存を確認して既存の終了・復帰へ進む。
+productionの`text-game`では`nsnake`だけを1試合とし、開始以降のscorelog保存を確認して既存の終了・復帰へ進む。
 時間上限、試合境界待ち、次slotの間隔とcooldownは維持する。試合数はNに加算しない。
 Moon Buggyに未評価の改善候補がある場合は、次の枠をABBAの4試合（途中終了なら残り試合）にし、
 各試合の開始時にbaseline/candidateの重みを固定する。scorelogには腕と重みSHA-256を残す。
