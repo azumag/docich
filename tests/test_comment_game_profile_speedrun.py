@@ -358,7 +358,7 @@ def _config(tmp_path, name, text):
     return path
 
 
-def test_original_hanjuku_profile_is_byte_for_byte_unchanged(tmp_path):
+def test_original_hanjuku_profile_contract_is_stable(tmp_path):
     config = _config(tmp_path, "hanjuku-hero.toml", ENABLED)
     profile = game_profile.build("hanjuku-hero", config=config, state_dir=tmp_path)
     assert set(profile) == {"schema", "game", "persona_replace", "game_state",
@@ -372,13 +372,20 @@ def test_original_hanjuku_profile_is_byte_for_byte_unchanged(tmp_path):
     assert profile["ui_memo"] == ""
     assert profile["game_rules"] == (
         "【Current Game Rules (半熟英雄)】\n"
-        "There is no rules memo for the current game. Never explain it with the Soviet game's rules "
-        "(countries, merging, score). If a viewer asks about its rules and the memo has none, "
-        "say you do not have that information instead of guessing.")
+        "Hanjuku Hero is a Super Famicom realtime simulation RPG with monthly command phases, "
+        "organized into 12 chapters. Send generals out to capture enemy castles and aim to defeat "
+        "each chapter's boss. In battle, generals use normal attacks, eggs to summon egg monsters, "
+        "and trump cards. During the monthly phase, spend funds on internal affairs such as "
+        "reinforcements, purchases, and castle construction. Never explain it with the Soviet game's "
+        "rules (countries, merging, score). Do not guess current screen details, unconfirmed wins "
+        "or losses, or detailed mechanics missing from this memo; say you do not have that information.")
     assert profile["game_rules_ja"] == (
         "\t【現在のゲームの基本ルール（半熟英雄）】\n"
-        "\t※ 現在のゲームの基本ルールのメモはありません。ソ連ゲームの国・併合・得点のルールで説明しないこと。\n"
-        "\t※ ルールを聞かれても、メモにないことは推測で答えず、分からないと伝えること。")
+        "\t- SFC版のリアルタイム＋月次コマンド制シミュレーションRPGで、全12話構成\n"
+        "\t- 将軍を出撃させて敵城を制圧し、各話のボス撃破を目指す\n"
+        "\t- 戦闘では通常攻撃のほか、たまご（エッグ）によるエッグモンスター召喚や切り札を使って戦う\n"
+        "\t- 毎月の月次フェーズでは資金を使った補充・購入・築城などの内政を行う\n"
+        "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。現在の画面詳細や未確認の勝敗、メモにない細かい仕様は推測せず、分からないと伝えること")
     assert profile["ops_lines"] == [
         *game_profile.HANJUKU_HOW_IT_WORKS, game_profile.HANJUKU_LLM_ON]
 

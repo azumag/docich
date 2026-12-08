@@ -61,18 +61,25 @@ NON_SOVIET_STATE_SUFFIX = (
     "現在の戦闘・勝敗・操作の情報はこのメモにはありません。推測して補わないでください。"
 )
 
-# The prompt templates carry the Soviet game's rules in this slot by default. No Hanjuku rules text has been
-# measured, so the replacement only says that and forbids explaining it with the Soviet rules.
+# The prompt templates carry the Soviet game's rules in this slot by default. Keep this
+# replacement to confirmed basic rules only; unmeasured screen details stay fail-closed.
 HANJUKU_RULES_EN = (
     "【Current Game Rules (半熟英雄)】\n"
-    "There is no rules memo for the current game. Never explain it with the Soviet game's rules "
-    "(countries, merging, score). If a viewer asks about its rules and the memo has none, "
-    "say you do not have that information instead of guessing."
+    "Hanjuku Hero is a Super Famicom realtime simulation RPG with monthly command phases, "
+    "organized into 12 chapters. Send generals out to capture enemy castles and aim to defeat "
+    "each chapter's boss. In battle, generals use normal attacks, eggs to summon egg monsters, "
+    "and trump cards. During the monthly phase, spend funds on internal affairs such as "
+    "reinforcements, purchases, and castle construction. Never explain it with the Soviet game's "
+    "rules (countries, merging, score). Do not guess current screen details, unconfirmed wins "
+    "or losses, or detailed mechanics missing from this memo; say you do not have that information."
 )
 HANJUKU_RULES_JA = (
     "\t【現在のゲームの基本ルール（半熟英雄）】\n"
-    "\t※ 現在のゲームの基本ルールのメモはありません。ソ連ゲームの国・併合・得点のルールで説明しないこと。\n"
-    "\t※ ルールを聞かれても、メモにないことは推測で答えず、分からないと伝えること。"
+    "\t- SFC版のリアルタイム＋月次コマンド制シミュレーションRPGで、全12話構成\n"
+    "\t- 将軍を出撃させて敵城を制圧し、各話のボス撃破を目指す\n"
+    "\t- 戦闘では通常攻撃のほか、たまご（エッグ）によるエッグモンスター召喚や切り札を使って戦う\n"
+    "\t- 毎月の月次フェーズでは資金を使った補充・購入・築城などの内政を行う\n"
+    "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。現在の画面詳細や未確認の勝敗、メモにない細かい仕様は推測せず、分からないと伝えること"
 )
 
 HANJUKU_HOW_IT_WORKS = (
