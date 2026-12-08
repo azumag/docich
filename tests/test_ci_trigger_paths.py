@@ -10,17 +10,21 @@ every test, or the Hanjuku suite when ``ci_test_scope.py`` proves the change is 
 
 These tests pin the behaviour that matters and the consistency rules a hand edit can break:
 
-* the narrowing itself (unrelated modules no longer start the heavy workflows),
+* the narrowing itself (unrelated modules and Hanjuku-internal logic no longer start
+  the heavy workflows),
 * the dependencies that were deliberately kept (``webui.py`` is imported / ``mock.patch``-ed
-  by the tests, so it still starts three workflows),
+  by the tests, so it still starts three workflows; Hanjuku seam/boundary modules still
+  start the retro corner workflow),
 * pull_request and push filters stay identical,
 * the ``soren-gitlink-gate`` root-path list stays identical to the trigger list,
-* every test file a workflow runs also starts that workflow.
+* every non-Hanjuku test file a workflow runs also starts that workflow; Hanjuku-internal
+  test files may instead be owned by the Hanjuku suite in ``ci.yml``.
 """
 from __future__ import annotations
 
 import importlib.util
 import re
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -45,6 +49,15 @@ def _text(name: str) -> str:
 
 def _starts(changed: list[str], event: str = "pull_request") -> set[str]:
     return {name for name, state in ctp.triggered(changed, event).items() if state["starts"]}
+
+
+@cache
+def _ci_test_scope():
+    spec = importlib.util.spec_from_file_location(
+        "ci_test_scope_for_trigger_contract", ROOT / ".github/scripts/ci_test_scope.py")
+    scope = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(scope)
+    return scope
 
 
 # --- matcher semantics (documented GitHub filter-pattern rules) -------------------------
@@ -122,7 +135,43 @@ def test_core_modules_still_start_the_workflows_that_import_them():
     assert {RETRO, TILES} <= _starts(["src/docich/adapters/nethack.py"])
     assert {TRADING, OVERLAY} <= _starts(["src/docich/overlay_queue.py"])
     assert {TILES} <= _starts(["src/docich/nethack_tiles.py"])
-    assert {RETRO, HANJUKU} <= _starts(["tests/test_hanjuku_chart_bot.py"])
+    assert {HANJUKU} <= _starts(["tests/test_hanjuku_chart_bot.py"])
+
+
+@pytest.mark.parametrize("path", [
+    "src/docich/hanjuku/strategy/goals.py",
+    "src/docich/hanjuku/flows/battle.py",
+    "src/docich/hanjuku/judgment/battle.py",
+    "src/docich/hanjuku_reference.py",
+    "tests/test_hanjuku_goals.py",
+    "tests/test_hanjuku_chart_bot.py",
+])
+def test_hanjuku_internal_logic_alone_does_not_start_retro_regressions(path):
+    state = ctp.triggered([path])[RETRO]
+    assert state == {"starts": False, "heavy": False}
+
+
+@pytest.mark.parametrize("path", [
+    "src/docich/hanjuku_resume.py",
+    "src/docich/hanjuku_family.py",
+    "src/docich/hanjuku_scene_process.py",
+    "src/docich/hanjuku/state_budget.py",
+    "src/docich/retroarch_boundary.py",
+    "tests/test_hanjuku_saved_stop.py",
+    "tests/test_hanjuku_scene_process.py",
+    "tests/test_hanjuku_entry_return.py",
+])
+def test_hanjuku_boundary_files_still_start_the_retro_heavy_job(path):
+    assert ctp.triggered([path])[RETRO] == {"starts": True, "heavy": True}
+
+
+def test_every_normal_hanjuku_seam_still_starts_retro_regressions():
+    scope = _ci_test_scope()
+    paths = ctp.event_paths(_text(RETRO), "pull_request")
+    missing = sorted(path for path in scope.seam_modules()
+                     if not path.startswith("src/docich/hanjuku_speedrun/")
+                     and not ctp.path_selected(paths, path))
+    assert missing == []
 
 
 # --- consistency rules a hand edit can break --------------------------------------------
@@ -174,6 +223,14 @@ def test_every_test_file_the_workflow_runs_starts_it(name):
     assert executed, name
     for test_file in sorted(executed):
         assert (ROOT / test_file).is_file(), test_file
+        if name == RETRO and test_file.startswith("tests/test_hanjuku"):
+            # Internal Hanjuku logic is owned by ci.yml's Hanjuku suite (the
+            # test_hanjuku*.py inclusion contract is pinned in test_ci_test_scope.py).
+            # The retro workflow keeps only boundary/scene/manual checkpoint tests in its
+            # trigger list even though a boundary-triggered run still executes the
+            # broader regression bundle.
+            if not ctp.path_selected(paths, test_file):
+                continue
         assert ctp.path_selected(paths, test_file), (name, test_file)
 
 
