@@ -227,10 +227,12 @@ def test_boss_stock_cards_maximizes_damage_and_reserves_scarce_cards():
     wave3 = replan._boss_stock_cards({'chapter': 9, 'card_stock': no_wave_stock}, None, general='マスカット')
     assert wave3 == ['ゼンマイン', 'ゼンマイン', 'ゼンマイン']
 
-    # バグストームは犠牲将軍でも自動携行しない（docich#6369）。
+    # 卵なし将軍はバグストームを携行できるが、卵持ち将軍は携行しない。
     sac_stock = {'バグストーム': 2, 'イッテツーン': 5}
     sac_cards = replan._boss_stock_cards({'chapter': 9, 'card_stock': sac_stock}, None, general='キャラウェイ')
-    assert 'バグストーム' not in sac_cards
+    assert 'バグストーム' in sac_cards
+    egged_cards = replan._boss_stock_cards({'chapter': 9, 'card_stock': sac_stock}, None, general='マスカット')
+    assert 'バグストーム' not in egged_cards
 
     # Unread stock preserves existing fallback.
     assert replan._boss_stock_cards({'chapter': 9}, ['マグネガキン', 'ファバード']) == ['マグネガキン', 'ファバード']

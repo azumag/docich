@@ -91,7 +91,7 @@ def test_held_safe_cards_fill_up_to_three_carry_slots():
     assert got == ['エンジェリン', 'クースカン', 'ノリウツール']
     assert len(got) == CARRY_SLOTS
     assert 'ブラッキー' not in got            # egg_drop 3: never auto-carried
-    assert 'デッドガン' not in got and 'バグストーム' not in got  # unusable in normal battles
+    assert 'デッドガン' not in got and 'バグストーム' not in got  # ゼウスは卵持ち
     assert any(r.get('decision') == 'cards_autocarried' for r in mem['_records'])
 
 

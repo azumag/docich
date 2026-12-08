@@ -38,6 +38,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
                                _egg_drop_trace, _egg_plan, _hero_marching,
                                _egg_race_pressure, _score_pressure,
+                               _monster_only_eggless_card_allowed,
                                _release_interrupted_card_flow,
                                _hero_losing_melee, _hero_retreat_needed, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
                                _launched_carried_snapshot,
@@ -742,6 +743,8 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
     for slot, card in enumerate(carried):
         if card in reference.BOSS_ONLY_CARDS and not boss_entry:
             continue
+        if not _monster_only_eggless_card_allowed(mem, cur, card):
+            continue
         # docich#5998/#5987: チャートがこの敵へ適用する札はチャートの
         # 時期（after_clash/when_hp_at_most 等）が持ち主なので開幕札を
         # 重ねない。対象外の敵向け・未指定の携行札だけを開幕に使う。
@@ -787,9 +790,9 @@ def _planned_battle_cards(mem, cur, enemy):
             and bound.get('general') in (None, cur.get('ally'))):
         planned = [card for card in planned if card in bound['cards']]
     if not _boss_tactics_allowed(mem, cur):
-        planned = [card for card in planned if card not in reference.BOSS_ONLY_CARDS
-                   and card not in reference.BOSS_SACRIFICE_CARDS]
-    return planned
+        planned = [card for card in planned if card not in reference.BOSS_ONLY_CARDS]
+    return [card for card in planned
+            if _monster_only_eggless_card_allowed(mem, cur, card)]
 
 
 def _carried_cards_left(mem, cur):

@@ -39,7 +39,7 @@ def test_confirmed_carried_cards_open_at_the_fight_start(monkeypatch):
     charted_other = [{'enemy': 'ミント', 'card': 'クースカン', 'step': 'S1',
                       'tactic_id': 'x', 'note': 'x'}]
     tactics = flow._carried_opening_tactics(mem, mem['battle'], charted_other)
-    assert [t['card'] for t in tactics] == ['クースカン', 'バグストーム']
+    assert [t['card'] for t in tactics] == ['クースカン']
     assert all(t['open'] is True for t in tactics)
 
 
@@ -52,8 +52,7 @@ def test_unbound_sortie_falls_back_to_the_measured_remaining_kit(monkeypatch):
                         lambda _mem, _cur: ['バグストーム'])
     mem = memory(planned_cards=['バグストーム'])
     tactics = flow._carried_opening_tactics(mem, mem['battle'], [])
-    assert [t['card'] for t in tactics] == ['バグストーム']
-    assert tactics[0]['open'] is True
+    assert tactics == []
 
 
 def test_defense_and_event_duel_never_open_carried_cards(monkeypatch):
@@ -67,21 +66,21 @@ def test_defense_and_event_duel_never_open_carried_cards(monkeypatch):
 # --- 2. 札を連続で使わない -----------------------------------------------------
 
 def test_card_chain_reopens_while_the_enemy_general_stands():
-    mem = memory(planned_cards=['クースカン', 'バグストーム'],
+    mem = memory(planned_cards=['クースカン', 'ミックミー'],
                  cards_used=['クースカン'])
     assert flow._card_chain_needed(mem, mem['battle']) is True
 
 
 def test_card_chain_stops_at_hp1_defense_and_empty_hand():
-    mem = memory(planned_cards=['クースカン', 'バグストーム'],
+    mem = memory(planned_cards=['クースカン', 'ミックミー'],
                  cards_used=['クースカン'], enemy_hp=1)
     assert flow._card_chain_needed(mem, mem['battle']) is False
-    mem = memory(planned_cards=['クースカン', 'バグストーム'],
+    mem = memory(planned_cards=['クースカン', 'ミックミー'],
                  cards_used=['クースカン'], side='defense')
     assert flow._card_chain_needed(mem, mem['battle']) is False
     mem = memory(planned_cards=['クースカン'], cards_used=['クースカン'])
     assert flow._card_chain_needed(mem, mem['battle']) is False
-    mem = memory(planned_cards=['クースカン', 'バグストーム'],
+    mem = memory(planned_cards=['クースカン', 'ミックミー'],
                  cards_used=['クースカン'], card_flow={'card': 'バグストーム',
                                                      'stage': 'list'})
     assert flow._card_chain_needed(mem, mem['battle']) is False
@@ -119,7 +118,7 @@ def test_gate_still_refuses_during_an_unobserved_summon():
 
 def test_post_summon_rescue_rearm_restarts_the_bounded_budget_once():
     mem = memory(enemy_summon_observed=True, summon_enemy_hp=149,
-                 planned_cards=['バグストーム'],
+                 planned_cards=['ミックミー'],
                  survival={'exhausted': True, 'opens': 5, 'pending_opens': 3,
                            'menu_ticks': 20, 'cards_checked': 3})
     cur = mem['battle']
@@ -133,14 +132,14 @@ def test_post_summon_rescue_rearm_restarts_the_bounded_budget_once():
 
 def test_post_summon_rescue_rearm_never_fires_mid_summon_or_defense():
     mem = memory(enemy_summon_observed=True, summon_enemy_hp=149,
-                 egg_battle=True, planned_cards=['バグストーム'],
+                 egg_battle=True, planned_cards=['ミックミー'],
                  survival={'exhausted': True})
     assert flow._post_summon_rescue_rearm(mem, mem['battle']) is False
     mem = memory(enemy_summon_observed=True, summon_enemy_hp=149,
-                 planned_cards=['バグストーム'], side='defense',
+                 planned_cards=['ミックミー'], side='defense',
                  survival={'exhausted': True})
     assert flow._post_summon_rescue_rearm(mem, mem['battle']) is False
-    mem = memory(planned_cards=['バグストーム'],
+    mem = memory(planned_cards=['ミックミー'],
                  survival={'exhausted': True})
     assert flow._post_summon_rescue_rearm(mem, mem['battle']) is False
 
