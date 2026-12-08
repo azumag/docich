@@ -30,11 +30,11 @@ brain = "command"
 command = ["python3", "brains/ninvaders/brain.py"]
 interval_ms = 250
 
-# レトロコーナーでは wrapper と command brain (LLM不要) が無人で完走できるため、
+# テキストベースゲームコーナーでは wrapper と command brain (LLM不要) が無人で完走できるため、
 # per-move agent (LLM) なしで選択可能。
 [corner]
 self_play = true
-intro = "NInvadersは端末上で動くSpace Invaders系のレトロゲームです。自動プレイで侵略者を迎撃します。"
+intro = "NInvadersは端末上で動くSpace Invaders系のテキストベースゲームです。自動プレイで侵略者を迎撃します。"
 
 # operatorの手動retro-cornerテストからも無人ゲームとして選択可能。
 [retro_corner]

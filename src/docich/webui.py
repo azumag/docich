@@ -1864,7 +1864,7 @@ _CORNER_MANUAL_LAUNCHERS = {
     "paper": ("docich-paper-corner-manual", False, False),
 }
 # Weather uses the durable common queue; it has no detached one-off runner.
-_CORNER_QUEUED_MANUAL_ADAPTERS = frozenset({"weather", "tsuitate", "yoso", "doushi", "puyo", "trpg", "chart"})
+_CORNER_QUEUED_MANUAL_ADAPTERS = frozenset({"text_game", "weather", "tsuitate", "yoso", "doushi", "puyo", "trpg", "chart"})
 # hanjuku-hero (#2024) は非CLIゲームのため one-off runner を使えない。開始は
 # docich.hanjuku_corner / start-hanjuku と同じ共通 coordinator への durable 予約
 # (CornerRotationManager.queue_manual) で行う。adapter が game のままなので
@@ -1872,6 +1872,7 @@ _CORNER_QUEUED_MANUAL_ADAPTERS = frozenset({"weather", "tsuitate", "yoso", "dous
 _CORNER_QUEUED_MANUAL_GAMES = frozenset(FAMILY)
 # adapter -> (fixed WebUI error-code prefix, operator-facing label).
 _CORNER_QUEUED_MANUAL_LABELS = {
+    "text_game": ("text-game", "テキストベースゲーム"),
     "weather": ("weather", "天気"),
     "tsuitate": ("tsuitate", "衝立将棋"),
     "yoso": ("yoso", "予想王"),
@@ -1882,7 +1883,7 @@ _CORNER_QUEUED_MANUAL_LABELS = {
     "mystery": ("mystery", "AI探偵ミステリー"),
 }
 _MANUAL_RESERVATION_CORNERS = frozenset({
-    "gnurobots", "ninvaders", "nsnake", "bastet", "moon-buggy",
+    "gnurobots", "text-game", "ninvaders", "nsnake", "bastet", "moon-buggy",
     "pacman4console", "nethack", ORIGINAL, SPEEDRUN, "soren91", "paper",
     "meriken", "tsuitate",
     "yosou-oh",
@@ -1896,6 +1897,7 @@ _MANUAL_RESERVATION_CORNERS = frozenset({
 # bin/docich の paper-corner stop ではなく専用 launcher を使う。
 _CORNER_BASE_STOP_CLI = {
     "game": ("docich", "retro-corner"),
+    "text_game": ("docich", "retro-corner"),
     "meriken": ("docich-soren91-corner",),
     "nethack": ("docich-nethack-corner",),
     "paper": ("docich-paper-corner-restore",),
@@ -2347,6 +2349,7 @@ def _corners_view(g: GlobalConfig, soren_root=None) -> dict[str, Any]:
                 "id": row.id,
                 "adapter": row.adapter,
                 "game": row.game,
+                "games": list(getattr(row, "games", ()) or ()),
                 "enabled": bool(row.enabled),
                 "paused": bool(row.paused),
                 "manual_only": bool(row.manual_only),
@@ -2435,6 +2438,7 @@ def _corners_view(g: GlobalConfig, soren_root=None) -> dict[str, Any]:
 
 _CORNER_STATE_FILE_BY_ADAPTER = {
     "game": "retro_corner",
+    "text_game": "retro_corner",
     "meriken": "soren91_corner",
     "nethack": "nethack_corner",
     "paper": "paper_corner",
@@ -2487,20 +2491,28 @@ def _corner_state_present(g: GlobalConfig, state_file: str, row: Any) -> dict[st
         return None
     # game adapter は複数コーナーで state を共有。game が読めるときは一致行だけが対象。
     # game 欄が欠落/unknown の古い手動記録は対象外（全 game 行へ誤表示しない）。
-    if getattr(row, "adapter", None) == "game":
+    if getattr(row, "adapter", None) in {"game", "text_game"}:
         game = raw.get("game")
-        if not isinstance(game, str) or not game or game == "unknown" or game != row.game:
+        if not isinstance(game, str) or not game or game == "unknown":
+            return None
+        if row.adapter == "game" and game != row.game:
+            return None
+        if row.adapter == "text_game" and game not in set(getattr(row, "games", ()) or ()):
             return None
     return raw
 
 
 def _corner_manual_argv(g: GlobalConfig, corner_id: str, action: str,
-                        duration: int) -> tuple[list[str], dict[str, Any]]:
+                        duration: int, *, game_override: str | None = None) -> tuple[list[str], dict[str, Any]]:
     """Reviewed one-off runner argv. corner id is resolved through the catalog
     (config-validated, game-name validated) and passed as an exec list -- never
     through a shell."""
     row = _corner_catalog_row(g, corner_id)
     spec = _CORNER_MANUAL_LAUNCHERS.get(row.adapter)
+    if spec is None and row.adapter == "text_game":
+        # The text parent has no executable of its own; a concrete subgame
+        # state uses the existing individual retro manual runner.
+        spec = _CORNER_MANUAL_LAUNCHERS.get("game")
     if spec is None:
         raise ValueError("corner has no manual runner")
     launcher, supports_duration, needs_game = spec
@@ -2526,10 +2538,10 @@ def _corner_manual_argv(g: GlobalConfig, corner_id: str, action: str,
         argv += ["--config", str(g.config_path)]
     argv.append(action)
     if needs_game:
-        argv += ["--game", row.game]
+        argv += ["--game", game_override or row.game]
     if action == "start" and supports_duration:
         argv += ["--duration-minutes", str(duration)]
-    return argv, {"id": row.id, "adapter": row.adapter, "game": row.game}
+    return argv, {"id": row.id, "adapter": row.adapter, "game": game_override or row.game}
 
 
 def _corner_base_stop_argv(g: GlobalConfig, corner_id: str) -> tuple[list[str], dict[str, Any]]:
@@ -2593,16 +2605,20 @@ def _corner_stop_argv(g: GlobalConfig, corner_id: str,
     # A failed/recovery-required manual record can be stale while the scheduled
     # runner owns the current PAPER view. Prefer an actually progressing owner;
     # retry the manual failure only when no base run is active.
+    manual_game = manual.get("game") if isinstance(manual, dict) else None
+    manual_override = manual_game if row.adapter == "text_game" else None
     if manual and manual.get("status") in _CORNER_MANUAL_ACTIVE_STOP_STATUSES:
-        argv, meta = _corner_manual_argv(g, corner_id, "stop", duration)
+        argv, meta = _corner_manual_argv(g, corner_id, "stop", duration, game_override=manual_override)
         meta = {**meta, "target": "manual"}
         return argv, meta
     if base and (base.get("status") in _CORNER_BASE_STOP_STATUSES or _hanjuku_stop_retryable(g, base)):
         return _corner_base_stop_argv(g, corner_id)
     if manual and manual.get("status") in _CORNER_MANUAL_STOP_STATUSES:
-        argv, meta = _corner_manual_argv(g, corner_id, "stop", duration)
+        argv, meta = _corner_manual_argv(g, corner_id, "stop", duration, game_override=manual_override)
         meta = {**meta, "target": "manual"}
         return argv, meta
+    if row.adapter == "text_game":
+        return _corner_base_stop_argv(g, corner_id)
     argv, meta = _corner_manual_argv(g, corner_id, "stop", duration)
     meta = {**meta, "target": "manual"}
     return argv, meta
@@ -5399,7 +5415,8 @@ class _Handler(BaseHTTPRequestHandler):
                                       "最新セーブからの再開は半熟英雄だけに対応しています")
                 return 400
             return self._handle_hanjuku_corner_start(row, resume_latest=True)
-        if row.adapter in _CORNER_QUEUED_MANUAL_ADAPTERS:
+        if (row.adapter in _CORNER_QUEUED_MANUAL_ADAPTERS
+                and not (row.adapter == "text_game" and action == "stop")):
             return self._handle_queued_corner_action(row, action, data)
         if action == "start" and row.game in _CORNER_QUEUED_MANUAL_GAMES:
             # hanjuku-hero (#2024): no duration, no one-off runner. The start
@@ -5632,12 +5649,12 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_error_json(400, "invalid_duration",
                                       "天気の表示時間はカタログの設定を使用します")
                 return 400
-        adapter_type = adapter_types[row.adapter]
         try:
             if action == "start":
                 outcome = CornerRotationManager(self.g).queue_manual(row.game)
                 status = outcome["status"]
             else:
+                adapter_type = adapter_types[row.adapter]
                 status = adapter_type(self.g, row).manager.stop()
                 if status == "not-active":
                     self._send_error_json(409, f"{code_prefix}_not_active",

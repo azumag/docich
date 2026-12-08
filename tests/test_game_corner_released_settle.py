@@ -60,6 +60,16 @@ class GameCornerReleasedSettleTests(unittest.TestCase):
         # the corner that owns this state, never a bare request id.
         self.assertEqual(manager.calls, [("r-1", "robots")])
 
+    def test_settle_delegates_the_text_game_parent_with_its_corner_id(self):
+        manager = _Manager(True)
+
+        self.assertIs(
+            _adapter("text_game", manager, corner_id="text-game", game="text-game")
+            .settle_released_failure("r-1"),
+            True,
+        )
+        self.assertEqual(manager.calls, [("r-1", "text-game")])
+
     def test_settle_delegates_the_nethack_owner_unchanged(self):
         # The automatic NetHack slot owns nethack_corner.json; its released
         # failed owner is retired by the same hook with the nethack corner id

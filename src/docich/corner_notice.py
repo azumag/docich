@@ -57,6 +57,7 @@ DISPLAY_TZ = dt.timezone(dt.timedelta(hours=9))
 # Public viewer labels. The corner id stays the operational identity (catalog,
 # adapter, state files); only these reviewed labels reach the broadcast.
 CORNER_LABELS = {
+    "text-game": "テキストベースゲーム",
     "ninvaders": "スペースインベーダー",
     "nsnake": "スネーク",
     "bastet": "バステト",

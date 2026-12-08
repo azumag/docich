@@ -14,7 +14,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_retro_corner import RetroCornerTestBase
 from docich.retro_corner import RetroCornerError
-from docich.corner_adapters import GameCornerAdapter, CornerExecutionCoordinator, CornerExecutionError
+from docich.corner_adapters import (
+    GameCornerAdapter, TextGameCornerAdapter, CornerExecutionCoordinator, CornerExecutionError,
+)
 from docich.corner_catalog import Corner
 from docich.corner_ownership import verify_runtime
 
@@ -25,14 +27,15 @@ class TestRotationGameExecution(RetroCornerTestBase):
         from docich.corner_catalog import load_catalog
         root = Path(__file__).resolve().parents[1]
         production = load_global(root, root / "config/docich.soren-live.toml")
-        catalog = {c.game: c for c in load_catalog(production)}
+        catalog = {c.id: c for c in load_catalog(production)}
+        text_corner = catalog["text-game"]
         for game, expected in (("nsnake", 1), ("ninvaders", 3)):
             with self.subTest(game=game):
                 game_path = self.root / "config/games" / f"{game}.toml"
                 game_path.write_text(f'[game]\nname="{game}"\ntitle="{game}"\nadapter="cli"\n'
                                      '[corner]\nself_play=true\n')
-                adapter = GameCornerAdapter(production, catalog[game])
-                self.cfg = replace(adapter.manager.config, games=[game])
+                adapter = GameCornerAdapter(production, replace(text_corner, adapter="game", game=game))
+                self.cfg = replace(adapter.manager.config, games=[game], target_matches=expected)
                 current = ["sorengame"]
                 started = self.now_value
                 score = self.g.state_dir / "scores" / f"{game}.jsonl"
@@ -371,3 +374,175 @@ def test_paper_rotation_replays_same_request_and_remains_non_live(tmp_path, monk
     assert calls == ["paper-request", "paper-request"]
     assert mgr.run_rotation("paper-request") == "completed"
     assert len(calls) == 2
+
+
+TEXT_GAMES = ("ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console")
+
+
+def _text_game_adapter(tmp_path, monkeypatch, *, playable=TEXT_GAMES):
+    from docich.config import load_global
+
+    path = tmp_path / "config.toml"
+    path.write_text(
+        '[paths]\nstate_dir="run"\n'
+        '[retro_corner]\ngames=["ninvaders","nsnake","bastet","moon-buggy","pacman4console"]\n'
+    )
+    corner = Corner(
+        "text-game", "text_game", "text-game",
+        games=TEXT_GAMES, target_matches_by_game={"nsnake": 1},
+    )
+    adapter = TextGameCornerAdapter(load_global(tmp_path, path), corner)
+    monkeypatch.setattr(adapter.manager, "_playable_games", lambda: list(playable))
+    return adapter
+
+
+def test_text_game_selection_is_deterministic_and_stable_for_retry(tmp_path, monkeypatch):
+    adapter = _text_game_adapter(tmp_path, monkeypatch)
+    request_id = "text-request-1"
+    selected = adapter._select_game(request_id)
+    assert selected in TEXT_GAMES
+    assert adapter._select_game(request_id) == selected
+
+    adapter.state_path.parent.mkdir(parents=True, exist_ok=True)
+    adapter.state_path.write_text(json.dumps({
+        "status": "starting", "rotation_request_id": request_id, "game": selected,
+    }))
+    assert adapter._select_game(request_id) == selected
+
+
+def test_text_game_selection_avoids_previous_subgame_when_alternatives_exist(tmp_path, monkeypatch):
+    adapter = _text_game_adapter(tmp_path, monkeypatch)
+    adapter.state_path.parent.mkdir(parents=True, exist_ok=True)
+    adapter.state_path.write_text(json.dumps({"status": "completed", "game": "nsnake"}))
+    assert adapter._select_game("text-request-2") != "nsnake"
+
+
+def test_text_game_selection_excludes_paused_and_unplayable_games(tmp_path, monkeypatch):
+    adapter = _text_game_adapter(tmp_path, monkeypatch)
+    nsnake_request = next(
+        f"text-request-{index}" for index in range(200)
+        if adapter._select_game(f"text-request-{index}") == "nsnake"
+    )
+    corners = tmp_path / "run" / "corners"
+    corners.mkdir(parents=True)
+    (corners / "nsnake.paused").write_text("")
+    assert adapter._select_game(nsnake_request) != "nsnake"
+    assert adapter.eligible() is True
+
+    monkeypatch.setattr(adapter.manager, "_playable_games", lambda: ["nsnake"])
+    assert adapter.eligible() is False
+
+
+def test_text_game_manual_pin_keeps_individual_manual_runner_compatible(tmp_path, monkeypatch):
+    adapter = _text_game_adapter(tmp_path, monkeypatch)
+    assert adapter._select_game("manual-request", pinned="nsnake") == "nsnake"
+    with pytest.raises(CornerExecutionError):
+        adapter._select_game("manual-request", pinned="robots")
+
+
+def test_text_game_nsnake_target_is_scoped_to_runtime(tmp_path, monkeypatch):
+    adapter = _text_game_adapter(tmp_path, monkeypatch)
+    monkeypatch.setattr(adapter, "_select_game", lambda _request_id, pinned=None: "nsnake")
+    monkeypatch.delenv("DOCICH_TARGET_MATCHES", raising=False)
+    monkeypatch.delenv("NSNAKE_MAX_MATCHES", raising=False)
+    original = adapter.manager.config
+    with adapter.runtime_environment({"request_id": "target-request"}):
+        assert os.environ["DOCICH_TARGET_MATCHES"] == "1"
+        assert os.environ["NSNAKE_MAX_MATCHES"] == "1"
+        assert adapter.manager.config.target_matches == 1
+    assert adapter.manager.config == original
+    assert "DOCICH_TARGET_MATCHES" not in os.environ
+    assert "NSNAKE_MAX_MATCHES" not in os.environ
+
+
+def test_text_game_moon_buggy_abba_environment_is_preserved(tmp_path, monkeypatch):
+    from docich import moon_buggy_ab
+
+    adapter = _text_game_adapter(tmp_path, monkeypatch)
+    monkeypatch.setattr(adapter, "_select_game", lambda _request_id, pinned=None: "moon-buggy")
+    moon_buggy_ab.stage(
+        tmp_path / "run", {"laser_period": 7.0}, {"laser_period": 8.0},
+        source_date="2026-09-24", headless_baseline_mean=10.0,
+        headless_candidate_mean=5.0,
+    )
+    moon_buggy_ab.select_arm(tmp_path / "run")
+    moon_buggy_ab.record_score(tmp_path / "run", tmp_path / "run" / "scores.jsonl", 20)
+    request_id = "12345678-1234-5678-1234-567812345678"
+    for name in (
+        "DOCICH_TARGET_MATCHES", "MOONBUGGY_MAX_MATCHES",
+        "DOCICH_MOON_BUGGY_AB_STATE", "DOCICH_MOON_BUGGY_AB_ACTIVE",
+        "DOCICH_MOON_BUGGY_AB_REQUEST",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    with adapter.runtime_environment({"request_id": request_id}):
+        assert os.environ["DOCICH_TARGET_MATCHES"] == "3"
+        assert os.environ["MOONBUGGY_MAX_MATCHES"] == "3"
+        assert os.environ["DOCICH_MOON_BUGGY_AB_STATE"] == str(moon_buggy_ab.state_path(tmp_path / "run"))
+        assert os.environ["DOCICH_MOON_BUGGY_AB_ACTIVE"] == str(moon_buggy_ab.active_path(tmp_path / "run"))
+        assert os.environ["DOCICH_MOON_BUGGY_AB_REQUEST"] == request_id
+        assert adapter.manager.config.target_matches == 3
+
+
+def test_production_individual_manual_runner_reserves_text_parent_with_exact_game(tmp_path, monkeypatch):
+    from contextlib import nullcontext
+    from docich import corner_rotation
+    from docich.config import load_global
+    from docich.retro_corner import RetroCornerManager
+    from docich.retro_corner_manual import ManualRetroCornerManager
+
+    root = Path(__file__).resolve().parents[1]
+    g = replace(load_global(root, root / "config/docich.soren-live.toml"), state_dir=tmp_path)
+    monkeypatch.setattr(RetroCornerManager, "_executable_exists", staticmethod(lambda _name: True))
+
+    captured = {}
+
+    class Executor:
+        def execute(self, adapter, request):
+            captured["request"] = dict(request)
+            scope_factory = getattr(adapter, "runtime_environment", None)
+            scope = scope_factory(request) if callable(scope_factory) else nullcontext()
+            with scope:
+                captured["target"] = os.environ.get("DOCICH_TARGET_MATCHES")
+                captured["nsnake_target"] = os.environ.get("NSNAKE_MAX_MATCHES")
+                captured["manager_target"] = adapter.manager.config.target_matches
+            return "completed"
+
+    original_manager = corner_rotation.CornerRotationManager
+    holder = {}
+
+    def build_manager(config):
+        if "manager" not in holder:
+            holder["manager"] = original_manager(
+                config, clock=lambda: 1000000.0, seed="manual-text-game", executor=Executor(),
+            )
+            holder["manager"]._eligible = lambda **_kwargs: (["text-game"], {})
+        return holder["manager"]
+
+    monkeypatch.setattr(corner_rotation, "CornerRotationManager", build_manager)
+    manager = ManualRetroCornerManager(g, game="nsnake")
+    result = corner_rotation.run_manual(g, manager, ["nsnake"])
+
+    assert result.status == "completed"
+    assert result.game == "nsnake"
+    assert captured["request"]["corner"] == "text-game"
+    assert captured["request"]["game"] == "nsnake"
+    assert captured["target"] == "1"
+    assert captured["nsnake_target"] == "1"
+    assert captured["manager_target"] == 1
+    assert manager.config.games == ["nsnake"]
+    assert manager.config.target_matches == 3
+    ledger = json.loads((tmp_path / "corner_rotation.json").read_text())
+    assert ledger["history"][-1]["corner"] == "text-game"
+
+
+def test_text_game_observations_are_limited_to_owned_subgames(tmp_path, monkeypatch):
+    adapter = _text_game_adapter(tmp_path, monkeypatch)
+    adapter.state_path.parent.mkdir(parents=True, exist_ok=True)
+    adapter.state_path.write_text(json.dumps({"status": "completed", "game": "nsnake"}))
+    manual = adapter.state_path.with_name("retro_corner_manual.json")
+    manual.write_text(json.dumps({"status": "completed", "game": "robots"}))
+
+    states = list(adapter.observations())
+
+    assert len(states) == 1
+    assert states[0]["game"] == "nsnake"
