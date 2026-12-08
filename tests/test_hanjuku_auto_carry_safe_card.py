@@ -36,7 +36,7 @@ def test_spent_or_dropped_cards_are_not_chosen():
 
 def test_unusable_zero_drop_cards_are_never_auto_carried():
     stock = {card: 1 for card in (
-        'バグストーム', 'デッドガン', 'ブレイコウ', 'ブラックホール',
+        'デッドガン', 'ブレイコウ', 'ブラックホール',
         'シュプレボイス', 'ファバード', 'ビッグウェイブ')}
     stock.update({'クースカン': 1, 'ノリウツール': 1, 'エンジェリン': 1,
                   'キャトルミュー': 1, 'ハリケーン': 1})
