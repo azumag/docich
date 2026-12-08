@@ -8716,6 +8716,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1831-speedrun-ch9-ambush-right",
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
+            "hanjuku-chart-v1830-escape-preempted-terminal",
+            "hanjuku-chart-v1830-speedrun-escape-preempted-terminal",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
