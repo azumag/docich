@@ -118,20 +118,23 @@ def test_no_strong_card_when_the_rare_kit_leads_or_a_planned_card_is_picked():
     assert 'strong_card_kit' not in mem
 
 
-def test_strong_card_is_kept_out_of_a_full_id_budget():
+def test_high_priority_card_is_not_added_across_the_id_budget():
     # 予定札: クースカン13 + ノリウツール11 = 24。マグネガキン27 は 24+27=51 で
-    # 48以上なので足さない (gcgx: 48以上だと敵がエッグを使う)。
+    # 48以上。敵卵ルールは実ゲーム制約なので、厳格チャート札を黙って外してまで
+    # 上位札を入れない (docich#6462 の「不要な制限」点検結果)。
     order, mem, inventory = _sortie('1-B1')
     mem['card_stock'].update({'マグネガキン': 2})
     assert policy._strong_card_inventory(mem, order, inventory,
                                          policy._deploy_cards(order, mem)) is False
     assert 'strong_card_kit' not in mem
-    # 予算に収まる候補 (ミックミー17 → 41) なら足せる。
+    # 予算に収まるボス優先候補 (フットバース3 → 27) なら足せる。ミックミーは
+    # docich#6462 の15種に入らないのでボス出撃へは足さない。
     order, mem, inventory = _sortie('1-B1')
-    mem['card_stock'].update({'ミックミー': 4})
+    mem['card_stock'].update({'ミックミー': 4, 'フットバース': 1})
     assert policy._strong_card_inventory(mem, order, inventory,
                                          policy._deploy_cards(order, mem)) is True
-    assert policy._deploy_cards(order, mem) == ['クースカン', 'ノリウツール', 'ミックミー']
+    assert mem['strong_card_kit']['1-B1'] == ['フットバース']
+    assert policy._deploy_cards(order, mem) == ['クースカン', 'ノリウツール', 'フットバース']
 
 
 @pytest.mark.parametrize('cards, strong, expected', [

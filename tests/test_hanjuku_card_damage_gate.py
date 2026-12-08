@@ -228,12 +228,11 @@ def test_general_boss_never_uses_normal_general_egg_drop_as_permission(enemy):
     assert mem['battle']['card_assessment']['egg_drop_fit'] is None
 
 
-def test_control_chain_requires_a_visible_followup_not_a_chart_inventory():
+def test_boss_control_effect_does_not_require_a_chart_inventory_followup():
     mem = memory('クースカン', enemy='プリンス', enemy_hp=100, ally='どうし', ally_hp=90)
     mem['battle']['planned_cards'] = ['クースカン', 'クースカン', 'ゼンマイン']
-    assert p.card_list_step(cards(['クースカン']), mem) == [p.pad('b')]
-    assert mem['battle']['card_assessment']['reason'] == 'control_has_no_observed_followup'
-    assert_not_spent(mem)
+    assert p.card_list_step(cards(['クースカン']), mem) == [p.pad('a')]
+    assert mem['battle']['card_assessment']['reason'] == 'boss_control_effect_not_a_kill'
 
 
 def test_visible_control_chain_starts_without_claiming_a_kill_or_halved_soldier_hp():

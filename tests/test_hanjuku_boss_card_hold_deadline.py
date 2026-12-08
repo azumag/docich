@@ -100,6 +100,7 @@ def test_readable_live_required_card_at_the_deadline_still_uses_normal_selection
     # バルムンク(ボス250)の実在庫がある一覧は専用キットになる (test_hanjuku_boss_balmung_generic)。
     live = actor_panel(measured_card_select(('クースカン', 'ノリウツール', 'ブラッキー', 'ファバード')),
                        'シェーブル')
+    # 厳格チャート札の実測済み携行順は保つ (docich#6462 の優先順は補充・置換に適用)。
     assert p.deploy_step(live, mem) == [p.pad('a')]
     assert mem['picked'] == ['クースカン'] and _plan_region(mem)['active'] == '1-B1'
 

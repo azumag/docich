@@ -3161,7 +3161,11 @@ def _tactics(mem, step):
     roles = bound['roles'] if bound is not None else None
     rare_kit = roles['rare'] if roles is not None else (mem.get('rare_card_kit') or {}).get(step)
     strong_kit = (roles['strong'] if roles is not None else
-                  None if rare_kit is not None else (mem.get('strong_card_kit') or {}).get(step))
+                  (mem.get('strong_card_kit') or {}).get(step))
+    if rare_kit is not None and not (order and _is_boss_order(order, mem)):
+        strong_kit = None
+    strong_kits = ([strong_kit] if isinstance(strong_kit, str)
+                   else [card for card in (strong_kit or ()) if isinstance(card, str)])
     rare = ()
     carried = None
     if rare_kit is not None and order:
@@ -3196,12 +3200,16 @@ def _tactics(mem, step):
     if carried is None:
         carried = _deploy_cards(order, mem)
     carried = [card for card in carried
-               if card not in override and card != strong_kit
+               if card not in override and card not in strong_kits
                and not (rare and card in ('キャトルミュー', 'バルムンク'))]
     derived, seen = [], set()
     occurrences = {}
     spent = (mem.get('kit_spent') or {}).get(step, [])
     for card in carried:
+        # エンジェリンはボス携行優先順に入るが、満タン開幕に使う札ではない。
+        # 回復必要時は救済判断が優先順の例外として選ぶ (docich#6462)。
+        if card == 'エンジェリン':
+            continue
         verified = [t for t in base if t['card'] == card]
         if verified:
             if card in seen:

@@ -28,11 +28,34 @@ def _role_cards(raw, cards):
     return result
 
 
+def _strong_role_entries(raw):
+    if isinstance(raw, str):
+        return [raw]
+    if isinstance(raw, (list, tuple)):
+        return [card for card in raw if isinstance(card, str)]
+    return []
+
+
+def _strong_role_cards(raw, cards):
+    remaining = list(cards)
+    result = []
+    for card in _strong_role_entries(raw):
+        if card in remaining and card not in result:
+            remaining.remove(card)
+            result.append(card)
+    return result
+
+
 def _valid_roles(roles, cards):
     if not isinstance(roles, dict) or set(roles) != {'rare', 'strong', 'override'}:
         return False
-    if roles['strong'] is not None and roles['strong'] not in cards:
-        return False
+    strong = roles['strong']
+    if strong is not None:
+        if isinstance(strong, str):
+            if strong not in cards:
+                return False
+        elif not isinstance(strong, list) or _strong_role_cards(strong, cards) != strong:
+            return False
     for key in ('rare', 'override'):
         value = roles[key]
         if key == 'rare' and value is None:
@@ -77,9 +100,12 @@ def confirm_departure_order(order, mem, general, source, cards):
     snapshot.pop('_execution_bound', None)
     snapshot.update(general=general, source=source, cards=list(cards))
     rare = _role_cards((mem.get('rare_card_kit') or {}).get(order['step']), list(cards))
-    strong = (mem.get('strong_card_kit') or {}).get(order['step']) if rare is None else None
-    if strong not in cards:
+    boss_order = order.get('target') in (chart.boss_castle(mem.get('chapter') or 0),
+                                        *chart.boss_sites(mem.get('chapter') or 0))
+    strong = (mem.get('strong_card_kit') or {}).get(order['step'])
+    if rare is not None and not boss_order:
         strong = None
+    strong = _strong_role_cards(strong, list(cards)) or None
     snapshot['departure_binding'] = {
         'identity': run_identity(mem.get('_run_identity')), 'chapter': mem.get('chapter'),
         'step': order['step'], 'confirm_tick': mem.get('tick'),

@@ -281,6 +281,6 @@ def test_strong_card_supplement_still_uses_spare_copies(step, count, extra):
     wanted = _deploy_cards(order, mem)
     if step == '1-B1':
         inventory['rows'].append({'card': 'ノリウツール', 'stock': 1, 'y': 71})
-        mem['card_stock'].update({'ミックミー': 1})
+        mem['card_stock'].update({'フットバース': 1})
     assert p._strong_card_inventory(mem, order, inventory, wanted) is True
     assert not records(mem, 'strong_card_reserved_for_boss')

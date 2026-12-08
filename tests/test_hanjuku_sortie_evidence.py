@@ -1091,8 +1091,11 @@ def test_boss_kit_is_never_dropped_while_a_card_may_be_hidden():
     for _ in range(policy.CARD_UNREADABLE_LIMIT - 1):
         assert policy.deploy_step(screen, mem) == []
     assert mem['card_drop']['1-B1'] == ['クースカン', 'ノリウツール']
-    assert policy.deploy_step(screen, mem) == [policy.pad('b')]
-    assert policy._deploy_cards(order, mem) == []
+    # docich#6462: フットバースはボス携行優先順12位で在庫・ID枠があるため、
+    # 厳格札を残したまま空き枠へ補充される。携行できる札がある限り中止しない。
+    assert policy.deploy_step(screen, mem) == [policy.pad('down')]
+    assert policy._deploy_cards(order, mem) == ['フットバース']
+    assert mem['strong_card_kit']['1-B1'] == ['フットバース']
     assert _plan_region(mem)['active'] == '1-B1' and _plan_region(mem)['orders'][order['step']] == 'pending'
 
 
