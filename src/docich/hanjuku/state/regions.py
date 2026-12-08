@@ -425,6 +425,8 @@ KEY_OWNERSHIP = {
     'egg_row_unavailable_logged': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 行不可ログ重複防止フラグ
     'equivalent_launch_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同等発進ミス手順状態
     'equivalent_sortie_cancels': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同等出撃キャンセルガード手順状態
+    'event_merchant_visit': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月イチ行商人の当月訪問マーカー
+    'event_merchant_done': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月イチ行商人の当月退出済みマーカー
     'event_text_watch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # イベント文面停滞監視の自己消去型
     'event_text_last': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # タイプライター文字送り検出の直前文面キー
     'expect_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # メニュー期待のナビ状態

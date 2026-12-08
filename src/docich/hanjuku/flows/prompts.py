@@ -16,8 +16,8 @@ from ..judgment.events import trade_accept_weak
 from ..os_layer.font import UNKNOWN
 from ..os_layer.commands import menu_confirm_batch, menu_to, pad
 from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _current, _egg_row, _is_bijin_request,
-                                _is_general_trade_prompt, _is_goninja_prompt, _options,
-                                _summer_bonus_rows, _trade_named_general)
+                                _is_event_merchant_prompt, _is_general_trade_prompt, _is_goninja_prompt,
+                                _options, _summer_bonus_rows, _trade_named_general)
 from ..os_layer.world import _owned
 from ..state import egg_memory
 from ..state.lifecycle import SortieStatus, transition_sortie_status
@@ -530,6 +530,18 @@ def yes_no_step(screen: Screen, mem):
         else:
             choice, reason, variant = ('いかんッ!', f'所持金が{GONINJA_MIN_GOLD}G未満のためゴニンジャーへの依頼を断る',
                                        'decline_goninja_below_floor')
+    elif _is_event_merchant_prompt(text):
+        # 月イチ行商人は月メニューより先に開く。一度当月の店へ入って出た後は、
+        # 既定の うむッ! へ戻すと同じ店を往復するだけなので明示的に断る。
+        month = _month_key(screen.header) or mem.get('month')
+        metric = {'month': month, 'visit': mem.get('event_merchant_visit'),
+                  'done': mem.get('event_merchant_done')}
+        if month is not None and mem.get('event_merchant_done') == month:
+            choice, reason, variant = ('いかんッ!', '当月の行商人訪問は済んでいるため再入せず断る',
+                                       'decline_event_merchant_done')
+        else:
+            choice, reason, variant = ('うむッ!', '月イチ行商人の店で当月の購入計画を確認する',
+                                       'accept_event_merchant')
     elif _is_bijin_request(text):
         # Owner rule (2026-10-15, 2026-10-21): the monthly 美女 request is
         # declined unless the 1000G floor is proven. Its measured frame is
@@ -636,6 +648,10 @@ def yes_no_step(screen: Screen, mem):
             # yes/no in the same scene (e.g. a chapter-end save) is not
             # hijacked into another trade refusal.
             mem.pop('trade_guard', None)
+        if variant == 'accept_event_merchant' and month is not None:
+            mem['event_merchant_visit'] = month
+        if variant == 'decline_event_merchant_done':
+            mem.pop('event_merchant_visit', None)
         _record(mem, 'prompt', choice=choice, prompt=text[-40:], reason=reason,
                 strategy_variant=variant, observed_metric=metric)
         return [pad('a')] if move == 'here' else confirm_batch
@@ -681,6 +697,10 @@ def yes_no_step(screen: Screen, mem):
         # answer still resolves the armed trade, so the guard must not
         # survive into the next prompt of this scene.
         mem.pop('trade_guard', None)
+    if variant == 'accept_event_merchant' and month is not None:
+        mem['event_merchant_visit'] = month
+    if variant == 'decline_event_merchant_done':
+        mem.pop('event_merchant_visit', None)
     _record(mem, 'yes_no_forced_answer', screen=screen.kind, choice=choice,
             strategy_variant=variant, prompt=text[-40:],
             observed_metric={'held_observations': held,
