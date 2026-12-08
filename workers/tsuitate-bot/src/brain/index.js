@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v20";
+export const BRAIN_VERSION = "tsuitate-brain-v21";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -412,6 +412,20 @@ function hypCoverage(candidate, context, hypotheses) {
   return { covered, total, fraction, uncovered: fraction === null ? null : 1 - fraction };
 }
 
+function hypMoveCovers(candidate, context, checker) {
+  const drop = candidate.usi[1] === "*";
+  const from = candidate.usi.slice(0, 2);
+  const to = candidate.usi.slice(2, 4);
+  const king = candidate.role === "K" ? to : context.king;
+  const after = new Set(context.occupied);
+  if (!drop) after.delete(from);
+  after.add(to);
+  if (drop && checker.square === to) return false;
+  if (!drop && hypCrosses(from, to, checker.square)) return false;
+  if (!drop && checker.square === to) return true;
+  return !hypAttacks(checker, king, after, context.enemyForward);
+}
+
 function validRecentMoves(raw) {
   return Array.isArray(raw) ? raw.slice(-64).filter((move) => typeof move === "string" && USI_MOVE.test(move)) : [];
 }
@@ -559,6 +573,18 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   const retries = shortRayRetries(observation, generated, rejected, forbidden);
   const checkContext = observation.inCheck === true ? hypContext(observation) : null;
   const checkHypotheses = checkContext ? hypPieces(observation, checkContext) : [];
+  const failedHypotheses = new Set();
+  if (checkContext && checkHypotheses.length) {
+    for (const move of foulMoves) {
+      const candidate = generated.find((item) => item.usi === move);
+      if (!candidate || candidate.usi[1] === "*" || candidate.role === "K"
+          || pathRisk(observation, candidate) !== 0) continue;
+      for (const checker of checkHypotheses) {
+        if (hypMoveCovers(candidate, checkContext, checker)) failedHypotheses.add(checker);
+      }
+    }
+  }
+  const activeCheckHypotheses = checkHypotheses.filter((checker) => !failedHypotheses.has(checker));
   // Capture evidence outranks the ray-shortening heuristic: an own piece that
   // vanished without our move proves an opponent piece on that square, so a
   // move there recaptures it (or reaches an empty square without a foul) while
@@ -588,7 +614,7 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   const strongResponses = hypothesisProbe
     ? responses.filter((candidate) => {
       if (candidate.role === "K" || candidate.usi[1] === "*") return false;
-      const coverage = hypCoverage(candidate, checkContext, checkHypotheses);
+      const coverage = hypCoverage(candidate, checkContext, activeCheckHypotheses);
       const kingPiece = observation.pieces.find((piece) => piece.role === "K");
       const destination = candidate.usi.slice(2, 4);
       const close = kingPiece && Math.max(Math.abs(file(destination) - file(kingPiece.square)),
@@ -608,7 +634,7 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     const score = legacy ? 0
       : FEATURE_NAMES.reduce((sum, name) => sum + values[name] * selectedProfile.weights[name], 0)
         - pathPenalty - DEEP_PATH_PENALTY * Math.max(0, unknownPath - 1);
-    const coverage = checkContext ? hypCoverage(candidate, checkContext, checkHypotheses) : { fraction: null, uncovered: null };
+    const coverage = checkContext ? hypCoverage(candidate, checkContext, activeCheckHypotheses) : { fraction: null, uncovered: null };
     const adjustedScore = observation.inCheck === true && coverage.uncovered !== null
       ? score - CHECK_HYPOTHESIS_RESPONSE_WEIGHT * coverage.uncovered : score;
     return { usi: candidate.usi, role: candidate.role, features: values, score: adjustedScore, priority: 0 };
