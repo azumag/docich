@@ -1562,6 +1562,28 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 key=lambda c: (c == home, c))
             if unread:
                 return unread[0], MOVE_ANY_GENERAL
+        # A list read once long ago is not evidence that the castle still
+        # lacks a pair. g1546 chapter 9 18-x: the corridor restricts boss
+        # waves to イデ！, whose recorded list was ['どうし'] from tick 25938
+        # (~14000 ticks earlier) while the generals walked there; none of the
+        # probes above fires for a known-but-stale roster, so no boss wave was
+        # ever minted. Reread the stalest such list, throttled like the
+        # unread probe above.
+        if allow_probe:
+            now = int(mem.get('tick') or 0)
+            read_at = _world(mem).get('garrison_tick') or {}
+            asked = mem.get('arrival_probe_tick') or {}
+            stale = sorted(
+                (c for c in owned
+                 if c not in prefer_not
+                 and _known_residents(mem, garrison, c) is not None
+                 and type(read_at.get(c)) is int
+                 and now - int(read_at[c]) >= STALE_ROSTER_PROBE_INTERVAL
+                 and not (type(asked.get(c)) is int
+                          and 0 <= now - int(asked[c]) < routes.PROBE_INTERVAL)),
+                key=lambda c: (int(read_at[c]), c == home, c))
+            if stale:
+                return stale[0], MOVE_ANY_GENERAL
         # Owner 2026-11-05 (差分管理): when no castle knows a spare, read one
         # castle's list instead of idling. The sortie menu opens the roster
         # (general_list_scanned) and the deploy step then picks a measured

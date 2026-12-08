@@ -1,0 +1,66 @@
+"""A long-stale front roster is reread before the boss waves give up.
+
+g1546 chapter 9 18-x (2026-12-09): with the whole road taken, boss waves
+leave only from イデ！, whose recorded list was ['どうし'] from about 14000
+ticks earlier while the generals had walked there. No probe fired for a
+known-but-stale list, so no boss wave was ever minted.
+"""
+from docich import hanjuku_chart as chart
+from docich.hanjuku.strategy import replan
+
+CH9 = list(chart.corridor(9))
+FRONT = CH9[-1]
+
+
+def _mem(front_read_tick, tick=40000):
+    garrison = {c: [] for c in CH9}
+    garrison[FRONT] = ['どうし']
+    garrison['サヌト'] = ['ギー', 'シャルドネ']
+    ticks = {c: tick - 50 for c in CH9}
+    ticks[FRONT] = front_read_tick
+    return {
+        'chapter': 9,
+        'tick': tick,
+        'captured': list(CH9),
+        'lost': [],
+        'world': {'garrison': garrison, 'garrison_tick': ticks, 'sorties': {}},
+        'plan': {'orders': {}},
+        'arrival_probe_tick': {},
+    }
+
+
+def _boss_orders(mem):
+    cands = replan.interim_candidates(mem, allow_sole=False)
+    return [o for o in cands.values() if chart.is_boss_castle(o.get('target'))]
+
+
+def test_stale_front_roster_is_reread_for_the_boss_wave():
+    chart.set_boss_cell(9, (914, 437))
+    try:
+        boss = _boss_orders(_mem(front_read_tick=25938))
+        assert boss, 'expected a roster probe of the stale front castle'
+        assert boss[0]['source'] == FRONT
+        assert boss[0]['general'] == replan.MOVE_ANY_GENERAL
+        assert boss[0].get('source_probe') is True
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(9, None)
+
+
+def test_recently_read_front_roster_is_not_reread():
+    chart.set_boss_cell(9, (914, 437))
+    try:
+        boss = _boss_orders(_mem(front_read_tick=40000 - 10))
+        assert not [o for o in boss if o.get('source') == FRONT]
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(9, None)
+
+
+def test_probe_cooldown_holds_the_reread():
+    chart.set_boss_cell(9, (914, 437))
+    try:
+        mem = _mem(front_read_tick=25938)
+        mem['arrival_probe_tick'] = {FRONT: 40000 - 20}
+        boss = _boss_orders(mem)
+        assert not [o for o in boss if o.get('source') == FRONT]
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(9, None)
