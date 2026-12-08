@@ -1,7 +1,7 @@
 {
  "provenance": {
   "source": "azumag/soviet_now broadcast/comment.sh prompt stage (see scripts/golden/comment_prompt_golden.py)",
-  "soviet_now_commit": "5e266e63631130ee2ad942cc23e3fa2e46ff645f",
+  "soviet_now_commit": "4200b44f7aa1be00fbc18a0c7d9a46ee0d76df52",
   "generated_by": "executing the legacy shell functions / verbatim inline python / envsubst; expected = stdout",
   "purpose": "docich.comment.prompt must reproduce these bytes (#829 PR-3a)"
  },
@@ -587,14 +587,14 @@
   {
    "mode": "main",
    "category": "game_question",
-   "sha256": "9edaa5efcdda2ce4dd2d536bdd4ee50c673ae0219210a78aba95aee4f3464c48",
-   "bytes": 23124
+   "sha256": "a31fd65b4384376454c1ee82348d4cabe2ff73218f47048a699b6838d8d8d6d2",
+   "bytes": 23583
   },
   {
    "mode": "main",
    "category": "game_status",
-   "sha256": "9edaa5efcdda2ce4dd2d536bdd4ee50c673ae0219210a78aba95aee4f3464c48",
-   "bytes": 23124
+   "sha256": "a31fd65b4384376454c1ee82348d4cabe2ff73218f47048a699b6838d8d8d6d2",
+   "bytes": 23583
   },
   {
    "mode": "main",
@@ -605,8 +605,8 @@
   {
    "mode": "main",
    "category": "strategy_advice",
-   "sha256": "9edaa5efcdda2ce4dd2d536bdd4ee50c673ae0219210a78aba95aee4f3464c48",
-   "bytes": 23124
+   "sha256": "a31fd65b4384376454c1ee82348d4cabe2ff73218f47048a699b6838d8d8d6d2",
+   "bytes": 23583
   },
   {
    "mode": "main",
@@ -677,14 +677,14 @@
   {
    "mode": "soren91",
    "category": "game_question",
-   "sha256": "f35ae3c2c61ebe0c6387b45dd19491a1da73de32b4991569ab93e088a6904548",
-   "bytes": 24423
+   "sha256": "826aed35ce7adce2505176a7aaeef7f545fb8b901d0251c92d82e4c85b370bc4",
+   "bytes": 24882
   },
   {
    "mode": "soren91",
    "category": "game_status",
-   "sha256": "f35ae3c2c61ebe0c6387b45dd19491a1da73de32b4991569ab93e088a6904548",
-   "bytes": 24423
+   "sha256": "826aed35ce7adce2505176a7aaeef7f545fb8b901d0251c92d82e4c85b370bc4",
+   "bytes": 24882
   },
   {
    "mode": "soren91",
@@ -695,8 +695,8 @@
   {
    "mode": "soren91",
    "category": "strategy_advice",
-   "sha256": "f35ae3c2c61ebe0c6387b45dd19491a1da73de32b4991569ab93e088a6904548",
-   "bytes": 24423
+   "sha256": "826aed35ce7adce2505176a7aaeef7f545fb8b901d0251c92d82e4c85b370bc4",
+   "bytes": 24882
   },
   {
    "mode": "soren91",
