@@ -263,6 +263,27 @@ def test_a_changed_text_starts_a_new_episode():
                                       'text', [], guarded=False,
                                       blocked=False) is None
 
+
+def test_a_live_summon_battle_does_not_inherit_the_sortie_or_house_block():
+    mem = {'battle': {'summon_scene': True}}
+    assert O.scene_forced_blocked(mem, True) is False
+    mem['_map_registration_hold'] = True
+    assert O.scene_forced_blocked(mem, True) is True
+    assert O.scene_forced_blocked({'battle': {}}, True) is True
+    assert O.scene_forced_blocked({}, True) is True
+    assert O.scene_forced_blocked({}, False) is False
+
+
+def test_a_live_summon_battle_scene_gets_the_long_forced_answer():
+    mem = {'battle': {'summon_scene': True}}
+    blocked = O.scene_forced_blocked(mem, True)
+    for _ in range(O.SCENE_HOLD_FORCE_MAX - 1):
+        assert O.scene_hold_forced_step(_scene(), mem, 'event', 'unknown', [],
+                                        guarded=False, blocked=blocked) is None
+    assert O.scene_hold_forced_step(_scene(), mem, 'event', 'unknown', [],
+                                    guarded=False, blocked=blocked) == [O.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'scene_hold_forced'
+
 def test_a_field_event_map_gets_a_bounded_a():
     # Owner 2026-11-22: the field map was visible but a held event message
     # never got A because scene_hold_advance only accepted 'unknown'.
