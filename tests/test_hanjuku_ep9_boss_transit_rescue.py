@@ -417,7 +417,7 @@ def test_validate_accepts_boss_carry_cards_outside_the_model_card_list():
                            'target': 'ボス', 'cards': ['ビッグウェイブ', 'フットバース'],
                            'after': None, 'purpose': 'attack', 'note': ''}]}
         validated = chart_adjust.validate(doc)
-        assert [o['cards'] for o in validated['orders']] == [
+        assert [list(o['cards']) for o in validated['orders']] == [
             ['バルムンク', 'バルムンク', 'フットバース'], ['ビッグウェイブ', 'フットバース']]
     finally:
         chart.DYNAMIC_BOSS_CELLS.pop(9, None)
