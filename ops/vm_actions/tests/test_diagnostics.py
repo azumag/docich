@@ -199,6 +199,17 @@ class DiagnosticsGatewayTests(unittest.TestCase):
         evil_data = json.loads(evil.stdout.decode())
         for data in (clean_data, evil_data):
             data["diagnostics"]["meta"].pop("generated_at", None)
+            # Browser CPU/RSS/counts are live host measurements, not something a
+            # rejected stdin payload is expected to control. They can change between
+            # the two independent read-only calls even without any payload effect.
+            data["diagnostics"].pop("browser_processes", None)
+            # The sys_tmp inventory scans host-wide temporary files. Other pytest
+            # workers legitimately create and remove those entries while the two
+            # read-only calls run, so compare the fixture-owned storage sections
+            # but not that host-global noise.
+            storage_breakdown = data["diagnostics"].get("storage_breakdown")
+            if isinstance(storage_breakdown, dict):
+                storage_breakdown.pop("sys_tmp", None)
             # `allocated_bytes` is derived from `st_blocks * 512`
             # (collect_diagnostics._storage_allocated_bytes): the filesystem
             # can legitimately allocate or release one 512B block between two
