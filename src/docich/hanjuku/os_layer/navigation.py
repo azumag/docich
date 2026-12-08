@@ -43,6 +43,7 @@ def _nav_stuck(screen, mem, world, s):
         return False
     mem['nav_still'] = 0
     mem['uncertain'] = True
+    mem.pop('castle_verified', None)   # a lost position voids the source check
     mem['nav_search'] = True
     mem.pop('nav_search_leg', None)
     mem.pop('anchor', None)
@@ -151,6 +152,7 @@ def nav_step(screen: Screen, mem, frame, goal, goal_name=None, step=None):
         mem['select_used'] = True
         mem['select_tick'] = tick
         mem['nav_last'] = None
+        mem.pop('castle_verified', None)   # SELECT moved the cursor to the hero
         mem['cursor'] = list(chart.castles(mem.get('chapter') or 0)[hero_at])
         mem.pop('nav_search', None)
         mem.pop('nav_search_leg', None)
@@ -171,6 +173,10 @@ def nav_step(screen: Screen, mem, frame, goal, goal_name=None, step=None):
         _note_recovery(mem, step)
         mem['select_used'] = True
         mem['nav_last'] = None
+        # SELECT moved the cursor to the hero's position, not the source: an
+        # earlier しろ-list verification of the source no longer holds (g1546
+        # 2026-12-09: イデ！ was taken for サヌト and its generals sent away).
+        mem.pop('castle_verified', None)
         _record(mem, 'select_to_hero', screen=screen.kind,
                 observed_metric={'cursor': list(world), 'screen_cursor': list(s),
                                  'roofs': mem.get('roofs_seen')},

@@ -8704,6 +8704,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1823-speedrun-boss-card-preference",
             "hanjuku-chart-v1824-mechanical-plan-no-reject",
             "hanjuku-chart-v1824-speedrun-mechanical-plan-no-reject",
+            "hanjuku-chart-v1825-select-voids-source-check",
+            "hanjuku-chart-v1825-speedrun-select-voids-source-check",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

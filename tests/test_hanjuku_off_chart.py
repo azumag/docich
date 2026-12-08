@@ -1949,3 +1949,33 @@ def test_ch10_chart_captures_juam_from_kentorum():
     order = next(o for o in chart.all_orders(10) if o.get('target') == 'ジュアム')
     assert order['source'] == 'ケントルム'
     assert order['after'] == ('captured', 'ケントルム')
+
+
+def test_select_to_hero_voids_an_earlier_source_verification(monkeypatch):
+    """g1546 2026-12-09 9話18-3: the しろ-list jump verified サヌト, a camp detour
+    lost the position, SELECT put the cursor on the hero's イデ！ and A opened
+    イデ！'s menu with the stale mark: its generals were sent off as サヌト's."""
+    monkeypatch.setattr(policy, 'castle_roofs', lambda *_a, **_k: [])
+    mem = {'chapter': 1, 'orders': {}, 'picked': [], '_records': [], 'cursor': [500, 500],
+           'uncertain': True, 'nav_search': True, 'castle_verified': 'A:x:M1'}
+    assert policy.nav_step(map_screen(120, 120), mem, FRAME,
+                           CASTLES['アルマムーン']) == [policy.pad('select')]
+    assert 'castle_verified' not in mem
+    mem = {'chapter': 1, '_records': [], 'cursor': [500, 500], 'uncertain': True,
+           'captured': ['スペンソニア'], 'garrison': {'スペンソニア': ['どうし', 'リーキ']},
+           'castle_verified': 'A:x:M1'}
+    policy.nav_step(map_screen(120, 120), mem, FRAME, CASTLES['ゴーメン'])
+    assert policy.nav_step(map_screen(120, 120), mem, FRAME,
+                           CASTLES['ゴーメン']) == [policy.pad('select')]
+    assert 'castle_verified' not in mem
+
+
+def test_a_missed_castle_menu_voids_the_source_verification():
+    """A lost position means the next castle menu may be another castle's."""
+    mem = {'chapter': 1, 'variant': 'chart', 'active': '1-A1',
+           'orders': {'1-A1': 'pending'}, 'picked': [],
+           'cursor': list(CASTLES['アルマムーン']), 'castle_verified': '1-A1',
+           'expect_menu': True, '_records': [], 'select_used': True}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(200, 160))
+    policy.map_step(screen, mem, FRAME)
+    assert decisions(mem, 'localize') and 'castle_verified' not in mem

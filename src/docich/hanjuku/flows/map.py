@@ -2839,6 +2839,12 @@ def map_step(screen: Screen, mem, frame):
             misses = mem.setdefault('source_miss', {})
             misses[missed['step']] = misses.get(missed['step'], 0) + 1
         mem['uncertain'] = True
+        # g1546 2026-12-09 9話18-3: the しろ-list jump had marked the source
+        # verified; a camp detour and this menu miss led to select_to_hero,
+        # A opened イデ！(the hero's castle) and, with the stale mark, the
+        # ステータス check was skipped: イデ！'s generals were recorded as
+        # サヌト's and sent to オシロガ. A lost position voids the mark.
+        mem.pop('castle_verified', None)
         _record(mem, 'localize', reason='城で決定したがメニューが出ないため位置を再測定',
                 observed_metric=mem.get('cursor'),
                 expected_metric={'menu_miss': mem['menu_miss']})
