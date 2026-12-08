@@ -1792,6 +1792,8 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1791-speedrun-stale-sortie-cancel-audit",
             "hanjuku-chart-v1792-boss-summon-audit",
             "hanjuku-chart-v1792-speedrun-boss-summon-audit",
+            "hanjuku-chart-v1831-ch9-ambush-right",
+            "hanjuku-chart-v1831-speedrun-ch9-ambush-right",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
                 "hanjuku-chart-v130-summer-cursor-evidence",
