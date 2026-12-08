@@ -1574,8 +1574,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # (~14000 ticks earlier) while the generals walked there; none of the
         # probes above fires for a known-but-stale roster, so no boss wave was
         # ever minted. Reread the stalest such list, throttled like the
-        # unread probe above.
-        if allow_probe:
+        # unread probe above. Only once the normal castles are all taken:
+        # before that the attacks themselves keep the lists fresh.
+        if allow_probe and boss_only_phase(mem):
             now = int(mem.get('tick') or 0)
             read_at = _world(mem).get('garrison_tick') or {}
             partial_at = _world(mem).get('garrison_partial_tick') or {}
