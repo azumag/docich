@@ -3148,6 +3148,15 @@ def _follow_general(mem, order, garrison, owned):
             if override_src and general not in (_known_roster(mem, garrison, override_src) or ()):
                 overrides.pop(order['step'], None)
             return
+        if order.get('roster_probe') is True and order.get('source_probe') is True:
+            # A read-only roster probe exists to read THIS castle's list; it
+            # never sends anyone, so a companion elsewhere is no reason to
+            # open a different castle. g1546 ch9 18-9: the stale イデ！ reread
+            # (v1826) was redirected to サヌト, read サヌト's list, and イデ！'s
+            # 14000-tick-old record stayed unread.
+            overrides = _plan_region(mem).get('source_override') or {}
+            overrides.pop(order['step'], None)
+            return
         where = _boss_companion_source(order, mem)
         if where in owned and where != source:
             _plan_region(mem).setdefault('source_override', {})[order['step']] = where

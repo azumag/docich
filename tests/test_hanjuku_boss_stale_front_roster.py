@@ -87,3 +87,34 @@ def test_only_one_reread_probe_per_plan():
         assert len([o for o in boss if o.get('general') == replan.MOVE_ANY_GENERAL]) == 1
     finally:
         chart.DYNAMIC_BOSS_CELLS.pop(9, None)
+
+
+def _follow(order):
+    from docich.hanjuku.strategy import orders
+    mem = _mem(front_read_tick=25938, tick=41000)
+    orders._follow_general(mem, order, mem['world']['garrison'], orders._owned(mem))
+    return orders._source(order, mem)
+
+
+def test_read_only_reread_is_not_redirected_to_a_companion_castle():
+    # g1546 ch9 18-9: the stale イデ！ reread was redirected to サヌト (two
+    # recorded generals), read サヌト's list, and イデ！ stayed unread.
+    chart.set_boss_cell(9, (914, 437))
+    try:
+        order = {'step': 'A:x:M1', 'general': replan.MOVE_ANY_GENERAL, 'source': FRONT,
+                 'target': 'ボス', 'purpose': 'attack', 'cards': [], 'after': None,
+                 'source_probe': True, 'roster_probe': True}
+        assert _follow(order) == FRONT
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(9, None)
+
+
+def test_a_sending_probe_still_follows_the_companion_castle():
+    chart.set_boss_cell(9, (914, 437))
+    try:
+        order = {'step': 'A:x:M1', 'general': replan.MOVE_ANY_GENERAL, 'source': FRONT,
+                 'target': 'ボス', 'purpose': 'attack', 'cards': [], 'after': None,
+                 'source_probe': True}
+        assert _follow(order) == 'サヌト'
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(9, None)
