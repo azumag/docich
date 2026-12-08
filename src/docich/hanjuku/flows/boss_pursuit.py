@@ -58,7 +58,7 @@ PURSUIT_STALE_TICKS = 21600
 # so the lead cell stays on the island.
 PURSUIT_LEAD_TICKS = 360      # march time the lead covers (~6 min)
 PURSUIT_CELL_FRESH_TICKS = 600  # a measured boss cell this fresh licenses a stale re-aim
-CH9_AMBUSH_X_OFFSET = 8       # owner 2026-11-27: track cells sit a little left
+CH9_AMBUSH_X_OFFSET = 16      # owner 2026-12-09: the +8px ambush still sits a little left
 PURSUIT_LEAD_MAX = 240        # px, total offset cap
 # A general placed on the orbit must be allowed to wait for the boss to come
 # round: re-aiming it every PURSUIT_COOLDOWN (4 min) would move it before the
