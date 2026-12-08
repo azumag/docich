@@ -109,13 +109,21 @@ def test_read_only_reread_is_not_redirected_to_a_companion_castle():
         chart.DYNAMIC_BOSS_CELLS.pop(9, None)
 
 
-def test_a_sending_probe_still_follows_the_companion_castle():
+def test_a_corridor_end_boss_order_is_never_re_pointed_to_a_companion():
+    # Owner 2026-11-15: with the whole road taken only the last corridor
+    # castle reaches the boss. g1546 ch9 19-3: an unread-イデ！ sending probe was
+    # re-pointed to オオキク (companion) and イデ！ was never opened.
+    from docich.hanjuku.strategy import orders
     chart.set_boss_cell(9, (914, 437))
     try:
+        mem = _mem(front_read_tick=25938, tick=41000)
+        mem['plan']['source_override'] = {'A:x:M1': 'サヌト'}
         order = {'step': 'A:x:M1', 'general': replan.MOVE_ANY_GENERAL, 'source': FRONT,
                  'target': 'ボス', 'purpose': 'attack', 'cards': [], 'after': None,
                  'source_probe': True}
-        assert _follow(order) == 'サヌト'
+        orders._follow_general(mem, order, mem['world']['garrison'], orders._owned(mem))
+        assert orders._source(order, mem) == FRONT
+        assert 'A:x:M1' not in mem['plan']['source_override']
     finally:
         chart.DYNAMIC_BOSS_CELLS.pop(9, None)
 
