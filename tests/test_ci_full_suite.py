@@ -59,15 +59,15 @@ def test_per_test_timings_survive_a_cancelled_run():
     assert '        uses: actions/upload-artifact@' in upload
 
 
-def test_the_suite_is_cut_into_six_pre_split_shards_that_each_keep_the_whole_contract():
+def test_the_suite_is_cut_into_twelve_pre_split_shards_that_each_keep_the_whole_contract():
     text = WORKFLOW.read_text()
     job = text.split('\n  full-suite:\n', 1)[1].split('\n  ci-required:', 1)[0]
-    # Six runners, none of which may cancel the others: a red shard must not hide
+    # Twelve runners, none of which may cancel the others: a red shard must not hide
     # another red shard, and ci-required reads the aggregate result of the matrix.
     # Extra shards cost nothing on a public repository and keep the slowest shard
     # inside the job timeout as the suite grows.
     assert '      fail-fast: false\n' in job
-    assert '        shard: [1, 2, 3, 4, 5, 6]\n' in job
+    assert '        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]\n' in job
     assert '      CI_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}\n' in job
     step = _pytest_step()
     assert 'mapfile -t files < <(python3 .github/scripts/ci_shard.py files' in step

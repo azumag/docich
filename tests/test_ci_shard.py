@@ -155,9 +155,9 @@ def test_files_cli_rejects_a_malformed_shard_instead_of_running_everything():
 
 def test_the_real_full_suite_pre_split_covers_every_test_file_exactly_once():
     everything = shard.expand_targets(['tests'], exclude={'tests/test_hanjuku_scene_process.py'})
-    pieces = [shard.shard_files(['tests'], f'{index}/6',
+    pieces = [shard.shard_files(['tests'], f'{index}/12',
                                 exclude={'tests/test_hanjuku_scene_process.py'})
-              for index in range(1, 7)]
+              for index in range(1, 13)]
     flattened = [path for files in pieces for path in files]
     assert sorted(flattened) == everything
     assert len(flattened) == len(set(flattened))
