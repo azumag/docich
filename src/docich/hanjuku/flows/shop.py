@@ -294,6 +294,31 @@ def _learn_holding_limit(screen: Screen, mem, shop):
     shop['items'] = items
 
 
+def _event_merchant_month(mem, shop, header):
+    """当月の月イチ行商人として開いた店の月キー。通常の商人は None。"""
+    shop_key = shop.get('key') if isinstance(shop, dict) else None
+    month = _month_key(header) or shop_key
+    if month is None:
+        return None
+    if mem.get('event_merchant_visit') == month:
+        return month
+    if shop_key == month and isinstance(shop, dict) and shop.get('event_merchant') is True:
+        return month
+    return None
+
+
+def _finish_event_merchant_exit(mem, shop, header):
+    """行商人の店を出た当月だけ記録し、通常商人の再入判定を変えない。"""
+    month = _event_merchant_month(mem, shop, header)
+    if month is not None:
+        mem['event_merchant_done'] = month
+
+
+def _shop_list_exit(mem, shop, screen):
+    _finish_event_merchant_exit(mem, shop, screen.header)
+    return [pad('b')]
+
+
 def shop_step(screen: Screen, mem):
     shop = mem.get('shop')
     kind = screen.kind
@@ -305,6 +330,7 @@ def shop_step(screen: Screen, mem):
         move = menu_to(screen, 'うむッ!')
         if shop:
             shop['merchant_done'] = True
+            _finish_event_merchant_exit(mem, shop, screen.header)
             # Leaving the shop abandons any unconfirmed selection: a want left
             # here kept the generic A away from another owner's quote for the
             # rest of the month (g1190 63-5 shape).
@@ -322,18 +348,29 @@ def shop_step(screen: Screen, mem):
         return quantity_step(screen, mem)
     # shop_list
     gold = (screen.header or {}).get('gold')
-    if not shop or shop.get('key') != _month_key(screen.header):
+    month = _month_key(screen.header)
+    if ((not shop or shop.get('key') != month) and month is not None
+            and mem.get('event_merchant_visit') == month
+            and mem.get('event_merchant_done') != month):
+        # 月イチ行商人は month_menu のしょうにん選択より先に開く。前月の
+        # 購入計画が残っているだけで当月計画を作っていないため、ここで通常の
+        # 月初計画と同じ資金・予約・上限ガード付きプランを初期化する。
+        from ..strategy.economy import _plan
+        shop = _plan(mem, screen.header)
+        if isinstance(shop, dict):
+            shop['event_merchant'] = True
+    if not shop or shop.get('key') != month:
         if isinstance(shop, dict):
             shop['want'] = None   # the list is from another month; no quote is pending
         _record_shop_exit(mem, shop, screen, 'month_key_mismatch')
-        return [pad('b')]
+        return _shop_list_exit(mem, shop, screen)
     spendable = _merchant_spendable(mem, shop, screen.header)
     if spendable is None:
         # A faded header is not permission or evidence of missing stock. Log
         # the silent exit: a quiet 'b' here once left a planned purchase unbought.
         shop['want'] = None       # B abandons the unconfirmed selection
         _record_shop_exit(mem, shop, screen, 'spendable_unreadable')
-        return [pad('b')]
+        return _shop_list_exit(mem, shop, screen)
     listed = {}
     for line in screen.lines:
         joined = ''.join(line.words(120, 256))
@@ -407,7 +444,7 @@ def shop_step(screen: Screen, mem):
                 shop.pop('unread_selection_count', None)
                 shop['want'] = None
                 _record_shop_exit(mem, shop, screen, 'selection_unreadable', listed=listed)
-                return [pad('b')]
+                return _shop_list_exit(mem, shop, screen)
             return []
         shop.pop('unread_selection', None)
         shop.pop('unread_selection_count', None)
@@ -431,7 +468,7 @@ def shop_step(screen: Screen, mem):
     # confirmation for the rest of the month (g1190 63-5 shape).
     shop.pop('unread_selection', None)
     shop['want'] = None
-    return [pad('b')]
+    return _shop_list_exit(mem, shop, screen)
 
 
 def _observe_soldier_receipt(screen, mem, directly_seen=None):

@@ -2042,6 +2042,11 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # frame and the read starts only when the map is actually free.
     card_census_flow.wait_step(screen, mem)
     kind=screen.kind
+    if kind != 'yes_no':
+        # yes_no の保留回数は同一画面エピソードだけのもの。商店や別画面を
+        # 挟んだ再表示へ forced 回数を持ち越すと、手を読み直す前に無入力
+        # 保留上限へ落ちる。
+        mem.pop('yes_no_unread', None)
     # docich#6053: the launch latch releases itself after a bounded run of
     # observations on screens no launch step can advance (month_menu etc.).
     # Feed this frame's kind before any owner evaluates the latch.

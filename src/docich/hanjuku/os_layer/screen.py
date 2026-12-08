@@ -1394,6 +1394,14 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
             # it is not evidence that a lower confirmation has been selected.
             screen.hand = find_hand(frame, option_positions=positions)
             screen.selected = _selected(lines, screen.hand)
+    if screen.kind == 'yes_no' and screen.hand is None:
+        # 月イチイベントの中央スプライトは手と同じ橙色系で、全体探索では
+        # 手サイズの候補が2つになってしまう。読めた うむッ!/いかんッ! の
+        # 位置に揃う唯一の手だけを再探索する（month_menu/summer_bonusと同じ）。
+        positions = month_confirmation_positions(screen)
+        if positions:
+            screen.hand = find_hand(frame, option_positions=positions)
+            screen.selected = _selected(lines, screen.hand)
     if screen.kind == 'summer_bonus' and screen.hand is None:
         # An orange event sprite can make the global hand ambiguous. Only a
         # unique whole hand aligned with an actual choice may recover it.

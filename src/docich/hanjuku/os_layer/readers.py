@@ -1465,6 +1465,17 @@ def _is_goninja_prompt(text: str) -> bool:
     return any(word in flat for word in ('うちとってみせる', 'うちとおす'))
 
 
+def _is_event_merchant_prompt(text: str) -> bool:
+    """月イチ行商人の「なにか かてくれるちゅ～か?」。
+
+    OCRは促音を落としたり「かってくれるちゅ」と読んだりするため、空白と
+    長音の揺れを除いた上で、行商人固有の語尾だけを見る。通常の商人の
+    「なにか かってかねーかい?」には一致させない。
+    """
+    flat = ''.join((text or '').split()).replace('〜', '').replace('～', '').replace('ー', '')
+    return 'なにか' in flat and re.search(r'か[てっ]て?くれるちゅ', flat) is not None
+
+
 def _is_bijin_request(text: str) -> bool:
     # 月イチイベント「美女」の依頼文 (倒転王国 monthlyevent.html):
     # 「〜様……今日はお願いがあって来たの……聞いてくれる?」のあとに
