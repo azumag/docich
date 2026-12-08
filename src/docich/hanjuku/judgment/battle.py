@@ -2454,6 +2454,24 @@ def _critical_survival_needed(cur):
     return needed
 
 
+def _sacrifice_survival_card(cur, card):
+    """A weak egg-less general may spend a sacrifice card when losing.
+
+    バグストーム is intentionally absent from the normal survival priority:
+    halving both armies is not a general-purpose rescue.  The owner policy
+    that allows a weak egg-less general to carry it is stronger than letting
+    that same disposable general die with the card unused, so the survival
+    list may consider it only for the measured sacrifice carrier in a losing
+    or critical battle.
+    """
+    if card not in reference.BOSS_SACRIFICE_CARDS or not isinstance(cur, dict):
+        return False
+    ally = 'しゅじんこう' if cur.get('ally') == NAME else cur.get('ally')
+    measured = _survival_refusal_battle(cur)
+    return (reference.sacrifice_general(ally)
+            and (_critical_survival_needed(measured) or _ordinary_general_losing_battle(measured)))
+
+
 GENERAL_EGG_REOPEN_LIMIT = 2
 
 

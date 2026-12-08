@@ -31,6 +31,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _defender_summon_last_resort, _defense_kit_read_unread, _egg_drop_trace,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _hero_retreat_needed, _hold_melee_egg, _melee_balance,
                                _retreat_cards_to_spend, _retreat_immediate_loss, _retreat_remaining_cards,
+                               _sacrifice_survival_card,
                                _healthy_melee_margin_evidence, _melee_continuation_evidence,
                                _melee_not_losing_for_okunote, _melee_winning_for_okunote,
                                _stale_army_melee_hold, _summon_low_hp_safe_for_attack,
@@ -956,13 +957,16 @@ def _survival_card_list(screen, mem, cur, flow, names):
     # second copy is eligible only after two agreeing live lists show fewer
     # copies than at the previous selection. No consumption receipt is
     # inferred, and an unchanged/unreadable list cannot cause repeated A.
-    counts = {c: names.count(c) for c in SURVIVAL_CARDS if c in names}
+    survival_cards = list(SURVIVAL_CARDS)
+    survival_cards += [card for card in reference.BOSS_SACRIFICE_CARDS
+                       if card not in survival_cards and _sacrifice_survival_card(cur, card)]
+    counts = {c: names.count(c) for c in survival_cards if c in names}
     same = counts == flow.get('counts')
     flow['count_readings'] = flow.get('count_readings', 0) + 1 if same else 1
     flow['counts'] = counts
     previous = rescue.setdefault('card_counts_at_selection', {})
     attempted = rescue['cards_attempted']
-    candidates = [c for c in SURVIVAL_CARDS if c in counts and (
+    candidates = [c for c in survival_cards if c in counts and (
         c not in attempted or (type(previous.get(c)) is int
                               and counts[c] < previous[c]
                               and flow['count_readings'] >= 2))]
