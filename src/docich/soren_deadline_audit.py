@@ -4,8 +4,8 @@ soviet_now's ``deadline_misplacement_monitor.py`` already watches the live game
 history and writes one JSONL event when a newly landed piece crosses the dead
 line.  This module is the docich-side evidence gate requested in docich#5725:
 it re-checks the embedded board snapshots with independent geometry, keeps the
-"safe alternative existed" condition explicit, and records confirmed events as
-monthly-audit incidents.  The incident write and optional GitHub filing reuse
+"within-deadline safe alternative existed" condition explicit, and records
+confirmed events as monthly-audit incidents.  The incident write and optional GitHub filing reuse
 ``docich.hanjuku.month_audit``; this module does not add another external
 sender or another incident format.
 
@@ -239,10 +239,12 @@ def evaluate_transition(prev: dict[str, Any], curr: dict[str, Any]) -> dict[str,
     """Evaluate one placement transition with the upstream monitor's geometry.
 
     ``status=inappropriate`` is returned only when the actually added piece is
-    physically supported, crosses the deadline, and either a within-deadline
-    landing at another x or an approximate same-type merge improving the top
-    existed on the previous board.  If no such alternative exists the result is
-    ``appropriate`` evidence, matching the issue's "置ける場所がない場合は対象外".
+    physically supported, crosses the deadline, and a within-deadline landing
+    at another x existed on the previous board.  A same-type merge whose own
+    estimated top still crosses the deadline is only telemetry, not the issue's
+    "safe alternative" (docich#5942 turn88/ad77).  If no within-deadline
+    alternative exists the result is ``appropriate`` evidence, matching the
+    issue's "置ける場所がない場合は対象外".
     """
     before = _pieces(prev)
     after = _pieces(curr)
@@ -273,7 +275,12 @@ def evaluate_transition(prev: dict[str, Any], curr: dict[str, Any]) -> dict[str,
     merge_improves_top = bool(
         best_merge and _num(best_merge.get("top_y")) + LOWER_EPS < actual_top
     )
-    inappropriate = bool(best_lower or merge_improves_top)
+    # A merge that merely lowers the predicted top is not enough: turn88 and
+    # the ad77 recurrence both had merge-only "alternatives" that still crossed
+    # the deadline, so they were audit false positives rather than the issue's
+    # safe placement.  Keep the merge fields as telemetry, but only a measured
+    # within-deadline landing alternative makes the placement inappropriate.
+    inappropriate = bool(best_lower)
     return {
         "kind": "deadline_misplacement_check",
         "status": "inappropriate" if inappropriate else "appropriate",
@@ -336,8 +343,9 @@ def _declared_safe_alternative(event: dict[str, Any]) -> bool:
     """Use the upstream monitor's own conclusion for legacy events.
 
     Events before soviet_now#943 did not embed board snapshots.  They can still
-    be evidence because the monitor itself only marks ``inappropriate`` after
-    finding a lower within-deadline candidate or a useful merge alternative.
+    be evidence when the monitor found a lower within-deadline candidate.
+    Merge-only legacy events are not enough: the monitor's old merge criterion
+    only required improving the top, not landing inside the deadline.
     Snapshot-bearing events never use this fallback; they must survive the
     independent geometry check above.
     """
@@ -348,8 +356,7 @@ def _declared_safe_alternative(event: dict[str, Any]) -> bool:
     lower = event.get("best_lower_alternative")
     if isinstance(lower, dict) and _num(lower.get("top_y")) <= deadline:
         return True
-    merge = event.get("best_merge_alternative")
-    return bool(event.get("merge_alternative_improves_top") is True and isinstance(merge, dict))
+    return False
 
 
 def assess_event(event: dict[str, Any]) -> dict[str, Any] | None:
@@ -435,6 +442,11 @@ def build_incident(confirmed: dict[str, Any], audit_dir: Path, *, now: float | N
     prev_pieces = _normalized_pieces(assessment.get("prev_pieces") or event.get("prev_pieces"))
     curr_pieces = _normalized_pieces(assessment.get("curr_pieces") or event.get("curr_pieces"))
     decision_reason = _bounded_text(assessment.get("decision_reason") or event.get("decision_reason"))
+    best_merge = assessment.get("best_merge_alternative")
+    merge_is_within_deadline = (
+        isinstance(best_merge, dict)
+        and _num(best_merge.get("top_y")) <= _num(assessment.get("deadline_y"), DEADLINE_Y)
+    )
     soren_event = {
         "turn": assessment.get("turn", event.get("turn")),
         "next_turn": assessment.get("next_turn", event.get("next_turn")),
@@ -445,7 +457,7 @@ def build_incident(confirmed: dict[str, Any], audit_dir: Path, *, now: float | N
         "actual_new_piece": actual,
         "chosen_estimate": _bounded_mapping(assessment.get("independent_chosen_estimate")),
         "best_lower_alternative": _bounded_mapping(assessment.get("best_lower_alternative")),
-        "best_merge_alternative": _bounded_mapping(assessment.get("best_merge_alternative")),
+        "best_merge_alternative": _bounded_mapping(best_merge) if merge_is_within_deadline else None,
         "candidate_count": _int_or_none(assessment.get("candidate_count")),
         "lower_candidate_count": _int_or_none(assessment.get("lower_candidate_count")),
         "verification": verification,
@@ -460,7 +472,7 @@ def build_incident(confirmed: dict[str, Any], audit_dir: Path, *, now: float | N
         "confidence": "high",
         "confidence_reasons": [
             "実着地ピースのtopがデッドラインを超過",
-            "前盤面に安全な代替配置または有効な同type併合候補が存在",
+            "前盤面にデッドライン内の安全な代替配置が存在",
         ],
         "chapter": None,
         "month": None,

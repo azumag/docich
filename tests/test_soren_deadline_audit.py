@@ -78,6 +78,61 @@ def test_transition_with_no_safe_alternative_is_appropriate_and_not_an_incident(
     assert event['merge_alternative_improves_top'] is False
 
 
+def merge_only_crossing_transition():
+    """A merge may improve the top while every landing still crosses deadline."""
+    pieces = [
+        piece(f'blocker-{index}', 10, round(-3.0 + index * 0.6, 2), 2.15, 0.9)
+        for index in range(11)
+    ]
+    pieces.append(piece('merge-target', 8, -2.43, 2.53, 0.777))
+    placed = piece('new-piece', 8, -2.42, 4.22, 0.831)
+    before = [dict(row) for row in pieces]
+    after = [*before, placed]
+    prev = {
+        'state_snapshot': {'pieces': before},
+        'decision_x': -3.0,
+        'next_type': 8,
+        'turn': 93,
+        'score': 1798,
+        'piece_count': len(before),
+        'decision_reason': 'DEADLINE_GUARD_DIRECT_MERGE_CROSSING',
+        'decision_crosses_deadline': True,
+    }
+    curr = {'state_snapshot': {'pieces': after}, 'turn': 94}
+    return prev, curr
+
+
+def test_merge_that_still_crosses_deadline_is_not_a_safe_alternative():
+    # docich#5942 recurrence ad77b51d7977d9955509: the only alternative was a
+    # merge at x=-2.8 with estimated top 4.926, still above deadline 3.38.
+    # That is lower than the actual 5.051 but is not the issue's "safe place".
+    prev, curr = merge_only_crossing_transition()
+    event = audit.evaluate_transition(prev, curr)
+    assert event is not None
+    assert event['best_merge_alternative']['top_y'] > audit.DEADLINE_Y
+    assert event['merge_alternative_improves_top'] is True
+    assert event['lower_candidate_count'] == 0
+    assert event['status'] == 'appropriate'
+    assert audit.assess_event({
+        **event,
+        'kind': 'deadline_misplacement_check',
+        'status': 'inappropriate',
+        'ts': 1796715144,
+    }) is None
+
+    legacy_merge_only = {
+        'kind': 'deadline_misplacement_check',
+        'status': 'inappropriate',
+        'ts': 1796715145,
+        'deadline_y': audit.DEADLINE_Y,
+        'actual_new_piece': {'id': 'p', 'type': 8, 'x': -2.42, 'y': 4.22, 'r': 0.831, 'top_y': 5.051},
+        'best_lower_alternative': None,
+        'best_merge_alternative': {'x': -2.8, 'landing_y': 4.095, 'top_y': 4.926},
+        'merge_alternative_improves_top': True,
+    }
+    assert audit.assess_event(legacy_merge_only) is None
+
+
 def test_an_in_air_snapshot_is_not_a_landed_misplacement():
     prev, curr = crossing_transition()
     after = curr['state_snapshot']['pieces']
