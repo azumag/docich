@@ -31,7 +31,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _begin_card_flow, _bind_battle_strategy,
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
                                _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
-                               _card_miss_evidence, _confirm_card_effect,
+                               _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
                                _card_melee_ready, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_wait,
                                _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
@@ -759,8 +759,14 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
             carried.remove(card)
     added = []
     ledger_tag = ledger_step or step
-    for slot, card in enumerate(carried):
+    indexed = list(enumerate(carried))
+    healing_needed = boss_entry and _card_healing_needed(cur)
+    if healing_needed:
+        indexed.sort(key=lambda item: item[1] != 'エンジェリン')
+    for slot, card in indexed:
         if card in reference.BOSS_ONLY_CARDS and not boss_entry:
+            continue
+        if boss_entry and card == 'エンジェリン' and not healing_needed:
             continue
         if not _monster_only_eggless_card_allowed(mem, cur, card):
             continue

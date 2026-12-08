@@ -941,6 +941,13 @@ def _card_damage_gate(mem, cur, card, *, listed_cards=None):
             result['role'] = 'eggless_monster_target_required'
     elif card in reference.BOSS_ONLY_CARDS and not measured_boss:
         result['role'] = 'boss_only_balmung'
+    elif (not finished and measured_boss and card in {'フットバース', 'ノリウツール', 'クースカン'}
+            and estimate['target_kind'] in {'boss_general', 'boss_monster', 'egg_monster'}):
+        # Control and defense-halving boss cards have value beyond the plain
+        # lethal/whittle damage gates. バグストーム keeps its stricter
+        # ownership/target branch above; direct-damage cards still use the
+        # measured damage rules below.
+        result.update(allowed=True, role='boss_carry_priority')
     elif (not finished and cur.get('card_context_unclassified') and not summoned
             and not cur.get('card_combatants_changed') and drop and drop.get('drops')):
         # 卵落 depends on the generals' max HP, not on this panel. g1097 07:11:
@@ -1177,7 +1184,21 @@ def _card_gate_choice(mem, cur, candidates, names):
     if not candidates:
         return None
     gates = {card: _card_damage_gate(mem, cur, card, listed_cards=names) for card in candidates}
-    if 'エンジェリン' in candidates and _card_healing_needed(cur):
+    measured_boss = bool(cur.get('enemy') in reference.BOSS_GENERALS
+                         or cur.get('enemy') in chart.BOSSES.values()
+                         or cur.get('entry_evidence') == 'measured_boss_entry')
+    if measured_boss:
+        healing = 'エンジェリン' in candidates and _card_healing_needed(cur)
+        if healing:
+            choice = 'エンジェリン'
+        else:
+            # Boss candidates arrive in carry/priority order.  In particular
+            # キャトルミュー must not jump ahead of the nine higher cards, and
+            # a full-HP エンジェリン is held until healing is actually needed.
+            choice = next((card for card in candidates if card != 'エンジェリン'), None)
+            if choice is None and _card_healing_needed(cur):
+                choice = candidates[0]
+    elif 'エンジェリン' in candidates and _card_healing_needed(cur):
         choice = 'エンジェリン'
     else:
         choice = None
