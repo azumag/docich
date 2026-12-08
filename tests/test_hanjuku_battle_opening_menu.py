@@ -89,6 +89,24 @@ def test_opening_menu_still_offers_cards_first_when_held():
     assert p.battle_menu_step(menu(('たまごをつかう', 'きりふだ', 'たいきゃく'), selected=0), mem) == [p.pad('down')]
 
 
+
+
+def test_dying_egg_holder_suppresses_the_opening_card_flow():
+    # ココット 24/24 vs 敵HP49・卵4個・開幕イッテツーン: 低HPの卵所持者が
+    # 開幕切り札を消費している間に倒れないよう、卵優先の救済メニューを開く。
+    mem = memory(hp=24, enemy_hp=49, planned_cards=['イッテツーン'], egg_uses=4)
+    assert p.battle_step(battle(mem), mem) == [p.pad('b')]
+    cur = mem['battle']
+    assert not cur.get('card_flow')
+    assert cur['command_open_pending']['owner'] == 'survival'
+    # The speedrun fork already owns the same dying-egg menu through its
+    # intentional egg-before-retreat divergence; both receipts prove that the
+    # opening card flow did not win the first command menu.
+    assert any(d in decisions(mem) for d in ('battle_egg_opening_preempt', 'battle_egg_before_retreat'))
+    assert 'battle_survival' in decisions(mem)
+    assert not any(r.get('decision') == 'battle_card' for r in mem.get('_records', []))
+
+
 def test_no_opening_menu_once_the_enemy_shows_our_damage():
     mem = memory()
     mem['battle']['enemy_hp'] = 9  # start_enemy_hp stays 10: melee already landed

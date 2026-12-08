@@ -8686,6 +8686,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1811-event-merchant-reentry",
             "hanjuku-chart-v1811-speedrun-event-merchant-reentry",
             "hanjuku-chart-v1813-bugstorm-eggless-monster",
+            "hanjuku-chart-v1814-boss-egg-bugstorm",
+            "hanjuku-chart-v1814-speedrun-boss-egg-bugstorm",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

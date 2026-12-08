@@ -651,6 +651,30 @@ def _drop_defender_record(mem, castles):
         defenders.pop(castle, None)
 
 
+def _egg_opening_preempt(mem, cur):
+    """True while a dying egg holder must reach the egg before any opening card.
+
+    The preempt is a priority, not a permanent card ban: once the egg was
+    selected, measured unavailable, or the bounded selection attempts were
+    spent, the ordinary card tactics may continue.  Recording stays here so
+    chart/override/opening-carried cards all share one receipt.
+    """
+    if not isinstance(cur, dict) or not _dying_with_egg(mem, cur):
+        return False
+    rescue = cur.get('survival') or {}
+    if (cur.get('egg_selected') or cur.get('egg_battle') or mem.get('egg_battle')
+            or cur.get('egg_menu_unavailable_seen') or cur.get('summon_egg_unavailable')
+            or rescue.get('egg_wait_timed_out')
+            or _egg_attempt_spent(rescue, cur.get('ally_hp'))):
+        return False
+    if not cur.get('egg_opening_preempt_recorded'):
+        cur['egg_opening_preempt_recorded'] = True
+        _record(mem, 'battle_egg_opening_preempt', **_battle_labels(cur),
+                observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
+                reason='敵HPの半分以下で倒れかけの将軍は、開幕切り札を消費する前に卵の変身だけが生存を保つため、開幕札を撃たず卵を優先する')
+    return True
+
+
 def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_reason=None):
     """Spend otherwise-unused, *confirmed carried* cards at the fight opening.
 
@@ -666,12 +690,7 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
     """
     step = cur.get('step')
     ledger_step = step
-    if _dying_with_egg(mem, cur):
-        if not cur.get('egg_opening_preempt_recorded'):
-            cur['egg_opening_preempt_recorded'] = True
-            _record(mem, 'battle_egg_opening_preempt', **_battle_labels(cur),
-                    observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
-                    reason='敵HPの半分以下で倒れかけの将軍は、開幕切り札を消費する前に卵の変身だけが生存を保つため、開幕札を撃たず卵を優先する')
+    if _egg_opening_preempt(mem, cur):
         return []
     # docich#5998/#5987: 自城防衛ではゲーム仕様上きりふだを選べず、一騎打ち
     # イベントにはコマンドメニューがない。確認済み携行札があっても開幕使用の
@@ -1440,7 +1459,10 @@ def battle_step(screen: Screen, mem):
         return 2                       # verified chart tactic / strong card
 
     ordered = sorted(enumerate(tactics), key=_tactic_rank)
+    egg_opening_preempt = _egg_opening_preempt(mem, cur)
     for index, tactic in ordered:
+        if egg_opening_preempt:
+            break
         tid = tactic.get('tactic_id') or f"{'x' if index < len(extra) else 'c'}{index}:{tactic['card']}"
         if not _tactic_enemy_ok(tactic, b.enemy, cur) or tid in done:
             continue
@@ -2252,7 +2274,9 @@ def _boss_card_left_unused(mem, cur):
     # The carried kit can come from the sortie plan, a confirmed panel kit or
     # the rare/strong/dropper ledgers; battle_menus owns that union, so reuse
     # it instead of looking only at planned_cards.
-    from .battle_menus import _carried_card_left
+    from .battle_menus import _boss_egg_priority_pending, _carried_card_left
+    if _boss_egg_priority_pending(mem, cur):
+        return None
     leftover = _carried_card_left(mem, cur)
     if leftover:
         return leftover
