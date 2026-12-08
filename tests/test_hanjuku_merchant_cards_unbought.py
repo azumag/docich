@@ -85,6 +85,16 @@ def test_the_merchant_listing_is_retained_for_the_month_end_check():
     assert memory['shop']['listed'] == {'ノリウツール': 18, 'クースカン': 24}
 
 
+def test_the_dated_gold_header_is_not_a_listed_card():
+    memory = mem(shop())
+    memory['shop'].update(merchant_done=False, bargain_listing_planned=True,
+                          card_stock=None)
+    memory['card_stock'] = {'ノリウツール': b.HOLD_CAP}
+    assert p.shop_step(listing(gold=9999, rows=(('ノリウツール', 18),)), memory)
+    assert memory['shop']['listed'] == {'ノリウツール': 18}
+    assert 'のつき' not in memory['shop']['listed']
+
+
 def test_the_month_plan_captures_the_initial_merchant_budget():
     memory = {'chapter': 1, 'month': '99-5', 'tick': 1, 'egg_uses': {},
               'card_stock': {name: 0 for name in b.BARGAIN_TARGETS},
