@@ -4,7 +4,7 @@ Detects chapter changes from observed castles and generals, resets
 chapter-scoped state and repairs legacy home-castle labels.
 """
 from __future__ import annotations
-import unicodedata
+from ..os_layer.roster import _width_key, canonical_castle_name
 from ..state.regions import (world as _world, plan as _plan_region,
                              chapter_scoped_keys, flow as _flow)
 from ..state.house_phases import MONTH_SCAN_RESUME_PHASES
@@ -147,46 +147,6 @@ def observe_chapter_general(mem, general):
         return
     _enter_chapter(mem, debut, evidence=general,
                    reason='次章以降に初登場する敵将軍を確認したため章を進め、前章の座標・出撃・購入状態を初期化')
-
-
-
-def _width_key(name):
-    """Width-folded comparison key for a castle name (NFKC + space/dash strip).
-
-    The game screen writes half-width ``!``/``?`` where the chart spells the
-    full-width ``！``/``？`` (docich#6479: イデ! vs イデ！). NFKC folds both to
-    the same ASCII form; spaces and the long-vowel mark are stripped the same
-    way flows/map.py's ``_castle_key`` does, so every spelling of one castle
-    compares equal.
-    """
-    if not isinstance(name, str):
-        return ''
-    return (unicodedata.normalize('NFKC', name)
-            .replace(' ', '').replace('　', '').replace('ー', ''))
-
-
-def canonical_castle_name(mem, name):
-    """The chapter chart's canonical spelling for a castle name variant.
-
-    Identity for a name already in the chart; resolves ``STATUS_NAMES``
-    aliases first, then width variants (half/full-width ``!``/``?``). Unknown
-    names are returned unchanged so no observation is ever invented.
-    """
-    if not isinstance(name, str) or not name:
-        return name
-    chapter = mem.get('chapter') or 0
-    cells = chart.castles(chapter)
-    if name in cells:
-        return name
-    alias = next((label for label, real in STATUS_NAMES.items()
-                  if real == name and label in cells), None)
-    if alias is not None:
-        return alias
-    key = _width_key(name)
-    hit = next((c for c in cells if _width_key(c) == key), None)
-    if hit is not None:
-        return hit
-    return next((c for c in (chart.CASTLE_NAMES.get(chapter) or ()) if _width_key(c) == key), name)
 
 
 def normalize_castle_names(mem):

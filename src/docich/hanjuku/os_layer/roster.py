@@ -4,7 +4,10 @@ from __future__ import annotations
 from copy import deepcopy
 import os
 import re
+import unicodedata
 
+from ... import hanjuku_chart as chart
+from .readers import STATUS_NAMES
 from ..identity import run_identity
 from ..state.regions import world as _world
 from ..state.house_phases import HousePhase, house_state, is_roster_scan
@@ -920,10 +923,36 @@ def economics(mem, owned, *, lower_bound=False):
     return result
 
 
+def _width_key(name):
+    """Width-folded comparison key for a castle name (NFKC + space/dash strip)."""
+    if not isinstance(name, str):
+        return ''
+    return (unicodedata.normalize('NFKC', name)
+            .replace(' ', '').replace('　', '').replace('ー', ''))
+
+
+def canonical_castle_name(mem, name):
+    """The chapter chart's canonical spelling for a castle name variant."""
+    if not isinstance(name, str) or not name:
+        return name
+    chapter = mem.get('chapter') or 0
+    cells = chart.castles(chapter)
+    if name in cells:
+        return name
+    alias = next((label for label, real in STATUS_NAMES.items()
+                  if real == name and label in cells), None)
+    if alias is not None:
+        return alias
+    key = _width_key(name)
+    hit = next((c for c in cells if _width_key(c) == key), None)
+    if hit is not None:
+        return hit
+    return next((c for c in (chart.CASTLE_NAMES.get(chapter) or ()) if _width_key(c) == key), name)
+
+
 def owner(mem, castle, kind):
     if kind in ('own', 'enemy'):
         if isinstance(castle, str) and mem.get('chapter'):
-            from ..strategy.campaign import canonical_castle_name
             castle = canonical_castle_name(mem, castle)
         mem.setdefault('castle_ownership', {})[castle] = {
             'chapter': mem.get('chapter'), 'tick': mem.get('tick'), 'owner': kind}
@@ -931,7 +960,6 @@ def owner(mem, castle, kind):
 
 def owned_fresh(mem, castle):
     if isinstance(castle, str) and mem.get('chapter'):
-        from ..strategy.campaign import canonical_castle_name
         castle = canonical_castle_name(mem, castle)
     proof = (mem.get('castle_ownership') or {}).get(castle) or {}
     return (proof.get('chapter') == mem.get('chapter') and proof.get('owner') == 'own'
