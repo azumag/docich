@@ -14,7 +14,7 @@ def test_wanted_cards_that_are_in_stock_are_kept():
 
 def test_an_empty_wanted_kit_falls_back_to_the_best_stocked_cards():
     mem = {'card_stock': {'イッテツーン': 0, 'ノリウツール': 21, 'バグストーム': 25}}
-    assert replan._stock_cards(mem, ['イッテツーン', 'イッテツーン']) == ['バグストーム', 'ノリウツール']
+    assert replan._stock_cards(mem, ['イッテツーン', 'イッテツーン']) == ['ノリウツール']
 
 
 def test_the_stock_fallback_never_plans_boss_only_balmung():
@@ -118,7 +118,7 @@ def test_an_adopted_adjusted_attack_falls_back_to_cards_in_stock():
     mem = {'chapter': 2, 'tick': 100, '_records': [],
            'card_stock': {'ミックミー': 0, 'ノリウツール': 0, 'バグストーム': 3}}
     order = _adopt_adjusted_order(mem, planned)
-    assert order['cards'] == ['バグストーム']
+    assert order['cards'] == []
     assert planned == ['ミックミー', 'ノリウツール', 'ノリウツール']
 
 
@@ -126,7 +126,7 @@ def test_a_chapter2_adjusted_attack_never_falls_back_to_boss_only_balmung():
     mem = {'chapter': 2, 'tick': 100, '_records': [],
            'card_stock': {'ミックミー': 0, 'バルムンク': 9, 'バグストーム': 2}}
     order = _adopt_adjusted_order(mem, ['ミックミー'])
-    assert order['cards'] == ['バグストーム']
+    assert order['cards'] == []
 
     only_balmung = {'chapter': 2, 'tick': 100, '_records': [],
                     'card_stock': {'ミックミー': 0, 'バルムンク': 9}}
@@ -172,4 +172,4 @@ def test_an_adopted_adjusted_order_without_purpose_uses_stock_fallback():
     mem = {'chapter': 2, 'tick': 100, '_records': [],
            'card_stock': {'ミックミー': 0, 'バグストーム': 2}}
     order = _adopt_adjusted_order(mem, ['ミックミー'], purpose=None)
-    assert order['cards'] == ['バグストーム']
+    assert order['cards'] == []

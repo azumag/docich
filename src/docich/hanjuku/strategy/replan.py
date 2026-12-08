@@ -1071,7 +1071,8 @@ def _stock_cards(mem, wanted):
         reserved = {}
     ranked = sorted(((n, q) for n, q in stock.items()
                      if type(q) is int and q > int(reserved.get(n) or 0)
-                     and isinstance(n, str) and n not in reference.BOSS_ONLY_CARDS),
+                     and isinstance(n, str) and n not in reference.BOSS_ONLY_CARDS
+                     and n not in reference.BOSS_SACRIFICE_CARDS),
                     key=lambda row: -row[1])
     return [n for n, _ in ranked[:2]]
    # same opener as a lost melee's retry
@@ -1094,8 +1095,6 @@ def _boss_stock_cards(mem, wanted=None, *, general=None, reserve=None):
     if not avail:
         return [] if reserved else _stock_cards(mem, wanted)
 
-    actor = 'しゅじんこう' if general == NAME else general
-    allow_sacrifice = bool(actor) and reference.sacrifice_general(actor)
     sacrifice = set(reference.BOSS_SACRIFICE_CARDS)
     self_harm = sacrifice | {'ファバード'}
     ids = reference.ALL_CARD_IDS
@@ -1107,11 +1106,6 @@ def _boss_stock_cards(mem, wanted=None, *, general=None, reserve=None):
         if avail.get(name, 0) > 0 and name not in seen:
             candidates.append(name)
             seen.add(name)
-    if allow_sacrifice:
-        for name in reference.BOSS_SACRIFICE_CARDS:
-            if avail.get(name, 0) > 0 and name not in seen:
-                candidates.append(name)
-                seen.add(name)
     for name in sorted(avail, key=lambda c: (-reference.boss_damage_card(c), ids.get(c, limit), c)):
         if name not in seen and name not in sacrifice and reference.boss_damage_card(name) > 0:
             candidates.append(name)

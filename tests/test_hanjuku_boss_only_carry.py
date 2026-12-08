@@ -48,6 +48,10 @@ def test_a_non_boss_deploy_plan_strips_a_boss_only_card():
     assert 'バルムンク' not in p._deploy_cards(order, mem)
     assert 'ミックミー' in p._deploy_cards(order, mem)
 
+    order['cards'] = ['バグストーム', 'ミックミー']
+    assert 'バグストーム' not in p._deploy_cards(order, mem)
+    assert 'ミックミー' in p._deploy_cards(order, mem)
+
 
 def bound_execution(cards=('バルムンク', 'ミックミー')):
     """A confirmed off-chart sortie: the measured departure kit is the authority."""

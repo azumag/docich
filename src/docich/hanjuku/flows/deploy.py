@@ -606,11 +606,7 @@ def _strong_card_names(mem, order):
     if (not _is_boss_order(order, mem) or chapter == 4 or not boss
             or boss in reference.BOSS_GENERALS):
         return reference.STRONG_CARDS
-    names = list(reference.BOSS_DAMAGE_CARDS)
-    actor = _sortie_general(order, mem)
-    if reference.sacrifice_general('しゅじんこう' if actor == NAME else actor):
-        names += reference.BOSS_SACRIFICE_CARDS
-    return tuple(names)
+    return tuple(reference.BOSS_DAMAGE_CARDS)
 
 
 def _strong_card_inventory(mem, order, inventory, wanted) -> bool:

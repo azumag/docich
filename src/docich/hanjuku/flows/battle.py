@@ -787,7 +787,8 @@ def _planned_battle_cards(mem, cur, enemy):
             and bound.get('general') in (None, cur.get('ally'))):
         planned = [card for card in planned if card in bound['cards']]
     if not _boss_tactics_allowed(mem, cur):
-        planned = [card for card in planned if card not in reference.BOSS_ONLY_CARDS]
+        planned = [card for card in planned if card not in reference.BOSS_ONLY_CARDS
+                   and card not in reference.BOSS_SACRIFICE_CARDS]
     return planned
 
 
