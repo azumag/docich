@@ -1979,3 +1979,19 @@ def test_a_missed_castle_menu_voids_the_source_verification():
     screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(200, 160))
     policy.map_step(screen, mem, FRAME)
     assert decisions(mem, 'localize') and 'castle_verified' not in mem
+
+
+def test_a_roof_aligned_source_a_never_inherits_the_list_name_check(monkeypatch):
+    """Only the しろ-list SELECT reads the castle name; an A by estimate re-checks it."""
+    order = {'step': 'J3', 'general': 'どうし', 'source': 'スペンソニア', 'target': 'けっかい',
+             'cards': [], 'after': None, 'note': 't'}
+    mem = {'chapter': 1, 'orders': {}, 'picked': [], '_records': [], 'active': 'J3',
+           'captured': list(set(chart.CASTLE_NAMES[1]) - {'アルマムーン', 'けっかい'}),
+           'launched_orders': {'J3': order},
+           'cursor': list(CASTLES['スペンソニア']), 'castle_verified': 'J3',
+           'near_goal': {'step': 'J3', 'goal': 'スペンソニア', 'mode': 'map'}}
+    roofs = [{'kind': 'own', 'target': (150, 110), 'clipped': False}]
+    monkeypatch.setattr(policy, 'castle_roofs', lambda *_a, **_k: roofs)
+    policy.map_step(map_screen(140, 120), mem, FRAME)
+    assert policy.map_step(map_screen(149, 111), mem, FRAME) == [policy.pad('a')]
+    assert 'castle_verified' not in mem
