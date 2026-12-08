@@ -231,6 +231,26 @@ def test_a_hero_terminal_picker_without_target_identity_is_not_closed_but_retrie
     assert mem['flow']['recall_skip_ticks'] == recall_flow.FORT_RETRY_TICKS
 
 
+def test_an_escape_move_picker_identity_mismatch_is_preempted_not_unconfirmed():
+    """docich#6495: a sortie-owned target picker must not file an escape defect."""
+    mem = recall_mem(input_sent=True, stage='await_dispatch')
+    recall = _flow(mem)['recall']
+    recall['escape_move'] = True
+    recall['target_cell'] = [229, 32]
+    picker = Screen([], None, '', kind='map_target', marker=(110, 100))
+    assert dispatch(mem, picker) == []
+    verification = _flow(mem)['escape_move_verification']
+    assert verification['status'] == 'dispatch_preempted'
+    assert verification['input_sent'] is True
+    terminal = next(r for r in mem['_records'] if r['decision'] == 'camp_recall_preempted')
+    assert terminal['observed_metric']['escape_move'] is True
+    assert terminal['observed_metric']['owner_signals'] == ['identity_mismatch']
+    assert terminal['observed_metric']['identity_mismatch'] is True
+    assert '崖離脱' in terminal['reason']
+    assert 'camp_escape_move_unconfirmed' not in decisions(mem)
+    assert 'recall_verification' not in _flow(mem)
+
+
 def test_terminal_b_is_allowed_only_on_the_proven_recall_picker():
     mem = recall_mem(input_sent=True, stage='await_dispatch')
     recall = _flow(mem)['recall']
