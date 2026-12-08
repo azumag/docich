@@ -119,7 +119,7 @@ def boss_cur(general='キャラウェイ'):
 
 def test_boss_carry_gate_accepts_damage_heal_control_and_defense_cards():
     cur = boss_cur()
-    for card in ('フットバース', 'ノリウツール', 'クースカン', 'エンジェリン', 'グルミー'):
+    for card in ('フットバース', 'ノリウツール', 'クースカン', 'エンジェリン', 'グルミー', 'ファバード'):
         gate = _card_damage_gate({}, cur, card, listed_cards=[card])
         assert gate['allowed'] is True, card
         if card in {'フットバース', 'ノリウツール', 'クースカン'}:
