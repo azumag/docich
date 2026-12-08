@@ -306,7 +306,7 @@ def test_status_dicts_and_ingestion_fold_halfwidth_ide():
 
 
 def test_rearm_failed_boss_step_preserves_inflight_launched_snapshot():
-    """Opus A: an unconfirmed/en_route march keeps its carried-kit snapshot on rearm."""
+    """Opus A: an unconfirmed/en_route march keeps its carried-kit and battle context on rearm."""
     mem = memory()
     mem['boss_step_rearm'] = {STEP: {'month': '9-3', 'count': 0, 'tick': 0}}
     _world(mem)['sorties'][STEP] = {
@@ -317,15 +317,27 @@ def test_rearm_failed_boss_step_preserves_inflight_launched_snapshot():
         'general': 'ブレッツェル', 'source': 'イデ！', 'target': 'ボス',
         'purpose': 'attack', 'cards': ['ファバード'],
     }
+    mem['rare_card_kit'] = {STEP: ['ファバード']}
+    mem['strong_card_kit'] = {STEP: ['マグネガキン']}
+    mem['dropper_card_kit'] = {STEP: ['クースカン']}
+    _plan_region(mem)['card_override'] = {STEP: ['ファバード']}
+    _plan_region(mem)['order_context'] = {STEP: {'observed_metric': {'cards': ['マグネガキン']}}}
     _plan_region(mem)['sortie_general'] = {STEP: 'ブレッツェル'}
+    _plan_region(mem)['general_override'] = {STEP: 'ブレッツェル'}
     order = {'step': LOCAL, 'source': 'イデ！', 'target': 'ボス', 'purpose': 'attack',
              'general': 'コンポート', 'cards': []}
     replan._rearm_failed_boss_steps(mem, [order], '3814542a')
     assert _plan_region(mem)['orders'][STEP] == 'pending'
     assert STEP in _world(mem)['sorties']
     assert _world(mem)['launched_orders'][STEP]['cards'] == ['ファバード']
+    assert mem['rare_card_kit'][STEP] == ['ファバード']
+    assert mem['strong_card_kit'][STEP] == ['マグネガキン']
+    assert mem['dropper_card_kit'][STEP] == ['クースカン']
+    assert _plan_region(mem)['card_override'][STEP] == ['ファバード']
+    assert _plan_region(mem)['order_context'][STEP]['observed_metric']['cards'] == ['マグネガキン']
     assert _plan_region(mem)['sortie_general'][STEP] == 'ブレッツェル'
     assert _plan_region(mem)['source_override'][STEP] == 'イデ！'
+    assert STEP not in (_plan_region(mem).get('general_override') or {})
 
 
 def test_rescue_skips_move_and_nonboss_and_pending():

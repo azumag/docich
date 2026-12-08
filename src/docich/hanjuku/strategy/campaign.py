@@ -233,6 +233,10 @@ def normalize_castle_names(mem):
                     mapping[c] = merged
                 elif isinstance(old, (int, float)) and isinstance(v, (int, float)):
                     mapping[c] = max(old, v)
+                elif (isinstance(old, dict) and isinstance(v, dict)
+                      and type(old.get('tick')) is int and type(v.get('tick')) is int):
+                    if v['tick'] > old['tick']:
+                        mapping[c] = v
                 elif old in (None, [], {}, '') and v not in (None, [], {}, ''):
                     mapping[c] = v
                 # otherwise the canonical entry already holds the better value

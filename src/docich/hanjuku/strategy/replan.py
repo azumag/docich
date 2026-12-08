@@ -3456,9 +3456,19 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
         # 21 > 16). ``validate`` rejected the whole document, dropping all six
         # boss waves and restoring the pre-boss move-only plan on every
         # ``boss_no_start_replan``. Keep the highest-priority MAX_ORDERS rows
-        # (boss waves sit near the front; trimmed far-rear moves enter the
-        # next rebuild as closer slots launch).
-        orders = orders[:chart_adjust.MAX_ORDERS]
+        # while guaranteeing boss orders are never trimmed behind non-boss rows.
+        head = orders[:chart_adjust.MAX_ORDERS]
+        overflow_boss = [o for o in orders[chart_adjust.MAX_ORDERS:]
+                         if chart.is_boss_castle(o.get('target'))]
+        if overflow_boss:
+            keep_boss = [o for o in head if chart.is_boss_castle(o.get('target'))]
+            all_boss = (keep_boss + overflow_boss)[:chart_adjust.MAX_ORDERS]
+            room = chart_adjust.MAX_ORDERS - len(all_boss)
+            non_boss_kept = [o for o in head if not chart.is_boss_castle(o.get('target'))][:room]
+            allowed_ids = {id(o) for o in (*all_boss, *non_boss_kept)}
+            orders = [o for o in orders if id(o) in allowed_ids]
+        else:
+            orders = head
     if not orders:
         if preserved is not None:
             _plan_region(mem)['chart_plan'] = preserved
@@ -3680,15 +3690,15 @@ def _rearm_failed_boss_steps(mem, orders, rid):
         stale = _sorties(mem).get(step)
         in_flight = (isinstance(stale, dict)
                      and stale.get('status') in ('en_route', 'launched_unconfirmed'))
-        for key in RELEASE_KEYS:
-            (mem.get(key) or {}).pop(step, None)
-        for key in ('general_override', 'card_override'):
-            (_plan_region(mem).get(key) or {}).pop(step, None)
-        _plan_region(mem).setdefault('order_context', {}).pop(step, None)
+        (_plan_region(mem).get('general_override') or {}).pop(step, None)
         _drop_spent_sortie_attempt(mem, step)
         clear_sortie_launch_priority(mem, step)
         if not in_flight:
-            (_plan_region(mem).get('source_override') or {}).pop(step, None)
+            for key in RELEASE_KEYS:
+                (mem.get(key) or {}).pop(step, None)
+            for key in ('source_override', 'card_override'):
+                (_plan_region(mem).get(key) or {}).pop(step, None)
+            _plan_region(mem).setdefault('order_context', {}).pop(step, None)
             _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
             (_world(mem).get('launched_orders') or {}).pop(step, None)
             if isinstance(stale, dict):
