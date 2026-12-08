@@ -3450,25 +3450,24 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
             **({'hub_first': True} if order.get('hub_first') is True else {}),
         })
     _suppress_recent_failures(mem, orders)
-    if len(orders) > chart_adjust.MAX_ORDERS:
+    if (len(orders) > chart_adjust.MAX_ORDERS
+            and any(chart.is_boss_castle(o.get('target')) for o in orders)):
         # docich#6483: chapter 9's boss waves plus every rear castle's one-hop
         # gather move easily exceed MAX_ORDERS (e.g. 6 boss waves + 15 moves =
         # 21 > 16). ``validate`` rejected the whole document, dropping all six
         # boss waves and restoring the pre-boss move-only plan on every
-        # ``boss_no_start_replan``. Keep the highest-priority MAX_ORDERS rows
-        # while guaranteeing boss orders are never trimmed behind non-boss rows.
-        head = orders[:chart_adjust.MAX_ORDERS]
-        overflow_boss = [o for o in orders[chart_adjust.MAX_ORDERS:]
-                         if chart.is_boss_castle(o.get('target'))]
-        if overflow_boss:
-            keep_boss = [o for o in head if chart.is_boss_castle(o.get('target'))]
-            all_boss = (keep_boss + overflow_boss)[:chart_adjust.MAX_ORDERS]
-            room = chart_adjust.MAX_ORDERS - len(all_boss)
-            non_boss_kept = [o for o in head if not chart.is_boss_castle(o.get('target'))][:room]
-            allowed_ids = {id(o) for o in (*all_boss, *non_boss_kept)}
-            orders = [o for o in orders if id(o) in allowed_ids]
-        else:
-            orders = head
+        # ``boss_no_start_replan``. Only a plan carrying boss waves is trimmed:
+        # boss orders and the hero-hub move are kept first, then the highest
+        # priority remaining rows fill the rest. An oversized plan without
+        # boss waves is still rejected by ``validate`` so the month's hero move
+        # falls through to the interim path (test_hanjuku_hero_hub_move_gate).
+        def _protected(o):
+            return chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
+        keep = [o for o in orders if _protected(o)][:chart_adjust.MAX_ORDERS]
+        room = chart_adjust.MAX_ORDERS - len(keep)
+        keep += [o for o in orders if not _protected(o)][:room]
+        allowed_ids = {id(o) for o in keep}
+        orders = [o for o in orders if id(o) in allowed_ids]
     if not orders:
         if preserved is not None:
             _plan_region(mem)['chart_plan'] = preserved
