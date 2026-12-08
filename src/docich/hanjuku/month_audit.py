@@ -5554,6 +5554,15 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
     reported = state.get('reported_at')
     cooling = (type(reported) in (int, float)
                and float(now) - float(reported) < PROGRESS_STALL_COOLDOWN_SECONDS)
+    battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    if battle:
+        # Do not seal a stall incident in the middle of the battle that may
+        # itself produce the next castle/chapter progress.  The accumulated
+        # time is kept: if the battle is lost or leaves the plan unchanged,
+        # the first post-battle observation still files immediately.  A stuck
+        # battle remains the battle/screen watchdogs' responsibility.
+        _write_json(path, state)
+        return None
     if accum < PROGRESS_STALL_ALERT_SECONDS or cooling:
         _write_json(path, state)
         return None

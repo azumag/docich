@@ -173,13 +173,46 @@ def test_month_and_losses_do_not_reset_the_timer(tmp_path):
 
 
 def test_chart_step_cycling_does_not_reset_the_timer(tmp_path):
-    mem = _mem(step='A')
+    mem = _mem()
+    mem['plan'] = {'active': 'A'}
     fires = []
     for step in range(20):
-        mem['battle']['step'] = 'B' if step % 2 else 'A'
+        mem['plan']['active'] = 'B' if step % 2 else 'A'
         if _sample(tmp_path, mem, now=1000.0 + step * 120) is not None:
             fires.append(step)
     assert fires == [15]
+
+
+def test_an_active_battle_defers_the_incident_until_its_outcome(tmp_path):
+    # g1546 ch9 2026-12-08: the 30-minute boundary arrived while the decisive
+    # オオキク battle was still open; the issue was sealed seconds before the
+    # win moved the chart to ナッテ.  Keep the clock, but wait for the outcome.
+    mem = _mem()
+    for step in range(15):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    mem['battle'] = {'enemy': 'オレガノ', 'ally': 'カペリーニ',
+                     'enemy_hp': 11, 'ally_hp': 59}
+    assert _sample(tmp_path, mem, now=1000.0 + 15 * 120) is None
+    assert not audit.load_incidents(tmp_path)
+    mem.pop('battle')
+    assert _sample(tmp_path, mem, now=1000.0 + 15 * 120 + 2) is not None
+    incidents = audit.load_incidents(tmp_path)
+    assert len(incidents) == 1
+    assert incidents[0]['signature'] == 'progress_stalled_30m:ch6'
+
+
+def test_a_battle_win_that_captures_before_the_outcome_resets_the_clock(tmp_path):
+    mem = _mem()
+    for step in range(15):
+        _sample(tmp_path, mem, now=1000.0 + step * 120)
+    mem['battle'] = {'enemy': 'オレガノ', 'ally': 'カペリーニ',
+                     'enemy_hp': 1, 'ally_hp': 59}
+    assert _sample(tmp_path, mem, now=1000.0 + 15 * 120) is None
+    mem.pop('battle')
+    mem['captured'].append('タオ')
+    assert _sample(tmp_path, mem, now=1000.0 + 15 * 120 + 2) is None
+    assert not audit.load_incidents(tmp_path)
+    assert _state(tmp_path)['last_progress']['kind'] == 'castle'
 
 
 def test_first_launched_chart_step_resets_the_timer(tmp_path):
