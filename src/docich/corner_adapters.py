@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import replace
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,15 @@ def _improvement_released(status_path, state):
     return timestamp(status.get("started_at")) >= timestamp(state.get("completed_at"))
 
 
+TARGET_MATCH_ENV = {
+    "ninvaders": "NINVADERS_MAX_MATCHES",
+    "nsnake": "NSNAKE_MAX_MATCHES",
+    "bastet": "BASTET_MAX_MATCHES",
+    "moon-buggy": "MOONBUGGY_MAX_MATCHES",
+    "pacman4console": "PACMAN_MAX_MATCHES",
+}
+
+
 class GameCornerAdapter:
     def __init__(self, g, corner):
         self.g, self.corner = g, corner
@@ -61,13 +71,6 @@ class GameCornerAdapter:
         if corner.target_matches is not None:
             cfg = replace(cfg, target_matches=corner.target_matches)
         self.target_matches = cfg.target_matches
-        self._target_matches_env = {
-            "ninvaders": "NINVADERS_MAX_MATCHES",
-            "nsnake": "NSNAKE_MAX_MATCHES",
-            "bastet": "BASTET_MAX_MATCHES",
-            "moon-buggy": "MOONBUGGY_MAX_MATCHES",
-            "pacman4console": "PACMAN_MAX_MATCHES",
-        }.get(corner.game)
         self.manager = RetroCornerManager(g, config=cfg)
 
     @property
@@ -76,6 +79,9 @@ class GameCornerAdapter:
 
     def eligible(self):
         return self.corner.game in self.manager._playable_games()
+
+    def _environment_game(self, request=None):
+        return self.corner.game
 
     def _runtime_target_matches(self, request=None):
         target = self.target_matches
@@ -104,7 +110,8 @@ class GameCornerAdapter:
         """
         ab_remaining = None
         ab_active = False
-        if getattr(getattr(self, "corner", None), "game", None) == "moon-buggy":
+        game = self._environment_game(request) if hasattr(self, "corner") else None
+        if game == "moon-buggy":
             from .moon_buggy_ab import MoonBuggyABError, pending_matches
 
             request_id = request.get("request_id") if isinstance(request, dict) else None
@@ -126,7 +133,7 @@ class GameCornerAdapter:
             return
 
         env_names = ["DOCICH_TARGET_MATCHES"]
-        target_env = getattr(self, "_target_matches_env", None)
+        target_env = TARGET_MATCH_ENV.get(game)
         if target_env:
             env_names.append(target_env)
         if ab_active:
@@ -138,19 +145,19 @@ class GameCornerAdapter:
         for name in env_names:
             if name == "DOCICH_TARGET_MATCHES" or name == target_env:
                 os.environ[name] = str(target_matches)
-        manager_config = self.manager.config if ab_active else None
+        manager_config = self.manager.config
+        if manager_config.target_matches != target_matches:
+            self.manager.config = replace(manager_config, target_matches=target_matches)
         if ab_active:
             from .moon_buggy_ab import active_path, state_path
 
             os.environ["DOCICH_MOON_BUGGY_AB_STATE"] = str(state_path(self.g.state_dir))
             os.environ["DOCICH_MOON_BUGGY_AB_ACTIVE"] = str(active_path(self.g.state_dir))
             os.environ["DOCICH_MOON_BUGGY_AB_REQUEST"] = request_id
-            self.manager.config = replace(manager_config, target_matches=target_matches)
         try:
             yield
         finally:
-            if ab_active:
-                self.manager.config = manager_config
+            self.manager.config = manager_config
             for name, value in previous.items():
                 if value is None:
                     os.environ.pop(name, None)
@@ -232,7 +239,7 @@ class GameCornerAdapter:
         out of selection and retries), ``False`` not applicable.
         """
 
-        if getattr(self.corner, "adapter", None) not in {"game", "nethack", "meriken"}:
+        if getattr(self.corner, "adapter", None) not in {"game", "text_game", "nethack", "meriken"}:
             return False
         settle = getattr(self.manager, "settle_released_failure", None)
         if not callable(settle):
@@ -297,6 +304,142 @@ class GameCornerAdapter:
             job = state.get("improve_job") or {}
             if job.get("spawned") is not True:
                 continue
+            if not _improvement_released(status_path, state):
+                return False
+        return True
+
+
+class TextGameCornerAdapter(GameCornerAdapter):
+    """One rotation parent that deterministically delegates to a CLI subgame."""
+
+    def __init__(self, g, corner):
+        self.g, self.corner = g, corner
+        cfg = replace(load_retro_corner_config(g), games=list(corner.games),
+                      daily_each_game=False, randomize_start=False)
+        if corner.target_matches is not None:
+            cfg = replace(cfg, target_matches=corner.target_matches)
+        self.base_target_matches = cfg.target_matches
+        self.target_matches = cfg.target_matches
+        self.manager = RetroCornerManager(g, config=cfg)
+
+    def _paused(self, game):
+        return (Path(self.g.state_dir) / "corners" / f"{game}.paused").exists()
+
+    def _candidates(self):
+        playable = set(self.manager._playable_games())
+        return [game for game in self.corner.games
+                if game in playable and not self._paused(game)]
+
+    def _state(self):
+        try:
+            state = json.loads(self.state_path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return state if isinstance(state, dict) else {}
+
+    def _select_game(self, request_id, pinned=None):
+        if not isinstance(request_id, str) or not request_id:
+            raise CornerExecutionError("text-game selection requires a request id")
+        state = self._state()
+        current = state.get("game")
+        if pinned is not None:
+            if pinned not in self.corner.games:
+                raise CornerExecutionError("requested game is outside the text-game corner")
+            if (state.get("rotation_request_id") == request_id and current == pinned
+                    or pinned in self._candidates()):
+                return pinned
+            raise CornerExecutionError("requested text-game subgame is not playable")
+        if (state.get("rotation_request_id") == request_id
+                and current in self.corner.games):
+            return current
+        candidates = self._candidates()
+        if not candidates:
+            raise CornerExecutionError("no playable text-game subgame")
+        if len(candidates) > 1 and current in self.corner.games:
+            candidates = [game for game in candidates if game != current]
+        return min(
+            candidates,
+            key=lambda game: hashlib.sha256(f"{request_id}:{game}".encode()).digest(),
+        )
+
+    def _environment_game(self, request=None):
+        request_id = request.get("request_id") if isinstance(request, dict) else None
+        pinned = request.get("game") if isinstance(request, dict) else None
+        return self._select_game(request_id, pinned=pinned)
+
+    def _runtime_target_matches(self, request=None):
+        game = self._environment_game(request)
+        overrides = self.corner.target_matches_by_game or {}
+        self.target_matches = overrides.get(game, self.base_target_matches)
+        return super()._runtime_target_matches(request)
+
+    def subgame_eligible(self, game):
+        return game in self._candidates()
+
+    def eligible(self):
+        return bool(self._candidates())
+
+    def observations(self):
+        paths = [self.state_path, self.state_path.with_name(self.state_path.stem + "_manual.json")]
+        for path in paths:
+            if path.exists():
+                state = json.loads(path.read_text())
+                if not isinstance(state, dict):
+                    raise CornerExecutionError("invalid adapter state")
+                if state.get("game") in self.corner.games:
+                    yield state
+
+    def run(self, request):
+        game = self._select_game(request["request_id"], pinned=request.get("game"))
+        return self.manager.run_rotation(request["request_id"], game)
+
+    def _manager_for_state_file(self, state_file):
+        if not isinstance(state_file, str) or Path(state_file).name != state_file:
+            return None
+        current = Path(self.state_path)
+        if state_file == current.name:
+            return self.manager
+        if state_file != f"{current.stem}_manual.json":
+            return None
+        path = Path(self.g.state_dir) / state_file
+        try:
+            state = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+        game = state.get("game") if isinstance(state, dict) else None
+        if game not in self.corner.games:
+            return None
+        from .retro_corner_manual import ManualRetroCornerManager
+
+        return ManualRetroCornerManager(self.g, game=game)
+
+    def _improvement_paths_for(self, game):
+        root = Path(self.g.state_dir)
+        return (root / "locks" / f"corner-improve-{game}.lock",
+                root / f"corner_improve_{game}.json")
+
+    def improvement_paths(self):
+        state = self._state()
+        game = state.get("game") if state.get("game") in self.corner.games else self.corner.games[0]
+        return self._improvement_paths_for(game)
+
+    def resources_released(self):
+        if _queue_dispatch(self.g):
+            return True
+        for game in self.corner.games:
+            lock_path, _ = self._improvement_paths_for(game)
+            if lock_path.exists():
+                with lock_path.open("a") as lock:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return False
+        for state in self.observations():
+            job = state.get("improve_job") or {}
+            if job.get("spawned") is not True:
+                continue
+            game = state.get("game") if state.get("game") in self.corner.games else self.corner.games[0]
+            _, status_path = self._improvement_paths_for(game)
             if not _improvement_released(status_path, state):
                 return False
         return True
@@ -493,6 +636,7 @@ class RetiredCornerObserver:
 
     STATE_FILES = {
         "game": "retro_corner.json",
+        "text_game": "retro_corner.json",
         "paper": "paper_corner.json",
         "weather": "weather_corner.json",
         "tsuitate": "tsuitate_corner.json",
@@ -1088,6 +1232,7 @@ class NewCornerAdapter:
 
 ADAPTERS = {
     "game": GameCornerAdapter,
+    "text_game": TextGameCornerAdapter,
     "meriken": MerikenCornerAdapter,
     "paper": PaperCornerAdapter,
     "nethack": NethackCornerAdapter,

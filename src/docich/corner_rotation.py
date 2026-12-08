@@ -72,6 +72,17 @@ TERMINAL = {"idle", "completed", "interrupted", "expired"}
 STOP_REQUEST_TERMINAL_STATUSES = TERMINAL | {"failed"}
 STOP_REQUEST_SWEEP_LIMIT = 64
 
+
+def _corner_has_game(corner, game):
+    """True when a catalog row owns ``game`` directly or as a text subgame."""
+
+    if corner.game == game:
+        return True
+    if corner.adapter == "text_game":
+        return game in corner.games
+    return False
+
+
 # Fixed latch taxonomy (#986). The exception text is never persisted: provider
 # or config output can carry credentials or generated content. Diagnostics and
 # operators only ever see one of these categories. Keep in sync with
@@ -460,6 +471,92 @@ class CornerRotationManager:
                 continue
         return max(proven) if proven else None
 
+
+    def _text_game_parent_by_subgame(self):
+        """Map nested text-game names to their current parent catalog row."""
+
+        return {
+            game: corner
+            for corner in self.catalog
+            if corner.adapter == "text_game"
+            for game in corner.games
+        }
+
+    def _migrate_text_game_identity(self, state):
+        """Upgrade pre-parent individual CLI corner identities in memory.
+
+        Production once had one catalog row per CLI game.  A config deploy can
+        land while one of those rows is selected, queued, or present only in
+        cooldown/release audit state.  Keep that exact in-flight subgame as a
+        pin under the new parent instead of discarding the owner or making the
+        retry randomly choose another game.  The original name is retained in
+        the optional ``game`` field; ``corner`` becomes the catalog identity.
+        """
+
+        parents = self._text_game_parent_by_subgame()
+        if not parents or not isinstance(state, dict):
+            return state
+
+        def migrate_obj(value):
+            if not isinstance(value, dict):
+                return value
+            parent = parents.get(value.get("corner"))
+            if parent is None:
+                return value
+            old = value["corner"]
+            if value.get("game") not in (None, old):
+                return value
+            migrated = dict(value)
+            migrated["corner"] = parent.id
+            migrated["game"] = old
+            return migrated
+
+        for key in (
+            "pending", "manual_pending", "queued_manual", "last_result",
+            "auto_restore", "auto_plane_recovery", "last_restoring_drive",
+            "auto_restore_skip",
+        ):
+            if key in state:
+                state[key] = migrate_obj(state[key])
+        for key in ("history", "failed_corners"):
+            rows = state.get(key)
+            if isinstance(rows, list):
+                state[key] = [migrate_obj(row) for row in rows]
+        for key in ("released_requests", "released_settle_outcomes"):
+            rows = state.get(key)
+            if not isinstance(rows, dict):
+                continue
+            migrated = {}
+            for corner, row in rows.items():
+                parent = parents.get(corner)
+                target = parent.id if parent is not None else corner
+                if target in migrated:
+                    old_at = migrated[target].get("at", 0) if isinstance(migrated[target], dict) else 0
+                    new_at = row.get("at", 0) if isinstance(row, dict) else 0
+                    if new_at < old_at:
+                        continue
+                migrated[target] = row
+            state[key] = migrated
+        known = state.get("known_corners")
+        if isinstance(known, dict):
+            for old in parents:
+                # The current parent adapter observes the same concrete retro
+                # state. Keeping the removed individual row as a second retired
+                # observer would double-count one owner and miss release rows
+                # that were migrated to the parent key.
+                known.pop(old, None)
+        return state
+
+    def _validate_request_game_owner(self, request):
+        """Fail closed when an optional pinned game escapes its catalog row."""
+
+        game = request.get("game")
+        if game is None:
+            return
+        row = next((c for c in self.catalog if c.id == request.get("corner")), None)
+        if row is not None and not _corner_has_game(row, game):
+            raise RotationError("request game does not belong to its corner")
+
     def _initial_known_corners(self):
         """Seed the migration ledger from pre-catalog corner state files.
 
@@ -477,6 +574,9 @@ class CornerRotationManager:
             for corner in self.catalog
         }
         current_by_game = {corner.game: corner for corner in self.catalog}
+        for corner in self.catalog:
+            if corner.adapter == "text_game":
+                current_by_game.update((game, corner) for game in corner.games)
         legacy = (
             ("retro_corner.json", "game", None),
             ("paper_corner.json", "paper", ("paper", "paper-view")),
@@ -557,8 +657,16 @@ class CornerRotationManager:
                     raise RotationError("finish legacy pending execution before migration")
                 for item in rotation.get("selection_history", []):
                     game = item["game"]
-                    corner_id = next((c.id for c in self.catalog if c.game == game), game)
-                    state["history"].append(dict(corner=corner_id, at=timestamp(item["selected_at"]), source="legacy"))
+                    corner_id = next((c.id for c in self.catalog if c.game == game), None)
+                    parent = self._text_game_parent_by_subgame().get(game)
+                    if corner_id is None and parent is not None:
+                        corner_id = parent.id
+                    if corner_id is None:
+                        corner_id = game
+                    row = dict(corner=corner_id, at=timestamp(item["selected_at"]), source="legacy")
+                    if corner_id != game:
+                        row["game"] = game
+                    state["history"].append(row)
                 if rotation.get("next_due_at"):
                     state["next_due_at"] = max(now, timestamp(rotation["next_due_at"]))
             return state
@@ -570,6 +678,7 @@ class CornerRotationManager:
                 or not isinstance(state.get("history"), list)
                 or state.get("status") not in {"ready", "waiting", "running", "recovery_required"}):
             raise RotationError("invalid rotation state")
+        state = self._migrate_text_game_identity(state)
         known = state.get("known_corners")
         if known is not None:
             if not isinstance(known, dict):
@@ -595,16 +704,20 @@ class CornerRotationManager:
         request = state.get("pending")
         if request is not None:
             if (not isinstance(request, dict) or request.get("phase") not in {"selected", "dispatched"}
-                    or not isinstance(request.get("corner"), str)):
+                    or not isinstance(request.get("corner"), str)
+                    or ("game" in request and not isinstance(request.get("game"), str))):
                 raise RotationError("invalid pending request")
+            self._validate_request_game_owner(request)
             uuid.UUID(request["request_id"])
             timestamp(request["selected_at"])
         manual = state.get("manual_pending")
         if manual is not None:
             if (not isinstance(manual, dict) or not isinstance(manual.get("corner"), str)
                     or not isinstance(manual.get("state_file"), str)
+                    or ("game" in manual and not isinstance(manual.get("game"), str))
                     or Path(manual["state_file"]).name != manual["state_file"]):
                 raise RotationError("invalid manual pending request")
+            self._validate_request_game_owner(manual)
             uuid.UUID(manual["request_id"])
             timestamp(manual["selected_at"])
             if manual.get("capture_profile") is not None:
@@ -613,8 +726,10 @@ class CornerRotationManager:
                 timestamp(manual.get("capture_profile_expires_at"))
         queued = state.get("queued_manual")
         if queued is not None:
-            if (not isinstance(queued, dict) or not isinstance(queued.get("corner"), str)):
+            if (not isinstance(queued, dict) or not isinstance(queued.get("corner"), str)
+                    or ("game" in queued and not isinstance(queued.get("game"), str))):
                 raise RotationError("invalid queued manual request")
+            self._validate_request_game_owner(queued)
             uuid.UUID(queued["request_id"])
             timestamp(queued["selected_at"])
             if queued.get("trigger_at") is not None:
@@ -646,6 +761,12 @@ class CornerRotationManager:
             raise RotationError(
                 "invalid manual queue inbox", reason_code="state_unavailable"
             )
+        parent = self._text_game_parent_by_subgame().get(request.get("corner"))
+        if parent is not None and request.get("game") in (None, request["corner"]):
+            request = dict(request)
+            request["game"] = request["corner"]
+            request["corner"] = parent.id
+        self._validate_request_game_owner(request)
         uuid.UUID(request["request_id"])
         timestamp(request["selected_at"])
         if request.get("trigger_at") is not None:
@@ -721,7 +842,8 @@ class CornerRotationManager:
             # A retry of the exact scheduled reservation is read-only and
             # idempotent even after its trigger becomes due. Check this before
             # rejecting newly-created schedules in the past (#1759 review).
-            all_choices = [c.id for c in self.catalog if c.game == game]
+            all_choice_rows = [c for c in self.catalog if _corner_has_game(c, game)]
+            all_choices = [c.id for c in all_choice_rows]
             if requested_trigger is not None and len(all_choices) == 1:
                 chosen_existing = all_choices[0]
                 existing = self._read_manual_queue() or state.get("queued_manual")
@@ -733,7 +855,10 @@ class CornerRotationManager:
                     existing_trigger = existing.get("trigger_at")
                     if existing_trigger is not None:
                         existing_trigger = timestamp(existing_trigger)
+                    existing_row = next((c for c in all_choice_rows if c.id == chosen_existing), None)
+                    expected_game = (game if existing_row is not None and game != existing_row.game else None)
                     if (existing.get("corner") == chosen_existing
+                            and existing.get("game") == expected_game
                             and existing_trigger == requested_trigger):
                         return {
                             "status": "scheduled",
@@ -755,12 +880,21 @@ class CornerRotationManager:
             if now < state["last_seen_at"]:
                 raise RotationError("clock regressed", reason_code="clock_regressed")
             eligible, _ = self._eligible(include_manual_only=True)
-            choices = [c.id for c in self.catalog if c.game == game and c.id in eligible]
+            choice_rows = [c for c in self.catalog if _corner_has_game(c, game) and c.id in eligible]
+            choices = [c.id for c in choice_rows]
             if len(choices) != 1:
                 raise RotationError(
                     "no unique eligible manual corner", reason_code="hanjuku_not_eligible"
                 )
             chosen = choices[0]
+            chosen_row = next(c for c in choice_rows if c.id == chosen)
+            requested_subgame = game if game != chosen_row.game else None
+            if (requested_subgame is not None
+                    and not self._pinned_manual_subgame_eligible(
+                        {"corner": chosen, "game": requested_subgame})):
+                raise RotationError(
+                    "no unique eligible manual corner", reason_code="hanjuku_not_eligible"
+                )
             queued = self._read_manual_queue() or state.get("queued_manual")
             pending = state.get("manual_pending") or state.get("pending") or {}
             if (queued is None and requested_trigger is None
@@ -771,7 +905,8 @@ class CornerRotationManager:
                 existing_trigger = queued.get("trigger_at")
                 if existing_trigger is not None:
                     existing_trigger = timestamp(existing_trigger)
-                if (queued["corner"] != chosen or existing_trigger != requested_trigger
+                if (queued["corner"] != chosen or queued.get("game") != requested_subgame
+                        or existing_trigger != requested_trigger
                         or bool(queued.get("resume_latest")) != resume_latest
                         or bool(queued.get("new_game")) != new_game):
                     raise RotationError(
@@ -780,6 +915,8 @@ class CornerRotationManager:
                     )
             else:
                 queued = dict(corner=chosen, selected_at=now, request_id=str(uuid.uuid4()))
+                if requested_subgame is not None:
+                    queued["game"] = requested_subgame
                 if new_game:
                     # Preserve the intent until dispatch, after the current
                     # program slot ends. Never alter its checkpoint request.
@@ -843,6 +980,22 @@ class CornerRotationManager:
             self.save(state)
             return {'status': 'cleared', 'corner': game}
 
+    @staticmethod
+    def _manual_request_matches_game(row, request, game):
+        """Whether one queued request is the caller's corner/game reservation.
+
+        A concrete text subgame pin must match exactly. The parent name may
+        cancel either an unpinned parent reservation or one of its owned
+        subgame pins; both are the same catalog corner and otherwise could not
+        be cancelled from the parent control.
+        """
+        if not isinstance(request, dict):
+            return False
+        actual = request.get("game")
+        if game != row.game:
+            return actual == game
+        return actual is None or (row.adapter == "text_game" and actual in row.games)
+
     def cancel_scheduled_manual(self, game):
         """Cancel only a still-in-inbox scheduled request.
 
@@ -857,17 +1010,19 @@ class CornerRotationManager:
         with self._manual_queue_lock():
             now = timestamp(self.clock())
             state = self.load(now)
-            choices = [c.id for c in self.catalog if c.game == game]
-            if len(choices) != 1:
+            rows = [c for c in self.catalog if _corner_has_game(c, game)]
+            if len(rows) != 1:
                 raise RotationError(
                     "scheduled manual corner is unavailable",
                     reason_code="scheduled_request_missing",
                 )
-            chosen = choices[0]
+            row = rows[0]
+            chosen = row.id
             request = self._read_manual_queue()
             if request is None:
                 imported = state.get("queued_manual")
                 if (isinstance(imported, dict) and imported.get("corner") == chosen
+                        and self._manual_request_matches_game(row, imported, game)
                         and imported.get("trigger_at") is not None):
                     raise RotationError(
                         "scheduled manual request was already imported",
@@ -877,7 +1032,8 @@ class CornerRotationManager:
                     "scheduled manual request is not queued",
                     reason_code="scheduled_request_missing",
                 )
-            if request.get("corner") != chosen or request.get("trigger_at") is None:
+            if (request.get("corner") != chosen or request.get("trigger_at") is None
+                    or not self._manual_request_matches_game(row, request, game)):
                 raise RotationError(
                     "scheduled manual request does not match",
                     reason_code="scheduled_request_missing",
@@ -886,6 +1042,16 @@ class CornerRotationManager:
             return {"status": "cancelled", "corner": chosen,
                     "trigger_at": timestamp(request["trigger_at"])}
 
+
+    def _pinned_manual_subgame_eligible(self, request):
+        """A concrete text-game pin must itself be playable, not just its parent."""
+
+        if not isinstance(request, dict) or request.get("game") is None:
+            return True
+        adapter = self.adapters.get(request.get("corner"))
+        checker = getattr(adapter, "subgame_eligible", None)
+        return checker(request["game"]) if callable(checker) else True
+
     @staticmethod
     def _queued_manual_fingerprint(request):
         return hashlib.sha256(json.dumps(
@@ -893,13 +1059,14 @@ class CornerRotationManager:
 
     def _queued_manual_reservation(self, state, game):
         """Validated queued manual reservation, or raise RotationError."""
-        choices = [c.id for c in self.catalog if c.game == game]
-        if len(choices) != 1:
+        rows = [c for c in self.catalog if _corner_has_game(c, game)]
+        if len(rows) != 1:
             raise RotationError(
                 "queued manual corner is unavailable",
                 reason_code="queued_request_missing",
             )
-        chosen = choices[0]
+        row = rows[0]
+        chosen = row.id
         inbox = self._read_manual_queue()
         queued = state.get("queued_manual")
         if inbox is not None and queued is not None and inbox != queued:
@@ -908,7 +1075,8 @@ class CornerRotationManager:
                 reason_code="manual_queue_conflict",
             )
         request = queued if isinstance(queued, dict) else inbox
-        if not isinstance(request, dict) or request.get("corner") != chosen:
+        if (not isinstance(request, dict) or request.get("corner") != chosen
+                or not self._manual_request_matches_game(row, request, game)):
             raise RotationError(
                 "queued manual request is not queued",
                 reason_code="queued_request_missing",
@@ -1873,6 +2041,13 @@ class CornerRotationManager:
         game = getattr(corner, "game", None)
         return game if isinstance(game, str) and game else None
 
+    def _corner_owned_games(self, adapter):
+        corner = getattr(adapter, "corner", None)
+        if getattr(corner, "adapter", None) == "text_game":
+            return set(getattr(corner, "games", ()) or ())
+        game = self._corner_game(adapter)
+        return {game} if game is not None else set()
+
     def _finished_owner(self, adapter, request_id):
         """Prove the corner that still holds the plane has already ended (#2187).
 
@@ -1903,9 +2078,9 @@ class CornerRotationManager:
     def _leftover_corner_game(self, adapter, reservation):
         """True when the plane is held by this corner's own, already ended run."""
 
-        game = self._corner_game(adapter)
+        games = self._corner_owned_games(adapter)
         request_id = (reservation or {}).get("request_id")
-        if game is None or not isinstance(request_id, str) or not request_id:
+        if not games or not isinstance(request_id, str) or not request_id:
             return False
         manager = getattr(adapter, "manager", None)
         store = getattr(manager, "store", None)
@@ -1919,7 +2094,7 @@ class CornerRotationManager:
         if missing or not isinstance(canonical, dict):
             return False
         active = canonical.get("active")
-        if not isinstance(active, dict) or active.get("game") != game:
+        if not isinstance(active, dict) or active.get("game") not in games:
             return False
         return self._finished_owner(adapter, request_id)
 
@@ -1969,8 +2144,8 @@ class CornerRotationManager:
             return False
         if type(active.get("generation")) is not int or active["generation"] < 1:
             return False
-        game = self._corner_game(adapter)
-        if game is not None and active["game"] == game:
+        games = self._corner_owned_games(adapter)
+        if active["game"] in games:
             # The plane still owns this corner's game. That is reusable only
             # when the corner that owns it has already ended: a finished
             # runtime is a leftover game-switch can quiesce and switch away
@@ -2670,7 +2845,8 @@ class CornerRotationManager:
                 if pending is None and queued is not None and queued_due:
                     if queued["corner"] not in self.adapters:
                         raise RotationError("queued manual corner removed", kind="catalog-mismatch")
-                    if queued["corner"] not in manual_eligible:
+                    if (queued["corner"] not in manual_eligible
+                            or not self._pinned_manual_subgame_eligible(queued)):
                         return self._wait(state, "queued-manual-disabled-or-paused")
                     pending = dict(queued, phase="selected", source="manual")
                     state["pending"] = pending
@@ -3196,6 +3372,7 @@ def run_manual(g, manager, games):
     the latch/pending gates, the common lock and the program slot still apply.
     """
     from types import SimpleNamespace
+    from dataclasses import replace
     from .retro_corner import CornerResult, RetroCornerManager
     rotation = CornerRotationManager(g)
     requested_capture_profile = getattr(manager, "capture_profile", None)
@@ -3224,12 +3401,30 @@ def run_manual(g, manager, games):
             interval_seconds=interval_seconds,
         )
         path = getattr(manager, "state_path", None) or manager.path
+        def matching_pairs(corner):
+            if corner.adapter == "text_game":
+                return [(corner, game) for game in corner.games if game in games]
+            if corner.game in games:
+                return [(corner, corner.game)]
+            return []
+
         request = state.get("manual_pending")
         if request is not None:
-            choices = [c for c in rotation.catalog if c.id == request.get("corner") and c.game in games]
-            if not choices or request.get("state_file") != path.name:
+            pairs = [pair for c in rotation.catalog if c.id == request.get("corner")
+                     for pair in matching_pairs(c)]
+            if not pairs or request.get("state_file") != path.name:
                 raise RotationError("manual pending owner mismatch")
-            chosen = choices[0]
+            chosen = pairs[0][0]
+            pinned = request.get("game")
+            pair_games = {game for _, game in pairs}
+            if pinned is not None:
+                if pinned not in pair_games:
+                    raise RotationError("manual pending owner mismatch")
+                selected_game = pinned
+            elif len(pair_games) == 1:
+                selected_game = next(iter(pair_games))
+            else:
+                raise RotationError("manual pending owner mismatch")
             stored_profile = request.get("capture_profile")
             if stored_profile not in {None, "rejected_png_v1"}:
                 raise RotationError("manual pending capture profile is unsupported")
@@ -3246,15 +3441,22 @@ def run_manual(g, manager, games):
         else:
             if rotation._observe(state, now):
                 raise RotationError("pending corner must finish or recover before manual start")
-            choices = [
-                c for c in rotation.catalog
-                if c.game in games and c.id in eligible
-                and not rotation._state_path_blocked(c.id)
+            pairs = [
+                pair for c in rotation.catalog
+                if c.id in eligible and not rotation._state_path_blocked(c.id)
+                for pair in matching_pairs(c)
             ]
-            if not choices:
+            if not pairs:
                 raise RotationError("no eligible manual corner")
-            chosen = min(choices, key=lambda c: hashlib.sha256(f'{state["seed"]}:{state["slot"]}:{c.id}'.encode()).digest())
+            chosen, selected_game = min(
+                pairs,
+                key=lambda pair: hashlib.sha256(
+                    f'{state["seed"]}:{state["slot"]}:{pair[0].id}:{pair[1]}'.encode()
+                ).digest(),
+            )
             request = dict(corner=chosen.id, selected_at=now, request_id=str(uuid.uuid4()), state_file=path.name)
+            if selected_game != chosen.game:
+                request["game"] = selected_game
             if requested_capture_profile:
                 request["capture_profile"] = requested_capture_profile
                 request["capture_profile_expires_at"] = now + MANUAL_CAPTURE_PROFILE_TTL
@@ -3266,8 +3468,7 @@ def run_manual(g, manager, games):
                                     if rotation.schedule_mode == "interval" else now)
         # Limit multi-game retro manual starts to the same reserved selection.
         if hasattr(manager, "config"):
-            from dataclasses import replace
-            overrides = {"games": [chosen.game]}
+            overrides = {"games": [selected_game]}
             for key in ("daily_each_game", "randomize_start"):
                 if hasattr(manager.config, key):
                     overrides[key] = False
@@ -3285,11 +3486,49 @@ def run_manual(g, manager, games):
                 return manager.run_rotation(request["request_id"], origin="manual")
             return manager.run_rotation(request["request_id"])
 
+        selected_environment = getattr(selected_adapter, "runtime_environment", None)
+
+        def runtime_environment(request):
+            """Apply the selected adapter's execution scope to the manual manager.
+
+            Automatic rotation executes the adapter's own manager, so mutating
+            that manager inside ``runtime_environment`` is enough. A manual
+            runner is a separate manager instance even when it shares the same
+            target/env contract; mirror the bounded target while the adapter
+            scope is active, then restore the runner's durable config object.
+            """
+            if not callable(selected_environment):
+                return nullcontext()
+
+            @contextmanager
+            def scoped():
+                with selected_environment(request):
+                    if not isinstance(manager, RetroCornerManager):
+                        yield
+                        return
+                    raw_target = os.environ.get("DOCICH_TARGET_MATCHES")
+                    try:
+                        target = int(raw_target) if raw_target is not None else None
+                    except ValueError:
+                        target = None
+                    if target is None or not 1 <= target <= 100:
+                        yield
+                        return
+                    previous_config = manager.config
+                    if previous_config.target_matches != target:
+                        manager.config = replace(manager.config, target_matches=target)
+                    try:
+                        yield
+                    finally:
+                        manager.config = previous_config
+
+            return scoped()
+
         adapter = SimpleNamespace(
             manager=manager,
             state_path=path,
             run=run_reserved_manual,
-            runtime_environment=getattr(selected_adapter, "runtime_environment", None),
+            runtime_environment=runtime_environment,
         )
         try:
             with rotation._slot_heartbeat(request):
@@ -3312,7 +3551,7 @@ def run_manual(g, manager, games):
                              last_result={"corner": chosen.id, "request_id": request["request_id"],
                                           "status": "expired", "at": expired_at})
                 rotation.save(state)
-                return CornerResult("expired", game=chosen.game)
+                return CornerResult("expired", game=selected_game)
             state.update(status="waiting", reason="manual-execution-pending")
             if status == "completed":
                 finished = timestamp(rotation.clock())
@@ -3342,7 +3581,7 @@ def run_manual(g, manager, games):
                              error_kind=error_kind)
             rotation.save(state)
             if isinstance(result, str) and hasattr(manager, "state_path"):
-                return CornerResult(result, game=chosen.game)
+                return CornerResult(result, game=selected_game)
             return result
         except Exception as exc:
             error = exc

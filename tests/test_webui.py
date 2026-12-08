@@ -1820,6 +1820,19 @@ class TestHttpHandlers(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def _write_text_game_catalog_config(self):
+        path = Path(self.g.config_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            '[corner_rotation]\n'
+            'enabled = true\n'
+            'schedule_mode = "queue"\n'
+            'corners = [{id = "text-game", adapter = "text_game", game = "text-game", '
+            'games = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"], '
+            'target_matches_by_game = { nsnake = 1 }}]\n',
+            encoding="utf-8",
+        )
+
     def _write_weather_catalog_config(self, *, enabled=True, paused=False, rotation=True):
         path = Path(self.g.config_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -2820,6 +2833,97 @@ class TestHttpHandlers(unittest.TestCase):
         self.assertEqual(row["manual_mode"], "queue")
         # private request id は投影に出さない
         self.assertNotIn(inbox["request_id"], json.dumps(view))
+
+    def test_post_corners_start_queues_text_game_parent_and_projects_subgames(self):
+        self._write_text_game_catalog_config()
+        self._write_rotation_state(status="ready", pending=None)
+        playable = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"]
+        with mock.patch("docich.retro_corner.RetroCornerManager._playable_games",
+                        return_value=playable), \
+                mock.patch("docich.webui.subprocess.Popen") as popen:
+            status, data = self._request(
+                "POST", "/api/corners",
+                {"action": "start", "corner": "text-game", "confirm": True},
+            )
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["status"], "queued")
+        self.assertEqual(data["corner"], {
+            "id": "text-game", "adapter": "text_game", "game": "text-game",
+            "target": "rotation",
+        })
+        popen.assert_not_called()
+        inbox = json.loads((Path(self.g.state_dir) / "corner_manual_queue.json").read_text())
+        self.assertEqual(inbox["corner"], "text-game")
+        self.assertNotIn("game", inbox)
+
+        status, view = self._request("GET", "/api/corners")
+        self.assertEqual(status, 200, view)
+        row = view["catalog"][0]
+        self.assertEqual(row["manual_mode"], "queue")
+        self.assertEqual(row["state_file"], "retro_corner")
+        self.assertEqual(row["games"], playable)
+        self.assertEqual(view["rotation"]["queued_manual"]["corner"], "text-game")
+
+    def test_text_game_state_present_matches_only_catalog_subgames(self):
+        self._write_text_game_catalog_config()
+        run = self.repo_root / "run"
+        run.mkdir(parents=True, exist_ok=True)
+        from docich.webui import _corner_catalog_row, _corner_state_present
+        row = _corner_catalog_row(self.g, "text-game")
+        (run / "retro_corner.json").write_text(json.dumps({
+            "status": "active", "game": "nsnake",
+        }), encoding="utf-8")
+        self.assertIsNotNone(_corner_state_present(self.g, "retro_corner", row))
+        (run / "retro_corner.json").write_text(json.dumps({
+            "status": "active", "game": "hanjuku-hero",
+        }), encoding="utf-8")
+        self.assertIsNone(_corner_state_present(self.g, "retro_corner", row))
+
+    def test_post_corners_stop_text_game_prefers_concrete_manual_runner(self):
+        self._write_text_game_catalog_config()
+        run = self.repo_root / "run"
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "retro_corner_manual.json").write_text(json.dumps({
+            "status": "active", "game": "nsnake",
+        }), encoding="utf-8")
+        (run / "retro_corner.json").write_text(json.dumps({
+            "status": "active", "game": "bastet",
+        }), encoding="utf-8")
+        with mock.patch("docich.webui.subprocess.Popen") as popen:
+            popen.return_value.pid = 4248
+            status, data = self._request(
+                "POST", "/api/corners",
+                {"action": "stop", "corner": "text-game", "confirm": True},
+            )
+        self.assertEqual(status, 200, data)
+        argv = popen.call_args.args[0]
+        self.assertTrue(argv[0].endswith("bin/docich-retro-corner-manual"), argv)
+        self.assertEqual(argv[argv.index("--game") + 1], "nsnake")
+        self.assertEqual(data["corner"]["target"], "manual")
+        self.assertEqual(data["corner"]["game"], "nsnake")
+
+    def test_post_corners_stop_text_game_routes_base_rotation_to_base_cli(self):
+        self._write_text_game_catalog_config()
+        run = self.repo_root / "run"
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "retro_corner_manual.json").write_text(json.dumps({
+            "status": "completed", "game": "nsnake",
+        }), encoding="utf-8")
+        (run / "retro_corner.json").write_text(json.dumps({
+            "status": "restoring", "game": "bastet",
+        }), encoding="utf-8")
+        with mock.patch("docich.webui.subprocess.Popen") as popen:
+            popen.return_value.pid = 4249
+            status, data = self._request(
+                "POST", "/api/corners",
+                {"action": "stop", "corner": "text-game", "confirm": True},
+            )
+        self.assertEqual(status, 200, data)
+        argv = popen.call_args.args[0]
+        self.assertTrue(argv[0].endswith("bin/docich"), argv)
+        self.assertIn("retro-corner", argv)
+        self.assertEqual(argv[-1], "stop")
+        self.assertEqual(data["corner"]["target"], "base")
 
     def test_post_corners_new_game_requires_confirmation_and_preserves_other_modes(self):
         self._write_hanjuku_catalog_config()

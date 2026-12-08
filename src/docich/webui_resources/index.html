@@ -191,7 +191,7 @@ input:checked+.slider:before{transform:translateX(20px)}
 <div class="actions"><button class="btn primary" id="sc-save">設定を保存</button></div>
 </details></div>
 <div class="card"><h2>コーナーローテーション</h2>
-<p class="desc">配信の「コーナー」（レトロゲーム・NetHack・PAPER・メリケン・天気）は、ローテーションが自動で1つずつ起動します。一度実行したコーナーは cooldown（既定24時間）が明けるまで自動では選ばれません。この画面は10秒ごとに自動更新されます。</p>
+<p class="desc">配信の「コーナー」（テキストベースゲーム・NetHack・PAPER・メリケン・天気）は、ローテーションが自動で1つずつ起動します。一度実行したコーナーは cooldown（既定24時間）が明けるまで自動では選ばれません。この画面は10秒ごとに自動更新されます。</p>
 <div id="corners-source-warn" class="help" style="display:none;color:var(--warn)"></div>
 <div id="corners-summary" class="kv">読込中…</div>
 <div id="corners-advice" class="help" style="margin-top:8px"></div>
@@ -2673,18 +2673,26 @@ function relTime(ts){
   const t=a<90?`${a}秒`:a<5400?`${Math.round(a/60)}分`:`${(a/3600).toFixed(1)}時間`;
   return sec>=0?`あと${t}`:`${t}前`;
 }
+function cornerDisplayGame(c){
+  return c.adapter==="text_game"?"テキストベースゲーム":c.game;
+}
+function ownsStateGame(c,game){
+  if(c.adapter==="text_game") return Array.isArray(c.games)&&c.games.includes(game);
+  if(c.adapter==="game") return game===c.game;
+  return true;
+}
 function manualStateOf(d,c){
   if(!c||!c.state_file||!d.corners) return null;
   const m=d.corners[c.state_file+"_manual"];
   if(!m||!m.present) return null;
-  if(c.adapter==="game" && m.game && m.game!==c.game) return null;
+  if(!ownsStateGame(c,m.game)) return null;
   return m;
 }
 function baseStateOf(d,c){
   if(!c||!c.state_file||!d.corners) return null;
   const b=d.corners[c.state_file];
   if(!b||!b.present) return null;
-  if(c.adapter==="game" && b.game && b.game!==c.game) return null;
+  if(!ownsStateGame(c,b.game)) return null;
   return b;
 }
 // 表示用: 稼働中の busy を優先。手動 started が terminal でも base が
@@ -2831,7 +2839,7 @@ function renderCorners(d){
     const keep=sel.value;
     const manual=catalog.filter(c=>c.manual);
     sel.innerHTML=manual.length
-      ? manual.map(c=>`<option value="${esc(c.id)}">${esc(c.id)}（${esc(c.game)}）${c.manual_only?" [手動専用]":""}${c.enabled?"":" [無効]"}</option>`).join("")
+      ? manual.map(c=>`<option value="${esc(c.id)}">${esc(c.id)}（${esc(cornerDisplayGame(c))}）${c.manual_only?" [手動専用]":""}${c.enabled?"":" [無効]"}</option>`).join("")
       : '<option value="">（手動実行できるコーナーがありません）</option>';
     if(keep && manual.some(c=>c.id===keep)) sel.value=keep;
     sel.onchange=updateCornerButtons;
@@ -2931,7 +2939,7 @@ async function cornerAction(payload, confirmText){
       else if(r.action==="resume-latest" && r.corner&&r.corner.game==="hanjuku-hero" && r.corner.target==="rotation")
         t="半熟英雄のセーブからの再開を予約しました。現在のコーナー終了後、次の tick で開始します。状態欄で進行をご確認ください。";
       else if(r.corner&&r.corner.target==="rotation") {
-        const name=r.corner.adapter==="tsuitate"?"衝立将棋":(r.corner.game==="hanjuku-hero"?"半熟英雄":"天気");
+        const name=r.corner.adapter==="text_game"?"テキストベースゲーム":(r.corner.adapter==="tsuitate"?"衝立将棋":(r.corner.game==="hanjuku-hero"?"半熟英雄":"天気"));
         t=r.action==="start"
           ? (r.corner.game==="hanjuku-hero"
               ? "半熟英雄の開始を予約しました。現在のコーナー終了後、次の tick で開始し、ゲームオーバーまで（ゲーム画面が300秒変わらない場合はその時点まで）動きます。"

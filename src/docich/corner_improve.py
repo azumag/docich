@@ -657,7 +657,7 @@ def build_prompt(*, game: str, stats: dict, current: dict, previous: dict) -> st
             "2 以上 100 以下の範囲だけが有効です。2 未満や 100 超の候補は"
             "評価前に不正値として棄却されます。\n"
         )
-    return f"""あなたはレトロゲームコーナーの戦略改善担当です。
+    return f"""あなたはテキストベースゲームコーナーの戦略改善担当です。
 対象ゲーム: {game}
 今回コーナーの実戦成績: {stats['n']}試合、平均{stats['mean']:.1f}点、最高{stats['best']}点
 今回の改善データ: {basis}

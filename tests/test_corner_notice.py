@@ -390,3 +390,11 @@ def test_notice_uses_the_real_prediction_round_remaining(tmp_path, monkeypatch):
     assert record["remaining_games"] == 43
     assert executor.calls == []
     assert spoken == []
+
+
+def test_text_game_uses_the_public_text_based_game_label():
+    assert corner_notice.corner_label("text-game") == "テキストベースゲーム"
+    assert corner_notice.speech_text({
+        "corner": "text-game", "label": corner_notice.corner_label("text-game"),
+        "due_at": 1_000_000.0, "when": "23:06",
+    }, now=999_999.0) == "次のコーナーはテキストベースゲーム、22時46分からの予定です。"

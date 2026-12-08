@@ -251,7 +251,7 @@ class TestFireAndReturn(LotteryBase):
     def test_announcement_says_this_time_not_today(self):
         mgr, _ = self.make(FakeRng(0.1))
         mgr.tick()
-        self.assertTrue(self.texts[0].startswith("レトロゲームコーナーです。今回は"), self.texts)
+        self.assertTrue(self.texts[0].startswith("テキストベースゲームコーナーです。今回は"), self.texts)
 
     def test_nothing_is_played_while_a_corner_is_already_active(self):
         rng = FakeRng(0.1)

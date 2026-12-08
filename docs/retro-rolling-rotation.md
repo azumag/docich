@@ -9,7 +9,7 @@
 
 `corner_rotation.enabled=false` の旧profileでは、`[retro_corner]` の
 `mode = "rotation"` が登録ゲームを無作為な順番で回す。現行productionの共通catalogでは
-レトロゲーム・PAPER・メリケンを同列に扱うため、選択規則は
+テキストベースゲーム・PAPER・メリケンを同列に扱うため、選択規則は
 [全corner共通rotation](corner-rotation.md)を参照する。
 旧profileの毎分timer tickは状態だけを確認し、次回予定時刻に達したときだけ1ゲームを発火する。
 
