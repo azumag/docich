@@ -34,6 +34,12 @@ def test_spent_or_dropped_cards_are_not_chosen():
     assert kit._auto_carry_safe_cards(mem2, {'step': 's1'}) == []
 
 
+def test_bug_storm_is_never_auto_carried_even_when_it_is_the_only_safe_stock():
+    mem = _mem({'バグストーム': 3})
+    assert kit._auto_carry_safe_cards(mem, {'step': 's1'}) == []
+    assert not mem['_records']
+
+
 def test_no_stock_means_no_auto_carry():
     assert kit._auto_carry_safe_cards(_mem({}), {'step': 's1'}) == []
     assert kit._auto_carry_safe_cards({'chapter': 3}, {'step': 's1'}) == []

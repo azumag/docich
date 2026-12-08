@@ -76,7 +76,8 @@ def _deploy_cards(order, mem):
             and (_plan_region(mem).get('orders') or {}).get(order['step']) not in ('launched', 'launched_unconfirmed')):
         # Launched orders keep the measured kit for battle evidence; pending
         # orders must not plan a boss-only card into an ordinary sortie.
-        cards = [card for card in cards if card not in reference.BOSS_ONLY_CARDS]
+        cards = [card for card in cards if card not in reference.BOSS_ONLY_CARDS
+                 and card not in reference.BOSS_SACRIFICE_CARDS]
     # One planned copy leaves the kit per drop entry. g454 12:22: a planned
     # イッテツーン x2 had one copy already picked and the second recorded as
     # dropped; removing every copy of the card shrank the plan below what the
@@ -146,7 +147,8 @@ def _auto_carry_safe_cards(mem, order, limit=None):
     for name in sorted(stock):
         if len(chosen) >= limit:
             break
-        if not isinstance(name, str) or name in spent or name in dropped:
+        if (not isinstance(name, str) or name in spent or name in dropped
+                or name in reference.BOSS_SACRIFICE_CARDS):
             continue
         try:
             count = int(stock.get(name) or 0)
