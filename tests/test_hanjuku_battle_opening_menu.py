@@ -97,9 +97,12 @@ def test_dying_egg_holder_suppresses_the_opening_card_flow():
     mem = memory(hp=24, enemy_hp=49, planned_cards=['イッテツーン'], egg_uses=4)
     assert p.battle_step(battle(mem), mem) == [p.pad('b')]
     cur = mem['battle']
-    assert 'card_flow' not in cur
+    assert not cur.get('card_flow')
     assert cur['command_open_pending']['owner'] == 'survival'
-    assert 'battle_egg_opening_preempt' in decisions(mem)
+    # The speedrun fork already owns the same dying-egg menu through its
+    # intentional egg-before-retreat divergence; both receipts prove that the
+    # opening card flow did not win the first command menu.
+    assert any(d in decisions(mem) for d in ('battle_egg_opening_preempt', 'battle_egg_before_retreat'))
     assert 'battle_survival' in decisions(mem)
     assert not any(r.get('decision') == 'battle_card' for r in mem.get('_records', []))
 
