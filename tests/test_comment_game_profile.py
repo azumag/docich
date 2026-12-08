@@ -377,16 +377,33 @@ def test_launcher_is_executable():
     assert os.access(LAUNCHER, os.X_OK)
 
 
-def test_hanjuku_rules_slot_does_not_invent_rules_or_reuse_the_soviet_ones():
+def test_hanjuku_rules_slot_has_confirmed_basic_rules_without_soviet_rules():
     profile = game_profile.build("hanjuku-hero")
     en, ja = profile["game_rules"], profile["game_rules_ja"]
-    assert "no rules memo" in en and "Never explain it with the Soviet game's rules" in en
-    assert "基本ルールのメモはありません" in ja and "ソ連ゲームの国・併合・得点のルールで説明しない" in ja
+    for needle in ("realtime simulation RPG", "monthly command phases", "12 chapters",
+                   "capture enemy castles", "defeat each chapter's boss", "eggs to summon egg monsters",
+                   "trump cards", "reinforcements, purchases, and castle construction",
+                   "Never explain it with the Soviet game's rules", "say you do not have that information"):
+        assert needle in en
+    for needle in ("リアルタイム＋月次コマンド制シミュレーションRPG", "全12話構成",
+                   "敵城を制圧", "各話のボス撃破", "エッグモンスター召喚", "切り札",
+                   "補充・購入・築城", "ソ連ゲームの国・併合・得点のルールで説明しない",
+                   "推測せず、分からないと伝える"):
+        assert needle in ja
+    assert "no rules memo" not in en and "基本ルールのメモはありません" not in ja
     for text in (en, ja):
         assert len(text) <= 1500  # the shell keeps at most 1500 characters per field
         assert not any(ch in text for ch in "$`\\<>\x7f")
         assert "16" not in text and "アルメニア" not in text and "Armenia" not in text
     assert all(line.startswith("\t") for line in ja.split("\n"))  # same indentation as the template block
+
+
+def test_speedrun_rules_slot_keeps_the_existing_fail_closed_contract():
+    profile = game_profile.build(game_profile.SPEEDRUN)
+    en, ja = profile["game_rules"], profile["game_rules_ja"]
+    assert "PB is the fastest finished run" in en
+    assert "instead of guessing" in en
+    assert "区間ベスト" in ja and "メモにないことは推測で答えず" in ja
 
 
 def test_default_rules_slots_are_the_template_blocks_the_slots_replaced():
