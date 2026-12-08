@@ -84,13 +84,14 @@ def test_a_readable_empty_departure_does_not_book_the_census():
 
 def test_held_safe_cards_fill_up_to_three_carry_slots():
     mem = {'chapter': 3, 'tick': 100, '_records': [],
-           'card_stock': {'クースカン': 5, 'ノリウツール': 2, 'バグストーム': 1,
-                          'デッドガン': 4, 'ブラッキー': 9}}
+           'card_stock': {'クースカン': 5, 'ノリウツール': 2, 'エンジェリン': 1,
+                          'バグストーム': 1, 'デッドガン': 4, 'ブラッキー': 9}}
     got = kit._deploy_cards(_empty_plan_order(), mem)
-    # sorted(stock) order filtered to egg_drop == 0, capped at CARRY_SLOTS.
-    assert got == ['クースカン', 'デッドガン', 'ノリウツール']
+    # sorted(stock) order filtered to usable egg_drop == 0 cards, capped at CARRY_SLOTS.
+    assert got == ['エンジェリン', 'クースカン', 'ノリウツール']
     assert len(got) == CARRY_SLOTS
     assert 'ブラッキー' not in got            # egg_drop 3: never auto-carried
+    assert 'デッドガン' not in got and 'バグストーム' not in got  # unusable in normal battles
     assert any(r.get('decision') == 'cards_autocarried' for r in mem['_records'])
 
 
