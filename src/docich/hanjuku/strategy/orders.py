@@ -3153,6 +3153,17 @@ def _follow_general(mem, order, garrison, owned):
             if override_src and general not in (_known_roster(mem, garrison, override_src) or ()):
                 overrides.pop(order['step'], None)
             return
+        chapter = mem.get('chapter') or 0
+        road = chart.corridor(chapter) or ()
+        if road and base_source == road[-1] and chart.corridor_next(chapter, owned) is None:
+            # Owner 2026-11-15: with the whole road taken only the last
+            # corridor castle reaches the moving boss (cliffs stop every other
+            # source), so a companion elsewhere can never carry this order.
+            # g1546 ch9 19-3: the unread-イデ！ boss probe was re-pointed to
+            # オオキク and イデ！ was never opened.
+            overrides = _plan_region(mem).get('source_override') or {}
+            overrides.pop(order['step'], None)
+            return
         if order.get('roster_probe') is True and order.get('source_probe') is True:
             # A read-only roster probe exists to read THIS castle's list; it
             # never sends anyone, so a companion elsewhere is no reason to
