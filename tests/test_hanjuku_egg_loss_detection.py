@@ -522,3 +522,18 @@ def test_t23_hidden_grey_command_rows_measure_unavailable():
     screen = _normal_menu_screen([], hidden_battle_commands=True)
     BM.battle_menu_step(screen, mem)
     assert mem['battle']['egg_menu_unavailable_seen'] is True
+
+
+def test_t24_summon_menu_unavailable_after_a_selection_is_not_reported(runtime_dir):
+    # #6428 の再現形: 卵を一度選んで召喚戦へ入り、後の召喚戦メニューでは
+    # 「たまごをつかう」が使えない表示へ変わった。古い白行を残存卵の証拠に
+    # すると、使えない卵を残して敗北したという偽の high incident になる。
+    mem = memory(egg_white_seen=True, egg_selected=1, egg_battle=True,
+                 egg_summon_seen=True)
+    mem['egg_uses'] = {'キッシュ': 3}
+    mem['egg_action'] = 'use_egg'
+    BM.egg_battle_step(_egg_battle_screen(text='こうげき'), mem)
+    assert mem['battle']['egg_menu_unavailable_seen'] is True
+    assert mem['battle']['egg_white_seen'] is False
+    incidents = run_battle(runtime_dir, mem)
+    assert incidents == []
