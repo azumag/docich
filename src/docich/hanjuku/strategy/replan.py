@@ -1026,7 +1026,7 @@ def _strong_stock_kit(mem, stock):
     return cards if len(cards) >= len(INTERIM_CARDS) else None
 
 
-def _stock_cards(mem, wanted):
+def _stock_cards(mem, wanted, *, general=None):
     '''docich#4685 + #4895: carry cards the country actually holds; the
     interim opener upgrades to spare strong cards when they are abundant.
 
@@ -1046,7 +1046,9 @@ def _stock_cards(mem, wanted):
     wanted = list(INTERIM_CARDS) if generic else list(wanted)
     stock = mem.get('card_stock') or {}
     if not isinstance(stock, dict) or not stock:
-        return wanted         # unread stock is not evidence of an empty one
+        # Unread stock is not evidence of an empty one, but the static
+        # eggless-only carry rule is known without a stock read.
+        return [card for card in wanted if reference.card_carry_allowed(card, general)]
     if generic:
         strong = _strong_stock_kit(mem, stock)
         if strong is not None:
@@ -1055,7 +1057,8 @@ def _stock_cards(mem, wanted):
     # of 1 stalled the list on the second, never-held copy before the drop.
     held = []
     for card in wanted:
-        if type(stock.get(card)) is int and stock[card] > held.count(card):
+        if (type(stock.get(card)) is int and stock[card] > held.count(card)
+                and reference.card_carry_allowed(card, general)):
             held.append(card)
     if held:
         return held
@@ -1072,7 +1075,8 @@ def _stock_cards(mem, wanted):
     ranked = sorted(((n, q) for n, q in stock.items()
                      if type(q) is int and q > int(reserved.get(n) or 0)
                      and isinstance(n, str) and n not in reference.BOSS_ONLY_CARDS
-                     and n not in reference.AUTO_CARRY_EXCLUDED_CARDS),
+                     and n not in reference.AUTO_CARRY_EXCLUDED_CARDS
+                     and reference.card_carry_allowed(n, general)),
                     key=lambda row: -row[1])
     return [n for n, _ in ranked[:2]]
    # same opener as a lost melee's retry
@@ -1084,7 +1088,7 @@ def _boss_stock_cards(mem, wanted=None, *, general=None, reserve=None):
 
     stock = mem.get('card_stock')
     if not isinstance(stock, dict) or not stock:
-        return _stock_cards(mem, wanted)
+        return _stock_cards(mem, wanted, general=general)
     reserved = reserve or {}
     avail = {
         name: count - int(reserved.get(name) or 0)
@@ -1093,25 +1097,27 @@ def _boss_stock_cards(mem, wanted=None, *, general=None, reserve=None):
         and count - int(reserved.get(name) or 0) > 0
     }
     if not avail:
-        return [] if reserved else _stock_cards(mem, wanted)
+        return [] if reserved else _stock_cards(mem, wanted, general=general)
 
-    sacrifice = set(reference.BOSS_SACRIFICE_CARDS)
-    self_harm = sacrifice | {'ファバード'}
+    monster_only = set(reference.MONSTER_ONLY_EGGLESS_CARDS)
+    self_harm = monster_only | {'ファバード'}
     ids = reference.ALL_CARD_IDS
     limit = reference.ENEMY_EGG_CARD_ID_SUM
 
     candidates = []
     seen = set()
     for name in reference.BOSS_DAMAGE_CARDS:
-        if avail.get(name, 0) > 0 and name not in seen:
+        if (avail.get(name, 0) > 0 and name not in seen
+                and reference.card_carry_allowed(name, general)):
             candidates.append(name)
             seen.add(name)
     for name in sorted(avail, key=lambda c: (-reference.boss_damage_card(c), ids.get(c, limit), c)):
-        if name not in seen and name not in sacrifice and reference.boss_damage_card(name) > 0:
+        if (name not in seen and reference.boss_damage_card(name) > 0
+                and reference.card_carry_allowed(name, general)):
             candidates.append(name)
             seen.add(name)
     if not candidates:
-        return [] if reserved else _stock_cards(mem, wanted)
+        return [] if reserved else _stock_cards(mem, wanted, general=general)
 
     best_score = None
     best_combo = ()
@@ -1129,7 +1135,7 @@ def _boss_stock_cards(mem, wanted=None, *, general=None, reserve=None):
                 best_score = score
                 best_combo = combo
     if not best_combo:
-        return [] if reserved else _stock_cards(mem, wanted)
+        return [] if reserved else _stock_cards(mem, wanted, general=general)
     return sorted(
         best_combo,
         key=lambda c: (-reference.boss_damage_card(c), c in self_harm, ids.get(c, limit), c),
@@ -1680,7 +1686,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 cards = _boss_stock_cards(mem, wanted, general=general, reserve=boss_card_reserve)
                 boss_card_reserve.update(cards)
         else:
-            cards = _stock_cards(mem, wanted)
+            cards = _stock_cards(mem, wanted, general=general)
         sorties[purpose].append({
             'general': general, 'target': target, 'cards': cards, 'source': source,
             'after': None, 'purpose': purpose, 'note': note,
@@ -2032,7 +2038,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         wave_busy = busy | planned_busy | committed
         purpose = 'retake' if wave_target in lost else 'attack'
         base = chart_orders.get(wave_target) or card_orders.get(wave_target)
-        cards = _stock_cards(mem, list(base['cards']) if base and base.get('cards') else None)
+        wanted = list(base['cards']) if base and base.get('cards') else None
         extra = 0
         while extra < INTERIM_WAVE_LIMIT:
             more = _wave_pick(mem, wave_target, owned, wave_busy, allow_sole)
@@ -2041,6 +2047,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             source2, general2 = more
             committed.add(general2)
             wave_busy = wave_busy | {general2}
+            cards = _stock_cards(mem, wanted, general=general2)
             wave_orders.append({
                 'general': general2, 'target': wave_target, 'cards': cards,
                 'source': source2, 'after': None, 'purpose': purpose,
@@ -3760,7 +3767,7 @@ def _adopt_plan(mem, doc, rid):
         if (cards and o.get('purpose') != 'move'
                 and not o.get('source_probe') and not o.get('roster_probe')
                 and not chart.is_boss_castle(o['target'])):
-            cards = _stock_cards(mem, cards)
+            cards = _stock_cards(mem, cards, general=o.get('general'))
         orders.append({**o, 'step': chart_adjust.execution_step(rid, o['step']),
                        'local_step': o['step'], 'cards': cards,
                        'after': list(o['after']) if o['after'] else None})

@@ -138,15 +138,11 @@ def test_halving_cards_are_not_added_to_a_monster_boss_sortie():
     assert 'strong_card_kit' not in mem
 
 
-def test_bug_storm_is_not_added_automatically_even_for_a_sacrifice_general():
-    stats = reference.GENERAL_STATS
-    ok = lambda n: reference.sacrifice_general(n)
-    assert ok('キャラウェイ') and ok('バジル')
-    assert all(stats[n][3] == '－' and stats[n][0] <= 50 and stats[n][1] <= 5
-               for n in stats if ok(n))
-    for general in ('キャラウェイ', 'カシュー', 'タピオカ'):
+def test_bug_storm_is_added_only_for_an_eggless_general():
+    for general, expected in (('キャラウェイ', True), ('タピオカ', True),
+                              ('ポセイドン', True), ('カシュー', False)):
         order, mem = _wave_memory(general)
-        assert 'バグストーム' not in p._strong_card_names(mem, order), general
+        assert ('バグストーム' in p._strong_card_names(mem, order)) is expected, general
 
 
 def test_boss_generals_and_ordinary_sorties_keep_the_general_strong_cards():

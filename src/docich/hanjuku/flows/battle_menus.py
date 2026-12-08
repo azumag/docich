@@ -32,6 +32,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _hero_retreat_needed, _hold_melee_egg, _melee_balance,
                                _retreat_cards_to_spend, _retreat_immediate_loss, _retreat_remaining_cards,
                                _healthy_melee_margin_evidence, _melee_continuation_evidence,
+                               _monster_only_eggless_card_allowed,
                                _melee_not_losing_for_okunote, _melee_winning_for_okunote,
                                _stale_army_melee_hold, _summon_low_hp_safe_for_attack,
                                _dying_with_egg, _migrate_card_evidence, _one_hit_lethal, _hp1_resource_hold, _own_egg_empty,
@@ -1365,7 +1366,9 @@ CARD_ROW_WALK_AFTER = 2      # held observations before the deterministic walk
 CARD_MENU_TICK_LIMIT = 8     # same bound as before: the walk finishes by tick 5
 
 def _card_usable_in_battle(mem, cur, card):
-    """Match the battle-use gate so forbidden boss cards are not audit misses."""
+    """Match the battle-use gate so forbidden cards are not audit misses."""
+    if not _monster_only_eggless_card_allowed(mem, cur, card):
+        return False
     return card not in reference.BOSS_ONLY_CARDS or _boss_tactics_allowed(mem, cur)
 
 
@@ -1393,11 +1396,23 @@ def _remaining_carried_cards(mem, cur):
         return remaining
 
     planned = [c for c in (cur.get('planned_cards') or []) if isinstance(c, str)]
-    left = _left_from(planned) if planned else []
-    if not left:
-        kit = _confirmed_carried_kit(mem, cur) or []
-        left = _left_from(kit)
-    return left
+    source = list(planned)
+    kit = _confirmed_carried_kit(mem, cur) or []
+    if kit and planned:
+        # A monster-only card is deliberately absent from the opening plan of
+        # a general battle.  The confirmed kit still proves it was carried, so
+        # once the live target becomes a monster it may join the remaining
+        # cards without resurrecting other unplanned/undropped cards.
+        planned_counts = Counter(source)
+        kit_counts = Counter(kit)
+        for card in kit:
+            if (card in reference.MONSTER_ONLY_EGGLESS_CARDS
+                    and planned_counts[card] < kit_counts[card]):
+                source.append(card)
+                planned_counts[card] += 1
+    elif not planned:
+        source = list(kit)
+    return _left_from(source)
 
 
 def _boss_card_priority_cards(mem, cur):

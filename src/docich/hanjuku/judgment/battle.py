@@ -621,7 +621,12 @@ def _card_damage_context(mem, cur):
                                     or enemy in chart.BOSSES.values() or enemy in reference.BOSS_HP)
                   else 'egg_monster')
     else:
-        target = 'boss_general' if enemy in reference.BOSS_GENERALS else 'general'
+        if enemy in reference.BOSS_GENERALS:
+            target = 'boss_general'
+        elif enemy in chart.BOSSES.values() or reference.is_boss_target(enemy):
+            target = 'boss_monster'
+        else:
+            target = 'general'
     if (cur.get('card_context_unclassified')
             or any(type(cur.get(key)) is int and cur[key] <= 0 for key in ('enemy_hp', 'ally_hp'))
             or (summoned and cur.get('card_summon_observed') is not True)):
@@ -633,6 +638,16 @@ def _card_damage_context(mem, cur):
             'ally_hp': cur.get('ally_hp') if hp_known else None,
             'ally_soldiers': cur.get('ally_soldiers') if fresh else None,
             'enemy_soldiers': cur.get('enemy_soldiers') if fresh else None}
+
+
+def _monster_only_eggless_card_allowed(mem, cur, card):
+    """Static ownership + live target rule for バグストーム-type cards."""
+    if card not in reference.MONSTER_ONLY_EGGLESS_CARDS:
+        return True
+    if not isinstance(cur, dict) or not reference.is_eggless_general(cur.get('ally')):
+        return False
+    target = _card_damage_context(mem, cur).get('target_kind')
+    return target in {'egg_monster', 'boss_monster'}
 
 
 def _card_damage_key(mem, cur):
@@ -919,7 +934,12 @@ def _card_damage_gate(mem, cur, card, *, listed_cards=None):
     # Owner 2026-11-06: バルムンクはボス専用。チャート札にも使用直前の制限を適用。
     measured_boss = bool(boss or cur.get('enemy') in chart.BOSSES.values()
                          or cur.get('entry_evidence') == 'measured_boss_entry')
-    if card in reference.BOSS_ONLY_CARDS and not measured_boss:
+    if card in reference.MONSTER_ONLY_EGGLESS_CARDS:
+        if _monster_only_eggless_card_allowed(mem, cur, card):
+            result.update(allowed=True, role='eggless_monster_target')
+        else:
+            result['role'] = 'eggless_monster_target_required'
+    elif card in reference.BOSS_ONLY_CARDS and not measured_boss:
         result['role'] = 'boss_only_balmung'
     elif (not finished and cur.get('card_context_unclassified') and not summoned
             and not cur.get('card_combatants_changed') and drop and drop.get('drops')):

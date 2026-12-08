@@ -67,7 +67,7 @@ def test_boss_only_balmung_is_skipped_in_cursor_order():
 
 
 def test_unusable_zero_drop_cards_are_skipped_in_cursor_order():
-    for card in ('バグストーム', 'デッドガン', 'ブレイコウ', 'ブラックホール',
+    for card in ('デッドガン', 'ブレイコウ', 'ブラックホール',
                  'シュプレボイス', 'ファバード', 'ビッグウェイブ'):
         mem = _card_memory()
         rows = (card, 'フットバース')
