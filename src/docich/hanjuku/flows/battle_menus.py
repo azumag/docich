@@ -38,7 +38,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _own_egg_needed, _own_egg_positive,
                                _survival_needed, _survival_state, _watch_card_melee, _watch_egg_drop,
                                _wounded_summoner, _summoner_return_risk, _rescue_rearm)
-from ..judgment.events import (BALLOON_FINCH_MAX_HP, _MONSTER_SKILLS, _monster_effectful, _monster_heal,
+from ..judgment.events import (BALLOON_FINCH_MAX_HP, _MONSTER_DISPLAY_ALIASES, _MONSTER_SKILLS, _monster_effectful, _monster_heal,
                                _monster_owner, _monster_damage_second, _monster_damage_first,
                                _monster_chikyu_choice, _monster_lampkin_choice, _lampkin_menu, _lampkin_forced_kind,
                                _monster_attack_policy_default, _monster_menu_attackless)
@@ -1400,15 +1400,34 @@ def _remaining_carried_cards(mem, cur):
     return left
 
 
-def _boss_card_priority_cards(mem, cur):
-    """Usable carried cards that must precede another egg turn in a boss fight.
+def _boss_egg_priority_pending(mem, cur):
+    """True while a boss fight must spend its usable egg before the cards.
 
-    The boss kit is carried for the boss itself.  Once the battle reaches a
-    summon menu, re-spending the egg first can make those cards unreachable;
-    a reveal failure or the bounded open limit closes this priority instead of
-    looping the menu forever.
+    The card stage starts only after the allied egg monster has ended.  A
+    measured zero/unavailable egg never blocks the boss kit, and a white row
+    or a named positive count is enough to keep the egg first.
+    """
+    if not isinstance(cur, dict) or cur.get('ally_egg_lost'):
+        return False
+    if cur.get('ally_egg_summoned'):
+        return True
+    if (cur.get('egg_menu_unavailable_seen') or cur.get('summon_egg_unavailable')
+            or _own_egg_empty(mem, cur)):
+        return False
+    return bool(cur.get('egg_white_seen') or _own_egg_positive(mem, cur))
+
+
+def _boss_card_priority_cards(mem, cur):
+    """Usable carried cards due after the boss fight's egg monster ends.
+
+    Owner 2026-12-08: the egg keeps the general alive first.  The boss kit is
+    opened only once the allied egg monster has ended (or there was no usable
+    egg to begin with); reveal failure and the bounded open limit still close
+    that card stage instead of looping the menu forever.
     """
     if not isinstance(cur, dict) or not _boss_battle(cur) or not _card_usable_here(cur):
+        return []
+    if _boss_egg_priority_pending(mem, cur):
         return []
     if cur.get('summon_card_reveal_failed') or cur.get('summon_card_row_unread'):
         return []
@@ -3287,6 +3306,20 @@ def egg_menu_escape(screen, mem):
     return _emit_moves(row)
 
 
+def _allied_egg_monster_rows(screen, battle):
+    """Living allied rows that are measured egg monsters, not the general."""
+    if not isinstance(battle, dict):
+        return []
+    rows = []
+    for row in getattr(screen, 'egg_rows', ()) or ():
+        if getattr(row, 'side', None) != 'ally' or type(getattr(row, 'hp', None)) is not int or row.hp <= 0:
+            continue
+        name = _MONSTER_DISPLAY_ALIASES.get(row.name, row.name)
+        if name in _MONSTER_SKILLS and row.name != battle.get('ally'):
+            rows.append(row)
+    return rows
+
+
 def egg_battle_step(screen: Screen, mem):
     """Summoned-monster battle: a turn menu that waits for a command.
 
@@ -3384,6 +3417,22 @@ def egg_battle_step(screen: Screen, mem):
             battle['summon_enemy_hp'] = summon['enemy_monster_hp']
         battle['card_summon_observed'] = True
         battle['card_context_unclassified'] = False
+        allied_monster_rows = _allied_egg_monster_rows(screen, battle)
+        if allied_monster_rows:
+            battle['ally_egg_summoned'] = True
+            battle['ally_egg_lost'] = False
+            battle.pop('ally_egg_lost_tick', None)
+        general_visible = any(getattr(row, 'side', None) == 'ally'
+                              and getattr(row, 'name', None) == battle.get('ally')
+                              for row in (getattr(screen, 'egg_rows', ()) or ()))
+        if (battle.get('ally_egg_summoned') and not battle.get('ally_egg_lost')
+                and not allied_monster_rows and general_visible):
+            battle['ally_egg_lost'] = True
+            battle['ally_egg_lost_tick'] = int(mem.get('tick') or 0)
+            _record(mem, 'battle_ally_egg_ended', **_battle_labels(battle),
+                    observed_metric={'ally': battle.get('ally'), 'enemy': battle.get('enemy'),
+                                     'tick': battle['ally_egg_lost_tick']},
+                    reason='味方卵モンスターの召喚後に将軍のコマンドメニューへ戻ったため、卵段階の終了として切り札優先へ進む')
     general_reading = _egg_general_reading(screen, mem, battle)
     if egg_bait.observe_summon(screen, mem, battle):
         returning = _egg_retreat_return(screen, mem, battle)
@@ -3602,7 +3651,7 @@ def egg_battle_step(screen: Screen, mem):
                     observed_metric={'cards_left': list(boss_cards_pending),
                                      'previous_action': action,
                                      'castle': battle.get('castle')},
-                    reason='ボス戦で携行切り札が未使用のため、再度卵を使う前に切り札行を開く')
+                    reason='ボス戦の味方卵段階が終了し携行切り札が未使用のため、切り札行を開く')
         action = 'attack'
     if action == 'attack':
         battle = (mem.get('battle') if isinstance(mem.get('battle'), dict)
@@ -4385,6 +4434,9 @@ def monster_menu_step(screen: Screen, mem):
         # the summon episode. Battles whose first menu is the monster's skill
         # menu never pass egg_battle_step, so latch the episode here.
         cur['egg_summon_seen'] = True
+        cur['ally_egg_summoned'] = True
+        cur['ally_egg_lost'] = False
+        cur.pop('ally_egg_lost_tick', None)
         rescue = cur.get('survival')
         if isinstance(rescue, dict):
             rescue['egg_pending'] = False
@@ -4648,11 +4700,7 @@ def monster_menu_step(screen: Screen, mem):
         key = experience.situation_key('monster_menu', mem)
         # Special monster owner tactics must not be overridden by generic
         # retreat/experience: Balloon Finch survival and Akematsu one-shot swap.
-        boss_card_return = bool(owner == 'ally' and return_index is not None
-                                and isinstance(cur, dict)
-                                and _boss_card_priority_cards(mem, cur))
         action = ('retreat' if total_cap_reached else
-                  'retreat' if boss_card_return else
                   'retreat' if lampkin_return else
                   default if special_cycle else
                   'retreat' if powerless else 'skill1' if damage_first else 'skill2' if damage_second
@@ -4661,13 +4709,13 @@ def monster_menu_step(screen: Screen, mem):
         # living summon can attack, heal or disable the opponent. Returning
         # also exposes its general. Discard saved/learned HP-only retreats;
         # retain the measured two-useless-skills and Lampkin low-HP returns.
-        # A boss-kit return is deliberate: the general menu is the only place
-        # where the carried cards can be opened, and egg_battle_step now puts
-        # those cards before another egg.
-        if action == 'retreat' and not (powerless or lampkin_return or boss_card_return
+        # Do not return a useful allied egg monster merely to open the boss
+        # kit: the egg monster is the survival layer, and the card stage starts
+        # after that monster has ended.
+        if action == 'retreat' and not (powerless or lampkin_return
                                         or total_cap_reached):
             action = default
-        if (not total_cap_reached and not boss_card_return and not special_cycle
+        if (not total_cap_reached and not special_cycle
                 and not damage_first
                 and not damage_second and not chikyu and not lampkin):
             action = _monster_stall_switch(mem, owner, ally, enemy, action, len(skill_lines),
@@ -4704,15 +4752,12 @@ def monster_menu_step(screen: Screen, mem):
         elif action == 'retreat':
             label = 'たまごに もどれ'
             returned = (mem.get('monster_stall') or {}).get('returned')
-            if boss_card_return:
-                why = 'ボス戦で未使用の携行切り札を開くため、一度卵へ戻り切り札を先に使う'
-            else:
-                why = ('両技とも攻撃性能がなく敵のHPも動かないため、無効な攻撃を繰り返さず戻す'
-                       if returned is True else
-                       f'両技で{MONSTER_STALL_RETURN_TURNS}ターン敵のHPを動かせないため、'
-                       'これ以上削られる前に戻す'
-                       if returned == 'bounded' else
-                       '両技に攻撃性能がない召喚獣のため、無効な攻撃を繰り返さず戻す')
+            why = ('両技とも攻撃性能がなく敵のHPも動かないため、無効な攻撃を繰り返さず戻す'
+                   if returned is True else
+                   f'両技で{MONSTER_STALL_RETURN_TURNS}ターン敵のHPを動かせないため、'
+                   'これ以上削られる前に戻す'
+                   if returned == 'bounded' else
+                   '両技に攻撃性能がない召喚獣のため、無効な攻撃を繰り返さず戻す')
         elif balloon_cycle:
             label = second if action == 'skill2' else first
             if balloon['rule'] == 'inflate_cap_shout':
@@ -4830,9 +4875,8 @@ def monster_menu_step(screen: Screen, mem):
                                  'general_return_blocked': protected_return,
                                  'general_return_risk': return_risk,
                                  'monster_attack_policy': policy_evidence,
-                                 'boss_card_return': boss_card_return,
-                                 'boss_cards_pending': (_boss_card_priority_cards(mem, cur)
-                                                        if boss_card_return else []),
+                                 'boss_card_return': False,
+                                 'boss_cards_pending': [],
                                  'experience_key': key},
                 reason=f'召喚獣の技メニューで「{label}」を選択: {why}')
     action = mem.get('monster_menu_choice')

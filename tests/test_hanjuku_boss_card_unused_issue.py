@@ -32,6 +32,20 @@ def test_no_carried_card_is_not_a_miss():
     cur = _battle(planned_cards=[])
     assert battle_flow._boss_card_left_unused({}, cur) is None
 
+
+
+def test_an_unused_card_during_the_boss_egg_stage_is_not_a_miss():
+    cur = _battle(egg_white_seen=True)
+    mem = {'egg_uses': {'カシス': 2}}
+    assert battle_flow._boss_card_left_unused(mem, cur) is None
+
+
+def test_the_boss_card_miss_returns_after_the_allied_egg_ends():
+    cur = _battle(egg_white_seen=True, ally_egg_summoned=True, ally_egg_lost=True)
+    mem = {'egg_uses': {'カシス': 2}}
+    assert battle_flow._boss_card_left_unused(mem, cur) == 'ミックミー'
+
+
 def test_an_unread_boss_name_is_still_a_boss_by_castle():
     cur = _battle(enemy=None)
     assert battle_flow._boss_card_left_unused({}, cur) == 'ミックミー'
