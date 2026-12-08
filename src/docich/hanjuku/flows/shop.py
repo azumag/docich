@@ -373,7 +373,7 @@ def shop_step(screen: Screen, mem):
         return _shop_list_exit(mem, shop, screen)
     listed = {}
     for line in screen.lines:
-        if line.y < 160:
+        if line.y < 32:
             continue   # the dated gold header can otherwise parse as a fake "のつき" card
         joined = ''.join(line.words(120, 256))
         # Numeric cash headers (for example 300G) are not product names.
