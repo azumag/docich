@@ -1743,22 +1743,26 @@ def _relaunch_overdue_march(mem):
             purpose = ((_world(mem).get('launched_orders') or {}).get(step) or {}).get('purpose')
         transit = sortie.get('transit_to')
         settle_target = transit or target
+        order_state = status.get(step)
         # docich#6483: a transit arrival rewrites ``target`` to the own castle
         # the general walked into — that castle is ours by design and must
         # never settle the attack. Check ``transit_to`` instead: a boss or
         # unowned onward target keeps the continuation alive, while an onward
         # target that has since become ours withdraws the pending continuation.
-        # Plain terminal records ('arrived' without ``transit_to``) describe a
-        # completed march and must never kill a re-armed step reusing the id.
-        active_or_transit = (
-            sortie.get('status') in ('en_route', 'launched_unconfirmed', 'overdue')
+        # Plain 'arrived' records with ``launched``/``launched_unconfirmed``
+        # still settle won normal-castle attacks (v764 / #4067), while a plain
+        # 'arrived' residue without ``transit_to`` must never kill a re-armed
+        # ``pending`` step reusing the same deterministic step id.
+        can_settle = (
+            order_state in ('launched', 'launched_unconfirmed')
+            or sortie.get('status') in ('en_route', 'launched_unconfirmed', 'overdue')
             or (sortie.get('status') == 'arrived' and bool(transit)
-                and status.get(step) in (None, 'pending'))
+                and order_state in (None, 'pending'))
         )
         if (settle_target in _owned(mem) and purpose in ('attack', 'retake')
                 and not chart.is_boss_castle(settle_target)
-                and active_or_transit
-                and status.get(step) != 'failed'):
+                and can_settle
+                and order_state != 'failed'):
             # A castle captured while a retake/attack was already marching:
             # g1163 2026-11-13 14:24 still settled an "enemy castle" sortie
             # into オオキク, which had been ours since 14:11. The stale order
@@ -2928,24 +2932,27 @@ def order_dispatch_starved(mem) -> bool:
 
 
 def _rescue_transit_boss_arrivals(mem):
-    """Revive boss orders killed by a stale transit-arrival residue (docich#6483).
+    """One-time hotload migration for boss orders killed by pre-v1822 transit settle (docich#6483).
 
-    A boss attack that walked into an own castle kept ``transit_to=ボス`` on
-    an 'arrived' record whose ``target`` is that own castle. Before the
-    transit-aware settle guard, ``sortie_target_owned_settled`` marked the
-    order 'failed' on every tick, the per-month rearm budget burnt out, and
-    no boss sortie ever left again. On hotload/resume the residue is still
-    there: drop the stale record and overrides, reset the rearm budget and
-    the recent-failure suppression, and put the step back to pending so the
-    next tick launches from the transit castle. Idempotent — once the record
-    is gone there is nothing to rescue.
+    Before the transit-aware settle guard, a boss attack that walked into an
+    own castle (``status='arrived'``, ``target=<own>``, ``transit_to='ボス'``)
+    was marked 'failed' on every tick by ``sortie_target_owned_settled``. On
+    hotload/resume into an affected run, clear that stale residue once and put
+    the step back to 'pending' without resetting ``boss_step_rearm``, so a
+    subsequent legitimate failure still respects the monthly rearm cap.
     """
+    if mem.get('transit_residue_rescued_v1822'):
+        return []
+    mem['transit_residue_rescued_v1822'] = True
     status = _plan_region(mem).setdefault('orders', {})
     sorties = _sorties(mem)
     launched = _world(mem).get('launched_orders') or {}
     rescued = []
     for step, sortie in list(sorties.items()):
         if not isinstance(sortie, dict) or sortie.get('status') != 'arrived':
+            continue
+        purpose = sortie.get('purpose') or (launched.get(step) or {}).get('purpose')
+        if purpose not in ('attack', 'retake'):
             continue
         onward = sortie.get('transit_to') or (launched.get(step) or {}).get('target')
         if not chart.is_boss_castle(onward):
@@ -2963,9 +2970,6 @@ def _rescue_transit_boss_arrivals(mem):
         _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
         (_world(mem).get('launched_orders') or {}).pop(step, None)
         sorties.pop(step, None)
-        rearm = mem.get('boss_step_rearm')
-        if isinstance(rearm, dict):
-            rearm.pop(step, None)
         recent = mem.get('failed_local_step')
         if isinstance(recent, dict):
             recent.pop(step.rsplit(':', 1)[-1], None)
@@ -2977,7 +2981,7 @@ def _rescue_transit_boss_arrivals(mem):
                 general=sortie.get('general'),
                 observed_metric={'target': sortie.get('target'), 'onward': onward,
                                  'transit_to': sortie.get('transit_to')},
-                reason='経由自城への中継到着の残骸でfailedに殺されていたボス出撃を、古い記録と予算を掃除して未発射へ復帰させる')
+                reason='経由自城への中継到着の残骸でfailedに殺されていたボス出撃を、一回限り古い記録を掃除して未発射へ復帰させる')
     return rescued
 
 def next_order(mem):

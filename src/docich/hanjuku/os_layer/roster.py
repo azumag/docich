@@ -922,11 +922,17 @@ def economics(mem, owned, *, lower_bound=False):
 
 def owner(mem, castle, kind):
     if kind in ('own', 'enemy'):
+        if isinstance(castle, str) and mem.get('chapter'):
+            from ..strategy.campaign import canonical_castle_name
+            castle = canonical_castle_name(mem, castle)
         mem.setdefault('castle_ownership', {})[castle] = {
             'chapter': mem.get('chapter'), 'tick': mem.get('tick'), 'owner': kind}
 
 
 def owned_fresh(mem, castle):
+    if isinstance(castle, str) and mem.get('chapter'):
+        from ..strategy.campaign import canonical_castle_name
+        castle = canonical_castle_name(mem, castle)
     proof = (mem.get('castle_ownership') or {}).get(castle) or {}
     return (proof.get('chapter') == mem.get('chapter') and proof.get('owner') == 'own'
             and type(proof.get('tick')) is int

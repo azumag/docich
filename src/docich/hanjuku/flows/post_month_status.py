@@ -827,6 +827,9 @@ def _apply_manifest(mem, state, names, *, complete, evidence):
     cache = receipts._persistent_status(mem)
     world = _world(mem)
     garrison = world.setdefault('garrison', {})
+    if isinstance(castle, str):
+        from ..strategy.campaign import canonical_castle_name
+        castle = canonical_castle_name(mem, castle)
     if isinstance(castle, str) and listed:
         # A complete sortie list is the resident manifest, but keep the hero
         # entry if the list omitted him (a non-sortie display is not proof he

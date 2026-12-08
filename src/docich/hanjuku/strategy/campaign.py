@@ -212,7 +212,7 @@ def normalize_castle_names(mem):
                 mem[key] = out
                 changed = True
 
-    def merge_map(mapping, *, dedupe_across_castles=False):
+    def merge_map(mapping):
         nonlocal changed
         if not isinstance(mapping, dict):
             return
@@ -223,37 +223,119 @@ def normalize_castle_names(mem):
             if c == k:
                 continue
             v = mapping.pop(k)
-            elsewhere = (
-                {g for ok, gs in mapping.items()
-                 if canon(ok) != c and isinstance(gs, list) for g in gs}
-                if dedupe_across_castles else set()
-            )
             if c in mapping:
                 old = mapping[c]
                 if isinstance(old, list) and isinstance(v, list):
                     merged = list(old)
                     for x in v:
-                        if x not in merged and x not in elsewhere:
+                        if x not in merged:
                             merged.append(x)
                     mapping[c] = merged
                 elif isinstance(old, (int, float)) and isinstance(v, (int, float)):
                     mapping[c] = max(old, v)
                 elif old in (None, [], {}, '') and v not in (None, [], {}, ''):
-                    mapping[c] = ([x for x in v if x not in elsewhere]
-                                  if isinstance(v, list) and dedupe_across_castles else v)
+                    mapping[c] = v
                 # otherwise the canonical entry already holds the better value
             else:
-                mapping[c] = ([x for x in v if x not in elsewhere]
-                              if isinstance(v, list) and dedupe_across_castles else v)
+                mapping[c] = v
             changed = True
 
     world = _world(mem)
-    for key in ('garrison', 'garrison_partial'):
-        merge_map(world.get(key), dedupe_across_castles=True)
-    for key in ('garrison_tick', 'garrison_observed_at', 'garrison_partial_tick'):
-        merge_map(world.get(key))
-    for key in ('roster_read_due', 'route_probe_read_tick'):
+
+    def merge_roster_group(roster_key, tick_keys):
+        """Fold split roster keys while keeping the chosen roster and its timestamps aligned."""
+        nonlocal changed
+        rosters = world.get(roster_key)
+        if not isinstance(rosters, dict):
+            for tk in tick_keys:
+                merge_map(world.get(tk))
+            return
+        primary_ticks = world.get(tick_keys[0]) if tick_keys else None
+        for k in list(rosters.keys()):
+            if not isinstance(k, str):
+                continue
+            c = canon(k)
+            if c == k:
+                continue
+            v = rosters.pop(k)
+            elsewhere = {g for ok, gs in rosters.items()
+                         if canon(ok) != c and isinstance(gs, list) for g in gs}
+            k_ticks = {tk: world[tk].pop(k) for tk in tick_keys
+                       if isinstance(world.get(tk), dict) and k in world[tk]}
+            if c in rosters:
+                old = rosters[c]
+                c_tick = primary_ticks.get(c) if isinstance(primary_ticks, dict) else None
+                k_tick = k_ticks.get(tick_keys[0]) if tick_keys else None
+                old_nonempty = isinstance(old, list) and len(old) > 0
+                v_nonempty = isinstance(v, list) and len(v) > 0
+                if old_nonempty and not v_nonempty:
+                    # Keep the canonical non-empty roster and its own timestamps.
+                    pass
+                elif v_nonempty and not old_nonempty:
+                    rosters[c] = [x for x in v if x not in elsewhere]
+                    for tk, tv in k_ticks.items():
+                        world[tk][c] = tv
+                elif old_nonempty and v_nonempty:
+                    if type(c_tick) is int and type(k_tick) is int and k_tick != c_tick:
+                        if k_tick > c_tick:
+                            rosters[c] = [x for x in v if x not in elsewhere]
+                            for tk, tv in k_ticks.items():
+                                world[tk][c] = tv
+                        else:
+                            rosters[c] = [x for x in old if x not in elsewhere]
+                    else:
+                        merged = [x for x in old if x not in elsewhere]
+                        for x in v:
+                            if x not in merged and x not in elsewhere:
+                                merged.append(x)
+                        rosters[c] = merged
+                        for tk, tv in k_ticks.items():
+                            cur_t = world[tk].get(c)
+                            if isinstance(cur_t, (int, float)) and isinstance(tv, (int, float)):
+                                world[tk][c] = max(cur_t, tv)
+                            elif cur_t is None:
+                                world[tk][c] = tv
+                else:
+                    if old is None and v is not None:
+                        rosters[c] = v
+                    for tk, tv in k_ticks.items():
+                        cur_t = world[tk].get(c)
+                        if isinstance(cur_t, (int, float)) and isinstance(tv, (int, float)):
+                            world[tk][c] = max(cur_t, tv)
+                        elif cur_t is None:
+                            world[tk][c] = tv
+            else:
+                rosters[c] = ([x for x in v if x not in elsewhere]
+                              if isinstance(v, list) else v)
+                for tk, tv in k_ticks.items():
+                    world[tk][c] = tv
+            changed = True
+        for tk in tick_keys:
+            merge_map(world.get(tk))
+
+    merge_roster_group('garrison', ('garrison_tick', 'garrison_observed_at'))
+    merge_roster_group('garrison_partial', ('garrison_partial_tick',))
+    merge_map(world.get('castle_level'))
+    for key in ('roster_read_due', 'route_probe_read_tick', 'castle_ownership',
+                'castle_income', 'castle_defenders', 'owner_streak',
+                'world_flags', 'world_map_flags'):
         merge_map(mem.get(key))
+
+    # Reconcile any overlap if one variant was in ``captured`` and the other in ``lost``.
+    cap_list = mem.get('captured')
+    lost_list = mem.get('lost')
+    if isinstance(cap_list, list) and isinstance(lost_list, list):
+        overlap = set(cap_list) & set(lost_list)
+        if overlap:
+            ownership = mem.get('castle_ownership') if isinstance(mem.get('castle_ownership'), dict) else {}
+            enemy_owned = {c for c in overlap
+                           if isinstance(ownership.get(c), dict) and ownership[c].get('owner') == 'enemy'}
+            own_owned = overlap - enemy_owned
+            if enemy_owned:
+                mem['captured'] = [c for c in cap_list if c not in enemy_owned]
+            if own_owned:
+                mem['lost'] = [c for c in lost_list if c not in own_owned]
+            changed = True
     def fold_fields(rows, fields):
         nonlocal changed
         if not isinstance(rows, dict):

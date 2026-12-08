@@ -3613,18 +3613,21 @@ def _release_stale_steps(mem, steps):
                                      'age': now - sortie['tick']
                                      if type(sortie.get('tick')) is int else None},
                     reason='解放した指示の行軍記録を破棄し、将軍の所在地を月次確認で再取得する')
-        elif isinstance(sortie, dict) and sortie.get('status'):
-            # docich#6483: a terminal residue ('arrived' at a transit castle,
-            # or any other closed record) must not stay bound to the step the
-            # plan re-issues — its location is already known, so no overdue
-            # recheck is needed.
+        elif (isinstance(sortie, dict) and sortie.get('status') == 'arrived'
+              and sortie.get('transit_to')):
+            # docich#6483: a stale transit-arrival residue at an own castle
+            # must not stay bound to the step the plan re-issues. Plain
+            # 'arrived' records without ``transit_to`` (e.g. a boss or ch4
+            # site entry whose battle is still running) stay intact for
+            # ``judgment.battle._battle_context``.
             _sorties(mem).pop(step, None)
             _record(mem, 'sortie_record_expired', chart_step=step,
                     general=sortie.get('general'),
                     observed_metric={'general': sortie.get('general'),
                                      'source': sortie.get('source'),
-                                     'status': sortie.get('status')},
-                    reason='解放した指示に終端状態の古い出撃記録が残っていたため破棄する')
+                                     'status': sortie.get('status'),
+                                     'transit_to': sortie.get('transit_to')},
+                    reason='解放した指示に中継到着状態の古い出撃記録が残っていたため破棄する')
         status[step] = 'pending'
         _record(mem, 'plan_step_released', chart_step=step,
                 observed_metric={'sortie_status': sortie.get('status'), 'general': sortie.get('general'),
@@ -3668,27 +3671,28 @@ def _rearm_failed_boss_steps(mem, orders, rid):
         entry['count'] += 1
         entry['tick'] = now
         rearmed[step] = entry
-        # docich#6483: re-arming must not revive the old attempt's residue.
-        # The failed step can still carry the previous sortie record (e.g. a
-        # transit arrival at an own castle), its overrides and launch
-        # bookkeeping; left in place, next_order's maintenance kills the
-        # re-armed step again in the same tick and burns the monthly budget.
+        # docich#6483: re-arming must drop terminal residue (e.g. an own-castle
+        # transit arrival) and stale picker overrides, while preserving an
+        # still-marching ('en_route' / 'launched_unconfirmed') record and its
+        # ``world.launched_orders`` kit snapshot in case the unconfirmed march
+        # enters the boss castle late (g1133 / g460).
         from .orders import (_drop_spent_sortie_attempt, clear_sortie_launch_priority)
+        stale = _sorties(mem).get(step)
+        in_flight = (isinstance(stale, dict)
+                     and stale.get('status') in ('en_route', 'launched_unconfirmed'))
         for key in RELEASE_KEYS:
             (mem.get(key) or {}).pop(step, None)
-        for key in ('general_override', 'source_override', 'card_override'):
+        for key in ('general_override', 'card_override'):
             (_plan_region(mem).get(key) or {}).pop(step, None)
         _plan_region(mem).setdefault('order_context', {}).pop(step, None)
-        _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
-        (_world(mem).get('launched_orders') or {}).pop(step, None)
         _drop_spent_sortie_attempt(mem, step)
         clear_sortie_launch_priority(mem, step)
-        stale = _sorties(mem).get(step)
-        if isinstance(stale, dict) and stale.get('status') not in ('en_route', 'launched_unconfirmed'):
-            # Terminal residue ('arrived'/'overdue'/closed): the general's
-            # location is settled state already, so drop the record without
-            # queueing another location recheck.
-            _sorties(mem).pop(step, None)
+        if not in_flight:
+            (_plan_region(mem).get('source_override') or {}).pop(step, None)
+            _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
+            (_world(mem).get('launched_orders') or {}).pop(step, None)
+            if isinstance(stale, dict):
+                _sorties(mem).pop(step, None)
         recent = mem.get('failed_local_step')
         if isinstance(recent, dict):
             recent.pop(order['step'], None)

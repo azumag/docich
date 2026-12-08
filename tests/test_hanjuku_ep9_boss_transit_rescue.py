@@ -60,7 +60,8 @@ def test_width_split_state_merges_into_canonical_castle_keeping_members():
     assert garrison['イデ！'] == IDE_GARRISON
     assert 'イデ!' not in mem['captured'] and mem['captured'].count('イデ！') == 1
     tick = _world(mem)['garrison_tick']
-    assert 'イデ!' not in tick and tick['イデ！'] == 749900
+    # Keep the tick of the chosen non-empty canonical roster (749800), not the empty イデ! read.
+    assert 'イデ!' not in tick and tick['イデ！'] == 749800
     # Idempotent: a second pass changes nothing.
     assert campaign.normalize_castle_names(mem) is False
 
@@ -112,11 +113,18 @@ def test_failed_boss_step_with_transit_residue_is_rescued():
     assert STEP not in _world(mem)['sorties']
     assert STEP not in (_world(mem).get('launched_orders') or {})
     assert STEP not in (_plan_region(mem).get('source_override') or {})
-    assert STEP not in mem['boss_step_rearm']
+    # Monthly rearm budget is preserved (one-time hotload migration does not reset it).
+    assert mem['boss_step_rearm'][STEP]['count'] == 99
+    assert mem['transit_residue_rescued_v1822'] is True
     assert LOCAL not in mem['failed_local_step']
     assert settled(mem, 'boss_transit_residue_rescued')
-    # Idempotent: nothing left to rescue.
+    # One-time migration: a subsequent transit failure in the same run is not auto-rescued.
+    _world(mem)['sorties'][STEP] = {'general': 'ブレッツェル', 'source': 'イソ', 'target': 'イデ！',
+                                    'transit_to': 'ボス', 'purpose': 'attack',
+                                    'status': 'arrived', 'tick': 750100}
+    _plan_region(mem)['orders'][STEP] = 'failed'
     assert orders._rescue_transit_boss_arrivals(mem) == []
+    assert _plan_region(mem)['orders'][STEP] == 'failed'
 
 
 def test_next_order_rescues_and_does_not_rekill_the_step():
@@ -279,6 +287,7 @@ def test_status_dicts_and_ingestion_fold_halfwidth_ide():
     mem['house_eggs'] = {'ミモザ': {'castle': 'イデ!', 'location': 'castle'}}
     _flow(mem)['post_month_status'] = {'statuses': {'ミモザ': {'castle': 'イデ!'}}}
     _world(mem)['garrison'] = {'サヌト': ['ヘルメス'], 'イデ!': ['ヘルメス', 'ミモザ'], 'イデ！': ['どうし']}
+    _world(mem)['garrison_tick'] = {}
 
     assert campaign.normalize_castle_names(mem) is True
     assert mem['general_statuses']['statuses']['ミモザ']['castle'] == 'イデ！'
@@ -294,3 +303,83 @@ def test_status_dicts_and_ingestion_fold_halfwidth_ide():
     assert post_month_status._assign(mem, 'コンポート', 'イデ!', evidence='test') is True
     assert 'イデ!' not in _world(mem)['garrison']
     assert 'コンポート' in _world(mem)['garrison']['イデ！']
+
+
+def test_rearm_failed_boss_step_preserves_inflight_launched_snapshot():
+    """Opus A: an unconfirmed/en_route march keeps its carried-kit snapshot on rearm."""
+    mem = memory()
+    mem['boss_step_rearm'] = {STEP: {'month': '9-3', 'count': 0, 'tick': 0}}
+    _world(mem)['sorties'][STEP] = {
+        'general': 'ブレッツェル', 'source': 'イデ！', 'target': 'ボス',
+        'purpose': 'attack', 'status': 'launched_unconfirmed', 'tick': 749950,
+    }
+    _world(mem)['launched_orders'][STEP] = {
+        'general': 'ブレッツェル', 'source': 'イデ！', 'target': 'ボス',
+        'purpose': 'attack', 'cards': ['ファバード'],
+    }
+    _plan_region(mem)['sortie_general'] = {STEP: 'ブレッツェル'}
+    order = {'step': LOCAL, 'source': 'イデ！', 'target': 'ボス', 'purpose': 'attack',
+             'general': 'コンポート', 'cards': []}
+    replan._rearm_failed_boss_steps(mem, [order], '3814542a')
+    assert _plan_region(mem)['orders'][STEP] == 'pending'
+    assert STEP in _world(mem)['sorties']
+    assert _world(mem)['launched_orders'][STEP]['cards'] == ['ファバード']
+    assert _plan_region(mem)['sortie_general'][STEP] == 'ブレッツェル'
+    assert _plan_region(mem)['source_override'][STEP] == 'イデ！'
+
+
+def test_rescue_skips_move_and_nonboss_and_pending():
+    """Opus B: migration only touches failed attack/retake steps with onward boss target."""
+    for mut in (
+        lambda m: _world(m)['sorties'][STEP].update(purpose='move'),
+        lambda m: (_world(m)['launched_orders'].clear(),
+                   _world(m)['sorties'][STEP].update(transit_to='イソ')),
+        lambda m: _plan_region(m)['orders'].update({STEP: 'pending'}),
+    ):
+        mem = memory()
+        mut(mem)
+        assert orders._rescue_transit_boss_arrivals(mem) == []
+
+
+def test_release_stale_steps_drops_transit_arrived_but_keeps_boss_arrived():
+    """Opus C: boss/site arrived records without transit_to remain for _battle_context."""
+    boss_step = 'A:3814542a:Mboss01'
+    mem = memory()
+    _plan_region(mem)['orders'] = {STEP: 'launched', boss_step: 'launched'}
+    _world(mem)['sorties'] = {
+        STEP: {'general': 'ブレッツェル', 'source': 'イソ', 'target': 'イデ！',
+               'transit_to': 'ボス', 'purpose': 'attack', 'status': 'arrived', 'tick': 748000},
+        boss_step: {'general': 'コンポート', 'source': 'イデ！', 'target': 'ボス',
+                    'purpose': 'attack', 'status': 'arrived', 'tick': 748000},
+    }
+    replan._release_stale_steps(mem, [STEP, boss_step])
+    assert STEP not in _world(mem)['sorties']
+    assert boss_step in _world(mem)['sorties']
+    assert _plan_region(mem)['orders'][STEP] == 'pending'
+    assert _plan_region(mem)['orders'][boss_step] == 'pending'
+
+
+def test_won_launched_attack_with_arrived_status_still_settles():
+    """Opus D (v764 / #4067): a won attack (status='arrived', order='launched') closes to 'failed'."""
+    mem = memory()
+    _world(mem)['sorties'] = {
+        STEP: {'general': 'サフラン', 'source': 'カラ', 'target': 'イソ',
+               'purpose': 'attack', 'status': 'arrived', 'tick': 749000},
+    }
+    _plan_region(mem)['orders'] = {STEP: 'launched'}
+    orders._relaunch_overdue_march(mem)
+    assert _plan_region(mem)['orders'][STEP] == 'failed'
+    assert settled(mem, 'sortie_target_owned_settled')
+
+
+def test_newer_nonempty_roster_beats_older_without_ghosts_and_reconciles_captured_lost():
+    mem = memory()
+    _world(mem)['garrison'] = {'イデ!': ['ピスタチオ'], 'イデ！': ['ミモザ', 'どうし']}
+    _world(mem)['garrison_tick'] = {'イデ!': 740000, 'イデ！': 749800}
+    mem['lost'] = ['イデ!']
+    mem['castle_ownership'] = {'イデ!': {'chapter': 9, 'tick': 749800, 'owner': 'own'}}
+    assert campaign.normalize_castle_names(mem) is True
+    # Older departed general ピスタチオ is not resurrected into the newer canonical roster.
+    assert _world(mem)['garrison']['イデ！'] == ['ミモザ', 'どうし']
+    assert _world(mem)['garrison_tick']['イデ！'] == 749800
+    assert 'イデ！' in mem['captured'] and 'イデ！' not in mem['lost']

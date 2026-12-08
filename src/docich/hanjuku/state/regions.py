@@ -285,6 +285,7 @@ KEY_OWNERSHIP = {
     'goals_overflow': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上オーバーフロー
     'hero_repair_deferral': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 主人公修復延期(リセット登録のみ)
     'home_alias_repaired': {'region': PLAN, 'lifetime': 'run', 'migrated': False},  # 本城名エイリアス一回限り修復フラグ
+    'transit_residue_rescued_v1822': {'region': PLAN, 'lifetime': 'run', 'migrated': False},  # 経由自城到着残骸でfailed化されたボス注文の一回限り修復フラグ
     'kit_spent': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # キット消費の戦略記録
     'last_card_assessment': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 判定層のカード評価キャッシュ
     'map_idle_tick': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # マップアイドルtick(goals計画管理)
