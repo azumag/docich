@@ -760,6 +760,8 @@ def _record_castle_location(mem, name, castle, evidence=None):
     """Bind one observed general to a castle without inventing a roster."""
     if not isinstance(name, str) or not name or not isinstance(castle, str) or not castle:
         return
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, castle)
     garrison = _world(mem).setdefault('garrison', {})
     for other, names in list(garrison.items()):
         if other != castle and isinstance(names, list) and name in names:
@@ -2242,7 +2244,8 @@ def _castle_check_step(screen, mem, frame):
                 if actions:
                     return actions
             return []
-        castle = match[1]
+        from ..strategy.campaign import canonical_castle_name
+        castle = canonical_castle_name(mem, match[1])
         count = re.search(r'しょうぐん(\d+)めい', screen.text)
         names = _general_names(_names_at(screen, 144, 95, 159))
         if not count or len(names) != int(count[1]) or any(UNKNOWN in g for g in names):
@@ -2299,6 +2302,8 @@ def _unseen_castle_sources(mem):
 
 def _record_castle_panel(mem, castle, screen):
     """Store the level/resident facts a verified castle-status panel exposes."""
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, castle)
     observed = False
     count = re.search(r'しょうぐん(\d+)めい', screen.text)
     names = _general_names(_names_at(screen, 144, 95, 159))
@@ -2361,8 +2366,10 @@ def _income_step(screen, mem, frame):
     if phase == 'income_verify':
         match = CASTLE_STATUS.search(screen.text)
         if match:
-            source = state['source']
-            if match[1] not in (source, STATUS_NAMES.get(source)):
+            from ..strategy.campaign import canonical_castle_name
+            source = canonical_castle_name(mem, state['source'])
+            observed_castle = canonical_castle_name(mem, match[1])
+            if observed_castle not in (source, STATUS_NAMES.get(source)):
                 state['income_failures'].append(source)
             else:
                 _record_castle_panel(mem, source, screen)
@@ -2458,8 +2465,10 @@ def _repair_step(screen, mem, frame):
     if phase == 'castle_verify':
         match = CASTLE_STATUS.search(screen.text)
         if match:
-            source = state['source']
-            if match[1] not in (source, STATUS_NAMES.get(source)):
+            from ..strategy.campaign import canonical_castle_name
+            source = canonical_castle_name(mem, state['source'])
+            observed_castle = canonical_castle_name(mem, match[1])
+            if observed_castle not in (source, STATUS_NAMES.get(source)):
                 _phase(state, 'find_castle')
                 return [pad('b')]
             count = re.search(r'しょうぐん(\d+)めい', screen.text)

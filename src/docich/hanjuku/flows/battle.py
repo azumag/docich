@@ -2352,7 +2352,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         outcome = 'loss'
     else:
         outcome = 'unclassified'
-    castle = cur.get('castle')
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, cur.get('castle'))
     from ...hanjuku_map_sources import SEASON_KINGS
     seasonal_boss = (mem.get('chapter') == 4 and
                      (cur.get('enemy') in SEASON_KINGS or chart.is_boss_castle(castle)))

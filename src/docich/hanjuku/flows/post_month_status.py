@@ -827,6 +827,9 @@ def _apply_manifest(mem, state, names, *, complete, evidence):
     cache = receipts._persistent_status(mem)
     world = _world(mem)
     garrison = world.setdefault('garrison', {})
+    if isinstance(castle, str):
+        from ..strategy.campaign import canonical_castle_name
+        castle = canonical_castle_name(mem, castle)
     if isinstance(castle, str) and listed:
         # A complete sortie list is the resident manifest, but keep the hero
         # entry if the list omitted him (a non-sortie display is not proof he
@@ -1199,6 +1202,8 @@ def _marker(mem, frame, general=None):
 def _assign(mem, name, castle, *, evidence):
     """Make an observed residence immediately available to the planner."""
     from ..os_layer.world import _owned
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, castle)
     if castle not in _owned(mem):
         return False
     garrison = _world(mem).setdefault('garrison', {})
@@ -1249,6 +1254,8 @@ def _note_pending_castle(mem, name, castle, *, evidence):
     """
     if not isinstance(name, str) or not isinstance(castle, str):
         return
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, castle)
     world = _world(mem)
     pending = world.get('castle_location_pending')
     if not isinstance(pending, dict):

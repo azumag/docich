@@ -4,6 +4,7 @@ Detects chapter changes from observed castles and generals, resets
 chapter-scoped state and repairs legacy home-castle labels.
 """
 from __future__ import annotations
+from ..os_layer.roster import _width_key, canonical_castle_name
 from ..state.regions import (world as _world, plan as _plan_region,
                              chapter_scoped_keys, flow as _flow)
 from ..state.house_phases import MONTH_SCAN_RESUME_PHASES
@@ -148,6 +149,217 @@ def observe_chapter_general(mem, general):
                    reason='次章以降に初登場する敵将軍を確認したため章を進め、前章の座標・出撃・購入状態を初期化')
 
 
+def normalize_castle_names(mem):
+    """Fold width-split castle keys in run state into the canonical chart name.
+
+    docich#6479/#6483: the OCR read half-width イデ! while the chart says
+    イデ！, so ``captured``/``garrison``/``house_eggs``/``general_statuses``
+    split one castle in two. The merge is idempotent and never loses members:
+    list values are unioned (canonical entry first), numeric values keep the
+    max, and a nonempty variant value wins over an empty canonical one.
+    """
+    canon = lambda n: canonical_castle_name(mem, n) if isinstance(n, str) else n
+    changed = False
+    for key in ('captured', 'lost'):
+        vals = mem.get(key)
+        if isinstance(vals, list):
+            out = []
+            for v in vals:
+                c = canon(v)
+                if c not in out:
+                    out.append(c)
+            if out != vals:
+                mem[key] = out
+                changed = True
+
+    def merge_map(mapping):
+        nonlocal changed
+        if not isinstance(mapping, dict):
+            return
+        for k in list(mapping.keys()):
+            if not isinstance(k, str):
+                continue
+            c = canon(k)
+            if c == k:
+                continue
+            v = mapping.pop(k)
+            if c in mapping:
+                old = mapping[c]
+                if isinstance(old, list) and isinstance(v, list):
+                    merged = list(old)
+                    for x in v:
+                        if x not in merged:
+                            merged.append(x)
+                    mapping[c] = merged
+                elif isinstance(old, (int, float)) and isinstance(v, (int, float)):
+                    mapping[c] = max(old, v)
+                elif (isinstance(old, dict) and isinstance(v, dict)
+                      and type(old.get('tick')) is int and type(v.get('tick')) is int):
+                    if v['tick'] > old['tick']:
+                        mapping[c] = v
+                elif old in (None, [], {}, '') and v not in (None, [], {}, ''):
+                    mapping[c] = v
+                # otherwise the canonical entry already holds the better value
+            else:
+                mapping[c] = v
+            changed = True
+
+    world = _world(mem)
+
+    def merge_roster_group(roster_key, tick_keys):
+        """Fold split roster keys while keeping the chosen roster and its timestamps aligned."""
+        nonlocal changed
+        rosters = world.get(roster_key)
+        if not isinstance(rosters, dict):
+            for tk in tick_keys:
+                merge_map(world.get(tk))
+            return
+        primary_ticks = world.get(tick_keys[0]) if tick_keys else None
+        for k in list(rosters.keys()):
+            if not isinstance(k, str):
+                continue
+            c = canon(k)
+            if c == k:
+                continue
+            v = rosters.pop(k)
+            elsewhere = {g for ok, gs in rosters.items()
+                         if canon(ok) != c and isinstance(gs, list) for g in gs}
+            k_ticks = {tk: world[tk].pop(k) for tk in tick_keys
+                       if isinstance(world.get(tk), dict) and k in world[tk]}
+            if c in rosters:
+                old = rosters[c]
+                c_tick = primary_ticks.get(c) if isinstance(primary_ticks, dict) else None
+                k_tick = k_ticks.get(tick_keys[0]) if tick_keys else None
+                old_nonempty = isinstance(old, list) and len(old) > 0
+                v_nonempty = isinstance(v, list) and len(v) > 0
+                if old_nonempty and not v_nonempty:
+                    # Keep the canonical non-empty roster and its own timestamps.
+                    pass
+                elif v_nonempty and not old_nonempty:
+                    rosters[c] = [x for x in v if x not in elsewhere]
+                    for tk, tv in k_ticks.items():
+                        world[tk][c] = tv
+                elif old_nonempty and v_nonempty:
+                    if type(c_tick) is int and type(k_tick) is int and k_tick != c_tick:
+                        if k_tick > c_tick:
+                            rosters[c] = [x for x in v if x not in elsewhere]
+                            for tk, tv in k_ticks.items():
+                                world[tk][c] = tv
+                        else:
+                            rosters[c] = [x for x in old if x not in elsewhere]
+                    else:
+                        merged = [x for x in old if x not in elsewhere]
+                        for x in v:
+                            if x not in merged and x not in elsewhere:
+                                merged.append(x)
+                        rosters[c] = merged
+                        for tk, tv in k_ticks.items():
+                            cur_t = world[tk].get(c)
+                            if isinstance(cur_t, (int, float)) and isinstance(tv, (int, float)):
+                                world[tk][c] = max(cur_t, tv)
+                            elif cur_t is None:
+                                world[tk][c] = tv
+                else:
+                    if old is None and v is not None:
+                        rosters[c] = v
+                    for tk, tv in k_ticks.items():
+                        cur_t = world[tk].get(c)
+                        if isinstance(cur_t, (int, float)) and isinstance(tv, (int, float)):
+                            world[tk][c] = max(cur_t, tv)
+                        elif cur_t is None:
+                            world[tk][c] = tv
+            else:
+                rosters[c] = ([x for x in v if x not in elsewhere]
+                              if isinstance(v, list) else v)
+                for tk, tv in k_ticks.items():
+                    world[tk][c] = tv
+            changed = True
+        for tk in tick_keys:
+            merge_map(world.get(tk))
+
+    merge_roster_group('garrison', ('garrison_tick', 'garrison_observed_at'))
+    merge_roster_group('garrison_partial', ('garrison_partial_tick',))
+    merge_map(world.get('castle_level'))
+    for key in ('roster_read_due', 'route_probe_read_tick', 'castle_ownership',
+                'castle_income', 'castle_defenders', 'owner_streak',
+                'world_flags', 'world_map_flags'):
+        merge_map(mem.get(key))
+
+    # Reconcile any overlap if one variant was in ``captured`` and the other in ``lost``.
+    cap_list = mem.get('captured')
+    lost_list = mem.get('lost')
+    if isinstance(cap_list, list) and isinstance(lost_list, list):
+        overlap = set(cap_list) & set(lost_list)
+        if overlap:
+            ownership = mem.get('castle_ownership') if isinstance(mem.get('castle_ownership'), dict) else {}
+            enemy_owned = {c for c in overlap
+                           if isinstance(ownership.get(c), dict) and ownership[c].get('owner') == 'enemy'}
+            own_owned = overlap - enemy_owned
+            if enemy_owned:
+                mem['captured'] = [c for c in cap_list if c not in enemy_owned]
+            if own_owned:
+                mem['lost'] = [c for c in lost_list if c not in own_owned]
+            changed = True
+    def fold_fields(rows, fields):
+        nonlocal changed
+        if not isinstance(rows, dict):
+            return
+        for row in rows.values():
+            if not isinstance(row, dict):
+                continue
+            for f in fields:
+                v = row.get(f)
+                c = canon(v)
+                if isinstance(v, str) and c != v:
+                    row[f] = c
+                    changed = True
+
+    fold_fields(world.get('sorties'), ('source', 'target', 'planned_target', 'transit_to'))
+    fold_fields(world.get('launched_orders'), ('source', 'target'))
+    fold_fields(world.get('castle_location_pending'), ('castle',))
+
+    plan = _plan_region(mem)
+    overrides = plan.get('source_override')
+    if isinstance(overrides, dict):
+        for step, src in list(overrides.items()):
+            if isinstance(src, str):
+                c = canon(src)
+                if c != src:
+                    overrides[step] = c
+                    changed = True
+
+    eggs = mem.get('house_eggs')
+    if isinstance(eggs, dict):
+        for info in eggs.values():
+            if isinstance(info, dict) and isinstance(info.get('castle'), str):
+                c = canon(info['castle'])
+                if c != info['castle']:
+                    info['castle'] = c
+                    changed = True
+    statuses = mem.get('general_statuses')
+    if isinstance(statuses, dict):
+        raw_rows = statuses.get('statuses')
+        iter_rows = (raw_rows.values() if isinstance(raw_rows, dict)
+                     else raw_rows if isinstance(raw_rows, list) else ())
+        for row in iter_rows:
+            if isinstance(row, dict) and isinstance(row.get('castle'), str):
+                c = canon(row['castle'])
+                if c != row['castle']:
+                    row['castle'] = c
+                    changed = True
+    post_month = (_flow(mem).get('post_month_status') or {}).get('statuses')
+    if isinstance(post_month, dict):
+        for row in post_month.values():
+            if isinstance(row, dict) and isinstance(row.get('castle'), str):
+                c = canon(row['castle'])
+                if c != row['castle']:
+                    row['castle'] = c
+                    changed = True
+    if changed:
+        _record(mem, 'castle_names_normalized',
+                reason='城名の半角/全角の揺れで分裂した状態を章の正準名へ統合した')
+    return changed
+
 def _castle_label(mem, name):
     """The chart label for a castle name read from a message.
 
@@ -155,10 +367,7 @@ def _castle_label(mem, name):
     ``STATUS_NAMES`` holds a genuine alias; it existed because chapter 1's
     home castle was read as アルマムーン while the chart said ほんじょう.
     """
-    cells = chart.castles(mem.get('chapter') or 0)
-    if name in cells:
-        return name
-    return next((label for label, real in STATUS_NAMES.items() if real == name and label in cells), name)
+    return canonical_castle_name(mem, name)
 
 
 def _repair_home_name_chapter(mem):

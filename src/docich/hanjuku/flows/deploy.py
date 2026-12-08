@@ -2534,7 +2534,8 @@ def _observe_garrison(screen, mem, order, *, complete=True):
     if present is None:
         return
     _clear_absent_jump_targets(mem, present)
-    castle = _source(order, mem)
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, _source(order, mem))
     if not castle:
         return
     if NAME in present:

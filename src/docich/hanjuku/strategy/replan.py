@@ -3450,6 +3450,29 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
             **({'hub_first': True} if order.get('hub_first') is True else {}),
         })
     _suppress_recent_failures(mem, orders)
+    if (len(orders) > chart_adjust.MAX_ORDERS
+            and any(chart.is_boss_castle(o.get('target')) for o in orders)):
+        # docich#6483: chapter 9's boss waves plus every rear castle's one-hop
+        # gather move easily exceed MAX_ORDERS (e.g. 6 boss waves + 15 moves =
+        # 21 > 16). ``validate`` rejected the whole document, dropping all six
+        # boss waves and restoring the pre-boss move-only plan on every
+        # ``boss_no_start_replan``. Only a plan carrying boss waves is trimmed:
+        # boss orders and the hero-hub move are kept first, then the highest
+        # priority remaining rows fill the rest. An oversized plan without
+        # boss waves is still rejected by ``validate`` so the month's hero move
+        # falls through to the interim path (test_hanjuku_hero_hub_move_gate).
+        def _protected(o):
+            return chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
+        keep = [o for o in orders if _protected(o)][:chart_adjust.MAX_ORDERS]
+        room = chart_adjust.MAX_ORDERS - len(keep)
+        keep += [o for o in orders if not _protected(o)][:room]
+        allowed_ids = {id(o) for o in keep}
+        orders = [o for o in orders if id(o) in allowed_ids]
+    if not orders:
+        if preserved is not None:
+            _plan_region(mem)['chart_plan'] = preserved
+        _mechanical_interim(mem, state, rid, digest, allow_sole=allow_sole)
+        return
     # Failed steps the plan still offers are retried after their bounded
     # windows. This runs even when the rebuilt plan is identical: that is the
     # stuck case, and the early return below would otherwise skip both re-arms
@@ -3599,6 +3622,21 @@ def _release_stale_steps(mem, steps):
                                      'age': now - sortie['tick']
                                      if type(sortie.get('tick')) is int else None},
                     reason='解放した指示の行軍記録を破棄し、将軍の所在地を月次確認で再取得する')
+        elif (isinstance(sortie, dict) and sortie.get('status') == 'arrived'
+              and sortie.get('transit_to')):
+            # docich#6483: a stale transit-arrival residue at an own castle
+            # must not stay bound to the step the plan re-issues. Plain
+            # 'arrived' records without ``transit_to`` (e.g. a boss or ch4
+            # site entry whose battle is still running) stay intact for
+            # ``judgment.battle._battle_context``.
+            _sorties(mem).pop(step, None)
+            _record(mem, 'sortie_record_expired', chart_step=step,
+                    general=sortie.get('general'),
+                    observed_metric={'general': sortie.get('general'),
+                                     'source': sortie.get('source'),
+                                     'status': sortie.get('status'),
+                                     'transit_to': sortie.get('transit_to')},
+                    reason='解放した指示に中継到着状態の古い出撃記録が残っていたため破棄する')
         status[step] = 'pending'
         _record(mem, 'plan_step_released', chart_step=step,
                 observed_metric={'sortie_status': sortie.get('status'), 'general': sortie.get('general'),
@@ -3642,6 +3680,31 @@ def _rearm_failed_boss_steps(mem, orders, rid):
         entry['count'] += 1
         entry['tick'] = now
         rearmed[step] = entry
+        # docich#6483: re-arming must drop terminal residue (e.g. an own-castle
+        # transit arrival) and stale picker overrides, while preserving an
+        # still-marching ('en_route' / 'launched_unconfirmed') record and its
+        # ``world.launched_orders`` kit snapshot in case the unconfirmed march
+        # enters the boss castle late (g1133 / g460).
+        from .orders import (_drop_spent_sortie_attempt, clear_sortie_launch_priority)
+        stale = _sorties(mem).get(step)
+        in_flight = (isinstance(stale, dict)
+                     and stale.get('status') in ('en_route', 'launched_unconfirmed'))
+        (_plan_region(mem).get('general_override') or {}).pop(step, None)
+        _drop_spent_sortie_attempt(mem, step)
+        clear_sortie_launch_priority(mem, step)
+        if not in_flight:
+            for key in RELEASE_KEYS:
+                (mem.get(key) or {}).pop(step, None)
+            for key in ('source_override', 'card_override'):
+                (_plan_region(mem).get(key) or {}).pop(step, None)
+            _plan_region(mem).setdefault('order_context', {}).pop(step, None)
+            _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
+            (_world(mem).get('launched_orders') or {}).pop(step, None)
+            if isinstance(stale, dict):
+                _sorties(mem).pop(step, None)
+        recent = mem.get('failed_local_step')
+        if isinstance(recent, dict):
+            recent.pop(order['step'], None)
         status[step] = 'pending'
         _record(mem, 'plan_step_rearmed', chart_step=step, general=order.get('general'),
                 target=order.get('target'),
@@ -3928,6 +3991,10 @@ def _off_chart(mem):
     with no plan waiting, the first deterministic interim candidate runs. No
     model answer is required for progress.
     """
+    from .campaign import normalize_castle_names
+    from .orders import _rescue_transit_boss_arrivals
+    normalize_castle_names(mem)
+    _rescue_transit_boss_arrivals(mem)
     # Before any path below can drop the stored plan, keep its failed retake
     # steps: a castle whose retake keeps failing stops gating the boss wave.
     _failed_retakes(mem, record=True)
