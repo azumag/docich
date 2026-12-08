@@ -537,3 +537,15 @@ def test_t24_summon_menu_unavailable_after_a_selection_is_not_reported(runtime_d
     assert mem['battle']['egg_white_seen'] is False
     incidents = run_battle(runtime_dir, mem)
     assert incidents == []
+
+
+def test_t25_menu_unread_evidence_is_carried_into_the_incident(runtime_dir):
+    mem = memory(egg_white_seen=False, egg_selected=0, egg_battle=False,
+                 egg_menu_unread_seen=True)
+    mem['egg_uses'] = {'キッシュ': 3}
+    incidents = run_battle(runtime_dir, mem)
+    assert len(incidents) == 1
+    event = incidents[0]['battle_event']
+    assert event['egg_menu_unread_seen'] is True
+    assert event['egg_menu_unavailable_seen'] is False
+    assert 'menu未読 True' in audit.render(incidents[0])

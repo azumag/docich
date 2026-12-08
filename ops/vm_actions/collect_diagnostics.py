@@ -8691,6 +8691,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1815-boss-carry-priority",
             "hanjuku-chart-v1816-cards-empty-latch",
             "hanjuku-chart-v1817-progress-stall-battle-outcome",
+            "hanjuku-chart-v1818-survival-menu-unread",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",

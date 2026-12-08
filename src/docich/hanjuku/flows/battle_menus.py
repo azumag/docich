@@ -929,6 +929,28 @@ def _survival_menu(screen, mem, cur):
                 observed_metric={'labels': sorted(labels), 'melee_balance': _melee_balance(cur)},
                 resulting_event='selection_planned_not_yet_confirmed',
                 reason='卵残0で使えず敗勢のため、卵を出して敵の一撃で殻を割らせ、おくのてを使える状態にする')
+    elif (not labels.intersection({'たまごをつかう', 'きりふだ', 'たいきゃく',
+                                    'おくのて', 'こうげき', 'もうこうげき'})
+          and not (getattr(screen, 'disabled_item_box', False)
+                   or getattr(screen, 'hidden_battle_commands', False)
+                   or getattr(screen, 'okunote_only_box', False))):
+        cur['egg_menu_unread_seen'] = True
+        if int(rescue.get('menu_ticks') or 0) <= 2:
+            _record(mem, 'battle_survival_menu_unread', **_battle_labels(cur),
+                    observed_metric={'labels': sorted(labels), 'action': 'wait',
+                                     'menu_ticks': rescue.get('menu_ticks'),
+                                     'melee_balance': _melee_balance(cur)},
+                    reason='戦闘メニューと判定されたが救済行を一行も読めないため、描画待ちとして使用不可断定を保留する')
+            return []
+        closes = int(rescue.get('menu_unread_closes') or 0) + 1
+        rescue['menu_unread_closes'] = closes
+        _record(mem, 'battle_survival_menu_unread', **_battle_labels(cur),
+                observed_metric={'labels': sorted(labels), 'action': 'close',
+                                 'menu_unread_closes': closes,
+                                 'menu_ticks': rescue.get('menu_ticks'),
+                                 'melee_balance': _melee_balance(cur)},
+                reason='戦闘メニューと判定されたが救済行を一行も読めないため、使用不可と断定せず閉じて再観測へ戻る')
+        return [pad('b')]
     else:
         rescue['exhausted'] = True
         _record(mem, 'battle_survival_unavailable', **_battle_labels(cur),

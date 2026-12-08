@@ -88,6 +88,22 @@ def test_white_egg_menu_stays_with_survival_before_okunote():
                    for r in mem.get('_records', []))
 
 
+def test_blank_survival_menu_is_unread_not_unavailable():
+    mem = memory(6, 50)
+    mem['egg_uses'] = {'どうし': 1}
+    assert p.battle_step(battle(mem), mem) == [p.pad('b')]
+    blank = Screen([], None, '', kind='battle_menu', menu_cursor=176)
+    assert p.battle_menu_step(blank, mem) == []
+    assert p.battle_menu_step(blank, mem) == []
+    assert p.battle_menu_step(blank, mem) == [p.pad('b')]
+    rescue = mem['battle']['survival']
+    assert not rescue.get('exhausted')
+    assert mem['battle']['egg_menu_unread_seen'] is True
+    assert any(r['decision'] == 'battle_survival_menu_unread' for r in mem['_records'])
+    assert not any(r['decision'] == 'battle_survival_unavailable' for r in mem['_records'])
+    assert p.battle_step(battle(mem), mem) == [p.pad('b')]
+
+
 def test_rescue_prefers_a_card_that_drops_the_enemy_egg():
     # gcgx: 卵落 > (敵+味方 max HP) mod 16, with the fixed char.csv HP
     # (クミン27 + ココット24 = 51 -> 余り3): グリンボー(4) drops, ブラッキー(3)

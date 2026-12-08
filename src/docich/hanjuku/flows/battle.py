@@ -2643,6 +2643,7 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                              # できるよう実測フラグを残す。
                              'egg_white_seen': bool(cur.get('egg_white_seen')),
                              'egg_menu_unavailable_seen': bool(cur.get('egg_menu_unavailable_seen')),
+                             'egg_menu_unread_seen': bool(cur.get('egg_menu_unread_seen')),
                              'egg_broken_known': bool(
                                  (egg_memory.record(mem, cur.get('ally')) or {}).get('broken') is True),
                              'egg_absent_known': bool(
