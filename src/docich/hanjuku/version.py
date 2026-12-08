@@ -5,4 +5,4 @@ produced a decision (the bot is hot-loaded per observation).
 """
 
 
-BOT_VERSION = 'hanjuku-chart-v1826-corridor-boss-source-audit'
+BOT_VERSION = 'hanjuku-chart-v1827-corridor-boss-source-audit'
