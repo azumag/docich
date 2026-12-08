@@ -69,11 +69,13 @@ def test_halving_opens_when_the_enemy_ends_up_no_stronger_than_us(ally_hp, allow
     assert gate['role'] == ('halving_not_a_kill' if allowed else 'control_has_no_observed_followup')
 
 
-def test_halving_never_opens_against_a_boss_or_an_unread_hp():
+def test_boss_control_effect_opens_but_an_unread_hp_still_fails_closed():
     mem = castora()
-    mem['battle'].update(enemy='プリンス', ally_hp=90)
-    assert p._card_damage_gate(mem, mem['battle'], 'クースカン',
-                               listed_cards=['クースカン'])['allowed'] is False
+    mem['battle'].update(enemy='プリンス', ally_hp=90, entry_evidence='measured_boss_entry')
+    gate = p._card_damage_gate(mem, mem['battle'], 'クースカン',
+                               listed_cards=['クースカン'])
+    assert gate['allowed'] is True
+    assert gate['role'] == 'boss_control_effect_not_a_kill'
     mem = castora()
     mem['battle'].update(card_hp_unread=True, ally_hp=90)
     assert p._card_damage_gate(mem, mem['battle'], 'クースカン',
