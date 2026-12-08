@@ -1197,6 +1197,14 @@ def map_unsteerable_nudge(screen, mem, kind, phase, streak, digest):
     return actions
 
 
+def _text_identity_extends(previous, current):
+    if not (isinstance(previous, str) and isinstance(current, str)
+            and previous.startswith('text:') and current.startswith('text:')):
+        return False
+    old, new = previous[5:], current[5:]
+    return len(new) > len(old) and new.startswith(old)
+
+
 def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     """Break a frozen unreadable screen with a bounded burst of A presses.
 
@@ -1234,6 +1242,8 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     hold_identity = (f'text:{screen.text}' if plain and screen.text else digest)
     recent = [d for d in (watch.get('recent') or []) if isinstance(d, str)][:2]
     same = hold_identity in recent
+    if not same and plain:
+        same = any(_text_identity_extends(previous, hold_identity) for previous in recent)
     if not same:
         # A key outside the two-image blink pair starts a new episode: the
         # A burst budget and its one-shot stop record both reset. Plain text

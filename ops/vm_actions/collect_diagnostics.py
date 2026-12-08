@@ -8676,6 +8676,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1804-speedrun-boss-card-before-egg",
             "hanjuku-chart-v1805-plain-text-owned-advance",
             "hanjuku-chart-v1805-speedrun-plain-text-owned-advance",
+            "hanjuku-chart-v1806-typewriter-text-advance",
             "hanjuku-chart-v1706-soldier-receipt-settle",
             "hanjuku-chart-v1691-card-unclassified-bound",
             "hanjuku-chart-v1692-sortie-walk-inflight",
