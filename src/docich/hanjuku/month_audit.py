@@ -1778,6 +1778,7 @@ def _battle_resource_event(record):
         # egg_available_unused と区別して high 判定に渡す。
         'egg_white_seen': metric.get('egg_white_seen') is True,
         'egg_menu_unavailable_seen': metric.get('egg_menu_unavailable_seen') is True,
+        'egg_menu_unread_seen': metric.get('egg_menu_unread_seen') is True,
         'egg_broken_known': metric.get('egg_broken_known') is True,
         'egg_absent_known': metric.get('egg_absent_known') is True,
         'cards_selected': resources['cards_selected'],
@@ -6959,7 +6960,9 @@ def render(record):
             f"- 卵の証拠: 台帳のみ {bool(battle.get('egg_ledger_only'))} (egg_ledger_only)"
             f" / 台帳値 {battle.get('egg_uses_ledger')} (egg_uses_ledger)"
             f" / 選択 {battle.get('egg_selected')} (egg_selected)"
-            f" / この戦闘の召喚 {bool(battle.get('egg_summon_seen'))} (egg_summon_seen)",
+            f" / この戦闘の召喚 {bool(battle.get('egg_summon_seen'))} (egg_summon_seen)"
+            f" / menu未読 {bool(battle.get('egg_menu_unread_seen'))} (egg_menu_unread_seen)"
+            f" / menu使用不可 {bool(battle.get('egg_menu_unavailable_seen'))} (egg_menu_unavailable_seen)",
             f"- 結果の根拠: {battle.get('outcome_source') or '不明'} (outcome_source)",
             *([f"- 残資源（消費確定不能・署名未校正）: {battle.get('cards_unconfirmed_egg_drop')}"]
               if battle.get('cards_unconfirmed_egg_drop') else []),
