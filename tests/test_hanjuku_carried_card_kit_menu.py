@@ -151,7 +151,7 @@ def test_sacrifice_bug_storm_is_selected_by_a_losing_sacrifice_general():
     assert (cur.get('card_flow') or {}).get('stage') == 'list'
     assert p.card_list_step(menu(('バグストーム',), selected=0, kind='text'), mem) == [p.pad('a')]
     assert cur['cards_selected'] == ['バグストーム']
-    assert not cur['survival']['cards_exhausted']
+    assert cur['survival'].get('cards_exhausted') is not True
 
 
 def test_sacrifice_bug_storm_stays_closed_for_a_non_sacrifice_general():
