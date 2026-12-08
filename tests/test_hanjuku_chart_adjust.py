@@ -234,8 +234,6 @@ def test_chapter_change_drops_adjusted_chart():
     {'orders': [{'step': '1-A1', 'general': 'x', 'source': 'ゴーメン', 'target': 'けっかい'}]},
     {'orders': [{'step': 'J1', 'general': 'x', 'source': 'ゴーメン', 'target': 'どこか'}]},
     {'orders': [{'step': 'J1', 'general': 'x', 'source': 'ゴーメン', 'target': 'けっかい',
-                 'cards': ['up', 'a']}]},
-    {'orders': [{'step': 'J1', 'general': 'x', 'source': 'ゴーメン', 'target': 'けっかい',
                  'after': ['whenever']}]},
     {'orders': [{'step': 'J1', 'general': 'x', 'source': 'ゴーメン', 'target': 'けっかい'}] * 2},
     {'request_digest': 'nothex'},
@@ -243,6 +241,14 @@ def test_chapter_change_drops_adjusted_chart():
 def test_invalid_adjusted_charts_are_rejected(patch):
     with pytest.raises(ValueError):
         adjust.validate(adjusted_doc('a' * 16, **patch))
+
+
+def test_unknown_card_names_are_left_out_and_keep_the_order():
+    """Owner 2026-12-09: cards are a preference, never a reason to refuse a plan."""
+    validated = adjust.validate(adjusted_doc('a' * 16, orders=[
+        {'step': 'J1', 'general': 'x', 'source': 'ゴーメン', 'target': 'けっかい',
+         'cards': ['up', 'a']}]))
+    assert validated['orders'][0]['cards'] == ()
 
 
 @pytest.mark.parametrize('patch', [
