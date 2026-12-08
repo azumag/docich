@@ -395,3 +395,46 @@ def test_newer_nonempty_roster_beats_older_without_ghosts_and_reconciles_capture
     assert _world(mem)['garrison']['イデ！'] == ['ミモザ', 'どうし']
     assert _world(mem)['garrison_tick']['イデ！'] == 749800
     assert 'イデ！' in mem['captured'] and 'イデ！' not in mem['lost']
+
+
+def test_validate_accepts_boss_carry_cards_outside_the_model_card_list():
+    """Live g1546 9話17-8: boss waves carried バルムンク/ビッグウェイブ (#6464).
+
+    Both are outside ``CARD_NAMES``; ``validate`` raised 'invalid cards' for every
+    plan holding a boss wave, so ``chart_plan`` stayed empty and イデ！ sent none.
+    """
+    from docich import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust
+    from docich import hanjuku_reference as reference
+    assert set(reference.BOSS_CARRY_CARDS) <= chart_adjust.VALID_CARD_NAMES
+    chart.set_boss_cell(9, (658, 701))
+    try:
+        doc = {'schema': chart_adjust.SCHEMA, 'chapter': 9, 'request_id': 'a' * 16,
+               'source': 'mechanical', 'purchases': None, 'recruitment': None,
+               'orders': [{'step': 'M381c6a', 'general': 'キッシュ', 'source': 'イデ！',
+                           'target': 'ボス', 'cards': ['バルムンク', 'バルムンク', 'フットバース'],
+                           'after': None, 'purpose': 'attack', 'note': ''},
+                          {'step': 'M1b2c3d', 'general': 'コンポート', 'source': 'イデ！',
+                           'target': 'ボス', 'cards': ['ビッグウェイブ', 'フットバース'],
+                           'after': None, 'purpose': 'attack', 'note': ''}]}
+        validated = chart_adjust.validate(doc)
+        assert [o['cards'] for o in validated['orders']] == [
+            ['バルムンク', 'バルムンク', 'フットバース'], ['ビッグウェイブ', 'フットバース']]
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(9, None)
+
+
+def test_validate_leaves_out_unknown_or_extra_cards_instead_of_refusing_the_plan():
+    """Owner 2026-12-09: a card is a preference, never a reason to drop a plan."""
+    from docich import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust
+    chart.set_boss_cell(9, (658, 701))
+    try:
+        doc = {'schema': chart_adjust.SCHEMA, 'chapter': 9, 'request_id': 'a' * 16,
+               'source': 'mechanical', 'purchases': None, 'recruitment': None,
+               'orders': [{'step': 'M381c6a', 'general': 'キッシュ', 'source': 'イデ！',
+                           'target': 'ボス',
+                           'cards': ['ないふだ', 'バルムンク', 'フットバース', 'ミックミー', 'クースカン'],
+                           'after': None, 'purpose': 'attack', 'note': ''}]}
+        validated = chart_adjust.validate(doc)
+        assert list(validated['orders'][0]['cards']) == ['バルムンク', 'フットバース', 'ミックミー']
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(9, None)
