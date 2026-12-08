@@ -4563,22 +4563,44 @@ def _no_measured_sortie_source(context):
     arrivals or the bounded consolidation recovery is then wave spacing, not
     inaction.  Unknown/missing rosters are not proof either way, so they do
     not activate this downgrade.
+
+    Chapter 9's completed corridor is stricter than the generic roster count:
+    only the final road castle can send a march that reaches the moving boss.
+    A pair measured farther back is material for the consolidation moves, not
+    a legal boss source (#6490).
     """
     world = (context or {}).get('world') or {}
     garrison = world.get('garrison') if isinstance(world.get('garrison'), dict) else {}
     if not garrison:
         return False
+    source_scope = None
+    chapter = (context or {}).get('chapter')
+    chart = _progress_chart()
+    if chart is not None and type(chapter) is int:
+        road = chart.corridor(chapter) or ()
+        if road:
+            owned = set(world.get('captured') or ()) - set(world.get('lost') or ())
+            if chart.corridor_next(chapter, owned) is None:
+                source_scope = {road[-1]}
     sorties = world.get('sorties') if isinstance(world.get('sorties'), dict) else {}
     busy = {row.get('general') for row in sorties.values()
             if isinstance(row, dict)
             and row.get('status') in ('en_route', 'launched_unconfirmed')
             and isinstance(row.get('general'), str)}
-    for names in garrison.values():
+    scoped_measured = False
+    for castle, names in garrison.items():
+        if source_scope is not None and castle not in source_scope:
+            continue
         if not isinstance(names, (list, tuple)):
             continue
+        scoped_measured = True
         free = {name for name in names if isinstance(name, str) and name not in busy}
         if len(free) >= 2:
             return False
+    # If the only legal source has never been read, its roster is unknown
+    # rather than proven insufficient; keep the incident evidence high.
+    if source_scope is not None and not scoped_measured:
+        return False
     return True
 
 

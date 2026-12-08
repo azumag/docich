@@ -3357,7 +3357,15 @@ def _note_boss_candidate_gap(mem, candidates):
         mem.pop(key, None)
         return
     probes = [o.get('source') for o in boss_orders if o.get('source_probe') is True]
-    owned = sorted(_owned(mem) & set(chart.castles(mem.get('chapter') or 0)))
+    chapter = mem.get('chapter') or 0
+    owned = sorted(_owned(mem) & set(chart.castles(chapter)))
+    # Mirror ``_boss_wave_pick``: once a road chapter is fully captured, only
+    # the final corridor castle can legally launch at the moving boss.  Pairs
+    # measured farther back are consolidation material, not evidence that the
+    # wave generator/filter dropped a legal candidate (#6490).
+    road = chart.corridor(chapter) or ()
+    if road and chart.corridor_next(chapter, set(owned)) is None:
+        owned = [c for c in owned if c == road[-1]]
     busy = _en_route(mem)[0]
     unknown = set(_world(mem).get('general_location_unknown') or ())
     garrison = _world(mem).get('garrison') or {}
