@@ -3458,11 +3458,8 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     # then the remaining rows in candidate order. (docich#6483: 6 boss waves +
     # 15 gather moves used to be refused whole and the boss never started.)
     accepted, dropped = chart_adjust.acceptable_orders(chapter, orders)
-    if dropped:
-        _record(mem, 'mechanical_order_dropped', chart_step=None,
-                observed_metric={'dropped': dropped[:8], 'count': len(dropped)},
-                reason='検証で受理できない注文だけを外し、残りの計画は採用する')
     orders = accepted
+    trimmed = []
     if len(orders) > chart_adjust.MAX_ORDERS:
         def _protected(o):
             return chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
@@ -3470,7 +3467,24 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
         room = chart_adjust.MAX_ORDERS - len(keep)
         keep += [o for o in orders if not _protected(o)][:room]
         allowed_ids = {id(o) for o in keep}
+        trimmed = [o.get('step') for o in orders if id(o) not in allowed_ids]
         orders = [o for o in orders if id(o) in allowed_ids]
+    if dropped or trimmed:
+        # The same situation rebuilds the same plan on every call; record each
+        # distinct drop/trim once per window, not on every rebuild (g1133:
+        # 487 identical records).
+        observed = {'dropped': dropped[:8], 'dropped_count': len(dropped),
+                    'trimmed': trimmed[:8], 'trimmed_count': len(trimmed)}
+        signature = repr(observed)
+        now = int(mem.get('tick') or 0)
+        seen = mem.get('mechanical_order_dropped_seen')
+        seen = seen if isinstance(seen, dict) else {}
+        if not (seen.get('signature') == signature and type(seen.get('tick')) is int
+                and 0 <= now - int(seen['tick']) < BOSS_NO_START_REPLAN_TICKS):
+            mem['mechanical_order_dropped_seen'] = {'signature': signature, 'tick': now}
+            _record(mem, 'mechanical_order_dropped', chart_step=None,
+                    observed_metric=observed,
+                    reason='検証で受理できない注文と上限超過分だけを外し、残りの計画は採用する')
     if not orders:
         if preserved is not None:
             _plan_region(mem)['chart_plan'] = preserved
