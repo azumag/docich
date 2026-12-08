@@ -597,20 +597,15 @@ def _strong_card_names(mem, order):
     A monster boss (chapter 5 onward) takes the boss damage column, where
     クースカン(20) / ノリウツール(8) do almost nothing and the halving effects do
     not apply (owner 2026-11-04), so its sortie carries the cards that hurt a
-    boss (``reference.BOSS_DAMAGE_CARDS``). A weak general (max HP <=
-    ``SACRIFICE_GENERAL_MAX_HP``) may also spend バグストーム: 50 to the boss at
-    the cost of halving both armies, which a disposable general can afford.
+    boss (``reference.BOSS_DAMAGE_CARDS``). バグストームのような通常戦で使えない
+    札は追加携行しない (docich#6369)。
     """
     chapter = mem.get('chapter')
     boss = chart.BOSSES.get(chapter) if type(chapter) is int else None
     if (not _is_boss_order(order, mem) or chapter == 4 or not boss
             or boss in reference.BOSS_GENERALS):
         return reference.STRONG_CARDS
-    names = list(reference.BOSS_DAMAGE_CARDS)
-    actor = _sortie_general(order, mem)
-    if reference.sacrifice_general('しゅじんこう' if actor == NAME else actor):
-        names += reference.BOSS_SACRIFICE_CARDS
-    return tuple(names)
+    return reference.BOSS_DAMAGE_CARDS
 
 
 def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
@@ -2367,6 +2362,7 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
         # one-pick-per-observation loop spent a full cycle confirming each A.
         if (row['stock'] >= need and card_id is not None
                 and row['card'] not in reference.BOSS_ONLY_CARDS
+                and row['card'] not in reference.AUTO_CARRY_EXCLUDED_CARDS
                 and total + need * card_id < ENEMY_EGG_CARD_ID_SUM):
             picked.extend([row['card']] * need)
             _plan_region(mem)['card_override'][step] = list(picked)
@@ -2385,6 +2381,7 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
             return actions
         if (row['stock'] > 0 and card_id is not None
                 and row['card'] not in reference.BOSS_ONLY_CARDS
+                and row['card'] not in reference.AUTO_CARRY_EXCLUDED_CARDS
                 and total + card_id < ENEMY_EGG_CARD_ID_SUM):
             picked.append(row['card'])
             _plan_region(mem)['card_override'][step] = list(picked)

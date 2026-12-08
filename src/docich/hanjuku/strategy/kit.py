@@ -128,9 +128,10 @@ def _auto_carry_safe_cards(mem, order, limit=None):
     docich#5914 (owner 2026-12-01): 出撃時点で所持している札があれば適当に
     最大 ``limit`` 枚選んで出撃を続行し、無ければ札なしで出撃する。計画の札が
     確定しないことを理由に出撃を取り消さない。owner 2026-11-24 の安全条件
-    （egg_drop がちょうど 0 の札だけを自動携行し、敵へ卵を渡さない）は維持し、
-    枚数を1枚から携行枠まで広げる。在庫・消費・破棄済みを尊重し、選択は名前順で
-    決定的。chapter 9 の自城間移動は明示的に札を携行しない。
+    （egg_drop がちょうど 0 の札だけを自動携行し、敵へ卵を渡さない）は維持しつつ、
+    通常戦で使えない札は ``reference.AUTO_CARRY_EXCLUDED_CARDS`` で外す
+    (docich#6369)。枚数を1枚から携行枠まで広げる。在庫・消費・破棄済みを尊重し、
+    選択は名前順で決定的。chapter 9 の自城間移動は明示的に札を携行しない。
     """
     if order.get('corridor') is True and order.get('purpose') == 'move':
         return []
@@ -146,7 +147,9 @@ def _auto_carry_safe_cards(mem, order, limit=None):
     for name in sorted(stock):
         if len(chosen) >= limit:
             break
-        if not isinstance(name, str) or name in spent or name in dropped:
+        if (not isinstance(name, str) or name in spent or name in dropped
+                or name in reference.BOSS_ONLY_CARDS
+                or name in reference.AUTO_CARRY_EXCLUDED_CARDS):
             continue
         try:
             count = int(stock.get(name) or 0)
@@ -161,7 +164,7 @@ def _auto_carry_safe_cards(mem, order, limit=None):
     if chosen:
         _record(mem, 'cards_autocarried', chart_step=step,
                 observed_metric={'cards': chosen},
-                reason='計画にカードが無いが安全な札（egg_drop 0）が在庫にあるため最大3枚まで携行する')
+                reason='計画にカードが無いが通常戦で使える安全な札（egg_drop 0）が在庫にあるため最大3枚まで携行する')
     return chosen
 
 
