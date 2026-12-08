@@ -42,6 +42,9 @@ def test_stale_front_roster_is_reread_for_the_boss_wave():
         assert boss[0]['source'] == FRONT
         assert boss[0]['general'] == replan.MOVE_ANY_GENERAL
         assert boss[0].get('source_probe') is True
+        # Read-only: the deploy flow reads the list and backs out, so a general
+        # the planner has not yet filtered (eggless, low HP) is never sent.
+        assert boss[0].get('roster_probe') is True
     finally:
         chart.DYNAMIC_BOSS_CELLS.pop(9, None)
 
@@ -62,5 +65,25 @@ def test_probe_cooldown_holds_the_reread():
         mem['arrival_probe_tick'] = {FRONT: 40000 - 20}
         boss = _boss_orders(mem)
         assert not [o for o in boss if o.get('source') == FRONT]
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(9, None)
+
+
+def test_recent_partial_read_holds_the_reread():
+    chart.set_boss_cell(9, (914, 437))
+    try:
+        mem = _mem(front_read_tick=25938)
+        mem['world']['garrison_partial_tick'] = {FRONT: 40000 - 30}
+        boss = _boss_orders(mem)
+        assert not [o for o in boss if o.get('source') == FRONT]
+    finally:
+        chart.DYNAMIC_BOSS_CELLS.pop(9, None)
+
+
+def test_only_one_reread_probe_per_plan():
+    chart.set_boss_cell(9, (914, 437))
+    try:
+        boss = _boss_orders(_mem(front_read_tick=25938))
+        assert len([o for o in boss if o.get('general') == replan.MOVE_ANY_GENERAL]) == 1
     finally:
         chart.DYNAMIC_BOSS_CELLS.pop(9, None)

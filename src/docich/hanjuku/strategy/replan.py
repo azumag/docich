@@ -1381,6 +1381,12 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # to later targets in the same plan; otherwise every retake names the first spare.
     planned_busy = set()
     planned_probe_sources = set()
+    # Sources the stale-roster reread below picked: their order is a
+    # read-only roster probe, so the deploy flow reads the list and backs out
+    # instead of sending whoever it lists (the planner's eggless/HP filter
+    # has not seen the fresh list yet).
+    stale_reread_sources = set()
+
     def _boss_wave_pick(mem, owned, busy, allow_sole, prefer_not=(),
                         allow_probe=True):
         """(source, general) of the next sendable spare for the boss.
@@ -1572,6 +1578,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         if allow_probe:
             now = int(mem.get('tick') or 0)
             read_at = _world(mem).get('garrison_tick') or {}
+            partial_at = _world(mem).get('garrison_partial_tick') or {}
             asked = mem.get('arrival_probe_tick') or {}
             stale = sorted(
                 (c for c in owned
@@ -1579,10 +1586,13 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                  and _known_residents(mem, garrison, c) is not None
                  and type(read_at.get(c)) is int
                  and now - int(read_at[c]) >= STALE_ROSTER_PROBE_INTERVAL
+                 and not (type(partial_at.get(c)) is int
+                          and 0 <= now - int(partial_at[c]) < STALE_ROSTER_PROBE_INTERVAL)
                  and not (type(asked.get(c)) is int
                           and 0 <= now - int(asked[c]) < routes.PROBE_INTERVAL)),
                 key=lambda c: (int(read_at[c]), c == home, c))
             if stale:
+                stale_reread_sources.add(stale[0])
                 return stale[0], MOVE_ANY_GENERAL
         # Owner 2026-11-05 (差分管理): when no castle knows a spare, read one
         # castle's list instead of idling. The sortie menu opens the roster
@@ -1626,6 +1636,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                                         for p in _probes.values()))
             except Exception:
                 roster_probe = False
+            if chart.is_boss_castle(target) and source in stale_reread_sources:
+                roster_probe = True
         else:
             # Reserve only an actor measured in this source castle. Unread chart
             # actors are alternative future candidates, not simultaneous commitments.
@@ -1708,6 +1720,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                                             for p in _probes.values()))
                 except Exception:
                     roster_probe = False
+                roster_probe = roster_probe or source2 in stale_reread_sources
             if probe:
                 cards2 = []
             else:
