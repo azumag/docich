@@ -420,6 +420,31 @@ def test_the_half_price_pass_is_taken_once_per_month(ready):
     assert ready['shop']['items'] == []                 # no third pass in the same month
 
 
+def test_an_open_month_merchant_is_not_reclassified_as_a_cart(ready):
+    """docich#6481: a refusal inside the active rich merchant must not drop the queue.
+
+    フットバース has only an acceptance ceiling (999G), so its real 4G row also
+    satisfies the half-price cart heuristic. That heuristic is only for a cart
+    after the month's own merchant visit; applied to the still-open merchant it
+    rewrote the already-planned queue as a cheap-vendor pass and discarded the
+    remaining random rows without buying them.
+    """
+    shop = ready['shop']
+    shop.update(bargain_planned=True, bargain_listing_planned=True,
+                merchant_done=False, closed=False, rich_merchant=True,
+                bargain_cards=['フットバース', 'カルゲンジー'],
+                rich_random_cards=['カルゲンジー'],
+                items=[['カルゲンジー', 8]], want=None)
+    ready['card_stock'] = {name: 99 for name in b.BARGAIN_TARGETS}
+    ready['card_stock'].pop('ミックミー')       # still unknown, as in g1546 15-9
+    ready['card_stock']['カルゲンジー'] = 8
+    rows = (('フットバース', 4), ('カルゲンジー', 8))
+    b.plan_bargains(ready, shop, listing(5159, rows).header, listed=dict(rows))
+    assert shop['items'] == [['カルゲンジー', 8]]
+    assert not shop.get('cheap_vendor')
+    assert not shop.get('cheap_vendor_planned')
+
+
 def test_a_cheap_pass_still_respects_necessities_and_the_cash_reserve(ready):
     month_pass_spent(ready)
     ready['shop'].update(egg='pending', egg_priority=True)       # recovery comes first
@@ -551,6 +576,7 @@ def test_cheap_listing_detects_the_newly_unified_priority_cards():
     assert 'ハリケーン' in b.cheap_listing({'ハリケーン': 22})
     assert 'ビッグウェイブ' in b.cheap_listing({'ビッグウェイブ': 52})
     assert b.cheap_listing({'ファバード': 25}) == []
+    assert b.cheap_listing({'フットバース': 4}) == []   # 999G is an acceptance ceiling, not a reference price
 
 
 def _cheap_rows(price=24):
