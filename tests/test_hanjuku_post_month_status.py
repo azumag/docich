@@ -2496,6 +2496,21 @@ def test_an_overclosed_roster_next_reopens_from_the_main_menu():
     assert state['roster_reopens'] == 1
 
 
+def test_an_overclosed_roster_recovers_from_the_field_map():
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster', names=['どうし'],
+                 statuses={'どうし': {'location': 'castle'}})
+    field = Screen([], None, '', kind='map')
+    assert post.step(field, mem, None) == []
+    assert state['stage'] == 'open_menu'
+    assert state['roster_reopens'] == 1
+    assert post.step(field, mem, None) == []
+    assert post.step(field, mem, None) == []
+    assert post.step(field, mem, None) == [pad('x')]
+
+
 def test_an_overclosed_roster_reopen_is_bounded():
     mem = memory()
     post.arm(mem)

@@ -737,7 +737,9 @@ def _reopen_overclosed_roster(mem, state, screen):
          reason='個別状態を閉じた後に将軍一覧ではなく親メニューへ戻ったため、確認済み状態を残して一覧を開き直す')
     _reset_for_scan(state)
     _stage(state, 'open_menu')
-    return _main_menu_to_roster_step(screen, state)
+    if screen.kind == 'main_menu':
+        return _main_menu_to_roster_step(screen, state)
+    return []
 
 
 def _open_status(screen, state, frame):
@@ -2130,6 +2132,8 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             if int(state.get('phase_reads') or 0) <= ROSTER_OPEN_GRACE:
                 return []
             return _reopen_overclosed_roster(mem, state, screen)
+        if screen.kind == 'map':
+            return _reopen_overclosed_roster(mem, state, screen)
         names = house.roster(screen)
         if not names or screen.selected not in names:
             return []
@@ -2357,6 +2361,8 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         if screen.kind == 'main_menu':
             if int(state.get('phase_reads') or 0) <= ROSTER_OPEN_GRACE:
                 return []
+            return _reopen_overclosed_roster(mem, state, screen)
+        if screen.kind == 'map':
             return _reopen_overclosed_roster(mem, state, screen)
         if house.roster(screen):
             _stage(state, 'roster')
