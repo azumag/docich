@@ -241,13 +241,13 @@ def test_delayed_boundary_runs_all_nine_narrations(tmp_path):
     assert saved['status']=='completed'
     assert saved['end_reason']=='all-slots-drained'
     assert saved['started_at']==due+2100
-    # opening + nine finite fallback segments + end (no AI configured)
-    assert len(output)==len(voice)==11
+    # opening + nine finite fallback segments + end are speech-only while the
+    # fullscreen dashboard is on air.
+    assert len(output)==0 and len(voice)==11
     delivered={key for key in saved['reports'] if key.startswith('script:')}
     assert delivered=={f'script:{i}' for i in range(1,10)}
     assert all(saved['reports'][key]['source']=='fallback' and saved['reports'][key]['drained']
                for key in delivered)
-    assert all(p['body'] for p in output)
     assert all(str(kw.get('event_id', '')).startswith('paper-corner:') for kw in voice)
     assert '切り替えました' in saved['reports']['opening']['text']
     assert saved['reports']['opening']['text'].startswith('PAPER・暗号資産コーナーです。')
@@ -395,16 +395,17 @@ def test_restart_retries_only_failed_sink_and_preserves_completed_items(tmp_path
     mgr.save(state)
     import pytest
     with pytest.raises(RuntimeError):mgr.tick()
-    assert len(overlay)==1
-    # The overlay half of the failed item was already committed durably.
+    assert len(overlay)==0
+    # The overlay half is durably marked as handled even though fullscreen
+    # corner slots intentionally skip the hidden event overlay.
     assert json.loads(mgr.path.read_text())['reports']['script:1']['overlay'] is True
     mgr.speech=lambda *a,**k:speech.append(k)
     now[0]+=10
     assert mgr.tick()=='completed'
     saved=json.loads(mgr.path.read_text())
     assert saved['end_reason']=='all-slots-drained'
-    # nine fallback items + the closing announcement; overlay:1 is not repeated.
-    assert len(overlay)==10 and len(speech)==10
+    # nine fallback items + the closing announcement; no corner-slot overlay is sent.
+    assert len(overlay)==0 and len(speech)==10
     assert saved['reports']['script:1']['overlay'] is True
 
 
@@ -756,12 +757,9 @@ def test_ensure_trading_window_never_raises(tmp_path):
     assert ensure_trading_window(object()) == 'disabled'
 
 
-def test_long_segment_truncates_overlay_but_keeps_full_speech(tmp_path):
-    # Regression for the 2026-09-17 22:00 incident: enriched (#424) segments up
-    # to 600-700 chars crashed tick() in announce() because the overlay queue
-    # rejects bodies over 500 chars (OverlayQueueError -> SorenOutputError),
-    # killing narration after script:1. Overlay gets the truncated copy while
-    # state and speech keep the full text.
+def test_long_switch_notice_truncates_overlay_but_keeps_full_speech(tmp_path):
+    # The pre-switch notice is the one announcement still using the shared
+    # event overlay. It keeps the bounded-overlay/full-speech split.
     from docich.overlay_queue import OVERLAY_BODY_LIMIT, validate_event
     g = setup(tmp_path)
     now = [datetime(2026, 9, 8, 22, tzinfo=ZoneInfo('Asia/Tokyo')).timestamp()]
@@ -778,12 +776,12 @@ def test_long_segment_truncates_overlay_but_keeps_full_speech(tmp_path):
                   overlay=fake_overlay, speech=fake_speech)
     long_text = 'あ' * (OVERLAY_BODY_LIMIT + 100)
     state = {'status': 'active', 'date': '2026-09-08'}
-    mgr.announce(state, 'script:2', long_text)
+    mgr.announce(state, 'switch-notice', long_text)
     assert len(overlay[0]['body']) <= OVERLAY_BODY_LIMIT
     assert speech[0][0] == long_text
-    assert state['reports']['script:2']['overlay'] is True
-    assert state['reports']['script:2']['speech'] is True
-    assert state['reports']['script:2']['text'] == long_text
+    assert state['reports']['switch-notice']['overlay'] is True
+    assert state['reports']['switch-notice']['speech'] is True
+    assert state['reports']['switch-notice']['text'] == long_text
 
 
 def test_paper_flag_advertises_active_window_and_clears_on_restore(tmp_path):
@@ -893,3 +891,20 @@ def test_live_interval_cursor_advances_only_after_successful_explanation(tmp_pat
     failed = dict(state, ai_failure_reason='AiTextError:gate')
     assert mgr._advance_interval_cursor(failed, 'live', [300.0, 'fill-b']) is False
     assert get_cursor(mgr.trading_dir / 'paper.sqlite3', 'live') == (200.0, 'fill-a')
+
+
+def test_corner_slots_skip_overlay_but_still_send_speech(tmp_path):
+    g = setup(tmp_path)
+    now = [datetime(2026, 9, 8, 22, tzinfo=ZoneInfo('Asia/Tokyo')).timestamp()]
+    overlay = []
+    speech = []
+    mgr = manager(g, clock=lambda: now[0], sleep=lambda seconds: None,
+                  overlay=lambda g, payload: overlay.append(payload),
+                  speech=lambda g, text, **kw: speech.append((text, kw)))
+    state = {'status': 'active', 'date': '2026-09-08'}
+
+    mgr.announce(state, 'script:2', '本文です。')
+    assert overlay == []
+    assert speech[0][0] == '本文です。'
+    assert state['reports']['script:2']['overlay'] is True
+    assert state['reports']['script:2']['speech'] is True

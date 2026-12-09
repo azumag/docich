@@ -358,13 +358,18 @@ class PaperCornerManager:
         report = reports[key]
         event_id = self._event_id(state, key)
         if not report['overlay']:
-            # The overlay queue rejects bodies over OVERLAY_BODY_LIMIT, while
-            # narration segments (enriched in #424, up to 600-700 chars) are
-            # legitimately longer for speech. Truncate only the overlay copy;
-            # state and speech keep the full text.
-            overlay_body = report['text'][:OVERLAY_BODY_LIMIT]
-            self.overlay(self.g, {'ts': int(self.clock()), 'category': 'system', 'level': 'info',
-                                 'title': '暗号通貨コーナー', 'body': overlay_body, 'source_id': event_id})
+            # The fullscreen dashboard owns the whole frame while the corner is
+            # on air, so only the pre-switch notice uses the shared event
+            # overlay. Marking the durable report as handled keeps restarts
+            # idempotent without making a hidden overlay delivery later.
+            if key == 'switch-notice':
+                # The overlay queue rejects bodies over OVERLAY_BODY_LIMIT,
+                # while narration segments are legitimately longer for speech.
+                # Truncate only the overlay copy; state and speech keep the
+                # full text.
+                overlay_body = report['text'][:OVERLAY_BODY_LIMIT]
+                self.overlay(self.g, {'ts': int(self.clock()), 'category': 'system', 'level': 'info',
+                                     'title': '暗号通貨コーナー', 'body': overlay_body, 'source_id': event_id})
             report['overlay'] = True
             self.save(state)
         if not report['speech']:

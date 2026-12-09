@@ -5,7 +5,7 @@ market provider, no credentials and no production access:
 
     bin/docich ... trading dashboard-server    (loopback JSON server, fixture data)
         -> presentation.py -> chromium --app    (native viewer on a private Xvfb)
-            -> ffplay projection                (contained into the display viewport)
+            -> ffplay projection                (full display when dimensions are known)
 
 Assertions read the **final X11 frame** of the broadcast display, not the
 adapter's internal state, and the dashboard data comes from a fixed fixture so
@@ -207,7 +207,7 @@ def _pixel(frame: bytes, width: int, x: int, y: int) -> tuple[int, int, int]:
     return frame[offset], frame[offset + 1], frame[offset + 2]
 
 
-def test_paper_view_renders_the_dashboard_fixture_inside_the_viewport(tmp_path):
+def test_paper_view_renders_the_dashboard_fixture_across_the_full_display(tmp_path):
     for binary in ("Xvfb", "ffmpeg", "ffplay", "xdotool", "xterm"):
         _require(binary)
     if not program._browser_bin():
@@ -260,8 +260,8 @@ def test_paper_view_renders_the_dashboard_fixture_inside_the_viewport(tmp_path):
         pattern = f"docich-present-{adapter.spec.runtime_id}"
         window_id = _wait_window(display, pattern, time.monotonic() + 60, viewer, log_path)
         geometry = _geometry(display, window_id)
-        assert (geometry.get("X"), geometry.get("Y")) == (VIEWPORT[0], VIEWPORT[1]), geometry
-        assert (geometry.get("WIDTH"), geometry.get("HEIGHT")) == (VIEWPORT[2], VIEWPORT[3]), geometry
+        assert (geometry.get("X"), geometry.get("Y")) == (0, 0), geometry
+        assert (geometry.get("WIDTH"), geometry.get("HEIGHT")) == (DISPLAY_WIDTH, DISPLAY_HEIGHT), geometry
 
         # The dashboard page paints its canvas after the window appears, so poll
         # the final frame instead of trusting one fixed delay: a single 2s wait
@@ -274,18 +274,19 @@ def test_paper_view_renders_the_dashboard_fixture_inside_the_viewport(tmp_path):
             frame, width, height = _capture(display, tmp_path)
             inside = {
                 _pixel(frame, width, x, y)
-                for x in range(VIEWPORT[0] + 20, VIEWPORT[0] + VIEWPORT[2] - 20, 7)
-                for y in range(VIEWPORT[1] + 20, VIEWPORT[1] + VIEWPORT[3] - 20, 7)
+                for x in range(20, DISPLAY_WIDTH - 20, 9)
+                for y in range(20, DISPLAY_HEIGHT - 20, 9)
             }
             if len(inside) >= 8:
                 break
         assert frame is not None
-        assert len(inside) >= 8, f"viewport looks blank: {sorted(inside)[:5]}"
-        assert any(pixel != (0, 0, 0) for pixel in inside), "viewport is entirely black"
+        assert len(inside) >= 8, f"fullscreen dashboard looks blank: {sorted(inside)[:5]}"
+        assert any(pixel != (0, 0, 0) for pixel in inside), "fullscreen dashboard is entirely black"
 
-        # The presenter must not paint outside its viewport: the rails stay black.
-        for x, y in ((1200, 20), (1200, 700), (1000, 360), (10, 20), (10, 700)):
-            assert _pixel(frame, width, x, y) == (0, 0, 0), f"painted outside viewport at {(x, y)}"
+        # The presenter intentionally owns the former rail area too.
+        rail_points = ((1200, 20), (1200, 700), (1000, 360), (10, 20), (10, 700))
+        painted_rails = sum(_pixel(frame, width, x, y) != (0, 0, 0) for x, y in rail_points)
+        assert painted_rails >= 3, "former rail area is still mostly black"
     finally:
         for child in (viewer, server):
             if child is not None and child.poll() is None:

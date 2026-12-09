@@ -76,8 +76,8 @@
       bar.h >= bar.l && bar.h >= Math.max(bar.o, bar.c) && bar.l <= Math.min(bar.o, bar.c));
     const values = hasOhlc ? candles.flatMap((bar) => [bar.h, bar.l]) : closes;
     const dpr = window.devicePixelRatio || 1;
-    const W = 122;
-    const H = 30;
+    const W = Math.max(1, Math.floor(canvas.clientWidth || 122));
+    const H = Math.max(1, Math.floor(canvas.clientHeight || 30));
     if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
       canvas.width = W * dpr;
       canvas.height = H * dpr;
@@ -205,7 +205,7 @@
     const strip = ensureStrip();
     if (!strip) return;
     const views = Array.isArray(data.timeframes) ? data.timeframes : [];
-    strip.classList.toggle("muted-note", data.available !== true);
+    strip.classList.toggle("muted-note", data.available !== true && !views.length);
     if (!views.length) {
       strip.textContent = data.available === true ? "" : "時間足チャート取得待ち";
       return;
