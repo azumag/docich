@@ -889,20 +889,24 @@ def plan_starved_rearm(mem, phase, kind):
     if not mem.get('chapter'):
         return False
     tick, last = mem.get('tick'), mem.get('chart_plan_tick')
-    if type(tick) is not int or type(last) is not int or tick - last < PLAN_STARVE_TICKS:
+    from .strategy import orders, replan
+    boss_rearm = orders.boss_only_phase(mem) and not replan._boss_order_covered(mem)
+    starve_ticks = replan.BOSS_NO_START_REPLAN_TICKS if boss_rearm else PLAN_STARVE_TICKS
+    stale_ticks = (tick - last if type(tick) is int and type(last) is int
+                   else starve_ticks if type(tick) is int and boss_rearm else 0)
+    if type(tick) is not int or stale_ticks < starve_ticks:
         return False
     live = [s for s in ((mem.get('world') or {}).get('sorties') or {}).values()
             if isinstance(s, dict) and s.get('status') in ('en_route', 'launched_unconfirmed')]
     if live:
         return False   # a march still walking keeps the plan's reservation
-    from .strategy import replan
     try:
         replan._off_chart(mem)
     except Exception:
         return False
     mem['chart_plan_tick'] = tick
     decision_log._record(mem, 'plan_starved_rearm', screen=kind, phase=phase,
-                         observed_metric={'stale_ticks': tick - last},
+                         observed_metric={'stale_ticks': stale_ticks},
                          reason='戦闘や月次が続いてフィールド計画が止まっているため、待機中に計画を組み直す')
     return True
 
