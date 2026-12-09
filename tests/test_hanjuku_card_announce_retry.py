@@ -87,14 +87,14 @@ def test_announce_retry_consumed_card_falls_into_missing_path():
 
 
 def test_announce_retry_gate_refusal_stays_bounded():
-    # The original fixture's ゼンマイン vs クミン 27 fails the damage gate:
-    # the retry still exits boundedly through the refusal path, not loop.
-    mem = memory()
+    # A remaining target/ownership guard (boss-only バルムンク outside a boss
+    # fight) still exits boundedly through the refusal path, not loop.
+    mem = memory('バルムンク')
     flow = mem['battle']['card_flow']
     flow.update(stage='announce', selection_planned=True)
-    _first_timeout(mem, ['ゼンマイン'])
+    _first_timeout(mem, ['バルムンク'])
     assert flow.get('announce_retried') is True and flow['stage'] == 'list'
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['バルムンク']), mem) == [p.pad('b')]
     assert mem['battle']['card_flow'] is None
 
 
