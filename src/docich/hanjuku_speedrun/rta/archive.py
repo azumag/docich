@@ -19,6 +19,14 @@ is still running is deferred to the next run; an uncompressed file is sent as
 it is (never wait for compression).  Uploads are idempotent: a retry PUTs the
 same keys again.
 
+``list`` and ``download <attempt_no>-<attempt_id> --out DIR`` read an archived
+attempt back.  They only send ``GET`` requests and never touch the local data
+directory (no lock, no retry state, no retention).  The remote manifest is
+untrusted: every key must stay below the attempt's prefix, and the number of
+files and the total size are bounded.  The result is laid out as
+``DIR/attempts/<attempt_id>/{manifest.json,segments.json,spool/}``, so
+``report --data-dir DIR --attempt <attempt_id>`` can read it.
+
 Credentials come from ``~/.config/docich/r2.env`` (override with
 ``DOCICH_R2_ENV_FILE``).  The parser accepts ``KEY=VALUE`` lines only and never
 evaluates the file as a shell script.  A missing/unreadable file means
@@ -37,6 +45,8 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -78,6 +88,14 @@ RECENT_LOCAL_ATTEMPTS = 3
 #: off for a minute.
 GZIP_WAIT_MAX_SECONDS = 10 * 60
 GZIP_WAIT_INTERVAL_SECONDS = 3.0
+#: Bounds of the read-only ``list`` / ``download`` commands.
+DEFAULT_LIST_LIMIT = 20
+MAX_LIST_ATTEMPTS = 10_000
+MAX_REMOTE_MANIFEST_BYTES = 1024 * 1024
+DEFAULT_DOWNLOAD_MAX_BYTES = 2 * 1024 * 1024 * 1024
+MAX_DOWNLOAD_FILES = 10_000
+_REMOTE_NAME_RE = re.compile(
+    r'(?P<number>[0-9]{4,10})-(?P<attempt_id>[A-Za-z0-9][A-Za-z0-9._-]*)')
 
 REQUIRED_KEYS = (
     'R2_ACCOUNT_ID',
@@ -1489,6 +1507,168 @@ def upload_pending(runtime_data_dir=None, *, now_ms=None, client=None):
 
 
 # ---------------------------------------------------------------------------
+# read-only: list / download
+# ---------------------------------------------------------------------------
+
+
+def _parse_remote_name(value):
+    """``(attempt_no, attempt_id)`` from ``<attempt_no:04d>-<attempt_id>``."""
+    match = _REMOTE_NAME_RE.fullmatch(value) if isinstance(value, str) else None
+    if match is None or not _valid_attempt_id(match['attempt_id']):
+        raise ArchiveError('invalid_attempt_name')
+    number = int(match['number'])
+    if f'{number:04d}' != match['number']:
+        raise ArchiveError('invalid_attempt_name')
+    return number, match['attempt_id']
+
+
+def list_remote_attempts(client, *, limit=DEFAULT_LIST_LIMIT):
+    """``(names, capped)``: the newest ``limit`` attempts in the bucket.
+
+    ``names`` are ``<attempt_no>-<attempt_id>``, newest first.  ``capped`` is
+    True when the bucket holds more than ``MAX_LIST_ATTEMPTS`` entries, so the
+    newest ones may be missing.  A prefix with an unexpected shape is skipped.
+    """
+    root = f'{GAME}/attempts/'
+    try:
+        prefixes, capped = client.list_prefixes(root, max_keys=MAX_LIST_ATTEMPTS)
+    except sigv4.SigV4Error as exc:
+        raise ArchiveError(exc.code) from None
+    found = {}
+    for value in prefixes:
+        if not value.startswith(root) or not value.endswith('/'):
+            continue
+        name = value[len(root):-1]
+        try:
+            found[name] = _parse_remote_name(name)
+        except ArchiveError:
+            continue
+    names = sorted(found, key=found.get, reverse=True)
+    return names[:max(0, limit)], capped
+
+
+def _safe_relative(key, prefix):
+    """The path of ``key`` below the attempt prefix, or ``unsafe_key``.
+
+    Only ``segments.json`` and files under ``spool/`` are accepted.  An
+    absolute path, ``.``/``..``, an empty component, a backslash or a control
+    character is refused.
+    """
+    base = f'{prefix}/'
+    if not key.startswith(base):
+        raise ArchiveError('unsafe_key')
+    relative = key[len(base):]
+    parts = relative.split('/')
+    for part in parts:
+        if (part in {'', '.', '..'} or '\\' in part
+                or not part.isprintable()):
+            raise ArchiveError('unsafe_key')
+    if relative != SEGMENTS_FILE and not (len(parts) > 1 and parts[0] == SPOOL_DIR):
+        raise ArchiveError('unsafe_key')
+    return relative
+
+
+def _remote_files(document, prefix, attempt_no, attempt_id):
+    """Validate the downloaded manifest; ``[(key, relative, bytes), ...]``."""
+    if (not isinstance(document, dict)
+            or document.get('game') != GAME
+            or document.get('attempt_id') != attempt_id
+            or document.get('attempt_no') != attempt_no
+            or document.get('archived') is not True):
+        raise ArchiveError('invalid_remote_manifest')
+    entries = document.get('archived_files')
+    if not isinstance(entries, list):
+        raise ArchiveError('invalid_remote_manifest')
+    if len(entries) > MAX_DOWNLOAD_FILES:
+        raise ArchiveError('too_many_files')
+    files = []
+    seen = set()
+    for entry in entries:
+        if not isinstance(entry, dict):
+            raise ArchiveError('invalid_remote_manifest')
+        key = entry.get('key')
+        size = entry.get('bytes')
+        if not isinstance(key, str) or type(size) is not int or size < 0:
+            raise ArchiveError('invalid_remote_manifest')
+        relative = _safe_relative(key, prefix)
+        # Two keys must never share one local file, also on a
+        # case-insensitive filesystem.
+        folded = relative.casefold()
+        if folded in seen:
+            raise ArchiveError('unsafe_key')
+        seen.add(folded)
+        files.append((key, relative, size))
+    return files
+
+
+def _check_output_dir(value):
+    """``--out`` must not exist yet, or be an empty real directory."""
+    out = Path(value).expanduser()
+    if out.is_symlink():
+        raise ArchiveError('unsafe_output')
+    if not os.path.lexists(out):
+        return out
+    if not out.is_dir():
+        raise ArchiveError('output_not_empty')
+    try:
+        with os.scandir(out) as entries:
+            if next(entries, None) is not None:
+                raise ArchiveError('output_not_empty')
+    except OSError:
+        raise ArchiveError('output_not_writable') from None
+    return out
+
+
+def download_attempt(client, name, out, *, max_bytes=DEFAULT_DOWNLOAD_MAX_BYTES):
+    """Fetch one archived attempt into ``out``; returns ``(files, bytes)``.
+
+    Files are collected in a temporary directory inside ``out`` and renamed to
+    ``out/attempts/<attempt_id>`` only when every size matched, so a failed
+    download leaves ``out`` empty.  Nothing is decompressed or unpacked.
+    """
+    number, attempt_id = _parse_remote_name(name)
+    out = _check_output_dir(out)
+    prefix = _remote_prefix({'attempt_no': number, 'attempt_id': attempt_id})
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix='.download-', dir=str(out)))
+    except OSError:
+        raise ArchiveError('output_not_writable') from None
+    try:
+        local_manifest = staging / MANIFEST_FILE
+        manifest_bytes = client.get_to_file(
+            f'{prefix}/{MANIFEST_FILE}', local_manifest,
+            limit=min(MAX_REMOTE_MANIFEST_BYTES, max_bytes))
+        files = _remote_files(
+            _read_json(local_manifest), prefix, number, attempt_id)
+        total = manifest_bytes + sum(size for _key, _relative, size in files)
+        if total > max_bytes:
+            raise ArchiveError('total_too_large')
+        for key, relative, size in files:
+            target = staging.joinpath(*relative.split('/'))
+            target.parent.mkdir(parents=True, exist_ok=True)
+            try:
+                received = client.get_to_file(key, target, limit=size)
+            except sigv4.SigV4Error as exc:
+                if exc.code == 'too_large':
+                    raise ArchiveError('size_mismatch') from None
+                raise
+            if received != size:
+                raise ArchiveError('size_mismatch')
+        attempts = out / ATTEMPTS_DIR
+        attempts.mkdir()
+        os.rename(staging, attempts / attempt_id)
+    except sigv4.SigV4Error as exc:
+        raise ArchiveError(exc.code) from None
+    except OSError:
+        raise ArchiveError('output_not_writable') from None
+    finally:
+        # Only the temporary directory created above; gone after the rename.
+        shutil.rmtree(staging, ignore_errors=True)
+    return len(files) + 1, total
+
+
+# ---------------------------------------------------------------------------
 # status / CLI
 # ---------------------------------------------------------------------------
 
@@ -1609,6 +1789,45 @@ def _cli_upload(args):
     return 0 if summary['ok'] else 1
 
 
+def _read_client():
+    """A client built from the same ``r2.env`` the uploader reads."""
+    config, code = load_config()
+    if config is None:
+        raise ArchiveError(code)
+    return sigv4.R2Client(config.endpoint, config.credentials, config.bucket)
+
+
+def _cli_list(args):
+    if args.limit < 1:
+        print('archive: error invalid_arguments', file=sys.stderr)
+        return 2
+    try:
+        names, capped = list_remote_attempts(_read_client(), limit=args.limit)
+    except ArchiveError as exc:
+        print(f'archive: {exc.code}', file=sys.stderr)
+        return 1
+    for name in names:
+        print(name)
+    if capped:
+        print('archive: list_truncated', file=sys.stderr)
+    return 0
+
+
+def _cli_download(args):
+    if args.max_bytes < 1:
+        print('archive: error invalid_arguments', file=sys.stderr)
+        return 2
+    try:
+        _parse_remote_name(args.name)
+        files, total = download_attempt(
+            _read_client(), args.name, args.out, max_bytes=args.max_bytes)
+    except ArchiveError as exc:
+        print(f'archive: {exc.code}', file=sys.stderr)
+        return 2 if exc.code == 'invalid_attempt_name' else 1
+    print(f'archive: ok {files} {total}')
+    return 0
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog='archive')
     parser.add_argument('--data-dir', default=None,
@@ -1619,6 +1838,14 @@ def main(argv=None):
     upload.add_argument('--pending', action='store_true')
     upload.add_argument('--dry-run', action='store_true')
     commands.add_parser('status')
+    listing = commands.add_parser('list')
+    listing.add_argument('--limit', type=int, default=DEFAULT_LIST_LIMIT)
+    download = commands.add_parser('download')
+    download.add_argument('name', help='<attempt_no>-<attempt_id>')
+    download.add_argument('--out', required=True,
+                          help='a new or empty directory')
+    download.add_argument('--max-bytes', type=int,
+                          default=DEFAULT_DOWNLOAD_MAX_BYTES)
     args = parser.parse_args(argv)
     try:
         if args.command == 'upload':
@@ -1627,6 +1854,10 @@ def main(argv=None):
             print(json.dumps(status(args.data_dir), ensure_ascii=False,
                              sort_keys=True, separators=(',', ':')))
             return 0
+        if args.command == 'list':
+            return _cli_list(args)
+        if args.command == 'download':
+            return _cli_download(args)
     except Exception:
         # Never expose a traceback or a value; the log gets one fixed code.
         print('archive: internal_error', file=sys.stderr)
