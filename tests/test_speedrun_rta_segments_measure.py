@@ -76,6 +76,10 @@ def observation(second, unchanged, *, playing=True):
             'frame_unchanged_seconds': unchanged}
 
 
+def gzip_deterministic(data):
+    return gzip.compress(data, mtime=0)
+
+
 def encode(rows):
     return ''.join(
         json.dumps(row, separators=(',', ':'), sort_keys=True) + '\n'
@@ -238,7 +242,7 @@ def test_plain_log_wins_over_a_partial_gzip(tmp_path):
     write_timer(tmp_path)
     directory = write_logs(tmp_path, decisions=sortie_rows())
     (directory / 'decisions-0001.jsonl.gz').write_bytes(
-        gzip.compress(encode(sortie_rows()))[:20])
+        gzip_deterministic(encode(sortie_rows()))[:20])
     (directory / 'decisions-0001.jsonl.gz.lock').write_text(str(os.getpid()))
     document = compute(tmp_path)
     assert document['measurement']['logs'] == 'ok'
@@ -255,7 +259,7 @@ def compressed_only(tmp_path, data):
 
 @pytest.mark.parametrize('lock_pid', [None, DEAD_PID])
 def test_compressed_log_is_read_with_or_without_a_stale_lock(tmp_path, lock_pid):
-    directory = compressed_only(tmp_path, gzip.compress(encode(sortie_rows())))
+    directory = compressed_only(tmp_path, gzip_deterministic(encode(sortie_rows())))
     lock = directory / 'decisions-0001.jsonl.gz.lock'
     if lock_pid is not None:
         lock.write_text(str(lock_pid))
@@ -267,16 +271,16 @@ def test_compressed_log_is_read_with_or_without_a_stale_lock(tmp_path, lock_pid)
 
 
 def test_compressed_log_with_a_running_gzip_is_not_read(tmp_path):
-    directory = compressed_only(tmp_path, gzip.compress(encode(sortie_rows())))
+    directory = compressed_only(tmp_path, gzip_deterministic(encode(sortie_rows())))
     (directory / 'decisions-0001.jsonl.gz.lock').write_text(str(os.getpid()))
     assert_unmeasured(compute(tmp_path), 'read_error')
 
 
 @pytest.mark.parametrize('data', [
-    gzip.compress(encode(sortie_rows()))[:-12],
+    gzip_deterministic(encode(sortie_rows()))[:-12],
     b'not gzip at all',
-    gzip.compress(b'{"event":"action_plan",broken\n'),
-    gzip.compress(b'\xff\xfe\n'),
+    gzip_deterministic(b'{"event":"action_plan",broken\n'),
+    gzip_deterministic(b'\xff\xfe\n'),
 ])
 def test_a_damaged_log_leaves_every_measurement_null(tmp_path, data):
     compressed_only(tmp_path, data)
@@ -397,7 +401,7 @@ def snapshot(root):
 
 
 def test_offline_measurement_writes_nothing(tmp_path):
-    directory = compressed_only(tmp_path, gzip.compress(encode(sortie_rows())))
+    directory = compressed_only(tmp_path, gzip_deterministic(encode(sortie_rows())))
     (directory / 'decisions-0001.jsonl.gz.lock').write_text(str(DEAD_PID))
     before = snapshot(tmp_path)
     assert compute(tmp_path)['measurement']['logs'] == 'ok'
