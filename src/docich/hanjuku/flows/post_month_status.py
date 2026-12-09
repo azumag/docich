@@ -39,6 +39,7 @@ MAX_SCAN = receipts.MAX_GENERALS
 MENU_RETRIES = 4
 STATUS_RETRIES = 12
 STATUS_OPEN_GRACE = 4  # roster frames (~5s) to wait for an A-opened panel before skipping that general
+ROSTER_OPEN_GRACE = 4  # main-menu frames (~5s) allowed for the roster fade before reopening it
 MARKER_RETRIES = 4  # bounded roster frames before status A; avoids transient sprite misses
 HOUSE_READ_FRESH_TICKS = 300  # a same-month house status read newer than this needs no re-open
 LOCATE_RETRIES = 2  # retry the named SELECT -> actual castle status, never infer a castle
@@ -683,6 +684,60 @@ def _stage(state, name, **fields):
         state.pop('status_return', None)
     state.pop('open_tries', None)
     state.update(stage=name, phase_reads=0, **fields)
+
+
+def _main_menu_to_roster_step(screen, state):
+    """Walk the open X menu to しょうぐん and arm one roster read.
+
+    docich#4658/#4683: a blinking hand or a partially unread row label used
+    to leave the scan idle (open_menu never reached roster in the live runs).
+    The hand is not always visible on this menu. In that case the measured
+    deterministic walk is up x6 (top row), down once (しょうぐん), then A.
+    """
+    direction = menu_move(screen, 'しょうぐん', exact=False) if screen.hand else None
+    if direction == 'here':
+        state.pop('menu_blind', None)
+        _stage(state, 'roster')
+        return [pad('a')]
+    if direction:
+        state.pop('menu_blind', None)
+        return move_actions(direction)
+    blind = state.get('menu_blind')
+    blind = blind if type(blind) is int and blind >= 0 else 0
+    state['menu_blind'] = blind + 1
+    if blind < MAIN_MENU_BLIND_UPS:
+        return [pad('up')]
+    if blind == MAIN_MENU_BLIND_UPS:
+        return [pad('down')]
+    state.pop('menu_blind', None)
+    _stage(state, 'roster')
+    return [pad('a')]
+
+
+def _reopen_overclosed_roster(mem, state, screen):
+    reopens = int(state.get('roster_reopens') or 0)
+    if reopens >= MENU_RETRIES:
+        state['failure'] = 'roster_reopen_failed'
+        _log(mem, 'post_month_status_unverified',
+             observed_metric={'reopens': reopens,
+                              'names': len(state.get('names') or ()),
+                              'cached_statuses': len(state.get('statuses') or {})},
+             reason='個別状態を閉じた後の将軍一覧の開き直しが上限に達したため、未確認情報を城の所在地として扱わない')
+        _stage(state, 'blocked')
+        return [pad('b')]
+    reopens += 1
+    state['roster_reopens'] = reopens
+    cached_statuses = len(state.get('statuses') or {})
+    walked = len(state.get('walked') or ())
+    _log(mem, 'post_month_roster_reopen',
+         observed_metric={'reopens': reopens, 'limit': MENU_RETRIES,
+                          'cached_statuses': cached_statuses,
+                          'walked_before_reset': walked,
+                          'previous_stage': state.get('stage')},
+         reason='個別状態を閉じた後に将軍一覧ではなく親メニューへ戻ったため、確認済み状態を残して一覧を開き直す')
+    _reset_for_scan(state)
+    _stage(state, 'open_menu')
+    return _main_menu_to_roster_step(screen, state)
 
 
 def _open_status(screen, state, frame):
@@ -2033,34 +2088,9 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         stage = PostMonthStage.TASK_SELECT
     if stage == PostMonthStage.OPEN_MENU:
         if screen.kind == 'main_menu':
-            # docich#4658: reach しょうぐん deterministically. A blinking hand or
-            # a frame whose text misses the label both used to leave the scan
-            # idle on the menu (open_menu never reached roster in the live runs;
-            # phase_reads grew past 30 with no input). up x6 returns to the top
-            # row (ステータス) from anywhere in this menu, one down is しょうぐん,
-            # and A opens it. Bounded per stage entry.
-            # docich#4683: the parsed row word can carry a trailing space or a
-            # suffix; startswith still names the same row, while the exact match
-            # never returned 'here' and the scan pressed down until the give-up
-            # bound (live: main_menu opened 90 times, stage stayed open_menu).
-            direction = menu_move(screen, 'しょうぐん', exact=False) if screen.hand else None
-            if direction == 'here':
-                state.pop('menu_blind', None)
-                _stage(state, 'roster')
-                return [pad('a')]
-            if direction:
-                state.pop('menu_blind', None)
-                return move_actions(direction)
-            blind = state.get('menu_blind')
-            blind = blind if type(blind) is int and blind >= 0 else 0
-            state['menu_blind'] = blind + 1
-            if blind < MAIN_MENU_BLIND_UPS:
-                return [pad('up')]
-            if blind == MAIN_MENU_BLIND_UPS:
-                return [pad('down')]
-            state.pop('menu_blind', None)
-            _stage(state, 'roster')
-            return [pad('a')]
+            # docich#4658/#4683: reach しょうぐん deterministically even when
+            # the hand or row label blinks; the helper owns the bounded walk.
+            return _main_menu_to_roster_step(screen, state)
         if screen.kind == 'map':
             if _open_retry_due(state, screen.kind):
                 if int(state.get('phase_reads') or 0) > 6:
@@ -2096,6 +2126,10 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                 return None
         return []
     if stage == PostMonthStage.ROSTER:
+        if screen.kind == 'main_menu':
+            if int(state.get('phase_reads') or 0) <= ROSTER_OPEN_GRACE:
+                return []
+            return _reopen_overclosed_roster(mem, state, screen)
         names = house.roster(screen)
         if not names or screen.selected not in names:
             return []
@@ -2320,6 +2354,10 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         _stage(state, 'roster_next')
         return [pad('b')]
     if stage == PostMonthStage.ROSTER_NEXT:
+        if screen.kind == 'main_menu':
+            if int(state.get('phase_reads') or 0) <= ROSTER_OPEN_GRACE:
+                return []
+            return _reopen_overclosed_roster(mem, state, screen)
         if house.roster(screen):
             _stage(state, 'roster')
             state['list_moves'] = state.get('list_moves', 0) + 1

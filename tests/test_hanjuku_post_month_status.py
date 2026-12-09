@@ -2446,11 +2446,67 @@ def test_a_handless_main_menu_walks_to_shougun_deterministically():
     state = _flow(mem)['post_month_status']
     state.update(stage='open_menu')
     menu = Screen([], None, 'ステータス', kind='main_menu')
-    got = [post.step(menu, mem, None) for _ in range(9)]
+    got = [post.step(menu, mem, None) for _ in range(post.MAIN_MENU_BLIND_UPS + 2)]
     assert got[:post.MAIN_MENU_BLIND_UPS] == [[pad('up')]] * post.MAIN_MENU_BLIND_UPS
     assert got[post.MAIN_MENU_BLIND_UPS] == [pad('down')]
     assert got[post.MAIN_MENU_BLIND_UPS + 1] == [pad('a')]
     assert state['stage'] == 'roster'
+
+
+def test_a_main_menu_roster_fade_gets_a_short_grace():
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster')
+    menu = Screen([], None, 'ステータス', kind='main_menu')
+    assert post.step(menu, mem, None) == []
+    assert state['stage'] == 'roster'
+    assert 'roster_reopens' not in state
+
+
+def test_an_overclosed_roster_reopens_from_the_main_menu():
+    # docich#6570: closing one general's status could close the roster as well,
+    # leaving stage='roster' on the parent main_menu. The old branch required a
+    # visible roster row and returned [] until no_input_fallback. Re-enter the
+    # bounded menu walk instead; already collected statuses survive the rewind.
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster', names=['どうし'], top_confirmed=True,
+                 statuses={'どうし': {'location': 'castle'}},
+                 phase_reads=post.ROSTER_OPEN_GRACE + 1)
+    menu = Screen([], None, 'ステータス', kind='main_menu')
+    assert post.step(menu, mem, None) == [pad('up')]
+    assert state['stage'] == 'open_menu'
+    assert state['statuses'] == {'どうし': {'location': 'castle'}}
+    assert state['roster_reopens'] == 1
+    assert any(r['decision'] == 'post_month_roster_reopen' for r in mem['_records'])
+
+
+def test_an_overclosed_roster_next_reopens_from_the_main_menu():
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster_next', names=['どうし'],
+                 statuses={'どうし': {'location': 'castle'}},
+                 phase_reads=post.ROSTER_OPEN_GRACE + 1)
+    menu = Screen([], None, 'ステータス', kind='main_menu')
+    assert post.step(menu, mem, None) == [pad('up')]
+    assert state['stage'] == 'open_menu'
+    assert state['roster_reopens'] == 1
+
+
+def test_an_overclosed_roster_reopen_is_bounded():
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster', roster_reopens=post.MENU_RETRIES,
+                 phase_reads=post.ROSTER_OPEN_GRACE + 1)
+    menu = Screen([], None, 'ステータス', kind='main_menu')
+    assert post.step(menu, mem, None) == [pad('b')]
+    assert state['stage'] == 'blocked'
+    assert state['failure'] == 'roster_reopen_failed'
+    assert any(r['decision'] == 'post_month_status_unverified' for r in mem['_records'])
 
 
 def test_the_scan_stands_down_while_a_castle_jump_runs():
