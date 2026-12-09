@@ -8,6 +8,7 @@ of warning / terminal patterns across the whole session bank.
 import json
 
 from docich.communist_law_simulator import (
+    LAWS,
     METRICS,
     progress_frames,
     render_overlay,
@@ -35,7 +36,14 @@ def _payload(data):
              "text": f.get("text"), "heading": f.get("heading")}
             for f in frames
         ],
-        "turns": overlay["turns"],
+        "turns": [
+            {
+                **turn,
+                "summary": LAWS[turn["lawId"]].summary
+                if turn.get("lawId") in LAWS else "",
+            }
+            for turn in overlay["turns"]
+        ],
     }
 
 
