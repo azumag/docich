@@ -12932,6 +12932,10 @@ SEVERITY_TRIGGERS = (
     "improvement_persist_unreadable",
     "improvement_persist_failure",
     "improvement_persist_clone_disappeared",
+    "opencode_retention_attempt_unreadable",
+    "opencode_retention_attempt_stale",
+    "opencode_retention_attempt_unhealthy_status",
+    "opencode_retention_timer_inactive",
 )
 
 # docich#5708: canonical phases in which a switch waits on the old runtime
@@ -12964,7 +12968,31 @@ def _nonnegative_int(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None):
+def _opencode_retention_health_triggers(opencode_retention):
+    triggers = {
+        "opencode_retention_attempt_unreadable": False,
+        "opencode_retention_attempt_stale": False,
+        "opencode_retention_attempt_unhealthy_status": False,
+        "opencode_retention_timer_inactive": False,
+    }
+    if not isinstance(opencode_retention, dict):
+        return triggers
+    attempt = opencode_retention.get("attempt")
+    if not isinstance(attempt, dict) or attempt.get("present") is not True:
+        return triggers
+    triggers["opencode_retention_attempt_unreadable"] = attempt.get("readable") is not True
+    triggers["opencode_retention_attempt_stale"] = attempt.get("stale") is True
+    triggers["opencode_retention_attempt_unhealthy_status"] = (
+        attempt.get("status") in {"failed", "deferred", "gate_timeout", "unknown"}
+    )
+    timer = opencode_retention.get("timer")
+    triggers["opencode_retention_timer_inactive"] = (
+        not isinstance(timer, dict) or timer.get("active") is not True
+    )
+    return triggers
+
+
+def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None):
     """Evaluate every severity condition and name the branches that fired.
 
     Returns ``{"status": ..., "triggers": {name: bool}}``. Unlike the former
@@ -13055,6 +13083,7 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
             or persist.get("last_success_at") is not None
         )
     )
+    triggers.update(_opencode_retention_health_triggers(opencode_retention))
     status = (
         "critical" if worker_down_sev == "critical"
         else "warn" if any(triggers.values())
@@ -13063,9 +13092,10 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
     return {"status": status, "triggers": triggers}
 
 
-def _severity(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None):
+def _severity(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None):
     return _severity_report(
-        workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause
+        workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause,
+        opencode_retention=opencode_retention
     )["status"]
 
 
@@ -19406,8 +19436,10 @@ def main(argv):
                                 decision_plans=decision_plans)
     hanjuku_resume = _collect_hanjuku_resume(_program_state_dir())
     lifecycle_pause = _collect_lifecycle_pause(soren, now, workers)
+    opencode_retention = _collect_opencode_retention(soren, now)
     severity_report = _severity_report(
-        workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause
+        workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause,
+        opencode_retention=opencode_retention
     )
     title_sync = _collect_stream_title_sync(
         soren, now, meta.get("soren_gitlink_sha"), meta.get("soren_code")
@@ -19485,21 +19517,13 @@ def main(argv):
             Path(soren).parent / ".local" / "share" / "opencode" / "opencode.db",
             now,
         ),
-        "opencode_retention": _collect_opencode_retention(soren, now),
+        "opencode_retention": opencode_retention,
         "soren_deadline_audit": _collect_soren_deadline_audit(soren, now),
         "opencode_session_file": _collect_opencode_session_file(soren, now),
         "storage_artifacts": _collect_tmp_shared_objects(now),
         "soren91_drop_profile": _collect_soren91_drop_profile(soren),
         "cc_translation_adapter": _collect_cc_translation_adapter(),
     }
-    retention = payload["opencode_retention"]
-    attempt = retention["attempt"]
-    if payload["status"] == "ok" and attempt.get("present") and (
-        not attempt.get("readable") or attempt.get("stale")
-        or attempt.get("status") in {"failed", "deferred", "gate_timeout", "unknown"}
-        or retention["timer"].get("active") is not True
-    ):
-        payload["status"] = "warn"
     text = _diagnostics_budget(payload)
     # Per-section byte accounting (#3341): measured on the post-budget payload
     # and injected under ``meta`` (a _HARD_KEEP section), so it is excluded

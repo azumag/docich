@@ -211,6 +211,60 @@ class SeverityTriggerTests(unittest.TestCase):
         self.assertEqual(report["status"], "warn")
         self.assertTrue(report["triggers"]["ai_all_failed"])
 
+    def test_opencode_retention_warn_names_the_failing_branch(self):
+        base_attempt = {
+            "present": True,
+            "readable": True,
+            "stale": False,
+            "status": "completed",
+        }
+        base = {"attempt": base_attempt, "timer": {"active": True}}
+        report = self.report(opencode_retention=base)
+        self.assertEqual(report["status"], "ok")
+        self.assertFalse(any(report["triggers"].values()))
+
+        cases = [
+            ({"readable": False}, "opencode_retention_attempt_unreadable"),
+            ({"stale": True}, "opencode_retention_attempt_stale"),
+            ({"status": "failed"}, "opencode_retention_attempt_unhealthy_status"),
+            ({"status": "deferred"}, "opencode_retention_attempt_unhealthy_status"),
+            ({"status": "gate_timeout"}, "opencode_retention_attempt_unhealthy_status"),
+            ({"status": "unknown"}, "opencode_retention_attempt_unhealthy_status"),
+        ]
+        for update, expected in cases:
+            with self.subTest(expected=expected, update=update):
+                report = self.report(opencode_retention={
+                    "attempt": {**base_attempt, **update},
+                    "timer": {"active": True},
+                })
+                self.assertEqual(report["status"], "warn")
+                self.assertTrue(report["triggers"][expected])
+                self.assertEqual(sum(report["triggers"].values()), 1)
+
+        report = self.report(opencode_retention={
+            "attempt": dict(base_attempt),
+            "timer": {"active": False},
+        })
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(report["triggers"]["opencode_retention_timer_inactive"])
+        self.assertEqual(sum(report["triggers"].values()), 1)
+
+    def test_opencode_retention_absent_attempt_preserves_existing_gate(self):
+        report = self.report(opencode_retention={
+            "attempt": {"present": False, "readable": False},
+            "timer": {"active": False},
+        })
+        self.assertEqual(report["status"], "ok")
+        self.assertFalse(any(report["triggers"].values()))
+
+    def test_opencode_retention_trigger_reaches_public_summary(self):
+        triggers = {name: False for name in self.collector.SEVERITY_TRIGGERS}
+        triggers["opencode_retention_timer_inactive"] = True
+        severity, summary = self.summarizer.summarize(self.diagnostics(triggers))
+        self.assertEqual(severity, "warn")
+        self.assertIn("severity_trigger_opencode_retention_timer_inactive=1", summary)
+        self.assertIn("severity_trigger_opencode_retention_attempt_stale=0", summary)
+
     def test_severity_wrapper_matches(self):
         w, q, a, i = self.quiet_inputs()
         self.assertEqual(
