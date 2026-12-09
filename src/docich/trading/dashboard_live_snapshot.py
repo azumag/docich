@@ -6,7 +6,6 @@ inside the builder, and all identifiers are projected away before JSON is return
 """
 from __future__ import annotations
 
-import json
 import math
 import time
 from decimal import Decimal, InvalidOperation
@@ -14,6 +13,7 @@ from pathlib import Path
 from typing import Mapping
 
 from .corner_interval import get_cursor
+from .corner_state import effective_corner_state
 from .market_cache import load_cache
 from .session_comparison import build_live_prior_comparison
 
@@ -32,11 +32,7 @@ def _finite(value: object) -> float | None:
 
 
 def _corner_state(trading_dir: Path) -> dict:
-    try:
-        data = json.loads((Path(trading_dir).parent / "paper_corner.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return effective_corner_state(trading_dir)
 
 
 LIVE_TITLE = "暗号通貨コーナー実取引結果"

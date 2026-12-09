@@ -8,7 +8,6 @@ prompts, and it never makes a trading decision.
 """
 from __future__ import annotations
 
-import json
 import math
 import sqlite3
 import time
@@ -28,6 +27,7 @@ from .free_strategy.contract import decode as free_strategy_decode
 from .free_strategy.evaluation import public_summary as free_strategy_public_summary
 from .slot_overview import build_slot_overview
 from .corner_interval import get_cursor
+from .corner_state import effective_corner_state
 from .arbitrage_probe import latest_arbitrage_probe
 from .performance import build_performance, realized_pnl_for_fill, recent_orders
 from .session_comparison import build_prior_comparison
@@ -138,11 +138,7 @@ def _matching_nav_snapshot(db_path: Path, snapshot_id: object, performance: Mapp
 
 
 def _corner_state(trading_dir: Path) -> dict[str, object]:
-    try:
-        data = json.loads((Path(trading_dir).parent / "paper_corner.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return effective_corner_state(trading_dir)
 
 
 def build_dashboard_snapshot(trading_dir: Path, *, now: float | None = None) -> dict[str, object]:
