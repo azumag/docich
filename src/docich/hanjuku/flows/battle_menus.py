@@ -30,7 +30,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                EGG_WALL_DAMAGE, SUMMON_OKUNOTE_LOW_HP_LIMIT, SUMMON_SCROLL_BATCH,
                                _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt,
                                _defender_summon_last_resort, _defense_kit_read_unread, _egg_drop_trace,
-                               _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _hero_retreat_needed, _hold_melee_egg, _melee_balance,
+                               _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _hero_retreat_needed, _is_hero_general, _hold_melee_egg, _melee_balance,
                                _retreat_cards_to_spend, _retreat_immediate_loss, _retreat_remaining_cards,
                                _healthy_melee_margin_evidence, _melee_continuation_evidence,
                                _monster_only_eggless_card_allowed,
@@ -798,29 +798,195 @@ def _battle_menu_move(screen, mem, label, *, key='battle_menu_move'):
 
 
 def _retreat_forbidden(mem, cur):
-    """Owner 2026-11-09: in chapter 9 only the hero (どうし) may retreat.
+    """Owner 2026-12-10: only the hero may retreat, in every chapter.
 
-    Every other general fights on with eggs, cards and おくのて; the retreat
-    row is left alone so a chapter-9 sortie never ends by sending a general
-    home mid-chapter.
+    Other generals fight on with eggs, cards and おくのて.  Missing, unread
+    or unknown names fail closed: they are not the measured hero, so the
+    retreat row is never selected for them.
     """
-    if mem.get('chapter') != 9:
-        return False
-    ally = cur.get('ally')
-    return isinstance(ally, str) and ally not in ('', NAME, 'しゅじんこう', 'しじんこう')
+    return not _is_hero_general(cur.get('ally'))
+
+
+HERO_RETREAT_SCROLL_LIMIT = 4   # downward probes for a five-row list whose bottom row is hidden
+
+
+def _retreat_hidden_row_move(screen, flow):
+    """One bounded downward probe when たいきゃく may be below the visible page.
+
+    The ordinary three-row menu either has its retreat row readable or grey
+    (and therefore absent from the light OCR rows).  The five-row human list
+    can instead have the row scrolled off the bottom.  Both menus use the
+    right-hand command column and fixed row positions, so a small number of
+    down presses is safe: nothing is confirmed unless the exact たいきゃく row
+    is later read under the cursor.
+    """
+    if screen.kind not in ('battle_menu', 'egg_battle_menu'):
+        return None
+    if screen.menu_cursor not in (176, 192, 196, 208, 212) or not _human_menu_column(screen):
+        return None
+    labels = {word for _, _, word in _options(screen)}
+    if not labels or labels.intersection({'おくのて'}):
+        return None
+    commands = {'こうげき', 'もうこうげき', 'たまごをつかう', 'きりふだ'}
+    if not labels.intersection(commands):
+        return None
+    if not flow.get('scrolls') and not labels.intersection({'こうげき', 'もうこうげき'}):
+        # The ordinary three-row box has no attack rows.  If its retreat row
+        # is unread there, down cannot reveal a hidden row; treat it as
+        # unavailable instead of wasting probes on a non-scrollable menu.
+        return None
+    if int(flow.get('scrolls') or 0) >= HERO_RETREAT_SCROLL_LIMIT:
+        return None
+    sha = getattr(screen, 'frame_sha256', None)
+    cursor = getattr(screen, 'menu_cursor', None)
+    if (sha and flow.get('scrolls')
+            and flow.get('scroll_frame') == sha
+            and flow.get('scroll_cursor') == cursor):
+        # As in _battle_menu_move, a byte-identical frame is the only evidence
+        # that the previous press was not accepted.  Hold briefly instead of
+        # buffering several downs into rows the bot never read.
+        flow['scroll_no_progress'] = int(flow.get('scroll_no_progress') or 0) + 1
+        if flow['scroll_no_progress'] >= 2:
+            return None
+        return []
+    flow['scroll_no_progress'] = 0
+    flow['scroll_frame'] = sha
+    flow['scroll_cursor'] = cursor
+    flow['scrolls'] = int(flow.get('scrolls') or 0) + 1
+    return pad('down')
+
+
+def _hero_retreat_unavailable(mem, cur, flow, reason, *, observed=None):
+    flow['unavailable'] = True
+    _record(mem, 'battle_hero_retreat_unavailable', **_battle_labels(cur),
+            general=cur.get('ally'), enemy=cur.get('enemy'),
+            castle=cur.get('castle'), side=cur.get('side'),
+            observed_metric=observed or {}, resulting_event='retreat_unavailable_fallback',
+            reason=reason)
+    return None
 
 
 def _hero_retreat_menu(screen, mem, cur):
-    # Owner 2026-11-23: retreat is banned uniformly.  It was chosen in a pinch
-    # (often after cards/eggs ran out) and the menu then stalled the battle.
-    # Fight to the end with こうげき instead.  Record once per battle.
-    if not cur.get('retreat_banned_noted'):
-        cur['retreat_banned_noted'] = True
-        _record(mem, 'battle_retreat_banned', **_battle_labels(cur),
+    # A castle defense and an event duel cannot retreat (their menu has no
+    # usable たいきゃく row), so never try to select it.
+    if (not (egg_bait.retreat_due(mem, cur) or _hero_retreat_needed(cur))
+            or cur.get('side') == 'defense' or cur.get('event_duel')):
+        return None
+    if _retreat_forbidden(mem, cur):
+        if not cur.get('retreat_banned_noted'):
+            cur['retreat_banned_noted'] = True
+            _record(mem, 'battle_retreat_banned', **_battle_labels(cur),
+                    general=cur.get('ally'), enemy=cur.get('enemy'),
+                    castle=cur.get('castle'), side=cur.get('side'),
+                    reason='全章で主人公以外は退却しないため、卵・切り札・奥の手で応戦する')
+        return None
+    if _egg_rescue_pending(cur):
+        return []
+    if ('きりふだ' in {w for _, _, w in _options(screen)}
+            and _critical_safe_card(mem, cur, cur.get('survival') or {}, for_retreat=True)):
+        return _survival_menu(screen, mem, cur)
+    if _egg_before_retreat(mem, cur, menu=True) and 'たまごをつかう' in {w for _, _, w in _options(screen)}:
+        if (cur.get('card_flow') or {}).get('stage') == 'announce':
+            _card_use_unclassified(mem, cur, '本人の未試行の卵を優先し、切り札の使用告知は未確認として保持')
+        else:
+            cur['card_flow'] = None
+        _survival_state(mem, cur)['egg_priority'] = True
+        return _survival_menu(screen, mem, cur)
+    flow = cur.setdefault('hero_retreat', {})
+    if flow.get('unavailable') or flow.get('exhausted'):
+        return None
+    # docich#4999 (owner 2026-11-22): spend resources before the retreat row.
+    # A pending selection on this menu screen means its announce already
+    # ended without a receipt — settle it honestly, then give remaining
+    # cards one bounded retry through the survival menu before choosing
+    # たいきゃく. Below the immediate-loss floor the detour stops.
+    card_flow = cur.get('card_flow') or {}
+    if card_flow.get('selection_planned'):
+        _card_use_unclassified(mem, cur, '実使用告知がないまま戦闘メニューへ戻ったため未分類として保持')
+    else:
+        cur['card_flow'] = None
+    if not _retreat_immediate_loss(cur) and _retreat_cards_to_spend(cur):
+        return _survival_menu(screen, mem, cur)
+    if flow.get('selected'):
+        flow['wait'] = flow.get('wait', 0) + 1
+        if flow['wait'] <= 3:
+            return []
+        if flow['selected'] >= 2:
+            flow['exhausted'] = True
+            _record(mem, 'battle_hero_retreat_exhausted', **_battle_labels(cur),
+                    general=cur.get('ally'), enemy=cur.get('enemy'),
+                    castle=cur.get('castle'), side=cur.get('side'),
+                    observed_metric={'selected': flow.get('selected'), 'wait': flow.get('wait')},
+                    resulting_event='retreat_exhausted_fallback',
+                    reason='退却を2回確定しても戦闘メニューが残るため、通常行動へ戻る')
+            return None
+    labels = {w for _, _, w in _options(screen)}
+    if 'たいきゃく' not in labels:
+        hidden = _retreat_hidden_row_move(screen, flow)
+        if hidden is not None:
+            flow['menu_ticks'] = int(flow.get('menu_ticks') or 0) + 1
+            if flow['menu_ticks'] <= 8:
+                return hidden if isinstance(hidden, list) else [hidden]
+        observed = {'labels': sorted(labels), 'cursor_y': screen.menu_cursor,
+                    'scrolls': int(flow.get('scrolls') or 0),
+                    'menu_ticks': int(flow.get('menu_ticks') or 0),
+                    'hidden_battle_commands': bool(getattr(screen, 'hidden_battle_commands', False)),
+                    'disabled_item_box': bool(getattr(screen, 'disabled_item_box', False))}
+        reason = ('退却行が灰色または未読のため選択できず、通常行動へ戻る'
+                  if labels or getattr(screen, 'hidden_battle_commands', False) or getattr(screen, 'disabled_item_box', False)
+                  else '退却行をOCRで読めないため選択せず、通常行動へ戻る')
+        if int(flow.get('scroll_no_progress') or 0) >= 2:
+            reason = '五項目メニューで下移動が受け付けられないため、確定せず通常行動へ戻る'
+        elif int(flow.get('scrolls') or 0) >= HERO_RETREAT_SCROLL_LIMIT:
+            reason = '五項目メニューの有界スクロールでも退却行へ到達できないため、通常行動へ戻る'
+        return _hero_retreat_unavailable(mem, cur, flow, reason, observed=observed)
+    flow['menu_ticks'] = flow.get('menu_ticks', 0) + 1
+    if flow['menu_ticks'] > 8:
+        flow['exhausted'] = True
+        _record(mem, 'battle_hero_retreat_exhausted', **_battle_labels(cur),
                 general=cur.get('ally'), enemy=cur.get('enemy'),
                 castle=cur.get('castle'), side=cur.get('side'),
-                reason='退却は停滞の原因になるため一律禁止し、切り札・卵を使い切った後もそのまま戦い切る')
-    return None
+                observed_metric={'menu_ticks': flow.get('menu_ticks'),
+                                 'cursor_y': screen.menu_cursor,
+                                 'scrolls': int(flow.get('scrolls') or 0)},
+                resulting_event='retreat_exhausted_fallback',
+                reason='退却行の観測・カーソル確認が上限へ達したため、通常行動へ戻る')
+        return None
+    move = _battle_menu_move(screen, mem, 'たいきゃく')
+    if move != 'here':
+        if move is None or (isinstance(move, dict) and move.get('buttons') == ['b']):
+            flow['exhausted'] = True
+            _record(mem, 'battle_hero_retreat_exhausted', **_battle_labels(cur),
+                    general=cur.get('ally'), enemy=cur.get('enemy'),
+                    castle=cur.get('castle'), side=cur.get('side'),
+                    observed_metric={'cursor_y': screen.menu_cursor,
+                                     'menu_ticks': flow.get('menu_ticks'),
+                                     'nav_unaccepted': isinstance(move, dict) and move.get('buttons') == ['b']},
+                    resulting_event='retreat_exhausted_fallback',
+                    reason='退却行とカーソルを確認できないため、確定せず通常行動へ戻る')
+            return None
+        return _emit_moves(move)
+    cur['card_flow'] = None
+    flow['selected'] = flow.get('selected', 0) + 1
+    flow['wait'] = 0
+    _record(mem, 'battle_hero_retreat_select', **_battle_labels(cur),
+            general=cur.get('ally'), enemy=cur.get('enemy'),
+            castle=cur.get('castle'), side=cur.get('side'), choice='たいきゃく',
+            observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
+                             'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally')),
+                             'cards_selected': cur.get('cards_selected', []),
+                             'cards_used': cur.get('cards_used', []),
+                             'cards_missing': list(cur.get('cards_missing') or ()),
+                             'cards_attempted': list((cur.get('survival') or {})
+                                                     .get('cards_attempted') or []),
+                             'cards_spend_retry': list(cur.get('cards_spend_retry') or ()),
+                             'cards_spend_attempts': dict(cur.get('cards_spend_attempts') or {}),
+                             'card_pending': (cur.get('card_flow') or {}).get('card')
+                             if isinstance(cur.get('card_flow'), dict) else None,
+                             'retreat_assessment': dict(cur.get('retreat_assessment') or {})},
+            resulting_event='retreat_selected_not_yet_confirmed',
+            reason='主人公の危険な敗北を避けるため、有効な退却行とカーソルを確認して決定')
+    return [pad('a')]
 
 
 RESCUE_RECLOSE_WAIT = 3     # observations a spent rescue menu may stay open
@@ -1728,6 +1894,13 @@ def battle_menu_step(screen: Screen, mem):
     _plain_attack_box = ('こうげき' in _labels and 'たいきゃく' in _labels
                          and not _labels.intersection({'おくのて', 'たまごをつかう', 'きりふだ'}))
     if _scroll_owned:
+        # The ch12 anti-stall scroll is an attack fallback, not a higher
+        # priority than the hero's retreat.  Let the bounded retreat owner
+        # read the same five-row window first; when it declines or is
+        # exhausted, the existing upward scroll still resumes melee.
+        retreat = _hero_retreat_menu(screen, mem, cur)
+        if retreat is not None:
+            return retreat
         _begin_human_scroll(cur, screen)
         scroll = _human_scroll_step(screen, mem, cur, _labels)
         if scroll is not None:
@@ -2578,9 +2751,9 @@ def card_list_step(screen: Screen, mem):
         return [pad('b')]  # an unselected list closes unused: the next push wins
     names = [w for _, _, w in _options(screen) if w in ALL_CARD_NAMES]
     rescue = {**(cur.get('survival') or {}), 'listed_cards': names}
-    # owner 2026-11-28: 退却は完全に廃止したため、退却のために切り札一覧を閉じる
-    # 分岐（battle_hero_retreat_cancel_card）は不要。一覧は札を選ぶために開いたまま
-    # 使い切る（持ったまま負ける方が悪い）。
+    # owner 2026-12-10: 主人公の退却でも残り札の使用を優先するため、退却のために
+    # 切り札一覧を閉じる分岐（battle_hero_retreat_cancel_card）は不要。一覧は札を
+    # 選ぶために開いたまま使い切る（持ったまま負ける方が悪い）。
     # Recognition follows the real catalogue; tactic/rescue selection retains
     # its own planning and damage gates. A held event card must be visible.
     if not flow:
@@ -3643,6 +3816,13 @@ def egg_battle_step(screen: Screen, mem):
         _scroll_owner or _five
         or (_stale_row and _stale_exact in ('こうげき', 'もうこうげき')))
     if mem.get('chapter') == 12 and _battle_ctx and _human_menu:
+        # This branch is evidence that the box is the human command list,
+        # merely classified as an egg-battle menu by its visible rows.  The
+        # hero's retreat owner therefore gets the same precedence here as in
+        # battle_menu_step; a real summon menu never enters this branch.
+        retreat = _hero_retreat_menu(screen, mem, _battle_ctx)
+        if retreat is not None:
+            return retreat
         _begin_human_scroll(_battle_ctx, screen)
         _scroll = _human_scroll_step(screen, mem, _battle_ctx, _labels)
         if _scroll is not None:
@@ -3763,7 +3943,7 @@ def egg_battle_step(screen: Screen, mem):
         wants_egg = True
         egg_evidence = {**egg_evidence, 'rule': 'boss_battle'}
     empty_egg = _screen_egg_empty(screen, mem, battle)
-    hero_summon = isinstance(battle, dict) and battle.get('ally') == NAME
+    hero_summon = isinstance(battle, dict) and _is_hero_general(battle.get('ally'))
     if hero_summon and not wants_egg and not melee_only:
         # g604 3-11: どうし 66/90 looked healthy against チコリ (HP11), so the
         # egg was "saved"; the summoned ダークエルフ's ひとだまくん is instant
@@ -3832,7 +4012,7 @@ def egg_battle_step(screen: Screen, mem):
     # cards unused. Available eggs/cards must not bypass his retreat check.
     # A current named general panel and the same attack receipt are required;
     # monster HP, another general, or a previous battle cannot authorize B.
-    if (general_reading and battle.get('ally') == NAME
+    if (general_reading and _is_hero_general(battle.get('ally'))
             and battle.get('side') == attack.get('side') == 'attack'
             and attack.get('general') == NAME and battle.get('step')
             and attack.get('step') == battle.get('step')

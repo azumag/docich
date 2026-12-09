@@ -20,8 +20,14 @@ def test_the_hero_may_still_retreat_in_chapter_9():
     assert B._retreat_forbidden(mem, cur(ally=NAME)) is False
 
 
-def test_other_chapters_are_unchanged():
+def test_other_chapters_are_also_hero_only():
     mem = {'chapter': 8, '_records': [], 'battle': cur()}
-    assert B._retreat_forbidden(mem, cur()) is False
+    assert B._retreat_forbidden(mem, cur()) is True
+
+
+def test_unreadable_or_missing_names_fail_closed():
+    mem = {'chapter': 8, '_records': [], 'battle': cur()}
+    assert B._retreat_forbidden(mem, cur(ally=None)) is True
+    assert B._retreat_forbidden(mem, cur(ally='')) is True
 
 

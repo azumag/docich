@@ -75,7 +75,7 @@ def test_pending_second_copy_keeps_bounded_window_then_spends():
     unclassified＝使用実績なしとして監査の残り札に載る。
     """
     mem = panel_memory(6, 37)
-    mem['battle'].update(ally='シャルドネ', enemy='アニス', start_ally_hp=56,
+    mem['battle'].update(ally=p.NAME, enemy='アニス', start_ally_hp=56,
                          start_enemy_hp=87, side='attack',
                          cards_selected=['ミックミー', 'ミックミー'],
                          cards_used=['ミックミー'],
@@ -116,7 +116,7 @@ def test_survival_list_reoffers_the_second_copy_after_confirmed_use():
 
 
 def test_retreat_no_longer_closes_the_card_list():
-    """owner 2026-11-28: 退却は完全廃止したため、危険HPでも一覧を閉じない。"""
+    """owner 2026-12-10: 主人公の退却でも残り札の使用を優先するため、危険HPでも一覧を閉じない。"""
     mem = memory('ミックミー', enemy='アニス', enemy_hp=37, ally='シャルドネ',
                  ally_hp=6, soldiers=(0, 3))
     cur = mem['battle']
