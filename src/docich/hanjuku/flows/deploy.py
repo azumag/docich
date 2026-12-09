@@ -227,10 +227,14 @@ def _verify_sortie_source(screen, mem, order):
         'general': sortie['general'],
         'target': sortie.get('target') or sortie.get('planned_target'),
     }
+    launch_metric = dict(present) if isinstance(present, dict) else {'present': present}
+    launch_metric.update({'target': sortie.get('target') or sortie.get('planned_target'),
+                          'purpose': sortie.get('purpose')})
+    if cancelled:
+        launch_metric['cancel_state'] = cancel_state
     _record(mem, 'sortie_cancelled_observed' if cancelled else 'sortie_departed_observed',
             chart_step=step, general=sortie['general'], source=sortie['source'], target=None,
-            observed_metric=({**present, 'cancel_state': cancel_state}
-                             if cancelled and isinstance(present, dict) else present),
+            observed_metric=launch_metric,
             reason='将軍一覧で本人の在城を確認したため再試行可能' if cancelled
             else '出撃元が無人と確認できたため出撃を確定、行先は未確認')
     _flow(mem).pop('sortie_attempt', None)

@@ -1797,6 +1797,8 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1832-shop-list-header-filter",
             "hanjuku-chart-v1832-speedrun-shop-list-header-filter",
             "hanjuku-chart-v1833-corridor-home-owned-audit",
+            "hanjuku-chart-v1838-boss-launch-audit-evidence",
+            "hanjuku-chart-v1838-speedrun-boss-launch-audit-evidence",
             "hanjuku-chart-v1835-camp-target-shift-lock",
             "hanjuku-chart-v1837-merchant-review-followup",
             "hanjuku-chart-v1837-speedrun-merchant-review-followup",

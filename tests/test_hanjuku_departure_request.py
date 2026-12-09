@@ -205,7 +205,8 @@ def test_new_marker_near_source_confirms_launch(monkeypatch):
     assert _plan_region(mem)['orders']['1-A3'] == 'launched'
     assert _sorties(mem)['1-A3']['status'] == 'en_route'
     assert _world(mem)['garrison']['カストーラ'] == ['ヴィーナス']
-    assert any(r['decision'] == 'sortie_launch_confirmed' for r in mem['_records'])
+    (confirmed,) = [r for r in mem['_records'] if r['decision'] == 'sortie_launch_confirmed']
+    assert confirmed['observed_metric']['target'] == 'スペンソニア'
 
 
 def test_unseen_unit_waits_for_the_source_roster(monkeypatch):
@@ -228,7 +229,8 @@ def test_unseen_unit_waits_for_the_source_roster(monkeypatch):
     assert _plan_region(mem)['orders']['1-A3'] == 'launched'
     assert _world(mem)['garrison']['カストーラ'] == ['ヴィーナス']
     assert not _flow(mem).get('launch_miss')
-    assert any(r['decision'] == 'sortie_launch_confirmed' for r in mem['_records'])
+    confirmed = [r for r in mem['_records'] if r['decision'] == 'sortie_launch_confirmed']
+    assert confirmed and confirmed[-1]['observed_metric']['target'] == 'スペンソニア'
 
 
 def test_roster_still_listing_the_general_rolls_the_launch_back(monkeypatch):
