@@ -50,10 +50,19 @@ body.reviewing .kifu{height:500px;display:grid;grid-template-columns:351px minma
 .sq.hl-own-from{background:#dfd19c;box-shadow:inset 0 0 0 2px #85aa72}
 .sq.hl-opp-to{background:#e5b39f;box-shadow:inset 0 0 0 3px #c75e45}
 .sq.hl-opp-from{background:#dfc49a;box-shadow:inset 0 0 0 2px #c58a67}
+.sq.hl-foul-to{background:#ebc46f;box-shadow:inset 0 0 0 3px #d97722}
+.sq.hl-foul-from{background:#dfc38b;box-shadow:inset 0 0 0 2px dashed #d97722}
+.sq.end-king{outline:3px solid #e6473d;outline-offset:-4px}
+.sq.end-attacker{outline:3px solid #ffd35c;outline-offset:-6px}
 .sq.promoted{outline:2px solid #7b5bd6;outline-offset:-4px}
 .sq.dropped{outline:2px dashed #3e8fa8;outline-offset:-4px}
 @keyframes capturePulse{0%{box-shadow:inset 0 0 0 4px #ffd35c,0 0 0 rgba(255,211,92,.8)}55%{box-shadow:inset 0 0 0 4px #ff784f,0 0 12px rgba(255,120,79,.65)}100%{box-shadow:inset 0 0 0 2px #b84732,0 0 0 rgba(255,120,79,0)}}
 .sq.cap{animation:capturePulse 1.1s ease-out 1}
+.foulcard,.endcard{grid-column:1;grid-row:3;z-index:2;box-sizing:border-box;border-radius:9px;background:rgba(30,24,20,.91);color:#ffe1b5;box-shadow:0 3px 14px rgba(0,0,0,.35)}
+.foulcard{align-self:end;justify-self:stretch;margin:7px;padding:7px 9px;border:1px solid #b85f2d;font-size:11px;line-height:1.35}
+.foulcard b{display:block;color:#ffbd75;margin-bottom:2px}.foulcard span{display:block;overflow:hidden;max-height:46px}
+.endcard{align-self:center;justify-self:center;width:300px;padding:14px 16px;border:1px solid #d8bb82;text-align:center}
+.endcard b{display:block;font-size:34px;line-height:1.1;color:#ffd782}.endcard span{display:block;margin-top:7px;font-size:13px;line-height:1.4;color:#f4f5f7}
 .ph{grid-column:1;height:34px;box-sizing:border-box;border:1px solid #343c46;border-radius:8px;padding:5px 8px;background:rgba(255,255,255,.045);display:flex;align-items:center;gap:7px;min-width:0;font-size:12px;color:#d5dce4}
 .ph.top{grid-row:2}.ph.bottom{grid-row:4;border-color:#526b9e}
 .ph b{white-space:nowrap;font-size:13px;max-width:210px;overflow:hidden;text-overflow:ellipsis}.ph.own b{color:#9ebaff}.ph.opp b{color:#e7a39b}
@@ -130,6 +139,7 @@ function square(code,viewer,extra){
  return '<div class="sq '+owner+(away?" gote":"")+cls+'">'+name+'</div>';
 }
 function sqIndex(sq){return (sq.charCodeAt(1)-97)*9+(9-Number(sq[0]));}
+function sqOk(sq){return typeof sq==="string"&&/^[1-9][a-i]$/.test(sq);}
 function moveSquares(usi){
  if(typeof usi!=="string")return {};
  if(usi.indexOf("*")>=0)return {to:sqIndex(usi.slice(-2))};
@@ -167,12 +177,20 @@ function renderKifu(show){
  const index=show.index|0,moves=kifu.moves||[];
  const move=index>0?moves[index-1]:null;
  const viewer=show.color==="gote"?"gote":"sente";
- const board=move&&move.board?move.board:null;
+ const board=move&&move.board?move.board:(index===0&&kifu.initial_board?kifu.initial_board:null);
  const comment=currentComment(index),r=show.result||{};
- const key=JSON.stringify([kifuLease,index,moves.length,viewer,show.done,comment,show.opponent,r.outcome,r.reason,r.moveNumber,move&&move.usi]);
+ const foul=show.active_foul&&typeof show.active_foul==="object"?show.active_foul:null;
+ const ending=show.ending&&show.ending.active?show.ending:null;
+ const key=JSON.stringify([kifuLease,index,moves.length,viewer,show.done,comment,show.opponent,r.outcome,r.reason,r.moveNumber,move&&move.usi,foul&&[foul.moveNumber,foul.usi,foul.side],ending&&[ending.active,ending.reason]]);
  if(key===lastKifuKey)return;
  lastKifuKey=key;
- const squares=move?moveSquares(move.usi):{},ownerPrefix=move&&move.side===viewer?"hl-own":"hl-opp";
+ const squares=foul?{
+  from:sqOk(foul.from_sq)?sqIndex(foul.from_sq):undefined,
+  to:sqOk(foul.to_sq)?sqIndex(foul.to_sq):undefined,
+ }:(move?moveSquares(move.usi):{});
+ const ownerPrefix=foul?"hl-foul":(move&&move.side===viewer?"hl-own":"hl-opp");
+ const kingIndex=ending&&sqOk(ending.king_sq)?sqIndex(ending.king_sq):undefined;
+ const attackerIndex=ending&&sqOk(ending.attacker_sq)?sqIndex(ending.attacker_sq):undefined;
  let cells="";
  if(board){
   for(let pos=0;pos<81;pos++){
@@ -180,11 +198,13 @@ function renderKifu(show){
    let cls="";
    if(i===squares.to)cls=ownerPrefix+"-to";
    else if(i===squares.from)cls=ownerPrefix+"-from";
-   if(i===squares.to){
+   if(!foul&&i===squares.to){
     if(move.captured)cls+=(cls?" ":"")+"cap";
     if(move.promote)cls+=(cls?" ":"")+"promoted";
     if(move.drop)cls+=(cls?" ":"")+"dropped";
    }
+   if(i===kingIndex)cls+=(cls?" ":"")+"end-king";
+   if(i===attackerIndex)cls+=(cls?" ":"")+"end-attacker";
    cells+=square(board.slice(2*i,2*i+2),viewer,cls);
   }
  }
@@ -193,7 +213,7 @@ function renderKifu(show){
  for(const m of moves){
   if(m.n<from||m.n>to)continue;
   const own=m.side===viewer;
-  list+='<div class="mv '+(own?"own":"opp")+(m.n===index?" cur":"")+'"><span class="who">'+(own?"同志":"相手")+'</span>'+m.n+"."+esc(m.notation)+"</div>";
+  list+='<div class="mv '+(own?"own":"opp")+(!foul&&m.n===index?" cur":"")+'"><span class="who">'+(own?"同志":"相手")+'</span>'+m.n+"."+esc(m.notation)+"</div>";
  }
  const head='<div class="head"><b>AI衝立将棋 感想戦</b><span>'+
   (show.opponent?("相手 "+esc(show.opponent)+" / "):"")+
@@ -205,14 +225,17 @@ function renderKifu(show){
  const hands=move&&move.hands?move.hands:{sente:{},gote:{}};
  const opponentSide=viewer==="sente"?"gote":"sente";
  const opponentLabel=show.opponent?("相手 "+esc(show.opponent)):"相手";
- const event=esc(eventText(move,viewer,board));
+ const event=foul?esc("反則: "+(foul.reason_label||"反則")):ending?esc(ending.label||"終局"):esc(eventText(move,viewer,board));
+ const overlayCards=(foul?'<div class="foulcard"><b>反則 '+esc(foul.reason_label||"")+'</b><span>'+esc(foul.commentary||"")+'</span></div>':"")+
+  (ending?'<div class="endcard"><b>'+esc(ending.label||"終局")+'</b><span>'+esc(ending.text||"")+'</span></div>':"");
+ const commentText=foul?(foul.commentary||""):(ending?(ending.text||""):comment);
  const top='<div class="ph top opp"><b>'+opponentLabel+'（'+(colorLabel[opponentSide]||"")+'）</b><div class="hand">'+handHtml(hands[opponentSide])+'</div></div>';
  const bottom='<div class="ph bottom own"><b>同志AI（'+(colorLabel[viewer]||"")+'）</b><div class="hand">'+handHtml(hands[viewer])+'</div><span class="event">'+event+'</span></div>';
  document.getElementById("kifu").innerHTML=head+top+
-  (cells?'<div class="board">'+cells+'</div>':'<div class="board"></div>')+bottom+
+  (cells?'<div class="board">'+cells+'</div>':'<div class="board"></div>')+overlayCards+bottom+
   '<div class="side">'+(stat?'<div class="stat">'+stat+'</div>':'')+
   '<div class="moves">'+list+'</div>'+
-  '<div class="cmt">'+esc(comment)+'</div></div>';
+  '<div class="cmt">'+esc(commentText)+'</div></div>';
 }
 async function loadKifu(){
  if(kifuLease===null)return;
@@ -315,6 +338,7 @@ def handler_for(runtime_id: str, generation: int, lease_id: str, *, state_dir=No
                     return
                 body = json.dumps(
                     {"moves": payload.get("moves"), "move_count": payload.get("move_count"),
+                     "initial_board": payload.get("initial_board"),
                      "commentary": payload.get("commentary")},
                     ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 kind = "application/json"
