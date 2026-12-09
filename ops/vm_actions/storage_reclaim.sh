@@ -381,7 +381,7 @@ fi
 # 6. Fixed system maintenance + docker reclaim.
 if [[ "$skip_system" == 0 ]]; then
   run_cmd sudo -n apt-get clean
-  run_cmd sudo -n journalctl --vacuum-size=200M
+  run_cmd sudo -n journalctl --rotate --vacuum-size=200M
   if command -v snap >/dev/null 2>&1; then
     while IFS= read -r line; do
       [[ "$line" == *disabled* ]] || continue
