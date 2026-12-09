@@ -1,6 +1,6 @@
 # ADR 0005: strategy 永久アーカイブ（prune されない by_hash）の世代設計
 
-- Status: **Proposed**（設計 ADR。production / VM は変更しない）
+- Status: **Implemented**（2026-12-09: Phase B batch compression を deploy maintenance として実装）
 - Issue: [azumag/docich#392](https://github.com/azumag/docich/issues/392)
 - 関連: `ops/vm_actions/collect_diagnostics.py` / `ops/vm_actions/summarize_storage.py`（可観測性）、`ops/vm_actions/storage_reclaim.sh`（gateway stdin 予算）、`azumag/soviet_now` の `core/config.sh`・`strategy/regression.sh`・`eloop.sh`・`eloop_improve.sh`・`strategy/improve.sh`
 - 起票元: `docs/operations/vm-storage-issues.md` の Issue D
@@ -142,7 +142,13 @@ HASH_ARCHIVE_PRUNE_BACKGROUND=1
 
 このPRで実装したのは **§5.3 の可観測性のみ**。以下は未実施で、理由を明記する。
 
-- **Phase A（soviet_now reader fallback）: 未実施。** reader は `azumag/soviet_now` 側にあり、本カードの実装契約は `azumag/docich`。reader を壊さずに圧縮へ進むには soviet_now PR が前提。
-- **Phase B（圧縮 helper）: 未実施。** R7 の gateway stdin 予算と R4 の reader gate 設計が owner 判断事項（§9-3, §9-1）。helper 分割の要否が決まるまで実装しない。
-- production / VM への変更、soviet_now gitlink bump、`storage_reclaim.sh` の変更: **一切行っていない**。
-- 可観測性は diagnostics 投影と回帰テストで検証済み（`ops/vm_actions/tests/test_storage_breakdown_diagnostics.py`、14 tests green）。
+- **Phase A（soviet_now reader fallback）: 実施済み。** soviet_now#637 で `.py.gz` reader fallback が main に入り、2026-10-30 時点の issue コメントで production 配備が確認されている。
+- **Phase B（圧縮 helper）: 本ADR更新と同じ変更で実装。** 詳細は §11。`storage_reclaim.sh` は変更しない。
+- 可観測性は diagnostics 投影と回帰テストで検証済み（`ops/vm_actions/tests/test_storage_breakdown_diagnostics.py`）。
+
+## 11. 2026-12-09 Phase B implementation note
+
+- 実装は `ops/vm_actions/strategy_archive_compress.sh`。`storage_reclaim.sh` には追加せず、gateway stdin 予算を分離した。
+- production deploy 成功後の best-effort maintenance として `APPLY=1` で実行する。1回あたり最大512件・7日 age gate・gzip roundtrip 検証・原子的 publish 後に平文を外す。失敗時は平文を残し、deploy 自体は失敗扱いにしない。
+- reader gate は fixed file 内の gz-aware resolver wiring と、resident `soren_loop.sh` が Phase A 配布確認後（2026-11-01 UTC）に起動していること、または resident loop がいないことを要求する。確認できない場合は圧縮しない。
+- writer 自体は変えない。新規平文は次回以降の deploy maintenance で同じ gate と batch により圧縮される。
