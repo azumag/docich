@@ -171,7 +171,7 @@ def test_fast_manager_runs_fixed_narration_slots(tmp_path, monkeypatch):
         "status": "starting",
         "date": "2026-09-17",
         "previous_game": "sorengame",
-        "narration_schema": 2,
+        "narration_schema": 3,
         "reports": {},
     }) == "completed"
 

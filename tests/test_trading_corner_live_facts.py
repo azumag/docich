@@ -121,7 +121,7 @@ def test_free_strategy_facts_without_a_lab_are_unavailable(ws):
 
 
 def test_the_corner_has_a_live_slot_with_a_real_money_fallback():
-    assert SEGMENT_KEYS.index("live") == SEGMENT_KEYS.index("result") + 1
+    assert SEGMENT_KEYS[-1] == "live"
     assert "LIVE" in SEGMENT_LABELS["live"]
     text = render_fallback({"live": {"available": True, "capital_jpy": "10000", "deployed_jpy": "500",
                                      "equity_jpy": "10250", "realized_pnl_jpy": "1234",

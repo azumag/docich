@@ -30,7 +30,7 @@ from .strategies import StrategyPolicy
 from .corner_live_facts import free_strategy_facts, live_facts
 
 
-SEGMENT_KEYS = ("corner", "news", "chart", "strategy", "result", "live", "fills", "review", "improve")
+SEGMENT_KEYS = ("corner", "news", "chart", "strategy", "result", "fills", "review", "improve", "live")
 SEGMENT_LABELS = {
     "corner": "市場概況", "news": "ニュースの含意", "chart": "時間足チャート",
     "strategy": "戦略パラメータ", "result": "PAPERの損益と保有", "live": "LIVE（本番）の結果",
@@ -495,14 +495,14 @@ def build_prompt(facts: Mapping[str, object]) -> str:
         "- strategy: facts.slot_strategies があれば【銘柄別の戦略】に従い、銘柄ごとの戦略の狙いを損益・見送り傾向・ニュースから観測すべき点と結び付ける。"
         "無ければ、現在の戦略パラメータの狙いを同じように結び付ける。\n"
         "- result: PAPERの累積損益・区間実績と理論値の差・直近約定・保有を分析し、facts.free_strategies があれば自由戦略を具体的に解説する。稼働中の候補名・family・phase・純損益、昇格候補の e_value / blocks、stale などヘルス異常があればその意味を噛み砕いて述べる。available=false または候補が空なら捏造せず、簡潔に触れるか省略する。research.assetがあれば保有銘柄の面白い解説を自然に織り込む。\n"
-        "- live: facts.live の本番（LIVE）の結果発表。【LIVEの扱い】に従う。\n"
         "- fills: 直近約定を1件ずつ、signalの観測値と閾値で『なぜ発注したか』を数値つきで説明する。\n"
         "- review: facts.round_trips の往復を1件ずつ、判断の良し悪しを根拠つきで評価し、次に活かす点を述べる。\n"
         "- improve: 取引結果・往復レビュー・ニュース分析を分離して評価し、次回改善で何を検証するかを述べる。\n"
+        "- live: facts.live の本番（LIVE）の結果発表。【LIVEの扱い】に従う。PAPER側の解説を終えたあとの最終枠として、画面をLIVEへ切り替えて締める。\n"
         "- news_analysis: ニュースから得た考察だけを400〜1200文字で要約。事実と推測を区別する。\n"
         "- asset_spotlight: 選択保有銘柄の解説だけを300〜1200文字。research.assetが無ければ空文字。\n"
         "- improvement_hints: 改善価値がある時だけ最大4件の配列。各要素は kind,title,rationale,evidence,confidence。無ければ空配列。\n"
-         f"corner/news/chart/strategy/result/live/fills/review/improveの各値は日本語で{MIN_SEGMENT_CHARS}〜{MAX_SEGMENT_CHARS}文字程度の本文にすること。"
+         f"corner/news/chart/strategy/result/fills/review/improve/liveの各値は日本語で{MIN_SEGMENT_CHARS}〜{MAX_SEGMENT_CHARS}文字程度の本文にすること。"
          "JSONは1行で出力し、文字列値の中に改行や制御文字を入れないこと（整形のための改行も禁止）。"
          "JSON以外は出力しないこと。"
     )
