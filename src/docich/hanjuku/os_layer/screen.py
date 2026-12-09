@@ -1174,6 +1174,27 @@ def _confused_egg_battle_menu_rows(screen, hp_rows):
     return not labels.intersection({'もうこうげき', 'たまごをつかう'})
 
 
+def _confusion_red_message(frame, screen):
+    """Read the red めをまわしてる row of a settled confusion command box.
+
+    The live box draws the confusion message in red (238,88,82) on the y176
+    row above the lone こうげき, so the light-text pass never sees it and the
+    box looked like a sliding partial menu with an unread cursor (g1590
+    2026-12-10 04:40: six ups, then input held forever). Only the right
+    column next to a lone y192 こうげき is read, so enemy boxes and ordinary
+    menus are untouched.
+    """
+    if frame is None or screen.battle is not None or 'めをまわしてる' in (screen.text or ''):
+        return ''
+    if not any(line.y == 192 and line.spans() == [(176, 'こうげき')]
+               for line in screen.menu_rows):
+        return ''
+    red = read_lines(frame, predicate=lambda r, g, b: r >= 200 and g <= 120 and b <= 120,
+                     rect=(168, 168, 256, 192))
+    text = joined(red)
+    return text if 'めをまわしてる' in text else ''
+
+
 def _confused_egg_battle_menu(frame, screen):
     if screen.battle is not None or 'めをまわしてる' not in (screen.text or ''):
         return False
@@ -1353,6 +1374,9 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         screen.hidden_battle_commands &= screen.menu_cursor is not None
         screen.disabled_item_box &= screen.menu_cursor is not None
         screen.egg_rows = _egg_rows(frame)
+    confusion = _confusion_red_message(frame, screen)
+    if confusion:
+        screen.text = confusion + (screen.text or '')
     screen.egg_battle_menu_drawing = _partial_egg_battle_menu(frame, screen)
     if screen.egg_battle_menu_drawing and not screen.egg_rows:
         screen.egg_rows = _egg_rows(frame)   # the panel names whose box is moving

@@ -245,3 +245,32 @@ def test_orchestrator_routes_the_confused_menu_to_attack(monkeypatch):
 
     out, _ = orchestrator.decide(DummyFrame(), {'policy': {}})
     assert out == [battle_menus.pad('a')]
+
+
+def _live_confused_frame():
+    from pathlib import Path
+    from docich.hanjuku_pixels import read_png
+    path = Path(__file__).parent / 'fixtures/hanjuku/g1590-confused-red-message.png'
+    return read_png(path).resized()
+
+
+def test_live_red_confusion_message_settles_the_menu_and_attacks():
+    # g1590 2026-12-10 04:40: the red めをまわしてる！ row was invisible to the
+    # light-text pass, the box read as a sliding partial menu with an unread
+    # cursor, and six ups were followed by an indefinite input hold.
+    from docich.hanjuku.orchestrator import classify
+    from docich.hanjuku.os_layer.screen import parse
+    frame = _live_confused_frame()
+    screen = parse(frame, phase=classify(frame))
+    assert 'めをまわしてる' in screen.text
+    assert screen.egg_battle_menu_drawing is False
+    assert screen.kind == 'egg_battle_menu'
+    mem = {}
+    assert battle_menus.egg_battle_step(screen, mem) == [battle_menus.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'egg_battle_confused_attack'
+
+
+def test_live_red_confusion_frame_routes_through_the_orchestrator():
+    from docich.hanjuku import orchestrator
+    out, _ = orchestrator.decide(_live_confused_frame(), {'policy': {}})
+    assert out == [battle_menus.pad('a')]
