@@ -37,11 +37,7 @@ def _payload(data):
             for f in frames
         ],
         "turns": [
-            {
-                **turn,
-                "summary": LAWS[turn["lawId"]].summary
-                if turn.get("lawId") in LAWS else "",
-            }
+            {**turn, "summary": LAWS[turn["lawId"]].summary}
             for turn in overlay["turns"]
         ],
     }
