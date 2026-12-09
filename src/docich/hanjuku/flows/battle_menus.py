@@ -1260,17 +1260,17 @@ def _egg_battle_pending_scope(screen, mem):
     battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
     rows = []
     for line in screen.menu_rows or ():
-        spans = tuple((x, word) for x, word in line.spans() if x >= 176)
+        spans = [[x, word] for x, word in line.spans() if x >= 176]
         if spans:
-            rows.append((line.y, spans))
+            rows.append([line.y, spans])
     if not rows:
         for line in screen.lines or ():
             if line.y not in (176, 192, 208):
                 continue
-            spans = tuple((x, word) for x, word in line.spans() if x > 176)
+            spans = [[x, word] for x, word in line.spans() if x > 176]
             if spans:
-                rows.append((line.y, spans))
-    return [battle.get('step'), battle.get('ally'), battle.get('enemy'), tuple(rows)]
+                rows.append([line.y, spans])
+    return [battle.get('step'), battle.get('ally'), battle.get('enemy'), rows]
 
 
 def _settled_egg_battle_menu_step(screen, mem):
