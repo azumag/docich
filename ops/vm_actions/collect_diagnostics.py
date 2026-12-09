@@ -8912,6 +8912,8 @@ def _project_corner_state(data):
                                      ("enqueued", "delivery_failed", "skipped")),
         "overlay_announcements": _project_counts(data.get("overlay_announcements"),
                                                  ("sent", "failed", "skipped")),
+        "chat_announcements": _project_counts(data.get("chat_announcements"),
+                                              ("sent", "failed", "skipped")),
         "review": _project_review(data.get("review")),
         "game_audio": _project_game_audio(data.get("game_audio")),
         "hotload": _project_hotload(data.get("hotload")),
