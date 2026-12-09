@@ -89,6 +89,9 @@ SEVERITY_TRIGGERS = (
     "opencode_retention_attempt_stale",
     "opencode_retention_attempt_unhealthy_status",
     "opencode_retention_timer_inactive",
+    "ops_brief_projection_drift",
+    "ops_brief_projection_unknown",
+    "severity_unattributed",
 )
 
 ACTIVE_CORNER_STATUSES = frozenset({"starting", "active", "restoring"})
@@ -265,10 +268,12 @@ def summarize(data):
     # A detached resume claim is an actionable operational condition (#2870):
     # promote an otherwise-ok payload to warn so the runtime health alert fires.
     hanjuku_resume = data.get("hanjuku_resume")
+    detached_claim_promoted = False
     if (isinstance(hanjuku_resume, dict)
             and hanjuku_resume.get("status") == "detached_claim"
             and severity == "ok"):
         severity = "warn"
+        detached_claim_promoted = True
 
     workers = data.get("workers") or {}
     queues = data.get("queues") or {}
@@ -463,9 +468,17 @@ def summarize(data):
     )
     raw_triggers = data.get("severity_triggers")
     triggers = raw_triggers if isinstance(raw_triggers, dict) else {}
+    projected_triggers = {
+        name: triggers.get(name) is True
+        for name in SEVERITY_TRIGGERS
+    }
+    if detached_claim_promoted:
+        projected_triggers["hanjuku_resume_detached_claim"] = True
+    if severity in {"warn", "critical"} and not any(projected_triggers.values()):
+        projected_triggers["severity_unattributed"] = True
     parts.append(f"severity_triggers_reported={int(isinstance(raw_triggers, dict))}")
     parts.extend(
-        f"severity_trigger_{name}={int(triggers.get(name) is True)}"
+        f"severity_trigger_{name}={int(projected_triggers[name])}"
         for name in SEVERITY_TRIGGERS
     )
     return severity, ",".join(parts)

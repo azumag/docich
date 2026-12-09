@@ -12936,6 +12936,9 @@ SEVERITY_TRIGGERS = (
     "opencode_retention_attempt_stale",
     "opencode_retention_attempt_unhealthy_status",
     "opencode_retention_timer_inactive",
+    "ops_brief_projection_drift",
+    "ops_brief_projection_unknown",
+    "severity_unattributed",
 )
 
 # docich#5708: canonical phases in which a switch waits on the old runtime
@@ -13089,6 +13092,8 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
         else "warn" if any(triggers.values())
         else "ok"
     )
+    if status in {"warn", "critical"} and not any(triggers.values()):
+        triggers["severity_unattributed"] = True
     return {"status": status, "triggers": triggers}
 
 

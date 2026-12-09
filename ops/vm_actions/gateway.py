@@ -1804,6 +1804,22 @@ def _projection_review(cfg,repo,root:Path,sha:str):
     return review
 
 
+def _apply_ops_brief_health(clean, brief_health):
+    if not isinstance(clean, dict):
+        return clean
+    triggers = clean.get('severity_triggers')
+    if not isinstance(triggers, dict):
+        triggers = {}
+        clean['severity_triggers'] = triggers
+    if brief_health == 'drift':
+        triggers['ops_brief_projection_drift'] = True
+    elif brief_health == 'unknown':
+        triggers['ops_brief_projection_unknown'] = True
+    if brief_health in {'drift','unknown'} and clean.get('status') == 'ok':
+        clean['status'] = 'warn'
+    return clean
+
+
 def diagnostics_result(cfg,repo,target,sha):
     if target!='production': raise ValueError('diagnostics is production-only')
     root=Path(cfg['repos'][repo]['production'])
@@ -1846,7 +1862,7 @@ def diagnostics_result(cfg,repo,target,sha):
     current=read_json(current_file(cfg,repo)) or {}
     brief_health=_ops_brief_health(cfg,repo,current.get('sha'))
     clean['ops_brief_projection']={'status':brief_health}
-    if brief_health in {'drift','unknown'} and clean['status']=='ok': clean['status']='warn'
+    clean=_apply_ops_brief_health(clean,brief_health)
     if len(json.dumps(clean,separators=(',',':')).encode())>DIAGNOSTICS_JSON_MAX:
         raise ValueError('diagnostics output too large')
     return {'status':'diagnosed','sha':sha,'diagnostics':clean}

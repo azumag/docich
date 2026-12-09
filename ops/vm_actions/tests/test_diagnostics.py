@@ -165,6 +165,24 @@ class DiagnosticsGatewayTests(unittest.TestCase):
                 )
                 self.assertTrue((ROOT / matches[0]).is_file())
 
+
+    def test_ops_brief_health_projects_gateway_only_warn_trigger(self):
+        gateway = load_gateway()
+        for health, key in (
+            ("drift", "ops_brief_projection_drift"),
+            ("unknown", "ops_brief_projection_unknown"),
+        ):
+            with self.subTest(health=health):
+                clean = {"status": "ok", "severity_triggers": {}}
+                result = gateway._apply_ops_brief_health(clean, health)
+                self.assertIs(result, clean)
+                self.assertEqual(clean["status"], "warn")
+                self.assertTrue(clean["severity_triggers"][key])
+        clean = {"status": "ok", "severity_triggers": {}}
+        gateway._apply_ops_brief_health(clean, "matched")
+        self.assertEqual(clean["status"], "ok")
+        self.assertFalse(any(clean["severity_triggers"].values()))
+
     def test_preview_diagnostics_is_rejected(self):
         proc = self.call(f"diagnostics docich preview {'b' * 40}")
         self.assertNotEqual(proc.returncode, 0)
