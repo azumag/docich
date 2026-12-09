@@ -109,3 +109,4 @@ def test_view_html_renders_telop_bar():
 
     assert 'id="telop"' in HTML
     assert "frame.telop" in HTML
+    assert "#telop{" in HTML and "white-space:normal" in HTML
