@@ -55,8 +55,9 @@ def test_the_pursuit_step_verifies_against_the_measured_boss_cell():
     chart.set_boss_cell(9, (826, 853))
     try:
         pursuit = {'step': 'PURSUIT', 'target': 'ボス', 'source': None}
-        mem = memory((826, 853))
-        assert M._target_roof_under_marker(screen((826, 853)), mem, FRAME, pursuit) is True
+        shifted = (826 + chart.CH9_AMBUSH_X_OFFSET, 853)
+        mem = memory(shifted)
+        assert M._target_roof_under_marker(screen(shifted), mem, FRAME, pursuit) is True
         rearmed = memory(WAYPOINT, boss_relaunch={ORDER['step']: 1})
         assert boss_probe_cell(rearmed, 'ボス', ORDER['step']) == WAYPOINT
     finally:
