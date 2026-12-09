@@ -184,7 +184,7 @@ def test_house_navigation_does_not_confirm_unread_or_far_cursor():
         assert house.step(screen, mem, None) == []
     with patch.object(p, 'world_cursor', return_value=(80, 100)):
         actions = house.step(screen, mem, None)
-    assert actions[0]['buttons'] == ['right']
+    assert actions[0]['buttons'] == ['right', 'down']
     assert _state_flow(mem)['house']['phase'] == 'house_view'
 
 
