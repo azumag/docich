@@ -549,6 +549,8 @@ KEY_OWNERSHIP = {
     'summer_bonus_choice': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 夏ボーナス選択手順状態
     'summer_bonus_plan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上計画
     'summon_dialogue': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 召喚ダイアログペース管理
+    'summon_scene': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 召喚シーンの未確定ラッチ
+    'summon_dialogue_paced_pending': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 召喚会話pace済み証拠
     'target_cancel': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 目標キャンセルナビ
     'target_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 目標ミス
     'trade_guard': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 交易ガード(phase!=dialogueで毎回解放)
