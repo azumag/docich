@@ -63,10 +63,22 @@ _INTERROGATE_TEXT = "{suspect}を尋問しました。{relation}アリバイは�
 _DEDUCTION_TEXT = "そろそろ推理の時間です。手がかりを整理して、犯人だと思う容疑者を予想で選んでください。"
 _DEDUCTION_SUMMARY_TEXT = (
     "推理タイムです。{theme}の事件。{rooms}室の手がかりと、容疑者{count}人ぶんのアリバイがそろいました。"
-    "決め手は{pattern}です。時刻のついた手がかりや証言が残された場所と、"
-    "それぞれの証言の場所を突き合わせてください。"
-    "食い違うのは、ただ一人だけのはずです。"
+    "決め手は{pattern}です。{rule}"
 )
+_DEDUCTION_RULE_TEXTS = {
+    "time_shift": (
+        "現場の時計と別室の記録のずれを確かめ、真の犯行時刻に居場所を"
+        "裏づけられない一人を探してください。"),
+    "slip_of_tongue": (
+        "場所だけでは絞り切れません。公開前の現場細部を、犯人だけが"
+        "知っているように話していないか注目してください。"),
+    "frame_swap": (
+        "現場の持ち物だけでは決めつけないでください。持ち主のアリバイと、"
+        "事件前にその持ち物を持ち出した記録を突き合わせてください。"),
+    "two_factor": (
+        "条件Aと条件Bはそれぞれ複数人が満たします。両方を同時に満たす"
+        "唯一の人物を探してください。"),
+}
 _REVEAL_TEXT = (
     "答えの開示です。犯人は{culprit}。手法は{method}、動機は{motive}でした。"
     "開示した種で誰でも事件を再計算できます。みなさんの推理は当たったでしょうか。"
@@ -74,8 +86,8 @@ _REVEAL_TEXT = (
 _REVEAL_STORY_LEAD = "事件の全容です。"
 _REVEAL_REASONING_LEAD = "決め手はここです。"
 _REVEAL_EXCLUSION_TAIL = (
-    "残る{n}人は、いずれも申告した部屋にいたことを、時刻つきの手がかりと証言の"
-    "両方で裏づけられていて、事件の現場とは重なりません。"
+    "残る{n}人は、それぞれ決め手の条件を欠いています。"
+    "トリックを崩したうえで条件を重ねると、犯人は一人に絞られます。"
 )
 _NO_CONTEST_TEXT = "予想は対立投票がなく成立しなかったため、返金処理になりました。"
 _RESULT_HIT_TEXT = "視聴者の指名は的中しました。犯人は{culprit}でした。"
@@ -124,6 +136,13 @@ def deduction_text() -> str:
     return _DEDUCTION_TEXT[:MAX_SPEECH]
 
 
+def deduction_rule_text(case) -> str:
+    """The archetype-specific reading of the completed public dossier."""
+    return _DEDUCTION_RULE_TEXTS.get(
+        case.pattern,
+        "手がかりとアリバイを重ね、唯一残る容疑者を探してください。")
+
+
 def deduction_summary_text(case) -> str:
     """The organised review: what is now on the board and how to read it."""
     from .mystery_case import PATTERN_LABELS
@@ -131,7 +150,8 @@ def deduction_summary_text(case) -> str:
     return _fit(_DEDUCTION_SUMMARY_TEXT.format(
         theme=case.theme_label, rooms=len(case.rooms),
         count=len(case.suspects),
-        pattern=PATTERN_LABELS.get(case.pattern, case.pattern)))
+        pattern=PATTERN_LABELS.get(case.pattern, case.pattern),
+        rule=deduction_rule_text(case)))
 
 
 def reveal_text(culprit_name: str, method: str, motive: str) -> str:
@@ -194,7 +214,7 @@ def reveal_reasoning_text(case) -> str:
             + _REVEAL_EXCLUSION_TAIL.format(n=len(case.suspects) - 1))
     if any(suspect.sub_motive for suspect in case.suspects):
         body += ("被害者と確執めいた利害を持つ容疑者もいましたが、"
-                 "時刻の裏づけは揺るぎませんでした。")
+                 "利害の有無だけでは犯人は決まりませんでした。")
     return _fit(body)
 
 

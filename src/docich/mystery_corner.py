@@ -1171,11 +1171,11 @@ class MysteryCornerManager:
     def _phase_deduction(self, state, case, session):
         session["phase"] = "deduction"
         self._write_view(state, case, session, phase="deduction")
-        from .mystery_narration import deduction_summary_text
+        from .mystery_narration import deduction_rule_text, deduction_summary_text
 
         overlay = (
             f"推理タイム：手がかり{len(case.rooms)}件／アリバイ{len(case.suspects)}人分\n"
-            "時刻つきの手がかりの場所と、各人の証言の場所を突き合わせてください"
+            + deduction_rule_text(case)
         )
         facts_lines = [f"事件: {case.headline()}（{case.time_label}）"]
         for room in case.rooms:
