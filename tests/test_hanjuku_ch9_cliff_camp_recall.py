@@ -251,3 +251,13 @@ def test_orders_recall_owned_excludes_ide_for_west_of_cliff_camp():
     assert orders._recall_goal(mem) if False else True
     _flow(mem)['recall'] = {'stage': 'dest', 'origin': [460, 420], 'target': [60, 60]}
     assert orders._recall_goal(mem) == 'ドンドン'
+
+def test_cliff_escape_marker_move_is_diagonal_and_single_axis_when_needed():
+    mem = {'chapter': 9, 'tick': 100, '_records': []}
+    state = {'target': [0, 0], 'escape_cell': [10, 10]}
+    actions = recall._cliff_detour_step(None, mem, None, state, (0, 0))
+    assert len(actions) == 1 and actions[0]['buttons'] == ['right', 'down']
+
+    state = {'target': [0, 0], 'escape_cell': [10, 0]}
+    actions = recall._cliff_detour_step(None, mem, None, state, (0, 0))
+    assert actions == [pad('right', 6)]

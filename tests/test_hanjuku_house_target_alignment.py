@@ -240,3 +240,10 @@ def test_gift_list_marks_arrival_before_purchase_or_return(route, monkeypatch):
     house._finish(mem)
     assert mem.get('house_entry_failures') == {}
     assert mem.get('house_entry_miss') is None
+
+
+def test_door_cell_adjustment_uses_diagonal_when_both_axes_are_off(route, monkeypatch):
+    mem, _ = setup(route, monkeypatch)
+    actions = house._repair_step(marker(164, 164), mem, FRAME)
+    assert actions and actions[0]['buttons'] == ['right', 'down']
+    assert _state_flow(mem)['house']['alignment_moves'] == 1

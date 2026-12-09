@@ -8724,6 +8724,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1837-speedrun-merchant-review-followup",
             "hanjuku-chart-v1839-empty-card-list-audit",
             "hanjuku-chart-v1839-speedrun-empty-card-list-audit",
+            "hanjuku-chart-v1841-diag-map-movement",
+            "hanjuku-chart-v1841-speedrun-diag-map-movement",
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
             "hanjuku-chart-v1830-escape-preempted-terminal",
