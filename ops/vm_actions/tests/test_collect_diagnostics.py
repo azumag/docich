@@ -1810,6 +1810,8 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1841-speedrun-ch9-boss-x-offset",
             "hanjuku-chart-v1842-diag-map-movement",
             "hanjuku-chart-v1842-speedrun-diag-map-movement",
+            "hanjuku-chart-v1843-opening-control-order",
+            "hanjuku-chart-v1843-speedrun-opening-control-order",
             "hanjuku-chart-v1844-okunote-effect-text",
             "hanjuku-chart-v1844-speedrun-okunote-effect-text",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
