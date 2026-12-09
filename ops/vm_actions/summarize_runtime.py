@@ -89,6 +89,8 @@ SEVERITY_TRIGGERS = (
     "opencode_retention_attempt_stale",
     "opencode_retention_attempt_unhealthy_status",
     "opencode_retention_timer_inactive",
+    "stream_profile_drift",
+    "stream_profile_comparison_unavailable",
     "ops_brief_projection_drift",
     "ops_brief_projection_unknown",
     "severity_unattributed",

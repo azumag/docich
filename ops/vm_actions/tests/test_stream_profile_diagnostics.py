@@ -106,6 +106,83 @@ class StreamProfileDiagnosticsTests(unittest.TestCase):
         self.assertEqual(out["diagnostics"]["status"], "warn")
         self.assertTrue(out["diagnostics"]["stream"]["drift"])
         self.assertEqual(out["diagnostics"]["stream"]["warning"], "stream_profile_drift")
+        triggers = out["diagnostics"]["severity_triggers"]
+        self.assertTrue(triggers["stream_profile_drift"])
+        self.assertFalse(triggers["stream_profile_comparison_unavailable"])
+        self.assertNotEqual(triggers.get("severity_unattributed"), True)
+
+    def test_retired_profile_reference_is_informational_not_a_runtime_warn(self):
+        cfg = self._cfg(
+            "SOREN_DIRECT_STREAM_SIZE='1280x720'\n"
+            "SOREN_DIRECT_STREAM_FPS='20'\n"
+            "SOREN_DIRECT_STREAM_VIDEO_KBPS='4500'\n",
+            "",
+        )
+
+        class Gateway:
+            DIAGNOSTICS_JSON_MAX = 65536
+
+        envelope = {"status": "diagnosed", "diagnostics": {"status": "ok"}}
+        out = entry._augment_stream_profile(envelope, cfg, "docich", Gateway)
+
+        self.assertEqual(out["diagnostics"]["status"], "ok")
+        self.assertEqual(out["diagnostics"]["stream"]["status"], "unavailable")
+        self.assertEqual(
+            out["diagnostics"]["stream"]["missing"],
+            ["profile_default.size", "profile_default.fps", "profile_default.video_kbps"],
+        )
+        triggers = out["diagnostics"]["severity_triggers"]
+        self.assertFalse(triggers["stream_profile_drift"])
+        self.assertFalse(triggers["stream_profile_comparison_unavailable"])
+        self.assertNotEqual(triggers.get("severity_unattributed"), True)
+
+    def test_missing_effective_profile_value_warns_with_named_trigger(self):
+        cfg = self._cfg(
+            "SOREN_DIRECT_STREAM_SIZE='1280x720'\n"
+            "SOREN_DIRECT_STREAM_FPS='30'\n",
+            "set_env_value SOREN_DIRECT_STREAM_SIZE 1280x720\n"
+            "set_env_value SOREN_DIRECT_STREAM_FPS 30\n"
+            "set_env_value SOREN_DIRECT_STREAM_VIDEO_KBPS 4500\n",
+        )
+
+        class Gateway:
+            DIAGNOSTICS_JSON_MAX = 65536
+
+        envelope = {"status": "diagnosed", "diagnostics": {"status": "ok"}}
+        out = entry._augment_stream_profile(envelope, cfg, "docich", Gateway)
+
+        self.assertEqual(out["diagnostics"]["status"], "warn")
+        triggers = out["diagnostics"]["severity_triggers"]
+        self.assertFalse(triggers["stream_profile_drift"])
+        self.assertTrue(triggers["stream_profile_comparison_unavailable"])
+        self.assertNotEqual(triggers.get("severity_unattributed"), True)
+
+    def test_gateway_boundary_names_an_unattributed_warn(self):
+        cfg = self._cfg(
+            "SOREN_DIRECT_STREAM_SIZE=1280x720\n"
+            "SOREN_DIRECT_STREAM_FPS=30\n"
+            "SOREN_DIRECT_STREAM_VIDEO_KBPS=4500\n",
+            "set_env_value SOREN_DIRECT_STREAM_SIZE 1280x720\n"
+            "set_env_value SOREN_DIRECT_STREAM_FPS 30\n"
+            "set_env_value SOREN_DIRECT_STREAM_VIDEO_KBPS 4500\n",
+        )
+
+        class Gateway:
+            DIAGNOSTICS_JSON_MAX = 65536
+
+        envelope = {
+            "status": "diagnosed",
+            "diagnostics": {
+                "status": "warn",
+                "severity_triggers": {"severity_unattributed": False},
+            },
+        }
+        out = entry._augment_stream_profile(envelope, cfg, "docich", Gateway)
+
+        triggers = out["diagnostics"]["severity_triggers"]
+        self.assertTrue(triggers["severity_unattributed"])
+        self.assertFalse(triggers["stream_profile_drift"])
+        self.assertFalse(triggers["stream_profile_comparison_unavailable"])
 
 
 if __name__ == "__main__":
