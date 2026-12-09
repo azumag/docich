@@ -56,7 +56,7 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
 - `interval`: 目標間隔は `interval_minutes`（分）秒。未設定なら 86400/N秒で、毎tickに実効Nを
   再評価する（N=0なら待機）。次の発火は「直近の発火 + 目標間隔」。遅延やcornerの長さによって
   本数/日を保証しない。取りこぼしは1回にまとめ、過去slotを連発しない。
-  例: N=11・`interval_minutes=60` なら1時間ごとに1本。N件を消化して全eligible cornerが
+  例: `interval_minutes=30` なら30分ごとに1本。N件を消化して全eligible cornerが
   24h cooldown中でも次のinterval枠は空けず、残りクールダウンが最短のcornerを開始する
   （2026-11-22 オーナー決定）。
 - `queue`: 間隔アンカーを使わず、共有スロットが空き次第、rolling cooldown外の候補から
@@ -87,15 +87,15 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
 
 ## 時間と重複排除（interval mode）
 
-- 目標間隔は常に86400/N秒。毎tickに実効Nを再評価する。N=0なら待機する。
+- 目標間隔は `interval_minutes` 設定時はその値、未設定なら86400/N秒。毎tickに実効Nを再評価する。N=0なら待機する。
 - 選択候補は有効cornerのうち、予約・実開始・終了・手動使用が直近24時間にないもの。
   終了時刻も使用に数える保守的な契約とし、長時間枠・遅延開始でcooldownが短くならない。
-  24時間ちょうどで再び候補になる。したがって24/Nは目標であり、遅延やcornerの長さによって
-  N回/日を保証しない。候補空は待機せず、最後の使用が最も古いcorner（残りクールダウン最短）を
+  24時間ちょうどで再び候補になる。したがって `interval_minutes`（未設定なら24/N）は目標であり、
+  遅延やcornerの長さによって本数/日を保証しない。候補空は待機せず、最後の使用が最も古いcorner（残りクールダウン最短）を
   次の枠で開始する。次の枠はinterval modeではinterval anchor、queue modeでは共有slotが
   空いた時点。予約済みmanualのcornerと休止・無効のcornerはこのfallbackから除外する。
 - 初回はdue。既存retro履歴があれば引き継ぐ。取りこぼしは1回にまとめ、過去slotを連発しない。
-  次回は実際に受理/開始したslotから24/N。queuedの遅延開始が分かればanchorを更新する。
+  次回は実際に受理/開始したslotから `interval_minutes`（未設定なら24/N）。queuedの遅延開始が分かればanchorを更新する。
 - 永続seed、slot番号、corner IDのSHA-256順位で候補を選ぶ。登録順に依存せず、同じseedと
   clockで再現可能。seedは初回だけ生成し、再起動による再抽選をしない。全cornerがcooldown中の
   fallbackだけは、最後の使用が最も古いcornerを選ぶ（同時刻ならcorner ID順で安定）。
