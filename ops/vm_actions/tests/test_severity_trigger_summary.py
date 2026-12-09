@@ -338,5 +338,33 @@ class SeverityTriggerTests(unittest.TestCase):
         self.assertEqual(report["status"], "warn")
         self.assertTrue(report["triggers"]["required_worker_down"])
 
+
+    def test_unattributed_warn_is_named_in_collector_and_summary(self):
+        report = self.report()
+        self.assertEqual(report["status"], "ok")
+        self.assertIn("severity_unattributed", report["triggers"])
+        triggers = {name: False for name in self.collector.SEVERITY_TRIGGERS}
+        severity, summary = self.summarizer.summarize(self.diagnostics(triggers))
+        self.assertEqual(severity, "warn")
+        self.assertIn("severity_trigger_severity_unattributed=1", summary)
+
+    def test_ops_brief_trigger_names_reach_public_summary(self):
+        triggers = {name: False for name in self.collector.SEVERITY_TRIGGERS}
+        triggers["ops_brief_projection_drift"] = True
+        severity, summary = self.summarizer.summarize(self.diagnostics(triggers))
+        self.assertEqual(severity, "warn")
+        self.assertIn("severity_trigger_ops_brief_projection_drift=1", summary)
+        self.assertIn("severity_trigger_ops_brief_projection_unknown=0", summary)
+        self.assertIn("severity_trigger_severity_unattributed=0", summary)
+
+    def test_summarizer_detached_claim_promotion_names_its_trigger(self):
+        data = self.diagnostics({name: False for name in self.collector.SEVERITY_TRIGGERS})
+        data["status"] = "ok"
+        data["hanjuku_resume"] = {"status": "detached_claim"}
+        severity, summary = self.summarizer.summarize(data)
+        self.assertEqual(severity, "warn")
+        self.assertIn("severity_trigger_hanjuku_resume_detached_claim=1", summary)
+        self.assertIn("severity_trigger_severity_unattributed=0", summary)
+
 if __name__ == "__main__":
     unittest.main()
