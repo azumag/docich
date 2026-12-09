@@ -986,6 +986,121 @@ def test_mystery_corner_flags_off_shows_the_designed_solo_poll_state(
     assert "interrogate_poll_id" not in session
 
 
+# --- v6 presentation handoff: public facts without hidden-truth leakage -----
+
+
+def _presentation_manager(g, switch, now):
+    manager = _adapter(g, _corner(duration=30), switch, now,
+                       lambda _seconds: None).manager
+    manager._slot_interrupted = lambda _state: None
+    manager.agents_fn = lambda _g: "opencode:test"
+    return manager
+
+
+def _presentation_state(now):
+    return {
+        "rotation_request_id": str(uuid.uuid4()),
+        "ends_at": now[0] + 1800,
+        "mystery_runtime_identity": {"game": VIEW_NAME, "runtime_id": "r1",
+                                     "generation": 1, "lease_id": "l1"},
+    }
+
+
+def _presentation_session(case):
+    return {"seed": case.seed, "case_version": mystery_case.VERSION,
+            "phase": "intro", "announced": {}, "revealed_rooms": [],
+            "revealed_suspects": [], "revealed": False}
+
+
+def _capture_fact_prompts(monkeypatch):
+    seen = []
+
+    def capture(_g, _agents, facts, fallback):
+        seen.append(facts)
+        return fallback, "ai"
+
+    monkeypatch.setattr(mystery_narration, "generate_text", capture)
+    return seen
+
+
+def _case_for_pattern(pattern):
+    for seed in range(500):
+        case = mystery_case.generate(seed)
+        if case.pattern == pattern:
+            return case
+    raise AssertionError(f"pattern not found: {pattern}")
+
+
+def test_interrogate_overlay_and_llm_facts_carry_v6_additional_statements(
+        tmp_path, monkeypatch, quiet_narration):
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
+    manager = _presentation_manager(g, switch, now)
+    facts_seen = _capture_fact_prompts(monkeypatch)
+    case = _case_for_pattern("slip_of_tongue")
+    state = _presentation_state(now)
+    session = _presentation_session(case)
+
+    manager._phase_poll(state, case, session, "interrogate", 0)
+
+    index = session["revealed_suspects"][-1]
+    sighting = case.sighting_of(index)
+    assert sighting is not None
+    assert facts_seen and "追加証言: " + sighting.text in facts_seen[-1]
+    assert "追加証言では" in quiet_narration[-1]["speech"]
+    assert "追加証言：" + sighting.text in quiet_narration[-1]["overlay"]
+    # Public interrogation facts never carry the hidden method/motive labels.
+    assert case.method not in facts_seen[-1]
+    assert case.motive not in facts_seen[-1]
+
+
+def test_deduction_overlay_and_llm_facts_carry_archetype_anomaly_and_public_dossier(
+        tmp_path, monkeypatch, quiet_narration):
+    for pattern in mystery_case.PATTERNS:
+        subdir = tmp_path / pattern
+        subdir.mkdir()
+        g, now, _factory, _store, switch = _setup(subdir, duration=30)
+        manager = _presentation_manager(g, switch, now)
+        facts_seen = _capture_fact_prompts(monkeypatch)
+        case = _case_for_pattern(pattern)
+        state = _presentation_state(now)
+        session = _presentation_session(case)
+        before = len(quiet_narration)
+
+        manager._phase_deduction(state, case, session)
+
+        assert facts_seen
+        facts = facts_seen[-1]
+        assert "推理アーキタイプ: " + mystery_case.PATTERN_LABELS[pattern] in facts
+        assert "冒頭の異変: " + case.intro[2] in facts
+        assert "推理の切り口: " in facts
+        assert "手がかり" in facts and "アリバイ" in facts
+        # The LLM facts are the public dossier only: hidden solution fields
+        # are absent even though public clues may mention a suspect by name.
+        assert case.method not in facts
+        assert case.motive not in facts
+        assert case.method_how not in facts
+        overlay = quiet_narration[before]["overlay"]
+        speech = quiet_narration[before]["speech"]
+        assert mystery_case.PATTERN_LABELS[pattern] in speech
+        assert "犯人は" not in speech and "犯人は" not in overlay
+        if pattern == "slip_of_tongue":
+            assert "追加証言" in facts
+
+
+def test_case_version_gate_accepts_v6_and_rejects_mid_session_version_change(tmp_path):
+    from docich.mystery_corner import CASE_VERSION
+
+    assert CASE_VERSION == mystery_case.VERSION == 6
+    g, now, _factory, _store, switch = _setup(tmp_path, duration=30)
+    manager = _adapter(g, _corner(duration=30), switch, now, lambda _s: None).manager
+    case = mystery_case.generate(77)
+    session = _presentation_session(case)
+    assert manager._case(session).seed == case.seed
+    session["case_version"] = 5
+    with pytest.raises(MysteryCornerError, match="version changed"):
+        manager._case(session)
+
+
 # --- #2757: deducible material before the prediction, explained reveal -------
 
 
@@ -1119,8 +1234,40 @@ def test_reveal_board_and_speech_explain_the_case(tmp_path, quiet_narration):
     assert case.commitment[:16] in overlay_blob
     assert str(case.seed) in overlay_blob
     assert "種" in speech_blob
+    assert mystery_case.PATTERN_LABELS[case.pattern] in overlay_blob
+    assert case.intro[2] in speech_blob
     for line in published["exclusions"]:
         assert line in overlay_blob
+
+
+def test_reveal_overlay_and_facts_argument_carry_v6_trick_context(tmp_path, quiet_narration):
+    for pattern in mystery_case.PATTERNS:
+        subdir = tmp_path / ("reveal_" + pattern)
+        subdir.mkdir()
+        g, now, _factory, _store, switch = _setup(subdir, duration=30)
+        manager = _reveal_manager(g, switch, now,
+                                  lambda seconds: now.__setitem__(0, now[0] + seconds))
+        case = _case_for_pattern(pattern)
+        state = _reveal_state(now)
+        session = _fresh_reveal_session(case)
+        speak_calls = []
+        original = manager._speak
+
+        def spy(*args, **kwargs):
+            speak_calls.append(kwargs)
+            return original(*args, **kwargs)
+
+        manager._speak = spy
+        before = len(quiet_narration)
+        manager._phase_reveal(state, case, session)
+
+        assert len(speak_calls) == len(REVEAL_PARTS)
+        facts = speak_calls[0].get("facts") or ""
+        assert "トリック: " + mystery_case.PATTERN_LABELS[pattern] in facts
+        assert "冒頭の異変: " + case.intro[2] in facts
+        overlays = "".join(item["overlay"] for item in quiet_narration[before:])
+        assert mystery_case.PATTERN_LABELS[pattern] in overlays
+        assert case.method_how in overlays
 
 
 def test_reveal_resumes_only_the_missing_parts(tmp_path, quiet_narration):

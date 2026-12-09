@@ -109,8 +109,9 @@ h1{font-size:26px;line-height:1.05;letter-spacing:.06em;margin:0;font-weight:800
 .poll{font-size:13px;line-height:1.5;color:#dcd4f2;white-space:pre-wrap}
 .poll .q{font-weight:800;color:#ffd67a}
 .predict{font-size:13px;line-height:1.5;color:#dcd4f2}
-#matrix{display:flex;gap:10px;flex:1;min-height:0}
-#matrix .mrooms{flex:0 0 38%}#matrix .msusp{flex:1}
+#matrix{display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:10px;flex:1;min-height:0}
+#matrix-intro{grid-column:1/-1;border:1px solid #3a2c50;border-radius:8px;background:#171126cc;color:#e4dcf6;font-size:10.5px;line-height:1.35;padding:5px 8px;max-height:62px;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}
+#matrix .mrooms,#matrix .msusp{min-height:0}
 /* 長い容疑者名・アリバイ・手がかりで欄がはみ出してUIが隠れないよう、
    各列は縦スクロールさせ、折り返しを許可する（owner 2026-11-23）。 */
 #suspects,#mrooms,#msusp{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding-right:4px;scrollbar-width:thin}
@@ -159,6 +160,7 @@ h1{font-size:26px;line-height:1.05;letter-spacing:.06em;margin:0;font-weight:800
  <div class="column" id="action-col"><h2>参加状況</h2><div id="action"></div></div>
 </section>
 <section id="matrix" hidden>
+ <div id="matrix-intro"></div>
  <div class="column mrooms"><h2>手がかり（全室）</h2><div id="mrooms"></div></div>
  <div class="column msusp"><h2>容疑者とアリバイ（照合）</h2><div class="hint" id="deduction-hint"></div><div id="msusp"></div></div>
 </section>
@@ -190,23 +192,12 @@ function el(id){return document.getElementById(id);}
 function div(cls,text){const d=document.createElement('div');if(cls)d.className=cls;if(text!=null)d.textContent=text;return d;}
 function allSearched(c){const rooms=c.rooms||[];return rooms.length>0&&rooms.every(r=>r.searched);}
 function allAlibis(c){const s=c.suspects||[];return s.length>0&&s.every(x=>x.alibi);}
-function traceRooms(c,s){
- // v6: deduction-bearing clues are archetype-specific. Named records are
- // matched by name; only the frame_swap decoy trace is deliberately matched
- // by carried trait. Testimony itself is already shown on the card, and no
- // innocent-only trace may be inferred from a role label.
- const keys=[s.name].filter(Boolean);
- if(c.pattern_id==='frame_swap'&&s.trait)keys.push(s.trait);
- const out=[];
- for(const r of (c.rooms||[])){if(r.clue&&keys.some(k=>r.clue.indexOf(k)>=0))out.push(r.name);}
- return out;
-}
 function deductionHint(c){
  return {
-  time_shift:'現場時計と別室記録のずれから真の犯行時刻を求め、その時刻に居場所を示せない一人を探します',
-  slip_of_tongue:'場所だけでは絞り切れません。公開前の細部を知っているように話した一人を探します',
-  frame_swap:'現場の持ち物だけで決めず、持ち主のアリバイと事件前の持ち出し記録を突き合わせます',
-  two_factor:'条件Aと条件Bを両方満たす唯一の人物を探します'
+  time_shift:'一見アリバイが成立していても、時刻の記録にズレはありませんか。どの時計や記録を信じられるかを確かめます',
+  slip_of_tongue:'現場でしか知り得ない公開前の細部に触れた証言はありませんか。証言補足を見比べます',
+  frame_swap:'現場の持ち物は本当に持ち主を示しますか。持ち主のアリバイと、持ち物がいつ誰の手に渡ったかを見比べます',
+  two_factor:'仕掛けには二つの条件があります。権限や道具と、時間帯の居場所を別々に整理します'
  }[c.pattern_id]||'手がかりとアリバイを重ね、唯一残る容疑者を探します';
 }
 function suspectMeta(s){
@@ -233,7 +224,7 @@ function renderBoard(c,data){
   n.append(nm);n.append(ro);d.append(n);
   const meta=suspectMeta(s);if(meta)d.append(div('meta',meta));
   if(s.alibi)d.append(div('alibi',s.alibi));
-  if(s.sighting)d.append(div('meta','目撃証言：'+s.sighting));
+  if(s.sighting)d.append(div('meta','追加証言：'+s.sighting));
   suspects.append(d);
  }
  const action=el('action');action.replaceChildren();
@@ -255,6 +246,8 @@ function renderBoard(c,data){
 }
 function renderMatrix(c){
  el('deduction-hint').textContent=deductionHint(c);
+ const intro=(c.intro||[]).map(x=>'・'+x).join('　');
+ el('matrix-intro').textContent='冒頭の異変と状況：'+intro;
  const mr=el('mrooms');mr.replaceChildren();
  for(const room of (c.rooms||[])){
   const d=div('mrow');
@@ -271,9 +264,7 @@ function renderMatrix(c){
   n.append(nm);n.append(ro);d.append(n);
   const meta=suspectMeta(s);if(meta)d.append(div('line',meta));
   d.append(div('line say','証言：'+(s.alibi||'未聴取')));
-  if(s.sighting)d.append(div('line say','目撃証言：'+s.sighting));
-  const traces=traceRooms(c,s);
-  d.append(div('line trace','名前の出る手がかり：'+(traces.length?traces.join('・'):'なし')));
+  if(s.sighting)d.append(div('line say','追加証言：'+s.sighting));
   ms.append(d);
  }
 }

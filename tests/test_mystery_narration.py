@@ -130,6 +130,83 @@ def test_reveal_story_text_never_drops_the_timeline_ending():
     assert dropped > 0
 
 
+def _case_for_pattern(pattern):
+    for seed in range(500):
+        case = generate(seed)
+        if case.pattern == pattern:
+            return case
+    raise AssertionError(f"pattern not found: {pattern}")
+
+
+def test_deduction_summary_prompts_reasoning_without_solution_for_all_archetypes():
+    """v6: deduction narration may teach how to read the dossier, but must
+    not state the solution shape or accuse anyone before the prediction."""
+    from docich.mystery_case import PATTERN_LABELS, PATTERNS
+    from docich.mystery_narration import deduction_summary_text
+
+    expected = {
+        "time_shift": ("時刻の記録にズレ", "どの時計や記録"),
+        "slip_of_tongue": ("現場でしか知り得ない細部", "証言"),
+        "frame_swap": ("本当に持ち主を示していますか", "いつ誰の手に渡ったか"),
+        "two_factor": ("二つの条件", "別々に整理"),
+    }
+    direct_solution_phrases = (
+        "唯一の人物を探", "両方を満たすのは", "裏づけられないのは",
+        "犯人だけが", "犯人は", "答えは")
+    for pattern in PATTERNS:
+        case = _case_for_pattern(pattern)
+        summary = deduction_summary_text(case)
+        assert 0 < len(summary) <= MAX_SPEECH and summary.endswith("。")
+        assert PATTERN_LABELS[pattern] in summary
+        for marker in expected[pattern]:
+            assert marker in summary
+        for phrase in direct_solution_phrases:
+            assert phrase not in summary
+        # The culprit may appear inside a public clue, but the deduction
+        # narration itself must not single out or accuse that person.
+        assert f"{case.culprit.name}が犯人" not in summary
+        assert f"{case.culprit.name}だけ" not in summary
+
+
+def test_interrogate_text_reads_v6_additional_statements_naturally():
+    case = _case_for_pattern("slip_of_tongue")
+    assert case.sightings
+    for index, suspect in enumerate(case.suspects):
+        sighting = case.sighting_of(index)
+        spoken = mystery_narration.interrogate_text(
+            suspect.name, case.alibi_of(index), relation=suspect.relation,
+            sighting=sighting.text if sighting is not None else None)
+        assert 0 < len(spoken) <= MAX_SPEECH and spoken.endswith("。")
+        assert "追加証言では" in spoken
+        assert sighting.text in spoken
+        if index == case.culprit_index:
+            assert case.secret_detail in spoken
+        else:
+            assert case.secret_detail not in spoken
+
+
+def test_reveal_story_and_reasoning_connect_the_opening_anomaly_to_the_trick():
+    from docich.mystery_case import PATTERNS
+    from docich.mystery_narration import reveal_reasoning_text, reveal_story_text
+
+    bridge_markers = {
+        "time_shift": "犯行時刻そのものを偽装",
+        "slip_of_tongue": "現場へ入った者だけが知る",
+        "frame_swap": "濡れ衣を作るための偽装",
+        "two_factor": "二つの条件がいる仕掛け",
+    }
+    for pattern in PATTERNS:
+        case = _case_for_pattern(pattern)
+        story = reveal_story_text(case)
+        reasoning = reveal_reasoning_text(case)
+        assert 0 < len(story) <= MAX_SPEECH and story.endswith("。")
+        assert 0 < len(reasoning) <= MAX_SPEECH and reasoning.endswith("。")
+        assert case.intro[2] in story
+        assert case.method in story and case.method_evidence in story
+        assert bridge_markers[pattern] in reasoning
+        assert "両立しない" in reasoning
+
+
 def test_prediction_result_text_distinguishes_resolve_cancel_and_hit():
     assert "返金" in prediction_result_text(resolved=False, hit=None, culprit_name="X")
     assert "的中" in prediction_result_text(resolved=True, hit=True, culprit_name="X")
