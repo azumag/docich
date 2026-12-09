@@ -102,7 +102,7 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # 2026-12-09 オーナー判断: 自動抽選対象の増加に合わせた30分間隔。
     assert raw["interval_minutes"] == 30
     assert raw["prediction_hold_wait_minutes"] == 90
-    assert raw["prediction_handoff_seconds"] == 180
+    assert raw["prediction_handoff_seconds"] == 0
     catalog = load_catalog(g)
     # 2026-10-18: mystery (#684) + lawsim (#697) 追加 → 16本。
     # 2026-11-18: chart-659 (#659) 追加 → 18本（manual-only）。
