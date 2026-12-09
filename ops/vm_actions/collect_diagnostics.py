@@ -8738,7 +8738,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1845-speedrun-card-refusal-retired",
             "hanjuku-chart-v1846-chapter-card-price-ceiling",
             "hanjuku-chart-v1846-speedrun-chapter-card-price-ceiling",
-            "hanjuku-chart-v1847-egg-pending-settled",
+            "hanjuku-chart-v1848-egg-pending-settled",
             "hanjuku-chart-v1847-speedrun-egg-pending-settled",
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
