@@ -96,3 +96,12 @@ def test_battle_end_emits_self_contained_card_miss_evidence():
     assert metric['damage_gate']['role'] == 'critical_card_spend'
     assert [entry['event'] for entry in metric['card_flow_history']] == [
         'open', 'gate_evaluation']
+
+
+def test_a_full_melee_panel_ends_the_allied_egg_stage():
+    cur = _battle(ally_egg_summoned=True, ally_egg_lost=False)
+    mem = {'tick': 77, '_records': []}
+    battle_flow._end_allied_egg_on_melee(mem, cur)
+    assert cur['ally_egg_lost'] is True
+    assert cur['ally_egg_lost_tick'] == 77
+    assert mem['_records'][-1]['decision'] == 'battle_ally_egg_ended'

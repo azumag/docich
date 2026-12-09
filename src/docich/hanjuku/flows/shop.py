@@ -312,6 +312,15 @@ def _finish_event_merchant_exit(mem, shop, header):
     month = _event_merchant_month(mem, shop, header)
     if month is not None:
         mem['event_merchant_done'] = month
+        if isinstance(shop, dict):
+            # The event merchant shares the month's shop row so payments and
+            # reserves survive, but its listing/plan must not close or reuse
+            # the ordinary month_menu merchant. Bought rows/card_stock remain
+            # as payment facts; the next ordinary plan re-reads the lineup.
+            shop.pop('event_merchant', None)
+            for key in ('bargain_planned', 'bargain_listing_planned',
+                        'listed', 'bargain_skip_reason'):
+                shop.pop(key, None)
 
 
 def _shop_list_exit(mem, shop, screen):
@@ -329,7 +338,8 @@ def shop_step(screen: Screen, mem):
     if kind == 'shop_exit_confirm':
         move = menu_to(screen, 'うむッ!')
         if shop:
-            shop['merchant_done'] = True
+            if _event_merchant_month(mem, shop, screen.header) is None:
+                shop['merchant_done'] = True
             _finish_event_merchant_exit(mem, shop, screen.header)
             # Leaving the shop abandons any unconfirmed selection: a want left
             # here kept the generic A away from another owner's quote for the

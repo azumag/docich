@@ -196,6 +196,19 @@ def test_pending_recruit_without_surplus_still_defers_new_extra_planning(ready):
     assert not shop.get('bargain_listing_planned')
 
 
+def test_pending_recruit_with_surplus_but_no_buyable_row_still_defers(ready):
+    # docich#6516: surplus cash may be spent only after the recruit necessity
+    # settles. When every visible target is already at the holding cap, an
+    # empty plan is still not merchant_done evidence.
+    shop = ready['shop']
+    shop.update(items=[], recruit_priority=True, recruit='check', recruit_reserve=0)
+    ready['card_stock'] = {name: b.HOLD_CAP for name in b.BARGAIN_TARGETS}
+    b.plan_bargains(ready, shop, listing(300).header)
+    assert shop['items'] == []
+    assert shop['bargain_deferred'] == 'necessities_pending'
+    assert not shop.get('bargain_planned')
+
+
 def test_all_necessities_and_original_card_priority_survive(ready):
     shop = ready['shop']
     shop.update(items=[['イッテツーン', 2]], reserve=50,
