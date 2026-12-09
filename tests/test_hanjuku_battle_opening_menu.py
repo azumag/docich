@@ -76,7 +76,7 @@ def test_opening_menu_reaches_egg_use_for_the_wounded_holder():
 
 
 def test_opening_menu_still_offers_cards_first_when_held():
-    mem = memory(egg_uses=None, planned_cards=['エンジェリン'])
+    mem = memory(hp=13, egg_uses=0, planned_cards=['エンジェリン'])
     assert p.battle_step(battle(mem), mem) == [p.pad('b')]
     # docich#5998: a confirmed carried card opens proactively at battle start,
     # so the carried tactic owns the menu open instead of the bounded

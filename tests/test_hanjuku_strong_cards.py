@@ -64,11 +64,14 @@ def test_policy_counts_every_boss_as_a_strong_general():
     assert verdict is False
 
 
-def test_strong_cards_are_selectable_and_not_sacrificial():
-    assert tuple(reference.STRONG_CARDS) == ('クースカン', 'ミックミー', 'マグネガキン', 'ノリウツール')
-    assert set(reference.STRONG_CARDS) <= set(policy.CARD_NAMES)
-    assert set(reference.STRONG_CARDS) <= set(policy.SURVIVAL_CARDS)
-    assert 'ファバード' not in reference.STRONG_CARDS   # 自軍も半減させる犠牲札
+def test_carry_priority_cards_are_selectable_including_the_wave_cards():
+    assert tuple(reference.CARRY_PRIORITY_CARDS) == (
+        'バルムンク', 'グルミー', 'エンジェリン', 'ファバード',
+        'ハリケーン', 'ビッグウェイブ', 'マグネガキン', 'リューキーシ',
+        'ドデカヘー', 'キャトルミュー', 'ゼンマイン', 'フットバース',
+        'ノリウツール', 'クースカン', 'バグストーム')
+    assert {'ファバード', 'ビッグウェイブ'} <= set(reference.CARRY_PRIORITY_CARDS)
+    assert {'ファバード', 'ビッグウェイブ'} <= set(policy.SURVIVAL_CARDS)
 
 
 def _sortie(step, picked=(), remaining=3, stock=('クースカン',), count=1):
@@ -119,18 +122,19 @@ def test_no_strong_card_when_the_rare_kit_leads_or_a_planned_card_is_picked():
 
 
 def test_strong_card_is_kept_out_of_a_full_id_budget():
-    # 予定札: クースカン13 + ノリウツール11 = 24。マグネガキン27 は 24+27=51 で
-    # 48以上なので足さない (gcgx: 48以上だと敵がエッグを使う)。
-    order, mem, inventory = _sortie('1-B1')
-    mem['card_stock'].update({'マグネガキン': 2})
-    assert policy._strong_card_inventory(mem, order, inventory,
-                                         policy._deploy_cards(order, mem)) is False
+    # 通常戦の予定札: クースカン13 + ノリウツール11 = 24。マグネガキン27 は
+    # 24+27=51 で48以上なので足さない (gcgx: 48以上だと敵がエッグを使う)。
+    order, mem, inventory = _sortie('1-A2')
+    order = {**order, 'target': 'キカンドン', 'cards': ('クースカン', 'ノリウツール')}
+    mem['card_stock'].update({'マグネガキン': 2, 'ノリウツール': 1})
+    wanted = ['クースカン', 'ノリウツール']
+    assert policy._strong_card_inventory(mem, order, inventory, wanted) is False
     assert 'strong_card_kit' not in mem
     # 予算に収まる候補 (ゼンマイン15 → 39) なら足せる。
-    order, mem, inventory = _sortie('1-B1')
-    mem['card_stock'].update({'ゼンマイン': 4})
-    assert policy._strong_card_inventory(mem, order, inventory,
-                                         policy._deploy_cards(order, mem)) is True
+    order, mem, inventory = _sortie('1-A2')
+    order = {**order, 'target': 'キカンドン', 'cards': ('クースカン', 'ノリウツール')}
+    mem['card_stock'].update({'ゼンマイン': 4, 'ノリウツール': 1})
+    assert policy._strong_card_inventory(mem, order, inventory, wanted) is True
     assert policy._deploy_cards(order, mem) == ['クースカン', 'ノリウツール', 'ゼンマイン']
 
 
@@ -174,11 +178,13 @@ def test_deploy_step_carries_the_strong_card_after_the_planned_one():
 def test_sortie_without_planned_cards_still_carries_a_held_strong_card():
     mem = memory()                                    # 1-B1 ではなく 1-A1 (予定札なし)
     _plan_region(mem)['active'] = '1-A1'
-    screen = measured_card_select(('クースカン', 'フットバース', 'イッテツーン', 'ブラッキー'))
+    # クースカンだけは egg_drop 0 の自動携行対象なので、この確認では外し、
+    # 追加携行そのものが優先順どおりフットバースを選ぶことを分離する。
+    screen = measured_card_select(('フットバース', 'イッテツーン', 'ブラッキー'))
     assert policy.deploy_step(screen, mem) == [policy.pad('a')]
-    assert mem['strong_card_kit']['1-A1'] == 'クースカン'
-    assert mem['picked'] == ['クースカン']
-    assert policy._deploy_cards(policy._order(mem), mem) == ['クースカン']
+    assert mem['strong_card_kit']['1-A1'] == 'フットバース'
+    assert mem['picked'] == ['フットバース']
+    assert policy._deploy_cards(policy._order(mem), mem) == ['フットバース']
 
 
 def battle_memory(step, enemy, ally):

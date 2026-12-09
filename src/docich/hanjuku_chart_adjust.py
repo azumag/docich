@@ -37,7 +37,7 @@ CARD_NAMES = frozenset({
     'ハリケーン', 'キャトルミュー'})
 # docich#6486 follow-up: CARD_NAMES is the list offered to the chart model,
 # but a mechanical plan may carry any real card the kit picker chose from the
-# measured stock. #6464 made boss waves carry BOSS_CARRY_CARDS (バルムンク,
+# measured stock. #6464 made boss waves carry CARRY_PRIORITY_CARDS (バルムンク,
 # ビッグウェイブ, ...), which are outside CARD_NAMES; ``validate`` then refused
 # every plan holding a boss wave ('invalid cards') and chapter 9 sent no boss
 # sortie from イデ！. Validation accepts every card of the reference ID table.

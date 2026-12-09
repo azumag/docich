@@ -35,8 +35,9 @@ def test_the_site_kit_is_not_strict_but_the_chapter_boss_kit_is():
     assert not _strict_boss_cards(site, memory())
     boss = next(o for o in chart.orders(3) if o['target'] == 'ボス')
     assert _strict_boss_cards(boss, {'chapter': 3})
-    # The enemy-egg budget (card IDs under 48) applies like any other sortie.
-    assert sum(policy.CARD_IDS[c] for c in _deploy_cards(site, memory())) < 48
+    # A seasonal-site boss is still a boss sortie: the enemy-egg card-ID
+    # budget no longer truncates its kit.
+    assert sum(policy.CARD_IDS[c] for c in _deploy_cards(site, memory())) >= 48
 
 
 def test_g1075_site_sortie_leaves_the_missing_cards_and_goes_on():

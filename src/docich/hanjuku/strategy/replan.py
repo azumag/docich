@@ -1095,32 +1095,34 @@ def _garrison_rotation(mem, owned, busy, heading, taken=()):
 
 INTERIM_CARDS = ('イッテツーン', 'イッテツーン')
 
-def _strong_stock_kit(mem, stock):
+def _strong_stock_kit(mem, stock, general=None):
     """docich#4895: spare strong cards for the interim opener, use order first.
 
     クースカン・ミックミーが潤沢にあるのに暫定攻撃注文が弱い再挑戦用開幕札
-    (イッテツーンx2) のまま終盤の敵将軍に押し負けた。実在庫が余裕を持つ強い
-    切り札で開幕札を組み替える: ``STRONG_CARDS`` の使用優先順に各1枚ずつ取り、
-    残り携行枠はIDの小さい側 (同順の逆) からID合計48未満に収まる限り重ねる。
-    クースカンとミックミーが潤沢なら推奨組の クースカン+ミックミーx2 (ID合計47)
-    になる。
-    未完了のボス注文が必要とする枚数は残し (``boss_kit``、g825)、携行ID合計は
-    敵卵の閾値48未満を守る。
+    (イッテツーンx2) のまま終盤の敵将軍に押し負けた。実在庫が余裕を持つ
+    切り札で開幕札を組み替える: ``CARRY_PRIORITY_CARDS`` の携行優先順に各1枚
+    ずつ取り、残り携行枠は同順の逆からID合計48未満に収まる限り重ねる。
+    ボス専用札は通常戦へ回さず、卵なし将軍限定の札は ``card_carry_allowed``
+    を満たす場合だけ使う。未完了のボス注文が必要とする枚数は残し
+    (``boss_kit``、g825)、携行ID合計は敵卵の閾値48未満を守る。
     """
     from .boss_cards import boss_kit
     from .kit import CARRY_SLOTS
     kit = boss_kit(mem)
     need = kit[1] if kit else {}
+    priority = tuple(name for name in reference.CARRY_PRIORITY_CARDS
+                     if name not in reference.BOSS_ONLY_CARDS
+                     and reference.card_carry_allowed(name, general))
     spare = {name: stock[name] - int(need.get(name) or 0)
-             for name in reference.STRONG_CARDS if type(stock.get(name)) is int}
+             for name in priority if type(stock.get(name)) is int}
     ids, limit = reference.ALL_CARD_IDS, reference.ENEMY_EGG_CARD_ID_SUM
     cards, total = [], 0
-    for name in reference.STRONG_CARDS:
+    for name in priority:
         if (len(cards) < CARRY_SLOTS and spare.get(name, 0) > cards.count(name)
                 and total + ids.get(name, limit) < limit):
             cards.append(name)
             total += ids[name]
-    for name in reversed(reference.STRONG_CARDS):
+    for name in reversed(priority):
         while (len(cards) < CARRY_SLOTS and spare.get(name, 0) > cards.count(name)
                and total + ids.get(name, limit) < limit):
             cards.append(name)
@@ -1153,7 +1155,7 @@ def _stock_cards(mem, wanted, *, general=None):
         # eggless-only carry rule is known without a stock read.
         return [card for card in wanted if reference.card_carry_allowed(card, general)]
     if generic:
-        strong = _strong_stock_kit(mem, stock)
+        strong = _strong_stock_kit(mem, stock, general=general)
         if strong is not None:
             return strong
     # One planned copy per measured copy: planning イッテツーンx2 on a stock

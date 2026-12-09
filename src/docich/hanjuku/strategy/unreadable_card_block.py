@@ -133,8 +133,9 @@ def _effective_cards_nonempty(mem, order):
     supplements and the owner policy that auto-carries egg-safe cards all
     decide whether this order would enter the same contradiction again.
     """
-    from .kit import (_cap_card_ids, _strict_boss_cards, _with_extra_card,
+    from .kit import (_cap_card_ids, _is_boss_order, _strict_boss_cards, _with_extra_card,
                       _with_strong_card, CARRY_SLOTS)
+    boss = _is_boss_order(order, mem)
     step = order.get('step')
     if not isinstance(step, str) or not step:
         # Interim candidates have no step yet, but once one is assigned the
@@ -158,21 +159,22 @@ def _effective_cards_nonempty(mem, order):
             if card in cards:
                 cards.remove(card)
     if strict and rare is None:
-        return bool(_with_strong_card(cards, strong, mem, step))
+        return bool(_with_strong_card(cards, strong, mem, step, enforce_id_limit=not boss))
     zero = mem.get('card_zero_at_start')
     if isinstance(zero, dict) and zero.get('step') == step:
         stock = mem.get('card_stock') if isinstance(mem.get('card_stock'), dict) else {}
         zero_cards = {c for c in (zero.get('cards') or ()) if int(stock.get(c) or 0) <= 0}
         cards = [card for card in cards if card not in zero_cards]
-    carried = _with_extra_card(_cap_card_ids(cards),
-                               (mem.get('dropper_card_kit') or {}).get(step), mem, step)
+    carried = _with_extra_card(_cap_card_ids(cards, enforce_limit=not boss),
+                               (mem.get('dropper_card_kit') or {}).get(step), mem, step,
+                               enforce_id_limit=not boss)
     # chapter 9's mechanical corridor move carries no cards by owner policy,
     # so kit._auto_carry_safe_cards refuses it and this mirror must too.
     if not carried and not (order.get('corridor') is True and order.get('purpose') == 'move'):
         room = CARRY_SLOTS - (1 if strong else 0)
         for card in _safe_autocarries(mem, step, limit=max(room, 0)):
-            carried = _with_extra_card(carried, card, mem, step)
-    return bool(_with_strong_card(carried, strong, mem, step))
+            carried = _with_extra_card(carried, card, mem, step, enforce_id_limit=not boss)
+    return bool(_with_strong_card(carried, strong, mem, step, enforce_id_limit=not boss))
 
 
 def order_blocked(mem, order, *, source=None):

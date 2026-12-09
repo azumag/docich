@@ -50,8 +50,10 @@ def boss_memory_and_order(general='ココット', cards=('イッテツーン',),
 
 
 def test_boss_carry_priority_constant_is_the_owner_ordered_fifteen():
-    assert reference.BOSS_CARRY_CARDS == EXPECTED_PRIORITY
-    assert reference.BOSS_DAMAGE_CARDS == EXPECTED_PRIORITY
+    assert reference.CARRY_PRIORITY_CARDS == EXPECTED_PRIORITY
+    assert not hasattr(reference, 'STRONG_CARDS')
+    assert not hasattr(reference, 'BOSS_CARRY_CARDS')
+    assert not hasattr(reference, 'BOSS_DAMAGE_CARDS')
     assert '防御力半減' in reference.CARDS['フットバース']['effect']
     assert 'めをまわしてる' in reference.CARDS['ノリウツール']['effect']
     assert 'きぜつ' in reference.CARDS['クースカン']['effect']
@@ -59,11 +61,11 @@ def test_boss_carry_priority_constant_is_the_owner_ordered_fifteen():
     assert reference.CARDS['バグストーム']['boss_damage'] == 50
 
 
-def test_priority_selection_prefers_higher_cards_over_cattlemyu():
+def test_priority_selection_fills_every_slot_even_past_the_normal_id_budget():
     avail = {'キャトルミュー': 1, 'ハリケーン': 1, 'バルムンク': 1}
     chosen = reference.boss_carry_priority_cards(avail, 'ココット')
-    assert chosen == ['バルムンク', 'ハリケーン']
-    assert 'キャトルミュー' not in chosen  # ID上限に入らない下位札で上位札を押し出さない
+    assert chosen == ['バルムンク', 'ハリケーン', 'キャトルミュー']
+    assert sum(reference.ALL_CARD_IDS[c] for c in chosen) >= reference.ENEMY_EGG_CARD_ID_SUM
 
 
 def test_priority_selection_fills_three_slots_in_order():
@@ -85,8 +87,7 @@ def test_boss_inventory_kit_uses_priority_before_cattlemyu():
     inv = inventory([('バルムンク', 1), ('ハリケーン', 1), ('キャトルミュー', 1)])
     assert deploy._boss_balmung_kit(mem, order, inv) == []
     kit = mem['rare_card_kit'][order['step']]
-    assert kit[:2] == ['バルムンク', 'ハリケーン']
-    assert 'キャトルミュー' not in kit
+    assert kit == ['バルムンク', 'ハリケーン', 'キャトルミュー']
 
 
 def test_boss_inventory_kit_fills_empty_slots_by_priority():
