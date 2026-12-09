@@ -23,6 +23,7 @@ from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ..decision_log import _record, _tally
 from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
                                OPENING_RESOURCE_MENU_LIMIT,
+                               CARD_CONTROL_SETUP,
                                _conserved_army_recheck,
                                ENTRY_RETURN_KINDS, GENERAL_CRITICAL_RETREAT_HP, HERO_RECALL_MIN_HP,
                                RETREAT_CARD_GRACE_LIMIT, CARD_OPEN_ATTEMPTS, CARD_SPEND_ATTEMPT_LIMIT,
@@ -761,8 +762,11 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
     ledger_tag = ledger_step or step
     indexed = list(enumerate(carried))
     healing_needed = boss_entry and _card_healing_needed(cur)
-    if healing_needed:
-        indexed.sort(key=lambda item: item[1] != 'エンジェリン')
+    # Halve/control setup must precede fixed-damage cards: applying it first
+    # also halves the pool that the follow-up damage has to remove.
+    indexed.sort(key=lambda item: (
+        item[1] != 'エンジェリン' if healing_needed else False,
+        item[1] not in CARD_CONTROL_SETUP))
     for slot, card in indexed:
         if card in reference.BOSS_ONLY_CARDS and not boss_entry:
             continue

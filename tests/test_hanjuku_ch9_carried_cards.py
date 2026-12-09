@@ -20,7 +20,7 @@ def test_the_launched_snapshot_cards_are_used_when_no_binding_exists(monkeypatch
     mem = {'chapter': 9}
     cur = {'step': step, 'ally': 'ヘルメス', 'enemy': 'グリッシーニ'}
     tactics = battle._carried_opening_tactics(mem, cur, [])
-    assert [t['card'] for t in tactics] == ['ブラッキー', 'クースカン', 'ファバード']
+    assert [t['card'] for t in tactics] == ['クースカン', 'ブラッキー', 'ファバード']
     assert all(t['open'] is True for t in tactics)
 
 

@@ -1808,6 +1808,8 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1840-speedrun-confirmed-card-kit-spent",
             "hanjuku-chart-v1841-ch9-boss-x-offset",
             "hanjuku-chart-v1841-speedrun-ch9-boss-x-offset",
+            "hanjuku-chart-v1843-opening-control-order",
+            "hanjuku-chart-v1843-speedrun-opening-control-order",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
                 "hanjuku-chart-v130-summer-cursor-evidence",
