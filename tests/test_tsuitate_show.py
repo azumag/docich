@@ -125,16 +125,16 @@ def test_write_show_is_atomic_and_never_leaves_a_temp_file(tmp_path):
 
 
 def test_build_show_carries_a_bounded_verified_status_strip():
-    status = {"rating": "1005→1003", "clock": "AI計9秒 / 相手計66秒",
-              "fouls": "AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回",
+    status = {"rating": "1005→1003", "clock": "同志AI計9秒 / 相手計66秒",
+              "fouls": "同志AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回",
               "junk": "x" * 200}
     payload = show.build_show(_kifu(), color="sente", status=status)
 
     # Unknown keys and over-long values never reach the bounded payload.
-    assert payload["status"] == {"rating": "1005→1003", "clock": "AI計9秒 / 相手計66秒",
-                                 "fouls": "AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
+    assert payload["status"] == {"rating": "1005→1003", "clock": "同志AI計9秒 / 相手計66秒",
+                                 "fouls": "同志AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
     assert show.build_show(_kifu(), color="sente")["status"] is None
-    for broken in (None, "AIの勝ち", {"rating": 1005}, {"rating": "x" * (show.STATUS_VALUE_LIMIT + 1)}):
+    for broken in (None, "同志AIの勝ち", {"rating": 1005}, {"rating": "x" * (show.STATUS_VALUE_LIMIT + 1)}):
         assert show.build_show(_kifu(), color="sente", status=broken)["status"] is None
 
 

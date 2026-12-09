@@ -74,8 +74,8 @@ def test_facts_text_carries_only_reviewed_facts():
 
     assert "終局理由: 反則負け" in facts
     assert "総手数: 50手" in facts
-    assert "AIの手番: 先手" in facts
-    assert "AIの反則: 10回 / 相手の反則: 0回" in facts
+    assert "同志AIの手番: 先手" in facts
+    assert "同志AIの反則: 10回 / 相手の反則: 0回" in facts
     assert "合計9秒" in facts and "最長2秒" in facts
     assert "1005から1003" in facts
     assert "対戦相手: kakuren_bot" in facts
@@ -141,13 +141,13 @@ def test_sanitize_rejects_output_that_is_only_repetition():
 def test_status_facts_project_only_verified_public_facts():
     facts = tn.status_facts(SUMMARY)
 
-    assert facts == {"rating": "1005→1003", "clock": "AI計9秒 / 相手計66秒",
-                     "fouls": "AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
+    assert facts == {"rating": "1005→1003", "clock": "同志AI計9秒 / 相手計66秒",
+                     "fouls": "同志AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
 
     # Without the replay summary there is nothing to add to the result line.
     assert tn.status_facts(None) is None
     assert tn.status_facts({"own": None}) == {
-        "clock": "AI計0秒 / 相手計0秒"}
+        "clock": "同志AI計0秒 / 相手計0秒"}
 
 
 def test_fallback_text_is_bounded_and_names_the_reason():
@@ -299,7 +299,7 @@ def test_intro_chat_failure_does_not_block_overlay_or_speech(env):
 def test_overlay_body_is_bounded_and_prefixed_with_the_result():
     body = tn.overlay_body("あ" * tn.MAX_SPEECH, TERMINAL)
 
-    assert body.startswith("AIの負け / 反則負け / 50手")
+    assert body.startswith("同志AIの負け / 反則負け / 50手")
     assert len(body) <= OVERLAY_BODY_LIMIT
 
 

@@ -70,14 +70,14 @@ INTRO_TEXT = (
     "ここからはAI衝立将棋のコーナーです。衝立将棋は、相手の駒が見えない状態で指す将棋です。"
     "見えない駒の合法性を判定できるのはサーバーだけなので、合法だと思って指した手が反則になるのも"
     "正常な流れで、反則しても手番は変わりません。反則が10回に達すると反則負けです。"
-    "このコーナーでは、docichのAIが"
+    "このコーナーでは、同志AIが"
     f"{SITE_NAME}で1局だけ対局します。持ち時間は300秒で、1手ごとに3秒が加算されます。"
     "対局のあとには、公開された棋譜をもとに感想戦をお届けします。しばらくお付き合いください。"
 )
 
 INTRO_OVERLAY_BODY = (
     "相手の駒が見えない状態で指す「衝立将棋」のコーナーです。\n"
-    f"AIが{SITE_NAME}（beta.tsuitate.info）で1局対局し、終局後に公開棋譜から感想戦をお届けします。"
+    f"同志AIが{SITE_NAME}（beta.tsuitate.info）で1局対局し、終局後に公開棋譜から感想戦をお届けします。"
     "持ち時間300秒＋1手3秒、反則10回で反則負けです。"
 )
 
@@ -100,7 +100,7 @@ REASON_LABELS = {
     "aborted": "中止",
     "unknown": "理由未確定",
 }
-OUTCOME_LABELS = {"win": "AIの勝ち", "loss": "AIの負け", "draw": "引き分け", "unknown": "結果未確定"}
+OUTCOME_LABELS = {"win": "同志AIの勝ち", "loss": "同志AIの負け", "draw": "引き分け", "unknown": "結果未確定"}
 
 _UNSAFE = re.compile(r"(?i)thinking|reasoning|as an ai|assistant|<[^>]+>|```|https?://|\$\{|\bprompt\b")
 _KANA_KANJI = re.compile(r"[぀-ヿ㐀-鿿]")
@@ -136,16 +136,16 @@ def facts_text(summary, terminal) -> str:
              f"総手数: {terminal.get('moveNumber')}手"]
     if not isinstance(summary, dict):
         return "\n".join(lines)
-    lines.append(f"AIの手番: {'先手' if summary.get('color') == 'sente' else '後手'}")
-    lines.append(f"AIの着手数: {summary.get('ownMoves')}手 / 相手: {summary.get('opponentMoves')}手")
-    lines.append(f"AIの反則: {summary.get('fouls')}回 / 相手の反則: {summary.get('opponentFouls')}回")
+    lines.append(f"同志AIの手番: {'先手' if summary.get('color') == 'sente' else '後手'}")
+    lines.append(f"同志AIの着手数: {summary.get('ownMoves')}手 / 相手: {summary.get('opponentMoves')}手")
+    lines.append(f"同志AIの反則: {summary.get('fouls')}回 / 相手の反則: {summary.get('opponentFouls')}回")
     own, opponent = summary.get("own") or {}, summary.get("opponent") or {}
     lines.append(
-        f"AIの考慮時間: 合計{_seconds(own.get('totalMs'))}秒・最長{_seconds(own.get('maxMs'))}秒"
+        f"同志AIの考慮時間: 合計{_seconds(own.get('totalMs'))}秒・最長{_seconds(own.get('maxMs'))}秒"
         f" / 相手: 合計{_seconds(opponent.get('totalMs'))}秒・最長{_seconds(opponent.get('maxMs'))}秒"
     )
     if isinstance(summary.get("ratingBefore"), int) and isinstance(summary.get("ratingAfter"), int):
-        lines.append(f"AIのレーティング: {summary['ratingBefore']}から{summary['ratingAfter']}へ")
+        lines.append(f"同志AIのレーティング: {summary['ratingBefore']}から{summary['ratingAfter']}へ")
     if isinstance(summary.get("opponentName"), str):
         lines.append(f"対戦相手: {summary['opponentName']}")
     lines.append(f"成りの回数: {summary.get('promotions')}回 / 持ち駒を打った回数: {summary.get('drops')}回")
@@ -163,7 +163,7 @@ _RULES = (
 
 def build_prompt(summary, terminal) -> str:
     return (
-        "あなたは将棋配信の司会です。いま、AIが「衝立将棋」（相手の駒が見えない状態で指す将棋）の"
+        "あなたは将棋配信の司会です。いま、同志AIが「衝立将棋」（相手の駒が見えない状態で指す将棋）の"
         "1局を終えました。公開された対局結果は次のとおりです。\n"
         + facts_text(summary, terminal)
         + "\nこの対局を振り返る感想戦を、視聴者へ話しかけるように書いてください。\n"
@@ -202,7 +202,7 @@ def fallback_text(summary, terminal) -> str:
     side = "先手" if summary.get("color") == "sente" else "後手"
     parts = [
         head,
-        f"AIは{side}で、自分の着手は{summary.get('ownMoves')}手、反則は{summary.get('fouls')}回でした。",
+        f"同志AIは{side}で、自分の着手は{summary.get('ownMoves')}手、反則は{summary.get('fouls')}回でした。",
         f"考慮時間は合計{_seconds((summary.get('own') or {}).get('totalMs'))}秒、"
         f"相手は合計{_seconds((summary.get('opponent') or {}).get('totalMs'))}秒で、"
         f"持ち駒を打った手が{summary.get('drops')}回、成りが{summary.get('promotions')}回ありました。",
@@ -232,13 +232,13 @@ def status_facts(summary) -> dict | None:
     if (type(summary.get("ratingBefore")) is int
             and type(summary.get("ratingAfter")) is int):
         facts["rating"] = f"{summary['ratingBefore']}→{summary['ratingAfter']}"
-    facts["clock"] = (f"AI計{_seconds(own.get('totalMs'))}秒"
+    facts["clock"] = (f"同志AI計{_seconds(own.get('totalMs'))}秒"
                       f" / 相手計{_seconds(opponent.get('totalMs'))}秒")
     if type(summary.get("fouls")) is int or type(summary.get("opponentFouls")) is int:
         fouls = summary.get("fouls") if type(summary.get("fouls")) is int else 0
         opponent_fouls = (summary.get("opponentFouls")
                           if type(summary.get("opponentFouls")) is int else 0)
-        facts["fouls"] = f"AI{fouls}回 / 相手{opponent_fouls}回"
+        facts["fouls"] = f"同志AI{fouls}回 / 相手{opponent_fouls}回"
     if type(summary.get("promotions")) is int or type(summary.get("drops")) is int:
         promotions = summary.get("promotions") if type(summary.get("promotions")) is int else 0
         drops = summary.get("drops") if type(summary.get("drops")) is int else 0
