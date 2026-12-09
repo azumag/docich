@@ -3,12 +3,14 @@
 Cloudflare R2 speaks the S3 API: region ``auto``, service ``s3`` and
 path-style requests ``/<bucket>/<key>``.  This module implements only the
 parts the archive job needs -- ``PutObject``, ``HeadObject`` and
-``CopyObject`` -- with the standard library (``hashlib``, ``hmac``,
-``http.client``, ``urllib.parse``).
+``CopyObject`` for the upload, ``ListObjectsV2`` and ``GetObject`` for the
+read-only ``list``/``download`` commands -- with the standard library
+(``hashlib``, ``hmac``, ``http.client``, ``urllib.parse``, ``xml.etree``).
 
 The payload digest is computed by streaming the file once; the file is then
-streamed again in the request body.  Nothing here reads a whole object into
-memory, so a several-hundred-megabyte log file is fine.
+streamed again in the request body.  A download is streamed to disk in
+chunks.  Nothing here reads a whole object into memory, so a
+several-hundred-megabyte log file is fine.
 
 The endpoint is ``https://<account>.r2.cloudflarestorage.com`` by default.
 A configured endpoint may be ``http://127.0.0.1:<port>`` only for an explicit
@@ -29,7 +31,9 @@ import os
 from pathlib import Path
 import ssl
 import stat
+import tempfile
 from urllib.parse import parse_qsl, quote, urlsplit
+from xml.etree import ElementTree
 
 ALGORITHM = 'AWS4-HMAC-SHA256'
 DEFAULT_REGION = 'auto'
@@ -39,6 +43,11 @@ CHUNK_SIZE = 1024 * 1024
 #: A response body is never shown; read at most this much so a stray error
 #: page cannot fill memory.
 MAX_RESPONSE_BODY = 64 * 1024
+#: Bound for one ``ListObjectsV2`` XML page (1000 entries fit comfortably).
+MAX_LIST_BODY = 2 * 1024 * 1024
+LIST_PAGE_KEYS = 1000
+#: A listing is never followed for more pages than this.
+MAX_LIST_PAGES = 100
 DEFAULT_TIMEOUT = 60.0
 LOOPBACK_HOSTS = frozenset({'127.0.0.1', 'localhost', '::1'})
 
@@ -364,6 +373,91 @@ def object_path(bucket, key):
     return f'/{bucket}/{key}'
 
 
+# ---------------------------------------------------------------------------
+# response parsing (read side)
+# ---------------------------------------------------------------------------
+
+
+def _local_name(tag):
+    """An element name without its ``{namespace}`` prefix."""
+    return str(tag).rsplit('}', 1)[-1]
+
+
+def parse_listing(body):
+    """``(common_prefixes, is_truncated, next_token)`` from ListObjectsV2 XML.
+
+    A document type declaration is refused before parsing, so no entity can
+    be defined or expanded.  Only UTF-8 is accepted, so the check cannot be
+    bypassed with another encoding.
+    """
+    try:
+        text = body.decode('utf-8')
+    except UnicodeError:
+        raise SigV4Error('invalid_listing') from None
+    upper = text.upper()
+    if '<!DOCTYPE' in upper or '<!ENTITY' in upper:
+        raise SigV4Error('invalid_listing')
+    try:
+        root = ElementTree.fromstring(text)
+    except (ElementTree.ParseError, ValueError):
+        raise SigV4Error('invalid_listing') from None
+    if _local_name(root.tag) != 'ListBucketResult':
+        raise SigV4Error('invalid_listing')
+    prefixes = []
+    truncated = None
+    token = None
+    for child in root:
+        name = _local_name(child.tag)
+        if name == 'CommonPrefixes':
+            prefixes.extend(
+                item.text for item in child
+                if _local_name(item.tag) == 'Prefix' and item.text)
+        elif name == 'IsTruncated':
+            truncated = (child.text or '').strip().lower()
+        elif name == 'NextContinuationToken':
+            token = child.text or None
+    if truncated not in {'true', 'false'}:
+        raise SigV4Error('invalid_listing')
+    return prefixes, truncated == 'true', token
+
+
+def _unlink_quietly(path):
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def _write_body(response, path, length):
+    """Stream exactly ``length`` body bytes into ``path`` (via a temp file)."""
+    try:
+        fd, temporary = tempfile.mkstemp(prefix='.get-', dir=str(path.parent))
+    except OSError:
+        raise SigV4Error('file_unwritable') from None
+    received = 0
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            while received < length:
+                try:
+                    block = response.read(min(CHUNK_SIZE, length - received))
+                except (OSError, http.client.HTTPException):
+                    raise SigV4Error('network') from None
+                if not block:
+                    raise SigV4Error('incomplete_body')
+                received += len(block)
+                if received > length:
+                    raise SigV4Error('too_large')
+                stream.write(block)
+        os.replace(temporary, path)
+    except OSError:
+        _unlink_quietly(temporary)
+        raise SigV4Error('file_unwritable') from None
+    except BaseException:
+        _unlink_quietly(temporary)
+        raise
+    return received
+
+
 class R2Client:
     """Minimal S3-compatible client for one bucket.
 
@@ -479,6 +573,108 @@ class R2Client:
             return int(length)
         except (TypeError, ValueError):
             raise SigV4Error('invalid_content_length') from None
+
+    def _open_get(self, raw_path, query=None):
+        """Send one signed ``GET``; returns ``(connection, response)``.
+
+        The caller reads the body and closes the connection.  ``query`` is a
+        mapping of raw values: it is signed and sent through the same
+        :func:`canonical_query` encoding (a continuation token may contain
+        ``+``, ``/`` or ``=``).
+        """
+        pairs = list((query or {}).items())
+        target = encode_path(raw_path)
+        encoded_query = canonical_query(pairs)
+        if encoded_query:
+            target = f'{target}?{encoded_query}'
+        headers = {
+            'host': self.endpoint.netloc,
+            'x-amz-content-sha256': EMPTY_SHA256,
+        }
+        signed = sign_headers(
+            self.credentials, 'GET', raw_path, headers, EMPTY_SHA256,
+            query=pairs)
+        connection = self._connection()
+        try:
+            connection.request('GET', target, headers=signed)
+            response = connection.getresponse()
+        except (OSError, http.client.HTTPException):
+            connection.close()
+            raise SigV4Error('network') from None
+        return connection, response
+
+    def get_to_file(self, key, path, *, limit):
+        """Download one object to ``path``; returns its byte size.
+
+        The advertised ``Content-Length`` and the bytes actually received must
+        both be within ``limit``.  The body goes to a temporary file next to
+        ``path`` and is renamed only when it is complete.
+        """
+        path = Path(path)
+        connection, response = self._open_get(object_path(self.bucket, key))
+        try:
+            if response.status == 404:
+                raise SigV4Error('not_found')
+            if response.status != 200:
+                raise SigV4Error(f'http_{response.status}')
+            try:
+                length = int(response.getheader('Content-Length'))
+            except (TypeError, ValueError):
+                raise SigV4Error('invalid_content_length') from None
+            if length < 0:
+                raise SigV4Error('invalid_content_length')
+            if length > limit:
+                raise SigV4Error('too_large')
+            return _write_body(response, path, length)
+        finally:
+            connection.close()
+
+    def _list_page(self, query):
+        connection, response = self._open_get(f'/{self.bucket}', query)
+        try:
+            if response.status != 200:
+                raise SigV4Error(f'http_{response.status}')
+            try:
+                body = response.read(MAX_LIST_BODY + 1)
+            except (OSError, http.client.HTTPException):
+                raise SigV4Error('network') from None
+        finally:
+            connection.close()
+        if len(body) > MAX_LIST_BODY:
+            raise SigV4Error('too_large')
+        return parse_listing(body)
+
+    def list_prefixes(self, prefix, *, delimiter='/', max_keys=LIST_PAGE_KEYS):
+        """``CommonPrefixes`` below ``prefix`` as ``(prefixes, truncated)``.
+
+        ``ListObjectsV2`` pages are followed until the listing ends or
+        ``max_keys`` entries were collected (``MAX_LIST_PAGES`` pages at
+        most); ``truncated`` is True when more entries remain.
+        """
+        found = []
+        token = None
+        seen_tokens = set()
+        for _page in range(MAX_LIST_PAGES):
+            query = {
+                'list-type': '2',
+                'prefix': prefix,
+                'delimiter': delimiter,
+                'max-keys': str(min(LIST_PAGE_KEYS, max_keys - len(found))),
+            }
+            if token is not None:
+                query['continuation-token'] = token
+            prefixes, truncated, token = self._list_page(query)
+            found.extend(prefixes)
+            if len(found) > max_keys:
+                return found[:max_keys], True
+            if not truncated:
+                return found, False
+            if not token or token in seen_tokens:
+                raise SigV4Error('invalid_listing')
+            seen_tokens.add(token)
+            if len(found) >= max_keys:
+                return found, True
+        return found, True
 
     #: S3 API style names (kept as thin aliases for callers that use them).
     put_object = put_file

@@ -1206,7 +1206,10 @@ class RetroArchCoordinatorAdapter:
 
     def stop_agent(self, deadline: float, cancel) -> None:
         self._check_active(deadline, cancel, "stop_agent")
-        self._require_safe_cleanup(deadline, cancel)
+        if self._contained():
+            record = read_record(self.spec.runtime_dir / BOUNDARY_FILE)
+            if record and record.get("status") not in {"reached", "cancelled"}:
+                raise AdapterError("RetroArch committed runtime has no safe boundary")
         target = self._agent_window_target()
         if self.tmux.window_target_exists(target):
             self._check_active(deadline, cancel, "stop_agent")

@@ -203,3 +203,29 @@ def test_retreat_supersede_books_retry_reset_flow_at_critical_hp_and_audit_downg
     assert battle['cards_unclassified'] == ['ゼンマイン', 'ゼンマイン']
     assert audit.file_issue(tmp_path, gh=FakeGh(),
                             scanner=lambda path: True)['status'] == 'no_incident'
+
+def test_reopened_reconcile_row_absence_confirms_the_interrupted_use():
+    # docich#6602: a card selected before the summon-menu interruption was
+    # proven carried by that first list.  If the bounded reopen reads a stable
+    # list without its row, the row absence is the consumption receipt rather
+    # than a missing-card/unknown outcome.
+    mem = _interrupted_memory()
+    cur = mem['battle']
+    cur['card_flow'].update(stage='list', selection_planned=False,
+                            announce_retried=True, summon_reconcile=True)
+
+    last = None
+    for _ in range(5):
+        last = p.card_list_step(cards(['ノリウツール']), mem)
+        if cur['card_flow'] is None:
+            break
+
+    assert last == [p.pad('b'), p.pad('b')]
+    assert cur['card_flow'] is None
+    assert cur['cards_used'] == ['ゼンマイン']
+    assert cur['card_consumption_complete'] is True
+    assert cur.get('cards_missing', []) == []
+    confirmed = next(r for r in reversed(mem['_records'])
+                     if r['decision'] == 'battle_card_effect_confirmed')
+    assert confirmed['card'] == 'ゼンマイン'
+    assert confirmed['observed_metric']['evidence'] == 'card_row_absent_after_reopen'
