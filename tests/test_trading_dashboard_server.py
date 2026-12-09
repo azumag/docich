@@ -138,6 +138,53 @@ def test_dashboard_mode_defaults_to_corner_state_and_query_override(tmp_path):
         httpd.server_close()
 
 
+def test_manual_corner_state_controls_mode_and_falls_back_safely(tmp_path):
+    trading_dir = tmp_path / "trading"
+    trading_dir.mkdir(parents=True)
+    handler = dashboard_server.make_handler(trading_dir, live_sampler=FakeLiveSampler())
+    httpd = dashboard_server._ReusableServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{port}"
+    regular = tmp_path / "paper_corner.json"
+    manual = tmp_path / "paper_corner_manual.json"
+
+    def mode():
+        return json.loads(urllib.request.urlopen(base + "/api/trading/dashboard", timeout=5).read())["mode"]
+
+    try:
+        regular.write_text(json.dumps({
+            "status": "completed", "started_at": 10.0, "display_mode": "paper"
+        }), encoding="utf-8")
+        manual.write_text(json.dumps({
+            "status": "active", "started_at": 100.0, "last_progress_at": 120.0,
+            "display_mode": "live"
+        }), encoding="utf-8")
+        assert mode() == "live"
+
+        manual.write_text(json.dumps({
+            "status": "completed", "started_at": 100.0, "last_progress_at": 130.0,
+            "display_mode": "live"
+        }), encoding="utf-8")
+        assert mode() == "paper"
+
+        manual.write_text("{broken", encoding="utf-8")
+        regular.write_text(json.dumps({
+            "status": "active", "started_at": 100.0, "display_mode": "live"
+        }), encoding="utf-8")
+        assert mode() == "live"
+
+        regular.write_text("{broken", encoding="utf-8")
+        manual.write_text(json.dumps({
+            "status": "active", "started_at": 100.0, "display_mode": "live"
+        }), encoding="utf-8")
+        assert mode() == "live"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
 def test_live_reader_normalizes_public_ticker_and_recent_trades():
     class Exchange:
         def fetch_ticker(self, symbol):

@@ -17,6 +17,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
+from .corner_state import effective_corner_state
 from .dashboard_live import LiveMarketSampler
 from .dashboard_snapshot import build_dashboard_snapshot, build_live_dashboard_snapshot
 from .timeframe_chart import TimeframeChartSampler
@@ -86,11 +87,8 @@ def make_handler(trading_dir: Path, *, live_sampler=None, timeframe_sampler=None
             if path == "/api/trading/dashboard":
                 requested = str((query.get("mode") or [""])[0])
                 if requested not in ("paper", "live"):
-                    try:
-                        corner = json.loads((trading_dir.parent / "paper_corner.json").read_text(encoding="utf-8"))
-                        requested = str(corner.get("display_mode") or "paper")
-                    except (OSError, ValueError):
-                        requested = "paper"
+                    corner = effective_corner_state(trading_dir)
+                    requested = str(corner.get("display_mode") or "paper")
                 mode = requested if requested in ("paper", "live") else "paper"
                 try:
                     if mode == "live":

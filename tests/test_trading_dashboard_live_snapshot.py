@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from docich.trading.corner_interval import _ensure_cursor_table, _upsert_cursor_exclusive
 from docich.trading.dashboard_snapshot import LIVE_DISCLAIMER, LIVE_TITLE, build_live_dashboard_snapshot
+from docich.trading.dashboard_live_snapshot import _corner_state
 from docich.trading.live.ledger import FillRecord, IntentRequest, OrderObservation
 from docich.trading.session_comparison import update_live_session_history
 from test_trading_live_support import Harness, Workspace
@@ -355,3 +356,45 @@ def test_live_dashboard_assets_expose_mode_theme_and_labels():
     assert "暗号通貨コーナー実取引結果" in js
     assert "LIVE / 実取引" in js
     assert "PAPER理論値は表示しません" in js
+
+def test_live_snapshot_uses_active_manual_corner_state(ws):
+    (ws.state / "paper_corner.json").write_text(json.dumps({
+        "status": "completed", "started_at": 10.0, "display_mode": "paper", "narration_seq": 1
+    }), encoding="utf-8")
+    (ws.state / "paper_corner_manual.json").write_text(json.dumps({
+        "status": "active", "started_at": 100.0, "last_progress_at": 120.0,
+        "display_mode": "live", "narration_seq": 42
+    }), encoding="utf-8")
+
+    snap = build_live_dashboard_snapshot(ws.paper, now=1_700_000_000.0)
+
+    assert snap["header"]["snapshot_seq"] == 42
+
+
+def test_corner_state_prefers_newest_active_and_terminal_manual_falls_back_to_paper(ws):
+    regular = ws.state / "paper_corner.json"
+    manual = ws.state / "paper_corner_manual.json"
+    regular.write_text(json.dumps({
+        "status": "active", "started_at": 100.0, "last_progress_at": 200.0,
+        "display_mode": "paper", "narration_seq": 7
+    }), encoding="utf-8")
+    manual.write_text(json.dumps({
+        "status": "active", "started_at": 150.0, "last_progress_at": 150.0,
+        "display_mode": "live", "narration_seq": 9
+    }), encoding="utf-8")
+    assert _corner_state(ws.paper)["narration_seq"] == 7
+
+    manual.write_text(json.dumps({
+        "status": "active", "started_at": 150.0, "last_progress_at": 250.0,
+        "display_mode": "live", "narration_seq": 9
+    }), encoding="utf-8")
+    assert _corner_state(ws.paper)["narration_seq"] == 9
+
+    regular.write_text("{broken", encoding="utf-8")
+    manual.write_text(json.dumps({
+        "status": "completed", "started_at": 150.0, "last_progress_at": 250.0,
+        "display_mode": "live", "narration_seq": 9
+    }), encoding="utf-8")
+    state = _corner_state(ws.paper)
+    assert state["narration_seq"] == 9
+    assert state["display_mode"] == "paper"
