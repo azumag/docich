@@ -2679,6 +2679,26 @@ def test_boss_phase_month_with_a_boss_sortie_is_not_flagged(runtime_dir):
     assert saved['pending'] is None
 
 
+def test_boss_phase_month_with_a_confirmed_boss_launch_receipt_is_not_flagged(runtime_dir):
+    """docich#6504: the roster/marker launch receipt carries its order target."""
+    old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100)
+    boundary(runtime_dir, old, boss_state(9, '1-2', 200), 1200)
+    last = None
+    for index in range(100):
+        at = 1200 + index * STEP
+        last = boss_state(9, '1-2', index, launches=1)
+        audit.observe(runtime_dir, audit.capture(last), last, [], now=at)
+        if index == 40:
+            note(runtime_dir, at, 'sortie_launch_confirmed', chart_step='A:1:M1',
+                 general='G', observed_metric={'target': 'ボス', 'purpose': None})
+        else:
+            note(runtime_dir, at)
+    boundary(runtime_dir, last, boss_state(9, '1-3', 400), 1380)
+    saved = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())
+    assert saved['last_close']['kind'] == 'ok'
+    assert saved['pending'] is None
+
+
 def boss_wave_world(roster):
     return {'garrison': roster,
             'sorties': {'A:old:M1': {'status': 'en_route', 'tick': 0,

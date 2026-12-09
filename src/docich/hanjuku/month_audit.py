@@ -4463,7 +4463,7 @@ def _boss_departures(rows, chapter):
             continue
         metric = row.get('observed_metric')
         metric = metric if isinstance(metric, dict) else {}
-        target = row.get('target') or metric.get('target')
+        target = row.get('target') or metric.get('target') or metric.get('planned_target')
         purpose = row.get('purpose') or metric.get('purpose')
         if purpose != 'boss' and target not in bosses:
             continue

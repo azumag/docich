@@ -3572,7 +3572,11 @@ def _probe_launch_markers(mem, markers):
             probes.pop(step, None)
             _record(mem, 'sortie_launch_confirmed', chart_step=step,
                     general=probe.get('general'),
-                    observed_metric={'markers': [list(b) for b in markers],
+                    observed_metric={'general': probe.get('general'),
+                                     'source': probe.get('source'),
+                                     'target': probe.get('target'),
+                                     'purpose': sortie.get('purpose'),
+                                     'markers': [list(b) for b in markers],
                                      'new_markers': [list(b) for b in fresh]},
                     reason='出撃コミット後の全体マップに基準に無い部隊▲を確認')
             continue
@@ -3684,6 +3688,7 @@ def confirm_sortie_launch_from_field(mem, *, general, step=None, evidence=None, 
             observed_metric={'evidence': evidence, 'enemy': enemy,
                              'general': general, 'source': sortie.get('source'),
                              'target': sortie.get('target'),
+                             'purpose': sortie.get('purpose'),
                              'planned_target': sortie.get('planned_target'),
                              'probe_blind': bool(probe.get('blind')),
                              'probe_kept': bool(probe.get('kept')),
@@ -3740,7 +3745,11 @@ def settle_launch_probes_from_roster(mem, castle, generals, *, complete=True):
             if isinstance(row, dict) and row.get('step') == step:
                 (mem.get('equivalent_launch_miss') or {}).pop(key, None)
         _record(mem, 'sortie_launch_confirmed', chart_step=step, general=general,
-                observed_metric={'castle': castle, 'general': general, 'roster': roster[:12],
+                observed_metric={'castle': castle, 'general': general,
+                                 'source': probe.get('source'),
+                                 'target': probe.get('target'),
+                                 'purpose': (sortie or {}).get('purpose') if isinstance(sortie, dict) else None,
+                                 'roster': roster[:12],
                                  'complete': bool(complete)},
                 reason=('出撃元の将軍一覧に出撃した将軍がいないため出撃成立を確認' if complete
                         else '出撃元の将軍一覧の1ページに出撃した将軍がいないため出撃成立とみなす'))
