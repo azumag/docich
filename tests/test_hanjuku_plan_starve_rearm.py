@@ -11,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
+from docich import hanjuku_chart as chart
 from docich.hanjuku import orchestrator as O
 from docich.hanjuku.strategy import replan
 
@@ -58,3 +59,30 @@ def test_a_settled_record_does_not_block_the_rearm(armed):
     mem = memory(world={'sorties': {'S1': {'status': 'overdue'}}})
     assert O.plan_starved_rearm(mem, 'battle', 'battle') is True
     assert armed
+
+
+def test_boss_only_without_candidates_rearms_immediately_off_map(armed, monkeypatch):
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    normal = [c for c in chart.castles(10) if not chart.is_boss_castle(c)]
+    captured = [c for c in normal if c != chart.home_castle(10)]
+    mem = memory(chapter=10, tick=716, chart_plan_tick=None,
+                 captured=captured, lost=[],
+                 world={'sorties': {}, 'garrison': {'コッカーニュ': ['シュガー', 'ジキタリス']}},
+                 plan={'chart_plan': {'orders': []}, 'orders': {}})
+    assert O.plan_starved_rearm(mem, 'event', 'month_menu') is True
+    assert armed == [mem]
+
+
+def test_covered_boss_order_keeps_the_generic_rearm_window(armed, monkeypatch):
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    normal = [c for c in chart.castles(10) if not chart.is_boss_castle(c)]
+    captured = [c for c in normal if c != chart.home_castle(10)]
+    step = 'A:p:Mboss'
+    order = {'step': step, 'general': 'シュガー', 'source': 'ファルゲ', 'target': 'ボス',
+             'cards': [], 'after': None, 'purpose': 'attack'}
+    mem = memory(chapter=10, tick=716, chart_plan_tick=700,
+                 captured=captured, lost=[],
+                 world={'sorties': {}, 'garrison': {'ファルゲ': ['どうし', 'シュガー']}},
+                 plan={'chart_plan': {'orders': [order]}, 'orders': {step: 'pending'}})
+    assert O.plan_starved_rearm(mem, 'event', 'month_menu') is False
+    assert not armed
