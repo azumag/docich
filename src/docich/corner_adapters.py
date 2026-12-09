@@ -1109,7 +1109,11 @@ class LawSimCornerAdapter:
     """
 
     def __init__(self, g, corner):
-        from .lawsim_corner import DEFAULT_DURATION_MINUTES, LawSimCornerManager
+        from .lawsim_corner import (
+            DEFAULT_DURATION_MINUTES,
+            LawSimCornerManager,
+            default_status_overlay_control,
+        )
         from .lawsim_view import VIEW_NAME
 
         if corner.game != VIEW_NAME or corner.live_eligible is not False:
@@ -1124,6 +1128,7 @@ class LawSimCornerAdapter:
                               if corner.duration_minutes is not None
                               else DEFAULT_DURATION_MINUTES),
             audio_enabled=self.audio_enabled,
+            status_overlay_control=default_status_overlay_control(g),
         )
         self.state_path = self.manager.state_path
 

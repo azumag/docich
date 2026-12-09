@@ -44,6 +44,7 @@ from docich.lawsim_corner import (  # noqa: E402
     MAX_DURATION_MINUTES,
     LawSimCornerError,
     LawSimCornerManager,
+    _noop_status_overlay_control,
 )
 from docich.lawsim_sessions import (  # noqa: E402
     SESSION_BANK,
@@ -474,6 +475,42 @@ def test_program_adapter_writes_a_payload_the_view_can_reload(tmp_path):
     assert payload["finalStatus"] == "plan_achieved"
 
 
+def _arg(command, flag):
+    return command[command.index(flag) + 1]
+
+
+def test_program_view_owns_the_full_broadcast_frame(tmp_path, monkeypatch):
+    from docich.adapters import program
+
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    adapter = _program_adapter(tmp_path, generation=1)
+    adapter.g.display.viewport_width = 960
+    adapter.g.display.viewport_height = 540
+
+    viewer = adapter._viewer_command()
+
+    assert (_arg(viewer, "--x"), _arg(viewer, "--y")) == ("0", "0")
+    assert (_arg(viewer, "--width"), _arg(viewer, "--height")) == ("1280", "720")
+    assert "--window-size=1280,720" in viewer
+
+
+def test_program_view_falls_back_to_the_game_viewport_without_a_display_size(tmp_path, monkeypatch):
+    from docich.adapters import program
+
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    adapter = _program_adapter(tmp_path, generation=1)
+    adapter.g.display.width = 0
+    adapter.g.display.height = 0
+    adapter.g.display.viewport_width = 960
+    adapter.g.display.viewport_height = 540
+
+    viewer = adapter._viewer_command()
+
+    assert (_arg(viewer, "--x"), _arg(viewer, "--y")) == ("0", "90")
+    assert (_arg(viewer, "--width"), _arg(viewer, "--height")) == ("960", "540")
+    assert "--window-size=960,540" in viewer
+
+
 def test_program_adapter_rejects_a_generation_outside_the_engine(tmp_path, monkeypatch):
     adapter = _program_adapter(tmp_path, generation=1)
     monkeypatch.setattr(
@@ -626,6 +663,135 @@ def test_lawsim_narration_frame_timing_contract(tmp_path, monkeypatch):
     assert state["narration"]["enqueued"] == 2
 
 
+def test_lawsim_corner_hides_and_restores_status_overlays(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATUS_OVERLAY_SOURCE", "statsOverlay")
+    monkeypatch.setenv("SHOW_STATUS_OVERLAY_SOURCE", "opsOverlay")
+    g, now, _factory, _store, switch = _setup(tmp_path)
+    calls = []
+
+    def control(action, source):
+        calls.append((action, source))
+        return True
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _lawsim_adapter(g, _corner(duration=1), switch, now, sleep)
+    adapter.manager.status_overlay_control = control
+
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    assert calls == [
+        ("hide", "statsOverlay"), ("hide", "opsOverlay"),
+        ("show", "statsOverlay"), ("show", "opsOverlay"),
+    ]
+    state = json.loads(adapter.state_path.read_text())
+    assert "status_overlay_hidden_sources" not in state
+
+
+def test_lawsim_status_overlay_hide_and_restore_are_per_source(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATUS_OVERLAY_SOURCE", "statsOverlay")
+    monkeypatch.setenv("SHOW_STATUS_OVERLAY_SOURCE", "opsOverlay")
+    from types import SimpleNamespace
+
+    g = SimpleNamespace(state_dir=tmp_path / "run")
+    failures = {("hide", "opsOverlay"), ("show", "statsOverlay")}
+
+    def control(action, source):
+        return (action, source) not in failures
+
+    manager = LawSimCornerManager(g, status_overlay_control=control)
+    state = {}
+    manager._hide_status_overlays(state)
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay"]
+
+    state["status_overlay_hidden_sources"] = ["statsOverlay", "opsOverlay"]
+    manager._release_status_overlays(state)
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay"]
+    failures.remove(("show", "statsOverlay"))
+    manager._release_status_overlays(state)
+    assert "status_overlay_hidden_sources" not in state
+
+
+def test_lawsim_corner_carries_the_pending_restore_across_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATUS_OVERLAY_SOURCE", "statsOverlay")
+    monkeypatch.setenv("SHOW_STATUS_OVERLAY_SOURCE", "opsOverlay")
+    g, now, _factory, _store, switch = _setup(tmp_path)
+    calls = []
+    failures = {("show", "statsOverlay"), ("show", "opsOverlay")}
+
+    def control(action, source):
+        calls.append((action, source))
+        return (action, source) not in failures
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _lawsim_adapter(g, _corner(duration=1), switch, now, sleep)
+    adapter.manager.status_overlay_control = control
+    first = str(uuid.uuid4())
+    assert adapter.manager.run_rotation(first) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay", "opsOverlay"]
+
+    second = str(uuid.uuid4())
+    assert adapter.manager.run_rotation(second) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert state["rotation_request_id"] == second
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay", "opsOverlay"]
+    hides = [call for call in calls if call[0] == "hide"]
+    assert hides == [("hide", "statsOverlay"), ("hide", "opsOverlay")]
+    shows = [call for call in calls if call[0] == "show"]
+    assert len(shows) == 4
+
+    failures.clear()
+    assert adapter.manager.run_rotation(second) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert "status_overlay_hidden_sources" not in state
+    shows = [call for call in calls if call[0] == "show"]
+    assert len(shows) == 6
+
+
+def test_lawsim_corner_carries_only_the_owed_rail_and_hides_the_other(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATUS_OVERLAY_SOURCE", "statsOverlay")
+    monkeypatch.setenv("SHOW_STATUS_OVERLAY_SOURCE", "opsOverlay")
+    g, now, _factory, _store, switch = _setup(tmp_path)
+    calls = []
+    failures = {("hide", "opsOverlay"), ("show", "statsOverlay")}
+
+    def control(action, source):
+        calls.append((action, source))
+        return (action, source) not in failures
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _lawsim_adapter(g, _corner(duration=1), switch, now, sleep)
+    adapter.manager.status_overlay_control = control
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay"]
+
+    failures.remove(("hide", "opsOverlay"))
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+    hides = [call for call in calls if call[0] == "hide"]
+    assert hides == [("hide", "statsOverlay"), ("hide", "opsOverlay"), ("hide", "opsOverlay")]
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay"]
+
+    failures.clear()
+    request_id = state["rotation_request_id"]
+    assert adapter.manager.run_rotation(request_id) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert "status_overlay_hidden_sources" not in state
+
+
+def test_lawsim_adapter_wires_the_real_status_rail_control(tmp_path):
+    g, _now, _factory, _store, _switch = _setup(tmp_path)
+    adapter = LawSimCornerAdapter(g, _corner(duration=1))
+    assert adapter.manager.status_overlay_control is not _noop_status_overlay_control
+
+
 def test_lawsim_corner_audio_enabled_stored(tmp_path):
     (tmp_path / "docich.toml").write_text("", encoding="utf-8")
     from types import SimpleNamespace
@@ -706,6 +872,7 @@ def test_narration_uses_japanese_story_line():
                 {"index": 0, "kind": "start", "text": "open"},
                 {"index": 1, "kind": "turn", "text": "x"},
             ],
+            "initialMetrics": {"production": 40, "planProgress": 0},
             "turns": [{
                 "turn": 1,
                 "lawName": "L",
@@ -713,12 +880,38 @@ def test_narration_uses_japanese_story_line():
                 "deltas": {"production": 5},
                 "planGain": 4,
                 "events": [],
-                "metricsAfter": {"production": 45},
+                "metricsAfter": {"production": 45, "planProgress": 4},
             }],
         },
         frame_index=1,
     )
     assert "L" in text
+    assert "テスト法律の内容" in text
     assert "生産" in text
+    assert "計画は" in text and "パーセント" in text
     assert "production" not in text
+
+
+def test_opening_narration_explains_the_corner_and_rules():
+    from docich.lawsim_story import MAX_LINE, frame_story
+
+    text = frame_story(
+        {
+            "title": "第1期最高会議 — 第一次五カ年計画",
+            "republic": "シンセティカ社会主義共和国（架空）",
+            "rules": {
+                "goal": "計画ゲージが100に到達 → 五カ年計画達成",
+                "collapse": "支持・党規律・外貨のいずれかが0、または闇市場が100 → 政権崩壊",
+            },
+            "frames": [{"index": 0, "kind": "start"}],
+            "turns": [{"turn": n} for n in range(1, 12)],
+        },
+        0,
+    )
+
+    assert len(text) <= MAX_LINE
+    assert "合成シミュレーション" in text
+    assert "法案が国家指標と都市へどう効くか" in text
+    assert "計画100" in text
+    assert "崩壊" in text
 

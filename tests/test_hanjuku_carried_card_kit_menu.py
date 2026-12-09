@@ -100,40 +100,6 @@ def test_confirmed_kit_retired_refusal_still_opens_in_losing_normal_general_batt
     assert not decisions(mem, 'battle_card_menu_skipped_confirmed_kit')
 
 
-def test_exhaustion_latch_retires_when_hp_drops():
-    """docich#6202: 高HPで確定した cards_exhausted は、危険HPで拒否が撤回されるなら解除する。
-
-    再現: 開幕時の拒否は妥当でも、白兵でHPが落ちた後もラッチが残ると
-    きりふだ行が二度と開かず、札を持ったまま敗北する (23:29Z ブレッツェル)。
-    """
-    mem, step = bound_execution(['イッテツーン'], general='ピスタチオ')
-    cur = survival_battle(mem, step, ally='ピスタチオ', enemy='ブカティーニ',
-                          ally_hp=22, enemy_hp=40)
-    cur['start_ally_hp'] = 66   # 22*3=66 <= 66 で危険域の比率に入れる
-    cur['card_context_unclassified'] = True   # 実戦と同じ拒否 role を作る
-    # 高HP相当で確定した使い切りラッチを再現する (実際のskipが残す形)。
-    cur['survival']['cards_exhausted'] = True
-    cur['survival']['cards_exhausted_kit'] = ['イッテツーン']
-    p.battle_menu_step(menu(selected=1), mem)
-    assert decisions(mem, 'battle_card_exhaustion_retired')
-    assert cur['survival']['cards_exhausted'] is False
-    assert 'cards_exhausted_kit' not in cur['survival']
-
-
-def test_exhaustion_latch_holds_while_refusal_stands():
-    """HPに余裕があり拒否が生きている間は、使い切りラッチを維持する。"""
-    mem, step = bound_execution(['イッテツーン'], general='ピスタチオ')
-    cur = survival_battle(mem, step, ally='ピスタチオ', enemy='ブカティーニ',
-                          ally_hp=40, enemy_hp=10)
-    cur['start_ally_hp'] = 66   # 40*3=120 > 66 で撤回条件に入らない
-    cur['card_context_unclassified'] = True
-    cur['survival']['cards_exhausted'] = True
-    cur['survival']['cards_exhausted_kit'] = ['イッテツーン']
-    p.battle_menu_step(menu(selected=1), mem)
-    assert not decisions(mem, 'battle_card_exhaustion_retired')
-    assert cur['survival']['cards_exhausted'] is True
-
-
 def test_menu_hidden_panel_does_not_skip_confirmed_kit_in_losing_normal_battle():
     """docich#6421: メニューでHPパネルが隠れても、測定済みの敗色なら確定携行札を開く。
 
@@ -158,8 +124,8 @@ def test_menu_hidden_panel_does_not_skip_confirmed_kit_in_losing_normal_battle()
     assert cur['cards_selected'] == ['クースカン']
 
 
-def test_changed_combatants_keep_the_unread_panel_refusal_closed():
-    """戦闘者が入れ替わった未読では、古いHPを切り札使用の根拠にしない安全弁を残す。"""
+def test_changed_combatants_unclassified_refusal_is_retired_without_positive_evidence():
+    """戦闘者が入れ替わった未読でも damage未分類だけでは閉じない。古いHPは致死根拠にしない。"""
     mem, step = bound_execution(['クースカン'], general='ミルフィーユ')
     cur = survival_battle(mem, step, ally='ミルフィーユ', enemy='ピスタチオ',
                           ally_hp=39, enemy_hp=49)
@@ -168,5 +134,9 @@ def test_changed_combatants_keep_the_unread_panel_refusal_closed():
     cur['card_context_unclassified'] = True
     cur['card_combatants_changed'] = True
     p.battle_menu_step(menu(selected=1), mem)
-    assert cur.get('card_flow') is None
-    assert decisions(mem, 'battle_card_menu_skipped_confirmed_kit')
+    assert (cur.get('card_flow') or {}).get('stage') == 'list'
+    assert not decisions(mem, 'battle_card_menu_skipped_confirmed_kit')
+    assert p.card_list_step(menu(('クースカン',), selected=0, kind='text'), mem) == [p.pad('a')]
+    assert cur['cards_selected'] == ['クースカン']
+    assert cur['card_assessment']['target_kind'] == 'unknown'
+    assert cur['card_assessment']['lethal'] is None
