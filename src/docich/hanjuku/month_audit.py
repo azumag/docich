@@ -4586,6 +4586,9 @@ def _no_measured_sortie_source(context):
         road = chart.corridor(chapter) or ()
         if road:
             owned = set(world.get('captured') or ()) - set(world.get('lost') or ())
+            home = chart.home_castle(chapter)
+            if home:
+                owned.add(home)
             if chart.corridor_next(chapter, owned) is None:
                 source_scope = {road[-1]}
     sorties = world.get('sorties') if isinstance(world.get('sorties'), dict) else {}
