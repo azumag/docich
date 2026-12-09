@@ -59,6 +59,24 @@ def test_controlled_startup_answers_creation_and_stops_at_gameplay():
     assert [action.text for action in sent] == ["y"]
 
 
+def test_tutorial_overlay_is_answered_before_the_movement_probe():
+    module = _module()
+    tutorial = "Do you want a tutorial? [yn]\n" + gameplay_frame()
+    frames = iter([tutorial, gameplay_frame()])
+    sent = []
+
+    result = module.drive_startup(
+        lambda: next(frames, gameplay_frame()),
+        sent.append,
+        timeout_s=5.0,
+        clock=iter([0.0, 0.0, 0.5, 1.0, 1.5]).__next__,
+        sleep=lambda _seconds: None,
+    )
+
+    assert result is True
+    assert [action.text for action in sent] == ["n"]
+
+
 def test_controlled_startup_timeout_carries_no_raw_screen_text():
     module = _module()
     secretish = "unknown prompt PRIVATE_SENTINEL"

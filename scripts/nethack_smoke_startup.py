@@ -53,9 +53,9 @@ def drive_startup(
     deadline = clock() + timeout_s
     while True:
         obs = normalize_tty(observe_text(), cols=80, rows=24)
-        if gameplay_ready(obs):
-            return True
         actions = startup.consider(obs)
+        if actions is None and startup.state == "gameplay" and gameplay_ready(obs):
+            return True
         if actions:
             for action in actions:
                 send_action(action)
