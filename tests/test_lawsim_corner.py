@@ -713,6 +713,79 @@ def test_lawsim_status_overlay_hide_and_restore_are_per_source(tmp_path, monkeyp
     assert "status_overlay_hidden_sources" not in state
 
 
+def test_lawsim_corner_carries_the_pending_restore_across_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATUS_OVERLAY_SOURCE", "statsOverlay")
+    monkeypatch.setenv("SHOW_STATUS_OVERLAY_SOURCE", "opsOverlay")
+    g, now, _factory, _store, switch = _setup(tmp_path)
+    calls = []
+    failures = {("show", "statsOverlay"), ("show", "opsOverlay")}
+
+    def control(action, source):
+        calls.append((action, source))
+        return (action, source) not in failures
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _lawsim_adapter(g, _corner(duration=1), switch, now, sleep)
+    adapter.manager.status_overlay_control = control
+    first = str(uuid.uuid4())
+    assert adapter.manager.run_rotation(first) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay", "opsOverlay"]
+
+    second = str(uuid.uuid4())
+    assert adapter.manager.run_rotation(second) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert state["rotation_request_id"] == second
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay", "opsOverlay"]
+    hides = [call for call in calls if call[0] == "hide"]
+    assert hides == [("hide", "statsOverlay"), ("hide", "opsOverlay")]
+    shows = [call for call in calls if call[0] == "show"]
+    assert len(shows) == 4
+
+    failures.clear()
+    assert adapter.manager.run_rotation(second) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert "status_overlay_hidden_sources" not in state
+    shows = [call for call in calls if call[0] == "show"]
+    assert len(shows) == 6
+
+
+def test_lawsim_corner_carries_only_the_owed_rail_and_hides_the_other(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATUS_OVERLAY_SOURCE", "statsOverlay")
+    monkeypatch.setenv("SHOW_STATUS_OVERLAY_SOURCE", "opsOverlay")
+    g, now, _factory, _store, switch = _setup(tmp_path)
+    calls = []
+    failures = {("hide", "opsOverlay"), ("show", "statsOverlay")}
+
+    def control(action, source):
+        calls.append((action, source))
+        return (action, source) not in failures
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _lawsim_adapter(g, _corner(duration=1), switch, now, sleep)
+    adapter.manager.status_overlay_control = control
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay"]
+
+    failures.remove(("hide", "opsOverlay"))
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+    hides = [call for call in calls if call[0] == "hide"]
+    assert hides == [("hide", "statsOverlay"), ("hide", "opsOverlay"), ("hide", "opsOverlay")]
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay"]
+
+    failures.clear()
+    request_id = state["rotation_request_id"]
+    assert adapter.manager.run_rotation(request_id) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert "status_overlay_hidden_sources" not in state
+
+
 def test_lawsim_adapter_wires_the_real_status_rail_control(tmp_path):
     g, _now, _factory, _store, _switch = _setup(tmp_path)
     adapter = LawSimCornerAdapter(g, _corner(duration=1))

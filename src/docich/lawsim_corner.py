@@ -419,7 +419,6 @@ class LawSimCornerManager:
             ends_at=started + self.duration_minutes * 60,
         )
         self._save(state)
-        self._hide_status_overlays(state)
         self._announce_once(state)
         return "queued" if canonical.get("phase") == "draining" else None
 
@@ -724,10 +723,16 @@ class LawSimCornerManager:
         else:
             if state.get("status") not in {"idle", "completed", "interrupted"}:
                 raise LawSimCornerError("another lawsim execution owns the state")
-            self._release_status_overlays(state)
+            # A restore the previous run still owes survives state replacement:
+            # the next run keeps the obligation and retries it on its exit
+            # paths even if OBS was down when the old run ended. This mirrors
+            # the reviewed mystery-corner contract.
+            pending = state.get("status_overlay_hidden_sources")
             state = self._new_state(request_id)
             if state is None:
                 return "queued"
+            if isinstance(pending, list) and pending:
+                state["status_overlay_hidden_sources"] = list(pending)
             if self._stop_requested():
                 return self._mark_interrupted(state, "operator-stopped-before-start")
             self._save(state)
