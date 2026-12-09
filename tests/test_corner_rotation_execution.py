@@ -546,3 +546,25 @@ def test_text_game_observations_are_limited_to_owned_subgames(tmp_path, monkeypa
 
     assert len(states) == 1
     assert states[0]["game"] == "nsnake"
+
+
+
+def test_production_individual_manual_runner_rejects_paused_text_subgame(tmp_path, monkeypatch):
+    from docich import corner_rotation
+    from docich.config import load_global
+    from docich.corner_rotation import RotationError
+    from docich.retro_corner import RetroCornerManager
+    from docich.retro_corner_manual import ManualRetroCornerManager
+
+    root = Path(__file__).resolve().parents[1]
+    g = replace(load_global(root, root / "config/docich.soren-live.toml"), state_dir=tmp_path)
+    monkeypatch.setattr(RetroCornerManager, "_executable_exists", staticmethod(lambda _name: True))
+    paused = tmp_path / "corners" / "nsnake.paused"
+    paused.parent.mkdir(parents=True)
+    paused.write_text("")
+
+    manager = ManualRetroCornerManager(g, game="nsnake")
+    with pytest.raises(RotationError, match="no eligible manual corner"):
+        corner_rotation.run_manual(g, manager, ["nsnake"])
+    assert not (tmp_path / "corner_rotation.json").exists() or 'nsnake' not in json.loads(
+        (tmp_path / "corner_rotation.json").read_text()).get("manual_pending", {}).values()
