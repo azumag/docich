@@ -1,0 +1,91 @@
+"""Regression contracts for the controlled NetHack startup in smoke_cli.
+
+Runs 48324991785 / 48329763226 / 48340677339 showed the presenter smoke
+racing the live agent through character creation: the switch could land in a
+multi-page pre-game prompt and wait the full round-boundary deadline.  The
+smoke must drive that bounded startup itself after disabling the concurrent
+agent, then send its movement probe only after a complete gameplay frame.
+"""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE_PATH = ROOT / "scripts" / "nethack_smoke_startup.py"
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location("nethack_smoke_startup_test", MODULE_PATH)
+    module = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(module)
+    return module
+
+
+def gameplay_frame() -> str:
+    grid = [list(" " * 80) for _ in range(18)]
+    grid[14][40] = "@"
+    return "\n".join([
+        "",
+        *("".join(row) for row in grid),
+        "Dlvl:1 HP:16(16) Pw:2(2) AC:6 Xp:1",
+        "T:12",
+    ])
+
+
+def test_controlled_startup_answers_creation_and_stops_at_gameplay():
+    module = _module()
+    frames = iter([
+        "Shall I pick a character for you? [ynq] (y)",
+        gameplay_frame(),
+    ])
+    sent = []
+
+    def observe():
+        return next(frames, gameplay_frame())
+
+    result = module.drive_startup(
+        observe,
+        sent.append,
+        timeout_s=5.0,
+        clock=iter([0.0, 0.0, 0.5, 1.0, 1.5, 2.0]).__next__,
+        sleep=lambda _seconds: None,
+    )
+
+    assert result is True
+    assert [action.text for action in sent] == ["y"]
+
+
+def test_controlled_startup_timeout_carries_no_raw_screen_text():
+    module = _module()
+    secretish = "unknown prompt PRIVATE_SENTINEL"
+    clock_values = iter([0.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0])
+
+    with pytest.raises(module.StartupTimeoutError) as caught:
+        module.drive_startup(
+            lambda: secretish,
+            lambda _action: None,
+            timeout_s=2.0,
+            clock=clock_values.__next__,
+            sleep=lambda _seconds: None,
+        )
+
+    message = str(caught.value)
+    assert "PRIVATE_SENTINEL" not in message
+    assert "state=" in message
+
+
+def test_smoke_disables_the_concurrent_agent_and_invokes_the_controlled_driver():
+    smoke = (ROOT / "scripts" / "smoke_cli.sh").read_text(encoding="utf-8")
+    assert 'section == "[agent]"' in smoke
+    assert 'enabled = false' in smoke
+    assert "nethack_smoke_startup.py" in smoke
+    assert "sleep 4" not in smoke
+
+
+def test_presenter_workflow_tracks_the_startup_driver():
+    workflow = (ROOT / ".github" / "workflows" / "presenter-paths-smoke.yml").read_text(encoding="utf-8")
+    assert workflow.count("scripts/nethack_smoke_startup.py") == 2

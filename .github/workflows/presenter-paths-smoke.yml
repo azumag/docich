@@ -36,6 +36,7 @@ on:
     paths:
       - '.github/workflows/presenter-paths-smoke.yml'
       - 'scripts/smoke_cli.sh'
+      - 'scripts/nethack_smoke_startup.py'
       - 'scripts/smoke_brain.sh'
       - 'bin/docich'
       - 'brains/**'
@@ -63,6 +64,7 @@ on:
     paths:
       - '.github/workflows/presenter-paths-smoke.yml'
       - 'scripts/smoke_cli.sh'
+      - 'scripts/nethack_smoke_startup.py'
       - 'scripts/smoke_brain.sh'
       - 'bin/docich'
       - 'brains/**'
