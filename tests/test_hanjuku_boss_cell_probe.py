@@ -171,20 +171,23 @@ def test_the_corridor_boss_first_leg_steps_to_the_ide_north_house():
     assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == waypoint
 
 
-def test_the_whitehouse_first_leg_steps_to_the_south_gate():
-    # #4922: chapter 10's White House (boss だいとうりょう) is ringed by an
-    # impassable blue-white wall; the only entrance is the south gate's red
-    # carpet. A castle-origin boss hop aims at the gate, never at the roof
-    # cell or a probe-jittered candidate around it — those would camp against
-    # the wall forever. The RECALL jump routes the last leg itself, so it
-    # takes the real boss cell.
+def test_the_whitehouse_boss_orders_aim_directly_at_the_boss_cell():
+    # Owner 2026-12-09: chapter 10's White House has no south-gate two-hop.
+    # Direct entry works from the three legal source castles, so the castle
+    # order keeps the ordinary probe rotation (center first) and the RECALL /
+    # PURSUIT redirects use the same direct boss aim.
     mem = {'chapter': 10}
-    waypoint = chart.CH10_BOSS_WAYPOINT
-    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == waypoint
+    boss = tuple(chart.castles(10)['ボス'])
+    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == boss
     mem['boss_step_probe'] = {'A:x:M1': 1}
-    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == waypoint
-    assert N.boss_probe_cell(mem, 'ボス', 'RECALL') == chart.castles(10)['ボス']
-    assert N.boss_probe_cell(mem, 'ボス', 'PURSUIT') == chart.castles(10)['ボス']
+    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == (boss[0] + 16, boss[1])
+    assert N.boss_probe_cell(mem, 'ボス', 'RECALL') == boss
+    assert N.boss_probe_cell(mem, 'ボス', 'PURSUIT') == boss
+    assert chart.CH10_BOSS_WAYPOINT not in {
+        N.boss_probe_cell(mem, 'ボス', 'A:x:M1'),
+        N.boss_probe_cell(mem, 'ボス', 'RECALL'),
+        N.boss_probe_cell(mem, 'ボス', 'PURSUIT'),
+    }
 
 
 def test_pursuit_pseudo_step_aims_the_boss_like_a_camp_redirect():
