@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v21";
+export const BRAIN_VERSION = "tsuitate-brain-v22";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -7,6 +7,10 @@ const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
 // holds an opponent piece. `age` counts our turns since that observation.
 const KNOWN_ENEMY_LIMIT = 40;
 const RECAPTURE_AGE_LIMIT = 2;
+// A king move onto the freshest capture-evidence square can remove the checker
+// itself. Age 0/1 is the fresh tier visible at the start of our turn; older
+// squares have survived too many opponent-move opportunities for this ordering.
+const KING_EVIDENCE_AGE_LIMIT = 1;
 // A long move crosses squares we cannot see, so it can be blocked and foul.
 // This only lowers the ordering score; it never claims a move is legal or not.
 const PATH_RISK_WEIGHT = 0.25;
@@ -673,9 +677,11 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   // 王手中は玉の脱出候補を露出度の低い順に試す。特徴量スコアは前進を
   // 好むため、そのままでは隠れた駒の多い方向へ玉を運び反則になる。
   if (prioritizeEscapes && checkedKing) {
+    const kingEvidenceAge = new Map(observation.knownEnemies.map((item) => [item.square, item.age]));
     scored.filter((candidate) => candidate.role === "K")
-      .map((candidate) => ({ candidate, exposure: escapeExposure(observation, checkedKing.square, candidate.usi.slice(2, 4)) }))
-      .sort((a, b) => a.exposure - b.exposure || b.candidate.score - a.candidate.score)
+      .map((candidate) => ({ candidate, exposure: escapeExposure(observation, checkedKing.square, candidate.usi.slice(2, 4)),
+        evidenceCapture: (kingEvidenceAge.get(candidate.usi.slice(2, 4)) ?? Infinity) <= KING_EVIDENCE_AGE_LIMIT ? 1 : 0 }))
+      .sort((a, b) => b.evidenceCapture - a.evidenceCapture || a.exposure - b.exposure || b.candidate.score - a.candidate.score)
       .forEach((entry, index) => { entry.candidate.priority = -index; });
   }
   // When the visible escapes are exhausted we are guessing at the hidden
