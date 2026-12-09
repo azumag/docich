@@ -191,3 +191,57 @@ def test_egg_battle_pending_cap_promotes_a_static_partial_box(monkeypatch):
     mem = json.loads(json.dumps(mem))
     assert battle_menus.egg_battle_menu_pending_step(screen, mem) == ['settled']
     assert calls == [('egg_battle_menu', False), ('egg_battle_menu', False)]
+
+
+def confused_command_screen(attack_x=176, confused=True):
+    message = line(32, 16, 'めをまわしてる！') if confused else line(32, 16, '')
+    attack = line(192, attack_x, 'こうげき')
+    grey_retreat = line(208, 176, 'たいきゃく')
+    rows = [EggRow('ゼウス', 74, 'ally', 32), EggRow('クイーン', 70, 'enemy', 48)]
+    screen = Screen(
+        lines=[message, attack, grey_retreat], hand=None,
+        text=(('めをまわしてる！' if confused else '') + 'こうげきたいきゃく'),
+        menu_rows=[attack], menu_cursor=192, egg_rows=rows)
+    screen.kind = classify_text(screen)
+    return screen
+
+
+def test_confused_summon_command_is_a_settled_egg_battle_menu():
+    screen = confused_command_screen()
+    assert screen.kind == 'egg_battle_menu'
+    assert _partial_egg_battle_menu(None, screen) is False
+    mem = {}
+    assert battle_menus.egg_battle_step(screen, mem) == [battle_menus.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'egg_battle_confused_attack'
+
+
+def test_confused_command_requires_the_right_column_self_command():
+    left = confused_command_screen(attack_x=40)
+    assert left.kind != 'egg_battle_menu'
+    assert _partial_egg_battle_menu(None, left) is False
+    mem = {'egg_battle': True}
+    assert battle_menus.egg_battle_step(left, mem) == []
+    assert mem['_records'][-1]['decision'] == 'egg_battle_confused_enemy_wait'
+
+
+def test_unconfused_late_attack_fragment_stays_a_sliding_menu():
+    screen = confused_command_screen(confused=False)
+    assert _partial_egg_battle_menu(None, screen) is True
+    screen.egg_battle_menu_drawing = True
+    screen.kind = classify_text(screen)
+    assert screen.kind == 'egg_battle_menu_pending'
+
+
+def test_orchestrator_routes_the_confused_menu_to_attack(monkeypatch):
+    from docich.hanjuku import orchestrator
+    from docich.hanjuku.os_layer import screen as screen_mod
+    screen = confused_command_screen()
+    monkeypatch.setattr(screen_mod, 'parse', lambda frame, phase=None: screen)
+    monkeypatch.setattr(orchestrator, 'classify', lambda frame: 'battle')
+
+    class DummyFrame:
+        def digest(self):
+            return 'confused-command-frame'
+
+    out, _ = orchestrator.decide(DummyFrame(), {'policy': {}})
+    assert out == [battle_menus.pad('a')]

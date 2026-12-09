@@ -8743,6 +8743,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1848-post-month-roster-reopen",
             "hanjuku-chart-v1849-egg-pending-settled",
             "hanjuku-chart-v1849-speedrun-egg-pending-settled",
+            "hanjuku-chart-v1850-confused-egg-menu",
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
             "hanjuku-chart-v1830-escape-preempted-terminal",

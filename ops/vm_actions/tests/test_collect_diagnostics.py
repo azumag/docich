@@ -1823,6 +1823,8 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1846-speedrun-chapter-card-price-ceiling",
             "hanjuku-chart-v1847-ch10-direct-boss-gather",
             "hanjuku-chart-v1847-speedrun-ch10-direct-boss-gather",
+            "hanjuku-chart-v1848-post-month-roster-reopen",
+            "hanjuku-chart-v1849-egg-pending-settled",
             "hanjuku-chart-v1849-speedrun-egg-pending-settled",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
