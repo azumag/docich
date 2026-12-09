@@ -438,11 +438,6 @@ def _book_card_spent(mem, cur, flow, card):
     if not step:
         return
     spent = mem.setdefault('kit_spent', {}).setdefault(step, [])
-    already_in_battle = (card in (cur.get('cards_selected') or [])
-                         or card in (cur.get('cards_used') or [])
-                         or card in (cur.get('cards_unclassified') or []))
-    if card in spent and already_in_battle:
-        return
     spent.append(card)
 
 
