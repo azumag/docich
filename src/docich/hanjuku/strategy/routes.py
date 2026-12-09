@@ -43,11 +43,18 @@ CHAPTER1_BOSS_BLOCKED_SOURCES = frozenset({'アルマムーン', 'ナキュー�
 
 # owner 2026-11-28: 第4話もアルマムーンから各ボス（四季王城 x4）へは直接つながらず、
 # 必ず他の城を経由する。
+# owner 2026-12-09: 第10話のボスへ直接出撃できるのは
+# アルマムーン・トルストリア・ファルゲの3城だけ。
+CHAPTER10_BOSS_BLOCKED_SOURCES = frozenset({
+    'マカリア', 'ピランドリア', 'コッカーニュ', 'カルカル',
+    'カロナック', 'ケントルム', 'ジュアム',
+})
 BOSS_BLOCKED_SOURCES = {
     1: CHAPTER1_BOSS_BLOCKED_SOURCES,
     # 第2話でグロンからボス城へ直接行けない。
     2: frozenset({'グロン'}),
     4: frozenset({'アルマムーン'}),
+    10: CHAPTER10_BOSS_BLOCKED_SOURCES,
 }
 
 
