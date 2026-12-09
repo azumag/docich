@@ -149,6 +149,8 @@ jobs:
           ops/vm_actions/start_tsuitate_corner.sh
           ops/vm_actions/storage_reclaim.sh
           ops/vm_actions/storage_reclaim_staged.sh
+          ops/vm_actions/strategy_archive_compress.sh
+          ops/vm_actions/restart_deadline_monitor.sh
           ops/vm_actions/browser_profile_reclaim_now.sh
           ops/vm_actions/opencode_db_retention_now.sh
           ops/vm_actions/ensure_opencode_retention_timer.sh
