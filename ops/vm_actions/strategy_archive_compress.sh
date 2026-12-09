@@ -48,7 +48,7 @@ sig_of() {
 
 gz_matches() {
   local plain="$1" gz="$2"
-  [[ -f "$plain" && -f "$gz" ]] || return 1
+  [[ -f "$plain" && -f "$gz" && ! -L "$gz" ]] || return 1
   gzip -t -- "$gz" 2>/dev/null || return 1
   cmp -s <(gzip -dc -- "$gz" 2>/dev/null) "$plain"
 }
@@ -57,10 +57,13 @@ reader_gate() {
   [[ -f "$root/lib/strategy_archive.sh" ]] || return 1
   [[ -f "$root/eloop.sh" ]] || return 1
   [[ -f "$root/strategy/regression.sh" ]] || return 1
+  [[ -f "$root/extract_decide_hash.py" ]] || return 1
   grep -q 'strategy_archive_resolve_plaintext' "$root/lib/strategy_archive.sh" || return 1
   grep -q 'strategy_archive_resolve_plaintext' "$root/eloop.sh" || return 1
   grep -q 'strategy_archive_candidates' "$root/strategy/regression.sh" || return 1
   grep -q 'strategy_archive_copy' "$root/strategy/regression.sh" || return 1
+  grep -q 'import gzip' "$root/extract_decide_hash.py" || return 1
+  grep -q 'endswith(".gz")' "$root/extract_decide_hash.py" || return 1
   [[ "$skip_process_gate" == 0 ]] || return 0
 
   local ps_out pid etimes args start

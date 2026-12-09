@@ -36,6 +36,8 @@ class StrategyArchiveCompressTests(unittest.TestCase):
             "strategy_archive_resolve_plaintext\n", encoding="utf-8")
         (self.soren / "strategy" / "regression.sh").write_text(
             "strategy_archive_candidates strategy_archive_copy\n", encoding="utf-8")
+        (self.soren / "extract_decide_hash.py").write_text(
+            "import gzip\n# endswith(\".gz\")\n", encoding="utf-8")
 
     def make_plain(self, name="abc123.py", content=SOURCE, mtime=OLD):
         path = self.archive / name
@@ -92,6 +94,19 @@ class StrategyArchiveCompressTests(unittest.TestCase):
         self.assertIn("deduplicated=1", result.stdout)
         self.assertFalse(plain.exists())
         self.assertTrue(gz.exists())
+
+    def test_symlinked_gzip_is_not_trusted(self):
+        plain = self.make_plain()
+        outside = self.base / "outside.py.gz"
+        with gzip.open(outside, "wt", encoding="utf-8") as stream:
+            stream.write(SOURCE)
+        gz = Path(str(plain) + ".gz")
+        gz.symlink_to(outside)
+        result = self.run_helper(apply=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("errors=1", result.stdout)
+        self.assertTrue(plain.exists())
+        self.assertTrue(gz.is_symlink())
 
     def test_corrupt_existing_gzip_is_never_trusted_or_replaced(self):
         plain = self.make_plain()
