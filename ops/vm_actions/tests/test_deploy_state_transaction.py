@@ -182,8 +182,9 @@ class DeployStateTransactionTests(unittest.TestCase):
         subprocess.run(['git', '-C', candidate, 'bundle', 'create', bundle, 'HEAD'], check=True)
         return live, subremote, old_parent, new_parent
 
-    def _assert_deferred(self, live, old_parent, new_parent, result, before):
+    def _assert_deferred(self, live, old_parent, new_parent, result, before, prior=None):
         # docich#6588: docich advances, live projection bytes do not.
+        prior = prior or {}
         self.assertEqual(result['projection']['status'], 'deferred')
         self.assertEqual(result['projection']['from'], old_parent)
         self.assertEqual(result['projection']['to'], old_parent)
@@ -196,9 +197,42 @@ class DeployStateTransactionTests(unittest.TestCase):
         self.assertEqual(state['projection_deferred']['from'], old_parent)
         self.assertEqual(state['projection_deferred']['to'], new_parent)
         self.assertNotIn('deployment_intent', state)
+        self.assertEqual(state.get('managed_projection_files', {}), prior.get('managed_projection_files', {}))
+        self.assertEqual(state.get('pending_repairs', []), prior.get('pending_repairs', []))
         head = subprocess.check_output(['git', '-C', self.docich, 'rev-parse', 'HEAD'], text=True).strip()
         self.assertEqual(head, new_parent)
         return state
+
+    def _docich_only_commit(self, name):
+        candidate = self.base / 'candidate-projection'
+        (candidate / f'{name}.txt').write_text(name + '\n')
+        subprocess.run(['git', '-C', candidate, 'add', f'{name}.txt'], check=True)
+        subprocess.run(['git', '-C', candidate, 'commit', '-qm', name], check=True)
+        sha = subprocess.check_output(['git', '-C', candidate, 'rev-parse', 'HEAD'], text=True).strip()
+        bundle = gw.bundle_file(self.cfg, 'docich', sha)
+        subprocess.run(['git', '-C', candidate, 'bundle', 'create', bundle, 'HEAD'], check=True)
+        return sha
+
+    def test_consecutive_deferrals_keep_live_base_and_later_commit_applies_it(self):
+        live, subremote, old_parent, new_parent = self._projection_case()
+        _ab_gate_support.set_gate_rc(live, 1)
+        before = (live / 'game.txt').read_bytes()
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
+            gw.deploy_git(self.cfg, 'docich', new_parent)
+            later = self._docich_only_commit('later')
+            # The gitlink did not move after new_parent, but live is still at
+            # old_parent, so this docich-only deploy must defer again from it.
+            result = gw.deploy_git(self.cfg, 'docich', later)
+            self._assert_deferred(live, old_parent, later, result, before)
+            final = self._docich_only_commit('final')
+            _ab_gate_support.set_gate_rc(live, 0)
+            result = gw.deploy_git(self.cfg, 'docich', final)
+        self.assertEqual(result['projection'], {'status': 'applied', 'from': old_parent, 'to': final})
+        self.assertEqual((live / 'game.txt').read_text(), 'v2\n')
+        state = gw.read_json(gw.current_file(self.cfg, 'docich'))
+        self.assertEqual(state['sha'], final)
+        self.assertNotIn('projection_deferred', state)
+        self.assertNotIn('projection_base', state)
 
     def test_ab_gate_active_defers_projection_and_deploys_docich(self):
         live, subremote, old_parent, new_parent = self._projection_case()
@@ -272,13 +306,7 @@ class DeployStateTransactionTests(unittest.TestCase):
         live, subremote, _old_parent, new_parent = self._projection_case()
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
             gw.deploy_git(self.cfg, 'docich', new_parent)
-        candidate = self.base / 'candidate-projection'
-        (candidate / 'docich-only.txt').write_text('hanjuku fix\n')
-        subprocess.run(['git', '-C', candidate, 'add', 'docich-only.txt'], check=True)
-        subprocess.run(['git', '-C', candidate, 'commit', '-qm', 'docich-only'], check=True)
-        docich_only = subprocess.check_output(['git', '-C', candidate, 'rev-parse', 'HEAD'], text=True).strip()
-        bundle = gw.bundle_file(self.cfg, 'docich', docich_only)
-        subprocess.run(['git', '-C', candidate, 'bundle', 'create', bundle, 'HEAD'], check=True)
+        docich_only = self._docich_only_commit('docich-only')
         _ab_gate_support.set_gate_rc(live, 1)
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}), \
              mock.patch.object(gw.ab_gate, 'check', side_effect=AssertionError('gate consulted')):

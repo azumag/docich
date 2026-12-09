@@ -1828,13 +1828,16 @@ def _projection_review(cfg,repo,root:Path,sha:str):
         cur=read_json(current_file(cfg,repo))
         if cur is None or not SHA_RE.fullmatch(cur.get('sha') or ''):
             return {'_notes':{'*':'no_current_state'}}
-        parent_brief=_ops_brief_at(root,cur['sha']) is not None or _ops_brief_at(root,sha) is not None
+        # docich#6588: while a projection is deferred the live bytes belong to
+        # projection_base, not the advanced docich checkout.
+        live_base=_projection_live_commit(cur,cur['sha'])
+        parent_brief=_ops_brief_at(root,live_base) is not None or _ops_brief_at(root,sha) is not None
         mappings=cfg['repos'][repo].get('projections',{})
         if not mappings:
             return {'_notes':{'*':'no_projections_configured'}}
         for sub_path,destination in mappings.items():
             try:
-                old_sub=submodule_gitlink_at(root,cur['sha'],sub_path)
+                old_sub=submodule_gitlink_at(root,live_base,sub_path)
                 new_sub=submodule_gitlink_at(root,sha,sub_path)
             except Exception:
                 notes[sub_path]='gitlink_lookup_failed'; continue

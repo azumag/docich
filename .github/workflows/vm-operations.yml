@@ -298,6 +298,8 @@ jobs:
               proj = json.loads(sys.argv[1]).get('projection') or {}
           except (ValueError, AttributeError):
               proj = {}
+          if not isinstance(proj, dict):
+              proj = {}
           status = proj.get('status') if proj.get('status') in ('applied', 'deferred') else ''
           base = proj.get('from') if re.fullmatch(r'[0-9a-f]{40}', str(proj.get('from') or '')) else ''
           print(f'projection_status={status}')
@@ -325,14 +327,21 @@ jobs:
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
 
           status_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "status docich production $SHA")"
-          read -r vm_status old_root pending_count last_reject < <(
+          read -r vm_status old_root pending_count last_reject projection_deferred < <(
             python3 - "$status_json" <<'PY'
           import json, sys
           data = json.loads(sys.argv[1])
           print(data.get("status", ""), data.get("sha", ""), len(data.get("pending_repairs") or []),
-                data.get("last_deploy_reject") or "unknown")
+                data.get("last_deploy_reject") or "unknown", "deferred" if data.get("projection_deferred") else "none")
           PY
           )
+          # docich#6588: after an A/B deferral the live projection baseline is
+          # projection_base, not status.sha, so the pre-synced reconcile cannot
+          # reason about it. Fail loudly for an owner instead of guessing.
+          if [[ "$projection_deferred" == deferred ]]; then
+            echo "::error::Live Soren projection is deferred (A/B gate); the pre-synced reconcile cannot run against status.sha. Resolve the live drift against projection_base and redeploy."
+            exit 1
+          fi
           # "drift": root advanced but the submodule was pre-synced ahead of it.
           # "configured": deploy_git()'s own projection check refused a mismatched
           # live file and rolled back cleanly, leaving the VM unchanged at the old
@@ -461,6 +470,8 @@ jobs:
               proj = json.loads(sys.argv[1]).get('projection') or {}
           except (ValueError, AttributeError):
               proj = {}
+          if not isinstance(proj, dict):
+              proj = {}
           status = proj.get('status') if proj.get('status') in ('applied', 'deferred') else ''
           base = proj.get('from') if re.fullmatch(r'[0-9a-f]{40}', str(proj.get('from') or '')) else ''
           print(f'projection_status={status}')
@@ -474,6 +485,18 @@ jobs:
             echo "### Soren projection deferred (${reason})" >> "$GITHUB_STEP_SUMMARY"
             echo "docich was deployed; live /home/ubuntu/soren bytes and Soren restarts wait for the next main deploy after the A/B ends." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+      - name: Fail on Soren projection deferral not caused by an active A/B
+        # docich#6588: active_ab is an expected, self-ending deferral. Any other
+        # refusal (paused improve daemon, REGRESSION_DISABLED, missing/unknown
+        # gate) can last indefinitely, so the run turns red after deploying docich.
+        if: ${{ !cancelled() && (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'deferred' && (steps.deploy_retry.outputs.projection_reason || steps.deploy_initial.outputs.projection_reason) != 'active:active_ab' }}
+        shell: bash
+        env:
+          REASON: ${{ steps.deploy_retry.outputs.projection_reason || steps.deploy_initial.outputs.projection_reason }}
+        run: |
+          echo "::error::Soren projection deferred for a non-A/B reason (${REASON}); docich was deployed but /home/ubuntu/soren will not update until this is resolved"
+          exit 1
 
       - name: Fail unresolved deployment
         if: ${{ always() && steps.auth.outputs.operation == 'deploy' && steps.deploy_initial.outcome == 'failure' && steps.deploy_retry.outcome != 'success' }}
@@ -591,7 +614,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Compress strategy permanent archive batch
-        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success') && (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) != 'deferred') }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
@@ -642,7 +665,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart radio worker after reviewed Soren runtime update
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -701,7 +724,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart Soren fallback BGM after reviewed runtime update
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
@@ -741,7 +764,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart resident poll workers after reviewed runtime epoch
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
@@ -781,7 +804,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart resident deadline monitor after reviewed runtime epoch
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
@@ -819,7 +842,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart resident soviet_watchdog after reviewed runtime epoch
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
@@ -860,7 +883,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart active Soren91 agent for reviewed runtime epoch
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
@@ -927,7 +950,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Start one reviewed Soren91 manual probe
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
@@ -1089,7 +1112,7 @@ jobs:
           exit "$rc"
 
       - name: Refresh active Soren91 GAME OPS rails after reviewed Soren update
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
@@ -1137,7 +1160,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart reviewed Soren status overlay watchers after Soren update
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
