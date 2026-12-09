@@ -28,7 +28,8 @@ def _global(tmp_path):
         state_dir=tmp_path / "run",
         config_path=tmp_path / "docich.toml",
         display=SimpleNamespace(
-            name=":98", viewport_x=0, viewport_y=90,
+            name=":98", width=1280, height=720,
+            viewport_x=0, viewport_y=90,
             viewport_width=960, viewport_height=540,
         ),
     )
@@ -96,12 +97,34 @@ def test_tsuitate_view_factory_uses_generation_owned_loopback_page(tmp_path, mon
         "--lease-id", spec.lease_id,
     ]
     viewer = adapter._viewer_command()
+    assert viewer[0] == sys.executable
+    assert "--x" in viewer and viewer[viewer.index("--x") + 1] == "0"
+    assert "--y" in viewer and viewer[viewer.index("--y") + 1] == "0"
+    assert "--width" in viewer and viewer[viewer.index("--width") + 1] == "1280"
+    assert "--height" in viewer and viewer[viewer.index("--height") + 1] == "720"
     assert "--app=http://127.0.0.1:8804/broadcast" in viewer
+    assert "--window-size=1280,720" in viewer
     assert spec.runtime_id in " ".join(viewer)
     # Repository standard: no browser translation over the broadcast frame.
     assert "--lang=ja-JP" in viewer
     assert "--disable-translate" in viewer
     assert "--disable-features=Translate,TranslateUI,BackForwardCache" in viewer
+
+
+def test_tsuitate_viewer_command_falls_back_to_the_game_viewport(tmp_path, monkeypatch):
+    g = _global(tmp_path)
+    g.display.width = 0
+    g.display.height = 0
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    adapter = make_coordinator_adapter(g, _spec(tmp_path))
+
+    viewer = adapter._viewer_command()
+
+    assert viewer[viewer.index("--x") + 1] == "0"
+    assert viewer[viewer.index("--y") + 1] == "90"
+    assert viewer[viewer.index("--width") + 1] == "960"
+    assert viewer[viewer.index("--height") + 1] == "540"
+    assert "--window-size=960,540" in viewer
 
 
 def test_tsuitate_view_preflight_requires_ready_beta_owner(tmp_path, monkeypatch):
