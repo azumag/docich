@@ -8,6 +8,7 @@ of warning / terminal patterns across the whole session bank.
 import json
 
 from docich.communist_law_simulator import (
+    LAWS,
     METRICS,
     progress_frames,
     render_overlay,
@@ -35,7 +36,10 @@ def _payload(data):
              "text": f.get("text"), "heading": f.get("heading")}
             for f in frames
         ],
-        "turns": overlay["turns"],
+        "turns": [
+            {**turn, "summary": LAWS[turn["lawId"]].summary}
+            for turn in overlay["turns"]
+        ],
     }
 
 
@@ -105,3 +109,4 @@ def test_view_html_renders_telop_bar():
 
     assert 'id="telop"' in HTML
     assert "frame.telop" in HTML
+    assert "#telop{" in HTML and "white-space:normal" in HTML

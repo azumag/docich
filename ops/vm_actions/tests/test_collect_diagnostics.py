@@ -1208,6 +1208,7 @@ def test_lawsim_counters_are_collected_and_survive_the_hard_ceiling(tmp_path):
         'narration':{'enqueued':3,'delivery_failed':1,'skipped':2,'frames':6,
                      'text':'DO-NOT-PUBLISH'},
         'overlay_announcements':{'sent':5,'failed':0,'skipped':1,'title':'DO-NOT-PUBLISH'},
+        'status_overlay_hidden_sources':['statsOverlay','opsOverlay'],
         'bills':[{'name':'DO-NOT-PUBLISH'}]}),encoding='utf-8')
     programs=module._collect_programs(state_dir,tmp_path/'soren',now)
     corners={**programs,'state_dir_found':True}
@@ -1215,6 +1216,7 @@ def test_lawsim_counters_are_collected_and_survive_the_hard_ceiling(tmp_path):
                                       'state_dir_found':True},now)
     assert lawsim['narration']=={'enqueued':3,'delivery_failed':1,'skipped':2,'frames':6}
     assert lawsim['overlay_announcements']=={'sent':5,'failed':0,'skipped':1}
+    assert lawsim['status_overlay_hidden_count']==2
     assert lawsim['status']=='completed' and lawsim['game']=='lawsim-view'
     assert lawsim['end_reason']=='operator-moved-during-lawsim'
     assert lawsim['present'] is True and lawsim['readable'] is True
@@ -1242,6 +1244,8 @@ def test_lawsim_counters_are_collected_and_survive_the_hard_ceiling(tmp_path):
     assert dropped['corner_rotation']['present'] is False
     assert decoded['lawsim']['narration']=={'enqueued':3,'delivery_failed':1,'skipped':2,'frames':6}
     assert decoded['lawsim']['overlay_announcements']=={'sent':5,'failed':0,'skipped':1}
+    assert decoded['lawsim']['status_overlay_hidden_count']==2
+    assert 'statsOverlay' not in json.dumps(decoded['lawsim'],ensure_ascii=False)
     # Unknown status/game values never leave the collector.
     odd=module._lawsim_projection({'lawsim_corner':{'present':True,'readable':True,
                                                     'status':'SECRET-STATUS','game':'x'}},now)
@@ -1814,6 +1818,8 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1843-speedrun-opening-control-order",
             "hanjuku-chart-v1844-okunote-effect-text",
             "hanjuku-chart-v1844-speedrun-okunote-effect-text",
+            "hanjuku-chart-v1845-card-refusal-retired",
+            "hanjuku-chart-v1845-speedrun-card-refusal-retired",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
                 "hanjuku-chart-v130-summer-cursor-evidence",

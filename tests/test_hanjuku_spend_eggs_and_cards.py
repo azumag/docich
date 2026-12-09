@@ -75,17 +75,19 @@ def test_white_egg_observation_rearms_exhausted_survival_once():
     assert cur['survival']['egg_attempts'] == 2
 
 
-def test_critical_ordinary_battle_allows_nonlethal_card_without_summon():
+def test_nonlethal_ordinary_battle_refusal_is_retired_without_summon():
     with (patch.object(rules, '_card_wears_down_enemy', return_value=False),
           patch.object(rules, '_score_pressure', return_value=False),
           patch.object(rules, '_egg_race_pressure', return_value=False)):
         mem = gate_memory('ゼンマイン', enemy='クミン', enemy_hp=60, ally_hp=6)
         gate = rules._card_damage_gate(mem, mem['battle'], 'ゼンマイン', listed_cards=['ゼンマイン'])
-        assert gate['allowed'] is True and gate['role'] == 'critical_card_spend'
+        assert gate['allowed'] is False and gate['role'] == 'nonlethal_egg_risk'
+        assert rules._card_refusal_retired(gate['role'], mem['battle']) is True
 
         safe_mem = gate_memory('ゼンマイン', enemy='クミン', enemy_hp=60, ally_hp=60, soldiers=(6, 0))
         safe_gate = rules._card_damage_gate(safe_mem, safe_mem['battle'], 'ゼンマイン', listed_cards=['ゼンマイン'])
         assert safe_gate['allowed'] is False
+        assert rules._card_refusal_retired(safe_gate['role'], safe_mem['battle']) is True
 
 
 def test_duplicate_carried_card_survives_first_use_in_remaining_helpers():
