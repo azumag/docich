@@ -8720,6 +8720,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1835-camp-target-shift-lock",
             "hanjuku-chart-v1837-merchant-review-followup",
             "hanjuku-chart-v1837-speedrun-merchant-review-followup",
+            "hanjuku-chart-v1839-confirmed-card-kit-spent",
+            "hanjuku-chart-v1839-speedrun-confirmed-card-kit-spent",
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
             "hanjuku-chart-v1830-escape-preempted-terminal",

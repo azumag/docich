@@ -57,6 +57,53 @@ def test_a_step_less_chain_battle_books_the_snapshot_kit_and_never_replans_it(mo
     assert battle._carried_opening_tactics(mem, next_battle, []) == []
 
 
+def test_a_confirmed_chain_battle_card_also_leaves_the_snapshot_kit(monkeypatch):
+    # docich#6520: a confirmed opening card in the first defender battle was
+    # planned again for the successor defender. The live list was empty and
+    # the loss audit still counted the same card as an unused resource.
+    monkeypatch.setattr(battle, '_order_for_step', lambda mem, step: None)
+    step = 'A:600cbbd7:Mc05cdb'
+    mem = {'chapter': 10, '_records': [], 'tick': 77,
+           'world': {'launched_orders': {
+               step: {'general': 'マンゴスチン', 'cards': ['クースカン'],
+                      'corridor': True,
+                      'departure_binding': {'confirm_tick': 7}}}}}
+    cur = {'step': None, 'ally': 'マンゴスチン', 'enemy': 'デーメーテール',
+           'cards_selected': ['クースカン'], 'cards_used': [], 'cards_unclassified': []}
+    flow = {'card': 'クースカン', 'kit_step': step, 'selection_planned': True}
+
+    assert rules._confirm_card_effect(
+        mem, cur, flow, observed={'evidence': 'enemy_hp_drop', 'enemy_hp': 25},
+        expected='敵HPの低下', reason='敵HP低下を実測')
+    assert cur['cards_used'] == ['クースカン']
+    assert mem['kit_spent'] == {step: ['クースカン']}
+
+    next_battle = {'step': None, 'ally': 'マンゴスチン', 'enemy': 'エッジ'}
+    assert battle._carried_opening_tactics(mem, next_battle, []) == []
+
+
+def test_a_confirmed_card_does_not_double_spend_an_unclassified_selection(monkeypatch):
+    monkeypatch.setattr(battle, '_order_for_step', lambda mem, step: None)
+    step = 'A:600cbbd7:Mc05cdb'
+    mem = {'chapter': 10, '_records': [], 'tick': 77,
+           'world': {'launched_orders': {
+               step: {'general': 'マンゴスチン', 'cards': ['クースカン'],
+                      'corridor': True,
+                      'departure_binding': {'confirm_tick': 7}}}}}
+    cur = {'step': None, 'ally': 'マンゴスチン', 'enemy': 'デーメーテール',
+           'cards_selected': ['クースカン'], 'cards_used': [], 'cards_unclassified': [],
+           'card_flow': {'card': 'クースカン', 'kit_step': step,
+                         'selection_planned': True, 'stage': 'announce'}}
+    rules._card_use_unclassified(mem, cur, '実使用告知がないまま一度戻った')
+    assert mem['kit_spent'] == {step: ['クースカン']}
+
+    assert rules._confirm_card_effect(
+        mem, cur, {'card': 'クースカン', 'kit_step': step},
+        observed={'evidence': 'enemy_hp_drop', 'enemy_hp': 25},
+        expected='敵HPの低下', reason='敵HP低下を実測')
+    assert mem['kit_spent'] == {step: ['クースカン']}
+
+
 def test_the_newest_empty_launch_snapshot_suppresses_an_older_carded_one(monkeypatch):
     monkeypatch.setattr(battle, '_order_for_step', lambda mem, step: None)
     mem = {'chapter': 5,
