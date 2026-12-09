@@ -82,6 +82,18 @@ def _store_state(path, value):
     os.replace(temporary, path)
 
 
+def _last_reload_attempt(state):
+    """Newest of `reloaded_at` / `attempted_at`, or None.
+
+    A failed reload may already have restarted the service, so the attempt
+    counts against the cooldown too. Older state files only carry
+    `reloaded_at`.
+    """
+    stamps = [float(value) for value in (state.get('reloaded_at'), state.get('attempted_at'))
+              if isinstance(value, (int, float)) and not isinstance(value, bool)]
+    return max(stamps, default=None)
+
+
 def run_guard(*, limit=DEFAULT_LIMIT_BYTES, cooldown=DEFAULT_COOLDOWN_SECONDS,
               memory=memory_current, reload=None, now=time.time, state_path=STATE_PATH):
     if reload is None:
@@ -93,17 +105,21 @@ def run_guard(*, limit=DEFAULT_LIMIT_BYTES, cooldown=DEFAULT_COOLDOWN_SECONDS,
             from reload_shared_overlay import reload_shared_overlay as reload
     used = memory()
     state = _load_state(state_path)
-    last = state.get('reloaded_at')
+    last = _last_reload_attempt(state)
     remaining = 0.0
-    if isinstance(last, (int, float)):
-        remaining = max(0.0, float(cooldown) - (float(now()) - float(last)))
+    if last is not None:
+        remaining = max(0.0, float(cooldown) - (float(now()) - last))
     decision = decide(used, limit=limit, cooldown_remaining=remaining)
     if decision != 'reload':
         return {'decision': decision, 'memory_current': used,
                 'cooldown_remaining': int(remaining)}
+    # Persist before reloading: if the reload raises (or the unit times out),
+    # the next timer tick must still honour the cooldown.
+    attempted_at = now()
+    _store_state(state_path, {**state, 'attempted_at': attempted_at})
     receipt = reload()
-    _store_state(state_path, {'reloaded_at': now(), 'memory_current': used,
-                              'limit': int(limit)})
+    _store_state(state_path, {'reloaded_at': now(), 'attempted_at': attempted_at,
+                              'memory_current': used, 'limit': int(limit)})
     return {'decision': 'reloaded', 'memory_current': used, 'receipt': receipt}
 
 
