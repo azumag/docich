@@ -41,6 +41,23 @@ KNOWN_PRICES.update({name: data['price'] for name, data in REFERENCE_CARDS.items
 UNPRICED_CARDS = ('フットバース', 'ピッグローラー')
 KNOWN_PRICES.update({name: 999 for name in UNPRICED_CARDS})
 
+# KNOWN_PRICES is the reference/lowest price used for budgets and discount
+# detection. Legitimate chapter-shop and vendor prices can be higher; payment
+# validation uses these maximum documented sale prices instead (gcgx kirihuda).
+SHOP_PRICE_CEILING_OVERRIDES = {
+    'ファバード': 96,    # 10/12話の通常価格（屋台64G・洞窟40G）
+    'エンジェリン': 99,  # 屋台2（洞窟32G）
+    'ハリケーン': 92,    # 8話の通常価格（屋台64G・洞窟38G）
+    'マグネガキン': 80,  # 11話の通常価格（屋台48G・洞窟34G）
+}
+
+
+def shop_price_ceiling(name):
+    base = KNOWN_PRICES.get(name)
+    if type(base) is not int:
+        return None
+    return max(base, SHOP_PRICE_CEILING_OVERRIDES.get(name, base))
+
 # 兵士は1G=1人で2桁入力が上限。チャート計画の無い月の残金はここまでの補充に使う。
 SOLDIER_CAP = 99
 SOLDIER_ENOUGH = 50   # owner 2026-10-11: with this many on hand, buy no more soldiers

@@ -11,7 +11,7 @@ import random
 
 from ..decision_log import _record
 from .economy import (KNOWN_PRICES, UNPRICED_CARDS, _egg_recovery_targets,
-                      _merchant_spendable, low_army_first)
+                      _merchant_spendable, low_army_first, shop_price_ceiling)
 
 
 # Owner 2026-10-15: buy useful cheap cards from merchants/carts when cash is
@@ -354,8 +354,9 @@ def merchant_card_spendable(mem, shop, header, name, price):
         return None
     if name not in extras:
         return _merchant_spendable(mem, shop, header)
-    if (type(price) is not int or price <= 0 or name not in KNOWN_PRICES
-            or price > KNOWN_PRICES[name] or _egg_necessity_pending(mem, shop)):
+    ceiling = shop_price_ceiling(name)
+    if (type(price) is not int or price <= 0 or ceiling is None
+            or price > ceiling or _egg_necessity_pending(mem, shop)):
         return None
     rich = _rich_card(shop, name)
     cash = bargain_spendable(mem, shop, header, rich=rich)
@@ -563,8 +564,9 @@ def plan_bargains(mem, shop, header, *, listed=None):
                 # Unknown stock: one visit asks a small lot, never 99 (the
                 # refusal loop this ledger replaced).
                 room = unknown_stock_ask(name)
-            if (name not in queued and type(price) is int and 0 < price <= KNOWN_PRICES[name]
-                    and room):
+            ceiling = shop_price_ceiling(name)
+            if (name not in queued and type(price) is int and ceiling is not None
+                    and 0 < price <= ceiling and room):
                 seen_basis[name] = held(mem, name)
                 rooms[name] = room
                 choices.append(name)
@@ -627,7 +629,8 @@ def plan_bargains(mem, shop, header, *, listed=None):
                 # the half-price cart. A 99-copy probe stays impossible.
                 count = 0
             price = KNOWN_PRICES[name] if listed is None else listed.get(name)
-            if type(price) is not int or not 0 < price <= KNOWN_PRICES[name]:
+            ceiling = shop_price_ceiling(name)
+            if type(price) is not int or ceiling is None or not 0 < price <= ceiling:
                 continue
             seen_basis[name] = count if not unknown_stock else None
             if unknown_stock:
