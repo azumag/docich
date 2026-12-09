@@ -27,7 +27,7 @@ from .trading.soren_output import send_overlay, enqueue_paper_corner_speech
 
 # Each fixed slot gets a bounded generation attempt before its own fallback.
 NARRATION_AI_RETRIES = 2
-NARRATION_SCHEMA = 2
+NARRATION_SCHEMA = 3
 # A prefetched generation is bounded by its own retry budget (retries × the
 # per-call overall timeout of script_timeout_s + transport grace) plus this
 # slack. Only a provider that ignores its own timeout can hit it.
@@ -534,15 +534,17 @@ class PaperCornerManager:
 
         Every slot has its own offline text if AI is unavailable or fails.
         """
-        existing = state.get('fallback_segments')
-        if isinstance(existing, dict) and all(str(i) in existing for i in range(1, 9)):
-            return
         from .trading.corner_script import (
             MAX_SEGMENT_CHARS,
             SEGMENT_KEYS,
             build_facts,
             render_fallback,
         )
+
+        existing = state.get('fallback_segments')
+        if (isinstance(existing, dict)
+                and all(str(i) in existing for i in range(1, len(SEGMENT_KEYS) + 1))):
+            return
 
         try:
             segments = render_fallback(build_facts(self.trading_dir, now=self.clock()))
@@ -1135,7 +1137,7 @@ class PaperCornerManager:
     def _run_locked(self, state):
         if state.get('narration_schema') != NARRATION_SCHEMA:
             # Legacy active/starting runs may already have spoken arbitrary AI
-            # topics. They cannot be mapped to the eight fixed slots without
+            # topics. They cannot be mapped to the fixed slots without
             # duplicate audio. Drain what they queued, then restore safely.
             state['legacy_narration_migration'] = 'restore-after-drain'
             state['end_reason'] = 'legacy-state'
@@ -1339,7 +1341,8 @@ class PaperCornerManager:
                 pending = None
                 return 'pending'
             report['drained'] = True
-            state['display_mode'] = 'paper'
+            if not (slot == 'live' and index == len(SEGMENT_KEYS)):
+                state['display_mode'] = 'paper'
             topic = report.get('topic')
             if topic:
                 covered = self._covered_topics(state)
@@ -1379,6 +1382,10 @@ class PaperCornerManager:
         # Preserve the existing final queue monitor as the last restore gate.
         if not self._wait_for_speech(state):
             return 'pending'
+        # The final LIVE narration is drained here. Return the dashboard to
+        # PAPER before the restore path switches the broadcast view back.
+        state['display_mode'] = 'paper'
+        self.save(state)
         return self._restore_locked(state)
 
 
