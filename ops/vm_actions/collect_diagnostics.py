@@ -9150,6 +9150,16 @@ def _project_lawsim_counters(data):
     }
 
 
+def _project_lawsim_status_overlay_hidden_count(data):
+    """Count durable OBS status-rail restore obligations without emitting names."""
+    value = data.get("status_overlay_hidden_sources")
+    if value is None:
+        return 0
+    if not isinstance(value, list):
+        return None
+    return min(2, sum(1 for item in value if isinstance(item, str) and item))
+
+
 # Fixed session-phase vocabulary of the mystery corner case runner
 # (src/docich/mystery_corner.py ``_phase_*``). Anything else projects as null.
 _MYSTERY_PHASES = frozenset({
@@ -10420,6 +10430,8 @@ def _collect_corner_files(state_dir, payload, now):
                 entry.update(_project_corner_state(data))
             if name == "lawsim_corner":
                 entry["counters"] = _project_lawsim_counters(data)
+                entry["status_overlay_hidden_count"] = (
+                    _project_lawsim_status_overlay_hidden_count(data))
             if name == "mystery_corner":
                 entry.update(_project_mystery_corner(data, state_dir))
             if name == "retro_corner":
@@ -11224,6 +11236,11 @@ def _lawsim_projection(corners, now):
         "age_sec": _bounded_age(corner.get("completed_at"), now),
         "narration": counters.get("narration"),
         "overlay_announcements": counters.get("overlay_announcements"),
+        "status_overlay_hidden_count": (
+            corner.get("status_overlay_hidden_count")
+            if type(corner.get("status_overlay_hidden_count")) is int
+            and 0 <= corner.get("status_overlay_hidden_count") <= 2 else None
+        ),
     }
 
 

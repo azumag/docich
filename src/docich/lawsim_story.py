@@ -132,10 +132,14 @@ def opening_text(title: str, republic: str, goal: str, collapse: str,
     parts = []
     head = f"{title}、{republic}で開会です" if republic else f"{title}で開会です"
     parts.append(head)
+    parts.append("法案が国家指標と都市へどう効くかを追う合成シミュレーションです")
     if goal_text:
-        parts.append(f"{goal_text}を目指し、全{total_turns}の法案を審議します")
+        parts.append("計画100パーセントで達成を目指します" if "五カ年計画達成" in goal_text
+                     else f"{goal_text}を目指します")
     if collapse_text:
-        parts.append(f"{collapse_text}に達すると政権が崩壊します")
+        parts.append("支持・党規律・外貨0または闇市場100で崩壊します" if "闇市場" in collapse_text
+                     else f"{collapse_text}に達すると政権が崩壊します")
+    parts.append(f"全{total_turns}法案を順に審議します")
     return _join(parts)
 
 
@@ -151,13 +155,21 @@ def turn_text(turn: dict, before: dict, after: dict, *,
         if abs(delta) > abs(top_delta):
             top_metric, top_delta = key, delta
     parts = [f"第{n}回会議（全{total_turns}回）。「{name}」を可決"]
+    summary = turn.get("summary")
+    if isinstance(summary, str) and summary.strip():
+        parts.append("内容は" + summary.strip().rstrip("。"))
     if top_metric is not None and top_delta:
         parts.append(_change_clause(top_metric, top_delta))
     else:
         parts.append(_GENERIC_CHANGE)
     plan_gain = turn.get("planGain")
-    if isinstance(plan_gain, int) and not isinstance(plan_gain, bool) and plan_gain >= 3:
-        parts.append(f"生産の伸びで計画が{plan_gain}前倒しで進みました")
+    plan_after = (after or {}).get("planProgress")
+    if (isinstance(plan_after, int) and not isinstance(plan_after, bool)
+            and isinstance(plan_gain, int) and not isinstance(plan_gain, bool)
+            and plan_gain >= 3):
+        parts.append(f"生産の伸びで計画が{plan_gain}ポイント前倒しとなり、計画は{plan_after}パーセントです")
+    elif isinstance(plan_after, int) and not isinstance(plan_after, bool):
+        parts.append(f"計画は{plan_after}パーセントです")
     warn = _warning_clause(turn.get("events"), after)
     if warn:
         parts.append(warn)

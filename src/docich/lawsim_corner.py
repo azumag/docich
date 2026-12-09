@@ -9,8 +9,8 @@ switch committed), never talks to Twitch and never writes simulation state.
 
 The deterministic session bank (``lawsim_sessions``) is the only content
 source: there is no LLM brain yet, so no model call, no billing and no
-external fetch exist anywhere in this corner. Narration/TTS is not wired; the
-catalog rejects ``audio_enabled`` (follow-up card).
+external fetch exist anywhere in this corner. Narration/TTS is wired through
+``lawsim_narration`` when the catalog row opts in with ``audio_enabled``.
 
 The catalog entry is enabled for the 24h rotation since 2026-10-18 (owner
 approval on the #697 thread) and can also be reserved from the WebUI manual
@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import time
 import uuid
 from pathlib import Path
@@ -51,6 +52,11 @@ DEFAULT_DURATION_MINUTES = 4
 MAX_DURATION_MINUTES = 14
 RUNTIME_IDENTITY_KEYS = ("game", "runtime_id", "generation", "lease_id")
 PENDING_SWITCH_STATUSES = frozenset({"queued", "in_progress", "busy"})
+#: LawSim-only display scope (2026-12-09 owner request), using the same OBS
+#: rails/control shape as the mystery corner. The notice overlay and all other
+#: corners keep their behavior; hiding is best-effort and never fails the corner.
+STATUS_OVERLAY_SCENE = "soren"
+STATUS_OVERLAY_CONTROL_TIMEOUT_S = 10.0
 ROLLBACK_ERROR_CODES = frozenset({
     ERROR_AGENT_START_FAILED,
     ERROR_PREPARE_FAILED,
@@ -64,8 +70,47 @@ ROLLBACK_ERROR_CODES = frozenset({
 })
 
 
+def _status_overlay_sources():
+    """OBS status-rail source names (soviet_now defaults, env-overridable)."""
+    return (
+        os.environ.get("STATUS_OVERLAY_SOURCE", "statsOverlay"),
+        os.environ.get("SHOW_STATUS_OVERLAY_SOURCE", "opsOverlay"),
+    )
+
+
+def _noop_status_overlay_control(_action, _source):
+    """Unwired default: direct construction and offline runs stay inert."""
+    return False
+
+
+def default_status_overlay_control(g):
+    """Best-effort ``control(action, source) -> bool`` via soviet_now's obs_control."""
+    from .trading.soren_output import resolve_soren_root
+
+    def control(action, source):
+        if action not in ("hide", "show") or not source:
+            return False
+        import subprocess
+
+        try:
+            root = resolve_soren_root(g)
+            if not (Path(root) / "obs_control.sh").is_file():
+                return False
+            completed = subprocess.run(
+                ("./obs_control.sh", action, STATUS_OVERLAY_SCENE, source),
+                cwd=str(root),
+                timeout=STATUS_OVERLAY_CONTROL_TIMEOUT_S,
+                capture_output=True,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return False
+        return completed.returncode == 0
+
+    return control
+
+
 class LawSimCornerError(RuntimeError):
-    """A fixed, non-sensitive 同志カード大賞 corner lifecycle failure."""
+    """A fixed, non-sensitive law-simulator corner lifecycle failure."""
 
 
 def _identity(runtime, *, expected_game=None):
@@ -95,7 +140,8 @@ class LawSimCornerManager:
     """Run one bounded 法律シミュレーター会期 under the shared GameSwitch slot."""
 
     def __init__(self, g, *, duration_minutes=DEFAULT_DURATION_MINUTES, audio_enabled=False,
-                 coordinator=None, clock=time.time, sleep=time.sleep, poll_s=1.0):
+                 coordinator=None, clock=time.time, sleep=time.sleep, poll_s=1.0,
+                 status_overlay_control=None):
         if type(duration_minutes) is not int or not 1 <= duration_minutes <= MAX_DURATION_MINUTES:
             raise LawSimCornerError(
                 f"lawsim duration must be an integer from 1 to {MAX_DURATION_MINUTES} minutes")
@@ -106,6 +152,11 @@ class LawSimCornerManager:
         self.g = g
         self.duration_minutes = duration_minutes
         self.audio_enabled = audio_enabled
+        if status_overlay_control is None:
+            status_overlay_control = _noop_status_overlay_control
+        if not callable(status_overlay_control):
+            raise LawSimCornerError("lawsim status overlay control must be callable")
+        self.status_overlay_control = status_overlay_control
         self.clock, self.sleep, self.poll_s = clock, sleep, float(poll_s)
         self.path = Path(g.state_dir) / STATE_FILENAME
         self.state_path = self.path
@@ -215,6 +266,7 @@ class LawSimCornerManager:
         }
 
     def _mark_interrupted(self, state, reason):
+        self._release_status_overlays(state)
         state.update(status="interrupted", completed_at=self.clock(), end_reason=reason)
         state.pop("switch_request_id", None)
         state.pop("switch_status", None)
@@ -231,6 +283,59 @@ class LawSimCornerManager:
         from .corner_rotation import rotation_stop_requested
 
         return rotation_stop_requested(self.g, self.path)
+
+    # --- Status rails (lawsim-only display scope) ----------------------------
+
+    def _hide_status_overlays(self, state):
+        """Hide the OBS status rails while the law-simulator board owns the slot.
+
+        Per-source and idempotent: the restore obligation is persisted before
+        the best-effort hide attempts, and every exit path retries any source
+        that still owes a show. Never raises.
+        """
+        carried = state.get("status_overlay_hidden_sources")
+        carried = list(carried) if isinstance(carried, list) else []
+        sources = [source for source in _status_overlay_sources()
+                   if source not in carried]
+        if not sources:
+            return
+        state["status_overlay_hidden_sources"] = carried + list(sources)
+        self._save(state)
+        hidden = list(carried)
+        for source in sources:
+            try:
+                applied = bool(self.status_overlay_control("hide", source))
+            except Exception:
+                applied = False
+            if applied:
+                hidden.append(source)
+        if hidden:
+            state["status_overlay_hidden_sources"] = hidden
+        else:
+            state.pop("status_overlay_hidden_sources", None)
+        self._save(state)
+
+    def _release_status_overlays(self, state):
+        """Show the OBS status rails this corner still owes a restore for.
+
+        A failed show stays recorded so a later entry retries it. Never raises.
+        """
+        pending = state.get("status_overlay_hidden_sources")
+        if not isinstance(pending, list) or not pending:
+            return
+        remaining = []
+        for source in pending:
+            try:
+                shown = bool(self.status_overlay_control("show", source))
+            except Exception:
+                shown = False
+            if not shown:
+                remaining.append(source)
+        if remaining:
+            state["status_overlay_hidden_sources"] = remaining
+        else:
+            state.pop("status_overlay_hidden_sources", None)
+        self._save(state)
 
     def _dispatch_start(self, state):
         request_id = state.get("start_request_id")
@@ -416,6 +521,14 @@ class LawSimCornerManager:
                 or set(identity) != set(RUNTIME_IDENTITY_KEYS)
                 or identity.get("game") != VIEW_NAME):
             raise LawSimCornerError("lawsim runtime owner identity is missing")
+        # Hide only after this corner owns the active slot. The operation is
+        # idempotent, so a resumed active owner retries a hide interrupted by
+        # a process restart; a stable slot already moved away is never touched.
+        canonical = self._canonical()
+        slot_lost = (canonical is not None and _stable(canonical)
+                     and not self._matches_active(canonical, identity))
+        if not slot_lost:
+            self._hide_status_overlays(state)
         while True:
             if self._stop_requested():
                 return self._restore(state, end_reason="manual")
@@ -525,6 +638,7 @@ class LawSimCornerManager:
             state.pop("switch_request_id", None)
             state.pop("switch_status", None)
             self._save(state)
+            self._release_status_overlays(state)
             self._clear_stop_request()
             return "completed"
         if canonical.get("phase") == "draining" and self._matches_active(canonical, identity):
@@ -569,6 +683,7 @@ class LawSimCornerManager:
         state.pop("switch_request_id", None)
         state.pop("switch_status", None)
         self._save(state)
+        self._release_status_overlays(state)
         self._clear_stop_request()
         return "completed"
 
@@ -578,6 +693,7 @@ class LawSimCornerManager:
         if state.get("rotation_request_id") == request_id:
             status = state.get("status")
             if status in {"completed", "interrupted"}:
+                self._release_status_overlays(state)
                 return "completed"
             if status == "starting":
                 if self._stop_requested():
@@ -607,9 +723,16 @@ class LawSimCornerManager:
         else:
             if state.get("status") not in {"idle", "completed", "interrupted"}:
                 raise LawSimCornerError("another lawsim execution owns the state")
+            # A restore the previous run still owes survives state replacement:
+            # the next run keeps the obligation and retries it on its exit
+            # paths even if OBS was down when the old run ended. This mirrors
+            # the reviewed mystery-corner contract.
+            pending = state.get("status_overlay_hidden_sources")
             state = self._new_state(request_id)
             if state is None:
                 return "queued"
+            if isinstance(pending, list) and pending:
+                state["status_overlay_hidden_sources"] = list(pending)
             if self._stop_requested():
                 return self._mark_interrupted(state, "operator-stopped-before-start")
             self._save(state)
