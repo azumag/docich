@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import unittest
 from pathlib import Path
 
@@ -365,6 +366,31 @@ class SeverityTriggerTests(unittest.TestCase):
         self.assertEqual(severity, "warn")
         self.assertIn("severity_trigger_hanjuku_resume_detached_claim=1", summary)
         self.assertIn("severity_trigger_severity_unattributed=0", summary)
+
+    def test_stream_profile_triggers_reach_public_summary(self):
+        for name in ("stream_profile_drift", "stream_profile_comparison_unavailable"):
+            with self.subTest(name):
+                triggers = {trigger: False for trigger in self.collector.SEVERITY_TRIGGERS}
+                triggers[name] = True
+                severity, summary = self.summarizer.summarize(self.diagnostics(triggers))
+                self.assertEqual(severity, "warn")
+                self.assertIn(f"severity_trigger_{name}=1", summary)
+                self.assertIn("severity_trigger_severity_unattributed=0", summary)
+
+    def test_collector_output_boundary_names_unattributed_warn(self):
+        triggers = {name: False for name in self.collector.SEVERITY_TRIGGERS}
+        payload = {"status": "warn", "severity_triggers": triggers}
+        out = json.loads(self.collector._diagnostics_budget(payload))
+        self.assertTrue(out["severity_triggers"]["severity_unattributed"])
+        self.assertTrue(payload["severity_triggers"]["severity_unattributed"])
+
+        payload = {"status": "warn"}
+        out = json.loads(self.collector._diagnostics_budget(payload))
+        self.assertTrue(out["severity_triggers"]["severity_unattributed"])
+
+        payload = {"status": "ok"}
+        out = json.loads(self.collector._diagnostics_budget(payload))
+        self.assertNotIn("severity_triggers", out)
 
 if __name__ == "__main__":
     unittest.main()

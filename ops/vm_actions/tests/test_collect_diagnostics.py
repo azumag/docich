@@ -2571,11 +2571,13 @@ class CollectorContractTests(CollectorFixture):
     def test_infra_pid_file_is_recorded_not_unregistered(self):
         self.write_required_alive()
         (self.soren / "tmp" / "state" / "start_all.pid").write_text(f"{self.alive_pid()}\n")
-        proc = self.run_collector()
-        data = json.loads(proc.stdout)
-        self.assertNotIn("start_all", data["workers"]["unregistered"])
-        self.assertEqual(data["workers"]["details"]["start_all"]["infra"], True)
-        self.assertEqual(data["workers"]["details"]["start_all"]["alive"], True)
+        # Inspect the worker projection before the JSON size budget: the budget
+        # is allowed to clear the whole details block, while this classification
+        # contract belongs to the collector projection itself.
+        workers = load_collector()._collect_workers(self.soren, self.now)
+        self.assertNotIn("start_all", workers["unregistered"])
+        self.assertEqual(workers["details"]["start_all"]["infra"], True)
+        self.assertEqual(workers["details"]["start_all"]["alive"], True)
 
     def test_lane_guard_dirs_are_not_lanes(self):
         self.write_required_alive()

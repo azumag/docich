@@ -12936,6 +12936,8 @@ SEVERITY_TRIGGERS = (
     "opencode_retention_attempt_stale",
     "opencode_retention_attempt_unhealthy_status",
     "opencode_retention_timer_inactive",
+    "stream_profile_drift",
+    "stream_profile_comparison_unavailable",
     "ops_brief_projection_drift",
     "ops_brief_projection_unknown",
     "severity_unattributed",
@@ -13102,6 +13104,27 @@ def _severity(workers, queues, ai, improvement, corners=None, hanjuku_resume=Non
         workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause,
         opencode_retention=opencode_retention
     )["status"]
+
+
+def _enforce_severity_trigger_invariant(payload):
+    """Name an otherwise-unexplained WARN/CRITICAL at the output boundary.
+
+    Trigger evaluation happens before budget compaction, while gateway-side
+    augmentation can add further severity after the collector has finished.
+    Re-checking the final payload prevents a transformation in either layer
+    from emitting a top-level WARN/CRITICAL with every fixed trigger false.
+    Only boolean True is evidence; malformed truthy values do not satisfy the
+    invariant.
+    """
+    if not isinstance(payload, dict) or payload.get("status") not in {"warn", "critical"}:
+        return payload
+    triggers = payload.get("severity_triggers")
+    if not isinstance(triggers, dict):
+        triggers = {}
+        payload["severity_triggers"] = triggers
+    if not any(value is True for value in triggers.values()):
+        triggers["severity_unattributed"] = True
+    return payload
 
 
 # Fixed v1 Soren91 sent-to-sent metrics, never game acceptance or raw records.
@@ -18977,7 +19000,10 @@ def _diagnostics_budget(payload):
     # JSON whitespace is not evidence. Keep the new bounded summary without
     # pushing previously fitting envelopes over their byte budget; all values
     # and the existing conservative detail-reduction order stay unchanged.
-    return json.dumps(json.loads(text), sort_keys=True, ensure_ascii=False,
+    # The severity invariant is part of this final boundary: enforce it only
+    # after every budget mutation above, then serialize the same payload once.
+    _enforce_severity_trigger_invariant(payload)
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False,
                       separators=(",", ":"))
 
 
