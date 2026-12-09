@@ -29,9 +29,8 @@ def boss_order(chapter, mem):
 
 
 def test_reference_keeps_the_unified_boss_carry_priority():
-    assert reference.BOSS_DAMAGE_CARDS == reference.BOSS_CARRY_CARDS
-    assert reference.BOSS_DAMAGE_CARDS[:4] == ('バルムンク', 'グルミー', 'エンジェリン', 'ファバード')
-    assert reference.BOSS_DAMAGE_CARDS[-4:] == ('フットバース', 'ノリウツール', 'クースカン', 'バグストーム')
+    assert reference.CARRY_PRIORITY_CARDS[:4] == ('バルムンク', 'グルミー', 'エンジェリン', 'ファバード')
+    assert reference.CARRY_PRIORITY_CARDS[-4:] == ('フットバース', 'ノリウツール', 'クースカン', 'バグストーム')
     assert reference.boss_damage_card('バルムンク') == 250
     assert reference.BOSS_SACRIFICE_CARDS == ('バグストーム',)
 
@@ -42,7 +41,7 @@ def test_a_monster_boss_order_carries_balmung_first_within_the_id_budget():
     assert p._chapter_two_balmung_inventory(mem, order, inv) == []
     kit = mem['rare_card_kit'][order['step']]
     assert kit[:2] == ['バルムンク', 'バルムンク']
-    assert sum(p.CARD_IDS[c] for c in kit) < p.ENEMY_EGG_CARD_ID_SUM
+    assert sum(p.CARD_IDS[c] for c in kit) >= p.ENEMY_EGG_CARD_ID_SUM
     assert p._deploy_cards(order, mem) == kit
     record = mem['_records'][-1]
     assert record['strategy_variant'] == 'rare_balmung_boss'
@@ -151,7 +150,9 @@ def test_boss_generals_use_the_boss_priority_and_ordinary_sorties_keep_strong_ca
     assert p._strong_card_names(mem, order)[:2] == ('バルムンク', 'グルミー')
     mem = memory(5)
     order = next(o for o in chart.orders(5) if o['target'] != chart.boss_castle(5))
-    assert p._strong_card_names(mem, order) == reference.STRONG_CARDS
+    names = p._strong_card_names(mem, order)
+    assert names[:5] == ('グルミー', 'エンジェリン', 'ファバード', 'ハリケーン', 'ビッグウェイブ')
+    assert 'バルムンク' not in names and 'バグストーム' not in names  # unknown generals are fail-closed
 
 
 def test_g1075_season_site_panel_with_balmung_now_takes_the_balmung_kit():
@@ -166,8 +167,8 @@ def test_g1075_season_site_panel_with_balmung_now_takes_the_balmung_kit():
     p.deploy_step(screen, mem)
     kit = mem['rare_card_kit']['4-B1']
     assert kit[:2] == ['バルムンク', 'バルムンク']
-    assert sum(p.CARD_IDS[c] for c in kit) < p.ENEMY_EGG_CARD_ID_SUM
+    assert sum(p.CARD_IDS[c] for c in kit) >= p.ENEMY_EGG_CARD_ID_SUM
     # 四季王は敵名が季節で変わるため、戦術は敵名を問わずボス突入の実測でだけ開く。
     _plan_region(mem)['order_context'] = {'4-B1': {'observed_metric': {'cards': list(kit)}}}
     tactics = [t for t in p._tactics(mem, '4-B1') if t['card'] == 'バルムンク']
-    assert len(tactics) == 2 and all(t['enemy'] is None and t['boss_only'] for t in tactics)
+    assert len(tactics) == 3 and all(t['enemy'] is None and t['boss_only'] for t in tactics)

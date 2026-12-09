@@ -761,7 +761,7 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
     added = []
     ledger_tag = ledger_step or step
     indexed = list(enumerate(carried))
-    healing_needed = boss_entry and _card_healing_needed(cur)
+    healing_needed = _card_healing_needed(mem, cur)
     # Halve/control setup must precede fixed-damage cards: applying it first
     # also halves the pool that the follow-up damage has to remove.
     indexed.sort(key=lambda item: (
@@ -770,7 +770,7 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
     for slot, card in indexed:
         if card in reference.BOSS_ONLY_CARDS and not boss_entry:
             continue
-        if boss_entry and card == 'エンジェリン' and not healing_needed:
+        if card == 'エンジェリン' and not healing_needed:
             continue
         if not _monster_only_eggless_card_allowed(mem, cur, card):
             continue

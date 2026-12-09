@@ -51,7 +51,7 @@ def test_danger_opens_menu_then_selects_visible_heal_before_damage():
     assert not mem['battle']['card_flow']
 
 
-@pytest.mark.parametrize('cards', [('デッドガン', 'ファバード'), ()])
+@pytest.mark.parametrize('cards', [('デッドガン', 'ブレイコウ'), ()])
 def test_no_safe_card_returns_to_parent_menu_and_uses_egg(cards):
     mem = memory()
     p.battle_step(battle(mem), mem)
@@ -111,21 +111,21 @@ def test_rescue_prefers_a_card_that_drops_the_enemy_egg():
     cur = memory()['battle']
     cur.update(enemy='クミン', ally='ココット', start_enemy_hp=12, start_ally_hp=9,
                enemy_hp=12, ally_hp=9)
-    assert p._rescue_card(['ブラッキー', 'グリンボー'], cur) == 'グリンボー'
+    assert p._rescue_card({}, ['ブラッキー', 'グリンボー'], cur) == 'グリンボー'
 
 
 def test_rescue_keeps_the_heal_and_fixed_order_when_nothing_drops():
     cur = memory()['battle']
     cur.update(enemy='ブリー', ally='ココット')       # 29+24 = 53 -> 余り5
     # グリンボー(4) is not greater than 5, so the fixed order stands.
-    assert p._rescue_card(['ブラッキー', 'グリンボー'], cur) == 'ブラッキー'
-    assert p._rescue_card(['エンジェリン', 'ブラッキー'], cur) == 'エンジェリン'
+    assert p._rescue_card({}, ['ブラッキー', 'グリンボー'], cur) == 'ブラッキー'
+    assert p._rescue_card({}, ['エンジェリン', 'ブラッキー'], cur) == 'エンジェリン'
     # An eggless enemy never spends a card on a drop.
-    assert p._rescue_card(['ブラッキー', 'グリンボー'], {**cur, 'enemy': 'バジル'}) == 'ブラッキー'
+    assert p._rescue_card({}, ['ブラッキー', 'グリンボー'], {**cur, 'enemy': 'バジル'}) == 'ブラッキー'
     # An unknown general's max HP fails closed to the fixed order.
-    assert p._rescue_card(['グリンボー', 'ブラッキー'],
+    assert p._rescue_card({}, ['グリンボー', 'ブラッキー'],
                           {**cur, 'enemy': 'アルベルト'}) == 'グリンボー'
-    assert p._rescue_card(['グリンボー', 'ブラッキー'],
+    assert p._rescue_card({}, ['グリンボー', 'ブラッキー'],
                           {**cur, 'ally': 'だれか'}) == 'グリンボー'
 
 
@@ -173,7 +173,7 @@ def test_greyed_egg_and_unsafe_cards_are_not_selected():
     mem = memory()
     p.battle_step(battle(mem), mem)
     p.battle_menu_step(menu(('きりふだ',)), mem)
-    assert p.card_list_step(menu(('ファバード',), kind='text'), mem) == [p.pad('b')]
+    assert p.card_list_step(menu(('ブレイコウ',), kind='text'), mem) == [p.pad('b')]
     assert p.battle_menu_step(menu(('きりふだ',)), mem) == [p.pad('b')]
     assert mem['battle']['survival']['exhausted']
     assert p.battle_step(battle(mem), mem)[0] == p.pad('a', 3)

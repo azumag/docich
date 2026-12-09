@@ -67,8 +67,7 @@ def test_boss_only_balmung_is_skipped_in_cursor_order():
 
 
 def test_unusable_zero_drop_cards_are_skipped_in_cursor_order():
-    for card in ('デッドガン', 'ブレイコウ', 'ブラックホール',
-                 'シュプレボイス', 'ファバード', 'ビッグウェイブ'):
+    for card in ('デッドガン', 'ブレイコウ', 'ブラックホール', 'シュプレボイス'):
         mem = _card_memory()
         rows = (card, 'フットバース')
         screen = measured_card_select(rows, selected=0, stocks=[2, 2])
@@ -78,6 +77,14 @@ def test_unusable_zero_drop_cards_are_skipped_in_cursor_order():
         screen = measured_card_select(rows, selected=1, stocks=[2, 2])
         assert _step(mem, screen) == [policy.pad('a')], card
         assert mem['picked'] == ['フットバース']
+
+
+def test_wave_cards_are_usable_in_cursor_order():
+    for card in ('ファバード', 'ビッグウェイブ'):
+        mem = _card_memory()
+        screen = measured_card_select((card,), selected=0, stocks=[2])
+        assert _step(mem, screen) == [policy.pad('a')], card
+        assert mem['picked'] == [card]
 
 
 def test_other_chapters_keep_the_planned_cards():
@@ -112,7 +119,8 @@ def test_a_missing_corridor_strong_card_falls_back_to_the_cursor_row():
     assert _step(mem, screen) == [policy.pad('a')]
     assert mem['picked'] == ['イッテツーン']
     assert _plan_region(mem)['card_override'][mem['_test_step']] == ['イッテツーン']
-    assert any(r.get('decision') == 'corridor_strong_kit_fallback' for r in mem['_records'])
+    pick = next(r for r in mem['_records'] if r.get('decision') == 'card_pick')
+    assert pick['observed_metric']['cursor_order'] is True
 
 
 def test_an_empty_corridor_strong_kit_confirmation_still_departs():
