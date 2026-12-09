@@ -523,8 +523,14 @@ jobs:
           set -euo pipefail
           bash -n control/ops/vm_actions/storage_reclaim.sh
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          set +e
           { printf 'APPLY=1\nVOICEVOX_ARCHIVE=0\nAIVIS_ENGINE=0\n'; cat control/ops/vm_actions/storage_reclaim.sh; } |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+          reclaim_rc=$?
+          set -e
+          if (( reclaim_rc != 0 )); then
+            echo "::warning::bounded storage reclaim exited ${reclaim_rc}; deployment continues because this reclaim is best-effort"
+          fi
 
       - name: Retry gated OpenCode retention after bounded reclaim
         if: ${{ !cancelled() && (steps.opencode_reclaim_epoch.outputs.run == '1') }}
