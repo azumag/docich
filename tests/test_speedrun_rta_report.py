@@ -42,6 +42,7 @@ def segment(index=0, end_index=None, *, segment_ms=10_000, cumulative_ms=10_000,
         'phase_ms': phase_ms if phase_ms is not None else {'field': 7_000, 'battle': 3_000},
         'battles': battles,
         'sorties': None,
+        'sortie_failures': None,
         'months': months if months is not None else ['1月', '2月'],
         'hold_ms': None,
         'stall_ms': None,
@@ -127,7 +128,7 @@ def test_segments_bundle_outputs_overview_table_and_improvement_hints(tmp_path, 
     assert '| 1話 | 0:00:00.000 | 0:00:02.000 | 画像待ち |' in out
     assert '0:00:31.000' in out
     assert 'order_start' in out
-    assert '—（未計測）（トレースに記録なし）' in out
+    assert f'—（未計測）（{report.OLD_SEGMENTS_REASON}）' in out
     assert '出撃の失敗' in out
 
 
@@ -259,6 +260,7 @@ def test_build_segments_output_matches_compute_plus_timestamp(tmp_path):
             'phase_ms': {'battle': 5_000, 'field': 5_000},
             'battles': 2,
             'sorties': None,
+            'sortie_failures': None,
             'months': ['1月'],
             'hold_ms': None,
             'stall_ms': None,
@@ -266,6 +268,7 @@ def test_build_segments_output_matches_compute_plus_timestamp(tmp_path):
             'bot_versions': ['v7'],
             'observations': 2,
         }],
+        'measurement': {'logs': 'absent', 'llm': 'deferred'},
         'dropped': None,
     }
     assert computed == expected_computed
@@ -331,7 +334,7 @@ def test_top_gap_decisions_and_fixed_unmeasured_sortie_output(tmp_path, capsys):
         ['--attempt', 'a1', '--bundle', str(root), '--top', '1'], capsys)
     assert status == 0
     assert '| 未確定区間（3話〜） | 0:00:31.000 | 0:00:32.000 |' in out
-    assert '出撃の失敗\n\n—（未計測）（トレースに記録なし）' in out
+    assert f'出撃の失敗\n\n—（未計測）（{report.OLD_SEGMENTS_REASON}）' in out
     scan = report.scan_trace(root / 'spool', [], top=1)
     assert len(scan['gaps']) == 1
     assert scan['gaps'][0]['duration_ms'] == 32_000
