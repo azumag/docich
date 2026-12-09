@@ -77,6 +77,32 @@ def test_tutorial_overlay_is_answered_before_the_movement_probe():
     assert [action.text for action in sent] == ["n"]
 
 
+def test_post_start_pagers_are_advanced_before_the_movement_probe():
+    module = _module()
+    rows = [" " * 80 for _ in range(24)]
+    player_row = list(rows[13])
+    player_row[40] = "@"
+    rows[13] = "".join(player_row)
+    rows[22] = "HP:16(16)"
+    rows[23] = "T:12"
+    loose_gameplay = "\n".join(rows)
+    pager = "a startup disclosure that continues --More--"
+    frames = iter([loose_gameplay, pager, pager, gameplay_frame()])
+    sent = []
+    clock_values = iter([0.0, 0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0])
+
+    result = module.drive_startup(
+        lambda: next(frames, gameplay_frame()),
+        sent.append,
+        timeout_s=5.0,
+        clock=clock_values.__next__,
+        sleep=lambda _seconds: None,
+    )
+
+    assert result is True
+    assert [action.text for action in sent] == [" "]
+
+
 def test_controlled_startup_timeout_carries_no_raw_screen_text():
     module = _module()
     secretish = "unknown prompt PRIVATE_SENTINEL"

@@ -51,19 +51,35 @@ def drive_startup(
 ) -> bool:
     startup = NethackStartup(enabled=True)
     deadline = clock() + timeout_s
+    answered_pagers: set[str] = set()
+    last_obs: NethackObservation | None = None
     while True:
         obs = normalize_tty(observe_text(), cols=80, rows=24)
+        last_obs = obs
         actions = startup.consider(obs)
-        if actions is None and startup.state == "gameplay" and gameplay_ready(obs):
-            return True
+        if actions is None and startup.state == "gameplay":
+            if gameplay_ready(obs):
+                return True
+            if obs.prompt == "more" and obs.raw_text not in answered_pagers:
+                answered_pagers.add(obs.raw_text)
+                actions = [Action(type="text", text=" ")]
+            else:
+                actions = []
         if actions:
             for action in actions:
                 send_action(action)
         remaining = deadline - clock()
         if remaining <= 0:
+            detail = ""
+            if last_obs is not None:
+                detail = (
+                    f", prompt={last_obs.prompt}, player={last_obs.player is not None}"
+                    f", hp={last_obs.vitals.hp}, hp_max={last_obs.vitals.hp_max}"
+                    f", dlvl={last_obs.vitals.dungeon_level}, pagers={len(answered_pagers)}"
+                )
             raise StartupTimeoutError(
                 "NetHack startup did not reach gameplay "
-                f"(state={startup.state}, observations={startup.observations}, actions={startup.actions})"
+                f"(state={startup.state}, observations={startup.observations}, actions={startup.actions}{detail})"
             )
         sleep(min(0.5, remaining))
 
