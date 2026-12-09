@@ -176,6 +176,14 @@ def retroarch_audio_volume(game):
     return value
 
 
+def retroarch_projection_sdl_software_render(game) -> bool:
+    """CPU renderer for the projection ffplay only, never RetroArch itself."""
+    value = retroarch_raw(game).get("projection_sdl_software_render", True)
+    if type(value) is not bool:
+        raise AdapterError("[retroarch] projection_sdl_software_render は真偽値である必要があります")
+    return value
+
+
 def retroarch_cfg_lines(g, game, cfg_path: Path, network_port: int) -> list[str]:
     buttons = resolved_buttons(game)
     d = g.display
@@ -542,6 +550,8 @@ class RetroArchCoordinatorAdapter:
                 # (#2097). If that budget is exhausted the state stays
                 # presentation_failed and the operator recovery path remains.
                 '--reproject-on-player-loss',
+                *(['--projection-sdl-software-render']
+                  if retroarch_projection_sdl_software_render(self.game) else []),
                 *(['--audio-sink', audio_sink] if audio_enabled else []),
                 *(['--audio-volume-percent', str(volume)] if audio_enabled and volume is not None else []),
                 '--', *command]
@@ -611,6 +621,7 @@ class RetroArchCoordinatorAdapter:
         self._check_active(deadline, cancel, "preflight")
         if self.game.lifecycle.require_round_boundary and not self._contained():
             raise AdapterError("safe RetroArch requires a private contained presentation")
+        retroarch_projection_sdl_software_render(self.game)
         resolve_rom(self.g, self.game)
         resolve_core(self.game)
         scripted_hanjuku = (hotload(self.game.name).enabled

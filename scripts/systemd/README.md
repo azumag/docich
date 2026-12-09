@@ -21,6 +21,8 @@ tmux 常駐 (architecture.md §2) を主に systemd --user ユニットで包む
 | `docich-ohlcv-daily.service` / `docich-ohlcv-daily.timer` | 暗号資産バックテスト用の公開5分足OHLCVを毎日09:15 JST (00:15 UTC) に取得し、非公開sqliteを365日保持するoneshot+timer。ゲートや配信表示は行わない |
 | `docich-host-metrics.service` | ホスト指標 (load/CPU/meminfo/PSI/disk/固定unit状態) を1回だけ採取するoneshot。ゲーム・配信・他unitは操作しない |
 | `docich-host-metrics.timer` | 毎分00秒に1点採取し、候補順（`~/.local/state/docich/host-metrics` → `~/.local/share/docich/host-metrics` → `~/docich-host-metrics`）で最初に書けた ring (0600/0700、最大240点・256KiB) へ追記 |
+| `docich-shared-overlay-memory-guard.service` | 共有オーバーレイのcgroup memoryが上限(4GiB)以上のときだけ、cooldown(6時間)付きでそのunitをreloadするoneshot (docich#5112)。導入はproduction deployの `ensure_shared_overlay_memory_guard_timer.sh` |
+| `docich-shared-overlay-memory-guard.timer` | 有効化の15分後から10分ごとに上のguardを実行する |
 | `docich-soren-deadline-audit.service` | Soren deadline monitor JSONLを1回走査し、安全代替がある誤配置だけを既存audit filerへ渡すoneshot。ゲーム・配信は操作しない |
 | `docich-soren-deadline-audit.timer` | 5分ごとにfail-open scanを実行し、同一イベントはstateで冪等化する |
 | `docich-webui.service` | `docich webui` を常駐させる simple ユニット (Tailscale serve で公開する場合のみ利用) |

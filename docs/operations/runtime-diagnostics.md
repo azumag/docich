@@ -455,8 +455,17 @@ Chromium rendererだけの VmRSS 合計（MiB）。`.github/workflows/vm-storage
 - しきい値未満へ戻った場合だけ既存alertを閉じる。severity変更時は旧alertを閉じて新しいseverityを作る。
 - 公開Issueにはrenderer RSS・固定しきい値・workflow URLだけを載せる。PID・argv・URL・path・生diagnosticsは載せない。
 
-これは検知・通知のみで、service restart は実行しない。restart は #5113 の
-cooldown付き guard と、ownerが管理する systemd timer の導入・実機検証に分離する。
+この alert は検知・通知のみで、service restart は実行しない。restart は #5113 の
+cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担う。
+
+- user unit `docich-shared-overlay-memory-guard.{service,timer}`（`scripts/systemd/`）を、
+  production deploy の hook `ops/vm_actions/ensure_shared_overlay_memory_guard_timer.sh` が
+  配置して timer を enable する。hook は service を直接 start しない（deploy 中の
+  即時再起動を避ける）。
+- 初回判定は timer 有効化の15分後、以後は10分ごと。
+- overlay unit の cgroup memory が 4 GiB 以上の場合だけ reload する。cooldown は6時間で、
+  reload の直前に `attempted_at` を記録するため、失敗した試行も cooldown に数える
+  （ゲーム切替中などで再起動前に中止した場合も同じ）。
 
 ## 収集元（すべて read-only）
 
