@@ -869,7 +869,9 @@ def _ready(order, mem) -> bool:
             and order.get('general') == chart_adjust.PROBE_GENERAL):
         cells = chart.castles(mem.get('chapter') or 0)
         return _source(order, mem) in cells and order.get('target') in cells
-    if (routes.legs_constrained(mem.get('chapter'))
+    boss_source_gate = ((mem.get('chapter') or 0) in routes.BOSS_BLOCKED_SOURCES
+                        and chart.is_boss_castle(order.get('target')))
+    if ((routes.legs_constrained(mem.get('chapter')) or boss_source_gate)
             and not (order.get('roster_probe') is True
                      and chart.is_boss_castle(order.get('target')))
             and not routes.order_allowed(mem, order,
