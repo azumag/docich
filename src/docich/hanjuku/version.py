@@ -5,4 +5,4 @@ produced a decision (the bot is hot-loaded per observation).
 """
 
 
-BOT_VERSION = 'hanjuku-chart-v1841-diag-map-movement'
+BOT_VERSION = 'hanjuku-chart-v1842-diag-map-movement'

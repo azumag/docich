@@ -424,6 +424,23 @@ def _migrate_card_evidence(mem):
             reason='旧戦闘の選択済みリストは実使用証拠でないためafter_cardを解禁しない')
 
 
+def _card_spend_ledger_step(mem, cur, flow):
+    step = cur.get('step') or (flow or {}).get('kit_step')
+    if not step and cur.get('side') != 'defense':
+        step, _snapshot = _launched_carried_snapshot(mem, cur.get('ally'))
+    return step
+
+
+def _book_card_spent(mem, cur, flow, card):
+    if not isinstance(card, str) or not card:
+        return
+    step = _card_spend_ledger_step(mem, cur, flow)
+    if not step:
+        return
+    spent = mem.setdefault('kit_spent', {}).setdefault(step, [])
+    spent.append(card)
+
+
 def _confirm_card_effect(mem, cur, flow, *, observed, expected, reason):
     """Book a selected card as used from measured post-selection effects."""
     flow = flow if isinstance(flow, dict) else {}
@@ -431,6 +448,7 @@ def _confirm_card_effect(mem, cur, flow, *, observed, expected, reason):
     if not isinstance(card, str) or not card:
         return False
     cur['card_consumption_complete'] = True
+    _book_card_spent(mem, cur, flow, card)
     used = cur.setdefault('cards_used', [])
     if card not in used:
         used.append(card)
@@ -497,12 +515,7 @@ def _card_use_unclassified(mem, cur, reason, *, selected_interrupted=False):
         # An intermediate-castle/chain battle may carry no step of its own;
         # use the launch-snapshot key carried by the card flow (or the same
         # actor's newest launched snapshot) instead of dropping the ledger.
-        step = cur.get('step') or flow.get('kit_step')
-        if not step and cur.get('side') != 'defense':
-            step, _snapshot = _launched_carried_snapshot(mem, cur.get('ally'))
-        if step:
-            spent = mem.setdefault('kit_spent', {}).setdefault(step, [])
-            spent.append(card)
+        _book_card_spent(mem, cur, flow, card)
     cur['card_consumption_complete'] = False
     if not cur.get('deviation_reason'):
         cur['strategy_variant'] = 'card_use_unclassified'
