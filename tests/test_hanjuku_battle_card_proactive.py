@@ -287,6 +287,22 @@ def test_boss_card_priority_reenables_after_the_summoned_egg_ends(monkeypatch):
     assert menus._boss_card_priority_cards(mem, cur) == ['ビッグウェイブ']
 
 
+def test_summoned_egg_end_detects_the_general_row_without_an_exact_name():
+    monkeypatch = None
+    mem = _boss_monster_memory(ally='どうし')
+    cur = mem['battle']
+    cur['ally_egg_summoned'] = True
+    cur['ally_egg_lost'] = False
+    ally = type('Row', (), {'name': 'しゅじんこう', 'hp': 30, 'side': 'ally'})()
+    enemy = type('Row', (), {'name': 'ヒュドラ', 'hp': 500, 'side': 'enemy'})()
+    screen = Screen([], None, '', kind='egg_battle_menu')
+    screen.egg_rows = [ally, enemy]
+    screen.menu_rows = []
+    screen.menu_cursor = None
+    menus.egg_battle_step(screen, mem)
+    assert cur['ally_egg_lost'] is True
+
+
 def test_allied_summon_panel_latches_the_boss_egg_before_its_menu():
     mem = _summon_memory(castle='ボス')
     cur = mem['battle']

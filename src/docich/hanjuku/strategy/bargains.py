@@ -674,7 +674,7 @@ def plan_bargains(mem, shop, header, *, listed=None):
     targets = rich_targets if rich else BARGAIN_ORDER
     unknown = [name for name in targets if held(mem, name) is None]
     _rearm_observation(mem, unknown)
-    if egg_necessity and not added:
+    if necessities and not added:
         # Nothing buyable is known yet. Keep the merchant open until the
         # necessity settles: settling can release its reserve, while treating
         # this empty plan as final would repeat the v1376 premature close.
