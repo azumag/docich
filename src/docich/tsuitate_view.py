@@ -25,8 +25,8 @@ HTML = """<!doctype html><html lang="ja" translate="no"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="google" content="notranslate">
 <title>AI衝立将棋</title>
 <style>
-html,body{margin:0;background:#101317;color:#f4f5f7;font-family:system-ui,-apple-system,sans-serif}
-main{width:960px;height:540px;box-sizing:border-box;padding:28px 38px;display:grid;grid-template-columns:430px 1fr;gap:42px;background:linear-gradient(135deg,#151a20,#0d1014)}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101317;color:#f4f5f7;font-family:system-ui,-apple-system,sans-serif}
+main{position:absolute;width:960px;height:540px;transform-origin:top left;overflow:hidden;box-sizing:border-box;padding:28px 38px;display:grid;grid-template-columns:430px 1fr;gap:42px;background:linear-gradient(135deg,#151a20,#0d1014)}
 h1{font-size:38px;line-height:1.05;margin:0 0 7px}.sub{color:#aeb7c2;font-size:16px;margin-bottom:18px}
 .fog{width:400px;height:400px;box-sizing:border-box;border:2px solid #64583f;background:repeating-linear-gradient(0deg,rgba(215,190,137,.07) 0,rgba(215,190,137,.07) 43px,rgba(215,190,137,.18) 44px),repeating-linear-gradient(90deg,rgba(215,190,137,.07) 0,rgba(215,190,137,.07) 43px,rgba(215,190,137,.18) 44px);display:flex;align-items:center;justify-content:center;text-align:center;padding:42px;color:#d6c7a8;font-size:24px;font-weight:750;line-height:1.5}
 .state{font-size:38px;font-weight:800;line-height:1.15;margin:8px 0 24px}.bad{color:#ffb1b1}.wait{color:#c5cbd3}
@@ -77,7 +77,7 @@ body.reviewing .kifu{height:500px;display:grid;grid-template-columns:351px minma
 .mv{padding:3px 8px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid transparent}.mv.cur{background:rgba(216,187,130,.18);font-weight:800}.mv.own{border-left-color:#6f91dd}.mv.opp{border-left-color:#c96b5d}.mv .who{display:inline-block;width:2.2em;color:#98a3af;font-size:11px}.mv.own .who{color:#9ebaff}.mv.opp .who{color:#e7a39b}
 .cmt{min-height:76px;max-height:112px;overflow:hidden;box-sizing:border-box;border:1px solid #343c46;border-radius:10px;padding:10px 12px;background:rgba(255,255,255,.035);font-size:16px;line-height:1.4}
 </style>
-<main>
+<main id="stage">
 <section><h1>AI衝立将棋</h1><div class="sub">公開配信向け spectator view</div><div class="fog">対局中の駒配置・持ち駒は<br>公平性のため配信しません</div></section>
 <section>
 <div id="state" class="state wait">接続確認中…</div>
@@ -98,6 +98,8 @@ body.reviewing .kifu{height:500px;display:grid;grid-template-columns:351px minma
 <div id="kifu" class="kifu"></div>
 </main>
 <script>
+function fit(){const s=Math.min(innerWidth/960,innerHeight/540),stage=document.getElementById("stage");stage.style.transform="scale("+s+")";stage.style.left=Math.max(0,(innerWidth-960*s)/2)+"px";stage.style.top=Math.max(0,(innerHeight-540*s)/2)+"px";}
+fit();addEventListener("resize",fit);
 const labels={stopped:"待機中",queued:"対戦相手を待っています",playing:"対局中",draining:"終局後に停止します",finished:"対局終了",queue_timeout:"対戦相手が見つかりませんでした",paused:"結果確認待ち"};
 const colorLabel={sente:"先手",gote:"後手"};
 const outcomeLabel={win:"同志AIの勝ち",loss:"同志AIの負け",draw:"引き分け",unknown:"結果未確定"};
