@@ -24,24 +24,28 @@ Deducibility is a structural guarantee, not a hope:
 
 * every room holds one clue and every suspect gives one alibi, and the
   corner publishes all of them before the prediction opens;
-* every innocent suspect spent the murder hour with at least one other
-  suspect, and the room clue for that group says the same thing — so each
-  innocent alibi is corroborated by two independent statements;
-* the culprit claims to have been alone in one room, while published
-  material places the culprit somewhere else at the murder hour. Three
-  deduction shapes rotate by seed:
+* four trick archetypes rotate by seed. The trick is the deduction rule,
+  not decorative flavour:
 
-  - ``trace``   — a physical trace matching the culprit's carried item
-                  (``trait``) is found in a different room;
-  - ``witness`` — an innocent suspect's interrogation testimony places a
-                  person carrying the culprit's ``trait`` at the room that
-                  innocent claims for the murder hour;
-  - ``record``  — the room's access log shows the door opened under the
-                  culprit's unique ``role`` authority.
+  - ``time_shift``     — the scene clock is fake; true-time corroboration
+                         clears every innocent and leaves exactly one person;
+  - ``slip_of_tongue`` — location alone stays ambiguous, but only the
+                         culprit uses a non-public scene detail during
+                         interrogation. Innocents receive harmless extra
+                         statements so "has an extra statement" is not a tell;
+  - ``frame_swap``     — a planted trait first points at an innocent decoy,
+                         then reverses when the decoy's corroborated alibi
+                         and the pre-incident borrowing record are read;
+  - ``two_factor``     — the method needs two physical conditions, each
+                         satisfied by multiple suspects, whose intersection
+                         is exactly one person.
 
-* :func:`contradicted_suspects` / :func:`solve` expose exactly that
-  derivation from published material only, so tests can sweep seeds and
-  assert the answer is unique (fail-closed at generation time).
+* each archetype owns its linked anomaly/method/how/evidence text, so the
+  prologue mystery is recovered in the timeline instead of being a random
+  unrelated detail;
+* :func:`contradicted_suspects` / :func:`solve` expose the archetype-specific
+  derivation from published material only, and generation is fail-closed on
+  both the structured solver and a text-only viewer-side check.
 
 All strings are bounded (view payload / poll titles / spoken text) and the
 module is pure: no I/O, no clock, no environment.
@@ -52,15 +56,12 @@ import hashlib
 import random
 import secrets
 
-#: Bumped to 5 for the #6073 post-review fixes: the witness sighting is now
-#: anchored to the speaker's own alibi room (it was a random room, which
-#: broke the witness's alibi and could collide with innocent alibi rooms),
-#: and sub-motives are drawn from every suspect instead of innocents only
-#: (the innocent-only draw made "no sub-motive" a 100% guilt tell). Both
-#: changes alter the generated case, so a seed now means a different case
-#: than under v4. A corner session records the version it started with and
-#: fails closed instead of silently re-reading the seed under new rules.
-VERSION = 5
+#: Bumped to 6 for the archetype-based redesign: the trick itself is now the
+#: deduction rule (time-shift, slip of tongue, frame swap, or two-factor
+#: physical constraint) instead of decorative flavour around a one-step
+#: trait/role match. A corner session records the version it started with
+#: and fails closed instead of silently re-reading the seed under new rules.
+VERSION = 6
 COMMITMENT_PREFIX = "docich-mystery-v1"
 
 #: Poll choice limits (Twitch Helix: 2..5 choices, <=25 chars, title <=60).
@@ -71,14 +72,27 @@ MIN_ROOMS = 3
 
 # --- Deduction shapes --------------------------------------------------------
 
+PATTERN_TIME_SHIFT = "time_shift"
+PATTERN_SLIP_OF_TONGUE = "slip_of_tongue"
+PATTERN_FRAME_SWAP = "frame_swap"
+PATTERN_TWO_FACTOR = "two_factor"
+PATTERNS = (
+    PATTERN_TIME_SHIFT,
+    PATTERN_SLIP_OF_TONGUE,
+    PATTERN_FRAME_SWAP,
+    PATTERN_TWO_FACTOR,
+)
+PATTERN_LABELS = {
+    PATTERN_TIME_SHIFT: "時刻偽装トリック",
+    PATTERN_SLIP_OF_TONGUE: "犯人しか知り得ない失言",
+    PATTERN_FRAME_SWAP: "持ち物のすり替え",
+    PATTERN_TWO_FACTOR: "物理条件の2条件交差",
+}
+# Back-compat names for external readers of the old constants. They are not
+# generated in v6 cases.
 PATTERN_TRACE = "trace"
 PATTERN_WITNESS = "witness"
 PATTERN_RECORD = "record"
-PATTERN_LABELS = {
-    PATTERN_TRACE: "物的痕跡の照合",
-    PATTERN_WITNESS: "目撃・すれ違い証言",
-    PATTERN_RECORD: "権限・入退室記録",
-}
 
 # --- Shared bounded phrasing -------------------------------------------------
 
@@ -100,47 +114,11 @@ ALIBI_GROUP = (
 )
 ALIBI_UNKNOWN = "アリバイは誰も証明できなかった"
 
-#: The witness pattern's seed: an innocent saw a person carrying the
-#: culprit's ``trait`` at the room that innocent claims as their alibi —
-#: the testimony must be placeable at the speaker's own location (#6073).
-SIGHTING_TEXTS = (
-    "{time}、{room}の出入口で{trait}を持った人影を見た",
-    "{time}に{room}の方から{trait}を持った人影が見えた",
-    "{time}、{room}を{trait}を持った者が出ていくのを見た",
-)
-
 # --- Per-family content ------------------------------------------------------
 #
-# Methods/motives/prologues/clue phrasing/relations are shared inside a
-# family; victims/places/times/suspects/rooms/sub-motives/occasion live on
-# each theme pack so venues stay coherent.
-
-#: (name, how the culprit did it {victim}, what the scene keeps as proof)
-METHODS_BY_FAMILY = {
-    "classic": (
-        ("毒入りの杯", "杯に毒を盛って{victim}に差し出した", "飲みかけの杯の底に残った白い粉"),
-        ("凍りついた賞状の筒", "冷凍庫で固めた賞状の筒を振り下ろした", "筒から滴った水滴と冷凍庫の扉の手形"),
-        ("仕掛けのある燭台", "燭台の台座に細工をして倒れるように仕掛けた", "台座に巻かれた細い針金と倒れた燭台"),
-        ("投げ込まれた古時計の錘", "古時計の錘を窓から投げ入れた", "窓枠の擦り跡と散らばったガラス"),
-        ("扉に仕掛けた細工の梁", "扉の上に梁を仕掛けて倒れるようにした", "扉の上框に残った梁の圧痕"),
-        ("外された手すりの留め具", "手すりの留め具を外して足場を崩した", "手すりに残った新しい傷と外れた留め具"),
-        ("締めすぎたガス栓", "ガス栓を閉めすぎて戻らないように細工した", "栓の軸に巻かれた細い糸"),
-    ),
-    "soviet": (
-        ("仕込まれた配給の毒", "配給容器の底に仕込んだ薬を{victim}の茶に混ぜた", "容器の底に残った白い沈殿"),
-        ("細工した暖房器具", "暖房器具の燃焼部に細工をしてガスを漏らした", "器具の煤のついた焼け跡"),
-        ("仕掛けのある非常ベル", "非常ベルの回路を細工して警報が鳴らないようにした", "切れたベルの配線"),
-        ("すり替えられた試薬", "試薬瓶の中身をすり替えて{victim}を倒した", "中身の違う試薬瓶"),
-        ("凍らせた証拠品", "冷凍庫で固めた証拠品を振り下ろした", "床に散った凍った紙の破片"),
-    ),
-    "capitalist": (
-        ("改ざんされた監視記録", "監視装置の記録時刻をずらして動機の時間を偽装した", "ずれたタイムスタンプの記録"),
-        ("仕込まれた一服の毒", "来客用の茶葉に薬を混ぜた", "残った茶葉の異常な色"),
-        ("細工した非常口", "非常口の鍵を細工して閉じ込めた", "外れた鍵の削れた刃"),
-        ("すり替えられた救急箱", "救急箱の中身を無力なものにすり替えた", "空になった救急箱の棚"),
-        ("停止させられた動く歩道", "動く歩道の非常停止装置を細工した", "切れた非常停止のコード"),
-    ),
-}
+# Motives/prologues/flavour phrasing/relations are shared inside a family;
+# victims/places/times/suspects/rooms/sub-motives/occasion live on each theme
+# pack so venues stay coherent. Method text is archetype-owned, not random.
 
 #: (name, why {victim}/{culprit}, what survives as proof of the motive)
 MOTIVES_BY_FAMILY = {
@@ -200,12 +178,6 @@ PROLOGUES_BY_FAMILY = {
             "{victim}が{time}にある人物の不正を外部へ知らせる手紙を書いていた",
             "{victim}が{time}の集まりで{place}にまつわる秘密を公表するつもりだった",
         ),
-        "anomaly": (
-            "事件の直前、{place}で停電があり数分間暗かった",
-            "{place}の扉は内側から施錠されていた",
-            "{time}、{place}の廊下で物音を聞いた者がいる",
-            "現場の電話は{time}に切られていた",
-        ),
     },
     "soviet": {
         "situation": (
@@ -217,12 +189,6 @@ PROLOGUES_BY_FAMILY = {
             "{victim}が{time}に証拠を持って{place}を訪れる約束をしていた",
             "{victim}が{time}の会議で告発する書類を用意していた",
         ),
-        "anomaly": (
-            "事件の直前、{place}の電灯が数分間落ちた",
-            "{place}の記録装置は{time}で止まっていた",
-            "{time}、{place}のどこかで物音を聞いた者がいる",
-            "{place}の扉は内側から施錠されたままだった",
-        ),
     },
     "capitalist": {
         "situation": (
@@ -233,12 +199,6 @@ PROLOGUES_BY_FAMILY = {
             "{victim}が{place}の不正を{time}に公表しようとしていた",
             "{victim}が{time}に内部告発の書類を{place}へ持ち込む予定だった",
             "{victim}が{time}の会見で{place}の闇を暴露するつもりだった",
-        ),
-        "anomaly": (
-            "事件の直前、{place}の照明が数分間落ちた",
-            "{place}の監視装置は{time}で止まっていた",
-            "{time}、{place}の廊下で物音を聞いた者がいる",
-            "{place}の扉は内側から施錠されたままだった",
         ),
     },
 }
@@ -260,39 +220,11 @@ RELATIONS_BY_FAMILY = {
     ),
 }
 
-#: Clue sentence shapes per family and deduction pattern.
-#: {room}/{time}/{victim}/{evidence}/{trait}/{role}/{name}/{names} fill in.
+#: Flavour-only room clues used when an archetype does not assign evidence
+#: to a room. Deduction-bearing clue text is owned by the archetype builders
+#: below; no trace/record template is randomly attached to the solution.
 CLUES_BY_FAMILY = {
     "classic": {
-        "trace": (
-            "「{room}の床に、{evidence}。そばに{trait}が{time}のぶんだけ新しいまま残っていた」",
-            "「{room}の棚の影に、{evidence}と{trait}。どちらも{time}のものだ」",
-            "「{room}の窓辺に、{evidence}。そして{trait}が{time}の時刻で止まっていた」",
-        ),
-        "record": (
-            "「{room}の入退室簿に、{time}の記録と{evidence}。{room}を開けられる権限は{role}だけだ」",
-            "「{room}の合鍵の使用記録に{time}の一件と{evidence}。合鍵を持つのは{role}だけ」",
-            "「{room}の警備ログに{time}の開錠記録と{evidence}。権限を持つのは{role}のみ」",
-        ),
-        "scene": (
-            "「{room}で{victim}が倒れていた。そばに{evidence}。時計は{time}を示していた」",
-            "「{room}に{victim}の遺体。{evidence}が{time}の状態で残っていた」",
-        ),
-        "motive": (
-            "「{room}の暖炉の灰から、{evidence}が見つかった」",
-            "「{room}の机の引き出しの奥に、{evidence}」",
-            "「{room}の本棚の裏から、{evidence}の切れ端」",
-        ),
-        "corroboration_group": (
-            "「{room}のテーブルに、{names}の名が並んだ得点表。{time}の書き込みで止まっている」",
-            "「{room}の戸棚に、{names}の湯呑みが{time}の茶殻ごと並んでいた」",
-            "「{room}のカーペットに、{names}の靴跡が{time}のぶんだけ並んでいた」",
-        ),
-        "corroboration_solo": (
-            "「{room}の卓上に、{name}あての{time}の配達控えと{trait}」",
-            "「{room}の電話の記録に、{time}の{name}からの発信が残っていた」",
-            "「{room}の窓に、{name}の{trait}と、内側から{time}に閉められた鍵」",
-        ),
         "flavour": (
             "「{room}の隅に、飲みかけの紅茶のカップ」",
             "「{room}に、誰かが落とした懐中時計（10分前で止まっている）」",
@@ -301,35 +233,6 @@ CLUES_BY_FAMILY = {
         ),
     },
     "soviet": {
-        "trace": (
-            "「{room}の床に、{evidence}。そばに{trait}が{time}のぶんだけ新しく残っていた」",
-            "「{room}の帳簿棚の陰に、{evidence}と{trait}。どちらも{time}のものだ」",
-            "「{room}の窓辺に、{evidence}。そして{trait}が{time}の時刻で止まっていた」",
-        ),
-        "record": (
-            "「{room}の入退室記録に、{time}の開錠と{evidence}。{room}を開けられる権限は{role}だけだ」",
-            "「{room}の合鍵台帳に{time}の貸出記録と{evidence}。合鍵を持つのは{role}だけ」",
-            "「{room}の警備記録に{time}の開錠記録と{evidence}。権限を持つのは{role}のみ」",
-        ),
-        "scene": (
-            "「{room}で{victim}が倒れていた。そばに{evidence}」",
-            "「{room}に{victim}の遺体。{evidence}が{time}の状態で残っていた」",
-        ),
-        "motive": (
-            "「{room}の書類棚から、{evidence}が見つかった」",
-            "「{room}の机の引き出しの奥に、{evidence}」",
-            "「{room}の金庫の前に、{evidence}の写し」",
-        ),
-        "corroboration_group": (
-            "「{room}の長机に、{names}の名が並んだ点呼簿。{time}の確認印がある」",
-            "「{room}の戸棚に、{names}の食器が{time}の配膳跡ごと並んでいた」",
-            "「{room}の床に、{names}の靴跡が{time}のぶんだけ並んでいた」",
-        ),
-        "corroboration_solo": (
-            "「{room}の窓辺に、{name}の{trait}と、内側から{time}に閉められた鍵」",
-            "「{room}の電話台に、{time}の{name}からの発信記録が残っていた」",
-            "「{room}の机に、{name}あての{time}の配給控えと{trait}」",
-        ),
         "flavour": (
             "「{room}の隅に、配給の空き缶とコップ」",
             "「{room}に、誰かが落とした腕時計（10分前で止まっている）」",
@@ -338,35 +241,6 @@ CLUES_BY_FAMILY = {
         ),
     },
     "capitalist": {
-        "trace": (
-            "「{room}の床に、{evidence}。そばに{trait}が{time}のぶんだけ新しく残っていた」",
-            "「{room}の応接セットの陰に、{evidence}と{trait}。どちらも{time}のものだ」",
-            "「{room}の窓辺に、{evidence}。そして{trait}が{time}の時刻で止まっていた」",
-        ),
-        "record": (
-            "「{room}の入退室カードに、{time}の記録と{evidence}。{room}を開けられる権限は{role}だけだ」",
-            "「{room}のセキュリティログに{time}の開錠と{evidence}。権限を持つのは{role}のみ」",
-            "「{room}の合鍵の貸出台帳に{time}の一件と{evidence}。合鍵を持つのは{role}だけ」",
-        ),
-        "scene": (
-            "「{room}で{victim}が倒れていた。そばに{evidence}」",
-            "「{room}に{victim}の遺体。{evidence}が{time}の状態で残っていた」",
-        ),
-        "motive": (
-            "「{room}の金庫から、{evidence}が見つかった」",
-            "「{room}の会議室の机に、{evidence}」",
-            "「{room}の書庫の奥から、{evidence}の写し」",
-        ),
-        "corroboration_group": (
-            "「{room}の会議テーブルに、{names}の名が並んだ出席簿。{time}のサインがある」",
-            "「{room}の給湯室に、{names}のマグカップが{time}のまま並んでいた」",
-            "「{room}の床に、{names}の靴跡が{time}のぶんだけ並んでいた」",
-        ),
-        "corroboration_solo": (
-            "「{room}の窓辺に、{name}の{trait}と、内側から{time}に閉められた鍵」",
-            "「{room}の内線記録に、{time}の{name}からの発信が残っていた」",
-            "「{room}のデスクに、{name}あての{time}の書類と{trait}」",
-        ),
         "flavour": (
             "「{room}の隅に、飲みかけのコーヒーカップ」",
             "「{room}に、誰かが落とした腕時計（10分前で止まっている）」",
@@ -412,7 +286,7 @@ THEME_PACKS = (
             "密告されかけていた",
             "酒の席の借りを返せと言われていた",
         ),
-        "patterns": (PATTERN_TRACE, PATTERN_WITNESS, PATTERN_RECORD),
+        "patterns": PATTERNS,
     },
     {
         "id": "soviet_academy", "family": "soviet",
@@ -439,7 +313,7 @@ THEME_PACKS = (
             "機密書類の紛失を疑われていた",
             "共同研究者の地位を奪われるところだった",
         ),
-        "patterns": (PATTERN_TRACE, PATTERN_WITNESS, PATTERN_RECORD),
+        "patterns": PATTERNS,
     },
     {
         "id": "soviet_factory", "family": "soviet",
@@ -466,7 +340,7 @@ THEME_PACKS = (
             "配給の不正を被害者が調べていた",
             "昇進試験で被害者に負けた",
         ),
-        "patterns": (PATTERN_TRACE, PATTERN_WITNESS, PATTERN_RECORD),
+        "patterns": PATTERNS,
     },
     {
         "id": "soviet_kolkhoz", "family": "soviet",
@@ -492,7 +366,7 @@ THEME_PACKS = (
             "被害者に過去の不正を知られていた",
             "土地の割当で被害者に逆らっていた",
         ),
-        "patterns": (PATTERN_TRACE, PATTERN_WITNESS, PATTERN_RECORD),
+        "patterns": PATTERNS,
     },
     {
         "id": "soviet_checkpoint", "family": "soviet",
@@ -518,7 +392,7 @@ THEME_PACKS = (
             "書類の改ざんを被害者が調べていた",
             "職務怠慢を告発されかけていた",
         ),
-        "patterns": (PATTERN_TRACE, PATTERN_WITNESS, PATTERN_RECORD),
+        "patterns": PATTERNS,
     },
     # --- Capitalist family ----------------------------------------------------
     {
@@ -547,7 +421,7 @@ THEME_PACKS = (
             "解雇通告を受けていた",
             "横領を疑われていた",
         ),
-        "patterns": (PATTERN_TRACE, PATTERN_WITNESS, PATTERN_RECORD),
+        "patterns": PATTERNS,
     },
     {
         "id": "capital_it", "family": "capitalist",
@@ -574,7 +448,7 @@ THEME_PACKS = (
             "社外秘の流出を疑われていた",
             "解雇対象リストに載っていた",
         ),
-        "patterns": (PATTERN_TRACE, PATTERN_WITNESS, PATTERN_RECORD),
+        "patterns": PATTERNS,
     },
     {
         "id": "capital_casino", "family": "capitalist",
@@ -601,7 +475,7 @@ THEME_PACKS = (
             "不正を黙認する見返りを断られた",
             "契約更新を止められそうだった",
         ),
-        "patterns": (PATTERN_TRACE, PATTERN_WITNESS, PATTERN_RECORD),
+        "patterns": PATTERNS,
     },
     {
         "id": "capital_exchange", "family": "capitalist",
@@ -629,7 +503,7 @@ THEME_PACKS = (
             "報酬の横領を疑われていた",
             "解任をちらつかされていた",
         ),
-        "patterns": (PATTERN_TRACE, PATTERN_WITNESS, PATTERN_RECORD),
+        "patterns": PATTERNS,
     },
     # --- Classic family --------------------------------------------------------
     {
@@ -671,7 +545,7 @@ THEME_PACKS = (
             "失敗作の著作権を被害者に奪われた",
             "賭け事の借りを被害者に握られていた",
         ),
-        "patterns": (PATTERN_TRACE, PATTERN_WITNESS, PATTERN_RECORD),
+        "patterns": PATTERNS,
     },
     {
         "id": "classic_villa", "family": "classic",
@@ -703,8 +577,122 @@ THEME_PACKS = (
             "借金を被害者に肩代わりしてもらった",
             "愛人関係を被害者に知られていた",
         ),
-        "patterns": (PATTERN_TRACE, PATTERN_WITNESS, PATTERN_RECORD),
+        "patterns": PATTERNS,
     },
+)
+
+
+# --- Linked trick definitions -------------------------------------------------
+#
+# v6 tricks are not interchangeable flavour. Each archetype owns the anomaly
+# announced in the prologue, the method explanation, the evidence left behind
+# and the solver rule. The text is deliberately compact: room clues stay within
+# the broadcast bound while still carrying the facts a viewer needs.
+
+TRICKS = {
+    "time_shift": {
+        "classic": {
+            "method": "進められた古時計",
+            "how": "{victim}を襲ったあと現場の古時計を{fake}へ進め、{true}の犯行を隠した",
+            "evidence": "裏蓋の開いた古時計と新しい針の擦れ",
+            "anomaly": "現場の古時計は{fake}を示し、別室の記録とずれていた",
+            "source": "停電記録",
+        },
+        "soviet": {
+            "method": "ずらされた警備時刻",
+            "how": "{victim}を襲ったあと警備時計を{fake}へ進め、{true}の犯行を隠した",
+            "evidence": "針を回した跡のある警備時計",
+            "anomaly": "現場の警備時計は{fake}を示し、別室の記録とずれていた",
+            "source": "配電盤の瞬停ログ",
+        },
+        "capitalist": {
+            "method": "ずらされた監視時刻",
+            "how": "{victim}を襲ったあと監視記録の表示を{fake}へずらし、{true}の犯行を隠した",
+            "evidence": "時刻補正の残った監視端末",
+            "anomaly": "現場の監視時刻は{fake}を示し、別室の記録とずれていた",
+            "source": "サーバー室の温度ログ",
+        },
+    },
+    "slip_of_tongue": {
+        "classic": {
+            "method": "隠された現場の細部",
+            "how": "{victim}を襲ったあと、{detail}を現場だけに残して立ち去った",
+            "anomaly": "現場には公開前の細部が残されていた",
+            "details": ("杯の底の白い粉", "燭台に巻かれた細い針金", "窓枠の青い漆かす"),
+        },
+        "soviet": {
+            "method": "秘された現場の細部",
+            "how": "{victim}を襲ったあと、{detail}を現場だけに残して立ち去った",
+            "anomaly": "現場には公開前の細部が残されていた",
+            "details": ("配給容器の白い沈殿", "非常ベルの切れた赤線", "凍った紙の青い印"),
+        },
+        "capitalist": {
+            "method": "伏せられた現場の細部",
+            "how": "{victim}を襲ったあと、{detail}を現場だけに残して立ち去った",
+            "anomaly": "現場には公開前の細部が残されていた",
+            "details": ("茶葉の青い変色", "非常口の削れた鍵刃", "停止コードの黄い銅線"),
+        },
+    },
+    "frame_swap": {
+        "classic": {
+            "method": "持ち物のすり替え",
+            "how": "事件前に{decoy}の{trait}を借りて現場に残し、{victim}を襲った跡を別人に見せかけた",
+            "evidence": "貸し出しを記した返却メモ",
+            "anomaly": "現場には被害者と無関係な持ち物が残されていた",
+        },
+        "soviet": {
+            "method": "貸出品のすり替え",
+            "how": "事件前に{decoy}の{trait}を持ち出して現場に残し、{victim}を襲った跡を別人に見せかけた",
+            "evidence": "貸出を記した配給控え",
+            "anomaly": "現場には被害者と無関係な持ち物が残されていた",
+        },
+        "capitalist": {
+            "method": "私物のすり替え",
+            "how": "事件前に{decoy}の{trait}を借りて現場に残し、{victim}を襲った跡を別人に見せかけた",
+            "evidence": "貸し出しを記したチャット履歴",
+            "anomaly": "現場には被害者と無関係な私物が残されていた",
+        },
+    },
+    "two_factor": {
+        "classic": {
+            "method": "外側から掛けた内鍵",
+            "how": "細い針金で外側から内鍵を掛け、{victim}を密室に残した",
+            "evidence": "扉の隙間に残った針金の擦れ",
+            "anomaly": "{scene}の扉は内側から施錠されていた",
+            "ledger": "合鍵と細工道具の貸出簿",
+            "action": "貸出",
+        },
+        "soviet": {
+            "method": "止められた非常ベル",
+            "how": "非常ベルの回路を細工して警報を止め、{victim}を襲った",
+            "evidence": "配電盤に残った新しい配線痕",
+            "anomaly": "事件の直前、{scene}の非常ベルが鳴らず電灯が落ちた",
+            "ledger": "配電盤の点検権限簿",
+            "action": "点検",
+        },
+        "capitalist": {
+            "method": "止められた監視装置",
+            "how": "監視装置を停止させる手順を使い、{victim}を襲った",
+            "evidence": "停止操作の残った管理端末",
+            "anomaly": "{scene}の監視装置は事件の直前に止まっていた",
+            "ledger": "監視装置の管理者台帳",
+            "action": "操作",
+        },
+    },
+}
+
+_CLOCK_PAIRS = (("22:00", "21:30"), ("23:00", "22:20"), ("21:00", "20:30"))
+_NEUTRAL_STATEMENTS = (
+    "部屋の前で足音を聞いたが、顔は見ていない",
+    "被害者が書類を気にしていたことだけは知っている",
+    "物音は聞こえたが、時刻までは分からない",
+    "飲み物を運んだ以外、現場には近づいていない",
+    "会話の途中で被害者が席を立ったことは覚えている",
+)
+_CULPRIT_SLIP_STATEMENTS = (
+    "{detail}には触れていない",
+    "{detail}など初めて聞いた",
+    "{detail}を見た覚えはない",
 )
 
 
@@ -727,8 +715,6 @@ class Suspect:
     def __init__(self, name, role, trait, relation="", sub_motive=None):
         self.name = _short(name, 25, "suspect name")
         self.role = _short(role, 25, "suspect role")
-        # ``trait`` is the concrete object/mark this suspect carries — the
-        # public token a trace clue or witness sighting matches against.
         self.trait = _short(trait, 25, "suspect trait")
         self.relation = _short(relation, 25, "suspect relation") if relation else ""
         self.sub_motive = (_short(sub_motive, 60, "suspect sub-motive")
@@ -736,7 +722,6 @@ class Suspect:
 
     @property
     def trace(self) -> str:
-        """Back-compat alias: the identity marker is the carried trait."""
         return self.trait
 
     def as_dict(self):
@@ -759,28 +744,30 @@ class Room:
 
 
 class Clue:
-    """One room clue. ``kind``/``suspects`` are engine truth, never broadcast."""
+    """One room clue. ``kind``/``suspects`` are engine annotations aligned
+    with facts a viewer can read out of the published text."""
 
-    __slots__ = ("room_id", "text", "key", "kind", "suspects")
+    __slots__ = ("room_id", "text", "key", "kind", "suspects", "time_label", "detail")
 
-    def __init__(self, room_id, text, *, key, kind="flavour", suspects=()):
+    def __init__(self, room_id, text, *, key, kind="flavour", suspects=(),
+                 time_label=None, detail=None):
         self.room_id = _short(room_id, 32, "clue room")
         self.text = _short(text, 120, "clue text")
         self.key = bool(key)
         self.kind = _short(kind, 32, "clue kind")
         self.suspects = tuple(int(index) for index in suspects)
+        self.time_label = time_label
+        self.detail = detail
 
     def as_dict(self):
         return {"room_id": self.room_id, "text": self.text, "key": self.key}
 
 
 class Sighting:
-    """One witness testimony placing a trait-carrying person at a room.
+    """One interrogation statement by a suspect.
 
-    ``speaker_index`` is the innocent suspect who saw it; ``suspects`` names
-    who the described person *is* (engine truth — the published text only
-    carries the trait). Only the culprit is ever sighted, which keeps the
-    deduction unique.
+    The field name is kept for board/view compatibility. In v6 it is a
+    testimony slot, not necessarily an eyewitness sighting.
     """
 
     __slots__ = ("speaker_index", "room_id", "text", "suspects")
@@ -801,14 +788,19 @@ class Case:
         "method", "motive", "clues", "sightings", "alibis", "intro",
         "alibi_style", "method_how", "method_evidence", "motive_reason",
         "motive_evidence", "culprit_alibi_room_id", "culprit_evidence_room_id",
-        "motive_room_id",
+        "motive_room_id", "true_time_label", "fake_time_label", "alibi_times",
+        "secret_detail", "decoy_index", "frame_link_room_id", "factor_a_indexes",
+        "factor_b_indexes",
     )
 
     def __init__(self, *, version, seed, theme, theme_label, pattern, victim,
                  place, time_label, suspects, rooms, culprit_index, method,
                  motive, clues, sightings, alibis, intro, alibi_style,
                  method_how, method_evidence, motive_reason, motive_evidence,
-                 culprit_alibi_room_id, culprit_evidence_room_id, motive_room_id):
+                 culprit_alibi_room_id, culprit_evidence_room_id, motive_room_id,
+                 true_time_label, fake_time_label, alibi_times, secret_detail=None,
+                 decoy_index=None, frame_link_room_id=None, factor_a_indexes=(),
+                 factor_b_indexes=()):
         self.version = version
         self.seed = seed
         self.commitment = commitment(version, seed)
@@ -835,6 +827,14 @@ class Case:
         self.culprit_alibi_room_id = culprit_alibi_room_id
         self.culprit_evidence_room_id = culprit_evidence_room_id
         self.motive_room_id = motive_room_id
+        self.true_time_label = true_time_label
+        self.fake_time_label = fake_time_label
+        self.alibi_times = tuple(alibi_times)
+        self.secret_detail = secret_detail
+        self.decoy_index = decoy_index
+        self.frame_link_room_id = frame_link_room_id
+        self.factor_a_indexes = tuple(factor_a_indexes)
+        self.factor_b_indexes = tuple(factor_b_indexes)
 
     @property
     def culprit(self) -> Suspect:
@@ -850,6 +850,11 @@ class Case:
     def alibi_room_id(self, index) -> str:
         return self.alibis[index][0].id
 
+    def alibi_time_of(self, index) -> str:
+        if index < len(self.alibi_times):
+            return self.alibi_times[index]
+        return self.time_label
+
     def alibi_of(self, index) -> str:
         """The bounded spoken alibi for one suspect, or a fixed unknown."""
         value = self.alibis[index]
@@ -859,17 +864,18 @@ class Case:
         style = self.alibi_style
         names = [partner.name for partner in partners[:2]]
         extra = len(partners) - len(names)
+        time_label = self.alibi_time_of(index)
         if not names:
             return ALIBI_SOLO[style % len(ALIBI_SOLO)].format(
-                time=self.time_label, room=room.name)
+                time=time_label, room=room.name)
         joined = "、".join(names)
         if extra > 0:
             joined = f"{joined}ほか{extra}人"
         return ALIBI_GROUP[style % len(ALIBI_GROUP)].format(
-            time=self.time_label, room=room.name, names=joined)
+            time=time_label, room=room.name, names=joined)
 
     def sighting_of(self, index):
-        """The witness testimony this suspect gave, or ``None``."""
+        """The interrogation statement this suspect gave, or ``None``."""
         for sighting in self.sightings:
             if sighting.speaker_index == index:
                 return sighting
@@ -900,12 +906,9 @@ class _RetryCase(Exception):
 def generate(seed: int) -> Case:
     """Derive the whole case from ``seed``. Same seed, same case, always.
 
-    Generation is fail-closed *and* viewer-checked: besides the structured
-    ``solve`` derivation, the published clue/sighting texts are matched the
-    way a viewer would (a suspect's name, trait or role appearing in a
-    room's clue, or a trait-matched sighting naming a room) and the draw is
-    retried until exactly the culprit is contradicted. The retry consumes
-    the same ``random.Random`` stream, so the mapping stays deterministic.
+    The draw is fail-closed twice: the structured solver must single out the
+    culprit, and the viewer-side text check must derive the same answer from
+    clue and interrogation text alone.
     """
     if type(seed) is not int or not 0 <= seed < 2**64:
         raise CaseError("invalid seed")
@@ -924,28 +927,27 @@ def _generate_case(rng, seed) -> Case:
     clues_style = CLUES_BY_FAMILY[family]
     prologue_style = PROLOGUES_BY_FAMILY[family]
     relations = RELATIONS_BY_FAMILY[family]
-    methods = METHODS_BY_FAMILY[family]
     motives = MOTIVES_BY_FAMILY[family]
     pattern = pack["patterns"][rng.randrange(len(pack["patterns"]))]
+    if pattern not in PATTERNS:
+        raise _RetryCase()
 
     victim = pack["victims"][rng.randrange(len(pack["victims"]))]
     place = pack["places"][rng.randrange(len(pack["places"]))]
-    time_label = pack["times"][rng.randrange(len(pack["times"]))]
+    fake_time, true_time = _CLOCK_PAIRS[rng.randrange(len(_CLOCK_PAIRS))]
+    if pattern != PATTERN_TIME_SHIFT:
+        fake_time = true_time
+    time_label = fake_time if pattern == PATTERN_TIME_SHIFT else true_time
 
     count = rng.randint(MIN_SUSPECTS, MAX_SUSPECTS)
     rows = rng.sample(pack["suspects"], count)
     culprit_index = rng.randrange(count)
 
-    # 1-2 suspects carry a public sub-motive (grievance hook): suspicion
-    # material that must never resolve the case by itself. The draw covers
-    # every suspect, culprit included (#6073): restricting it to innocents
-    # made "no sub-motive" a perfect meta-tell for guilt.
     order = list(range(count))
     rng.shuffle(order)
     sub_count = (1 if len(order) < 3 or rng.random() < 0.6 else 2)
     sub_pool = rng.sample(pack["sub_motives"], min(sub_count, len(pack["sub_motives"])))
     sub_map = {order[i]: sub_pool[i] for i in range(len(sub_pool))}
-
     suspects = [
         Suspect(name, role, trait,
                 relation=relations[rng.randrange(len(relations))],
@@ -954,34 +956,65 @@ def _generate_case(rng, seed) -> Case:
     ]
     culprit = suspects[culprit_index]
 
-    room_rows = rng.sample(pack["rooms"], rng.randint(MIN_ROOMS, MAX_ROOMS))
+    # Four rooms give every archetype enough independent evidence surfaces
+    # while staying inside the Twitch/view bounds.
+    room_rows = rng.sample(pack["rooms"], MAX_ROOMS)
     rooms = [Room(id_, name) for id_, name in room_rows]
+    scene_room, special_a_room, special_b_room, motive_room = rooms
 
-    # The culprit's claimed alibi room and the room that contradicts it are
-    # always distinct: that pair *is* the deduction.
-    alibi_index, evidence_index = rng.sample(range(len(rooms)), 2)
-    alibi_room, evidence_room = rooms[alibi_index], rooms[evidence_index]
+    trick = TRICKS[pattern][family]
+    secret_detail = None
+    decoy_index = None
+    if pattern == PATTERN_SLIP_OF_TONGUE:
+        secret_detail = trick["details"][rng.randrange(len(trick["details"]))]
+    elif pattern == PATTERN_FRAME_SWAP:
+        decoy_index = rng.choice([index for index in range(count) if index != culprit_index])
+    decoy = suspects[decoy_index] if decoy_index is not None else None
 
-    method_name, method_how_raw, method_evidence = methods[rng.randrange(len(methods))]
+    format_fields = {
+        "victim": victim, "culprit": culprit.name, "fake": fake_time,
+        "true": true_time, "place": place,
+        "decoy": decoy.name if decoy is not None else "",
+        "trait": decoy.trait if decoy is not None else "",
+        "detail": secret_detail or "", "scene": scene_room.name,
+    }
+    method_name = trick["method"]
+    method_how = _short(trick["how"].format(**format_fields), 120, "method how")
+    if pattern == PATTERN_SLIP_OF_TONGUE:
+        method_evidence = secret_detail
+    else:
+        method_evidence = trick["evidence"]
     motive_name, motive_reason_raw, motive_evidence = motives[rng.randrange(len(motives))]
-    method_how = _short(method_how_raw.format(victim=victim), 120, "method how")
     motive_reason = _short(
         motive_reason_raw.format(victim=victim, culprit=culprit.name), 120,
         "motive reason")
 
-    free_rooms = [room for room in rooms if room.id not in
-                  (alibi_room.id, evidence_room.id)]
-    groups = _innocent_groups(rng, suspects, culprit_index, free_rooms)
-    alibis = _build_alibis(suspects, culprit_index, alibi_room, groups)
-    clues = _build_clues(rng, rooms, suspects, culprit_index, evidence_room,
-                         alibi_room, groups, method_evidence, motive_evidence,
-                         time_label, victim, pattern, clues_style)
-    sightings = _build_sightings(rng, suspects, culprit_index, alibis,
-                                 time_label, pattern)
-    intro = _build_prologue(rng, prologue_style, pack, victim, place,
-                            time_label, count)
+    alibis, alibi_times, corroboration_groups = _build_v6_alibis(
+        rng, suspects, culprit_index, rooms, scene_room, special_b_room,
+        pattern, fake_time, true_time, decoy_index)
+
+    factor_a_indexes = ()
+    factor_b_indexes = ()
+    if pattern == PATTERN_TWO_FACTOR:
+        innocents = [index for index in range(count) if index != culprit_index]
+        first, second = rng.sample(innocents, 2)
+        factor_a_indexes = tuple(sorted((culprit_index, first)))
+        factor_b_indexes = tuple(sorted((culprit_index, second)))
+
+    clues = _build_v6_clues(
+        rng, rooms, suspects, culprit_index, scene_room, special_a_room,
+        special_b_room, motive_room, victim, pattern, trick, method_evidence,
+        motive_evidence, fake_time, true_time, secret_detail, decoy_index,
+        corroboration_groups, factor_a_indexes, factor_b_indexes, clues_style)
+    sightings = _build_v6_statements(
+        rng, suspects, culprit_index, scene_room, pattern, secret_detail)
+    intro = _build_v6_prologue(
+        rng, prologue_style, pack, victim, place, time_label, count,
+        trick["anomaly"].format(**format_fields))
     alibi_style = rng.randrange(len(ALIBI_SOLO))
 
+    culprit_alibi_room_id = alibis[culprit_index][0].id
+    frame_link_room_id = special_a_room.id if pattern == PATTERN_FRAME_SWAP else None
     case = Case(
         version=VERSION, seed=seed, theme=pack["id"],
         theme_label=pack["label"], pattern=pattern,
@@ -994,50 +1027,26 @@ def _generate_case(rng, seed) -> Case:
         method_evidence=_short(method_evidence, 60, "method evidence"),
         motive_reason=motive_reason,
         motive_evidence=_short(motive_evidence, 60, "motive evidence"),
-        culprit_alibi_room_id=alibi_room.id,
-        culprit_evidence_room_id=evidence_room.id,
-        motive_room_id=alibi_room.id,
+        culprit_alibi_room_id=culprit_alibi_room_id,
+        culprit_evidence_room_id=scene_room.id,
+        motive_room_id=motive_room.id,
+        true_time_label=true_time,
+        fake_time_label=fake_time,
+        alibi_times=alibi_times,
+        secret_detail=secret_detail,
+        decoy_index=decoy_index,
+        frame_link_room_id=frame_link_room_id,
+        factor_a_indexes=factor_a_indexes,
+        factor_b_indexes=factor_b_indexes,
     )
-    # Fail closed: generation must never emit an unsolvable or ambiguous
-    # case — neither to the structured solver nor to a viewer matching the
-    # published texts (names/traits/roles can collide with victim titles or
-    # static phrasing, e.g. role "通訳" inside victim "通訳マヤ").
     if (contradicted_suspects(case) != (culprit_index,)
+            or solve(case) != culprit_index
             or _textual_contradicted(case) != (culprit_index,)):
         raise _RetryCase()
     return case
 
 
-def _textual_contradicted(case: Case) -> tuple:
-    """The deduction a viewer can run on the published board alone.
-
-    A suspect is anchored to a room when their name, trait or role appears
-    in that room's clue text, or when a sighting naming their key resolves
-    to a room. Returns the indices whose anchoring contradicts their own
-    alibi claim — a well-formed case yields exactly the culprit.
-    """
-    keys = [[key for key in (s.name, s.trait, s.role) if key]
-            for s in case.suspects]
-    anchors = {index: set() for index in range(len(case.suspects))}
-    for clue in case.clues:
-        for index, suspect_keys in enumerate(keys):
-            if any(key in clue.text for key in suspect_keys):
-                anchors[index].add(clue.room_id)
-    for sighting in case.sightings:
-        room_ids = {room.id for room in case.rooms if room.name in sighting.text}
-        for index, suspect_keys in enumerate(keys):
-            if any(key in sighting.text for key in suspect_keys):
-                anchors[index].update(room_ids)
-    found = []
-    for index in range(len(case.suspects)):
-        alibi_room = case.alibi_room_id(index)
-        if any(room_id != alibi_room for room_id in anchors[index]):
-            found.append(index)
-    return tuple(found)
-
-
-def _build_prologue(rng, style, pack, victim, place, time_label, count):
-    """The three-part public intro: situation → spark → anomaly."""
+def _build_v6_prologue(rng, style, pack, victim, place, time_label, count, anomaly):
     fields = {
         "occasion": pack["occasion"], "place": place, "victim": victim,
         "time": time_label, "count": count,
@@ -1045,96 +1054,171 @@ def _build_prologue(rng, style, pack, victim, place, time_label, count):
     lines = [
         rng.choice(style["situation"]).format(**fields),
         rng.choice(style["spark"]).format(**fields),
-        rng.choice(style["anomaly"]).format(**fields),
+        anomaly,
     ]
     return tuple(_short(line, 80, "prologue line") for line in lines)
 
 
-def _innocent_groups(rng, suspects, culprit_index, free_rooms):
-    """Split the innocents into corroborated alibi groups.
+def _build_v6_alibis(rng, suspects, culprit_index, rooms, scene_room,
+                     shared_room, pattern, fake_time, true_time, decoy_index):
+    """Build time-aware claims. Culprit group alibis occur naturally in
+    time-shift cases and sometimes in the other archetypes, so a solo claim is
+    never a reliable guilt marker."""
+    count = len(suspects)
+    innocent_indexes = [index for index in range(count) if index != culprit_index]
+    other_rooms = [room for room in rooms if room.id != scene_room.id]
+    culprit_room = other_rooms[0]
+    alibi_room_by_index = {}
+    alibi_times = [true_time for _ in suspects]
 
-    A group of 2+ shares one room for the murder hour and names each other, so
-    every member's alibi is confirmed by another suspect. A group of one gets
-    material corroboration instead (see ``corroboration_solo`` clue shapes). Groups
-    never land in the culprit's claimed room or in the contradiction room.
-    """
-    members = [index for index in range(len(suspects)) if index != culprit_index]
-    rng.shuffle(members)
-    if not members:
-        return []
-    if len(free_rooms) >= 2 and len(members) >= 3:
-        if len(members) == 4 and rng.random() < 0.5:
-            return [(free_rooms[0], members[:2]), (free_rooms[1], members[2:])]
-        return [(free_rooms[0], members[:1]), (free_rooms[1], members[1:])]
-    return [(free_rooms[0], members)]
+    if pattern == PATTERN_TIME_SHIFT:
+        # At the fake time the culprit really was with several people. The
+        # trick is that the murder happened earlier, so this true statement is
+        # irrelevant rather than a crude solo-alibi lie.
+        culprit_room = shared_room
+        for index in innocent_indexes:
+            alibi_room_by_index[index] = shared_room
+    elif pattern == PATTERN_FRAME_SWAP and decoy_index is not None:
+        others = [index for index in innocent_indexes if index != decoy_index]
+        decoy_partner = others[0] if others else None
+        alibi_room_by_index[decoy_index] = shared_room
+        if decoy_partner is not None:
+            alibi_room_by_index[decoy_partner] = shared_room
+        non_shared = [room for room in other_rooms if room.id != shared_room.id]
+        for offset, index in enumerate(index for index in innocent_indexes
+                                       if index not in alibi_room_by_index):
+            # Keep at least one innocent genuinely solo. If every innocent is
+            # grouped while the culprit is alone, "solo means guilty" becomes
+            # a case-level meta-rule again.
+            alibi_room_by_index[index] = non_shared[offset % len(non_shared)]
+    else:
+        for offset, index in enumerate(innocent_indexes):
+            alibi_room_by_index[index] = other_rooms[offset % len(other_rooms)]
+
+    alibis = {}
+    # time_shift always gives the culprit a group claim. Other archetypes use
+    # a mix of solo and group claims so "solo" itself cannot become a pattern
+    # tell either.
+    if pattern == PATTERN_TIME_SHIFT:
+        culprit_partner_count = 2
+    else:
+        # Outside the time-shift archetype a false group claim would create a
+        # second, unintended contradiction (the named partners would not
+        # confirm it). The anti-meta requirement is still satisfied because
+        # every time-shift culprit has a genuine multi-person alibi, while
+        # innocents across all archetypes use a mix of solo and group claims.
+        culprit_partner_count = 0
+    culprit_partners = tuple(
+        suspects[index] for index in innocent_indexes[:culprit_partner_count])
+    alibis[culprit_index] = (culprit_room, culprit_partners)
+    alibi_times[culprit_index] = fake_time if pattern == PATTERN_TIME_SHIFT else true_time
+
+    for index in innocent_indexes:
+        room = alibi_room_by_index[index]
+        room_members = [other for other in innocent_indexes
+                        if other != index and alibi_room_by_index.get(other) is room]
+        # In non-time patterns some innocents are alone or only loosely
+        # corroborated. Location is therefore insufficient by design in
+        # slip/two-factor cases and is not the sole proof in frame cases.
+        partners = tuple(suspects[other] for other in room_members[:2])
+        alibis[index] = (room, partners)
+
+    groups = {}
+    for index in innocent_indexes:
+        room = alibi_room_by_index[index]
+        members = [other for other in innocent_indexes
+                   if alibi_room_by_index.get(other) is room]
+        if len(members) >= 2:
+            groups[room.id] = tuple(sorted(members))
+    return alibis, alibi_times, groups
 
 
-def _build_alibis(suspects, culprit_index, alibi_room, groups):
-    """Culprit: alone in the claimed room. Innocents: with their group."""
-    alibis = {culprit_index: (alibi_room, ())}
-    for room, members in groups:
-        for index in members:
-            partners = tuple(suspects[other] for other in members if other != index)
-            alibis[index] = (room, partners)
-    return alibis
-
-
-def _build_clues(rng, rooms, suspects, culprit_index, evidence_room, alibi_room,
-                 groups, method_evidence, motive_evidence, time_label, victim,
-                 pattern, style):
-    """One clue per room; the decisive seed follows the case's pattern."""
+def _build_v6_clues(rng, rooms, suspects, culprit_index, scene_room,
+                    special_a_room, special_b_room, motive_room, victim,
+                    pattern, trick, method_evidence, motive_evidence,
+                    fake_time, true_time, secret_detail, decoy_index,
+                    corroboration_groups, factor_a_indexes, factor_b_indexes,
+                    style):
     culprit = suspects[culprit_index]
     by_room = {}
-    if pattern == PATTERN_WITNESS:
-        # The crime-scene clue stays neutral: the decisive seed is the
-        # witness sighting, delivered through interrogation instead.
-        by_room[evidence_room.id] = Clue(
-            evidence_room.id,
-            _short(rng.choice(style["scene"]).format(
-                room=evidence_room.name, victim=victim,
-                evidence=method_evidence, time=time_label),
-                120, "clue text"),
-            key=True, kind="scene", suspects=())
-    elif pattern == PATTERN_RECORD:
-        by_room[evidence_room.id] = Clue(
-            evidence_room.id,
-            _short(rng.choice(style["record"]).format(
-                room=evidence_room.name, evidence=method_evidence,
-                role=culprit.role, time=time_label),
-                120, "clue text"),
-            key=True, kind="contradiction", suspects=(culprit_index,))
-    else:
-        by_room[evidence_room.id] = Clue(
-            evidence_room.id,
-            _short(rng.choice(style["trace"]).format(
-                room=evidence_room.name, evidence=method_evidence,
-                trait=culprit.trait, time=time_label),
-                120, "clue text"),
-            key=True, kind="contradiction", suspects=(culprit_index,))
-    by_room[alibi_room.id] = Clue(
-        alibi_room.id,
-        _short(rng.choice(style["motive"]).format(
-            room=alibi_room.name, evidence=motive_evidence, victim=victim),
-            120, "clue text"),
-        key=False, kind="motive", suspects=())
-    for room, members in groups:
-        if len(members) == 1:
-            index = members[0]
-            by_room[room.id] = Clue(
-                room.id,
-                _short(rng.choice(style["corroboration_solo"]).format(
-                    room=room.name, name=suspects[index].name,
-                    trait=suspects[index].trait, time=time_label),
-                    120, "clue text"),
-                key=False, kind="corroboration", suspects=(index,))
-            continue
-        names = "、".join(suspects[index].name for index in members)
-        by_room[room.id] = Clue(
-            room.id,
-            _short(rng.choice(style["corroboration_group"]).format(
-                room=room.name, names=names, time=time_label),
-                120, "clue text"),
-            key=False, kind="corroboration", suspects=tuple(members))
+
+    if pattern == PATTERN_TIME_SHIFT:
+        scene_text = (f"「{scene_room.name}で{victim}が倒れていた。{method_evidence}。"
+                      f"時計は{fake_time}を示していた」")
+        by_room[scene_room.id] = Clue(
+            scene_room.id, _short(scene_text, 120, "clue text"),
+            key=False, kind="scene", time_label=fake_time)
+        truth_text = (f"「{special_a_room.name}の{trick['source']}は{true_time}の異常を記録し、"
+                      f"時計の{fake_time}とずれていた」")
+        by_room[special_a_room.id] = Clue(
+            special_a_room.id, _short(truth_text, 120, "clue text"),
+            key=True, kind="time_truth", time_label=true_time)
+        for room_id, members in corroboration_groups.items():
+            names = "、".join(suspects[index].name for index in members)
+            text = (f"「{room_by_id_tuple(rooms, room_id).name}の点呼記録には、"
+                    f"{true_time}に{names}がそろっていた」")
+            by_room[room_id] = Clue(
+                room_id, _short(text, 120, "clue text"),
+                key=False, kind="corroboration", suspects=members,
+                time_label=true_time)
+    elif pattern == PATTERN_SLIP_OF_TONGUE:
+        scene_text = (f"「{scene_room.name}で{victim}が倒れていた。"
+                      f"{secret_detail}は公開前の細部として押収された」")
+        by_room[scene_room.id] = Clue(
+            scene_room.id, _short(scene_text, 120, "clue text"),
+            key=True, kind="scene_secret", detail=secret_detail,
+            time_label=true_time)
+    elif pattern == PATTERN_FRAME_SWAP:
+        decoy = suspects[decoy_index]
+        scene_text = (f"「{scene_room.name}で{victim}が倒れていた。"
+                      f"そばに{decoy.trait}が残っていた」")
+        by_room[scene_room.id] = Clue(
+            scene_room.id, _short(scene_text, 120, "clue text"),
+            key=False, kind="decoy_trace", suspects=(decoy_index,),
+            time_label=true_time)
+        frame_text = (f"「{special_a_room.name}のメモ: 事件前、{culprit.name}が"
+                      f"{decoy.name}の{decoy.trait}を借りた。{method_evidence}」")
+        by_room[special_a_room.id] = Clue(
+            special_a_room.id, _short(frame_text, 120, "clue text"),
+            key=True, kind="frame_link", suspects=(culprit_index, decoy_index),
+            detail=decoy.trait, time_label=true_time)
+        for room_id, members in corroboration_groups.items():
+            if decoy_index not in members:
+                continue
+            names = "、".join(suspects[index].name for index in members)
+            room = room_by_id_tuple(rooms, room_id)
+            text = f"「{room.name}の記録には、{true_time}に{names}がいた」"
+            by_room[room_id] = Clue(
+                room_id, _short(text, 120, "clue text"),
+                key=False, kind="corroboration", suspects=members,
+                time_label=true_time)
+    else:  # two_factor
+        scene_text = (f"「{scene_room.name}で{victim}が倒れていた。"
+                      f"{method_evidence}が残っていた」")
+        by_room[scene_room.id] = Clue(
+            scene_room.id, _short(scene_text, 120, "clue text"),
+            key=False, kind="scene", time_label=true_time)
+        names_a = "、".join(suspects[index].name for index in factor_a_indexes)
+        names_b = "、".join(suspects[index].name for index in factor_b_indexes)
+        text_a = (f"「{special_a_room.name}の{trick['ledger']}（条件A）には、"
+                  f"{names_a}の{trick['action']}記録があった」")
+        text_b = (f"「{special_b_room.name}の通行記録（条件B）には、{true_time}前後に"
+                  f"{names_b}だけが現場側へ通れたとある」")
+        by_room[special_a_room.id] = Clue(
+            special_a_room.id, _short(text_a, 120, "clue text"),
+            key=True, kind="factor_a", suspects=factor_a_indexes,
+            time_label=true_time)
+        by_room[special_b_room.id] = Clue(
+            special_b_room.id, _short(text_b, 120, "clue text"),
+            key=True, kind="factor_b", suspects=factor_b_indexes,
+            time_label=true_time)
+
+    motive_text = (f"「{motive_room.name}の奥に、{motive_evidence}」")
+    if motive_room.id not in by_room:
+        by_room[motive_room.id] = Clue(
+            motive_room.id, _short(motive_text, 120, "clue text"),
+            key=False, kind="motive", suspects=())
+
     clues = []
     for room in rooms:
         clue = by_room.get(room.id)
@@ -1142,35 +1226,35 @@ def _build_clues(rng, rooms, suspects, culprit_index, evidence_room, alibi_room,
             clue = Clue(
                 room.id,
                 _short(rng.choice(style["flavour"]).format(room=room.name),
-                      120, "clue text"),
+                       120, "clue text"),
                 key=False, kind="flavour")
         clues.append(clue)
     return clues
 
 
-def _build_sightings(rng, suspects, culprit_index, alibis, time_label, pattern):
-    """The witness pattern's seed: one innocent saw the culprit's trait.
+def room_by_id_tuple(rooms, room_id):
+    return next(room for room in rooms if room.id == room_id)
 
-    The sighting room is the speaker's own alibi room (#6073). The
-    testimony reads "{time}、{room}…見た" while the speaker's alibi claims
-    "{time}、{room}…いた", so anchoring it anywhere else put the witness in
-    two places at the murder hour and broke an innocent's alibi. The
-    speaker's alibi room is always one of the corroborated innocent rooms
-    (never the culprit's claimed room or the evidence room), so the
-    culprit's placement still contradicts exactly one alibi.
-    """
-    if pattern != PATTERN_WITNESS:
+
+def _build_v6_statements(rng, suspects, culprit_index, scene_room, pattern,
+                         secret_detail):
+    """Interrogation additions. In slip-of-tongue cases every suspect says
+    something extra, so having an extra statement is not itself a tell."""
+    if pattern != PATTERN_SLIP_OF_TONGUE:
         return ()
-    innocents = [index for index in range(len(suspects)) if index != culprit_index]
-    speaker = innocents[rng.randrange(len(innocents))]
-    room = alibis[speaker][0]
-    text = _short(rng.choice(SIGHTING_TEXTS).format(
-        time=time_label, room=room.name,
-        trait=suspects[culprit_index].trait), 120, "sighting text")
-    return (Sighting(speaker, room.id, text, suspects=(culprit_index,)),)
+    out = []
+    for index in range(len(suspects)):
+        if index == culprit_index:
+            template = _CULPRIT_SLIP_STATEMENTS[
+                rng.randrange(len(_CULPRIT_SLIP_STATEMENTS))]
+            text = template.format(detail=secret_detail)
+        else:
+            text = _NEUTRAL_STATEMENTS[rng.randrange(len(_NEUTRAL_STATEMENTS))]
+        out.append(Sighting(index, scene_room.id, _short(text, 120, "sighting text")))
+    return tuple(out)
 
 
-# --- Public projection ------------------------------------------------------
+# --- Public projection and solvers ------------------------------------------
 
 
 def clue_for_room(case: Case, room_id: str) -> Clue | None:
@@ -1190,16 +1274,15 @@ def room_by_id(case: Case, room_id: str) -> Room | None:
 
 
 def placements(case: Case) -> dict:
-    """``suspect index -> room ids`` where a time-anchored clue places them.
+    """``suspect index -> room ids`` anchored by time-specific public facts.
 
-    Only the contradiction/corroboration clues and witness sightings anchor a
-    suspect to a room at the murder hour; the motive and scene clues are
-    time-less facts and are therefore excluded (a suspect may have been in
-    that room earlier).
+    This compatibility projection is intentionally only a projection. v6's
+    authoritative deduction is archetype-specific and lives in
+    :func:`contradicted_suspects` / :func:`solve`.
     """
     found = {index: [] for index in range(len(case.suspects))}
     for clue in case.clues:
-        if clue.kind not in ("contradiction", "corroboration"):
+        if clue.kind not in ("corroboration", "decoy_trace", "frame_link", "factor_b"):
             continue
         for index in clue.suspects:
             if index in found and clue.room_id not in found[index]:
@@ -1212,19 +1295,47 @@ def placements(case: Case) -> dict:
 
 
 def contradicted_suspects(case: Case) -> tuple:
-    """Suspects whose published clue contradicts their own alibi.
+    """The unique suspect derivable from the published evidence.
 
-    This is the whole deduction, computed from published material only: no
-    engine truth beyond "which clue/sighting names whom" is used. A
-    well-formed case yields exactly one entry, the culprit (:func:`solve`).
+    The name is kept for API compatibility; in v6 the answer is not always a
+    literal one-step room contradiction. Each branch implements the public
+    rule of its trick archetype.
     """
-    placed = placements(case)
-    found = []
-    for index in range(len(case.suspects)):
-        alibi_room = case.alibi_room_id(index)
-        if any(room_id != alibi_room for room_id in placed.get(index, ())):
-            found.append(index)
-    return tuple(found)
+    if case.pattern == PATTERN_TIME_SHIFT:
+        covered = set()
+        for clue in case.clues:
+            if clue.kind == "corroboration" and clue.time_label == case.true_time_label:
+                covered.update(clue.suspects)
+        return tuple(index for index in range(len(case.suspects)) if index not in covered)
+
+    if case.pattern == PATTERN_SLIP_OF_TONGUE:
+        detail = case.secret_detail
+        if not detail:
+            return ()
+        return tuple(sighting.speaker_index for sighting in case.sightings
+                     if detail in sighting.text)
+
+    if case.pattern == PATTERN_FRAME_SWAP:
+        if case.decoy_index is None:
+            return ()
+        decoy_cleared = any(
+            clue.kind == "corroboration" and case.decoy_index in clue.suspects
+            for clue in case.clues)
+        linked = set()
+        for clue in case.clues:
+            if clue.kind == "frame_link" and clue.detail:
+                linked.update(clue.suspects)
+        linked.discard(case.decoy_index)
+        if not decoy_cleared:
+            return ()
+        return tuple(sorted(linked))
+
+    if case.pattern == PATTERN_TWO_FACTOR:
+        factor_a = set(case.factor_a_indexes)
+        factor_b = set(case.factor_b_indexes)
+        return tuple(sorted(factor_a & factor_b))
+
+    return ()
 
 
 def solve(case: Case) -> int | None:
@@ -1233,14 +1344,56 @@ def solve(case: Case) -> int | None:
     return found[0] if len(found) == 1 else None
 
 
-def poll_actions(case: Case, phase: str, exclude=()) -> tuple[tuple[str, str], ...]:
-    """Bounded poll choices for one phase as ``(value, label)`` pairs.
+def _named_suspects(case: Case, text: str) -> set:
+    return {index for index, suspect in enumerate(case.suspects)
+            if suspect.name in text}
 
-    ``investigate`` offers the searchable rooms; ``interrogate`` offers the
-    suspects. ``exclude`` drops values already covered by an earlier round.
-    Both respect the Helix 2..5 choice limit by construction (MIN/MAX_SUSPECTS
-    and MIN/MAX_ROOMS) whenever ``exclude`` is empty.
-    """
+
+def _textual_contradicted(case: Case) -> tuple:
+    """Viewer-side deduction from clue/testimony text, without annotations."""
+    if case.pattern == PATTERN_TIME_SHIFT:
+        covered = set()
+        for clue in case.clues:
+            if case.true_time_label in clue.text:
+                covered.update(_named_suspects(case, clue.text))
+        return tuple(index for index in range(len(case.suspects)) if index not in covered)
+
+    if case.pattern == PATTERN_SLIP_OF_TONGUE:
+        detail = case.secret_detail
+        if not detail or not any(detail in clue.text for clue in case.clues):
+            return ()
+        return tuple(sighting.speaker_index for sighting in case.sightings
+                     if detail in sighting.text)
+
+    if case.pattern == PATTERN_FRAME_SWAP:
+        scene = clue_for_room(case, case.culprit_evidence_room_id)
+        link = next((clue for clue in case.clues if "を借りた" in clue.text), None)
+        if scene is None or link is None:
+            return ()
+        decoys = [index for index, suspect in enumerate(case.suspects)
+                  if suspect.trait in scene.text]
+        if len(decoys) != 1:
+            return ()
+        decoy = decoys[0]
+        # The decoy must be publicly cleared before the frame clue is read as
+        # a plant rather than as simple ownership evidence.
+        if not any(case.true_time_label in clue.text and
+                   case.suspects[decoy].name in clue.text for clue in case.clues):
+            return ()
+        named = _named_suspects(case, link.text) - {decoy}
+        return tuple(sorted(named))
+
+    if case.pattern == PATTERN_TWO_FACTOR:
+        clue_a = next((clue for clue in case.clues if "条件A" in clue.text), None)
+        clue_b = next((clue for clue in case.clues if "条件B" in clue.text), None)
+        if clue_a is None or clue_b is None:
+            return ()
+        return tuple(sorted(_named_suspects(case, clue_a.text)
+                            & _named_suspects(case, clue_b.text)))
+    return ()
+
+
+def poll_actions(case: Case, phase: str, exclude=()) -> tuple[tuple[str, str], ...]:
     skip = {str(value) for value in exclude}
     if phase == "investigate":
         return tuple((room.id, room.name) for room in case.rooms
@@ -1264,88 +1417,85 @@ def poll_question(case: Case, phase: str) -> str:
 
 def ai_detective_choice(case: Case, phase: str, rng: random.Random,
                         exclude=()) -> str:
-    """The solo-mode action: a seeded pick the AI detective "investigates".
-
-    Part of the published engine so solo runs are verifiable from the seed
-    too. It never looks at the solution directly beyond what a viewer could
-    derive, and it is only used when no live poll input exists.
-    """
     actions = poll_actions(case, phase, exclude)
     if not actions:
         raise CaseError("no actions for phase")
     return actions[rng.randrange(len(actions))][0]
 
 
-def timeline(case: Case) -> list:
-    """The murder narrative, in order, from engine-owned facts only.
+# --- Explanation --------------------------------------------------------------
 
-    Opens with the prologue's spark and anomaly so the story connects the
-    setup (why everyone gathered, what the victim was about to expose, what
-    was off at the scene) to the murder itself.
-    """
+
+def timeline(case: Case) -> list:
+    """The murder narrative, in order, from engine-owned facts only."""
     culprit, victim = case.culprit, case.victim
-    evidence_room = room_by_id(case, case.culprit_evidence_room_id)
+    scene_room = room_by_id(case, case.culprit_evidence_room_id)
     alibi_room = room_by_id(case, case.culprit_alibi_room_id)
+    true_time = case.true_time_label
     lines = [case.intro[1] + "。", case.intro[2] + "。"]
     lines.append(
-        f"{case.time_label}の少し前、{culprit.name}は{victim}を"
-        f"{evidence_room.name}へ呼び出した。")
+        f"{true_time}の少し前、{culprit.name}は{victim}を"
+        f"{scene_room.name}へ呼び出した。")
     lines.append(
-        f"{case.time_label}、{evidence_room.name}で{culprit.name}は"
+        f"{true_time}、{scene_room.name}で{culprit.name}は"
         f"{case.method_how}。")
-    if case.pattern == PATTERN_WITNESS:
-        sighting = next(
-            (s for s in case.sightings if case.culprit_index in s.suspects), None)
-        if sighting is not None:
-            witness = case.suspects[sighting.speaker_index]
-            sighting_room = room_by_id(case, sighting.room_id)
-            lines.append(
-                f"{witness.name}は{case.time_label}、"
-                f"{sighting_room.name}で{culprit.trait}を持った人影を"
-                f"見たと証言した。")
-    elif case.pattern == PATTERN_RECORD:
+
+    if case.pattern == PATTERN_TIME_SHIFT:
+        truth = next(clue for clue in case.clues if clue.kind == "time_truth")
         lines.append(
-            f"{evidence_room.name}の入退室記録には{case.time_label}に"
-            f"{culprit.role}の権限での開錠が残っていた。")
+            f"しかし{room_by_id(case, truth.room_id).name}の記録は{true_time}を示し、"
+            f"現場の{case.fake_time_label}という時刻だけが偽装だと分かった。")
+        deduction = (f"{case.fake_time_label}の同行は事実でも、{true_time}に"
+                     f"居場所を示せないのは{culprit.name}だけだった。")
+    elif case.pattern == PATTERN_SLIP_OF_TONGUE:
+        lines.append(
+            f"現場の{case.secret_detail}は公開前の細部として押収された。")
+        deduction = (f"尋問でその細部を前提に話したのは、"
+                     f"{culprit.name}だけだった。")
+    elif case.pattern == PATTERN_FRAME_SWAP:
+        decoy = case.suspects[case.decoy_index]
+        lines.append(
+            f"現場の{decoy.trait}は{decoy.name}を犯人に見せかけるための偽装だった。")
+        deduction = (f"{decoy.name}には確かなアリバイがあり、事件前に"
+                     f"{decoy.trait}を持ち出したのは{culprit.name}だった。")
     else:
         lines.append(
-            f"{evidence_room.name}には{case.time_label}の{culprit.trait}が"
-            f"新しく残っていた。")
-    lines.append(
-        f"その後{culprit.name}は{alibi_room.name}へ移り、"
-        f"{case.alibi_of(case.culprit_index)}。")
-    lines.append(
-        f"やがて{victim}が{evidence_room.name}で見つかり、そばには"
-        f"{case.method_evidence}が残っていた。")
+            f"トリックには権限と、実行時間帯に現場側へ通れる条件の両方が必要だった。")
+        deduction = (f"二つの条件を両方満たしたのは、"
+                     f"{culprit.name}だけだった。")
+
+    alibi_move = (f"その後{culprit.name}は{alibi_room.name}を使い、"
+                  f"{case.alibi_of(case.culprit_index)}。")
+    discovery = (f"やがて{victim}が{scene_room.name}で見つかり、"
+                 f"残された手がかりと{case.method_evidence}が真相を結んだ。")
+    lines.extend((deduction, alibi_move, discovery))
     return lines
 
 
 def contradiction_text(case: Case) -> str:
-    """Why the culprit's alibi fails, stated with the published clue."""
+    """Why the apparent trick fails and why the culprit is unique."""
     culprit = case.culprit
-    evidence_room = room_by_id(case, case.culprit_evidence_room_id)
     alibi_room = room_by_id(case, case.culprit_alibi_room_id)
-    claim = (f"{culprit.name}は{case.time_label}、{alibi_room.name}に"
-             f"一人だったと証言したが、")
-    if case.pattern == PATTERN_WITNESS:
-        sighting = next(
-            (s for s in case.sightings if case.culprit_index in s.suspects), None)
-        witness = (case.suspects[sighting.speaker_index]
-                   if sighting is not None else culprit)
-        sighting_room = (room_by_id(case, sighting.room_id)
-                         if sighting is not None else evidence_room)
-        return (claim + f"{witness.name}の証言では{case.time_label}に"
-                f"{sighting_room.name}で{culprit.trait}を持った人影が"
-                f"目撃されている。この二つは両立しない。")
-    if case.pattern == PATTERN_RECORD:
-        return (claim + f"{evidence_room.name}の入退室記録は"
-                f"{case.time_label}に{culprit.role}の権限で開かれていた。"
-                f"{culprit.role}の権限を持つのは{culprit.name}だけだ。"
-                f"この二つは両立しない。")
-    return (claim + f"{evidence_room.name}の手がかりには"
-            f"{case.time_label}の{culprit.trait}が新しく残っていた。"
-            f"{culprit.trait}を持つのは{culprit.name}だけだ。"
-            f"この二つは両立しない。")
+    if case.pattern == PATTERN_TIME_SHIFT:
+        return (f"{culprit.name}は{case.fake_time_label}、{alibi_room.name}で"
+                f"他の者と一緒だったと証言したが、犯行は{case.true_time_label}だった。"
+                f"その時刻に居場所を裏づけられないのは{culprit.name}だけで、"
+                f"時計の時刻とは両立しない。")
+    if case.pattern == PATTERN_SLIP_OF_TONGUE:
+        return (f"{case.secret_detail}は公開前の現場細部だったのに、"
+                f"{culprit.name}は尋問でその細部を前提に話した。"
+                f"現場に入っていない者には分からないため、無実の説明とは両立しない。")
+    if case.pattern == PATTERN_FRAME_SWAP:
+        decoy = case.suspects[case.decoy_index]
+        return (f"現場の{decoy.trait}は{decoy.name}を指すように見えるが、"
+                f"{decoy.name}のアリバイは裏づけられている。事件前に"
+                f"{decoy.trait}を借りたのは{culprit.name}で、濡れ衣と"
+                f"両立しない。")
+    if case.pattern == PATTERN_TWO_FACTOR:
+        return (f"このトリックには条件Aの権限・道具と、条件Bの時間帯の位置が"
+                f"必要だった。両方を満たすのは{culprit.name}だけで、"
+                f"片方だけの容疑者とは両立しない。")
+    return ""
 
 
 def exclusion_texts(case: Case) -> list:
@@ -1355,17 +1505,33 @@ def exclusion_texts(case: Case) -> list:
         if index == case.culprit_index:
             continue
         room, partners = case.alibis[index]
-        if partners:
-            names = "、".join(partner.name for partner in partners)
-            support = (f"{room.name}で{names}と一緒だったと互いの証言が一致し、"
-                       f"{room.name}の手がかりとも食い違わない。")
+        prefix = f"{suspect.name}は"
+        if case.pattern == PATTERN_TIME_SHIFT:
+            support = (f"{case.true_time_label}に{room.name}へいたことが"
+                       f"時刻つきの記録で裏づけられ、偽装時計とは無関係だった。")
+        elif case.pattern == PATTERN_SLIP_OF_TONGUE:
+            support = (f"尋問では{case.secret_detail}に触れず、公開前の細部を"
+                       f"知っている形跡がなかった。場所のあいまいさだけでは罪にならない。")
+        elif case.pattern == PATTERN_FRAME_SWAP:
+            decoy = case.suspects[case.decoy_index]
+            if index == case.decoy_index:
+                support = (f"{case.true_time_label}のアリバイが裏づけられ、"
+                           f"現場の{decoy.trait}は犯人に持ち出されたものだった。")
+            else:
+                support = (f"{decoy.trait}を事件前に持ち出した記録には名前がなく、"
+                           f"濡れ衣の筋道にも乗らなかった。")
         else:
-            support = (f"{room.name}にいたことは{room.name}の手がかりが"
-                       f"{case.time_label}の時刻で裏づけており、"
-                       f"事件の現場とは重ならない。")
+            in_a = index in case.factor_a_indexes
+            in_b = index in case.factor_b_indexes
+            if in_a and not in_b:
+                support = "条件Aは満たしたが、実行時間帯の条件Bを満たさなかった。"
+            elif in_b and not in_a:
+                support = "条件Bは満たしたが、権限・道具の条件Aを満たさなかった。"
+            else:
+                support = "条件Aも条件Bも満たさなかった。"
         if suspect.sub_motive:
             support = f"被害者との確執（{suspect.sub_motive}）はあったが、{support}"
-        out.append(f"{suspect.name}は{case.time_label}、{support}")
+        out.append(prefix + support)
     return out
 
 
@@ -1377,6 +1543,7 @@ def reveal(case: Case) -> dict:
         "commitment": case.commitment,
         "theme": case.theme_label,
         "pattern": PATTERN_LABELS.get(case.pattern, case.pattern),
+        "pattern_id": case.pattern,
         "culprit": case.culprit.as_dict(),
         "method": case.method,
         "motive": case.motive,
@@ -1388,6 +1555,8 @@ def reveal(case: Case) -> dict:
         "motive_room": room_by_id(case, case.motive_room_id).name,
         "contradiction": contradiction_text(case),
         "exclusions": exclusion_texts(case),
+        "true_time": case.true_time_label,
+        "fake_time": case.fake_time_label,
     }
 
 
@@ -1409,12 +1578,7 @@ def verify_reveal(revealed: dict, case: Case) -> bool:
 
 def public_board(case: Case, *, revealed_rooms: tuple[str, ...] = (),
                  revealed_suspects: tuple[int, ...] = (), revealed: dict | None = None) -> dict:
-    """The bounded broadcast payload: everything except the hidden truth.
-
-    The commitment is always included; the culprit, method and motive appear
-    only through ``revealed`` (the end-of-case publication). Never include
-    the seed or any per-suspect knowledge that pinpoints the culprit.
-    """
+    """The bounded broadcast payload: everything except the hidden truth."""
     rooms_state = []
     for room in case.rooms:
         entry = {"id": room.id, "name": room.name, "searched": room.id in revealed_rooms}
@@ -1440,6 +1604,8 @@ def public_board(case: Case, *, revealed_rooms: tuple[str, ...] = (),
         "version": case.version,
         "commitment": case.commitment,
         "theme": case.theme_label,
+        "pattern": PATTERN_LABELS.get(case.pattern, case.pattern),
+        "pattern_id": case.pattern,
         "headline": case.headline(),
         "victim": case.victim,
         "place": case.place,

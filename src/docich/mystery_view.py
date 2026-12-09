@@ -160,7 +160,7 @@ h1{font-size:26px;line-height:1.05;letter-spacing:.06em;margin:0;font-weight:800
 </section>
 <section id="matrix" hidden>
  <div class="column mrooms"><h2>手がかり（全室）</h2><div id="mrooms"></div></div>
- <div class="column msusp"><h2>容疑者とアリバイ（照合）</h2><div class="hint">時刻つきの手がかりの部屋と、証言の部屋をくらべてください</div><div id="msusp"></div></div>
+ <div class="column msusp"><h2>容疑者とアリバイ（照合）</h2><div class="hint" id="deduction-hint"></div><div id="msusp"></div></div>
 </section>
 <section id="revealboard" hidden>
  <div class="rcol">
@@ -191,20 +191,23 @@ function div(cls,text){const d=document.createElement('div');if(cls)d.className=
 function allSearched(c){const rooms=c.rooms||[];return rooms.length>0&&rooms.every(r=>r.searched);}
 function allAlibis(c){const s=c.suspects||[];return s.length>0&&s.every(x=>x.alibi);}
 function traceRooms(c,s){
- const keys=[s.name,s.trait,s.role].filter(Boolean);const out=[];
- const roomNames=(c.rooms||[]).map(r=>r.name);
+ // v6: deduction-bearing clues are archetype-specific. Named records are
+ // matched by name; only the frame_swap decoy trace is deliberately matched
+ // by carried trait. Testimony itself is already shown on the card, and no
+ // innocent-only trace may be inferred from a role label.
+ const keys=[s.name].filter(Boolean);
+ if(c.pattern_id==='frame_swap'&&s.trait)keys.push(s.trait);
+ const out=[];
  for(const r of (c.rooms||[])){if(r.clue&&keys.some(k=>r.clue.indexOf(k)>=0))out.push(r.name);}
- // 目撃証言も時刻つきの手がかり（#6073）：witness 型事件では決め手が
- // sighting にだけあるため、証言文にこの容疑者の名・持ち物・役職が
- // 出る場合は文中の部屋名も照合へ含める（engine の _textual_contradicted
- // と同じ突き合わせ）。
- for(const other of (c.suspects||[])){
-  const sight=other&&other.sighting;
-  if(sight&&keys.some(k=>sight.indexOf(k)>=0)){
-   for(const name of roomNames){if(sight.indexOf(name)>=0&&out.indexOf(name)<0)out.push(name);}
-  }
- }
  return out;
+}
+function deductionHint(c){
+ return {
+  time_shift:'現場時計と別室記録のずれから真の犯行時刻を求め、その時刻に居場所を示せない一人を探します',
+  slip_of_tongue:'場所だけでは絞り切れません。公開前の細部を知っているように話した一人を探します',
+  frame_swap:'現場の持ち物だけで決めず、持ち主のアリバイと事件前の持ち出し記録を突き合わせます',
+  two_factor:'条件Aと条件Bを両方満たす唯一の人物を探します'
+ }[c.pattern_id]||'手がかりとアリバイを重ね、唯一残る容疑者を探します';
 }
 function suspectMeta(s){
  const parts=[];
@@ -251,6 +254,7 @@ function renderBoard(c,data){
  }
 }
 function renderMatrix(c){
+ el('deduction-hint').textContent=deductionHint(c);
  const mr=el('mrooms');mr.replaceChildren();
  for(const room of (c.rooms||[])){
   const d=div('mrow');
@@ -269,7 +273,7 @@ function renderMatrix(c){
   d.append(div('line say','証言：'+(s.alibi||'未聴取')));
   if(s.sighting)d.append(div('line say','目撃証言：'+s.sighting));
   const traces=traceRooms(c,s);
-  d.append(div('line trace','時刻つきの手がかり・証言：'+(traces.length?traces.join('・'):'なし')));
+  d.append(div('line trace','名前の出る手がかり：'+(traces.length?traces.join('・'):'なし')));
   ms.append(d);
  }
 }

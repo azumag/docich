@@ -7,6 +7,7 @@ prediction is always settled or refunded.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 import random
 import sys
@@ -989,34 +990,49 @@ def test_mystery_corner_flags_off_shows_the_designed_solo_poll_state(
 
 
 def _derive_culprit_from_board(board):
-    """Solve the case from the broadcast board alone, like a viewer would.
+    """Solve the published v6 dossier through the trick's public evidence."""
+    suspects = board["suspects"]
+    clues = [room.get("clue") or "" for room in board["rooms"]]
+    names = {suspect["index"]: suspect["name"] for suspect in suspects}
 
-    Rule the corner states on air: a time-anchored clue or testimony names
-    the room a suspect was in at the murder hour — matched through the
-    suspect's name, carried trait or role authority; compare it with the
-    room that suspect claims. Exactly one suspect's claim must fail.
-    """
-    texts = [(room["name"], room.get("clue") or "") for room in board["rooms"]]
-    for suspect in board["suspects"]:
-        if suspect.get("sighting"):
-            texts.append((None, suspect["sighting"]))
-    contradicted = []
-    for suspect in board["suspects"]:
-        keys = [key for key in (suspect.get("name"), suspect.get("trait"),
-                                suspect.get("role")) if key]
-        placed = set()
-        for room_name, text in texts:
-            if not any(key in text for key in keys):
-                continue
-            if room_name is not None:
-                placed.add(room_name)
-            else:
-                # A sighting text embeds the room name, not a room id.
-                placed.update(room["name"] for room in board["rooms"]
-                              if room["name"] in text)
-        if any(name != suspect.get("alibi_room") for name in placed):
-            contradicted.append(suspect["index"])
-    return contradicted
+    def named(text):
+        return {index for index, name in names.items() if name and name in text}
+
+    if board.get("pattern_id") == "time_shift":
+        truth = next((text for text in clues
+                      if "ずれていた" in text and text.count(":") >= 2), "")
+        times = re.findall(r"\d{1,2}:\d{2}", truth)
+        true_time = next((time for time in times if time != board.get("time")), "")
+        covered = set()
+        for text in clues:
+            if true_time and true_time in text:
+                covered.update(named(text))
+        return [suspect["index"] for suspect in suspects
+                if suspect["index"] not in covered]
+
+    if board.get("pattern_id") == "slip_of_tongue":
+        scene = next((text for text in clues if "公開前の細部" in text), "")
+        detail = scene.split("は公開前の細部", 1)[0].rsplit("。", 1)[-1].strip(" 「」")
+        return [suspect["index"] for suspect in suspects
+                if detail and detail in (suspect.get("sighting") or "")]
+
+    if board.get("pattern_id") == "frame_swap":
+        scene = next((text for text in clues if "倒れていた" in text), "")
+        decoys = [suspect for suspect in suspects
+                  if suspect.get("trait") and suspect["trait"] in scene]
+        link = next((text for text in clues if "を借りた" in text), "")
+        linked = named(link)
+        if len(decoys) != 1 or not linked:
+            return []
+        decoy = decoys[0]["index"]
+        return sorted(index for index in linked if index != decoy)
+
+    if board.get("pattern_id") == "two_factor":
+        factor_a_text = next((text for text in clues if "条件A" in text), "")
+        factor_b_text = next((text for text in clues if "条件B" in text), "")
+        return sorted(named(factor_a_text) & named(factor_b_text))
+
+    return []
 
 
 def test_prediction_opens_on_a_complete_and_uniquely_deducible_dossier(
