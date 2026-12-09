@@ -2204,7 +2204,7 @@ def _leftover_cards(mem, cur):
     audit saw no remaining card. Reuse battle_menus' carried union (plan,
     confirmed kit, kit ledgers) and keep the still-unused names.
     """
-    if not isinstance(cur, dict) or cur.get('cards_used'):
+    if not isinstance(cur, dict) or cur.get('cards_used') or cur.get('cards_empty_observed'):
         return []
     from docich.hanjuku_speedrun.hanjuku.flows.battle_menus import _remaining_carried_cards
     left = list(dict.fromkeys(_remaining_carried_cards(mem, cur)))[:6]
