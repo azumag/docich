@@ -5385,7 +5385,9 @@ def _progress_advance(state, mem, chapter):
 
     Only a larger chapter, a newly cleared chapter, a castle name never held
     in this chapter, a chart order that just became launched, or a new
-    attack-side battle win counts. Attack wins are forward evidence: a castle
+    attack-side battle win counts. A road win by a unique marching attack /
+    retake sortie is attack-side evidence even when the entry message did not
+    establish the battle location. Attack wins are forward evidence: a castle
     siege can need several defender defeats before the capture itself. Counts,
     losses, defensive wins, the chart step visited and the home castle are not
     progress by themselves.

@@ -1824,6 +1824,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1847-ch10-direct-boss-gather",
             "hanjuku-chart-v1847-speedrun-ch10-direct-boss-gather",
             "hanjuku-chart-v1849-speedrun-egg-pending-settled",
+            "hanjuku-chart-v1852-speedrun-road-attack-win-progress",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
                 "hanjuku-chart-v130-summer-cursor-evidence",
