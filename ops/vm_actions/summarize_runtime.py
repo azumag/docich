@@ -85,6 +85,10 @@ SEVERITY_TRIGGERS = (
     "improvement_persist_unreadable",
     "improvement_persist_failure",
     "improvement_persist_clone_disappeared",
+    "opencode_retention_attempt_unreadable",
+    "opencode_retention_attempt_stale",
+    "opencode_retention_attempt_unhealthy_status",
+    "opencode_retention_timer_inactive",
 )
 
 ACTIVE_CORNER_STATUSES = frozenset({"starting", "active", "restoring"})

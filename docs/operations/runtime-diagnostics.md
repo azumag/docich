@@ -1423,6 +1423,7 @@ hard ceilingを維持し、極端な過大envelopeでは既存のoutput_omitted�
 `opencode_retention` は固定stateの `attempt` / `default` / `worker` と専用timerのactive/enabledを返す。
 statusは `running/completed/gate_timeout/disabled/deferred/failed`、reason/stageは固定enum、前後bytes・page数・削除件数・日時だけを許可する。
 最新attemptが失敗/延期/ロック待機切れ、3時間超stale、timer停止ならWARN。古いDB単位のcompletedを最新attemptの成功とみなさない。
+WARNは `severity_trigger_opencode_retention_attempt_unreadable` / `severity_trigger_opencode_retention_attempt_stale` / `severity_trigger_opencode_retention_attempt_unhealthy_status` / `severity_trigger_opencode_retention_timer_inactive` のbooleanとして公開summaryへ投影し、top-levelだけの無属名WARNを残さない。
 秘密・prompt・DB行の内容・例外本文は出力しない。DBファイルサイズと実際のroot空き容量は別に実測する。
 
 `docich-opencode-retention.timer` はゲームから独立した1時間毎のoneshot maintenanceで、supervisor worker / AI queueは追加しない。
