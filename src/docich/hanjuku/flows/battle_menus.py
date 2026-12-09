@@ -1850,6 +1850,24 @@ def defender_egg_pending_step(screen, mem):
     probe = _disabled_defense_pending(screen, mem, cur)
     if probe is not None:
         return probe
+    from . import okunote
+    if (okunote.candidate_chosen(mem, cur)
+            and screen.kind in ('unknown', 'text', 'battle_menu_pending')):
+        if any((guard or {}).get('close_pending') for guard in (
+                cur.get('okunote_egg_preempt'), cur.get('okunote_summon_preempt'))):
+            return [pad('b')]
+        effect_guard = next((guard for guard in (
+            cur.get('okunote_egg_preempt') or {},
+            cur.get('okunote_summon_preempt') or {})
+            if guard.get('stage') == 'selected' and not guard.get('exhausted')), None)
+        if effect_guard is not None:
+            effect_guard['unread_ticks'] = effect_guard.get('unread_ticks', 0) + 1
+            if effect_guard['unread_ticks'] <= 8:
+                return [{'type': 'wait', 'ms': 50}]
+            effect_guard.update(exhausted=True, stage='unavailable', close_pending=True)
+            _record(mem, 'battle_okunote_effect_text_limit', **_battle_labels(cur),
+                    reason='奥の手の候補を選んだ後の演出テキストが観測上限まで続いたためBで送る。メニュー未読ではない')
+            return [pad('b')]
     guard = cur.get('okunote_egg_preempt') or {}
     if (cur.get('card_flow') or cur.get('egg_battle') or mem.get('egg_battle')
             or not all(type(cur.get(k)) is int and cur[k] > 0 for k in ('ally_hp', 'enemy_hp'))):
