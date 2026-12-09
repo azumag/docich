@@ -65,6 +65,7 @@ from .game_switch import (
 from .mystery_case import CaseError, ai_detective_choice, generate, new_seed
 from .mystery_case import VERSION as CASE_VERSION
 from .mystery_case import (
+    PATTERN_LABELS,
     clue_for_room,
     poll_actions,
     poll_question,
@@ -1177,7 +1178,12 @@ class MysteryCornerManager:
             f"推理タイム：手がかり{len(case.rooms)}件／アリバイ{len(case.suspects)}人分\n"
             + deduction_rule_text(case)
         )
-        facts_lines = [f"事件: {case.headline()}（{case.time_label}）"]
+        facts_lines = [
+            f"事件: {case.headline()}（{case.time_label}）",
+            f"推理アーキタイプ: {PATTERN_LABELS.get(case.pattern, case.pattern)}",
+            f"冒頭の異変: {case.intro[2]}",
+            f"推理の切り口: {deduction_rule_text(case)}",
+        ]
         for room in case.rooms:
             clue = clue_for_room(case, room.id)
             facts_lines.append(f"手がかり（{room.name}）: {clue.text if clue else 'なし'}")
@@ -1185,7 +1191,7 @@ class MysteryCornerManager:
             facts_lines.append(f"アリバイ（{suspect.name}）: {case.alibi_of(index)}")
             sighting = case.sighting_of(index)
             if sighting is not None:
-                facts_lines.append(f"目撃証言（{suspect.name}）: {sighting.text}")
+                facts_lines.append(f"追加証言（{suspect.name}）: {sighting.text}")
         self._speak(state, session, kind="deduction",
                     fallback=deduction_summary_text(case),
                     overlay=overlay, facts="\n".join(facts_lines),
@@ -1246,10 +1252,12 @@ class MysteryCornerManager:
                 suspect.name, alibi, relation=suspect.relation,
                 sighting=sighting.text if sighting is not None else None)
             overlay = f"尋問「{suspect.name}（{suspect.role}）」\n{alibi}"
+            if sighting is not None:
+                overlay += f"\n追加証言：{sighting.text}"
             facts = (f"尋問した容疑者: {suspect.name}（{suspect.role}）\n"
                      f"関係: {suspect.relation}\nアリバイ: {alibi}")
             if sighting is not None:
-                facts += f"\n目撃証言: {sighting.text}"
+                facts += f"\n追加証言: {sighting.text}"
         session["phase"] = phase
         poll_view = poll_view or {"question": question, "status": "solo"}
         self._write_view(state, case, session, phase=phase, poll=poll_view)
@@ -1607,16 +1615,19 @@ class MysteryCornerManager:
         verdict_overlay = (
             f"犯人は {culprit_label}\n"
             f"手法：{case.method}／動機：{case.motive}\n"
+            f"トリック：{PATTERN_LABELS.get(case.pattern, case.pattern)}\n"
             f"commit {case.commitment[:16]}… seed {case.seed}\n{result_line}"
         )
         story_overlay = ("事件の全容\n" + "\n".join(revealed["timeline"])
+                         + f"\nトリック：{PATTERN_LABELS.get(case.pattern, case.pattern)}"
                          + f"\n手法：{case.method_how}／証拠：{case.method_evidence}")
         motive_overlay = (
             f"動機：{case.motive}\n{case.motive_reason}。\n"
             f"証拠：{case.motive_room}で見つかった「{case.motive_evidence}」"
         )
         reasoning_overlay = (
-            "推理\n決定打：" + revealed["contradiction"] + "\n\n"
+            f"推理（{PATTERN_LABELS.get(case.pattern, case.pattern)}）\n決定打："
+            + revealed["contradiction"] + "\n\n"
             + "\n".join(f"・{line}" for line in revealed["exclusions"])
         )
         parts = {
@@ -1626,6 +1637,12 @@ class MysteryCornerManager:
             "motive": (reveal_motive_text(case), motive_overlay),
             "reasoning": (reveal_reasoning_text(case), reasoning_overlay),
         }
+        reveal_facts = "\n".join((
+            f"トリック: {PATTERN_LABELS.get(case.pattern, case.pattern)}",
+            f"冒頭の異変: {case.intro[2]}",
+            "時系列: " + " / ".join(revealed["timeline"]),
+            f"決定打: {revealed['contradiction']}",
+        ))
         for step, (name, seconds) in enumerate(REVEAL_PARTS, start=1):
             if self._slot_interrupted(state) == "moved":
                 # The shared slot belongs to another corner now (#6073):
@@ -1639,8 +1656,8 @@ class MysteryCornerManager:
             self._write_view(state, case, session, phase="reveal", reveal_step=step)
             fallback, overlay = parts[name]
             spoken = self._speak(state, session, kind="reveal", fallback=fallback,
-                                 overlay=overlay, marker=f"reveal:{name}",
-                                 allow_llm=False)
+                                 overlay=overlay, facts=reveal_facts,
+                                 marker=f"reveal:{name}", allow_llm=False)
             if spoken is not None:
                 # Never a zero-second skip: the dwell floor plus the bounded
                 # narration drain guarantee the part is actually seen/heard

@@ -191,18 +191,29 @@ def test_long_suspect_and_alibi_fields_scroll_instead_of_hiding_the_ui():
     assert "#msusp::-webkit-scrollbar" in html
 
 
-def test_matrix_trace_matching_follows_v6_archetype_evidence():
-    """v6: named evidence is matched by name; only frame_swap matches the
-    deliberately planted trait. Testimony is displayed separately and is not
-    reinterpreted as a generic room placement."""
+def test_matrix_uses_neutral_v6_summary_instead_of_trace_room_matching():
+    """v6: the matrix must not reinterpret clues through the retired one-step
+    room matcher. It re-states the opening anomaly and labels any additional
+    interrogation text neutrally."""
     html = mystery_view.HTML
-    assert "const keys=[s.name].filter(Boolean);" in html
-    assert "c.pattern_id==='frame_swap'&&s.trait" in html
-    assert "other.sighting" not in html
-    assert "名前の出る手がかり：" in html
+    assert "traceRooms" not in html
+    assert "名前の出る手がかり" not in html
+    assert "時刻つきの手がかり・証言" not in html
+    assert "matrix-intro" in html
+    assert "冒頭の異変と状況" in html
+    assert "追加証言：" in html
+    assert "目撃証言：" not in html
     for marker in ("time_shift", "slip_of_tongue", "frame_swap", "two_factor",
-                   "公開前の細部", "条件Aと条件B", "持ち出し記録"):
+                   "公開前の細部", "権限や道具", "持ち物がいつ誰の手に渡ったか"):
         assert marker in html
+
+
+def test_matrix_intro_has_a_bounded_summary_row_before_the_columns():
+    html = mystery_view.HTML
+    assert "grid-template-rows:auto minmax(0,1fr)" in html
+    assert "#matrix-intro{grid-column:1/-1;" in html
+    assert "max-height:62px" in html and "overflow:hidden" in html
+    assert "#matrix .mrooms,#matrix .msusp{min-height:0}" in html
 
 
 def test_boards_use_the_full_stage_height_instead_of_a_fixed_330px():
@@ -210,7 +221,7 @@ def test_boards_use_the_full_stage_height_instead_of_a_fixed_330px():
     html = mystery_view.HTML
     assert "display:flex;flex-direction:column" in html
     for marker in ("#board{display:flex;gap:10px;flex:1;min-height:0}",
-                   "#matrix{display:flex;gap:10px;flex:1;min-height:0}",
+                   "#matrix{display:grid;grid-template-columns:minmax(0,38%)",
                    "#revealboard{display:flex;gap:9px;flex:1;min-height:0}"):
         assert marker in html
     assert "height:330px" not in html
