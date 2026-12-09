@@ -456,18 +456,6 @@ def boss_probe_cell(mem, name, step=None):
         last = chart.castles(chapter).get(corridor[-1]) if corridor else None
         if last:
             return chart.CH9_BOSS_WAYPOINT
-    # Issue #4922: chapter 10's White House admits a march only through the
-    # south gate's red carpet; the measured boss cell is the roof centre and
-    # a sortie aimed there camps against the ring wall forever. A
-    # castle-origin boss hop (an order step) aims at the south gate instead;
-    # the camp then turns boss_move, whose RECALL jump picks the last leg
-    # (gate -> front door, or an outer corner first) at its start.
-    if chapter == 10 and name and chart.is_boss_castle(name):
-        if step in ('RECALL', 'PURSUIT'):
-            # The RECALL jump routes the hop itself: give it the real boss
-            # cell, never a probe-jittered candidate.
-            return chart.castles(chapter).get(name) or cell
-        return chart.CH10_BOSS_WAYPOINT
     return cell
 
 
@@ -783,16 +771,7 @@ def _y_jump_step(mem, frame):
                     and isinstance(gx, int) and isinstance(gy, int)):
                 origin = (int(round((cursor[0] - ox) * 8)),
                           int(round((cursor[1] - oy) * 8)))
-                if chapter == 10:
-                    # Issue #4922: this first cursor read is where the camped
-                    # general actually stands, so the White House boss jump aims
-                    # at the hop he can walk next — straight in from the carpet,
-                    # the south gate, or an outer corner first — not the walled
-                    # roof cell. Each recall recomputes it from the new position.
-                    leg = chart.ch10_whitehouse_leg(origin, (gx, gy))
-                    if leg is not None:
-                        gx, gy = leg
-                elif chapter == 9:
+                if chapter == 9:
                     if not chart.ch9_boss_approachable(origin):
                         from .world import _owned
                         recall_castle = chart.ch9_unreachable_recall_castle(origin, _owned(mem))
