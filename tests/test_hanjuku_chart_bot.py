@@ -232,6 +232,24 @@ def test_battle_result_uses_only_visible_hp_and_captures_on_attack_win():
     assert mem['stats']['attack_wins'] == 0
 
 
+def test_a_road_win_on_an_attack_sortie_counts_as_attack_progress():
+    base = {'enemy': 'X', 'ally': 'Y', 'enemy_hp': 0, 'ally_hp': 9,
+            'castle': None, 'side': None, 'step': '1-A1', 'cards_used': []}
+    mem = {'chapter': 1, 'battle': {**base, 'march_purpose': 'attack'}}
+    policy.battle_end(mem, 'map'); policy.battle_end(mem, 'map')
+    assert mem['_records'][-1]['outcome'] == 'win'
+    assert mem['stats']['attack_wins'] == 1
+
+
+def test_a_road_win_on_a_move_sortie_does_not_count_as_attack_progress():
+    mem = {'chapter': 1, 'battle': {'enemy': 'X', 'ally': 'Y', 'enemy_hp': 0, 'ally_hp': 9,
+                                    'castle': None, 'side': None, 'step': '1-A1',
+                                    'march_purpose': 'move', 'cards_used': []}}
+    policy.battle_end(mem, 'map'); policy.battle_end(mem, 'map')
+    assert mem['_records'][-1]['outcome'] == 'win'
+    assert mem['stats']['attack_wins'] == 0
+
+
 def test_attack_loss_requeues_the_chart_order_with_bounded_retries():
     for attempt in (1, 2, 3):
         mem = {'chapter': 1, 'retries': {'1-C1': attempt - 1}, 'orders': {'1-C1': 'launched'},

@@ -2464,7 +2464,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                                      'generals_lost': None, 'cards_confirmed': 0, 'card_evidence_version': 1,
                                      'attack_wins': 0})
     stats[{'win': 'wins', 'loss': 'losses'}.get(outcome, 'unclassified')] += 1
-    if outcome == 'win' and cur.get('side') == 'attack':
+    if outcome == 'win' and (cur.get('side') == 'attack'
+                             or cur.get('march_purpose') in ('attack', 'retake')):
         attack_wins = stats.get('attack_wins')
         stats['attack_wins'] = (attack_wins if type(attack_wins) is int and attack_wins >= 0 else 0) + 1
     confirmed = len(cur.get('cards_used', []))
@@ -2636,6 +2637,7 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
             expected_metric=cur.get('strategy_expected'),
             ally=cur.get('ally'), castle=castle, side=cur.get('side'), outcome=outcome,
             observed_metric={'enemy_hp': enemy_hp, 'ally_hp': ally_hp,
+                             'march_purpose': cur.get('march_purpose'),
                              'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally')),
                              # docich#5542/#5551: this is the last observed
                              # ledger value, not a battle-time remaining count.

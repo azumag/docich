@@ -45,7 +45,14 @@ def _battle_context(mem, ally):
                 and sortie.get('status') in ('en_route', 'arrived', 'launched_unconfirmed')
                 and sortie.get('target') not in captured]
     if len(en_route) == 1:
-        return {'castle': None, 'side': None, 'step': en_route[0],
+        step = en_route[0]
+        order = _order_for_step(mem, step) or {}
+        sortie = _sorties(mem).get(step) or {}
+        target = sortie.get('target') or sortie.get('planned_target') or order.get('target')
+        purpose = sortie.get('purpose') or order.get('purpose')
+        attack_march = bool(purpose in ('attack', 'retake') or (target and target not in captured))
+        return {'castle': None, 'side': None, 'step': step,
+                'march_purpose': 'attack' if attack_march else purpose,
                 'context': 'unclassified_location'}
     if en_route:
         return {'castle': None, 'side': None, 'step': None, 'context': 'ambiguous_sortie'}
