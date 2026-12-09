@@ -2925,6 +2925,22 @@ class TestHttpHandlers(unittest.TestCase):
         self.assertEqual(argv[-1], "stop")
         self.assertEqual(data["corner"]["target"], "base")
 
+    def test_post_corners_stop_text_game_rejects_foreign_retro_state(self):
+        self._write_text_game_catalog_config()
+        run = self.repo_root / "run"
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "retro_corner.json").write_text(json.dumps({
+            "status": "active", "game": "hanjuku-hero",
+        }), encoding="utf-8")
+        with mock.patch("docich.webui.subprocess.Popen") as popen:
+            status, data = self._request(
+                "POST", "/api/corners",
+                {"action": "stop", "corner": "text-game", "confirm": True},
+            )
+        self.assertEqual(status, 409, data)
+        self.assertEqual(data["error"], "text_game_not_active")
+        popen.assert_not_called()
+
     def test_post_corners_new_game_requires_confirmation_and_preserves_other_modes(self):
         self._write_hanjuku_catalog_config()
         self._write_rotation_state(status="ready", pending=None)

@@ -570,6 +570,7 @@ class CornerRotationManager:
                 "id": corner.id,
                 "adapter": corner.adapter,
                 "game": corner.game,
+                **({"games": list(corner.games)} if corner.adapter == "text_game" else {}),
             }
             for corner in self.catalog
         }
@@ -1262,10 +1263,14 @@ class CornerRotationManager:
             raise RotationError("invalid known corner ledger")
         for corner in self.catalog:
             current = {"id": corner.id, "adapter": corner.adapter, "game": corner.game}
+            if corner.adapter == "text_game":
+                current["games"] = list(corner.games)
             previous = known.get(corner.id)
             if (isinstance(previous, dict)
-                    and (previous.get("adapter"), previous.get("game"))
-                    != (corner.adapter, corner.game)):
+                    and (previous.get("adapter"), previous.get("game"),
+                         tuple(previous.get("games") or ()))
+                    != (corner.adapter, corner.game,
+                        tuple(corner.games if corner.adapter == "text_game" else ()))):
                 retired_key = f"retired:{corner.id}:{previous.get('game', 'unknown')}"
                 known.setdefault(retired_key, previous)
             known[corner.id] = current
@@ -3403,7 +3408,10 @@ def run_manual(g, manager, games):
         path = getattr(manager, "state_path", None) or manager.path
         def matching_pairs(corner):
             if corner.adapter == "text_game":
-                return [(corner, game) for game in corner.games if game in games]
+                return [(corner, game) for game in corner.games
+                        if game in games
+                        and rotation._pinned_manual_subgame_eligible(
+                            {"corner": corner.id, "game": game})]
             if corner.game in games:
                 return [(corner, corner.game)]
             return []
@@ -3425,6 +3433,9 @@ def run_manual(g, manager, games):
                 selected_game = next(iter(pair_games))
             else:
                 raise RotationError("manual pending owner mismatch")
+            if not rotation._pinned_manual_subgame_eligible(
+                    {"corner": chosen.id, "game": selected_game}):
+                raise RotationError("reserved manual corner is disabled")
             stored_profile = request.get("capture_profile")
             if stored_profile not in {None, "rejected_png_v1"}:
                 raise RotationError("manual pending capture profile is unsupported")

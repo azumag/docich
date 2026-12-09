@@ -1808,8 +1808,12 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1840-speedrun-confirmed-card-kit-spent",
             "hanjuku-chart-v1841-ch9-boss-x-offset",
             "hanjuku-chart-v1841-speedrun-ch9-boss-x-offset",
+
+            "hanjuku-chart-v1842-diag-map-movement",
+            "hanjuku-chart-v1842-speedrun-diag-map-movement",
             "hanjuku-chart-v1843-opening-control-order",
             "hanjuku-chart-v1843-speedrun-opening-control-order",
+origin/main
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
                 "hanjuku-chart-v130-summer-cursor-evidence",
@@ -7257,3 +7261,22 @@ class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
         self.assertNotIn('hanjuku_speedrun', module._HARD_KEEP)
         self.assertNotIn('hanjuku_speedrun', module._HARD_DROP_ORDER)
         self.assertIn('hanjuku_speedrun', captured['payload'])
+
+
+
+def test_retained_corner_reason_matches_text_game_subgame(tmp_path):
+    module = load_collector()
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "known_corners": {"text-game": {
+            "id": "text-game", "adapter": "text_game", "game": "text-game",
+            "games": ["ninvaders", "nsnake", "bastet"],
+        }},
+        "failed_corners": [{"corner": "text-game", "game": "nsnake",
+                            "reason_code": "base-game-unrestored"}],
+    }))
+    _write_retained_game_switch(tmp_path, game="nsnake")
+    (tmp_path / "retro_corner.json").write_text(json.dumps({
+        "status": "failed", "game": "nsnake"}))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    assert output["retro_corner"]["retained_reason"] == "base-game-unrestored"

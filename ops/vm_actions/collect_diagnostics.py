@@ -8728,8 +8728,12 @@ def _project_corner_state(data):
             "hanjuku-chart-v1840-speedrun-confirmed-card-kit-spent",
             "hanjuku-chart-v1841-ch9-boss-x-offset",
             "hanjuku-chart-v1841-speedrun-ch9-boss-x-offset",
+
+            "hanjuku-chart-v1842-diag-map-movement",
+            "hanjuku-chart-v1842-speedrun-diag-map-movement",
             "hanjuku-chart-v1843-opening-control-order",
             "hanjuku-chart-v1843-speedrun-opening-control-order",
+origin/main
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
             "hanjuku-chart-v1830-escape-preempted-terminal",
@@ -9997,7 +10001,15 @@ def _retained_corner_reason(rotation_data, game):
         if not isinstance(corner_id, str):
             continue
         record = known.get(corner_id)
-        if isinstance(record, dict) and record.get("game") == game:
+        if not isinstance(record, dict):
+            continue
+        if record.get("adapter") == "text_game":
+            games = record.get("games")
+            row_game = row.get("game")
+            matched = game == row_game or (isinstance(games, list) and game in games)
+        else:
+            matched = record.get("game") == game
+        if matched:
             reason = row.get("reason_code")
     return reason if reason in CORNER_RETAINED_REASONS else None
 
@@ -16218,7 +16230,7 @@ class _NethackEvidenceReader:
 # Keep this mapping fixed: never turn a state-provided corner/path into a read.
 PROGRAM_ADMISSION_OWNERS = {
     **{name: 'retro_corner' for name in (
-        'ninvaders', 'nsnake', 'bastet', 'moon-buggy', 'pacman4console', 'hanjuku-hero')},
+        'ninvaders', 'nsnake', 'bastet', 'moon-buggy', 'pacman4console', 'hanjuku-hero', 'text-game')},
     'nethack': 'nethack_corner', 'paper': 'paper_corner', 'meriken': 'soren91_corner',
     'tsuitate': 'tsuitate_corner', 'weather': 'weather_corner',
     'yosou-oh': 'yoso_corner', 'doushi-card': 'doushi_corner',

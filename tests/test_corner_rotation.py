@@ -3873,3 +3873,25 @@ def test_text_game_manual_queue_rejects_a_paused_pinned_subgame(tmp_path, monkey
     with pytest.raises(RotationError, match="no unique eligible manual corner"):
         manager.queue_manual("nsnake")
     assert manager.queue_manual("bastet")["corner"] == "text-game"
+
+
+
+def test_text_game_retired_observer_matches_owned_subgames(tmp_path):
+    from docich.corner_adapters import RetiredCornerObserver
+
+    g = load_global(tmp_path)
+    g.state_dir.mkdir(parents=True, exist_ok=True)
+    (g.state_dir / "retro_corner.json").write_text(json.dumps({
+        "status": "completed", "game": "nsnake",
+    }))
+    (g.state_dir / "retro_corner_manual.json").write_text(json.dumps({
+        "status": "active", "game": "hanjuku-hero",
+    }))
+    observer = RetiredCornerObserver(g, {
+        "id": "text-game", "adapter": "text_game", "game": "text-game",
+        "games": ["ninvaders", "nsnake", "bastet"],
+    })
+
+    assert [state["game"] for state in observer.observations()] == ["nsnake"]
+    assert [pair[1].name for pair in observer.improvement_path_sets()] == [
+        "corner_improve_ninvaders.json", "corner_improve_nsnake.json", "corner_improve_bastet.json"]

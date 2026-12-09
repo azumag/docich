@@ -661,3 +661,15 @@ def test_default_fifo_listing_does_not_use_audio_filter(admission):
     result = collect()
     assert (result['failure_stage'], result['failure_code']) == ('fifo', 'non_regular')
     assert result['earlier_waiter'] is None
+
+
+def test_text_game_pending_is_observed_through_retro_owner(admission):
+    owners, _, _, collect = admission
+    ledger = json.loads((owners / 'corner_rotation.json').read_text())
+    ledger['pending']['corner'] = 'text-game'
+    write(owners / 'corner_rotation.json', ledger)
+
+    result = collect()
+
+    assert result['status'] == 'observed'
+    assert result['pending_queue_matches'] is True
