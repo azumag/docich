@@ -374,6 +374,8 @@ def ambush_contact(mem):
         if not (isinstance(aim, (list, tuple)) and len(aim) == 2):
             continue
         shift = CH9_AMBUSH_X_OFFSET if (mem.get('chapter') or 0) == 9 else 0
+        if tuple(aim) in (chart.CH9_BOSS_WAYPOINT, chart.CH9_EAST_MOUTH):
+            shift = 0
         base_aim = (aim[0] - shift, aim[1])
         if abs(base_aim[0] - cell[0]) + abs(base_aim[1] - cell[1]) > 16:
             continue
