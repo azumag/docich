@@ -797,6 +797,11 @@ class ControlPlaneWiringTests(unittest.TestCase):
         self.assertNotIn('"$home_root/soren-persist"', text)
         self.assertIn("live streaming encoder", text)
 
+    def test_system_journal_vacuum_rotates_active_files_first(self):
+        text = HELPER.read_text(encoding="utf-8")
+        self.assertIn("run_cmd sudo -n journalctl --rotate --vacuum-size=200M", text)
+        self.assertNotIn("run_cmd sudo -n journalctl --vacuum-size=200M", text)
+
     def test_helper_payload_fits_gateway_stdin_cap(self):
         # gateway execute() reads at most 16384 bytes from stdin; the control
         # plane prepends a 3-line preamble (APPLY / VOICEVOX_ARCHIVE /

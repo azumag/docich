@@ -57,7 +57,7 @@ du -sx -B1 /opt/voicevox/voicevox.7z.001
 
 ```bash
 apt-get clean                      # /var/cache/apt 0.34 GiB
-journalctl --vacuum-size=200M      # /var/log/journal 0.43 GiB → 約0.2 GiB
+journalctl --rotate --vacuum-size=200M  # /var/log/journal 0.43 GiB → 約0.2 GiB（active fileを先にarchive化）
 ```
 
 snap の disabled revision 削除（≈0.23 GiB）:
