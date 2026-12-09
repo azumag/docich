@@ -77,6 +77,13 @@ def test_our_generals_box_panning_in_is_not_confirmed():
     assert st['policy']['battle']['summon_scene'] is True
 
 
+def test_a_static_partial_command_box_is_promoted_after_the_draw_cap():
+    st, decisions, buttons = run(state(), *([PAN] * (menus.EGG_BATTLE_MENU_PENDING_MAX + 2)))
+    assert buttons[:menus.EGG_BATTLE_MENU_PENDING_MAX] == [[]] * menus.EGG_BATTLE_MENU_PENDING_MAX
+    assert buttons[menus.EGG_BATTLE_MENU_PENDING_MAX] != []
+    assert 'egg_battle_menu_incomplete' in decisions
+
+
 def test_a_summon_dialogue_page_is_acknowledged_only_once_it_stays():
     # 19:57:14 and 20:14:43: an A on the second look at the last page still
     # met the skill box. Pages advance by themselves; only a lasting one gets A.
