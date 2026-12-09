@@ -2625,7 +2625,10 @@ def card_list_step(screen: Screen, mem):
                         card=flow.get('card'), observed_metric=observed,
                         expected_metric=expected, reason=reason)
                 cur['card_flow'] = None
-                return []
+                # docich#6556: the confirmation frame is still the open card
+                # list. Dropping the owner with no input left that list to
+                # the unreadable-screen A burst; close it with its exit key.
+                return [pad('b')]
             # Owner 2026-11-02 (VSヴィーナス at オトラント): a timed-out
             # announce means the list is still open — the carry may never
             # have fired, so retreating here leaves the card unused.
