@@ -8,7 +8,7 @@ from __future__ import annotations
 from collections import Counter
 from types import SimpleNamespace
 
-from ..os_layer.screen import OKUNOTE_CHOICES, Screen
+from ..os_layer.screen import OKUNOTE_CHOICES, Screen, _confused_egg_battle_menu_rows
 from ... import hanjuku_chart as chart, hanjuku_experience as experience, hanjuku_reference as reference
 from ...hanjuku_egg_reference import general_max_hp
 from ..decision_log import _record
@@ -3401,6 +3401,14 @@ def _allied_egg_monster_rows(screen, battle):
     return rows
 
 
+def _confused_enemy_left_command(screen):
+    """A confusion message beside the enemy's left-column command box."""
+    if 'めをまわしてる' not in (screen.text or '') or not screen.egg_rows:
+        return False
+    return any(x == 40 and word == 'こうげき'
+               for line in screen.menu_rows for x, word in line.spans())
+
+
 def egg_battle_step(screen: Screen, mem):
     """Summoned-monster battle: a turn menu that waits for a command.
 
@@ -3412,6 +3420,12 @@ def egg_battle_step(screen: Screen, mem):
     A measured ゾンビ summon is the exception: it is met with melee and the
     egg is kept (owner 2026-11-24, ``MELEE_ONLY_SUMMONS``).
     """
+    if _confused_enemy_left_command(screen):
+        _record(mem, 'egg_battle_confused_enemy_wait',
+                observed_metric={'cursor_y': screen.menu_cursor,
+                                 'left_column_attack': True},
+                reason='混乱表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ')
+        return []
     if screen.kind != 'egg_battle_menu':
         mem.pop('egg_menu_stage', None)
         mem.pop('enemy_general_menu', None)
@@ -3419,6 +3433,13 @@ def egg_battle_step(screen: Screen, mem):
         return [pad('a')]
     _labels = {word for _, _, word in _options(screen)}
     _battle_ctx = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    if _confused_egg_battle_menu_rows(screen, screen.egg_rows):
+        _record(mem, 'egg_battle_confused_attack',
+                observed_metric={'cursor_y': screen.menu_cursor,
+                                 'labels': sorted(_labels),
+                                 'right_column_attack': True},
+                reason='混乱中は右列の自軍こうげきだけが選択可能なため、灰色のたいきゃくや敵コマンドへ進まずAで戦闘を進める')
+        return [pad('a')]
     # The same five-item list is classified egg_battle_menu once きりふだ drops
     # off its upper page.  The right-hand column is part of the evidence: the
     # enemy-general command menu is drawn on the left and ignores the player's
