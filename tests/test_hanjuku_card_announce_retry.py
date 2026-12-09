@@ -120,8 +120,12 @@ def test_announce_timeout_row_absent_on_two_frames_confirms_use():
     flow = cur['card_flow']
     flow.update(stage='announce', selection_planned=True,
                 names_at_select=['ゼンマイン', 'イッテツーン'])
+    outputs = []
     for i in range(7):
-        p.card_list_step(_card_screen(['イッテツーン'], sha=_sha(i + 1)), mem)
+        outputs.append(p.card_list_step(_card_screen(['イッテツーン'], sha=_sha(i + 1)), mem))
+    # docich#6556: 消費確定で所有者が消えた瞬間、開いたままの一覧が
+    # unknown/text のA連打へ落ちた。確定した一覧はBで閉じて戦闘へ戻す。
+    assert outputs[-1] == [p.pad('b')]
     assert cur['card_flow'] is None
     assert cur['cards_used'] == ['ゼンマイン']
     assert cur['card_consumption_complete'] is True
