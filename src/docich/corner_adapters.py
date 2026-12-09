@@ -656,6 +656,7 @@ class RetiredCornerObserver:
         self.g = g
         self.corner_id = record["id"]
         self.game = record["game"]
+        self.games = tuple(record.get("games") or ())
         self.adapter_name = record["adapter"]
         self.state_path = Path(g.state_dir) / self.STATE_FILES[self.adapter_name]
 
@@ -667,7 +668,13 @@ class RetiredCornerObserver:
             state = json.loads(path.read_text())
             if not isinstance(state, dict):
                 raise CornerExecutionError("invalid retired corner state")
-            if self.adapter_name == "paper" or state.get("game", self.game) == self.game:
+            if self.adapter_name == "text_game":
+                owned = self.games or (self.game,)
+                if state.get("game") not in owned:
+                    continue
+            elif self.adapter_name != "paper" and state.get("game", self.game) != self.game:
+                continue
+            if self.adapter_name == "paper" or self.adapter_name == "text_game" or state.get("game", self.game) == self.game:
                 if self.adapter_name == "paper":
                     state = normalize_terminal_paper_failure(self.g.state_dir, state, self.game)
                 yield state
@@ -677,27 +684,37 @@ class RetiredCornerObserver:
             return _reconcile_terminal_paper_failures(self.g)
         return True
 
-    def improvement_paths(self):
+    def improvement_path_sets(self):
         root = Path(self.g.state_dir)
         if self.adapter_name == "paper":
-            return root / "locks/paper-improve.lock", root / "trading/paper_improve_status.json"
-        return root / "locks" / f"corner-improve-{self.game}.lock", root / f"corner_improve_{self.game}.json"
+            return ((root / "locks/paper-improve.lock", root / "trading/paper_improve_status.json"),)
+        games = self.games if self.adapter_name == "text_game" and self.games else (self.game,)
+        return tuple((root / "locks" / f"corner-improve-{game}.lock",
+                      root / f"corner_improve_{game}.json")
+                     for game in games)
+
+    def improvement_paths(self):
+        return self.improvement_path_sets()[0]
 
     def resources_released(self):
         if _queue_dispatch(self.g):
             return True
-        lock_path, status_path = self.improvement_paths()
-        if lock_path.exists():
-            with lock_path.open("a") as lock:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return False
+        pairs = self.improvement_path_sets()
+        for lock_path, _status_path in pairs:
+            if lock_path.exists():
+                with lock_path.open("a") as lock:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return False
         for state in self.observations():
             job = state.get("improve_job") or {}
             if job.get("spawned") is not True:
                 continue
-            if not _improvement_released(status_path, state):
+            game = state.get("game") if self.adapter_name == "text_game" else self.game
+            pair = next((pair for pair in pairs
+                         if pair[1].name == f"corner_improve_{game}.json"), pairs[0])
+            if not _improvement_released(pair[1], state):
                 return False
         return True
 

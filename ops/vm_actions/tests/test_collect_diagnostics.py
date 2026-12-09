@@ -7255,3 +7255,22 @@ class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
         self.assertNotIn('hanjuku_speedrun', module._HARD_KEEP)
         self.assertNotIn('hanjuku_speedrun', module._HARD_DROP_ORDER)
         self.assertIn('hanjuku_speedrun', captured['payload'])
+
+
+
+def test_retained_corner_reason_matches_text_game_subgame(tmp_path):
+    module = load_collector()
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "known_corners": {"text-game": {
+            "id": "text-game", "adapter": "text_game", "game": "text-game",
+            "games": ["ninvaders", "nsnake", "bastet"],
+        }},
+        "failed_corners": [{"corner": "text-game", "game": "nsnake",
+                            "reason_code": "base-game-unrestored"}],
+    }))
+    _write_retained_game_switch(tmp_path, game="nsnake")
+    (tmp_path / "retro_corner.json").write_text(json.dumps({
+        "status": "failed", "game": "nsnake"}))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    assert output["retro_corner"]["retained_reason"] == "base-game-unrestored"

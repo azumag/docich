@@ -2588,6 +2588,15 @@ def _hanjuku_stop_retryable(g: GlobalConfig, state: dict) -> bool:
                     for k in ("game", "runtime_id", "generation", "lease_id")))
 
 
+class CornerNotActiveError(ValueError):
+    """The requested corner owns neither an active manual nor an active base run."""
+
+    def __init__(self, corner_id: str):
+        super().__init__(f"{corner_id} is not active")
+        self.corner_id = corner_id
+        self.error = f"{corner_id.replace('-', '_')}_not_active"
+
+
 def _corner_stop_argv(g: GlobalConfig, corner_id: str,
                       duration: int) -> tuple[list[str], dict[str, Any]]:
     """進行中の手動実行、次に base 実行へ stop を振り分ける。
@@ -2618,7 +2627,7 @@ def _corner_stop_argv(g: GlobalConfig, corner_id: str,
         meta = {**meta, "target": "manual"}
         return argv, meta
     if row.adapter == "text_game":
-        return _corner_base_stop_argv(g, corner_id)
+        raise CornerNotActiveError(corner_id)
     argv, meta = _corner_manual_argv(g, corner_id, "stop", duration)
     meta = {**meta, "target": "manual"}
     return argv, meta
@@ -5439,6 +5448,9 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 argv, meta = _corner_manual_argv(self.g, corner_id, action, duration)
                 meta = {**meta, "target": "manual"}
+        except CornerNotActiveError as exc:
+            self._send_error_json(409, exc.error, str(exc))
+            return 409
         except ValueError as exc:
             self._send_error_json(400, "invalid_corner", str(exc))
             return 400
