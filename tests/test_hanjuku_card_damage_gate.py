@@ -51,37 +51,36 @@ def cards(names, selected=0):
     return menu(tuple(names), selected=selected, kind='text')
 
 
-def test_a_critical_battle_may_open_the_next_card_after_one_was_used():
-    # owner 2026-11-24: 1戦闘で2枚目以降の札も開く（退却は一律禁止）。
+def test_unclassified_summon_refusal_is_retired_even_at_critical_hp():
     from docich.hanjuku.judgment import battle as rules
     mem = memory('ゼンマイン', enemy='ニンフ', enemy_hp=60, ally_hp=6)
     cur = mem['battle']
     cur['egg_battle'] = True
     cur['cards_used'] = ['ミックミー']
     gate = rules._card_damage_gate(mem, cur, 'ゼンマイン', listed_cards=['ゼンマイン'])
-    assert gate['allowed'] is True and gate['role'] == 'critical_card_spend'
+    assert gate['allowed'] is False
+    assert gate['role'] == 'damage_or_egg_risk_unclassified'
+    assert rules._card_refusal_retired(gate['role'], cur) is True
 
 
-def test_a_critical_summon_battle_may_open_its_first_card():
-    # 退却禁止の下では「札を閉じる」= 何も使わずに死ぬため、危険＋召喚獣戦では
-    # 1枚目も非致死リスクで拒否しない（live #5246: 卵4個を残して敗北）。
+def test_nonlethal_summon_refusal_is_retired_without_waiting_for_critical_hp():
     from docich.hanjuku.judgment import battle as rules
-    mem = memory('ゼンマイン', enemy='ニンフ', enemy_hp=60, ally_hp=6)
+    mem = memory('ゼンマイン', enemy='ニンフ', enemy_hp=60, ally_hp=22)
     cur = mem['battle']
     cur['egg_battle'] = True
     gate = rules._card_damage_gate(mem, cur, 'ゼンマイン', listed_cards=['ゼンマイン'])
-    assert gate['allowed'] is True and gate['role'] == 'critical_card_spend'
+    assert gate['allowed'] is False
+    assert rules._card_refusal_retired(gate['role'], cur) is True
 
 
-def test_a_critical_ordinary_battle_may_open_its_first_card():
-    # docich#5802: 退却禁止の下では、敗北へ向かう通常将軍戦でも札を温存しない。
+def test_nonlethal_ordinary_battle_refusal_is_retired_at_any_hp():
     from docich.hanjuku.judgment import battle as rules
-    # main 側の判定（_ordinary_general_losing_battle）に合わせ、明確に敗北へ向かう
-    # 局面（HPが敵の半分未満）で固定する。
     mem = memory('ゼンマイン', enemy='クミン', enemy_hp=60, ally_hp=12)
     cur = mem['battle']
     gate = rules._card_damage_gate(mem, cur, 'ゼンマイン', listed_cards=['ゼンマイン'])
-    assert gate['allowed'] is True and gate['role'] == 'critical_card_spend'
+    assert gate['allowed'] is False
+    assert gate['role'] == 'nonlethal_egg_risk'
+    assert rules._card_refusal_retired(gate['role'], cur) is True
 
 
 def test_burst_damage_retires_card_refusal_before_the_battle_is_already_lost():
@@ -97,10 +96,10 @@ def test_burst_damage_retires_card_refusal_before_the_battle_is_already_lost():
     assert rules._survival_needed(cur) is True
     gate = rules._card_damage_gate(mem, cur, 'ゼンマイン', listed_cards=['ゼンマイン'])
     assert gate['allowed'] is False
-    assert rules._card_refusal_retired(gate['role'], cur, survival=True) is True
+    assert rules._card_refusal_retired(gate['role'], cur) is True
 
 
-def test_an_old_burst_maximum_does_not_arm_danger_on_a_later_small_hit():
+def test_nonlethal_refusal_retirement_does_not_need_burst_danger():
     from docich.hanjuku.judgment import battle as rules
     mem = memory('ゼンマイン', enemy='クミン', enemy_hp=27, ally_hp=22)
     cur = mem['battle']
@@ -109,23 +108,20 @@ def test_an_old_burst_maximum_does_not_arm_danger_on_a_later_small_hit():
     assert 'ally_burst_danger_observed' not in cur
     assert rules._survival_needed(cur) is False
     gate = rules._card_damage_gate(mem, cur, 'ゼンマイン', listed_cards=['ゼンマイン'])
-    assert rules._card_refusal_retired(gate['role'], cur, survival=True) is False
+    assert rules._card_refusal_retired(gate['role'], cur) is True
 
 
-def test_an_ordinary_battle_outside_losing_pressure_keeps_the_existing_refusal():
+def test_nonlethal_refusal_is_retired_without_losing_pressure_or_critical_hp():
     from docich.hanjuku.judgment import battle as rules
     mem = memory('ゼンマイン', enemy='クミン', enemy_hp=27, ally_hp=22)
     cur = mem['battle']
     gate = rules._card_damage_gate(mem, cur, 'ゼンマイン', listed_cards=['ゼンマイン'])
     assert rules._ordinary_general_losing_battle(cur) is False
     assert gate['allowed'] is False
-    assert rules._card_refusal_retired(gate['role'], cur, survival=False) is False
-    assert rules._card_refusal_retired(gate['role'], cur, survival=True) is False
-    # Retreat-banned critical HP in an ordinary battle must spend usable cards.
-    critical_mem = memory('ゼンマイン', enemy='クミン', enemy_hp=60, ally_hp=6)
-    critical_gate = rules._card_damage_gate(
-        critical_mem, critical_mem['battle'], 'ゼンマイン', listed_cards=['ゼンマイン'])
-    assert critical_gate['allowed'] is True and critical_gate['role'] == 'critical_card_spend'
+    assert rules._card_refusal_retired(gate['role'], cur) is True
+    assert rules._card_refusal_retired(gate['role'], cur) is True
+    finished = dict(cur, ally_hp=0)
+    assert rules._card_refusal_retired(gate['role'], finished) is False
 
 
 def assert_not_spent(mem):
@@ -142,8 +138,7 @@ def test_final_selection_uses_soldier_absorption_and_exact_current_hp_boundary(
         hp, enemy_soldiers, allowed, damage):
     mem = memory(enemy='ソーピニヨン', enemy_hp=hp, ally='しゅじんこう',
                  ally_hp=90, soldiers=(6, enemy_soldiers))
-    expected = [p.pad('a' if allowed else 'b')]
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == expected
+    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
     current = mem['battle']['card_assessment']
     assert current['damage_lower_bound'] == damage
     assert current['allowed'] is allowed
@@ -154,18 +149,19 @@ def test_final_selection_uses_soldier_absorption_and_exact_current_hp_boundary(
 def test_unknown_counts_do_not_borrow_previous_hotloaded_counts():
     mem = memory(soldiers=(6, 0))
     mem['battle'].pop('card_soldiers_current')
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
     observed = mem['battle']['card_assessment']
     assert observed['ally_soldiers'] is observed['enemy_soldiers'] is None
     assert observed['enemy_soldier_hp_upper'] == 60
-    assert_not_spent(mem)
+    assert mem['battle']['cards_selected'] == ['ゼンマイン']
+    assert mem['battle']['cards_used'] == []
 
 
 @pytest.mark.parametrize('missing', [None, (None, None), (0, None)])
 def test_latest_unread_count_cannot_reuse_an_old_zero_enemy_soldier_count(missing):
     mem = memory(soldiers=(0, 0))
     p._card_battle_reading(panel(mem, soldiers=missing), mem['battle'])
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
     assert mem['battle']['card_assessment']['enemy_soldiers'] is None
     assert mem['battle']['card_assessment']['enemy_soldier_hp_upper'] == 60
 
@@ -175,7 +171,7 @@ def test_incomplete_battle_hp_cannot_authorize_from_a_previous_one_hp_reading():
     partial = panel(mem, soldiers=(0, 0))
     partial.battle.enemy_hp = None
     assert p.battle_step(partial, mem) == []
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
     assert mem['battle']['card_assessment']['enemy_hp'] is None
     assert mem['battle']['card_assessment']['lethal'] is None
 
@@ -185,7 +181,7 @@ def test_a_live_panel_on_the_card_menu_replaces_the_old_damage_inputs():
     screen = cards(['ゼンマイン'])
     screen.battle = Battle('クミン', 27, 'ココット', 22)
     screen.field_soldiers = (0, 6)
-    assert p.card_list_step(screen, mem) == [p.pad('b')]
+    assert p.card_list_step(screen, mem) == [p.pad('a')]
     assert mem['battle']['card_assessment']['enemy_hp'] == 27
     assert mem['battle']['card_assessment']['damage_lower_bound'] == 0
 
@@ -200,8 +196,9 @@ def test_a_live_panel_on_the_card_menu_replaces_the_old_damage_inputs():
 def test_known_eggless_thought_zero_defense_override_and_unknown(enemy, side, allowed, role):
     mem = memory(enemy=enemy, enemy_hp=30, ally='しゅじんこう', ally_hp=90,
                  soldiers=(6, 6), side=side)
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a' if allowed else 'b')]
+    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
     assert mem['battle']['card_assessment']['reason'] == role
+    assert mem['battle']['card_assessment']['allowed'] is allowed
 
 
 def test_normal_egg_drop_does_not_need_to_penetrate_the_soldier_pool():
@@ -223,7 +220,7 @@ def test_normal_egg_drop_does_not_need_to_penetrate_the_soldier_pool():
 def test_general_boss_never_uses_normal_general_egg_drop_as_permission(enemy):
     mem = memory('イッテツーン', enemy=enemy, enemy_hp=70, ally='どうし', ally_hp=90)
     assert p._egg_drop_evidence(mem['battle'], 'イッテツーン') is None
-    assert p.card_list_step(cards(['イッテツーン']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['イッテツーン']), mem) == [p.pad('a')]
     assert mem['battle']['card_assessment']['target_kind'] == 'boss_general'
     assert mem['battle']['card_assessment']['egg_drop_fit'] is None
 
@@ -252,12 +249,12 @@ def test_two_half_card_selections_do_not_authorize_zenmain_against_a_live_prince
     mem = memory(enemy='プリンス', enemy_hp=25, ally='どうし', ally_hp=90, soldiers=(6, 1))
     mem['battle'].update(cards_selected=['クースカン', 'クースカン'],
                         cards_unclassified=['クースカン', 'クースカン'])
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
     current = mem['battle']['card_assessment']
     assert current['enemy_soldier_hp_upper'] == 100
     assert current['damage_lower_bound'] == 0
     assert current['remaining_hp_upper'] == 25
-    assert mem['battle']['cards_selected'] == ['クースカン', 'クースカン']
+    assert mem['battle']['cards_selected'] == ['クースカン', 'クースカン', 'ゼンマイン']
 
 
 def test_extra_attack_card_is_an_alternative_not_permission_to_use_weak_attack():
@@ -309,15 +306,17 @@ def test_control_without_attack_follows_a_visible_heal_instead(monkeypatch):
 
 def test_safe_replan_never_adds_a_sacrificial_card_to_survival_choices():
     mem = memory()
-    assert p.card_list_step(cards(['ゼンマイン', 'ファバード']), mem) == [p.pad('b')]
-    assert_not_spent(mem)
+    assert p.card_list_step(cards(['ゼンマイン', 'ファバード']), mem) == [p.pad('a')]
+    assert mem['battle']['cards_selected'] == ['ゼンマイン']
+    assert 'ファバード' not in mem['battle']['cards_selected']
 
 
-def test_old_flow_permission_and_inferred_drop_flags_cannot_bypass_the_gate():
-    mem = memory()
+def test_old_flow_permission_and_inferred_drop_flags_cannot_bypass_a_remaining_guard():
+    mem = memory('バルムンク')
     mem['battle']['card_flow'].update(damage_allowed=True, lethal=True)
     mem['battle'].update(enemy_egg_dropped=True, enemy_egg_drop_expected=True)
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['バルムンク']), mem) == [p.pad('b')]
+    assert mem['battle']['card_assessment']['reason'] == 'boss_only_balmung'
     assert_not_spent(mem)
 
 
@@ -331,17 +330,18 @@ def test_old_summon_flag_is_invalidated_by_current_complete_melee_panel(scope):
     screen = cards(['ゼンマイン'])
     screen.battle = Battle('クミン', 27, 'ココット', 22)
     screen.field_soldiers = (0, 6)
-    assert p.card_list_step(screen, mem) == [p.pad('b')]
+    assert p.card_list_step(screen, mem) == [p.pad('a')]
     assert mem['battle']['card_assessment']['target_kind'] == 'general'
     assert not mem['egg_battle']
     assert not mem['battle']['egg_battle']
-    assert_not_spent(mem)
+    assert mem['battle']['cards_selected'] == ['ゼンマイン']
+    assert mem['battle']['cards_used'] == []
 
 
 def test_old_summon_flag_without_a_current_summon_observation_cannot_authorize_a():
     mem = memory()
     mem['egg_battle'] = True
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
     assert mem['battle']['card_assessment']['target_kind'] == 'unknown'
     assert mem['battle']['card_assessment']['reason'] == 'damage_or_egg_risk_unclassified'
 
@@ -371,10 +371,11 @@ def test_different_combatant_panel_cannot_borrow_old_hp_or_egg_permissions(old_e
     else:
         assert p.battle_step(Screen([], None, '', kind='battle', battle=changed,
                                    field_soldiers=(0, 6)), mem) == []
-    assert p.card_list_step(screen, mem) == [p.pad('b')]
+    assert p.card_list_step(screen, mem) == [p.pad('a')]
     assert mem['battle']['card_assessment']['target_kind'] == 'unknown'
     assert mem['battle']['card_assessment']['allowed'] is False
-    assert_not_spent(mem)
+    assert mem['battle']['cards_selected'] == [card]
+    assert mem['battle']['cards_used'] == []
 
 
 def test_an_old_already_selected_announcement_is_not_reclassified_as_never_used():
@@ -391,11 +392,11 @@ def test_an_old_already_selected_announcement_is_not_reclassified_as_never_used(
 
 
 def test_survival_list_uses_the_same_gate_and_then_a_real_egg():
-    mem = memory()
+    mem = memory('バルムンク')
     cur = mem['battle']
     cur['card_flow'] = {'card': None, 'stage': 'list', 'survival': True, 'list_ticks': 0}
     p._survival_state(mem, cur)
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['バルムンク']), mem) == [p.pad('b')]
     assert_not_spent(mem)
     assert p.battle_menu_step(menu(selected=0), mem) == [p.pad('a')]
     assert cur['survival']['egg_attempted'] is True
@@ -411,244 +412,6 @@ def test_menu_hp_observation_keeps_the_defender_delay_margin():
     assert mem['battle']['defender_enemy_hp_drop'] == 11
 
 
-def test_refusal_has_finite_defense_fallback_and_does_not_reopen_same_tactic(monkeypatch):
-    tactic = {'card': 'ゼンマイン', 'enemy': 'クミン', 'open': True, 'note': 'test'}
-    monkeypatch.setattr(p, '_tactics', lambda *args: [tactic])
-    mem = memory(side='defense')
-    cur = mem['battle']
-    cur.update(card_flow=None, tactics_done=[])
-    assert p.battle_step(panel(mem), mem) == [p.pad('b')]
-    assert cur['card_assessment']['reason'] == 'inspect_live_inventory_before_selection'
-    assert p.battle_menu_step(menu(('きりふだ',)), mem) == [p.pad('a')]
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
-    assert p.battle_menu_step(menu(('きりふだ',)), mem) == [p.pad('b')]
-    assert cur['survival']['exhausted'] is True
-    assert cur.get('okunote_only_observed') is False
-    results = [p.battle_step(panel(mem), mem) for _ in range(p.MELEE_HOLD_LIMIT + 2)]
-    assert all(result != [p.pad('b')] for result in results)
-    assert all(result == [p.pad('a', 3), {'type': 'wait', 'ms': 50}]
-               for result in results[:p.MELEE_HOLD_LIMIT])
-    assert results[-1] == p._power_mash(mem, cur)
-    assert len([r for r in mem['_records'] if r['decision'] == 'battle_card']) == 1
-    assert_not_spent(mem)
-
-
-@pytest.mark.parametrize('survival', [False, True])
-@pytest.mark.parametrize('enemy,hp,remaining_hp,card,soldiers', [
-    ('ソーピニヨン', 33, 33, 'ミックミー', 6),
-    ('クイーン', 35, 30, 'ミックミー', 4),
-    ('にせヒーロー', 45, 16, 'イッテツーン', 4),
-    ('プリンス', 25, 25, 'ゼンマイン', 1),
-])
-def test_healthy_post_control_observation_can_reenable_a_now_lethal_card(
-        monkeypatch, survival, enemy, hp, remaining_hp, card, soldiers):
-    tactic = {'card': card, 'enemy': enemy, 'open': True, 'note': 'post-control'}
-    monkeypatch.setattr(p, '_tactics', lambda *args: [] if survival else [tactic])
-    mem = memory(card, enemy=enemy, enemy_hp=hp, ally='どうし', ally_hp=90,
-                 soldiers=(0, soldiers))
-    cur = mem['battle']
-    cur.update(cards_selected=['クースカン'], cards_unclassified=['クースカン'])
-    if survival:
-        cur['planned_cards'] = []
-        cur['card_flow'] = {'card': None, 'stage': 'list', 'survival': True, 'list_ticks': 0}
-        p._survival_state(mem, cur)
-    assert p.card_list_step(cards([card]), mem) == [p.pad('b')]
-    assert p.battle_menu_step(menu(('きりふだ', 'たいきゃく')), mem) == [p.pad('b')]
-    assert not p._hero_retreat_needed(cur)
-    assert p.battle_step(panel(mem, soldiers=(0, soldiers)), mem) == [
-        p.pad('a', 3), {'type': 'wait', 'ms': 50}]
-    # The next *actual* panel shows no remaining enemy soldier.  No card
-    # selection count supplied the lower soldier HP or this zero count.
-    cur['enemy_hp'] = remaining_hp
-    assert p.battle_step(panel(mem, soldiers=(0, 0)), mem) == [p.pad('b')]
-    assert cur['card_damage_probe_ticks'] == 1
-    assert p.battle_menu_step(menu(('きりふだ', 'たいきゃく')), mem) == [p.pad('a')]
-    assert p.card_list_step(cards([card]), mem) == [p.pad('a')]
-    assert cur['cards_selected'] == ['クースカン', card]
-    assert cur['card_assessment']['lethal'] is True
-    assert cur['cards_used'] == []
-
-
-def test_hp_budget_does_not_reset_when_refusal_signature_changes(monkeypatch):
-    monkeypatch.setattr(p, '_tactics', lambda *args: [])
-    mem = memory(ally='どうし', ally_hp=90)
-    cur = mem['battle']
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
-    assert p.battle_menu_step(menu(('きりふだ',)), mem) == [p.pad('b')]
-    assert p.battle_step(panel(mem), mem)[0] == p.pad('a', 3)
-    cur['ally_hp'] = 81
-    assert p.battle_step(panel(mem), mem) == [p.pad('b')]
-    assert cur['hero_retreat']['opens'] == 1
-    assert cur['card_damage_probe_ticks'] == 1
-
-
-@pytest.mark.parametrize('survival', [False, True])
-def test_budget_boundary_allows_one_live_inventory_check_for_a_newly_lethal_card(monkeypatch, survival):
-    tactic = {'card': 'ゼンマイン', 'enemy': 'クミン', 'open': True, 'note': 'test'}
-    monkeypatch.setattr(p, '_tactics', lambda *args: [] if survival else [tactic])
-    mem = memory(ally='どうし', ally_hp=90, soldiers=(0, 1))
-    cur = mem['battle']
-    if survival:
-        cur['planned_cards'] = []
-        cur['card_flow'] = {'card': None, 'stage': 'list', 'survival': True, 'list_ticks': 0}
-        p._survival_state(mem, cur)
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
-    assert p.battle_menu_step(menu(('きりふだ', 'たいきゃく')), mem) == [p.pad('b')]
-    cur['card_damage_probe_ticks'] = p.MELEE_HOLD_LIMIT
-    assert p.battle_step(panel(mem, soldiers=(0, 0)), mem) == [p.pad('b')]
-    assert not cur.get('hero_retreat')
-    assert cur['card_damage_final_recheck'] is True
-    assert cur['card_damage_probe_ticks'] == p.MELEE_HOLD_LIMIT
-    assert p.battle_menu_step(menu(('きりふだ', 'たいきゃく')), mem) == [p.pad('a')]
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
-    assert cur['card_assessment']['lethal'] is True
-
-
-def test_boundary_recheck_does_not_grant_a_second_probe_budget_after_another_refusal(monkeypatch):
-    monkeypatch.setattr(p, '_tactics', lambda *args: [])
-    mem = memory(ally='どうし', ally_hp=90, enemy='ソーピニヨン', enemy_hp=27,
-                 soldiers=(0, 1))
-    cur = mem['battle']
-    p.card_list_step(cards(['ゼンマイン']), mem)
-    p.battle_menu_step(menu(('きりふだ', 'たいきゃく')), mem)
-    cur['card_damage_probe_ticks'] = p.MELEE_HOLD_LIMIT
-    assert p.battle_step(panel(mem, soldiers=(0, 0)), mem) == [p.pad('b')]
-    assert p.battle_menu_step(menu(('きりふだ', 'たいきゃく')), mem) == [p.pad('a')]
-    # The final current panel invalidates the optimistic earlier boundary
-    # reading; closing it must not grant another eight short melee actions.
-    screen = cards(['ゼンマイン'])
-    screen.battle = Battle('ソーピニヨン', 33, 'どうし', 90)
-    screen.field_soldiers = (0, 0)
-    assert p.card_list_step(screen, mem) == [p.pad('b')]
-    p.battle_menu_step(menu(('きりふだ', 'たいきゃく')), mem)
-    assert p.battle_step(panel(mem, soldiers=(0, 0)), mem) == [p.pad('b')]
-    assert cur['hero_retreat']['opens'] == 1
-    assert cur['card_damage_probe_ticks'] == p.MELEE_HOLD_LIMIT
-
-
-@pytest.mark.parametrize('survival', [False, True])
-@pytest.mark.parametrize('side', ['attack', 'defense'])
-def test_soldier_readability_oscillation_cannot_reopen_cards_forever(monkeypatch, survival, side):
-    # Real 3-B1: both half-card intentions are already unclassified.  A
-    # surviving Prince soldier is still HP100, whether the next frame can
-    # count that soldier or temporarily cannot read either count.
-    if survival:
-        monkeypatch.setattr(p, '_tactics', lambda *args: [])
-    mem = memory(enemy='プリンス', enemy_hp=25, ally='どうし', ally_hp=90,
-                 soldiers=(6, 1), side=side)
-    mem['chapter'] = 3
-    cur = mem['battle']
-    cur.update(step='3-B1', cards_selected=['クースカン', 'クースカン'],
-               cards_unclassified=['クースカン', 'クースカン'],
-               tactics_done=['c2:クースカン', 'c3:クースカン'])
-    if survival:
-        cur['planned_cards'] = []
-        cur['card_flow'] = {'card': None, 'stage': 'list', 'survival': True, 'list_ticks': 0}
-        p._survival_state(mem, cur)
-    command = menu(('きりふだ', 'たいきゃく') if side == 'attack' else ('きりふだ',))
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
-    assert p.battle_menu_step(command, mem) == [p.pad('b')]
-    openings = 0
-    for index in range(20):
-        current_counts = (None, None) if index % 2 == 0 else (6, 1)
-        actions = p.battle_step(panel(mem, soldiers=current_counts), mem)
-        if cur.get('card_flow') or (actions == [p.pad('b')] and not cur.get('hero_retreat')):
-            openings += 1
-            assert p.battle_menu_step(command, mem) == [p.pad('a')]
-            assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
-            assert p.battle_menu_step(command, mem) == [p.pad('b')]
-        elif actions == [p.pad('b')]:
-            # The escape was requested; repeated missing transition frames
-            # may exhaust its existing bounded menu probe, not reopen cards.
-            assert cur.get('hero_retreat')
-    assert openings == p.MELEE_HOLD_LIMIT
-    assert cur['card_damage_rechecks'] == p.MELEE_HOLD_LIMIT
-    assert cur.get('card_damage_probe_ticks', 0) == 0
-    assert not cur.get('card_damage_final_recheck')
-    assert cur['cards_selected'] == ['クースカン', 'クースカン']
-    assert cur['cards_used'] == []
-    if side == 'attack':
-        # Once the game-facing menu has established the retreat ban and the
-        # rescue inventory is exhausted, the first failed probe must not be
-        # reopened merely because soldier readability oscillates.
-        assert cur['hero_retreat']['opens'] == 1
-        assert cur['retreat_banned_noted'] is True
-    else:
-        assert cur['melee_forced'] is True
-        assert not cur.get('okunote_egg_preempt')
-
-
-@pytest.mark.parametrize('survival', [False, True])
-def test_readability_budget_still_allows_one_newly_lethal_final_check(monkeypatch, survival):
-    tactic = {'card': 'ゼンマイン', 'enemy': 'プリンス', 'open': True, 'note': 'test'}
-    monkeypatch.setattr(p, '_tactics', lambda *args: [] if survival else [tactic])
-    mem = memory(enemy='プリンス', enemy_hp=25, ally='どうし', ally_hp=90, soldiers=(6, 1))
-    cur = mem['battle']
-    if survival:
-        cur['planned_cards'] = []
-        cur['card_flow'] = {'card': None, 'stage': 'list', 'survival': True, 'list_ticks': 0}
-        p._survival_state(mem, cur)
-    command = menu(('きりふだ', 'たいきゃく'))
-    p.card_list_step(cards(['ゼンマイン']), mem)
-    p.battle_menu_step(command, mem)
-    for index in range(p.MELEE_HOLD_LIMIT):
-        count = (None, None) if index % 2 == 0 else (6, 1)
-        assert p.battle_step(panel(mem, soldiers=count), mem) == [p.pad('b')]
-        assert p.battle_menu_step(command, mem) == [p.pad('a')]
-        assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
-        assert p.battle_menu_step(command, mem) == [p.pad('b')]
-    assert cur['card_damage_rechecks'] == p.MELEE_HOLD_LIMIT
-    assert p.battle_step(panel(mem, soldiers=(6, 0)), mem) == [p.pad('b')]
-    assert not cur.get('hero_retreat')
-    assert cur['card_damage_final_recheck'] is True
-    assert p.battle_menu_step(command, mem) == [p.pad('a')]
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
-    assert cur['card_assessment']['lethal'] is True
-    assert cur['card_damage_rechecks'] == p.MELEE_HOLD_LIMIT
-    assert cur.get('card_damage_probe_ticks', 0) == 0
-
-
-def test_a_selected_control_alternative_can_resume_the_original_card_after_real_progress(monkeypatch):
-    tactic = {'card': 'ゼンマイン', 'enemy': 'プリンス', 'open': True, 'note': 'test'}
-    monkeypatch.setattr(p, '_tactics', lambda *args: [tactic])
-    mem = memory(enemy='プリンス', enemy_hp=100, ally='どうし', ally_hp=90)
-    cur = mem['battle']
-    assert p.card_list_step(cards(['ゼンマイン', 'クースカン']), mem) == [p.pad('down')]
-    assert p.card_list_step(cards(['ゼンマイン', 'クースカン'], 1), mem) == [p.pad('a')]
-    p._card_use_unclassified(mem, cur, 'test receipt unavailable')
-    assert not cur['card_damage_rescue_needed']
-    cur['enemy_hp'] = 25
-    assert p.battle_step(panel(mem, soldiers=(6, 0)), mem) == [p.pad('b')]
-    assert p.battle_menu_step(menu(('きりふだ', 'たいきゃく')), mem) == [p.pad('a')]
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
-    assert cur['cards_selected'] == ['クースカン', 'ゼンマイン']
-    assert cur['cards_used'] == []
-
-
-def test_mixed_inventory_rechecks_and_melee_probes_are_counted_exactly_once(monkeypatch):
-    tactic = {'card': 'ゼンマイン', 'enemy': 'プリンス', 'open': True, 'note': 'test'}
-    monkeypatch.setattr(p, '_tactics', lambda *args: [tactic])
-    mem = memory(enemy='プリンス', enemy_hp=25, ally='どうし', ally_hp=90, soldiers=(6, 1))
-    cur = mem['battle']
-    command = menu(('きりふだ', 'たいきゃく'))
-    p.card_list_step(cards(['ゼンマイン']), mem)
-    p.battle_menu_step(command, mem)
-    for count in ((None, None), (6, 1), (None, None)):
-        assert p.battle_step(panel(mem, soldiers=count), mem) == [p.pad('b')]
-        assert p.battle_menu_step(command, mem) == [p.pad('a')]
-        assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
-        assert p.battle_menu_step(command, mem) == [p.pad('b')]
-    for probe_count in range(1, p.MELEE_HOLD_LIMIT - 3 + 1):
-        assert p.battle_step(panel(mem, soldiers=(None, None)), mem) == [
-            p.pad('a', 3), {'type': 'wait', 'ms': 50}]
-        assert cur['card_damage_probe_ticks'] == probe_count
-        assert cur['card_damage_rechecks'] == 3
-        assert cur['melee_holds'] == 0
-        assert not cur.get('hero_retreat')
-    assert p.battle_step(panel(mem, soldiers=(None, None)), mem) == [p.pad('b')]
-    assert cur['hero_retreat']['opens'] == 1
-
-
 @pytest.mark.parametrize('card,enemy', [('ゼンマイン', 'ミント'), ('イッテツーン', 'クミン'),
                                      ('エンジェリン', 'クミン')])
 @pytest.mark.parametrize('dead', ['ally_hp', 'enemy_hp'])
@@ -660,10 +423,36 @@ def test_zero_hp_panel_cannot_authorize_a_card_through_non_damage_permission(car
 
 
 def test_selected_or_unclassified_copy_is_not_automatically_reselected_as_alternative():
-    mem = memory()
+    mem = memory('バルムンク')
     mem['battle'].update(cards_selected=['キャトルミュー'], cards_unclassified=['キャトルミュー'])
-    assert p.card_list_step(cards(['ゼンマイン', 'キャトルミュー']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['バルムンク', 'キャトルミュー']), mem) == [p.pad('b')]
     assert mem['battle']['cards_selected'] == ['キャトルミュー']
+
+
+@pytest.mark.parametrize('enemy', ['クミン', 'プリンス'])
+def test_full_hp_nonlethal_cards_are_selected_in_normal_and_boss_battles(enemy):
+    mem = memory('ゼンマイン', enemy=enemy, enemy_hp=60, ally='どうし', ally_hp=90,
+                 soldiers=(6, 6))
+    mem['battle']['start_ally_hp'] = 90
+    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
+    assert mem['battle']['cards_selected'] == ['ゼンマイン']
+    assert mem['battle']['card_assessment']['reason'] in {
+        'nonlethal_egg_risk', 'damage_or_egg_risk_unclassified', 'damage_not_a_kill'}
+
+
+def test_control_without_followup_is_selected_instead_of_latching_cards_exhausted():
+    mem = memory('クースカン', enemy='クミン', enemy_hp=60, ally='どうし', ally_hp=90,
+                 soldiers=(6, 6))
+    cur = mem['battle']
+    cur['start_ally_hp'] = 90
+    cur['card_flow'] = {'card': None, 'stage': 'list', 'survival': True, 'list_ticks': 0}
+    p._survival_state(mem, cur)
+    assert p.card_list_step(cards(['クースカン']), mem) == [p.pad('a')]
+    assert cur['cards_selected'] == ['クースカン']
+    assert cur['card_assessment']['reason'] in {'control_has_no_observed_followup',
+                                                'halving_not_a_kill',
+                                                'control_then_melee_not_a_kill'}
+    assert cur['survival'].get('cards_exhausted') is not True
 
 
 def test_current_assessment_is_bounded_and_history_is_independent_of_battle_lifetime():

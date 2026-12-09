@@ -1814,6 +1814,8 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1843-speedrun-opening-control-order",
             "hanjuku-chart-v1844-okunote-effect-text",
             "hanjuku-chart-v1844-speedrun-okunote-effect-text",
+            "hanjuku-chart-v1845-card-refusal-retired",
+            "hanjuku-chart-v1845-speedrun-card-refusal-retired",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
                 "hanjuku-chart-v130-summer-cursor-evidence",

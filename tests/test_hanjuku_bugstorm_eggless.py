@@ -115,9 +115,8 @@ def test_bugstorm_gate_rejects_generals_unknown_targets_and_egged_allies():
         assert gate['role'] == 'eggless_monster_target_required'
 
 
-def test_critical_card_spend_never_overrides_the_bugstorm_target_rule():
-    # 危機的な通常将軍戦（critical_card_spend が他札を許可する条件）でも、
-    # バグストームの対将軍使用は許可しない。
+def test_critical_hp_never_overrides_the_bugstorm_target_rule():
+    # 危機的な通常将軍戦でも、バグストームの対将軍使用は許可しない。
     mem, cur = _battle_mem(enemy='クミン', enemy_hp=60, ally_hp=6)
     gate = _gate(mem, cur)
     assert rules._ordinary_general_losing_battle(cur) is True
