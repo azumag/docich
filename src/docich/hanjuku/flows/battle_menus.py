@@ -1476,10 +1476,11 @@ def _boss_egg_priority_pending(mem, cur):
     """
     if not isinstance(cur, dict) or cur.get('ally_egg_lost'):
         return False
+    if cur.get('egg_menu_unavailable_seen') or cur.get('summon_egg_unavailable'):
+        return False
     if cur.get('ally_egg_summoned'):
         return True
-    if (cur.get('egg_menu_unavailable_seen') or cur.get('summon_egg_unavailable')
-            or _own_egg_empty(mem, cur)):
+    if _own_egg_empty(mem, cur):
         return False
     return bool(cur.get('egg_white_seen') or _own_egg_positive(mem, cur))
 
@@ -3495,9 +3496,15 @@ def egg_battle_step(screen: Screen, mem):
             battle['ally_egg_summoned'] = True
             battle['ally_egg_lost'] = False
             battle.pop('ally_egg_lost_tick', None)
+        egg_rows = getattr(screen, 'egg_rows', ()) or ()
         general_visible = any(getattr(row, 'side', None) == 'ally'
                               and getattr(row, 'name', None) == battle.get('ally')
-                              for row in (getattr(screen, 'egg_rows', ()) or ()))
+                              for row in egg_rows)
+        if not general_visible and not allied_monster_rows:
+            general_visible = any(
+                getattr(row, 'side', None) == 'ally'
+                and _MONSTER_DISPLAY_ALIASES.get(getattr(row, 'name', None), getattr(row, 'name', None)) not in _MONSTER_SKILLS
+                for row in egg_rows)
         if (battle.get('ally_egg_summoned') and not battle.get('ally_egg_lost')
                 and not allied_monster_rows and general_visible):
             battle['ally_egg_lost'] = True
