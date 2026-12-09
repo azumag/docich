@@ -1190,6 +1190,8 @@ def _summon_scene(mem):
     """Mark this battle as one with a summon on the field."""
     if isinstance(mem.get('battle'), dict):
         mem['battle']['summon_scene'] = True
+    else:
+        mem['summon_scene'] = True
 
 
 # Summon dialogue advances by itself (19:57:04: the last page went to the box
@@ -1219,9 +1221,19 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
     if (isinstance(battle, dict) and kind == 'text' and screen.text
             and 'エッグモンスター' in screen.text.replace(' ', '')):
         _summon_scene(mem)
+    if isinstance(battle, dict) and mem.pop('summon_scene', False):
+        battle['summon_scene'] = True
+        if mem.pop('summon_dialogue_paced_pending', False):
+            battle['summon_dialogue_paced'] = True
+    scene = bool(isinstance(battle, dict) and battle.get('summon_scene'))
+    if not scene:
+        scene = bool(mem.get('summon_scene'))
+    if not isinstance(battle, dict) and kind not in ('text', 'unknown'):
+        mem.pop('summon_scene', None)
+        mem.pop('summon_dialogue_paced_pending', None)
+        scene = False
     if (actions not in ([], [pad('a')]) or phase not in ('dialogue', 'field', 'event', 'concert')
-            or kind not in ('text', 'unknown')
-            or not isinstance(battle, dict) or not battle.get('summon_scene')):
+            or kind not in ('text', 'unknown') or not scene):
         mem.pop('summon_dialogue', None)
         return actions
     key = f'text:{screen.text}' if kind == 'text' and screen.text else digest
@@ -1234,8 +1246,13 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
                 reason='同じ召喚戦会話ページが自動送りの猶予を超えて残ったため、所有者としてAを1回送る')
         return [pad('a')]
     mem['summon_dialogue'] = {'key': key, 'looks': looks}
-    if not battle.get('summon_dialogue_paced'):
+    if isinstance(battle, dict):
+        paced = battle.get('summon_dialogue_paced')
         battle['summon_dialogue_paced'] = True
+    else:
+        paced = mem.get('summon_dialogue_paced_pending')
+        mem['summon_dialogue_paced_pending'] = True
+    if not paced:
         _record(mem, 'summon_dialogue_paced',
                 reason='召喚戦の会話は自動で進むため、同じページが続くときだけAを送り、最後のページへのAが次の技・コマンド欄を確定しないようにする')
     return []
