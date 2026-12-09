@@ -67,17 +67,23 @@ _DEDUCTION_SUMMARY_TEXT = (
 )
 _DEDUCTION_RULE_TEXTS = {
     "time_shift": (
-        "現場の時計と別室の記録のずれを確かめ、真の犯行時刻に居場所を"
-        "裏づけられない一人を探してください。"),
+        "一見アリバイが成立しているように見えても、時刻の記録にズレは"
+        "ありませんか。どの時計や記録を信じられるかを確かめてください。"),
     "slip_of_tongue": (
-        "場所だけでは絞り切れません。公開前の現場細部を、犯人だけが"
-        "知っているように話していないか注目してください。"),
+        "現場でしか知り得ない細部に触れた証言はありませんか。"
+        "誰が、知っているはずのないことを口にしたか注目してください。"),
     "frame_swap": (
-        "現場の持ち物だけでは決めつけないでください。持ち主のアリバイと、"
-        "事件前にその持ち物を持ち出した記録を突き合わせてください。"),
+        "現場の持ち物は本当に持ち主を示していますか。持ち主本人のアリバイと、"
+        "その持ち物がいつ誰の手に渡ったかを見比べてください。"),
     "two_factor": (
-        "条件Aと条件Bはそれぞれ複数人が満たします。両方を同時に満たす"
-        "唯一の人物を探してください。"),
+        "仕掛けには二つの条件が必要です。権限や道具と、時間帯の居場所を"
+        "別々に整理してみてください。"),
+}
+_REVEAL_TRICK_BRIDGE = {
+    "time_shift": "冒頭の時計の異変は、犯行時刻そのものを偽装する仕掛けでした。",
+    "slip_of_tongue": "冒頭の細部は、現場へ入った者だけが知る手がかりでした。",
+    "frame_swap": "冒頭の持ち物は、濡れ衣を作るための偽装でした。",
+    "two_factor": "冒頭の異変は、実行に二つの条件がいる仕掛けを示していました。",
 }
 _REVEAL_TEXT = (
     "答えの開示です。犯人は{culprit}。手法は{method}、動機は{motive}でした。"
@@ -128,7 +134,7 @@ def interrogate_text(suspect_name: str, alibi: str, *,
     body = _INTERROGATE_TEXT.format(suspect=suspect_name, relation=rel,
                                     alibi=alibi)
     if sighting:
-        body += f"また、{sighting}。"
+        body += f"追加証言では、「{sighting}」とのことです。"
     return _fit(body)
 
 
@@ -175,8 +181,8 @@ def reveal_story_text(case) -> str:
     from .mystery_case import timeline
 
     lines = timeline(case)
-    head = (f"{case.theme_label}の事件です。手法は{case.method}。"
-            f"現場に残った証拠は{case.method_evidence}です。"
+    head = (f"{case.theme_label}の事件です。冒頭の「{case.intro[2]}」は"
+            f"{case.method}への手がかりでした。証拠は{case.method_evidence}です。"
             + _REVEAL_STORY_LEAD)
     # timeline() always ends: …, deduction beat, alibi move, discovery —
     # and always opens with the two prologue recaps intro[1]/intro[2].
@@ -185,7 +191,9 @@ def reveal_story_text(case) -> str:
     alibi_move = lines[-2]
     discovery = lines[-1]
     candidates = (
-        "".join(lines),
+        # ``head`` already quotes the opening anomaly as the trick link, so
+        # keep the spark recap but do not repeat that anomaly verbatim.
+        "".join((lines[0], *lines[2:])),
         "".join(lines[2:]),
         "".join((murder, deduction, alibi_move, discovery)),
         "".join((murder, deduction, discovery)),
@@ -210,7 +218,8 @@ def reveal_reasoning_text(case) -> str:
     """Reveal part 4: the decisive contradiction and why the rest are cleared."""
     from .mystery_case import contradiction_text
 
-    body = (_REVEAL_REASONING_LEAD + contradiction_text(case)
+    bridge = _REVEAL_TRICK_BRIDGE.get(case.pattern, "")
+    body = (_REVEAL_REASONING_LEAD + bridge + contradiction_text(case)
             + _REVEAL_EXCLUSION_TAIL.format(n=len(case.suspects) - 1))
     if any(suspect.sub_motive for suspect in case.suspects):
         body += ("被害者と確執めいた利害を持つ容疑者もいましたが、"
