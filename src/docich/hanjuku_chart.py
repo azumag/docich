@@ -379,7 +379,7 @@ def ch9_cliff_detour(unit_world, aim):
 
 # Chapter 10's White House ring still blocks ordinary cross-ring recall
 # routes. Boss sorties themselves aim directly at the boss cell: owner rule
-# 2026-12-09 permits direct entry only from アルマムーン/トルストリア/ファルゲ.
+# 2026-12-10 permits direct entry only from アルマムーン/トルストリア.
 # The measured wall corners below exist for those non-boss recall detours.
 CH10_BOSS_WAYPOINT = (492, 436)    # 南門前のx軸（通常帰還の壁回避判定に使用）
 CH10_WALL_SW = (386, 452)          # west outer road meets the south road below bastion (measured)
@@ -1018,9 +1018,9 @@ CHAPTER_10_ORDERS = (
      'cards': (),
      'target': 'ジュアム', 'after': ('captured', 'ケントルム'),
      'note': '主人公 ジュアム城へ（ケントルムからのみ到達可能）'},
-    # owner 2026-12-09: ボスへ直接出撃できるのは
-    # アルマムーン・トルストリア・ファルゲの3城だけ。基本チャートは
-    # トルストリアを出撃元にし、他城の将軍はこの3城へ集めてから送る。
+    # owner 2026-12-10: ボスへ直接出撃できるのは
+    # アルマムーン・トルストリアの2城だけ。基本チャートは
+    # トルストリアを出撃元にし、他城の将軍はこの2城へ中継して集めてから送る。
     {'step': '10-B1', 'general': HERO, 'source': 'トルストリア',
      'cards': ('エンジェリン', 'マグネガキン', 'ファバード'),
      'target': 'ボス', 'after': ('all_captured',),

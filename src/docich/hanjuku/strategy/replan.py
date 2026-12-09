@@ -72,13 +72,27 @@ def _too_hurt_to_attack(mem, general):
 # Chapter 10 (owner 2026-11-25): the map's cliffs only allow these approaches.
 # ジュアム is reachable only from ケントルム/カロナック, ケントルム only from
 # ファルゲ/コッカーニュ, カロナック only from カルカル/トルストリア, and the
-# boss may only be entered from トルストリア/ファルゲ/アルマムーン (never ジュアム).
+# boss may only be entered from トルストリア/アルマムーン (owner 2026-12-10:
+# ファルゲ cannot march there directly either).
 CH10_APPROACH = {
     'ジュアム': ('ケントルム', 'カロナック'),
     'ケントルム': ('ファルゲ', 'コッカーニュ'),
     'カロナック': ('カルカル', 'トルストリア'),
-    'ボス': ('トルストリア', 'ファルゲ', 'アルマムーン'),
+    'ボス': routes.CHAPTER10_BOSS_SOURCES,
 }
+
+# Castle pairs (both directions) a rear general may walk on the way to a boss
+# source. Only the boss gather and the sole-starved consolidation use them:
+# they are not ``routes.legs()``, so attacks and retakes are unaffected.
+CH10_GATHER_LEGS = (
+    ('ジュアム', 'カロナック'), ('ジュアム', 'ケントルム'),
+    ('ケントルム', 'ファルゲ'), ('ケントルム', 'コッカーニュ'),
+    ('カロナック', 'トルストリア'), ('カロナック', 'カルカル'),
+    ('ファルゲ', 'アルマムーン'),
+    ('コッカーニュ', 'マカリア'),
+    ('マカリア', 'アルマムーン'), ('ピランドリア', 'アルマムーン'),
+    ('ピランドリア', 'トルストリア'), ('カルカル', 'トルストリア'),
+)
 
 
 def _drop_depleted_sources(mem, owned):
@@ -834,21 +848,48 @@ def _boss_eggless(mem, general):
 
 
 def _ch10_boss_gather_target(mem, donor, owned):
-    """Nearest chapter-10 castle allowed to launch directly at the boss."""
-    permitted = [c for c in CH10_APPROACH.get('ボス') or () if c in owned]
-    if not permitted:
+    """The next castle on ``donor``'s walk to a chapter-10 boss source.
+
+    A breadth-first search over ``CH10_GATHER_LEGS`` through owned castles
+    only; ties go to (hops, summed Manhattan distance, castle names). None
+    when ``donor`` already is a boss source or no owned route exists: a
+    straight march would walk into the terrain, so there is no fallback.
+    """
+    sources = set(CH10_APPROACH.get('ボス') or ())
+    if donor in sources:
         return None
     chapter = mem.get('chapter') or 0
-    return min(permitted, key=lambda c: (_distance(chapter, donor, c), c))
+    seen = {donor}
+    frontier = [(0, (donor,))]
+    while frontier:
+        reached = {}
+        for travelled, route in frontier:
+            here = route[-1]
+            for a, b in CH10_GATHER_LEGS:
+                if here not in (a, b):
+                    continue
+                step = b if here == a else a
+                if step in seen or step not in owned:
+                    continue
+                walk = (travelled + _distance(chapter, here, step), (*route, step))
+                if step not in reached or walk < reached[step]:
+                    reached[step] = walk
+        arrived = [walk for castle, walk in reached.items() if castle in sources]
+        if arrived:
+            return min(arrived)[1][1]
+        seen.update(reached)
+        frontier = list(reached.values())
+    return None
 
 
 def _ch10_boss_gather_moves(mem, owned, garrison, busy):
-    """Collect chapter-10's rear spares at the three legal boss sources.
+    """Collect chapter-10's rear spares at the two legal boss sources.
 
-    Only アルマムーン/トルストリア/ファルゲ may march directly at the White
-    House. In the boss-only endgame, every measured spare left in the other
-    seven castles walks to the nearest of those three; the move keeps one
-    resident behind, and the hero moves only while another resident stays.
+    Only アルマムーン/トルストリア may march directly at the White House. In
+    the boss-only endgame, every measured spare left in the other eight
+    castles walks one hop toward the closest of those two (relaying through
+    owned castles); the move keeps one resident behind, and the hero moves
+    only while another resident stays.
     """
     chapter = mem.get('chapter') or 0
     if chapter != 10 or not boss_only_phase(mem):
@@ -860,8 +901,9 @@ def _ch10_boss_gather_moves(mem, owned, garrison, busy):
     unknown = set(_world(mem).get('general_location_unknown') or ())
     unavailable = set(busy) | unknown
     moves = []
-    donors = sorted(owned - permitted,
-                    key=lambda c: (_distance(chapter, c, _ch10_boss_gather_target(mem, c, owned)), c))
+    hops = {c: _ch10_boss_gather_target(mem, c, owned) for c in owned - permitted}
+    donors = sorted((c for c, hop in hops.items() if hop is not None),
+                    key=lambda c: (_distance(chapter, c, hops[c]), c))
     for donor in donors:
         names = _freshest_residents(mem, garrison, donor)
         if names is None:
@@ -869,8 +911,8 @@ def _ch10_boss_gather_moves(mem, owned, garrison, busy):
         free = [g for g in dict.fromkeys(names or ()) if g not in unavailable]
         if len(set(free)) < 2:
             continue
-        target = _ch10_boss_gather_target(mem, donor, owned)
-        if target is None or not routes.transfer_allowed(mem, donor, target):
+        target = hops[donor]
+        if not routes.transfer_allowed(mem, donor, target):
             continue
         if NAME in free:
             general = NAME
@@ -886,7 +928,7 @@ def _ch10_boss_gather_moves(mem, owned, garrison, busy):
         moves.append({'general': general, 'source': donor, 'target': target,
                       'cards': [], 'after': None, 'purpose': 'move',
                       'boss_gather': True,
-                      'note': f'暫定: ボス出撃可能な{target}へ{donor}から{label}を集める'})
+                      'note': f'暫定: ボス出撃元へ向けて{donor}から{target}へ{label}を集める'})
         unavailable.add(general)
     return moves
 
@@ -3173,6 +3215,10 @@ def _boss_source_consolidation(mem, rid, chapter, owned, boss_orders):
             continue
         options = []
         for donor in sorted(owned - {source}):
+            # Chapter 10 walks only the gather legs: a donor further away than
+            # one leg would march straight into the terrain.
+            if chapter == 10 and _ch10_boss_gather_target(mem, donor, owned) != source:
+                continue
             free = free_at(donor)
             if not free:
                 continue

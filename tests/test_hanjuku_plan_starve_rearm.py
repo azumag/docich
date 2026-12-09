@@ -78,11 +78,11 @@ def test_covered_boss_order_keeps_the_generic_rearm_window(armed, monkeypatch):
     normal = [c for c in chart.castles(10) if not chart.is_boss_castle(c)]
     captured = [c for c in normal if c != chart.home_castle(10)]
     step = 'A:p:Mboss'
-    order = {'step': step, 'general': 'シュガー', 'source': 'ファルゲ', 'target': 'ボス',
+    order = {'step': step, 'general': 'シュガー', 'source': 'トルストリア', 'target': 'ボス',
              'cards': [], 'after': None, 'purpose': 'attack'}
     mem = memory(chapter=10, tick=716, chart_plan_tick=700,
                  captured=captured, lost=[],
-                 world={'sorties': {}, 'garrison': {'ファルゲ': ['どうし', 'シュガー']}},
+                 world={'sorties': {}, 'garrison': {'トルストリア': ['どうし', 'シュガー']}},
                  plan={'chart_plan': {'orders': [order]}, 'orders': {step: 'pending'}})
     assert O.plan_starved_rearm(mem, 'event', 'month_menu') is False
     assert not armed
