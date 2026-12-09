@@ -254,6 +254,21 @@ def test_overpriced_only_stock_is_not_an_optional_purchase(ready):
     assert not ready['shop'].get('bought') and ready['shop']['items'] == []
 
 
+def test_chapter_shop_fabard_at_its_documented_price_is_buyable(ready):
+    # docich#6567: ch10's ordinary shop lists ファバード at 96G. The cheaper
+    # 40G cave reference is not a ceiling for this legitimate chapter price.
+    rows = (('ファバード', 96),)
+    assert p.shop_step(listing(7262, rows), ready) == [p.pad('a')]
+    assert ready['shop']['want'] == ['ファバード', 75, 96]
+    assert not ready['shop'].get('bought')
+
+
+def test_fabard_above_the_documented_ceiling_is_rejected(ready):
+    rows = (('ファバード', 97),)
+    assert p.shop_step(listing(7262, rows), ready) == [p.pad('b')]
+    assert not ready['shop'].get('bought') and ready['shop']['items'] == []
+
+
 def test_weak_priority_card_is_now_an_optional_purchase(ready):
     # 2026-12-06 owner rule: イッテツーン is one of the 16 purchase-priority
     # kinds even though it remains outside the strong-card combat roles.
