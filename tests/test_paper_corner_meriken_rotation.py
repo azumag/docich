@@ -139,7 +139,8 @@ def test_rotation_paper_real_entries_keep_meriken_and_delivery_identity(
     }
     keys = {f"corner-rotation:{request_id}:{date}:{key}" for key in state["reports"]}
     assert {key for key, _, _ in deliveries} == keys
-    assert {event["source_id"] for event in overlays} == keys
+    assert overlays == []
+    assert all(state["reports"][key]["overlay"] for key in state["reports"])
     assert {speaker for _, speaker, _ in deliveries} == {"14"}
     assert sum(dedup for _, _, dedup in deliveries) == int(crash_after_publish)
     queue = tmp_path / "soren/tmp/.comment_queue"
