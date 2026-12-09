@@ -891,8 +891,11 @@ def _view_move(screen, mem, frame, target, next_phase, tolerance=0.6):
         if next_phase in OPEN_ALIGN_KEYS:
             _fresh_align_budget(mem, OPEN_ALIGN_KEYS[next_phase])
         return [pad('a')]
-    return [pad('right' if dx > 0 else 'left', min(56, max(1, round(abs(dx) * 2))))] if abs(dx) > tolerance else [
-        pad('down' if dy > 0 else 'up', min(56, max(1, round(abs(dy) * 2))))]
+    from ..os_layer.navigation import _diag_actions
+    fx = min(56, max(1, round(abs(dx) * 2))) if abs(dx) > tolerance else 0
+    fy = min(56, max(1, round(abs(dy) * 2))) if abs(dy) > tolerance else 0
+    return _diag_actions('right' if dx > 0 else 'left', fx,
+                         'down' if dy > 0 else 'up', fy)
 
 
 def _castle_view(mem, name):
@@ -2689,12 +2692,13 @@ def _repair_step(screen, mem, frame):
                     return _entry_exit(mem, '家への実マーカー位置合わせが有限上限に達したため派遣を保留',
                                        'alignment_limit', entry=entry)
                 state['alignment_moves'] = moves + 1
-                axis = 0 if abs(delta[0]) >= abs(delta[1]) else 1
-                button = ('right' if delta[axis] > 0 else 'left') if axis == 0 else (
-                          'down' if delta[axis] > 0 else 'up')
+                from ..os_layer.navigation import _diag_actions
+                fx = min(HOUSE_ALIGN_CELL, abs(delta[0])) if abs(delta[0]) > accept else 0
+                fy = min(HOUSE_ALIGN_CELL, abs(delta[1])) if abs(delta[1]) > accept else 0
                 # One cell per press toward the door cell: a longer hold can
                 # overshoot the one-cell doorway (docich#4737).
-                return [pad(button, min(HOUSE_ALIGN_CELL, abs(delta[axis])))]
+                return _diag_actions('right' if delta[0] > 0 else 'left', fx,
+                                     'down' if delta[1] > 0 else 'up', fy)
             state['target_observation'] = {'position': position, 'target': target,
                                            'entry': list(entry), 'basis': basis,
                                            'tick': mem.get('tick')}

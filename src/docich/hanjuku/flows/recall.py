@@ -8,8 +8,9 @@ from ... import hanjuku_chart as chart
 from ..decision_log import _record
 from ..os_layer.commands import fort_list_batch, menu_to, pad
 from ..os_layer.navigation import (Y_JUMP_LIMIT, Y_JUMP_TOTAL_LIMIT,
-                                   _drop_stale_y_jump, _ensure_recall_y_goal_failure,
-                                   _start_y_jump, _y_jump_step, y_jump_unreachable)
+                                   _diag_actions, _drop_stale_y_jump,
+                                   _ensure_recall_y_goal_failure, _start_y_jump,
+                                   _y_jump_step, y_jump_unreachable)
 from ..os_layer.readers import (_canonical_general, _current, _cursor, _options,
                                 fort_list_open, is_camp_menu, is_fort_menu)
 from ..os_layer.world import NAME, _owned
@@ -889,15 +890,13 @@ def _relay_road(mem, state, cell):
         # roof-anchor loss with an immediate A instead of re-measuring.
         state.pop('relay_road', None)
         return [pad('a')]
-    if abs(dx) >= abs(dy):
-        frames = min(RELAY_ROAD_STEP, abs(dx))
-        road['dx'] = dx - frames if dx > 0 else dx + frames
-        road['presses'] = presses + 1
-        return [pad('right' if dx > 0 else 'left', frames)]
-    frames = min(RELAY_ROAD_STEP, abs(dy))
-    road['dy'] = dy - frames if dy > 0 else dy + frames
+    fx = min(RELAY_ROAD_STEP, abs(dx))
+    fy = min(RELAY_ROAD_STEP, abs(dy))
+    road['dx'] = dx - fx if dx > 0 else dx + fx
+    road['dy'] = dy - fy if dy > 0 else dy + fy
     road['presses'] = presses + 1
-    return [pad('down' if dy > 0 else 'up', frames)]
+    return _diag_actions('right' if dx > 0 else 'left', fx,
+                         'down' if dy > 0 else 'up', fy)
 
 
 def _visible_move_dest_step(screen, mem, frame, state):
@@ -1228,9 +1227,10 @@ def _cliff_detour_step(screen, mem, frame, state, marker):
         _detour_used(mem, camp_key)
         return _request_recall(mem, state, state.get('goal'), [pad('a')],
                                target_cell=escape, escape_move=True)
-    if abs(mdx) >= abs(mdy):
-        return [pad('right' if mdx > 0 else 'left', min(6, abs(mdx)))]
-    return [pad('down' if mdy > 0 else 'up', min(6, abs(mdy)))]
+    fx = min(6, abs(mdx)) if abs(mdx) > RECALL_CONFIRM_PX else 0
+    fy = min(6, abs(mdy)) if abs(mdy) > RECALL_CONFIRM_PX else 0
+    return _diag_actions('right' if mdx > 0 else 'left', fx,
+                         'down' if mdy > 0 else 'up', fy)
 
 
 def _camp_inside_roof(camp, roofs):
@@ -1909,11 +1909,12 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                             reason='保存した野営が画面外にあるため、カーソルを端へ送ってカメラを寄せる')
                 dx = target[0] - cursor[0]
                 dy = target[1] - cursor[1]
-                if abs(dx) >= abs(dy):
-                    move = 'left' if dx < 0 else 'right'
-                else:
-                    move = 'up' if dy < 0 else 'down'
-                return [pad(move, CAMP_STEP_FRAMES)]
+                fx = (CAMP_STEP_FRAMES if target[0] < 0 or target[0] >= SCREEN_W
+                      or abs(dx) >= CAMP_STEP_FRAMES else 0)
+                fy = (CAMP_STEP_FRAMES if target[1] < 0 or target[1] >= SCREEN_H
+                      or abs(dy) >= CAMP_STEP_FRAMES else 0)
+                return _diag_actions('right' if dx > 0 else 'left', fx,
+                                     'down' if dy > 0 else 'up', fy)
             missing = state['camp_missing_reads'] = int(state.get('camp_missing_reads') or 0) + 1
             if missing == 1:
                 _record(mem, 'camp_position_unconfirmed',
@@ -2000,11 +2001,12 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         # The field cursor moves about one pixel per frame; the old 8-frame
         # cap walked at most 24 px per observation and a camp across the
         # screen needed the whole 90-observation budget (g1190 2026-11-15).
-        if abs(dx) >= abs(dy):
-            frames = min(CAMP_STEP_FRAMES, max(1, abs(dx) - RECALL_ARRIVE_PX))
-            return [pad('right' if dx > 0 else 'left', frames)]
-        frames = min(CAMP_STEP_FRAMES, max(1, abs(dy) - RECALL_ARRIVE_PX))
-        return [pad('down' if dy > 0 else 'up', frames)]
+        fx = (min(CAMP_STEP_FRAMES, max(1, abs(dx) - RECALL_ARRIVE_PX))
+              if abs(dx) > RECALL_ARRIVE_PX else 0)
+        fy = (min(CAMP_STEP_FRAMES, max(1, abs(dy) - RECALL_ARRIVE_PX))
+              if abs(dy) > RECALL_ARRIVE_PX else 0)
+        return _diag_actions('right' if dx > 0 else 'left', fx,
+                             'down' if dy > 0 else 'up', fy)
     if stage == RecallStage.MENU and is_fort_menu(screen):
         enter_fort(mem, state)
         stage = RecallStage.FORT_MENU
@@ -2361,9 +2363,10 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             goal = state.get('goal') or _recall_goal(mem)
             return _request_recall(mem, state, goal, [pad('a')],
                                    target_cell=list(roof['target']))
-        if abs(dx) >= abs(dy):
-            return [pad('right' if dx > 0 else 'left', min(6, abs(dx)))]
-        return [pad('down' if dy > 0 else 'up', min(6, abs(dy)))]
+        fx = min(6, abs(dx)) if abs(dx) > RECALL_CONFIRM_PX else 0
+        fy = min(6, abs(dy)) if abs(dy) > RECALL_CONFIRM_PX else 0
+        return _diag_actions('right' if dx > 0 else 'left', fx,
+                             'down' if dy > 0 else 'up', fy)
     return []
 
 
