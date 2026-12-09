@@ -37,7 +37,7 @@ const state = {
 };
 
 test("v19 tries a high-coverage adjacent response before speculative king escapes", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v21");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v22");
   const choice = chooseMove(state, { profile, seed: "fixture:68" });
   assert.equal(choice.usi, "3a4b");
   assert.notEqual(choice.usi, "4a3b");

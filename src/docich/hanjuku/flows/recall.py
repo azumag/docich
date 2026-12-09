@@ -31,8 +31,8 @@ RECALL_SKIP_TICKS = 400        # observations before retrying the same failed ca
 RECALL_READ_DELAY = 180        # ticks before the destination roster is read (march time)
 DISPATCH_OWNER_SORTIE_TICKS = 300  # a fresh sortie confirmation owns the field
 RECALL_SKIP_RADIUS = 48        # screen pixels: cover the measured camera shift for the same camp
-RECALL_TRACK_CORRECTION_PX = 8  # small noise around the tracked camp cell
-RECALL_TRACK_SHIFT_CONFIRM = 2  # consistent reads before accepting a large camera shift
+RECALL_TRACK_CORRECTION_PX = 8   # small noise around the tracked camp cell
+RECALL_TRACK_SHIFT_CONFIRM = 2   # consistent reads before accepting a large camera shift
 RECALL_SKIP_HISTORY = 6        # other failed camps whose hold is still running
 LOST_CAMP_RETRY_TICKS = 60     # first wait after a tent only went out of sight, doubling up to the skip
 FORT_RETRY_TICKS = 20          # first wait before the next general leaves the same 砦, doubling likewise
@@ -1959,7 +1959,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                     camp = near
                 else:
                     # A single large jump is not camera evidence yet. Chasing it
-                    # immediately let a flickering roof/flag detection alternate
+                    # immediately let a flickering tent detection alternate
                     # the servo direction every observation (g1546 ch9 2026-12-08).
                     return []
         if camp is None:
