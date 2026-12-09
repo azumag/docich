@@ -178,10 +178,9 @@ class DiagnosticsGatewayTests(unittest.TestCase):
                 self.assertIs(result, clean)
                 self.assertEqual(clean["status"], "warn")
                 self.assertTrue(clean["severity_triggers"][key])
-        clean = {"status": "ok", "severity_triggers": {}}
+        clean = {"status": "ok"}
         gateway._apply_ops_brief_health(clean, "matched")
-        self.assertEqual(clean["status"], "ok")
-        self.assertFalse(any(clean["severity_triggers"].values()))
+        self.assertEqual(clean, {"status": "ok"})
 
     def test_preview_diagnostics_is_rejected(self):
         proc = self.call(f"diagnostics docich preview {'b' * 40}")

@@ -1805,7 +1805,7 @@ def _projection_review(cfg,repo,root:Path,sha:str):
 
 
 def _apply_ops_brief_health(clean, brief_health):
-    if not isinstance(clean, dict):
+    if not isinstance(clean, dict) or brief_health not in {'drift','unknown'}:
         return clean
     triggers = clean.get('severity_triggers')
     if not isinstance(triggers, dict):
@@ -1813,9 +1813,9 @@ def _apply_ops_brief_health(clean, brief_health):
         clean['severity_triggers'] = triggers
     if brief_health == 'drift':
         triggers['ops_brief_projection_drift'] = True
-    elif brief_health == 'unknown':
+    else:
         triggers['ops_brief_projection_unknown'] = True
-    if brief_health in {'drift','unknown'} and clean.get('status') == 'ok':
+    if clean.get('status') == 'ok':
         clean['status'] = 'warn'
     return clean
 
