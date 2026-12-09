@@ -143,7 +143,7 @@ def test_broadcast_view_shows_the_settled_result_but_never_a_live_one(monkeypatc
     finished = tsuitate_view.status_projection("g4-a1b2c3d4", 4, "lease-fixture")
     assert finished["gameResult"] == _settled_result()
     assert "result" in tsuitate_view.HTML and "rv-outcome" in tsuitate_view.HTML
-    assert "AIの勝ち" in tsuitate_view.HTML and "詰み" in tsuitate_view.HTML
+    assert "同志AIの勝ち" in tsuitate_view.HTML and "詰み" in tsuitate_view.HTML
     for forbidden in ["yourPieces", "yourHand", "decisions", "usi", "opponentPieces"]:
         assert forbidden not in tsuitate_view.HTML
 

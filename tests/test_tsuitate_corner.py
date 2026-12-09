@@ -1004,7 +1004,7 @@ def test_review_is_announced_once_from_the_verified_public_replay(tmp_path):
     assert generated == [(True, 76410)]
     assert len(published) == 1 and published[0][0] == REQ
     assert published[0][1].startswith("AIは反則を重ねて")
-    assert published[0][2].startswith("AIの負け / 反則負け / 50手")
+    assert published[0][2].startswith("同志AIの負け / 反則負け / 50手")
     saved = json.loads(manager.path.read_text())
     assert saved["review"] == {"source": "replay", "kind": "ai", "failure": "ok",
                                "boundary": "quiet", "model_failure": "none",
@@ -1030,7 +1030,7 @@ def test_review_falls_back_to_the_settled_result_without_a_replay(tmp_path):
         g, coordinator=object(), control=lambda *_: _status(),
         read_review=broken_reader,
         review_text=lambda g, summary, terminal, *, agents: (
-            "感想戦です。今回の対局は9手、AIの勝ち、終局理由は詰みでした。"
+            "感想戦です。今回の対局は9手、同志AIの勝ち、終局理由は詰みでした。"
             "公開棋譜を確認できなかったため、結果だけをお伝えします。", "fallback"),
         announce_review=lambda g, text, *, request_id, body, audio_enabled: (
             published.append(text) or dict(_COUNTS)),
@@ -1088,7 +1088,7 @@ def test_announcement_counters_accumulate_over_the_run(tmp_path):
         announce_intro=lambda g, *, request_id, audio_enabled: dict(_COUNTS),
         read_review=lambda *a, **k: None,
         review_text=lambda g, summary, terminal, *, agents: (
-            "感想戦です。今回の対局は9手、AIの勝ち、終局理由は詰みでした。"
+            "感想戦です。今回の対局は9手、同志AIの勝ち、終局理由は詰みでした。"
             "持ち時間の使い方も落ち着いていました。次もお付き合いください。", "fallback"),
         announce_review=lambda g, text, *, request_id, body, audio_enabled: dict(_COUNTS),
     )
@@ -1156,7 +1156,7 @@ def test_review_reads_the_public_replay_end_to_end(tmp_path, monkeypatch):
     assert saved["review"] == {"source": "replay", "kind": "fallback",
                                "failure": "ok", "boundary": "skipped",
                                "model_failure": "none", "show": None, "moves": 50}
-    assert published and published[0][1].startswith("AIの負け / 反則負け / 50手")
+    assert published and published[0][1].startswith("同志AIの負け / 反則負け / 50手")
 
 
 def test_review_records_why_the_public_replay_was_unusable(tmp_path, monkeypatch):
@@ -1202,7 +1202,7 @@ def _boundary_manager(tmp_path, *, audio_enabled, wait_boundary):
         wait_boundary=wait_boundary,
         read_review=lambda *a, **k: None,
         review_text=lambda g, summary, terminal, *, agents: (
-            "感想戦です。今回の対局は9手、AIの勝ち、終局理由は詰みでした。"
+            "感想戦です。今回の対局は9手、同志AIの勝ち、終局理由は詰みでした。"
             "持ち時間の使い方も落ち着いていました。次もお付き合いください。", "fallback"),
         announce_review=lambda g, text, *, request_id, body, audio_enabled: (
             published.append(request_id) or dict(_COUNTS)),
@@ -1274,7 +1274,7 @@ def test_review_records_why_the_model_prose_was_not_used(tmp_path):
         g, coordinator=object(), control=lambda *_: _status(), audio_enabled=False,
         read_review=lambda *a, **k: None,
         review_text=lambda g, summary, terminal, *, agents: (
-            "定型の感想戦です。今回の対局は9手、AIの勝ち、終局理由は詰みでした。"
+            "定型の感想戦です。今回の対局は9手、同志AIの勝ち、終局理由は詰みでした。"
             "次もお付き合いください。", "fallback", "gate"),
         announce_review=lambda *a, **k: dict(_COUNTS),
     )
@@ -1468,5 +1468,5 @@ def test_review_show_aggregates_stretch_text_into_one_flow(tmp_path):
     assert payload["commentary"]["7"] == "7手目から12手目の解説です。"
     assert spoken == [payload["commentary"]["1"], payload["commentary"]["7"]]
     # The verified public facts ride along as the review screen's status strip.
-    assert payload["status"] == {"rating": "1005→1003", "clock": "AI計9秒 / 相手計66秒",
-                                 "fouls": "AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
+    assert payload["status"] == {"rating": "1005→1003", "clock": "同志AI計9秒 / 相手計66秒",
+                                 "fouls": "同志AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
