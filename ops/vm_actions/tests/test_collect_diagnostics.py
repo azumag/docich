@@ -5590,9 +5590,12 @@ def test_tsuitate_review_projection_is_bounded():
                   'model_failure':'gate','moves':50,'text':'DO-NOT-PUBLISH',
                   'opponent':'someone','moves_list':['5g5h']},
         'overlay_announcements':{'sent':1,'failed':0,'skipped':0},
+        'chat_announcements':{'sent':1,'failed':0,'skipped':0,'text':'DO-NOT-PUBLISH-CHAT'},
         'narration':{'enqueued':1,'delivery_failed':0,'skipped':0}})
     assert output['review']=={'source':'replay','kind':'ai','failure':'verify-failed',
                              'boundary':'quiet','model_failure':'gate','moves':50}
+    assert output['chat_announcements']=={'sent':1,'failed':0,'skipped':0}
+    assert 'DO-NOT-PUBLISH-CHAT' not in json.dumps(output)
     assert 'DO-NOT-PUBLISH' not in json.dumps(output)
     assert 'someone' not in json.dumps(output)
     assert '5g5h' not in json.dumps(output)

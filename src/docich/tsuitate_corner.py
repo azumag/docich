@@ -415,7 +415,7 @@ class TsuitateCornerManager:
         current = previous.get(key) if isinstance(previous, dict) else None
         return (current if type(current) is int else 0) + value
 
-    def _record_announcements(self, state, result, *, overlay_total, speech_total):
+    def _record_announcements(self, state, result, *, overlay_total, speech_total, chat_total=0):
         """Add this announcement to the run's bounded sink counters.
 
         The introduction and the 感想戦 are two announcements, so the counters
@@ -435,6 +435,13 @@ class TsuitateCornerManager:
                 "enqueued": self._added(previous, "enqueued", speech["sent"]),
                 "delivery_failed": self._added(previous, "delivery_failed", speech["failed"]),
                 "skipped": self._added(previous, "skipped", speech["skipped"]),
+            }
+        if chat_total:
+            chat = _sink_counts((result or {}).get("chat"), chat_total)
+            previous_chat = state.get("chat_announcements")
+            state["chat_announcements"] = {
+                key: self._added(previous_chat, key, chat[key])
+                for key in ("sent", "failed", "skipped")
             }
         self._save(state)
 
@@ -460,7 +467,7 @@ class TsuitateCornerManager:
                                              audio_enabled=self.audio_enabled)
         except Exception:
             result = None
-        self._record_announcements(state, result, overlay_total=1, speech_total=1)
+        self._record_announcements(state, result, overlay_total=1, speech_total=1, chat_total=1)
 
     def _review_summary(self, state, terminal):
         """Read the verified public replay of this match.

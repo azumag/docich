@@ -10,6 +10,8 @@ reviewed shared sinks:
   because the shared queue keeps only the newest event per ``source_id``.
 - speech: ``soren_output.enqueue_audio_text`` (opt-in via the catalog's
   ``audio_enabled``).
+- chat: ``soren_output.enqueue_chat`` for the fixed introduction links, with a
+  request-scoped delivery key so one corner run cannot duplicate the post.
 
 The 感想戦 text is generated from the *verified* public facts of the match that
 just ended (see ``tsuitate_review``): result, end reason, move count, both sides'
@@ -39,7 +41,7 @@ from pathlib import Path
 
 from .comment_queue import comment_queue_dir, is_quiet
 from .overlay_queue import OVERLAY_BODY_LIMIT, OVERLAY_TITLE_LIMIT, append_event
-from .trading.soren_output import enqueue_audio_text, resolve_soren_root
+from .trading.soren_output import enqueue_audio_text, enqueue_chat, resolve_soren_root
 from .tsuitate_prose import dedupe_text
 
 TITLE = "AI衝立将棋"
@@ -52,6 +54,7 @@ MIN_REVIEW_CHARS = 40
 GENERATE_TIMEOUT_S = 20
 REVIEW_LABEL = "RADIO:tsuitate-review"
 SITE_NAME = "王様のかくれんぼ"
+CHAT_SOURCE = "tsuitate-corner"
 
 #: How long the 感想戦 waits for the shared audio queue to reach a boundary.
 #: The corner keeps the result card on screen while it waits, so the wait is
@@ -76,6 +79,11 @@ INTRO_OVERLAY_BODY = (
     "相手の駒が見えない状態で指す「衝立将棋」のコーナーです。\n"
     f"AIが{SITE_NAME}（beta.tsuitate.info）で1局対局し、終局後に公開棋譜から感想戦をお届けします。"
     "持ち時間300秒＋1手3秒、反則10回で反則負けです。"
+)
+
+INTRO_CHAT_TEXT = (
+    "王様のかくれんぼ（時間限定でマッチングあり）: https://beta.tsuitate.info/ "
+    "ついたて将棋ビューワー（同志AIといつでも対戦できます）: https://tsuitateviewer.web.app/"
 )
 
 #: End reasons the site publishes, in spoken Japanese.  An unknown reason is
@@ -394,15 +402,26 @@ def _publish(g, items, *, request_id, audio_enabled, overlay, speech, now, speak
 
 
 def announce_intro(g, *, request_id, audio_enabled=False, overlay=None,
-                   speech=None, now=time.time, speaker="") -> dict:
+                   speech=None, chat=None, now=time.time, speaker="") -> dict:
     """Publish the fixed corner introduction. Never raises."""
-    return _publish(
+    result = _publish(
         g, [("intro", INTRO_TITLE, INTRO_OVERLAY_BODY, INTRO_TEXT)],
         request_id=request_id, audio_enabled=audio_enabled,
         overlay=append_event if overlay is None else overlay,
         speech=enqueue_audio_text if speech is None else speech,
         now=now, speaker=speaker,
     )
+    result["chat"] = _counts(1)
+    delivery_key = (f"tsuitate:intro:{request_id}"
+                    if isinstance(request_id, str) and request_id else "")
+    try:
+        (enqueue_chat if chat is None else chat)(
+            g, INTRO_CHAT_TEXT, source=CHAT_SOURCE, delivery_key=delivery_key,
+        )
+        result["chat"]["sent"] += 1
+    except Exception:
+        result["chat"]["failed"] += 1
+    return result
 
 
 def wait_for_audio_boundary(g, *, timeout_s=REVIEW_BOUNDARY_WAIT_S, sleep=time.sleep,

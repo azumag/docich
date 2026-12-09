@@ -927,7 +927,8 @@ def _review_fixture():
 # --- narration: the corner introduction and the 感想戦 ----------------------
 
 _COUNTS = {"overlay": {"sent": 1, "failed": 0, "skipped": 0},
-           "speech": {"sent": 1, "failed": 0, "skipped": 0}}
+           "speech": {"sent": 1, "failed": 0, "skipped": 0},
+           "chat": {"sent": 1, "failed": 0, "skipped": 0}}
 
 
 def test_corner_introduction_is_announced_once_at_activation(tmp_path):
@@ -949,6 +950,7 @@ def test_corner_introduction_is_announced_once_at_activation(tmp_path):
     assert saved["intro_request_id"] == REQ
     assert saved["overlay_announcements"] == {"sent": 1, "failed": 0, "skipped": 0}
     assert saved["narration"] == {"enqueued": 1, "delivery_failed": 0, "skipped": 0}
+    assert saved["chat_announcements"] == {"sent": 1, "failed": 0, "skipped": 0}
 
 
 def test_corner_introduction_is_silent_when_audio_is_off(tmp_path):
@@ -1115,6 +1117,7 @@ def test_announcement_counters_survive_a_failed_sink(tmp_path):
     saved = json.loads(manager.path.read_text())
     assert saved["overlay_announcements"] == {"sent": 0, "failed": 1, "skipped": 0}
     assert saved["narration"] == {"enqueued": 0, "delivery_failed": 1, "skipped": 0}
+    assert saved["chat_announcements"] == {"sent": 0, "failed": 1, "skipped": 0}
 
 
 def test_review_reads_the_public_replay_end_to_end(tmp_path, monkeypatch):
