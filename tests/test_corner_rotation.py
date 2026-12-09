@@ -99,6 +99,8 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     raw = rotation_config(g)
     assert raw["enabled"] is True
+    # 2026-12-09 オーナー判断: 自動抽選対象の増加に合わせた30分間隔。
+    assert raw["interval_minutes"] == 30
     assert raw["prediction_hold_wait_minutes"] == 90
     assert raw["prediction_handoff_seconds"] == 180
     catalog = load_catalog(g)

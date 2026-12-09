@@ -51,8 +51,9 @@ enabled = true
 # "queue": 間隔アンカーを使わず、共有スロットが空き次第、cooldown外の候補から
 #          一様ランダム（seed再現・slotごとに再抽選）で連続発火する。
 schedule_mode = "interval"
-# 目標間隔（分）。60 = 1時間ごとに1本。未設定なら 24h/N（N=13 なら約1時間51分）。
-interval_minutes = 60
+# 目標間隔（分）。30 = 30分ごとに1本。未設定なら 24h/N。
+# 2026-12-09 オーナー判断: コーナー数の増加に合わせて30分間隔へ短縮する。
+interval_minutes = 30
 # 同一cornerの再選択を許すまでのrolling窓。予約・実開始・終了・手動使用を数える。
 # 全eligible cornerがcooldown中になった場合だけ、残りが最短のcornerを次の枠で開始する
 # （24h cooldownの唯一の例外、2026-11-22 オーナー決定）。
