@@ -329,7 +329,7 @@ def test_stream_category_follows_paper_view_and_restored_game(tmp_path):
         'date': '2026-09-08',
         'previous_game': 'sorengame',
         'reports': {},
-        'narration_schema': 2,
+        'narration_schema': 3,
     }) == 'completed'
     assert events == [
         'switch:paper-view',
@@ -360,7 +360,7 @@ def test_stream_category_failure_does_not_fail_paper_corner(tmp_path):
         'date': '2026-09-08',
         'previous_game': 'paper-view',
         'reports': {},
-        'narration_schema': 2,
+        'narration_schema': 3,
     }) == 'completed'
 
 
@@ -376,7 +376,7 @@ def test_commit_verification_fails_when_old_game_remains(tmp_path):
     import pytest
     from docich.paper_corner import PaperCornerError
     mgr.save({'status':'starting','date':'2026-09-08','previous_game':'sorengame',
-              'narration_schema':2,
+              'narration_schema':3,
               'requested_at':now[0]})
     with pytest.raises(PaperCornerError):
         mgr._tick_locked(None,datetime.fromtimestamp(now[0],tz=ZoneInfo('Asia/Tokyo')))
@@ -390,8 +390,8 @@ def test_restart_retries_only_failed_sink_and_preserves_completed_items(tmp_path
         raise RuntimeError('sink unavailable')
     mgr=manager(g,clock=lambda:now[0],sleep=lambda t:now.__setitem__(0,now[0]+t),
                 overlay=lambda g,p:overlay.append(p),speech=flaky_speech)
-    state={'status':'active','date':'2026-09-08','started_at':now[0], 'narration_schema':2,
-           'reports':{}, 'fallback_segments':{str(i):f'文{i}です。' for i in range(1,9)}}
+    state={'status':'active','date':'2026-09-08','started_at':now[0], 'narration_schema':3,
+           'reports':{}, 'fallback_segments':{str(i):f'文{i}です。' for i in range(1,10)}}
     mgr.save(state)
     import pytest
     with pytest.raises(RuntimeError):mgr.tick()
@@ -407,6 +407,65 @@ def test_restart_retries_only_failed_sink_and_preserves_completed_items(tmp_path
     # nine fallback items + the closing announcement; no corner-slot overlay is sent.
     assert len(overlay)==0 and len(speech)==10
     assert saved['reports']['script:1']['overlay'] is True
+
+
+def test_live_is_only_the_final_slot_and_display_resets_before_restore(tmp_path):
+    from docich.trading.corner_script import SEGMENT_KEYS
+
+    assert SEGMENT_KEYS == ("corner", "news", "chart", "strategy", "result", "fills", "review", "improve", "live")
+    g = setup(tmp_path)
+    now = [1000.0]
+    coord = FakeCoordinator(active='sorengame')
+    mgr = manager(g, clock=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+                  overlay=lambda g, p: None, speech=lambda g, t, **kw: None,
+                  coordinator=coord)
+    mgr._active_game = lambda: coord.active_game
+    mgr._next_narration_item = lambda state, index: {
+        'key': f'script:{index}', 'text': '本文', 'source': 'fallback'
+    }
+    wait_modes = []
+
+    def wait_and_record(state):
+        wait_modes.append(state.get('display_mode'))
+        return True
+
+    restore_modes = []
+    restore = mgr._restore_locked
+
+    def restore_and_record(state):
+        restore_modes.append(state.get('display_mode'))
+        return restore(state)
+
+    mgr._wait_for_speech = wait_and_record
+    mgr._restore_locked = restore_and_record
+
+    assert mgr._run_locked({
+        'status': 'starting', 'date': '2026-09-08', 'previous_game': 'sorengame',
+        'reports': {}, 'narration_schema': 3,
+    }) == 'completed'
+    assert wait_modes == ['paper'] * 8 + ['live', 'live']
+    assert restore_modes == ['paper']
+    assert json.loads(mgr.path.read_text())['display_mode'] == 'paper'
+
+
+def test_legacy_schema2_active_state_drains_and_restores_safely(tmp_path):
+    g = setup(tmp_path)
+    now = [1000.0]
+    coord = FakeCoordinator(active='paper-view')
+    mgr = manager(g, clock=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + seconds),
+                  overlay=lambda g, p: None, speech=lambda g, t, **kw: None,
+                  coordinator=coord)
+    mgr._active_game = lambda: coord.active_game
+    mgr._wait_for_speech = lambda state: True
+
+    assert mgr._run_locked({
+        'status': 'active', 'date': '2026-09-08', 'previous_game': 'sorengame',
+        'started_at': now[0], 'reports': {}, 'narration_schema': 2,
+    }) == 'completed'
+    saved = json.loads(mgr.path.read_text())
+    assert saved['end_reason'] == 'legacy-state'
+    assert saved['legacy_narration_migration'] == 'restore-after-drain'
+    assert saved['display_mode'] == 'paper'
 
 
 def test_another_crashed_active_corner_blocks_new_start(tmp_path):

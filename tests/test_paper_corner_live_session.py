@@ -18,7 +18,7 @@ def test_live_session_refresh_updates_prestart_fallback(tmp_path, monkeypatch):
     mgr = manager(g, clock=lambda: 1000.0)
     state = {
         'status': 'active', 'started_at': 1000.0,
-        'fallback_segments': {'1': 'keep', '6': 'stale-live'},
+        'fallback_segments': {'1': 'keep', '9': 'stale-live'},
     }
     mgr.save(state)
     performance = {
@@ -41,8 +41,8 @@ def test_live_session_refresh_updates_prestart_fallback(tmp_path, monkeypatch):
     assert history['sessions'][0]['key'] == 'live:1000000'
     assert history['sessions'][0]['metrics']['equity_jpy'] == '10000'
     assert state['fallback_segments']['1'] == 'keep'
-    assert '前回比200円' in state['fallback_segments']['6']
-    assert state['fallback_segments']['6'] != 'stale-live'
+    assert '前回比200円' in state['fallback_segments']['9']
+    assert state['fallback_segments']['9'] != 'stale-live'
     assert state['live_fallback_started_at'] == 1000.0
 
 

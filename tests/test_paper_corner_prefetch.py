@@ -71,7 +71,7 @@ def _starting_state():
         "status": "starting",
         "date": "2026-09-29",
         "previous_game": "sorengame",
-        "narration_schema": 2,
+        "narration_schema": 3,
         "reports": {},
     }
 
