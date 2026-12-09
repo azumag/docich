@@ -370,6 +370,7 @@ class DeployStateTransactionTests(unittest.TestCase):
              mock.patch.object(gw, 'write_json', side_effect=capture_intent):
             result = gw.deploy_git(self.cfg, 'docich', new_parent)
         result.pop('git_gc'); result.pop('bundle_mode', None)
+        self.assertEqual(result.pop('projection'), {'status': 'applied', 'from': old_parent, 'to': new_parent})
         self.assertEqual(result, {'status': 'deployed', 'sha': new_parent, 'rebaselined_from': old_parent})
         self.assertEqual(intents[-1], {'from': old_parent, 'to': new_parent,
                                      'predeploy_head': new_parent})

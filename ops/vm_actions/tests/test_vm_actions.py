@@ -812,6 +812,8 @@ class GatewayTests(unittest.TestCase):
         payload = json.loads(p.stdout)
         self.assertEqual(payload.pop('git_gc'), {'status': 'unavailable'})
         payload.pop('bundle_mode', None)
+        # docich#6588: the applied live-projection range (no projections configured here).
+        self.assertEqual(payload.pop('projection'), {'status':'applied','from':base,'to':sha})
         self.assertEqual(payload, {'status':'deployed','sha':sha,'rebaselined_from':base})
         state=json.loads((self.state/'current'/'docich.json').read_text())
         self.assertEqual(state['sha'],sha)

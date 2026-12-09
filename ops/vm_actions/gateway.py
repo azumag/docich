@@ -1939,7 +1939,8 @@ def diagnostics_result(cfg,repo,target,sha):
     current=read_json(current_file(cfg,repo)) or {}
     brief_health=_ops_brief_health(cfg,repo,_projection_live_commit(current,current.get('sha')))
     clean['ops_brief_projection']={'status':brief_health}
-    clean['projection_deferred']=_projection_deferred_status(current)
+    deferred_status=_projection_deferred_status(current)
+    if deferred_status is not None: clean['projection_deferred']=deferred_status
     clean=_apply_ops_brief_health(clean,brief_health)
     if len(json.dumps(clean,separators=(',',':')).encode())>DIAGNOSTICS_JSON_MAX:
         raise ValueError('diagnostics output too large')
