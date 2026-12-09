@@ -546,6 +546,26 @@ jobs:
           cat control/ops/vm_actions/opencode_db_retention_now.sh |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
+      - name: Compress strategy permanent archive batch
+        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          bash -n control/ops/vm_actions/strategy_archive_compress.sh
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          set +e
+          { printf 'APPLY=1\n'; cat control/ops/vm_actions/strategy_archive_compress.sh; } |
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+          compress_rc=$?
+          set -e
+          if (( compress_rc != 0 )); then
+            echo "::warning::strategy archive compression exited ${compress_rc}; deployment continues because this maintenance is best-effort"
+          fi
+
       # Canonical deploy hook for the common corner rotation timer. Stage 1
       # keeps the legacy unit names active; the reviewed rename is gated by
       # ops/vm_actions/corner_rotation_timer_migration_epoch (absent = legacy).
