@@ -112,6 +112,41 @@ def _sink_counts(value, total):
     return out if sum(out.values()) <= total else fallback
 
 
+def _copy_hands(hands) -> dict:
+    return {side: dict(hands.get(side, {})) for side in ("sente", "gote")}
+
+
+def _review_positions(moves):
+    """``(board, hands)`` before move 1 and after every accepted move."""
+    from . import shogi_board as sb
+
+    try:
+        board, _turn, hands = sb.parse_sfen(sb.STANDARD_START)
+        positions = [(list(board), _copy_hands(hands))]
+        for move in moves:
+            sb.apply_move(board, hands, move["usi"], move["side"])
+            positions.append((list(board), _copy_hands(hands)))
+        return positions
+    except (KeyError, TypeError, ValueError, sb.BoardError):
+        return []
+
+
+def _snapshot_board(snapshot):
+    if not isinstance(snapshot, str) or len(snapshot) != 162:
+        return None
+    board = []
+    for index in range(81):
+        code = snapshot[2 * index:2 * index + 2]
+        board.append(None if code == ".." else (code[1] if code[0] == "." else "+" + code[1]))
+    return board
+
+
+def _square_name(index) -> str:
+    from . import shogi_board as sb
+
+    return str(9 - index % 9) + sb.RANKS[index // 9]
+
+
 class TsuitateCornerManager:
     #: Fixed 感想戦 boundary outcomes; `tsuitate_narration.BOUNDARY_OUTCOMES`
     #: is the source of truth and a regression test pins the parity.
@@ -554,6 +589,86 @@ class TsuitateCornerManager:
 
             return fallback_chunk_text(moves, start, end), "fallback"
 
+    def _foul_cards(self, moves, review, *, bot_color):
+        """Verified foul cards positioned on the board before that turn."""
+        if not isinstance(review, dict):
+            return []
+        attempts = review.get("foulAttemptList")
+        if not isinstance(attempts, list) or not attempts:
+            return []
+        positions = _review_positions(moves)
+        if not positions:
+            return []
+        try:
+            from .tsuitate_analysis import explain_foul
+            from .tsuitate_show import MAX_SHOW_FOULS
+        except ImportError:  # pragma: no cover - modules ship together
+            return []
+        cards = []
+        for attempt in attempts[:MAX_SHOW_FOULS]:
+            if not isinstance(attempt, dict):
+                continue
+            number = attempt.get("moveNumber")
+            side = attempt.get("by")
+            usi = attempt.get("usi")
+            if (type(number) is not int or not 1 <= number <= len(moves) + 1
+                    or side not in {"sente", "gote"} or not isinstance(usi, str)):
+                continue
+            before, hands = positions[number - 1]
+            try:
+                cards.append(explain_foul(before, side, usi, bot_color=bot_color,
+                                          move_number=number, hands=hands))
+            except Exception:
+                continue
+        return cards
+
+    def _ending_state(self, moves, terminal, *, bot_color):
+        """Inactive ending template; the playback flips ``active`` at the end."""
+        try:
+            from .tsuitate_analysis import ending_commentary
+        except ImportError:  # pragma: no cover - modules ship together
+            return None
+        reason = terminal.get("reason") if isinstance(terminal.get("reason"), str) else "unknown"
+        labels = {
+            "checkmate": "詰み", "foul_limit": "反則負け", "resign": "投了",
+            "timeout": "時間切れ", "disconnect": "通信断", "stalemate": "ステイルメイト",
+            "repetition": "千日手", "draw": "引き分け", "aborted": "中止",
+        }
+        text = ending_commentary(moves, terminal, bot_color=bot_color)
+        ending = {
+            "active": False,
+            "reason": reason,
+            "label": labels.get(reason, "終局"),
+            "text": text,
+            "king_sq": None,
+            "attacker_sq": None,
+        }
+        if reason != "checkmate" or not moves:
+            return ending
+        outcome = terminal.get("outcome")
+        if outcome not in {"win", "loss"} or bot_color not in {"sente", "gote"}:
+            return ending
+        opponent = "gote" if bot_color == "sente" else "sente"
+        loser = bot_color if outcome == "loss" else opponent
+        winner = opponent if outcome == "loss" else bot_color
+        board = _snapshot_board(moves[-1].get("board"))
+        if board:
+            king = "K" if loser == "sente" else "k"
+            for index, piece in enumerate(board):
+                if piece == king:
+                    ending["king_sq"] = _square_name(index)
+                    break
+        last = moves[-1]
+        if last.get("side") == winner and isinstance(last.get("usi"), str):
+            usi = last["usi"]
+            if "*" in usi:
+                ending["attacker_sq"] = usi.split("*", 1)[1]
+            else:
+                body = usi[:-1] if usi.endswith("+") else usi
+                if len(body) >= 4:
+                    ending["attacker_sq"] = body[2:4]
+        return ending
+
     def _run_review_show(self, state, terminal, summary, request_id):
         """Step the kifu on screen with per-stretch commentary.
 
@@ -564,8 +679,9 @@ class TsuitateCornerManager:
         from .tsuitate_narration import status_facts
         from .tsuitate_prose import aggregate_texts
         from .tsuitate_show import (
-            MAX_CHUNK_SPEECH, MAX_SHOW_SECONDS, STEP_SECONDS, build_show,
-            chunk_ranges, step_plan, write_show,
+            ENDING_HOLD_SECONDS, FOUL_HOLD_SECONDS, MAX_CHUNK_SPEECH,
+            MAX_SHOW_SECONDS, STEP_SECONDS, build_show, chunk_ranges,
+            step_plan, write_show,
         )
 
         detail = self._review_kifu(state, terminal)
@@ -579,9 +695,12 @@ class TsuitateCornerManager:
             "resultConfidence": terminal.get("resultConfidence"),
         }
         identity = state.get("view_runtime_identity") or {}
+        foul_cards = self._foul_cards(moves, detail.get("review"), bot_color=detail["color"])
+        ending = self._ending_state(moves, result, bot_color=detail["color"])
         payload = build_show(moves, color=detail["color"],
                              opponent=(summary or {}).get("opponentName"),
                              result=result, status=status_facts(summary),
+                             fouls=foul_cards, ending=ending,
                              request_id=request_id,
                              runtime_id=identity.get("runtime_id"),
                              generation=identity.get("generation"))
@@ -602,19 +721,72 @@ class TsuitateCornerManager:
         write_show(self.g.state_dir, payload)
         started = self.clock()
         plan = step_plan(payload, step_seconds=STEP_SECONDS)
+        fouls_by_number = {}
+        for foul in payload.get("fouls", []):
+            fouls_by_number.setdefault(foul["moveNumber"], []).append(foul)
+
+        def over_budget():
+            return self.clock() - started > MAX_SHOW_SECONDS
+
+        def present_foul(foul):
+            """Stop on the pre-foul board, speak it, then resume the kifu."""
+            index = max(0, min(foul["moveNumber"] - 1, payload["move_count"]))
+            write_show(self.g.state_dir, payload, index=index, active_foul=foul)
+            spoken = self._speak_chunk(foul["commentary"], request_id)
+            if spoken:
+                # The shared queue reaching quiet is the closest durable proof
+                # that the enqueued explanation finished playing.
+                self._wait_for_review_boundary()
+            else:
+                self.sleep(FOUL_HOLD_SECONDS)
+            write_show(self.g.state_dir, payload, index=index, active_foul=None)
+
+        interrupted = False
         for chunk in plan:
-            if self.clock() - started > MAX_SHOW_SECONDS:
+            if over_budget():
+                interrupted = True
                 break
             write_show(self.g.state_dir, payload, index=chunk["start"])
             self._speak_chunk(chunk["text"], request_id)
             for number in range(chunk["start"], chunk["end"] + 1):
+                for foul in fouls_by_number.get(number, []):
+                    if over_budget():
+                        interrupted = True
+                        break
+                    present_foul(foul)
+                if interrupted or over_budget():
+                    interrupted = interrupted or over_budget()
+                    break
                 write_show(self.g.state_dir, payload, index=number)
                 self.sleep(STEP_SECONDS)
-                if self.clock() - started > MAX_SHOW_SECONDS:
+                if over_budget():
+                    interrupted = True
                     break
+            if interrupted:
+                break
             # Let the spoken stretch finish before the next one starts.
             self._wait_for_review_boundary()
-        write_show(self.g.state_dir, payload, index=payload["move_count"], done=True)
+        if not interrupted:
+            for foul in fouls_by_number.get(payload["move_count"] + 1, []):
+                if over_budget():
+                    break
+                present_foul(foul)
+
+        final_index = payload["move_count"]
+        write_show(self.g.state_dir, payload, index=final_index, active_foul=None)
+        ending = payload.get("ending")
+        if isinstance(ending, dict):
+            ending = dict(ending, active=True)
+            write_show(self.g.state_dir, payload, index=final_index, ending=ending)
+            spoken = self._speak_chunk(ending["text"], request_id)
+            if spoken:
+                self._wait_for_review_boundary()
+            # Even with speech off, leave the final position visible for a few
+            # seconds; with speech on this is the post-readout dwell.
+            self.sleep(ENDING_HOLD_SECONDS)
+            write_show(self.g.state_dir, payload, index=final_index, ending=ending, done=True)
+        else:
+            write_show(self.g.state_dir, payload, index=final_index, done=True)
         return {
             "moves": payload["move_count"],
             "board": any(move.get("board") for move in moves),

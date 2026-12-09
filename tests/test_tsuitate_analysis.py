@@ -197,3 +197,57 @@ def test_lost_drop_is_not_described_as_a_recapture_or_exchange():
     card = analysis.analysis_cards(moves, 5, 5)[0]
     assert "6手目△同金で取られ" in card["assessment"]
     assert "交換" not in card["assessment"] and "取り返され" not in card["assessment"]
+
+
+def test_explain_foul_describes_an_occupied_drop_as_hidden_piece_evidence():
+    position, _turn, _hands = sb.parse_sfen(sb.STANDARD_START)
+    card = analysis.explain_foul(position, "sente", "P*5c", bot_color="sente",
+                                 move_number=3, hands={"sente": {"P": 1}, "gote": {}})
+
+    assert card["actor"] == "同志AI" and card["reason"] == "occupied_drop"
+    assert card["from_sq"] is None and card["to_sq"] == "5c"
+    assert "▲5三歩打" in card["commentary"]
+    assert "5三に相手の歩がいた" in card["commentary"]
+    assert "位置を探る" in card["commentary"]
+    assert "最善" not in card["commentary"]
+
+
+def test_explain_foul_describes_a_hidden_slider_blocker():
+    position, _turn, hands = sb.parse_sfen(sb.STANDARD_START)
+    position[analysis._index("7g")] = "p"  # a hidden enemy pawn on the bishop's path
+    card = analysis.explain_foul(position, "sente", "8h2b", bot_color="gote",
+                                 move_number=5, hands=hands)
+
+    assert card["actor"] == "相手" and card["reason"] == "blocked"
+    assert card["from_sq"] == "8h" and card["to_sq"] == "2b"
+    assert "7七に相手の歩がいた" in card["commentary"]
+    assert "途中に駒があることが判明" in card["commentary"]
+
+
+def test_explain_foul_describes_uncovered_check_and_rule_fouls():
+    pinned = board(**{"5i": "K", "9a": "k", "5a": "r", "5h": "G"})
+    card = analysis.explain_foul(pinned, "sente", "5h4h", bot_color="sente",
+                                 move_number=8, hands={"sente": {}, "gote": {}})
+    assert card["reason"] == "into_check"
+    assert "王手が残っていた" in card["commentary"] or "利きに入っていた" in card["commentary"]
+    assert "見えない相手の駒の利き" in card["commentary"]
+
+    position, _turn, _hands = sb.parse_sfen(sb.STANDARD_START)
+    nifu = analysis.explain_foul(position, "sente", "P*5e", bot_color="sente",
+                                 move_number=2, hands={"sente": {"P": 1}, "gote": {}})
+    assert nifu["reason"] == "nifu" and "二歩" in nifu["commentary"]
+
+
+def test_ending_commentary_names_checkmate_and_other_endings():
+    moves = [{"notation": "▲2二角成"}]
+    mate = analysis.ending_commentary(moves, {"reason": "checkmate", "outcome": "win"},
+                                      bot_color="sente")
+    assert mate.startswith("ここで詰みです。")
+    assert "最終手▲2二角成" in mate and "同志AIの勝ち" in mate
+
+    fouls = analysis.ending_commentary(moves, {"reason": "foul_limit", "outcome": "loss"},
+                                       bot_color="sente")
+    assert "反則が10回" in fouls and "同志AIの負け" in fouls
+    resign = analysis.ending_commentary(moves, {"reason": "resign", "outcome": "win"},
+                                        bot_color="gote")
+    assert "相手の投了" in resign

@@ -51,3 +51,12 @@ def test_live_view_explains_that_only_postgame_public_kifu_is_shown():
     assert "対局中の駒配置・持ち駒は公開しません" in html
     assert "終局後の感想戦" in html
     assert "検証済みの公開棋譜" in html
+
+
+def test_review_screen_renders_foul_cards_and_the_terminal_position():
+    html = view.HTML
+
+    assert ".sq.hl-foul-to" in html and ".sq.end-king" in html
+    assert ".foulcard,.endcard" in html
+    assert "show.active_foul" in html and "show.ending" in html
+    assert "index===0&&kifu.initial_board" in html

@@ -244,3 +244,59 @@ def test_view_script_is_valid_javascript(tmp_path):
     path.write_text(body, encoding="utf-8")
     check = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
     assert check.returncode == 0, check.stderr
+
+
+def _foul(**overrides):
+    card = {"moveNumber": 3, "side": "sente", "usi": "P*5c", "from_sq": None,
+            "to_sq": "5c", "notation": "▲5三歩打", "actor": "同志AI",
+            "reason": "occupied_drop", "reason_label": "駒のあるマスへの駒打ち",
+            "commentary": "3手目の前、同志AIが▲5三歩打としました。"}
+    card.update(overrides)
+    return card
+
+
+def _ending(**overrides):
+    ending = {"active": False, "reason": "checkmate", "label": "詰み",
+              "text": "ここで詰みです。", "king_sq": "5a", "attacker_sq": "2b"}
+    ending.update(overrides)
+    return ending
+
+
+def test_show_carries_bounded_foul_cards_and_the_ending_state(tmp_path):
+    payload = show.build_show(_kifu(), color="sente", fouls=[_foul(), _foul(moveNumber=0), "bad"],
+                              ending=_ending())
+
+    assert payload["active_foul"] is None
+    assert isinstance(payload["initial_board"], str) and len(payload["initial_board"]) == 162
+    assert len(payload["fouls"]) == 1
+    assert payload["fouls"][0]["to_sq"] == "5c"
+    assert payload["ending"]["label"] == "詰み" and payload["ending"]["active"] is False
+
+    show.write_show(tmp_path, payload, index=2, active_foul=payload["fouls"][0])
+    loaded = show.read_show(tmp_path)
+    assert loaded["active_foul"]["moveNumber"] == 3
+    ending = dict(payload["ending"], active=True)
+    show.write_show(tmp_path, payload, index=5, ending=ending, done=True)
+    loaded = show.read_show(tmp_path)
+    assert loaded["ending"]["active"] is True and loaded["ending"]["king_sq"] == "5a"
+
+    projection = show.show_view(loaded)
+    assert projection["fouls"][0]["usi"] == "P*5c"
+    assert projection["active_foul"]["reason_label"] == "駒のあるマスへの駒打ち"
+    assert projection["ending"]["text"] == "ここで詰みです。"
+
+
+def test_foul_and_ending_projection_drop_drifted_fields(tmp_path):
+    payload = show.build_show(
+        _kifu(), color="sente",
+        fouls=[_foul(moveNumber=999, usi="P*5c"), _foul(to_sq="zz", commentary="x" * 300)],
+        ending=_ending(text="x" * 300, king_sq="zz"))
+
+    # Too-long commentary drops the whole card; an unknown square alone is nulled.
+    assert payload["fouls"] == []
+    assert payload["ending"] is None
+
+    valid = _foul(to_sq="zz")
+    payload = show.build_show(_kifu(), color="sente", fouls=[valid], ending=_ending(king_sq="zz"))
+    assert payload["fouls"][0]["to_sq"] is None
+    assert payload["ending"]["king_sq"] is None
