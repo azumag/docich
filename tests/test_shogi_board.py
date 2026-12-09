@@ -158,6 +158,13 @@ def test_annotate_walks_the_replay_and_snapshots_each_board():
     assert annotated[0]["board"][2 * _slot(7, "g"):2 * _slot(7, "g") + 2] == ".."
     assert annotated[0]["board"][2 * _slot(7, "f"):2 * _slot(7, "f") + 2] == ".P"
 
+    # Captures enter the mover's hand immediately, drops leave it, and every
+    # per-move hand map is detached from the mutable replay state.
+    assert annotated[2]["hands"] == {"sente": {"B": 1}, "gote": {}}
+    assert annotated[3]["hands"] == {"sente": {"B": 1}, "gote": {"B": 1}}
+    assert annotated[4]["hands"] == {"sente": {}, "gote": {"B": 1}}
+    assert annotated[2]["hands"] is not annotated[3]["hands"]
+
 
 def test_annotate_rejects_a_broken_move_list():
     for bad in [None, [], [{"usi": "7g7f"}], [{"usi": "9z9z", "by": "sente"}],

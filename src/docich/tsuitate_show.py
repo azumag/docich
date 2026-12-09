@@ -70,6 +70,23 @@ def _ms(move) -> int:
     return value if type(value) is int and 0 <= value <= 3_600_000 else 0
 
 
+def _hands(move) -> dict:
+    """Bounded per-move hand snapshot: known roles and small counts only."""
+    raw = move.get("hands")
+    out = {"sente": {}, "gote": {}}
+    if not isinstance(raw, dict):
+        return out
+    for side in ("sente", "gote"):
+        held = raw.get(side)
+        if not isinstance(held, dict):
+            continue
+        for role in "RBGSNLP":
+            count = held.get(role)
+            if type(count) is int and 0 < count <= 18:
+                out[side][role] = count
+    return out
+
+
 def fallback_chunk_text(moves, start: int, end: int) -> str:
     """Use the same grounded analysis even when the language model is unavailable."""
     from .tsuitate_analysis import UNAVAILABLE, analysis_cards
@@ -122,6 +139,7 @@ def build_show(moves, *, color: str, opponent=None, result=None, status=None,
             "promote": bool(move.get("promote")),
             "drop": bool(move.get("drop")),
             "ms": _ms(move),
+            "hands": _hands(move),
             "board": move.get("board"),
         })
     payload = {

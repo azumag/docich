@@ -19,14 +19,14 @@ def test_review_mode_replaces_live_view_with_visible_board_layout():
     assert ".kifu{display:none}" in html
     assert "body.reviewing main>section{display:none}" in html
     assert "body.reviewing .kifu{height:500px;display:grid" in html
-    assert "grid-template-columns:414px minmax(0,1fr)" in html
+    assert "grid-template-columns:351px minmax(0,1fr)" in html
 
     # The published kifu is rendered as an actual 9x9 board beside the move
     # list/commentary, rather than as unstyled block elements below the canvas.
-    assert ".board{grid-column:1;grid-row:2;width:414px;height:414px" in html
+    assert ".board{grid-column:1;grid-row:3;width:351px;height:351px" in html
     assert "grid-template-columns:repeat(9,1fr)" in html
     assert ".sq{" in html and ".sq.gote{transform:rotate(180deg)}" in html
-    assert ".side{grid-column:2;grid-row:2" in html
+    assert ".side{grid-column:2;grid-row:2/5" in html
     assert 'document.body.classList.add("reviewing")' in html
     assert '<div id="kifu" class="kifu"></div>' in html
 

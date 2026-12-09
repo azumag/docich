@@ -144,8 +144,12 @@ def test_broadcast_view_shows_the_settled_result_but_never_a_live_one(monkeypatc
     assert finished["gameResult"] == _settled_result()
     assert "result" in tsuitate_view.HTML and "rv-outcome" in tsuitate_view.HTML
     assert "同志AIの勝ち" in tsuitate_view.HTML and "詰み" in tsuitate_view.HTML
-    for forbidden in ["yourPieces", "yourHand", "decisions", "usi", "opponentPieces"]:
+    for forbidden in ["yourPieces", "yourHand", "decisions", "opponentPieces"]:
         assert forbidden not in tsuitate_view.HTML
+    # The finished-game kifu contains public USI moves and the review renderer
+    # parses them for highlights. They must not become part of the live-game
+    # spectator projection.
+    assert "usi" not in json.dumps(finished["spectatorView"], ensure_ascii=False)
 
     monkeypatch.setattr(
         tsuitate_view, "call_beta_control",
@@ -154,6 +158,26 @@ def test_broadcast_view_shows_the_settled_result_but_never_a_live_one(monkeypatc
     )
     malformed = tsuitate_view.status_projection("g4-a1b2c3d4", 4, "lease-fixture")
     assert malformed["ok"] is True and malformed["gameResult"] is None
+
+
+def test_review_renderer_marks_players_hands_move_effects_and_render_guard():
+    html = tsuitate_view.HTML
+
+    for marker in [
+        "viewer===\"gote\"?80-pos:pos",  # 同志AIが後手でも常に手前表示
+        "同志AI（",
+        "opponentLabel",
+        "handHtml(hands[viewer])",
+        "handHtml(hands[opponentSide])",
+        "hl-own-to", "hl-own-from", "hl-opp-to", "hl-opp-from",
+        "capturePulse", "promoted", "dropped",
+        "同志AIが相手の", "同志AIの\"+move.captured+\"を取られた！",
+        "mv '+(own?\"own\":\"opp\")",
+        "lastKifuKey", "if(key===lastKifuKey)return;",
+        "grid-template-columns:351px minmax(0,1fr)",
+        "height:500px",
+    ]:
+        assert marker in html
 
 
 def test_broadcast_reports_a_missing_control_capability(monkeypatch):

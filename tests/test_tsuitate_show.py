@@ -82,12 +82,28 @@ def test_build_show_is_bounded_and_carries_the_board_per_move():
     assert payload["done"] is False
     assert payload["moves"][2]["notation"] == "▲2二角成"
     assert all(len(move["board"]) == 162 for move in payload["moves"])
+    assert payload["moves"][2]["hands"] == {"sente": {"B": 1}, "gote": {}}
+    assert payload["moves"][3]["hands"] == {"sente": {"B": 1}, "gote": {"B": 1}}
+    assert payload["moves"][4]["hands"] == {"sente": {}, "gote": {"B": 1}}
     assert payload["runtime_id"] == "g4-a1b2c3d4" and payload["generation"] == 4
     assert payload["result"]["outcome"] == "win"
     with pytest.raises(show.ShowError):
         show.build_show([], color="sente")
     with pytest.raises(show.ShowError):
         show.build_show(_kifu() * (show.MAX_SHOW_MOVES + 1), color="sente")
+
+
+def test_build_show_bounds_each_hand_snapshot():
+    moves = _kifu()
+    moves[0]["hands"] = {
+        "sente": {"B": 2, "X": 9, "P": 19, "S": -1, "G": True},
+        "gote": {"R": "2"},
+        "white": {"B": 99},
+    }
+
+    payload = show.build_show(moves, color="sente")
+
+    assert payload["moves"][0]["hands"] == {"sente": {"B": 2}, "gote": {}}
 
 
 def test_write_and_read_show_are_bounded_and_runtime_pinned(tmp_path):
