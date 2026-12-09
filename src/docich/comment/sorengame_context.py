@@ -44,6 +44,7 @@ GAME_BLURBS = {
     "hanjuku-hero": game_profile.HANJUKU_BLURB,
     game_profile.SPEEDRUN: game_profile.SPEEDRUN_BLURB,
     "paper-view": paper_corner_profile.BLURB,
+    game_profile.TSUITATE_VIEW: "AIついたて将棋コーナー。相手の駒が見えない将棋を同志AIが1局指す",
     DOUSHI_VIEW: game_profile.DOUSHI_BLURB,
     "external-video-view": (
         "特別コーナー。配信者のPCで遊んでいるゲームの映像をOBSから受けて映している。"
