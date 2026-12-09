@@ -5,4 +5,4 @@ produced a decision (the bot is hot-loaded per observation).
 """
 
 
-BOT_VERSION = 'hanjuku-chart-v1835-camp-target-shift-lock'
+BOT_VERSION = 'hanjuku-chart-v1838-empty-card-list-audit'
