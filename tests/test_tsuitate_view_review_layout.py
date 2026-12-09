@@ -31,6 +31,17 @@ def test_review_mode_replaces_live_view_with_visible_board_layout():
     assert '<div id="kifu" class="kifu"></div>' in html
 
 
+def test_broadcast_canvas_scales_to_the_full_window():
+    html = view.HTML
+
+    assert '<main id="stage">' in html
+    assert 'html,body{margin:0;width:100%;height:100%;overflow:hidden' in html
+    assert 'position:absolute;width:960px;height:540px;transform-origin:top left;overflow:hidden' in html
+    assert 'function fit(){const s=Math.min(innerWidth/960,innerHeight/540)' in html
+    assert 'stage.style.transform="scale("+s+")"' in html
+    assert 'addEventListener("resize",fit)' in html
+
+
 def test_review_screen_shows_a_status_strip_of_verified_facts():
     html = view.HTML
 
