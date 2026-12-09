@@ -8730,6 +8730,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1841-speedrun-ch9-boss-x-offset",
             "hanjuku-chart-v1842-diag-map-movement",
             "hanjuku-chart-v1842-speedrun-diag-map-movement",
+            "hanjuku-chart-v1843-opening-control-order",
+            "hanjuku-chart-v1843-speedrun-opening-control-order",
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
             "hanjuku-chart-v1830-escape-preempted-terminal",

@@ -44,6 +44,18 @@ def test_confirmed_carried_cards_open_at_the_fight_start(monkeypatch):
     assert all(t['open'] is True for t in tactics)
 
 
+def test_half_control_setup_opens_before_fixed_damage(monkeypatch):
+    # docich#6525: the carried kit kept クースカン behind fixed-damage cards;
+    # the direct hits were selected first and the halving setup was never
+    # reached before the enemy summon decided the battle.
+    _bound(monkeypatch, ['ミックミー', 'ミックミー', 'ノリウツール',
+                         'ノリウツール', 'クースカン'])
+    mem = memory()
+    tactics = flow._carried_opening_tactics(mem, mem['battle'], [])
+    assert [t['card'] for t in tactics] == [
+        'クースカン', 'ミックミー', 'ミックミー', 'ノリウツール', 'ノリウツール']
+
+
 def test_unbound_sortie_falls_back_to_the_measured_remaining_kit(monkeypatch):
     monkeypatch.setattr(flow, '_order_for_step', lambda _mem, _step: {'step': 'S1'})
     monkeypatch.setattr(flow, 'bound_fields', lambda _order, _mem: None)
