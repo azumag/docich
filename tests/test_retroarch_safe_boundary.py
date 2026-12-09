@@ -413,10 +413,29 @@ def test_unconfirmed_recovery_cannot_stop_agent_or_game(adapter):
     state.update(phase='ready', active=active, next_generation=2)
     store.canonical.save(state)
     pending(adapter)
+    adapter.tmux.windows['docich:agent-g1'] = ('g1-abcdef', 1, 'agent')
     for method in (adapter.stop_agent, adapter.cleanup_runtime):
         with pytest.raises(AdapterError, match='no safe boundary'):
             method(time.monotonic() + 1, None)
+    assert 'docich:agent-g1' in adapter.tmux.windows
     assert not any(call[0].startswith('kill') for call in adapter.tmux.calls)
+
+
+def test_active_runtime_without_boundary_can_restart_only_agent(adapter):
+    active = game_switch.runtime_state_dict(adapter.spec, '2026-09-21T00:00:00Z')
+    store = game_switch.GameSwitchStore(adapter.g.state_dir)
+    state, _ = store.canonical.load()
+    state.update(phase='ready', active=active, next_generation=2)
+    store.canonical.save(state)
+    adapter.tmux.windows['docich:agent-g1'] = ('g1-abcdef', 1, 'agent')
+
+    adapter.stop_agent(time.monotonic() + 1, None)
+
+    assert 'docich:agent-g1' not in adapter.tmux.windows
+    assert 'docich:game-g1' in adapter.tmux.windows
+    with pytest.raises(AdapterError, match='no safe boundary'):
+        adapter.cleanup_runtime(time.monotonic() + 1, None)
+    assert 'docich:game-g1' in adapter.tmux.windows
 
 
 def test_missing_shutdown_manifest_after_materialize_is_unknown(adapter):
