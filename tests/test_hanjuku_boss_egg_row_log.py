@@ -374,17 +374,18 @@ def test_an_interrupted_defense_kit_read_is_closed_before_reveal():
     assert any(r['decision'] == 'battle_summon_card_scroll' for r in mem['_records'])
 
 
-def test_a_frozen_announce_flow_holds_attack_then_releases(monkeypatch):
-    # docich#5612: after one summon-menu card open (scroll counter reset to
-    # 0), a selected-but-unconfirmed card flow can be left frozen when the
-    # card list is replaced.  The remaining carried card must not be skipped
-    # by a melee confirmation during the bounded misread grace.
+def test_a_frozen_announce_flow_holds_attack_then_reconciles_the_same_card(monkeypatch):
+    # docich#5612/#6602: after one summon-menu card open, a selected-but-
+    # unconfirmed card flow can be left frozen when the card list is replaced.
+    # The first frozen selection is not terminal evidence either way: reopen
+    # the same card once and let the real list settle consumed-vs-still-held.
     mem = memory()
     battle = mem['battle']
     battle.update({
         'planned_cards': ['ミックミー', 'ノリウツール'],
         'cards_selected': ['ミックミー'],
         'summon_card_scroll': 0,
+        'summon_card_opens': 1,
         'card_flow': {'card': 'ミックミー', 'stage': 'announce',
                       'selection_planned': True},
     })
@@ -401,15 +402,23 @@ def test_a_frozen_announce_flow_holds_attack_then_releases(monkeypatch):
 
     assert B.egg_battle_step(screen(text='こうげきもうこうげき'), mem) == [B.pad('down')]
     assert battle['card_flow'] is None
-    assert battle['cards_unclassified'] == ['ミックミー']
+    assert battle.get('cards_unclassified', []) == []
+    assert battle['summon_card_resume']['card'] == 'ミックミー'
+    assert battle['summon_card_resume']['selected_interrupted'] is True
+    assert battle['cards_spend_attempts'] == {'ミックミー': 1}
     assert not battle.get('summon_card_flow_stall')
-    assert any(r['decision'] == 'battle_card_unclassified'
+    assert any(r['decision'] == 'battle_summon_card_reconcile'
                and r.get('card') == 'ミックミー' for r in mem['_records'])
+    assert not any(r['decision'] == 'battle_card_unclassified'
+                   and r.get('card') == 'ミックミー' for r in mem['_records'])
     assert not any(r['decision'] == 'battle_boss_card_missed'
                    for r in mem['_records'])
 
     assert B.egg_battle_step(screen(text='こうげききりふだたいきゃく'), mem) == [B.pad('a')]
-    assert battle['card_flow']['card'] == 'ノリウツール'
+    assert battle['card_flow']['card'] == 'ミックミー'
+    assert battle['card_flow']['summon_reconcile'] is True
+    assert battle['card_flow']['announce_retried'] is True
+    assert battle['summon_card_opens'] == 1
     assert any(r['decision'] == 'battle_summon_card_open' for r in mem['_records'])
 
 

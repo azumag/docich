@@ -20,6 +20,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_spend_attempts, _note_card_spend_attempt,
                                OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels,
                                _begin_card_flow, _card_miss_evidence, _card_usable_here,
+                               _confirm_card_effect,
                                _note_card_flow_event,
                                _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
                                _card_gate_alternatives, _card_gate_choice,
@@ -1496,6 +1497,27 @@ def _remaining_carried_cards(mem, cur):
     return _left_from(source)
 
 
+def _carried_cards_with_reconcile(mem, cur):
+    """Remaining carried cards plus one interrupted selection pending reconcile.
+
+    The ordinary ledger conservatively subtracts selected/unclassified copies
+    during the battle.  A summon-screen interrupted selection is exactly the
+    ambiguous copy the reopen must inspect, so surface it ahead of the other
+    copies without treating that ambiguity as a fresh extra card permanently.
+    """
+    cards_left = _remaining_carried_cards(mem, cur)
+    resume = cur.get('summon_card_resume') if isinstance(cur, dict) else None
+    card = (resume.get('card') if isinstance(resume, dict)
+            and resume.get('selected_interrupted') else None)
+    if not isinstance(card, str) or not card:
+        return cards_left
+    if (card in (cur.get('cards_used') or [])
+            or card in (cur.get('cards_missing') or [])
+            or card in (cur.get('cards_unclassified') or [])):
+        return cards_left
+    return [card, *cards_left]
+
+
 def _boss_egg_priority_pending(mem, cur):
     """True while a boss fight must spend its usable egg before the cards.
 
@@ -1530,7 +1552,7 @@ def _boss_card_priority_cards(mem, cur):
         return []
     if int(cur.get('summon_card_opens') or 0) >= SUMMON_CARD_OPEN_LIMIT:
         return []
-    return _remaining_carried_cards(mem, cur)
+    return _carried_cards_with_reconcile(mem, cur)
 
 
 def _carried_card_left(mem, cur):
@@ -2536,6 +2558,17 @@ def card_list_step(screen: Screen, mem):
                 else:
                     cur['card_flow'] = None
                 return [pad('b'), pad('b')]
+            if (flow.get('summon_reconcile')
+                    and flow.get('card') in (cur.get('cards_selected') or [])):
+                _confirm_card_effect(
+                    mem, cur, flow,
+                    observed={'evidence': 'card_row_absent_after_reopen',
+                              'listed_cards': names,
+                              'explicit_empty': bool(absent),
+                              'observations': flow.get('list_observations')},
+                    expected='再開した実一覧から選択済みの札行が消えていること',
+                    reason='召喚画面で中断された選択済み札を実一覧で再確認し、行が消えたため消費済みとして戦闘へ戻る')
+                return [pad('b'), pad('b')]
             if absent:
                 _mark_cards_empty(mem, cur, screen, 'card_list')
             else:
@@ -3344,7 +3377,7 @@ def _summon_card_owned_wait(screen, mem, battle):
             or battle.get('summon_card_row_unread')
             or int(battle.get('summon_card_opens') or 0) >= SUMMON_CARD_OPEN_LIMIT):
         return False
-    cards_left = _remaining_carried_cards(mem, battle)
+    cards_left = _carried_cards_with_reconcile(mem, battle)
     if not cards_left:
         return False
     empty_egg = _screen_egg_empty(screen, mem, battle)
@@ -3872,9 +3905,38 @@ def egg_battle_step(screen: Screen, mem):
                                                 'observations': observations}
             if observations >= SUMMON_CARD_FLOW_STALL_LIMIT:
                 battle.pop('summon_card_flow_stall', None)
-                _card_use_unclassified(
-                    mem, battle,
-                    '選択済み・消費未確定の切り札告知待ちが召喚画面で進行不能のまま滞留したため、未分類として保持して解放する')
+                card = interrupted_flow.get('card')
+                retryable = (isinstance(card, str) and card
+                             and not interrupted_flow.get('announce_retried')
+                             and card not in (battle.get('cards_unclassified') or [])
+                             and card not in (battle.get('cards_missing') or [])
+                             and card not in (battle.get('cards_used') or [])
+                             and _card_spend_attempts(battle).get(card, 0) < CARD_SPEND_ATTEMPT_LIMIT)
+                if retryable:
+                    # docich#6602: the first frozen selection is not evidence
+                    # in either direction.  Reopen that same card once; the
+                    # real list then proves either the still-carried row (and
+                    # gets one bounded re-selection) or its consumed absence.
+                    _note_card_spend_attempt(battle, card)
+                    battle['summon_card_resume'] = {
+                        'card': card,
+                        'tactic_id': interrupted_flow.get('tactic_id'),
+                        'selected_interrupted': True,
+                    }
+                    battle['card_flow'] = None
+                    battle['card_consumption_complete'] = False
+                    _record(mem, 'battle_summon_card_reconcile', **_battle_labels(battle),
+                            card=card,
+                            observed_metric={'stage': interrupted_flow.get('stage'),
+                                             'observations': observations,
+                                             'spend_attempts': _card_spend_attempts(battle).get(card)},
+                            reason='選択済み・消費未確定の切り札告知待ちが召喚画面で進行不能になったため、実一覧へ戻り行の有無で消費と未消費を分けて再選択する')
+                    _note_card_flow_event(mem, battle, 'summon_reconcile', card=card,
+                                          selection_planned=True, cause='summon_flow_stall')
+                else:
+                    _card_use_unclassified(
+                        mem, battle,
+                        '選択済み・消費未確定の切り札告知待ちが召喚画面で進行不能のまま滞留したため、未分類として保持して解放する')
             else:
                 return []
         else:
@@ -3888,7 +3950,14 @@ def egg_battle_step(screen: Screen, mem):
                         observed_metric={'cancels': battle.get('card_retreat_cancels'),
                                          'abandoned': abandoned},
                         reason='退却禁止のため切り札一覧の再オープンが空転する。札は使えないものとして攻撃へ切り替える')
-        cards_left = _remaining_carried_cards(mem, battle)
+        cards_left = _carried_cards_with_reconcile(mem, battle)
+        resume_pending = battle.get('summon_card_resume')
+        reconcile_card = (resume_pending.get('card')
+                          if isinstance(resume_pending, dict)
+                          and resume_pending.get('selected_interrupted') else None)
+        if (isinstance(reconcile_card, str) and reconcile_card
+                and reconcile_card not in cards_left):
+            battle.pop('summon_card_resume', None)
         # Owner 2026-11-22: enemy summon + our general was going straight to
         # こうげき while a carried card was still in planned_cards.  In a
         # summon fight the きりふだ row sits BELOW たまごをつかう and is not in
@@ -4010,10 +4079,15 @@ def egg_battle_step(screen: Screen, mem):
             move = _menu_move_batch(screen, 'きりふだ', target) if target is not None else None
             if move == 'here':
                 card = resume['card'] if resume else cards_left[0]
+                reconcile = bool(resume and resume.get('selected_interrupted'))
                 _begin_card_flow(mem, battle, {'card': card, 'stage': 'list',
                                                'note': ('召喚会話で中断された携行切り札を再開'
                                                         if resume else '敵召喚獣戦の携行切り札を開幕使用'),
-                                               'enemy_hp_at_open': battle.get('enemy_hp')},
+                                               'enemy_hp_at_open': battle.get('enemy_hp'),
+                                               **({'announce_retried': True,
+                                                   'summon_reconcile': True,
+                                                   'tactic_id': resume.get('tactic_id')}
+                                                  if reconcile else {})},
                                  source='summon_menu')
                 # A later card in the same fight needs its own bounded look at
                 # the box, which returns to the top page after the list closes
@@ -4026,7 +4100,8 @@ def egg_battle_step(screen: Screen, mem):
                 battle.pop('summon_card_recenter', None)
                 battle.pop('summon_card_row_unread_stall', None)
                 battle.pop('summon_card_row_unread', None)
-                battle['summon_card_opens'] = int(battle.get('summon_card_opens') or 0) + 1
+                if not reconcile:
+                    battle['summon_card_opens'] = int(battle.get('summon_card_opens') or 0) + 1
                 battle.pop('summon_card_resume', None)
                 _record(mem, 'battle_summon_card_open', **_battle_labels(battle),
                         card=card,
