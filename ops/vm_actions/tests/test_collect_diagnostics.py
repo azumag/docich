@@ -1802,6 +1802,8 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1835-camp-target-shift-lock",
             "hanjuku-chart-v1837-merchant-review-followup",
             "hanjuku-chart-v1837-speedrun-merchant-review-followup",
+            "hanjuku-chart-v1839-empty-card-list-audit",
+            "hanjuku-chart-v1839-speedrun-empty-card-list-audit",
             "hanjuku-chart-v1840-ch9-boss-x-offset",
             "hanjuku-chart-v1840-speedrun-ch9-boss-x-offset",
                 "hanjuku-script-v1", "hanjuku-chart-v2",
