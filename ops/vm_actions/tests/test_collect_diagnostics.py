@@ -6660,6 +6660,39 @@ class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
         return len(json.dumps(section, separators=(',', ':'), sort_keys=True,
                               ensure_ascii=False).encode('utf-8'))
 
+    def segments_path(self, attempt_id):
+        return self.data / 'attempts' / attempt_id / 'segments.json'
+
+    def segments_document(self, attempt_id, **updates):
+        document = {
+            'schema': 1,
+            'game': 'hanjuku-speedrun',
+            'attempt_id': attempt_id,
+            'total_ms': 9000,
+            'measurement': {'logs': 'ok', 'llm': 'deferred'},
+            'segments': [{
+                'index': 0, 'end_index': 0, 'segment_ms': 4000, 'battles': 3,
+                'sorties': 2, 'sortie_failures': 0, 'hold_ms': 500,
+                'stall_ms': 0, 'llm_wait_ms': None, 'observations': 40,
+            }],
+        }
+        document.update(updates)
+        return document
+
+    def write_segments(self, attempt_id, **updates):
+        self.write_json(self.segments_path(attempt_id),
+                        self.segments_document(attempt_id, **updates))
+
+    def write_worst_segments(self, attempt_id):
+        """Every projected value at its longest, plus one segment too many."""
+        keys = ('segment_ms', 'battles', 'sorties', 'sortie_failures', 'hold_ms',
+                'stall_ms', 'llm_wait_ms', 'observations')
+        segment = {'index': 11, 'end_index': 11, **{key: 10**10 for key in keys}}
+        self.write_segments(
+            attempt_id, total_ms=10**10,
+            measurement={'logs': 'local_clock', 'llm': 'deferred'},
+            segments=[segment] * 13)
+
     def test_t1_running_projection(self):
         self.write_game(active=True)
         self.write_timer()
@@ -7093,9 +7126,13 @@ class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
                 'status': 'finished',
                 'archived': index <= 1000,
             })
+        for row in rows[-2:]:
+            row['attempt_no'] = attempt_no
         self.write_history(rows)
         with (self.data / 'attempts.jsonl').open('ab') as stream:
             stream.truncate(self.module._SPEEDRUN_HISTORY_LIMIT)
+        for row in rows[-2:]:
+            self.write_worst_segments(row['attempt_id'])
 
         codes = ('invalid_content_length', 'insecure_permissions',
                  'invalid_credentials', 'insecure_endpoint', 'network')
@@ -7118,8 +7155,18 @@ class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
         with mock.patch.object(self.module, '_speedrun_storage_usage', return_value=storage_worst), \
                 mock.patch.object(self.module, '_speedrun_quarantined_files', return_value=1000):
             active_output = self.collect()
-        active_size = self.compact_bytes(active_output)
-        self.assertLessEqual(active_size, 1088)
+        self.assertLessEqual(self.compact_bytes(active_output), 4000)
+        self.assertNotIn('recent_segments_omitted', active_output)
+        recent = active_output['recent_segments']
+        self.assertEqual(len(recent), 2)
+        for entry in recent:
+            self.assertEqual(entry['state'], 'ok')
+            self.assertEqual(len(entry['segments']), 12)
+            self.assertIs(entry['truncated'], True)
+            self.assertEqual(entry['segments'][0], [11, 11] + [10**10] * 8)
+        base = {key: value for key, value in active_output.items()
+                if key != 'recent_segments'}
+        self.assertLessEqual(self.compact_bytes(base), 1088)
         self.assertEqual(active_output['timer']['file_age_sec'], 604800)
         self.assertEqual(active_output['timer']['heartbeat_age_sec'], 604800)
         self.assertEqual(active_output['timer']['generation'], 10**9)
@@ -7141,6 +7188,11 @@ class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
         self.write_game(active=False)
         self.write_timer(status='finished', attempt_no=attempt_no,
                          attempt_id=worst_attempt_id, total_ms=10**10)
+        ended = [{'attempt_id': f'a{index:04d}-g7-deadbeef', 'status': 'finished',
+                  'attempt_no': attempt_no} for index in (1, 2)]
+        self.write_history(ended)
+        for row in ended:
+            self.write_worst_segments(row['attempt_id'])
         archive_worst = {
             'pending': 9999,
             'archived': 9999,
@@ -7162,8 +7214,11 @@ class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
                 mock.patch.object(self.module, '_speedrun_storage_usage', return_value=inactive_storage_worst), \
                 mock.patch.object(self.module, '_speedrun_quarantined_files', return_value=1000):
             inactive_output = self.collect()
-        inactive_size = self.compact_bytes(inactive_output)
-        self.assertLessEqual(inactive_size, 256)
+        self.assertLessEqual(self.compact_bytes(inactive_output), 3200)
+        self.assertEqual(len(inactive_output['recent_segments']), 2)
+        base = {key: value for key, value in inactive_output.items()
+                if key != 'recent_segments'}
+        self.assertLessEqual(self.compact_bytes(base), 256)
         self.assertIn('status', inactive_output)
         self.assertIn('active', inactive_output)
         self.assertIs(inactive_output['active'], False)
@@ -7284,6 +7339,204 @@ class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
         self.assertNotIn('hanjuku_speedrun', module._HARD_KEEP)
         self.assertNotIn('hanjuku_speedrun', module._HARD_DROP_ORDER)
         self.assertIn('hanjuku_speedrun', captured['payload'])
+
+    def test_t14_recent_segments_are_the_two_newest_ended_attempts(self):
+        ids = [f'a{index:04d}-g7-deadbeef' for index in range(1, 5)]
+        self.write_history([
+            {'attempt_id': ids[0], 'attempt_no': 1, 'status': 'finished'},
+            {'attempt_id': ids[1], 'attempt_no': 2, 'status': 'finished'},
+            {'attempt_id': ids[2], 'attempt_no': 3, 'status': 'dnf'},
+            {'attempt_id': ids[3], 'attempt_no': 4, 'status': 'running'},
+        ])
+        for attempt_id in ids:
+            self.write_segments(attempt_id)
+        self.write_segments(ids[2], total_ms=7000,
+                            measurement={'logs': 'dropped', 'llm': 'deferred'},
+                            segments=[
+                                {'index': 0, 'end_index': 1, 'segment_ms': 7000,
+                                 'observations': 0},
+                            ])
+        expected = [
+            {'state': 'ok', 'attempt_no': 3, 'result': 'dnf', 'total_ms': 7000,
+             'measurement': 'dropped', 'llm': 'deferred',
+             # Row columns keep their positions: null stays null, 0 stays 0.
+             'segments': [[0, 1, 7000, None, None, None, None, None, None, 0]]},
+            {'state': 'ok', 'attempt_no': 2, 'result': 'finished', 'total_ms': 9000,
+             'measurement': 'ok', 'llm': 'deferred',
+             'segments': [[0, 0, 4000, 3, 2, 0, 500, 0, None, 40]]},
+        ]
+        for active in (True, False):
+            self.write_game(active=active)
+            self.assertEqual(self.collect()['recent_segments'], expected)
+
+        self.write_history([{'attempt_id': ids[3], 'status': 'running'}])
+        self.assertNotIn('recent_segments', self.collect())
+
+    def test_t15_recent_segments_emit_only_numbers_and_fixed_codes(self):
+        self.write_game(active=True)
+        self.write_history([
+            {'attempt_id': self.attempt_id, 'attempt_no': 'SECRET-CANARY',
+             'status': 'finished'},
+        ])
+        self.write_segments(
+            self.attempt_id, total_ms='SECRET-CANARY', runtime_id=self.runtime_id,
+            result='SECRET-CANARY', bot_version='SECRET-CANARY',
+            bot_versions=['SECRET-CANARY'], chart_editions=['SECRET-CANARY'],
+            measurement={'logs': 'SECRET-CANARY', 'llm': ['SECRET-CANARY']},
+            segments=[
+                'SECRET-CANARY',
+                {'index': 12, 'end_index': True, 'segment_ms': -1,
+                 'battles': 10**10 + 1, 'sorties': 1.5,
+                 'sortie_failures': 'SECRET-CANARY', 'hold_ms': {'SECRET-CANARY': 1},
+                 'stall_ms': False, 'llm_wait_ms': ['SECRET-CANARY'],
+                 'observations': 5, 'verdict': 'SECRET-CANARY',
+                 'source': 'SECRET-CANARY', 'phase_ms': {'SECRET-CANARY': 1},
+                 'months': ['SECRET-CANARY'], 'bot_versions': ['SECRET-CANARY']},
+            ])
+
+        output = self.collect()
+        self.assertEqual(output['recent_segments'], [{
+            'state': 'ok', 'result': 'finished', 'measurement': 'other',
+            'segments': [[None] * 9 + [5]],
+        }])
+        encoded = json.dumps(output, ensure_ascii=False)
+        for fragment in ('SECRET-CANARY', 'deadbeef', 'a0003', self.root.name):
+            self.assertNotIn(fragment, encoded)
+
+    def test_t16_missing_or_damaged_segments_fall_back_per_attempt(self):
+        self.write_game(active=True)
+        self.write_timer(status='finished')
+        older = 'a0002-g7-deadbeef'
+        self.write_history([
+            {'attempt_id': older, 'attempt_no': 2, 'status': 'dnf'},
+            {'attempt_id': self.attempt_id, 'attempt_no': 3, 'status': 'finished'},
+        ])
+        self.write_segments(older)
+        path = self.segments_path(self.attempt_id)
+
+        output = self.collect()
+        self.assertEqual(output['recent_segments'][0], {
+            'state': 'absent', 'attempt_no': 3, 'result': 'finished'})
+        self.assertEqual(output['recent_segments'][1]['state'], 'ok')
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        limit = self.module._SPEEDRUN_SMALL_JSON_LIMIT
+        valid = self.segments_document(self.attempt_id)
+        bodies = [
+            b'', b'{', b'[]', b'\xff\xfe', b'[' * 100000,
+            json.dumps(valid).encode() + b' ' * limit,
+        ]
+        bodies.extend(json.dumps({**valid, **update}).encode() for update in (
+            {'schema': 2}, {'game': 'hanjuku-hero'}, {'attempt_id': older},
+            {'segments': {}},
+        ))
+        for body in bodies:
+            with self.subTest(body=body[:40], size=len(body)):
+                path.write_bytes(body)
+                output = self.collect()
+                self.assertEqual(output['status'], 'ok')
+                self.assertEqual(output['timer']['state'], 'ok')
+                self.assertEqual(output['recent_segments'][0], {
+                    'state': 'invalid', 'attempt_no': 3, 'result': 'finished'})
+                self.assertEqual(output['recent_segments'][1]['state'], 'ok')
+
+        with mock.patch.object(self.module, '_speedrun_recent_segments',
+                               side_effect=RuntimeError('boom')):
+            output = self.collect()
+        self.assertEqual(output['status'], 'ok')
+        self.assertEqual(output['timer']['state'], 'ok')
+        self.assertNotIn('recent_segments', output)
+
+    def test_t17_recent_segments_refuse_symlinks_at_every_level(self):
+        external = self.root / 'external-attempts'
+        target = external / self.attempt_id / 'segments.json'
+        self.write_json(target, self.segments_document(self.attempt_id))
+        attempts = self.data / 'attempts'
+        attempt_dir = attempts / self.attempt_id
+
+        def link_file():
+            attempt_dir.mkdir(parents=True)
+            (attempt_dir / 'segments.json').symlink_to(target)
+
+        def link_attempt():
+            attempts.mkdir(parents=True)
+            attempt_dir.symlink_to(target.parent, target_is_directory=True)
+
+        def link_attempts():
+            self.data.mkdir(parents=True, exist_ok=True)
+            attempts.symlink_to(external, target_is_directory=True)
+
+        def fifo():
+            attempt_dir.mkdir(parents=True)
+            os.mkfifo(attempt_dir / 'segments.json')
+
+        for arrange in (link_file, link_attempt, link_attempts, fifo):
+            with self.subTest(arrange.__name__):
+                self.reset_state()
+                self.write_game(active=True)
+                self.write_history([
+                    {'attempt_id': self.attempt_id, 'status': 'finished'}])
+                arrange()
+                self.assertEqual(self.collect()['recent_segments'], [
+                    {'state': 'invalid', 'result': 'finished'}])
+
+    def test_t18_recent_segments_do_not_write_and_ignore_unsafe_ids(self):
+        self.write_game(active=True)
+        self.write_history([
+            {'attempt_id': self.attempt_id, 'status': 'finished'},
+            {'attempt_id': '../escape', 'status': 'finished'},
+            {'attempt_id': '..', 'status': 'finished'},
+        ])
+        self.write_segments(self.attempt_id)
+
+        def snapshot():
+            return {str(path.relative_to(self.data)): (
+                path.lstat().st_size, path.lstat().st_mtime_ns)
+                for path in [self.data, *self.data.rglob('*')]}
+
+        before = snapshot()
+        output = self.collect()
+        self.assertEqual(before, snapshot())
+        self.assertEqual([entry['state'] for entry in output['recent_segments']], ['ok'])
+
+    def test_t19_section_ceiling_drops_recent_segments_first(self):
+        self.write_game(active=True)
+        self.write_timer(status='finished')
+        self.write_history([{'attempt_id': self.attempt_id, 'status': 'finished'}])
+        self.write_segments(self.attempt_id)
+        with mock.patch.object(self.module, '_SPEEDRUN_SECTION_BYTES', 64):
+            output = self.collect()
+        self.assertNotIn('recent_segments', output)
+        self.assertIs(output['recent_segments_omitted'], True)
+        self.assertEqual(output['timer']['state'], 'ok')
+
+    def test_t20_recent_segments_read_what_the_rta_writer_produces(self):
+        report_segments = importlib.import_module(
+            'docich.hanjuku_speedrun.rta.report_segments')
+        timer = importlib.import_module('docich.hanjuku_speedrun.rta.timer')
+        self.assertEqual(self.module._SPEEDRUN_SEGMENTS, timer.SEGMENT_COUNT)
+        self.assertLessEqual(set(self.module._SPEEDRUN_SEGMENT_VALUES),
+                             set(report_segments._segment_skeletons(
+                                 [{'index': 0}])[0]))
+        source = Path(report_segments.__file__).read_text(encoding='utf-8')
+        codes = set(re.findall(r"(?:_Unmeasured\(|return )'([a-z_]+)'", source))
+        self.assertIn('ok', codes)
+        self.assertLessEqual(codes, self.module._SPEEDRUN_LOG_STATES)
+
+        self.write_game(active=True)
+        self.write_timer(
+            status='dnf', total_ms=1000, ended_at_ms=self.now * 1000,
+            splits=[{'index': 0, 'end_index': 0, 'segment_ms': 1000,
+                     'cumulative_ms': 1000}])
+        self.write_history([
+            {'attempt_id': self.attempt_id, 'attempt_no': 3, 'status': 'dnf'}])
+        report_segments.build_segments_at(self.data, self.attempt_id)
+
+        self.assertEqual(self.collect()['recent_segments'], [{
+            'state': 'ok', 'attempt_no': 3, 'result': 'dnf', 'total_ms': 1000,
+            'measurement': 'absent', 'llm': 'deferred',
+            'segments': [[0, 0, 1000, None, None, None, None, None, None, 0]],
+        }])
 
 
 

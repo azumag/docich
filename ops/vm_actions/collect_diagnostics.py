@@ -14357,6 +14357,20 @@ _SPEEDRUN_HISTORY_LIMIT = 4 * 1024 * 1024
 _SPEEDRUN_HISTORY_LINE_LIMIT = 16 * 1024
 _SPEEDRUN_HISTORY_ROWS = 2000
 _SPEEDRUN_SMALL_JSON_LIMIT = 256 * 1024
+_SPEEDRUN_ENDED_STATUSES = frozenset({"finished", "dnf"})
+_SPEEDRUN_RECENT_ATTEMPTS = 2
+_SPEEDRUN_LOG_STATES = frozenset({
+    "ok", "absent", "dropped", "local_clock", "read_error", "budget",
+})
+_SPEEDRUN_LLM_STATES = frozenset({"ok", "rotated", "absent", "deferred"})
+# Column order of one ``recent_segments[].segments`` row, after ``index`` and
+# ``end_index``.  Readers depend on the positions.
+_SPEEDRUN_SEGMENT_VALUES = (
+    "segment_ms", "battles", "sorties", "sortie_failures", "hold_ms",
+    "stall_ms", "llm_wait_ms", "observations",
+)
+# Compact-JSON ceiling of the whole section; ``recent_segments`` goes first.
+_SPEEDRUN_SECTION_BYTES = 4000
 _SPEEDRUN_ARCHIVE_CODES = frozenset({
     "invalid_attempt_id", "gzip_pending", "frames_tar_failed", "internal_error",
     "head_failed", "head_missing", "size_mismatch", "missing_attempt",
@@ -14364,10 +14378,10 @@ _SPEEDRUN_ARCHIVE_CODES = frozenset({
     "unconfigured", "invalid_env", "unreadable_env", "insecure_permissions", "invalid_config",
     "invalid_credentials", "missing_host", "file_unreadable", "invalid_endpoint",
     "insecure_endpoint", "invalid_object_key", "invalid_bucket", "network",
-    "invalid_content_length", "file_unwritable", "incomplete_body",
-    "invalid_attempt_name", "invalid_listing", "invalid_remote_manifest", "not_found",
-    "output_not_empty", "output_not_writable", "too_large", "too_many_files",
-    "total_too_large", "unsafe_key", "unsafe_output",
+    "invalid_content_length",
+    "file_unwritable", "incomplete_body", "invalid_attempt_name", "invalid_listing",
+    "invalid_remote_manifest", "not_found", "output_not_empty", "output_not_writable",
+    "too_large", "too_many_files", "total_too_large", "unsafe_key", "unsafe_output",
 })
 _SPEEDRUN_HTTP_CODE_RE = re.compile(r"http_[1-5][0-9]{2}")
 
@@ -14628,6 +14642,7 @@ def _speedrun_history_projection(data_dir):
             continue
         rows.append({
             'attempt_id': row.get('attempt_id'),
+            'attempt_no': _speedrun_int(row.get('attempt_no'), 1, 1000000),
             'status': row.get('status'),
             'archived': row.get('archived') is True,
         })
@@ -14912,6 +14927,87 @@ def _speedrun_quarantined_files(data_dir):
     return count
 
 
+def _speedrun_code(value, allowed):
+    """A fixed code, ``other`` for an unknown string, otherwise ``None``."""
+    if not isinstance(value, str):
+        return None
+    return value if value in allowed else 'other'
+
+
+def _speedrun_segment_row(segment):
+    row = [_speedrun_int(segment.get(key), 0, _SPEEDRUN_SEGMENTS - 1)
+           for key in ('index', 'end_index')]
+    row.extend(_speedrun_int(segment.get(key), 0, 10**10)
+               for key in _SPEEDRUN_SEGMENT_VALUES)
+    return row
+
+
+def _speedrun_segments_entry(data_dir, attempt_id, attempt_no, status):
+    """Integer summary of one attempt's ``segments.json``."""
+    entry = {'state': 'invalid', 'attempt_no': attempt_no, 'result': status}
+    try:
+        document, _mtime = _speedrun_read_json(
+            Path(data_dir) / 'attempts' / attempt_id / 'segments.json',
+            _SPEEDRUN_SMALL_JSON_LIMIT)
+    except FileNotFoundError:
+        return {**entry, 'state': 'absent'}
+    except (OSError, ValueError, UnicodeError, TypeError, RecursionError):
+        return entry
+    segments = document.get('segments')
+    if (document.get('schema') != 1 or document.get('game') != _SPEEDRUN_GAME
+            or document.get('attempt_id') != attempt_id
+            or not isinstance(segments, list)):
+        return entry
+    measurement = document.get('measurement')
+    if not isinstance(measurement, dict):
+        measurement = {}
+    rows = [_speedrun_segment_row(segment)
+            for segment in segments[:_SPEEDRUN_SEGMENTS]
+            if isinstance(segment, dict)]
+    return {
+        **entry,
+        'state': 'ok',
+        'total_ms': _speedrun_int(document.get('total_ms'), 0, 10**10),
+        'measurement': _speedrun_code(measurement.get('logs'), _SPEEDRUN_LOG_STATES),
+        'llm': _speedrun_code(measurement.get('llm'), _SPEEDRUN_LLM_STATES),
+        'segments': rows or None,
+        'truncated': len(segments) > _SPEEDRUN_SEGMENTS,
+    }
+
+
+def _speedrun_recent_segments(data_dir, rows):
+    """The newest ended attempts, newest first; ``None`` when there are none.
+
+    ``attempt_id`` only locates the file and is never part of the output.
+    """
+    entries = []
+    seen = set()
+    for row in reversed(rows):
+        attempt_id = row.get('attempt_id')
+        if not _speedrun_valid_component(attempt_id) or attempt_id in seen:
+            continue
+        seen.add(attempt_id)
+        status = row.get('status')
+        if not (isinstance(status, str) and status in _SPEEDRUN_ENDED_STATUSES):
+            continue
+        entries.append(_speedrun_segments_entry(
+            data_dir, attempt_id, row.get('attempt_no'), status))
+        if len(entries) >= _SPEEDRUN_RECENT_ATTEMPTS:
+            break
+    return entries or None
+
+
+def _speedrun_fit_section(section):
+    """Drop ``recent_segments`` first when the section exceeds its ceiling."""
+    if 'recent_segments' in section:
+        encoded = json.dumps(section, separators=(',', ':'), sort_keys=True,
+                             ensure_ascii=False).encode('utf-8')
+        if len(encoded) > _SPEEDRUN_SECTION_BYTES:
+            del section['recent_segments']
+            section['recent_segments_omitted'] = True
+    return section
+
+
 def _collect_hanjuku_speedrun(state_dir, now, *, home):
     """Read-only fixed projection of the speedrun RTA records.
 
@@ -14947,6 +15043,11 @@ def _collect_hanjuku_speedrun(state_dir, now, *, home):
             data_dir, rows, dir_names, dir_truncated, timer_raw, now)
         archive['r2_env'] = _speedrun_r2_env_state(home)
         storage = _speedrun_storage_usage(data_dir)
+        try:
+            recent_segments = _speedrun_recent_segments(data_dir, rows)
+        except Exception:
+            # Optional evidence must not blank the rest of the section.
+            recent_segments = None
         full = {
             'status': 'ok',
             'active': active,
@@ -14956,6 +15057,7 @@ def _collect_hanjuku_speedrun(state_dir, now, *, home):
             'archive': archive,
             'storage': storage,
             'quarantined_files': _speedrun_quarantined_files(data_dir),
+            'recent_segments': recent_segments,
         }
         if not active:
             full = {
@@ -14975,8 +15077,9 @@ def _collect_hanjuku_speedrun(state_dir, now, *, home):
                     'scan_incomplete': storage.get('scan_complete') is False,
                 },
                 'quarantined_files': full['quarantined_files'],
+                'recent_segments': recent_segments,
             }
-        return _speedrun_prune(full)
+        return _speedrun_fit_section(_speedrun_prune(full))
     except Exception:
         return {'status': 'unavailable', 'active': active}
 
