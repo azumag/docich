@@ -288,7 +288,29 @@ jobs:
         run: |
           set -euo pipefail
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
-          ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "deploy docich $TARGET $SHA"
+          out="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "deploy docich $TARGET $SHA")"
+          printf '%s\n' "$out"
+          # docich#6588: expose the applied live-projection range; a deferral is
+          # surfaced as a warning instead of a silent skip.
+          python3 - "$out" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, re, sys
+          try:
+              proj = json.loads(sys.argv[1]).get('projection') or {}
+          except (ValueError, AttributeError):
+              proj = {}
+          status = proj.get('status') if proj.get('status') in ('applied', 'deferred') else ''
+          base = proj.get('from') if re.fullmatch(r'[0-9a-f]{40}', str(proj.get('from') or '')) else ''
+          print(f'projection_status={status}')
+          print(f'projection_from={base}')
+          reason = re.sub(r'[^a-z0-9_:]', '', str(proj.get('reason') or ''))[:64] if status == 'deferred' else ''
+          print(f'projection_reason={reason}')
+          PY
+          if grep -qx 'projection_status=deferred' "$GITHUB_OUTPUT"; then
+            reason="$(sed -n 's/^projection_reason=//p' "$GITHUB_OUTPUT" | tail -n1)"
+            echo "::warning::Soren projection deferred (${reason}); docich deployed, /home/ubuntu/soren unchanged until the A/B gate clears and the next main deploy applies it"
+            echo "### Soren projection deferred (${reason})" >> "$GITHUB_STEP_SUMMARY"
+            echo "docich was deployed; live /home/ubuntu/soren bytes and Soren restarts wait for the next main deploy after the A/B ends." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Reconcile reviewed pre-synced Soren checkout
         id: reconcile_presynced
@@ -429,7 +451,29 @@ jobs:
         run: |
           set -euo pipefail
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
-          ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "deploy docich production $SHA"
+          out="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "deploy docich production $SHA")"
+          printf '%s\n' "$out"
+          # docich#6588: expose the applied live-projection range; a deferral is
+          # surfaced as a warning instead of a silent skip.
+          python3 - "$out" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, re, sys
+          try:
+              proj = json.loads(sys.argv[1]).get('projection') or {}
+          except (ValueError, AttributeError):
+              proj = {}
+          status = proj.get('status') if proj.get('status') in ('applied', 'deferred') else ''
+          base = proj.get('from') if re.fullmatch(r'[0-9a-f]{40}', str(proj.get('from') or '')) else ''
+          print(f'projection_status={status}')
+          print(f'projection_from={base}')
+          reason = re.sub(r'[^a-z0-9_:]', '', str(proj.get('reason') or ''))[:64] if status == 'deferred' else ''
+          print(f'projection_reason={reason}')
+          PY
+          if grep -qx 'projection_status=deferred' "$GITHUB_OUTPUT"; then
+            reason="$(sed -n 's/^projection_reason=//p' "$GITHUB_OUTPUT" | tail -n1)"
+            echo "::warning::Soren projection deferred (${reason}); docich deployed, /home/ubuntu/soren unchanged until the A/B gate clears and the next main deploy applies it"
+            echo "### Soren projection deferred (${reason})" >> "$GITHUB_STEP_SUMMARY"
+            echo "docich was deployed; live /home/ubuntu/soren bytes and Soren restarts wait for the next main deploy after the A/B ends." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Fail unresolved deployment
         if: ${{ always() && steps.auth.outputs.operation == 'deploy' && steps.deploy_initial.outcome == 'failure' && steps.deploy_retry.outcome != 'success' }}
@@ -606,8 +650,21 @@ jobs:
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -651,8 +708,21 @@ jobs:
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -678,8 +748,21 @@ jobs:
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -705,8 +788,21 @@ jobs:
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -730,8 +826,21 @@ jobs:
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -758,8 +867,21 @@ jobs:
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -812,8 +934,21 @@ jobs:
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -961,8 +1096,21 @@ jobs:
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -996,8 +1144,21 @@ jobs:
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           if [[ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]] \

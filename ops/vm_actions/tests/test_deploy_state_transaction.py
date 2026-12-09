@@ -182,49 +182,111 @@ class DeployStateTransactionTests(unittest.TestCase):
         subprocess.run(['git', '-C', candidate, 'bundle', 'create', bundle, 'HEAD'], check=True)
         return live, subremote, old_parent, new_parent
 
-    def test_ab_gate_active_blocks_deploy_and_keeps_live_bytes(self):
-        live, _subremote, _old_parent, new_parent = self._projection_case()
+    def _assert_deferred(self, live, old_parent, new_parent, result, before):
+        # docich#6588: docich advances, live projection bytes do not.
+        self.assertEqual(result['projection']['status'], 'deferred')
+        self.assertEqual(result['projection']['from'], old_parent)
+        self.assertEqual(result['projection']['to'], old_parent)
+        self.assertEqual(result['projection']['pending_to'], new_parent)
+        self.assertEqual((live / 'game.txt').read_bytes(), before)
+        self.assertEqual((live / 'game.txt').stat().st_mode & 0o777, 0o644)
+        state = gw.read_json(gw.current_file(self.cfg, 'docich'))
+        self.assertEqual(state['sha'], new_parent)
+        self.assertEqual(state['projection_base'], old_parent)
+        self.assertEqual(state['projection_deferred']['from'], old_parent)
+        self.assertEqual(state['projection_deferred']['to'], new_parent)
+        self.assertNotIn('deployment_intent', state)
+        head = subprocess.check_output(['git', '-C', self.docich, 'rev-parse', 'HEAD'], text=True).strip()
+        self.assertEqual(head, new_parent)
+        return state
+
+    def test_ab_gate_active_defers_projection_and_deploys_docich(self):
+        live, subremote, old_parent, new_parent = self._projection_case()
         _ab_gate_support.set_gate_rc(live, 1)
         before = (live / 'game.txt').read_bytes()
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(_subremote)}), \
-             self.assertRaisesRegex(ValueError, 'ab gate refused') as caught:
-            gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual(gw.reason_code(caught.exception), 'ab_gate_refused')
-        self.assertEqual((live / 'game.txt').read_bytes(), before)
-        # No deployment intent is left behind, so a normal retry is possible.
-        self.assertNotIn('deployment_intent', gw.read_json(gw.current_file(self.cfg, 'docich')))
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
+            result = gw.deploy_git(self.cfg, 'docich', new_parent)
+        state = self._assert_deferred(live, old_parent, new_parent, result, before)
+        self.assertTrue(state['projection_deferred']['reason'].startswith('active:'))
         markers = list((self.state / 'ab-gate').glob('*.json'))
         self.assertTrue(markers)
         self.assertEqual(json.loads(markers[-1].read_text())['outcome'], 'active')
 
-    def test_ab_gate_invalid_state_blocks_deploy_with_legacy_gate(self):
-        live, subremote, _old_parent, new_parent = self._projection_case()
+    def test_deferred_projection_is_applied_by_next_deploy_after_gate_clears(self):
+        live, subremote, old_parent, new_parent = self._projection_case()
+        _ab_gate_support.set_gate_rc(live, 1)
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
+            gw.deploy_git(self.cfg, 'docich', new_parent)
+            status = gw.status_result(self.cfg, 'docich', 'production', new_parent)
+            self.assertEqual(status['status'], 'configured')
+            self.assertEqual(status['projection_deferred']['to'], new_parent)
+            _ab_gate_support.set_gate_rc(live, 0)
+            result = gw.deploy_git(self.cfg, 'docich', new_parent)
+        self.assertEqual(result['projection'], {'status': 'applied', 'from': old_parent, 'to': new_parent})
+        self.assertEqual((live / 'game.txt').read_text(), 'v2\n')
+        state = gw.read_json(gw.current_file(self.cfg, 'docich'))
+        self.assertNotIn('projection_deferred', state)
+        self.assertNotIn('projection_base', state)
+        self.assertEqual(state['sha'], new_parent)
+
+    def test_deferred_deploy_ignores_live_preimage_drift(self):
+        # The 2026-12-10 VM had a 0664 runtime file whose bytes matched the old
+        # blob. A deferred deploy must not plan (and fail) on that drift.
+        live, subremote, old_parent, new_parent = self._projection_case()
+        (live / 'game.txt').chmod(0o664)
+        _ab_gate_support.set_gate_rc(live, 1)
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
+            result = gw.deploy_git(self.cfg, 'docich', new_parent)
+        self.assertEqual(result['projection']['status'], 'deferred')
+        self.assertEqual((live / 'game.txt').stat().st_mode & 0o777, 0o664)
+        self.assertEqual((live / 'game.txt').read_text(), 'v1\n')
+
+    def test_ab_gate_invalid_state_defers_projection(self):
+        live, subremote, old_parent, new_parent = self._projection_case()
         _ab_gate_support.write_raw_state(live, '{invalid json')
         before = (live / 'game.txt').read_bytes()
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}), \
-             self.assertRaisesRegex(ValueError, 'ab gate refused') as caught:
-            gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual(gw.reason_code(caught.exception), 'ab_gate_refused')
-        self.assertEqual((live / 'game.txt').read_bytes(), before)
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
+            result = gw.deploy_git(self.cfg, 'docich', new_parent)
+        self._assert_deferred(live, old_parent, new_parent, result, before)
 
     def test_ab_gate_is_rechecked_before_first_live_write(self):
-        live, subremote, _old_parent, new_parent = self._projection_case()
+        live, subremote, old_parent, new_parent = self._projection_case()
         before = (live / 'game.txt').read_bytes()
         refusal = gw.ab_gate.GateRefused(gw.ab_gate.ACTIVE, 'active_ab')
         with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}), \
-             mock.patch.object(gw.ab_gate, 'check', side_effect=[gw.ab_gate.CLEAR, refusal]):
-            with self.assertRaisesRegex(ValueError, 'ab gate refused'):
-                gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual((live / 'game.txt').read_bytes(), before)
+             mock.patch.object(gw.ab_gate, 'check', side_effect=[gw.ab_gate.CLEAR, refusal]) as check:
+            result = gw.deploy_git(self.cfg, 'docich', new_parent)
+        self.assertEqual(check.call_count, 2)
+        self._assert_deferred(live, old_parent, new_parent, result, before)
 
-    def test_ab_gate_unknown_blocks_deploy(self):
-        live, _subremote, _old_parent, new_parent = self._projection_case()
+    def test_ab_gate_unknown_defers_projection(self):
+        live, subremote, old_parent, new_parent = self._projection_case()
         (live / 'strategy' / 'ab_gate_on_merge.sh').unlink()
-        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(_subremote)}), \
-             self.assertRaisesRegex(ValueError, 'ab gate refused') as caught:
+        before = (live / 'game.txt').read_bytes()
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
+            result = gw.deploy_git(self.cfg, 'docich', new_parent)
+        state = self._assert_deferred(live, old_parent, new_parent, result, before)
+        self.assertTrue(state['projection_deferred']['reason'].startswith('unknown:'))
+
+    def test_ab_gate_is_not_consulted_without_projection_change(self):
+        live, subremote, _old_parent, new_parent = self._projection_case()
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}):
             gw.deploy_git(self.cfg, 'docich', new_parent)
-        self.assertEqual(gw.reason_code(caught.exception), 'ab_gate_refused')
-        self.assertNotIn('deployment_intent', gw.read_json(gw.current_file(self.cfg, 'docich')))
+        candidate = self.base / 'candidate-projection'
+        (candidate / 'docich-only.txt').write_text('hanjuku fix\n')
+        subprocess.run(['git', '-C', candidate, 'add', 'docich-only.txt'], check=True)
+        subprocess.run(['git', '-C', candidate, 'commit', '-qm', 'docich-only'], check=True)
+        docich_only = subprocess.check_output(['git', '-C', candidate, 'rev-parse', 'HEAD'], text=True).strip()
+        bundle = gw.bundle_file(self.cfg, 'docich', docich_only)
+        subprocess.run(['git', '-C', candidate, 'bundle', 'create', bundle, 'HEAD'], check=True)
+        _ab_gate_support.set_gate_rc(live, 1)
+        with mock.patch.object(gw, 'OWNED_SUBMODULES', {'games/soviet_now': str(subremote)}), \
+             mock.patch.object(gw.ab_gate, 'check', side_effect=AssertionError('gate consulted')):
+            result = gw.deploy_git(self.cfg, 'docich', docich_only)
+        self.assertEqual(result['projection']['status'], 'applied')
+        state = gw.read_json(gw.current_file(self.cfg, 'docich'))
+        self.assertEqual(state['sha'], docich_only)
+        self.assertNotIn('projection_deferred', state)
 
     def test_projection_updates_only_changed_submodule_paths(self):
         live, subremote, _old_parent, new_parent = self._projection_case()
