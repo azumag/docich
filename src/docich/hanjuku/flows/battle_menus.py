@@ -1476,10 +1476,11 @@ def _boss_egg_priority_pending(mem, cur):
     """
     if not isinstance(cur, dict) or cur.get('ally_egg_lost'):
         return False
+    if cur.get('egg_menu_unavailable_seen') or cur.get('summon_egg_unavailable'):
+        return False
     if cur.get('ally_egg_summoned'):
         return True
-    if (cur.get('egg_menu_unavailable_seen') or cur.get('summon_egg_unavailable')
-            or _own_egg_empty(mem, cur)):
+    if _own_egg_empty(mem, cur):
         return False
     return bool(cur.get('egg_white_seen') or _own_egg_positive(mem, cur))
 

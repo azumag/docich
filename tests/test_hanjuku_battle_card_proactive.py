@@ -306,12 +306,18 @@ def test_summoned_egg_end_detects_the_general_row_without_an_exact_name():
 def test_allied_summon_panel_latches_the_boss_egg_before_its_menu():
     mem = _summon_memory(castle='ボス')
     cur = mem['battle']
-    screen = _summon_screen(text='こうげきもうこうげき',
+    screen = _summon_screen(text='こうげきもうこうげきたまごをつかう',
                             ally='ゾンビ', enemy='ミント')
     menus.egg_battle_step(screen, mem)
     assert cur['ally_egg_summoned'] is True
     assert cur['ally_egg_lost'] is False
     assert menus._boss_card_priority_cards(mem, cur) == []
+
+
+def test_measured_egg_unavailability_releases_a_stale_summoned_flag():
+    mem = _summon_memory(castle='ボス', ally_egg_summoned=True,
+                         egg_menu_unavailable_seen=True)
+    assert menus._boss_card_priority_cards(mem, mem['battle']) == ['キャトルミュー']
 
 
 def test_boss_cards_open_after_the_egg_ends_even_when_the_egg_is_empty():
