@@ -8750,6 +8750,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1852-speedrun-road-attack-win-progress",
             "hanjuku-chart-v1853-confused-red-message",
             "hanjuku-chart-v1855-ch10-boss-two-sources",
+            "hanjuku-chart-v1856-egg-resummon-block",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
