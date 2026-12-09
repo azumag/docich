@@ -57,6 +57,13 @@ def test_server_serves_page_snapshot_live_feed_and_is_read_only(tmp_path):
         # Chrome must not offer to translate the Japanese page (the tip would
         # render over the streamed viewport).
         assert 'name="google" content="notranslate"' in html
+        assert 'name="viewport" content="width=device-width,initial-scale=1"' in html
+        assert 'width=960,height=540' not in html
+
+        css = urllib.request.urlopen(base + "/dashboard.css", timeout=5).read().decode("utf-8")
+        assert "width: 100vw; height: 100vh" in css
+        assert "grid-template-columns: minmax(430px, 56.8fr)" in css
+        assert "#chart { width: 100%; height: 100%" in css
 
         snapshot = json.loads(urllib.request.urlopen(base + "/api/trading/dashboard", timeout=5).read())
         assert snapshot["schema_version"] == 1
@@ -76,10 +83,14 @@ def test_server_serves_page_snapshot_live_feed_and_is_read_only(tmp_path):
         assert "api/trading/live" in js
         assert "pollLive" in js
         assert "LIVE" in js
+        assert "clientWidth" in js and "clientHeight" in js
         candles = urllib.request.urlopen(base + "/dashboard_candles.js", timeout=5).read().decode("utf-8")
         assert "BUCKET_SECONDS = 10" in candles
         assert "open" in candles and "high" in candles and "low" in candles and "close" in candles
         assert "売買判断は従来の5分足" in candles
+        assert "clientWidth" in candles and "clientHeight" in candles
+        timeframes = urllib.request.urlopen(base + "/dashboard_timeframes.js", timeout=5).read().decode("utf-8")
+        assert "clientWidth" in timeframes and "clientHeight" in timeframes
 
         for method in ("POST", "PUT", "DELETE"):
             for endpoint in ("/api/trading/dashboard", "/api/trading/live"):

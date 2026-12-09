@@ -1,12 +1,13 @@
-/* PAPER dashboard: fixed 960x540 program view (Issue #198). */
+/* PAPER dashboard: broadcast-native fluid program view. */
 * { box-sizing: border-box; margin: 0; padding: 0; }
 html, body {
-  width: 960px; height: 540px; overflow: hidden;
+  width: 100vw; height: 100vh; overflow: hidden;
   background: #0b1220; color: #e6edf7;
   font-family: "Noto Sans JP", "Hiragino Sans", system-ui, sans-serif;
 }
 #app {
-  width: 960px; height: 540px; display: grid; grid-template-rows: 44px 78px 1fr 22px;
+  width: 100vw; height: 100vh; display: grid;
+  grid-template-rows: minmax(44px, 8.2vh) minmax(76px, 14.5vh) minmax(0, 1fr) minmax(22px, 4.1vh);
   --bg: #0b1220; --surface: #101a2e; --surface-alt: #0e1830; --line: #22335a;
   --muted: #8fa6c9; --badge: #1d4ed8; --accent: #38bdf8;
   background: var(--bg);
@@ -26,13 +27,13 @@ html, body {
 
 #cards { display: grid; grid-template-columns: repeat(9, 1fr); gap: 5px; padding: 6px 10px; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 7px; padding: 7px 8px; min-width: 0; }
-.card .k { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.card .k { font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card .v { font-size: 16px; font-weight: 750; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tiny { font-size: 9px; font-weight: 400; }
 .benchmark-card .v { font-size: 13px; letter-spacing: -.02em; }
 .benchmark-sub { margin-top: 2px; font-size: 9px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-main { display: grid; grid-template-columns: 540px 1fr; gap: 8px; padding: 0 10px 4px; min-height: 0; }
+main { display: grid; grid-template-columns: minmax(430px, 56.8fr) minmax(300px, 43.2fr); gap: 8px; padding: 0 10px 4px; min-height: 0; }
 #chartwrap {
   background: var(--surface-alt); border: 1px solid var(--line); border-radius: 8px;
   padding: 6px 7px 4px; display: flex; flex-direction: column; min-height: 0;
@@ -41,7 +42,7 @@ main { display: grid; grid-template-columns: 540px 1fr; gap: 8px; padding: 0 10p
 #charthead #focus { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #charthead #range { color: var(--muted); white-space: nowrap; }
 .livequote { color: var(--accent); font-weight: 750; white-space: nowrap; }
-#chart { width: 524px; height: 330px; display: block; flex: 1; min-height: 0; }
+#chart { width: 100%; height: 100%; display: block; flex: 1; min-height: 0; }
 #chartwrap .note { font-size: 10px; color: var(--muted); padding: 2px 2px 0; }
 
 #tfstrip { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; padding: 3px 2px 0; }
@@ -51,9 +52,9 @@ main { display: grid; grid-template-columns: 540px 1fr; gap: 8px; padding: 0 10p
 .tf-name, .tf-change { overflow: hidden; text-overflow: ellipsis; }
 .tf-name { color: var(--muted); font-weight: 650; }
 .tf-change { font-variant-numeric: tabular-nums; }
-.tf-canvas { display: block; width: 100%; height: 30px; }
+.tf-canvas { display: block; width: 100%; height: clamp(30px, 4.5vh, 40px); }
 
-#side { display: grid; grid-template-rows: 60px 104px 96px 60px 1fr; gap: 5px; min-height: 0; }
+#side { display: grid; grid-template-rows: minmax(64px, 16%) minmax(92px, 25%) minmax(86px, 23%) minmax(54px, 14.5%) minmax(0, 1fr); gap: 5px; min-height: 0; }
 #detail-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; min-height: 0; }
 #fills-orders-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; min-height: 0; }
 .panel { background: var(--surface-alt); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; overflow: hidden; min-height: 0; }
@@ -64,6 +65,7 @@ main { display: grid; grid-template-columns: 540px 1fr; gap: 8px; padding: 0 10p
 #skipped .row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #tape { height: 66px; overflow: hidden; font: 650 10px/13px "SF Mono", Menlo, Consolas, monospace; }
 #tape .row { display: grid; grid-template-columns: 45px 18px 1fr auto; gap: 4px; white-space: nowrap; overflow: hidden; }
+#tape .row .main { overflow: hidden; text-overflow: ellipsis; }
 #tape .price { text-align: right; overflow: hidden; text-overflow: ellipsis; }
 #tape .amount { color: var(--muted); text-align: right; overflow: hidden; text-overflow: ellipsis; }
 .paper-fill { display: flex; gap: 5px; align-items: center; min-width: 0; padding-top: 2px; border-top: 1px solid var(--line); color: var(--muted); font-size: 9.5px !important; white-space: nowrap; overflow: hidden; }
@@ -95,3 +97,27 @@ footer { padding: 2px 10px 0; border-top: 1px solid var(--line); }
 .neg { color: #f87171; }
 .muted { color: var(--muted); }
 .warn { color: #fbbf24; }
+
+@media (min-width: 1100px) {
+  #header .title { font-size: 24px; }
+  #header .meta { font-size: 13px; gap: 11px; }
+  #cards { gap: 7px; padding: 8px 12px; }
+  .card { padding: 9px 10px; }
+  .card .k { font-size: 12.5px; }
+  .card .v { font-size: 20px; }
+  .benchmark-card .v { font-size: 16px; }
+  .benchmark-sub { font-size: 10.5px; }
+  main { gap: 10px; padding: 0 12px 6px; }
+  #charthead { font-size: 14px; }
+  #chartwrap .note { font-size: 11.5px; }
+  .tf-head { font-size: 11px; }
+  .panel { padding: 8px 10px; }
+  .panel h3 { font-size: 12.5px; }
+  .panel div { font-size: 13.5px; }
+  #skipped { font-size: 11.5px; }
+  #tape { font-size: 11px; line-height: 14px; }
+  #paperfills, #orders { font-size: 10.5px; }
+  #holdings .holding { font-size: 12.5px; }
+  #slot-strategies .lab-row, #free-strategies .lab-row { font-size: 11.5px; }
+  #disclaimer { font-size: 11px; }
+}

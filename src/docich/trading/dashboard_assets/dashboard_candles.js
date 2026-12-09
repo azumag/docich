@@ -83,7 +83,8 @@
 
     const canvas = document.getElementById("chart");
     const dpr = window.devicePixelRatio || 1;
-    const W = 524, H = 330;
+    const W = Math.max(1, Math.floor(canvas.clientWidth || 524));
+    const H = Math.max(1, Math.floor(canvas.clientHeight || 330));
     if (canvas.width !== W * dpr || canvas.height !== H * dpr) {
       canvas.width = W * dpr;
       canvas.height = H * dpr;

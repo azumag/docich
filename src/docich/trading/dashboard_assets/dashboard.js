@@ -173,7 +173,8 @@ function liveForChart(chart, live) {
 function drawChart(chart, live) {
   const c = $("chart");
   const dpr = window.devicePixelRatio || 1;
-  const W = 524, H = 330;
+  const W = Math.max(1, Math.floor(c.clientWidth || 524));
+  const H = Math.max(1, Math.floor(c.clientHeight || 330));
   if (c.width !== W * dpr || c.height !== H * dpr) {
     c.width = W * dpr; c.height = H * dpr;
   }
