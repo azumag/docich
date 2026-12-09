@@ -239,12 +239,32 @@ def snapshot(squares) -> str:
     return "".join(out)
 
 
+def hand_snapshot(hands) -> dict:
+    """A detached compact hand map, omitting zero counts.
+
+    ``hands`` is mutated while the replay is applied, so the per-move record
+    must store a copy rather than the live mutable dict.
+    """
+    if not isinstance(hands, dict):
+        return {"sente": {}, "gote": {}}
+    out = {"sente": {}, "gote": {}}
+    for side in ("sente", "gote"):
+        held = hands.get(side)
+        if not isinstance(held, dict):
+            continue
+        for role in "RBGSNLP":
+            count = held.get(role, 0)
+            if type(count) is int and count > 0:
+                out[side][role] = count
+    return out
+
+
 def annotate(moves) -> list[dict]:
     """Apply a replay's move list and return the bounded per-move record.
 
     Each entry carries the notation, the moving piece, captures, promotions,
-    drops, the thinking time the site published and the board **after** the
-    move, which is what the 感想戦 steps through.
+    drops, the thinking time the site published, the compact hands and the
+    board **after** the move, which is what the 感想戦 steps through.
     """
     if not isinstance(moves, list) or not 1 <= len(moves) <= MAX_MOVES:
         raise BoardError("invalid move list")
@@ -270,6 +290,7 @@ def annotate(moves) -> list[dict]:
             "promote": facts["promote"],
             "drop": facts["drop"],
             "ms": move.get("ms") if type(move.get("ms")) is int else None,
+            "hands": hand_snapshot(hands),
             "board": snapshot(squares),
         })
         previous_to = to_square
