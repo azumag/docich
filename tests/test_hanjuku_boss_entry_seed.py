@@ -1,4 +1,5 @@
 """Boss-entry pre-combat seed, explicit measured handoff, and narrow draw wait."""
+import json
 from types import SimpleNamespace
 
 from docich import hanjuku_policy as policy
@@ -168,11 +169,25 @@ def test_egg_battle_pending_requires_stacked_hp_rows_and_a_command_fragment(monk
     assert with_hp.kind == 'egg_battle_menu_pending'
 
 
-def test_egg_battle_pending_cap_returns_to_the_normal_path_without_b():
-    screen = Screen([], None, '')
+def test_egg_battle_pending_cap_promotes_a_static_partial_box(monkeypatch):
+    calls = []
+
+    def settled(screen, mem):
+        calls.append((screen.kind, screen.egg_battle_menu_drawing))
+        return ['settled']
+
+    monkeypatch.setattr(battle_menus, 'egg_battle_step', settled)
+    screen = Screen([], None, '', kind='egg_battle_menu_pending')
     mem = {}
     for _ in range(battle_menus.EGG_BATTLE_MENU_PENDING_MAX):
         assert battle_menus.egg_battle_menu_pending_step(screen, mem) == []
-    assert battle_menus.egg_battle_menu_pending_step(screen, mem) is None
+    assert battle_menus.egg_battle_menu_pending_step(screen, mem) == ['settled']
+    assert calls == [('egg_battle_menu', False)]
+    assert screen.kind == 'egg_battle_menu_pending'
     assert 'egg_battle_menu_pending_ticks' not in mem
     assert mem['_records'][-1]['decision'] == 'egg_battle_menu_incomplete'
+    # The same unchanged partial shape does not pay the draw wait again,
+    # including after the policy state is round-tripped through JSON.
+    mem = json.loads(json.dumps(mem))
+    assert battle_menus.egg_battle_menu_pending_step(screen, mem) == ['settled']
+    assert calls == [('egg_battle_menu', False), ('egg_battle_menu', False)]
