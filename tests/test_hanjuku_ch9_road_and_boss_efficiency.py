@@ -289,12 +289,12 @@ def test_ch9_cliff_detour_boundary_and_pursuit_avoids_stuck_loop():
         bp.LIST_KEY: {
             'コンポート': {
                 'step': 'A', 'launched': 5000,
-                'ambush_cell': [700, 300], 'move_from': [620, 484],
+                'ambush_cell': [724, 300], 'move_from': [620, 484],
             },
         },
     }
     first = bp._ambush(mem, 'コンポート')
-    assert first == (716, 300)  # owner 2026-12-09: ch9 の軌道セルは左に寄るため +16px
+    assert first == (724, 300)  # owner 2026-12-09: Y許容誤差を超える実効右寄せ +24px
 
     entry = mem[bp.LIST_KEY]['コンポート']
     metric = {'unit_world': [620, 484]}
@@ -302,7 +302,7 @@ def test_ch9_cliff_detour_boundary_and_pursuit_avoids_stuck_loop():
     assert metric.get('no_move') is True
     assert entry['no_move_streak'] == 1
     assert entry['ambush_offset'] == 1
-    assert entry['failed_aims'] == [[700, 300]]
+    assert entry['failed_aims'] == [[724, 300]]
 
     second = bp._ambush(mem, 'コンポート')
     assert second != first
@@ -358,16 +358,16 @@ def test_boss_pursuit_redirect_notes_previous_aim_before_setting_new_aim(monkeyp
         bp.LIST_KEY: {
             'コンポート': {
                 'step': 'A', 'launched': 5000,
-                'ambush_cell': [700, 300], 'move_from': [620, 484],
+                'ambush_cell': [724, 300], 'move_from': [620, 484],
             },
         },
         'boss_pursuit': dict(probe),
-        'pursuit_aim': [700, 300],
+        'pursuit_aim': [724, 300],
     }
-    # Confirming the same failed aim records no_move for [700, 300] and keeps ambush_cell cleared.
+    # Confirming the same failed aim records no_move for [724, 300] and keeps ambush_cell cleared.
     assert bp.step(picker, mem, object()) == [bp.pad('a')]
     entry = mem[bp.LIST_KEY]['コンポート']
-    assert entry['failed_aims'] == [[700, 300]]
+    assert entry['failed_aims'] == [[724, 300]]
     assert entry['no_move_streak'] == 1
     assert 'ambush_cell' not in entry
 

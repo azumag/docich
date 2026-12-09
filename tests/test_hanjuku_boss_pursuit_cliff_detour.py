@@ -94,6 +94,7 @@ def test_the_dest_phase_detours_a_corridor_unit_to_the_east_mouth(monkeypatch):
     _dest_step(mem, monkeypatch)
     assert mem['pursuit_aim'] == list(MOUTH)
     assert 'pursuit_lead' not in mem
+    assert nav.boss_probe_cell(mem, 'ボス', 'PURSUIT') == MOUTH
 
 
 def test_an_east_unit_keeps_the_ambush_aim(monkeypatch):
