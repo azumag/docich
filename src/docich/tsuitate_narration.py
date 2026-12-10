@@ -282,12 +282,12 @@ def select_chunk(text, cards) -> str | None:
     return next((card["text"] for card in cards if card["focus"] == selection["focus"]), None)
 
 
-def chunk_commentary(g, agents: str, moves, start: int, end: int, *, generate_fn=None) -> tuple[str, str]:
+def chunk_commentary(g, agents: str, moves, start: int, end: int, *, generate_fn=None, bot_color=None) -> tuple[str, str]:
     """Select and render grounded analysis; outages retain the full explanation."""
     from .tsuitate_analysis import UNAVAILABLE, analysis_cards
     from .tsuitate_show import chunk_facts
 
-    cards = analysis_cards(moves, start, end)
+    cards = analysis_cards(moves, start, end, bot_color=bot_color)
     if not cards:
         return UNAVAILABLE, "fallback"
     fallback = cards[0]["text"]

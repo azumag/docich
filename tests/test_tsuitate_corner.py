@@ -1549,3 +1549,58 @@ def test_review_show_uses_fixed_display_holds_when_speech_is_off(tmp_path):
 
     assert clock["now"] - 1000.0 >= show.FOUL_HOLD_SECONDS + show.ENDING_HOLD_SECONDS
     assert clock["now"] - 1000.0 <= show.MAX_SHOW_SECONDS + show.STEP_SECONDS * 10
+
+
+def test_review_show_passes_bot_color_to_chunk_commentary(tmp_path, monkeypatch):
+    from docich import tsuitate_narration as narration
+
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(beta_game_id="fixtureGame01", beta_color="sente")
+    seen = []
+
+    def fake_chunk(_g, agents, moves, start, end, *, bot_color=None):
+        seen.append(bot_color)
+        return "区間の解説です。", "fallback"
+
+    monkeypatch.setattr(narration, "chunk_commentary", fake_chunk)
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), audio_enabled=False, clock=lambda: 1000.0,
+        sleep=lambda *_: None, read_kifu=lambda *a, **k: _show_kifu(),
+    )
+
+    result = manager._run_review_show(state, _settled_result(), None, "req-color")
+
+    assert result is not None
+    assert seen == ["sente"]
+
+
+def test_review_show_speaks_each_foul_reason_only_once(tmp_path):
+    from docich import tsuitate_show as show
+
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(beta_game_id="fixtureGame01", beta_color="sente")
+    detail = _show_kifu()
+    attempt = {"moveNumber": 4, "by": "sente", "usi": "B*5c"}
+    detail["review"] = {"foulAttemptList": [dict(attempt), dict(attempt)]}
+    spoken, sleeps, boundaries = [], [], []
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), audio_enabled=True, clock=lambda: 1000.0,
+        sleep=lambda seconds: sleeps.append(seconds),
+        read_kifu=lambda *a, **k: detail,
+        chunk_text=lambda g, moves, start, end: ("区間の解説です。", "fallback"),
+        speak_chunk=lambda g, text, request_id: spoken.append(text),
+        wait_boundary=lambda g: boundaries.append("wait") or "quiet",
+    )
+
+    result = manager._run_review_show(state, _settled_result(), None, "req-repeat-foul")
+
+    assert result is not None
+    payload = show.read_show(g.state_dir)
+    assert len(payload["fouls"]) == 2
+    foul_text = payload["fouls"][0]["commentary"]
+    assert spoken.count(foul_text) == 1
+    assert payload["fouls"][0]["note"].startswith("同志AI ")
+    assert min(show.FOUL_HOLD_SECONDS, 1.8) in sleeps
+    assert len([text for text in spoken if text == "区間の解説です。"]) == 1

@@ -161,7 +161,8 @@ def test_model_selects_only_a_supplied_grounded_point():
         seen.append(facts)
         return '{"focus": 2}'
     text, kind = narration.chunk_commentary(None, "fixture", moves, 1, 2, generate_fn=choose)
-    assert kind == "ai" and "焦点は2手目" in text
+    assert kind == "ai" and "2手目△3四歩" in text
+    assert "焦点は" not in text
     assert "比較候補" in text and text.endswith(analysis.LIMIT)
     assert "assessment" in seen[0] and "alternative" in seen[0]
     assert "board" not in seen[0] and "gameId" not in seen[0]
@@ -199,6 +200,43 @@ def test_lost_drop_is_not_described_as_a_recapture_or_exchange():
     assert "交換" not in card["assessment"] and "取り返され" not in card["assessment"]
 
 
+def test_check_purpose_is_prioritized_and_names_the_checked_king():
+    moves = kifu("7g7f", "3c3d", "8h3c+")
+
+    own = analysis.analysis_cards(moves, 1, 3, bot_color="sente")[0]
+    assert own["focus"] == 3
+    assert "相手玉に王手をかけています" in own["observation"]
+
+    adverse = analysis.analysis_cards(moves, 1, 3, bot_color="gote")[0]
+    assert "同志AI玉に王手をかけています" in adverse["observation"]
+    assert not own["observation"].startswith("焦点は")
+    assert "後で打つ選択肢を得ています" not in own["text"]
+
+
+def test_capture_check_and_check_resolution_use_clear_actor_wording():
+    before = board(**{"5i": "K", "5a": "k", "5b": "g", "5c": "R"})
+    after = board(**{"5i": "K", "5a": "k", "5b": "R"})
+    text, priority = analysis._purpose(before, after, "5c5b", "sente", "g", bot_color="sente")
+    assert priority == 9
+    assert text == "金を取りつつ相手玉に王手をかけています"
+
+    before = board(**{"5i": "K", "9a": "k", "5a": "r"})
+    after = board(**{"4i": "K", "9a": "k", "5a": "r"})
+    text, priority = analysis._purpose(before, after, "5i4i", "sente", bot_color="sente")
+    assert priority == 8
+    assert text == "同志AI玉への王手を解消しています"
+    text, _ = analysis._purpose(before, after, "5i4i", "sente", bot_color="gote")
+    assert text == "相手玉への王手を解消しています"
+
+
+def test_chunk_commentary_propagates_bot_color_to_check_analysis():
+    moves = kifu("7g7f", "3c3d", "8h3c+")
+    text, kind = narration.chunk_commentary(None, "", moves, 1, 3, bot_color="gote")
+    assert kind == "fallback"
+    assert "同志AI玉に王手をかけています" in text
+    assert "焦点は" not in text
+
+
 def test_explain_foul_describes_an_occupied_drop_as_hidden_piece_evidence():
     position, _turn, _hands = sb.parse_sfen(sb.STANDARD_START)
     card = analysis.explain_foul(position, "sente", "P*5c", bot_color="sente",
@@ -210,6 +248,8 @@ def test_explain_foul_describes_an_occupied_drop_as_hidden_piece_evidence():
     assert "5三に相手の歩がいた" in card["commentary"]
     assert "位置を探る" in card["commentary"]
     assert "最善" not in card["commentary"]
+    assert card["note"].startswith("同志AI ▲5三歩打 — 駒のあるマスへの駒打ち（")
+    assert "位置を探る" not in card["note"]
 
 
 def test_explain_foul_describes_a_hidden_slider_blocker():
