@@ -33,7 +33,7 @@ test("v19 defers an occupancy-fragile drop behind a path-safe move to the same s
   const forbiddenMoves = only(state, allowed);
 
   const first = chooseMove(state, { profile: profile(), forbiddenMoves, seed: "public-replay-29" });
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v22");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v23");
   assert.equal(first.usi, "5e5f");
 
   // The drop is deferred, not forbidden. If the path-safe move itself is
