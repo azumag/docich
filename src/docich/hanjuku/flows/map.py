@@ -16,7 +16,8 @@ from ..decision_log import _record, _tally
 from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..version import BOT_VERSION
 from .deploy import (_cancel_broken_hero_sortie, _deploy_context, _deploy_input, _hold_deploy,
-                            _hold_guarded_sortie, _hold_locked_boss, _hold_unrouted_sortie)
+                            _hold_guarded_sortie, _hold_locked_boss, _hold_unrouted_sortie,
+                            _settle_owned_target)
 from ..strategy.bargains import forget_picked
 from ..state.recall_phases import RecallStage
 from .recall import (MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall,
@@ -26,13 +27,13 @@ from .recall import (MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_afte
                             camp_recall_step)
 from ..os_layer.commands import (VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_move, menu_to,
                                  move_actions, pad, roster_list_batch)
-from ..os_layer.navigation import (Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump,
+from ..os_layer.navigation import (ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump,
                                    _forget_failed_jump, _want_y_jump, _y_jump_step, boss_probe_cell,
                                    forget_target_placement, nav_step, y_jump_unreachable)
-from ..os_layer.readers import (UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options,
+from ..os_layer.readers import (STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options,
                                 _roof_under_cursor, season_sites, world_cursor, world_flags,
                                 world_markers)
-from ..os_layer.world import (NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags,
+from ..os_layer.world import (CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags,
                               _hero_castle, _owned, update_world)
 from ..strategy import goals
 from ..strategy.kit import _deploy_cards, _is_boss_order
@@ -3196,6 +3197,82 @@ def _target_confirm_actions(mem, order):
     return [pad('a')]
 
 
+def _own_only_roof_near_marker(screen, mem, frame, order, radius):
+    """An attack target visibly has only our unclipped roof by the marker."""
+    if (frame is None or not screen.marker or chart.is_boss_castle(order.get('target'))
+            or order.get('purpose') != 'attack' or order.get('target') in _owned(mem)):
+        return False
+    s = _cursor(screen)
+    if not s:
+        return False
+    near = []
+    for roof in castle_roofs(frame):
+        target = roof.get('target') or ()
+        if (roof.get('clipped') or len(target) != 2
+                or abs(target[0] - s[0]) > radius or abs(target[1] - s[1]) > radius):
+            continue
+        near.append(roof)
+    kinds = {roof.get('kind') for roof in near}
+    return 'own' in kinds and 'enemy' not in kinds
+
+
+def _confirm_owned_target_from_independent_reads(mem, order):
+    """Confirm capture when the world-map flag and the field roof independently agree."""
+    target = order.get('target')
+    if not target:
+        return
+    from ..os_layer.roster import owner
+
+    owner(mem, target, 'own')
+    captured = mem.setdefault('captured', [])
+    if target not in captured:
+        captured.append(target)
+    mem['lost'] = [castle for castle in mem.get('lost') or [] if castle != target]
+    flags = mem.get('world_map_flags')
+    if not isinstance(flags, dict):
+        flags = {}
+    flags[target] = 'own'
+    mem['world_map_flags'] = flags
+    mem['world_map_signature'] = [[k, v] for k, v in sorted(flags.items())]
+    pending = mem.get('world_map_pending')
+    if isinstance(pending, dict):
+        pending.pop(target, None)
+    mem.setdefault('roster_read_due', {})[target] = int(mem.get('tick') or 0) + CAPTURE_READ_DELAY
+    (mem.get('castle_income') or {}).pop(STATUS_NAMES.get(target, target), None)
+    _record(mem, 'castle_owned_observed', castle=target,
+            observed_metric={'world_map_pending': 'own', 'roof': 'own'},
+            resulting_event=f'captured:{target}',
+            reason='全体マップの自軍旗保留と出撃先画面の自軍屋根が独立に一致したため占領として確定する')
+
+
+def _target_owner_mismatch_response(screen, mem, order, frame, radius):
+    """Resolve or back out of an attack whose landing is visibly already ours."""
+    if not _own_only_roof_near_marker(screen, mem, frame, order, radius):
+        return None
+    target = order.get('target')
+    pending = mem.get('world_map_pending')
+    if isinstance(pending, dict) and pending.get(target) == 'own':
+        _confirm_owned_target_from_independent_reads(mem, order)
+        return _settle_owned_target(mem, order)
+
+    step = order.get('step')
+    forget_target_placement(mem, step)
+    _forget_failed_jump(mem, step)
+    _flow(mem).pop('sortie_attempt', None)
+    orders = _plan_region(mem).setdefault('orders', {})
+    if orders.get(step) != 'failed':
+        orders[step] = 'pending'
+    _plan_region(mem)['active'] = None
+    forget_picked(mem)
+    _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
+    _plan_region(mem).setdefault('order_context', {}).pop(step, None)
+    mem['world_map_due'] = True
+    _record(mem, 'target_owner_mismatch', chart_step=step, target=target,
+            observed_metric={'marker': list(_cursor(screen) or ()), 'roof': 'own'},
+            reason='攻撃目標の着地点に非クリップの自軍屋根だけが見えるため、Yジャンプを空転させず全体マップで所有を再確認する')
+    return [pad('b')]
+
+
 def target_step(screen: Screen, mem, frame):
     if _drop_stale_y_jump(screen, mem):
         return []
@@ -3278,6 +3355,9 @@ def target_step(screen: Screen, mem, frame):
         elif aligned:
             return _deploy_input(screen, mem, order, aligned, '全体マップで選んだ出撃先の屋根へマーカーを合わせる')
         else:
+            mismatch = _target_owner_mismatch_response(screen, mem, order, frame, ALIGN_RADIUS)
+            if mismatch is not None:
+                return mismatch
             mem.pop('near_goal', None)
             mem.pop('cursor', None)
             _record(mem, 'align_failed', chart_step=order['step'], target=order['target'],
@@ -3309,6 +3389,7 @@ def target_step(screen: Screen, mem, frame):
             mem.pop('nav_search', None)
             return _unverified_target(screen, mem, order, frame)
     if result == 'arrived' and not _target_roof_under_marker(screen, mem, frame, order):
+        aligned = None
         if screen.marker and not chart.is_boss_castle(order['target']):
             # g1067 09:49-10:19: dead reckoning stopped the marker 10 px right
             # of Grin's roof, and the up/down nudges never corrected x; every
@@ -3322,6 +3403,10 @@ def target_step(screen: Screen, mem, frame):
                         observed_metric={'cursor': mem.get('cursor'), 'marker': list(_cursor(screen) or ())},
                         reason='推定到着点の近くに目的と同じ色の屋根があるため、その屋根へマーカーを合わせる')
                 return _deploy_input(screen, mem, order, aligned, '推定到着点の近くの屋根へ出撃先マーカーを合わせる')
+        if aligned is None:
+            mismatch = _target_owner_mismatch_response(screen, mem, order, frame, UNDER_CURSOR_PX)
+            if mismatch is not None:
+                return mismatch
         return _unverified_target(screen, mem, order, frame)
     if result == 'arrived':
         context = _deploy_context(order, mem, expected_metric='のりこんだ表示で目標城を確認')

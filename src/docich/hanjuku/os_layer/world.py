@@ -493,6 +493,13 @@ def _confirmed_flags(mem, flags):
     chapter = mem.get('chapter') or 0
     home = chart.home_castle(chapter)
     confirmed, still_pending = {}, {}
+    for castle, owner in pending.items():
+        if castle not in flags:
+            # A roof hidden under the Y cursor was never read on this pass.
+            # That is absence of evidence, not a contradicting read: keep the
+            # first disagreement pending so the next unobscured read can
+            # confirm it.
+            still_pending[castle] = owner
     for castle, owner in flags.items():
         previous = known.get(castle)
         # The home castle has its own loss/recovery rules below; it is never
