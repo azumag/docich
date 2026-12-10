@@ -1880,6 +1880,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1859-nebaneba-grey-egg-menu",
             "hanjuku-chart-v1860-monster-enemy-cursor-hold",
             "hanjuku-chart-v1861-target-owner-mismatch",
+            "hanjuku-chart-v1862-arrival-probe-menu-owner",
 
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
