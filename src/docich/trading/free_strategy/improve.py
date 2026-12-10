@@ -18,10 +18,11 @@ import time
 from typing import Callable, Mapping
 
 from .. import promotion_shadow as shadow
+from .. import promotion_v5 as v5
 from .contract import decode
 from .store import LabStore
 
-RULE_ID = "free-v1"
+RULE_ID = "free-v2"   # v1 (e-process alone) + rule v5 gates (holdout, deflated Sharpe)
 PROMOTION_FILENAME = "promotion.json"
 MIRROR_DAYS = 365
 MIRROR_CAPITAL = "10000"
@@ -90,16 +91,22 @@ def judge_promotion(store: LabStore, *, now: float,
         FROM experiments e LEFT JOIN evaluations v ON e.id=v.experiment
         ORDER BY e.created_at, e.id""").fetchall()
     mirrors = store.mirror_ids()
-    judged = []
+    candidates = []
     for identity, artifact, phase, created_at, policy, report in rows:
         if identity in mirrors:
             continue   # a LIVE mirror is the champion, not a challenger
-        data = decode(report) if report else {}
         capital = Decimal(decode(policy)["capital_jpy"])
         blocks = equity_day_returns(store, identity, capital=capital,
                                     created_at=float(created_at), now=now)
+        candidates.append((identity, artifact, phase, report, blocks))
+    # Every candidate is a trial: the deflated Sharpe ratio is measured against all of them.
+    trials = v5.Trials.of(blocks for *_, blocks in candidates)
+    judged = []
+    for identity, artifact, phase, report, blocks in candidates:
+        data = decode(report) if report else {}
         outcome = shadow.e_process(blocks) if blocks else {"blocks": 0, "e_value": 1.0,
                                                            "ruined": False, "promoted_day": None}
+        verdict = v5.judge(blocks, trials=trials) if outcome["promoted_day"] is not None else None
         reason = None
         if phase == "quarantined":
             reason = "quarantined"
@@ -107,6 +114,8 @@ def judge_promotion(store: LabStore, *, now: float,
             reason = "valuation_stale"
         elif outcome["promoted_day"] is None:
             reason = "rule_not_met"
+        elif verdict is not None and not verdict.ok:
+            reason = str(verdict.reason)
         elif artifact == live_artifact:
             reason = "already_live"
         mean = sum(value for _, value in blocks) / len(blocks) if blocks else 0.0
@@ -119,6 +128,7 @@ def judge_promotion(store: LabStore, *, now: float,
                        "blocks": outcome["blocks"], "e_value": round(float(outcome["e_value"]), 4),
                        "mean_day_return": round(mean, 8),
                        "live_mean_day_return": None if live_mean is None else round(live_mean, 8),
+                       "gate": None if verdict is None else verdict.evidence(),
                        "eligible": reason is None, "reason": reason})
     eligible = sorted((item for item in judged if item["eligible"]), key=lambda item: -item["e_value"])
     return {"schema_version": 1, "rule": RULE_ID, "judged_at": now,

@@ -161,7 +161,7 @@ sudo systemctl disable --now docich-free-strategy-worker.service
 bin/docich free-strategy improve --trading-dir /path/to/trading
 ```
 
-**昇格判定（ルール `free-v1`）**：候補のPAPER評価額の日次リターン（日本時間の日ごとに、その日の最後の評価額を前日と比べる。
+**昇格判定（ルール `free-v2` = `free-v1` ＋ ルール v5 のホールドアウトとデフレート・シャープ比、2026-12-11）**：候補のPAPER評価額の日次リターン（日本時間の日ごとに、その日の最後の評価額を前日と比べる。
 作成日と当日は使わない）を、通常PAPERのルールv3と同じ e-process に通します（E ≥ 5、日ブロック5以上、1日0.2%の帰無）。
 隔離（quarantined）・評価が古い候補は対象外です。LIVEで自由戦略が動いているときは、同じ日でそのLIVEの日次リターンを上回ることも要ります。
 判定は報告を書くだけで、LIVEへの反映はLIVE側が行います。

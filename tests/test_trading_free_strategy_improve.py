@@ -47,6 +47,20 @@ def _growth(rate: float, days: int) -> list[str]:
     return out
 
 
+def _wobble(rate: float, days: int) -> list[str]:
+    """Daily growth alternating rate -+ 0.002 (rule v5 needs a defined Sharpe ratio)."""
+    value, out = 10000.0, []
+    for index in range(days):
+        value *= 1 + rate + (0.002 if index % 2 else -0.002)
+        out.append(f"{value:.4f}")
+    return out
+
+
+# Rule v5: five blocks to cross rule v4, then at least five holdout blocks.
+STRONG_DAYS = 14
+JUDGED_AT = START + 20 * DAY
+
+
 def test_equity_day_returns_use_whole_days_after_creation(tmp_path):
     store = LabStore(tmp_path / "lab.sqlite3")
     try:
@@ -65,9 +79,9 @@ def test_a_strong_candidate_is_eligible_and_a_weak_one_is_not(tmp_path):
     try:
         strong = _create(store, 1)
         weak = _create(store, 2)
-        _equity(store, strong, _growth(0.02, 7))
-        _equity(store, weak, _growth(0.001, 7))
-        report = improve.judge_promotion(store, now=START + 12 * DAY)
+        _equity(store, strong, _wobble(0.02, STRONG_DAYS))
+        _equity(store, weak, _growth(0.001, STRONG_DAYS))
+        report = improve.judge_promotion(store, now=JUDGED_AT)
         assert report["candidate"]["experiment"] == strong
         reasons = {item["experiment"]: item["reason"] for item in report["experiments"]}
         assert reasons == {strong: None, weak: "rule_not_met"}
@@ -79,13 +93,13 @@ def test_the_challenger_must_beat_the_live_free_strategy(tmp_path):
     store = LabStore(tmp_path / "lab.sqlite3")
     try:
         strong = _create(store, 1)
-        _equity(store, strong, _growth(0.02, 7))
-        live = {f"2026-11-{day}": 0.05 for day in range(11, 19)}
-        report = improve.judge_promotion(store, now=START + 12 * DAY, live_returns=live)
+        _equity(store, strong, _wobble(0.02, STRONG_DAYS))
+        live = {f"2026-11-{day}": 0.05 for day in range(11, 30)}
+        report = improve.judge_promotion(store, now=JUDGED_AT, live_returns=live)
         assert report["candidate"] is None
         assert report["experiments"][0]["reason"] == "not_better_than_live"
         artifact = report["experiments"][0]["artifact"]
-        report = improve.judge_promotion(store, now=START + 12 * DAY, live_artifact=artifact)
+        report = improve.judge_promotion(store, now=JUDGED_AT, live_artifact=artifact)
         assert report["experiments"][0]["reason"] == "already_live"
     finally:
         store.close()
@@ -171,10 +185,10 @@ def test_a_promoted_candidate_becomes_the_live_mirror_outside_the_research_slots
     try:
         strong = _create(store, 1)
         _create(store, 2)
-        _equity(store, strong, _growth(0.02, 7))
+        _equity(store, strong, _wobble(0.02, STRONG_DAYS))
     finally:
         store.close()
-    result = improve.run_improve(tmp_path, now_fn=lambda: START + 12 * DAY)
+    result = improve.run_improve(tmp_path, now_fn=lambda: JUDGED_AT)
     store = LabStore(lab / "lab.sqlite3")
     try:
         mirror = store.mirror()
@@ -184,7 +198,7 @@ def test_a_promoted_candidate_becomes_the_live_mirror_outside_the_research_slots
         assert mirror["experiment"] not in store.research_observed_ids()
         # Within the 7-day hold a new candidate never replaces the mirror.
         assert improve.update_mirror(store, {"candidate": {"artifact": "b" * 64, "experiment": "x"}},
-                                     now=START + 13 * DAY) is None
+                                     now=JUDGED_AT + DAY) is None
     finally:
         store.close()
     report = improve.read_report(tmp_path)
@@ -202,3 +216,16 @@ def test_the_mirror_weights_are_position_value_over_equity(tmp_path):
     data = json.loads((tmp_path / "live_weights.json").read_text())
     assert data["weights"] == {"BTC/JPY": "0.30000000"}
     assert data["symbols"] == ["BTC/JPY"] and data["experiment"] == "m1"
+
+
+def test_a_strong_run_without_a_holdout_waits(tmp_path):
+    store = LabStore(tmp_path / "lab.sqlite3")
+    try:
+        strong = _create(store, 1)
+        _equity(store, strong, _wobble(0.02, 7))
+        report = improve.judge_promotion(store, now=START + 12 * DAY)
+        assert report["candidate"] is None
+        [item] = report["experiments"]
+        assert item["reason"] == "holdout_pending" and item["gate"]["rule"] == "v5"
+    finally:
+        store.close()
