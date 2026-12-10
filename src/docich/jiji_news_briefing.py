@@ -1,0 +1,520 @@
+"""時事ニュース速報アーカイブからスライド解説ペイロードを作る。
+
+入力は soviet_now が保存する ``jiji_breaking_archive.jsonl``。このモジュールは
+公開済み速報の選択・既解説台帳・決定論的フォールバックだけを所有し、ローテーション
+や runtime 起動は持たない。入力が無いときは fail-closed の辞書を返し、LLM や追加
+Web 裏取りが使えないときも速報本文だけから bounded なスライドを組み立てる。
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import math
+import os
+from pathlib import Path
+import re
+import time
+from typing import Callable, Mapping, Sequence
+from urllib.parse import urlsplit
+
+from .game_switch import atomic_write_json
+
+ARCHIVE_RELATIVE_PATH = Path("tmp/history/jiji_breaking_archive.jsonl")
+COVERED_FILENAME = "jiji_news_covered.json"
+SCHEMA = "jiji-news-briefing/v1"
+CORNER_ID = "jiji-news"
+TITLE = "時事ニュースコーナー"
+MAX_ARCHIVE_BYTES = 1024 * 1024
+MAX_LINE_BYTES = 64 * 1024
+MAX_COVERED_IDS = 500
+DEFAULT_WINDOW_SECONDS = 24 * 60 * 60
+MAX_DIGEST_ITEMS = 5
+MAX_DEEP_TOPICS = 2
+MAX_SLIDE_BULLETS = 4
+MAX_URLS_PER_SLIDE = 3
+MAX_SLIDES = 7
+
+_BREAKING_MODES = {"headline", "self_search"}
+_IMPACT_TERMS = (
+    "政府", "首相", "国会", "省庁", "制度", "政策", "外交", "国際", "制裁", "安保",
+    "経済", "金利", "為替", "エネルギー", "選挙", "災害", "気候", "感染", "停電",
+    "世界", "影響", "発表", "合意", "紛争",
+)
+
+
+class JijiNewsBriefingError(ValueError):
+    """Fixed, non-sensitive validation failure for this module."""
+
+
+def _iso_now(clock: Callable[[], float] | None = None) -> str:
+    value = (clock or time.time)()
+    return datetime.fromtimestamp(value, tz=timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _parse_ts(value: object) -> float | None:
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed.timestamp()
+
+
+def _bounded_text(value: object, limit: int, *, required: bool = False) -> str | None:
+    if not isinstance(value, str):
+        return None
+    if len(value) > limit or any(ord(ch) < 32 and ch not in "\n\t" for ch in value):
+        return None
+    text = value.strip()
+    if required and not text:
+        return None
+    return text
+
+
+def _urls(value: object) -> list[str] | None:
+    if not isinstance(value, list) or len(value) > 5:
+        return None
+    result: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or len(item) > 500:
+            return None
+        try:
+            parsed = urlsplit(item)
+        except ValueError:
+            return None
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            return None
+        if item not in result:
+            result.append(item)
+    return result
+
+
+def parse_archive_line(line: str) -> dict | None:
+    """One validated archive record, or ``None`` for a broken/malformed line."""
+    if not isinstance(line, str) or not line.strip() or len(line.encode("utf-8", errors="ignore")) > MAX_LINE_BYTES:
+        return None
+    try:
+        raw = json.loads(line)
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if not isinstance(raw, dict):
+        return None
+    record_id = _bounded_text(raw.get("id"), 64, required=True)
+    ts_text = _bounded_text(raw.get("ts"), 64, required=True)
+    headline = _bounded_text(raw.get("headline"), 240, required=True)
+    summary = _bounded_text(raw.get("summary"), 600)
+    excerpt = _bounded_text(raw.get("grounding_excerpt"), 1600)
+    urls = _urls(raw.get("urls"))
+    source_mode = raw.get("source_mode")
+    ts_epoch = _parse_ts(ts_text)
+    if (record_id is None or ts_text is None or ts_epoch is None or headline is None
+            or summary is None or excerpt is None or urls is None
+            or source_mode not in _BREAKING_MODES):
+        return None
+    return {
+        "id": record_id,
+        "ts": ts_text,
+        "ts_epoch": ts_epoch,
+        "headline": headline,
+        "summary": summary,
+        "grounding_excerpt": excerpt,
+        "urls": urls,
+        "source_mode": source_mode,
+    }
+
+
+def read_breaking_archive(path: Path, *, now: float | None = None,
+                          window_seconds: int = DEFAULT_WINDOW_SECONDS,
+                          clock: Callable[[], float] | None = None) -> list[dict]:
+    """Read recent valid records; a missing or broken line never aborts the corner."""
+    if type(window_seconds) is not int or not 300 <= window_seconds <= 7 * 24 * 3600:
+        raise JijiNewsBriefingError("invalid window")
+    try:
+        raw = Path(path).read_bytes()
+    except OSError:
+        return []
+    if len(raw) > MAX_ARCHIVE_BYTES:
+        raw = raw[-MAX_ARCHIVE_BYTES:]
+    try:
+        lines = raw.decode("utf-8", errors="ignore").splitlines()
+    except UnicodeError:
+        return []
+    current = float(now if type(now) in (int, float) and math.isfinite(now) else (clock or time.time)())
+    cutoff = current - window_seconds
+    records = []
+    seen = set()
+    for line in lines:
+        record = parse_archive_line(line)
+        if record is None or record["id"] in seen or record["ts_epoch"] < cutoff:
+            continue
+        seen.add(record["id"])
+        records.append(record)
+    return records
+
+
+def load_covered_ids(state_dir: Path) -> set[str]:
+    try:
+        raw = json.loads((Path(state_dir) / COVERED_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return set()
+    values = raw.get("covered_ids") if isinstance(raw, dict) else raw
+    if not isinstance(values, list):
+        return set()
+    return {item for item in values if isinstance(item, str) and item and len(item) <= 64}
+
+
+def save_covered_ids(state_dir: Path, ids: Sequence[str]) -> None:
+    clean: list[str] = []
+    for item in ids:
+        if isinstance(item, str) and item and len(item) <= 64 and item not in clean:
+            clean.append(item)
+    atomic_write_json(Path(state_dir) / COVERED_FILENAME, {"covered_ids": clean[-MAX_COVERED_IDS:]})
+
+
+def select_uncovered(records: Sequence[dict], covered_ids: set[str]) -> list[dict]:
+    return [record for record in records if record.get("id") not in covered_ids]
+
+
+def _sentences(text: str) -> list[str]:
+    parts = []
+    for part in re.split(r"(?<=[。！？!?])\s*|\n+", text or ""):
+        item = " ".join(part.split()).strip(" 。")
+        if item and item not in parts:
+            parts.append(item)
+    return parts
+
+
+def _short(text: str, limit: int = 64) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= limit else text[: max(0, limit - 1)].rstrip() + "…"
+
+
+def _impact_score(record: dict) -> tuple[int, float]:
+    text = f"{record.get('headline', '')} {record.get('summary', '')} {record.get('grounding_excerpt', '')}"
+    score = sum(2 for term in _IMPACT_TERMS if term in text)
+    score += min(4, len(record.get("urls") or []))
+    if record.get("source_mode") == "headline":
+        score += 1
+    return score, float(record.get("ts_epoch") or 0)
+
+
+def _sources(record: dict) -> list[str]:
+    urls = list(record.get("urls") or [])[:MAX_URLS_PER_SLIDE]
+    return urls or ["速報アーカイブ"]
+
+
+def _bullet_lines(items: list[str]) -> list[str]:
+    clean = [_short(item, 70) for item in items if str(item or "").strip()]
+    if len(clean) <= MAX_SLIDE_BULLETS:
+        return clean
+    # digest は最大5件の一覧要求と bullets 3〜4点を両立させるため先頭2件だけを併記する。
+    return [clean[0] + "／" + clean[1], *clean[2:MAX_SLIDE_BULLETS + 1]]
+
+
+def _slide(slide_index: int, kind: str, badge: str, title: str, topic: str,
+           bullets: list[str], highlight: str, sources: list[str], speech_text: str) -> dict:
+    return {
+        "slide_index": slide_index,
+        "kind": kind,
+        "badge": _short(badge, 24),
+        "title": _short(title, 80),
+        "topic": _short(topic, 80),
+        "bullets": [_short(item, 76) for item in bullets[:MAX_SLIDE_BULLETS]],
+        "highlight": _short(highlight, 110),
+        "sources": [str(item)[:240] for item in sources[:MAX_URLS_PER_SLIDE]],
+        "speech_text": _short(speech_text, 700),
+    }
+
+
+def _deep_bullets(record: dict, phase: str) -> tuple[list[str], str]:
+    summary_parts = _sentences(record.get("summary", ""))
+    excerpt_parts = _sentences(record.get("grounding_excerpt", ""))
+    headline = record.get("headline", "")
+    if phase == "facts":
+        bullets = [
+            summary_parts[0] if summary_parts else headline,
+            excerpt_parts[0] if excerpt_parts else "速報時点の公開情報を優先して整理します",
+            excerpt_parts[1] if len(excerpt_parts) > 1 else "未確認の憶測は除外し、確認できた事実に限定します",
+        ]
+        return bullets, _short(summary_parts[0] if summary_parts else headline, 100)
+    if phase == "background":
+        bullets = [
+            excerpt_parts[1] if len(excerpt_parts) > 1 else (excerpt_parts[0] if excerpt_parts else headline),
+            "政策・制度や広域の影響が確認できる部分を速報と分けて見ます",
+            "速報値は暫定情報として扱い、確定情報との差を注視します",
+        ]
+        return bullets, "影響範囲と制度上の位置づけが焦点です"
+    bullets = [
+        "関係機関や当事者の次の発表",
+        "数値・対象範囲・実施時期の更新",
+        "速報段階で未確認だった論点の確定状況",
+    ]
+    return bullets, "次の公式発表と確定値が注目点です"
+
+
+def build_fallback_slides(records: Sequence[dict]) -> list[dict]:
+    """Build the deterministic 5–7 slide deck from archive facts only."""
+    valid = [record for record in records if isinstance(record, dict) and record.get("headline")]
+    if not valid:
+        raise JijiNewsBriefingError("no briefing records")
+    newest = sorted(valid, key=lambda item: (float(item.get("ts_epoch") or 0), str(item.get("id") or "")), reverse=True)
+    digest_records = newest[:MAX_DIGEST_ITEMS]
+    digest_items = []
+    for record in digest_records:
+        one_line = record.get("summary") or record.get("grounding_excerpt") or record.get("headline")
+        digest_items.append(f"{record['headline']} — {_short(_sentences(one_line)[0] if _sentences(one_line) else one_line, 44)}")
+    digest_bullets = _bullet_lines(digest_items)
+    while len(digest_bullets) < 3:
+        digest_bullets.append("直近24時間の未解説速報を対象にしています")
+    digest_sources = []
+    for record in digest_records:
+        for source in _sources(record):
+            if source not in digest_sources:
+                digest_sources.append(source)
+    slides = [
+        _slide(
+            0, "digest", "速報まとめ", "時事ニュースまとめ", "直近の速報",
+            digest_bullets,
+            f"未解説の速報 {len(valid)}件から最大5件を整理します",
+            digest_sources,
+            "時事ニュースまとめです。直近の速報から重要な項目を整理し、続いて影響の大きいトピックを深掘りします。"
+            + "。".join(item.split(" — ", 1)[0] for item in digest_items[:3]) + "。",
+        )
+    ]
+
+    topics = sorted(digest_records, key=_impact_score, reverse=True)[:MAX_DEEP_TOPICS]
+    if not topics:
+        topics = digest_records[:1]
+    for topic_index, record in enumerate(topics):
+        phases = ["facts", "background", "outlook"] if topic_index == 0 else ["facts", "background"]
+        labels = {"facts": "事実の整理", "background": "背景・構造", "outlook": "今後の注目点"}
+        for phase in phases:
+            bullets, highlight = _deep_bullets(record, phase)
+            while len(bullets) < 3:
+                bullets.append("公開速報の確認できた範囲で整理します")
+            title = f"{labels[phase]}：{_short(record['headline'], 34)}"
+            speech = (
+                f"{record['headline']}について、{labels[phase]}です。"
+                + "。".join(bullets[:3]) + "。"
+            )
+            slides.append(_slide(
+                len(slides), "deep_dive", labels[phase], title, record["headline"],
+                bullets, highlight, _sources(record), speech,
+            ))
+            if len(slides) >= MAX_SLIDES - 1:
+                break
+        if len(slides) >= MAX_SLIDES - 1:
+            break
+
+    topic_names = "と".join(_short(record["headline"], 28) for record in topics[:2])
+    closing_bullets = [
+        f"今回は{topic_names}を中心に確認しました",
+        "次は公式発表・確定値・関係各方の反応を追います",
+        "速報と確定情報の差分を次回の整理に反映します",
+    ]
+    slides.append(_slide(
+        len(slides), "closing", "まとめ", "全体のまとめ", "次の注目点",
+        closing_bullets, "続報では事実関係の更新を優先して確認します", digest_sources[:MAX_URLS_PER_SLIDE],
+        "全体のまとめです。" + "。".join(closing_bullets) + "。以上、時事ニュースコーナーでした。",
+    ))
+    for index, slide in enumerate(slides):
+        slide["slide_index"] = index
+    return validate_slides(slides)
+
+
+def validate_slides(slides: object) -> list[dict]:
+    if not isinstance(slides, list) or not 5 <= len(slides) <= MAX_SLIDES:
+        raise JijiNewsBriefingError("invalid slide count")
+    result = []
+    kinds = []
+    for index, raw in enumerate(slides):
+        if not isinstance(raw, dict):
+            raise JijiNewsBriefingError("invalid slide")
+        kind = raw.get("kind")
+        if kind not in {"digest", "deep_dive", "closing"}:
+            raise JijiNewsBriefingError("invalid slide kind")
+        bullets = raw.get("bullets")
+        sources = raw.get("sources")
+        speech = raw.get("speech_text")
+        if (type(raw.get("slide_index")) is not int or raw["slide_index"] != index
+                or not isinstance(raw.get("badge"), str) or not raw["badge"]
+                or not isinstance(raw.get("title"), str) or not raw["title"]
+                or not isinstance(raw.get("topic"), str)
+                or not isinstance(bullets, list) or not 3 <= len(bullets) <= MAX_SLIDE_BULLETS
+                or any(not isinstance(item, str) or not item or len(item) > 90 for item in bullets)
+                or not isinstance(raw.get("highlight"), str) or not raw["highlight"]
+                or not isinstance(sources, list) or len(sources) > MAX_URLS_PER_SLIDE
+                or any(not isinstance(item, str) or len(item) > 240
+                       or (item != "速報アーカイブ" and urlsplit(item).scheme not in {"http", "https"})
+                       for item in sources)
+                or not isinstance(speech, str) or not speech or len(speech) > 800):
+            raise JijiNewsBriefingError("invalid slide fields")
+        kinds.append(kind)
+        result.append(dict(raw, bullets=list(bullets), sources=list(sources)))
+    if kinds[0] != "digest" or kinds[-1] != "closing" or "deep_dive" not in kinds:
+        raise JijiNewsBriefingError("invalid slide structure")
+    return result
+
+
+def validate_briefing_payload(payload: object) -> dict:
+    if (not isinstance(payload, dict) or payload.get("schema") != SCHEMA
+            or payload.get("corner") != CORNER_ID or payload.get("ok") is not True
+            or _parse_ts(payload.get("generated_at")) is None):
+        raise JijiNewsBriefingError("invalid payload")
+    slides = validate_slides(payload.get("slides"))
+    archive_ids = payload.get("archive_ids", [])
+    active_index = payload.get("active_slide_index", 0)
+    if (not isinstance(archive_ids, list) or len(archive_ids) > MAX_COVERED_IDS
+            or any(not isinstance(item, str) or not item or len(item) > 64 for item in archive_ids)
+            or type(active_index) is not int or isinstance(active_index, bool)
+            or not 0 <= active_index < len(slides)):
+        raise JijiNewsBriefingError("invalid payload fields")
+    result = dict(payload)
+    result["slides"] = slides
+    result["slide_count"] = len(slides)
+    result["active_slide_index"] = active_index
+    return result
+
+
+def build_llm_prompt(records: Sequence[dict], *, material: Mapping | None = None) -> str:
+    facts = []
+    for record in records[:MAX_DIGEST_ITEMS]:
+        facts.append({
+            "id": record.get("id"), "ts": record.get("ts"), "headline": record.get("headline"),
+            "summary": record.get("summary", ""), "grounding_excerpt": record.get("grounding_excerpt", "")[:500],
+            "urls": record.get("urls", [])[:3], "source_mode": record.get("source_mode"),
+        })
+    material_text = ""
+    if isinstance(material, Mapping) and material.get("items"):
+        material_text = "\n追加裏取り抜粋: " + json.dumps(material.get("items"), ensure_ascii=False)[:1600]
+    return (
+        "あなたは報道番組の編集者です。以下の速報JSONだけを根拠に、時事ニュースコーナーの"
+        "5〜7枚のスライドをJSONで作ってください。憶測や出典にない固有名詞・数値を足さないこと。\n"
+        "必須形式: {\"slides\":[{\"slide_index\":0,\"kind\":\"digest\",\"badge\":\"...\",\"title\":\"...\",\"topic\":\"...\",\"bullets\":[\"...\"],\"highlight\":\"...\",\"sources\":[\"...\"],\"speech_text\":\"...\"}]}\n"
+        "先頭はdigest、最後はclosing、中間は1〜2トピックのdeep_dive。bulletsは各3〜4点の短文。"
+        "speech_textはそのスライドを自然に読み上げる日本語。sourcesは入力URLだけを使う。\n"
+        "速報JSON: " + json.dumps(facts, ensure_ascii=False, separators=(",", ":")) + material_text
+    )
+
+
+def _extract_json_object(text: str) -> dict | None:
+    if not isinstance(text, str) or not text:
+        return None
+    text = text.strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.S).strip()
+    start = text.find("{")
+    end = text.rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        value = json.loads(text[start:end + 1])
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
+
+def web_material_collector(queries: Sequence[str], *, env: Mapping[str, str],
+                           timeout_sec: float = 12.0):
+    """Adapter hook for the existing verified public-web material path.
+
+    Corner wiring can pass this callable as ``material_collector``. Keeping it
+    explicit prevents a unit generation path from unexpectedly performing
+    network retrieval while still making the production hook one argument away.
+    """
+    from .web_material import collect_verified_web_material
+
+    return collect_verified_web_material(queries, env=env, timeout_sec=timeout_sec)
+
+def collect_topic_material(records: Sequence[dict], *, env: Mapping[str, str] | None = None,
+                           collector: Callable | None = None):
+    """Optional web_material hook; failure is deliberately non-fatal."""
+    if collector is None:
+        return None
+    topics = sorted(records, key=_impact_score, reverse=True)[:MAX_DEEP_TOPICS]
+    queries = [record.get("headline", "") for record in topics if record.get("headline")]
+    if not queries:
+        return None
+    try:
+        bundle = collector(queries[:3], env=dict(os.environ if env is None else env), timeout_sec=12.0)
+        wire = bundle.wire() if hasattr(bundle, "wire") else bundle
+        return wire if isinstance(wire, Mapping) else None
+    except Exception:
+        return None
+
+
+def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path | None = None,
+                      window_seconds: int = DEFAULT_WINDOW_SECONDS,
+                      script_agents: str = "", env: Mapping[str, str] | None = None,
+                      llm_runner: Callable | None = None,
+                      material_collector: Callable | None = None,
+                      clock: Callable[[], float] | None = None,
+                      mark_covered: bool = True) -> dict:
+    """Generate one validated slide payload, or a fail-closed status dictionary."""
+    clock = clock or time.time
+    if soren_root is None:
+        if g is None:
+            raise JijiNewsBriefingError("soren root unavailable")
+        from .trading.soren_output import resolve_soren_root
+        soren_root = resolve_soren_root(g)
+    if state_dir is None:
+        if g is None or not getattr(g, "state_dir", None):
+            raise JijiNewsBriefingError("state dir unavailable")
+        state_dir = Path(g.state_dir)
+    archive_path = Path(soren_root) / ARCHIVE_RELATIVE_PATH
+    now = float(clock())
+    records = read_breaking_archive(archive_path, now=now, window_seconds=window_seconds, clock=clock)
+    covered = load_covered_ids(state_dir)
+    uncovered = select_uncovered(records, covered)
+    if not uncovered:
+        return {"ok": False, "reason": "no-uncovered-breaking-news", "archive_path": str(archive_path)}
+
+    newest_first = sorted(uncovered, key=lambda item: (float(item.get("ts_epoch") or 0), str(item.get("id") or "")), reverse=True)
+    material = collect_topic_material(newest_first, env=env, collector=material_collector)
+    slides = None
+    generation_source = "fallback"
+    if script_agents:
+        try:
+            prompt = build_llm_prompt(newest_first, material=material)
+            dispatch_env = dict(os.environ if env is None else env)
+            dispatch_env["DOCICH_ALLOW_REAL_AI"] = "1"
+            if llm_runner is not None:
+                output = llm_runner(prompt, script_agents, dispatch_env)
+            else:
+                from .ai_generate import run_prompt
+                result = run_prompt(g, label="RADIO:jiji-news-briefing", agents=script_agents,
+                                    prompt_text=prompt, timeout=45, timeout_sec=55.0, env=dispatch_env)
+                output = result.output if result.returncode == 0 else ""
+            if not isinstance(output, str):
+                output = getattr(output, "output", "")
+            raw = _extract_json_object(output if isinstance(output, str) else "")
+            if raw is not None:
+                slides = validate_slides(raw.get("slides"))
+                generation_source = "ai"
+        except Exception:
+            slides = None
+    if slides is None:
+        slides = build_fallback_slides(newest_first)
+
+    payload = {
+        "ok": True,
+        "schema": SCHEMA,
+        "corner": CORNER_ID,
+        "title": TITLE,
+        "generated_at": _iso_now(clock),
+        "window_seconds": window_seconds,
+        "generation_source": generation_source,
+        "archive_ids": [record["id"] for record in newest_first[:MAX_DIGEST_ITEMS]],
+        "slides": slides,
+        "slide_count": len(slides),
+        "active_slide_index": 0,
+    }
+    payload = validate_briefing_payload(payload)
+    if mark_covered:
+        used_ids = [record["id"] for record in newest_first[:MAX_DIGEST_ITEMS]]
+        save_covered_ids(state_dir, list(covered) + used_ids)
+    return payload
