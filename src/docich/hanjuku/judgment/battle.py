@@ -432,6 +432,23 @@ def _migrate_card_evidence(mem):
             reason='旧戦闘の選択済みリストは実使用証拠でないためafter_cardを解禁しない')
 
 
+def _card_chain_attempt_count(cur):
+    """Settled card-use episodes that may unlock the next carried card.
+
+    A confirmed use is the strong case. A selected card whose announce
+    receipt stayed uncalibrated is weaker evidence, but it is still a bounded
+    spend episode: the ambiguous card itself is already subtracted from the
+    remaining kit, while every other carried card is certainly unused. Legacy
+    unclassified rows without a selection stay excluded (the migration note
+    explicitly must not unlock after_card chaining).
+    """
+    used = len(cur.get('cards_used') or [])
+    selected = set(cur.get('cards_selected') or [])
+    unconfirmed = sum(1 for card in (cur.get('cards_unclassified') or [])
+                      if card in selected)
+    return used + unconfirmed
+
+
 def _card_spend_ledger_step(mem, cur, flow):
     step = cur.get('step') or (flow or {}).get('kit_step')
     if not step and cur.get('side') != 'defense':

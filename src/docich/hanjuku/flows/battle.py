@@ -32,7 +32,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                HERO_RECALL_RATIO_TENTHS, MELEE_HOLD_LIMIT, MELEE_HP_HOLD_DIVISOR,
                                MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _begin_card_flow, _bind_battle_strategy,
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
-                               _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
+                               _card_chain_attempt_count, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
                                _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
                                _card_melee_ready, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_wait,
                                _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
@@ -832,7 +832,7 @@ def _carried_cards_left(mem, cur):
 
 
 def _card_chain_needed(mem, cur):
-    """Chain the next carried card right after a confirmed use (#5998/#5987).
+    """Chain the next carried card right after a settled card attempt.
 
     A card spent through the survival list used to wait for a fresh
     HP-loss/劣勢 trigger before the next きりふだ open, so the second and
@@ -848,7 +848,7 @@ def _card_chain_needed(mem, cur):
         return False
     if cur.get('card_flow') or cur.get('command_open_pending'):
         return False
-    if not (cur.get('cards_used') or []):
+    if _card_chain_attempt_count(cur) <= 0:
         return False
     enemy_hp = cur.get('enemy_hp')
     if type(enemy_hp) is not int or enemy_hp <= 1:
@@ -1608,19 +1608,22 @@ def battle_step(screen: Screen, mem):
     post_summon = _post_summon_rescue_rearm(mem, cur)
     if _survival_needed(cur) or chain or post_summon:
         rescue = _survival_state(mem, cur)
+        chain_attempts = _card_chain_attempt_count(cur)
         if (chain and not cur.get('cards_empty_observed') and rescue.get('exhausted')
-                and rescue.get('chain_rearmed_for') != len(cur.get('cards_used') or [])):
-            # docich#5998/#5987: 使用確認できた札1枚ごとに一度だけ、使い切り
-            # 判定を戻して次の携行札へ進める。確認数が増えない空振りでは
-            # 戻らないため有限。
+                and rescue.get('chain_rearmed_for') != chain_attempts):
+            # docich#5998/#5987: 確定使用または選択済み・告知未確認の決着1件
+            # ごとに一度だけ、使い切り判定を戻して次の携行札へ進める。
+            # 決着数が増えない空振りでは戻らないため有限。
             rescue.update(exhausted=False, menu_ticks=0, pending_opens=0,
                           cards_exhausted=False)
-            rescue['chain_rearmed_for'] = len(cur.get('cards_used') or [])
+            rescue['chain_rearmed_for'] = chain_attempts
             _record(mem, 'battle_card_chain_rearm', **_battle_labels(cur),
                     observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
                                      'cards_used': len(cur.get('cards_used') or []),
+                                     'cards_unclassified': len(cur.get('cards_unclassified') or []),
+                                     'card_chain_attempts': chain_attempts,
                                      'cards_left': _carried_cards_left(mem, cur)[:6]},
-                    reason='切り札を1枚使用確認したため、残りの携行札へ有限の追加枠で連続使用を再開する')
+                    reason='切り札の使用または選択済みの未確認決着が1件進んだため、残りの携行札へ有限の追加枠で連続使用を再開する')
         if (_critical_survival_needed(cur) and not rescue.get('critical_open_recheck')
                 and not _egg_attempt_spent(rescue, cur.get('ally_hp'))
                 and (rescue.get('exhausted') or rescue['opens'] >= 12
