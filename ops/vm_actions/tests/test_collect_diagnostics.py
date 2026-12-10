@@ -8,6 +8,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -1415,6 +1416,49 @@ def test_soren91_corner_reports_the_switch_error_that_ended_the_corner(tmp_path)
     assert 'viewer_timeout' in entry['last_error']
     rendered=json.dumps(result,ensure_ascii=False)
     assert 'DO-NOT-PUBLISH' not in rendered and '70eb5f95' not in rendered
+
+
+def test_switch_error_codes_match_game_switch():
+    module=load_collector()
+    with mock.patch.object(sys,'path',[str(ROOT/'src'),*sys.path]):
+        from docich import game_switch, retro_corner
+    expected={value for name,value in vars(game_switch).items()
+              if name.startswith('ERROR_') and isinstance(value,str)}
+    assert module.SWITCH_ERROR_CODES==expected
+    assert retro_corner.SWITCH_ERROR_CODES==expected
+
+
+def test_corner_start_failure_code_is_a_fixed_enum(tmp_path):
+    module=load_collector()
+    assert module._project_corner_state(
+        {'start_failure_code':'readiness_timeout'})['start_failure_code']=='readiness_timeout'
+    for value in (None,'DO-NOT-PUBLISH','token=SUPERSECRET123',1,True,['timeout'],{}):
+        entry=module._project_corner_state({'start_failure_code':value})
+        assert entry['start_failure_code'] is None
+    assert module._corner_stub(
+        {'status':'interrupted','start_failure_code':'timeout'})['start_failure_code']=='timeout'
+
+
+def test_manual_retro_and_soren91_corners_are_projected(tmp_path):
+    module=load_collector()
+    state_dir=tmp_path/'run'
+    state_dir.mkdir(parents=True)
+    for name,game in (('retro_corner_manual','nsnake'),('soren91_corner_manual','soren91')):
+        (state_dir/f'{name}.json').write_text(json.dumps({
+            'status':'interrupted','game':game,'completed_at':1.0,
+            'end_reason':'switch-terminal-before-corner-active',
+            'start_failure_code':'start_failed',
+            'switch_request_id':'DO-NOT-PUBLISH'}),encoding='utf-8')
+
+    result=module._collect_programs(state_dir,tmp_path/'soren',int(time.time()))
+
+    for name,game in (('retro_corner_manual','nsnake'),('soren91_corner_manual','soren91')):
+        entry=result[name]
+        assert entry['present'] is True and entry['readable'] is True
+        assert entry['status']=='interrupted' and entry['game']==game
+        assert entry['end_reason']=='switch-terminal-before-corner-active'
+        assert entry['start_failure_code']=='start_failed'
+        assert 'DO-NOT-PUBLISH' not in json.dumps(entry)
 
 
 def test_soren91_corner_redacts_the_error_and_refuses_unknown_enums(tmp_path):

@@ -50,6 +50,7 @@ Runner = Callable[[Sequence[str]], str]
 # published from diagnostics.
 CORNER_STATE_NAMES = (
     "retro_corner",
+    "retro_corner_manual",
     "paper_corner",
     "paper_corner_manual",
     "nethack_corner",
@@ -60,6 +61,7 @@ CORNER_STATE_NAMES = (
     "mystery_corner",
     "lawsim_corner",
     "soren91_corner",
+    "soren91_corner_manual",
     "weather_corner",
 )
 
@@ -87,6 +89,32 @@ FAILED_CORNER_REASONS = frozenset({
 PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
 PENDING_OWNERS = frozenset({"absent", "none", "unknown", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
+
+# A switch that failed before the corner became active settles as
+# ``interrupted`` within about a minute, so the ``failed`` rule never sees it.
+# Only corners whose manager records ``start_failure_code`` are listed.
+START_FAILURE_CORNERS = frozenset({
+    "retro_corner", "retro_corner_manual", "soren91_corner",
+    "soren91_corner_manual", "nethack_corner", "nethack_corner_manual",
+})
+START_FAILURE_END_REASON = "switch-terminal-before-corner-active"
+START_FAILURE_ABNORMAL_CODES = frozenset({
+    "readiness_timeout", "start_failed", "agent_start_failed",
+    "prepare_failed", "rollback_failed", "timeout",
+})
+# The outgoing game never reached its boundary: reported under its own label.
+START_FAILURE_BOUNDARY_CODES = frozenset({"quiesce_failed"})
+# Mirror of collect_diagnostics.SWITCH_ERROR_CODES (docich.game_switch ERROR_*).
+# Codes outside the two alert sets above (source_fence_lost, busy, ...) are
+# operator takeovers or contention and are deliberately silent.
+SWITCH_ERROR_CODES = frozenset({
+    "busy", "queued", "request_conflict", "invalid_game", "already_active",
+    "no_active_game", "invalid_rotation", "prepare_failed", "quiesce_failed",
+    "round_boundary_unsupported", "start_failed", "readiness_timeout",
+    "agent_start_failed", "rollback_failed", "state_corrupt",
+    "recovery_required", "probe_failed", "timeout", "internal",
+    "source_fence_lost",
+})
 
 WEATHER_END_REASONS = frozenset({
     "forecast-unavailable-before-start", "forecast-expires-before-start",
@@ -310,6 +338,20 @@ def _matching_row(rows, corner):
     return None
 
 
+def _start_failure(name, entry):
+    """The alertable cause of a corner that never started, else ``None``."""
+    if (name not in START_FAILURE_CORNERS
+            or entry.get("status") != "interrupted"
+            or entry.get("end_reason") != START_FAILURE_END_REASON):
+        return None
+    code = entry.get("start_failure_code")
+    if not isinstance(code, str):
+        return None
+    if code in START_FAILURE_ABNORMAL_CODES or code in START_FAILURE_BOUNDARY_CODES:
+        return code
+    return None
+
+
 def _abnormal_rows(corners, rotation, now):
     rows = {}
     for name in CORNER_STATE_NAMES:
@@ -325,13 +367,18 @@ def _abnormal_rows(corners, rotation, now):
                 (status == "completed" and end_reason in WEATHER_ABNORMAL_COMPLETED_END_REASONS)
                 or (status == "interrupted" and end_reason in WEATHER_ABNORMAL_INTERRUPTED_END_REASONS)
             )
-        if status != "failed" and not weather_abnormal_end:
+        start_failure_code = _start_failure(name, entry)
+        if status != "failed" and not weather_abnormal_end and start_failure_code is None:
             continue
         at = _epoch(entry.get("completed_at"))
         if at is None:
             at = _epoch(entry.get("started_at"))
         age = _age(now - at) if at is not None and at <= now else None
         if age is not None and age < FAILED_GRACE_SECONDS:
+            continue
+        # A start failure is only a recent event; without a timestamp it could
+        # never age out of the alert.
+        if age is None and start_failure_code is not None:
             continue
         recovery_required = _bool(entry.get("recovery_required"))
         max_age = (
@@ -353,6 +400,9 @@ def _abnormal_rows(corners, rotation, now):
             "error_kind": None,
         }
         row.update(weather_details)
+        if start_failure_code is not None:
+            row["end_reason"] = START_FAILURE_END_REASON
+            row["start_failure_code"] = start_failure_code
         rows[name] = row
 
     audit = rotation.get("failed_corners")
@@ -537,6 +587,11 @@ def _rotation_rows(corners, rotation, now):
 
 def _abnormal_label(row):
     if row.get("source") == "state":
+        code = row.get("start_failure_code")
+        if code in START_FAILURE_BOUNDARY_CODES:
+            return "前ゲームの区切り待ちが失敗しコーナー未開始"
+        if code in START_FAILURE_ABNORMAL_CODES:
+            return "開始前に切替が失敗しコーナー未開始"
         if row.get("state_status") == "completed":
             return "状態ファイルが completed で異常な end_reason"
         if row.get("state_status") == "interrupted":
@@ -577,6 +632,8 @@ def render_abnormal_body(assessment, *, repo, server=DEFAULT_SERVER):
             lines.append(f"  - 監査上の扱い: {row['resolution']}")
         if row.get("end_reason"):
             lines.append(f"  - end_reason: `{row['end_reason']}`")
+        if row.get("start_failure_code"):
+            lines.append(f"  - start_failure_code: `{row['start_failure_code']}`")
         if row.get("audio_delivery_status"):
             lines.append(f"  - audio_delivery_status: `{row['audio_delivery_status']}`")
         if row.get("audio_delivery_reason"):
@@ -591,6 +648,7 @@ def render_abnormal_body(assessment, *, repo, server=DEFAULT_SERVER):
         "",
         "状態ファイルが `failed` のままのコーナーは、異常終了後に回復していないことを示します。",
         "ローテーションの監査に失敗だけが残っている場合は、記録から24時間でこの一覧から外れます。",
+        "開始前の切替失敗は、同じコーナーの次回の開始か24時間の経過でこの一覧から外れます。",
         "ローテーションを再開・復旧する操作はこの監視では行いません。",
         "異常が解消すると、このIssueは監視workflowにより自動でクローズされます。",
         "恒久対応が必要なら別Issueで追跡してください。",

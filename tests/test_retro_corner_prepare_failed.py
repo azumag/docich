@@ -120,6 +120,7 @@ def test_prepare_failed_rollback_reconciles_inherited_failed_start(failed_prepar
     after = manager._read_state()
     assert after["status"] == "interrupted"
     assert after["end_reason"] == "switch-terminal-before-corner-active"
+    assert after["start_failure_code"] == ERROR_PREPARE_FAILED
     assert after["completed_at"] == before["completed_at"]
     assert after["rotation_request_id"] == after["switch_request_id"] == request_id
     assert after["last_error"] is None

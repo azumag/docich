@@ -341,6 +341,7 @@ class Soren91CornerManager(RetroCornerManager):
                     status="interrupted",
                     completed_at=self._local_now().isoformat(),
                     end_reason="switch-terminal-before-corner-active",
+                    start_failure_code=ERROR_READINESS_TIMEOUT,
                     last_error=None,
                     last_error_code=None,
                     next_retry_at=None,
