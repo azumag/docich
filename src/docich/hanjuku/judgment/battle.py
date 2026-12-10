@@ -17,6 +17,7 @@ from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record
 from ..os_layer.readers import ALL_CARD_NAMES, CARD_NAMES
 from ..os_layer.world import NAME, SORTIE_BUSY_TICKS
+from .retreat import _is_hero_general
 from ..strategy.kit import CARD_IDS, ENEMY_EGG_CARD_ID_SUM, _deploy_cards, _is_boss_order
 from ..strategy.orders import _order_for_step, _sortie_step_for, _tactics
 
@@ -1097,7 +1098,7 @@ def _card_damage_gate(mem, cur, card, *, listed_cards=None):
 
 # owner 2026-11-28: ダメージ判定による札の拒否を廃止する。判定（role/estimate）は
 # 札を選ぶ順序の材料として残すが、拒否して一覧を閉じることはしない。
-# 退却も完全に廃止済みのため、札を持ったまま負ける方が悪い。
+# 主人公の退却も残り札の使用を優先するため、札を持ったまま負ける方が悪い。
 # 一撃で倒せる保証がないことを理由にした拒否は廃止する。
 # 非致死リスク・追撃未観測・ダメージ/卵リスク未分類の3種は、HPや戦況に
 # 関わらず撤回する。ボス専用札の持ち越し誤用、卵なしモンスター専用札の対象制約、
@@ -2442,7 +2443,14 @@ def _survival_state(mem, cur):
                         else 'HP・兵士数・将軍の戦闘力で不利なため、戦闘メニューで救済手段を確認'
                         if _combat_behind(cur)
                         else 'HP低下のため温存を中止し、戦闘メニューで救済手段を確認'))
-    return cur['survival']
+    rescue = cur['survival']
+    if isinstance(rescue, dict):
+        rescue.setdefault('opens', 0)
+        rescue.setdefault('menu_ticks', 0)
+        rescue.setdefault('cards_checked', 0)
+        rescue.setdefault('cards_attempted', [])
+        rescue.setdefault('egg_attempted', False)
+    return rescue
 
 
 def _bound_summoner_general(mem, owner, ally, enemy):
@@ -3343,7 +3351,7 @@ def _default_retreat_needed(cur):
         return True
     hp, enemy, start = (cur.get(k) for k in ('ally_hp', 'enemy_hp', 'start_ally_hp'))
     start_known = type(start) is int and start > 0
-    ref = ((max(start, int(cur.get('ref_ally_hp') or 0)) if cur.get('ally') == NAME else start)
+    ref = ((max(start, int(cur.get('ref_ally_hp') or 0)) if _is_hero_general(cur.get('ally')) else start)
            if start_known else None)
     rescue = cur.get('survival') or {}
     if ((((_unarmed_clash_risk(cur) or _unarmed_wall_risk(cur))
@@ -3410,7 +3418,7 @@ def _healthy_melee_advantage(cur):
     Do not use remembered HP alone, a monster panel, unknown soldiers or a
     hero's advantage to relax the hero's game-over protection.
     """
-    if (cur.get('ally') == NAME or cur.get('enemy') in chart.BOSSES.values()
+    if (_is_hero_general(cur.get('ally')) or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('egg_battle') or cur.get('card_summon_observed')
             or cur.get('card_hp_unread') or cur.get('card_context_unclassified')
             or cur.get('card_soldiers_current') is not True):
@@ -3446,7 +3454,7 @@ COMMAND_OPEN_BATTLE_WAITS = 2
 
 
 def _full_hp_melee_advantage(cur):
-    if (cur.get('ally') == NAME or cur.get('side') != 'attack'
+    if (_is_hero_general(cur.get('ally')) or cur.get('side') != 'attack'
             or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('enemy') in reference.BOSS_GENERALS
             or cur.get('egg_battle') or cur.get('card_summon_observed')

@@ -35,10 +35,17 @@ def test_monster_panel_enemy_is_summon_class(enemy, enemy_hp):
     assert p._summon_enemy_hp(cur) == enemy_hp
 
 
-def test_battle_panel_goes_to_retreat_not_a_rescue_probe():
-    mem = monster_panel()
+def test_hero_battle_panel_goes_to_retreat_not_a_rescue_probe():
+    mem = monster_panel(ally=p.NAME)
     assert p.battle_step(battle(mem), mem) == [p.pad('b')]
     assert mem['battle']['command_open_pending']['owner'] == 'retreat'
+
+
+def test_nonhero_battle_panel_uses_survival_not_a_retreat_probe():
+    mem = monster_panel()
+    assert p.battle_step(battle(mem), mem) == [p.pad('b')]
+    assert mem['battle']['command_open_pending']['owner'] == 'survival'
+    assert 'hero_retreat' not in mem['battle']
 
 
 def test_latched_enemy_summon_uses_the_live_monster_hp():

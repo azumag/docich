@@ -2,9 +2,10 @@
 
 g1190-ch1v5 (VERIFY-4999.md): シナモンが選択済み・使用未確認の切り札を残して
 退却し、監査の battle_retreat_with_resources が立った。オーナー判断により、
-危険HPの退却は「残り札の有界な使用」を先に試す。g460 (カードメニュー待ちで
-将軍死亡) の線引きとして、HP <= RETREAT_RESOURCE_FLOOR_HP(4) の即死帯では
-使用待ち・使用遠回りを打ち切り、従来どおり退却を優先する。
+危険HPの退却は「残り札の有界な使用」を先に試す。2026-12-10 以降は主人公のみ
+退却できるため、この回帰では同じ資源判断を主人公の戦闘で固定する。g460
+(カードメニュー待ちで将軍死亡) の線引きとして、HP <= RETREAT_RESOURCE_FLOOR_HP(4)
+の即死帯では使用待ち・使用遠回りを打ち切り、従来どおり退却を優先する。
 """
 from pathlib import Path
 import sys
@@ -16,8 +17,8 @@ from test_hanjuku_survival import battle as battle_screen, menu
 
 
 def _cur(**over):
-    """危険HPの攻撃戦 (退却判定成立): シャルドネ vs 卵なしアニス 6 vs 37。"""
-    cur = {'enemy': 'アニス', 'ally': 'シャルドネ', 'enemy_hp': 37,
+    """危険HPの攻撃戦 (退却判定成立): 主人公 vs 卵なしアニス 6 vs 37。"""
+    cur = {'enemy': 'アニス', 'ally': p.NAME, 'enemy_hp': 37,
            'ally_hp': 6, 'start_enemy_hp': 87, 'start_ally_hp': 56,
            'side': 'attack', 'step': None, 'cards_used': [],
            'card_evidence_version': 1}
@@ -28,7 +29,7 @@ def _cur(**over):
 def _mem(**over):
     # 卵は観測済み 0 として固定し、切り札経路だけを検証する。
     return {'chapter': 1, 'tick': 1, 'battle': _cur(**over),
-            'egg_uses': {'シャルドネ': 0}}
+            'egg_uses': {p.NAME: 0}}
 
 
 def _card_list(names, selected=0):
