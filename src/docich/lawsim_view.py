@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import math
 from pathlib import Path
 import re
 import uuid
@@ -42,8 +43,10 @@ VIEW_NAME = "lawsim-view"
 #: design: 1 frame 16 秒。最長バンク（1 start + 11 turns + 1 end）で
 #: 208 秒 ≈ 既定 duration 4 分に収まる。
 PAGE_SECONDS = 16
+PROGRESS_FILENAME = "lawsim_progress.json"
 MAX_RUNTIME_ID_CHARS = 128
 MAX_PAYLOAD_BYTES = 256 * 1024
+MAX_PROGRESS_BYTES = 4096
 
 HTML = r'''<!doctype html>
 <html lang="ja" translate="no"><meta charset="utf-8"><meta name="google" content="notranslate"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -558,12 +561,20 @@ function render(data,index){
  showUnavailable(false);
 }
 let data=null;let page=0;let timer=null;
-async function load(){
+function progressIndex(payload){
+ const progress=payload&&payload.progress;
+ if(!progress||!data)return null;
+ const value=progress.frame_index;
+ if(!Number.isInteger(value)||value<0)return null;
+ return Math.min(value,data.frames.length-1);
+}
+async function poll(){
  try{
   const response=await fetch('/api/lawsim',{cache:'no-store',signal:AbortSignal.timeout(2500)});
   if(!response.ok)throw new Error('unavailable');
   const payload=await response.json();
   if(payload.ok!==true||!Array.isArray(payload.frames)||payload.frames.length<3)throw new Error('invalid');
+  const hadData=data!==null;
   data=payload;
   document.getElementById('title').textContent=data.title;
   document.getElementById('republic').textContent=data.republic;
@@ -571,13 +582,22 @@ async function load(){
   goalTag.textContent=`目標: ${data.rules.goal.split('→')[0].trim().replace('計画ゲージが','計画')}`;
   goalTag.hidden=false;
   document.getElementById('caveat').textContent=data.caveatFooter;
-  showUnavailable(false);render(data,page);
+  const next=progressIndex(payload);
+  if(!hadData){
+   page=next===null?0:next;
+   render(data,page);
+  }else if(next!==null&&next!==page){
+   page=next;
+   render(data,page);
+  }else{
+   showUnavailable(false);
+  }
  }catch(_){showUnavailable(true);document.getElementById('frame-kind').textContent='会議記録を再確認中';}
 }
-function schedule(){if(timer)clearInterval(timer);timer=setInterval(()=>{if(!data)return;page=(page+1)%data.frames.length;render(data,page);},__PAGE_SECONDS__*1000);}
-load().then(schedule);
+async function tick(){await poll();timer=setTimeout(tick,1000);}
+tick();
 </script></html>
-'''.replace("__PAGE_SECONDS__", str(PAGE_SECONDS))
+'''
 
 #: The persistent footer repeats the model caveat from the engine's caveats.
 CAVEAT_FOOTER = (
@@ -731,8 +751,32 @@ def load_payload(payload_file) -> dict:
     return result
 
 
+def load_progress(progress_file) -> dict | None:
+    """Read the corner-owned current frame pointer, fail-open when absent."""
+    if progress_file is None:
+        return None
+    try:
+        raw = Path(progress_file).read_bytes()
+        if len(raw) > MAX_PROGRESS_BYTES:
+            return None
+        value = json.loads(raw.decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return None
+    if (not isinstance(value, dict)
+            or type(value.get("frame_index")) is not int
+            or isinstance(value.get("frame_index"), bool)
+            or value["frame_index"] < 0
+            or type(value.get("speaking")) is not bool
+            or type(value.get("updated_at")) not in (int, float)
+            or isinstance(value.get("updated_at"), bool)
+            or not math.isfinite(value["updated_at"])):
+        return None
+    return {"frame_index": value["frame_index"], "speaking": value["speaking"],
+            "updated_at": value["updated_at"]}
+
+
 def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,
-                lease_id=None) -> type:
+                lease_id=None, progress_file=None) -> type:
     if not isinstance(runtime_id, str) or re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", runtime_id) is None:
         raise LawSimViewError("invalid runtime id")
     if generation is not None and (type(generation) is not int or generation < 1):
@@ -779,6 +823,9 @@ def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,
                 return
             data = dict(payload)
             data.update(runtime_id=runtime_id, generation=generation, lease_id=lease_id)
+            progress = load_progress(progress_file)
+            if progress is not None:
+                data["progress"] = progress
             self.reply(200, json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8"),
                        "application/json; charset=utf-8")
 
@@ -786,13 +833,14 @@ def handler_for(payload: dict, runtime_id: str = "preview", *, generation=None,
 
 
 def serve(payload: dict, *, port: int = DEFAULT_PORT, runtime_id: str = "preview",
-          generation=None, lease_id=None) -> None:
+          generation=None, lease_id=None, progress_file=None) -> None:
     if type(port) is not int or not 1024 <= port <= 65535:
         raise LawSimViewError("invalid port")
     # No --host switch: the listener can never bind publicly by configuration.
     with ThreadingHTTPServer(
         ("127.0.0.1", port),
-        handler_for(payload, runtime_id, generation=generation, lease_id=lease_id),
+        handler_for(payload, runtime_id, generation=generation, lease_id=lease_id,
+                    progress_file=progress_file),
     ) as server:
         server.serve_forever(poll_interval=0.2)
 
@@ -808,7 +856,8 @@ def main(argv=None) -> int:
     try:
         payload = load_payload(args.payload_file)
         serve(payload, port=args.port, runtime_id=args.runtime_id,
-              generation=args.generation, lease_id=args.lease_id)
+              generation=args.generation, lease_id=args.lease_id,
+              progress_file=args.payload_file.parent / PROGRESS_FILENAME)
     except (OSError, LawSimViewError, LawSimError):
         # Fixed, non-sensitive line only.
         print(json.dumps({"ok": False, "reason": "view-unavailable"}))
