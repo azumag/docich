@@ -505,15 +505,17 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
         return {"ok": False, "reason": "no-uncovered-breaking-news", "archive_path": str(archive_path)}
 
     newest_first = sorted(uncovered, key=lambda item: (float(item.get("ts_epoch") or 0), str(item.get("id") or "")), reverse=True)
-    material = collect_topic_material(newest_first, env=env, collector=material_collector)
+    dispatch_env = dict(os.environ if env is None else env)
+    llm_allowed = bool(script_agents) and dispatch_env.get("DOCICH_ALLOW_REAL_AI") == "1"
+    material = (collect_topic_material(newest_first, env=dispatch_env, collector=material_collector)
+                if llm_allowed else None)
     slides = None
     generation_source = "fallback"
     if script_agents:
         try:
             prompt = build_llm_prompt(newest_first, material=material)
-            dispatch_env = dict(os.environ if env is None else env)
             output = ""
-            if dispatch_env.get("DOCICH_ALLOW_REAL_AI") == "1":
+            if llm_allowed:
                 if llm_runner is not None:
                     output = llm_runner(prompt, script_agents, dispatch_env)
                 else:

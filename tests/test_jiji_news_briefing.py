@@ -191,8 +191,31 @@ def test_material_hook_failure_does_not_break_fallback(tmp_path):
 
     payload = briefing.generate_briefing(
         soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
-        material_collector=broken, mark_covered=False,
+        script_agents="fixture", llm_runner=lambda *_args: "not json",
+        env={"DOCICH_ALLOW_REAL_AI": "1"}, material_collector=broken,
+        mark_covered=False,
     )
 
     assert payload["ok"] is True
+    assert payload["generation_source"] == "fallback"
+
+
+def test_material_hook_is_not_called_without_real_ai_gate(tmp_path):
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir()
+    _write_archive(root, [_record(1)])
+    calls = []
+
+    def collector(*_args, **_kwargs):
+        calls.append(True)
+        return None
+
+    payload = briefing.generate_briefing(
+        soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+        script_agents="fixture", llm_runner=lambda *_args: "not json",
+        env={}, material_collector=collector, mark_covered=False,
+    )
+
+    assert calls == []
     assert payload["generation_source"] == "fallback"
