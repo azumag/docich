@@ -2589,7 +2589,7 @@ def _camp_recall_dispatched(mem, state, general):
 
 def _boss_camp_within_exemption(mem, general, row):
     from .. import hanjuku_chart as chart
-    from .flows.post_month_status import BOSS_CAMP_EXEMPT_MONTHS
+    from .state.camp_policy import BOSS_CAMP_EXEMPT_MONTHS
 
     marker = row.get('marker') if isinstance(row, dict) else None
     candidate = marker.get('castle_candidate') if isinstance(marker, dict) else None
