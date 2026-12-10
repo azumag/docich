@@ -84,6 +84,30 @@ def test_card_chain_reopens_while_the_enemy_general_stands():
     assert flow._card_chain_needed(mem, mem['battle']) is True
 
 
+def test_unconfirmed_selected_card_chains_to_another_carried_card():
+    # docich#6649: フットバース選択の使用告知が未校正でも、未選択の
+    # ビッグウェイブは確実に残っている。曖昧な同じ札は再選択せず、
+    # 別の携行札へ連続使用を進める。
+    mem = memory(planned_cards=['フットバース', 'ビッグウェイブ'],
+                 cards_selected=['フットバース'],
+                 cards_unclassified=['フットバース'])
+    assert flow._card_chain_needed(mem, mem['battle']) is True
+
+
+def test_unconfirmed_selected_card_does_not_chain_when_only_it_remains():
+    mem = memory(planned_cards=['フットバース'],
+                 cards_selected=['フットバース'],
+                 cards_unclassified=['フットバース'])
+    assert flow._card_chain_needed(mem, mem['battle']) is False
+
+
+def test_legacy_unclassified_without_selection_does_not_unlock_the_chain():
+    mem = memory(planned_cards=['フットバース', 'ビッグウェイブ'],
+                 cards_unclassified=['フットバース'])
+    assert flow._card_chain_attempt_count(mem['battle']) == 0
+    assert flow._card_chain_needed(mem, mem['battle']) is False
+
+
 def test_card_chain_stops_at_hp1_defense_and_empty_hand():
     mem = memory(planned_cards=['クースカン', 'ミックミー'],
                  cards_used=['クースカン'], enemy_hp=1)
