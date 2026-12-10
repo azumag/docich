@@ -36,6 +36,7 @@ gateway = _load_gateway()
         "core/config.sh",
         "core/runtime_toggles.sh",
         "set_toggle.sh",
+        "game.txt",
     ],
 )
 def test_protected_paths_match(path: str) -> None:

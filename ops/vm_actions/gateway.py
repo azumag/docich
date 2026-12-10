@@ -413,29 +413,29 @@ def _ab_gate_deferral(cfg, repo, operation):
     return None
 
 
-AB_PROTECTED_EXACT_PATHS = frozenset({
-    'strategy.py',
-    'analyze_board.py',
-    'strategy_runner.py',
-    'extract_decide_hash.py',
-    'tools/policy_bundle.py',
-    'core/config.sh',
-    'core/runtime_toggles.sh',
-    'set_toggle.sh',
+AB_INDEPENDENT_EXACT_PATHS = frozenset({
+    'kick_chat_daemon.mjs',
+    'lib/kick_daemon_state.py',
+    'kick_chat.sh',
+    'show_status.sh',
+    'README.md',
 })
-AB_PROTECTED_PATH_PREFIXES = (
-    'strategy_helpers/',
-    'strategy/ab_',
-    'core/strategy_runtime',
+AB_INDEPENDENT_PATH_PREFIXES = (
+    'soren91/',
+    'tests/',
+    'docs/',
+    '.github/',
 )
 
 
 def _is_ab_protected_path(rel: str) -> bool:
-    """Whether a Soren relative path can affect an active A/B experiment."""
+    """Fail-closed: True unless a Soren relative path is explicitly A/B-independent."""
     normalized = rel.lstrip('./')
-    if normalized in AB_PROTECTED_EXACT_PATHS:
-        return True
-    return any(normalized.startswith(prefix) for prefix in AB_PROTECTED_PATH_PREFIXES)
+    if normalized in AB_INDEPENDENT_EXACT_PATHS:
+        return False
+    if any(normalized.startswith(prefix) for prefix in AB_INDEPENDENT_PATH_PREFIXES):
+        return False
+    return True
 
 
 def _projection_touches_ab_protected_paths(cfg, repo, root, old_parent, new_parent, pending) -> bool:
