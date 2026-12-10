@@ -70,7 +70,7 @@ def _payload():
     }
 
 
-def test_jiji_news_view_factory_uses_generation_owned_loopback_fullscreen(tmp_path, monkeypatch):
+def test_jiji_news_view_factory_uses_generation_owned_loopback_shared_viewport(tmp_path, monkeypatch):
     g = _global(tmp_path)
     spec = _spec(tmp_path)
     monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
@@ -90,27 +90,25 @@ def test_jiji_news_view_factory_uses_generation_owned_loopback_fullscreen(tmp_pa
     viewer = adapter._viewer_command()
     assert viewer[0] == sys.executable
     assert viewer[viewer.index("--x") + 1] == "0"
-    assert viewer[viewer.index("--y") + 1] == "0"
-    assert viewer[viewer.index("--width") + 1] == "1280"
-    assert viewer[viewer.index("--height") + 1] == "720"
+    assert viewer[viewer.index("--y") + 1] == "90"
+    assert viewer[viewer.index("--width") + 1] == "960"
+    assert viewer[viewer.index("--height") + 1] == "540"
     assert "--app=http://127.0.0.1:8813/broadcast" in viewer
-    assert "--window-size=1280,720" in viewer
+    assert "--window-size=960,540" in viewer
     assert "--lang=ja-JP" in viewer and "--disable-translate" in viewer
 
 
-def test_jiji_news_viewer_command_falls_back_to_game_viewport(tmp_path, monkeypatch):
+def test_jiji_news_viewer_command_without_viewport_uses_plain_browser_command(tmp_path, monkeypatch):
     g = _global(tmp_path)
-    g.display.width = 0
-    g.display.height = 0
+    g.display.viewport_width = 0
+    g.display.viewport_height = 0
     monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
     adapter = make_coordinator_adapter(g, _spec(tmp_path))
 
     viewer = adapter._viewer_command()
 
-    assert viewer[viewer.index("--x") + 1] == "0"
-    assert viewer[viewer.index("--y") + 1] == "90"
-    assert viewer[viewer.index("--width") + 1] == "960"
-    assert viewer[viewer.index("--height") + 1] == "540"
+    assert viewer[0] == "/usr/bin/chromium"
+    assert "--x" not in viewer
     assert "--window-size=960,540" in viewer
 
 

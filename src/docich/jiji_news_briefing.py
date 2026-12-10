@@ -512,14 +512,15 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
         try:
             prompt = build_llm_prompt(newest_first, material=material)
             dispatch_env = dict(os.environ if env is None else env)
-            dispatch_env["DOCICH_ALLOW_REAL_AI"] = "1"
-            if llm_runner is not None:
-                output = llm_runner(prompt, script_agents, dispatch_env)
-            else:
-                from .ai_generate import run_prompt
-                result = run_prompt(g, label="RADIO:jiji-news-briefing", agents=script_agents,
-                                    prompt_text=prompt, timeout=45, timeout_sec=55.0, env=dispatch_env)
-                output = result.output if result.returncode == 0 else ""
+            output = ""
+            if dispatch_env.get("DOCICH_ALLOW_REAL_AI") == "1":
+                if llm_runner is not None:
+                    output = llm_runner(prompt, script_agents, dispatch_env)
+                else:
+                    from .ai_generate import run_prompt
+                    result = run_prompt(g, label="RADIO:jiji-news-briefing", agents=script_agents,
+                                        prompt_text=prompt, timeout=45, timeout_sec=55.0, env=dispatch_env)
+                    output = result.output if result.returncode == 0 else ""
             if not isinstance(output, str):
                 output = getattr(output, "output", "")
             raw = _extract_json_object(output if isinstance(output, str) else "")
