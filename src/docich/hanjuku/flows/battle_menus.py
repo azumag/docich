@@ -1567,7 +1567,7 @@ def _remaining_carried_cards(mem, cur):
     elif not planned:
         source = list(kit)
     if _boss_battle(cur):
-        rank = {card: index for index, card in enumerate(reference.BOSS_CARRY_CARDS)}
+        rank = {card: index for index, card in enumerate(reference.CARRY_PRIORITY_CARDS)}
         source = [card for _index, card in sorted(
             enumerate(source), key=lambda item: (rank.get(item[1], len(rank)), item[0]))]
     return _left_from(source)

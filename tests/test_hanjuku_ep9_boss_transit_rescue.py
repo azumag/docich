@@ -405,7 +405,7 @@ def test_validate_accepts_boss_carry_cards_outside_the_model_card_list():
     """
     from docich import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust
     from docich import hanjuku_reference as reference
-    assert set(reference.BOSS_CARRY_CARDS) <= chart_adjust.VALID_CARD_NAMES
+    assert set(reference.CARRY_PRIORITY_CARDS) <= chart_adjust.VALID_CARD_NAMES
     chart.set_boss_cell(9, (658, 701))
     try:
         doc = {'schema': chart_adjust.SCHEMA, 'chapter': 9, 'request_id': 'a' * 16,

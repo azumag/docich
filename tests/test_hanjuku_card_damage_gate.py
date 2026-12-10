@@ -284,7 +284,7 @@ def test_lethal_card_beats_nonlethal_egg_drop_in_both_live_selection_routes(surv
     assert cur['card_assessment']['reason'] == 'single_card_lethal'
 
 
-@pytest.mark.parametrize('hp,choice', [(22, 'エンジェリン'), (24, 'ゼンマイン')])
+@pytest.mark.parametrize('hp,choice', [(12, 'エンジェリン'), (22, 'ゼンマイン'), (24, 'ゼンマイン')])
 def test_health_need_decides_whether_healing_precedes_a_lethal_card(hp, choice):
     mem = memory('ブラッキー', ally_hp=hp, enemy_hp=27, soldiers=(0, 0))
     names = ['ブラッキー', 'エンジェリン', 'ゼンマイン']
@@ -304,11 +304,11 @@ def test_control_without_attack_follows_a_visible_heal_instead(monkeypatch):
     assert mem['battle']['card_assessment']['reason'] == 'healing_not_a_kill'
 
 
-def test_safe_replan_never_adds_a_sacrificial_card_to_survival_choices():
+def test_fabard_is_a_survival_choice_and_beats_the_weaker_finisher():
     mem = memory()
-    assert p.card_list_step(cards(['ゼンマイン', 'ファバード']), mem) == [p.pad('a')]
-    assert mem['battle']['cards_selected'] == ['ゼンマイン']
-    assert 'ファバード' not in mem['battle']['cards_selected']
+    assert p.card_list_step(cards(['ゼンマイン', 'ファバード']), mem) == [p.pad('down')]
+    assert p.card_list_step(cards(['ゼンマイン', 'ファバード'], 1), mem) == [p.pad('a')]
+    assert mem['battle']['cards_selected'] == ['ファバード']
 
 
 def test_old_flow_permission_and_inferred_drop_flags_cannot_bypass_a_remaining_guard():

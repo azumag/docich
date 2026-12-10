@@ -17,7 +17,8 @@ def route(monkeypatch):
     monkeypatch.setattr(chart, 'CASTLE_NAMES', {1: tuple(castles)})
     monkeypatch.setattr(navigation, 'Y_JUMP_OFFSET', {1: (0, 0)})
     monkeypatch.setattr(house, 'HOUSE_TARGET', {1: (140, 140)})
-    monkeypatch.setattr(world, '_owned', lambda mem: set(mem['owned']))
+    orig_owned = world._owned
+    monkeypatch.setattr(world, '_owned', lambda mem: set(mem['owned']) if 'owned' in mem else orig_owned(mem))
     monkeypatch.setattr(commands, 'menu_to', lambda *args, **kwargs: 'here')
     monkeypatch.setattr(readers, '_empty_sortie_inventory', lambda screen, **_: True)
     monkeypatch.setattr(house, 'general_status', lambda screen: {
