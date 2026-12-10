@@ -136,6 +136,8 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
         return exc.reason, None, 0, None
     facts = periodic.flatten(request['situation'])
     focus_fact = request['situation'].get('focus') if isinstance(request['situation'], dict) else None
+    macro = request['situation'].get('macro') if isinstance(request['situation'], dict) else None
+    macro_angles = request['situation'].get('macro_angles') if isinstance(request['situation'], dict) else None
     focus = focus_fact.get('category') if isinstance(focus_fact, dict) else None
     if focus not in periodic.FOCUS_CATEGORIES:
         focus = None
@@ -231,7 +233,7 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
     status = _delivery_status(delivered)
     if status == 'enqueued':
         _write_result(runtime, identity, request['seq'], status, chosen, attempts, role,
-                      focus=focus)
+                      focus=focus, macro=macro, macro_angles=macro_angles)
         _log(runtime, {'event': 'deliver_enqueued', 'seq': request['seq'],
                        'attempts': attempts, 'chars': len(chosen),
                        **({'role': role} if role else {})})
@@ -242,7 +244,8 @@ def consume(g, runtime, *, generate_fn=None, deliver_fn=None, now=None):
     return status, None, attempts, role
 
 
-def _write_result(runtime, identity, seq, status, text, attempts, role, focus=None):
+def _write_result(runtime, identity, seq, status, text, attempts, role, focus=None,
+                  macro=None, macro_angles=None):
     value = {'schema': 1, **identity, 'seq': seq, 'at': time.time(), 'status': status,
              'attempts': attempts}
     if isinstance(text, str):
@@ -251,6 +254,11 @@ def _write_result(runtime, identity, seq, status, text, attempts, role, focus=No
         value['role'] = role
     if focus in periodic.FOCUS_CATEGORIES:
         value['focus'] = focus
+    if isinstance(macro, dict):
+        value['macro'] = macro
+    if isinstance(macro_angles, list):
+        value['macro_angles'] = [axis for axis in macro_angles[:2]
+                                 if axis in periodic.MACRO_AXES]
     try:
         atomic_write_json(Path(runtime) / periodic.RESULT, value)
     except Exception:
