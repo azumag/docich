@@ -38,7 +38,7 @@ def evaluate(store: LabStore, identity: str, *, now: float) -> dict:
         "net_pnl_jpy": None if last is None else decimal_text(last - capital),
         "cash_benchmark_jpy": decimal_text(capital), "max_drawdown_fraction": decimal_text(drawdown),
         "research_review_due": now >= exp["end_at"],
-        # LIVE eligibility is decided only by the daily promotion judgement (rule free-v1,
+        # LIVE eligibility is decided only by the daily promotion judgement (rule free-v2,
         # ``improve.judge_promotion``); this per-experiment report never grants it.
         "live_eligible": False,
         "blockers": ["promotion_judgement_required"],
