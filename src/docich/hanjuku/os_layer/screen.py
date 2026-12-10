@@ -740,6 +740,10 @@ class Screen:
     grey_menu_rows: list[TextLine] = field(default_factory=list)
     # Red status text read from the top row of a measured command box.
     red_status_message: str = ''
+    # Pixel evidence that the right-column y208 row holds no text at all (no
+    # white or grey glyph): a castle defence box has no たいきゃく row.  None
+    # means unmeasured and never counts as blank (#6656).
+    retreat_row_blank: bool | None = None
 
     def has(self, needle: str) -> bool:
         return needle.replace(' ', '') in self.text
@@ -1248,16 +1252,106 @@ def _confused_egg_battle_menu_rows(screen, hp_rows):
     return not labels.intersection({'もうこうげき', 'たまごをつかう'})
 
 
+def _disabled_grey_rows(frame):
+    """Measured disabled-grey (106,105,106) rows of the right command column."""
+    return read_lines(frame, predicate=lambda r, g, b: 95 <= min(r, g, b)
+                      and max(r, g, b) <= 120 and max(r, g, b) - min(r, g, b) <= 5,
+                      rect=(176, 176, 256, 216))
+
+
+def _right_row_blank(frame, y0=200, y1=216):
+    """No text pixel in the right command column text area (x176-239).
+
+    The summon box background is dark (16,72,57); white (248,252,248) and
+    disabled grey (106,105,106) glyphs both reach 95 on their brightest
+    channel.  x>=240 is the box's patterned border, not text.
+    """
+    if frame is None:
+        return None
+    for y in range(y0, y1):
+        for x in range(176, 240):
+            if max(frame.pixel(x, y)) >= 95:
+                return False
+    return True
+
+
+def _lone_white_attack_row(screen):
+    """The right-column y192 こうげき is the only white command row."""
+    attack = any(line.y == 192 and line.spans() == [(176, 'こうげき')]
+                 for line in screen.menu_rows)
+    if not attack:
+        return False
+    labels = {word for line in screen.menu_rows for _, word in line.spans()}
+    return not labels.intersection({'もうこうげき', 'たまごをつかう', 'たいきゃく'})
+
+
+def _grey_retreat_row(screen):
+    return any(line.y == 208 and line.spans() == [(176, 'たいきゃく')]
+               for line in screen.grey_menu_rows)
+
+
+def _retreat_row_grey_or_absent(screen):
+    """y208 holds the disabled たいきゃく or nothing (a castle defence box).
+
+    A castle defence has no たいきゃく row at all, so the same status box is
+    one row shorter there.  Any other row at y208 (white or grey) is a
+    different box and keeps its own owner.  Grey text never reaches
+    ``screen.lines``, so a right-column y208 word there is not disabled.
+    "Nothing" needs the pixel measurement ``retreat_row_blank``.
+    """
+    if any(line.y == 208 and line.spans() for line in screen.menu_rows):
+        return False
+    if any(line.y == 208 and any(x >= 168 for x, _ in line.spans())
+           for line in screen.lines or ()):
+        return False
+    grey = [line.spans() for line in screen.grey_menu_rows
+            if line.y == 208 and line.spans()]
+    if grey == [[(176, 'たいきゃく')]]:
+        return True
+    # Absent must be measured blank: an unread white たいきゃく would
+    # otherwise look the same as a defence box (A there is a retreat).
+    return not grey and screen.retreat_row_blank is True
+
+
+def _status_attack_only_egg_battle_menu_rows(screen, hp_rows):
+    """A red-status summon box that leaves only the white こうげき selectable.
+
+    g1613 (2026-12-11 00:49) ビビッてる!! has the confusion shape: a complete
+    red y176 status row, white y192 こうげき, measured-grey y208 たいきゃく and
+    no egg/fierce rows.  Only めをまわしてる was promoted, so this box read as
+    a sliding partial menu; the pending kind wiped the knight cursor (192)
+    and six ups ended in an indefinite hold.  The shape, not the status
+    string, decides (the same ネバネバ drew white/white in g1190 and
+    grey/grey in g1546/g1590): a white たいきゃく is the plain combat menu
+    (battle_menu_plain_command); a grey or absent (castle defence) たいきゃく
+    under the lone white こうげき is this box.  The exact x176 red row and
+    こうげき are the settled-box evidence: a sliding box sits further right.
+    """
+    if screen.battle is not None or not hp_rows:
+        return False
+    status = screen.red_status_message or ''
+    if not status.endswith(('!', '！')):
+        return False
+    if screen.menu_cursor not in (192, 208):
+        return False
+    return _lone_white_attack_row(screen) and _retreat_row_grey_or_absent(screen)
+
+
 def _status_locked_grey_command_rows(screen):
-    """The grey こうげき/たいきゃく rows of a status-locked right-column box."""
-    rows = []
-    for y, label in ((192, 'こうげき'), (208, 'たいきゃく')):
-        row = next((line for line in screen.grey_menu_rows
-                    if line.y == y and line.spans() == [(176, label)]), None)
-        if row is None:
-            return []
-        rows.append(row)
-    return rows
+    """The grey こうげき/たいきゃく rows of a status-locked right-column box.
+
+    A castle defence box has no たいきゃく row, so a lone grey y192 こうげき
+    with nothing at y208 is the same lock one row shorter.
+    """
+    attack = next((line for line in screen.grey_menu_rows
+                   if line.y == 192 and line.spans() == [(176, 'こうげき')]), None)
+    if attack is None:
+        return []
+    retreat = next((line for line in screen.grey_menu_rows
+                    if line.y == 208 and line.spans() == [(176, 'たいきゃく')]), None)
+    if retreat is not None:
+        return [attack, retreat]
+    return [attack] if _retreat_row_grey_or_absent(screen) else []
 
 
 def _red_status_row(red):
@@ -1291,8 +1385,12 @@ def _red_status_message(frame, screen):
     if white_confusion_attack:
         # A white こうげき/たいきゃく box with another red label is the plain
         # combat menu already owned by battle_menu_plain_command.  Only the
-        # confusion message changes that ownership.
-        return text if 'めをまわしてる' in text else ''
+        # confusion message, or a grey/absent たいきゃく under a lone white
+        # こうげき (g1613 ビビッてる!!, castle defence), changes that ownership.
+        if 'めをまわしてる' in text:
+            return text
+        return (text if _lone_white_attack_row(screen) and _retreat_row_grey_or_absent(screen)
+                else '')
     return text
 
 
@@ -1308,6 +1406,8 @@ def _red_status_menu_evidence(screen, status):
     if 'めをまわしてる' in status:
         return any(line.y == 192 and line.spans() == [(176, 'こうげき')]
                    for line in screen.menu_rows)
+    if _lone_white_attack_row(screen) and _retreat_row_grey_or_absent(screen):
+        return True
     return bool(_status_locked_grey_command_rows(screen))
 
 
@@ -1347,6 +1447,8 @@ def _partial_egg_battle_menu(frame, screen):
         return False
     rows = screen.menu_rows
     hp_rows = _stacked_hp_rows(frame, screen)
+    if _status_attack_only_egg_battle_menu_rows(screen, hp_rows):
+        return False
     first = rows[0].spans() if rows else []
     if (rows and rows[0].y > 176 and len(first) == 1 and first[0][0] == 176
             and any(label.startswith(first[0][1]) or first[0][1].startswith(label)
@@ -1414,7 +1516,12 @@ def month_confirmation_positions(screen):
 
 
 _HUD_HEADER = re.compile(r'(?:(\d+)わ *)?(\d+)ねん *(\d+)のつき *[+＋]?(\d+)G')
+# egg_battle_menu_pending keeps its measured knight cursor like the other
+# pending kinds: the static-box accept path (#6575) hands the screen to the
+# normal summon owner, which needs that cursor (#6656: without it every
+# unknown static box ended in battle_egg_attack_unread_cursor_held).
 _KNIGHT_MENU_KINDS = frozenset({'battle_menu', 'battle_menu_pending', 'monster_menu', 'monster_menu_pending',
+                              'egg_battle_menu_pending',
                               'egg_battle_menu', 'okunote_menu', 'egg_choice_menu', 'card_select'})
 
 
@@ -1489,6 +1596,8 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
                           and max(r,g,b) <= 120 and max(r,g,b)-min(r,g,b) <= 5,
                           rect=(176,176,256,216))
         screen.grey_menu_rows = grey
+        if any(line.y == 192 and line.spans() == [(176, 'こうげき')] for line in grey):
+            screen.retreat_row_blank = _right_row_blank(frame)
         screen.hidden_battle_commands = all(
             any(line.y == y and line.spans() == [(176,label)] for line in grey)
             for y,label in _BATTLE_COMMANDS)
@@ -1511,6 +1620,12 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         screen.hidden_battle_commands &= screen.menu_cursor is not None
         screen.disabled_item_box &= screen.menu_cursor is not None
         screen.egg_rows = _egg_rows(frame)
+    if not screen.grey_menu_rows and _lone_white_attack_row(screen):
+        # A status-limited summon box (めをまわしてる/ビビッてる) keeps こうげき
+        # white and greys たいきゃく; that grey row is the only evidence that
+        # separates it from the plain white combat menu (g1613).
+        screen.grey_menu_rows = _disabled_grey_rows(frame)
+        screen.retreat_row_blank = _right_row_blank(frame)
     red_status = _red_status_message(frame, screen)
     if red_status:
         screen.red_status_message = red_status
@@ -1787,6 +1902,8 @@ def classify_text(s: Screen) -> str:
         # it to the egg battle owner, which already nudges an unread cursor up.
         return 'egg_battle_menu'
     if _confused_egg_battle_menu_rows(s, s.egg_rows):
+        return 'egg_battle_menu'
+    if _status_attack_only_egg_battle_menu_rows(s, s.egg_rows):
         return 'egg_battle_menu'
     if _status_locked_egg_battle_menu_rows(s, s.egg_rows):
         return 'egg_battle_menu'

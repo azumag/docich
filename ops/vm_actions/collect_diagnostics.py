@@ -8812,7 +8812,10 @@ def _project_corner_state(data):
             "hanjuku-chart-v1865-recall-yes-no-release",
             "hanjuku-chart-v1866-summon-plain-menu",
             "hanjuku-chart-v1867-summon-card-priority",
-            "hanjuku-chart-v1868-gold-enemy-castle",
+            "hanjuku-chart-v1869-status-attack-only",
+            "hanjuku-chart-v1870-summon-box-generic",
+            "hanjuku-chart-v1871-camp-abandon-receipt",
+            "hanjuku-chart-v1872-gold-enemy-castle",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

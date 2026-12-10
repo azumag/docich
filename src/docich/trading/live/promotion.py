@@ -3,10 +3,12 @@
 Owner decision 2026-11-27: a PAPER slot strategy replaces (or adds) the LIVE policy of
 its symbol automatically when ALL of the following hold, judged from recorded facts only:
 
-1. Rule v4 (``promotion_shadow``): the cell (slot experiment x symbol) reached
-   ``E >= THRESHOLD`` with at least ``MIN_BLOCKS`` JST day blocks built only from
-   ``paper-cost-v3`` fills (book VWAP plus taker fee).  No promotion can happen
-   until five days of v3 evidence exist; older close-priced v2 blocks never count.
+1. Rule v5 (``promotion_v5``, 2026-12-11): rule v4 (``promotion_shadow``: the cell
+   reached ``E >= THRESHOLD`` with at least ``MIN_BLOCKS`` JST day blocks built only from
+   ``paper-cost-v3`` fills) selects the cell, and then the cell must also show at least
+   30 closed v3 sells, a holdout of at least five day blocks *after* the v4 crossing whose
+   mean clears the 20 bps stress, and a deflated Sharpe ratio >= 0.95 against every slot
+   cell judged (many cells are tested, so v4 alone lets lucky cells through).
 2. It beats LIVE on the same days: over the cell's own day blocks, the mean of
    ``candidate block - LIVE block`` is positive, where the LIVE block is the mean net
    return per realized LIVE sell of that symbol on that day (0 on a day LIVE sold
@@ -39,6 +41,7 @@ from pathlib import Path
 from typing import Mapping
 
 from .. import promotion_shadow as shadow
+from .. import promotion_v5 as v5
 from ..cell_metrics import aggregate_cell_metrics
 from ..models import TradingValidationError
 from ..strategy_lab import (EVALUATION_HISTORY_FILENAME, EXPERIMENT_FILENAME,
@@ -50,7 +53,7 @@ from .paths import live_layout
 from .policy import (FreePolicy, LivePolicy, LivePolicyError, LivePolicySet, build_free_policy,
                      build_policy, policy_set_from_policies, strict_experiment)
 
-RULE_ID = "promotion-v1"
+RULE_ID = "promotion-v2"
 STOP_FILENAME = "promotion.disabled"
 STATUS_FILENAME = "promotion_status.json"
 MIN_HOLD_S = 7 * 86400
@@ -75,13 +78,19 @@ class PromotionChange:
     blocks: int
     candidate_mean: float
     live_mean: float | None     # None: LIVE does not trade this symbol yet
+    holdout_blocks: int = 0
+    holdout_mean: float | None = None
+    dsr: float | None = None
 
     def evidence(self) -> dict:
         return {"symbol": self.symbol, "experiment_id": self.experiment_id,
                 "policy_digest": self.policy.digest, "previous_digest": self.previous_digest,
                 "e_value": _num(self.e_value), "blocks": self.blocks,
                 "candidate_mean": _num(self.candidate_mean),
-                "live_mean": None if self.live_mean is None else _num(self.live_mean)}
+                "live_mean": None if self.live_mean is None else _num(self.live_mean),
+                "holdout_blocks": self.holdout_blocks,
+                "holdout_mean": None if self.holdout_mean is None else _num(self.holdout_mean),
+                "dsr": None if self.dsr is None else _num(self.dsr)}
 
 
 @dataclass(frozen=True)
@@ -96,7 +105,7 @@ class PromotionDecision:
     free: FreePolicy | None = None           # a free strategy to adopt (its PAPER mirror)
 
     def evidence(self) -> dict:
-        return {"rule": RULE_ID, "shadow_rule": shadow.RULE_VERSION,
+        return {"rule": RULE_ID, "shadow_rule": shadow.RULE_VERSION, "gate_rule": v5.RULE_VERSION,
                 "threshold": _num(shadow.THRESHOLD), "min_blocks": shadow.MIN_BLOCKS,
                 "min_hold_s": MIN_HOLD_S, "base_digest": self.base_digest,
                 "judged_at": _num(self.judged_at),
@@ -221,6 +230,20 @@ def cell_experiment(trading_dir, symbol: str, experiment_id: str) -> StrategyExp
 
 
 # ---- judge ------------------------------------------------------------------------------
+def v3_closed_sells(cell: Mapping) -> int | None:
+    """Closed sells inside the cell's v3 day blocks (``None`` when the counts are missing)."""
+    raw = cell.get("return_blocks_v3")
+    total = 0
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, Mapping):
+            continue
+        try:
+            total += int(item.get("count"))
+        except (TypeError, ValueError):
+            return None
+    return total
+
+
 def _reject(rejected: list, symbol: str, experiment_id: str, reason: str) -> None:
     rejected.append({"symbol": symbol, "experiment_id": experiment_id, "reason": reason})
 
@@ -252,17 +275,22 @@ def judge(state_dir, ledger, active: LivePolicySet, *, now: float, safety_blocke
 
     rejected: list[dict] = []
     best: dict[str, PromotionChange] = {}
-    for cell in shadow._slot_cells(cells):
+    slot_cells = shadow._slot_cells(cells)
+    trials = v5.Trials.of(shadow._blocks(cell) for cell in slot_cells)
+    for cell in slot_cells:
         symbol = str(cell["symbol"])
         experiment_id = str(cell["experiment_id"])
         blocks = shadow._blocks(cell)
         if not blocks:
             continue
-        outcome = shadow.e_process(blocks)
-        if outcome["promoted_day"] is None:
+        verdict = v5.judge(blocks, trials=trials, closed_sells=v3_closed_sells(cell))
+        if verdict.reason == "rule_v4_not_met":
             continue
         if not symbol.endswith("/JPY"):
             _reject(rejected, symbol, experiment_id, "not_jpy")
+            continue
+        if not verdict.ok:
+            _reject(rejected, symbol, experiment_id, str(verdict.reason))
             continue
         current = active.policies.get(symbol)
         live_mean = None
@@ -291,9 +319,10 @@ def judge(state_dir, ledger, active: LivePolicySet, *, now: float, safety_blocke
         change = PromotionChange(
             symbol=symbol, experiment_id=experiment_id, policy=policy,
             previous_digest=None if current is None else current.digest,
-            e_value=float(outcome["e_value"]), blocks=int(outcome["blocks"]),
+            e_value=verdict.e_value, blocks=verdict.blocks,
             candidate_mean=sum(value for _, value in blocks) / len(blocks),
-            live_mean=live_mean)
+            live_mean=live_mean, holdout_blocks=verdict.holdout_blocks,
+            holdout_mean=verdict.holdout_mean, dsr=verdict.dsr)
         held = best.get(symbol)
         if held is None or change.e_value > held.e_value:
             best[symbol] = change
@@ -306,7 +335,7 @@ def judge(state_dir, ledger, active: LivePolicySet, *, now: float, safety_blocke
 def free_adoption(state_dir, active: LivePolicySet, *, now: float, rejected: list) -> FreePolicy | None:
     """The free strategy to adopt: the PAPER mirror's artifact, when it is new to LIVE.
 
-    The PAPER side promotes (rule ``free-v1``, beat the current mirror, 7-day hold) and
+    The PAPER side promotes (rule ``free-v2``, beat the current mirror, 7-day hold) and
     publishes the mirror's weights; LIVE follows the artifact in the fresh weights file.
     """
     from .free_mirror import read_weights

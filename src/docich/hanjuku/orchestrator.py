@@ -2396,8 +2396,12 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                     and kind in {'unknown', 'text', 'battle_menu_pending', 'monster_menu_pending', 'egg_battle_menu_pending'})
     if kind != 'egg_choice_menu' and not slot_drawing:
         mem.pop('egg_choice', None)
+    if kind not in ('egg_battle_menu', 'egg_battle_menu_pending'):
+        # The pending kind is the same box mid-draw or accepted as static.
+        battle_menus_flow.reset_egg_attack_turn_counters(mem)
     if kind != 'egg_battle_menu':
         mem.pop('egg_menu_stage',None)
+        mem.pop('egg_status_attack_ups',None)
         mem.pop('egg_battle_row_dead',None)
         mem.pop('enemy_general_menu', None)
         mem.pop('enemy_general_menu_pending', None)

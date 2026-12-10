@@ -361,6 +361,7 @@ KEY_OWNERSHIP = {
     'battle_menu_pending_ticks': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 戦闘メニューpending手順の待機tick
     'egg_battle_menu_pending_ticks': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 卵戦コマンドpending手順の待機tick
     'egg_battle_menu_pending_accepted': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 静止した卵戦コマンド不完全表示を通常経路へ委ねたスコープ
+    'egg_status_attack_ups': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # docich#6652: 赤字状態異常の召喚戦箱で灰色たいきゃく上のカーソルを戻す有界up回数 (egg_battle_menu 以外で pop)
     'bijin_gift_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 美女贈物プロンプト手順のホールド
     'gift_selection_pending': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 通常贈物の未読カーソル選択所有権
     'bijin_gift_waits': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上の待機カウンタ
