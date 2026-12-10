@@ -20,6 +20,7 @@ import json
 import time
 from pathlib import Path
 
+from .comment_queue import comment_queue_dir
 from .communist_law_simulator import (
     LAWS,
     METRIC_LABELS,
@@ -35,8 +36,9 @@ from .trading.soren_output import enqueue_audio_text, resolve_soren_root
 TITLE = "共産主義法律シミュレーター"
 CONTEXT = "lawsim:session"
 MAX_SPEECH = 280
-#: Soren rejects a fence lifetime above 120 seconds (same bound as trpg).
-FENCE_LIFETIME_S = 120
+#: The audio worker consumes ``comment_*_<context>.txt`` and renames it to
+#: ``.playing`` while it plays; both suffixes count as in-flight.
+VOICE_MARKER_SUFFIXES = (".txt", ".playing")
 
 
 def _delta_bits(deltas):
@@ -110,6 +112,29 @@ def frame_narration_text(data, frame_index, *, limit=MAX_SPEECH):
     return narration_text(data, limit=limit, frame_index=frame_index)
 
 
+def voice_queue_dir(g) -> Path:
+    """Directory of the shared comment queue this corner speaks through."""
+    return comment_queue_dir(resolve_soren_root(g))
+
+
+def voice_items_in_flight(g) -> int:
+    """Count this corner's speech items still queued or being played.
+
+    Same contract as ``mystery_narration.voice_items_in_flight``: only the
+    lawsim context is counted, so viewer comments and other corners never
+    extend the frame-advance wait. Zero means playback finished, the worker
+    removed the marker, or the sink dropped a duplicate before writing a file.
+    """
+    queue = voice_queue_dir(g)
+    count = 0
+    for suffix in VOICE_MARKER_SUFFIXES:
+        try:
+            count += sum(1 for _ in queue.glob(f"*_{CONTEXT}{suffix}"))
+        except OSError:
+            continue
+    return count
+
+
 def speech(g, text, *, context=CONTEXT, speaker=None, audio_enabled=True,
            request_id=None, runtime_fence=None):
     if not audio_enabled or not text:
@@ -136,6 +161,7 @@ def announce(g, payload, *, request_id=None, audio_enabled=False, overlay=None,
             frame_index=None, runtime_fence=None, **kwargs):
     result = {"overlay": "skipped", "speech": "skipped", "frame_index": frame_index}
     text = narration_text(payload, frame_index=frame_index)
+    result["speech_text"] = text
     if overlay is not None:
         try:
             event = {
@@ -161,7 +187,7 @@ def announce(g, payload, *, request_id=None, audio_enabled=False, overlay=None,
 def announcement(g, *, request_id=None, audio_enabled=False, frame_index=None, **kwargs):
     try:
         from .lawsim_corner import (
-            STATE_FILENAME, RUNTIME_IDENTITY_KEY, RUNTIME_IDENTITY_KEYS)
+            STATE_FILENAME, RUNTIME_IDENTITY_KEY)
         from .naming import runtime_directory
         state = json.loads(
             (Path(g.state_dir) / STATE_FILENAME).read_text(encoding="utf-8")
@@ -174,11 +200,6 @@ def announcement(g, *, request_id=None, audio_enabled=False, frame_index=None, *
         request_id = request_id or state.get("rotation_request_id")
         if not isinstance(request_id, str):
             request_id = None
-        fence = None
-        if isinstance(identity, dict):
-            fence = {key: identity.get(key) for key in RUNTIME_IDENTITY_KEYS}
-            fence["expires_at"] = time.time() + FENCE_LIFETIME_S
-        kwargs.setdefault("runtime_fence", fence)
         kwargs.setdefault("overlay", append_event)
         for name in ("lawsim_session.json", "session.json"):
             path = runtime_directory(Path(g.state_dir), runtime_id) / name

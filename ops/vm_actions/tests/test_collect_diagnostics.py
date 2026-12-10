@@ -1833,6 +1833,7 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1855-ch10-boss-two-sources",
             "hanjuku-chart-v1857-egg-resummon-block",
             "hanjuku-chart-v1858-hero-only-retreat",
+            "hanjuku-chart-v1859-nebaneba-grey-egg-menu",
 
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
