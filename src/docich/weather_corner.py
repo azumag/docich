@@ -39,6 +39,10 @@ from .weather_view import read_view
 WEATHER_VIEW_NAME = "weather-view"
 STATE_FILENAME = "weather_corner.json"
 FORECAST_START_MARGIN_S = 30
+# Keep the already-started national forecast visible briefly when shared audio
+# fails. This is a fallback only: manual stop, operator moves and forecast
+# expiry are still checked before this wait on every loop.
+FALLBACK_SILENT_DURATION_S = 60.0
 # Same bounded ceiling the retro restore recovery uses (#2199): the common
 # scheduler owns the attempt budget and backoff, this caps one replay.
 RESTORE_RECOVERY_TIMEOUT_S = 420.0
@@ -602,6 +606,17 @@ class WeatherCornerManager:
                 if delivery is not None and delivery["status"] == "completed":
                     return self._restore(state, end_reason="audio-completed")
                 if delivery is not None and delivery["status"] in {"failed", "stopped"}:
+                    started_at = state.get("started_at")
+                    fallback_until = self.clock()
+                    if type(started_at) in (int, float):
+                        fallback_until = min(
+                            state["ends_at"],
+                            started_at + FALLBACK_SILENT_DURATION_S,
+                        )
+                    now = self.clock()
+                    if now < fallback_until:
+                        self.sleep(min(self.poll_s, remaining, fallback_until - now))
+                        continue
                     return self._restore(state, end_reason="audio-unavailable")
             self.sleep(min(self.poll_s, remaining))
 

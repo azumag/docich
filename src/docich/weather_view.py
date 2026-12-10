@@ -109,6 +109,12 @@ function toggleTour(){if(!view)return;if(performance.now()>=until){hide();return
 function cueSelection(itemIndex){return itemIndex>=1&&itemIndex<=11?itemIndex-1:null;}
 function applyBroadcastCue(data){
  if(!BROADCAST||!view||!data||data.ok!==true||!Number.isInteger(data.item_index)||data.item_index<0||data.item_index>12)return;
+ if(data.status==='failed'||data.status==='stopped'){
+  if(selected!==null){selected=null;focusScale=2.3;render();}
+  setStatus('音声を再生できないため無音で表示中');
+  document.getElementById('tour-state').textContent='無音フォールバック表示中';
+  return;
+ }
  const target=cueSelection(data.item_index);
  if(selected!==target){selected=target;focusScale=2.3;render();}
  const label=target===null?(data.item_index===0?'全国予報を読み上げ中':'まとめを読み上げ中'):`${PLACES[target][1]}を読み上げ中`;

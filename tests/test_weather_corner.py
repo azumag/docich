@@ -468,6 +468,12 @@ def test_weather_corner_restores_after_terminal_audio_failure_without_deadlock(
     state = manager._new_state({"request_id": request_id, "selected_at": now[0]})
     manager._save(state)
     assert manager._dispatch_start(state) is None
+    # GameSwitch receipts use the wall clock; align the owner projection with
+    # the test clock so this test exercises the fallback instead of ending by duration.
+    state.update(started_at=now[0], ends_at=now[0] + 4 * 60,
+                 forecast_expires_at=now[0] + 300)
+    manager._save(state)
+    started = now[0]
 
     delivery = manager._prepare_audio_delivery(state)
     queued = port.enqueue_weather_audio(delivery["requests"][0])
@@ -478,7 +484,100 @@ def test_weather_corner_restores_after_terminal_audio_failure_without_deadlock(
     final = manager._read_state()
     assert final["audio_delivery"]["status"] == "stopped"
     assert final["end_reason"] == "audio-unavailable"
+    assert weather_corner.FALLBACK_SILENT_DURATION_S - 0.5 <= now[0] - started
+    assert now[0] - started <= weather_corner.FALLBACK_SILENT_DURATION_S + 0.5
     assert len(port.enqueued) == 1
+
+
+def _active_weather_audio_state(tmp_path, monkeypatch, *, duration=4):
+    import datetime as dt
+    import docich.weather_corner as weather_corner
+
+    fixed = dt.datetime(2026, 10, 2, 12, tzinfo=dt.timezone.utc).timestamp()
+    g, now, _factory, _store, switch = _setup(
+        tmp_path, duration=duration, clock=fixed, boundary_generation=None,
+    )
+    forecast = _weather_audio_view(now[0])
+    monkeypatch.setattr(weather_corner, "read_view", lambda _path, clock=None: forecast)
+    port = FakeWeatherAudioPort(lambda: now[0])
+    manager = WeatherCornerManager(
+        g, duration_minutes=duration, coordinator=switch, audio_enabled=True,
+        audio_port=port, clock=lambda: now[0],
+        sleep=lambda seconds: now.__setitem__(0, now[0] + seconds), poll_s=0.25,
+    )
+    request_id = str(uuid.uuid4())
+    state = manager._new_state({"request_id": request_id, "selected_at": now[0]})
+    manager._save(state)
+    assert manager._dispatch_start(state) is None
+    state.update(started_at=now[0], ends_at=now[0] + duration * 60,
+                 forecast_expires_at=now[0] + 300)
+    manager._save(state)
+    return weather_corner, manager, state, port, now
+
+
+def test_weather_corner_failed_audio_delivery_uses_the_silent_fallback_window(
+    tmp_path, monkeypatch,
+):
+    weather_corner, manager, state, port, now = _active_weather_audio_state(
+        tmp_path, monkeypatch,
+    )
+    delivery = manager._prepare_audio_delivery(state)
+    state["audio_delivery"] = {
+        "status": "failed", "execution_id": delivery["execution_id"],
+        "requests": [], "next_index": 0, "reason": "request-invalid",
+    }
+    manager._save(state)
+    started = now[0]
+
+    assert manager._wait_and_restore(state) == "completed"
+
+    final = manager._read_state()
+    assert final["audio_delivery"]["status"] == "failed"
+    assert final["audio_delivery"]["reason"] == "request-invalid"
+    assert final["end_reason"] == "audio-unavailable"
+    assert weather_corner.FALLBACK_SILENT_DURATION_S - 0.5 <= now[0] - started
+    assert now[0] - started <= weather_corner.FALLBACK_SILENT_DURATION_S + 0.5
+    assert port.enqueued == []
+
+
+def test_weather_silent_fallback_manual_stop_takes_priority(tmp_path, monkeypatch):
+    weather_corner, manager, state, _port, now = _active_weather_audio_state(
+        tmp_path, monkeypatch,
+    )
+    delivery = manager._prepare_audio_delivery(state)
+    port_request = delivery["requests"][0]
+    assert manager.audio_port.enqueue_weather_audio(port_request)["status"] == "queued"
+    manager.audio_port.finish(port_request["item_key"], "rejected")
+    assert manager.stop() == "queued"
+    started = now[0]
+
+    assert manager._wait_and_restore(state) == "completed"
+
+    final = manager._read_state()
+    assert final["end_reason"] == "manual"
+    assert now[0] - started < weather_corner.FALLBACK_SILENT_DURATION_S
+
+
+def test_weather_silent_fallback_forecast_expiry_takes_priority(tmp_path, monkeypatch):
+    weather_corner, manager, state, _port, now = _active_weather_audio_state(
+        tmp_path, monkeypatch,
+    )
+    delivery = manager._prepare_audio_delivery(state)
+    port_request = delivery["requests"][0]
+    assert manager.audio_port.enqueue_weather_audio(port_request)["status"] == "queued"
+    manager.audio_port.finish(port_request["item_key"], "rejected")
+
+    def expired_view(_path, clock=None):
+        raise weather_corner.WeatherError("synthetic expiry")
+
+    monkeypatch.setattr(weather_corner, "read_view", expired_view)
+    started = now[0]
+
+    assert manager._wait_and_restore(state) == "completed"
+
+    final = manager._read_state()
+    assert final["end_reason"] == "forecast-expired"
+    assert now[0] == started
 
 
 @pytest.mark.parametrize(
