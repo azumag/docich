@@ -83,10 +83,11 @@ def test_review_move_rows_cannot_shrink_and_comment_clamps_whole_lines():
 
     # Five 14px/1.45 lines plus vertical padding fit inside the bounded box;
     # longer commentary clamps at a line boundary instead of cutting a line horizontally.
-    assert ".cmt{min-height:76px;max-height:120px" in html
+    assert ".cmt{min-height:76px;max-height:118px" in html
     assert "padding:8px 12px" in html
-    assert "font-size:14px;line-height:1.45" in html
+    assert ".cmt-text{max-height:100px;overflow:hidden;font-size:14px;line-height:20px" in html
     assert "-webkit-line-clamp:5" in html
+    assert '<div class="cmt"><div class="cmt-text">' in html
 
 
 def test_review_move_window_source_is_bounded_to_nine_rows():
