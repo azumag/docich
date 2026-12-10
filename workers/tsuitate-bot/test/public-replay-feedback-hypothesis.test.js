@@ -35,7 +35,7 @@ const state = {
 };
 
 test("v21 uses a path-safe response foul to narrow checker hypotheses", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v23");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v24");
   const first = chooseMove(state, { profile, seed: "fixture:36" });
   assert.equal(first.usi, "3a4b");
   const second = chooseMove(state, {

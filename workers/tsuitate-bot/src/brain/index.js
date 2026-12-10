@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v23";
+export const BRAIN_VERSION = "tsuitate-brain-v24";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -44,6 +44,7 @@ const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
 // re-order hypotheses within the same turn; they never eliminate one.
 const KING_FOUL_HYPOTHESIS_SUPPORT = 3;
 const KING_FOUL_HYPOTHESIS_OPPOSE = 0.5;
+const KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT = 10;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
 const SQUARE = /^[1-9][a-i]$/;
 const USI_MOVE = /^(?:[1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i])$/;
@@ -703,8 +704,12 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     const kingEvidenceAge = new Map(observation.knownEnemies.map((item) => [item.square, item.age]));
     scored.filter((candidate) => candidate.role === "K")
       .map((candidate) => ({ candidate, exposure: escapeExposure(observation, checkedKing.square, candidate.usi.slice(2, 4)),
+        hypothesisRisk: hypCoverage(candidate, checkContext, activeCheckHypotheses).uncovered ?? 1,
         evidenceCapture: (kingEvidenceAge.get(candidate.usi.slice(2, 4)) ?? Infinity) <= KING_EVIDENCE_AGE_LIMIT ? 1 : 0 }))
-      .sort((a, b) => b.evidenceCapture - a.evidenceCapture || a.exposure - b.exposure || b.candidate.score - a.candidate.score)
+      .sort((a, b) => b.evidenceCapture - a.evidenceCapture
+        || ((a.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * a.hypothesisRisk)
+          - (b.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * b.hypothesisRisk))
+        || b.candidate.score - a.candidate.score)
       .forEach((entry, index) => { entry.candidate.priority = -index; });
   }
   // When the visible escapes are exhausted we are guessing at the hidden

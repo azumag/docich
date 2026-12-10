@@ -39,7 +39,7 @@ const state = {
 };
 
 test("v23 uses a failed king probe as soft checker-hypothesis evidence", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v23");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v24");
   const first = chooseMove(state, { profile, seed: "fixture:59" });
   assert.equal(first.usi, "4i3i");
   const second = chooseMove({ ...state, attemptBudget: 9 }, {
