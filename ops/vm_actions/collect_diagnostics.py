@@ -6172,6 +6172,16 @@ WEATHER_OPERATIONS = frozenset({"start", "switch", "stop"})
 WEATHER_AUDIO_DELIVERY_STATUSES = frozenset({
     "running", "stopping", "completed", "stopped", "failed",
 })
+WEATHER_AUDIO_STOP_REASONS = frozenset({
+    "request-invalid", "audio-disabled", "forecast-expired", "runtime-transition",
+    "operator-moved", "corner-ended", "resume-stop",
+})
+WEATHER_AUDIO_REJECTED_REASONS = frozenset({
+    "expired", "runtime_mismatch", "queue_rejected", "player_rejected",
+})
+WEATHER_AUDIO_INTERRUPTED_REASONS = frozenset({
+    "runtime_fence_lost", "worker_interrupted", "playback_interrupted",
+})
 _WEATHER_UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
@@ -6194,6 +6204,20 @@ def _weather_selection_kind(request_id):
 
 def _weather_game(value):
     return value if isinstance(value, str) and _WEATHER_GAME_RE.fullmatch(value) else None
+
+
+def _weather_audio_delivery_reason(value):
+    """Project one fixed audio stop/rejection vocabulary, never free text."""
+    if not isinstance(value, str):
+        return "unknown"
+    if value in WEATHER_AUDIO_STOP_REASONS:
+        return value
+    prefix, separator, reason = value.partition(":")
+    if separator and prefix == "rejected" and reason in WEATHER_AUDIO_REJECTED_REASONS:
+        return value
+    if separator and prefix == "interrupted" and reason in WEATHER_AUDIO_INTERRUPTED_REASONS:
+        return value
+    return "unknown"
 
 
 def _weather_identity(value):
@@ -6338,6 +6362,7 @@ def _weather_corner_projection(state_dir, rotation, rotation_readable):
         "restored_runtime_matches_current": None,
         "audio_delivery_present": False,
         "audio_delivery_status": "unknown",
+        "audio_delivery_reason": "unknown",
         "audio_next_index": None,
     }
     if not readable:
@@ -6381,6 +6406,11 @@ def _weather_corner_projection(state_dir, rotation, rotation_readable):
         _rotation_enum(delivery.get("status"), WEATHER_AUDIO_DELIVERY_STATUSES)
         if audio_delivery_present else "unknown"
     )
+    audio_delivery_reason = "unknown"
+    if audio_delivery_present:
+        audio_delivery_reason = _weather_audio_delivery_reason(delivery.get("reason"))
+        if audio_delivery_reason == "unknown":
+            audio_delivery_reason = _weather_audio_delivery_reason(delivery.get("stop_reason"))
     audio_next_index = delivery.get("next_index") if audio_delivery_present else None
     if type(audio_next_index) is not int or not 0 <= audio_next_index <= 13:
         audio_next_index = None
@@ -6419,6 +6449,7 @@ def _weather_corner_projection(state_dir, rotation, rotation_readable):
         ),
         audio_delivery_present=audio_delivery_present,
         audio_delivery_status=audio_delivery_status,
+        audio_delivery_reason=audio_delivery_reason,
         audio_next_index=audio_next_index,
         start_request_matches_rotation=(
             start_id == owner_id if start_id is not None and owner_id is not None else None

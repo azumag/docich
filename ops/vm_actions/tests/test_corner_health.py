@@ -173,6 +173,109 @@ class AssessTests(unittest.TestCase):
             len(health.assess(base_document(states={"weather_corner": old}))["abnormal"]), 1
         )
 
+    def test_weather_completed_abnormal_end_reason_is_reported_with_audio_fields(self):
+        assessment = health.assess(base_document(states={
+            "weather_corner": {
+                "readable": True,
+                "status": "completed",
+                "completed_at": NOW - 900,
+                "end_reason": "audio-unavailable",
+                "audio_delivery_status": "failed",
+                "audio_delivery_reason": "request-invalid",
+                "audio_next_index": 0,
+            },
+        }))
+        self.assertEqual(len(assessment["abnormal"]), 1)
+        row = assessment["abnormal"][0]
+        self.assertEqual(row["corner"], "weather_corner")
+        self.assertEqual(row["state_status"], "completed")
+        self.assertEqual(row["end_reason"], "audio-unavailable")
+        self.assertEqual(row["audio_delivery_status"], "failed")
+        self.assertEqual(row["audio_delivery_reason"], "request-invalid")
+        self.assertEqual(row["audio_next_index"], 0)
+        body = health.render_abnormal_body(assessment, repo="azumag/docich")
+        self.assertIn("end_reason: `audio-unavailable`", body)
+        self.assertIn("audio_delivery_status: `failed`", body)
+        self.assertIn("audio_delivery_reason: `request-invalid`", body)
+        self.assertIn("audio_next_index: 0", body)
+
+    def test_weather_interrupted_before_start_end_reasons_are_reported(self):
+        for end_reason in sorted(health.WEATHER_ABNORMAL_INTERRUPTED_END_REASONS):
+            with self.subTest(end_reason=end_reason):
+                assessment = health.assess(base_document(states={
+                    "weather_corner": {
+                        "readable": True,
+                        "status": "interrupted",
+                        "completed_at": NOW - 900,
+                        "end_reason": end_reason,
+                        "audio_delivery_status": "stopped",
+                        "audio_delivery_reason": "interrupted:playback_interrupted",
+                        "audio_next_index": 3,
+                    },
+                }))
+                self.assertEqual(len(assessment["abnormal"]), 1)
+                row = assessment["abnormal"][0]
+                self.assertEqual(row["state_status"], "interrupted")
+                self.assertEqual(row["end_reason"], end_reason)
+                self.assertEqual(row["audio_delivery_reason"], "interrupted:playback_interrupted")
+
+    def test_weather_abnormal_end_reason_respects_grace_and_recent_window(self):
+        state = {
+            "readable": True,
+            "status": "completed",
+            "end_reason": "forecast-expired",
+        }
+        state["completed_at"] = NOW - 60
+        fresh = health.assess(base_document(states={"weather_corner": dict(state)}))
+        self.assertEqual(fresh["abnormal"], [])
+
+        state["completed_at"] = NOW - health.RECENT_RELEASED_FAILURE_SECONDS - 60
+        old = health.assess(base_document(states={"weather_corner": dict(state)}))
+        self.assertEqual(old["abnormal"], [])
+
+        state["completed_at"] = NOW - health.RECENT_RELEASED_FAILURE_SECONDS
+        boundary = health.assess(base_document(states={"weather_corner": dict(state)}))
+        self.assertEqual(len(boundary["abnormal"]), 1)
+
+    def test_weather_normal_end_reasons_are_not_reported(self):
+        for status, end_reason in (
+            ("completed", "audio-completed"),
+            ("completed", "duration"),
+            ("completed", "manual"),
+            ("interrupted", "operator-stopped-before-start"),
+        ):
+            with self.subTest(status=status, end_reason=end_reason):
+                assessment = health.assess(base_document(states={
+                    "weather_corner": {
+                        "readable": True,
+                        "status": status,
+                        "completed_at": NOW - 900,
+                        "end_reason": end_reason,
+                    },
+                }))
+                self.assertEqual(assessment["abnormal"], [])
+
+    def test_weather_alert_sanitizes_unknown_audio_fields(self):
+        assessment = health.assess(base_document(states={
+            "weather_corner": {
+                "readable": True,
+                "status": "completed",
+                "completed_at": NOW - 900,
+                "end_reason": "audio-unavailable",
+                "audio_delivery_status": "DO-NOT-PUBLISH-STATUS",
+                "audio_delivery_reason": "rejected:DO-NOT-PUBLISH-REASON",
+                "audio_next_index": 99,
+            },
+        }))
+        row = assessment["abnormal"][0]
+        self.assertEqual(row["audio_delivery_status"], "unknown")
+        self.assertEqual(row["audio_delivery_reason"], "unknown")
+        self.assertIsNone(row["audio_next_index"])
+        rendered = json.dumps(assessment) + health.render_abnormal_body(
+            assessment, repo="azumag/docich"
+        )
+        self.assertNotIn("DO-NOT-PUBLISH", rendered)
+
     def test_recent_released_failure_is_reported_then_ages_out(self):
         recent = health.assess(base_document(rotation={"failed_corners": [{
             "corner": "mystery",
