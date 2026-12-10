@@ -273,19 +273,19 @@ def move_check_flags(moves) -> dict:
 
 
 FOUL_LABELS = {
-    "invalid_usi": "指し手形式の反則",
+    "invalid_usi": "不正な指し手形式",
     "no_hand_piece": "持っていない駒打ち",
     "occupied_drop": "駒のあるマスへの駒打ち",
     "dead_end_drop": "行き所のない駒打ち",
     "nifu": "二歩",
-    "into_check": "王手に関する反則",
+    "into_check": "王手放置・自殺手",
     "no_own_piece": "自分の駒のない移動元",
     "own_piece": "自分の駒のある移動先",
     "king_capture": "玉を取る手",
     "blocked": "移動経路の遮断",
     "geometry": "駒が動けない方向",
     "promotion": "成りのルール違反",
-    "unknown": "反則",
+    "unknown": "ルール違反",
 }
 
 
@@ -473,8 +473,12 @@ def explain_foul(before, side, usi, *, bot_color, move_number, hands=None) -> di
     notation = _foul_notation(before, side, usi)
     from_sq, to_sq = _move_squares(usi)
     prefix = f"{move_number}手目の前、" if type(move_number) is int and move_number > 0 else ""
-    commentary = (f"{prefix}{actor}が{notation}としました。{detail}ため、"
-                  f"{reason_label}は反則です。{meaning}。")
+    if detail:
+        commentary = f"{prefix}{actor}が{notation}としました。{detail}ため、反則です。"
+    else:
+        commentary = f"{prefix}{actor}が{notation}としました。反則です。"
+    if meaning:
+        commentary += f"{meaning}。"
     note = f"{actor} {notation} — {reason_label}（{detail}）"
     return {
         "moveNumber": move_number if type(move_number) is int else 0,
@@ -495,7 +499,7 @@ def explain_foul(before, side, usi, *, bot_color, move_number, hands=None) -> di
 
 _ENDING_LABELS = {
     "checkmate": "詰み",
-    "foul_limit": "反則負け",
+    "foul_limit": "反則回数上限負け",
     "resign": "投了",
     "timeout": "時間切れ",
     "disconnect": "切断",

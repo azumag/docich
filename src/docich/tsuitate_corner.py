@@ -630,7 +630,7 @@ class TsuitateCornerManager:
             return None
         reason = terminal.get("reason") if isinstance(terminal.get("reason"), str) else "unknown"
         labels = {
-            "checkmate": "詰み", "foul_limit": "反則負け", "resign": "投了",
+            "checkmate": "詰み", "foul_limit": "反則回数上限負け", "resign": "投了",
             "timeout": "時間切れ", "disconnect": "通信断", "stalemate": "ステイルメイト",
             "repetition": "千日手", "draw": "引き分け", "aborted": "中止",
         }

@@ -72,7 +72,7 @@ def test_intro_explains_the_corner_and_the_game(env):
 def test_facts_text_carries_only_reviewed_facts():
     facts = tn.facts_text(SUMMARY, TERMINAL)
 
-    assert "終局理由: 反則負け" in facts
+    assert "終局理由: 反則回数上限負け" in facts
     assert "総手数: 50手" in facts
     assert "同志AIの手番: 先手" in facts
     assert "同志AIの反則: 10回 / 相手の反則: 0回" in facts
@@ -87,7 +87,7 @@ def test_facts_text_carries_only_reviewed_facts():
 def test_facts_text_survives_a_missing_replay():
     facts = tn.facts_text(None, TERMINAL)
 
-    assert "終局理由: 反則負け" in facts and "総手数: 50手" in facts
+    assert "終局理由: 反則回数上限負け" in facts and "総手数: 50手" in facts
     assert "対戦相手" not in facts
 
 
@@ -95,7 +95,7 @@ def test_prompt_uses_the_facts_and_forbids_invention():
     prompt = tn.build_prompt(SUMMARY, TERMINAL)
 
     assert "衝立将棋" in prompt
-    assert "終局理由: 反則負け" in prompt
+    assert "終局理由: 反則回数上限負け" in prompt
     assert "推測して書かない" in prompt
     assert "駒の種類・捕獲・盤面" in prompt
     assert "5g5h" not in prompt
@@ -154,7 +154,7 @@ def test_fallback_text_is_bounded_and_names_the_reason():
     text = tn.fallback_text(SUMMARY, TERMINAL)
 
     assert text.startswith("感想戦です。")
-    assert "50手" in text and "反則負け" in text
+    assert "50手" in text and "反則回数上限負け" in text
     assert "kakuren_bot" in text
     assert len(text) <= tn.MAX_SPEECH
 
@@ -299,7 +299,7 @@ def test_intro_chat_failure_does_not_block_overlay_or_speech(env):
 def test_overlay_body_is_bounded_and_prefixed_with_the_result():
     body = tn.overlay_body("あ" * tn.MAX_SPEECH, TERMINAL)
 
-    assert body.startswith("同志AIの負け / 反則負け / 50手")
+    assert body.startswith("同志AIの負け / 反則回数上限負け / 50手")
     assert len(body) <= OVERLAY_BODY_LIMIT
 
 

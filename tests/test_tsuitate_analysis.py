@@ -291,3 +291,38 @@ def test_ending_commentary_names_checkmate_and_other_endings():
     resign = analysis.ending_commentary(moves, {"reason": "resign", "outcome": "win"},
                                         bot_color="gote")
     assert "相手の投了" in resign
+
+
+def test_explain_foul_never_uses_a_tautological_reason_label(monkeypatch):
+    position, _turn, hands = sb.parse_sfen(sb.STANDARD_START)
+    assert all("反則" not in label for label in analysis.FOUL_LABELS.values())
+    assert analysis.FOUL_LABELS["invalid_usi"] == "不正な指し手形式"
+    assert analysis.FOUL_LABELS["into_check"] == "王手放置・自殺手"
+    assert analysis.FOUL_LABELS["unknown"] == "ルール違反"
+
+    for reason, label in analysis.FOUL_LABELS.items():
+        monkeypatch.setattr(
+            analysis, "_classify_foul",
+            lambda *_args, reason=reason: (reason, "盤面の事実が確認できた", "確認する意味がある"),
+        )
+        card = analysis.explain_foul(position, "sente", "P*5c", bot_color="sente",
+                                     move_number=3, hands=hands)
+        assert "反則は反則" not in card["commentary"]
+        assert f"{label}は反則です" not in card["commentary"]
+        assert "盤面の事実が確認できたため、反則です。" in card["commentary"]
+
+
+def test_explain_foul_without_detail_uses_a_plain_foul_sentence(monkeypatch):
+    position, _turn, hands = sb.parse_sfen(sb.STANDARD_START)
+    monkeypatch.setattr(analysis, "_classify_foul", lambda *_args: ("unknown", "", ""))
+
+    card = analysis.explain_foul(position, "sente", "P*5c", bot_color="sente",
+                                 move_number=3, hands=hands)
+
+    assert card["commentary"] == "3手目の前、同志AIが▲5三歩打としました。反則です。"
+    assert "反則は反則" not in card["commentary"]
+    assert "。。" not in card["commentary"]
+
+
+def test_foul_limit_ending_label_is_the_explicit_count_limit_loss():
+    assert analysis._ENDING_LABELS["foul_limit"] == "反則回数上限負け"
