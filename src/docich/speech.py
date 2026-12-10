@@ -38,6 +38,7 @@ class SpeechError(RuntimeError):
 
 DEFAULT_LOCAL_URL = "http://127.0.0.1:50021"
 DEFAULT_SPEAKER = 3  # ずんだもん ノーマル
+DEFAULT_TEMPO = 1.15
 DEFAULT_MAX_CHARS = 200
 DEFAULT_TIMEOUT = 30
 DEFAULT_HEALTH_TIMEOUT = 0.7
@@ -61,7 +62,7 @@ class SpeechConfig:
     timeout: float = DEFAULT_TIMEOUT
     health_timeout: float = DEFAULT_HEALTH_TIMEOUT
     pitch: float = 0.0
-    tempo: float = 1.0
+    tempo: float = DEFAULT_TEMPO
     intonation: float = 1.0
     ny_pause_fix: bool = True
     ny_pause_len: float = DEFAULT_NY_PAUSE_LEN
@@ -170,7 +171,7 @@ class SpeechConfig:
             timeout=_float("VOICEVOX_TIMEOUT", DEFAULT_TIMEOUT),
             health_timeout=_float("VOICEVOX_HEALTH_TIMEOUT", DEFAULT_HEALTH_TIMEOUT),
             pitch=_float("VOICEVOX_PITCH", 0.0),
-            tempo=_float("VOICEVOX_TEMPO", 1.0),
+            tempo=_float("VOICEVOX_TEMPO", DEFAULT_TEMPO),
             intonation=_float("VOICEVOX_INTONATION", 1.0),
             ny_pause_fix=env.get("VOICEVOX_NY_PAUSE_FIX", "1") != "0",
             ny_pause_len=_float("VOICEVOX_NY_PAUSE_LEN", DEFAULT_NY_PAUSE_LEN),
