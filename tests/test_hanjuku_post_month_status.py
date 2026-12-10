@@ -1261,6 +1261,25 @@ def test_recall_task_seeds_the_tent_body_cell_for_the_flag_retry(monkeypatch):
     assert _flow(mem)['recall']['camp_body'] == [160, 110]
 
 
+def test_wait_recall_releases_a_scene_covered_yes_no():
+    """docich#6643: 帰還待ちが月イチ確認画面を無入力で占有しない。
+
+    ch11 23-4 のボスフェーズでは、送信済み帰還を月初場面が覆った後の
+    yes_no を WAIT_RECALL が [] で握り続け、no_input_fallback まで約2.5分
+    止まった。recall 側は場面を「normal owner」へ返すため None を返す。
+    月次側もその None を透過し、prompts.yes_no_step へ渡す。
+    """
+    mem = memory(month='2-12')
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='wait_recall',
+                 job={'kind': 'recall', 'name': 'シェーブル'})
+    _flow(mem)['recall'] = {'stage': 'await_dispatch', 'scene_covered': True,
+                            'general': 'シェーブル', 'steps': 0}
+    prompt = Screen([], None, 'うむッ! いかんッ!', kind='yes_no')
+    assert post.step(prompt, mem, object()) is None
+
+
 def test_boss_adjacent_camp_exemption_expires_into_a_recall():
     # docich#3659: ボス城至近の野営除外に期限を設ける。除外が
     # BOSS_CAMP_EXEMPT_MONTHS か月連続した野営は、翌月の月次処理で
