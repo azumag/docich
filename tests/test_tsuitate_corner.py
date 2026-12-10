@@ -1004,7 +1004,7 @@ def test_review_is_announced_once_from_the_verified_public_replay(tmp_path):
     assert generated == [(True, 76410)]
     assert len(published) == 1 and published[0][0] == REQ
     assert published[0][1].startswith("AIは反則を重ねて")
-    assert published[0][2].startswith("同志AIの負け / 反則負け / 50手")
+    assert published[0][2].startswith("同志AIの負け / 反則回数上限負け / 50手")
     saved = json.loads(manager.path.read_text())
     assert saved["review"] == {"source": "replay", "kind": "ai", "failure": "ok",
                                "boundary": "quiet", "model_failure": "none",
@@ -1143,7 +1143,7 @@ def test_review_reads_the_public_replay_end_to_end(tmp_path, monkeypatch):
     manager = TsuitateCornerManager(
         g, coordinator=object(), control=lambda *_: _status(),
         review_text=lambda g, summary, terminal, *, agents: (
-            "感想戦です。今回は50手、反則10回で反則負けでした。"
+            "感想戦です。今回は50手、反則10回で反則回数上限負けでした。"
             "持ち時間の使い方を見直して次につなげます。", "fallback"),
         announce_review=lambda g, text, *, request_id, body, audio_enabled: (
             published.append((text, body)) or dict(_COUNTS)),
@@ -1156,7 +1156,7 @@ def test_review_reads_the_public_replay_end_to_end(tmp_path, monkeypatch):
     assert saved["review"] == {"source": "replay", "kind": "fallback",
                                "failure": "ok", "boundary": "skipped",
                                "model_failure": "none", "show": None, "moves": 50}
-    assert published and published[0][1].startswith("同志AIの負け / 反則負け / 50手")
+    assert published and published[0][1].startswith("同志AIの負け / 反則回数上限負け / 50手")
 
 
 def test_review_records_why_the_public_replay_was_unusable(tmp_path, monkeypatch):
