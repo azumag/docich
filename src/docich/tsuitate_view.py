@@ -168,11 +168,15 @@ function currentComment(index){
 function eventText(move,viewer,board){
  if(!move)return "";
  const own=move.side===viewer,actor=own?"同志AI":"相手";
- if(move.captured)return own?"同志AIが相手の"+move.captured+"を取った！":"同志AIの"+move.captured+"を取られた！";
- const squares=moveSquares(move.usi),piece=pieceBaseAt(board,squares.to);
- if(move.promote)return actor+"が"+piece+"を成った";
- if(move.drop)return actor+"が"+piece+"を打った";
- return "";
+ let text="";
+ if(move.captured)text=own?"同志AIが相手の"+move.captured+"を取った！":"同志AIの"+move.captured+"を取られた！";
+ else{
+  const squares=moveSquares(move.usi),piece=pieceBaseAt(board,squares.to);
+  if(move.promote)text=actor+"が"+piece+"を成った";
+  else if(move.drop)text=actor+"が"+piece+"を打った";
+ }
+ if(move.check)return text?text+" 王手！":(own?"同志AIが相手玉に王手をかけた！":"相手が同志AI玉に王手をかけた！");
+ return text;
 }
 function renderKifu(show){
  if(!kifu){document.getElementById("kifu").innerHTML="";return;}
@@ -228,9 +232,10 @@ function renderKifu(show){
  const opponentSide=viewer==="sente"?"gote":"sente";
  const opponentLabel=show.opponent?("相手 "+esc(show.opponent)):"相手";
  const event=foul?esc("反則: "+(foul.reason_label||"反則")):ending?esc(ending.label||"終局"):esc(eventText(move,viewer,board));
- const overlayCards=(foul?'<div class="foulcard"><b>反則 '+esc(foul.reason_label||"")+'</b><span>'+esc(foul.commentary||"")+'</span></div>':"")+
+ const foulText=foul?(foul.note||foul.commentary||""):"";
+ const overlayCards=(foul?'<div class="foulcard"><b>反則 '+esc(foul.reason_label||"")+'</b><span>'+esc(foulText)+'</span></div>':"")+
   (ending?'<div class="endcard"><b>'+esc(ending.label||"終局")+'</b><span>'+esc(ending.text||"")+'</span></div>':"");
- const commentText=foul?(foul.commentary||""):(ending?(ending.text||""):comment);
+ const commentText=foul?foulText:(ending?(ending.text||""):comment);
  const top='<div class="ph top opp"><b>'+opponentLabel+'（'+(colorLabel[opponentSide]||"")+'）</b><div class="hand">'+handHtml(hands[opponentSide])+'</div></div>';
  const bottom='<div class="ph bottom own"><b>同志AI（'+(colorLabel[viewer]||"")+'）</b><div class="hand">'+handHtml(hands[viewer])+'</div><span class="event">'+event+'</span></div>';
  document.getElementById("kifu").innerHTML=head+top+
