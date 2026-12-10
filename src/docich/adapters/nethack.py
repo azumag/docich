@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import shutil
 import stat
@@ -28,11 +29,12 @@ import sys
 import time
 from dataclasses import replace
 from pathlib import Path
+from typing import Mapping
 
 from ..game_switch import DeadlineExceededError, ReadinessTimeoutError, atomic_write_json
 from ..nethack_tiles_supervisor import (
     PRESENTATION_WINDOW_WAIT_S,
-    _proc_start_ticks,
+    _proc_identity,
     presentation_window_pattern,
     stop_manifest_process_group,
 )
@@ -95,6 +97,9 @@ TILES_MANIFEST_STATUSES = frozenset(
         "cleanup_failed",
     }
 )
+_STALE_PRESENTATION_STATUSES = frozenset(
+    {"starting", "ready", "presentation_failed", "cleanup_failed"}
+)
 _PLAYER_RE = re.compile(r"^[A-Za-z0-9_]{1,31}$")
 _SAVE_CONFIRMATION_RE = re.compile(r"really\s+save\?\s*\[yn\]", re.IGNORECASE)
 # The confirmation while it is still waiting for an answer: NetHack shows the
@@ -136,6 +141,30 @@ def _is_save_confirmation_screen(text: str) -> bool:
 
 def _is_save_prompt_pending(text: str) -> bool:
     return _SAVE_PROMPT_PENDING_RE.search(text) is not None
+
+
+def _procfs_available() -> bool:
+    return Path("/proc").is_dir()
+
+
+def _presentation_recorded_groups_absent(presentation: Mapping[str, object]) -> bool:
+    """True only when every process group recorded by the presenter is gone."""
+    if "groups" not in presentation:
+        return True
+    groups = presentation.get("groups")
+    if not isinstance(groups, list) or len(groups) > 8:
+        raise AdapterError("NetHack presentation process groupsが不正です")
+    for pid in groups:
+        if type(pid) is not int or pid <= 1:
+            raise AdapterError("NetHack presentation process groupsが不正です")
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            continue
+        except OSError:
+            return False
+        return False
+    return True
 
 
 def _is_dead_disclosure_prompt(text: str) -> bool:
@@ -480,25 +509,42 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
         if prior:
             self._validate_tiles_manifest(prior)
         super().cleanup_runtime(deadline, cancel)
+        shutdown_confirmed = False
+        next_shutdown_scan_at = float("-inf")
         while True:
             self._check_active(deadline, cancel)
             manifest = self._tiles_manifest()
             presentation = self._read_presentation_state()
+            now = time.monotonic()
+            status = presentation.get("status")
+            if status == "stopped":
+                shutdown_confirmed = True
+            elif status in _STALE_PRESENTATION_STATUSES:
+                if not _presentation_recorded_groups_absent(presentation):
+                    shutdown_confirmed = False
+                elif now >= next_shutdown_scan_at:
+                    shutdown_confirmed = self._presentation_shutdown_confirmed(
+                        presentation, deadline=deadline, cancel=cancel
+                    )
+                    next_shutdown_scan_at = now + 0.5
+            else:
+                shutdown_confirmed = False
             if not manifest:
                 if prior:
                     raise AdapterError("NetHack tiles ownership manifestがcleanup中に消失しました")
                 if not presentation:
                     return
-                if presentation.get("status") == "stopped":
+                if shutdown_confirmed:
                     return
             else:
                 self._validate_tiles_manifest(manifest)
             if (
-                manifest.get("status") in {"stopped", "cleanup_failed"}
+                manifest
+                and manifest.get("status") in {"stopped", "cleanup_failed"}
                 and manifest.get("cleanup_complete") is True
                 and manifest.get("browser_pid") is None
                 and manifest.get("tty_pid") is None
-                and presentation.get("status") == "stopped"
+                and shutdown_confirmed
             ):
                 return
             if manifest and manifest.get("cleanup_complete") is not True:
@@ -507,14 +553,35 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
                     manifest = self._resume_orphaned_tiles_cleanup(
                         manifest, deadline=deadline, cancel=cancel
                     )
-                    if presentation.get("status") == "stopped":
-                        self._finish_orphaned_tiles_cleanup(
-                            manifest, deadline=deadline, cancel=cancel
-                        )
-                        return
+                    if shutdown_confirmed:
+                        presentation = self._read_presentation_state()
+                        if self._presentation_shutdown_confirmed(
+                            presentation, deadline=deadline, cancel=cancel
+                        ):
+                            self._finish_orphaned_tiles_cleanup(
+                                manifest, deadline=deadline, cancel=cancel
+                            )
+                            return
             if time.monotonic() >= deadline:
                 raise ReadinessTimeoutError("NetHack tiles child cleanupが確認できません")
             time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+
+    def _presentation_shutdown_confirmed(
+        self,
+        presentation: Mapping[str, object],
+        *,
+        deadline: float,
+        cancel,
+    ) -> bool:
+        """True only with the presenter's normal or proven-stale shutdown evidence."""
+        status = presentation.get("status")
+        if status == "stopped":
+            return True
+        if status not in _STALE_PRESENTATION_STATUSES:
+            return False
+        if not _presentation_recorded_groups_absent(presentation):
+            return False
+        return self.runtime_processes_gone(deadline, cancel) is True
 
     def _tiles_supervisor_alive(self, manifest: dict) -> bool | None:
         """Return liveness only when the manifest records a verifiable owner."""
@@ -525,7 +592,14 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
             or type(owner_start_ticks) is not int or owner_start_ticks <= 0
         ):
             return None
-        return _proc_start_ticks(owner_pid) == owner_start_ticks
+        if not _procfs_available():
+            return None
+        identity = _proc_identity(owner_pid)
+        if identity is None:
+            return False
+        if not identity:
+            return None
+        return identity.get("start_ticks") == owner_start_ticks
 
     def _resume_orphaned_tiles_cleanup(
         self,

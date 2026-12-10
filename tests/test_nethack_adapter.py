@@ -19,6 +19,7 @@ from docich.naming import runtime_names  # noqa: E402
 from docich.nethack_tiles_supervisor import (  # noqa: E402
     BROWSER_WINDOW_WAIT_S,
     PRESENTATION_WINDOW_WAIT_S,
+    _proc_start_ticks,
     presentation_window_pattern,
 )
 from docich.tmux import TmuxOwnership  # noqa: E402
@@ -132,6 +133,36 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
 
     def adapter(self):
         return nethack_adapter.NethackCoordinatorAdapter(self.g, self.game, self.spec)
+
+    def tiles_adapter(self, save_dir: Path | None = None):
+        root = _root(save_dir or self.save_dir, presentation_mode="tiles")
+        g = config.load_global(root)
+        spec = _spec(root)
+        adapter = nethack_adapter.NethackCoordinatorAdapter(
+            g, config.load_game(g, "nethack"), spec
+        )
+        spec.runtime_dir.mkdir(parents=True, exist_ok=True)
+        return adapter
+
+    def write_cleanup_failed_manifest(self, adapter) -> dict:
+        manifest = {
+            "schema_version": 1,
+            "status": "cleanup_failed",
+            "mode": "tiles",
+            "runtime_id": adapter.spec.runtime_id,
+            "generation": adapter.spec.generation,
+            "adapter_session": adapter.spec.adapter_session,
+            "game_window": adapter.spec.game_window,
+            "presentation_epoch": "p-" + "e" * 32,
+            "owner_pid": 987654321,
+            "owner_start_ticks": 1234,
+            "frame_port": 43210,
+            "browser_pid": None,
+            "tty_pid": None,
+            "cleanup_complete": False,
+        }
+        adapter._tiles_manifest_path().write_text(json.dumps(manifest), encoding="utf-8")
+        return manifest
 
     def test_factory_specializes_only_opted_in_cli_nethack(self):
         adapter = make_coordinator_adapter(self.g, self.spec)
@@ -279,8 +310,8 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
             stderr=subprocess.DEVNULL,
         )
         try:
-            start_ticks = nethack_adapter._proc_start_ticks(process.pid)
-            owner_ticks = nethack_adapter._proc_start_ticks(os.getpid())
+            start_ticks = _proc_start_ticks(process.pid)
+            owner_ticks = _proc_start_ticks(os.getpid())
             self.assertIsNotNone(start_ticks)
             self.assertIsNotNone(owner_ticks)
             manifest = {
@@ -362,6 +393,7 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
         with (
             mock.patch.object(cli_game.CliCoordinatorAdapter, "cleanup_runtime"),
             mock.patch.object(adapter, "_check_active"),
+            mock.patch("docich.adapters.nethack._procfs_available", return_value=True),
             mock.patch(
                 "docich.adapters.nethack.stop_manifest_process_group", return_value=True
             ) as stop_group,
@@ -402,8 +434,8 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
             stderr=subprocess.DEVNULL,
         )
         try:
-            start_ticks = nethack_adapter._proc_start_ticks(process.pid)
-            owner_ticks = nethack_adapter._proc_start_ticks(os.getpid())
+            start_ticks = _proc_start_ticks(process.pid)
+            owner_ticks = _proc_start_ticks(os.getpid())
             self.assertIsNotNone(start_ticks)
             self.assertIsNotNone(owner_ticks)
             manifest = {
@@ -441,6 +473,129 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
         finally:
             process.terminate()
             process.wait(timeout=3)
+
+    def test_cleanup_recovers_production_shaped_stale_presentation(self):
+        adapter = self.tiles_adapter()
+        self.write_cleanup_failed_manifest(adapter)
+        profile = adapter.spec.runtime_dir / "nethack-tiles-profile"
+        profile.mkdir()
+        (profile / "SingletonLock").write_text("synthetic", encoding="utf-8")
+        adapter._presentation_path().write_text(
+            json.dumps({"status": "ready"}), encoding="utf-8"
+        )
+
+        with (
+            mock.patch.object(cli_game.CliCoordinatorAdapter, "cleanup_runtime"),
+            mock.patch.object(adapter, "_check_active"),
+            mock.patch("docich.adapters.nethack._procfs_available", return_value=True),
+            mock.patch.object(adapter, "runtime_processes_gone", return_value=True) as gone,
+        ):
+            adapter.cleanup_runtime(time.monotonic() + 5, None)
+
+        self.assertTrue(gone.called)
+        self.assertFalse(profile.exists())
+        recovered = json.loads(adapter._tiles_manifest_path().read_text(encoding="utf-8"))
+        self.assertEqual(recovered["status"], "stopped")
+        self.assertTrue(recovered["cleanup_complete"])
+        self.assertIsNone(recovered["browser_pid"])
+        self.assertIsNone(recovered["tty_pid"])
+        self.assertIsNone(recovered["frame_port"])
+
+    def test_cleanup_does_not_finish_while_recorded_presentation_group_survives(self):
+        adapter = self.tiles_adapter()
+        self.write_cleanup_failed_manifest(adapter)
+        profile = adapter.spec.runtime_dir / "nethack-tiles-profile"
+        profile.mkdir()
+        adapter._presentation_path().write_text(
+            json.dumps({"status": "ready", "groups": [34567]}), encoding="utf-8"
+        )
+
+        with (
+            mock.patch.object(cli_game.CliCoordinatorAdapter, "cleanup_runtime"),
+            mock.patch.object(adapter, "_check_active"),
+            mock.patch("docich.adapters.nethack._procfs_available", return_value=True),
+            mock.patch.object(adapter, "runtime_processes_gone", return_value=True),
+            mock.patch("docich.adapters.nethack.os.killpg", return_value=None) as killpg,
+        ):
+            with self.assertRaises(ReadinessTimeoutError):
+                adapter.cleanup_runtime(time.monotonic() + 0.15, None)
+
+        killpg.assert_called_with(34567, 0)
+        self.assertTrue(profile.exists())
+        recovered = json.loads(adapter._tiles_manifest_path().read_text(encoding="utf-8"))
+        self.assertEqual(recovered["status"], "cleanup_failed")
+        self.assertFalse(recovered["cleanup_complete"])
+
+    def test_stale_presentation_does_not_finish_when_runtime_death_is_unproven(self):
+        for proof in (False, None):
+            with self.subTest(proof=proof):
+                case_save_dir = self.base / f"case-{proof}" / "save"
+                case_save_dir.mkdir(parents=True)
+                adapter = self.tiles_adapter(case_save_dir)
+                self.write_cleanup_failed_manifest(adapter)
+                profile = adapter.spec.runtime_dir / "nethack-tiles-profile"
+                profile.mkdir()
+                adapter._presentation_path().write_text(
+                    json.dumps({"status": "ready"}), encoding="utf-8"
+                )
+
+                with (
+                    mock.patch.object(cli_game.CliCoordinatorAdapter, "cleanup_runtime"),
+                    mock.patch.object(adapter, "_check_active"),
+                    mock.patch("docich.adapters.nethack._procfs_available", return_value=True),
+                    mock.patch.object(adapter, "runtime_processes_gone", return_value=proof) as gone,
+                ):
+                    with self.assertRaises(ReadinessTimeoutError):
+                        adapter.cleanup_runtime(time.monotonic() + 0.15, None)
+
+                self.assertTrue(gone.called)
+                self.assertTrue(profile.exists())
+                recovered = json.loads(
+                    adapter._tiles_manifest_path().read_text(encoding="utf-8")
+                )
+                self.assertEqual(recovered["status"], "cleanup_failed")
+                self.assertFalse(recovered["cleanup_complete"])
+
+    def test_tiles_supervisor_alive_is_tri_state(self):
+        adapter = self.tiles_adapter()
+        manifest = {"owner_pid": 12345, "owner_start_ticks": 9876}
+
+        for identity, expected in (
+            ({"start_ticks": 9876}, True),
+            ({"start_ticks": 9877}, False),
+            (None, False),
+            ({}, None),
+        ):
+            with self.subTest(identity=identity):
+                with (
+                    mock.patch(
+                        "docich.adapters.nethack._procfs_available", return_value=True
+                    ),
+                    mock.patch(
+                        "docich.adapters.nethack._proc_identity", return_value=identity
+                    ),
+                ):
+                    self.assertIs(adapter._tiles_supervisor_alive(manifest), expected)
+
+        with mock.patch(
+            "docich.adapters.nethack._procfs_available", return_value=False
+        ):
+            self.assertIsNone(adapter._tiles_supervisor_alive(manifest))
+        self.assertIsNone(adapter._tiles_supervisor_alive({"owner_pid": 1}))
+
+    def test_presentation_recorded_groups_fail_closed_when_malformed(self):
+        for groups in ("34567", [True], [1], list(range(2, 11))):
+            with self.subTest(groups=groups):
+                with self.assertRaises(AdapterError):
+                    nethack_adapter._presentation_recorded_groups_absent(
+                        {"groups": groups}
+                    )
+        with mock.patch(
+            "docich.adapters.nethack.os.killpg", side_effect=ProcessLookupError
+        ):
+            self.assertTrue(
+                nethack_adapter._presentation_recorded_groups_absent({"groups": [34567]})
+            )
 
     def test_unknown_presentation_mode_is_rejected(self):
         root = _root(self.save_dir)
