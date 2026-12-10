@@ -69,16 +69,46 @@ SKIP_CODES = frozenset({
     "insufficient_funds",
     "legacy_position_open",
     "ambiguous_position",
+    "edge_below_cost",
+    "cost_too_high",
 })
+
+BUY_EXECUTIONS = ("taker", "maker")
+# bitbank's maker fee is a rebate (-0.02%).  The cost check ignores it (counts the maker
+# entry as free), so a maker plan is never judged cheaper than it can turn out.
+MAKER_ENTRY_FEE_RATE_FOR_COST = Decimal("0")
+# A buy may spend at most half of its planned profit on costs: with a 100 bps take-profit
+# the round trip may cost 50 bps (a taker entry: 24 bps of fees + at most 26 bps of spread).
+EDGE_COST_SHARE = Decimal("0.5")
 
 
 @dataclass(frozen=True)
 class SizingSettings:
+    """Sizing knobs.
+
+    ``buy_execution``: ``"taker"`` walks the asks (the original behaviour); ``"maker"`` places
+    the whole buy at the best bid and lets it rest for ``maker_ttl_s`` (design 2026-12-11).
+    ``edge_filter``: refuse a buy whose estimated round-trip cost (fees + the spread a taker
+    entry crosses) is more than ``EDGE_COST_SHARE`` of the policy's smallest take-profit, or
+    more than ``max_cost_bps_no_target`` when the policy has no take-profit.  Off by default
+    here; the LIVE cycle turns it on (``execution.py``).
+    """
     buy_premium_cap_bps: Decimal = Decimal("50")
     order_ttl_s: int = 45
     max_sell_attempts: int = 5
+    buy_execution: str = "taker"
+    maker_ttl_s: int = 600
+    edge_filter: bool = False
+    max_cost_bps_no_target: Decimal = Decimal("40")
 
     def __post_init__(self) -> None:
+        if self.buy_execution not in BUY_EXECUTIONS:
+            raise ValueError("buy_execution must be taker or maker")
+        if not isinstance(self.edge_filter, bool):
+            raise ValueError("edge_filter must be a bool")
+        cap = self.max_cost_bps_no_target
+        if isinstance(cap, bool) or not isinstance(cap, Decimal) or not cap.is_finite() or cap <= 0:
+            raise ValueError("max_cost_bps_no_target must be a positive Decimal")
         bps = self.buy_premium_cap_bps
         if isinstance(bps, bool) or not isinstance(bps, Decimal):
             raise ValueError("buy_premium_cap_bps must be a Decimal")
@@ -89,7 +119,7 @@ class SizingSettings:
         if bps < 0:
             raise ValueError("buy_premium_cap_bps must be non-negative")
         object.__setattr__(self, "buy_premium_cap_bps", bps)
-        for name in ("order_ttl_s", "max_sell_attempts"):
+        for name in ("order_ttl_s", "max_sell_attempts", "maker_ttl_s"):
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} must be an int >= 1")
@@ -270,6 +300,34 @@ def _attempts(sell_attempts: Mapping[str, int] | None, opportunity_id: str) -> i
     return value
 
 
+def take_profit_bps(policy) -> Decimal | None:
+    """The smallest ``pnl_bps >= T`` (or ``>``) exit threshold of the policy, or None.
+
+    A policy without a declarative experiment (the free strategy's sizing policy) or without
+    any take-profit condition gives None.
+    """
+    experiment = getattr(policy, "experiment", None)
+    targets = [cond.threshold
+               for rule in getattr(experiment, "exit_rules", ()) or ()
+               for cond in rule.conditions
+               if cond.feature == "pnl_bps" and cond.op in (">=", ">")]
+    return min(targets) if targets else None
+
+
+def round_trip_cost_bps(execution: str, fee_rate: Decimal, best_bid: Decimal,
+                        best_ask: Decimal) -> Decimal:
+    """Estimated cost of buying now and selling back at the bid, in bps of the bid.
+
+    taker: entry fee + exit fee + the spread the entry crosses (ask over bid).
+    maker: the entry rests at the bid, so only the exit's taker fee (the rebate is ignored).
+    """
+    exit_fee = fee_rate * BASIS_POINTS
+    if execution == "maker":
+        return exit_fee + MAKER_ENTRY_FEE_RATE_FOR_COST * BASIS_POINTS
+    spread = (best_ask - best_bid) / best_bid * BASIS_POINTS
+    return exit_fee * 2 + spread
+
+
 def validate_symbol_market(symbol: str, market: SymbolMarket) -> None:
     """Validate the market inputs ``size_orders`` requires, without sizing.
 
@@ -284,6 +342,25 @@ def validate_symbol_market(symbol: str, market: SymbolMarket) -> None:
             _usable_levels(levels, tick=values.price_tick, descending=descending)
         except _BookUnusable:
             pass
+
+
+def _maker_buy(*, target: Decimal, limit: Decimal, rules: _RuleValues, hard_cap: Decimal,
+               headroom: Decimal, free_rest: Decimal, fee: Decimal):
+    """(amount, limit, notes) of a buy resting at ``limit``, or a skip code."""
+    executable_min = ceil_step(rules.min_lot, rules.amount_step)
+    amount = floor_step(target / limit, rules.amount_step)
+    notes: tuple[str, ...] = ("maker",)
+    if amount >= executable_min:
+        return amount, limit, notes
+    # Owner decision (same as the taker path): round up to the exchange minimum.
+    notional_min = executable_min * limit
+    if notional_min > hard_cap:
+        return "below_min_amount"
+    if notional_min > headroom:
+        return "total_cap_exhausted"
+    if notional_min * (ONE + fee) + rules.quote_unit > free_rest:
+        return "insufficient_funds"
+    return executable_min, limit, notes + ("min_amount_rounded_up",)
 
 
 def size_orders(
@@ -513,10 +590,35 @@ def size_orders(
             last_closes[symbol] * (ONE + settings.buy_premium_cap_bps / BASIS_POINTS),
             rules.price_tick,
         )
-        kept = tuple(level for level in asks if level[0] <= premium_cap_price)
-        if not kept:
-            skipped.append(_skip(opportunity, "book_far_from_signal", "buy"))
-            continue
+        maker = settings.buy_execution == "maker"
+        best_bid = None
+        if maker or settings.edge_filter:
+            try:
+                best_bid = _usable_levels(market.book.bids, tick=rules.price_tick, descending=True)[0][0]
+            except _BookUnusable as exc:
+                skipped.append(_skip(opportunity, exc.code, "buy"))
+                continue
+        if maker:
+            # The whole buy rests at the best bid; it only fills when a seller comes down to it.
+            if best_bid > premium_cap_price:
+                skipped.append(_skip(opportunity, "book_far_from_signal", "buy"))
+                continue
+            kept = ((best_bid, None),)
+        else:
+            kept = tuple(level for level in asks if level[0] <= premium_cap_price)
+            if not kept:
+                skipped.append(_skip(opportunity, "book_far_from_signal", "buy"))
+                continue
+        if settings.edge_filter:
+            cost = round_trip_cost_bps(settings.buy_execution, fee, best_bid, asks[0][0])
+            target = take_profit_bps(policy)
+            if target is None:
+                if cost > settings.max_cost_bps_no_target:
+                    skipped.append(_skip(opportunity, "cost_too_high", "buy"))
+                    continue
+            elif cost > target * EDGE_COST_SHARE:
+                skipped.append(_skip(opportunity, "edge_below_cost", "buy"))
+                continue
         if headroom <= 0:
             skipped.append(_skip(opportunity, "total_cap_exhausted", "buy"))
             continue
@@ -529,6 +631,40 @@ def size_orders(
         hard_cap = capital * policy_fraction
         funding_cap = (free_rest - rules.quote_unit) / (ONE + fee)
         target = min(cap, headroom, funding_cap)
+
+        if maker:
+            plan = _maker_buy(target=target, limit=best_bid, rules=rules, hard_cap=hard_cap,
+                              headroom=headroom, free_rest=free_rest, fee=fee)
+            if isinstance(plan, str):
+                skipped.append(_skip(opportunity, plan, "buy"))
+                continue
+            amount, plan_limit, notes = plan
+            notional = amount * plan_limit
+            required_quote = notional * (ONE + fee) + rules.quote_unit
+            if required_quote > free_rest:  # by construction this cannot happen
+                raise AssertionError(
+                    f"sizing exceeded the funding cap for {opportunity.opportunity_id}"
+                )
+            buys.append(OrderPlan(
+                decision_key=decision_key,
+                opportunity_id=opportunity.opportunity_id,
+                symbol=symbol,
+                side="buy",
+                amount=amount,
+                price=plan_limit,
+                order_type="limit",
+                policy_digest=policy.digest,
+                rule_id=_rule_id(opportunity),
+                position_id=None,
+                required_quote=required_quote,
+                ttl_s=settings.maker_ttl_s,
+                reason_code=opportunity.reason_code,
+                notes=tuple(sorted(notes)),
+            ))
+            free_rest -= required_quote
+            headroom -= notional
+            planned_buy_symbols.add(symbol)
+            continue
 
         accumulated = ZERO
         limit = kept[-1][0]
