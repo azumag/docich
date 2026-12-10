@@ -1952,6 +1952,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     card_census_booking.note_ledger_version(mem)
     mem.pop('_map_registration_hold', None)
     mem.pop('_map_cursor_feedback', None)
+    mem.pop('_align_observation', None)
     mem.pop('_nav_hold_feedback', None)
     mem.pop('_menu_navigation_feedback', None)
     if phase not in ('dialogue', 'concert', 'event'):

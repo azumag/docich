@@ -162,6 +162,22 @@ def _slate_near(p, target, tol):
     return all(abs(a - b) <= tol for a, b in zip(p, target))
 
 
+# Chapters 10-12 (theme 3) draw the enemy castle in gold with a near-black
+# outline. The sprite matcher abstains once a cursor, an army or the screen
+# edge hides part of it, so the two gold tones are read as a colour fallback.
+# Gold ground and effects exist too: a candidate needs both tones, an outline
+# around most of its gold pixels and a castle-sized box.
+GOLD_LIT = (248, 180, 56)
+GOLD_HI = (248, 236, 80)
+GOLD_TOLERANCE = 8
+GOLD_OUTLINE = (16, 16, 24)
+GOLD_MERGE_GAP = 8         # one castle's towers and walls are separate gold pieces
+GOLD_MIN_LIT = 40
+GOLD_MIN_HI = 10
+GOLD_OUTLINE_SHARE = 50    # percent of gold pixels touching the outline colour
+GOLD_BASE_BELOW = 14       # selecting cell's top above the gold's bottom edge, px
+
+
 def _roof_kind(r, g, b):
     if r <= 50 and 80 <= g <= 120 and 120 <= b <= 160:
         return 'enemy'
@@ -170,6 +186,9 @@ def _roof_kind(r, g, b):
         return 'enemy_slate'
     if r >= 190 and g <= 70 and 30 <= b <= 85:
         return 'own'
+    if (_slate_near((r, g, b), GOLD_LIT, GOLD_TOLERANCE)
+            or _slate_near((r, g, b), GOLD_HI, GOLD_TOLERANCE)):
+        return 'enemy_gold'
     return None
 
 
@@ -192,7 +211,7 @@ def _colour_roofs(frame: Frame, exclude=None) -> list[dict]:
             kind = _roof_kind(*frame.pixel(x, y))
             if kind and not (exclude and exclude[0] <= x <= exclude[2] and exclude[1] <= y <= exclude[3]):
                 labels[(x, y)] = kind
-    seen, out, slate = set(), [], []
+    seen, out, slate, gold = set(), [], [], []
     for start, kind in labels.items():
         if start in seen:
             continue
@@ -207,6 +226,9 @@ def _colour_roofs(frame: Frame, exclude=None) -> list[dict]:
                     if labels.get(n) == kind and n not in seen:
                         seen.add(n)
                         stack.append(n)
+        if kind == 'enemy_gold':
+            gold.append(_gold_piece(frame, pts))
+            continue                # judged only after the pieces are joined
         if len(pts) < 25:
             continue
         slate_roof = kind == 'enemy_slate'
@@ -234,7 +256,54 @@ def _colour_roofs(frame: Frame, exclude=None) -> list[dict]:
         # bottom + 1 on オケアナ 2026-11-04 23:40).
         out.append({'kind': 'enemy', 'box': (x0, y0, x1, y1), 'clipped': clipped,
                     'target': ((x0 + x1) // 2, y1 + SLATE_BODY_BELOW - 8)})
+    for (x0, y0, x1, y1), lit, hi, outline, total in _merge_gold(gold, GOLD_MERGE_GAP):
+        width, height = x1 - x0 + 1, y1 - y0 + 1
+        if not (lit >= GOLD_MIN_LIT and hi >= GOLD_MIN_HI
+                and outline * 100 >= total * GOLD_OUTLINE_SHARE
+                and 20 <= width <= 48 and 20 <= height <= 56):
+            continue
+        clipped = x0 <= 1 or y0 <= 1 or x1 >= frame.width - 2 or y1 >= frame.height - 2
+        # The wide (Lv5) castle's gold starts 8 px further left than the others.
+        out.append({'kind': 'enemy', 'box': (x0, y0, x1, y1), 'clipped': clipped,
+                    'palette': 'gold',
+                    'target': (x0 + (23 if width >= 43 else 15), y1 - GOLD_BASE_BELOW)})
     return out
+
+
+def _gold_piece(frame: Frame, pts):
+    """(box, lit, hi, outline, total) of one connected gold component."""
+    lit = hi = outline = 0
+    for x, y in pts:
+        pixel = frame.pixel(x, y)
+        lit += _slate_near(pixel, GOLD_LIT, GOLD_TOLERANCE)
+        hi += _slate_near(pixel, GOLD_HI, GOLD_TOLERANCE)
+        outline += any(
+            0 <= nx < frame.width and 0 <= ny < frame.height
+            and _slate_near(frame.pixel(nx, ny), GOLD_OUTLINE, GOLD_TOLERANCE)
+            for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return (min(xs), min(ys), max(xs), max(ys)), lit, hi, outline, len(pts)
+
+
+def _merge_gold(pieces, gap):
+    """Join gold pieces within ``gap`` px, adding up their pixel counts."""
+    pieces = list(pieces)
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(pieces)):
+            for j in range(i + 1, len(pieces)):
+                a, b = pieces[i][0], pieces[j][0]
+                if (a[0] - gap <= b[2] and b[0] - gap <= a[2]
+                        and a[1] - gap <= b[3] and b[1] - gap <= a[3]):
+                    box = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+                    pieces[i] = (box, *(m + n for m, n in zip(pieces[i][1:], pieces[j][1:])))
+                    del pieces[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return pieces
 
 
 SLATE_MERGE_GAP = 6        # the tower and the body of one castle are separate roof pieces
