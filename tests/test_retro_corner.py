@@ -216,6 +216,42 @@ class TestFailedRotationStartReconciliation(RetroCornerTestBase):
         self.assertIsNone(result["last_error_code"])
         self.assertEqual(coordinator.calls, [])
 
+    def test_start_failure_code_keeps_the_cause_after_the_live_error_is_cleared(self):
+        # The rotation settles a rolled-back start within about a minute, so
+        # the health monitor can only see the cause if it survives that.
+        for corner_status, code in (("failed", "readiness_timeout"),
+                                    ("starting", "start_failed")):
+            with self.subTest(corner_status=corner_status):
+                mgr, _, request_id = self._setup_failed_start(
+                    corner_status=corner_status, error_code=code)
+
+                self.assertTrue(mgr.reconcile_failed_rotation_start(request_id))
+
+                result = mgr._read_state()
+                self.assertEqual(result["status"], "interrupted")
+                self.assertEqual(result["start_failure_code"], code)
+                self.assertIsNone(result["last_error_code"])
+                # Re-entry writes nothing, so the cause is not lost.
+                self.assertTrue(mgr.reconcile_failed_rotation_start(request_id))
+                self.assertEqual(mgr._read_state(), result)
+
+    def test_start_failure_code_never_stores_an_unknown_receipt_string(self):
+        mgr, _, request_id = self._setup_failed_start(error_code="token=DO-NOT-STORE")
+
+        self.assertTrue(mgr.reconcile_failed_rotation_start(request_id))
+
+        self.assertIsNone(mgr._read_state()["start_failure_code"])
+
+    def test_next_start_drops_the_previous_start_failure_code(self):
+        mgr, _, request_id = self._setup_failed_start(
+            corner_status="failed", error_code="readiness_timeout")
+        self.assertTrue(mgr.reconcile_failed_rotation_start(request_id))
+        self.assertIn("start_failure_code", mgr._read_state())
+
+        self.assertEqual(mgr.start().status, "completed")
+
+        self.assertNotIn("start_failure_code", mgr._read_state())
+
     def test_switch_deadline_timeout_terminalizes_the_rolled_back_failed_corner(self):
         # #2187: the request-wide deadline expiring during the start switch
         # reports ERROR_TIMEOUT (`game_switch._failure_code`), and its own
@@ -1190,6 +1226,7 @@ class TestPrelaunchQuiesceFailureTerminalization(RetroCornerTestBase):
         state = mgr._read_state()
         self.assertEqual(state["status"], "interrupted")
         self.assertEqual(state["end_reason"], "switch-terminal-before-corner-active")
+        self.assertEqual(state["start_failure_code"], "quiesce_failed")
         self.assertIsNone(state["last_error"])
         self.assertIsNone(state["last_error_code"])
         self.assertNotIn("switch_status", state)
@@ -1212,6 +1249,7 @@ class TestPrelaunchQuiesceFailureTerminalization(RetroCornerTestBase):
         self.assertEqual(
             state["end_reason"], "switch-terminal-before-corner-active"
         )
+        self.assertEqual(state["start_failure_code"], "timeout")
         self.assertIsNone(state["last_error"])
         self.assertIsNone(state["last_error_code"])
         self.assertEqual(coordinator.calls, [])
@@ -3264,6 +3302,7 @@ class TestRetroCornerLifecycle(RetroCornerTestBase):
                     final["end_reason"],
                     "switch-terminal-before-corner-active",
                 )
+                self.assertEqual(mgr._read_state()["start_failure_code"], "timeout")
                 self.assertEqual(
                     mgr.store.receipts.load(request_id), terminal_receipt
                 )

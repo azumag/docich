@@ -276,6 +276,99 @@ class AssessTests(unittest.TestCase):
         )
         self.assertNotIn("DO-NOT-PUBLISH", rendered)
 
+    @staticmethod
+    def _start_failed(corner="soren91_corner", *, age=600, **overrides):
+        entry = {
+            "readable": True,
+            "status": "interrupted",
+            "game": "soren91",
+            "completed_at": NOW - age,
+            "end_reason": "switch-terminal-before-corner-active",
+            "start_failure_code": "readiness_timeout",
+            "recovery_required": False,
+        }
+        entry.update(overrides)
+        return health.assess(base_document(states={corner: entry}))
+
+    def test_start_failure_is_reported_for_every_covered_corner_and_code(self):
+        for corner in (
+            "retro_corner", "retro_corner_manual", "soren91_corner",
+            "soren91_corner_manual", "nethack_corner", "nethack_corner_manual",
+        ):
+            for code in (
+                "readiness_timeout", "start_failed", "agent_start_failed",
+                "prepare_failed", "rollback_failed", "timeout",
+            ):
+                with self.subTest(corner=corner, code=code):
+                    assessment = self._start_failed(corner, start_failure_code=code)
+                    [row] = assessment["abnormal"]
+                    self.assertEqual(row["corner"], corner)
+                    self.assertEqual(row["start_failure_code"], code)
+                    body = health.render_abnormal_body(assessment, repo="azumag/docich")
+                    self.assertIn("開始前に切替が失敗しコーナー未開始", body)
+                    self.assertIn(f"start_failure_code: `{code}`", body)
+                    self.assertIn(
+                        "end_reason: `switch-terminal-before-corner-active`", body)
+
+    def test_start_failure_respects_grace_and_recent_window(self):
+        self.assertEqual(self._start_failed(age=240)["abnormal"], [])
+        self.assertEqual(len(self._start_failed(age=600)["abnormal"]), 1)
+        self.assertEqual(self._start_failed(age=25 * 3600)["abnormal"], [])
+
+    def test_start_failure_without_a_timestamp_is_not_reported(self):
+        self.assertEqual(self._start_failed(completed_at=None)["abnormal"], [])
+
+    def test_start_failure_ignores_other_codes_reasons_and_statuses(self):
+        for overrides in (
+            {"start_failure_code": "source_fence_lost"},
+            {"start_failure_code": "busy"},
+            {"start_failure_code": None},
+            {"start_failure_code": "DO-NOT-PUBLISH"},
+            {"start_failure_code": ["timeout"]},
+            {"end_reason": "operator-stopped-before-start"},
+            {"end_reason": "start-deadline-expired"},
+            {"end_reason": None},
+            {"status": "completed"},
+            {"readable": False},
+        ):
+            with self.subTest(overrides=overrides):
+                self.assertEqual(self._start_failed(**overrides)["abnormal"], [])
+
+    def test_start_failure_is_limited_to_the_retro_family(self):
+        for corner in ("tsuitate_corner", "weather_corner", "mystery_corner",
+                       "paper_corner"):
+            with self.subTest(corner=corner):
+                self.assertEqual(self._start_failed(corner)["abnormal"], [])
+
+    def test_quiesce_failed_start_has_its_own_label(self):
+        assessment = self._start_failed(start_failure_code="quiesce_failed")
+        body = health.render_abnormal_body(assessment, repo="azumag/docich")
+        self.assertIn("前ゲームの区切り待ちが失敗しコーナー未開始", body)
+        self.assertNotIn("開始前に切替が失敗しコーナー未開始", body)
+
+    def test_start_failure_body_contains_no_free_text(self):
+        assessment = self._start_failed(
+            last_error="DO-NOT-PUBLISH-ERROR",
+            switch_error_code="DO-NOT-PUBLISH-CODE",
+            presentation_failure_reason="DO-NOT-PUBLISH-REASON",
+            presentation_failure={"reason": "DO-NOT-PUBLISH-NESTED"},
+        )
+        self.assertEqual(len(assessment["abnormal"]), 1)
+        body = health.render_abnormal_body(assessment, repo="azumag/docich")
+        self.assertNotIn("DO-NOT-PUBLISH", body)
+
+    def test_start_failure_vocabulary_matches_diagnostics(self):
+        from ops.vm_actions import collect_diagnostics
+
+        self.assertEqual(health.SWITCH_ERROR_CODES, collect_diagnostics.SWITCH_ERROR_CODES)
+        self.assertLessEqual(
+            health.START_FAILURE_ABNORMAL_CODES | health.START_FAILURE_BOUNDARY_CODES,
+            health.SWITCH_ERROR_CODES,
+        )
+        self.assertLessEqual(health.START_FAILURE_CORNERS, set(health.CORNER_STATE_NAMES))
+        self.assertLessEqual(
+            set(health.CORNER_STATE_NAMES), set(collect_diagnostics.CORNER_STATE_FILES))
+
     def test_recent_released_failure_is_reported_then_ages_out(self):
         recent = health.assess(base_document(rotation={"failed_corners": [{
             "corner": "mystery",

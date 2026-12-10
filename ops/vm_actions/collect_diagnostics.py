@@ -5985,12 +5985,25 @@ CORNER_STATE_FILES = {
     "nethack_corner": "nethack_corner.json",
     "nethack_corner_manual": "nethack_corner_manual.json",
     "soren91_corner": "soren91_corner.json",
+    "soren91_corner_manual": "soren91_corner_manual.json",
+    "retro_corner_manual": "retro_corner_manual.json",
     "chart": "chart_corner_659_runtime.json",
     "new_corner": "new_corner.json",
 }
 
 # Fixed enum of the switch result a corner recorded in its own state file.
 SWITCH_STATUSES = frozenset({"queued", "succeeded", "failed", "rolled_back"})
+
+# Fixed docich.game_switch ERROR_* values. Keep in sync (a test compares them);
+# corner_health.SWITCH_ERROR_CODES mirrors this set.
+SWITCH_ERROR_CODES = frozenset({
+    "busy", "queued", "request_conflict", "invalid_game", "already_active",
+    "no_active_game", "invalid_rotation", "prepare_failed", "quiesce_failed",
+    "round_boundary_unsupported", "start_failed", "readiness_timeout",
+    "agent_start_failed", "rollback_failed", "state_corrupt",
+    "recovery_required", "probe_failed", "timeout", "internal",
+    "source_fence_lost",
+})
 
 # These are the remaining sources consulted by rotation's live and retired
 # adapters. Do not derive filenames from state, catalog rows or request IDs.
@@ -7216,6 +7229,7 @@ def _project_corner_state(data):
         and (error_code == "recovery_required" or legacy_recovery_error)
     )
     finish_reason = data.get("finish_reason")
+    start_failure_code = data.get("start_failure_code")
     unchanged_seconds = _finite_number(data.get("screen_unchanged_seconds"))
     screen_readable = data.get("screen_readable")
     return {
@@ -7240,6 +7254,10 @@ def _project_corner_state(data):
             "recovery_required" if error_code == "recovery_required" else None
         ),
         "recovery_required": recovery_required,
+        "start_failure_code": (
+            start_failure_code if isinstance(start_failure_code, str)
+            and start_failure_code in SWITCH_ERROR_CODES else None
+        ),
         "announcements": announcements,
         "improve_job": improve_job,
         "end_reason": (data.get("end_reason") if data.get("end_reason")
@@ -10461,6 +10479,7 @@ def _collect_corner_files(state_dir, payload, now):
 
     for name in (
         "retro_corner",
+        "retro_corner_manual",
         "paper_corner",
         "paper_corner_manual",
         "nethack_corner",
@@ -10471,6 +10490,7 @@ def _collect_corner_files(state_dir, payload, now):
         "mystery_corner",
         "lawsim_corner",
         "soren91_corner",
+        "soren91_corner_manual",
         "new_corner",
     ):
         present, readable, data = _load_state_file(state_dir / CORNER_STATE_FILES[name])
@@ -18502,6 +18522,9 @@ _CORNER_STUB_KEYS = (
     "present", "readable", "status", "game", "previous_game",
     "end_reason", "finish_reason", "last_error_code", "completed_at",
     "updated_at", "phase", "active_game",
+    # corner_health reads the start-failure alert from this field; stubbing it
+    # away would silently close the alert on a fat envelope.
+    "start_failure_code",
     # Retro-corner wedges are diagnosed from these two evidence fields alone
     # (g1163 2026-11-14: the whole entry was stubbed at the hard ceiling and
     # both the settle code and the lock probe disappeared).

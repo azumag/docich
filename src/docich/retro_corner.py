@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from . import game_switch as _game_switch
 from .adapters import make_coordinator_adapter
 from .config import ConfigError, GlobalConfig, load_game, load_global
 from .hanjuku_family import ORIGINAL, is_hanjuku, is_original, module
@@ -58,6 +59,20 @@ STATE_FILE = "retro_corner.json"
 LOCK_FILE = "locks/retro-corner.lock"
 TICK_GUARD_FILE = "locks/retro-corner-tick.lock"
 TERMINAL_STATUSES = {"completed", "interrupted", "failed"}
+# Every fixed switch error code game_switch can record. ``start_failure_code``
+# only ever stores one of these, never a free-form receipt string.
+SWITCH_ERROR_CODES = frozenset(
+    value for name, value in vars(_game_switch).items()
+    if name.startswith("ERROR_") and isinstance(value, str)
+)
+
+
+def _start_failure_code(receipt: object) -> str | None:
+    """Why a terminal start never made the corner active, from its receipt."""
+    result = receipt.get("result") if isinstance(receipt, dict) else None
+    code = result.get("error_code") if isinstance(result, dict) else None
+    return code if isinstance(code, str) and code in SWITCH_ERROR_CODES else None
+
 # 抽選モード: 各時の抽選は lottery_minute から この分数の間に届いた最初の tick だけが行う
 # (毎分 tick の取りこぼしに耐えつつ、遅すぎる抽選で次の正時に食い込ませない)。
 LOTTERY_DRAW_WINDOW_MINUTES = 10
@@ -935,6 +950,9 @@ class RetroCornerManager:
                     updates = dict(
                         status="interrupted",
                         end_reason="switch-terminal-before-corner-active",
+                        # The live error fields are cleared (they mean "still
+                        # failed"); the cause survives here for the monitor.
+                        start_failure_code=_start_failure_code(receipt),
                         last_error=None,
                         last_error_code=None,
                     )
@@ -1132,9 +1150,16 @@ class RetroCornerManager:
                         "queued", game=target, previous_game=previous,
                         detail="released stop request removal failed",
                     )
+                # The proof above already accepted this receipt, and the store
+                # lock is still held, so it cannot have changed since.
+                try:
+                    receipt = self.store.receipts.load(request_id)
+                except StateCorruptError:
+                    receipt = None
                 state.update(
                     status="interrupted",
                     end_reason="switch-terminal-before-corner-active",
+                    start_failure_code=_start_failure_code(receipt),
                     last_error=None,
                     last_error_code=None,
                 )
@@ -2334,6 +2359,7 @@ class RetroCornerManager:
                     self._bind_hanjuku_start(state, receipt)
                     state.pop("switch_request_id", None)
                     state.pop("switch_status", None)
+                    state.pop("start_failure_code", None)
                     state.update(
                         status="active",
                         started_at=now.isoformat(),
@@ -2365,6 +2391,7 @@ class RetroCornerManager:
                         status="interrupted",
                         completed_at=now.isoformat(),
                         end_reason="switch-terminal-before-corner-active",
+                        start_failure_code=_start_failure_code(receipt),
                         last_error=None,
                         last_error_code=None,
                     )
@@ -2628,6 +2655,7 @@ class RetroCornerManager:
             started = self._local_now()
             state.pop("switch_request_id", None)
             state.pop("switch_status", None)
+            state.pop("start_failure_code", None)
             state.update(status="active", started_at=started.isoformat(),
                          ends_at=(started + dt.timedelta(minutes=self.config.duration_minutes)).isoformat())
             self._announce_start_locked(state)
@@ -2717,6 +2745,7 @@ class RetroCornerManager:
         started = self._local_now()
         state.pop("switch_request_id", None)
         state.pop("switch_status", None)
+        state.pop("start_failure_code", None)
         state.update(
             status="active",
             started_at=started.isoformat(),
@@ -4415,6 +4444,7 @@ class RetroCornerManager:
                 started = self._local_now()
                 state.pop("switch_request_id", None)
                 state.pop("switch_status", None)
+                state.pop("start_failure_code", None)
                 state.update(status="active", started_at=started.isoformat(),
                              ends_at=(started + dt.timedelta(minutes=self.config.duration_minutes)).isoformat())
                 self._announce_start_locked(state)
