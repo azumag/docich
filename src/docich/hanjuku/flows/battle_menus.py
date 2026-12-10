@@ -8,7 +8,8 @@ from __future__ import annotations
 from collections import Counter
 from types import SimpleNamespace
 
-from ..os_layer.screen import OKUNOTE_CHOICES, Screen, _confused_egg_battle_menu_rows
+from ..os_layer.screen import (OKUNOTE_CHOICES, Screen, _confused_egg_battle_menu_rows,
+                               _status_locked_egg_battle_menu_rows)
 from ... import hanjuku_chart as chart, hanjuku_experience as experience, hanjuku_reference as reference
 from ...hanjuku_egg_reference import general_max_hp
 from ..decision_log import _record
@@ -3491,11 +3492,26 @@ def _allied_egg_monster_rows(screen, battle):
 
 
 def _confused_enemy_left_command(screen):
-    """A confusion message beside the enemy's left-column command box."""
-    if 'めをまわしてる' not in (screen.text or '') or not screen.egg_rows:
+    """A red-status command box in the enemy's left column.
+
+    The parser only promotes the measured right-column box.  If an enemy turn
+    still reaches this owner (white left rows, or grey rows supplied by a
+    test/adapter), the enemy's identical status display must wait for the
+    enemy operation instead of taking our attack shortcut.
+    """
+    text = screen.text or ''
+    status = getattr(screen, 'red_status_message', '')
+    if not screen.egg_rows or not (status or 'めをまわしてる' in text or 'ネバネバ' in text):
         return False
-    return any(x == 40 and word == 'こうげき'
-               for line in screen.menu_rows for x, word in line.spans())
+    white_attack = any(x == 40 and word == 'こうげき'
+                       for line in screen.menu_rows for x, word in line.spans())
+    grey_attack = any(line.y == 192 and line.spans() == [(40, 'こうげき')]
+                      for line in getattr(screen, 'grey_menu_rows', ()) or ())
+    grey_retreat = any(line.y == 208 and line.spans() == [(40, 'たいきゃく')]
+                       for line in getattr(screen, 'grey_menu_rows', ()) or ())
+    if not (white_attack or (grey_attack and grey_retreat)):
+        return False
+    return 'confused' if 'めをまわしてる' in (status + text) else 'status'
 
 
 def egg_battle_step(screen: Screen, mem):
@@ -3509,11 +3525,16 @@ def egg_battle_step(screen: Screen, mem):
     A measured ゾンビ summon is the exception: it is met with melee and the
     egg is kept (owner 2026-11-24, ``MELEE_ONLY_SUMMONS``).
     """
-    if _confused_enemy_left_command(screen):
-        _record(mem, 'egg_battle_confused_enemy_wait',
+    enemy_status = _confused_enemy_left_command(screen)
+    if enemy_status:
+        decision = ('egg_battle_confused_enemy_wait' if enemy_status == 'confused'
+                    else 'egg_battle_status_locked_enemy_wait')
+        _record(mem, decision,
                 observed_metric={'cursor_y': screen.menu_cursor,
                                  'left_column_attack': True},
-                reason='混乱表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ')
+                reason=('混乱表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ'
+                        if enemy_status == 'confused' else
+                        '赤字状態異常表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ'))
         return []
     if screen.kind != 'egg_battle_menu':
         mem.pop('egg_menu_stage', None)
@@ -3528,6 +3549,13 @@ def egg_battle_step(screen: Screen, mem):
                                  'labels': sorted(_labels),
                                  'right_column_attack': True},
                 reason='混乱中は右列の自軍こうげきだけが選択可能なため、灰色のたいきゃくや敵コマンドへ進まずAで戦闘を進める')
+        return [pad('a')]
+    if _status_locked_egg_battle_menu_rows(screen, screen.egg_rows):
+        _record(mem, 'egg_battle_status_locked_attack',
+                observed_metric={'cursor_y': screen.menu_cursor,
+                                 'status': screen.red_status_message,
+                                 'right_column_grey_commands': True},
+                reason='赤字状態異常で右列の自軍コマンドが灰色に固定されているため、選択肢を移動せずAで戦闘を進める')
         return [pad('a')]
     # The same five-item list is classified egg_battle_menu once きりふだ drops
     # off its upper page.  The right-hand column is part of the evidence: the

@@ -666,6 +666,11 @@ class Screen:
     # arrow evidence and is never treated as "nothing is scrolled off".
     card_more_above: bool | None = None
     card_more_below: bool | None = None
+    # Disabled grey command rows measured separately from the selectable
+    # light rows.  They are evidence for a locked menu, never options.
+    grey_menu_rows: list[TextLine] = field(default_factory=list)
+    # Red status text read from the top row of a measured command box.
+    red_status_message: str = ''
 
     def has(self, needle: str) -> bool:
         return needle.replace(' ', '') in self.text
@@ -1174,25 +1179,85 @@ def _confused_egg_battle_menu_rows(screen, hp_rows):
     return not labels.intersection({'もうこうげき', 'たまごをつかう'})
 
 
-def _confusion_red_message(frame, screen):
-    """Read the red めをまわしてる row of a settled confusion command box.
+def _status_locked_grey_command_rows(screen):
+    """The grey こうげき/たいきゃく rows of a status-locked right-column box."""
+    rows = []
+    for y, label in ((192, 'こうげき'), (208, 'たいきゃく')):
+        row = next((line for line in screen.grey_menu_rows
+                    if line.y == y and line.spans() == [(176, label)]), None)
+        if row is None:
+            return []
+        rows.append(row)
+    return rows
 
-    The live box draws the confusion message in red (238,88,82) on the y176
-    row above the lone こうげき, so the light-text pass never sees it and the
-    box looked like a sliding partial menu with an unread cursor (g1590
-    2026-12-10 04:40: six ups, then input held forever). Only the right
-    column next to a lone y192 こうげき is read, so enemy boxes and ordinary
-    menus are untouched.
+
+def _red_status_row(red):
+    """The complete red y176 status row, without border/colour noise."""
+    for line in red:
+        for x, word in line.spans():
+            if line.y == 176 and x == 176 and len(word) >= 2 and word.endswith(('!', '！')):
+                return word
+    return ''
+
+
+def _red_status_message(frame, screen):
+    """Read the red status row of a measured right-column command box.
+
+    Two settled shapes share the same red top row: confusion leaves こうげき
+    white, while sticky/crying-style status effects leave both こうげき and
+    たいきゃく grey.  Reading any complete red y176 row keeps the second
+    family general without whitelisting every status string.  The x/geometry
+    checks below, not the red text alone, decide whether it is our menu.
     """
-    if frame is None or screen.battle is not None or 'めをまわしてる' in (screen.text or ''):
+    if frame is None or screen.battle is not None:
         return ''
-    if not any(line.y == 192 and line.spans() == [(176, 'こうげき')]
-               for line in screen.menu_rows):
+    white_confusion_attack = any(line.y == 192 and line.spans() == [(176, 'こうげき')]
+                                 for line in screen.menu_rows)
+    grey_locked = bool(_status_locked_grey_command_rows(screen))
+    if not (white_confusion_attack or grey_locked):
         return ''
     red = read_lines(frame, predicate=lambda r, g, b: r >= 200 and g <= 120 and b <= 120,
                      rect=(168, 168, 256, 192))
-    text = joined(red)
+    text = _red_status_row(red)
+    if white_confusion_attack:
+        # A white こうげき/たいきゃく box with another red label is the plain
+        # combat menu already owned by battle_menu_plain_command.  Only the
+        # confusion message changes that ownership.
+        return text if 'めをまわしてる' in text else ''
+    return text
+
+
+def _confusion_red_message(frame, screen):
+    text = _red_status_message(frame, screen)
     return text if 'めをまわしてる' in text else ''
+
+
+def _red_status_menu_evidence(screen, status):
+    """Positive evidence that the red row belongs to our right-column menu."""
+    if screen.menu_cursor not in (192, 208) or not screen.egg_rows:
+        return False
+    if 'めをまわしてる' in status:
+        return any(line.y == 192 and line.spans() == [(176, 'こうげき')]
+                   for line in screen.menu_rows)
+    return bool(_status_locked_grey_command_rows(screen))
+
+
+def _status_locked_egg_battle_menu_rows(screen, hp_rows):
+    """The greyed-out self command box locked by a red status effect.
+
+    Unlike めをまわしてる (whose こうげき stays white), ネバネバ and the
+    same-shape status rows disable both command rows.  The rows remain
+    non-selectable evidence in ``grey_menu_rows``; the right-column knight
+    and the stacked summon HP panel keep enemy boxes and ordinary battle
+    panels out of this classification.
+    """
+    if screen.battle is not None or not hp_rows:
+        return False
+    if not (screen.red_status_message or 'ネバネバ' in (screen.text or '')):
+        return False
+    if screen.menu_cursor not in (192, 208):
+        return False
+    return bool(_status_locked_grey_command_rows(screen))
 
 
 def _confused_egg_battle_menu(frame, screen):
@@ -1353,6 +1418,7 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         grey = read_lines(frame, predicate=lambda r,g,b: 95 <= min(r,g,b)
                           and max(r,g,b) <= 120 and max(r,g,b)-min(r,g,b) <= 5,
                           rect=(176,176,256,216))
+        screen.grey_menu_rows = grey
         screen.hidden_battle_commands = all(
             any(line.y == y and line.spans() == [(176,label)] for line in grey)
             for y,label in _BATTLE_COMMANDS)
@@ -1366,17 +1432,20 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         # 40 -> 22 and the enemy only 57 -> 49.
         box_rows = _box_rows(grey)
         screen.disabled_item_box = bool(box_rows)
-    if screen.menu_rows or screen.hidden_battle_commands or screen.disabled_item_box:
-        cursor_rows = (box_rows or
+    status_rows = _status_locked_grey_command_rows(screen)
+    if screen.menu_rows or screen.hidden_battle_commands or screen.disabled_item_box or status_rows:
+        cursor_rows = (box_rows or status_rows or
                        ([TextLine(y, ((176, label),)) for y, label in _BATTLE_COMMANDS]
                         if _human_commands(screen) or screen.hidden_battle_commands else screen.menu_rows))
         screen.menu_cursor = _menu_cursor(frame, cursor_rows)
         screen.hidden_battle_commands &= screen.menu_cursor is not None
         screen.disabled_item_box &= screen.menu_cursor is not None
         screen.egg_rows = _egg_rows(frame)
-    confusion = _confusion_red_message(frame, screen)
-    if confusion:
-        screen.text = confusion + (screen.text or '')
+    red_status = _red_status_message(frame, screen)
+    if red_status:
+        screen.red_status_message = red_status
+        if _red_status_menu_evidence(screen, red_status):
+            screen.text = red_status + (screen.text or '')
     screen.egg_battle_menu_drawing = _partial_egg_battle_menu(frame, screen)
     if screen.egg_battle_menu_drawing and not screen.egg_rows:
         screen.egg_rows = _egg_rows(frame)   # the panel names whose box is moving
@@ -1648,6 +1717,8 @@ def classify_text(s: Screen) -> str:
         # it to the egg battle owner, which already nudges an unread cursor up.
         return 'egg_battle_menu'
     if _confused_egg_battle_menu_rows(s, s.egg_rows):
+        return 'egg_battle_menu'
+    if _status_locked_egg_battle_menu_rows(s, s.egg_rows):
         return 'egg_battle_menu'
     if _human_commands(s) or s.hidden_battle_commands or s.disabled_item_box or s.mixed_item_box:
         return 'battle_menu'
