@@ -2397,6 +2397,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         mem.pop('egg_choice', None)
     if kind != 'egg_battle_menu':
         mem.pop('egg_menu_stage',None)
+        mem.pop('egg_status_attack_ups',None)
         mem.pop('egg_battle_row_dead',None)
         mem.pop('enemy_general_menu', None)
         mem.pop('enemy_general_menu_pending', None)

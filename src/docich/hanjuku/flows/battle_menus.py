@@ -9,6 +9,7 @@ from collections import Counter
 from types import SimpleNamespace
 
 from ..os_layer.screen import (OKUNOTE_CHOICES, Screen, _confused_egg_battle_menu_rows,
+                               _status_attack_only_egg_battle_menu_rows,
                                _status_locked_egg_battle_menu_rows)
 from ... import hanjuku_chart as chart, hanjuku_experience as experience, hanjuku_reference as reference
 from ...hanjuku_egg_reference import general_max_hp
@@ -3825,6 +3826,9 @@ def _confused_enemy_left_command(screen):
     return 'confused' if 'めをまわしてる' in (status + text) else 'status'
 
 
+EGG_STATUS_ATTACK_UP_LIMIT = 2
+
+
 def egg_battle_step(screen: Screen, mem):
     """Summoned-monster battle: a turn menu that waits for a command.
 
@@ -3860,6 +3864,22 @@ def egg_battle_step(screen: Screen, mem):
                                  'labels': sorted(_labels),
                                  'right_column_attack': True},
                 reason='混乱中は右列の自軍こうげきだけが選択可能なため、灰色のたいきゃくや敵コマンドへ進まずAで戦闘を進める')
+        return [pad('a')]
+    if _status_attack_only_egg_battle_menu_rows(screen, screen.egg_rows):
+        # g1613 ビビッてる!!: only the white こうげき is selectable.  Confirm
+        # it at the measured knight row; a cursor on the grey たいきゃく is
+        # stepped up a bounded number of times instead of confirming it.
+        ups = mem.get('egg_status_attack_ups') or 0
+        if screen.menu_cursor == 208 and type(ups) is int and ups < EGG_STATUS_ATTACK_UP_LIMIT:
+            mem['egg_status_attack_ups'] = ups + 1
+            return [pad('up')]
+        mem.pop('egg_status_attack_ups', None)
+        _record(mem, 'egg_battle_status_attack',
+                observed_metric={'cursor_y': screen.menu_cursor,
+                                 'status': screen.red_status_message,
+                                 'labels': sorted(_labels),
+                                 'grey_retreat': True},
+                reason='赤字状態異常で右列の自軍こうげきだけが白く選択可能（たいきゃくは灰色）なため、卵・切り札の行を探さずAでこうげきを確定する')
         return [pad('a')]
     if _status_locked_egg_battle_menu_rows(screen, screen.egg_rows):
         _record(mem, 'egg_battle_status_locked_attack',
