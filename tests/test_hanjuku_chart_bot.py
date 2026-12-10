@@ -2161,6 +2161,35 @@ def test_monster_menu_holds_for_the_enemy_ai_then_act_beyond_the_limit():
     assert [r for r in records if r['decision'] == 'monster_menu_choice']
 
 
+def test_enemy_monster_menu_cursor_recheck_still_uses_the_bounded_hold():
+    """docich#6610: scope変更後に騎士が読めない敵側メニューで入力停止しない。"""
+    visible = monster_menu_frame(['ダイナマイト', 'ミサイルくん'],
+                                 ally=('どうし', 90), enemy=('セクシーボンバー', 77), cursor=0)
+    hidden = monster_menu_frame(['ダイナマイト', 'ミサイルくん'],
+                                ally=('どうし', 90), enemy=('セクシーボンバー', 77), cursor=None)
+    state = {'policy': {'chapter': 1}}
+    records = []
+    actions, state = decide(visible, state)
+    records += state['_records']
+    assert actions == []
+    assert state['policy']['monster_menu_hold'] == 1
+
+    state['policy']['monster_menu_cursor_recheck'] = True
+    for expected_hold in range(2, policy.MONSTER_MENU_HOLD_LIMIT + 1):
+        actions, state = decide(hidden, state)
+        records += state['_records']
+        assert actions == []
+        assert state['policy']['monster_menu_hold'] == expected_hold
+
+    actions, state = decide(hidden, state)
+    records += state['_records']
+    assert actions[0]['buttons'] == ['a']
+    stuck = [r for r in records if r['decision'] == 'monster_menu_wait'
+             and r.get('deviation_reason') == 'enemy_menu_stuck']
+    assert stuck and stuck[-1]['observed_metric']['hold_observations'] == policy.MONSTER_MENU_HOLD_LIMIT + 1
+    assert [r for r in records if r['decision'] == 'monster_menu_choice']
+
+
 def test_monster_menu_without_a_knight_steps_rows_then_confirms():
     frame = monster_menu_frame(['ダッシュプレス', 'メガトンプレス'],
                                ally=('ローラーキラー', 40), enemy=('クイーン', 100), cursor=None)
