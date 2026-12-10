@@ -77,6 +77,25 @@ def test_generate_briefing_fails_closed_when_only_covered_or_empty(tmp_path):
     assert missing["reason"] == "no-uncovered-breaking-news"
 
 
+def test_window_seconds_can_be_adjusted_by_environment(tmp_path):
+    root = tmp_path / "soren"
+    state = tmp_path / "state"
+    state.mkdir()
+    records = [
+        _record(1, ts="2026-12-10T03:30:00Z"),
+        _record(2, ts="2026-12-10T02:00:00Z"),
+    ]
+    _write_archive(root, records)
+
+    payload = briefing.generate_briefing(
+        soren_root=root, state_dir=state, clock=lambda: 1796875200.0,
+        env={"DOCICH_JIJI_NEWS_WINDOW_SECONDS": "3600"}, mark_covered=False,
+    )
+
+    assert payload["window_seconds"] == 3600
+    assert payload["archive_ids"] == ["id1"]
+
+
 def test_llm_invalid_output_falls_back_and_valid_output_is_used(tmp_path):
     root = tmp_path / "soren"
     state = tmp_path / "state"

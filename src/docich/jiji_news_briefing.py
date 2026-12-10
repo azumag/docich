@@ -155,6 +155,26 @@ def read_breaking_archive(path: Path, *, now: float | None = None,
     return records
 
 
+
+def resolve_window_seconds(window_seconds: int | None = None,
+                           env: Mapping[str, str] | None = None) -> int:
+    """Resolve the archive age window; ``DOCICH_JIJI_NEWS_WINDOW_SECONDS`` may tune it."""
+    if window_seconds is not None and window_seconds != DEFAULT_WINDOW_SECONDS:
+        value = window_seconds
+    else:
+        source = os.environ if env is None else env
+        raw = source.get("DOCICH_JIJI_NEWS_WINDOW_SECONDS") if isinstance(source, Mapping) else None
+        if raw in (None, ""):
+            value = DEFAULT_WINDOW_SECONDS if window_seconds is None else window_seconds
+        else:
+            try:
+                value = int(str(raw), 10)
+            except (TypeError, ValueError):
+                raise JijiNewsBriefingError("invalid window") from None
+    if type(value) is not int or not 300 <= value <= 7 * 24 * 3600:
+        raise JijiNewsBriefingError("invalid window")
+    return value
+
 def load_covered_ids(state_dir: Path) -> set[str]:
     try:
         raw = json.loads((Path(state_dir) / COVERED_FILENAME).read_text(encoding="utf-8"))
@@ -325,6 +345,18 @@ def build_fallback_slides(records: Sequence[dict]) -> list[dict]:
     return validate_slides(slides)
 
 
+
+def _valid_slide_source(item: object) -> bool:
+    if not isinstance(item, str) or len(item) > 240 or not item.strip():
+        return False
+    if item == "速報アーカイブ":
+        return True
+    try:
+        parsed = urlsplit(item)
+    except ValueError:
+        return False
+    return parsed.scheme in {"http", "https"} and bool(parsed.netloc)
+
 def validate_slides(slides: object) -> list[dict]:
     if not isinstance(slides, list) or not 5 <= len(slides) <= MAX_SLIDES:
         raise JijiNewsBriefingError("invalid slide count")
@@ -347,9 +379,7 @@ def validate_slides(slides: object) -> list[dict]:
                 or any(not isinstance(item, str) or not item or len(item) > 90 for item in bullets)
                 or not isinstance(raw.get("highlight"), str) or not raw["highlight"]
                 or not isinstance(sources, list) or len(sources) > MAX_URLS_PER_SLIDE
-                or any(not isinstance(item, str) or len(item) > 240
-                       or (item != "速報アーカイブ" and urlsplit(item).scheme not in {"http", "https"})
-                       for item in sources)
+                or any(not _valid_slide_source(item) for item in sources)
                 or not isinstance(speech, str) or not speech or len(speech) > 800):
             raise JijiNewsBriefingError("invalid slide fields")
         kinds.append(kind)
@@ -417,7 +447,6 @@ def _extract_json_object(text: str) -> dict | None:
     return value if isinstance(value, dict) else None
 
 
-
 def web_material_collector(queries: Sequence[str], *, env: Mapping[str, str],
                            timeout_sec: float = 12.0):
     """Adapter hook for the existing verified public-web material path.
@@ -429,6 +458,7 @@ def web_material_collector(queries: Sequence[str], *, env: Mapping[str, str],
     from .web_material import collect_verified_web_material
 
     return collect_verified_web_material(queries, env=env, timeout_sec=timeout_sec)
+
 
 def collect_topic_material(records: Sequence[dict], *, env: Mapping[str, str] | None = None,
                            collector: Callable | None = None):
@@ -465,6 +495,7 @@ def generate_briefing(g=None, *, soren_root: Path | None = None, state_dir: Path
         if g is None or not getattr(g, "state_dir", None):
             raise JijiNewsBriefingError("state dir unavailable")
         state_dir = Path(g.state_dir)
+    window_seconds = resolve_window_seconds(window_seconds, env)
     archive_path = Path(soren_root) / ARCHIVE_RELATIVE_PATH
     now = float(clock())
     records = read_breaking_archive(archive_path, now=now, window_seconds=window_seconds, clock=clock)
