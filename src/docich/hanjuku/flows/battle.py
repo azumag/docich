@@ -41,7 +41,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _egg_race_pressure, _score_pressure,
                                _monster_only_eggless_card_allowed,
                                _release_interrupted_card_flow,
-                               _hero_losing_melee, _hero_retreat_needed, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
+                               _hero_losing_melee, _hero_retreat_needed, _is_hero_general, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
                                _launched_carried_snapshot,
                                _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal,
                                _hp1_resource_hold, _opening_resource_menu,
@@ -1928,15 +1928,10 @@ def _hero_retreat_open(mem, cur):
                                  'egg_attempts': rescue.get('egg_attempts')},
                 reason='防衛戦は退却できないため、危険時に卵の救済メニューを先に開く')
         return _human_menu_open(cur, 'survival', mem)
-    ally = cur.get('ally')
-    if (mem.get('chapter') == 9 and isinstance(ally, str)
-            and ally not in ('', NAME, 'しゅじんこう', 'しじんこう')):
-        # Owner 2026-11-09: in chapter 9 only the hero retreats, so the menu
-        # opened "to check the retreat" is refused at once
-        # (battle_retreat_forbidden) and, with the rescue already spent, it
-        # stayed open (the game paused) for 101 observations per cycle
-        # (g1190 2026-11-16 シェーブル vs ジェラート). Eggs and cards are
-        # still offered by the survival menu.
+    if not _is_hero_general(cur.get('ally')):
+        # Owner 2026-12-10: only the hero retreats in every chapter.  A
+        # non-hero must not open a retreat menu it cannot use; eggs, cards
+        # and おくのて stay with the survival path above/below.
         return None
     if _critical_safe_card(mem, cur, cur.get('survival') or {}, for_retreat=True):
         return None
@@ -2062,7 +2057,7 @@ def _hero_retreat_open(mem, cur):
                              if isinstance(cur.get('card_flow'), dict) else None,
                              'melee_balance': _melee_balance(cur),
                              'retreat_assessment': dict(cur.get('retreat_assessment') or {})},
-            reason='主人公の敗北によるゲームオーバーまたは一般将軍の喪失を避けるため退却の可否を確認')
+            reason='主人公の敗北によるゲームオーバーを避けるため退却の可否を確認')
     return _human_menu_open(cur, 'retreat', mem)
 
 

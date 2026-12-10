@@ -43,7 +43,7 @@ def test_positive_egg_precedes_visible_retreat_even_at_critical_hp(ally):
     {'exhausted': True}, {'egg_attempted': True}, {'pending_opens': 3}, {'opens': 12},
 ])
 def test_failed_or_bounded_rescue_does_not_suppress_retreat_forever(rescue):
-    mem = memory(); mem['battle']['survival'] = rescue
+    mem = memory(ally=p.NAME); mem['battle']['survival'] = rescue
     assert not p._egg_before_retreat(mem, mem['battle'])
     assert p._hero_retreat_open(mem, mem['battle']) == [p.pad('b')]
 
