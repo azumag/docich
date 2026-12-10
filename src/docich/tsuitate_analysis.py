@@ -125,12 +125,29 @@ def _line_gain(before, after, side):
     return None
 
 
-def _purpose(before, after, usi, side, captured=None):
+def _purpose(before, after, usi, side, captured=None, *, bot_color=None):
     piece = after[_destination(usi)]
+    opponent = "gote" if side == "sente" else "sente"
+    if _checked(after, opponent):
+        if bot_color == side:
+            checking = "相手玉に王手をかけています"
+        elif bot_color in {"sente", "gote"}:
+            checking = "同志AI玉に王手をかけています"
+        else:
+            checking = "相手玉に王手をかけています"
+        if captured:
+            checking = f"{sb.piece_name(sb.demote(captured))}を取りつつ{checking}"
+        return checking, 9
     if _checked(before, side) and not _checked(after, side):
-        return "自玉への王手を解消しています", 8
+        if bot_color == side:
+            resolved = "同志AI玉への王手を解消しています"
+        elif bot_color in {"sente", "gote"}:
+            resolved = "相手玉への王手を解消しています"
+        else:
+            resolved = "自玉への王手を解消しています"
+        return resolved, 8
     if captured:
-        return f"{sb.piece_name(sb.demote(captured))}を持ち駒にし、後で打つ選択肢を得ています", 6
+        return f"{sb.piece_name(sb.demote(captured))}を持ち駒にしています", 6
     if usi.endswith("+"):
         benefit = {"+B": "一歩の縦横移動を加えています",
                    "+R": "一歩の斜め移動を加えています"}.get(
@@ -157,12 +174,12 @@ def _can_be_taken(board, target, side):
     return False
 
 
-def _alternative(before, actual, side):
+def _alternative(before, actual, side, *, bot_color=None):
     candidates = []
     for usi, after, captured in board_candidates(before, side):
         if usi == actual:
             continue
-        purpose, motif = _purpose(before, after, usi, side, captured)
+        purpose, motif = _purpose(before, after, usi, side, captured, bot_color=bot_color)
         danger = _can_be_taken(after, _destination(usi), side)
         # This only picks an explanatory contrast, never an evaluation of who wins.
         gain = _VALUE.get(sb.demote(captured or "K").upper(), 0)
@@ -200,7 +217,7 @@ def _positions(moves):
     return positions
 
 
-def analysis_cards(moves, start, end):
+def analysis_cards(moves, start, end, *, bot_color=None):
     """At most three evidence-backed focal points, best explanatory contrast first."""
     positions = _positions(moves)
     if not positions:
@@ -210,7 +227,7 @@ def analysis_cards(moves, start, end):
         n, side, usi = move["n"], move["side"], move["usi"]
         if not start <= n <= end:
             continue
-        purpose, priority = _purpose(before, after, usi, side, facts["captured"])
+        purpose, priority = _purpose(before, after, usi, side, facts["captured"], bot_color=bot_color)
         target = _destination(usi)
         reply = moves[n] if n < len(moves) else None
         recaptured = (reply is not None and reply["side"] != side
@@ -231,12 +248,28 @@ def analysis_cards(moves, start, end):
     cards = []
     for priority, n, before, purpose, assessment in sorted(ranked, key=lambda x: (-x[0], x[1]))[:3]:
         move = moves[n - 1]
-        observation = f"焦点は{n}手目{move['notation']}。{purpose}。"
-        alternative = _alternative(before, move["usi"], move["side"])
+        observation = f"{n}手目{move['notation']}。{purpose}。"
+        alternative = _alternative(before, move["usi"], move["side"], bot_color=bot_color)
         cards.append({"focus": n, "observation": observation, "assessment": assessment,
                       "alternative": alternative, "limit": LIMIT,
                       "text": observation + assessment + alternative + LIMIT})
     return cards
+
+
+def move_check_flags(moves) -> dict:
+    """``{move_number: whether that move checks the opponent king}``.
+
+    The flags are derived only after the complete annotated replay matches its
+    own per-move snapshots; drifted or partial evidence yields no claims.
+    """
+    positions = _positions(moves)
+    if not positions:
+        return {}
+    flags = {}
+    for move, (_before, after, _facts) in zip(moves, positions):
+        opponent = "gote" if move["side"] == "sente" else "sente"
+        flags[move["n"]] = _checked(after, opponent)
+    return flags
 
 
 FOUL_LABELS = {
@@ -442,6 +475,7 @@ def explain_foul(before, side, usi, *, bot_color, move_number, hands=None) -> di
     prefix = f"{move_number}手目の前、" if type(move_number) is int and move_number > 0 else ""
     commentary = (f"{prefix}{actor}が{notation}としました。{detail}ため、"
                   f"{reason_label}は反則です。{meaning}。")
+    note = f"{actor} {notation} — {reason_label}（{detail}）"
     return {
         "moveNumber": move_number if type(move_number) is int else 0,
         "side": side,
@@ -455,6 +489,7 @@ def explain_foul(before, side, usi, *, bot_color, move_number, hands=None) -> di
         "detail": detail,
         "meaning": meaning,
         "commentary": commentary,
+        "note": note,
     }
 
 

@@ -165,11 +165,15 @@ function currentComment(index){
 function eventText(move,viewer,board){
  if(!move)return "";
  const own=move.side===viewer,actor=own?"同志AI":"相手";
- if(move.captured)return own?"同志AIが相手の"+move.captured+"を取った！":"同志AIの"+move.captured+"を取られた！";
- const squares=moveSquares(move.usi),piece=pieceBaseAt(board,squares.to);
- if(move.promote)return actor+"が"+piece+"を成った";
- if(move.drop)return actor+"が"+piece+"を打った";
- return "";
+ let text="";
+ if(move.captured)text=own?"同志AIが相手の"+move.captured+"を取った！":"同志AIの"+move.captured+"を取られた！";
+ else{
+  const squares=moveSquares(move.usi),piece=pieceBaseAt(board,squares.to);
+  if(move.promote)text=actor+"が"+piece+"を成った";
+  else if(move.drop)text=actor+"が"+piece+"を打った";
+ }
+ if(move.check)return text?text+" 王手！":(own?"同志AIが相手玉に王手をかけた！":"相手が同志AI玉に王手をかけた！");
+ return text;
 }
 function visibleMoveWindow(index,total){
  if(!total)return [1,0];

@@ -46,6 +46,7 @@ CHUNK_AUDIO_WAIT_S = 45.0
 #: bounded show small enough beside the per-move boards.
 MAX_SHOW_FOULS = 32
 MAX_FOUL_SPEECH = 240
+MAX_FOUL_NOTE = 120
 MAX_ENDING_SPEECH = 240
 FOUL_HOLD_SECONDS = 3.0
 ENDING_HOLD_SECONDS = 4.0
@@ -103,7 +104,7 @@ def _foul_card(raw):
         return None
     from_sq = raw.get("from_sq")
     to_sq = raw.get("to_sq")
-    return {
+    out = {
         "moveNumber": number,
         "side": side,
         "usi": usi,
@@ -115,6 +116,10 @@ def _foul_card(raw):
         "reason_label": label,
         "commentary": commentary,
     }
+    note = _short(raw.get("note"), MAX_FOUL_NOTE)
+    if note is not None:
+        out["note"] = note
+    return out
 
 
 def _fouls(raw):
@@ -166,13 +171,13 @@ def _hands(move) -> dict:
     return out
 
 
-def fallback_chunk_text(moves, start: int, end: int) -> str:
+def fallback_chunk_text(moves, start: int, end: int, *, bot_color=None) -> str:
     """Use the same grounded analysis even when the language model is unavailable."""
     from .tsuitate_analysis import UNAVAILABLE, analysis_cards
 
     if not any(start <= move["n"] <= end for move in moves):
         return ""
-    cards = analysis_cards(moves, start, end)
+    cards = analysis_cards(moves, start, end, bot_color=bot_color)
     return cards[0]["text"] if cards else UNAVAILABLE
 
 
@@ -219,6 +224,12 @@ def build_show(moves, *, color: str, opponent=None, result=None, status=None,
     """The bounded payload the view renders and the corner steps through."""
     if not isinstance(moves, list) or not 1 <= len(moves) <= MAX_SHOW_MOVES:
         raise ShowError("invalid kifu")
+    try:
+        from .tsuitate_analysis import move_check_flags
+
+        check_flags = move_check_flags(moves)
+    except Exception:
+        check_flags = {}
     compact = []
     for move in moves:
         compact.append({
@@ -229,6 +240,7 @@ def build_show(moves, *, color: str, opponent=None, result=None, status=None,
             "captured": move.get("captured"),
             "promote": bool(move.get("promote")),
             "drop": bool(move.get("drop")),
+            "check": bool(move.get("check")) or check_flags.get(move["n"], False) is True,
             "ms": _ms(move),
             "hands": _hands(move),
             "board": move.get("board"),
@@ -366,7 +378,7 @@ def step_plan(payload, *, step_seconds: float = STEP_SECONDS,
     for start, end in chunk_ranges(len(moves)):
         text = commentary.get(str(start))
         if not isinstance(text, str) or not text:
-            text = fallback_chunk_text(moves, start, end)
+            text = fallback_chunk_text(moves, start, end, bot_color=payload.get("color"))
         plan.append({"start": start, "end": end, "text": text, "at": at})
         at += (end - start + 1) * float(step_seconds)
     return plan

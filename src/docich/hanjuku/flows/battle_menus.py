@@ -4995,13 +4995,19 @@ def monster_menu_step(screen: Screen, mem):
         if had_cursor_context:
             mem['monster_menu_cursor_recheck'] = True
     if mem.get('monster_menu_cursor_recheck'):
-        if (type(screen.menu_cursor) is not int
-                or screen.menu_cursor not in {line.y for line in rows}):
+        cursor_rechecked = (type(screen.menu_cursor) is int
+                            and screen.menu_cursor in {line.y for line in rows})
+        if cursor_rechecked:
+            mem.pop('monster_menu_cursor_recheck', None)
+        elif owner != 'enemy':
             _record(mem, 'monster_menu_wait', deviation_reason='scope_cursor_unread',
                     observed_metric={'owner': owner, 'scope': scope},
                     reason='所有者・召喚獣が変わり旧予測を破棄したため、実カーソルを再観測するまで確定しない')
             return []
-        mem.pop('monster_menu_cursor_recheck', None)
+        # An enemy-owned menu is only a wait at first, so an unread knight must
+        # not bypass MONSTER_MENU_HOLD_LIMIT forever.  Once the bounded wait is
+        # exhausted the ordinary no-cursor row-step fallback below can move the
+        # stuck screen instead of freezing the corner (docich#6610).
     if owner == 'enemy':
         hold = int(mem.get('monster_menu_hold') or 0) + 1
         mem['monster_menu_hold'] = hold
