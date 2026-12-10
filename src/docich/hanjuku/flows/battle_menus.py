@@ -3501,7 +3501,7 @@ def _confused_enemy_left_command(screen):
     """
     text = screen.text or ''
     status = getattr(screen, 'red_status_message', '')
-    if not screen.egg_rows or not (status or 'めをまわしてる' in text or 'ネバネバ' in text):
+    if not screen.egg_rows or not (status or '!' in text or '！' in text):
         return False
     white_attack = any(x == 40 and word == 'こうげき'
                        for line in screen.menu_rows for x, word in line.spans())

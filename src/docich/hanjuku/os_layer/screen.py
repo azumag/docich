@@ -1253,7 +1253,8 @@ def _status_locked_egg_battle_menu_rows(screen, hp_rows):
     """
     if screen.battle is not None or not hp_rows:
         return False
-    if not (screen.red_status_message or 'ネバネバ' in (screen.text or '')):
+    status_text = screen.red_status_message or (screen.text or '')
+    if '!' not in status_text and '！' not in status_text:
         return False
     if screen.menu_cursor not in (192, 208):
         return False
