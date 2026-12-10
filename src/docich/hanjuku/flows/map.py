@@ -3082,6 +3082,7 @@ def map_step(screen: Screen, mem, frame):
         mem.pop('near_goal', None)
         mem.pop('cursor', None)                  # no roof near: jump again rather than search
         _record(mem, 'align_failed', chart_step=order['step'], target=source, screen=screen.kind,
+                observed_metric=_align_metric(mem, order),
                 reason='全体マップで選んだ出撃元の近くに屋根が無いため全体マップを開き直す')
     if screen.cursor and not screen.marker:
         # Owner 2026-11-19: an own castle is reached with the しろ list's
@@ -3273,6 +3274,29 @@ def _target_owner_mismatch_response(screen, mem, order, frame, radius):
     return [pad('b')]
 
 
+def _align_metric(mem, order):
+    """The last roof alignment's observation plus the Y jump it followed."""
+    step = order['step']
+    residual = (mem.get('y_jumped_res') or {}).get(step)
+    return {**(mem.get('_align_observation') or {}),
+            'y_jumped': (mem.get('y_jumped') or {}).get(step),
+            'y_jumped_res': list(residual) if residual else None,
+            'chapter': mem.get('chapter')}
+
+
+def _trust_precise_landing(mem, order, observation) -> bool:
+    """A precise Y landing on an attack target with no readable roof around it.
+
+    Any roof within ``ALIGN_RADIUS``, clipped or of the other owner, is
+    evidence the screen can be read there, so the landing still needs it. Our
+    own castles are never trusted blind, and the boss has its own check.
+    """
+    return bool(_precise_y_landing(mem, order)
+                and observation and observation.get('near_any') == 0
+                and order['target'] not in _owned(mem)
+                and not chart.is_boss_castle(order['target']))
+
+
 def target_step(screen: Screen, mem, frame):
     if _drop_stale_y_jump(screen, mem):
         return []
@@ -3359,9 +3383,17 @@ def target_step(screen: Screen, mem, frame):
             if mismatch is not None:
                 return mismatch
             mem.pop('near_goal', None)
-            mem.pop('cursor', None)
-            _record(mem, 'align_failed', chart_step=order['step'], target=order['target'],
-                    screen=screen.kind, reason='全体マップで選んだ出撃先の近くに屋根が無いため全体マップを開き直す')
+            if _trust_precise_landing(mem, order, mem.get('_align_observation')):
+                mem['cursor'], mem['uncertain'] = list(goal), False
+                result = 'arrived'
+                _record(mem, 'align_trusted_landing', chart_step=order['step'], target=order['target'],
+                        screen=screen.kind, observed_metric=_align_metric(mem, order),
+                        reason='Yジャンプが出撃先のマスへ精密に着地し、近くに読める屋根が無いため着地を到着とする')
+            else:
+                mem.pop('cursor', None)
+                _record(mem, 'align_failed', chart_step=order['step'], target=order['target'],
+                        screen=screen.kind, observed_metric=_align_metric(mem, order),
+                        reason='全体マップで選んだ出撃先の近くに屋根が無いため全体マップを開き直す')
     if (result is None and screen.marker and not y_jump_unreachable(mem, order['target'])
             and _want_y_jump(mem, order, order['target'], 'target')):
         # Carry the same measured cell the walking path uses (route offsets
