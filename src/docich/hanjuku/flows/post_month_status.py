@@ -2364,7 +2364,10 @@ def step(screen, mem, frame, *, boss_dispatch=False):
             return _reopen_overclosed_roster(mem, state, screen)
         if screen.kind == 'map':
             return _reopen_overclosed_roster(mem, state, screen)
-        if house.roster(screen):
+        names = house.roster(screen)
+        if screen.kind in {'castle_menu', 'castle_info'} and not names:
+            return None
+        if names:
             _stage(state, 'roster')
             state['list_moves'] = state.get('list_moves', 0) + 1
             return [pad('down')]
