@@ -218,6 +218,13 @@ def decide_and_act(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext") 
         from . import shadow
         shadow.decide_and_act(deps, state, ctx)
         return None
+    if ctx.mode == "trade":
+        # The account-wide loss limit (daily cap, drawdown latch) blocks NEW buys only:
+        # the causes join this cycle's block reasons, so sells still go out.
+        from .loss_limit import judge_cycle
+        guard = judge_cycle(deps, ctx)
+        if guard is not None:
+            ctx.block_reasons.update(guard.causes)
     decisions = build_decisions(deps, state, ctx)
     state.record_failures = decisions.record_failures
     if ctx.mode != "trade":
