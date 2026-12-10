@@ -22,7 +22,7 @@ from .battle import _card_battle_reading, _card_gate_close, _hero_retreat_open, 
 from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CARD_LIST_CURSOR_LIMIT,
                                CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_spend_attempts, _note_card_spend_attempt,
                                OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels,
-                               _begin_card_flow, _card_chain_attempt_count, _card_miss_evidence, _card_usable_here,
+                               _begin_card_flow, _card_miss_evidence, _card_usable_here,
                                _confirm_card_effect,
                                _note_card_flow_event,
                                _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
@@ -1133,14 +1133,13 @@ def _survival_menu(screen, mem, cur):
                     observed_metric={'confirmed_kit': list(confirmed_kit),
                                      'melee_balance': _melee_balance(cur)},
                     reason='出撃確定の携行札と確定使用の差分から使える切り札が無いと分かるため、携行確認のためだけの実メニュー開放を省く')
-    # docich#5998/#5987/#6649: cards_checked counts every きりふだ inspection,
-    # including ones that ended in a real selection. Each confirmed use or
-    # selected-but-unconfirmed spend earns one more bounded inspection so
-    # carried cards are not cut off at the third open while the enemy still
-    # stands; empty checks still share the same finite ceiling (attempts are
-    # bounded by the carried kit).
-    attempts = _card_chain_attempt_count(cur)
-    card_check_limit = (6 if critical else 3) + attempts
+    # docich#5998/#5987: cards_checked counts every きりふだ inspection,
+    # including ones that ended in a real selection and use. Each confirmed
+    # use earns one more bounded inspection so carried cards are not cut off
+    # at the third open while the enemy still stands; empty checks still
+    # share the same finite ceiling (uses are bounded by the carried kit).
+    uses = len(cur.get('cards_used') or [])
+    card_check_limit = (6 if critical else 3) + uses
     if (critical or _dying_with_egg(mem, cur) or rescue.get('egg_priority')) and egg_ready and not safe_card:
         label = 'たまごをつかう'
     elif (not cur.get('cards_empty_observed')
