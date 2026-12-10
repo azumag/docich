@@ -9,6 +9,8 @@ from types import SimpleNamespace
 from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import battle_menus as B
 from docich.hanjuku.os_layer.screen import Screen
+from docich.hanjuku_font import TextLine
+from docich.hanjuku_screen import EggRow
 
 BOSS = chart.boss_castle(6)
 
@@ -151,6 +153,55 @@ def test_a_fresh_scroll_exhaustion_holds_the_attack_for_the_rearm_grace(monkeypa
         assert B.egg_battle_step(screen(text='こうげきもうこうげき'), mem) == [B.pad(key)]
     assert mem['battle']['summon_card_scroll'] == 1
     assert not any(r['decision'] == 'battle_boss_card_missed' for r in mem['_records'])
+
+
+def test_the_cursor_on_a_summon_card_row_opens_before_the_ch12_attack_scroll():
+    # docich#6649 measured geometry: after the third down the middle page has
+    # もうこうげき at y176, a grey egg row at y192, and きりふだ at y208 with
+    # the cursor already on y208.  The generic ch12 attack-scroll used to own
+    # this frame first and moved up onto the grey row instead of opening it.
+    rows = [TextLine(176, ((176, 'もうこうげき'),)),
+            TextLine(208, ((176, 'きりふだ'),))]
+    sc = Screen(rows, None, 'もうこうげききりふだ', kind='egg_battle_menu',
+                menu_rows=rows, menu_cursor=208,
+                egg_rows=[EggRow('ヘーゼル', 50, 'ally', 80),
+                          EggRow('とうめいにんげん', 100, 'enemy', 80)])
+    mem = memory()
+    mem['chapter'] = 12
+    battle = mem['battle']
+    battle.update(side='attack', planned_cards=['フットバース'],
+                  cards_selected=[], cards_used=[], cards_unclassified=[],
+                  enemy_summon_observed=True, summon_egg_unavailable=True)
+
+    assert B.egg_battle_step(sc, mem) == [B.pad('a')]
+    assert battle['card_flow']['card'] == 'フットバース'
+    assert not battle.get('human_command_scroll')
+    opened = [r for r in mem['_records'] if r['decision'] == 'battle_summon_card_open']
+    assert len(opened) == 1
+    assert opened[0]['card'] == 'フットバース'
+    assert not any(r['decision'] == 'battle_menu_scroll_up' for r in mem['_records'])
+
+
+def test_a_card_rearm_grants_a_fresh_bounded_row_read(monkeypatch):
+    # docich#6649: the first row-unread verdict happened before the bounded
+    # reveal was re-armed.  That old verdict must not make the newly revealed
+    # row fall straight through to こうげき; it gets one fresh bounded read.
+    mem = memory()
+    battle = mem['battle']
+    battle.update(planned_cards=['エンジェリン'], summon_card_scroll=3,
+                  summon_card_exhausted_tick=0, summon_card_row_unread=True)
+
+    assert B.egg_battle_step(screen(text='こうげきもうこうげき'), mem) == [B.pad('up')]
+    assert battle['summon_card_rearms'] == 1
+    assert 'summon_card_row_unread' not in battle
+    assert 'summon_card_row_unread_stall' not in battle
+
+    monkeypatch.setattr(B, '_battle_menu_to', lambda *a, **k: None)
+    assert B.egg_battle_step(screen(text='こうげききりふだ'), mem) == []
+    assert battle['summon_card_row_unread_stall']['observations'] == 1
+    assert not battle.get('summon_card_row_unread')
+    assert not any(r['decision'] == 'battle_egg_general_attack' for r in mem['_records'])
+    assert not any(r['decision'] == 'battle_egg_attack_unread_cursor' for r in mem['_records'])
 
 
 def test_the_card_rearm_stops_at_its_limit(monkeypatch):

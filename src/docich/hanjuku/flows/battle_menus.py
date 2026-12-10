@@ -1814,6 +1814,34 @@ def _boss_card_priority_cards(mem, cur):
     return _carried_cards_with_reconcile(mem, cur)
 
 
+def _summon_card_priority_pending(screen, mem, cur):
+    """True while a carried card owns the summon command box.
+
+    The ch12 anti-stall scroll is an attack fallback.  In a measured enemy
+    summon fight it must not walk past a usable きりふだ row: doing so in
+    g1613 ch12 left the row visible but unopened until the turn attacked with
+    the full kit still in hand (#6649).  The priority ends with the existing
+    bounded failure/open latches, so a truly unread row still returns to the
+    attack fallback instead of looping forever.
+    """
+    if not isinstance(cur, dict) or not _card_usable_here(cur):
+        return False
+    if cur.get('summon_card_reveal_failed') or cur.get('summon_card_row_unread'):
+        return False
+    if int(cur.get('summon_card_opens') or 0) >= SUMMON_CARD_OPEN_LIMIT:
+        return False
+    enemy_summon_row = any(getattr(row, 'side', None) == 'enemy'
+                           and getattr(row, 'name', None) in _MONSTER_SKILLS
+                           for row in (getattr(screen, 'egg_rows', None) or ()))
+    if not (enemy_summon_row or cur.get('enemy_summon_observed')
+            or cur.get('card_summon_observed') or cur.get('egg_battle')
+            or mem.get('egg_battle')):
+        return False
+    if _boss_battle(cur) and _boss_egg_priority_pending(mem, cur):
+        return False
+    return bool(_carried_cards_with_reconcile(mem, cur))
+
+
 def _carried_card_left(mem, cur):
     """A card the general actually carries and has not spent yet.
 
@@ -1859,10 +1887,12 @@ def battle_menu_step(screen: Screen, mem):
     _labels = {word for _, _, word in _options(screen)}
     # A measured five-item scroll owns this box even before the B fallback:
     # its きりふだ/たいきゃく-only bottom page is not a modal overlay.  An
-    # active card flow still owns the menu: it deliberately walks to きりふだ.
+    # active card flow still owns the menu, and a usable carried card keeps
+    # the same priority in an enemy summon fight.
     _scroll_evidence = _human_scroll_owns(
         screen, _labels, cur, chapter=mem.get('chapter'))
-    _scroll_owned = not flow and _scroll_evidence
+    _scroll_owned = (not flow and _scroll_evidence
+                     and not _summon_card_priority_pending(screen, mem, cur))
     if isinstance(cur, dict):
         if _white_egg_available(screen):
             cur['egg_menu_unavailable_seen'] = False
@@ -3618,7 +3648,9 @@ def _summon_card_rearm(mem, battle):
     the battle (card_miss #5600: scrolls=3 with the row never readable).  As
     long as the carry ledger still lists a card, the hidden gate keeps
     proving the same evidence; give the box another bounded look after a
-    gap, mirroring the おくのて scroll re-arm.  A truly dead row just
+    gap, mirroring the おくのて scroll re-arm.  The fresh look also retires
+    one earlier row-unread verdict: that verdict described the old attempt,
+    not the newly revealed row (#6649).  A truly dead or still unread row just
     re-exhausts and the turn goes back to attacking.
     """
     rearms = int(battle.get('summon_card_rearms') or 0)
@@ -3636,6 +3668,8 @@ def _summon_card_rearm(mem, battle):
     battle['summon_card_recenter'] = SUMMON_CARD_SCROLL_LIMIT
     battle['summon_card_exhausted_tick'] = now
     battle.pop('summon_card_scroll_out', None)
+    battle.pop('summon_card_row_unread', None)
+    battle.pop('summon_card_row_unread_stall', None)
     _record(mem, 'battle_summon_card_rearm', **_battle_labels(battle),
             observed_metric={'rearms': rearms + 1, 'limit': SUMMON_CARD_REARM_LIMIT,
                              'waited_ticks': now - since},
@@ -3872,10 +3906,11 @@ def egg_battle_step(screen: Screen, mem):
         retreat = _hero_retreat_menu(screen, mem, _battle_ctx)
         if retreat is not None:
             return retreat
-        _begin_human_scroll(_battle_ctx, screen)
-        _scroll = _human_scroll_step(screen, mem, _battle_ctx, _labels)
-        if _scroll is not None:
-            return _scroll
+        if not _summon_card_priority_pending(screen, mem, _battle_ctx):
+            _begin_human_scroll(_battle_ctx, screen)
+            _scroll = _human_scroll_step(screen, mem, _battle_ctx, _labels)
+            if _scroll is not None:
+                return _scroll
     partial_enemy = _partial_enemy_general_command(screen)
     if partial_enemy:
         for key in ('egg_battle', 'egg_action', 'egg_key', 'egg_needed',
