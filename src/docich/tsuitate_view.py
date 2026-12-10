@@ -58,22 +58,18 @@ body.reviewing .kifu{height:500px;display:grid;grid-template-columns:351px minma
 .sq.dropped{outline:2px dashed #3e8fa8;outline-offset:-4px}
 @keyframes capturePulse{0%{box-shadow:inset 0 0 0 4px #ffd35c,0 0 0 rgba(255,211,92,.8)}55%{box-shadow:inset 0 0 0 4px #ff784f,0 0 12px rgba(255,120,79,.65)}100%{box-shadow:inset 0 0 0 2px #b84732,0 0 0 rgba(255,120,79,0)}}
 .sq.cap{animation:capturePulse 1.1s ease-out 1}
-.foulcard,.endcard{grid-column:1;grid-row:3;z-index:2;box-sizing:border-box;border-radius:9px;background:rgba(30,24,20,.91);color:#ffe1b5;box-shadow:0 3px 14px rgba(0,0,0,.35)}
-.foulcard{align-self:end;justify-self:stretch;margin:7px;padding:7px 9px;border:1px solid #b85f2d;font-size:11px;line-height:1.35}
-.foulcard b{display:block;color:#ffbd75;margin-bottom:2px}.foulcard span{display:block;overflow:hidden;max-height:46px}
-.endcard{align-self:center;justify-self:center;width:300px;padding:14px 16px;border:1px solid #d8bb82;text-align:center}
-.endcard b{display:block;font-size:34px;line-height:1.1;color:#ffd782}.endcard span{display:block;margin-top:7px;font-size:13px;line-height:1.4;color:#f4f5f7}
 .ph{grid-column:1;height:34px;box-sizing:border-box;border:1px solid #343c46;border-radius:8px;padding:5px 8px;background:rgba(255,255,255,.045);display:flex;align-items:center;gap:7px;min-width:0;font-size:12px;color:#d5dce4}
 .ph.top{grid-row:2}.ph.bottom{grid-row:4;border-color:#526b9e}
 .ph b{white-space:nowrap;font-size:13px;max-width:210px;overflow:hidden;text-overflow:ellipsis}.ph.own b{color:#9ebaff}.ph.opp b{color:#e7a39b}
 .ph .hand{display:flex;flex-wrap:wrap;gap:3px;min-width:0;overflow:hidden;white-space:nowrap}
 .ph .hand span{border-radius:4px;padding:1px 4px;background:rgba(216,187,130,.16);color:#f0dfb6}
 .ph .event{margin-left:auto;flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-align:right;text-overflow:ellipsis;font-weight:800;color:#ffd782}
-.side{grid-column:2;grid-row:2/5;min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:8px 14px}
+.side{grid-column:2;grid-row:2/5;min-width:0;display:flex;flex-direction:column;gap:8px}
 .stat{display:flex;flex-wrap:wrap;gap:2px 16px;min-width:0;font-size:13px;color:#aeb7c2;line-height:1.45}
 .stat span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stat i{font-style:normal;color:#98a3af;margin-right:4px;font-size:12px}
-.moves{min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start;gap:3px;font-size:14px}
+.notice{flex:0 0 auto;box-sizing:border-box;border-radius:7px;padding:2px 8px;background:rgba(255,255,255,.045);font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid transparent;color:#e7edf3}.notice b{font-weight:800;margin-right:4px}.notice.foul{border-left-color:#c96b5d;background:rgba(184,95,45,.16);color:#ffe1b5}.notice.end{border-left-color:#d8bb82;background:rgba(216,187,130,.14);color:#ffe7b8}
+.moves{flex:1 1 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start;gap:3px;font-size:14px}
 .mv{flex:0 0 auto;font-size:14px;line-height:1.35;padding:3px 8px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid transparent}.mv.cur{background:rgba(216,187,130,.18);font-weight:800}.mv.own{border-left-color:#6f91dd}.mv.opp{border-left-color:#c96b5d}.mv .who{display:inline-block;width:2.2em;color:#98a3af;font-size:11px}.mv.own .who{color:#9ebaff}.mv.opp .who{color:#e7a39b}
 .cmt{min-height:76px;max-height:118px;overflow:hidden;box-sizing:border-box;border:1px solid #343c46;border-radius:10px;padding:8px 12px;background:rgba(255,255,255,.035)}
 .cmt-text{max-height:100px;overflow:hidden;font-size:14px;line-height:20px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5}
@@ -239,15 +235,15 @@ function renderKifu(show){
  const opponentSide=viewer==="sente"?"gote":"sente";
  const opponentLabel=show.opponent?("相手 "+esc(show.opponent)):"相手";
  const event=foul?esc("反則: "+(foul.reason_label||"反則")):ending?esc(ending.label||"終局"):esc(eventText(move,viewer,board));
- const foulText=foul?(foul.note||foul.commentary||""):"";
- const overlayCards=(foul?'<div class="foulcard"><b>反則 '+esc(foul.reason_label||"")+'</b><span>'+esc(foulText)+'</span></div>':"")+
-  (ending?'<div class="endcard"><b>'+esc(ending.label||"終局")+'</b><span>'+esc(ending.text||"")+'</span></div>':"");
+ const foulText=foul?(foul.note||((foul.reason_label?foul.reason_label+" — ":"")+(foul.commentary||""))):"";
+ const notices=(foul?'<div class="notice foul"><b>反則</b>'+esc(foulText)+'</div>':"")+
+  (ending?'<div class="notice end"><b>'+esc(ending.label||"終局")+'</b>'+esc(ending.text||"")+'</div>':"");
  const commentText=foul?foulText:(ending?(ending.text||""):comment);
  const top='<div class="ph top opp"><b>'+opponentLabel+'（'+(colorLabel[opponentSide]||"")+'）</b><div class="hand">'+handHtml(hands[opponentSide])+'</div></div>';
  const bottom='<div class="ph bottom own"><b>同志AI（'+(colorLabel[viewer]||"")+'）</b><div class="hand">'+handHtml(hands[viewer])+'</div><span class="event">'+event+'</span></div>';
  document.getElementById("kifu").innerHTML=head+top+
-  (cells?'<div class="board">'+cells+'</div>':'<div class="board"></div>')+overlayCards+bottom+
-  '<div class="side">'+(stat?'<div class="stat">'+stat+'</div>':'')+
+  (cells?'<div class="board">'+cells+'</div>':'<div class="board"></div>')+bottom+
+  '<div class="side">'+(stat?'<div class="stat">'+stat+'</div>':'')+notices+
   '<div class="moves">'+list+'</div>'+
   '<div class="cmt"><div class="cmt-text">'+esc(commentText)+'</div></div></div>';
 }
