@@ -107,6 +107,9 @@ def make_coordinator_adapter(g, spec: RuntimeSpec):
     if spec.game == "lawsim-view":
         from .lawsim_program import make_lawsim_view_adapter
         return make_lawsim_view_adapter(g, spec)
+    if spec.game == "jiji-news-view":
+        from .jiji_news_program import make_jiji_news_view_adapter
+        return make_jiji_news_view_adapter(g, spec)
     if spec.game.endswith("-view"):
         # data-driven program views for every new_corner_runtime corner (#5584)
         from ..new_corner_runtime import CORNER_SPECS

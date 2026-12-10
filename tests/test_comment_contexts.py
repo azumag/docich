@@ -451,3 +451,20 @@ def test_provider_hanjuku_state_uses_the_same_fresh_runtime_measurement(tmp_path
     state = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
     assert '第3話' in state and 'バルーンフィンチ' in state
     assert '選択中の技: ふくらむ' in state
+
+
+
+def test_jiji_context_names_breaking_news_and_deep_dive_corner(tmp_path):
+    from docich.comment.contexts import past_topics_block
+
+    path = tmp_path / "past_topics.txt"
+    path.write_text(
+        "[12:00] Game#1 [jiji]: payload\n"
+        "[12:30] Game#1 [jiji-news]: payload\n",
+        encoding="utf-8",
+    )
+
+    block = past_topics_block(path)
+
+    assert "[jiji] 時事ニュース速報をお伝えしました" in block
+    assert "[jiji-news] 時事ニュースのまとめと深掘り解説をしました" in block

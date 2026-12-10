@@ -314,6 +314,19 @@ def load_catalog(g) -> tuple[Corner, ...]:
                     type(item.duration_minutes) is not int
                     or not 1 <= item.duration_minutes <= 14):
                 raise CornerCatalogError("lawsim duration_minutes must be an integer 1-14")
+        elif item.adapter == "jiji_news":
+            # 時事ニュースコーナー: soviet_now の速報アーカイブを使う bounded
+            # fullscreen briefing. 1-14分、音声は boolean opt-in。
+            if item.id != "jiji-news" or item.game != "jiji-news-view":
+                raise CornerCatalogError("jiji_news requires id=jiji-news and game=jiji-news-view")
+            if item.fetch_on_start or type(item.audio_enabled) is not bool:
+                raise CornerCatalogError(
+                    "jiji_news accepts no fetch_on_start; audio_enabled is a boolean opt-in"
+                )
+            if item.duration_minutes is not None and (
+                    type(item.duration_minutes) is not int
+                    or not 1 <= item.duration_minutes <= 14):
+                raise CornerCatalogError("jiji_news duration_minutes must be an integer 1-14")
         elif item.adapter == "chart":
             # チャート解説コーナー (issue #659): manual-only, non-live read-only
             # view. Content is generated offline by the program adapter before
