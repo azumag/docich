@@ -259,3 +259,57 @@ def test_backstop_never_fires_unless_retreat_is_unselectable(kwargs):
     assert outs == ['-'] * 5
     assert 'egg_attack_lone_row_a' not in mem['battle']
     assert mem['_records'][-1]['decision'] == 'battle_egg_attack_unread_cursor_held'
+
+
+# -- Bounds are per command-box episode, not per battle -----------------------
+
+def _attack_cursor_screen():
+    attack = line(192, 176, 'こうげき')
+    retreat = line(208, 176, 'たいきゃく')
+    rows = [EggRow('アテナ', 66, 'ally', 176), EggRow('ムンクゴースト', 1, 'enemy', 200)]
+    screen = Screen(lines=[attack, retreat], hand=None, text='こうげきたいきゃく',
+                    menu_rows=[attack, retreat], menu_cursor=192, egg_rows=rows)
+    screen.kind = 'egg_battle_menu'
+    return screen
+
+
+def test_retreat_row_bound_restarts_after_a_read_cursor_off_retreat():
+    mem = {}
+    seq = [_retreat_cursor_screen] * 3 + [_attack_cursor_screen] + [_retreat_cursor_screen] * 3
+    outs = [_buttons(battle_menus.egg_battle_step(make('egg_battle_menu')
+                                                  if make is _retreat_cursor_screen else make(), mem))
+            for make in seq]
+    assert outs == ['up', 'up', '-', 'a', 'up', 'up', '-']
+
+
+def test_turn_reset_restores_the_retreat_row_bound():
+    mem = {}
+    outs = [_buttons(battle_menus.egg_battle_step(_retreat_cursor_screen('egg_battle_menu'), mem))
+            for _ in range(3)]
+    battle_menus.reset_egg_attack_turn_counters(mem)
+    outs += [_buttons(battle_menus.egg_battle_step(_retreat_cursor_screen('egg_battle_menu'), mem))
+             for _ in range(3)]
+    assert outs == ['up', 'up', '-', 'up', 'up', '-']
+
+
+def test_backstop_bound_restarts_on_the_next_turn(shape_predicates_off, monkeypatch):
+    # Without Layer 1 the accepted box has an unread cursor; the backstop
+    # must give every summon turn its own bounded As, not three per battle.
+    monkeypatch.setattr(screen_module, '_KNIGHT_MENU_KINDS',
+                        screen_module._KNIGHT_MENU_KINDS - {'egg_battle_menu_pending'})
+    box = _live_frame()
+    other = read_png(FIXTURES / 'g1075-barmiseri-attack-dialogue.png').resized()
+    assert _parse(other).kind == 'text'
+    state = {'policy': {'chapter': 12, 'egg_battle': True,
+                        'battle': {'ally': 'アテナ', 'enemy': 'ムンクゴースト', 'ally_hp': 66,
+                                   'egg_battle': True, 'cards_used': [], 'castle': 'アファニア'}}}
+    limit = battle_menus.EGG_ATTACK_LONE_ROW_A_LIMIT
+    for _turn in range(2):
+        outs = []
+        for _ in range(40):
+            out, state = orchestrator.decide(box, state)
+            outs.append(_buttons(out))
+        assert outs.count('a') == limit
+        assert outs[-1] == '-'
+        out, state = orchestrator.decide(other, state)   # the turn plays out
+        assert 'egg_attack_lone_row_a' not in state['policy']['battle']

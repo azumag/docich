@@ -3832,6 +3832,20 @@ EGG_STATUS_ATTACK_UP_LIMIT = 2
 # こうげき is the only white row of our box (see egg_battle_step).
 EGG_ATTACK_LONE_ROW_A_LIMIT = 3
 EGG_ATTACK_RETREAT_ROW_UP_LIMIT = 2
+# Per command-box episode, not per battle: cleared when the screen leaves the
+# summon command box (a new turn) so a later turn gets its own bounds.
+# egg_attack_unread_ups keeps its older lifetime: refreshing it on a flicker
+# could turn the bounded ups into an endless up stream that never stalls.
+EGG_ATTACK_TURN_COUNTERS = ('egg_attack_lone_row_a', 'egg_attack_retreat_row_ups')
+
+
+def reset_egg_attack_turn_counters(mem):
+    # egg_battle_step keeps them in mem['battle'], or in egg_retreat_flow
+    # when no battle dict exists.
+    for holder in (mem.get('battle'), mem.get('egg_retreat_flow')):
+        if isinstance(holder, dict):
+            for key in EGG_ATTACK_TURN_COUNTERS:
+                holder.pop(key, None)
 _LONE_ATTACK_BOX_YS = (176, 192, 196, 208, 212)
 
 
@@ -4587,6 +4601,12 @@ def egg_battle_step(screen: Screen, mem):
                 return opening
         label = 'もうこうげき' if fierce else 'こうげき'
         move = _menu_move_batch(screen, label, _battle_menu_to(screen, label))
+        if screen.menu_cursor is not None:
+            # A read cursor ends the unread-cursor backstop episode, and one
+            # off たいきゃく ends the retreat-row episode (#6656).
+            battle.pop('egg_attack_lone_row_a', None)
+            if _cursor_exact_label(screen) not in (None, 'たいきゃく'):
+                battle.pop('egg_attack_retreat_row_ups', None)
         if move is None:
             visible = {w for _, _, w in _options(screen)}
             if screen.menu_cursor is None:
