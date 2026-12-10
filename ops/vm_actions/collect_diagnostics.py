@@ -8807,6 +8807,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1860-monster-enemy-cursor-hold",
             "hanjuku-chart-v1861-target-owner-mismatch",
             "hanjuku-chart-v1862-arrival-probe-menu-owner",
+            "hanjuku-chart-v1863-roster-next-stray-menu",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
