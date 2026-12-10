@@ -54,6 +54,61 @@ from ..os_layer.world import NAME
 from ..strategy.economy import _egg_recheck
 
 
+# 停滞帰還のあと同じ戦闘で許す再召喚回数。卵が割れるまで召喚→帰還を
+# 繰り返さないための有界化（1回目の再召喚だけは新規停滞状態で戦わせる）。
+MONSTER_STALL_RESUMMON_LIMIT = 1
+
+
+def _battle_scope(mem, battle):
+    return battle if isinstance(battle, dict) and battle is mem.get('battle') else None
+
+
+def _mark_egg_resummon_blocked(mem, battle, block_reason, *, scope=None):
+    battle = _battle_scope(mem, battle)
+    if battle is not None:
+        battle['egg_resummon_blocked'] = block_reason
+        return
+    state = mem.get('egg_resummon_blocked_menu')
+    if not isinstance(state, dict):
+        state = {}
+    state['reason'] = block_reason
+    if scope is not None:
+        state['scope'] = list(scope)
+    mem['egg_resummon_blocked_menu'] = state
+
+
+def _egg_resummon_block_reason(mem, battle):
+    battle = _battle_scope(mem, battle)
+    if battle is not None and battle.get('egg_resummon_blocked'):
+        return battle['egg_resummon_blocked']
+    state = mem.get('egg_resummon_blocked_menu')
+    if isinstance(state, dict):
+        return state.get('reason')
+    return state if isinstance(state, str) else None
+
+
+def _note_egg_resummon_blocked(mem, battle, block_reason):
+    battle = _battle_scope(mem, battle)
+    if battle is not None:
+        if battle.get('egg_resummon_block_logged') == block_reason:
+            return
+        battle['egg_resummon_block_logged'] = block_reason
+        labels = _battle_labels(battle)
+    else:
+        state = mem.get('egg_resummon_blocked_menu')
+        if not isinstance(state, dict):
+            state = mem['egg_resummon_blocked_menu'] = {'reason': block_reason}
+        if state.get('logged') == block_reason:
+            return
+        state['logged'] = block_reason
+        labels = {}
+    _record(mem, 'egg_resummon_blocked', **labels,
+            observed_metric={'block': block_reason},
+            reason=('召喚獣メニュー選択回数の上限へ達したため、この戦闘では再召喚せず応戦へ進める'
+                    if block_reason == 'total_cap' else
+                    '停滞帰還後の再召喚が上限へ達したため、この戦闘では再召喚せず応戦へ進める'))
+
+
 def _note_egg_selected(mem):
     """Record one measured egg selection for the current battle.
 
@@ -64,9 +119,26 @@ def _note_egg_selected(mem):
     *still unused*.
     """
     battle = mem.get('battle')
+    stall = mem.get('monster_stall')
+    stall_returned = isinstance(stall, dict) and bool(stall.get('returned'))
+    if stall_returned:
+        if isinstance(battle, dict):
+            count = int(battle.get('monster_stall_resummons') or 0) + 1
+            battle['monster_stall_resummons'] = count
+        else:
+            count = int(mem.get('monster_stall_resummons_menu') or 0) + 1
+            mem['monster_stall_resummons_menu'] = count
+        if count >= MONSTER_STALL_RESUMMON_LIMIT:
+            _mark_egg_resummon_blocked(mem, battle, 'stall_return',
+                                       scope=stall.get('scope'))
     if isinstance(battle, dict):
         battle['egg_selected'] = int(battle.get('egg_selected') or 0) + 1
         battle['egg_white_seen'] = False
+    # 今回の選択で出る召喚獣は新しい個体として扱う。前回の停滞帰還ラッチや
+    # 実効なしカウントが残ると、同じ敵HPの1ターン目から即「もどれ」になる。
+    for key in ('monster_stall', 'monster_no_damage',
+                'monster_menu_choice', 'monster_menu_choice_hp'):
+        mem.pop(key, None)
 
 
 LAST_RESORT_STALL_TICKS = 60   # a full turn apart with the summon HP unmoved
@@ -776,8 +848,12 @@ def _survival_menu(screen, mem, cur):
     critical = _critical_survival_needed(cur)
     safe_card = critical and _critical_safe_card(mem, cur, rescue)
     egg_spent = _egg_attempt_spent(rescue, cur.get('ally_hp'))
+    resummon_block = _egg_resummon_block_reason(mem, cur)
     egg_ready = ('たまごをつかう' in labels and not egg_spent
                  and not _own_egg_empty(mem, cur))
+    if egg_ready and resummon_block:
+        egg_ready = False
+        _note_egg_resummon_blocked(mem, cur, resummon_block)
     conserving = ('たまごをつかう' in labels and _hold_melee_egg(mem, cur, labels)
                   and ('きりふだ' not in labels or rescue.get('cards_exhausted')
                        or rescue['cards_checked'] >= 3))
@@ -1874,6 +1950,13 @@ def battle_menu_step(screen: Screen, mem):
             cur['independent'].update(action=action, key=key)
         _record(mem, 'battle_combat_recheck', observed_metric={'melee_balance': balance},
                 reason='将軍の戦闘値が未知のため、保存済みの見送りを実メニューの卵対処へ戻す')
+    resummon_block = _egg_resummon_block_reason(mem, cur)
+    if action == 'use_egg' and resummon_block:
+        mem['indep_menu_action'] = 'pass'
+        if isinstance(cur.get('independent'), dict):
+            cur['independent']['action'] = 'pass'
+        _note_egg_resummon_blocked(mem, cur, resummon_block)
+        return [pad('b')]
     if action == 'use_egg' and _hold_melee_egg(mem, cur, {w for _, _, w in _options(screen)}):
         mem['indep_menu_action'] = 'pass'
         return [pad('b')]
@@ -3721,6 +3804,7 @@ def egg_battle_step(screen: Screen, mem):
                              ('ally_melee_score', 'enemy_melee_score'))
                          and egg_evidence['ally_melee_score'] * 10
                          <= egg_evidence['enemy_melee_score'] * BEHIND_EGG_RATIO_TENTHS))
+    resummon_block = _egg_resummon_block_reason(mem, battle)
     if isinstance(battle, dict):
         # This battle reached the summon menu. Keep the episode evidence even
         # after a later panel read resets egg_battle. The enemy general's
@@ -3747,6 +3831,8 @@ def egg_battle_step(screen: Screen, mem):
                                       kind='egg_summon')
         if (boss_fight or hero_summon or summon_threat or combat_danger) and not empty_egg and not melee_only:
             action = 'use_egg'  # learned attacks cannot overrule a boss or measured summon threat
+        if resummon_block:
+            action = 'attack'
         if melee_only:
             action = 'attack'   # owner 2026-11-24: zombie is met by melee, never by our egg
         if action == 'use_egg' and empty_egg:
@@ -3794,7 +3880,7 @@ def egg_battle_step(screen: Screen, mem):
     # 途中昇格: 温存していた (前回まで勝てていた) のに劣勢になったら、たまごを
     # 使う判断へ切り替える。回復しても温存へは戻さない (一方向だけ)。
     # 相手がゾンビのときはこの昇格も行わない (owner 2026-11-24)。
-    if (not melee_only
+    if (not melee_only and not resummon_block
             and (boss_fight or mem.get('egg_needed') is False or summon_threat or combat_danger)
             and wants_egg and not empty_egg
             and mem.get('egg_action') == 'attack'):
@@ -3831,6 +3917,11 @@ def egg_battle_step(screen: Screen, mem):
         mem['egg_action'] = 'attack'
         if isinstance(battle.get('independent'), dict):
             battle['independent']['action'] = 'attack'
+    if resummon_block:
+        mem['egg_action'] = 'attack'
+        if isinstance(battle.get('independent'), dict):
+            battle['independent']['action'] = 'attack'
+        _note_egg_resummon_blocked(mem, battle, resummon_block)
     mem['egg_needed'] = wants_egg
     action = mem.get('egg_action', 'use_egg')
     if empty_egg or (action == 'use_egg' and 'たまごをつかう' not in screen.text):
@@ -4777,6 +4868,7 @@ def monster_menu_step(screen: Screen, mem):
             choices = 0
     total_cap_reached = choices > MONSTER_MENU_TOTAL_CHOICES
     if total_cap_reached:
+        _mark_egg_resummon_blocked(mem, cur_battle, 'total_cap', scope=pair_scope)
         if cur_battle is not None:
             cap_unlogged = not cur_battle.get('monster_menu_total_cap_logged')
             cur_battle['monster_menu_total_cap_logged'] = True

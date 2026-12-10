@@ -413,6 +413,52 @@ def _ab_gate_deferral(cfg, repo, operation):
     return None
 
 
+AB_INDEPENDENT_EXACT_PATHS = frozenset({
+    'kick_chat_daemon.mjs',
+    'lib/kick_daemon_state.py',
+    'kick_chat.sh',
+    'show_status.sh',
+    'README.md',
+})
+AB_INDEPENDENT_PATH_PREFIXES = (
+    'soren91/',
+    'tests/',
+    'docs/',
+    '.github/',
+)
+
+
+def _is_ab_protected_path(rel: str) -> bool:
+    """Fail-closed: True unless a Soren relative path is explicitly A/B-independent."""
+    normalized = rel.lstrip('./')
+    if normalized in AB_INDEPENDENT_EXACT_PATHS:
+        return False
+    if any(normalized.startswith(prefix) for prefix in AB_INDEPENDENT_PATH_PREFIXES):
+        return False
+    return True
+
+
+def _projection_touches_ab_protected_paths(cfg, repo, root, old_parent, new_parent, pending) -> bool:
+    """Fail-closed check: True if Soren projection may touch A/B-protected paths."""
+    projections = cfg['repos'][repo].get('projections', {})
+    if AB_GATE_PROJECTION not in projections:
+        return False
+    if any(r.get('projection') == AB_GATE_PROJECTION for r in (pending or ())):
+        return True
+    old_sub = submodule_gitlink_at(root, old_parent, AB_GATE_PROJECTION)
+    new_sub = submodule_gitlink_at(root, new_parent, AB_GATE_PROJECTION)
+    if old_sub == new_sub:
+        return False
+    if not old_sub or not new_sub:
+        return True
+    subrepo = root / AB_GATE_PROJECTION
+    try:
+        changed = _changed_paths(subrepo, old_sub, new_sub)
+    except Exception:
+        return True
+    return any(_is_ab_protected_path(rel) for rel in changed)
+
+
 def _projection_work_pending(cfg, repo, root, old_parent, new_parent, pending):
     """Whether old_parent->new_parent can write any live projection byte."""
     if pending:
@@ -1087,7 +1133,9 @@ def deploy_git(cfg,repo,sha):
         pending_repairs=state.get('pending_repairs',[])
         # Check before planning: a deferred deploy must not even inspect the
         # live preimage, so unrelated live drift cannot fail the docich update.
-        if _projection_work_pending(cfg,repo,root,projection_base,sha,pending_repairs):
+        ab_gate_needed=_projection_touches_ab_protected_paths(
+            cfg,repo,root,projection_base,sha,pending_repairs)
+        if _projection_work_pending(cfg,repo,root,projection_base,sha,pending_repairs) and ab_gate_needed:
             deferred=_ab_gate_deferral(cfg,repo,'deploy-'+sha[:12])
         remaining=pending_repairs
         if deferred is None:
@@ -1095,7 +1143,7 @@ def deploy_git(cfg,repo,sha):
                 cfg,repo,root,projection_base,sha,pending_repairs)
             # #4412: re-check right before the first live byte write. An A/B may
             # have started while the bundle import/checkout/plan was in progress.
-            if projection_plans:
+            if projection_plans and ab_gate_needed:
                 deferred=_ab_gate_deferral(cfg,repo,'deploy-'+sha[:12]+'-apply')
             if deferred is not None:
                 _close_projection_plans(projection_plans)

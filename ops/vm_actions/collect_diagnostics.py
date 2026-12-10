@@ -8752,7 +8752,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1855-ch10-boss-two-sources",
             "hanjuku-chart-v1856-carry-priority-healing",
             "hanjuku-chart-v1856-speedrun-carry-priority-healing",
-            "hanjuku-chart-v1857-nebaneba-grey-egg-menu",
+            "hanjuku-chart-v1857-egg-resummon-block",
+            "hanjuku-chart-v1858-nebaneba-grey-egg-menu",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

@@ -1831,7 +1831,8 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
             "hanjuku-chart-v1852-speedrun-road-attack-win-progress",
             "hanjuku-chart-v1853-confused-red-message",
             "hanjuku-chart-v1855-ch10-boss-two-sources",
-            "hanjuku-chart-v1857-nebaneba-grey-egg-menu",
+            "hanjuku-chart-v1857-egg-resummon-block",
+            "hanjuku-chart-v1858-nebaneba-grey-egg-menu",
 
                 "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
