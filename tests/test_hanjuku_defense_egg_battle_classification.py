@@ -22,6 +22,22 @@ def box(*, mixed=True, egg=True):
     return screen
 
 
+
+def crying_command_box(ally='アクアビット', ally_hp=69, monster='とうめいにんげん', monster_hp=44):
+    rows = [
+        TextLine(192, tuple((176 + 8 * i, ch) for i, ch in enumerate('こうげき'))),
+        TextLine(208, tuple((176 + 8 * i, ch) for i, ch in enumerate('たいきゃく'))),
+    ]
+    screen = Screen(rows, None, 'こうげきたいきゃく')
+    screen.menu_rows = rows
+    screen.menu_cursor = 192
+    screen.egg_rows = [EggRow(ally, ally_hp, 'ally', 176),
+                       EggRow(monster, monster_hp, 'enemy', 200)]
+    screen.kind = classify_text(screen)
+    assert screen.kind == 'battle_menu'
+    return screen
+
+
 def test_defence_summon_box_reads_as_egg_battle_menu():
     assert classify_text(box()) == 'egg_battle_menu'
 
@@ -61,17 +77,8 @@ def test_crying_summon_box_stays_battle_menu_and_attacks_in_active_battle():
     from docich.hanjuku.flows.battle_menus import battle_menu_step
     from docich.hanjuku.os_layer.commands import pad
 
-    rows = [
-        TextLine(192, tuple((176 + 8 * i, ch) for i, ch in enumerate('こうげき'))),
-        TextLine(208, tuple((176 + 8 * i, ch) for i, ch in enumerate('たいきゃく'))),
-    ]
-    screen = Screen(rows, None, 'こうげきたいきゃく')
-    screen.menu_rows = rows
-    screen.menu_cursor = 192
-    screen.egg_rows = [EggRow('ペコリーノ', 88, 'ally', 176),
-                       EggRow('キャンドロー', 231, 'enemy', 200)]
-    screen.kind = classify_text(screen)
-    assert screen.kind == 'battle_menu'
+    screen = crying_command_box(ally='ペコリーノ', ally_hp=88,
+                                monster='キャンドロー', monster_hp=231)
     mem = {
         'indep_menu': True,
         'indep_menu_action': 'pass',
@@ -85,19 +92,140 @@ def test_crying_summon_box_stays_battle_menu_and_attacks_in_active_battle():
     assert battle_menu_step(screen, mem) == [pad('up')]
 
 
+def test_crying_summon_box_attacks_instead_of_closing_a_spent_survival_menu():
+    from docich.hanjuku.flows.battle_menus import battle_menu_step
+    from docich.hanjuku.os_layer.commands import pad
+
+    screen = crying_command_box()
+    mem = {
+        'battle': {'ally': 'アクアビット', 'enemy': 'オレガノ',
+                   'ally_hp': 69, 'enemy_hp': 44,
+                   'egg_summon_seen': True, 'ally_egg_summoned': True,
+                   'card_summon_observed': True,
+                   'survival': {'egg_priority': True, 'egg_attempted': True,
+                                'egg_attempts': 1, 'menu_ticks': 0}},
+        '_records': [],
+    }
+
+    assert battle_menu_step(screen, mem) == [pad('a')]
+    assert mem['_records'][-1]['decision'] == 'battle_menu_plain_command'
+    assert not any(row['decision'] in {'battle_survival_unavailable', 'battle_menu_rescue_exhausted'}
+                   for row in mem['_records'])
+
+
+def test_plain_general_rows_alone_do_not_bypass_the_survival_close():
+    from docich.hanjuku.flows.battle_menus import battle_menu_step
+    from docich.hanjuku.os_layer.commands import pad
+
+    screen = crying_command_box(monster='オレガノ')
+    mem = {
+        'battle': {'ally': 'アクアビット', 'enemy': 'オレガノ',
+                   'ally_hp': 69, 'enemy_hp': 44,
+                   'survival': {'egg_attempted': True, 'egg_attempts': 1,
+                                'menu_ticks': 0, 'cards_checked': 0,
+                                'cards_attempted': []}},
+        '_records': [],
+    }
+
+    assert battle_menu_step(screen, mem) == [pad('b')]
+    assert mem['_records'][-1]['decision'] == 'battle_survival_unavailable'
+
+
+def test_crying_summon_box_still_allows_a_selected_egg_fade_before_plain_attack():
+    from docich.hanjuku.flows.battle_menus import battle_menu_step
+    from docich.hanjuku.os_layer.commands import pad
+
+    screen = crying_command_box()
+    mem = {
+        'battle': {'ally': 'アクアビット', 'enemy': 'オレガノ',
+                   'ally_hp': 69, 'enemy_hp': 44,
+                   'egg_summon_seen': True, 'egg_battle': True,
+                   'survival': {'egg_priority': True, 'egg_pending': True,
+                                'egg_wait': 0, 'egg_attempted': True,
+                                'egg_attempts': 1, 'menu_ticks': 0,
+                                'cards_checked': 0, 'cards_attempted': []}},
+        '_records': [],
+    }
+
+    assert battle_menu_step(screen, mem) == []
+    assert battle_menu_step(screen, mem) == []
+    assert battle_menu_step(screen, mem) == []
+    assert battle_menu_step(screen, mem) == [pad('a')]
+    assert mem['_records'][-1]['decision'] == 'battle_menu_plain_command'
+
+
+def test_crying_summon_box_lets_a_wounded_hero_retreat_before_plain_attack():
+    from docich.hanjuku.flows.battle_menus import battle_menu_step
+    from docich.hanjuku.os_layer.commands import pad
+
+    screen = crying_command_box(ally='どうし', ally_hp=10)
+    mem = {
+        'battle': {'ally': 'どうし', 'enemy': 'オレガノ',
+                   'ally_hp': 10, 'enemy_hp': 65,
+                   'start_ally_hp': 73, 'start_enemy_hp': 65,
+                   'side': 'attack', 'planned_cards': [],
+                   'egg_summon_seen': True, 'egg_battle': True,
+                   'cards_selected': ['フットバース'], 'cards_used': [],
+                   'card_evidence_version': 1,
+                   'survival': {'menu_ticks': 0, 'cards_checked': 0,
+                                'cards_attempted': [], 'egg_attempted': True,
+                                'egg_attempts': 1}},
+        '_records': [],
+    }
+
+    assert battle_menu_step(screen, mem) == [pad('down')]
+    screen.menu_cursor = 208
+    assert battle_menu_step(screen, mem) == [pad('a')]
+    assert mem['_records'][-1]['decision'] == 'battle_hero_retreat_select'
+
+
+def test_crying_summon_box_releases_a_stale_okunote_preempt_to_plain_attack():
+    from docich.hanjuku.flows.battle_menus import battle_menu_step
+    from docich.hanjuku.os_layer.commands import pad
+
+    screen = crying_command_box()
+    mem = {
+        'battle': {'ally': 'アクアビット', 'enemy': 'オレガノ',
+                   'ally_hp': 69, 'enemy_hp': 44,
+                   'egg_summon_seen': True, 'egg_battle': True,
+                   'okunote_egg_preempt': {'stage': 'opening'},
+                   'survival': {'egg_attempted': True, 'egg_attempts': 1,
+                                'menu_ticks': 0, 'cards_checked': 0,
+                                'cards_attempted': []}},
+        '_records': [],
+    }
+
+    assert battle_menu_step(screen, mem) == [pad('a')]
+    assert mem['_records'][-1]['decision'] == 'battle_menu_plain_command'
+
+
+def test_crying_summon_box_releases_an_interrupted_survival_card_flow():
+    from docich.hanjuku.flows.battle_menus import battle_menu_step
+    from docich.hanjuku.os_layer.commands import pad
+
+    screen = crying_command_box()
+    mem = {
+        'battle': {'ally': 'アクアビット', 'enemy': 'オレガノ',
+                   'ally_hp': 69, 'enemy_hp': 44,
+                   'egg_summon_seen': True, 'egg_battle': True,
+                   'card_flow': {'card': 'フットバース', 'stage': 'down', 'survival': True},
+                   'card_evidence_version': 1,
+                   'survival': {'egg_attempted': True, 'egg_attempts': 1,
+                                'menu_ticks': 0, 'cards_checked': 0,
+                                'cards_attempted': []}},
+        '_records': [],
+    }
+
+    assert battle_menu_step(screen, mem) == [pad('a')]
+    assert mem['_records'][-1]['decision'] == 'battle_menu_plain_command'
+
+
 def test_crying_summon_box_attacks_even_when_wounded():
     from docich.hanjuku.flows.battle_menus import egg_battle_step
     from docich.hanjuku.os_layer.commands import pad
 
-    rows = [
-        TextLine(192, tuple((176 + 8 * i, ch) for i, ch in enumerate('こうげき'))),
-        TextLine(208, tuple((176 + 8 * i, ch) for i, ch in enumerate('たいきゃく'))),
-    ]
-    screen = Screen(rows, None, 'こうげきたいきゃく')
-    screen.menu_rows = rows
-    screen.menu_cursor = 192
-    screen.egg_rows = [EggRow('ペコリーノ', 30, 'ally', 176),
-                       EggRow('キャンドロー', 231, 'enemy', 200)]
+    screen = crying_command_box(ally='ペコリーノ', ally_hp=30,
+                                monster='キャンドロー', monster_hp=231)
     screen.kind = 'egg_battle_menu'
     mem = {
         'egg_battle': True,
