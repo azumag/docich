@@ -5,4 +5,4 @@ produced a decision (the bot is hot-loaded per observation).
 """
 
 
-BOT_VERSION = 'hanjuku-chart-v1863-roster-next-stray-menu'
+BOT_VERSION = 'hanjuku-chart-v1864-launched-kit-leftover'
