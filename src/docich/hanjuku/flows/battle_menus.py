@@ -868,6 +868,8 @@ def _hero_retreat_unavailable(mem, cur, flow, reason, *, observed=None):
 
 
 def _hero_retreat_menu(screen, mem, cur):
+    labels = {w for _, _, w in _options(screen)}
+    summon_plain_box = _summon_plain_command_box(screen, mem, cur, labels)
     # A castle defense and an event duel cannot retreat (their menu has no
     # usable たいきゃく row), so never try to select it.
     if (not (egg_bait.retreat_due(mem, cur) or _hero_retreat_needed(cur))
@@ -883,10 +885,10 @@ def _hero_retreat_menu(screen, mem, cur):
         return None
     if _egg_rescue_pending(cur):
         return []
-    if ('きりふだ' in {w for _, _, w in _options(screen)}
+    if ('きりふだ' in labels
             and _critical_safe_card(mem, cur, cur.get('survival') or {}, for_retreat=True)):
         return _survival_menu(screen, mem, cur)
-    if _egg_before_retreat(mem, cur, menu=True) and 'たまごをつかう' in {w for _, _, w in _options(screen)}:
+    if _egg_before_retreat(mem, cur, menu=True) and 'たまごをつかう' in labels:
         if (cur.get('card_flow') or {}).get('stage') == 'announce':
             _card_use_unclassified(mem, cur, '本人の未試行の卵を優先し、切り札の使用告知は未確認として保持')
         else:
@@ -906,7 +908,7 @@ def _hero_retreat_menu(screen, mem, cur):
         _card_use_unclassified(mem, cur, '実使用告知がないまま戦闘メニューへ戻ったため未分類として保持')
     else:
         cur['card_flow'] = None
-    if not _retreat_immediate_loss(cur) and _retreat_cards_to_spend(cur):
+    if not summon_plain_box and not _retreat_immediate_loss(cur) and _retreat_cards_to_spend(cur):
         return _survival_menu(screen, mem, cur)
     if flow.get('selected'):
         flow['wait'] = flow.get('wait', 0) + 1
@@ -921,7 +923,6 @@ def _hero_retreat_menu(screen, mem, cur):
                     resulting_event='retreat_exhausted_fallback',
                     reason='退却を2回確定しても戦闘メニューが残るため、通常行動へ戻る')
             return None
-    labels = {w for _, _, w in _options(screen)}
     if 'たいきゃく' not in labels:
         hidden = _retreat_hidden_row_move(screen, flow)
         if hidden is not None:
@@ -994,7 +995,21 @@ RESCUE_RECLOSE_WAIT = 3     # observations a spent rescue menu may stay open
 RESCUE_RECLOSE_LIMIT = 6    # extra closing Bs per battle
 
 
+def _summon_plain_command_box(screen, mem, cur, labels):
+    if not {'こうげき', 'たいきゃく'} <= labels:
+        return False
+    if labels.intersection({'もうこうげき', 'たまごをつかう', 'きりふだ', 'おくのて'}):
+        return False
+    summon_row = any(row.name in _MONSTER_SKILLS
+                     for row in (getattr(screen, 'egg_rows', None) or ()))
+    return bool(summon_row
+                or cur.get('egg_summon_seen') or cur.get('ally_egg_summoned')
+                or cur.get('enemy_summon_observed') or cur.get('card_summon_observed')
+                or cur.get('egg_battle') or mem.get('egg_battle'))
+
+
 def _survival_menu(screen, mem, cur):
+    labels = {word for _, _, word in _options(screen)}
     rescue = _survival_state(mem, cur)
     rescue['pending_opens'] = 0
     rescue['menu_ticks'] += 1
@@ -1004,7 +1019,8 @@ def _survival_menu(screen, mem, cur):
             return []  # allow the accepted summon to leave its menu
         rescue['egg_pending'] = False
         rescue['egg_wait_timed_out'] = True
-    labels = {word for _, _, word in _options(screen)}
+    if _summon_plain_command_box(screen, mem, cur, labels):
+        return None
     if _white_egg_available(screen):
         # joined() removes the wide spacing inside a menu row, while
         # TextLine.spans() keeps that spacing as a word break. The white row
@@ -1973,7 +1989,9 @@ def battle_menu_step(screen: Screen, mem):
             cur.pop('okunote_egg_preempt', None)
             rescue = _survival_state(mem, cur)
             rescue.update(exhausted=False, menu_ticks=0, pending_opens=0)
-            return _survival_menu(screen, mem, cur)
+            res = _survival_menu(screen, mem, cur)
+            if res is not None or not _plain_attack_box:
+                return res
     probe = _disabled_defense_probe(screen, mem, cur)
     if probe is not None:
         return probe
@@ -2001,7 +2019,10 @@ def battle_menu_step(screen: Screen, mem):
             cur['survival']['cards_exhausted'] = True
             _release_interrupted_card_flow(
                 mem, cur, '選択済み・消費未確認のまま救済メニューへ巻き戻ったため中断')
-        return _survival_menu(screen, mem, cur)
+        flow = None
+        res = _survival_menu(screen, mem, cur)
+        if res is not None or not _plain_attack_box:
+            return res
     if flow:
         flow['command_menu_ticks'] = flow.get('command_menu_ticks', 0) + 1
         walk = _card_row_walk(flow, screen, flow['command_menu_ticks'])
