@@ -64,13 +64,36 @@ def test_live_view_explains_that_only_postgame_public_kifu_is_shown():
     assert "検証済みの公開棋譜" in html
 
 
-def test_review_screen_renders_foul_cards_and_the_terminal_position():
+def test_review_screen_keeps_square_highlights_without_board_overlay_cards():
     html = view.HTML
 
     assert ".sq.hl-foul-to" in html and ".sq.end-king" in html
-    assert ".foulcard,.endcard" in html
+    assert ".sq.hl-foul-from" in html and ".sq.end-attacker" in html
     assert "show.active_foul" in html and "show.ending" in html
     assert "index===0&&kifu.initial_board" in html
+
+    # Foul/end information no longer occupies the board grid cell or floats
+    # above it; the old overlay card implementation is removed outright.
+    assert ".foulcard" not in html
+    assert ".endcard" not in html
+    assert "grid-column:1;grid-row:3;z-index:2" not in html
+    assert "overlayCards" not in html
+
+
+def test_foul_and_end_notices_render_inside_the_side_panel():
+    html = view.HTML
+
+    assert ".notice.foul" in html and ".notice.end" in html
+    assert '<div class="notice foul"><b>反則</b>' in html
+    assert '<div class="notice end"><b>' in html
+    assert "foul.note||" in html
+    assert 'foul.reason_label+" — "' in html
+
+    side = html.index('\'<div class="side">\'')
+    notices = html.index(")+notices+", side)
+    moves = html.index('\'<div class="moves">\'', notices)
+    assert side < notices < moves
+    assert ".side{grid-column:2;grid-row:2/5" in html
 
 
 def test_review_move_rows_cannot_shrink_and_comment_clamps_whole_lines():
@@ -78,7 +101,7 @@ def test_review_move_rows_cannot_shrink_and_comment_clamps_whole_lines():
 
     # Rows must keep their own line height inside the fixed-height side rail:
     # flex-shrink compression is what flattened the move log to ~10px rows.
-    assert ".moves{min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start" in html
+    assert ".moves{flex:1 1 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start" in html
     assert ".mv{flex:0 0 auto;font-size:14px;line-height:1.35;padding:3px 8px" in html
 
     # Five 14px/1.45 lines plus vertical padding fit inside the bounded box;

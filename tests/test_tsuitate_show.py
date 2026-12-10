@@ -300,7 +300,7 @@ def test_build_show_marks_moves_that_give_check():
     payload = show.build_show(moves, color="sente")
 
     assert [move["check"] for move in payload["moves"]] == [False, False, True]
-    assert "foul.note||foul.commentary" in view.HTML
+    assert "foul.note||" in view.HTML
     assert "if(move.check)return" in view.HTML
 
 
