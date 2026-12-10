@@ -23,7 +23,7 @@ const state = {
 };
 
 test("v19 prefers a non-king move over a drop in the check response pool", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v22");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v23");
   const choice = chooseMove(state, { profile, seed: "fixture:42" });
   assert.equal(choice.usi, "3c3d");
   assert.equal(choice.features.kingMove, 0);
