@@ -594,8 +594,8 @@ async function poll(){
   }
  }catch(_){showUnavailable(true);document.getElementById('frame-kind').textContent='会議記録を再確認中';}
 }
-async function tick(){await poll();timer=setTimeout(tick,1000);}
-tick();
+setInterval(poll,1000);
+poll();
 </script></html>
 '''
 

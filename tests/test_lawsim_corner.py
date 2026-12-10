@@ -1067,7 +1067,7 @@ def test_lawsim_view_polls_progress_without_a_fixed_page_timer():
     assert "page=(page+1)%data.frames.length" not in HTML
     assert "__PAGE_SECONDS__" not in HTML
     assert "progress.frame_index" in HTML
-    assert "setTimeout(tick,1000)" in HTML
+    assert "setInterval(poll,1000)" in HTML
     # The city canvas animation remains independent and keeps running while the
     # frame pointer waits for narration completion.
     assert "setInterval(sceneTick,100)" in HTML
