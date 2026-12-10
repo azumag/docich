@@ -9,6 +9,8 @@ from collections import Counter
 from types import SimpleNamespace
 
 from ..os_layer.screen import (OKUNOTE_CHOICES, Screen, _confused_egg_battle_menu_rows,
+                               _grey_retreat_row, _retreat_row_grey_or_absent,
+                               _status_attack_only_egg_battle_menu_rows,
                                _status_locked_egg_battle_menu_rows)
 from ... import hanjuku_chart as chart, hanjuku_experience as experience, hanjuku_reference as reference
 from ...hanjuku_egg_reference import general_max_hp
@@ -3825,6 +3827,48 @@ def _confused_enemy_left_command(screen):
     return 'confused' if 'めをまわしてる' in (status + text) else 'status'
 
 
+EGG_STATUS_ATTACK_UP_LIMIT = 2
+# #6656: spaced As allowed per battle when the unread-cursor ups are spent and
+# こうげき is the only white row of our box (see egg_battle_step).
+EGG_ATTACK_LONE_ROW_A_LIMIT = 3
+EGG_ATTACK_RETREAT_ROW_UP_LIMIT = 2
+# Per command-box episode, not per battle: cleared when the screen leaves the
+# summon command box (a new turn) so a later turn gets its own bounds.
+# egg_attack_unread_ups keeps its older lifetime: refreshing it on a flicker
+# could turn the bounded ups into an endless up stream that never stalls.
+EGG_ATTACK_TURN_COUNTERS = ('egg_attack_lone_row_a', 'egg_attack_retreat_row_ups')
+
+
+def reset_egg_attack_turn_counters(mem):
+    # egg_battle_step keeps them in mem['battle'], or in egg_retreat_flow
+    # when no battle dict exists.
+    for holder in (mem.get('battle'), mem.get('egg_retreat_flow')):
+        if isinstance(holder, dict):
+            for key in EGG_ATTACK_TURN_COUNTERS:
+                holder.pop(key, None)
+_LONE_ATTACK_BOX_YS = (176, 192, 196, 208, 212)
+
+
+def _lone_attack_box_words(screen):
+    """こうげき is the only white word in our right-column command box.
+
+    The たいきゃく row must also be positively unselectable: measured grey,
+    or measured blank (castle defence).  An unread white たいきゃく must
+    never receive this A (Owner 2026-11-23: retreat is banned).
+    """
+    if not getattr(screen, 'egg_rows', None):
+        return False
+    if not _retreat_row_grey_or_absent(screen):
+        return False
+    rows = getattr(screen, 'menu_rows', ()) or ()
+    if any(line.spans() and line.spans()[0][0] < HUMAN_COMMAND_SCROLL_X_MIN for line in rows):
+        return False   # a left-column (enemy) box is drawn
+    words = [word for line in getattr(screen, 'lines', ()) or ()
+             if line.y in _LONE_ATTACK_BOX_YS
+             for x, word in line.spans() if x >= HUMAN_COMMAND_SCROLL_X_MIN]
+    return bool(words) and set(words) == {'こうげき'}
+
+
 def egg_battle_step(screen: Screen, mem):
     """Summoned-monster battle: a turn menu that waits for a command.
 
@@ -3860,6 +3904,22 @@ def egg_battle_step(screen: Screen, mem):
                                  'labels': sorted(_labels),
                                  'right_column_attack': True},
                 reason='混乱中は右列の自軍こうげきだけが選択可能なため、灰色のたいきゃくや敵コマンドへ進まずAで戦闘を進める')
+        return [pad('a')]
+    if _status_attack_only_egg_battle_menu_rows(screen, screen.egg_rows):
+        # g1613 ビビッてる!!: only the white こうげき is selectable.  Confirm
+        # it at the measured knight row; a cursor on the grey たいきゃく is
+        # stepped up a bounded number of times instead of confirming it.
+        ups = mem.get('egg_status_attack_ups') or 0
+        if screen.menu_cursor == 208 and type(ups) is int and ups < EGG_STATUS_ATTACK_UP_LIMIT:
+            mem['egg_status_attack_ups'] = ups + 1
+            return [pad('up')]
+        mem.pop('egg_status_attack_ups', None)
+        _record(mem, 'egg_battle_status_attack',
+                observed_metric={'cursor_y': screen.menu_cursor,
+                                 'status': screen.red_status_message,
+                                 'labels': sorted(_labels),
+                                 'grey_retreat': _grey_retreat_row(screen)},
+                reason='赤字状態異常で右列の自軍こうげきだけが白く選択可能（たいきゃくは灰色）なため、卵・切り札の行を探さずAでこうげきを確定する')
         return [pad('a')]
     if _status_locked_egg_battle_menu_rows(screen, screen.egg_rows):
         _record(mem, 'egg_battle_status_locked_attack',
@@ -4541,6 +4601,12 @@ def egg_battle_step(screen: Screen, mem):
                 return opening
         label = 'もうこうげき' if fierce else 'こうげき'
         move = _menu_move_batch(screen, label, _battle_menu_to(screen, label))
+        if screen.menu_cursor is not None:
+            # A read cursor ends the unread-cursor backstop episode, and one
+            # off たいきゃく ends the retreat-row episode (#6656).
+            battle.pop('egg_attack_lone_row_a', None)
+            if _cursor_exact_label(screen) not in (None, 'たいきゃく'):
+                battle.pop('egg_attack_retreat_row_ups', None)
         if move is None:
             visible = {w for _, _, w in _options(screen)}
             if screen.menu_cursor is None:
@@ -4579,6 +4645,24 @@ def egg_battle_step(screen: Screen, mem):
                                              'up_attempt': nudges + 1},
                             reason='コマンド行とカーソルが未読のままなので、未知の行を確定せず上へ戻して再観測する')
                     return [pad('up')]
+                # #6656 backstop: the bounded ups are spent and the cursor is
+                # still unread.  When the only white row in our column is
+                # こうげき, A can only confirm it or be refused on a disabled
+                # row (g1107: refused, harmless), so send a few spaced As
+                # instead of an indefinite hold (g1590/g1613 input_stalled).
+                sent = battle.get('egg_attack_lone_row_a') or 0
+                if (type(nudges) is int and nudges >= EGG_ATTACK_UNREAD_UP_LIMIT
+                        and type(sent) is int and sent < EGG_ATTACK_LONE_ROW_A_LIMIT
+                        and _lone_attack_box_words(screen)):
+                    battle['egg_attack_lone_row_a'] = sent + 1
+                    battle['egg_attack_unread_ups'] = 0
+                    _record(mem, 'battle_egg_attack_lone_row_backstop',
+                            **_battle_labels(battle),
+                            observed_metric={'command': label, 'visible': sorted(visible),
+                                             'up_attempts': nudges, 'attempt': sent + 1,
+                                             'limit': EGG_ATTACK_LONE_ROW_A_LIMIT},
+                            reason='カーソルは未読だが自軍列で選べる白い行がこうげきだけなので、Aはこうげき確定か無効行での拒否にしかならない。保留で止めずに有界回数だけAを送る')
+                    return [pad('a')]
                 if nudges == EGG_ATTACK_UNREAD_UP_LIMIT:
                     _record(mem, 'battle_egg_attack_unread_cursor_held',
                             **_battle_labels(battle),
@@ -4592,6 +4676,21 @@ def egg_battle_step(screen: Screen, mem):
                 # おくのて探索で箱がスクロールしたままなら、上へ戻して
                 # こうげき行を再観測する (見えない行をAで確定しない)。
                 return [pad('up')]
+            if _cursor_exact_label(screen) == 'たいきゃく':
+                # Owner 2026-11-23: retreat is banned.  The fallback A below
+                # would confirm the measured たいきゃく row when こうげき is
+                # not readable (reachable once the pending accept path keeps
+                # its cursor, #6656).  Step up a bounded number of times.
+                ups = battle.get('egg_attack_retreat_row_ups') or 0
+                if type(ups) is int and ups < EGG_ATTACK_RETREAT_ROW_UP_LIMIT:
+                    battle['egg_attack_retreat_row_ups'] = ups + 1
+                    _record(mem, 'battle_egg_attack_retreat_row_avoided',
+                            **_battle_labels(battle),
+                            observed_metric={'command': label, 'visible': sorted(visible),
+                                             'cursor_y': screen.menu_cursor, 'up_attempt': ups + 1},
+                            reason='カーソルがたいきゃく行にありこうげき行が読めないため、退却を確定せず上へ戻す')
+                    return [pad('up')]
+                return []
             if empty_egg:
                 return [pad('b')]  # never confirm the empty egg at an unread cursor
             # Never confirm a previously selected fierce row blindly.

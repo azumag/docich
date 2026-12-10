@@ -1090,9 +1090,9 @@ def test_skip_codes_are_the_documented_closed_set():
         "book_empty", "book_off_tick", "depth_insufficient", "buys_blocked_safety",
         "already_decided", "open_buy_exists", "no_capital_recorded", "fee_rate_unknown",
         "book_far_from_signal", "total_cap_exhausted", "insufficient_funds", "open_sell_exists",
-        "legacy_position_open", "ambiguous_position",
+        "legacy_position_open", "ambiguous_position", "edge_below_cost", "cost_too_high",
     })
-    assert len(SKIP_CODES) == 23
+    assert len(SKIP_CODES) == 25
     assert isinstance(SKIP_CODES, frozenset)
 
 
@@ -1855,3 +1855,114 @@ def test_sell_uses_the_entry_policy_digest_when_given():
                 {"OAS/JPY": HeldPosition("pos-aaa", D("10"), D("10"), bad)},
                 funds("5000", "2000", "5000"), now=NOW,
             )
+
+
+# ---- maker entries and the cost check (design 2026-12-11) ------------------------------
+
+
+def tp_spec(experiment_id: str, take_profit: str | None):
+    exits = [Condition("hold_minutes", ">=", D("100000"))]
+    rules = [Rule("exit-1", "all", tuple(exits), D("0.10"))]
+    if take_profit is not None:
+        rules.append(Rule("tp", "all", (Condition("pnl_bps", ">=", D(take_profit)),), D("0.10")))
+    return StrategyExperiment(
+        experiment_id=experiment_id, name="n", thesis="t",
+        entry_rules=(Rule("entry-1", "all", (Condition("return_bps", ">=", D("100"), 3),), D("0.30")),),
+        exit_rules=tuple(rules), max_pair_correlation=D("0.85"))
+
+
+MAKER = SizingSettings(buy_execution="maker")
+
+
+def test_a_maker_buy_rests_at_the_best_bid_for_the_maker_ttl():
+    ps = policy_set_for((spec("exp-1"), "OAS/JPY"))
+    mark = market(last_close="100", bids=(("99.5", "1"), ("99", "50")), asks=(("100.2", "1"),))
+    result = size_orders(live_signals(entries=(opportunity("OAS/JPY", "buy"),)), ps,
+                         {"OAS/JPY": mark}, {}, funds(), now=NOW, settings=MAKER)
+    assert codes(result) == []
+    (plan,) = result.buys
+    # 30% of 10000 at the bid, with no depth limit: the order waits for sellers.
+    assert plan.price == D("99.5")
+    assert plan.amount == D("30.15")                    # floor(3000 / 99.5, 0.01)
+    assert plan.ttl_s == 600
+    assert plan.notes == ("maker",)
+    assert plan.required_quote == plan.amount * plan.price * D("1.0012") + 1
+
+
+def test_a_maker_buy_needs_a_bid_inside_the_premium_cap():
+    ps = policy_set_for((spec("exp-1"), "OAS/JPY"))
+    far = market(last_close="100", bids=(("100.6", "1"),), asks=(("100.7", "1"),))
+    empty = market(last_close="100", bids=(), asks=(("100.2", "1"),))
+    for mark, code in ((far, "book_far_from_signal"), (empty, "book_empty")):
+        result = size_orders(live_signals(entries=(opportunity("OAS/JPY", "buy"),)), ps,
+                             {"OAS/JPY": mark}, {}, funds(), now=NOW, settings=MAKER)
+        assert result.buys == () and codes(result) == [code]
+
+
+def test_a_small_maker_buy_rounds_up_to_the_exchange_minimum():
+    ps = policy_set_for((spec("exp-1"), "OAS/JPY"))
+    mark = market(last_close="100", minamt="5", bids=(("99", "1"),), asks=(("101", "1"),))
+    result = size_orders(live_signals(entries=(opportunity("OAS/JPY", "buy", fraction="0.01"),)), ps,
+                         {"OAS/JPY": mark}, {}, funds(), now=NOW, settings=MAKER)
+    (plan,) = result.buys
+    assert plan.amount == D("5") and plan.price == D("99")
+    assert plan.notes == ("maker", "min_amount_rounded_up")
+
+
+def test_the_cost_check_refuses_a_taker_buy_whose_spread_eats_the_take_profit():
+    ps = policy_set_for((tp_spec("exp-1", "100"), "OAS/JPY"))
+    entry = opportunity("OAS/JPY", "buy")
+    on = SizingSettings(edge_filter=True)
+    # cost = 12 + 12 + spread.  An 80 bps spread makes 104 bps > half of 100: refused.
+    wide = market(last_close="100", bids=(("99.6", "1"),), asks=(("100.4", "100"),))
+    refused = size_orders(live_signals(entries=(entry,)), ps, {"OAS/JPY": wide}, {}, funds(),
+                          now=NOW, settings=on)
+    assert refused.buys == () and codes(refused) == ["edge_below_cost"]
+    # The same book as a maker buy costs only the exit fee (12 bps): planned.
+    maker = size_orders(live_signals(entries=(entry,)), ps, {"OAS/JPY": wide}, {}, funds(),
+                        now=NOW, settings=SizingSettings(buy_execution="maker", edge_filter=True))
+    assert len(maker.buys) == 1 and maker.buys[0].price == D("99.6")
+    # A narrow book passes as a taker buy too (24 + 10 = 34 <= 50).
+    narrow = market(last_close="100", bids=(("99.9", "1"),), asks=(("100", "100"),))
+    ok = size_orders(live_signals(entries=(entry,)), ps, {"OAS/JPY": narrow}, {}, funds(),
+                     now=NOW, settings=on)
+    assert len(ok.buys) == 1 and codes(ok) == []
+    # The check is off unless asked for (the free strategy mirror keeps the old sizing).
+    off = size_orders(live_signals(entries=(entry,)), ps, {"OAS/JPY": wide}, {}, funds(), now=NOW)
+    assert len(off.buys) == 1
+
+
+def test_without_a_take_profit_the_cost_check_uses_the_fixed_cap():
+    ps = policy_set_for((tp_spec("exp-1", None), "OAS/JPY"))
+    entry = opportunity("OAS/JPY", "buy")
+    on = SizingSettings(edge_filter=True)
+    # 24 bps of fees + 20 bps of spread = 44 > 40.
+    wide = market(last_close="100", bids=(("99.8", "1"),), asks=(("100", "100"),))
+    refused = size_orders(live_signals(entries=(entry,)), ps, {"OAS/JPY": wide}, {}, funds(),
+                          now=NOW, settings=on)
+    assert codes(refused) == ["cost_too_high"]
+    # 24 + 15 = 39 <= 40.
+    fine = market(last_close="100", bids=(("99.85", "1"),), asks=(("100", "100"),))
+    assert len(size_orders(live_signals(entries=(entry,)), ps, {"OAS/JPY": fine}, {}, funds(),
+                           now=NOW, settings=on).buys) == 1
+
+
+def test_cost_helpers():
+    from docich.trading.live.sizing import round_trip_cost_bps, take_profit_bps
+    assert round_trip_cost_bps("taker", D("0.0012"), D("100"), D("101")) == D("124")
+    assert round_trip_cost_bps("maker", D("0.0012"), D("100"), D("101")) == D("12")
+    ps = policy_set_for((tp_spec("a", "150"), "OAS/JPY"), (tp_spec("b", None), "XYM/JPY"))
+    assert take_profit_bps(ps.policies["OAS/JPY"]) == D("150")
+    assert take_profit_bps(ps.policies["XYM/JPY"]) is None
+    assert take_profit_bps(object()) is None
+
+
+def test_new_sizing_settings_are_validated():
+    with pytest.raises(ValueError):
+        SizingSettings(buy_execution="post_only")
+    with pytest.raises(ValueError):
+        SizingSettings(edge_filter=1)
+    with pytest.raises(ValueError):
+        SizingSettings(max_cost_bps_no_target=D("0"))
+    with pytest.raises(ValueError):
+        SizingSettings(maker_ttl_s=0)

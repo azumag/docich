@@ -294,6 +294,9 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
     cycle_text = str(state.cycle_number)
     blocks_text = ",".join(block_causes)
 
+    from .execution import read_execution
+    execution = read_execution(getattr(deps, "state_dir", None))
+
     def call_size(signals_for_call: LiveSignals, markets_for_call: dict[str, SymbolMarket],
                   attempts: dict[str, int]):
         return size_orders(
@@ -310,6 +313,7 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
             ambiguous_position_symbols=inputs.ambiguous_position_symbols,
             sell_attempts=attempts,
             buys_blocked=buys_blocked,
+            settings=execution.sizing_settings(),
             decision_prefix=decision_prefix,
         )
 
