@@ -71,3 +71,56 @@ def test_review_screen_renders_foul_cards_and_the_terminal_position():
     assert ".foulcard,.endcard" in html
     assert "show.active_foul" in html and "show.ending" in html
     assert "index===0&&kifu.initial_board" in html
+
+
+def test_review_move_rows_cannot_shrink_and_comment_clamps_whole_lines():
+    html = view.HTML
+
+    # Rows must keep their own line height inside the fixed-height side rail:
+    # flex-shrink compression is what flattened the move log to ~10px rows.
+    assert ".moves{min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start" in html
+    assert ".mv{flex:0 0 auto;font-size:14px;line-height:1.35;padding:3px 8px" in html
+
+    # Five 14px/1.45 lines plus vertical padding fit inside the bounded box;
+    # longer commentary clamps at a line boundary instead of cutting a line horizontally.
+    assert ".cmt{min-height:76px;max-height:120px" in html
+    assert "padding:8px 12px" in html
+    assert "font-size:14px;line-height:1.45" in html
+    assert "-webkit-line-clamp:5" in html
+
+
+def test_review_move_window_source_is_bounded_to_nine_rows():
+    html = view.HTML
+
+    assert "const MAX_VISIBLE_MOVES=9;" in html
+    assert "const WINDOW=12" not in html
+    assert "index-Math.floor(MAX_VISIBLE_MOVES/2)" in html
+    assert "from+MAX_VISIBLE_MOVES-1" in html
+    assert "const moveWindow=visibleMoveWindow(index,moves.length)" in html
+
+
+def test_review_move_window_returns_at_most_nine_rows_when_node_is_available():
+    import shutil
+    import subprocess
+    import json
+
+    node = shutil.which("node")
+    if node is None:
+        import pytest
+        pytest.skip("node is required to execute the shipped window function")
+
+    script = view.HTML.split("<script>", 1)[1].split("</script>", 1)[0]
+    start = script.index("const MAX_VISIBLE_MOVES")
+    end = script.index("function renderKifu")
+    driver = r"""
+const cases=[[0,48],[1,48],[8,48],[24,48],[48,48],[0,5],[3,5]];
+process.stdout.write(JSON.stringify(cases.map(([index,total])=>visibleMoveWindow(index,total))));
+"""
+    completed = subprocess.run(
+        [node, "-"], input=script[start:end] + driver,
+        capture_output=True, text=True, timeout=10,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert json.loads(completed.stdout) == [
+        [1, 9], [1, 9], [4, 12], [20, 28], [40, 48], [1, 5], [1, 5],
+    ]

@@ -73,9 +73,9 @@ body.reviewing .kifu{height:500px;display:grid;grid-template-columns:351px minma
 .stat{display:flex;flex-wrap:wrap;gap:2px 16px;min-width:0;font-size:13px;color:#aeb7c2;line-height:1.45}
 .stat span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stat i{font-style:normal;color:#98a3af;margin-right:4px;font-size:12px}
-.moves{min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:center;gap:3px;font-size:15px}
-.mv{padding:3px 8px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid transparent}.mv.cur{background:rgba(216,187,130,.18);font-weight:800}.mv.own{border-left-color:#6f91dd}.mv.opp{border-left-color:#c96b5d}.mv .who{display:inline-block;width:2.2em;color:#98a3af;font-size:11px}.mv.own .who{color:#9ebaff}.mv.opp .who{color:#e7a39b}
-.cmt{min-height:76px;max-height:112px;overflow:hidden;box-sizing:border-box;border:1px solid #343c46;border-radius:10px;padding:10px 12px;background:rgba(255,255,255,.035);font-size:16px;line-height:1.4}
+.moves{min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start;gap:3px;font-size:14px}
+.mv{flex:0 0 auto;font-size:14px;line-height:1.35;padding:3px 8px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid transparent}.mv.cur{background:rgba(216,187,130,.18);font-weight:800}.mv.own{border-left-color:#6f91dd}.mv.opp{border-left-color:#c96b5d}.mv .who{display:inline-block;width:2.2em;color:#98a3af;font-size:11px}.mv.own .who{color:#9ebaff}.mv.opp .who{color:#e7a39b}
+.cmt{min-height:76px;max-height:120px;overflow:hidden;box-sizing:border-box;border:1px solid #343c46;border-radius:10px;padding:8px 12px;background:rgba(255,255,255,.035);font-size:14px;line-height:1.45;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5}
 </style>
 <main id="stage">
 <section><h1>AI衝立将棋</h1><div class="sub">公開配信向け spectator view</div><div class="fog">対局中の駒配置・持ち駒は<br>公平性のため配信しません</div></section>
@@ -127,7 +127,7 @@ const PIECE={P:"歩",L:"香",N:"桂",S:"銀",G:"金",B:"角",R:"飛",K:"玉"};
 const PROM={P:"と",L:"成香",N:"成桂",S:"成銀",B:"馬",R:"龍",K:"玉"};
 // 感想戦のステータス strip: 公開済みの検証済み事実だけを表示する。
 const statLabel={rating:"レート",clock:"考慮時間",fouls:"反則",shapes:"成打"};
-const WINDOW=12;
+const MAX_VISIBLE_MOVES=9;
 let kifu=null,kifuLease=null,lastKifuKey="";
 function esc(value){
  return String(value==null?"":value).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
@@ -174,6 +174,12 @@ function eventText(move,viewer,board){
  if(move.drop)return actor+"が"+piece+"を打った";
  return "";
 }
+function visibleMoveWindow(index,total){
+ if(!total)return [1,0];
+ if(index===0)return [1,Math.min(total,MAX_VISIBLE_MOVES)];
+ const from=Math.max(1,Math.min(index-Math.floor(MAX_VISIBLE_MOVES/2),total-MAX_VISIBLE_MOVES+1));
+ return [from,Math.min(total,from+MAX_VISIBLE_MOVES-1)];
+}
 function renderKifu(show){
  if(!kifu){document.getElementById("kifu").innerHTML="";return;}
  const index=show.index|0,moves=kifu.moves||[];
@@ -210,7 +216,7 @@ function renderKifu(show){
    cells+=square(board.slice(2*i,2*i+2),viewer,cls);
   }
  }
- const from=Math.max(1,index-WINDOW),to=Math.min(moves.length,index+WINDOW);
+ const moveWindow=visibleMoveWindow(index,moves.length),from=moveWindow[0],to=moveWindow[1];
  let list="";
  for(const m of moves){
   if(m.n<from||m.n>to)continue;
