@@ -645,6 +645,7 @@ class RetiredCornerObserver:
         "puyo": "puyo_program.json",
         "mystery": "mystery_corner.json",
         "lawsim": "lawsim_corner.json",
+        "jiji_news": "jiji_news_corner.json",
         "chart": "chart_corner_659_runtime.json",
         "trpg": "trpg_corner_state.json",
         "meriken": "soren91_corner.json",
@@ -1153,6 +1154,53 @@ class LawSimCornerAdapter:
         return self.manager.resources_released()
 
 
+class JijiNewsCornerAdapter:
+    """Bounded 時事ニュースコーナー display through the shared program slot."""
+
+    def __init__(self, g, corner):
+        from .jiji_news_corner import DEFAULT_DURATION_MINUTES, JijiNewsCornerManager, MAX_DURATION_MINUTES
+        from .jiji_news_view import VIEW_NAME
+
+        if corner.game != VIEW_NAME or corner.live_eligible is not False:
+            raise CornerExecutionError("JijiNews identity/safety contract mismatch")
+        if type(corner.audio_enabled) is not bool:
+            raise CornerExecutionError("JijiNews corner requires a boolean audio_enabled")
+        duration = corner.duration_minutes if corner.duration_minutes is not None else DEFAULT_DURATION_MINUTES
+        if type(duration) is not int or not 1 <= duration <= MAX_DURATION_MINUTES:
+            raise CornerExecutionError("JijiNews duration exceeds the reviewed bound")
+        self.g, self.corner = g, corner
+        self.manager = JijiNewsCornerManager(
+            g,
+            duration_minutes=duration,
+            audio_enabled=corner.audio_enabled,
+        )
+        self.state_path = self.manager.state_path
+
+    def eligible(self):
+        return self.manager.eligible()
+
+    def observations(self):
+        return iter(self.manager.observations())
+
+    def run(self, request):
+        return self.manager.run_rotation(request["request_id"])
+
+    def reconcile_failed_start(self, request_id, *, state_file=None):
+        if state_file is not None and state_file != self.state_path.name:
+            return False
+        return self.manager.reconcile_failed_start(request_id)
+
+    def settle_released_failure(self, request_id):
+        return self.manager.settle_released_failure(request_id)
+
+    def resources_released(self):
+        return self.manager.resources_released()
+
+    def recover_failed_restore(self):
+        runner = getattr(self.manager, "recover_failed_restore", None)
+        return runner() if callable(runner) else None
+
+
 class ChartCornerAdapter:
     """Bounded チャート解説コーナー display through the shared slot.
 
@@ -1266,6 +1314,7 @@ ADAPTERS = {
     "trpg": TrpgCornerAdapter,
     "mystery": MysteryCornerAdapter,
     "lawsim": LawSimCornerAdapter,
+    "jiji_news": JijiNewsCornerAdapter,
     "chart": ChartCornerAdapter,
     "newcorner": NewCornerAdapter,
 }
