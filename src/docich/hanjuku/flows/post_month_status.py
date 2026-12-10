@@ -2658,8 +2658,7 @@ def step(screen, mem, frame, *, boss_dispatch=False):
         return []
     if stage == PostMonthStage.WAIT_RECALL:
         if _flow(mem).get('recall'):
-            recall = recall_flow.camp_recall_step(screen, mem, frame)
-            return recall if recall is not None else []
+            return recall_flow.camp_recall_step(screen, mem, frame)
         job = state.get('job') or {}
         name = job.get('name') if isinstance(job, dict) else None
         if job.get('kind') in ('recall', 'boss_move') and isinstance(name, str) and name:
