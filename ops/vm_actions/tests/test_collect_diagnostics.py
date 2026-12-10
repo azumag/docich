@@ -4034,6 +4034,28 @@ def test_weather_completion_matches_automatic_rotation_and_game_switch_restore(t
                       for p in tmp_path.rglob("*") if p.is_file()}
 
 
+def test_weather_audio_delivery_reason_projects_only_the_fixed_enum(tmp_path):
+    module = load_collector()
+    cases = (
+        ({"status": "failed", "next_index": 0, "reason": "request-invalid"}, "request-invalid"),
+        ({"status": "stopped", "next_index": 2, "reason": "interrupted:playback_interrupted"},
+         "interrupted:playback_interrupted"),
+        ({"status": "stopping", "next_index": 2, "stop_reason": "rejected:runtime_mismatch"},
+         "rejected:runtime_mismatch"),
+        ({"status": "stopped", "next_index": 2, "reason": "DO-NOT-PUBLISH-REASON"}, "unknown"),
+        ({"status": "stopped", "next_index": 2, "reason": "rejected:DO-NOT-PUBLISH-REASON"}, "unknown"),
+    )
+    for delivery, expected in cases:
+        with unittest.mock.patch.object(module, "_rotation_time", side_effect=lambda value: value):
+            (tmp_path / "weather_corner.json").write_text(json.dumps({
+                "status": "completed", "end_reason": "audio-unavailable",
+                "audio_delivery": delivery,
+            }))
+            projection = module._weather_corner_projection(tmp_path, {}, True)
+        assert projection["audio_delivery_reason"] == expected
+        assert "DO-NOT-PUBLISH" not in json.dumps(projection)
+
+
 def test_weather_invalid_request_identity_never_builds_receipt_path(tmp_path):
     module = load_collector()
     valid_rotation_id = "123e4567-e89b-42d3-a456-426614174020"

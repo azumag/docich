@@ -88,6 +88,34 @@ PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
 PENDING_OWNERS = frozenset({"absent", "none", "unknown", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
 
+WEATHER_END_REASONS = frozenset({
+    "forecast-unavailable-before-start", "forecast-expires-before-start",
+    "forecast-fetch-failed-before-start", "operator-stopped-before-start",
+    "operator-moved-after-start", "operator-moved-during-weather",
+    "operator-moved-before-restore", "switch-terminal-before-corner-active",
+    "manual", "forecast-expired", "duration", "audio-completed", "audio-unavailable",
+})
+WEATHER_ABNORMAL_COMPLETED_END_REASONS = frozenset({
+    "audio-unavailable", "forecast-expired",
+})
+WEATHER_ABNORMAL_INTERRUPTED_END_REASONS = frozenset({
+    "forecast-fetch-failed-before-start", "forecast-unavailable-before-start",
+    "forecast-expires-before-start",
+})
+WEATHER_AUDIO_DELIVERY_STATUSES = frozenset({
+    "running", "stopping", "completed", "stopped", "failed",
+})
+WEATHER_AUDIO_STOP_REASONS = frozenset({
+    "request-invalid", "audio-disabled", "forecast-expired", "runtime-transition",
+    "operator-moved", "corner-ended", "resume-stop",
+})
+WEATHER_AUDIO_REJECTED_REASONS = frozenset({
+    "expired", "runtime_mismatch", "queue_rejected", "player_rejected",
+})
+WEATHER_AUDIO_INTERRUPTED_REASONS = frozenset({
+    "runtime_fence_lost", "worker_interrupted", "playback_interrupted",
+})
+
 # Detection thresholds. They are intentionally conservative: the monitor runs
 # every ten minutes and a transient failure that the rotation settles in one
 # tick must not page the owner.
@@ -162,6 +190,39 @@ def _fixed(value, allowed):
 
 def _safe_id(value):
     return value if isinstance(value, str) and _SAFE_ID.fullmatch(value) else None
+
+
+def _weather_audio_reason(value):
+    if not isinstance(value, str):
+        return None
+    if value in WEATHER_AUDIO_STOP_REASONS:
+        return value
+    prefix, separator, reason = value.partition(":")
+    if separator and prefix == "rejected" and reason in WEATHER_AUDIO_REJECTED_REASONS:
+        return value
+    if separator and prefix == "interrupted" and reason in WEATHER_AUDIO_INTERRUPTED_REASONS:
+        return value
+    return "unknown"
+
+
+def _weather_details(entry):
+    """Carry only fixed weather fields useful for triage into an alert row."""
+    end_reason = entry.get("end_reason")
+    audio_status = entry.get("audio_delivery_status")
+    audio_reason = entry.get("audio_delivery_reason")
+    audio_next_index = entry.get("audio_next_index")
+    return {
+        "end_reason": end_reason if isinstance(end_reason, str) and end_reason in WEATHER_END_REASONS else None,
+        "audio_delivery_status": (
+            audio_status if isinstance(audio_status, str)
+            and audio_status in WEATHER_AUDIO_DELIVERY_STATUSES
+            else "unknown" if isinstance(audio_status, str) else None
+        ),
+        "audio_delivery_reason": _weather_audio_reason(audio_reason),
+        "audio_next_index": (
+            audio_next_index if type(audio_next_index) is int and 0 <= audio_next_index <= 13 else None
+        ),
+    }
 
 
 def _bool(value):
@@ -255,7 +316,16 @@ def _abnormal_rows(corners, rotation, now):
         entry = corners.get(name)
         if not isinstance(entry, dict) or entry.get("readable") is not True:
             continue
-        if entry.get("status") != "failed":
+        status = entry.get("status")
+        weather_details = _weather_details(entry) if name == "weather_corner" else {}
+        weather_abnormal_end = False
+        if name == "weather_corner":
+            end_reason = weather_details.get("end_reason")
+            weather_abnormal_end = (
+                (status == "completed" and end_reason in WEATHER_ABNORMAL_COMPLETED_END_REASONS)
+                or (status == "interrupted" and end_reason in WEATHER_ABNORMAL_INTERRUPTED_END_REASONS)
+            )
+        if status != "failed" and not weather_abnormal_end:
             continue
         at = _epoch(entry.get("completed_at"))
         if at is None:
@@ -264,19 +334,26 @@ def _abnormal_rows(corners, rotation, now):
         if age is not None and age < FAILED_GRACE_SECONDS:
             continue
         recovery_required = _bool(entry.get("recovery_required"))
-        if (age is not None and age > FAILED_STATE_MAX_AGE_SECONDS
-                and recovery_required is not True):
+        max_age = (
+            FAILED_STATE_MAX_AGE_SECONDS
+            if status == "failed" else RECENT_RELEASED_FAILURE_SECONDS
+        )
+        if (age is not None and age > max_age
+                and (status != "failed" or recovery_required is not True)):
             continue
-        rows[name] = {
+        row = {
             "corner": name,
             "game": _safe_id(entry.get("game")),
             "source": "state",
+            "state_status": status if isinstance(status, str) else "unknown",
             "age_sec": age,
             "recovery_required": recovery_required,
             "resolution": "recovery-required" if recovery_required else None,
             "reason_code": None,
             "error_kind": None,
         }
+        row.update(weather_details)
+        rows[name] = row
 
     audit = rotation.get("failed_corners")
     if isinstance(audit, list):
@@ -460,6 +537,10 @@ def _rotation_rows(corners, rotation, now):
 
 def _abnormal_label(row):
     if row.get("source") == "state":
+        if row.get("state_status") == "completed":
+            return "状態ファイルが completed で異常な end_reason"
+        if row.get("state_status") == "interrupted":
+            return "状態ファイルが interrupted で開始前異常の end_reason"
         return "状態ファイルが failed"
     if row.get("resolution") == "released-unverified":
         return "失敗を記録してローテーションを継続"
@@ -494,6 +575,14 @@ def render_abnormal_body(assessment, *, repo, server=DEFAULT_SERVER):
         )
         if row.get("resolution"):
             lines.append(f"  - 監査上の扱い: {row['resolution']}")
+        if row.get("end_reason"):
+            lines.append(f"  - end_reason: `{row['end_reason']}`")
+        if row.get("audio_delivery_status"):
+            lines.append(f"  - audio_delivery_status: `{row['audio_delivery_status']}`")
+        if row.get("audio_delivery_reason"):
+            lines.append(f"  - audio_delivery_reason: `{row['audio_delivery_reason']}`")
+        if type(row.get("audio_next_index")) is int:
+            lines.append(f"  - audio_next_index: {row['audio_next_index']}")
         if row.get("reason_code"):
             lines.append(f"  - 理由コード: {row['reason_code']}")
         if row.get("error_kind"):
