@@ -52,8 +52,10 @@ def status_screen(cursor=192, status='ビビッてる!!', grey_retreat=True, whi
     retreat = line(208, 176, 'たいきゃく')
     rows = [EggRow('アテナ', 66, 'ally', 176), EggRow('ムンクゴースト', 1, 'enemy', 200)]
     menu_rows = [attack, retreat] if white_retreat else [attack]
+    # Like parse(): screen.lines carries the white rows only; a grey row is
+    # measured separately into grey_menu_rows.
     screen = Screen(
-        lines=[attack, retreat], hand=None,
+        lines=list(menu_rows), hand=None,
         text=status + 'こうげき' + ('たいきゃく' if white_retreat else ''),
         menu_rows=menu_rows, menu_cursor=cursor, egg_rows=rows,
         grey_menu_rows=[retreat] if grey_retreat else [],

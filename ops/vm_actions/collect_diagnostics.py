@@ -8813,6 +8813,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1866-summon-plain-menu",
             "hanjuku-chart-v1867-summon-card-priority",
             "hanjuku-chart-v1869-status-attack-only",
+            "hanjuku-chart-v1870-summon-box-generic",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
