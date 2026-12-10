@@ -565,6 +565,7 @@ def reset_battle_controls(mem):
                 'monster_menu_key', 'monster_menu_cursor', 'monster_menu_hold',
                 'monster_menu_choice', 'monster_menu_choice_key', 'monster_menu_choice_scope', 'monster_menu_cursor_recheck', 'monster_panel',
                 'omedetori_cycle_menu', 'balloon_finch_survival_menu', 'monster_menu_choices_menu',
+                'egg_resummon_blocked_menu', 'monster_stall_resummons_menu',
                 'rescue_reentry_count', 'rescue_rearm_count', 'lampkin_cycle'):
         mem.pop(key, None)
 
