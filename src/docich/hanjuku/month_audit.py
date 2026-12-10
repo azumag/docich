@@ -2570,6 +2570,36 @@ def _camp_age_months(mem, general):
     return min(1 + sum(1 for start in starts if start > first_tick), 24)
 
 
+def _camp_recall_dispatched(mem, state, general):
+    verification = (_flow(mem).get('recall_verification') or {})
+    if not isinstance(verification, dict):
+        return False
+    if (verification.get('general') != general
+            or verification.get('status') != 'dispatched'
+            or verification.get('input_sent') is not True):
+        return False
+    if type(verification.get('chapter')) is not int or verification['chapter'] != mem.get('chapter'):
+        return False
+    current = _identity(state, mem)
+    proof = verification.get('identity')
+    return bool(_identity_key(current)[0] and _identity_key(current)[1] is not None
+                and isinstance(proof, dict)
+                and _identity_key(proof) == _identity_key(current))
+
+
+def _boss_camp_within_exemption(mem, general, row):
+    from .. import hanjuku_chart as chart
+    from .state.camp_policy import BOSS_CAMP_EXEMPT_MONTHS
+
+    marker = row.get('marker') if isinstance(row, dict) else None
+    candidate = marker.get('castle_candidate') if isinstance(marker, dict) else None
+    exempt = mem.get('boss_camp_exempt')
+    months = exempt.get(general) if isinstance(exempt, dict) else None
+    return (isinstance(candidate, str) and chart.is_boss_castle(candidate)
+            and row.get('broken') is not True
+            and type(months) is int and months <= BOSS_CAMP_EXEMPT_MONTHS)
+
+
 def _build_camp_abandon_incident(runtime, state, after, stay, now):
     mem = after.get('policy') or {}
     context = _context(after)
@@ -4051,6 +4081,10 @@ def _track_camp_abandon(runtime, state, after, now, on_sealed=None):
         if not isinstance(entry, dict) or entry.get('reported'):
             continue
         if int(entry.get('months') or 0) < CAMP_ABANDON_MONTHS:
+            continue
+        if _camp_recall_dispatched(mem, state, name):
+            continue
+        if _boss_camp_within_exemption(mem, name, row):
             continue
         incident = _build_camp_abandon_incident(
             runtime, state, after,

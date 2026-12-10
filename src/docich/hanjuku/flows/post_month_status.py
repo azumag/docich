@@ -13,6 +13,7 @@ from ..os_layer.commands import menu_move, menu_to, move_actions, pad
 from ..os_layer.readers import MAP_PANEL_RIGHT, world_markers
 from ..os_layer.screen import camp_body_target, castle_roofs, own_camps
 from ..os_layer.world import NAME
+from ..state.camp_policy import BOSS_CAMP_EXEMPT_MONTHS
 from ..state.recall_phases import RecallStage, RecallVerificationStatus
 from ..state.session_phases import PostMonthStage, coerce_post_month_stage
 from ..state.regions import flow as _flow, world as _world, plan as _plan_region
@@ -72,12 +73,6 @@ SORTIE_FLOOR_YIELDS = 48
 # sortie attempt, launch probe or deploy hold on the flow, the scan takes the
 # map back so its recall/repair tasks can unblock the source.
 SORTIE_FLOOR_IDLE_YIELDS = 3
-# docich#3659: the #3505 boss-adjacent camp exemption was indefinite, so a
-# general camped on the boss castle could neither be recalled nor re-ordered
-# toward it (no camp->boss route exists). Bound the exemption: after this many
-# consecutive months the monthly pass queues the recall again, returning him
-# to the planner's garrison pool so a later boss wave can send him.
-BOSS_CAMP_EXEMPT_MONTHS = 3
 MARCH = frozenset({'いまこちらにむかっています', 'しんぐんちゅうです',
                    'いどうしています'})
 # Chapter carry-over queue: after a chapter change only three generals per
