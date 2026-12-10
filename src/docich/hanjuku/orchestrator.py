@@ -947,10 +947,14 @@ def _xmenu_owner_active(mem):
     every X menu attempt ended as menu_not_open (live g1190-ch1v4 v1231:
     castle_jump_open -> close_panel -> castle_jump_failed, repeatedly).
     """
-    for key in ('castle_jump', 'general_jump', 'arrival_status_probe',
-                'boss_pursuit'):
+    for key in ('castle_jump', 'general_jump', 'boss_pursuit'):
         if isinstance(owned_value(mem, key), dict):
             return True
+    probe = owned_value(mem, 'arrival_status_probe')
+    if (isinstance(probe, dict)
+            and not (_flow(mem).get('post_month_status') or _flow(mem).get('house')
+                     or _flow(mem).get('recall'))):
+        return True
     from .state.house_phases import is_menu_owner
     if is_menu_owner(mem):
         return True
