@@ -41,7 +41,7 @@ const state = {
 };
 
 test("v22 probes a fresh-evidence king capture before blind king escapes", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v22");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v23");
   const choice = chooseMove(state, { profile, seed: "fixture:53" });
   assert.equal(choice.usi, "6i6h");
   assert.equal(choice.features.kingMove, 1);

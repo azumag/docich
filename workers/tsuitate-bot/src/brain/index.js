@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v22";
+export const BRAIN_VERSION = "tsuitate-brain-v23";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -39,6 +39,11 @@ const CHECK_HYPOTHESIS_RESPONSE_THRESHOLD = 0.3;
 const CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET = 4;
 const FRESH_EVIDENCE_HYPOTHESIS_WEIGHT = 50;
 const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
+// A failed king probe is only soft evidence: the foul may have come from a
+// second hidden attacker rather than the original checker. These factors
+// re-order hypotheses within the same turn; they never eliminate one.
+const KING_FOUL_HYPOTHESIS_SUPPORT = 3;
+const KING_FOUL_HYPOTHESIS_OPPOSE = 0.5;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
 const SQUARE = /^[1-9][a-i]$/;
 const USI_MOVE = /^(?:[1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i])$/;
@@ -391,7 +396,8 @@ function hypWeight(piece, king, context) {
   const evidenceWeight = context?.evidenceAge?.get(piece.square) === 0
     ? FRESH_EVIDENCE_HYPOTHESIS_WEIGHT : 1;
   const distance = Math.max(Math.abs(hf(piece.square) - hf(king)), Math.abs(hr(piece.square) - hr(king)));
-  return evidenceWeight * (distance === 1 ? 1 : DISTANT_CHECK_HYPOTHESIS_WEIGHT);
+  const feedbackWeight = context?.hypothesisFeedback?.get(piece) ?? 1;
+  return evidenceWeight * (distance === 1 ? 1 : DISTANT_CHECK_HYPOTHESIS_WEIGHT) * feedbackWeight;
 }
 
 function hypCoverage(candidate, context, hypotheses) {
@@ -577,6 +583,23 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   const retries = shortRayRetries(observation, generated, rejected, forbidden);
   const checkContext = observation.inCheck === true ? hypContext(observation) : null;
   const checkHypotheses = checkContext ? hypPieces(observation, checkContext) : [];
+  if (checkContext && checkHypotheses.length) {
+    const feedback = new Map();
+    for (const move of foulMoves) {
+      const candidate = generated.find((item) => item.usi === move);
+      if (!candidate || candidate.role !== "K" || candidate.usi[1] === "*") continue;
+      const destination = candidate.usi.slice(2, 4);
+      const after = new Set(checkContext.occupied);
+      after.delete(candidate.usi.slice(0, 2));
+      after.add(destination);
+      for (const checker of checkHypotheses) {
+        const consistent = hypAttacks(checker, destination, after, checkContext.enemyForward);
+        feedback.set(checker, (feedback.get(checker) ?? 1)
+          * (consistent ? KING_FOUL_HYPOTHESIS_SUPPORT : KING_FOUL_HYPOTHESIS_OPPOSE));
+      }
+    }
+    if (feedback.size) checkContext.hypothesisFeedback = feedback;
+  }
   const failedHypotheses = new Set();
   if (checkContext && checkHypotheses.length) {
     for (const move of foulMoves) {
