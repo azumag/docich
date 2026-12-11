@@ -147,7 +147,9 @@ def test_a_carried_card_is_not_walked_past_by_the_attack_scroll():
     # keep walking up past it until the row-unread latch releases the turn.
     records = []
     st = state()
-    st['policy']['battle'].update(side='attack', planned_cards=['フットバース'],
+    # Keep this card-owner regression on a retreat-forbidden general: strong
+    # generals now own the live retreat path instead of the card row probe.
+    st['policy']['battle'].update(ally='ポセイドン', side='attack', planned_cards=['フットバース'],
                                   cards_selected=[], cards_used=[], cards_unclassified=[])
     actions, st = observe('up3', st, records)
     assert actions == [['down']], actions
@@ -162,7 +164,7 @@ def test_a_carried_card_under_the_cursor_opens_instead_of_scrolling_to_attack():
     # with a usable carried card it must open that row instead.
     records = []
     st = state()
-    st['policy']['battle'].update(side='attack', planned_cards=['フットバース'],
+    st['policy']['battle'].update(ally='ポセイドン', side='attack', planned_cards=['フットバース'],
                                   cards_selected=[], cards_used=[], cards_unclassified=[])
     actions, st = observe('up1', st, records)
     assert actions == [['a']], actions
