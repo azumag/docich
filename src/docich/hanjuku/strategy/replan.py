@@ -177,6 +177,8 @@ def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
             for c in owned}
     if routes.legs_constrained(chapter):
         # owner 2026-11-30: 第8話も「直行できない組」を出撃元から外す。
+        # owner 2026-12-11: 第12話（アルマムーン→バラタリア/ラグナグ/ファンゴル/
+        # ディランダ）も同じ。
         owned = {c for c in owned if routes.allowed(mem, c, target)}
     # Emptying a castle is how the undefended ジョンリギ fell (g401), so a
     # castle that keeps somebody behind is required. Owner 2026-11-02: an
@@ -1893,6 +1895,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # legs_constrained adds chapter 8 (#5981): its direct legs to
         # えど/しまばら/ひめじ are refused, so the surplus at あるまむーん
         # must relay through しらかわ/いちじょうだに/ながはま first.
+        # Chapter 12 (owner 2026-12-11) likewise relays アルマムーン's spares
+        # through ワフェルダ/ブラックランド toward バラタリア/ラグナグ/ファンゴル/ディランダ.
         seen_legs = set()
         for target in targets:
             options = []
@@ -1918,7 +1922,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 if len(free) >= stage_min and not spares:
                     continue
                 route = routes.path(mem, donor, target, owned)
-                # Chapters 1 and 8 constrain only the measured impossible legs,
+                # Chapters 1, 8 and 12 constrain only the measured impossible legs,
                 # so a donor that can already march straight at the target needs
                 # no relay; staging it backwards would steal a wave attacker.
                 # Road chapters (3/9) only allow measured legs, so allowed() is
