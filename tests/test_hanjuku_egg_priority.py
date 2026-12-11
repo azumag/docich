@@ -113,15 +113,30 @@ def test_actual_recovery_quote_can_be_lower_than_saved_egg_estimate():
     assert _flow(mem)['month_sub']['kind'] == 'egg'
 
 
-def test_unknown_recovery_menu_holds_its_money_instead_of_buying_soldiers():
+def test_unknown_recovery_menu_retries_bounded_reads_then_holds_its_money():
     mem, screen = enough_army()
     policy.month_step(screen, mem)
     missing = parse(month_canvas(179, on='へいしほじゅう', month=8))
     missing.lines = [line for line in missing.lines if 'たまごのかいふく' not in line.known]
+    for _ in range(6):
+        assert policy.month_step(missing, mem) == []
+        assert mem['shop']['egg'] == 'pending'
     policy.month_step(missing, mem)
     assert mem['shop']['egg'] == 'skipped'
     assert mem['shop']['soldiers_done'] is True
     assert mem['shop']['soldiers'] == 0
+
+
+def test_unknown_recovery_menu_can_recover_on_a_later_readable_frame():
+    mem, screen = enough_army()
+    policy.month_step(screen, mem)
+    missing = parse(month_canvas(179, on='へいしほじゅう', month=8))
+    missing.lines = [line for line in missing.lines if 'たまごのかいふく' not in line.known]
+    assert policy.month_step(missing, mem) == []
+    assert mem['shop']['egg'] == 'pending'
+    assert policy.month_step(parse(month_canvas(179, on='たまごのかいふく', month=8)), mem) == [policy.pad('a')]
+    assert _flow(mem)['month_sub']['kind'] == 'egg'
+    assert 'egg_menu_wait' not in mem['shop']
 
 
 def test_failed_priority_recovery_money_is_also_protected_from_recruitment():

@@ -23,7 +23,7 @@ from docich import hanjuku_policy as policy
 from docich.hanjuku_bot import decide
 from docich.hanjuku_screen import parse
 from docich.hanjuku.strategy import bargains
-from test_hanjuku_chart_bot import Canvas, month_canvas
+from test_hanjuku_chart_bot import Canvas, MONTH_GRID, month_canvas
 from test_hanjuku_merchant_reserve import memory
 
 
@@ -103,6 +103,28 @@ def test_a_pending_egg_does_not_close_the_merchant():
     assert 'month_merchant_skipped' not in decisions(state)
     assert actions == [policy.pad('a')]
     assert state['policy'].get('month_merchant_confirm') is True
+
+
+def test_a_transient_unread_recovery_row_keeps_the_month_available_for_retry():
+    c = Canvas()
+    c.text(48, 15, '1ねん 7のつき 9999G')
+    for label, (x, y) in MONTH_GRID.items():
+        if label != 'たまごのかいふく':
+            c.text(x, y, label)
+    x, y = MONTH_GRID['たまごのかいふく']
+    c.hand(x - 22, y - 6)
+    missing = c.frame()
+    mem = month_memory(egg='pending')
+    actions, state = decide(missing, {'policy': mem}, run_identity=dict(IDENTITY))
+    assert actions == []
+    assert state['policy']['shop']['egg'] == 'pending'
+    assert 'egg_recover_menu_wait' in decisions(state)
+
+    actions, state = decide(month_canvas(9999, on='たまごのかいふく', month=7), state,
+                            run_identity=dict(IDENTITY))
+    assert actions == [policy.pad('a')]
+    assert (_flow(state['policy']).get('month_sub') or {}).get('kind') == 'egg'
+    assert state['policy']['shop']['egg'] == 'opened'
 
 
 def test_a_pending_recruit_with_surplus_still_plans_the_merchant():
