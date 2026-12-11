@@ -4126,6 +4126,54 @@ def _track_camp(runtime, state, after, records, now, on_sealed=None):
             table.pop(stale, None)
 
 
+def _has_live_boss_staging_move(mem):
+    """A live chapter-12 staging march that is still boss preparation.
+
+    The owner-approved staging design deliberately sends no boss wave while
+    the hero/followers are still gathering at ヘリオポリス. Counting those
+    minutes as "zero boss battles" produced docich#6698 before the first
+    wave could even start. Once the phase is ready the suppression ends:
+    followers may still be travelling, but the staging castle is expected to
+    attack and only a real boss-bound sortie may defer the incident.
+    """
+    chapter = mem.get('chapter')
+    if chapter != 12:
+        return False
+    staging = mem.get('boss_staging')
+    if not isinstance(staging, dict):
+        from .state.regions import PLAN, region
+        staging = (region(mem, PLAN) or {}).get('boss_staging')
+    if not isinstance(staging, dict) or staging.get('phase') != 'gathering':
+        return False
+    try:
+        from .. import hanjuku_chart as chart
+        spec = chart.boss_staging(chapter)
+    except (ImportError, AttributeError):
+        spec = None
+    castle = (spec or {}).get('castle')
+    if not isinstance(castle, str) or not castle:
+        return False
+    tick = _bounded_int(mem.get('tick'), 0, 10 ** 9)
+    if tick is None:
+        return False
+    world = _world_snapshot(mem)
+    sorties = world.get('sorties') if isinstance(world.get('sorties'), dict) else {}
+    for value in list(sorties.values())[:MAX_LIST]:
+        if not isinstance(value, dict):
+            continue
+        if value.get('status') not in BOSS_LIVE_SORTIE_STATUSES:
+            continue
+        if value.get('purpose') != 'move' or value.get('target') != castle:
+            continue
+        started = value.get('tick')
+        age = None
+        if type(started) is int and 0 <= started <= tick:
+            age = tick - started
+        if age is None or age <= BOSS_LIVE_SORTIE_MAX_AGE_TICKS:
+            return True
+    return False
+
+
 def _has_live_boss_attack_sortie(mem, phase):
     """Whether a recent, unsettled sortie is still heading to a boss site.
 
@@ -4218,6 +4266,10 @@ def _track_boss(runtime, state, after, records, now, on_sealed=None):
         current['live_boss_sortie_deferred'] = True
         return
     current.pop('live_boss_sortie_deferred', None)
+    if _has_live_boss_staging_move(mem):
+        current['boss_staging_deferred'] = True
+        return
+    current.pop('boss_staging_deferred', None)
     rows = _read_decisions(runtime, current.get('started_at') or now, now,
                            state.get('identity'))
     _remember_boss_entry(

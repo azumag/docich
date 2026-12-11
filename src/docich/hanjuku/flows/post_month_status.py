@@ -216,14 +216,16 @@ def _boss_unlocked(mem):
     ``boss_move`` into an empty site or exempted from recall.
     Chapter 6 の 完熟秘密基地 も全ての通常城を確保すると出現する (owner 2026-11-29 /    #5878/#5865: 12 城中 11 城の時点で 5 人が存在しないボスに野営したまま数か月、
     ボス出撃もゼロだった)。
-    #4922: once chapter 10's White House has spawned — all castles held, or
-    its boss cell measured — a recapture does not lock it again.
+    #4922/#6698: once a chapter-10/11/12 boss castle has spawned — all
+    castles held, or its boss cell measured — a recapture does not lock it again.
     """
-    from ..strategy.orders import _all_normal_captured, _whitehouse_open
+    from ..strategy.orders import _all_normal_captured, _spawned_boss_open, _whitehouse_open
     chapter = mem.get('chapter')
     if chapter == 10:
         return _whitehouse_open(mem)
-    if chapter in (6, 11, 12):
+    if chapter in (11, 12):
+        return _spawned_boss_open(mem)
+    if chapter == 6:
         return _all_normal_captured(mem)
     return True
 
