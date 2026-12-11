@@ -37,6 +37,21 @@ def resume_bijin_gift_panel(screen) -> bool:
 KNIGHT_COLORS = ((230, 105, 74), (230, 149, 74), (148, 80, 230), (123, 56, 222),
                  (255, 165, 139), (255, 189, 180), (172, 113, 230), (230, 198, 74),
                  (160, 132, 88), (160, 80, 64), (176, 104, 112))
+# せきか (petrified) redraws the same knight cursor in monochrome, so none of
+# KNIGHT_COLORS match. It is read only inside the red-status summon box, where
+# the area left of the options is the plain blackboard.
+BLACKBOARD = (16, 72, 57)
+MONO_KNIGHT_BOARD_TOLERANCE = 25
+MONO_KNIGHT_ROW_X = 176            # right command column only
+MONO_KNIGHT_ROWS = (192, 208)
+# x151-174: keeps the board frame and its checkered surround out of the scan.
+MONO_KNIGHT_SCAN_LEFT = 25
+MONO_KNIGHT_SCAN_RIGHT = 1
+MONO_KNIGHT_MAX_CHROMA = 16
+MONO_KNIGHT_LIGHT_MIN = 150
+MONO_KNIGHT_LIGHT_PIXELS = 12
+MONO_KNIGHT_SPRITE_PIXELS = 32
+MONO_KNIGHT_LEAD_RATIO = 3
 ALLY_MARK = (222, 72, 65)
 ENEMY_MARK = (57, 121, 189)
 MENU_ROW_Y = 148          # option rows live in the bottom command box band
@@ -704,6 +719,8 @@ class Screen:
     options: list = field(default_factory=list)
     menu_rows: list[TextLine] = field(default_factory=list)
     menu_cursor: int | None = None
+    # True when menu_cursor came from the monochrome (petrified) knight.
+    menu_cursor_mono: bool = False
     # Chapter-clear password screen: the scrollable right-hand word list as
     # (y, word) rows (grey text the light mask does not read).
     password_list: list = field(default_factory=list)
@@ -1120,6 +1137,29 @@ def _menu_cursor(frame: Frame, rows: list[TextLine]) -> int | None:
     return best_y if best_n >= 8 and not tied else None
 
 
+def _mono_knight_count(frame: Frame, line: TextLine) -> int:
+    """Achromatic sprite pixels left of a right-column row (petrified knight).
+
+    Returns 0 unless enough of them are light: a dark smudge or an outline
+    alone is not the sprite.
+    """
+    spans = line.spans()
+    if not spans or spans[0][0] != MONO_KNIGHT_ROW_X:
+        return 0
+    x = spans[0][0]
+    sprite = light_pixels = 0
+    for y in range(max(0, line.y - 8), min(frame.height, line.y + 9)):
+        for px in range(max(0, x - MONO_KNIGHT_SCAN_LEFT), max(0, x - MONO_KNIGHT_SCAN_RIGHT)):
+            pixel = frame.pixel(px, y)
+            if (_near(pixel, BLACKBOARD, MONO_KNIGHT_BOARD_TOLERANCE)
+                    or max(pixel) - min(pixel) > MONO_KNIGHT_MAX_CHROMA):
+                continue
+            sprite += 1
+            if min(pixel) >= MONO_KNIGHT_LIGHT_MIN:
+                light_pixels += 1
+    return sprite if light_pixels >= MONO_KNIGHT_LIGHT_PIXELS else 0
+
+
 def _egg_rows(frame: Frame) -> list[EggRow]:
     """Stacked ally/enemy HP rows of the summoned-monster turn menu.
 
@@ -1411,6 +1451,35 @@ def _red_status_menu_evidence(screen, status):
     return bool(_status_locked_grey_command_rows(screen))
 
 
+def _mono_knight_cursor(frame: Frame, screen: Screen) -> int | None:
+    """Row y of the monochrome knight in a red-status summon box, else None.
+
+    せきかしてる!! turns the knight cursor grey, so the colour reader finds
+    nothing and the box never settles. Only that box shape is searched, and
+    one row must clearly win.
+    """
+    if screen.menu_cursor is not None or screen.battle is not None or not screen.egg_rows:
+        return None
+    status = screen.red_status_message or ''
+    if not status.endswith(('!', '！')):
+        return None
+    if not ((_lone_white_attack_row(screen) and _retreat_row_grey_or_absent(screen))
+            or _status_locked_grey_command_rows(screen)):
+        return None
+    scores: dict[int, int] = {}
+    for line in (*screen.menu_rows, *screen.grey_menu_rows):
+        if line.y in MONO_KNIGHT_ROWS:
+            scores[line.y] = max(scores.get(line.y, 0), _mono_knight_count(frame, line))
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    if not ranked:
+        return None
+    best_y, best = ranked[0]
+    second = ranked[1][1] if len(ranked) > 1 else 0
+    if best >= MONO_KNIGHT_SPRITE_PIXELS and best >= second * MONO_KNIGHT_LEAD_RATIO:
+        return best_y
+    return None
+
+
 def _status_locked_egg_battle_menu_rows(screen, hp_rows):
     """The greyed-out self command box locked by a red status effect.
 
@@ -1631,6 +1700,11 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
     red_status = _red_status_message(frame, screen)
     if red_status:
         screen.red_status_message = red_status
+        if screen.menu_cursor is None:
+            mono = _mono_knight_cursor(frame, screen)
+            if mono is not None:
+                screen.menu_cursor = mono
+                screen.menu_cursor_mono = True
         if _red_status_menu_evidence(screen, red_status):
             screen.text = red_status + (screen.text or '')
     screen.egg_battle_menu_drawing = _partial_egg_battle_menu(frame, screen)
@@ -1674,6 +1748,7 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         # Palette pixels beside dialogue words are not a command cursor
         # (g745: the God's dialogue contributed nine knight-colour pixels).
         screen.menu_cursor = None
+        screen.menu_cursor_mono = False
     if phase in (None, 'concert') and _priest_sprite(frame):
         from .font import without_attached_marks
         screen.priest_ritual_scene = True

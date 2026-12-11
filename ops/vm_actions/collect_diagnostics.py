@@ -8836,7 +8836,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1888-ch12-staging-direct",
             "hanjuku-chart-v1889-card-open-transition",
             "hanjuku-chart-v1890-command-open-retry",
-            "hanjuku-chart-v1891-spawned-boss-parallel",
+            "hanjuku-chart-v1891-petrified-mono-knight",
+            "hanjuku-chart-v1892-spawned-boss-parallel",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
