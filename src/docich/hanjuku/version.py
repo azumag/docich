@@ -5,4 +5,4 @@ produced a decision (the bot is hot-loaded per observation).
 """
 
 
-BOT_VERSION = 'hanjuku-chart-v1897-holding-limit-attribution'
+BOT_VERSION = 'hanjuku-chart-v1898-general-jump-battle-yield'
