@@ -8842,6 +8842,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1894-pending-enemy-command",
             "hanjuku-chart-v1895-boss-egg-row-evidence",
             "hanjuku-chart-v1896-enemy-transform-egg",
+            "hanjuku-chart-v1897-trade-song-prose-advance",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
