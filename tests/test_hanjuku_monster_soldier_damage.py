@@ -139,6 +139,21 @@ def test_monster_menu_enemy_only_scan_keeps_overlap_fail_closed():
     assert _enemy_field_soldiers(frame) is None
 
 
+def test_monster_menu_enemy_only_scan_keeps_single_ink_clipped_enemy_fail_closed():
+    frame = field_menu_frame(ENEMIES)
+    rgb = bytearray(frame.rgb)
+
+    def put(x, y, color):
+        i = (y * 256 + x) * 3
+        rgb[i:i + 3] = bytes(color)
+
+    for y in range(60, 70):
+        put(251, y, SOLDIER_TEAM_COLORS[1][0])
+    clipped = Frame(256, 224, bytes(rgb))
+    assert _enemy_field_soldiers(clipped) is None
+    assert parse(clipped).field_soldiers == (None, None)
+
+
 def test_monster_menu_enemy_only_scan_keeps_body_fragments_fail_closed():
     frame = field_menu_frame(())
     rgb = bytearray(frame.rgb)
