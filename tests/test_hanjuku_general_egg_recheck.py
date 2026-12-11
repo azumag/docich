@@ -43,9 +43,9 @@ def rechecks(mem):
     return [r for r in mem.get('_records', []) if r.get('decision') == 'battle_general_egg_recheck']
 
 
-def age_finished_command_open(mem):
+def age_command_open(mem):
     pending = (mem.get('battle') or {}).get('command_open_pending')
-    if pending and pending.get('waits') >= p.COMMAND_OPEN_WAITS:
+    if pending and type(pending.get('issued_at')) in (int, float):
         pending['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
 
 
@@ -67,17 +67,17 @@ def test_every_actual_open_is_counted_and_retries_need_further_hp_loss():
     mem = memory()
     for _ in range(35):
         p.battle_step(panel(mem, hp=45), mem)
-        age_finished_command_open(mem)
+        age_command_open(mem)
     assert len(rechecks(mem)) == 1
     assert mem['battle']['survival']['opens'] == 6
     for _ in range(35):
         p.battle_step(panel(mem, hp=35), mem)
-        age_finished_command_open(mem)
+        age_command_open(mem)
     assert len(rechecks(mem)) == 2
     assert mem['battle']['survival']['opens'] == 9
     for hp in range(34, 12, -1):
         p.battle_step(panel(mem, hp=hp), mem)
-        age_finished_command_open(mem)
+        age_command_open(mem)
     assert len(rechecks(mem)) == 2
     assert mem['battle']['survival']['opens'] == 9
 
@@ -198,7 +198,7 @@ def test_initial_opening_to_failed_menus_to_emergency_is_one_bound_battle():
     # Each failed opening is B plus COMMAND_OPEN_WAITS (4) unanswered waits.
     for hp in (78, 78, 78, 78, 69, 69, 69, 69, 69, 60, 60, 60, 60, 60):
         p.battle_step(observed(hp), mem)
-        age_finished_command_open(mem)
+        age_command_open(mem)
     assert mem['battle']['survival']['opens'] == 3
     assert not mem['battle'].get('resource_menu_observed')
     assert p.battle_step(observed(45), mem) == [p.pad('b')]

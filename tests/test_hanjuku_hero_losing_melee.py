@@ -48,9 +48,9 @@ def record_names(mem):
     return [rec.get('decision') for rec in mem.get('_records', [])]
 
 
-def age_finished_command_open(mem):
+def age_command_open(mem):
     pending = (mem.get('battle') or {}).get('command_open_pending')
-    if pending and pending.get('waits') >= policy.COMMAND_OPEN_WAITS:
+    if pending and type(pending.get('issued_at')) in (int, float):
         pending['issued_at'] -= policy.COMMAND_OPEN_CONFIRM_SECONDS
 
 
@@ -82,7 +82,7 @@ def test_hero_recheck_is_bounded_per_fight():
     actions = []
     for _ in range(50):
         actions.append(policy.battle_step(panel(ally_hp=54), mem))
-        age_finished_command_open(mem)
+        age_command_open(mem)
     rechecks = [rec for rec in mem['_records'] if rec.get('decision') == 'battle_hero_survival_recheck']
     assert len(rechecks) == policy.HERO_SURVIVAL_REOPEN_LIMIT
     assert rechecks[0]['observed_metric']['episode'] == 1

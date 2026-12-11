@@ -222,12 +222,18 @@ def test_unreadable_cursor_and_missing_menu_are_bounded():
     # The hero's losing-trade recheck is covered separately; this contract is
     # the generic unreadable/missing-menu bound.
     mem['battle']['ally'] = 'クミン'
-    for _ in range(3):
-        assert p.battle_step(battle(mem), mem) == [p.pad('b')]
-        for _ in range(p.COMMAND_OPEN_WAITS):
-            assert p.battle_step(battle(mem), mem) == [{'type': 'wait', 'ms': 50}]
+    for opening in range(3):
+        if opening == 0:
+            assert p.battle_step(battle(mem), mem) == [p.pad('b')]
+        for _ in range(p.COMMAND_OPEN_RETRIES):
+            mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
+            assert p.battle_step(battle(mem), mem) == [p.pad('b')]
         mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
-    assert p.battle_step(battle(mem), mem)[0] == p.pad('a', 3)
+        action = p.battle_step(battle(mem), mem)
+        if opening < 2:
+            assert action == [p.pad('b')]   # expired transport retries fall through to the next bounded opening
+        else:
+            assert action[0] == p.pad('a', 3)
     for _ in range(12):
         assert p.battle_menu_step(menu(selected=None), mem) == []
     assert p.battle_menu_step(menu(selected=None), mem) == [p.pad('b')]
@@ -237,19 +243,28 @@ def test_missing_retreat_menu_still_exhausts_its_original_three_openings():
     mem = memory(9, 26)
     mem['battle'].update(ally=p.NAME, enemy='キャンディー', start_ally_hp=23,
                         start_enemy_hp=26, side='attack', planned_cards=[])
-    # HP9 is critical, but even that menu-open B is a toggle: the slide-in
-    # hold is not shortened. Age only the synthetic receipt after the hold.
-    for _ in range(3):
-        assert p.battle_step(battle(mem), mem) == [p.pad('b')]
-        for _ in range(p.COMMAND_OPEN_WAITS):
-            assert p.battle_step(battle(mem), mem) == [{'type': 'wait', 'ms': 50}]
+    # HP9 is critical, but even that menu-open B is a toggle: a dropped press
+    # gets only the bounded transport retries, then falls through to the next
+    # original opening. Age only the synthetic receipt after the hold.
+    for opening in range(3):
+        if opening == 0:
+            assert p.battle_step(battle(mem), mem) == [p.pad('b')]
+        assert mem['battle']['hero_retreat']['opens'] == opening + 1
+        for retry in range(1, p.COMMAND_OPEN_RETRIES + 1):
+            mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
+            assert p.battle_step(battle(mem), mem) == [p.pad('b')]
+            assert mem['battle']['command_open_pending']['open_retries'] == retry
+            assert mem['battle']['hero_retreat']['opens'] == opening + 1
         mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
-    assert mem['battle']['hero_retreat']['opens'] == 3
+        action = p.battle_step(battle(mem), mem)
+        if opening < 2:
+            assert action == [p.pad('b')]
     for _ in range(40):
         p.battle_step(battle(mem), mem)
         pending = mem['battle'].get('command_open_pending')
-        if pending and pending.get('waits') >= p.COMMAND_OPEN_WAITS:
-            pending['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
+        if not pending:
+            break
+        pending['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
     assert mem['battle']['hero_retreat']['opens'] == 3
     assert not mem['battle'].get('command_open_pending')
     assert not mem['battle']['hero_retreat'].get('selected')

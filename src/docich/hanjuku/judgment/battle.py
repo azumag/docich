@@ -3468,6 +3468,44 @@ def _healthy_melee_advantage(cur):
 # existed.
 COMMAND_OPEN_CONFIRM_SECONDS = 5.5
 COMMAND_OPEN_WAITS = 4
+COMMAND_OPEN_RETRIES = 2      # spaced re-sends of one unconfirmed menu-open B
+COMMAND_OPEN_RETRY = 'command_open_retry'
+
+
+def _command_open_retry(mem, cur, pending, screen_kind=None, *, evidence=None):
+    """Re-send one unconfirmed menu-open B after its full draw window.
+
+    The open press is a transport attempt, not a new survival/retreat decision,
+    so the owner flow budgets are not incremented here.  Resetting the draw
+    window keeps each B spaced by the measured menu latency; the small retry
+    count bounds the toggle risk when the menu was in fact opening but stayed
+    unreadable.
+    """
+    retries = int(pending.get('open_retries') or 0)
+    if retries >= COMMAND_OPEN_RETRIES:
+        return None
+    elapsed = None
+    issued_at = pending.get('issued_at')
+    if type(issued_at) in (int, float):
+        elapsed = max(0.0, time.monotonic() - float(issued_at))
+    pending['open_retries'] = retries + 1
+    pending['waits'] = 0
+    pending['unreadable_waits'] = 0
+    pending['issued_at'] = time.monotonic()
+    metric = {'owner': pending.get('owner'), 'retry': retries + 1,
+              'retry_limit': COMMAND_OPEN_RETRIES,
+              'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}
+    if screen_kind is not None:
+        metric['screen_kind'] = screen_kind
+    if elapsed is not None:
+        metric['open_elapsed_s'] = round(elapsed, 3)
+    if evidence:
+        metric['evidence'] = evidence
+    _record(mem, 'battle_command_open_retry', **_battle_labels(cur),
+            observed_metric=metric,
+            resulting_event='command_open_retry_not_yet_confirmed',
+            reason='開放Bの確認が描画待ち上限まで取れないため、開き途中の連打を避けて間隔を置いて再送する')
+    return True
 
 
 def _full_hp_melee_advantage(cur):
@@ -3520,6 +3558,10 @@ def _command_open_wait(mem, cur, screen_kind=None):
     else:
         expired = True
     if expired:
+        retry = _command_open_retry(mem, cur, pending, screen_kind,
+                                    evidence='confirm_wait_expired')
+        if retry:
+            return COMMAND_OPEN_RETRY
         cur.pop('command_open_pending', None)
         return None
     metric = {'owner': pending['owner'], 'waits': pending['waits'],
