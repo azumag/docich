@@ -554,8 +554,9 @@ def test_moves_come_before_attacks_and_staff_an_empty_home_castle():
     assert purposes[0] == 'retake' and purposes[1] == 'move'
     assert set(purposes[2:]) == {'attack', 'retake'}
     move = candidates['move_2']
-    # #3266: ゼウス is already booked by the retake and クミン/タルタル by the attacks.
-    assert (move['general'], move['source'], move['target']) == ('ジェラート', 'キカンドン', 'アルマムーン')
+    # #3266: ゼウス is already booked by the first retake; the shared
+    # strongest-first combat ordering books the later attack/retake waves.
+    assert (move['general'], move['source'], move['target']) == ('クミン', 'キカンドン', 'アルマムーン')
     # With nothing to retake, the move is the first candidate (the fallback).
     mem['lost'] = []
     first_label, first = next(iter(policy.interim_candidates(mem).items()))

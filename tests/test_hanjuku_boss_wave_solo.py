@@ -53,12 +53,10 @@ def test_the_boss_wave_prefers_the_castle_nearest_the_boss():
     assert attacks[0]['general'] in ('ゼウス', 'ポセイドン')
 
 
-def test_a_live_egg_general_goes_before_a_broken_one_in_the_same_castle():
-    # The boss fight's damage comes from eggs (owner 2026-11-05); a broken
-    # general in the same castle should not take the wave slot.
+def test_a_broken_egg_general_goes_before_a_live_egg_in_the_same_castle():
+    # Owner 2026-12-12: broken eggs are not excluded, but they count as
+    # eggless and therefore as the weak side of the boss-wave ordering.
     garrison = {c: ['ゼウス'] for c in NORMAL}
-    # アマンディーヌ sorts before ゼウス, so the name order alone would send the
-    # broken general; only the egg rank moves the live egg ahead.
     garrison['オケアナ'] = ['アマンディーヌ', 'ゼウス']
     mem = memory(garrison=garrison)
     mem['general_statuses'] = {'statuses': {
@@ -67,7 +65,7 @@ def test_a_live_egg_general_goes_before_a_broken_one_in_the_same_castle():
     attacks = boss_attacks(mem)
     assert attacks
     assert attacks[0]['source'] == 'オケアナ'
-    assert attacks[0]['general'] == 'ゼウス'
+    assert attacks[0]['general'] == 'アマンディーヌ'
 
 
 def test_the_home_castle_alone_does_not_send_a_boss_wave():

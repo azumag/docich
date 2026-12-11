@@ -64,75 +64,69 @@ def _hero_alternatives(mem, names):
     return [g for g in names if g != NAME and general_max_hp(g) is not None and g not in unavailable]
 
 
+def _sortie_key(mem, name, *, weakest_first=False, index=0):
+    """The shared sortie ordering key with this memory's live HP/egg state."""
+    row = ((mem.get('general_statuses') or {}).get('statuses') or {}).get(name)
+    hp = row.get('hp') if isinstance(row, dict) else None
+    house = (mem.get('house_eggs') or {}).get(name) or {}
+    if type(hp) is not int or hp < 0:
+        hp = house.get('hp')
+    if type(hp) is not int or hp < 0:
+        hp = None
+    usable_egg = _holds_egg(mem, name)
+    if isinstance(row, dict):
+        if (row.get('broken') is True or row.get('uses') == 0
+                or ('egg' in row and not row.get('egg'))):
+            usable_egg = False
+        elif row.get('egg') and row.get('uses') != 0:
+            usable_egg = True
+    if (house.get('broken') is True or house.get('uses') == 0
+            or ('egg' in house and not house.get('egg'))):
+        usable_egg = False
+    return reference.general_sortie_key(
+        name, current_hp=hp, has_egg=usable_egg,
+        weakest_first=weakest_first, index=index)
+
+
+def _sortie_ordered(mem, names, *, weakest_first=False):
+    return [name for index, name in sorted(
+        enumerate(names),
+        key=lambda item: _sortie_key(mem, item[1], weakest_first=weakest_first,
+                                     index=item[0]))]
+
+
 def _order_hero_alternatives(order, mem, names, relaxed=True):
-    # Duplicate names are ambiguous for a selection receipt. The unmeasured
-    # egg-holder seat below iterates ``names`` directly, so reject here too.
+    # Duplicate names are ambiguous for a selection receipt, so reject here.
     if not names or len(names) != len(set(names)):
         return []
     candidates = _hero_alternatives(mem, names)
     if not _is_boss_order(order, mem):
-        return candidates
+        return _sortie_ordered(mem, candidates)
     site = order.get('target') in chart.boss_sites(4)
     if site:
-        # Owner 2026-10-30: a 四季王 sortie still leaves HERO_CASTLE_GUARD
-        # generals beside the hero when it leaves the hero's castle. The
-        # 四季王 fights as a summoned monster from the first turn with no
-        # きりふだ row (g1075 08:27:56 サマカンテ), so a general without an
-        # egg can only melee it (カペリーニ/ミュスカデ were sent so).
-        # Owner 2026-10-30 (1人残す): any other castle keeps one general too;
-        # g1075 lost フヌイヌム (08:34) and ミヒラギアン (08:47) after their
-        # lone ミュスカデ/アルテミス left for the sites.
-        # Owner 2026-10-30 (卵持ちを残す): that one holds an egg; g1075 lost
-        # アルカ (09:01:32) when the egg-less キール, kept as ヴィーナス left,
-        # met リーキ's おーでーん summon.
+        # The 四季王 sortie still keeps the hero-castle guard and never leaves
+        # a non-hero castle empty. Egglessness is no longer a disqualification:
+        # the shared boss key only ranks eggless/broken eggs on the weak side.
         unavailable = _en_route(mem)[0] | set(_world(mem).get('general_location_unknown') or ())
         present = set(names or ()) - unavailable
-        candidates = [g for g in candidates if _holds_egg(mem, g)
-                      and not chart_adjust.hero_guard_short(names, g, unavailable)
-                      and (NAME in present or any(_holds_egg(mem, s) for s in present - {g}))]
+        candidates = [g for g in candidates
+                      if not chart_adjust.hero_guard_short(names, g, unavailable)
+                      and (NAME in present or len(present - {g}) >= 1)]
         if relaxed and not candidates and NAME in present:
-            # Owner 2026-10-30 (定常的にボス城へ進行): strict guards may leave
-            # no sortie-able general even at the hero's castle - g1075 held
-            # every site order pending for an hour while a lone egg-holder
-            # guarded each castle. An egg-holder still goes while the hero
-            # stays. Only the hero's castle relaxes: an egg-less guard
-            # elsewhere lost アルカ to a summon.
-            # Owner 2026-11-17 (しゅじんこう一人残し): the hero alone now
-            # satisfies the guard, so no extra general need stay beside him.
-            candidates = [g for g in _hero_alternatives(mem, names)
-                          if g in present and _holds_egg(mem, g)]
-    # g706's selected シェーブル (27 HP, combat 4) entered a long road egg
-    # fight; the isolated-tested hero has 90 HP/combat 14. Keep companions
-    # with comparable primary stats, using the existing strength-gap rules.
+            candidates = [g for g in _hero_alternatives(mem, names) if g in present]
     if _boss_stats(mem) is None:
         return []
     fit = [name for name in candidates
            if reference.general_strength(name) is not None and not _boss_companion_unfit(mem, name)]
-    strong = [name for name in fit if _boss_comparable(mem, name)]
-    if strong:
-        # Owner 2026-10-30 (四季王): 強い将軍から, so the strongest leads.
-        return sorted(strong, key=_strength, reverse=True) if site else strong
-    # Owner (2026-10-14): waiting for a comparable companion left the boss
-    # castle unattacked for a whole run while healthy generals sat in other
-    # castles. A fit but weaker substitute still attacks, strongest first.
-    # The hero is never sent (owner: 主人公boss禁止), and an injured or
-    # egg-depleted substitute is still left to recover.
-    weak = sorted(fit, key=_strength, reverse=True)
-    # Owner (2026-10-30): 弱い将軍をたくさん送って少しずつ削る選択肢も狭めない.
-    # An egg-holder absent from the strength table is a valid last seat on an
-    # attrition sortie; it only goes after every measured general and still
-    # honours the site egg rule, the hero-castle guard and the unfit list.
-    # A broken/depleted egg or a heavy injury keeps recovering as before —
-    # a dead sortie chips nothing and can feed the enemy a defector.
+    weak = _sortie_ordered(mem, fit, weakest_first=True)
     unavailable = _en_route(mem)[0] | set(_world(mem).get('general_location_unknown') or ())
     present = set(names or ()) - unavailable
     unknown = [g for g in names or ()
                if g not in weak and g != NAME and g not in unavailable
-               and _holds_egg(mem, g) and not _boss_companion_unfit(mem, g)
+               and not _boss_companion_unfit(mem, g)
                and (not site or (not chart_adjust.hero_guard_short(names, g, unavailable)
-                                 and (NAME in present
-                                      or any(_holds_egg(mem, o) for o in present - {g}))))]
-    return weak + unknown
+                                 and (NAME in present or len(present - {g}) >= 1)))]
+    return weak + _sortie_ordered(mem, unknown, weakest_first=True)
 
 
 def _strength(name):
@@ -158,12 +152,12 @@ def _holds_egg(mem, name):
 
 def _boss_companion_unfit(mem, name):
     status = (mem.get('house_eggs') or {}).get(name) or {}
-    # Known injuries and broken/depleted eggs are reasons to prepare first;
-    # absent readings never fabricate recovery or a full egg.
-    hp, maximum = status.get('hp'), status.get('max_hp')
-    return (status.get('broken') is True or status.get('uses') == 0
-            or (type(hp) is int and type(maximum) is int and maximum > 0
-                and hp * 10 < maximum * 6))
+    measured = ((mem.get('general_statuses') or {}).get('statuses') or {}).get(name) or {}
+    # Owner 2026-12-12: only a measured spent egg is unfit. Eggless, broken
+    # and low-HP generals remain boss-wave candidates; the weak-first key
+    # decides their order instead of excluding them.
+    return (status.get('uses') == 0 or measured.get('uses') == 0
+            or egg_memory.current_uses(mem, name) == 0)
 
 
 def _known_roster(mem, garrison, castle):
@@ -188,15 +182,12 @@ def _boss_companion_source(order, mem):
     chapter = mem.get('chapter') or 0
     owned = _owned(mem) & set(chart.castles(chapter))
     if order.get('target') in chart.boss_sites(4):
-        # Owner 2026-10-30 (強い将軍から) chose the strongest read companion.
-        # Owner 2026-11-05 later established that strength does not decide a
-        # boss fight (an egg does), and that among equally fit sources the
-        # shortest march goes first. g1342 2026-11-24 still paid cross-map
-        # marches: ポセイドン from アルカ to 南東 (1159 cells) while
-        # ネクスドリア (343) held a fit egg-holder, and ブカティーニ from
-        # フヌイヌム to 北西 (793) while アルカ (377) was closer. Pick a source
-        # inside the near-distance band; strength ranks within that band and
-        # a source outside it never wins on strength alone.
+        # g1342 2026-11-24 paid cross-map marches: ポセイドン from アルカ to
+        # 南東 (1159 cells) while ネクスドリア (343) held a fit egg-holder, and
+        # ブカティーニ from フヌイヌム to 北西 (793) while アルカ (377) was
+        # closer. Pick a source inside the near-distance band; the shared
+        # boss weak-first key ranks within that band and a source outside it
+        # never wins on the companion key alone.
         # owner 2026-11-28: 第4話でアルマムーンから各ボスへは直接行けない。
         # ただし他に送れる城が無い場合は従来どおり home を使う（候補がゼロになると
         # ボスへ一切出撃できなくなるため）。
@@ -214,16 +205,16 @@ def _boss_companion_source(order, mem):
             best = {c: names[0] for c in owned
                     if (names := _order_hero_alternatives(order, mem, garrison.get(c)))}
         home = chart.home_castle(chapter)
-        if (home in owned and garrison.get(home) is None
-                and not any(_boss_comparable(mem, g) for g in best.values())):
-            return home
+        if not best and home in owned and garrison.get(home) is None:
+            return home     # no measured companion anywhere: read the home roster
         if not best:
             return None
         distances = {c: _distance(chapter, c, order['target']) for c in best}
         nearest = min(distances.values())
         pool = [c for c, distance in distances.items()
                 if distance <= nearest * SEASON_SOURCE_NEAR_RATIO]
-        return max(pool, key=lambda c: (_strength(best[c]), -distances[c]))
+        return min(pool, key=lambda c: (_sortie_key(mem, best[c], weakest_first=True),
+                                        distances[c], c))
     castles = [source] + sorted(owned - {source})
     need = chart.sender_min(chapter)
     sole = len(owned) <= 1

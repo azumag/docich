@@ -1277,8 +1277,8 @@ def test_chart_source_companion_is_inspected_before_following_a_busy_hero():
     _plan_region(mem)['orders']['1-B1'] = 'pending'
     assert policy.next_order(mem) == boss
     assert not _plan_region(mem).get('source_override')
-    assert policy.deploy_step(selected_list(['ゼウス', 'ココット']), mem) == [policy.pad('a')]
-    assert _plan_region(mem)['sortie_general']['1-B1'] == 'ゼウス'
+    assert policy.deploy_step(selected_list(['ココット', 'ゼウス']), mem) == [policy.pad('a')]
+    assert _plan_region(mem)['sortie_general']['1-B1'] == 'ココット'
 
 
 def test_new_nonhero_selection_does_not_inherit_previous_sortie_actor():

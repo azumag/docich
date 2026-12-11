@@ -710,6 +710,10 @@ GENERAL_STATS: dict[str, tuple[int, int, str, str, int]] = {
     'ゼウス': (85, 13, '0', 'ワンダー', 2),  # 127
 }
 
+# ``GENERAL_STATS`` is ordered by the SFC general id (0..127); keep the id
+# derived from that single table instead of copying the numbers elsewhere.
+GENERAL_IDS: dict[str, int] = {name: idx for idx, name in enumerate(GENERAL_STATS)}
+
 # 騎馬 (wikiwiki 将軍ページの「馬」列、2026-10-20 確認)。ここに無い将軍は
 # 徒歩。騎馬は移動・突撃に有利なため、強制解雇の比較では同条件なら徒歩を先に
 # 弱いとみなす (Issue #2367)。
@@ -1910,6 +1914,42 @@ STRONG_GENERAL_HP_GAP = 20         # 敵の最大HPが味方をこの値以上�
 def general_strength(name: str | None):
     """gcgx shogun.html の (HP, 戦闘, 補正, エッグ種別, 思考)。表に無ければ None。"""
     return GENERAL_STATS.get(name) if name else None
+
+
+def general_id(name: str | None) -> int | None:
+    """SFC general id (0..127), with the display hero name canonicalized."""
+    canonical = 'しゅじんこう' if name == 'どうし' else name
+    return GENERAL_IDS.get(canonical) if isinstance(canonical, str) else None
+
+
+def general_sortie_key(name, *, current_hp=None, has_egg=None,
+                       weakest_first=False, index=0):
+    """Sort key for normal (strongest-first) and boss (weakest-first) sorties.
+
+    HP=0 is a measured unable-to-fight reading and always goes last. Unknown
+    stats sort after known stats; general ids break remaining ties (descending
+    for normal sorties, ascending for boss sorties), then ``index`` keeps the
+    caller's roster order deterministic.
+    """
+    canonical = 'しゅじんこう' if name == 'どうし' else name
+    stats = general_strength(canonical)
+    effective_hp = (current_hp if type(current_hp) is int and current_hp >= 0
+                    else (stats[0] if stats else None))
+    combat = stats[1] if stats else None
+    egg_flag = (bool(has_egg) if type(has_egg) is bool
+                else bool(stats and stats[3] != '－'))
+    dead = 1 if current_hp == 0 else 0
+    gid = general_id(canonical)
+    known = 0 if effective_hp is not None and combat is not None else 1
+    product = (effective_hp * combat
+               if effective_hp is not None and combat is not None else 0)
+    hp_value = effective_hp if effective_hp is not None else 0
+    combat_value = combat if combat is not None else 0
+    if weakest_first:
+        return (dead, known, 0 if not egg_flag else 1, product, hp_value,
+                combat_value, gid if gid is not None else 10**6, index)
+    return (dead, known, 0 if egg_flag else 1, -product, -hp_value,
+            -combat_value, -(gid if gid is not None else -1), index)
 
 
 def general_profile(name: str | None) -> dict | None:

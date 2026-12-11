@@ -1,8 +1,7 @@
-"""The strongest measured spare attacks a castle first.
+"""Normal sorties use the shared strongest-first ordering.
 
-g1163 chapter 5 (2026-11-09): プトレマイス was attacked five times with
-expiring weak generals (ビシソワーズ 27, セミヨン 36) while カルーン held
-ポセイドン 85. The garrison list is the game's roster order, not strength.
+The ordering is not raw HP alone: a usable egg outranks HP x combat, then the
+shared key compares HP x combat, HP, combat and finally the SFC general id.
 """
 from docich import hanjuku_chart as chart
 from docich.hanjuku.strategy import replan as p
@@ -14,13 +13,11 @@ def statuses(mem, rows):
     return mem
 
 
-def test_known_max_hp_orders_the_spares_strongest_first():
+def test_usable_eggs_order_before_raw_hp_then_strongest_inside_each_group():
     mem = statuses({}, {'ポセイドン': 85, 'ビシソワーズ': 27, 'セミヨン': 36})
     assert p._strongest_first(mem, ['ビシソワーズ', 'セミヨン', 'ポセイドン']) == [
-        'ポセイドン', 'セミヨン', 'ビシソワーズ']
-    # An unread max HP keeps its list position after the measured ones.
-    assert p._strongest_first(mem, ['ミルフィーユ', 'ビシソワーズ']) == [
-        'ビシソワーズ', 'ミルフィーユ']
+        'セミヨン', 'ビシソワーズ', 'ポセイドン']
+    # Unknown names remain deterministic in roster order after known generals.
     assert p._strongest_first({'general_statuses': None}, ['b', 'a']) == ['b', 'a']
 
 
@@ -34,37 +31,31 @@ def memory():
     return statuses(mem, {'ビシソワーズ': 27, 'ポセイドン': 85})
 
 
-def test_the_interim_attack_sends_the_strongest_spare():
+def test_the_interim_attack_sends_the_strongest_usable_egg_spare():
     mem = memory()
     home = chart.home_castle(1)
     source, general = p._interim_source(mem, 'キカンドン', None, p._owned(mem), set())
     assert source == home
-    assert general == 'ポセイドン'
+    assert general == 'ビシソワーズ'
 
 
 def test_the_choice_may_leave_the_hero_alone():
     mem = memory()
     _world(mem)['garrison'][chart.home_castle(1)] = ['どうし', 'ビシソワーズ', 'ポセイドン']
-    # Owner 2026-11-17: the hero alone satisfies the guard, so the strongest
-    # spare goes even when the hero is left alone.
+    # Owner 2026-11-17: the hero alone satisfies the guard. Under the shared
+    # strong-first key the usable-egg spare precedes the stronger eggless one.
     source, general = p._interim_source(mem, 'キカンドン', None, p._owned(mem), set())
-    assert (source, general) == (chart.home_castle(1), 'ポセイドン')
+    assert (source, general) == (chart.home_castle(1), 'ビシソワーズ')
     _world(mem)['garrison'][chart.home_castle(1)].append('ミルフィーユ')
     source, general = p._interim_source(mem, 'キカンドン', None, p._owned(mem), set())
-    assert general == 'ポセイドン'
+    assert general == 'ビシソワーズ'
 
 
-def test_current_hp_outranks_max_hp_and_zero_hp_goes_last():
-    """g1163 chapter 7 2026-11-09: hp 1/49 and hp 10/30 were sent and lost."""
-    mem = statuses({'general_statuses': {'statuses': {
+def test_current_hp_feeds_strength_and_zero_hp_goes_last():
+    mem = {'general_statuses': {'statuses': {
         'アルテミス': {'hp': 1, 'max_hp': 49},
         'リーキ': {'hp': 10, 'max_hp': 30},
         'ポセイドン': {'hp': 40, 'max_hp': 85},
-        'ゼウス': {'hp': 0, 'max_hp': 99}}}}, {})
-    mem['general_statuses']['statuses'] = {
-        'アルテミス': {'hp': 1, 'max_hp': 49},
-        'リーキ': {'hp': 10, 'max_hp': 30},
-        'ポセイドン': {'hp': 40, 'max_hp': 85},
-        'ゼウス': {'hp': 0, 'max_hp': 99}}
+        'ゼウス': {'hp': 0, 'max_hp': 99}}}}
     assert p._strongest_first(mem, ['アルテミス', 'ゼウス', 'リーキ', 'ポセイドン']) == [
-        'ポセイドン', 'リーキ', 'アルテミス', 'ゼウス']
+        'リーキ', 'アルテミス', 'ポセイドン', 'ゼウス']

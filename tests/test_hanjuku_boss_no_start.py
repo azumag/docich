@@ -92,10 +92,10 @@ def test_boss_only_replan_passes_a_nonboss_pending_plan_and_starts_a_wave():
     assert any(r['decision'] == 'boss_no_start_replan' for r in mem['_records'])
 
 
-def test_forced_replan_does_not_fabricate_a_wave_when_everything_is_eggless():
+def test_forced_replan_does_not_fabricate_a_wave_when_every_egg_is_spent():
     rows = {
-        'ゼウス': {'hp': 60, 'egg': None, 'uses': None, 'broken': False},
-        'アテナ': {'hp': 60, 'egg': None, 'uses': None, 'broken': False},
+        'ゼウス': {'hp': 60, 'egg': 'ワンダーエッグ', 'uses': 0, 'broken': False},
+        'アテナ': {'hp': 60, 'egg': 'スーパーエッグ', 'uses': 0, 'broken': False},
     }
     mem = boss_only_mem(rows=rows)
     install_nonboss_move_plan(mem)
@@ -104,7 +104,7 @@ def test_forced_replan_does_not_fabricate_a_wave_when_everything_is_eggless():
 
     assert any(r['decision'] == 'boss_no_start_replan' for r in mem['_records'])
     gaps = [r for r in mem['_records'] if r['decision'] == 'boss_candidate_gap']
-    assert gaps and gaps[-1]['observed_metric']['kind'] == 'no_legal_candidate_measured_eggless'
+    assert gaps and gaps[-1]['observed_metric']['kind'] == 'no_legal_candidate_measured_spent_egg'
     assert not [o for o in boss_orders(mem)
                 if o.get('purpose') == 'attack' and not o.get('source_probe')]
     assert not [r for r in mem['_records'] if r['decision'] == 'order_start']

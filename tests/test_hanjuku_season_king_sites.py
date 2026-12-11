@@ -135,7 +135,7 @@ def test_a_site_sortie_keeps_two_generals_beside_the_hero():
     # Owner 2026-10-30 (定常的にボス城へ進行): strict guards that leave no
     # sortie-able general relax to keeping one present general - never empty.
     relaxed = orders._order_hero_alternatives(order, mem, [hero, *three[:2]])
-    assert relaxed == three[:2]
+    assert relaxed == ['ヴィーナス', 'ゼウス']  # boss companion order is weakest first
     # A marching general does not guard (owner rule's own count): two present
     # beside the hero still let one go, leaving him plus one defender.
     mem['sorties'] = {'x': {'general': 'ココット', 'status': 'en_route', 'tick': 90, 'target': 'アルカ'}}

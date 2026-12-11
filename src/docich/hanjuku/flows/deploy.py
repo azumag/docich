@@ -44,7 +44,7 @@ from ..strategy.orders import (SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_O
                                _finish_order, _garrison_move, _hero_source_alternative, _order,
                                _site_king_down, drop_retired_step_context,
                                _order_hero_alternatives, _record_source_defender_cancel,
-                               hero_attack_sortie_allowed,
+                               _sortie_ordered, hero_attack_sortie_allowed,
                                _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved,
                                _sortie_general, _sortie_resume_due, _sortie_resume_owe,
                                _sortie_resume_outcome,
@@ -3620,7 +3620,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         reason='計画の将軍がいないため、主人公を代役にせず他の将軍か出撃元の変更を待つ')
             if present and not _plan_region(mem).get('general_override', {}).get(order['step']):
                 droppers = _egg_drop_substitutes(mem, order, present)
-                chosen = droppers[0] if droppers else present[0]
+                ordered = _sortie_ordered(mem, present,
+                                          weakest_first=_is_boss_order(order, mem))
+                chosen = next((g for g in ordered if g in droppers), ordered[0])
                 _plan_region(mem).setdefault('general_override', {})[order['step']] = chosen
                 _record(mem, 'order_substitute', strategy_variant='substitute_general',
                         deviation_reason=f"{order['general']}が出撃元にいないため{chosen}が代わりに出撃",
