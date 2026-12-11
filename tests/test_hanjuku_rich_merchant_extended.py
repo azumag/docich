@@ -94,6 +94,33 @@ def test_daichi_swim_reference_price_allows_random_purchase(ready):
     assert ready['shop']['rich_random_cards'] == ['ダイチスイム']
 
 
+def test_deadgun_and_firevoice_reference_prices_allow_random_purchase(ready):
+    # docich#6683 (ch12 26-10): every priority card in the merchant lineup was
+    # already at 99, while デッドガン (16G) and ファイアーボイス (44G) were
+    # readable at 0. They are normal chapter-shop cards, so the rich merchant's
+    # leftover-cash random pass may stock them like the other non-priority kinds.
+    rows = {
+        'ころぼぐんだん': 5,
+        'クースカン': 24,
+        'デッドガン': 16,
+        'ドデカヘー': 72,
+        'ノリウツール': 18,
+        'ファイアーボイス': 44,
+        'ファバード': 96,
+        'ラピニアール': 12,
+    }
+    ready['card_stock'] = {name: 99 for name in b.RICH_MERCHANT_CARDS}
+    ready['card_stock'].update({'デッドガン': 0, 'ファイアーボイス': 0,
+                                'ラピニアール': 99})
+    b.plan_bargains(ready, ready['shop'], listing(9999).header, listed=rows)
+    assert dict(ready['shop']['items']) == {
+        'デッドガン': b.RICH_RANDOM_MAX_COPIES,
+        'ファイアーボイス': b.RICH_RANDOM_MAX_COPIES,
+    }
+    assert set(ready['shop']['rich_random_cards']) == {'デッドガン', 'ファイアーボイス'}
+    assert ready['shop'].get('bargain_skip_reason') != 'no_target'
+
+
 def test_random_names_are_never_selected_below_rich_threshold(ready):
     b.plan_bargains(ready, ready['shop'], listing(999).header,
                     listed={'ダンスライン': 5, 'ラピニアール': 12})
