@@ -58,10 +58,12 @@ FOREGROUND_KINDS = frozenset({'map', 'main_menu', 'field_card_list'})
 # 残すと計画のある章では永久に読めず card_census_overdue になる。実際に
 # 飛び立つ出撃は sortie_attempt/departure_request/launch_probe が別途立つ。
 # recall_skip / sortie_retry_guard もクールダウンのガードであって進行中の
-# 手順ではないので、同じ理由で永久ブロックの対象から外す。
+# 手順ではないので、同じ理由で永久ブロックの対象から外す。departure_miss は
+# 失敗回数の台帳、recall_verification は帰還結果の照合証拠であり、どちらも
+# 操作を所有しない。
 BUSY_KEYS = (
-    'sortie_attempt', 'departure_request', 'launch_probe', 'departure_miss',
-    'recall', 'recall_verification', 'battle',
+    'sortie_attempt', 'departure_request', 'launch_probe',
+    'recall', 'battle',
     'month_sub', 'month_exit', 'post_month_status', 'house', 'map_registration',
     'general_jump', 'castle_jump', 'y_jump', 'card_scroll', 'boss_pursuit',
     'boss_stock_restart', 'boss_stock_cancelled', 'egg_recovery', 'arrival_status_probe',

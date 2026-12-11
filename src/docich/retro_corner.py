@@ -27,7 +27,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from . import game_switch as _game_switch
 from .adapters import make_coordinator_adapter
 from .config import ConfigError, GlobalConfig, load_game, load_global
-from .hanjuku_family import ORIGINAL, is_hanjuku, is_original, module
+from .hanjuku_family import ORIGINAL, SPEEDRUN, is_hanjuku, is_original, module, name_of
 from .game_switch import (
     DEFAULT_REQUEST_TIMEOUT_S,
     ERROR_QUIESCE_FAILED,
@@ -3023,8 +3023,8 @@ class RetroCornerManager:
                 print('[hanjuku-periodic] status=tick_failed', file=sys.stderr)
             # Network side channel runs only AFTER shared_section has released
             # the input gate. It re-verifies durable terminal evidence itself.
-            # Both are original-corner-only features: the new-record clip and
-            # the channel-point prediction round do not exist for speedrun.
+            # The new-record clip and this prediction round are original-corner
+            # only; speedrun has its own RTA wager below, on a separate ledger.
             if is_original(game):
                 from .record_clips import consider_hanjuku  # family: original-only
                 consider_hanjuku(self.g, owned_identity)
@@ -3033,11 +3033,21 @@ class RetroCornerManager:
             # a process restart. Original corner only (see above).
             prediction = (hotload.module('hanjuku_predictions').tick(
                 self.g, owned_identity) if is_original(game) else None)
+            if name_of(game) == SPEEDRUN:
+                # Speedrun RTA wager. Never lets a prediction failure reach
+                # the corner loop.
+                try:
+                    from .hanjuku_speedrun.rta import predictions as rta_predictions
+                    rta_prediction = rta_predictions.tick(self.g)
+                except Exception:
+                    rta_prediction = {'mode': 'error', 'error': 'unexpected'}
             with self._locked():
                 latest = self._read_state()
                 if latest.get('status') != 'active':
                     return self._state_result(latest)
                 latest['prediction'] = prediction
+                if name_of(game) == SPEEDRUN:
+                    latest['rta_prediction'] = rta_prediction
                 latest['ends_at'] = None
                 latest['end_reason'] = run.get('terminal_reason')
                 latest['bot_phase'] = run.get('phase')

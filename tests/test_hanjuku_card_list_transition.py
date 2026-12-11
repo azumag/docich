@@ -11,8 +11,10 @@ from docich.hanjuku_screen import parse
 from docich.hanjuku.os_layer.commands import _battle_menu_to
 from docich.hanjuku.os_layer.readers import ALL_CARD_NAMES, _options
 from docich.hanjuku.os_layer.screen import _card_picker_rows
+from docich.hanjuku_bot import decide
 
 from test_hanjuku_card_damage_gate import cards, memory, panel
+from test_hanjuku_chart_bot import Canvas
 
 FIXTURES = Path(__file__).parent / 'fixtures/hanjuku'
 
@@ -82,6 +84,44 @@ def test_picker_rows_on_a_battle_panel_delegate_to_the_list_step():
     assert cur['card_flow']['stage'] == 'announce'
     assert cur['card_flow']['selection_planned'] is True
     assert mem['_records'][-1]['decision'] == 'battle_card_selected'
+
+
+def test_announce_damage_text_is_a_calibrated_use_receipt():
+    # 切り札選択後の効果テキストには札行が残らず、従来は card flow 自体へ
+    # ルーティングされなかった。選択入力を握ったままの効果ダメージ表示は
+    # 白兵ダメージと区別できる使用 receipt として確定する。
+    mem = transition_memory()
+    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
+    c = Canvas((20, 120, 20))
+    c.text(40, 183, '59ポイントのダメージ!!')
+    _, state = decide(c.frame(), {'policy': mem})
+    cur = state['policy']['battle']
+    assert cur['cards_used'] == ['ゼンマイン']
+    assert cur['cards_unclassified'] == []
+    assert cur['card_flow'] is None
+    assert cur['card_consumption_complete'] is True
+    record = next(r for r in state['_records']
+                  if r['decision'] == 'battle_card_effect_confirmed')
+    assert record['card'] == 'ゼンマイン'
+    assert record['observed_metric']['evidence'] == 'damage_text'
+    assert record['observed_metric']['damage_points'] == 59
+
+
+def test_announce_damage_text_does_not_confirm_a_heal_only_card():
+    mem = memory('エンジェリン', soldiers=(0, 0))
+    cur = mem['battle']
+    cur['card_flow'].update(stage='announce', selection_planned=True,
+                            names_at_select=['エンジェリン'])
+    cur['cards_selected'].append('エンジェリン')
+    c = Canvas((20, 120, 20))
+    c.text(40, 183, '59ポイントのダメージ!!')
+    _, state = decide(c.frame(), {'policy': mem})
+    cur = state['policy']['battle']
+    assert cur['cards_used'] == []
+    assert cur['cards_unclassified'] == []
+    assert cur['card_flow'] is not None
+    assert not any(r['decision'] == 'battle_card_effect_confirmed'
+                   for r in state['_records'])
 
 
 def test_open_unclassified_distinguishes_the_menu_and_list_stages():

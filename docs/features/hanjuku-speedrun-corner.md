@@ -126,7 +126,8 @@ def module(game, name):      # module("hanjuku-hero", "hanjuku_run") は今と�
 - 共通側の13モジュールの半熟importと、共通側の `'hanjuku-hero'` 判定（`retro_corner.py` 20箇所、`corner_rotation.py`、`game_switch.py`、`webui.py`、`soren_corner_stats.py`、`agent/` など）を、
   `module(game, …)` と `is_hanjuku(game)` に置き換える。
 - 元コーナーに対しては今と同じモジュールを返すので、元コーナーの動きは変わらない。元コーナーのテストを書き換えずに通すことで確かめる。
-- 元コーナーにしか無い機能（チャネルポイント予想、新記録クリップ、セーブからの再開、手動の取消・管理解除）は `'hanjuku-hero'` のまま残す。スピードランでは使わない。
+- 元コーナーにしか無い機能（新記録クリップ、セーブからの再開、手動の取消・管理解除）は `'hanjuku-hero'` のまま残す。スピードランでは使わない。
+- 元コーナーのチャネルポイント予想（`hanjuku_predictions`）もスピードランでは使わない。代わりに、RTA 専用の予想を `src/docich/hanjuku_speedrun/rta/predictions.py` で持つ（§6.1）。
 - 共通基盤は凍結後も変わり続ける。元コーナーが壊れていないことは、凍結した元コーナーのテストを CI で流し続けて確かめる（§2.6）。
 
 ### 2.5 スピードラン用の設定（`hanjuku-speedrun.toml`）
@@ -138,7 +139,7 @@ def module(game, name):      # module("hanjuku-hero", "hanjuku_run") は今と�
 | `[game] name` / `title` | `hanjuku-hero` / 半熟英雄 (SFC) | `hanjuku-speedrun` / 半熟英雄 スピードラン (SFC) |
 | `[agent] command` | `brains/hanjuku/bot.py` | `brains/hanjuku_speedrun/bot.py` |
 | `[hanjuku] chart_edition` | `ab` | **`speedrun` に固定するのを推奨**（意味は §2.7） |
-| `[hanjuku.predictions]` | 有効 | `enabled = false` |
+| `[hanjuku.predictions]` | 有効 | `enabled = false`（元コーナー型の予想を無効にする設定。RTA 予想はこの値を見ない。§6.1） |
 | `[twitch] title_prefix` | `[半熟英雄]` | `[半熟英雄RTA]`（カテゴリは同じ 21236） |
 | ROM | `games/roms/hanjuku-hero.sfc` | 同じファイルを読むだけ。コピーしない |
 
@@ -395,6 +396,44 @@ VMで `rclone listremotes` を実行すれば、rclone の設定があるかを�
 あわせて `comment_classifier/active_game.py` の `GAME_KINDS` と `comment/sorengame_context.py` の blurb 対応表に追加する。
 数字は推測で補わない。タイマーのファイルが無いときは「計測情報なし」として扱う。
 
+### 6.1 RTA 予想（Twitch チャネルポイント）
+
+`src/docich/hanjuku_speedrun/rta/predictions.py`。1回の試走（attempt）につき予想を1回だけ出す。元コーナーの予想や Soren の予想とは、台帳もロックも共有しない。
+
+**お題**（末尾に照合用の `#<12桁の16進>` が付く。投票受付は10分）
+
+| 試走の開始時点 | お題 | 選択肢 |
+|---|---|---|
+| PB 未記録 | 半熟RTA：今回完走できる？ | 完走する！ ／ DNF（敗北・停滞） |
+| PB あり | 半熟RTA：PB更新できる？ | PB更新！ ／ 完走（PB届かず） ／ DNF（敗北・停滞） |
+
+**出題の条件**: スピードランが配信中（canonical が `ready`）、試走が計測中で直近2分以内に観測がある、第1話の途中、開始から15分以内、他の予想が受付中・締切中でない。ローカル試走（`env=local`）では出さない。第1話を突破した時点で、受付時間が残っていても締め切る。
+
+**精算と返金**
+
+| 結果 | PB 未記録のお題 | PB ありのお題 |
+|---|---|---|
+| 完走して PB 更新 | 完走する！ | PB更新！ |
+| 完走したが PB に届かない | 完走する！ | 完走（PB届かず） |
+| 第10話より前の「完走」判定（誤読の可能性が高い） | 返金 | 返金 |
+| ゲームオーバー・停滞 | DNF | DNF |
+| 運用者の停止・再起動からの回収、理由不明 | 返金 | 返金 |
+| 結果が見つからないまま次の試走に置き換わり、10分待っても分からない | 返金 | 返金 |
+
+片側の選択肢にしか賭けが無いときは、不成立として返金する。予想王への記録は corner 名 `hanjuku-speedrun` で、精算した回と不成立の回だけを残す（停止などの返金は記録しない）。
+
+**動く場所**: コーナーの観測ループと、60秒ごとの `docich-corner-rotation` の両方が呼ぶ。コーナー撤収後の精算は後者が行う。有効・無効は Twitch の設定（`TWITCH_PREDICTIONS_ENABLED` など）だけで決まる。
+
+**ファイル**（すべて `<state_dir>` の下）: `hanjuku_speedrun_rta_predictions.json`（台帳）、`hanjuku_speedrun_rta_predictions_health.json`、`hanjuku_speedrun_rta_prediction_cancel_*.json`（不成立返金の再記録用）、`locks/hanjuku-speedrun-rta-predictions.lock`。
+
+**緊急停止**: `touch <state_dir>/hanjuku_speedrun_rta_predictions.paused`。新しい予想を出さなくなる。出題済みの予想は通常どおり精算・返金する。
+
+**`create_unknown` からの復旧**: 作成の応答が届かず、Twitch 側にも見つからない状態。二重の賭けを防ぐため、以後は自動で何も出題せず、返金もできない。
+1. Twitch の予想履歴で、台帳の `round.title` と同じ `#<12桁>` を持つ予想を探す。受付中か締切中なら手動で取り消す（返金される）。
+2. 台帳 `hanjuku_speedrun_rta_predictions.json` を別名に退避する。次の呼び出しから通常どおり動く。
+
+**デプロイ時の注意**: このモジュールは hot-load の対象外。常駐の retro-corner worker は再起動するまで古いコードで動き、rotation 側（毎回新しいプロセス）は次の実行から新しいコードになる。台帳の形式を変える変更では、worker の再起動を手順に入れる。
+
 ## 7. 起動とローテーション
 
 ### Phase 1: 手動のみ
@@ -422,7 +461,7 @@ ROMは著作権物なので、VMとオーナーの手元以外には置かない
 | 確かめること | 方法 |
 |---|---|
 | コピーしたロジックが元と同じに動く | コピーしたテスト（`tests/hanjuku_speedrun/`）と元のテストを両方流す。テストは保存済みの実画面（`tests/fixtures/`）を使う |
-| 元コーナーの共有ファイルに書かない | スピードランを一時ディレクトリで動かし、元の学習データ・予想・記録が変わらないことを確かめる |
+| 元コーナーの共有ファイルに書かない | スピードランを一時ディレクトリで動かし、元の学習データ・予想・記録が変わらないことを確かめる。RTA 予想は `hanjuku_speedrun_rta_*` の別名ファイルだけを使う（`tests/test_speedrun_rta_predictions.py`） |
 | タイマーの判定 | 合成した判断記録で、12区間・結合・DNF・初回・PB更新・区間ベスト更新を流し、色と差分を確かめる |
 | タイマーの見た目 | Chromium（Playwright）で実際の `direct_broadcast_overlay.html` を1280×720で開き、状態のURLを合成データに差し替えて画像を撮る。シナリオは「初回で全区間が黄」「青と赤が混ざる」「PB更新で完走」「PBより遅く完走」「100時間超」など。上部の枠に収まること、上部の枠以外が元の画像と1ピクセルも変わらないことを比べる。撮った画像はオーナーに見てもらう |
 | コーナー登録と手動起動 | catalog の読み込み、`manual_only` で自動抽選に出ないこと、手動予約から偽のゲームでゲーム切替まで進むこと（既存の半熟テストと同じ作り） |
@@ -499,7 +538,7 @@ VMは2 OCPUで配信と取り合うこと、RetroArch の操作ポートが固�
 
 | リスク | 対策 |
 |---|---|
-| 生成ツールの書き換え漏れで、スピードランが元コーナーのファイルや設定を読み書きする | コピーしたテストを通す。スピードランを一時ディレクトリで動かし、元コーナーの共有ファイル（学習データ・予想・記録）に書かないことをテストで確かめる |
+| 生成ツールの書き換え漏れで、スピードランが元コーナーのファイルや設定を読み書きする | コピーしたテストを通す。スピードランを一時ディレクトリで動かし、元コーナーの共有ファイル（学習データ・予想・記録）に書かないことをテストで確かめる。RTA 予想の台帳・lock・health・停止ファイルは `hanjuku_speedrun_rta_*` / `hanjuku-speedrun-rta-*` として、元コーナーとも生成コピーの予約名とも分ける |
 | 共通側の呼び分けの漏れで、元コーナーの動きが変わる | 元コーナーのテストを無修正で通す。共通側の変更は呼び分けの置き換えだけにする |
 | 凍結後、共通基盤の変更で元コーナーが動かなくなる | 元コーナーのテストをフルスイートと毎晩の実行で流し続ける。落ちたら共通基盤側を直す（元コーナーのファイルは直さない） |
 | 凍結前にスピードラン側を手で直して、作り直しで消える | 生成物の印と CI の `--check` で手直しを拒否する。スピードラン専用の追加はパッチか `rta/` に置く |
