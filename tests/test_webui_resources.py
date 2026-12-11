@@ -63,8 +63,9 @@ def test_packaged_extraction_preserves_defaults_and_html(resources):
     assert status["status"] == "current"
     assert snap.html == webui.INDEX_HTML.encode()
     assert dict(snap.defaults) == dict(webui.DEFAULTS)
+    assert "opencode:muse-spark-1.3-contributor-free" in snap.defaults["AI_COMMON_AGENTS"]
     for model in ("opencode-go:longcat-2.5-preview-free", "opencode-go:space-bunny-free"):
-        assert model in snap.defaults["AI_COMMON_AGENTS"]
+        assert model not in snap.defaults["AI_COMMON_AGENTS"]
     with pytest.raises(TypeError):
         snap.defaults["AI_COMMON_AGENTS"] = "codex:changed"
 

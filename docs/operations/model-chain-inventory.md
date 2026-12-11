@@ -59,8 +59,11 @@ COMMENT / RADIO / CORNER / IMPROVE だけで、RESEARCH・PREPASS を含むラ�
 
 ## 3. ドリフト: `config.sh` と WebUI の `defaults.json`
 
+> **2026-12-12 解消**: オーナー決定（§8）に従い、`defaults.json` の 3 キーを `config.sh` の既定（Vercel A+B 展開後）に
+> 合わせた。下表は解消前の記録。4 件が既定に戻らないことは `tests/test_opencode_go_free_chain.py` で固定している。
+
 `defaults.json` は手で保守している「表示用の既定値」で、`config.sh` と同期する仕組みが無い。
-`config.sh` の既定（Vercel A+B を展開した後）と機械的に突き合わせた結果:
+`config.sh` の既定（Vercel A+B を展開した後）と機械的に突き合わせた結果（解消前）:
 
 | キー | `config.sh` | `defaults.json` | `defaults.json` だけにある | `config.sh` だけにある |
 | --- | --- | --- | --- | --- |
@@ -129,12 +132,21 @@ chart_adjust）。シェル系の共通チェーンには入っていないの�
   明示的な操作（継承を外す）が要る。書き込まれた場合は、共通チェーン本体に 4 件が入り、laguna が抜け、
   `VERCEL_FREE_AGENTS` による Vercel 停止も効かなくなる。
 
-## 6. 未確認（本番 VM の `.env` と稼働状態）
+## 6. 本番の状態
 
-この文書の事実はすべてリポジトリのものであり、次は確認していない。
+### WebUI で実測したこと（2026-12-11 19:41 UTC、読み取りのみ）
 
-- 本番 `.env` が `AI_COMMON_AGENTS` / `MODEL_IMPROVE_LIST` / `PEAK_HOURS_AGENT_PREFERENCE` を上書きしているか
-  （§5 の経路が実際に使われたか、を含む）。
+本番 WebUI の Chains タブと、同じ画面が使う `GET /api/config` で確認した。値そのものはここに書かない。
+
+- チェーン系のキー（`AI_COMMON_AGENTS` / `MODEL_IMPROVE_LIST` / `MODEL_IMPROVE_PEAK_LIST` / `RADIO_AGENTS` /
+  `RADIO_PREPASS_AGENTS` / `COMMENT_AGENTS` / `COMMENT_TRANSLATION_AGENTS` / `PEAK_HOURS_AGENT_PREFERENCE`）は、
+  すべて `.env` で上書きされている（画面のバッジは「`.envあり`」）。**本番では `config.sh` のチェーン既定はほぼ使われない。**
+- どの上書き値にも、longcat / space-bunny / mimo-v2.6 の 4 件は含まれない。
+- §5 の 2 経路で `defaults.json` の古い一覧が `.env` に固定された跡は無い（上書き値は `defaults.json` と一致しない）。
+  ただし、`.env` に値が無いキーでは、今後も同じ経路が起こり得る。
+
+### 未確認
+
 - 本番にデプロイ済みの `config.sh` が、このリポジトリの内容と同じか（Soren への反映は A/B 稼働中は保留される）。
 - `.env` を書き換えた後、実行中のワーカーの派生値（`RADIO_AGENTS` など `config.sh` の source 時に決まるもの）が
   いつ作り直されるか。`runtime_toggles.sh` の hot-reload は帯域脱出機構のトグル用と書かれており、チェーン変数を
@@ -155,10 +167,9 @@ chart_adjust）。シェル系の共通チェーンには入っていないの�
 - ドリフトを防ぐテストは、submodule の本文に完全一致する基準を置かない（gitlink の更新のたびに docich の CI が赤くなる）。
   docich 内で完結する不変条件（重複なし・エージェント名の書式など）に限る。
 
-## 8. オーナー判断が必要な点
+## 8. オーナー判断（2026-12-12）
 
-1. 本番 `.env` は `AI_COMMON_AGENTS` / `MODEL_IMPROVE_LIST` を上書きしているか。
-2. longcat / space-bunny / mimo-v2.6 を、シェル系の共通チェーンに入れる意図はあるか
-   （無ければ、`defaults.json` を `config.sh` 側に合わせる）。
-
-この 2 点の回答を待たずに、文書化・§5 の経路の調査は進められる。ただし、`defaults.json` の値を変える前に 1 が要る。
+1. 本番 `.env` は `AI_COMMON_AGENTS` / `MODEL_IMPROVE_LIST` を上書きしているか → **している**（§6 で実測）。
+2. longcat / space-bunny / mimo-v2.6 をシェル系の共通チェーンに入れるか → **入れない**。
+   これに従い `defaults.json` を `config.sh` に合わせた（§3）。docich 側の TOML チェーン（PAPER・時事・追立て・半熟）に
+   残る longcat / space-bunny は、この決定の対象外で、変えていない。
