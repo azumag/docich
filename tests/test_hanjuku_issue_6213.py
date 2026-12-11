@@ -29,24 +29,39 @@ def _pending(mem, owner='retreat'):
     return cur
 
 
-def test_unreadable_panel_expires_command_open_pending_and_settles_owner():
+def _aged_battle_step(frame, mem):
+    pending = mem['battle'].get('command_open_pending')
+    if pending and type(pending.get('issued_at')) in (int, float):
+        pending['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
+    return p.battle_step(frame, mem)
+
+
+def test_unreadable_panel_retries_command_open_before_settling_owner():
     mem = survival_memory(12, 50)
     cur = _pending(mem, 'retreat')
     cur['hero_retreat'] = {'opens': 1}
     frame = unreadable_battle(mem)
 
-    for _ in range(p.COMMAND_OPEN_UNREADABLE_WAITS):
-        assert p.battle_step(frame, mem) == []
-        assert cur.get('command_open_pending')
-        assert cur['command_open_pending']['unreadable_waits'] <= p.COMMAND_OPEN_UNREADABLE_WAITS
+    for retry in range(1, p.COMMAND_OPEN_RETRIES + 1):
+        for _ in range(p.COMMAND_OPEN_UNREADABLE_WAITS):
+            assert _aged_battle_step(frame, mem) == []
+            assert cur.get('command_open_pending')
+            assert cur['command_open_pending']['unreadable_waits'] <= p.COMMAND_OPEN_UNREADABLE_WAITS
+        assert _aged_battle_step(frame, mem) == [p.pad('b')]
+        assert cur['command_open_pending']['open_retries'] == retry
 
-    # 上限を超えた未読可フレームで pending が清算され、記録が残る。
-    assert p.battle_step(frame, mem) == []
+    for _ in range(p.COMMAND_OPEN_UNREADABLE_WAITS):
+        assert _aged_battle_step(frame, mem) == []
+    # 有界な再送後も未読可なら pending を清算し、記録が残る。
+    assert _aged_battle_step(frame, mem) == []
     assert 'command_open_pending' not in cur
     assert cur['command_open_unreadable_expired'] is True
     assert cur['hero_retreat']['unavailable'] is True
     assert any(rec.get('decision') == 'battle_command_open_unreadable_expired'
                for rec in mem['_records'])
+    retries = [rec for rec in mem['_records'] if rec.get('decision') == 'battle_command_open_retry']
+    assert len(retries) == p.COMMAND_OPEN_RETRIES
+    assert retries[0]['observed_metric']['evidence'] == 'unreadable_panel_wait_exceeded'
 
 
 def test_unreadable_panel_falls_back_to_power_mash_after_pending_expiry():
@@ -58,9 +73,12 @@ def test_unreadable_panel_falls_back_to_power_mash_after_pending_expiry():
     cur['power_mash'] = True          # 白兵は既に押し込み済み
     frame = unreadable_battle(mem)
 
-    for _ in range(p.COMMAND_OPEN_UNREADABLE_WAITS + 1):
-        actions = p.battle_step(frame, mem)
-    # 清算後は v1719 と同じ確立済み白兵の A 連打へフォールバックする。
+    settle_frames = ((p.COMMAND_OPEN_UNREADABLE_WAITS + 1) * (p.COMMAND_OPEN_RETRIES + 1))
+    for _ in range(settle_frames):
+        actions = _aged_battle_step(frame, mem)
+    assert 'command_open_pending' not in cur
+    # 清算後の次の未読可フレームで v1719 と同じ確立済み白兵の A 連打へフォールバックする。
+    actions = _aged_battle_step(frame, mem)
     assert p.pad('a', 3) in actions
     assert 'command_open_pending' not in cur
     assert cur['hero_retreat']['unavailable'] is True

@@ -8,6 +8,7 @@ import pytest
 
 from docich import hanjuku_policy as p
 from docich.hanjuku.os_layer.commands import pad
+from docich.hanjuku_screen import Screen
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('burst_pinch_entry', ROOT / 'brains' / 'hanjuku' / 'bot.py')
@@ -110,14 +111,37 @@ def test_command_open_wait_on_a_full_battle_panel_never_toggles_the_opening_menu
     assert cur['command_open_pending']
 
 
-def test_command_open_wait_expires_only_after_the_measured_draw_latency():
+def test_command_open_wait_retries_after_the_measured_draw_latency_then_expires():
+    # docich#6690: the first menu-open B can be dropped while the battle is
+    # classified unknown. Expiry is no longer immediate surrender: the same
+    # open attempt gets bounded, spaced transport retries before melee resumes.
     cur = {'ally': 'カシュー', 'enemy': 'チコリ', 'ally_hp': 20, 'enemy_hp': 25,
            'command_open_pending': {'owner': 'survival', 'waits': 0,
                                     'issued_at': time.monotonic() - p.COMMAND_OPEN_CONFIRM_SECONDS,
                                     'ally_hp': 20, 'enemy_hp': 25}}
     mem = _wait_mem()
+    for retry in range(1, p.COMMAND_OPEN_RETRIES + 1):
+        assert p._command_open_wait(mem, cur, 'battle') == [p.pad('b')]
+        pending = cur['command_open_pending']
+        assert pending['open_retries'] == retry
+        assert pending['waits'] == 0
+        pending['issued_at'] = time.monotonic() - p.COMMAND_OPEN_CONFIRM_SECONDS
     assert p._command_open_wait(mem, cur, 'battle') is None
     assert 'command_open_pending' not in cur
+    retries = [r for r in mem['_records'] if r['decision'] == 'battle_command_open_retry']
+    assert len(retries) == p.COMMAND_OPEN_RETRIES
+    assert retries[0]['observed_metric']['owner'] == 'survival'
+    assert retries[0]['observed_metric']['screen_kind'] == 'battle'
+
+
+def test_unknown_transition_resends_a_dropped_survival_open():
+    cur = {'ally': 'カシュー', 'enemy': 'チコリ', 'ally_hp': 20, 'enemy_hp': 25}
+    mem = _wait_mem()
+    mem['battle'] = cur
+    assert p._human_menu_open(cur, 'survival', mem) == [pad('b')]
+    cur['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
+    assert p.command_open_pending_step(Screen([], None, '', kind='unknown'), mem) == [pad('b')]
+    assert cur['command_open_pending']['open_retries'] == 1
 
 
 def test_command_open_wait_keeps_the_full_budget_while_the_menu_may_be_opening():
@@ -128,8 +152,8 @@ def test_command_open_wait_keeps_the_full_budget_while_the_menu_may_be_opening()
     mem = _wait_mem()
     for _ in range(p.COMMAND_OPEN_WAITS):
         assert p._command_open_wait(mem, cur, 'unknown') == [{'type': 'wait', 'ms': 50}]
-    assert p._command_open_wait(mem, cur, 'unknown') is None
-    assert 'command_open_pending' not in cur
+    assert p._command_open_wait(mem, cur, 'unknown') == [p.pad('b')]
+    assert cur['command_open_pending']['open_retries'] == 1
 
 
 def test_human_menu_open_records_issue_hp():

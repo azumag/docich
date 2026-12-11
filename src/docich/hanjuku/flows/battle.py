@@ -23,7 +23,7 @@ from ... import hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record, _tally
-from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
+from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
                                OPENING_RESOURCE_MENU_LIMIT,
                                CARD_CONTROL_SETUP,
                                _conserved_army_recheck,
@@ -35,7 +35,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
                                _card_chain_attempt_count, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
                                _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
-                               _card_melee_ready, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_wait,
+                               _card_melee_ready, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_retry, _command_open_wait,
                                _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
@@ -959,6 +959,14 @@ def _unreadable_battle_frame(screen, mem, cur):
         pending['unreadable_waits'] = waits
         if waits <= COMMAND_OPEN_UNREADABLE_WAITS:
             return []
+        issued_at = pending.get('issued_at')
+        if (type(issued_at) in (int, float)
+                and time.monotonic() - float(issued_at) < COMMAND_OPEN_CONFIRM_SECONDS):
+            return []
+        retry = _command_open_retry(mem, cur, pending, screen.kind,
+                                    evidence='unreadable_panel_wait_exceeded')
+        if retry is not None:
+            return retry
         _settle_unreadable_command_open(mem, cur, pending)
     if cur.get('command_open_unreadable_expired') and _unreadable_power_mash_ready(mem, cur):
         _record(mem, 'battle_melee', **_battle_labels(cur),
