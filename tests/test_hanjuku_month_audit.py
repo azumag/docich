@@ -2805,6 +2805,42 @@ def test_boss_phase_month_with_zero_boss_sorties_is_recorded(runtime_dir):
     assert '### ボスフェーズ月次' in audit.render(record)
 
 
+def run_boss_month_holding(runtime, chapter, month, start, count, present):
+    last = None
+    for index in range(count):
+        at = start + index * STEP
+        last = boss_state(chapter, month, index)
+        audit.observe(runtime, audit.capture(last), last, [], now=at)
+        note(runtime, at, 'boss_companion_required', chart_step='A:1:M1',
+             observed_metric={'present': present, 'hero_forbidden': True})
+    return last
+
+
+def test_boss_zero_held_for_a_hero_only_source_is_not_auto_filed(runtime_dir):
+    # Owner 2026-12-12: the hero never sorties alone against a boss, so a
+    # month at zero because the source listed only him is accepted.
+    old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100)
+    boundary(runtime_dir, old, boss_state(9, '1-2', 200), 1200)
+    old = run_boss_month_holding(runtime_dir, 9, '1-2', 1200, 100, [chart.HERO])
+    boundary(runtime_dir, old, boss_state(9, '1-3', 400), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == 'boss_month_zero_unverified'
+    assert record['confidence'] == 'medium'
+    assert 'no_source' in record['confidence_reasons']
+    assert record['auto_file'] is False
+
+
+def test_boss_zero_held_with_another_general_listed_is_still_filed(runtime_dir):
+    old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100)
+    boundary(runtime_dir, old, boss_state(9, '1-2', 200), 1200)
+    old = run_boss_month_holding(runtime_dir, 9, '1-2', 1200, 100, [chart.HERO, 'G'])
+    boundary(runtime_dir, old, boss_state(9, '1-3', 400), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == 'boss_month_zero_sortie'
+    assert record['confidence'] == 'high'
+    assert record['auto_file'] is True
+
+
 def test_boss_phase_month_with_a_boss_sortie_is_not_flagged(runtime_dir):
     old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100)
     boundary(runtime_dir, old, boss_state(9, '1-2', 200), 1200)
