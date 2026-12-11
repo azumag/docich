@@ -3507,6 +3507,16 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     return _hold_guarded_sortie(mem, order, 'boss_companion_required',
                         '十分な能力の代役を実一覧で確認できないため、上限までは準備を待つ',
                         {'present': present[:8], 'hero_forbidden': True})
+                others = [g for g in present if g != NAME]
+                if others:
+                    # The hero-alone fallback exists for a source that lists
+                    # only him (#5279). With any other general present it
+                    # would send the hero into a boss fight the game-over
+                    # rule forbids (g1635 ch12 クーモン); keep waiting.
+                    return _hold_guarded_sortie(mem, order, 'boss_companion_required',
+                        '出撃元に主人公以外の将軍がいるため、主人公を代役にせず適格な将軍を待つ',
+                        {'present': present[:8], 'hero_forbidden': True,
+                         'non_hero_present': others[:7]})
                 if NAME not in present:
                     _finish_order(mem, 'failed',
                                   deviation_reason='代役待ち上限後も主人公が出撃元にいない',
