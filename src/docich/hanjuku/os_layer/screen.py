@@ -983,6 +983,21 @@ SOLDIER_TEAM_COLORS = (
 
 
 def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
+    """Strict both-army soldier count used by normal battle frames."""
+    return _field_soldier_scan(frame)
+
+
+def _enemy_field_soldiers(frame: Frame) -> int | None:
+    """Enemy-only soldier count for summon menus.
+
+    Unknown independent sprites (notably our summon) are ignored, while
+    clipped, fragmented, mixed or overlapping enemy-palette components still
+    fail closed as ``None``.
+    """
+    return _field_soldier_scan(frame, enemy_only=True)
+
+
+def _field_soldier_scan(frame: Frame, *, enemy_only=False):
     """フィールドに並ぶ兵士スプライトを数える。返り値は (味方, 敵)。
 
     黄・赤の味方と緑・紫の敵を実測パレットで割り当てる。実測:
@@ -1036,6 +1051,8 @@ def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
         colors = {rgb[y * stride + x * 3:y * stride + x * 3 + 3] for x, y in cells}
         teams = [side for side, palette in enumerate(palettes)
                  if len(colors & palette) >= 2]
+        if enemy_only and 1 not in teams:
+            continue  # an independent unknown/ally sprite must not poison the enemy count
         width, height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
         if len(cells) < SOLDIER_AREA[0]:
             # g747/2751: walking enemy bodies split from their feet into
@@ -1049,7 +1066,7 @@ def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
                 # Even one known army ink can be the last visible column of
                 # a clipped body. It cannot prove a body count, or zero.
                 for side, palette in enumerate(palettes):
-                    if not colors & palette:
+                    if not colors & palette or (enemy_only and side != 1):
                         continue
                     merged[side] += 1
             continue
@@ -1070,17 +1087,22 @@ def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
                 # A thin sprite may join a large edge-connected background.
                 # Army ink in that component still prevents a zero reading.
                 for side in clipped_teams:
-                    merged[side] += 1
+                    if not enemy_only or side == 1:
+                        merged[side] += 1
             elif width <= SOLDIER_BOX[0] and height <= SOLDIER_BOX[1]:
-                for side in (0, 1):
-                    merged[side] += 1
+                if enemy_only:
+                    merged[1] += 1
+                else:
+                    for side in (0, 1):
+                        merged[side] += 1
             continue
         if len(teams) != 1:
             # A mixed collision cannot establish either army's count. Unknown
             # silhouettes cannot identify either army.
             uncertain = teams or (0, 1)
             for side in uncertain:
-                merged[side] += 1
+                if not enemy_only or side == 1:
+                    merged[side] += 1
             continue
         side = teams[0]
         if (len(cells) > SOLDIER_AREA[1] or width > SOLDIER_BOX[0]
@@ -1094,6 +1116,9 @@ def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
     # Six complete bodies already reach the game's per-army limit. Extra
     # small animation/general fragments cannot change that total; below the
     # limit they prevent certifying that the observed army is complete.
+    if enemy_only:
+        return (None if (merged[1] or sides[1] > 6 or (fragments[1] and sides[1] < 6))
+                else sides[1])
     return tuple(None if (merged[side] or sides[side] > 6
                           or (fragments[side] and sides[side] < 6))
                  else sides[side] for side in (0, 1))
@@ -1808,6 +1833,11 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         # 返すのも実測で確認済み)。メニュー箱に半分隠れた兵士は fragment/
         # edge 規則でその側が None になり、誤読は採用しない契約を維持する。
         screen.field_soldiers = _field_soldiers(frame)
+    if screen.field_soldiers is None and screen.kind == 'monster_menu':
+        # 召喚獣メニューでは味方スプライトが兵士パレット外の未知色になりうる。
+        # 厳格な両軍計測は通常戦闘専用のままにし、敵将軍側の兵士だけを
+        # 独立した未知色で潰れない敵パレット計測から読む。
+        screen.field_soldiers = (None, _enemy_field_soldiers(frame))
     return screen
 
 

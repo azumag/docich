@@ -41,6 +41,9 @@ def policy_case(ally, enemy, skills, *, enemy_hp=100, enemy_soldiers=0):
         else row
         for row in screen.egg_rows
     ]
+    # The reused native crop is menu geometry, not a soldier-field measurement.
+    # Keep the counterfactual battle state's soldier count authoritative.
+    screen.field_soldiers = (None, enemy_soldiers)
     mem = {
         'chapter': 1,
         '_run_identity': EVIDENCE['active'],
