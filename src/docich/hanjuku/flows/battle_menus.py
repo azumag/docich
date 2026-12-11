@@ -4005,13 +4005,17 @@ def egg_battle_step(screen: Screen, mem):
     if enemy_status:
         decision = ('egg_battle_confused_enemy_wait' if enemy_status == 'confused'
                     else 'egg_battle_status_locked_enemy_wait')
-        _record(mem, decision,
-                observed_metric={'cursor_y': screen.menu_cursor,
-                                 'left_column_attack': True},
-                reason=('混乱表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ'
-                        if enemy_status == 'confused' else
-                        '赤字状態異常表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ'))
-        return []
+        labels = [word for line in screen.menu_rows or () for _, word in line.spans()]
+        scope = [enemy_status, screen.menu_cursor, '|'.join(labels), len(screen.egg_rows or ())]
+        wait_reason = ('混乱表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ'
+                       if enemy_status == 'confused' else
+                       '赤字状態異常表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ')
+        return _enemy_command_wait(
+            mem, 'enemy_status_menu', scope, decision,
+            {'cursor_y': screen.menu_cursor, 'left_column_attack': True},
+            wait_reason,
+            '敵側の状態異常コマンド表示の再観測上限。味方の卵や攻撃を推測入力せず、無害な間欠キャンセルで入力待ちを確認する')
+    mem.pop('enemy_status_menu', None)
     if screen.kind != 'egg_battle_menu':
         mem.pop('egg_menu_stage', None)
         mem.pop('enemy_general_menu', None)

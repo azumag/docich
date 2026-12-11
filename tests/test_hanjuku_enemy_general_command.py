@@ -156,3 +156,39 @@ def test_orchestrator_does_not_turn_enemy_wait_into_blind_a_after_no_input_limit
     actions, state = decide(own, state)
     assert actions
     assert not state['policy'].get('enemy_general_menu')
+
+
+def test_pending_accepted_enemy_wait_keeps_wait_state_and_suppresses_fallback(monkeypatch):
+    # docich#6700: the accepted pending box delegates to egg_battle_step, then
+    # restores its outer kind.  Treating that outer kind as a different screen
+    # discarded enemy_general_menu on every observation, so the bounded cancel
+    # never arrived and the generic 101-observation fallback fired instead.
+    from docich.hanjuku import orchestrator
+    from docich.hanjuku.flows import battle_menus
+    from docich.hanjuku.os_layer import screen as screen_mod
+
+    screen = native(17492)
+    screen.kind = 'egg_battle_menu_pending'
+    screen.egg_battle_menu_drawing = True
+    mem = memory()
+    mem['egg_battle_menu_pending_accepted'] = {
+        'scope': battle_menus._egg_battle_pending_scope(screen, mem)}
+
+    class DummyFrame:
+        def digest(self):
+            return 'pending-enemy-command-frame'
+
+    monkeypatch.setattr(screen_mod, 'parse', lambda frame, phase=None: screen)
+    monkeypatch.setattr(orchestrator, 'classify', lambda frame: 'event')
+    state = {'policy': mem, 'name_entered': True,
+             'no_input_streak': 100, 'no_input_frames': [DummyFrame().digest()]}
+
+    actions, state = orchestrator.decide(DummyFrame(), state)
+    assert actions == []
+    assert state['policy']['enemy_general_menu']['observations'] == 1
+    assert not any(r['decision'] == 'no_input_fallback' for r in state['_records'])
+
+    actions, state = orchestrator.decide(DummyFrame(), json.loads(json.dumps(state)))
+    assert actions == []
+    assert state['policy']['enemy_general_menu']['observations'] == 2
+    assert not any(r['decision'] == 'no_input_fallback' for r in state['_records'])

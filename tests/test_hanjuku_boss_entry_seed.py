@@ -336,6 +336,26 @@ def test_nebaneba_left_column_enemy_command_waits():
     assert mem['_records'][-1]['decision'] == 'egg_battle_status_locked_enemy_wait'
 
 
+def test_left_column_enemy_status_wait_is_bounded_and_cleared_on_own_menu():
+    attack = line(192, 40, 'こうげき')
+    retreat = line(208, 40, 'たいきゃく')
+    rows = [EggRow('ブリオッシュ', 30, 'ally', 176), EggRow('なめくじおとこ', 123, 'enemy', 200)]
+    enemy = Screen(lines=[attack, retreat], hand=None, text='ネバネバ!!',
+                   menu_rows=[], grey_menu_rows=[attack, retreat], menu_cursor=192,
+                   egg_rows=rows, red_status_message='ネバネバ!!', kind='egg_battle_menu')
+    mem = {'egg_battle': True}
+    sent = []
+    for _ in range(100):
+        mem = json.loads(json.dumps(mem))
+        actions = battle_menus.egg_battle_step(enemy, mem)
+        assert actions in ([], [battle_menus.pad('b')])
+        sent.extend(actions)
+    assert mem['enemy_status_menu']['observations'] == 31
+    assert sent
+    assert battle_menus.egg_battle_step(confused_command_screen(), mem) == [battle_menus.pad('a')]
+    assert 'enemy_status_menu' not in mem
+
+
 def test_same_shape_red_status_names_are_not_hardcoded_to_nebaneba():
     attack = line(192, 176, 'こうげき')
     retreat = line(208, 176, 'たいきゃく')

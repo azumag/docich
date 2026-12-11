@@ -8839,6 +8839,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1891-petrified-mono-knight",
             "hanjuku-chart-v1892-spawned-boss-parallel",
             "hanjuku-chart-v1893-merchant-random-prices",
+            "hanjuku-chart-v1894-pending-enemy-command",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
