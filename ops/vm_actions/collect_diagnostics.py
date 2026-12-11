@@ -8844,6 +8844,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1896-enemy-transform-egg",
             "hanjuku-chart-v1897-holding-limit-attribution",
             "hanjuku-chart-v1898-general-jump-battle-yield",
+            "hanjuku-chart-v1899-trade-song-prose-advance",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
