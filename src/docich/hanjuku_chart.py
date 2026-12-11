@@ -1265,38 +1265,34 @@ def gateway(chapter):
 
 # Chapter 12 (owner 2026-11-24): a boss march straight from the home castle is
 # absorbed or camped by the terrain between, so the boss assault is staged at
-# the chart's own boss source (12-B1), reached by the hero's relay orders that
-# lead to it (12-A1 -> 12-A2). Owner 2026-12-11 moved that source from
+# the chart's own boss source (12-B1). Owner 2026-12-11 moved that source from
 # ディランダ (the original chart's 12-A3 target) to ヘリオポリス, so the staging
-# and the mechanical boss plan, which both read 12-B1, stay on one castle. The
-# speedrun chart is abolished (``orders`` is empty), so the interim planner
+# and the mechanical boss plan, which both read 12-B1, stay on one castle.
+# The speedrun chart is abolished (``orders`` is empty), so the interim planner
 # never ran either; ``boss_staging`` reads the encoded orders.
-STAGING_CHAPTERS = frozenset({12})
+# owner 2026-12-11: 主人公は本城から直行。拠点までの経路は アルマムーン →
+# ヘリオポリス の1区間で、ブラックランドを経由しない。原典チャートの主人公の
+# 中継 (12-A1, 12-A2) とは一致しないため、経路は注文から逆算せずここで決める。
+STAGING_PATHS = {12: ('アルマムーン', 'ヘリオポリス')}
+STAGING_CHAPTERS = frozenset(STAGING_PATHS)
 
 
 def boss_staging(chapter):
     """``{'castle', 'path'}`` of a chapter's boss staging castle, else None.
 
-    ``castle`` is the source of the boss order (12-B1), which the hero's relay
-    also targets (12-A2); ``path`` is the hero's relay walked back from it
-    through the encoded orders (home -> ... -> castle), so no castle name is
-    hard-coded here. A chapter without that pair of orders has no staging.
+    ``castle`` is the source of the boss order (12-B1); ``path`` is the
+    chapter's ``STAGING_PATHS`` entry, the hero's march from home to it. A
+    chapter without a boss order, or whose path does not run from its home
+    castle to that source, has no staging.
     """
-    if chapter not in STAGING_CHAPTERS:
+    path = STAGING_PATHS.get(chapter)
+    if path is None:
         return None
-    rows = measured_orders(chapter)
-    boss = next((o for o in rows if is_boss_castle(o['target'])), None)
+    boss = next((o for o in measured_orders(chapter) if is_boss_castle(o['target'])), None)
     if boss is None:
         return None
     stage = boss['source']
-    path = [stage]
-    while True:
-        prev = next((o for o in rows if o['general'] == HERO and o['target'] == path[0]
-                     and o['source'] not in path), None)
-        if prev is None:
-            break
-        path.insert(0, prev['source'])
-    if len(path) < 2:
+    if len(path) < 2 or path[0] != home_castle(chapter) or path[-1] != stage:
         return None
     return {'castle': stage, 'path': tuple(path)}
 
