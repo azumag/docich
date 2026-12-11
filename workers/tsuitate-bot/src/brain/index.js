@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v24";
+export const BRAIN_VERSION = "tsuitate-brain-v25";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -42,7 +42,7 @@ const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
 // A failed king probe is only soft evidence: the foul may have come from a
 // second hidden attacker rather than the original checker. These factors
 // re-order hypotheses within the same turn; they never eliminate one.
-const KING_FOUL_HYPOTHESIS_SUPPORT = 3;
+const KING_FOUL_HYPOTHESIS_SUPPORT = 4;
 const KING_FOUL_HYPOTHESIS_OPPOSE = 0.5;
 const KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT = 10;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
@@ -745,7 +745,16 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   } else {
     const maximum = Math.max(...pool.map((candidate) => candidate.score));
     const best = pool.filter((candidate) => candidate.score === maximum);
-    selected = best[hash(seed) % best.length];
+    const tiedDrops = best.filter((candidate) => candidate.usi[1] === "*");
+    const forwardRank = (candidate) => {
+      const destination = candidate.usi.slice(2, 4);
+      return observation.color === "b" ? 10 - rank(destination) : rank(destination);
+    };
+    const minimumForwardRank = tiedDrops.length > 1 && tiedDrops.length === best.length
+      ? Math.min(...tiedDrops.map(forwardRank)) : null;
+    const selectable = minimumForwardRank === null ? best
+      : tiedDrops.filter((candidate) => forwardRank(candidate) === minimumForwardRank);
+    selected = selectable[hash(seed) % selectable.length];
   }
   return {
     usi: selected.usi, features: selected.features, score: selected.score,
