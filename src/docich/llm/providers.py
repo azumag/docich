@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import math
 import os
 from pathlib import Path
@@ -11,11 +10,9 @@ import signal
 import subprocess
 import tempfile
 import time
-from urllib.error import HTTPError, URLError
-from urllib.request import ProxyHandler, Request, build_opener, HTTPRedirectHandler
 
 from .contracts import AgentSpec, DispatchRequest, ProviderResult
-from .images import image_capable, user_content, validate_images
+from .images import image_capable, validate_images
 from .policy import DIRECT_CHAT_PROVIDERS
 
 
@@ -191,54 +188,6 @@ def _opencode(spec: AgentSpec, request: DispatchRequest, timeout: float, env: di
     return ProviderResult(0, output=output)
 
 
-class _NoImageRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def _local(spec: AgentSpec, request: DispatchRequest, timeout: float, env: dict[str, str]) -> ProviderResult:
-    model = spec.model or env.get("LOCAL_LLM_MODEL", "gemma4:12b")
-    base_url = env.get("LOCAL_LLM_BASE_URL", "http://100.112.104.102:11434").rstrip("/")
-    body = json.dumps(
-        {
-            "model": model,
-            "messages": [{"role": "user", "content": user_content(request.prompt, request.images)}],
-            "stream": False,
-            "temperature": 0.7,
-            "num_predict": 1600,
-        },
-        ensure_ascii=False,
-    ).encode("utf-8")
-    req = Request(
-        f"{base_url}/v1/chat/completions",
-        data=body,
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    opener = (build_opener(ProxyHandler({}), _NoImageRedirect()) if request.images
-              else build_opener(ProxyHandler({})))
-    try:
-        with opener.open(req, timeout=max(float(timeout), 0.1)) as response:
-            raw = response.read(MAX_OUTPUT_BYTES + 1)
-    except HTTPError as exc:
-        return _failed(exc.code, "rate limit" if exc.code == 429 else "http error", detail="http_error")
-    except (URLError, TimeoutError, OSError):
-        return ProviderResult(1, failure_kind="provider_failed", detail="transport_error")
-    if len(raw) > MAX_OUTPUT_BYTES:
-        return ProviderResult(1, failure_kind="output_too_large", detail="output_too_large")
-    try:
-        data = json.loads(raw.decode("utf-8"))
-        output = data["choices"][0]["message"].get("content") or ""
-    except (ValueError, KeyError, IndexError, TypeError):
-        return ProviderResult(1, failure_kind="invalid_response", detail="invalid_response")
-    output = _clean_model_output(output)
-    if not output:
-        return ProviderResult(1, failure_kind="empty_output", detail="empty_output")
-    if PROVIDER_ERROR_RE.search(output):
-        return ProviderResult(1, failure_kind="provider_failed", detail="provider_error")
-    return ProviderResult(0, output=output, images_sent=len(request.images))
-
-
 def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
                  env: dict[str, str]) -> ProviderResult:
     """Explicit direct API specs never start OpenCode or invent a fallback.
@@ -250,44 +199,22 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
     queue/backoff lanes do not apply to it. The request's ordered agents, if
     any, are still the operator's explicit application-level fallback policy.
     """
-    from ..discord_chat import ChatRateLimit, Settings, direct_chat_options, read_secret
-    from ..reply_research_api import answer_once
+    from . import direct_http as _direct_http
     if (not (request.label.startswith(("COMMENT", "RADIO")) or request.label == "CC_TRANSLATION")
             or any(word in request.label.upper() for word in ("RESEARCH", "PREPASS"))):
         return ProviderResult(2, failure_kind="invalid_provider", detail="generation_only")
     if spec.raw != f"{spec.provider}:{spec.model}":
         return ProviderResult(2, failure_kind="invalid_provider", detail="invalid_provider")
-    profile = spec.provider.removesuffix("-api")
     try:
         if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout <= 0:
             raise ValueError("timeout")
-        key_name = {"openrouter": "OPENROUTER_API_KEY", "vercel": "AI_GATEWAY_API_KEY",
-                    "cloudflare": "CLOUDFLARE_API_TOKEN",
-                    "sarashina": "SARASHINA_RELAY_TOKEN"}[profile]
-        if profile == "cloudflare":
-            account = env.get("DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID", "")
-            base = f"https://api.cloudflare.com/client/v4/accounts/{account}/ai/v1"
-            model = "@" + spec.model if spec.model and spec.model.startswith("cf/") else ""
-            upstream = billing = ""
-        elif profile == "sarashina":
-            # Endpoint is operator env only; direct_chat_options validates it and
-            # fails before any transport if absent or invalid.
-            base = env.get("DOCICH_CHAT_SARASHINA_UPSTREAM", "").strip().rstrip("/")
-            model = spec.model or ""
-            upstream = billing = ""
-        else:
-            base = {"openrouter": "https://openrouter.ai/api/v1",
-                    "vercel": "https://ai-gateway.vercel.sh/v1"}[profile]
-            model = spec.model or ""
-            upstream = env.get("DOCICH_CHAT_" + profile.upper() + "_UPSTREAM", "")
-            billing = env.get("DOCICH_CHAT_" + profile.upper() + "_BILLING_MODE", "")
-        settings = Settings(base_url=base, model=model, token="",
-                            api_key=read_secret(env, key_name), provider=profile,
-                            upstream=upstream, billing_mode=billing)
-        direct_chat_options(settings)  # Fail before worker/key transmission.
-        output = answer_once(settings, [{"role": "user", "content": request.prompt}],
-                             min(float(timeout), 45.), raw_reply=True)
-    except ChatRateLimit:
+        # Builds and validates the profile; fails before worker/key transmission.
+        settings = _direct_http.direct_settings_from_env(
+            spec.provider.removesuffix("-api"), spec.model or "", env)
+        output = _direct_http.complete_chat_once(
+            settings, [{"role": "user", "content": request.prompt}],
+            min(float(timeout), _direct_http.MAX_DIRECT_TIMEOUT_SEC), raw_reply=True)
+    except _direct_http.DirectChatRateLimit:
         return ProviderResult(79, failure_kind="rate_limit", detail="rate_limit")
     except Exception:
         return ProviderResult(1, failure_kind="provider_failed", detail="direct_chat_failed")
@@ -325,6 +252,4 @@ def call_agent(
         return _codex(spec, request, timeout, env)
     if spec.provider in {"amd", "openrouter", "opencode", "opencode-go", "vercel"}:
         return _opencode(spec, request, timeout, env)
-    if spec.provider == "local":
-        return _local(spec, request, timeout, env)
     return ProviderResult(2, failure_kind="invalid_provider", detail="invalid_provider")
