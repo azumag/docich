@@ -123,6 +123,19 @@ test("buildTurns discovers a captured own piece as known-enemy evidence", () => 
   assert.deepEqual(turns.find((turn) => turn.moveNumber === 11).knownEnemies, [{ square: "3g", age: 1 }]);
 });
 
+test("buildTurns discovers terminal capture evidence before a foul-limit turn", () => {
+  const rawMoves = MOVES_B.slice(0, 8);
+  const finalSfen = toSfen(positionFrom(rawMoves));
+  const moves = rawMoves.map(([usi, by]) => ({ usi, by }));
+  const positions = replay(moves, finalSfen);
+  const foulAttempts = [{ moveNumber: 9, byColor: "sente", usi: "5i5h" }];
+  const turns = buildTurns(positions, moves, foulAttempts, "sente");
+  assert.deepEqual(turns.map((turn) => turn.moveNumber), [1, 3, 5, 7, 9]);
+  // 3f3g+ on move 8 captured the sente pawn on 3g. The terminal own-turn view
+  // must carry the same fresh evidence as a nonterminal view.
+  assert.deepEqual(turns.at(-1).knownEnemies, [{ square: "3g", age: 0 }]);
+});
+
 test("buildTurns counts prior fouls and carries a rejected drop square", () => {
   const moves = MOVES_B.map(([usi, by]) => ({ usi, by }));
   const positions = replay(moves, FINAL_B);
