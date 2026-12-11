@@ -438,6 +438,8 @@ KEY_OWNERSHIP = {
     'event_text_watch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # イベント文面停滞監視の自己消去型
     'event_text_last': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # タイプライター文字送り検出の直前文面キー
     'expect_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # メニュー期待のナビ状態
+    'expect_menu_reads': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城メニュー表示待ちの観測数
+    'expect_menu_count_tick': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城メニュー表示待ちを数えた観測tick
     'flow': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 領域dict自体の防御的pop
     'general_list_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト画面ホールド
     'general_list_scan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト走査手順状態

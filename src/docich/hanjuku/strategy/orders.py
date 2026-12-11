@@ -3494,14 +3494,62 @@ def _unplaced_castle_generals(mem):
     return sorted(name for name in names if name not in placed and name not in busy)
 
 
-def _arrival_castle(mem, owned):
-    """Where joiners appear: the hero's castle (home if his list is unread).
+def _hero_station(mem, owned):
+    """The castle the newest evidence puts the hero in (home when unknown).
 
-    None once that castle's real list refuted the current unplaced set.
+    Follows the same evidence rules as ``routes.hero_castle``:
+    - A complete general list naming him (an unticked arrival-booked list
+      ranks at the current tick so it competes with older posts).
+    - ``hero_post`` unless the hero's location is marked unknown, that castle's
+      complete list no longer names him, or a newer hero sortie already left.
+    - An arrived/overdue hero sortie targeting an owned castle.
     """
-    garrison = _world(mem).get('garrison') or {}
-    hero = [c for c in owned if NAME in (garrison.get(c) or ())]
-    castle = hero[0] if len(hero) == 1 else chart.home_castle(mem.get('chapter') or 0)
+    world = _world(mem)
+    garrison = world.get('garrison') or {}
+    ticks = world.get('garrison_tick') or {}
+    now = int(mem.get('tick') or 0)
+    unknown = set(world.get('general_location_unknown') or ())
+    sorties = _sorties(mem) or {}
+
+    evidence = []
+    for castle in owned:
+        names = garrison.get(castle)
+        if isinstance(names, list) and NAME in names:
+            t = ticks[castle] if type(ticks.get(castle)) is int else now
+            evidence.append((t, 2, castle))
+
+    hero_sorties = [
+        s for s in sorties.values()
+        if isinstance(s, dict) and s.get('general') == NAME and type(s.get('tick')) is int
+    ]
+    post = mem.get('hero_post')
+    if (NAME not in unknown and isinstance(post, dict)
+            and post.get('castle') in owned and type(post.get('tick')) is int):
+        castle = post['castle']
+        names = garrison.get(castle)
+        superseded_by_list = (isinstance(names, list) and NAME not in names
+                              and type(ticks.get(castle)) is int
+                              and ticks[castle] >= post['tick'])
+        superseded_by_departure = any(s['tick'] > post['tick'] for s in hero_sorties)
+        if not superseded_by_list and not superseded_by_departure:
+            evidence.append((post['tick'], 1, castle))
+
+    for sortie in hero_sorties:
+        if sortie.get('target') in owned and sortie.get('status') in ('arrived', 'overdue'):
+            evidence.append((sortie['tick'], 0, sortie['target']))
+
+    return max(evidence)[2] if evidence else chart.home_castle(mem.get('chapter') or 0)
+
+
+def _arrival_castle(mem, owned):
+    """Where joiners appear: the hero's current station (home if unknown).
+
+    Uses ``_hero_station`` (complete list / valid ``hero_post`` / arrived hero
+    sortie) rather than requiring a single complete list so newly recruited
+    generals are tracked even when the hero's castle scrolls or moved.
+    Returns None once that castle's real list refuted the current unplaced set.
+    """
+    castle = _hero_station(mem, owned)
     refuted = ((mem.get('unplaced_refuted_castles') or {}).get(castle)
                or mem.get('unplaced_refuted') or {})
     if (refuted.get('castle') == castle and refuted.get('month') == mem.get('month')
