@@ -216,15 +216,20 @@ def _learn_holding_limit(screen: Screen, mem, shop):
     management: a refusal means the count is not known, so the kind's ledger
     key is removed and this visit stops asking for it. Other kinds are
     separate 99-copy limits (measured) and continue. A refusal that cannot be
-    tied to one request still stops every card this visit.
+    tied to one request still stops every card this visit. A ``last_buy`` whose
+    gold was seen to leave the hand is settled, so the refusal belongs to the
+    pending ``want``; with unreadable gold neither can be told apart.
     """
     last = shop.get('last_buy')
     row = last.get('row') if isinstance(last, dict) else None
     bought = shop.get('bought')
     gold = (screen.header or {}).get('gold')
-    paid_nothing = (type(gold) is int and isinstance(last, dict)
-                    and type(last.get('gold')) is int and gold >= last['gold'])
+    gold_known = type(gold) is int and isinstance(last, dict) and type(last.get('gold')) is int
+    paid_nothing = gold_known and gold >= last['gold']
+    last_paid = gold_known and gold < last['gold']
     want = shop.get('want')
+    want_ok = (isinstance(want, list) and len(want) == 3 and isinstance(want[0], str)
+               and type(want[1]) is int and want[1] > 0)
     # Snapshot the pre-refusal shop state before mutating shop.pop/shop['want'] below.
     last_buy_snapshot = ({**last, 'row': list(last['row']) if isinstance(last.get('row'), list) else last.get('row')}\
                      if isinstance(last, dict) else last)
@@ -232,10 +237,13 @@ def _learn_holding_limit(screen: Screen, mem, shop):
     if paid_nothing and isinstance(row, list) and isinstance(bought, list) and bought and bought[-1] == row:
         bought.pop()                      # refused, not bought: do not count it
         attempt = row
-    elif isinstance(want, list) and len(want) == 3 and not isinstance(last, dict):
+        attribution = 'last_buy'
+    elif want_ok and (not isinstance(last, dict) or last_paid):
         attempt = want                    # refused before any quantity was confirmed
+        attribution = 'want'
     else:
         attempt = None                    # cannot tie the message to one request
+        attribution = None
     shop.pop('last_buy', None)
     shop['want'] = None
     shop['hold_limit'] = int(shop.get('hold_limit') or 0) + 1
@@ -274,6 +282,7 @@ def _learn_holding_limit(screen: Screen, mem, shop):
     stock = {k: v for k, v in stock.items() if type(v) is int} if isinstance(stock, dict) else {}
     _record(mem, 'buy_skip', card=name, qty=qty, deviation_reason='holding_limit',
             observed_metric={'message': screen.text, 'dropped': dropped,
+                             'attribution': attribution,
                              'held_before': held_before,
                              'ledger_after': (mem.get('card_stock') or {}).get(name),
                              'cap': HOLD_CAP,
