@@ -8817,7 +8817,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1871-camp-abandon-receipt",
             "hanjuku-chart-v1872-gold-enemy-castle",
             "hanjuku-chart-v1873-card-chain-unconfirmed",
-            "hanjuku-chart-v1874-egg-zero-not-leftover",
+            "hanjuku-chart-v1874-white-egg-open-hold",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

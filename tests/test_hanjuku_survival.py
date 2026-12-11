@@ -169,6 +169,16 @@ def test_no_card_row_uses_readable_egg_despite_learned_pass():
     assert p.battle_menu_step(menu(('たまごをつかう',)), mem) == [p.pad('a')]
 
 
+def test_live_white_egg_row_outranks_a_zero_count():
+    # g1635 ch12 24-6 ガスパチョ: 卵0の台帳側だけを見て白行のメニューを
+    # 閉じると、危険HPの再確認Bが敗北へ間に合わない。実画面の白行を選ぶ。
+    mem = memory()
+    mem['egg_uses'] = {'どうし': 0}
+    p.battle_step(battle(mem), mem)
+    assert p.battle_menu_step(menu(('たまごをつかう',)), mem) == [p.pad('a')]
+    assert mem['battle']['survival']['egg_attempted'] is True
+
+
 def test_greyed_egg_and_unsafe_cards_are_not_selected():
     mem = memory()
     p.battle_step(battle(mem), mem)

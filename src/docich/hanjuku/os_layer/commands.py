@@ -532,6 +532,10 @@ def _battle_menu_to(screen, label):
         compact = label.replace(' ', '')
         target = [line.y for line in screen.lines
                   if compact and line.text.replace(' ', '').startswith(compact)]
+    if not target:
+        compact = label.replace(' ', '')
+        target = [line.y for line in (getattr(screen, 'grey_menu_rows', None) or ())
+                  if compact and line.text.replace(' ', '').startswith(compact)]
     if screen.menu_cursor is None or not target:
         return None
     y = min(target, key=lambda y: abs(y - screen.menu_cursor))

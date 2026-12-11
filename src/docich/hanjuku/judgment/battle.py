@@ -3457,7 +3457,8 @@ def _healthy_melee_advantage(cur):
 
 
 # Measured B-to-menu latency in production (g1059-g1075, n=47): median
-# 1.9 s, p90 2.8 s, max 5.0 s. Two waits re-pressed B while the box was
+# 1.9 s, p90 2.8 s, max 5.0 s; g1635 confirmed-menu episodes (n=21) had
+# median 2.83 s and max 5.32 s. Two waits re-pressed B while the box was
 # still sliding in and closed it: 34 of 81 openings failed and generals died
 # with eggs and cards unused (g1075 ドンダム 28->2 HP, 2026-10-28). The
 # screen can keep the full battle panel during that slide, so neither a

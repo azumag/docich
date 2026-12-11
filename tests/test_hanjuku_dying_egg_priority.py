@@ -55,15 +55,28 @@ def test_dying_general_picks_the_egg_when_only_the_combat_gap_is_lethal():
     assert cur['survival']['egg_attempted'] is True
 
 
-def test_confirmed_empty_egg_still_checks_cards_first():
-    # 卵残0が確定している将軍は、同じ劣勢・同じメニューでも卵を選ばない。
-    mem = _mem(egg_uses={'ガルバンゾー': 0})
+def test_confirmed_empty_egg_still_checks_cards_first_without_a_white_row():
+    # 卵残0が確定していて実メニューの白行がない将軍は、同じ劣勢でも卵を選ばない。
+    mem = _mem(egg_uses={'ガルバンゾー': 0}, egg_white_seen=False)
     cur = mem['battle']
     _rescue(cur)
     actions = p._survival_menu(
-        menu(('たまごをつかう', 'きりふだ', 'たいきゃく'), selected=1), mem, cur)
+        menu(('きりふだ', 'たいきゃく'), selected=0), mem, cur)
     assert actions == [p.pad('a')]
     assert cur['survival']['egg_attempted'] is False
     assert cur['survival']['cards_checked'] == 1
     assert cur.get('card_flow', {}).get('stage') == 'list'
+
+
+def test_live_white_row_outranks_confirmed_empty_egg():
+    # g1635 ch12 24-6 ガスパチョ: 古い卵0台帳に拘って白い卵行を閉じ、
+    # HP37→2まで待って再開したBは敗北へ間に合わなかった。現在の白行を選ぶ。
+    mem = _mem(egg_uses={'ガルバンゾー': 0})
+    cur = mem['battle']
+    _rescue(cur)
+    actions = p._survival_menu(
+        menu(('たまごをつかう', 'きりふだ', 'たいきゃく'), selected=0), mem, cur)
+    assert actions == [p.pad('a')]
+    assert cur['survival']['egg_attempted'] is True
+    assert cur['survival']['cards_checked'] == 0
 
