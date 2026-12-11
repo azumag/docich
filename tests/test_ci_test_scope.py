@@ -101,7 +101,9 @@ def test_a_module_imported_from_outside_hanjuku_gets_the_full_suite(seam, seams)
 
 def test_the_policy_facade_does_not_turn_all_of_hanjuku_into_seams(seams):
     assert STRATEGY not in seams
-    assert len(seams) < 30
+    # hanjuku_reference is also a seam because comment prompts import its static
+    # monster/card catalog; keep the guard bounded without hiding that dependency.
+    assert len(seams) < 31
 
 
 @pytest.mark.parametrize('changed', [
