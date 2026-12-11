@@ -605,13 +605,13 @@ def test_improve_direct_chain_is_shared_by_parent_and_child(tmp_path, monkeypatc
         '[paper_corner]\nenabled = true',
         '[paper_corner]\n'
         'improve_agents = "opencode:legacy"\n'
-        'improve_direct_agents = "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8"\n'
+        'improve_direct_agents = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"\n'
         'enabled = true'))
     monkeypatch.setenv('DOCICH_PAPER_IMPROVE_DIRECT_ENABLED', '1')
     g = load_global(tmp_path, cfg)
     mgr = manager(g)
     assert mgr.improve_agents == _paper_corner_improve_agents(g)
-    assert mgr.improve_agents == 'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8'
+    assert mgr.improve_agents == 'cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast'
 
 
 def test_improve_direct_off_keeps_legacy_chain(tmp_path, monkeypatch):
@@ -623,7 +623,7 @@ def test_improve_direct_off_keeps_legacy_chain(tmp_path, monkeypatch):
         '[paper_corner]\nenabled = true',
         '[paper_corner]\n'
         'improve_agents = "opencode:legacy"\n'
-        'improve_direct_agents = "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8"\n'
+        'improve_direct_agents = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"\n'
         'enabled = true'))
     monkeypatch.setenv('DOCICH_PAPER_IMPROVE_DIRECT_ENABLED', '0')
     g = load_global(tmp_path, cfg)
@@ -660,10 +660,11 @@ def test_production_profile_initializes_paper_and_full_rotation_offline(tmp_path
 
 
 @pytest.mark.parametrize('flag,direct_agents', [
-    ('invalid', 'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8'),
+    ('invalid', 'cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast'),
     ('1', ''),
     ('1', 'opencode:legacy'),
     ('1', 'local:fixture'),
+    ('1', 'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8'),
 ])
 def test_improve_direct_rejects_invalid_or_non_direct_chain(tmp_path, monkeypatch, flag, direct_agents):
     from docich.trading.cli import TradingCliError

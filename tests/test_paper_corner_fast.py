@@ -69,7 +69,7 @@ def test_direct_script_flag_selects_separate_direct_only_chain(tmp_path, monkeyp
     mgr, _coord = _manager(
         tmp_path,
         script_agents="opencode:legacy",
-        direct_script_agents="cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8",
+        direct_script_agents="cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast",
     )
     calls = []
     monkeypatch.setenv("DOCICH_PAPER_SCRIPT_DIRECT_ENABLED", "1")
@@ -82,7 +82,7 @@ def test_direct_script_flag_selects_separate_direct_only_chain(tmp_path, monkeyp
     item = mgr._generate_narration_text(1, [], "fallback")
     assert item["source"] == "ai"
     assert len(calls) == 1
-    assert calls[0]["agents"] == "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8"
+    assert calls[0]["agents"] == "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
     assert calls[0]["env"]["DOCICH_ALLOW_REAL_AI"] == "1"
 
     monkeypatch.setenv("DOCICH_PAPER_SCRIPT_DIRECT_ENABLED", "0")
@@ -98,7 +98,7 @@ def test_invalid_direct_script_flag_falls_back_without_ai(tmp_path, monkeypatch)
     mgr, _coord = _manager(
         tmp_path,
         script_agents="opencode:legacy",
-        direct_script_agents="cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8",
+        direct_script_agents="cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast",
     )
     monkeypatch.setenv("DOCICH_PAPER_SCRIPT_DIRECT_ENABLED", "invalid")
     monkeypatch.setattr(
@@ -123,6 +123,8 @@ def test_direct_script_rejects_non_direct_or_invalid_chains_without_ai(tmp_path,
         "", "opencode:legacy", "opencode:one,opencode-go:two", "local", "vercel:legacy",
         "cloudflare-api:model,opencode:legacy", "cloudflare-api:",
         "cloudflare-api:model,", "unknown:model", "cloudflare-api:unsafe model",
+        # well-formed *-api but not in DIRECT_CHAT_MODELS, and over the 8-agent cap
+        "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8", ",".join(["cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"] * 9),
     ):
         mgr.direct_script_agents = agents
         item = mgr._generate_narration_text(1, [], "fallback")
