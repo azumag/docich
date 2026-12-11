@@ -257,9 +257,9 @@ def sandbox_argv(workspace: Path, model: str, bwrap: str, opencode: str, *,
              "--setenv", "HOME", "/home/research"]
     if api:
         from .reply_research_api import PUBLIC_MODULES
-        args += ["--dir", "/tmp/native", "--dir", "/tmp/native/docich"]
+        args += ["--dir", "/tmp/native", "--dir", "/tmp/native/docich", "--dir", "/tmp/native/docich/llm"]
         for name in PUBLIC_MODULES:
-            args += ["--ro-bind", str(Path(__file__).with_name(name)), "/tmp/native/docich/" + name]
+            args += ["--ro-bind", str(Path(__file__).parent / name), "/tmp/native/docich/" + name]
         command = [python, "-I", "-B", "/tmp/native/docich/reply_research_api.py", "proposal"]
     else:
         command = [opencode, "run", "--format", "json", "--agent", "docich-evidence", "--model", model]

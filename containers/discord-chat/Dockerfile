@@ -6,6 +6,7 @@ RUN python -m pip install --no-cache-dir -r requirements-discord.txt \
     && chown 65532:65532 /var/lib/docich-discord \
     && chmod 0700 /var/lib/docich-discord
 COPY src/docich/__init__.py src/docich/discord_chat.py src/docich/discord_memory.py ./src/docich/
+COPY src/docich/llm/__init__.py src/docich/llm/direct_http.py ./src/docich/llm/
 COPY src/docich/reply_routing.py src/docich/reply_research.py \
      src/docich/reply_research_bridge.py src/docich/reply_research_api.py src/docich/reply_research_egress.py \
      src/docich/reply_research_web.py src/docich/reply_research_diagnostic.py ./src/docich/
