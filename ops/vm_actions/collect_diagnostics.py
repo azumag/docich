@@ -8827,6 +8827,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1879-retake-owner-mismatch",
             "hanjuku-chart-v1880-elabel-fighter-strength",
             "hanjuku-chart-v1881-ch12-staging-heliopolis",
+            "hanjuku-chart-v1882-progress-launch-prep",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
