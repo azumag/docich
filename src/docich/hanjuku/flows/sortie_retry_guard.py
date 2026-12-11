@@ -35,6 +35,10 @@ _CANCEL_DECISIONS = frozenset({
     # between rows is an equivalent sortie failure for the same logical order:
     # the next A:/I: step must not reopen it until the world state changes.
     'general_select_exhausted',
+    # Chapter 3+ attacks may not fall back to the hero. Without carrying this
+    # refusal across equivalent interim ids, the same hero-only castle is
+    # reopened every plan reconstruction.
+    'hero_sortie_forbidden',
 })
 
 

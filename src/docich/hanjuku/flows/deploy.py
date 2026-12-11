@@ -44,6 +44,7 @@ from ..strategy.orders import (SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_O
                                _finish_order, _garrison_move, _hero_source_alternative, _order,
                                _site_king_down, drop_retired_step_context,
                                _order_hero_alternatives, _record_source_defender_cancel,
+                               hero_attack_sortie_allowed,
                                _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved,
                                _sortie_general, _sortie_resume_due, _sortie_resume_owe,
                                _sortie_resume_outcome,
@@ -900,16 +901,27 @@ def _selected_actor_guard(screen, mem, order):
         return _hold_guarded_sortie(mem, order, 'sortie_actor_unconfirmed',
             '実一覧で選んだ将軍の証拠がないため配置確認の出撃を取り消す',
             {'selected': selected, 'observed': None, 'screen': screen.kind})
-    if not scoped and (order['general'] != NAME and order.get('source_probe') is not True and not _is_boss_order(order, mem)
-            or not selected or selected == NAME):
-        return None
     row = next((line for line in screen.lines if line.y == 31), None)
     name = row.span(16, 80).strip() if row else None
+    hero_panel_forbidden = (name == NAME and order.get('purpose') != 'move'
+                            and not _is_boss_order(order, mem)
+                            and not hero_attack_sortie_allowed(order, mem))
+    if (not scoped and not hero_panel_forbidden
+            and (order['general'] != NAME and order.get('source_probe') is not True and not _is_boss_order(order, mem)
+                 or not selected or selected == NAME)):
+        return None
     # The name itself is the strong evidence. A readable name that equals the
     # intended actor is accepted even when the しょうぐん menu label is not at
     # its measured columns: the label drifts with the frame's layout while the
     # name stays the actor (g1163 2026-11-10 01:0x: 7 sorties an hour were
     # cancelled after three label misses).
+    if hero_panel_forbidden:
+        (_plan_region(mem).get('general_override') or {}).pop(order['step'], None)
+        (mem.get('sortie_actor_miss') or {}).pop(order['step'], None)
+        return _hold_guarded_sortie(mem, order, 'hero_sortie_forbidden',
+            'この章では主人公の攻撃出撃が禁止されているため実画面の主人公を取り消す',
+            {'selected': selected, 'observed': name, 'screen': screen.kind,
+             'hero_forbidden': True, 'chapter': mem.get('chapter')})
     if not row or not name:
         misses = mem.setdefault('sortie_actor_miss', {})
         misses[order['step']] = misses.get(order['step'], 0) + 1
@@ -3513,6 +3525,13 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     '十分な能力の代役を実一覧で確認できないため、主人公を出さずに待つ',
                     {'present': present[:8], 'hero_forbidden': True,
                      'wait_expired': expired})
+            if (not candidates and order['general'] == NAME
+                    and order.get('purpose') != 'move'
+                    and not hero_attack_sortie_allowed(order, mem)):
+                return _hold_guarded_sortie(mem, order, 'hero_sortie_forbidden',
+                    'この章では主人公の攻撃出撃が禁止されているため、代役のいる城を待つ',
+                    {'present': present[:8], 'hero_forbidden': True,
+                     'chapter': mem.get('chapter')})
             general = candidates[0] if candidates else (NAME if fallback_hero else order['general'])
             # A stale override is not a receipt, and a companion selected in
             # this list must not inherit the hero's depleted-egg guard.
@@ -3640,6 +3659,13 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             return _hold_guarded_sortie(mem, order, 'boss_companion_required',
                 '主人公のボス出撃を取り消し、十分な戦力の代役を待つ',
                 {'general': NAME, 'screen': kind, 'hero_forbidden': True})
+        if ((_plan_region(mem).get('orders') or {}).get(order['step']) != 'launched_unconfirmed'
+                and order.get('purpose') != 'move' and _sortie_general(order, mem) == NAME
+                and not hero_attack_sortie_allowed(order, mem)):
+            return _hold_guarded_sortie(mem, order, 'hero_sortie_forbidden',
+                'この章では主人公の攻撃出撃が禁止されているため携行確認を取り消す',
+                {'general': NAME, 'screen': kind, 'hero_forbidden': True,
+                 'chapter': mem.get('chapter')})
         guard = _selected_actor_guard(screen, mem, order)
         if guard is not None:
             return guard

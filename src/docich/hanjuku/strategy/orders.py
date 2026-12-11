@@ -26,6 +26,18 @@ from ..state.regions import world as _world, flow as _flow, journal as _journal,
 
 
 # ---------------------------------------------------------------- orders
+HERO_ATTACK_ALLOWED_CHAPTERS = frozenset({1, 2})
+
+
+def hero_attack_sortie_allowed(order, mem) -> bool:
+    """Whether the owner permits the hero to attack (never against a boss)."""
+    if order.get('purpose') == 'move':
+        return True
+    if _is_boss_order(order, mem):
+        return False
+    return mem.get('chapter') in HERO_ATTACK_ALLOWED_CHAPTERS
+
+
 def _sortie_general(order, mem):
     """Keep a confirmed departure's actor even if a plan/override changes."""
     step = order.get('step')
@@ -3219,6 +3231,25 @@ def _follow_general(mem, order, garrison, owned):
                     observed_metric={'source': source, 'companion_at': where},
                     reason='主人公を出撃させず、十分な能力の代役が記録された城の実一覧を確認する')
         return
+    if (general == NAME and order.get('purpose') != 'move'
+            and not hero_attack_sortie_allowed(order, mem)):
+        if _order_hero_alternatives(order, mem, garrison.get(source)):
+            return  # inspect the chart source's companion rather than chase the hero
+        alternatives = {castle: names for castle in sorted(owned - {source})
+                        if (names := _order_hero_alternatives(order, mem, garrison.get(castle)))
+                        and routes.order_allowed(mem, order, castle)}
+        if alternatives:
+            where = next(iter(alternatives))
+            overrides = _plan_region(mem).setdefault('source_override', {})
+            if overrides.get(order['step']) != where:
+                overrides[order['step']] = where
+                _record(mem, 'hero_forbidden_source_changed', chart_step=order['step'],
+                        observed_metric={'source': source, 'companion_at': where,
+                                         'chapter': mem.get('chapter'),
+                                         'candidates': alternatives[where][:4]},
+                        reason='この章では主人公の攻撃出撃を禁止するため、代役のいる自城から出撃する')
+            return
+        return  # no companion source: never chase the hero for this attack
     if general == NAME and _order_hero_alternatives(order, mem, garrison.get(source)):
         return  # inspect the chart source's companion rather than chase the hero
     if not general or general in (garrison.get(source) or ()):
