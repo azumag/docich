@@ -92,7 +92,7 @@ def test_legs_expose_the_relay_graph_to_all_four_castles():
 
 def test_the_boss_staging_relay_is_not_blocked():
     spec = chart.boss_staging(12)
-    assert spec['path'] == (HOME, 'ブラックランド', 'ヘリオポリス')   # owner 2026-12-11
+    assert spec['path'] == (HOME, 'ヘリオポリス')   # owner 2026-12-11: 本城から直行
     mem = state({}, captured=CAPTURED + ['ディランダ'])
     for source, target in zip(spec['path'], spec['path'][1:]):
         assert routes.transfer_allowed(mem, source, target) is True, (source, target)
