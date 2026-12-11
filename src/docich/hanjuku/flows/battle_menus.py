@@ -1170,6 +1170,7 @@ def _survival_menu(screen, mem, cur):
                 reason='卵残0で使えず敗勢のため、卵を出して敵の一撃で殻を割らせ、おくのてを使える状態にする')
     elif (not labels.intersection({'たまごをつかう', 'きりふだ', 'たいきゃく',
                                     'おくのて', 'こうげき', 'もうこうげき'})
+          and not grey_egg_row
           and not (getattr(screen, 'disabled_item_box', False)
                    or getattr(screen, 'hidden_battle_commands', False)
                    or getattr(screen, 'okunote_only_box', False))):

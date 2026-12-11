@@ -32,6 +32,20 @@ def menu(labels=('たまごをつかう', 'きりふだ', 'たいきゃく'), se
     return Screen(lines, hand, ''.join(labels), kind=kind)
 
 
+def grey_menu_label(screen, label):
+    """Move one synthetic command row to the disabled grey row set."""
+    compact = label.replace(' ', '')
+    grey = [line for line in screen.lines
+            if line.text.replace(' ', '').startswith(compact)]
+    if not grey:
+        return screen
+    screen.lines = [line for line in screen.lines if line not in grey]
+    screen.menu_rows = [line for line in (screen.menu_rows or ()) if line not in grey]
+    screen.grey_menu_rows = list(getattr(screen, 'grey_menu_rows', None) or ()) + grey
+    screen.text = (screen.text or '').replace(label, '')
+    return screen
+
+
 def test_danger_opens_menu_then_selects_visible_heal_before_damage():
     mem = memory()
     assert p.battle_step(battle(mem), mem) == [p.pad('b')]
