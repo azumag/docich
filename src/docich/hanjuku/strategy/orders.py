@@ -511,24 +511,41 @@ def _season_site_ready(order, mem):
     return _normal_missing(mem) <= SEASON_SITE_MISSING_LIMIT
 
 
-def _whitehouse_open(mem):
-    """Chapter 10's White House has spawned and stays attackable (#4922).
+def _spawned_boss_open(mem):
+    """A spawned late-chapter boss castle stays attackable after a side loss.
 
-    The castle only appears once every normal castle is held, so the
-    #4912/#4915 pre-spawn guard stands until ``_all_normal_captured`` has
-    held or the boss cell has been measured (the Y-view skull reading
-    recorded in ``mem['boss_cell']``). Once either happened, a later
-    recapture of a normal castle cannot un-spawn it: boss orders and camp
-    ``boss_move``s keep running.
+    Chapters 10-12 spawn the boss castle only once every normal castle is
+    held (#4915). Chapter 10's live run proved that a later recapture does
+    not un-spawn it (#4922); docich#6698 measured chapter 12's skull and
+    then lost アファニア while the staging army gathered, after which the
+    planner dropped every boss wave for an hour. Latch the first complete
+    ownership (or an already measured boss cell in a hot-loaded pre-fix
+    state) for the rest of the chapter. The pre-spawn guard is unchanged:
+    neither condition has held, so the latch does not open early.
     """
-    if (mem.get('chapter') or 0) != 10:
+    chapter = mem.get('chapter') or 0
+    if chapter not in (10, 11, 12):
         return False
-    if _all_normal_captured(mem):
+    latched = mem.get('boss_spawned')
+    if latched is True or latched == chapter:
         return True
     reading = mem.get('boss_cell')
-    return (isinstance(reading, dict) and reading.get('chapter') == 10
-            and isinstance(reading.get('cell'), (list, tuple))
-            and len(reading['cell']) == 2)
+    measured = (isinstance(reading, dict) and reading.get('chapter') == chapter
+                and isinstance(reading.get('cell'), (list, tuple))
+                and len(reading['cell']) == 2)
+    if not measured and not _all_normal_captured(mem):
+        return False
+    mem['boss_spawned'] = chapter
+    _record(mem, 'boss_spawn_latched', chart_step=None,
+            observed_metric={'measured': measured,
+                             'boss_cell': reading.get('cell') if isinstance(reading, dict) else None},
+            reason='ボス城の出現条件が一度成立したので、側面城を奪われてもボス攻撃を継続する')
+    return True
+
+
+def _whitehouse_open(mem):
+    """Chapter 10's White House has spawned and stays attackable (#4922)."""
+    return (mem.get('chapter') or 0) == 10 and _spawned_boss_open(mem)
 
 
 def _boss_path_captured(mem):
@@ -543,12 +560,11 @@ def _boss_path_captured(mem):
     # #4915: Chapters 10-12 only open/spawn the boss castle once EVERY normal
     # castle is captured; holding the boss order's immediate source chain while
     # other enemy castles remain must not unlock the boss assault early.
-    # #4922: once chapter 10's White House has actually spawned (all castles
-    # captured, or its cell measured), a recapture does not close it again.
-    if chapter == 10:
-        return _whitehouse_open(mem)
-    if chapter in (11, 12):
-        return False
+    # #4922/#6698: once a late-chapter boss castle has actually spawned
+    # (all castles captured, or its cell measured), a recapture does not close
+    # it again.
+    if chapter in (10, 11, 12):
+        return _spawned_boss_open(mem)
     all_orders = chart.all_orders(chapter)
     path = {o.get('target') for o in all_orders
             if chart.is_boss_castle(o.get('target'))}
@@ -2761,18 +2777,30 @@ def _record_boss_order_no_start(mem, blocked):
     for step, blocker in sorted(blocked.items()):
         rows.append({'step': step, 'blocker': blocker,
                      'status': status.get(step) or 'pending'})
-    signature = repr(rows) if rows else 'no_boss_order'
+    staging_phase = routes.staging_phase(mem)
+    if staging_phase == 'gathering':
+        kind = 'staging_gathering'
+    elif rows:
+        kind = 'boss_orders_blocked'
+    else:
+        kind = 'no_boss_order'
+    signature = repr({'kind': kind, 'rows': rows})
     key = 'boss_order_no_start_seen'
     seen = mem.get(key) if isinstance(mem.get(key), dict) else {}
     if (seen.get('signature') == signature and type(seen.get('tick')) is int
             and 0 <= now - int(seen.get('tick') or 0) < ORDER_DISPATCH_STARVE_TICKS):
         return
     mem[key] = {'signature': signature, 'tick': now}
-    if rows:
-        observed = {'blocked': rows[:8], 'blocked_count': len(rows)}
+    if kind == 'staging_gathering':
+        observed = {'kind': kind, 'blocked': rows[:8],
+                    'blocked_count': len(rows)}
+        reason = 'chapter12のボス拠点へ将軍を集めているため、拠点確立までボス注文を出さない設計どおりの待機である'
+    elif rows:
+        observed = {'kind': kind, 'blocked': rows[:8],
+                    'blocked_count': len(rows)}
         reason = 'ボスフェーズでボス注文は残っているが startability ゲートを通らないため、最初の阻止条件を記録する'
     else:
-        observed = {'blocked': [], 'blocked_count': 0}
+        observed = {'kind': kind, 'blocked': [], 'blocked_count': 0}
         reason = 'ボスフェーズなのに実行列へボス注文が残っていないため、候補生成失敗として記録する'
     _record(mem, 'boss_order_no_start', chart_step=None,
             observed_metric=observed, reason=reason)

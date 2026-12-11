@@ -86,6 +86,93 @@ def test_the_hero_leads_the_march_to_the_staging_castle_and_no_boss_wave_leaves(
     assert 'boss_staging_started' in decisions(mem)
 
 
+def test_a_measured_spawned_boss_keeps_parallel_waves_after_a_side_castle_loss(monkeypatch):
+    """docich#6698: the boss castle does not close again when a side castle is retaken.
+
+    g1635 ch12 26-7 measured the boss skull, then lost アファニア while the
+    staging army was still gathering. The mechanical planner dropped every
+    boss wave and spent the next hour on retakes/followers. Once the spawn
+    condition was reached, the retake must run in parallel with the boss wave,
+    not switch the objective back off.
+    """
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    mem = memory()
+    plan(mem)                       # the all-captured spawn condition is latched
+    mem = json.loads(json.dumps(mem))
+    _world(mem)['garrison'][HOME] = ['A', 'B', 'C', 'D']
+    _world(mem)['garrison'][STAGE] = [HERO, 'ペコリーノ', 'E']
+    _world(mem).setdefault('garrison_tick', {})[STAGE] = 1150
+    mem['hero_post'] = {'castle': STAGE, 'tick': 1100}
+    mem['tick'] = 1200
+    assert boss_attacks(mem)        # ready before the loss
+
+    mem['captured'] = [c for c in mem['captured'] if c != 'アファニア']
+    mem['lost'] = ['アファニア']
+    candidates = plan(mem)
+    attacks = [c for c in candidates.values()
+               if chart.is_boss_castle(c.get('target')) and c.get('purpose') == 'attack']
+    assert attacks and {a['source'] for a in attacks} == {STAGE}
+    assert any(c.get('target') == 'アファニア' and c.get('purpose') == 'retake'
+               for c in candidates.values())
+
+
+def test_a_hotloaded_measured_boss_cell_restores_the_spawn_latch_after_a_loss(monkeypatch):
+    """A pre-fix policy may only carry the measured skull, not the new latch."""
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    mem = memory()
+    mem['captured'] = [c for c in mem['captured'] if c != 'アファニア']
+    mem['lost'] = ['アファニア']
+    mem['boss_cell'] = {'chapter': 12, 'cell': [498, 253], 'tick': 900}
+    _world(mem)['garrison'][HOME] = ['A', 'B', 'C', 'D']
+    _world(mem)['garrison'][STAGE] = [HERO, 'ペコリーノ', 'E']
+    _world(mem).setdefault('garrison_tick', {})[STAGE] = 1150
+    mem['hero_post'] = {'castle': STAGE, 'tick': 1100}
+    mem['tick'] = 1200
+
+    assert orders._spawned_boss_open(mem) is True
+    assert boss_attacks(mem)
+
+
+def test_the_spawn_latch_does_not_open_before_every_normal_castle_is_taken(monkeypatch):
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    mem = memory()
+    missing = 'アファニア'
+    mem['captured'] = [c for c in mem['captured'] if c != missing]
+    mem.pop('boss_cell', None)
+
+    assert orders._spawned_boss_open(mem) is False
+    assert boss_attacks(mem) == []
+
+
+def test_the_candidate_gap_during_staging_is_preparation_not_a_filter_failure(monkeypatch):
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    mem = memory()
+    candidates = plan(mem)
+
+    replan._note_boss_candidate_gap(mem, candidates)
+
+    gaps = [r for r in mem['_records'] if r['decision'] == 'boss_candidate_gap']
+    assert gaps
+    assert gaps[-1]['observed_metric']['kind'] == 'staging_gathering'
+
+
+def test_missing_boss_orders_do_not_force_a_replan_while_staging_is_gathering(monkeypatch):
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    mem = memory()
+    plan(mem)                       # arms the gathering phase
+
+    assert routes.staging_phase(mem) == 'gathering'
+    assert orders.boss_only_phase(mem) is not None
+    assert replan._boss_no_start_replan_due(mem) is False
+    assert 'boss_no_start_replan' not in decisions(mem)
+
+    orders._record_boss_order_no_start(mem, {})
+    rows = [r for r in mem['_records'] if r['decision'] == 'boss_order_no_start']
+    assert rows
+    assert rows[-1]['observed_metric']['kind'] == 'staging_gathering'
+    assert '候補生成失敗' not in rows[-1]['reason']
+
+
 def test_the_home_castle_boss_order_is_not_ready_while_the_hero_is_on_the_way():
     mem = memory()
     plan(mem)

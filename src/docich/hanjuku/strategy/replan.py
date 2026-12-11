@@ -22,7 +22,7 @@ from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
                                _boss_egg_depleted, boss_only_phase, boss_sole_consolidation_used,
                                note_boss_sole_starved, order_start_blocker,
                                _order_hero_alternatives, _strength,
-                               _whitehouse_open,
+                               _spawned_boss_open,
                                drop_retired_step_context,
                                _distance, _hero_egg_broken, _holds_egg,
                                _hero_source_alternative, _orders, _plan_pending, _ready, _reserved_targets,
@@ -1508,10 +1508,14 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # Owner 2026-11-04: a castle whose retake keeps failing to launch must
     # not hold the boss waves forever (g1133 17:48-18:50, クロチェット).
     retakes_stalled = (not chain_held) and _retakes_stalled(mem, blocking)
-    # #4922: once chapter 10's White House is open (all castles held, or its
-    # cell measured), a recapture must not stop the boss waves again.
+    # #4922/#6698: once a late-chapter boss castle has spawned (all castles
+    # held, or its cell measured), a recapture must not stop the boss waves
+    # again. Evaluate the latch even while the chain is currently held;
+    # otherwise the first loss before a short-circuited evaluation would be
+    # indistinguishable from a boss that never spawned.
+    spawned_open = _spawned_boss_open(mem)
     boss_open = bool(boss in castles and boss_path
-                     and (chain_held or retakes_stalled or _whitehouse_open(mem))
+                     and (chain_held or retakes_stalled or spawned_open)
                      and not (mem.get('boss_victories') or {}))
     if boss_open:
         routes.staging_arm(mem)
@@ -3567,6 +3571,12 @@ def _note_boss_candidate_gap(mem, candidates):
     road = chart.corridor(chapter) or ()
     if road and chart.corridor_next(chapter, set(owned)) is None:
         owned = [c for c in owned if c == road[-1]]
+    staging_phase = routes.staging_phase(mem)
+    staging_castle = (chart.boss_staging(chapter) or {}).get('castle')
+    if staging_phase == 'ready' and staging_castle:
+        # ``_boss_wave_pick`` can only use the staging castle in this phase;
+        # staffed pairs elsewhere are deliberately not legal boss sources.
+        owned = [c for c in owned if c == staging_castle]
     busy = _en_route(mem)[0]
     unknown = set(_world(mem).get('general_location_unknown') or ())
     garrison = _world(mem).get('garrison') or {}
@@ -3585,12 +3595,18 @@ def _note_boss_candidate_gap(mem, candidates):
     if probes:
         kind = 'probe_prioritized'
         reason = 'ボス出撃の合法候補を作る前に、所在地・名簿を測るprobeを優先する'
+    elif staging_phase == 'gathering':
+        kind = 'staging_gathering'
+        reason = 'chapter12のボス拠点へ主人公と追従将軍を集めているため、拠点確立までボス波を出さない設計どおりの待機である'
     elif pair_sources and len(eggless_sources) == len(pair_sources):
         kind = 'no_legal_candidate_measured_eggless'
         reason = '送出可能な候補は全て measured eggless のため、被害だけのボス出撃を強行せず安全側に停止する'
     elif pair_sources:
         kind = 'boss_candidate_filtered'
         reason = '2名以上の確認済み守備があるのにボス波候補が残らないため、候補生成または最終filterの失敗として記録する'
+    elif staging_phase == 'ready' and staging_castle:
+        kind = 'staging_source_unstaffed'
+        reason = 'ボス拠点がreadyだが、拠点に守備を残して送れる確認済み将軍がいないため、集結/名簿確認を待つ'
     elif rechecks:
         kind = 'location_recheck_not_generated'
         reason = '所在地不明の将軍を確かめるprobeが必要なのに候補へ出ていないため、候補生成失敗として記録する'
@@ -3598,6 +3614,7 @@ def _note_boss_candidate_gap(mem, candidates):
         kind = 'no_sendable_source'
         reason = 'ボスへ送っても守備を残せる城が測定上ないため、移動・集約・月次回復を待ち出撃は強行しない'
     observed = {'kind': kind, 'probe_sources': probes[:8],
+                'staging_phase': staging_phase, 'staging_castle': staging_castle,
                 'pair_sources': pair_sources[:8],
                 'eggless_sources': eggless_sources[:8],
                 'location_rechecks': rechecks[:8]}
@@ -4198,6 +4215,13 @@ def _boss_no_start_replan_due(mem):
     """
     key = 'boss_no_start_replan'
     if not boss_only_phase(mem):
+        mem.pop(key, None)
+        return False
+    if routes.staging_phase(mem) == 'gathering':
+        # Chapter 12 deliberately sends no boss wave while the hero and
+        # followers are still moving to the staging castle. Rebuilding the
+        # plan cannot produce a legal wave and only rewrites the gathering
+        # orders (docich#6698).
         mem.pop(key, None)
         return False
     if _boss_order_covered(mem):

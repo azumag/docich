@@ -317,7 +317,10 @@ def test_whitehouse_without_a_measured_cell_keeps_the_lock():
     assert not post._boss_unlocked(stale)
     other = dict(m, chapter=11,
                  boss_cell={'chapter': 11, 'cell': [100, 100], 'tick': 100})
-    assert not post._boss_unlocked(other)
+    # docich#6698: a measured chapter-11/12 skull is the same spawn proof as
+    # chapter 10's measured White House cell, so it restores the latch even
+    # when a hot-loaded state no longer remembers the completed ownership.
+    assert post._boss_unlocked(other)
 
 
 def test_ch10_boss_move_may_confirm_a_direct_boss_marker(monkeypatch):

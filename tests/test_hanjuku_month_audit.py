@@ -4070,6 +4070,49 @@ def test_order_start_signal_is_preserved_after_more_than_30_decision_types():
     assert 'order_start_without_launch' in audit._signals({}, counts, 0, 0, 0)
 
 
+def _ch12_boss_state(tick=0, *, staging_phase='gathering', staging_live=True):
+    value = state(12, '1-1', tick)
+    normal = [c for c in chart.castles(12) if not chart.is_boss_castle(c)]
+    home = chart.home_castle(12)
+    value['policy']['captured'] = [c for c in normal if c != home]
+    value['policy']['boss_cell'] = {'cell': [498, 253], 'chapter': 12, 'tick': 0}
+    value['policy']['boss_staging'] = {'chapter': 12, 'phase': staging_phase,
+                                       'since': 0, 'started': 0, 'reverts': 0}
+    if staging_live:
+        value['policy']['world']['sorties'] = {
+            'stage-move': {'status': 'en_route', 'general': 'どうし',
+                           'source': home, 'target': 'ヘリオポリス',
+                           'purpose': 'move', 'tick': tick},
+        }
+    return value
+
+
+def test_live_gathering_staging_march_is_boss_preparation():
+    mem = _ch12_boss_state(tick=20)['policy']
+    assert audit._has_live_boss_staging_move(mem) is True
+    mem['boss_staging']['phase'] = 'ready'
+    assert audit._has_live_boss_staging_move(mem) is False
+    mem['boss_staging']['phase'] = 'gathering'
+    mem['world']['sorties']['stage-move']['status'] = 'arrived'
+    assert audit._has_live_boss_staging_move(mem) is False
+
+
+def test_boss_phase_with_live_gathering_staging_march_is_deferred(runtime_dir):
+    for index in range(401):
+        at = 1000 + index * STEP
+        value = _ch12_boss_state(tick=index)
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=at)
+
+    assert audit.load_incidents(runtime_dir) == []
+    saved = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())
+    assert saved['boss']['reported'] is False
+    assert saved['boss']['boss_staging_deferred'] is True
+
+    value = _ch12_boss_state(tick=401, staging_live=False)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1000 + 401 * STEP)
+    assert len(audit.load_incidents(runtime_dir)) == 1
+
+
 def test_boss_phase_with_live_boss_attack_sorties_is_deferred_until_they_settle(runtime_dir):
     _run_boss(runtime_dir, live_sortie=True)
     assert audit.load_incidents(runtime_dir) == []
