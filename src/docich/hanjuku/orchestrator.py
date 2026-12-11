@@ -2745,6 +2745,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                 mem['cursor']=list(castles[home])
     elif card_list:
         actions=battle_menus_flow.card_list_step(screen,mem)
+    elif kind=='unknown':
+        actions=battle_menus_flow.card_menu_open_transition_step(screen,mem)
     elif kind=='battle':
         actions=battle_flow.battle_step(screen,mem)
     elif kind=='egg_choice_menu':

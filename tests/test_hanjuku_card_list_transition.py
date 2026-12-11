@@ -124,6 +124,43 @@ def test_announce_damage_text_does_not_confirm_a_heal_only_card():
                    for r in state['_records'])
 
 
+def test_menu_open_unknown_transition_frames_count_toward_the_spaced_retry():
+    # docich#6679 (g1635 ch12 26-6): after the opening-card B, the battle/menu
+    # draw stayed classified unknown until the general died. Those transition
+    # observations are elapsed menu-open time too; without counting them the
+    # bounded retry never fires in exactly the fast lethal battle it protects.
+    mem = transition_memory()
+    cur = mem['battle']
+    cur['card_flow']['stage'] = 'menu'
+    state = {'policy': mem}
+    frame = Canvas((20, 120, 20)).frame()
+    for _ in range(p.CARD_MENU_OPEN_DRAW_WAITS - 1):
+        actions, state = decide(frame, state)
+        assert actions == []
+        assert cur['card_flow']['card'] == 'ゼンマイン'
+    actions, state = decide(frame, state)
+    assert actions == [p.pad('b')]
+    retry = next(r for r in reversed(state['_records'])
+                 if r['decision'] == 'battle_card_menu_open_retry')
+    assert retry['card'] == 'ゼンマイン'
+    assert retry['observed_metric']['transition_screen'] == 'unknown'
+
+
+def test_menu_open_retry_budget_stays_bounded_across_unknown_frames():
+    mem = transition_memory()
+    cur = mem['battle']
+    cur['card_flow']['stage'] = 'menu'
+    state = {'policy': mem}
+    frame = Canvas((20, 120, 20)).frame()
+    presses = []
+    for _ in range((p.CARD_MENU_OPEN_RETRIES + 1) * p.CARD_MENU_OPEN_DRAW_WAITS + 3):
+        actions, state = decide(frame, state)
+        if actions == [p.pad('b')]:
+            presses.append(actions)
+    assert len(presses) == p.CARD_MENU_OPEN_RETRIES
+    assert cur['card_flow'] is not None
+
+
 def test_open_unclassified_distinguishes_the_menu_and_list_stages():
     mem = transition_memory()
     cur = mem['battle']
