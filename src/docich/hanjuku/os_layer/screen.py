@@ -1809,6 +1809,30 @@ def resume_battle_menu_panel(s: Screen) -> bool:
             and (s.hidden_battle_commands or s.disabled_item_box))
 
 
+def card_select_header(lines) -> bool:
+    """Structured きりふだセレクト header, tolerating unknown static glyphs.
+
+    The header is a fixed label at y=31/x=136. Live OCR can lose the middle
+    glyphs (measured 2026-12-11: セレクト read as セ��ト ); those are unknown
+    tiles in a static label, not evidence that the panel is something else.
+    Positions, the surrounding glyphs and the remaining-pick digit stay exact.
+    """
+    cells = tuple(sorted((x, ch) for line in lines if line.y == 31
+                         for x, ch in line.cells if 136 <= x < 256))
+    if not cells:
+        return False
+    expected = tuple((136 + 8*i, ch) for i, ch in enumerate('きりふだセレクト'))
+    static = tuple(c for c in cells if c[0] < 208)
+    if len(static) != len(expected) or any(
+            x != expected_x or (ch != expected_ch and ch != UNKNOWN)
+            for (x, ch), (expected_x, expected_ch) in zip(static, expected)):
+        return False
+    suffix = tuple(c for c in cells if c[0] >= 208)
+    return (len(suffix) == 4 and suffix[0] == (208, 'あ') and suffix[1] == (216, 'と')
+            and suffix[2][0] == 224 and suffix[2][1] in '0123'
+            and suffix[3] == (232, 'こ'))
+
+
 def resume_sortie_panel(s: Screen) -> bool:
     """A measured HUD-less sortie menu can be cancelled without knowing chapter."""
     rows = {line.y: line for line in s.lines}
@@ -1841,7 +1865,7 @@ def classify_text(s: Screen) -> str:
         # Chapter clear: the word list on the right is entered in the story's
         # order (g1190 2026-11-18 62-2: the bot pressed B there for 20 minutes).
         return 'password_entry'
-    if 'きりふだセレクト' in t:
+    if 'きりふだセレクト' in t or card_select_header(s.lines):
         return 'card_select'
     if 'しょうぐん' in t and 'かいこに' in t:
         # Debt forces「どのしょうぐんをかいこに?」on a green list panel

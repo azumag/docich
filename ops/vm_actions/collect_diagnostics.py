@@ -8821,6 +8821,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1875-card-open-per-card",
             "hanjuku-chart-v1876-progress-live-march-defer",
             "hanjuku-chart-v1876-speedrun-progress-live-march-defer",
+            "hanjuku-chart-v1877-card-select-torn-header",
+            "hanjuku-chart-v1877-speedrun-card-select-torn-header",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

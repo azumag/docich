@@ -131,6 +131,29 @@ def test_card_select_hand_left_edge_jitter_is_accepted():
     assert policy._measured_card_select(screen) is None
 
 
+def test_torn_card_select_header_is_classified_and_inventory_read():
+    # Live g1635 2026-12-11: セレクト was read as セ��ト. The panel was then
+    # treated as an unowned status panel and B cancelled every planned card.
+    from docich.hanjuku_screen import classify_text
+
+    screen = measured_card_select(('クースカン', 'ノリウツール', 'イッテツーン', 'ダイチスイム'))
+    lines = []
+    for line in screen.lines:
+        if line.y != 31:
+            lines.append(line)
+            continue
+        lines.append(TextLine(line.y, tuple(
+            (x, UNKNOWN if x in (176, 184) else ch) for x, ch in line.cells)))
+    screen.lines = lines
+    screen.text = ''.join(line.text for line in lines)
+
+    assert classify_text(screen) == 'card_select'
+    inventory = policy._measured_card_select(screen)
+    assert inventory is not None
+    assert [row['card'] for row in inventory['rows']] == [
+        'クースカン', 'ノリウツール', 'イッテツーン', 'ダイチスイム']
+
+
 def test_unreadable_card_select_departs_without_the_planned_cards():
     """Owner 2026-11-10: a sortie continues without its cards rather than cancelling."""
     mem = {'chapter': 1, 'active': '1-A2', 'variant': 'chart',
