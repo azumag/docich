@@ -49,6 +49,7 @@ on:
       - 'src/docich/hanjuku_prediction_api.py'
       - 'src/docich/hanjuku_predictions.py'
       - 'src/docich/hanjuku_progress.py'
+      - 'src/docich/hanjuku_reference.py'
       - 'src/docich/hanjuku_resume.py'
       - 'src/docich/hanjuku_resume_recovery.py'
       - 'src/docich/hanjuku_run.py'
@@ -183,6 +184,7 @@ on:
       - 'src/docich/hanjuku_prediction_api.py'
       - 'src/docich/hanjuku_predictions.py'
       - 'src/docich/hanjuku_progress.py'
+      - 'src/docich/hanjuku_reference.py'
       - 'src/docich/hanjuku_resume.py'
       - 'src/docich/hanjuku_resume_recovery.py'
       - 'src/docich/hanjuku_run.py'
@@ -344,6 +346,7 @@ jobs:
             --root-path 'src/docich/hanjuku_prediction_api.py' \
             --root-path 'src/docich/hanjuku_predictions.py' \
             --root-path 'src/docich/hanjuku_progress.py' \
+            --root-path 'src/docich/hanjuku_reference.py' \
             --root-path 'src/docich/hanjuku_resume.py' \
             --root-path 'src/docich/hanjuku_resume_recovery.py' \
             --root-path 'src/docich/hanjuku_run.py' \

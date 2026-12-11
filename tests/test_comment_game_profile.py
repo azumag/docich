@@ -469,14 +469,17 @@ def test_read_comments_file_is_bounded_and_fail_open(tmp_path):
 def test_launcher_accepts_an_optional_comments_file_and_bad_paths_fail_open(tmp_path):
     comments = tmp_path / "comments.txt"
     comments.write_text("viewer: ウゴカザルって何？\n", encoding="utf-8")
-    result = _run("hanjuku-hero", "--comments-file", str(comments), cwd=tmp_path)
+    state_dir = tmp_path / "empty-state"
+    state_dir.mkdir()
+    env = {"DOCICH_STATE_DIR": str(state_dir)}
+    result = _run("hanjuku-hero", "--comments-file", str(comments), cwd=tmp_path, env_extra=env)
     assert result.returncode == 0, result.stderr
     profile = json.loads(result.stdout)
     assert "ウゴカザル" in profile["game_state"]
     assert "HP120" in profile["ui_memo"]
 
     missing = _run("hanjuku-hero", "--comments-file", str(tmp_path / "missing"),
-                   cwd=tmp_path)
+                   cwd=tmp_path, env_extra=env)
     assert missing.returncode == 0, missing.stderr
     missing_profile = json.loads(missing.stdout)
     assert "ウゴカザル" not in missing_profile["game_state"]
