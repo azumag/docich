@@ -45,6 +45,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _own_egg_needed, _own_egg_positive,
                                _survival_needed, _survival_state, _watch_card_melee, _watch_egg_drop,
                                _wounded_summoner, _summoner_return_risk, _rescue_rearm)
+from ..judgment.retreat import retreat_allowed_general
 from ..judgment.events import (BALLOON_FINCH_MAX_HP, _MONSTER_DISPLAY_ALIASES, _MONSTER_SKILLS, _monster_effectful, _monster_heal,
                                _monster_owner, _monster_damage_second, _monster_damage_first,
                                _monster_chikyu_choice, _monster_lampkin_choice, _lampkin_menu, _lampkin_forced_kind,
@@ -873,13 +874,12 @@ def _battle_menu_move(screen, mem, label, *, key='battle_menu_move'):
 
 
 def _retreat_forbidden(mem, cur):
-    """Owner 2026-12-10: only the hero may retreat, in every chapter.
+    """Only the hero and statically strong egg-bearing generals may retreat.
 
-    Other generals fight on with eggs, cards and おくのて.  Missing, unread
-    or unknown names fail closed: they are not the measured hero, so the
+    Missing, unread, unknown, ordinary and weak names fail closed: the
     retreat row is never selected for them.
     """
-    return not _is_hero_general(cur.get('ally'))
+    return not retreat_allowed_general(cur.get('ally'))
 
 
 HERO_RETREAT_SCROLL_LIMIT = 4   # downward probes for a five-row list whose bottom row is hidden
@@ -955,7 +955,7 @@ def _hero_retreat_menu(screen, mem, cur):
             _record(mem, 'battle_retreat_banned', **_battle_labels(cur),
                     general=cur.get('ally'), enemy=cur.get('enemy'),
                     castle=cur.get('castle'), side=cur.get('side'),
-                    reason='全章で主人公以外は退却しないため、卵・切り札・奥の手で応戦する')
+                    reason='主人公と強い将軍（最大HP60以上・卵持ち・戦闘14以上）以外は退却しないため、卵・切り札・奥の手で応戦する')
         return None
     if _egg_rescue_pending(cur):
         return []
@@ -1061,7 +1061,7 @@ def _hero_retreat_menu(screen, mem, cur):
                              if isinstance(cur.get('card_flow'), dict) else None,
                              'retreat_assessment': dict(cur.get('retreat_assessment') or {})},
             resulting_event='retreat_selected_not_yet_confirmed',
-            reason='主人公の危険な敗北を避けるため、有効な退却行とカーソルを確認して決定')
+            reason='主人公または強い将軍の危険な敗北を避けるため、有効な退却行とカーソルを確認して決定')
     return [pad('a')]
 
 
