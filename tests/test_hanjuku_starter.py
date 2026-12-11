@@ -239,3 +239,114 @@ def test_chapter_and_new_run_discard_old_unconfirmed_party():
     c = Canvas(); c.text(16, 191, 'だいじん')
     _, s = decide(c.frame(), s, run_identity={**identity, 'runtime_id': 'g2', 'generation': 2})
     assert 'starter_party' not in s['policy']
+
+
+def feed_starter(s, frame, records):
+    actions, s = decide(frame, s)
+    records.extend(s.get('_records') or [])
+    return actions, s
+
+
+def scan_to_bottom(s, full, records):
+    """Drive the measured four-row window down to ``full``'s final page."""
+    sequence = [
+        (full[0:4], full[0]), (full[0:4], full[1]),
+        (full[0:4], full[2]), (full[0:4], full[3]),
+        (full[1:5], full[4]), (full[2:6], full[5]),
+    ]
+    if len(full) > 6:
+        sequence.append((full[3:7], full[6]))
+        bottom = full[3:7]
+    else:
+        bottom = full[2:6]
+    sequence.extend([(bottom, bottom[-1]), (bottom, bottom[-1]), (bottom, bottom[-1])])
+    sent = []
+    for page, on in sequence:
+        actions, s = feed_starter(s, picture(page, on=on).frame(), records)
+        sent += keys(actions)
+    return sent, s
+
+
+def test_scans_the_whole_list_then_selects_the_true_three_strongest():
+    # The first page is deliberately weak; the strong egg holders are hidden
+    # below it. Cain (74*15) edges Zeus (85*13), and Apollo is third by power.
+    full = ('キャラウェイ', 'バジル', 'パプリカ', 'クミン', 'ゼウス', 'アポロン', 'カイン')
+    records = []
+    sent, s = scan_to_bottom(state(), full, records)
+    assert sent == ['down'] * 8 + ['a']
+    episode = s['policy']['starter_party']
+    assert episode['scan_done'] is True
+    assert episode['scanned'] == list(full)
+    assert episode['pending'] == 'カイン'
+    complete = [r for r in records if r['decision'] == 'starter_scan_complete']
+    assert complete and complete[-1]['observed_metric']['finish'] == 'bottom'
+
+    actions, s = feed_starter(
+        s, picture(('クミン', 'ゼウス', 'アポロン'), ('カイン',), on='ゼウス').frame(), records)
+    assert keys(actions) == ['a']
+    actions, s = feed_starter(
+        s, picture(('クミン', 'アポロン'), ('カイン', 'ゼウス'), on='アポロン').frame(), records)
+    assert keys(actions) == ['a']
+    actions, s = feed_starter(
+        s, picture((), ('カイン', 'ゼウス', 'アポロン'), confirm=True).frame(), records)
+    assert keys(actions) == ['a']
+    assert s['policy']['starter_party']['selected'] == ['カイン', 'ゼウス', 'アポロン']
+    assert records[-1]['decision'] == 'starter_confirm'
+
+
+def test_after_scanning_to_the_bottom_up_scroll_returns_to_a_strong_first_page_general():
+    full = ('ゼウス', 'キャラウェイ', 'バジル', 'パプリカ', 'クミン', 'ココット')
+    records = []
+    sent, s = scan_to_bottom(state(), full, records)
+    assert sent[-1] == 'up'
+    assert s['policy']['starter_party']['seek']['signature'] == ['ゼウス', 'up']
+    seek = [r for r in records if r['decision'] == 'starter_seek']
+    assert seek[-1]['observed_metric']['direction'] == 'up'
+
+    actions, s = feed_starter(s, picture(full[0:4], on='ゼウス').frame(), records)
+    assert keys(actions) == ['a']
+    assert s['policy']['starter_party']['pending'] == 'ゼウス'
+
+
+def test_three_or_fewer_candidates_skip_the_scan_scroll_shortcut():
+    records = []
+    actions, s = feed_starter(state(), picture().frame(), records)
+    assert keys(actions) == ['a']
+    assert s['policy']['starter_party']['scan_done'] is True
+    assert not any(r['decision'] == 'starter_scan' for r in records)
+
+
+def test_scan_wraparound_finishes_without_waiting_for_a_bottom_stall():
+    full = ('キャラウェイ', 'バジル', 'パプリカ', 'クミン', 'ゼウス', 'アポロン')
+    records = []
+    s = state()
+    sequence = [
+        (full[0:4], full[0]), (full[0:4], full[1]),
+        (full[0:4], full[2]), (full[0:4], full[3]),
+        (full[1:5], full[4]), (full[2:6], full[5]),
+        (full[0:4], full[0]),
+    ]
+    for page, on in sequence:
+        actions, s = feed_starter(s, picture(page, on=on).frame(), records)
+    complete = [r for r in records if r['decision'] == 'starter_scan_complete']
+    assert complete and complete[-1]['observed_metric']['finish'] == 'wrap'
+    assert s['policy']['starter_party']['scan_done'] is True
+
+
+def test_bidirectional_seek_stall_is_bounded_and_falls_back_to_the_next_candidate():
+    full = ('ゼウス', 'キャラウェイ', 'バジル', 'パプリカ', 'クミン', 'ココット')
+    records = []
+    _, s = scan_to_bottom(state(), full, records)
+    bottom = picture(full[2:6], on='ココット').frame()
+    # scan_to_bottom already sent the two initial up presses; the frozen page
+    # then reverses once down and gives up after that direction also stalls.
+    for expected in (['down'], ['down'], []):
+        actions, s = feed_starter(s, bottom, records)
+        assert keys(actions) == expected
+    assert s['policy']['starter_party']['attempts']['ゼウス'] == starter.MAX_RETRIES
+    assert any(r['decision'] == 'starter_seek_reverse' for r in records)
+    assert any(r['decision'] == 'starter_seek_stalled' for r in records)
+
+    actions, s = feed_starter(s, bottom, records)
+    assert keys(actions) == ['a']
+    assert s['policy']['starter_party']['pending'] == 'ココット'

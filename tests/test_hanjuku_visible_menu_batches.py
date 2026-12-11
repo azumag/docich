@@ -154,7 +154,9 @@ def test_starter_keeps_one_press_when_only_one_remains_in_the_burst():
 
 def test_starter_step_requires_actual_upper_cursor_and_lower_selection_after_the_batch():
     names = ('チコリ', 'ビーツ', 'リーキ', 'ゼウス')
-    mem = {'chapter': 1, 'tick': 100}
+    mem = {'chapter': 1, 'tick': 100,
+           'starter_party': {'run_identity': None, 'chapter': 1, 'selected': [], 'attempts': {},
+                             'waits': 0, 'scan_done': True, 'scanned': list(names)}}
     frame = picture(names).frame()
     actions = starter.step(parse(frame), mem, frame)
     assert actions == taps('down', 3)

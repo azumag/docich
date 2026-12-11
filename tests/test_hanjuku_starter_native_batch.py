@@ -42,7 +42,9 @@ def test_native_four_member_pane_proves_a_three_row_path(name, origin, target, d
 
 
 def test_native_returned_cursor_precedes_a_and_the_real_lower_pane_precedes_membership():
-    mem = {'chapter': 8, 'tick': 100}
+    mem = {'chapter': 8, 'tick': 100,
+           'starter_party': {'run_identity': None, 'chapter': 8, 'selected': [], 'attempts': {},
+                             'waits': 0, 'scan_done': True, 'scanned': list(NAMES)}}
     screen, frame = native('bottom')
     assert starter.step(screen, mem, frame) == taps('up', 3)
     assert mem['starter_party']['nav']['presses'] == 3
