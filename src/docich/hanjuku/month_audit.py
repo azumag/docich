@@ -2124,17 +2124,66 @@ def _boss_entry_decision_matches(entry, record):
     return True
 
 
+def _boss_entry_active_entries(state):
+    """Normalize the persisted active boss-entry windows.
+
+    The first implementation kept only one window, so a parallel boss wave
+    overwrote the previous entry before its egg-use evidence could arrive
+    (docich#6703).  Current state is a list; the old single dict is migrated
+    in memory without requiring a state-file version bump.
+    """
+    stored = state.get('boss_entry_eggs')
+    rows = []
+    if isinstance(stored, list):
+        rows = stored
+    elif isinstance(stored, dict):
+        if isinstance(stored.get('entries'), list):
+            rows = stored.get('entries') or []
+        elif stored.get('general'):
+            rows = [stored]
+    entries = []
+    for row in rows:
+        if (isinstance(row, dict) and isinstance(row.get('general'), str)
+                and type(row.get('at')) in (int, float)):
+            entries.append(dict(row))
+    return entries
+
+
+def _boss_entry_use_targets(entries, record):
+    """Choose the entry or entries one resource-use decision can prove.
+
+    Explicit step/general evidence is restrictive.  Without it, a use cannot
+    close every parallel window: the visible battle is normally the newest
+    entered boss sortie, so only that latest plausible entry is closed.
+    """
+    matches = [entry for entry in entries if _boss_entry_decision_matches(entry, record)]
+    if not matches:
+        return []
+    if record.get('chart_step') or record.get('general'):
+        return matches
+    at = record.get('at') if type(record.get('at')) in (int, float) else None
+    if at is None:
+        return matches[-1:]
+    plausible = [entry for entry in matches if float(entry.get('at') or 0) <= float(at)]
+    if not plausible:
+        return []
+    latest = max(float(entry.get('at') or 0) for entry in plausible)
+    return [entry for entry in plausible if float(entry.get('at') or 0) == latest]
+
+
 def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
-    """Boss entry by a general with eggs that never produced a summon decision.
+    """Boss entries by generals with resources that never produced use decisions.
 
     Anchored on the boss ``attack_observed`` row, not on ``mem['battle']`` or
     ``battle_result``: the boss fight can run without either (g1373 アテナ).
+    Parallel boss waves are tracked independently; one entry must not overwrite
+    another before its own step-attributed use evidence can arrive (#6703).
     """
     from .. import hanjuku_chart as chart
     mem = after.get('policy') or {}
     chapter = mem.get('chapter')
-    active = state.get('boss_entry_eggs')
-    active = active if isinstance(active, dict) else None
+    active = [entry for entry in _boss_entry_active_entries(state)
+              if entry.get('chapter') == chapter]
 
     def finish(entry, end_at):
         if entry is None:
@@ -2161,6 +2210,12 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
             for stale in sorted(table, key=lambda name: table[name].get('at') or 0)[:-30]:
                 table.pop(stale, None)
 
+    def remove_entry(target):
+        for index, entry in enumerate(active):
+            if entry is target:
+                active.pop(index)
+                return
+
     for record in records or ():
         if not isinstance(record, dict):
             continue
@@ -2173,10 +2228,23 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
             general = record.get('general') or metric.get('general')
             if not (isinstance(castle, str) and castle and chart.is_boss_castle(castle)):
                 continue
-            finish(active, at)
-            active = None
-            uses, source = _boss_entry_eggs(mem, general)
+            if not isinstance(general, str) or not general:
+                continue
             step = _bounded_text(record.get('chart_step'), 64) or None
+            duplicate = False
+            for entry in list(active):
+                same_general = entry.get('general') == general
+                same_entry = same_general and entry.get('step') == step and entry.get('castle') == castle
+                if same_entry:
+                    duplicate = True
+                elif same_general:
+                    # A fresh entry by the same general proves the previous
+                    # attempt ended even when no battle_end row was observed.
+                    finish(entry, at)
+                    remove_entry(entry)
+            if duplicate:
+                continue
+            uses, source = _boss_entry_eggs(mem, general)
             cards = _boss_entry_confirmed_cards(mem, general, step)
             resources = []
             if uses:
@@ -2184,34 +2252,35 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
             if cards:
                 resources.append('card')
             if resources:
-                active = {'general': _bounded_text(general, 48), 'castle': _bounded_text(castle, 48),
-                          'step': step, 'chapter': chapter, 'at': float(at),
-                          'resources': resources, 'used_resources': [],
-                          'confirmed_cards': cards,
-                          'egg_uses': uses, 'egg_source': source}
-        elif (active is not None and decision in BOSS_ENTRY_EGG_USE_DECISIONS
-                and _boss_entry_decision_matches(active, record)):
-            used = active.setdefault('used_resources', [])
-            if 'egg' in (active.get('resources') or []) and 'egg' not in used:
-                used.append('egg')
-            if all(name in used for name in (active.get('resources') or [])):
-                active = None
-        elif (active is not None and decision in {'battle_card', 'battle_card_selected', 'battle_card_effect_confirmed'}
-                and _boss_entry_decision_matches(active, record)):
-            used = active.setdefault('used_resources', [])
-            if 'card' in (active.get('resources') or []) and 'card' not in used:
-                used.append('card')
-            if all(name in used for name in (active.get('resources') or [])):
-                active = None
-        elif active is not None and decision in BOSS_ENTRY_EGG_CLEARED_DECISIONS:
-            active = None
-    if active is not None and float(now) - float(active['at']) >= BOSS_ENTRY_EGG_WINDOW_SECONDS:
-        finish(active, now)
-        active = None
-    if active is None:
-        state.pop('boss_entry_eggs', None)
-    else:
+                active.append({'general': _bounded_text(general, 48), 'castle': _bounded_text(castle, 48),
+                               'step': step, 'chapter': chapter, 'at': float(at),
+                               'resources': resources, 'used_resources': [],
+                               'confirmed_cards': cards,
+                               'egg_uses': uses, 'egg_source': source})
+        elif decision in BOSS_ENTRY_EGG_USE_DECISIONS:
+            for entry in _boss_entry_use_targets(active, record):
+                used = entry.setdefault('used_resources', [])
+                if 'egg' in (entry.get('resources') or []) and 'egg' not in used:
+                    used.append('egg')
+                if all(name in used for name in (entry.get('resources') or [])):
+                    remove_entry(entry)
+        elif decision in {'battle_card', 'battle_card_selected', 'battle_card_effect_confirmed'}:
+            for entry in _boss_entry_use_targets(active, record):
+                used = entry.setdefault('used_resources', [])
+                if 'card' in (entry.get('resources') or []) and 'card' not in used:
+                    used.append('card')
+                if all(name in used for name in (entry.get('resources') or [])):
+                    remove_entry(entry)
+        elif decision in BOSS_ENTRY_EGG_CLEARED_DECISIONS:
+            active.clear()
+    for entry in list(active):
+        if float(now) - float(entry['at']) >= BOSS_ENTRY_EGG_WINDOW_SECONDS:
+            finish(entry, now)
+            remove_entry(entry)
+    if active:
         state['boss_entry_eggs'] = active
+    else:
+        state.pop('boss_entry_eggs', None)
 
 
 def _diag_buttons(actions):
