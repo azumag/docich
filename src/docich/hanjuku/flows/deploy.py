@@ -904,6 +904,7 @@ def _selected_actor_guard(screen, mem, order):
     row = next((line for line in screen.lines if line.y == 31), None)
     name = row.span(16, 80).strip() if row else None
     hero_panel_forbidden = (name == NAME and order.get('purpose') != 'move'
+                            and not _is_boss_order(order, mem)
                             and not hero_attack_sortie_allowed(order, mem))
     if (not scoped and not hero_panel_forbidden
             and (order['general'] != NAME and order.get('source_probe') is not True and not _is_boss_order(order, mem)
