@@ -59,7 +59,7 @@ from .strategy_store import (
 from .strategies import StrategyPolicy, _adaptive_momentum_threshold_bps, check_policy_bounds
 
 
-IMPROVE_LABEL = "RADIO:paper-improve"
+IMPROVE_LABEL = "IMPROVE:paper-improve"
 DEFAULT_TIMEOUT = 600
 STATUS_FILENAME = "paper_improve_status.json"
 PAPER_AGENT_TIMEOUT_S = 180

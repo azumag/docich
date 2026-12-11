@@ -28,9 +28,8 @@ from collections.abc import Mapping, Sequence
 from typing import Callable
 
 from .ai_generate import run_prompt
-from .llm.direct_http import DIRECT_CHAT_MODELS
 from .llm.contracts import DispatchResult, LlmError
-from .llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
+from .llm.policy import direct_chain
 from .model_output_guard import extract_final_text
 from .new_corner_runtime import (
     CornerRuntimeError,
@@ -157,20 +156,6 @@ def _deterministic_fields(corner_id: str, theme: Mapping[str, object],
         values["labelsPolicy"] = LABELS_POLICY
         values["segmentLabels"] = list(spec.labels)
     return {key: values[key] for key in spec.required_fields if key in values}
-
-
-def _direct_agents(raw: str, env: Mapping[str, str]) -> str:
-    specs = parse_agents(raw, dict(env))
-    if not 1 <= len(specs) <= MAX_AGENTS:
-        raise ValueError("invalid_config")
-    for spec in specs:
-        if spec.provider not in DIRECT_CHAT_PROVIDERS:
-            raise ValueError("invalid_config")
-        provider = spec.provider.removesuffix("-api")
-        model = "@" + spec.model if provider == "cloudflare" else spec.model
-        if provider not in DIRECT_CHAT_MODELS or model not in DIRECT_CHAT_MODELS[provider]:
-            raise ValueError("invalid_config")
-    return ",".join(spec.raw for spec in specs)
 
 
 def _prompt(corner_id: str, theme: Mapping[str, object],
@@ -328,7 +313,7 @@ def produce_record(
             FileNotFoundError):
         return ProductionResult("invalid_input")
     try:
-        chain = _direct_agents(agents, env)
+        chain = direct_chain(agents, env, max_agents=MAX_AGENTS)
     except (LlmError, TypeError, UnicodeError, ValueError):
         return ProductionResult("invalid_config")
 

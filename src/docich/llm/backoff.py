@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .contracts import AgentSpec
+from .policy import RADIO_LIKE_PREFIXES
 
 
 _SAFE_KEY_RE = re.compile(r"[^A-Za-z0-9._:-]+")
@@ -119,7 +120,7 @@ def model_backoff_seconds(
     if default_for_agent is not None:
         return default_for_agent
     name = "COMMENT_AGENT_BACKOFF_SEC" if label.startswith("COMMENT") else "RADIO_AGENT_BACKOFF_SEC"
-    default = 18000 if label.startswith(("COMMENT", "RADIO")) else 600
+    default = 18000 if label.startswith(("COMMENT",) + RADIO_LIKE_PREFIXES) else 600
     raw = env.get(name, str(default))
     return int(raw) if str(raw).isdigit() and int(raw) > 0 else default
 

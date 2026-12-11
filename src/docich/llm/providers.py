@@ -13,7 +13,7 @@ import time
 
 from .contracts import AgentSpec, DispatchRequest, ProviderResult
 from .images import image_capable, validate_images
-from .policy import DIRECT_CHAT_PROVIDERS
+from .policy import DIRECT_CHAT_PROVIDERS, direct_label_allowed
 
 
 RATE_LIMIT_RE = re.compile(
@@ -132,6 +132,8 @@ def _opencode_session_title(label: str) -> str:
         return "docich:improvement"
     if value.startswith("PROBE"):
         return "docich:probe"
+    if value.startswith("CORNER"):
+        return "docich:corner"
     if value.startswith(("RADIO", "NEWS", "JIJI", "CELEBRATION")):
         if "PREPASS" in value or "RESEARCH" in value:
             return "docich:radio_prepass"
@@ -192,7 +194,7 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
                  env: dict[str, str]) -> ProviderResult:
     """Explicit direct API specs never start OpenCode or invent a fallback.
 
-    Normal COMMENT/RADIO generation is allowed; RESEARCH/PREPASS remain
+    Normal COMMENT/RADIO/CORNER/IMPROVE generation is allowed; RESEARCH/PREPASS remain
     separate. CC_TRANSLATION is admitted only as an exact label (no prefix
     match) and only here: the caption adapter calls call_agent directly and
     never goes through dispatch(), so validate_label and the COMMENT/RADIO
@@ -200,8 +202,7 @@ def _direct_chat(spec: AgentSpec, request: DispatchRequest, timeout: float,
     any, are still the operator's explicit application-level fallback policy.
     """
     from . import direct_http as _direct_http
-    if (not (request.label.startswith(("COMMENT", "RADIO")) or request.label == "CC_TRANSLATION")
-            or any(word in request.label.upper() for word in ("RESEARCH", "PREPASS"))):
+    if not (direct_label_allowed(request.label) or request.label == "CC_TRANSLATION"):
         return ProviderResult(2, failure_kind="invalid_provider", detail="generation_only")
     if spec.raw != f"{spec.provider}:{spec.model}":
         return ProviderResult(2, failure_kind="invalid_provider", detail="invalid_provider")

@@ -21,6 +21,7 @@ from .policy import (
     SAFE_AGENT_RE,
     SUPPORTED_PROVIDERS,
     allow_vercel,
+    direct_label_allowed,
     label_lane,
     opencode_max_wait,
     parse_agents,
@@ -87,7 +88,7 @@ def _opencode_path(state_dir: Path, spec: AgentSpec, env: dict[str, str]) -> Pat
     explicit = env.get("OPENCODE_RUN_LOCK_DIR")
     if explicit:
         return Path(explicit)
-    scope = "local" if spec.provider == "local" else f"remote-opencode-{safe_key(spec.raw)}"
+    scope = f"remote-opencode-{safe_key(spec.raw)}"
     return state_dir / "opencode_locks" / scope
 
 
@@ -182,9 +183,8 @@ def _request_checks(request: DispatchRequest, env: dict[str, str]) -> None:
         # Validate the whole chain too; manually constructed typed requests may
         # otherwise evade parse_agents' no-CLI direct-chat fallback boundary.
         parse_agents(",".join(spec.raw for spec in request.agents), env)
-        if (not request.label.startswith(("COMMENT", "RADIO"))
-                or any(word in request.label.upper() for word in ("RESEARCH", "PREPASS"))):
-            raise LlmError("direct API は通常のCOMMENT/RADIO生成だけに限定されます")
+        if not direct_label_allowed(request.label):
+            raise LlmError("direct API は通常のCOMMENT/RADIO/CORNER/IMPROVE生成だけに限定されます")
     if request.validator is not None and not callable(request.validator):
         raise LlmError("validator は呼び出し可能である必要があります")
 

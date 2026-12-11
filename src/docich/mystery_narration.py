@@ -293,8 +293,9 @@ def generate_text(g, agents: str, facts_text: str, fallback: str) -> tuple[str, 
         )
     except Exception:
         return fallback, "fallback"
-    text = getattr(result, "text", None)
-    spoken = sanitize(text)
+    if not getattr(result, "ok", False):
+        return fallback, "fallback"
+    spoken = sanitize(result.output)
     if spoken is None:
         return fallback, "fallback"
     return spoken, "ai"

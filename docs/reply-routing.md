@@ -201,7 +201,9 @@ routing有効時のAPI-onlyも分類からの残り45秒をbounded callbackへ�
   `DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID=<32hex>`。
   safe agent alphabet上の`cf/...`を固定HTTP modelの`@cf/...`へ投影する。
 
-新specは通常のCOMMENT/RADIO生成で利用できる。RESEARCH/PREPASSは引き続き拒否し、検索・コード調査の権限境界へdirect生成specを流用しない。RADIO側もagent chainへ`*-api:`を明示した場合だけdirect APIを使い、既存の`opencode:`/`opencode-go:`設定を暗黙変換しない。
+新specは通常のCOMMENT/RADIO/CORNER/IMPROVE生成で利用できる(許可ラベルは`llm.policy.direct_label_allowed`が唯一の判定。dispatchとprovidersで同じ関数を使う)。RESEARCH/PREPASSは引き続き拒否し、検索・コード調査の権限境界へdirect生成specを流用しない。RADIO側もagent chainへ`*-api:`を明示した場合だけdirect APIを使い、既存の`opencode:`/`opencode-go:`設定を暗黙変換しない。
+
+CORNER/IMPROVEレーンはRADIOと同じtimeout(240秒)・キュー待機上限(300秒)・429バックオフ(18000秒)を既定とし、RESEARCHは従来の既定(300秒/待機なし/600秒)のまま。PAPER改善・NetHack改善・レトロ改善のラベルは`RADIO:`から`IMPROVE:`へ移した。キューは`improve`レーンで独立し、ライブのラジオ生成を守る`_radio_improve_gate`(Soren改善ジョブ稼働中は待つ)の対象外になる(retro-improveは従来から免除)。
 
 PAPER終了後改善も段階導入する。 `DOCICH_PAPER_IMPROVE_DIRECT_ENABLED=1` のときだけ `[paper_corner].improve_direct_agents` を使い、explicit direct providerのみを受理する。未設定/0では従来 `improve_agents` のまま。不正flag・空chain・CLI/local混在はprovider起動前に拒否する。外部オートメーションがeffective chainを明示し、親と子で設定解決を食い違わせない。改善出力の既存validator・PAPER限定・live禁止境界は変更しない。
 画像provider allowlistは拡張しない。明示chain内の次候補はbounded direct APIに限定し、
