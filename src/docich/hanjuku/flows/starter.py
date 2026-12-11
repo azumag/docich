@@ -10,7 +10,7 @@ No planned key press creates a garrison/arrival receipt.
 """
 from __future__ import annotations
 
-from ...hanjuku_egg_reference import GENERAL_HP, GENERAL_EGGS
+from ... import hanjuku_reference as reference
 # The party-screen readers live in the OS layer; re-exported for existing callers.
 from ..os_layer.starter_view import NAME_LEFT, NAME_RIGHT, UPPER_ROW_Y, kind, rows  # noqa: F401
 
@@ -18,6 +18,8 @@ MAX_PICKS = 3
 MAX_RETRIES = 3
 NAV_WAIT = 6
 NAV_PRESS_LIMIT = 9
+STARTER_SCAN_MAX_STEPS = 48
+STARTER_SEEK_MAX_STEPS = 48
 # The chapter-end save and the advance party were 2-3 observations apart in
 # both measured transitions; 600 observations (~15 min at 1.5 s) bounds a
 # marker that never gets its party screen.
@@ -39,6 +41,31 @@ def _chapter_boss_finished(mem, chapter):
     if mem.get('boss_defeated') == chapter:
         return True
     return chart.boss_castle(chapter) in (mem.get('captured') or ())
+
+
+def _sortie_key(name, scan_index):
+    """Owner strength order for advance-party candidates; smaller is stronger."""
+    return reference.general_sortie_key(name, index=scan_index)
+
+
+def _ordered_candidates(episode, upper):
+    ordered = []
+    for name in list(episode.get('scanned') or ()) + [w for _, _, w in upper]:
+        if name not in ordered:
+            ordered.append(name)
+    return ordered
+
+
+def _remember_scan(episode, page):
+    scanned = episode.setdefault('scanned', [])
+    for name in page:
+        if name not in scanned:
+            scanned.append(name)
+    return scanned
+
+
+def _scan_state(page, hand):
+    return {'page': list(page), 'hand': list(hand)}
 
 
 def _enter_next_chapter_after_save(mem):
@@ -106,6 +133,62 @@ def _navigation(mem, episode, move, label, hand, selected, *, screen=None):
     return actions
 
 
+def _seek_offscreen_target(mem, episode, target_name, ordered, upper, hand, selected):
+    """Bounded one-row scroll toward a scanned target outside the four-row page."""
+    from ..os_layer.commands import pad
+    page = [w for _, _, w in upper]
+    if target_name not in ordered:
+        episode['attempts'][target_name] = episode['attempts'].get(target_name, 0) + 1
+        episode.pop('seek', None)
+        _record(mem, 'starter_target_missing', general=target_name,
+                observed_metric={'selected': selected},
+                reason='走査済みの目標将軍が一覧順から消えたため次点候補へ進む')
+        return []
+    target_idx = ordered.index(target_name)
+    visible_indices = [ordered.index(w) for w in page if w in ordered]
+    if not visible_indices or min(visible_indices) < target_idx < max(visible_indices):
+        episode['attempts'][target_name] = episode['attempts'].get(target_name, 0) + 1
+        episode.pop('seek', None)
+        _record(mem, 'starter_target_missing', general=target_name,
+                observed_metric={'selected': selected, 'visible': page},
+                reason='目標将軍が現在の一覧ギャップ内にだけ見えるため無限シークを避けて次点候補へ進む')
+        return []
+    base_direction = 'up' if target_idx < min(visible_indices) else 'down'
+    prior = episode.get('seek') or {}
+    reversed_once = (isinstance(prior.get('signature'), list)
+                     and prior['signature'][0] == target_name and bool(prior.get('reversed')))
+    direction = ('down' if base_direction == 'up' else 'up') if reversed_once else base_direction
+    signature = [target_name, direction]
+    seek = prior
+    if seek.get('signature') != signature:
+        seek = {'signature': signature, 'steps': 0, 'same': 0, 'last': None,
+                'reversed': reversed_once}
+    current = _scan_state(page, hand)
+    seek['same'] = seek.get('same', 0) + 1 if seek.get('last') == current else 0
+    seek['last'] = current
+    seek['steps'] = seek.get('steps', 0) + 1
+    episode['seek'] = seek
+    if seek['same'] >= 2 or seek['steps'] > STARTER_SEEK_MAX_STEPS:
+        if not seek.get('reversed'):
+            reverse = 'up' if direction == 'down' else 'down'
+            episode['seek'] = {'signature': [target_name, reverse], 'steps': 0, 'same': 0,
+                               'last': current, 'reversed': True}
+            _record(mem, 'starter_seek_reverse', general=target_name,
+                    observed_metric={'selected': selected, 'direction': reverse},
+                    reason='目標将軍へのスクロールが進まないため一度だけ逆方向へ切り替える')
+            return [pad(reverse)]
+        episode['attempts'][target_name] = MAX_RETRIES
+        episode.pop('seek', None)
+        _record(mem, 'starter_seek_stalled', general=target_name,
+                observed_metric={'selected': selected, 'direction': direction},
+                reason='目標将軍への双方向スクロールが進まないため無限ループを避けて次点候補へ進む')
+        return []
+    _record(mem, 'starter_seek', general=target_name,
+            observed_metric={'selected': selected, 'direction': direction},
+            reason='走査済みの強い目標将軍が4行枠外にあるため表示位置までスクロールする')
+    return [pad(direction)]
+
+
 def step(screen, mem, frame):
     from ..os_layer.commands import menu_to, pad
     from ..os_layer.screen import find_hand
@@ -170,7 +253,40 @@ def step(screen, mem, frame):
         return []
     if len(selected) == MAX_PICKS:
         return []  # the game itself opens its final confirmation
-    choices = [r for r in upper if r[2] not in selected]
+    screen.hand = find_hand(frame, option_positions=[(NAME_LEFT, y) for y in UPPER_ROW_Y])
+    if screen.hand is None:
+        return []
+    page = [w for _, _, w in upper]
+    scanned = _remember_scan(episode, page)
+    if not episode.get('scan_done'):
+        if len(upper) + len(selected) < 4:
+            episode['scan_done'] = True
+            _record(mem, 'starter_scan_complete', observed_metric={'count': len(scanned)},
+                    reason='上側4行枠が埋まらずスクロール先がないため全候補の確認を完了する')
+        else:
+            if episode.get('first_page') is None:
+                episode['first_page'] = list(page)
+            current = _scan_state(page, screen.hand)
+            episode['scan_same'] = (episode.get('scan_same', 0) + 1
+                                    if episode.get('scan_last') == current else 0)
+            episode['scan_last'] = current
+            scan_steps = episode.get('scan_steps', 0)
+            bottom = scan_steps > 0 and episode['scan_same'] >= 2
+            wrapped = (scan_steps >= 2 and page == episode['first_page']
+                       and len(scanned) > len(episode['first_page']))
+            bounded = scan_steps >= STARTER_SCAN_MAX_STEPS
+            if bottom or wrapped or bounded:
+                episode['scan_done'] = True
+                _record(mem, 'starter_scan_complete',
+                        observed_metric={'count': len(scanned), 'steps': scan_steps,
+                                         'finish': ('bottom' if bottom else
+                                                    'wrap' if wrapped else 'bounded')},
+                        reason='先発隊一覧の下端・ラップアラウンド・有界ガードを確認し全候補の走査を完了する')
+            else:
+                episode['scan_steps'] = scan_steps + 1
+                _record(mem, 'starter_scan', observed_metric={'count': len(scanned)},
+                        reason='初期表示の4人だけでなく先発隊一覧全体を走査する')
+                return [pad('down')]
     pending = episode.get('pending')
     if pending:
         if pending in selected:
@@ -182,17 +298,19 @@ def step(screen, mem, frame):
                 return []
             episode.pop('pending', None)
             episode['waits'] = 0
-    choices = [r for r in choices if episode['attempts'].get(r[2], 0) < MAX_RETRIES]
+    ordered = _ordered_candidates(episode, upper)
+    choices = [name for name in ordered
+               if name not in selected and episode['attempts'].get(name, 0) < MAX_RETRIES]
     if not choices:
         _record(mem, 'starter_unread', observed_metric={'selected': selected},
                 reason='選択可能な実将軍を確認できないため0人・不足人数での出発を保留する')
         return []
-    # Prefer an egg-bearing, durable general among actually visible names.
-    # Do not pretend that a static egg capability proves a repaired live egg.
-    target = max(choices, key=lambda r: (GENERAL_EGGS.get(r[2], (False, 0))[0], GENERAL_HP[r[2]], -r[1]))
-    screen.hand = find_hand(frame, option_positions=[(NAME_LEFT, y) for y in UPPER_ROW_Y])
-    if screen.hand is None:
-        return []
+    target_name = min(choices, key=lambda name: _sortie_key(name, ordered.index(name)))
+    target = next((r for r in upper if r[2] == target_name), None)
+    if target is None:
+        return _seek_offscreen_target(mem, episode, target_name, ordered, upper,
+                                      screen.hand, selected)
+    episode.pop('seek', None)
     # Limit navigation to this upper pane: the same selected name below must
     # never be treated as an available row or toggled back out.
     from dataclasses import replace
