@@ -1,8 +1,11 @@
-"""OpenCode Go の無料枠 2 種が各チェーンとバックオフ既定に残ることを固定する。
+"""OpenCode Go の無料枠 2 種の扱いを固定する。
 
 `longcat-2.5-preview-free` と `space-bunny-free` は models.dev / `opencode models opencode-go`
-で cost.input=cost.output=0 の実在モデル。無料枠なので 429 時に 1 日 backoff を行い、
-チェーンには既存の無料枠の並び（先頭付近・有料より前）に置く。
+で cost.input=cost.output=0 の実在モデル。無料枠なので 429 時に 1 日 backoff を行う。
+docich のコーナー用 TOML チェーンでは無料枠の並び（先頭付近・有料より前）に置く。
+
+シェル系の共通チェーンには入れない（オーナー決定 2026-12-12）。WebUI の表示用既定
+(`defaults.json`) は `config.sh` の既定に合わせ、mimo-v2.6 の 2 種とあわせて含めない。
 """
 from pathlib import Path
 import sys
@@ -34,21 +37,18 @@ def _toml_agents(rel: str) -> list[str]:
         return tomllib.load(fp)
 
 
-def test_webui_chain_defaults_include_free_go_models():
+SHELL_EXCLUDED = FREE_GO + ("opencode:mimo-v2.6-flash-free", "opencode-go:mimo-v2.6-flash")
+
+
+def test_webui_chain_defaults_exclude_models_kept_out_of_shell_chain():
+    # WebUI の「実効値」は .env が無いとき defaults.json を表示するため、
+    # シェル系チェーンに入れないモデルを既定に置くと画面と実際がずれる。
     for chain in WEBUI_CHAINS:
         raws = _raws(chain)
-        for agent in FREE_GO:
-            assert agent in raws, f"{chain} に {agent} が無い"
-
-
-def test_free_go_models_sit_before_paid_opencode_go_models():
-    # 無料枠を優先させるため、有料 opencode-go より後ろに置かない。
-    paid = "opencode-go:deepseek-v4.1-flash"
-    for chain in ("AI_COMMON_AGENTS", "MODEL_IMPROVE_LIST"):
-        raws = _raws(chain)
-        assert paid in raws
-        last_free = max(raws.index(agent) for agent in FREE_GO)
-        assert last_free < raws.index(paid), chain
+        assert raws, chain
+        assert len(raws) == len(set(raws)), f"{chain} に重複がある"
+        for agent in SHELL_EXCLUDED:
+            assert agent not in raws, f"{chain} に {agent} がある"
 
 
 def test_free_go_models_have_daily_backoff_in_defaults():
