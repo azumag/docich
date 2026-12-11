@@ -2704,6 +2704,16 @@ def general_jump_step(screen, mem, frame):
             # screen_stalled). The SELECT cannot land on this screen, so
             # release it now and let the month flow own the frame.
             return _end_general_jump(screen, mem, 'month_menu')
+        if screen.kind in ('attack_started', 'defense_started', 'boss_attack_started',
+                           'field_encounter_started', 'battle', 'battle_menu',
+                           'egg_battle_menu', 'egg_choice_menu', 'monster_menu'):
+            # docich#6706: an invasion/battle message can interrupt the SELECT
+            # fade. It is not a jump frame at all, but the confirm stage used
+            # to answer [] until the 48-observation budget expired; the
+            # semantic-stall owner fired first and the invasion message never
+            # reached message_step. Release immediately so the measured entry
+            # owner can advance and bind the battle.
+            return _end_general_jump(screen, mem, 'interrupted:' + screen.kind)
         return []
     return _end_general_jump(screen, mem, 'unknown_phase:' + str(phase))
 
