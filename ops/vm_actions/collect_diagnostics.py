@@ -8853,6 +8853,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1905-hero-chapter-hubs",
             "hanjuku-chart-v1906-strong-retreat-permission",
             "hanjuku-chart-v1907-sortie-strength-order",
+            "hanjuku-chart-v1909-monster-soldier-damage",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

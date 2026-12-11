@@ -1440,6 +1440,30 @@ def _survival_card_list(screen, mem, cur, flow, names):
 MONSTER_MENU_PENDING_MAX = 8
 
 
+def _monster_enemy_soldiers(screen, mem, enemy):
+    """Latest readable enemy soldier count for a summon menu against a general.
+
+    Enemy monsters have no soldier line. For enemy generals, prefer the
+    enemy-only measurement on this frame and persist it on the battle; while a
+    later frame is unreadable, keep the last measured count rather than
+    treating the missing read as a change.
+    """
+    if enemy is None or enemy.name in reference.MONSTER_SKILLS:
+        return None
+    measured = None
+    field = getattr(screen, 'field_soldiers', None)
+    if isinstance(field, (tuple, list)) and len(field) >= 2 and type(field[1]) is int:
+        measured = field[1]
+    cur = mem.get('battle')
+    if type(measured) is int:
+        if isinstance(cur, dict):
+            cur['enemy_soldiers'] = measured
+        return measured
+    if isinstance(cur, dict) and type(cur.get('enemy_soldiers')) is int:
+        return cur['enemy_soldiers']
+    return None
+
+
 def _unchosen_turn_candidate(screen, mem):
     """Our summon's box, seen moving while we have not chosen this turn."""
     if mem.get('monster_own_choice'):
@@ -1452,7 +1476,8 @@ def _unchosen_turn_candidate(screen, mem):
     if not any(skill.startswith(word) for skill in skills for word in words):
         return              # not our monster's box (or its owner unread)
     mem['monster_unchosen'] = {'ally': ally.name, 'enemy': enemy.name if enemy else None,
-                               'enemy_hp': enemy.hp if enemy else None}
+                               'enemy_hp': enemy.hp if enemy else None,
+                               'enemy_soldiers': _monster_enemy_soldiers(screen, mem, enemy)}
 
 
 def count_unchosen_monster_turn(mem, *, sent_frame=None):
@@ -1470,14 +1495,23 @@ def count_unchosen_monster_turn(mem, *, sent_frame=None):
         return
     stall = mem.get('monster_stall')
     enemy, enemy_hp = seen.get('enemy'), seen.get('enemy_hp')
+    enemy_soldiers = seen.get('enemy_soldiers')
     if isinstance(stall, dict) and isinstance(stall.get('scope'), list) and stall['scope'][:1] == [seen['ally']]:
         enemy = enemy or stall['scope'][1]
         enemy_hp = enemy_hp if type(enemy_hp) is int else stall.get('enemy_hp')
+        if type(enemy_soldiers) is not int:
+            enemy_soldiers = stall.get('enemy_soldiers')
     if not enemy or type(enemy_hp) is not int:
         return
     scope = [seen['ally'], enemy]
-    if not isinstance(stall, dict) or stall.get('scope') != scope or stall.get('enemy_hp') != enemy_hp:
-        stall = mem['monster_stall'] = {'scope': scope, 'enemy_hp': enemy_hp, 'turns': {}}
+    soldiers_changed = (isinstance(stall, dict) and type(stall.get('enemy_soldiers')) is int
+                        and type(enemy_soldiers) is int and enemy_soldiers != stall['enemy_soldiers'])
+    if (not isinstance(stall, dict) or stall.get('scope') != scope
+            or stall.get('enemy_hp') != enemy_hp or soldiers_changed):
+        stall = mem['monster_stall'] = {'scope': scope, 'enemy_hp': enemy_hp,
+                                        'enemy_soldiers': enemy_soldiers, 'turns': {}}
+    elif type(enemy_soldiers) is int:
+        stall['enemy_soldiers'] = enemy_soldiers
     turns = stall.setdefault('turns', {})
     turns['skill1'] = turns.get('skill1', 0) + 1
     if seen['ally'] == 'あけまつ':
@@ -1485,7 +1519,8 @@ def count_unchosen_monster_turn(mem, *, sent_frame=None):
         # it again; a second exchange undoes the first.
         akematsu_command_selected(mem, SimpleNamespace(name=seen['ally']), SimpleNamespace(name=enemy),
                                   'skill1', cursor_confirmed=False)
-    observed = {'ally': seen['ally'], 'enemy': enemy, 'enemy_hp': enemy_hp, 'turns': dict(turns)}
+    observed = {'ally': seen['ally'], 'enemy': enemy, 'enemy_hp': enemy_hp,
+                'enemy_soldiers': enemy_soldiers, 'turns': dict(turns)}
     if sent_frame:
         observed['sent_frame_sha256'] = sent_frame
     _record(mem, 'monster_turn_unchosen', observed_metric=observed,
@@ -5019,7 +5054,7 @@ MONSTER_FINISH_HP_RATIO = 3
 
 
 def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attackless=False,
-                          return_risk=None):
+                          return_risk=None, enemy_soldiers=None):
     """Try the other skill once the chosen one has not moved the enemy's HP.
 
     Counts our own decided turns per skill while the enemy panel HP stays the
@@ -5039,10 +5074,16 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
         return action
     scope = [ally.name, enemy.name]
     stall = mem.get('monster_stall')
+    soldiers_changed = (isinstance(stall, dict) and type(stall.get('enemy_soldiers')) is int
+                        and type(enemy_soldiers) is int
+                        and enemy_soldiers != stall['enemy_soldiers'])
     created = (not isinstance(stall, dict) or stall.get('scope') != scope
-               or stall.get('enemy_hp') != enemy.hp)
+               or stall.get('enemy_hp') != enemy.hp or soldiers_changed)
     if created:
-        stall = mem['monster_stall'] = {'scope': scope, 'enemy_hp': enemy.hp, 'turns': {}}
+        stall = mem['monster_stall'] = {'scope': scope, 'enemy_hp': enemy.hp,
+                                        'enemy_soldiers': enemy_soldiers, 'turns': {}}
+    elif type(enemy_soldiers) is int:
+        stall['enemy_soldiers'] = enemy_soldiers
     ally_hp = ally.hp if type(ally.hp) is int else None
     # count_unchosen_monster_turn creates a stall dict without ally_hp_start;
     # backfill from the first readable ally HP so prior unmeasured damage never
@@ -5074,6 +5115,7 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
             if not turns.get(other):
                 _record(mem, 'monster_skill_stall', strategy_variant=f'monster_stall_{other}',
                         observed_metric={'ally': ally.name, 'enemy': enemy.name, 'enemy_hp': enemy.hp,
+                                         'enemy_soldiers': enemy_soldiers,
                                          'turns': dict(turns), 'from': action, 'to': other,
                                          'attackless': attackless},
                         reason=f'{needed}ターン使っても敵のHPが変わらないため、もう一方の技を試す')
@@ -5083,6 +5125,7 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
                 stall['returned'] = True
                 _record(mem, 'monster_skill_stall', strategy_variant='monster_stall_return',
                         observed_metric={'ally': ally.name, 'enemy': enemy.name, 'enemy_hp': enemy.hp,
+                                         'enemy_soldiers': enemy_soldiers,
                                          'turns': dict(turns), 'attackless': True},
                         reason='両技とも攻撃性能がなく敵のHPが動かないため、無効な攻撃を繰り返さず召喚獣を戻す')
             # Latch 'retreat' so a same-turn redraw cannot resurrect the skill.
@@ -5095,7 +5138,7 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
                         strategy_variant='monster_stall_finishing_keep',
                         observed_metric={'ally': ally.name, 'enemy': enemy.name,
                                          'ally_hp': ally.hp, 'enemy_hp': enemy.hp,
-                                         'turns': dict(turns)},
+                                         'enemy_soldiers': enemy_soldiers, 'turns': dict(turns)},
                         reason='敵HPが残りわずか／味方が優勢のため、召喚獣を戻さず押し切る')
         elif attackless:
             if not stall.get('not_behind_keep'):
@@ -5104,8 +5147,8 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
                         strategy_variant='monster_stall_not_behind_keep',
                         observed_metric={'ally': ally.name, 'enemy': enemy.name,
                                          'ally_hp': ally.hp, 'ally_hp_start': ally_hp_start,
-                                         'enemy_hp': enemy.hp, 'turns': dict(turns),
-                                         'attackless': True},
+                                         'enemy_hp': enemy.hp, 'enemy_soldiers': enemy_soldiers,
+                                         'turns': dict(turns), 'attackless': True},
                         reason='不利かつHP減少中ではないため、召喚獣を戻さず維持する')
         elif (not return_risk
                 and turns.get('skill1', 0) + turns.get('skill2', 0) >= MONSTER_STALL_RETURN_TURNS):
@@ -5114,7 +5157,7 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
                     stall['returned'] = 'bounded'
                     _record(mem, 'monster_skill_stall', strategy_variant='monster_stall_bounded_return',
                             observed_metric={'ally': ally.name, 'enemy': enemy.name, 'enemy_hp': enemy.hp,
-                                             'turns': dict(turns)},
+                                             'enemy_soldiers': enemy_soldiers, 'turns': dict(turns)},
                             reason=f'両技とも{MONSTER_STALL_RETURN_TURNS}ターン敵のHPを動かせないため、'
                                    'これ以上削られる前に召喚獣を戻す')
                 stall['last'], stall['tick'] = 'retreat', tick
@@ -5125,14 +5168,14 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
                         strategy_variant='monster_stall_not_behind_keep',
                         observed_metric={'ally': ally.name, 'enemy': enemy.name,
                                          'ally_hp': ally.hp, 'ally_hp_start': ally_hp_start,
-                                         'enemy_hp': enemy.hp, 'turns': dict(turns),
-                                         'attackless': False},
+                                         'enemy_hp': enemy.hp, 'enemy_soldiers': enemy_soldiers,
+                                         'turns': dict(turns), 'attackless': False},
                         reason='不利かつHP減少中ではないため、召喚獣を戻さず維持する')
         elif not stall.get('recorded'):
             stall['recorded'] = True
             _record(mem, 'monster_skill_stall', strategy_variant='monster_stall_both',
                     observed_metric={'ally': ally.name, 'enemy': enemy.name, 'enemy_hp': enemy.hp,
-                                     'turns': dict(turns)},
+                                     'enemy_soldiers': enemy_soldiers, 'turns': dict(turns)},
                     reason='両方の技で敵のHPが変わらないが、召喚獣を戻すと将軍が出るため選択を維持する')
     stall['last'], stall['tick'] = action, tick
     turns[action] = turns.get(action, 0) + 1
@@ -5215,7 +5258,8 @@ def monster_menu_step(screen: Screen, mem):
     if previous_menu != menu_key and previous_menu != list(menu_key):
         mem['monster_menu_key'] = menu_key
         for key in ('monster_menu_cursor', 'monster_menu_choice', 'monster_menu_choice_key',
-                    'monster_menu_choice_hp', 'monster_ally_max_hp'):
+                    'monster_menu_choice_hp', 'monster_menu_choice_enemy_soldiers',
+                    'monster_ally_max_hp'):
             mem.pop(key, None)
         if had_cursor_context:
             # A partial redraw (even only the return row) cannot release the
@@ -5384,6 +5428,7 @@ def monster_menu_step(screen: Screen, mem):
     # Re-decide when the panel HP changed: a cached choice repeated the same
     # skill every turn (g407: ふくらむ x71) and never let a heal-first monster
     # alternate ふくらむ→シャウト (owner 2026-09-29).
+    enemy_soldiers = _monster_enemy_soldiers(screen, mem, enemy)
     hp_state = (ally.hp if ally else None, enemy.hp if enemy else None)
     # GCGX: エクスカリバる is instant death (11/current HP against
     # monsters), マサムネる hits four times. g498 used the former at
@@ -5399,14 +5444,24 @@ def monster_menu_step(screen: Screen, mem):
     # so the other slot gets the turn while the reference table still gates it.
     no_damage = mem.setdefault('monster_no_damage', {})
     prev_choice = mem.get('monster_menu_choice')
+    prev_enemy_soldiers = mem.get('monster_menu_choice_enemy_soldiers')
+    soldier_pair = (type(prev_enemy_soldiers) is int, type(enemy_soldiers) is int)
+    soldiers_changed = all(soldier_pair) and enemy_soldiers != prev_enemy_soldiers
+    soldiers_decreased = all(soldier_pair) and enemy_soldiers < prev_enemy_soldiers
+    soldiers_unread_transition = soldier_pair[0] != soldier_pair[1]
     if (owner == 'ally' and prev_choice in ('skill1', 'skill2')
             and mem.get('monster_menu_choice_hp') == hp_state):
-        no_damage[prev_choice] = int(no_damage.get(prev_choice) or 0) + 1
-        _record(mem, 'monster_skill_no_damage',
-                observed_metric={'skill': prev_choice, 'enemy': enemy.name if enemy else None,
-                                 'enemy_hp': enemy.hp if enemy else None,
-                                 'count': no_damage[prev_choice]},
-                reason='同じ技で敵HPが動かないため、この技の実効なしを数える')
+        if soldiers_decreased:
+            # Soldiers lost while the general's HP panel is flat are damage too.
+            no_damage.pop(prev_choice, None)
+        elif not soldiers_unread_transition:
+            no_damage[prev_choice] = int(no_damage.get(prev_choice) or 0) + 1
+            _record(mem, 'monster_skill_no_damage',
+                    observed_metric={'skill': prev_choice, 'enemy': enemy.name if enemy else None,
+                                     'enemy_hp': enemy.hp if enemy else None,
+                                     'enemy_soldiers': enemy_soldiers,
+                                     'count': no_damage[prev_choice]},
+                    reason='同じ技で敵HPも敵兵士も動かないため、この技の実効なしを数える')
     elif isinstance(prev_choice, str):
         no_damage.pop(prev_choice, None)
     if len(skill_lines) >= 2:
@@ -5458,6 +5513,7 @@ def monster_menu_step(screen: Screen, mem):
                      else '20261208-balloon-inflate-cap-v1' if balloon_cycle
                      else '20261016-balloon-akematsu-v2')
     if (not mem.get('monster_menu_choice') or mem.get('monster_menu_choice_hp') != hp_state
+            or soldiers_changed
             or (special_cycle and mem.get('monster_menu_choice_policy_epoch') != special_epoch)
             or (balloon_cycle and mem.get('monster_menu_choice') != balloon['action'])
             or (akematsu_cycle and mem.get('monster_menu_choice') != akematsu['action'])
@@ -5576,7 +5632,8 @@ def monster_menu_step(screen: Screen, mem):
                 and not damage_first
                 and not damage_second and not chikyu and not lampkin):
             action = _monster_stall_switch(mem, owner, ally, enemy, action, len(skill_lines),
-                                           attackless=attackless, return_risk=return_risk)
+                                           attackless=attackless, return_risk=return_risk,
+                                           enemy_soldiers=enemy_soldiers)
         # Keep the existing telemetry shape. The general's exposure risk is
         # still reported, but useful summons no longer request a return that
         # needs to be blocked by that separate guard.
@@ -5584,6 +5641,7 @@ def monster_menu_step(screen: Screen, mem):
         mem['monster_menu_choice'] = action
         mem['monster_menu_choice_key'] = key
         mem['monster_menu_choice_hp'] = hp_state
+        mem['monster_menu_choice_enemy_soldiers'] = enemy_soldiers
         mem['monster_menu_choice_policy_epoch'] = special_epoch if special_cycle else None
         battle = mem.get('battle')
         if isinstance(battle, dict):
