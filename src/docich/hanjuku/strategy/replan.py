@@ -29,7 +29,7 @@ from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
                                _reserved_target_counts, RETAKE_WAVE_CONCURRENT_LIMIT,
                                _site_king_down, _source, site_companion_reserve,
                                _defense_move_pick, _defense_priority_castles, _defense_score,
-                               _garrison_plan, _post_conquest_wait,
+                               GARRISON_FRONT_TARGET, _garrison_plan, _post_conquest_wait,
                                _source_list_open, _source_location_recheck, _source_location_recheck_due,
                                _unplaced_castle_generals, _staffed_sortie_sources)
 
@@ -1000,9 +1000,74 @@ def _defense_rebalance(mem, owned, busy, heading):
 
 
 GARRISON_ROTATION_LIMIT = 3
+# A rear castle holding more than this is stockpiling: recruits join the
+# hero's castle every month, and once the front reached its own targets
+# nothing moved them again.
+GARRISON_SURPLUS_KEEP = GARRISON_FRONT_TARGET
+GARRISON_SURPLUS_LIMIT = 3     # surplus moves per plan, on top of the deficit moves
 
 
-def _garrison_rotation(mem, owned, busy, heading, taken=()):
+def _surplus_pushes(mem, owned, plan, free, donated, claimed):
+    """Forward moves for rear castles holding more than they need.
+
+    Runs after the deficits are filled and ignores the front's target size:
+    every castle farther from the enemy than the front ring sends its spares
+    beyond ``GARRISON_SURPLUS_KEEP`` to the front ring, the biggest stockpile
+    first. A constrained chapter walks the first hop of the measured route.
+    One move per destination, and a destination with an unread transfer still
+    waits for its list.
+    """
+    chapter = mem.get('chapter') or 0
+    # Corridor and gateway chapters have their own whole-army gathering.
+    if chart.corridor(chapter) or chart.gateway(chapter):
+        return []
+    front_distance = min(distance for distance, _want, _floor in plan.values())
+    front = [c for c in plan if plan[c][0] == front_distance]
+
+    def remaining(castle):
+        sent = donated.get(castle) or set()
+        return [g for g in dict.fromkeys(free[castle]) if g not in sent]
+
+    out = []
+    for source in sorted((c for c in plan if c not in front),
+                         key=lambda c: (-len(remaining(c)), -plan[c][0], c)):
+        for target in sorted(front, key=lambda c: (len(set(free[c])),
+                                                   _distance(chapter, source, c), c)):
+            if len(out) >= GARRISON_SURPLUS_LIMIT:
+                return out
+            available = remaining(source)
+            if len(available) <= GARRISON_SURPLUS_KEEP:
+                break
+            hop = target
+            if not (routes.allowed(mem, source, target)
+                    and routes.transfer_allowed(mem, source, target)):
+                route = (routes.path(mem, source, target, owned)
+                         if routes.legs_constrained(chapter) else None)
+                if not route or len(route) < 3:
+                    continue
+                hop = route[1]
+                if not routes.transfer_allowed(mem, source, hop):
+                    continue
+            # Strictly reduce distance to the nearest enemy so relay hops
+            # never bounce generals sideways or back into a ping-pong loop.
+            if hop not in plan or plan[hop][0] >= plan[source][0]:
+                continue
+            if hop in claimed or routes.unread_dispatches(mem, hop):
+                continue
+            spares = [g for g in _spares(available) if g != NAME]
+            if not spares:
+                break
+            general = _defense_move_pick(mem, source, hop, spares) or spares[0]
+            out.append({'general': general, 'target': hop, 'cards': [],
+                        'source': source, 'after': None, 'purpose': 'move',
+                        'garrison_rotate': True,
+                        'note': f'暫定: {source}の余剰の{_general_label(general)}を前線の{target}へ向けて移動'})
+            donated.setdefault(source, set()).add(general)
+            claimed.add(hop)
+    return out
+
+
+def _garrison_rotation(mem, owned, busy, heading, taken=(), surplus_push=True):
     """Owner 2026-11-04: rotate idle generals toward the enemy-facing castles.
 
     ``_garrison_plan`` sets the roster each owned castle should hold from its
@@ -1013,6 +1078,10 @@ def _garrison_rotation(mem, owned, busy, heading, taken=()):
     target with an unread transfer waits for its own list (the arrival
     receipt, #3037), and a castle already claimed by another candidate or an
     outgoing march is not targeted twice in one plan.
+
+    ``surplus_push`` then sends what is still stockpiled in the rear forward
+    (``_surplus_pushes``); it is off while the boss is open, where spares are
+    the next boss waves.
     """
     chapter = mem.get('chapter') or 0
     plan = _garrison_plan(mem)
@@ -1092,6 +1161,8 @@ def _garrison_rotation(mem, owned, busy, heading, taken=()):
                     'note': f'暫定: 敵城に近い{target}を厚くするため{_general_label(general)}を{source}から移動'})
         donated.setdefault(source, set()).add(general)
         claimed.add(target)
+    if surplus_push:
+        out.extend(_surplus_pushes(mem, owned, plan, free, donated, claimed))
     return out
 
 
@@ -1902,7 +1973,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         for target in targets:
             options = []
             for donor in sorted(owned):
-                free = [g for g in garrison.get(donor) or () if g not in busy
+                # A crowded castle's list scrolls, so it may only hold a
+                # full-page lower bound: those names still stand there.
+                free = [g for g in _known_residents(mem, garrison, donor) or () if g not in busy
                         and g not in (_world(mem).get('general_location_unknown') or ())]
                 # A staging move out of a castle with fewer than two generals
                 # is only ever an arrival check. Wait until the transfer into
@@ -2168,7 +2241,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     rotation = _garrison_rotation(
         mem, owned, busy | planned_busy | wave_committed | site_companion_reserve(mem)
         | (committed - {MOVE_ANY_GENERAL}), heading,
-        taken={o['target'] for o in (*sorties['retake'], *sorties['attack'], *moves)})
+        taken={o['target'] for o in (*sorties['retake'], *sorties['attack'], *moves)},
+        surplus_push=not boss_open)
     # An owned castle recorded empty loses itself to the next enemy stack, and
     # the attack generator books every spare before the rotation can run (g1163
     # chapter 8 2026-11-09: しらかわ sat at 0 defenders while attacks kept the
