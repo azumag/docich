@@ -83,15 +83,13 @@ def _load_config(g: GlobalConfig) -> DailyImproveConfig:
             raise NethackDailyImproveError(
                 "daily_improvement_direct_agents is required when direct improvement is enabled"
             )
-        from .llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
+        from .llm.policy import direct_chain
         try:
-            specs = parse_agents(agents.strip())
+            direct_chain(agents.strip(), os.environ, max_agents=8)
         except Exception as exc:
-            raise NethackDailyImproveError("daily improvement direct agents are invalid") from exc
-        if any(spec.provider not in DIRECT_CHAT_PROVIDERS for spec in specs):
             raise NethackDailyImproveError(
-                "daily improvement direct agents must use explicit *-api providers"
-            )
+                "daily improvement direct agents must be allowlisted *-api models"
+            ) from exc
         agents = agents.strip()
     else:
         agents = section.get("daily_improvement_agents", section.get("improve_agents", ""))

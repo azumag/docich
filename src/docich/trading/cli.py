@@ -147,15 +147,13 @@ def _paper_corner_improve_agents(
             raise TradingCliError(
                 "paper_corner.improve_direct_agents is required when direct improvement is enabled"
             )
-        from ..llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
+        from ..llm.policy import direct_chain
         try:
-            specs = parse_agents(agents, dict(effective_env))
+            direct_chain(agents, effective_env, max_agents=8)
         except Exception as exc:
-            raise TradingCliError("paper_corner.improve_direct_agents is invalid") from exc
-        if any(spec.provider not in DIRECT_CHAT_PROVIDERS for spec in specs):
             raise TradingCliError(
-                "paper_corner.improve_direct_agents must use explicit *-api providers"
-            )
+                "paper_corner.improve_direct_agents must be allowlisted *-api models"
+            ) from exc
     return agents
 
 
