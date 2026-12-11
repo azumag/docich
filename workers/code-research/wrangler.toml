@@ -1,0 +1,26 @@
+name = "docich-code-research"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+# CODE_RESEARCH_TOKEN と LLM_API_KEY は `wrangler secret put` で登録する。ここには書かない。
+[vars]
+ALLOWED_REPOS = "azumag/docich,azumag/soviet_now,azumag/twica"
+LLM_BASE_URL = ""
+LLM_MODEL = ""
+
+[[containers]]
+class_name = "CodeResearchContainer"
+scheduling_policy = "durable_object"
+max_instances = 3
+
+[containers.images.workspace]
+dockerfile = "./Dockerfile"
+
+[[durable_objects.bindings]]
+name = "CODE_RESEARCH"
+class_name = "CodeResearchContainer"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CodeResearchContainer"]
