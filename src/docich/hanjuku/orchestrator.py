@@ -2103,8 +2103,22 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # v1380: the merchant's own confirmation is equally owned by flows/shop.py,
     # which alone records buy/last_buy/card_stock; the generic A spent the
     # money without any of them.
-    if (_is_quantity_confirm(kind, screen.text)
-            and not (isinstance(month_sub, dict) and month_sub.get('kind') == 'egg')
+    egg_sub_live = isinstance(month_sub, dict) and month_sub.get('kind') == 'egg'
+    generic_answer = None
+    if not egg_sub_live and readers.egg_recovery_foreground(screen):
+        # g1639 2-3 (2026-12-12): a dispatch yield dropped the egg sub on
+        # its own list, a later A opened the full-recovery quote (50G with
+        # 42G in hand), the generic accept below confirmed it, the game
+        # answered 「おかねがたりませんぞ」 and the list/quote/refusal loop ran
+        # for 10+ minutes. Only _egg_recovery_step checks the fee against
+        # the gold, so with no egg sub the list and its quotes close with B.
+        decision_log._record(mem, 'egg_recovery_unowned_close', screen=kind,
+                             observed_metric={'text': (screen.text or '')[:60],
+                                              'selected': screen.selected},
+                             reason='卵回復の追跡がない卵回復一覧・見積もりは費用と所持金を照合できないため、決定せずBで閉じる')
+        generic_answer = [pad('b')]
+    elif (_is_quantity_confirm(kind, screen.text)
+            and not egg_sub_live
             and not _shop_owns_quantity_confirm(mem, kind, screen)):
         # The purchase confirmation (「1こで50Gになりまんな! よろしでっか?」)
         # overlays the quantity menu; the quantity step waits on its own
@@ -2113,7 +2127,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         decision_log._record(mem, 'quantity_confirm_accept', screen=kind,
                              observed_metric={'text': (screen.text or '')[:60]},
                              reason='数量の購入確認（よろしでっか?/うむッ!）は手が うむッ! にあるためAで確定する')
-        actions = [pad('a')]
+        generic_answer = [pad('a')]
+    if generic_answer is not None:
+        actions = generic_answer
         updated.update(screen_kind=kind, no_input_streak=0, no_input_frames=[])
         for key in ('_adjusted', '_interim', '_card_scroll_input'):
             mem.pop(key, None)

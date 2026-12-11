@@ -76,6 +76,21 @@ def _options(screen: Screen) -> list[tuple[int, int, str]]:
             for line in screen.lines for x, word in _general_name_spans(line)]
 
 
+def egg_recovery_foreground(screen: Screen) -> bool:
+    """The priest's egg list (ぜんかいふく at x=32,y=47) under a live hand.
+
+    The full-recovery quote and the individual flat-fee confirmation are drawn
+    over the same list, so both count too. A frame with no hand (the ritual
+    or a typed message) is not interactive and does not match.
+    """
+    if screen.hand is None:
+        return False
+    if sum(1 for row in _options(screen) if row == (32, 47, 'ぜんかいふく')) == 1:
+        return True
+    body = (screen.text or '').replace(' ', '')
+    return 'うむッ' in body and 'いかんッ' in body and 'おはらいしをよぶのですな' in body
+
+
 def _current(screen: Screen):
     if not screen.hand:
         return None
