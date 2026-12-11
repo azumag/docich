@@ -152,21 +152,57 @@ def _has_kanji(surface: str) -> bool:
 
 _tokenizer = None
 _tokenizer_failed = False
+_tokenizer_error = ""  # why initialisation failed, e.g. "ModuleNotFoundError: ..."
 
 
 def _get_tokenizer():
     """Lazily build the Sudachi C-mode tokenizer; None when unavailable."""
-    global _tokenizer, _tokenizer_failed
+    global _tokenizer, _tokenizer_failed, _tokenizer_error
     if _tokenizer is not None or _tokenizer_failed:
         return _tokenizer
     try:
         from sudachipy import Dictionary, SplitMode  # noqa: F401
         dictionary = Dictionary()
         _tokenizer = dictionary.create()
-    except Exception:
+    except Exception as exc:
         _tokenizer_failed = True
         _tokenizer = None
+        _tokenizer_error = f"{type(exc).__name__}: {exc}"[:200]
     return _tokenizer
+
+
+def _installed_version() -> str:
+    try:
+        from importlib.metadata import version
+
+        return (
+            f"sudachipy={version('sudachipy')} "
+            f"dict={version('sudachidict-core')}"
+        )
+    except Exception:
+        return ""
+
+
+def status(*, load: bool = True) -> dict:
+    """Whether the Sudachi patcher can run in this process.
+
+    ``{"state": "ok"|"missing"|"init_failed"|"not_loaded", "reason", "version"}``.
+    With ``load=True`` the dictionary is loaded first (the only I/O besides
+    reading package metadata).
+    """
+
+    if load:
+        _get_tokenizer()
+    if _tokenizer is not None:
+        return {"state": "ok", "reason": "", "version": _installed_version()}
+    if _tokenizer_failed:
+        missing = _tokenizer_error.startswith(("ModuleNotFoundError:", "ImportError:"))
+        return {
+            "state": "missing" if missing else "init_failed",
+            "reason": _tokenizer_error,
+            "version": "",
+        }
+    return {"state": "not_loaded", "reason": "", "version": ""}
 
 
 def _tokens(text: str):

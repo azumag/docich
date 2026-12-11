@@ -3,9 +3,11 @@ import io
 import json
 import sys
 import tempfile
+import types
 import unittest
 import urllib.parse
 import wave
+from contextlib import redirect_stderr
 from pathlib import Path
 from unittest import mock
 
@@ -386,6 +388,143 @@ class TestSpeechSudachiHook(unittest.TestCase):
         env["VOICEVOX_SUDACHI_FIX"] = "0"
         self.assertFalse(speech.SpeechConfig.from_env(env=env).sudachi_fix)
 
+
+
+class TestSudachiStatus(unittest.TestCase):
+    def setUp(self):
+        for name, value in (
+            ("_tokenizer", None), ("_tokenizer_failed", False), ("_tokenizer_error", ""),
+        ):
+            patcher = mock.patch.object(speech_sudachi, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_not_loaded(self):
+        self.assertEqual(speech_sudachi.status(load=False)["state"], "not_loaded")
+
+    def test_ok(self):
+        speech_sudachi._tokenizer = object()
+        self.assertEqual(speech_sudachi.status()["state"], "ok")
+
+    def test_missing_package(self):
+        with mock.patch.dict(sys.modules, {"sudachipy": None}):
+            result = speech_sudachi.status()
+        self.assertEqual(result["state"], "missing")
+        self.assertIn("Error", result["reason"])
+
+    def test_init_failure(self):
+        fake = types.ModuleType("sudachipy")
+
+        def broken():
+            raise RuntimeError("dictionary is corrupt")
+
+        fake.Dictionary = broken
+        fake.SplitMode = object()
+        with mock.patch.dict(sys.modules, {"sudachipy": fake}):
+            result = speech_sudachi.status()
+        self.assertEqual(result["state"], "init_failed")
+        self.assertEqual(result["reason"], "RuntimeError: dictionary is corrupt")
+
+
+class TestSudachiLogs(unittest.TestCase):
+    OK = {"state": "ok", "reason": "", "version": "sudachipy=1 dict=2"}
+    MISSING = {"state": "missing", "reason": "ModuleNotFoundError: x", "version": ""}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.cfg = speech.SpeechConfig(
+            urls=("http://voicevox.invalid",),
+            state_file=self.root / "voicevox_endpoints.json",
+        )
+        self.chain = self.root / speech.CHAIN_LOG_NAME
+        self.patches = self.root / speech.SUDACHI_LOG_NAME
+        noted = mock.patch.object(speech, "_sudachi_status_noted", False)
+        noted.start()
+        self.addCleanup(noted.stop)
+
+    def _note(self, status, now, cfg=None):
+        speech._sudachi_status_noted = False  # every utterance is a new process
+        with mock.patch.object(speech_sudachi, "status", return_value=status), \
+             mock.patch.object(speech, "_now", return_value=now):
+            speech._note_sudachi_status(cfg or self.cfg)
+
+    def _chain_lines(self):
+        if not self.chain.exists():
+            return []
+        return [
+            line.split("] ", 1)[1]
+            for line in self.chain.read_text(encoding="utf-8").splitlines()
+        ]
+
+    def test_logs_once_until_the_state_changes(self):
+        self._note(self.OK, 1000.0)
+        self._note(self.OK, 1000.0 + 7 * 3600)
+        self.assertEqual(self._chain_lines(), ["SUDACHI ok sudachipy=1 dict=2"])
+        self._note(self.MISSING, 40000.0)
+        self.assertEqual(self._chain_lines()[-1], "SUDACHI missing ModuleNotFoundError: x")
+        self.assertEqual(len(self._chain_lines()), 2)
+
+    def test_broken_state_is_repeated_after_six_hours(self):
+        self._note(self.MISSING, 1000.0)
+        self._note(self.MISSING, 1000.0 + speech.SUDACHI_STATUS_RELOG_SEC - 1)
+        self.assertEqual(len(self._chain_lines()), 1)
+        self._note(self.MISSING, 1000.0 + speech.SUDACHI_STATUS_RELOG_SEC + 1)
+        self.assertEqual(
+            self._chain_lines()[-1], "SUDACHI still missing ModuleNotFoundError: x"
+        )
+
+    def test_corrupt_state_file_is_ignored(self):
+        (self.root / speech.SUDACHI_STATE_NAME).write_text("[not json", encoding="utf-8")
+        self._note(self.OK, 1000.0)
+        self.assertEqual(len(self._chain_lines()), 1)
+
+    def test_status_error_does_not_raise(self):
+        with mock.patch.object(speech_sudachi, "status", side_effect=RuntimeError("x")), \
+             redirect_stderr(io.StringIO()):
+            self.assertEqual(speech._note_sudachi_status(self.cfg), {})
+
+    def _synth(self, cfg, responses):
+        def fake_post(url, data, timeout):
+            if "/audio_query" in url:
+                item = responses.pop(0)
+                if isinstance(item, Exception):
+                    raise item
+                return json.dumps(item).encode()
+            return _wav_bytes()
+
+        with mock.patch.object(speech, "_http_post_bytes", side_effect=fake_post), \
+             mock.patch.object(speech, "_http_get_bytes", return_value=b"[]"), \
+             mock.patch.object(speech_sudachi, "status", return_value=self.OK), \
+             mock.patch.object(
+                 speech_sudachi, "patch_misread_kanji",
+                 return_value="らんこうげが激しい。"):
+            speech.synthesize("乱高下が激しい。", self.root / "out.wav", cfg)
+
+    QUERY = {"kana": "ランダカクダリ", "accent_phrases": []}
+
+    def test_applied_patch_goes_to_its_own_log(self):
+        self._synth(self.cfg, [dict(self.QUERY), dict(self.QUERY)])
+        log = self.patches.read_text(encoding="utf-8")
+        self.assertIn("SUDACHI-PATCH requeried 乱高下→らんこうげ | 乱高下が激しい。", log)
+        self.assertNotIn("SUDACHI-PATCH", self.chain.read_text(encoding="utf-8"))
+
+    def test_failed_requery_is_logged(self):
+        self._synth(self.cfg, [dict(self.QUERY), speech.SpeechError("boom")])
+        self.assertIn("SUDACHI-PATCH requery_failed", self.patches.read_text(encoding="utf-8"))
+
+    def test_switch_off_writes_nothing(self):
+        self.assertFalse(
+            speech.SpeechConfig.from_env(env={"VOICEVOX_SUDACHI_LOG": "0"}).sudachi_log
+        )
+        cfg = speech.SpeechConfig(
+            urls=self.cfg.urls, state_file=self.cfg.state_file, sudachi_log=False
+        )
+        self._synth(cfg, [dict(self.QUERY), dict(self.QUERY)])
+        self.assertFalse(self.patches.exists())
+        self.assertFalse((self.root / speech.SUDACHI_STATE_NAME).exists())
+        self.assertNotIn("SUDACHI", "".join(self._chain_lines()))
 
 if __name__ == "__main__":
     unittest.main()
