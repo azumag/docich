@@ -1051,7 +1051,7 @@ def _field_soldier_scan(frame: Frame, *, enemy_only=False):
         colors = {rgb[y * stride + x * 3:y * stride + x * 3 + 3] for x, y in cells}
         teams = [side for side, palette in enumerate(palettes)
                  if len(colors & palette) >= 2]
-        if enemy_only and 1 not in teams:
+        if enemy_only and not colors & palettes[1]:
             continue  # an independent unknown/ally sprite must not poison the enemy count
         width, height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
         if len(cells) < SOLDIER_AREA[0]:
