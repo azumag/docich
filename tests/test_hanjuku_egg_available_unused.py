@@ -41,6 +41,12 @@ def test_the_white_row_latch_counts_as_available():
                                                'egg_white_seen': True}) is True
 
 
+def test_a_current_zero_count_overrides_the_white_row_latch():
+    assert battle_flow._egg_available_unused(
+        {'egg_uses': {'ビシソワーズ': 0}},
+        {'ally': 'ビシソワーズ', 'egg_white_seen': True}) is False
+
+
 def test_the_white_row_latch_survives_a_reset_egg_battle_flag():
     # egg_battle はパネル再読で False に戻るため、温存の判定には使わない。
     # 選択前（egg_selected=0）なら白行の実測だけで「使える卵を残した」。

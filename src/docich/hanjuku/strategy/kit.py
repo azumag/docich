@@ -33,12 +33,12 @@ CARD_IDS = reference.ALL_CARD_IDS
 ENEMY_EGG_CARD_ID_SUM = reference.ENEMY_EGG_CARD_ID_SUM
 
 
-def _cap_card_ids(cards):
-    """Keep cards in plan order while their ID total stays under the enemy egg threshold."""
+def _cap_card_ids(cards, *, enforce_limit=True):
+    """Keep known cards in plan order, optionally under the enemy egg threshold."""
     kept, total = [], 0
     for card in cards:
         card_id = CARD_IDS.get(card)
-        if card_id is None or total + card_id >= ENEMY_EGG_CARD_ID_SUM:
+        if card_id is None or (enforce_limit and total + card_id >= ENEMY_EGG_CARD_ID_SUM):
             continue
         kept.append(card)
         total += card_id
@@ -61,6 +61,7 @@ def _strict_boss_cards(order, mem) -> bool:
 
 def _deploy_cards(order, mem):
     from .execution import bound_fields
+    boss = _is_boss_order(order, mem)
     bound = bound_fields(order, mem)
     if order.get('_execution_bound') is True and bound is None:
         return []
@@ -82,7 +83,7 @@ def _deploy_cards(order, mem):
         for card in (mem.get('card_drop') or {}).get(order['step']) or ():
             if card in cards:
                 cards.remove(card)
-        return _with_strong_card(cards, strong, mem, order['step'])
+        return _with_strong_card(cards, strong, mem, order['step'], enforce_id_limit=not boss)
     cards = _carry_allowed_cards(
         list(rare_kit if rare_kit is not None else
              _plan_region(mem).get('card_override', {}).get(order['step'],
@@ -116,8 +117,8 @@ def _deploy_cards(order, mem):
         zero_cards = {c for c in (zero.get('cards') or ())
                       if int(live_stock.get(c) or 0) <= 0}
         cards = [card for card in cards if card not in zero_cards]
-    capped = _cap_card_ids(cards)
-    if capped != cards and (mem.get('cards_capped') or {}).get(order['step']) != capped:
+    capped = _cap_card_ids(cards, enforce_limit=not boss)
+    if not boss and capped != cards and (mem.get('cards_capped') or {}).get(order['step']) != capped:
         mem.setdefault('cards_capped', {})[order['step']] = capped
         _record(mem, 'cards_capped', chart_step=order['step'],
                 observed_metric={'planned': cards, 'carried': capped,
@@ -126,7 +127,7 @@ def _deploy_cards(order, mem):
     # 出撃時の卵落札 (#1553): 対戦相手が実測記録で判明している出撃は、卵落札を
     # 1枠に加える。追加後もID合計48未満を守る (``_with_extra_card``)。
     dropper = (mem.get('dropper_card_kit') or {}).get(order['step'])
-    carried = _with_extra_card(capped, dropper, mem, order['step'])
+    carried = _with_extra_card(capped, dropper, mem, order['step'], enforce_id_limit=not boss)
     if not carried:
         # owner 2026-11-24 / docich#5914 (owner 2026-12-01): 計画の札が確定
         # しない出撃でも取り消さず、在庫の安全な札（egg_drop 0）を携行枠まで
@@ -134,8 +135,8 @@ def _deploy_cards(order, mem):
         # 枠・ID合計の安全弁は _with_extra_card をそのまま通す。
         room = CARRY_SLOTS - (1 if strong else 0)
         for card in _auto_carry_safe_cards(mem, order, limit=max(room, 0)):
-            carried = _with_extra_card(carried, card, mem, order['step'])
-    return _with_strong_card(carried, strong, mem, order['step'])
+            carried = _with_extra_card(carried, card, mem, order['step'], enforce_id_limit=not boss)
+    return _with_strong_card(carried, strong, mem, order['step'], enforce_id_limit=not boss)
 
 
 def _auto_carry_safe_cards(mem, order, limit=None):
@@ -191,7 +192,7 @@ def _extra_card_name(extra):
     return extra if isinstance(extra, str) else (extra or {}).get('card')
 
 
-def _with_extra_card(cards, extra, mem, step):
+def _with_extra_card(cards, extra, mem, step, *, enforce_id_limit=True):
     """A carried add-on card only when a slot, a budget and the kit allow it.
 
     予定札(チャート/調整/レア札)は外さない。追加後も携行ID合計が48未満の時
@@ -204,7 +205,8 @@ def _with_extra_card(cards, extra, mem, step):
         return cards
     if card in ((mem.get('kit_spent') or {}).get(step) or ()) or card in ((mem.get('card_drop') or {}).get(step) or ()):
         return cards
-    if sum(CARD_IDS[c] for c in cards) + CARD_IDS.get(card, ENEMY_EGG_CARD_ID_SUM) >= ENEMY_EGG_CARD_ID_SUM:
+    if (enforce_id_limit
+            and sum(CARD_IDS[c] for c in cards) + CARD_IDS.get(card, ENEMY_EGG_CARD_ID_SUM) >= ENEMY_EGG_CARD_ID_SUM):
         return cards
     return [*cards, card]
 
@@ -228,7 +230,7 @@ def _sortie_defender(mem, order):
     return enemy
 
 
-def _with_strong_card(cards, strong, mem, step):
+def _with_strong_card(cards, strong, mem, step, *, enforce_id_limit=True):
     """A carried strong card only when a slot, a budget and the kit allow it.
 
     予定札(チャート/調整/レア札)は外さない。gcgx: 携行札のID合計が48以上だと敵が
@@ -236,7 +238,7 @@ def _with_strong_card(cards, strong, mem, step):
     携行済みなら足さない(在庫を無駄にしない)。この出撃で消費・破棄した札は
     再び足さない: 一覧に無い札を開くと空の一覧で止まる(g438 04:18)。
     """
-    return _with_extra_card(cards, strong, mem, step)
+    return _with_extra_card(cards, strong, mem, step, enforce_id_limit=enforce_id_limit)
 
 
 RARE_SCAN_LIMIT = 32          # the entire 32-card catalogue, once per observed month

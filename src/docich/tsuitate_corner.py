@@ -574,7 +574,7 @@ class TsuitateCornerManager:
             return None
         return detail if isinstance(detail, dict) else None
 
-    def _chunk_line(self, moves, start, end):
+    def _chunk_line(self, moves, start, end, *, bot_color=None):
         """One commentary line for a stretch of the kifu (model, else fixed)."""
         try:
             if self.chunk_text is not None:
@@ -583,11 +583,11 @@ class TsuitateCornerManager:
             from .tsuitate_narration import chunk_commentary, review_agents
 
             agents = self.review_agents or review_agents(self.g)
-            return chunk_commentary(self.g, agents, moves, start, end)
+            return chunk_commentary(self.g, agents, moves, start, end, bot_color=bot_color)
         except Exception:
             from .tsuitate_show import fallback_chunk_text
 
-            return fallback_chunk_text(moves, start, end), "fallback"
+            return fallback_chunk_text(moves, start, end, bot_color=bot_color), "fallback"
 
     def _foul_cards(self, moves, review, *, bot_color):
         """Verified foul cards positioned on the board before that turn."""
@@ -630,7 +630,7 @@ class TsuitateCornerManager:
             return None
         reason = terminal.get("reason") if isinstance(terminal.get("reason"), str) else "unknown"
         labels = {
-            "checkmate": "詰み", "foul_limit": "反則負け", "resign": "投了",
+            "checkmate": "詰み", "foul_limit": "反則回数上限負け", "resign": "投了",
             "timeout": "時間切れ", "disconnect": "通信断", "stalemate": "ステイルメイト",
             "repetition": "千日手", "draw": "引き分け", "aborted": "中止",
         }
@@ -707,7 +707,7 @@ class TsuitateCornerManager:
         commentary = {"ai": 0, "fallback": 0}
         keys = []
         for start, end in chunk_ranges(payload["move_count"]):
-            text, kind = self._chunk_line(moves, start, end)
+            text, kind = self._chunk_line(moves, start, end, bot_color=detail["color"])
             keys.append(str(start))
             payload["commentary"][str(start)] = text
             commentary[kind if kind in commentary else "fallback"] += 1
@@ -728,17 +728,26 @@ class TsuitateCornerManager:
         def over_budget():
             return self.clock() - started > MAX_SHOW_SECONDS
 
+        seen_foul_reasons = set()
+
         def present_foul(foul):
-            """Stop on the pre-foul board, speak it, then resume the kifu."""
+            """Stop on the pre-foul board; speak each foul reason only once."""
             index = max(0, min(foul["moveNumber"] - 1, payload["move_count"]))
             write_show(self.g.state_dir, payload, index=index, active_foul=foul)
-            spoken = self._speak_chunk(foul["commentary"], request_id)
-            if spoken:
-                # The shared queue reaching quiet is the closest durable proof
-                # that the enqueued explanation finished playing.
-                self._wait_for_review_boundary()
+            reason = foul.get("reason")
+            first_for_reason = not isinstance(reason, str) or reason not in seen_foul_reasons
+            if first_for_reason:
+                if isinstance(reason, str):
+                    seen_foul_reasons.add(reason)
+                spoken = self._speak_chunk(foul["commentary"], request_id)
+                if spoken:
+                    # The shared queue reaching quiet is the closest durable proof
+                    # that the enqueued explanation finished playing.
+                    self._wait_for_review_boundary()
+                else:
+                    self.sleep(FOUL_HOLD_SECONDS)
             else:
-                self.sleep(FOUL_HOLD_SECONDS)
+                self.sleep(min(FOUL_HOLD_SECONDS, 1.8))
             write_show(self.g.state_dir, payload, index=index, active_foul=None)
 
         interrupted = False

@@ -114,9 +114,11 @@ CARDS: dict[str, dict] = {
 }
 
 # 召喚獣（エッグモンスター）の素の5能力。owner 2026-11-26: 選べるエッグの三択は
-# 「強いモンスター」を選ぶ。強さはこの5値の総合評価（合計）で決め、同点は先頭の
-# 候補を残す。出典: https://gcgx.games/hanjuku/egg_all.html (2026-11-26 取得,
-# HP / 攻撃 / 防御 / 命中 / 速さ)。既知でない名前は順位付けしない（先頭候補）。
+# 「強いモンスター」を選ぶ。出典: https://gcgx.games/hanjuku/egg_all.html
+# (2026-11-26 取得, HP / 攻撃 / 防御 / 命中 / 速さ)。既知でない名前は順位付けしない
+# （先頭候補）。owner 2026-12-11: 合計（ほぼHP）だけでは しろまどうし などの無力な
+# 召喚獣を選ぶため、強さは egg_monster_strength (無力でない方が先、その中は
+# HP × 攻撃 × 技威力) で決める。同点は先頭の候補を残す。
 EGG_MONSTER_STATS: dict[str, tuple[int, int, int, int, int]] = {
     'エッグマン': (1, 1, 1, 1, 4),
     'エッグスライム': (15, 7, 3, 14, 2),
@@ -251,20 +253,130 @@ def egg_monster_total(name):
     return sum(stats) if stats else None
 
 
+# Picker labels that differ from the MONSTER_SKILLS spelling. Only spellings
+# actually read on screen belong here: the battle panel's フリージボーイ and
+# タマゴキャリー (judgment/events.py _MONSTER_DISPLAY_ALIASES). The g502
+# picker's ASCII 8 in てつじん8ごう (v99) is handled by the digit fold below.
+EGG_MONSTER_SCREEN_ALIASES: dict[str, str] = {
+    'フリージボーイ': 'フリージーボーイ',
+    'タマゴキャリー': 'たまごキャリー',
+}
+# The four monsters whose EGG_MONSTER_STATS (gcgx) key is spelled differently
+# from MONSTER_SKILLS / MONSTER_ATTACK_DATA (wikiwiki). Used only to look up
+# the stats, never accepted as an on-screen label.
+_EGG_STATS_SPELLING: dict[str, str] = {
+    'あ た し ♥': 'あ　た　し　☆',
+    'たまごキャリー': 'タマゴキャリー',
+    'スプリミョーネ': 'スプリミリョーネ',
+    'フリージーボーイ': 'フリージボーイ',
+}
+_EGG_DIGIT_FOLD = str.maketrans('０１２３４５６７８９', '0123456789')
+
+# Summons with no way to fight (wikiwiki hjksfc エッグモンスター/攻撃データ,
+# fetched 2026-12-11). Both skills have 威力 0 and neither is 即死, 自爆 or
+# HP半減:
+#   しろまどうし  ケアル (HP回復) / ソーリー (両軍エグモンを卵に戻す).
+#                 Owner 2026-12-11 called it 無力.
+#   ゾンビ        ゾンビパンチ (自分に100ダメージ) / ケアル (自滅).
+#   ウゴカザル    なぐれっ！ / かきむしれ！ (効果なし).
+#                 ゾンビ and ウゴカザル are the owner's MELEE_ONLY_SUMMONS
+#                 (2026-11-24).
+#   あけまつ      ごあいさつ (敵味方ステータス交換) / おもてなし (エグモン召喚).
+#   エッグマン    エッグチョップ / エッグキック (効果なし).
+#   しんエッグマン メガチョップ / メガキック (効果なし).
+# A 威力 0 table row is not proof of powerlessness. These still fight:
+# ちきゅうちゃん (自爆, 全員HP半減), ダークエルフ / マミー / とうめいにんげん /
+# クーモン (即死), ランプキン / くちびるナイト / バリゾーゴン / フリージーボーイ /
+# バルーンフィンチ (HP半減).
+EGG_POWERLESS_MONSTERS: frozenset[str] = frozenset({
+    'しろまどうし', 'ゾンビ', 'ウゴカザル', 'あけまつ', 'エッグマン', 'しんエッグマン',
+})
+
+
+def egg_monster_key(name):
+    """The MONSTER_SKILLS name for an on-screen picker label, else None.
+
+    Digits compare folded (v99: the picker drew ASCII 8 in てつじん8ごう while
+    the table has a full-width ８), so a different number (てつじん9ごう)
+    stays unknown.
+    """
+    if not isinstance(name, str):
+        return None
+    folded = EGG_MONSTER_SCREEN_ALIASES.get(name, name).translate(_EGG_DIGIT_FOLD)
+    for key in MONSTER_SKILLS:
+        if key.translate(_EGG_DIGIT_FOLD) == folded:
+            return key
+    return None
+
+
+def egg_monster_stats(name):
+    """The five gcgx stats (HP, 攻撃, 防御, 命中, 速さ) for a picker label, else None."""
+    key = egg_monster_key(name)
+    return EGG_MONSTER_STATS.get(_EGG_STATS_SPELLING.get(key, key)) if key else None
+
+
+def egg_monster_power(name):
+    """攻撃力 x the best usable skill's 威力 x 回数, else None.
+
+    wikiwiki 攻撃データ: damage is basically エグモンの攻撃力 x 技威力. An ALL
+    row deals only the 攻撃力 to a general, so ALL rows count their 対モ
+    column only. 自爆 rows are left out because the normal skill choice never
+    fires them. A monster whose skills are effects only (即死, HP半減) keeps
+    威力 1, so it ranks by HP x 攻撃力 instead of scoring zero.
+    """
+    key = egg_monster_key(name)
+    stats = egg_monster_stats(key)
+    data = MONSTER_ATTACK_DATA.get(key) if key else None
+    if stats is None or not isinstance(data, dict):
+        return None
+    best = 0
+    for _skill, vs_monster, vs_general, hits, is_all, self_damage in data.values():
+        if self_damage:
+            continue
+        per_hit = vs_monster if is_all else max(vs_monster, vs_general)
+        best = max(best, per_hit * max(1, hits))
+    return stats[1] * max(1, best)
+
+
+def egg_monster_strength(name):
+    """(tier, HP x power) for a picker label, else None.
+
+    tier 1 = can fight, 0 = EGG_POWERLESS_MONSTERS. Comparing the tuples puts
+    every fighter above every powerless monster.
+    """
+    key = egg_monster_key(name)
+    stats, power = egg_monster_stats(key), egg_monster_power(key)
+    if stats is None or power is None:
+        return None
+    return (0 if key in EGG_POWERLESS_MONSTERS else 1, stats[0] * power)
+
+
+def egg_choice_scores(names):
+    """Evidence rows [label, tier, score] for the decision log (None if unknown)."""
+    rows = []
+    for name in names or ():
+        strength = egg_monster_strength(name)
+        rows.append([name, *strength] if strength else [name, None, None])
+    return rows
+
+
 def strongest_egg_candidate(names):
     """Pick the strongest selectable monster; unknown names keep the old order.
 
-    A single unreadable name must not reorder the picker (the three rows are
-    OCR'd independently), so a candidate with no known stats only wins when
-    every candidate is unknown.
+    Owner 2026-12-11: ranking by HP alone picked powerless summons such as
+    しろまどうし. Rank by egg_monster_strength instead: any fighter beats any
+    powerless monster, then HP x 攻撃力 x best 威力 decides. Ties keep the
+    first row. A single unreadable name must not reorder the picker (the three
+    rows are OCR'd independently), so a candidate with no known stats only
+    wins when every candidate is unknown. Returns the visible label.
     """
-    best, best_total = None, None
+    best, best_strength = None, None
     for name in names or ():
-        total = egg_monster_total(name)
-        if total is None:
+        strength = egg_monster_strength(name)
+        if strength is None:
             continue
-        if best_total is None or total > best_total:
-            best, best_total = name, total
+        if best_strength is None or strength > best_strength:
+            best, best_strength = name, strength
     return best
 
 # 卵落 values: CARDS が唯一の出典 (owner 2026-10-03: 全32札を保持)。既存19件の値は
@@ -302,42 +414,26 @@ RECOMMENDED_CARD_SETS = (
     ('エンジェリン', 'エンジェリン', 'イッテツーン'),
 )
 
-# 強い切り札 (owner 2026-10-03: 「強い切り札を偶然手に入れている時などは、
-# 強い将軍とたたかうときに積極的に利用するようにして下さい」)。
-# gcgx kirihuda.html (fetched 2026-10-03) の将軍戦ダメージと効果から、強い将軍
-# を倒せる札だけを携行・開幕使用の対象にする。将軍戦48以上、または将軍のHPを
-# 半減させる効果を持つ札のみ: ミックミー64 / マグネガキン48 / クースカン(敵将軍・
-# 兵士のHP半減) / ノリウツール(使用者の現在HP半分をダメージ)。
-# 並びは使用優先順。ファバードは自軍も半減させる犠牲札のため対象外(救済の
-# SURVIVAL_CARDS も含まない)、キャトルミューはレアイベント札の専用経路、
-# エンジェリンは救済優先、デッドガン等の全滅/退却札は対象外。
-STRONG_CARDS = ('クースカン', 'ミックミー', 'マグネガキン', 'ノリウツール')
-
-# ボス携行切り札の統一優先順 (owner 2026-12-08)。ダメージ札だけでなく、
+# 携行切り札の統一優先順 (owner 2026-12-08)。ダメージ札だけでなく、
 # 回復・状態異常・防御半減・条件付きバグストームまで1つの順序で選ぶ。
 #   フットバース: エグモン・ボスの防御力半減
 #   ノリウツール: めをまわしてる！の追加効果
 #   クースカン: 気絶の追加効果
 #   バグストーム: モンスターへだけ100/50ダメージ。両軍半減のため卵なし将軍限定
-BOSS_CARRY_CARDS = ('バルムンク', 'グルミー', 'エンジェリン', 'ファバード',
-                    'ハリケーン', 'ビッグウェイブ', 'マグネガキン', 'リューキーシ',
-                    'ドデカヘー', 'キャトルミュー', 'ゼンマイン', 'フットバース',
-                    'ノリウツール', 'クースカン', 'バグストーム')
-# 既存の呼び名。実際の中身は BOSS_CARRY_CARDS の統一優先順であり、
-# ボスダメージだけの表ではない。
-BOSS_DAMAGE_CARDS = BOSS_CARRY_CARDS
+CARRY_PRIORITY_CARDS = ('バルムンク', 'グルミー', 'エンジェリン', 'ファバード',
+                        'ハリケーン', 'ビッグウェイブ', 'マグネガキン', 'リューキーシ',
+                        'ドデカヘー', 'キャトルミュー', 'ゼンマイン', 'フットバース',
+                        'ノリウツール', 'クースカン', 'バグストーム')
 # ボス以外に使わない札 (owner 2026-11-06: 「バルムンクはボス専用」)。将軍へのダメージは
 # 16しかなく、ボス250・モンスター255が本領なので、通常戦の卵落としや強い札として
 # 携行しても戦闘側の使用直前ゲートが開かない。携行だけして将軍の敗北で失う矛盾を
 # 防ぐため、出撃側の追加札選びからも外す (owner 2026-11-08、g1153 ココット)。
 BOSS_ONLY_CARDS = ('バルムンク',)
-# 通常戦の自動使用判断 (SURVIVAL_CARDS / STRONG_CARDS) で使わない、または
-# 自傷・退却などで自動携行に適さない札。egg_drop が 0 でも、自動携行・追加携行・
-# 第9話のカーソル順携行では持たせない。ビッグウェイブは通常戦の
-# SURVIVAL_CARDS / STRONG_CARDS に無く、通常戦で使う経路がないため除外する。
+# 通常戦の自動使用判断で使わない、または自傷・退却などで自動携行に適さない札。
+# egg_drop が 0 でも、自動携行・追加携行・第9話のカーソル順携行では持たせない。
 # チャートが明示した札はこの表で携行計画自体を消さない。
 AUTO_CARRY_EXCLUDED_CARDS = ('デッドガン', 'ブレイコウ', 'ブラックホール',
-                             'シュプレボイス', 'ファバード', 'ビッグウェイブ')
+                             'シュプレボイス')
 # 卵なし将軍だけが携行でき、戦闘ではモンスターへだけ使える札。
 # バグストームは両軍の将軍・兵士を半減させるため、卵で身を守れない将軍の
 # 対召喚獣/対モンスター型ボス用に限る。対将軍・対象不明・卵持ちでは使わない。
@@ -370,22 +466,20 @@ def card_carry_allowed(card: str | None, general: str | None) -> bool:
 
 
 def boss_carry_priority_cards(available, general: str | None, slots: int = 3) -> list[str]:
-    """Choose stocked boss-carry copies in ``BOSS_CARRY_CARDS`` order.
+    """Choose stocked boss-carry copies in ``CARRY_PRIORITY_CARDS`` order.
 
     ``available`` is a measured card-name -> copy-count mapping.  Copies of a
-    higher-priority card keep their rank before lower cards; a card that would
-    push the carried ID total to the enemy-egg threshold is skipped, and lower
-    priority cards may still fill the remaining slots.  Unknown or malformed
-    stock counts are ignored rather than treated as inventory.
+    higher-priority card keep their rank before lower cards, and the priority
+    walk fills every requested slot it can.  Unknown or malformed stock counts
+    are ignored rather than treated as inventory.
     """
     if not isinstance(available, dict) or type(slots) is not int or slots <= 0:
         return []
     chosen = []
-    total_id = 0
     # 状態異常・防御半減・自軍半減の札は重ねても効果が伸びず/危険だけ増える。
     # ダメージ・回復札は従来どおり実在庫の複数枚を優先度順に使える。
     single_copy = {'フットバース', 'ノリウツール', 'クースカン', 'バグストーム'}
-    for card in BOSS_CARRY_CARDS:
+    for card in CARRY_PRIORITY_CARDS:
         if not card_carry_allowed(card, general):
             continue
         try:
@@ -394,16 +488,12 @@ def boss_carry_priority_cards(available, general: str | None, slots: int = 3) ->
             continue
         if card in single_copy:
             count = min(count, 1)
-        card_id = ALL_CARD_IDS.get(card)
-        if card_id is None:
+        if ALL_CARD_IDS.get(card) is None:
             continue
         for _copy in range(count):
             if len(chosen) >= slots:
                 return chosen
-            if total_id + card_id >= ENEMY_EGG_CARD_ID_SUM:
-                break
             chosen.append(card)
-            total_id += card_id
     return chosen
 
 

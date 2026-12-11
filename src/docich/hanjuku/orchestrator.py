@@ -947,10 +947,14 @@ def _xmenu_owner_active(mem):
     every X menu attempt ended as menu_not_open (live g1190-ch1v4 v1231:
     castle_jump_open -> close_panel -> castle_jump_failed, repeatedly).
     """
-    for key in ('castle_jump', 'general_jump', 'arrival_status_probe',
-                'boss_pursuit'):
+    for key in ('castle_jump', 'general_jump', 'boss_pursuit'):
         if isinstance(owned_value(mem, key), dict):
             return True
+    probe = owned_value(mem, 'arrival_status_probe')
+    if (isinstance(probe, dict)
+            and not (_flow(mem).get('post_month_status') or _flow(mem).get('house')
+                     or _flow(mem).get('recall'))):
+        return True
     from .state.house_phases import is_menu_owner
     if is_menu_owner(mem):
         return True
@@ -1254,6 +1258,11 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     most UNKNOWN_HOLD_BURST_MAX presses; a new digest resets the budget and the
     run's screen_stalled watch remains the final backstop.
     """
+    if menu_open_grace_active(mem):
+        # A/SELECT/B probes during the bounded castle-menu open can move the
+        # cursor or cancel the menu before the game finishes drawing it.
+        mem.pop('unknown_hold_watch', None)
+        return actions
     watch = mem.get('unknown_hold_watch') or {}
     plain = plain_text_hold(screen)
     # A message box over the animated field keeps one readable line while the
@@ -1468,6 +1477,16 @@ def y_jump_close_settle_step(screen, mem, generic):
 BATTLE_COMMAND_MENU_KINDS = frozenset({'battle_menu', 'egg_battle_menu', 'monster_menu'})
 
 
+def menu_open_grace_active(mem):
+    """True while a post-A castle menu is still inside its bounded open wait."""
+    if '_run_identity' in mem and mem.get('_run_identity') is None:
+        # An adopted/hotloaded menu transaction has no authority outside the
+        # run that measured it. Do not let its grace outvote identity cleanup.
+        return False
+    return (bool(mem.get('expect_menu'))
+            and int(mem.get('expect_menu_reads') or 0) < map_flow.MENU_OPEN_GRACE_READS)
+
+
 STATUS_PANEL_LABELS = ('ステータス', 'てきぜんいん', 'ぜんいん', 'しょうぐん')
 STATUS_PANEL_HOLD_LIMIT = 3
 
@@ -1483,7 +1502,19 @@ def status_panel_close_step(screen, mem, phase, actions):
     if actions or phase != 'field_menu' or screen.kind != 'text':
         mem.pop('status_panel_holds', None)
         return None
+    if menu_open_grace_active(mem):
+        # The castle menu can pass through a status-like text frame while it
+        # opens. B at this point cancels the very menu the sortie is waiting
+        # for; once the bounded grace expires the ordinary close resumes.
+        mem.pop('status_panel_holds', None)
+        return None
     text = ''.join((screen.text or '').split())
+    if 'きりふだセ' in text and any(f'あと{n}こ' in text for n in '0123'):
+        # A torn card-select header can fall back to kind=text. B is the
+        # picker's cancel key, so never treat that foreground as a disposable
+        # status panel (measured 2026-12-11: セレクト -> セ��ト).
+        mem.pop('status_panel_holds', None)
+        return None
     if not any(label in text for label in STATUS_PANEL_LABELS):
         mem.pop('status_panel_holds', None)
         return None
@@ -1948,6 +1979,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     card_census_booking.note_ledger_version(mem)
     mem.pop('_map_registration_hold', None)
     mem.pop('_map_cursor_feedback', None)
+    mem.pop('_align_observation', None)
     mem.pop('_nav_hold_feedback', None)
     mem.pop('_menu_navigation_feedback', None)
     if phase not in ('dialogue', 'concert', 'event'):
@@ -2336,7 +2368,14 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             mem.pop(key,None)
     if kind in {'castle_menu','general_list'}:
         mem.pop('expect_menu',None)
+        mem.pop('expect_menu_reads',None)
+        mem.pop('expect_menu_count_tick',None)
         mem.pop('menu_miss',None)   # a real menu proves the cell was correct
+    elif mem.get('expect_menu'):
+        # The open sequence crosses text/unknown/fade frames before either the
+        # menu or the field returns. Count the whole transaction, not only map
+        # frames, so the protection below stays bounded even if neither appears.
+        map_flow._count_menu_open_read(mem)
     flow=(mem.get('battle') or {}).get('card_flow')
     # The persisted five-item scroll belongs to one battle menu only.  A stale
     # policy.battle can outlive its battle (g1190 ch12 2026-11-24), so expiry
@@ -2391,8 +2430,12 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                     and kind in {'unknown', 'text', 'battle_menu_pending', 'monster_menu_pending', 'egg_battle_menu_pending'})
     if kind != 'egg_choice_menu' and not slot_drawing:
         mem.pop('egg_choice', None)
+    if kind not in ('egg_battle_menu', 'egg_battle_menu_pending'):
+        # The pending kind is the same box mid-draw or accepted as static.
+        battle_menus_flow.reset_egg_attack_turn_counters(mem)
     if kind != 'egg_battle_menu':
         mem.pop('egg_menu_stage',None)
+        mem.pop('egg_status_attack_ups',None)
         mem.pop('egg_battle_row_dead',None)
         mem.pop('enemy_general_menu', None)
         mem.pop('enemy_general_menu_pending', None)
@@ -2654,6 +2697,16 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         if not (kind == 'month_menu' and isinstance(escape, dict)
                 and int(escape.get('presses') or 0) >= MONTH_MENU_UNOWNED_BUDGET):
             actions = hanjuku_house.step(screen, mem, frame)
+    if actions is None and menu_open_grace_active(mem) and kind in {'text', 'unknown'}:
+        # The castle-menu open crosses unreadable/status-like transition frames.
+        # They belong to the sortie owner until the bounded grace expires; the
+        # generic text/unknown probes otherwise cancel the menu or move the
+        # cursor before it can finish drawing (g1635 ch12 08:35).
+        decision_log._record(mem, 'menu_open_wait', screen=kind, phase=phase,
+                observed_metric={'reads': int(mem.get('expect_menu_reads') or 0),
+                                 'limit': map_flow.MENU_OPEN_GRACE_READS},
+                reason='城メニューの表示遷移を上限つきで待つため、汎用の読めない画面入力を保留する')
+        actions = []
     if actions is not None:
         pass
     elif phase=='name' and kind!='name_entry':
@@ -2863,7 +2916,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     event_guarded = (trade_guard_hold or bijin_guard_hold
                      or mem.get('bijin_gift_hold') is True
                      or (mem.get('trade_guard') or {}).get('held') is True
-                     or bool(mem.get('battle')))
+                     or bool(mem.get('battle'))
+                     or menu_open_grace_active(mem))
     # A stale battle record must not block a plain narration line: the
     # reviewed battle menus are other kinds (yes_no/card/skill), while a
     # dialogue/text screen can be advanced with A even just after a battle
@@ -2919,7 +2973,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         streak=1
     bounded_wait=(any(_flow(mem).get(k) for k in ('recall','sortie_attempt'))
                   or any(owned_value(mem, k) for k in ('house','month_sub','y_jump',
-                                           'resume_egg_ritual')))
+                                           'resume_egg_ritual'))
+                  or menu_open_grace_active(mem))
     # docich#4632: a scripted scene an owner holds with no input is nudged
     # after a few unchanged frames, and a hold that outlives the long bound
     # gets a forced answer. Guarded choices stay fail-closed: no blind key.

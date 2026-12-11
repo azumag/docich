@@ -61,7 +61,7 @@ def test_one_hit_close_books_a_selected_interrupted_flow():
 
 
 def test_retreat_never_closes_the_card_list(monkeypatch):
-    # owner 2026-11-28: 退却は完全に廃止したため、退却のために一覧を閉じる分岐は無い。
+    # owner 2026-11-28 の一覧維持を主人公退却復活後も継続し、退却のために一覧を閉じる分岐は無い。
     # 危険な戦況でも一覧は札を選ぶために開いたまま使う。
     mem = _interrupted_memory()
     cur = mem['battle']
@@ -124,6 +124,7 @@ def test_retreat_waits_for_retry_reset_flow_above_critical_hp(monkeypatch):
     # flowを退却openでsupersedeせず、同じ札の有界な再選択へ進める。
     mem = _interrupted_memory()
     cur = mem['battle']
+    cur['ally'] = p.NAME
     cur.update(ally_hp=13, start_ally_hp=24)
     cur['survival'] = {'opens': 12, 'pending_opens': 3, 'menu_ticks': 0}
     monkeypatch.setattr(battle_flow, '_hero_retreat_needed', lambda cur: True)
@@ -147,6 +148,7 @@ def test_retreat_waits_for_retry_reset_flow_above_critical_hp(monkeypatch):
 def test_retreat_preempts_retry_reset_flow_at_immediate_loss_hp(monkeypatch):
     mem = _interrupted_memory()
     cur = mem['battle']
+    cur['ally'] = p.NAME
     cur['ally_hp'] = 4
     cur['survival'] = {'opens': 12, 'pending_opens': 3, 'menu_ticks': 0}
     monkeypatch.setattr(battle_flow, '_hero_retreat_needed', lambda cur: True)
@@ -163,6 +165,7 @@ def test_retreat_preempts_retry_reset_flow_at_immediate_loss_hp(monkeypatch):
 def test_retreat_supersede_books_retry_reset_flow_at_critical_hp_and_audit_downgrades(tmp_path, monkeypatch):
     mem = _interrupted_memory()
     cur = mem['battle']
+    cur['ally'] = p.NAME
     cur['ally_hp'] = 5
     cur['cards_selected'].append('ゼンマイン')
     cur['cards_unclassified'].append('ゼンマイン')
@@ -203,3 +206,29 @@ def test_retreat_supersede_books_retry_reset_flow_at_critical_hp_and_audit_downg
     assert battle['cards_unclassified'] == ['ゼンマイン', 'ゼンマイン']
     assert audit.file_issue(tmp_path, gh=FakeGh(),
                             scanner=lambda path: True)['status'] == 'no_incident'
+
+def test_reopened_reconcile_row_absence_confirms_the_interrupted_use():
+    # docich#6602: a card selected before the summon-menu interruption was
+    # proven carried by that first list.  If the bounded reopen reads a stable
+    # list without its row, the row absence is the consumption receipt rather
+    # than a missing-card/unknown outcome.
+    mem = _interrupted_memory()
+    cur = mem['battle']
+    cur['card_flow'].update(stage='list', selection_planned=False,
+                            announce_retried=True, summon_reconcile=True)
+
+    last = None
+    for _ in range(5):
+        last = p.card_list_step(cards(['ノリウツール']), mem)
+        if cur['card_flow'] is None:
+            break
+
+    assert last == [p.pad('b'), p.pad('b')]
+    assert cur['card_flow'] is None
+    assert cur['cards_used'] == ['ゼンマイン']
+    assert cur['card_consumption_complete'] is True
+    assert cur.get('cards_missing', []) == []
+    confirmed = next(r for r in reversed(mem['_records'])
+                     if r['decision'] == 'battle_card_effect_confirmed')
+    assert confirmed['card'] == 'ゼンマイン'
+    assert confirmed['observed_metric']['evidence'] == 'card_row_absent_after_reopen'

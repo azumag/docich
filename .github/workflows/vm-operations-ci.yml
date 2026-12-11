@@ -156,6 +156,7 @@ jobs:
           ops/vm_actions/ensure_opencode_retention_timer.sh
           ops/vm_actions/ensure_soren_deadline_audit_timer.sh
           ops/vm_actions/ensure_twitch_oauth_refresh_timer.sh
+          ops/vm_actions/ensure_shared_overlay_memory_guard_timer.sh
 
   host-scan-contracts:
     runs-on: ubuntu-24.04

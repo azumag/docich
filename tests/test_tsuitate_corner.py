@@ -1004,7 +1004,7 @@ def test_review_is_announced_once_from_the_verified_public_replay(tmp_path):
     assert generated == [(True, 76410)]
     assert len(published) == 1 and published[0][0] == REQ
     assert published[0][1].startswith("AIは反則を重ねて")
-    assert published[0][2].startswith("同志AIの負け / 反則負け / 50手")
+    assert published[0][2].startswith("同志AIの負け / 反則回数上限負け / 50手")
     saved = json.loads(manager.path.read_text())
     assert saved["review"] == {"source": "replay", "kind": "ai", "failure": "ok",
                                "boundary": "quiet", "model_failure": "none",
@@ -1143,7 +1143,7 @@ def test_review_reads_the_public_replay_end_to_end(tmp_path, monkeypatch):
     manager = TsuitateCornerManager(
         g, coordinator=object(), control=lambda *_: _status(),
         review_text=lambda g, summary, terminal, *, agents: (
-            "感想戦です。今回は50手、反則10回で反則負けでした。"
+            "感想戦です。今回は50手、反則10回で反則回数上限負けでした。"
             "持ち時間の使い方を見直して次につなげます。", "fallback"),
         announce_review=lambda g, text, *, request_id, body, audio_enabled: (
             published.append((text, body)) or dict(_COUNTS)),
@@ -1156,7 +1156,7 @@ def test_review_reads_the_public_replay_end_to_end(tmp_path, monkeypatch):
     assert saved["review"] == {"source": "replay", "kind": "fallback",
                                "failure": "ok", "boundary": "skipped",
                                "model_failure": "none", "show": None, "moves": 50}
-    assert published and published[0][1].startswith("同志AIの負け / 反則負け / 50手")
+    assert published and published[0][1].startswith("同志AIの負け / 反則回数上限負け / 50手")
 
 
 def test_review_records_why_the_public_replay_was_unusable(tmp_path, monkeypatch):
@@ -1549,3 +1549,58 @@ def test_review_show_uses_fixed_display_holds_when_speech_is_off(tmp_path):
 
     assert clock["now"] - 1000.0 >= show.FOUL_HOLD_SECONDS + show.ENDING_HOLD_SECONDS
     assert clock["now"] - 1000.0 <= show.MAX_SHOW_SECONDS + show.STEP_SECONDS * 10
+
+
+def test_review_show_passes_bot_color_to_chunk_commentary(tmp_path, monkeypatch):
+    from docich import tsuitate_narration as narration
+
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(beta_game_id="fixtureGame01", beta_color="sente")
+    seen = []
+
+    def fake_chunk(_g, agents, moves, start, end, *, bot_color=None):
+        seen.append(bot_color)
+        return "区間の解説です。", "fallback"
+
+    monkeypatch.setattr(narration, "chunk_commentary", fake_chunk)
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), audio_enabled=False, clock=lambda: 1000.0,
+        sleep=lambda *_: None, read_kifu=lambda *a, **k: _show_kifu(),
+    )
+
+    result = manager._run_review_show(state, _settled_result(), None, "req-color")
+
+    assert result is not None
+    assert seen == ["sente"]
+
+
+def test_review_show_speaks_each_foul_reason_only_once(tmp_path):
+    from docich import tsuitate_show as show
+
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(beta_game_id="fixtureGame01", beta_color="sente")
+    detail = _show_kifu()
+    attempt = {"moveNumber": 4, "by": "sente", "usi": "B*5c"}
+    detail["review"] = {"foulAttemptList": [dict(attempt), dict(attempt)]}
+    spoken, sleeps, boundaries = [], [], []
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), audio_enabled=True, clock=lambda: 1000.0,
+        sleep=lambda seconds: sleeps.append(seconds),
+        read_kifu=lambda *a, **k: detail,
+        chunk_text=lambda g, moves, start, end: ("区間の解説です。", "fallback"),
+        speak_chunk=lambda g, text, request_id: spoken.append(text),
+        wait_boundary=lambda g: boundaries.append("wait") or "quiet",
+    )
+
+    result = manager._run_review_show(state, _settled_result(), None, "req-repeat-foul")
+
+    assert result is not None
+    payload = show.read_show(g.state_dir)
+    assert len(payload["fouls"]) == 2
+    foul_text = payload["fouls"][0]["commentary"]
+    assert spoken.count(foul_text) == 1
+    assert payload["fouls"][0]["note"].startswith("同志AI ")
+    assert min(show.FOUL_HOLD_SECONDS, 1.8) in sleeps
+    assert len([text for text in spoken if text == "区間の解説です。"]) == 1

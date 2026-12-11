@@ -8,6 +8,7 @@ as `previous`, `recover` used to retry the impossible restore forever, while
 stayed down until an operator edited canonical state by hand (2026-12-03).
 """
 
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -152,6 +153,28 @@ class UnrestorablePreviousRecoveryTests(unittest.TestCase):
             (state.get("last_result") or {}).get("released_reason"),
             "restore-refused-runtime-gone",
         )
+        self.assertEqual(
+            result.detail, "unrestorable previousのteardownを確認できません"
+        )
+        self.assertEqual(
+            (state.get("last_error") or {}).get("detail"),
+            "unrestorable previousのteardownを確認できません",
+        )
+
+    def test_game_switch_import_has_no_adapter_cycle(self):
+        src = Path(__file__).resolve().parents[1] / "src"
+        code = (
+            "import sys; "
+            f"sys.path.insert(0, {str(src)!r}); "
+            "import docich.game_switch; import docich.adapters"
+        )
+        completed = subprocess.run(
+            [sys.executable, "-c", code],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
 
     def test_a_materialize_failure_with_a_dead_runtime_fails_closed(self):
         # NetHack-shaped fixture: the runtime is dead but the death proof is

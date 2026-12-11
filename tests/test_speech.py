@@ -203,6 +203,57 @@ class TestWordReplaceConfig(SpeechBase):
         self.assertEqual(cfg.word_replace_file, Path(raw))
 
 
+class TestTempoDefault(SpeechBase):
+    def test_from_env_defaults_tempo_to_1_15_for_missing_or_empty_value(self):
+        self.assertAlmostEqual(speech.SpeechConfig.from_env(env={}).tempo, 1.15)
+        self.assertAlmostEqual(
+            speech.SpeechConfig.from_env(env={"VOICEVOX_TEMPO": ""}).tempo, 1.15
+        )
+        self.assertAlmostEqual(
+            speech.SpeechConfig.from_env(env={"VOICEVOX_TEMPO": "1.3"}).tempo, 1.3
+        )
+
+    def test_synthesize_uses_default_speed_scale_1_15(self):
+        captured = {}
+
+        def fake_post(url, data, timeout):
+            if "/audio_query" in url:
+                return json.dumps(
+                    {"accent_phrases": [], "pitchScale": 0.0,
+                     "speedScale": 1.0, "intonationScale": 1.0}
+                ).encode()
+            captured["payload"] = json.loads(data)
+            return _wav_bytes()
+
+        cfg = speech.SpeechConfig.from_env(env={})
+        with mock.patch.object(speech, "_http_post_bytes", side_effect=fake_post), mock.patch.object(
+            speech, "_http_get_bytes", return_value=b"[]"
+        ):
+            out = self.root / "out.wav"
+            speech.synthesize("こんにちは。", out, cfg)
+        self.assertAlmostEqual(captured["payload"]["speedScale"], 1.15)
+
+    def test_synthesize_prefers_explicit_tempo_env_value(self):
+        captured = {}
+
+        def fake_post(url, data, timeout):
+            if "/audio_query" in url:
+                return json.dumps(
+                    {"accent_phrases": [], "pitchScale": 0.0,
+                     "speedScale": 1.0, "intonationScale": 1.0}
+                ).encode()
+            captured["payload"] = json.loads(data)
+            return _wav_bytes()
+
+        cfg = speech.SpeechConfig.from_env(env={"VOICEVOX_TEMPO": "1.3"})
+        with mock.patch.object(speech, "_http_post_bytes", side_effect=fake_post), mock.patch.object(
+            speech, "_http_get_bytes", return_value=b"[]"
+        ):
+            out = self.root / "out.wav"
+            speech.synthesize("こんにちは。", out, cfg)
+        self.assertAlmostEqual(captured["payload"]["speedScale"], 1.3)
+
+
 class TestNYPause(SpeechBase):
     def _query(self):
         return {

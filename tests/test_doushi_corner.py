@@ -147,8 +147,8 @@ def test_production_catalog_enables_doushi_card_in_auto_rotation():
     # 2026-11-25: hanjuku-speedrun 追加 → 20本（manual-only）。
     # #1716: international-politics (newcorner, 同ゲート) → 21本。
     # #1717: english (newcorner, 同ゲート) → 22本。
-    # text-game 親枠化: CLI個別5枠→1枠で 18本。
-    assert len(catalog) == 18
+    # text-game 親枠化: CLI個別5枠→1枠で 18本。時事ニュース追加で19本。
+    assert len(catalog) == 19
     row = next(c for c in catalog if c.id == "doushi-card")
     assert (row.adapter, row.game) == ("doushi", VIEW_NAME)
     assert row.enabled is True and row.manual_only is False

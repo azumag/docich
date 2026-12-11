@@ -170,6 +170,7 @@ enabled = false
         final = self.mgr._read_state()
         self.assertEqual(final["status"], "interrupted")
         self.assertEqual(final["end_reason"], "switch-terminal-before-corner-active")
+        self.assertEqual(final["start_failure_code"], ERROR_READINESS_TIMEOUT)
         self.assertIsNone(final["last_error"])
         self.assertIsNone(final["last_error_code"])
         self.assertNotIn("switch_status", final)

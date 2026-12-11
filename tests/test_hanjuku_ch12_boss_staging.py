@@ -2,10 +2,11 @@
 
 Owner 2026-11-24: アルマムーン から直接ボスを目指すと障害物に当たってキャンプに
 なる。まずボス近くの城へ主人公を移動し、他の将軍も追従させてから出撃する。
-The staging castle and the relay path come from the chart's own boss order
-(12-A3 target, 12-B1 source); the state machine lives in ``strategy/routes``
-and is bounded (lost castle / repeated reverts / no progress -> abandoned and
-the old behaviour returns).
+Owner 2026-12-11: 全城獲得後の拠点は ディランダ ではなく ヘリオポリス。
+The staging castle is the chart's boss order source (12-B1) and the relay path
+is the hero's chart relay toward it (12-A1, 12-A2); the state machine lives in
+``strategy/routes`` and is bounded (lost castle / repeated reverts / no
+progress -> abandoned and the old behaviour returns).
 """
 import json
 
@@ -16,14 +17,14 @@ from docich.hanjuku.strategy import orders, replan, routes
 HERO = chart.HERO
 NORMAL = [c for c in chart.castles(12) if not chart.is_boss_castle(c)]
 HOME = chart.home_castle(12)
-STAGE = 'ディランダ'
-PATH = ('アルマムーン', 'ブラックランド', 'ヘリオポリス', 'ディランダ')
+STAGE = 'ヘリオポリス'
+PATH = ('アルマムーン', 'ブラックランド', 'ヘリオポリス')
 
 
 def memory(**garrison):
     roster = {c: [f'g{i}'] for i, c in enumerate(NORMAL)}
     roster.update({HOME: [HERO, 'A', 'B', 'C', 'D'], 'ブラックランド': ['チコリ'],
-                   'ヘリオポリス': ['H1'], STAGE: ['ペコリーノ']})
+                   STAGE: ['ペコリーノ'], 'ディランダ': ['D1']})
     roster.update(garrison)
     mem = {'chapter': 12, 'tick': 1000, 'month': '50-11', 'gold': 500, '_records': [],
            'orders': {}, 'world': {'sorties': {}}, 'captured': list(NORMAL),
@@ -48,8 +49,20 @@ def test_the_staging_is_derived_from_the_chart_and_only_for_chapter_12():
     spec = chart.boss_staging(12)
     assert spec == {'castle': STAGE, 'path': PATH}
     assert spec['path'][0] == HOME
+    assert 'ディランダ' not in spec['path']        # owner 2026-12-11
     assert chart.boss_staging(9) is None
     assert chart.boss_staging(11) is None
+
+
+def test_the_mechanical_boss_order_leaves_from_the_staging_castle():
+    # The staging and the mechanical boss plan both read 12-B1. If they named
+    # different castles, a ready staging would block that boss order forever.
+    mem = {'chapter': 12, 'captured': [c for c in NORMAL if c != HOME], 'tick': 1000,
+           '_records': [], 'plan': {'orders': {}},
+           'world': {'garrison': {}, 'garrison_tick': {}, 'sorties': {}}}
+    assert replan._mechanical_boss_plan(mem, 'rid') is True
+    boss = [o for o in mem['plan']['chart_plan']['orders'] if chart.is_boss_castle(o['target'])]
+    assert boss and {o['source'] for o in boss} == {chart.boss_staging(12)['castle']}
 
 
 def test_the_hero_leads_the_march_to_the_staging_castle_and_no_boss_wave_leaves():

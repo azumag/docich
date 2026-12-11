@@ -9,6 +9,7 @@ from __future__ import annotations
 from ..state import egg_memory
 from ..state.regions import world as _world, sorties as _sorties, plan as _plan_region
 
+import time
 from dataclasses import asdict
 
 from ...hanjuku_egg_reference import GENERAL_EGGS, enemy_egg_triggers, general_max_hp
@@ -17,6 +18,7 @@ from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record
 from ..os_layer.readers import ALL_CARD_NAMES, CARD_NAMES
 from ..os_layer.world import NAME, SORTIE_BUSY_TICKS
+from .retreat import _is_hero_general
 from ..strategy.kit import CARD_IDS, ENEMY_EGG_CARD_ID_SUM, _deploy_cards, _is_boss_order
 from ..strategy.orders import _order_for_step, _sortie_step_for, _tactics
 
@@ -431,6 +433,23 @@ def _migrate_card_evidence(mem):
             reason='旧戦闘の選択済みリストは実使用証拠でないためafter_cardを解禁しない')
 
 
+def _card_chain_attempt_count(cur):
+    """Settled card-use episodes that may unlock the next carried card.
+
+    A confirmed use is the strong case. A selected card whose announce
+    receipt stayed uncalibrated is weaker evidence, but it is still a bounded
+    spend episode: the ambiguous card itself is already subtracted from the
+    remaining kit, while every other carried card is certainly unused. Legacy
+    unclassified rows without a selection stay excluded (the migration note
+    explicitly must not unlock after_card chaining).
+    """
+    used = len(cur.get('cards_used') or [])
+    selected = set(cur.get('cards_selected') or [])
+    unconfirmed = sum(1 for card in (cur.get('cards_unclassified') or [])
+                      if card in selected)
+    return used + unconfirmed
+
+
 def _card_spend_ledger_step(mem, cur, flow):
     step = cur.get('step') or (flow or {}).get('kit_step')
     if not step and cur.get('side') != 'defense':
@@ -565,6 +584,7 @@ def reset_battle_controls(mem):
                 'monster_menu_key', 'monster_menu_cursor', 'monster_menu_hold',
                 'monster_menu_choice', 'monster_menu_choice_key', 'monster_menu_choice_scope', 'monster_menu_cursor_recheck', 'monster_panel',
                 'omedetori_cycle_menu', 'balloon_finch_survival_menu', 'monster_menu_choices_menu',
+                'egg_resummon_blocked_menu', 'monster_stall_resummons_menu',
                 'rescue_reentry_count', 'rescue_rearm_count', 'lampkin_cycle'):
         mem.pop(key, None)
 
@@ -1096,7 +1116,7 @@ def _card_damage_gate(mem, cur, card, *, listed_cards=None):
 
 # owner 2026-11-28: ダメージ判定による札の拒否を廃止する。判定（role/estimate）は
 # 札を選ぶ順序の材料として残すが、拒否して一覧を閉じることはしない。
-# 退却も完全に廃止済みのため、札を持ったまま負ける方が悪い。
+# 主人公の退却も残り札の使用を優先するため、札を持ったまま負ける方が悪い。
 # 一撃で倒せる保証がないことを理由にした拒否は廃止する。
 # 非致死リスク・追撃未観測・ダメージ/卵リスク未分類の3種は、HPや戦況に
 # 関わらず撤回する。ボス専用札の持ち越し誤用、卵なしモンスター専用札の対象制約、
@@ -1153,12 +1173,28 @@ def _card_gate_alternatives(mem, cur, names, *, omit=None):
     return allowed
 
 
-def _card_healing_needed(cur):
+def _card_healing_needed(mem, cur):
+    """Whether spending エンジェリン now has measured healing value.
+
+    An unread or dead HP reading is fail-closed: the heal is conserved rather
+    than spent on speculation.  Otherwise the card is reserved for critical
+    HP, at most half of the measured maximum, or a wounded general whose own
+    egg has already been spent/lost.
+    """
+    hp = cur.get('ally_hp')
+    if type(hp) is not int or hp <= 0:
+        return False
+    if hp <= GENERAL_CRITICAL_RETREAT_HP:
+        return True
     maximum = general_max_hp('しゅじんこう' if cur.get('ally') == NAME else cur.get('ally'))
     full = max((value for value in (maximum, cur.get('ref_ally_hp'), cur.get('start_ally_hp'))
                 if type(value) is int and value > 0), default=None)
-    hp = cur.get('ally_hp')
-    return type(hp) is not int or full is None or hp < full
+    if type(full) is int and full > 0 and hp * 2 <= full:
+        return True
+    egg_spent = (_own_egg_empty(mem, cur)
+                 or bool(cur.get('ally_egg_lost'))
+                 or bool(cur.get('own_egg_zero_observed')))
+    return bool(egg_spent and type(full) is int and full > 0 and hp < full)
 
 
 def _card_gate_choice(mem, cur, candidates, names):
@@ -1169,19 +1205,14 @@ def _card_gate_choice(mem, cur, candidates, names):
     measured_boss = bool(cur.get('enemy') in reference.BOSS_GENERALS
                          or cur.get('enemy') in chart.BOSSES.values()
                          or cur.get('entry_evidence') == 'measured_boss_entry')
-    if measured_boss:
-        healing = 'エンジェリン' in candidates and _card_healing_needed(cur)
-        if healing:
-            choice = 'エンジェリン'
-        else:
-            # Boss candidates arrive in carry/priority order.  In particular
-            # キャトルミュー must not jump ahead of the nine higher cards, and
-            # a full-HP エンジェリン is held until healing is actually needed.
-            choice = next((card for card in candidates if card != 'エンジェリン'), None)
-            if choice is None and _card_healing_needed(cur):
-                choice = candidates[0]
-    elif 'エンジェリン' in candidates and _card_healing_needed(cur):
+    healing_needed = _card_healing_needed(mem, cur)
+    if 'エンジェリン' in candidates and healing_needed:
         choice = 'エンジェリン'
+    elif measured_boss:
+        # Boss candidates arrive in carry/priority order.  In particular
+        # キャトルミュー must not jump ahead of the nine higher cards, and
+        # an unneeded エンジェリン is held instead of being spent full.
+        choice = next((card for card in candidates if card != 'エンジェリン'), None)
     else:
         choice = None
         for role in ('single_card_lethal', 'egg_drop_candidate_not_a_kill', 'damage_not_a_kill',
@@ -1189,12 +1220,13 @@ def _card_gate_choice(mem, cur, candidates, names):
                      'halving_not_a_kill'):
             choices = [card for card in candidates if gates[card]['role'] == role]
             if choices:
-                choice = _rescue_card(choices, cur)
+                choice = _rescue_card(mem, choices, cur)
                 # Stronger finishers need not be conserved for a later fight.
                 break
         if choice is None:
-            choice = _rescue_card(candidates, cur)
-    _card_damage_gate(mem, cur, choice, listed_cards=names)  # last assessment is the choice
+            choice = _rescue_card(mem, candidates, cur)
+    if choice is not None:
+        _card_damage_gate(mem, cur, choice, listed_cards=names)  # last assessment is the choice
     return choice
 
 
@@ -1236,7 +1268,7 @@ def _card_damage_recheck_resources(mem, cur):
             gate = _card_damage_gate(mem, cur, card, listed_cards=names)
             finishing = (gate['allowed'] and (
                 gate['role'] in ('single_card_lethal', 'control_then_melee_not_a_kill')
-                or (gate['role'] == 'healing_not_a_kill' and _card_healing_needed(cur))))
+                or (gate['role'] == 'healing_not_a_kill' and _card_healing_needed(mem, cur))))
             if finishing or _card_refusal_retired(gate.get('role'), cur):
                 selectable = True
                 break
@@ -1432,7 +1464,8 @@ def _behind(cur: dict) -> bool:
 SURVIVAL_CARDS = ('エンジェリン', 'バルムンク', 'キャトルミュー', 'ミックミー',
                   'マグネガキン', 'クースカン',
                   'グリンボー', 'ゼンマイン', 'ブラッキー', 'ファイアーボイス',
-                  'ハリケーン', 'ブンシーン', 'ピッグローラー', 'イッテツーン',
+                  'ファバード', 'ハリケーン', 'ビッグウェイブ', 'ブンシーン',
+                  'ピッグローラー', 'イッテツーン',
                   'カンケリン', 'フットバース', 'ダイチスイム', 'ノリウツール')
 # 実在庫の札が順位表に無くても ValueError にしない (全32札を表に持つようになったため)。
 SURVIVAL_RANK = {card: index for index, card in enumerate(SURVIVAL_CARDS)}
@@ -1905,18 +1938,23 @@ def _observe_egg_drop_candidate(mem, cur):
             reason='卵落札の選択後にHP低下を観測したが、白兵ダメージと区別できないため召喚不能とは扱わない')
 
 
-def _rescue_card(candidates, cur):
-    """The rescue card: a visible heal first, else the best egg dropper.
+def _rescue_card(mem, candidates, cur):
+    """The rescue card: a needed heal first, else the best egg dropper.
 
     ``SURVIVAL_CARDS`` stays the damage/control fallback. A card that would
     drop this battle's egg goes before it: the enemy summon is what a
     low-HP rescue is usually racing. HPs are the battle's start readings
     (the hero's remembered full strength); without them the fixed order stands.
+    An unneeded エンジェリン is conserved and never fills this choice by itself.
     """
     if not candidates:
         return None
     if 'エンジェリン' in candidates:
-        return 'エンジェリン'                     # heal always goes first
+        if _card_healing_needed(mem, cur):
+            return 'エンジェリン'                 # measured healing need goes first
+        candidates = [card for card in candidates if card != 'エンジェリン']
+    if not candidates:
+        return None
     if 'キャトルミュー' in candidates:
         return 'キャトルミュー'                   # instant general kill / 224 EM / 90 boss
     if enemy_egg_triggers(cur.get('enemy')).has_egg is False:
@@ -2423,7 +2461,14 @@ def _survival_state(mem, cur):
                         else 'HP・兵士数・将軍の戦闘力で不利なため、戦闘メニューで救済手段を確認'
                         if _combat_behind(cur)
                         else 'HP低下のため温存を中止し、戦闘メニューで救済手段を確認'))
-    return cur['survival']
+    rescue = cur['survival']
+    if isinstance(rescue, dict):
+        rescue.setdefault('opens', 0)
+        rescue.setdefault('menu_ticks', 0)
+        rescue.setdefault('cards_checked', 0)
+        rescue.setdefault('cards_attempted', [])
+        rescue.setdefault('egg_attempted', False)
+    return rescue
 
 
 def _bound_summoner_general(mem, owner, ally, enemy):
@@ -3111,7 +3156,7 @@ def _critical_safe_card(mem, cur, rescue, *, for_retreat=False):
         # floor below only cuts off the speculative spend-before-retreat
         # detour (#4999), never a confirmed kill.
         if (gate['role'] == 'single_card_lethal'
-                or (gate['role'] == 'healing_not_a_kill' and _card_healing_needed(cur))):
+                or (gate['role'] == 'healing_not_a_kill' and _card_healing_needed(mem, cur))):
             return True
         if for_retreat:
             # docich#4999: before the retreat row, spend any unattempted
@@ -3122,7 +3167,7 @@ def _critical_safe_card(mem, cur, rescue, *, for_retreat=False):
             # waiting in card menus).
             if _retreat_immediate_loss(cur):
                 continue
-            if gate['role'] != 'healing_not_a_kill' or _card_healing_needed(cur):
+            if gate['role'] != 'healing_not_a_kill' or _card_healing_needed(mem, cur):
                 return True
     return False
 
@@ -3324,7 +3369,7 @@ def _default_retreat_needed(cur):
         return True
     hp, enemy, start = (cur.get(k) for k in ('ally_hp', 'enemy_hp', 'start_ally_hp'))
     start_known = type(start) is int and start > 0
-    ref = ((max(start, int(cur.get('ref_ally_hp') or 0)) if cur.get('ally') == NAME else start)
+    ref = ((max(start, int(cur.get('ref_ally_hp') or 0)) if _is_hero_general(cur.get('ally')) else start)
            if start_known else None)
     rescue = cur.get('survival') or {}
     if ((((_unarmed_clash_risk(cur) or _unarmed_wall_risk(cur))
@@ -3391,7 +3436,7 @@ def _healthy_melee_advantage(cur):
     Do not use remembered HP alone, a monster panel, unknown soldiers or a
     hero's advantage to relax the hero's game-over protection.
     """
-    if (cur.get('ally') == NAME or cur.get('enemy') in chart.BOSSES.values()
+    if (_is_hero_general(cur.get('ally')) or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('egg_battle') or cur.get('card_summon_observed')
             or cur.get('card_hp_unread') or cur.get('card_context_unclassified')
             or cur.get('card_soldiers_current') is not True):
@@ -3412,22 +3457,21 @@ def _healthy_melee_advantage(cur):
 
 
 # Measured B-to-menu latency in production (g1059-g1075, n=47): median
-# 1.9 s, p90 2.8 s, max 5.0 s, at ~0.65 s per battle observation. Two waits
-# (~1.3 s) re-pressed B while the box was still sliding in and closed it: 34
-# of 81 openings failed and generals died with eggs and cards unused (g1075
-# ドンダム 28->2 HP, 2026-10-28).
+# 1.9 s, p90 2.8 s, max 5.0 s; g1635 confirmed-menu episodes (n=21) had
+# median 2.83 s and max 5.32 s. Two waits re-pressed B while the box was
+# still sliding in and closed it: 34 of 81 openings failed and generals died
+# with eggs and cards unused (g1075 ドンダム 28->2 HP, 2026-10-28). The
+# screen can keep the full battle panel during that slide, so neither a
+# readable panel nor continued melee damage proves the press was dropped.
+# Wait out the measured latency plus a small margin before a retry; the
+# count budget below is only for pending receipts written before issued_at
+# existed.
+COMMAND_OPEN_CONFIRM_SECONDS = 5.5
 COMMAND_OPEN_WAITS = 4
-# docich#6034: on a fully readable battle panel the command menu is
-# verifiably closed, so a first B swallowed by the opening animation only
-# costs the enemy the first summon while the hold waits out the full
-# budget. Reobserve briefly, then let the flow resend B. The unknown/text/
-# pending kinds keep COMMAND_OPEN_WAITS because the menu may be sliding in
-# there and a second B would close it again.
-COMMAND_OPEN_BATTLE_WAITS = 2
 
 
 def _full_hp_melee_advantage(cur):
-    if (cur.get('ally') == NAME or cur.get('side') != 'attack'
+    if (_is_hero_general(cur.get('ally')) or cur.get('side') != 'attack'
             or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('enemy') in reference.BOSS_GENERALS
             or cur.get('egg_battle') or cur.get('card_summon_observed')
@@ -3462,27 +3506,28 @@ def _command_open_wait(mem, cur, screen_kind=None):
         cur.pop('command_open_pending', None)
         return None
     # A complete HP panel can survive while the command box slides in.
-    # Repeated B there can close the menu just requested. Current HP is still
-    # read before this short wait, and the old opening budgets are retained.
-    # B was dropped if the melee kept moving while no menu appeared: the
-    # panel HP fell after the open was requested. Release the hold at once so
-    # the same frame can resend B instead of waiting out COMMAND_OPEN_WAITS.
-    issue_hp = pending.get('ally_hp')
-    hp_now = cur.get('ally_hp')
-    if (type(issue_hp) is int and type(hp_now) is int and hp_now < issue_hp):
-        cur.pop('command_open_pending', None)
-        return None
+    # Repeated B there can close the menu just requested. Melee damage during
+    # the slide is expected too, so it is not evidence that the open was
+    # dropped; only the measured maximum draw latency can end the hold.
     pending['waits'] = pending.get('waits', 0) + 1
-    limit = COMMAND_OPEN_BATTLE_WAITS if screen_kind == 'battle' else COMMAND_OPEN_WAITS
-    if (_critical_survival_needed(cur)
-            or (type(hp_now) is int and _ally_burst_danger(cur, hp_now))):
-        limit = 1
-    if pending['waits'] > limit:
+    issued_at = pending.get('issued_at')
+    elapsed = (time.monotonic() - float(issued_at)
+               if type(issued_at) in (int, float) else None)
+    if elapsed is not None and elapsed < COMMAND_OPEN_CONFIRM_SECONDS:
+        expired = False
+    elif elapsed is None and pending['waits'] <= COMMAND_OPEN_WAITS:
+        expired = False
+    else:
+        expired = True
+    if expired:
         cur.pop('command_open_pending', None)
         return None
+    metric = {'owner': pending['owner'], 'waits': pending['waits'],
+              'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}
+    if elapsed is not None:
+        metric['open_elapsed_s'] = round(max(0.0, elapsed), 3)
     _record(mem, 'battle_command_open_wait', **_battle_labels(cur),
-            observed_metric={'owner': pending['owner'], 'waits': pending['waits'],
-                             'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
+            observed_metric=metric,
             reason='戦闘メニューの表示を短く再観測し、未確認の再BやAを送らない')
     return [{'type': 'wait', 'ms': 50}]
 

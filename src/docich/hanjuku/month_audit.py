@@ -2570,6 +2570,36 @@ def _camp_age_months(mem, general):
     return min(1 + sum(1 for start in starts if start > first_tick), 24)
 
 
+def _camp_recall_dispatched(mem, state, general):
+    verification = (_flow(mem).get('recall_verification') or {})
+    if not isinstance(verification, dict):
+        return False
+    if (verification.get('general') != general
+            or verification.get('status') != 'dispatched'
+            or verification.get('input_sent') is not True):
+        return False
+    if type(verification.get('chapter')) is not int or verification['chapter'] != mem.get('chapter'):
+        return False
+    current = _identity(state, mem)
+    proof = verification.get('identity')
+    return bool(_identity_key(current)[0] and _identity_key(current)[1] is not None
+                and isinstance(proof, dict)
+                and _identity_key(proof) == _identity_key(current))
+
+
+def _boss_camp_within_exemption(mem, general, row):
+    from .. import hanjuku_chart as chart
+    from .state.camp_policy import BOSS_CAMP_EXEMPT_MONTHS
+
+    marker = row.get('marker') if isinstance(row, dict) else None
+    candidate = marker.get('castle_candidate') if isinstance(marker, dict) else None
+    exempt = mem.get('boss_camp_exempt')
+    months = exempt.get(general) if isinstance(exempt, dict) else None
+    return (isinstance(candidate, str) and chart.is_boss_castle(candidate)
+            and row.get('broken') is not True
+            and type(months) is int and months <= BOSS_CAMP_EXEMPT_MONTHS)
+
+
 def _build_camp_abandon_incident(runtime, state, after, stay, now):
     mem = after.get('policy') or {}
     context = _context(after)
@@ -4052,6 +4082,10 @@ def _track_camp_abandon(runtime, state, after, now, on_sealed=None):
             continue
         if int(entry.get('months') or 0) < CAMP_ABANDON_MONTHS:
             continue
+        if _camp_recall_dispatched(mem, state, name):
+            continue
+        if _boss_camp_within_exemption(mem, name, row):
+            continue
         incident = _build_camp_abandon_incident(
             runtime, state, after,
             {'general': name, 'months': entry.get('months'),
@@ -5286,6 +5320,11 @@ PROGRESS_STALL_STATE = 'hanjuku_progress_stall.json'
 PROGRESS_STALL_STATE_LIMIT = 64 * 1024
 PROGRESS_STALL_CASTLE_LIMIT = 96
 PROGRESS_STALL_ORDER_LIMIT = 96
+# A launch attempt walks source castle, cards and target picker before the
+# departure commit. Keep it distinct from the march itself: 800 observations
+# (~12 minutes at the measured g1635 ch12 cadence) covers the long preparation
+# path without making a vanished attempt unbounded.
+PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS = 800
 PROGRESS_STALL_RECEIPT = 'hanjuku_resume.json'
 # Same shape as naming.RUNTIME_ID_PATTERN; the audit validates it itself so a
 # receipt cannot name a directory outside the runtimes root.
@@ -5477,6 +5516,109 @@ def _progress_advance(state, mem, chapter):
     return kind
 
 
+def _progress_live_attack_sortie(mem):
+    """Return the live attack/retake launch suppressing a progress alert.
+
+    A progress incident exists to find waves that are not moving. An attack or
+    retake already on the map is the opposite: the game is resolving exactly
+    the chart step the month is waiting for. Their outcome is already bounded
+    by the sortie/march watchdogs, so the progress incident must wait for that
+    outcome instead of firing while the only correct action is to let the wave
+    continue.
+
+    The same boundary is needed before the world-map row exists. The
+    source/cards/target walk is also real forward work: g1635 ch12 re-armed
+    the retake, spent the next minutes in the measured card/target path, and
+    the 30-minute alarm fired in the middle of that preparation. Preparation
+    is therefore evidence only while it is fresh; once the bounded preparation
+    window expires, the normal stall incident is allowed to fire.
+    """
+    if not isinstance(mem, dict) or type(mem.get('tick')) is not int:
+        return None
+    world = mem.get('world') if isinstance(mem.get('world'), dict) else {}
+    sorties = world.get('sorties') if isinstance(world.get('sorties'), dict) else {}
+    launched = (world.get('launched_orders')
+                if isinstance(world.get('launched_orders'), dict) else {})
+    plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
+    if not sorties and not launched and not plan:
+        return None
+    try:
+        from .os_layer.world import march_arrival_limit
+    except Exception:  # noqa: BLE001 - progress reporting must not stop the audit
+        return None
+    now = int(mem.get('tick') or 0)
+
+    def bounded(step, probe, start_tick, purpose, evidence, fixed_limit=None):
+        if type(start_tick) is not int:
+            return None
+        age = now - start_tick
+        if age < 0:
+            return None
+        if fixed_limit is not None:
+            limit = fixed_limit
+        else:
+            try:
+                limit = march_arrival_limit(mem, probe)
+            except Exception:  # noqa: BLE001 - unknown distance must not suppress
+                return None
+        if age >= limit:
+            return None
+        return {'step': step, 'age_ticks': age, 'limit_ticks': limit,
+                'purpose': purpose, 'evidence': evidence}
+
+    for step, sortie in sorties.items():
+        if not isinstance(sortie, dict):
+            continue
+        if sortie.get('status') not in ('en_route', 'launched_unconfirmed'):
+            continue
+        order = launched.get(step) if isinstance(launched.get(step), dict) else {}
+        purpose = sortie.get('purpose') or order.get('purpose')
+        if purpose not in ('attack', 'retake'):
+            continue
+        live = bounded(step, sortie, sortie.get('tick'), purpose, 'world_sortie')
+        if live is not None:
+            return live
+
+    order_states = plan.get('orders') if isinstance(plan.get('orders'), dict) else {}
+    order_starts = (mem.get('order_start_tick')
+                    if isinstance(mem.get('order_start_tick'), dict) else {})
+    chart_plan = plan.get('chart_plan') if isinstance(plan.get('chart_plan'), dict) else {}
+    planned = {row.get('step'): row for row in (chart_plan.get('orders') or [])
+               if isinstance(row, dict) and isinstance(row.get('step'), str)}
+    flow_state = _flow(mem)
+    preparation = []
+    attempt = flow_state.get('sortie_attempt') if isinstance(flow_state.get('sortie_attempt'), dict) else {}
+    if (isinstance(attempt.get('step'), str) and attempt.get('step')
+            and not attempt.get('interrupted')):
+        preparation.append((attempt['step'], attempt.get('confirmation_tick'), 'confirmed_sortie_attempt'))
+    request = flow_state.get('departure_request') if isinstance(flow_state.get('departure_request'), dict) else {}
+    if isinstance(request.get('step'), str) and request.get('step'):
+        preparation.append((request['step'], request.get('requested_tick'), 'departure_request'))
+    active = plan.get('active')
+    if isinstance(active, str) and active:
+        preparation.append((active, order_starts.get(active), 'order_start_preparation'))
+    seen = set()
+    for step, start_tick, evidence in preparation:
+        if step in seen:
+            continue
+        seen.add(step)
+        if order_states.get(step) not in (None, 'pending'):
+            continue
+        order = planned.get(step) or {}
+        snapshot = request.get('snapshot') if step == request.get('step') else {}
+        purpose = order.get('purpose') or (snapshot.get('purpose') if isinstance(snapshot, dict) else None)
+        if purpose not in ('attack', 'retake'):
+            continue
+        if type(start_tick) is not int:
+            start_tick = order_starts.get(step)
+        probe = order or (snapshot if isinstance(snapshot, dict) else {})
+        live = bounded(step, probe, start_tick, purpose,
+                       evidence, PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS)
+        if live is not None:
+            return live
+    return None
+
+
 def _carry_progress_state(runtime, identity):
     """Continue a resumed run's counter from its source runtime, else {}.
 
@@ -5610,6 +5752,13 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
         # battle remains the battle/screen watchdogs' responsibility.
         _write_json(path, state)
         return None
+    if _progress_live_attack_sortie(mem) is not None:
+        # Same boundary as an active battle, one level up: a long attack or
+        # retake march is already bounded by the march-overdue watchdog.  Keep
+        # the accumulated clock, but do not file while that wave can still
+        # produce the attack win/castle progress it was sent to make.
+        _write_json(path, state)
+        return None
     if accum < PROGRESS_STALL_ALERT_SECONDS or cooling:
         _write_json(path, state)
         return None
@@ -5738,6 +5887,7 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
         },
         'sorties': {},
         'evidence': {
+            'runtime_dir': str(Path(runtime).name),
             'decisions': 'hanjuku_decisions.jsonl',
             'events': 'hanjuku_events.jsonl',
             'frames': 'hanjuku_frames/',

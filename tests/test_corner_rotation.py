@@ -75,7 +75,7 @@ def test_flat_live_catalog_and_financial_boundary():
                                      "weather", "tsuitate",
                                      "yosou-oh", "doushi-card", "puyo-corner", "mystery",
                                      "trpg-corner", "communist-law-simulator", "chart-659",
-                                     "geography-world", "international-politics", "english"}
+                                     "geography-world", "international-politics", "english", "jiji-news"}
     assert all(c.live_eligible is False for c in catalog)
     # 2026-10-24 オーナー指示 (#2694) で自動抽選へ復帰。
     lawsim = next(c for c in catalog if c.id == "communist-law-simulator")
@@ -110,8 +110,8 @@ def test_production_profile_marks_common_rotation_enabled_with_auto_tsuitate():
     # 2026-11-25: hanjuku-speedrun 追加 → 20本（manual-only）。
     # #1716: international-politics (newcorner, 同ゲート) → 21本。
     # #1717: english (newcorner, 同ゲート) → 22本。
-    # text-game 親枠化で CLI 5枠が1枠になり 18本。
-    assert len(catalog) == 18
+    # text-game 親枠化で CLI 5枠が1枠になり 18本。時事ニュース追加で19本。
+    assert len(catalog) == 19
     # Issue #698: PR-4 activation (owner-approved) makes ぷよぷよクローン
     # manual-bookable with audio opt-in; auto-rotation still excludes it
     # until a later approved step drops manual_only.
@@ -354,6 +354,8 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
                         "geography-world": "adapter-unavailable",
                         "international-politics": "adapter-unavailable",
                         "english": "adapter-unavailable",
+                        # 速報アーカイブが無い検証環境では fail-closed で不適格。
+                        "jiji-news": "adapter-unavailable",
                         "hanjuku-speedrun": "manual-only"}
     monkeypatch.setattr(manager.adapters["tsuitate"].manager, "control", lambda *_: {
         "state": "playing", "readyForNextRun": False,
@@ -369,6 +371,7 @@ def test_real_adapters_derive_live_eligible_count(tmp_path, monkeypatch):
                         "geography-world": "adapter-unavailable",
                         "international-politics": "adapter-unavailable",
                         "english": "adapter-unavailable",
+                        "jiji-news": "adapter-unavailable",
                         "hanjuku-speedrun": "manual-only"}
 
 

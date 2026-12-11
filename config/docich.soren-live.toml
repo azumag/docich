@@ -83,6 +83,9 @@ corners = [
   { id = "tsuitate", adapter = "tsuitate", game = "tsuitate-view", audio_enabled = true },
   # 音声の再生完了receiptに合わせて全国→11地点→全国を進行。4分は安全上限で、完了時は即復帰。
   { id = "weather", adapter = "weather", game = "weather-view", enabled = true, duration_minutes = 4, fetch_on_start = true, audio_enabled = true },
+  # 時事ニュースコーナー: soviet_now の「時事ニュース速報」アーカイブをまとめ、
+  # 重要トピックをスライドで深掘りする。未解説速報がある時だけ適格。
+  { id = "jiji-news", adapter = "jiji_news", game = "jiji-news-view", enabled = true, duration_minutes = 6, audio_enabled = true },
   # 予想王: チャネルポイント予想の的中率ランキング（上位予想者のみ集計）。
   # 2026-10-14 オーナー承認で有効化（enabled = true）。
   # 2026-10-15 オーナー判断で読み上げを有効化（audio_enabled = true）。
@@ -235,10 +238,17 @@ timezone = "Asia/Tokyo"
 [tsuitate_corner]
 review_agents = "opencode:muse-spark-1.3-contributor-free,opencode-go:longcat-2.5-preview-free,opencode-go:space-bunny-free,amd:DeepSeek-V4-Flash"
 
+# 時事ニュースコーナーのスライド生成chain。非空のchainが課金LLM実行の合意
+# （呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。失敗時は速報アーカイブだけの
+# 決定論的スライドへ fail-closed で落ちる。入力は保存済み速報と検証済み公開材料だけ。
+[jiji_news_corner]
+script_agents = "opencode:muse-spark-1.3-contributor-free,opencode-go:longcat-2.5-preview-free,opencode-go:space-bunny-free,amd:DeepSeek-V4-Flash"
+
 # AI探偵ミステリーのナレーション。空（既定）なら決定論テンプレートだけを読む
 # （課金LLM実行なし）。非空のchainは課金LLM実行の合意（DOCICH_ALLOW_REAL_AI=1）。
 # 入力は決定論エンジンが確定させた事件の事実だけで、LLM出力は読み上げにしか
 # 使われない（ゲーム状態・答えには一切ならない）。開示フェーズは常に定型文。
+
 [mystery_corner]
 narration_agents = ""
 

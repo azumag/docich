@@ -85,9 +85,11 @@ def test_build_segments_summarizes_phases_battles_and_months(tmp_path):
     assert document['segments'][1]['months'] == ['2月', '3月']
     assert document['segments'][0]['bot_versions'] == ['v1', 'v2']
     assert document['bot_versions'] == ['v1', 'v2']
-    # Data the bot does not expose is null, not estimated.
+    # Without decision/event logs the measurements are null, not estimated.
+    assert document['measurement'] == {'logs': 'absent', 'llm': 'deferred'}
     for segment in document['segments']:
         assert segment['sorties'] is None
+        assert segment['sortie_failures'] is None
         assert segment['hold_ms'] is None
         assert segment['stall_ms'] is None
         assert segment['llm_wait_ms'] is None

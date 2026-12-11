@@ -9,6 +9,7 @@ from decimal import Decimal as D
 
 import pytest
 
+from docich.trading import promotion_v5
 from docich.trading.live import promotion
 from docich.trading.live.decide import entry_exit_policies
 from docich.trading.live.ledger import FillRecord, OrderObservation
@@ -24,7 +25,8 @@ from test_trading_live_support import Harness, Workspace, block_network, synthet
 
 NOW = 1795748400.0          # 2026-11-27 12:00 JST
 DAY = 86400.0
-STRONG_DAYS = [f"2026-11-{day}" for day in range(17, 23)]   # six blocks, E ~= 19
+# Twelve blocks: rule v4 crosses on the fifth, seven holdout blocks follow (rule v5).
+STRONG_DAYS = [f"2026-11-{day:02d}" for day in range(13, 25)]
 
 
 @pytest.fixture(autouse=True)
@@ -69,9 +71,12 @@ def _write_slot(ws, symbol, mapping, *, history=False):
         (directory / "paper_strategy_experiment.json").write_text(json.dumps(mapping))
 
 
-def _cell(experiment_id, symbol, value="0.02", days=STRONG_DAYS, v3=True):
-    blocks = [{"day": day, "count": 5, "mean_return": value,
-               "mean_return_corrected": value} for day in days]
+def _cell(experiment_id, symbol, value="0.02", days=STRONG_DAYS, v3=True, values=None):
+    # Blocks alternate +-0.002 around ``value`` so the Sharpe ratio is defined.
+    values = values or [str(D(value) + (D("0.002") if i % 2 else D("-0.002")))
+                        for i in range(len(days))]
+    blocks = [{"day": day, "count": 5, "mean_return": v,
+               "mean_return_corrected": v} for day, v in zip(days, values)]
     cell = {"experiment_id": experiment_id, "symbol": symbol, "closed_sells": 30,
             "return_blocks": blocks}
     if v3:
@@ -112,11 +117,11 @@ def test_a_cell_that_does_not_beat_live_on_the_same_days_is_rejected(h, monkeypa
 
 def test_live_days_without_a_sale_count_as_zero(h, monkeypatch):
     _write_slot(h.ws, "OAS/JPY", _mapping("oas_261117"))
-    # LIVE earned 5% on one day only: mean over the six candidate days is 0.05/6 < 0.02.
+    # LIVE earned 5% on one day only: mean over the candidate days is 0.05/12 < 0.02.
     monkeypatch.setattr(promotion, "live_return_blocks",
                         lambda ledger: {"OAS/JPY": {STRONG_DAYS[0]: 0.05}})
     [change] = _judge(h, [_cell("oas_261117", "OAS/JPY")]).changes
-    assert change.live_mean == pytest.approx(0.05 / 6)
+    assert change.live_mean == pytest.approx(0.05 / len(STRONG_DAYS))
 
 
 def test_min_hold_blocks_a_symbol_changed_less_than_seven_days_ago(h):
@@ -272,3 +277,62 @@ def test_runner_step_survives_a_broken_judge(h, monkeypatch):
     monkeypatch.setattr(promotion, "judge", boom)
     assert runner._promotion_step(h.ws.state, h.ledger, h.lease, h.ps, lambda: NOW) is h.ps
     assert promotion.read_status(h.ws.state)["status"] == "failed"
+
+
+# ---- rule v5: lucky cells are not promoted ------------------------------------------------------
+def test_a_cell_without_a_holdout_yet_waits(h):
+    _write_slot(h.ws, "OAS/JPY", _mapping("oas_261117"))
+    decision = _judge(h, [_cell("oas_261117", "OAS/JPY", days=STRONG_DAYS[:7])])
+    assert decision.changes == ()
+    assert decision.rejected[0]["reason"] == "holdout_pending"
+
+
+def test_a_cell_that_reverts_after_its_lucky_run_fails_the_holdout(h):
+    _write_slot(h.ws, "OAS/JPY", _mapping("oas_261117"))
+    values = ["0.018", "0.022", "0.018", "0.022", "0.018"] + ["-0.001", "0.003"] * 3 + ["0.001"]
+    decision = _judge(h, [_cell("oas_261117", "OAS/JPY", values=values)])
+    assert decision.changes == ()
+    assert decision.rejected[0]["reason"] == "holdout_failed"
+
+
+def test_too_few_trades_are_not_promoted(h):
+    _write_slot(h.ws, "OAS/JPY", _mapping("oas_261117"))
+    cell = _cell("oas_261117", "OAS/JPY")
+    for block in cell["return_blocks_v3"]:
+        block["count"] = 2                      # 24 closed sells < 30
+    decision = _judge(h, [cell])
+    assert decision.changes == () and decision.rejected[0]["reason"] == "too_few_trades"
+
+
+def test_the_same_record_is_deflated_when_many_cells_were_tried():
+    # 30 day blocks, excess return 0.25% +- 0.25%: per-block Sharpe ratio ~0.97.
+    days = [f"2026-10-{day:02d}" for day in range(1, 31)]
+    blocks = [(day, 0.0045 + (0.0025 if i % 2 else -0.0025)) for i, day in enumerate(days)]
+    alone = promotion_v5.judge(blocks, trials=promotion_v5.Trials(1, 0.0), closed_sells=60)
+    assert alone.ok and alone.dsr > 0.99
+    # 200 null cells of 12 blocks have Sharpe ratios with variance ~1/12: the best of them
+    # reaches ~0.8 by chance, so this record is no longer convincing.
+    many = promotion_v5.judge(blocks, trials=promotion_v5.Trials(200, 1 / 12), closed_sells=60)
+    assert not many.ok and many.reason == "deflated_sharpe_low" and many.dsr < 0.95
+
+
+def test_trials_count_only_cells_with_enough_blocks():
+    short = [("2026-10-01", 0.01)] * 3
+    noisy = [(f"2026-10-{d:02d}", 0.001 * (d % 3)) for d in range(1, 8)]
+    flat = [(f"2026-10-{d:02d}", 0.001 * (d % 2)) for d in range(1, 8)]
+    constant = [(f"2026-10-{d:02d}", 0.001) for d in range(1, 8)]
+    trials = promotion_v5.Trials.of([short, noisy, flat, constant])
+    assert trials.count == 3 and trials.variance > 0
+    # a flat series has no Sharpe ratio (float noise would make it astronomically large)
+    assert promotion_v5.moments([value for _, value in constant]) is None
+    assert promotion_v5.expected_max_sharpe(1, 1.0) == 0.0
+
+
+def test_the_evidence_names_the_v5_gate(h):
+    _write_slot(h.ws, "OAS/JPY", _mapping("oas_261117"))
+    decision = _judge(h, [_cell("oas_261117", "OAS/JPY")])
+    evidence = decision.evidence()
+    assert evidence["rule"] == "promotion-v2" and evidence["gate_rule"] == "v5"
+    [change] = evidence["changes"]
+    assert change["holdout_blocks"] >= promotion_v5.HOLDOUT_BLOCKS
+    assert D(change["dsr"]) >= D("0.95")

@@ -1846,8 +1846,46 @@ def test_chart_decisions_are_mirrored_into_their_own_bounded_log(tmp_path, decis
     assert not (tmp_path/'hanjuku_chart_decisions.jsonl').read_text().count('order_launched')
 
 
-def test_failed_menu_drops_cursor_estimate_and_stops_sea_a_spam():
+def test_castle_menu_open_wait_covers_the_select_camera_pan():
+    """g1635 ch12: the castle menu opened about 8 s after the SELECT jump.
+
+    The old next-frame miss started recovery while that menu was still
+    opening; the follow-up SELECT/probe inputs moved the cursor to the hero's
+    castle and the open menu was then read as the wrong source. The grace is
+    bounded: after the twelfth unread post-A observation the old
+    localize/nav_reset recovery still runs.
+    """
+    from docich.hanjuku_pixels import Frame
+    from docich.hanjuku_screen import Screen
+    frame = Frame(256, 224, bytes(256 * 224 * 3))
+    mem = {'chapter': 1, 'variant': 'chart', 'active': '1-A1',
+           'orders': {'1-A1': 'pending'}, 'picked': [],
+           'cursor': list(policy.chart.castles(1)['アルマムーン']),
+           'expect_menu': True, '_records': [], 'select_used': True}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(200, 160))
+
+    for reads in range(1, policy.MENU_OPEN_GRACE_READS):
+        mem['tick'] = int(mem.get('tick') or 0) + 1
+        assert policy.map_step(screen, mem, frame) == []
+        assert mem['expect_menu'] is True
+        assert mem['expect_menu_reads'] == reads
+        kinds = [r['decision'] for r in mem['_records']]
+        assert 'localize' not in kinds and 'nav_reset' not in kinds
+        assert kinds[-1] == 'menu_open_wait'
+        assert mem['_records'][-1]['observed_metric']['reads'] == reads
+
+    mem['tick'] = int(mem.get('tick') or 0) + 1
+    actions = policy.map_step(screen, mem, frame)
+    assert actions and all(a['buttons'][0] in ('up', 'down', 'left', 'right') for a in actions)
+    assert mem['menu_miss'] == 1 and mem['uncertain'] is True
+    kinds = [r['decision'] for r in mem['_records']]
+    assert 'localize' in kinds and 'nav_reset' in kinds
+    assert 'expect_menu' not in mem and 'expect_menu_reads' not in mem
+
+
+def test_failed_menu_drops_cursor_estimate_and_stops_sea_a_spam(monkeypatch):
     """g340: A on open water with a stale アルマムーン estimate looped forever."""
+    monkeypatch.setattr(policy, 'MENU_OPEN_GRACE_READS', 1)  # fast-forward the bounded open wait
     from docich.hanjuku_pixels import Frame
     from docich.hanjuku_screen import Screen
     frame = Frame(256, 224, bytes(256 * 224 * 3))
@@ -1890,6 +1928,7 @@ def test_failed_menu_drops_cursor_estimate_and_stops_sea_a_spam():
 
 def test_failed_menu_on_open_sea_steers_inland_until_roofs_reanchor(monkeypatch):
     """g358: after nav_reset on open water every map frame held input (140 s)."""
+    monkeypatch.setattr(policy, 'MENU_OPEN_GRACE_READS', 1)  # fast-forward the bounded open wait
     monkeypatch.setattr(policy, 'Y_JUMP_OFFSET', {})     # exercises roof navigation, not Y jumps
     from docich.hanjuku_pixels import Frame
     from docich.hanjuku_screen import Screen
@@ -1942,6 +1981,7 @@ def test_leaving_the_map_discards_pending_motion():
 
 def test_castle_menu_seen_clears_menu_miss():
     state = {'policy': {'chapter': 1, 'menu_miss': 2, 'expect_menu': True,
+                        'expect_menu_reads': 3, 'expect_menu_count_tick': 7,
                         'orders': {}, 'picked': []}}
     c = Canvas()
     c.text(64, 31, 'しゅつげき')
@@ -1950,6 +1990,8 @@ def test_castle_menu_seen_clears_menu_miss():
     actions, state = decide(c.frame(), state)
     assert 'menu_miss' not in state['policy']
     assert 'expect_menu' not in state['policy']
+    assert 'expect_menu_reads' not in state['policy']
+    assert 'expect_menu_count_tick' not in state['policy']
 
 
 def test_chart_adjust_request_commentary_states_ai_is_generating():
@@ -2158,6 +2200,35 @@ def test_monster_menu_holds_for_the_enemy_ai_then_act_beyond_the_limit():
     assert actions[0]['buttons'] == ['a']
     stuck = [r for r in records if r['decision'] == 'monster_menu_wait']
     assert stuck[-1]['deviation_reason'] == 'enemy_menu_stuck'
+    assert [r for r in records if r['decision'] == 'monster_menu_choice']
+
+
+def test_enemy_monster_menu_cursor_recheck_still_uses_the_bounded_hold():
+    """docich#6610: scope変更後に騎士が読めない敵側メニューで入力停止しない。"""
+    visible = monster_menu_frame(['ダイナマイト', 'ミサイルくん'],
+                                 ally=('どうし', 90), enemy=('セクシーボンバー', 77), cursor=0)
+    hidden = monster_menu_frame(['ダイナマイト', 'ミサイルくん'],
+                                ally=('どうし', 90), enemy=('セクシーボンバー', 77), cursor=None)
+    state = {'policy': {'chapter': 1}}
+    records = []
+    actions, state = decide(visible, state)
+    records += state['_records']
+    assert actions == []
+    assert state['policy']['monster_menu_hold'] == 1
+
+    state['policy']['monster_menu_cursor_recheck'] = True
+    for expected_hold in range(2, policy.MONSTER_MENU_HOLD_LIMIT + 1):
+        actions, state = decide(hidden, state)
+        records += state['_records']
+        assert actions == []
+        assert state['policy']['monster_menu_hold'] == expected_hold
+
+    actions, state = decide(hidden, state)
+    records += state['_records']
+    assert actions[0]['buttons'] == ['a']
+    stuck = [r for r in records if r['decision'] == 'monster_menu_wait'
+             and r.get('deviation_reason') == 'enemy_menu_stuck']
+    assert stuck and stuck[-1]['observed_metric']['hold_observations'] == policy.MONSTER_MENU_HOLD_LIMIT + 1
     assert [r for r in records if r['decision'] == 'monster_menu_choice']
 
 
@@ -4446,6 +4517,10 @@ def test_elabel_choice_is_an_exit_from_unrelated_month_transaction():
 @pytest.mark.parametrize('cursor', [0, 1, 2])
 def test_elabel_choice_matches_actual_ascii_digit_but_preserves_visible_labels(cursor):
     from docich.hanjuku_screen import egg_choice_names
+    # The top row also wins on strength (v1880): ユニコーン 429 x 12 x
+    # (うしろあしキック 9x2) = 92664 > てつじん8ごう 481 x 12 x (コダイミサイル 4x4)
+    # = 92352 > ドラゴンパピー 322 x 11 x 7 (ALL) = 24794. A near tie: a
+    # formula change can flip it.
     names = ('ユニコーン', 'てつじん8ごう', 'ドラゴンパピー')
     s = parse(egg_choice_frame(names, cursor=cursor))
     assert s.kind == 'egg_choice_menu'

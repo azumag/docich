@@ -5914,6 +5914,8 @@ class GameSwitchCoordinator:
         abandon_program_view: bool = False,
         adopt_failed_candidate: bool = False,
     ) -> SwitchResult:
+        from .adapters.base import AdapterError
+
         state = self.store.canonical.initialize()
         phase = state["phase"]
         warnings: list[str] = []

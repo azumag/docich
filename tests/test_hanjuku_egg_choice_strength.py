@@ -1,5 +1,17 @@
-"""owner 2026-11-26: 選べるエッグの三択は素の5能力の合計が最大の召喚獣を選ぶ。"""
+"""選べるエッグ（エラベル）の三択で強い召喚獣を選ぶ。
+
+owner 2026-11-26: 三択は「強いモンスター」を選ぶ。
+owner 2026-12-11: 5能力の合計（ほぼHP）では しろまどうし などの無力な召喚獣を
+選んでしまう。戦うすべのある召喚獣を先にし、その中は HP×攻撃力×技威力 で比べる。
+"""
+from copy import deepcopy
+
+import pytest
+
+from docich import hanjuku_policy as policy
 from docich import hanjuku_reference as reference
+from docich.hanjuku_screen import egg_choice_names, parse
+from test_hanjuku_chart_bot import egg_choice_frame
 
 
 def test_the_total_is_the_sum_of_the_five_stats():
@@ -9,6 +21,8 @@ def test_the_total_is_the_sum_of_the_five_stats():
 
 
 def test_the_strongest_candidate_wins_regardless_of_row_order():
+    # おめでとり 1000 x (攻撃1 x ミカンをおす 1x16) = 16000; エッグスライム 525,
+    # コロボックル 464. あたためる (自爆) is not counted.
     names = ['エッグスライム', 'おめでとり', 'コロボックル']
     assert reference.strongest_egg_candidate(names) == 'おめでとり'
     assert reference.strongest_egg_candidate(list(reversed(names))) == 'おめでとり'
@@ -27,6 +41,84 @@ def test_the_evidence_table_covers_the_whole_published_roster():
     # 出典の表は 124 体 (2026-11-26 取得)。欠落を検出できるよう件数も固定する。
     assert len(reference.EGG_MONSTER_STATS) == 124
     assert reference.EGG_MONSTER_STATS['エッグマン'] == (1, 1, 1, 1, 4)
+
+
+def test_every_summon_in_the_skill_table_has_stats_and_attack_data():
+    # The four spelling differences between gcgx and wikiwiki must not leave a
+    # selectable monster unranked.
+    missing = [name for name in reference.MONSTER_SKILLS
+               if reference.egg_monster_stats(name) is None
+               or reference.egg_monster_power(name) is None]
+    assert missing == []
+    assert reference.egg_monster_stats('あ た し ♥') == reference.EGG_MONSTER_STATS['あ　た　し　☆']
+    assert reference.egg_monster_stats('スプリミョーネ') == reference.EGG_MONSTER_STATS['スプリミリョーネ']
+
+
+def test_a_powerless_summon_loses_to_any_fighter_even_with_more_hp():
+    # しろまどうし HP 786 (ケアル / ソーリー) against エッグスライム HP 15.
+    assert reference.strongest_egg_candidate(['しろまどうし', 'エッグスライム']) == 'エッグスライム'
+    assert reference.strongest_egg_candidate(['しろまどうし', 'ニンフ', 'ゾンビ']) == 'ニンフ'
+
+
+def test_all_powerless_candidates_still_pick_one():
+    # しろまどうし 786 x 8 = 6288 > ゾンビ 2655 > ウゴカザル 960.
+    assert reference.strongest_egg_candidate(['ゾンビ', 'しろまどうし', 'ウゴカザル']) == 'しろまどうし'
+
+
+def test_live_g1635_triple_keeps_its_pick_and_ranks_by_damage():
+    # g1635 2026-12-11 step 27074: ぞうさんだいおう 835 x 15 x (パオーのはな 15x2) = 375750.
+    names = ['ぞうさんだいおう', 'フロストベビー', 'しろまどうし']
+    assert reference.strongest_egg_candidate(names) == 'ぞうさんだいおう'
+    assert reference.egg_choice_scores(names) == [
+        ['ぞうさんだいおう', 1, 375750], ['フロストベビー', 1, 132990], ['しろまどうし', 0, 6288]]
+
+
+def test_damage_outranks_raw_hp_among_fighters():
+    # Old 5-stat total: ハデデス 699 > ラビットサタン 544. ハデデス's ダジャレ is
+    # 自爆 and ギャグ is ALL 11 -> 666 x 15 x 11 = 109890; ラビットサタン
+    # 513 x 12 x (ラビットキック 7x4) = 172368.
+    assert reference.egg_monster_total('ハデデス') > reference.egg_monster_total('ラビットサタン')
+    assert reference.strongest_egg_candidate(['ハデデス', 'ラビットサタン']) == 'ラビットサタン'
+
+
+def test_effect_only_fighters_are_not_powerless():
+    # wikiwiki 攻撃データ: 威力0の行でも 即死・自爆・HP半減 は戦える。
+    for name in ('ちきゅうちゃん', 'クーモン', 'ダークエルフ', 'マミー', 'とうめいにんげん',
+                 'ランプキン', 'くちびるナイト', 'バリゾーゴン', 'フリージーボーイ', 'バルーンフィンチ'):
+        assert name not in reference.EGG_POWERLESS_MONSTERS
+        assert reference.egg_monster_strength(name)[0] == 1
+    assert reference.strongest_egg_candidate(['しろまどうし', 'ダークエルフ']) == 'ダークエルフ'
+
+
+def test_the_powerless_set_has_no_damage_instant_death_or_self_destruct():
+    assert reference.EGG_POWERLESS_MONSTERS == frozenset({
+        'しろまどうし', 'ゾンビ', 'ウゴカザル', 'あけまつ', 'エッグマン', 'しんエッグマン'})
+    for name in reference.EGG_POWERLESS_MONSTERS:
+        for skill, vs_monster, vs_general, _hits, _is_all, self_damage in (
+                reference.MONSTER_ATTACK_DATA[name].values()):
+            assert (vs_monster, vs_general, self_damage) == (0, 0, False)
+            assert skill not in reference.MONSTER_INSTANT_DEATH_SKILLS
+
+
+def test_on_screen_spellings_resolve_to_the_table_names():
+    assert reference.egg_monster_key('てつじん8ごう') == 'てつじん８ごう'
+    assert reference.egg_monster_key('フリージボーイ') == 'フリージーボーイ'
+    assert reference.egg_monster_key('タマゴキャリー') == 'たまごキャリー'
+    assert reference.egg_monster_key('てつじん9ごう') is None
+    assert reference.egg_monster_key('ハズレ') is None
+    # The half-width digit used to leave てつじん8ごう unranked.
+    assert reference.egg_monster_strength('てつじん8ごう') == reference.egg_monster_strength('てつじん８ごう')
+
+
+@pytest.mark.parametrize('names', [
+    ('フリージボーイ', 'ゲーラス', 'ガーコイル'),
+    ('ゲーラス', 'タマゴキャリー', 'ガーコイル'),
+])
+def test_a_battle_panel_spelling_no_longer_hides_the_whole_picker(names):
+    screen = parse(egg_choice_frame(names, cursor=0))
+    assert screen.kind == 'egg_choice_menu'
+    assert egg_choice_names(screen) == list(names)
+
 
 def test_the_picker_chooses_the_strongest_visible_monster(monkeypatch):
     from types import SimpleNamespace
@@ -50,7 +142,31 @@ def test_the_picker_chooses_the_strongest_visible_monster(monkeypatch):
     actions = menus.egg_choice_step(screen, mem)
 
     assert actions == [menus.pad('a')]
-    picks = [kw['observed_metric'].get('choice') for name, kw in events
-             if name == 'egg_choice_select']
-    assert picks == ['おめでとり']
+    selects = [kw for name, kw in events if name == 'egg_choice_select']
+    assert [kw['observed_metric'].get('choice') for kw in selects] == ['おめでとり']
+    assert selects[0]['observed_metric']['scores'] == [
+        ['エッグスライム', 1, 525], ['おめでとり', 1, 16000], ['コロボックル', 1, 464]]
 
+
+def test_the_picker_moves_off_a_powerless_row_under_the_knight():
+    # The knight sits on しろまどうし (HP 786, row 1). ニンフ (HP 100) is the
+    # next row down and is the only fighter.
+    screen = parse(egg_choice_frame(('ゾンビ', 'しろまどうし', 'ニンフ'), cursor=1))
+    mem = {}
+    assert policy.egg_choice_step(screen, mem) == [policy.pad('down')]
+    assert 'egg_choice_select' not in [r['decision'] for r in mem.get('_records', [])]
+
+
+def test_a_stale_pumpkin_egg_type_still_chooses_like_elabel():
+    # owner 2026-12-11: ランプータンなどのカボチャエッグは戦闘後に選べるエッグへ
+    # 変わることがある。記憶が古い「カボチャエッグ」のままでもスロット扱いせず、
+    # 三択を選ぶ (ぼーぼーどり 106848 > ゲーラス 66000 > ガーコイル 59241)。
+    mem = {'battle': {'ally': 'ランプータン'}, 'egg_types': {'ランプータン': 'カボチャエッグ'}}
+    screen = parse(egg_choice_frame(('ぼーぼーどり', 'ゲーラス', 'ガーコイル'), cursor=2))
+    assert policy.egg_choice_step(screen, deepcopy(mem)) == [
+        policy.pad('up'), {'type': 'wait', 'ms': 60}, policy.pad('up')]
+    at_top = deepcopy(mem)
+    assert policy.egg_choice_step(parse(egg_choice_frame(cursor=0)), at_top) == [policy.pad('a')]
+    assert at_top['egg_choice']['mode'] == 'elabel'
+    select = next(r for r in at_top['_records'] if r['decision'] == 'egg_choice_select')
+    assert select['observed_metric']['choice'] == 'ぼーぼーどり'

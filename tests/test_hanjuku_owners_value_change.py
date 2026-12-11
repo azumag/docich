@@ -123,3 +123,21 @@ def test_a_captured_castle_is_due_for_its_own_roster_read():
         W._apply_world_flags(mem, {B: 'own', C: 'own'})
     assert C in mem['captured']
     assert mem['roster_read_due'][C] == mem['tick'] + W.CAPTURE_READ_DELAY
+
+def test_a_pending_disagreement_survives_a_hidden_read_and_can_confirm_later():
+    """Issue #6628: the Y cursor can hide the target castle on the next pass.
+
+    The hidden castle is not evidence against the first ownership reading;
+    dropping its pending entry made every cursor-covered pass restart the
+    two-read confirmation forever.
+    """
+    mem = memory({B: 'own', C: 'enemy'})
+    with chart.map_context(mem):
+        W._apply_world_flags(mem, {B: 'own', C: 'own'})
+        assert mem['world_map_pending'] == {C: 'own'}
+        W._apply_world_flags(mem, {B: 'own'})       # C hidden under the cursor
+        assert mem['world_map_pending'] == {C: 'own'}
+        assert C not in mem['captured']
+        W._apply_world_flags(mem, {B: 'own', C: 'own'})
+    assert C in mem['captured']
+    assert mem['world_map_pending'] == {}

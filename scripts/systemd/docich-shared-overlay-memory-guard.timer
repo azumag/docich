@@ -1,0 +1,13 @@
+[Unit]
+Description=Periodic shared overlay memory check (docich#5112)
+
+[Timer]
+# Relative to timer activation, not boot: enabling it on a long-running host
+# must not fire immediately during a deploy.
+OnActiveSec=15min
+OnUnitActiveSec=10min
+Persistent=false
+Unit=docich-shared-overlay-memory-guard.service
+
+[Install]
+WantedBy=timers.target

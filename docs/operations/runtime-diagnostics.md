@@ -455,8 +455,17 @@ Chromium rendererだけの VmRSS 合計（MiB）。`.github/workflows/vm-storage
 - しきい値未満へ戻った場合だけ既存alertを閉じる。severity変更時は旧alertを閉じて新しいseverityを作る。
 - 公開Issueにはrenderer RSS・固定しきい値・workflow URLだけを載せる。PID・argv・URL・path・生diagnosticsは載せない。
 
-これは検知・通知のみで、service restart は実行しない。restart は #5113 の
-cooldown付き guard と、ownerが管理する systemd timer の導入・実機検証に分離する。
+この alert は検知・通知のみで、service restart は実行しない。restart は #5113 の
+cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担う。
+
+- user unit `docich-shared-overlay-memory-guard.{service,timer}`（`scripts/systemd/`）を、
+  production deploy の hook `ops/vm_actions/ensure_shared_overlay_memory_guard_timer.sh` が
+  配置して timer を enable する。hook は service を直接 start しない（deploy 中の
+  即時再起動を避ける）。
+- 初回判定は timer 有効化の15分後、以後は10分ごと。
+- overlay unit の cgroup memory が 4 GiB 以上の場合だけ reload する。cooldown は6時間で、
+  reload の直前に `attempted_at` を記録するため、失敗した試行も cooldown に数える
+  （ゲーム切替中などで再起動前に中止した場合も同じ）。
 
 ## 収集元（すべて read-only）
 
@@ -1458,7 +1467,7 @@ SHA・request/lease/runtime識別子・自由文を出力しない。worker/queu
 `hanjuku_speedrun` は `run-soren-live/speedrun/hanjuku-speedrun/` にある
 speedrun RTA の保存記録を、読み取り専用で固定語彙へ投影する。collector は
 `docich.hanjuku_speedrun.rta.*` を import せず、timer / records / attempts.jsonl /
-attempts 配下の manifest と archive_state だけを bounded に読む。repair、
+attempts 配下の manifest と archive_state、直近2試走の segments.json だけを bounded に読む。repair、
 quarantine、書き込み、mkdir、lock 取得、archive.lock / attempts.jsonl.lock の probe は
 行わない。runtime_id・attempt_id・ファイル名・パス・`reason`・`bot_version`・
 `chart_edition`・その他の自由文は出力しない。
@@ -1469,13 +1478,17 @@ quarantine、書き込み、mkdir、lock 取得、archive.lock / attempts.jsonl.
 `active.game=hanjuku-speedrun` のときだけ true で、読めなければ false である。
 `active=false` では縮約形になり、`timer.status` / `timer.attempt_no` /
 `archive.{pending,failed,r2_env}` / `storage.apparent_bytes` /
-`quarantined_files` だけを返す。storage の走査が incomplete のときだけ
+`quarantined_files` / `recent_segments` だけを返す。storage の走査が incomplete のときだけ
 `storage.scan_incomplete=true` を出し、完走時の `scan_complete` は出さない。
 どちらの形でも、null・false・0・空 dict のキーは省略し、空になった入れ子
 dict 自体も省略する。ただしトップレベルの `status` と `active` だけは常に出し、
 入れ子の `status` はこの例外に含めない。読む側は、欠けたキーを
-null / false / 0 と解釈する。compact JSON の上限は、データディレクトリ無しで
-64B、active=falseの最悪構成で256B、active=trueの最悪構成で1088Bである。
+null / false / 0 と解釈する（`recent_segments[].segments` の行配列は例外で、
+下記のとおり null と 0 を位置ごとに保つ）。compact JSON の上限は、データディレクトリ無しで
+64B、`recent_segments` を除く本体が active=falseの最悪構成で256B、active=trueの最悪構成で
+1088B、`recent_segments` を含めて active=false で3200B、active=true で4000Bである。
+節が4000Bを超える場合は最初に `recent_segments` を落とし、
+`recent_segments_omitted=true` を出す。
 
 `timer` の `state` は timer.json の `ok` / `absent` / `invalid` で、symlink、
 64KiB超過、JSON破損、schema/game/status/runtime_id の不一致を `invalid` とする。
@@ -1534,6 +1547,31 @@ collector はこのファイルを open しない。存在と権限が正しく�
 `allocated_bytes`、symlink エントリ数 `symlink_entries` を返す。symlink は辿らず、
 走査は有界である。`quarantined_files` はデータディレクトリ直下の regular fileで、
 名前に `.corrupt-` を含むものの件数だけを返し、名前は出さない。
+
+`recent_segments` は、attempts.jsonl で `finished` / `dnf` の試走を新しい順に最大2件
+並べる（該当が無ければキー自体を省略する）。各要素は次の値だけを持つ。
+
+- `state`: `ok` / `absent`（segments.json が無い。未生成かローカル保持の対象外）/
+  `invalid`（symlink・非通常ファイル・空・256KiB超過・JSON破損・schema/game/
+  attempt_id の不一致・`segments` が配列でない）。`ok` 以外は `attempt_no` と
+  `result` だけを併せて返す。
+- `attempt_no` / `result`（`finished` / `dnf`）: attempts.jsonl の行から。
+- `total_ms`: segments.json から。
+- `measurement`: ログ実測の可否 `ok` / `absent` / `dropped` / `local_clock` /
+  `read_error` / `budget`。`llm`: `ok` / `rotated` / `absent` / `deferred`。
+  どちらも未知の文字列は `other` とし、フィールドが無い（実測追加前の
+  segments.json）ときは省略する。
+- `segments`: 区間ごとの配列の配列。列は順に
+  `[index, end_index, segment_ms, battles, sorties, sortie_failures, hold_ms,
+  stall_ms, llm_wait_ms, observations]`。`index` / `end_index` は0〜11、他は
+  0〜10^10の整数で、欠損・型違い・範囲外は null。null は未計測、0 は実測値0である
+  （`observations` だけは trace が無くても writer が0を書くため、0 は観測なしも含む）。
+  区間が無ければ省略する。最大12区間で、超過分を捨てた場合は `truncated=true`。
+  確定した split の区間だけが並ぶ。
+
+segments.json はパスの全階層を nofollow で開いて256KiBまで読む。attempt_id は
+ファイルの特定と照合にだけ使う。`phase_ms`・`months`・`verdict`・`source`・
+`bot_versions` などの自由文を含みうる値は出さない。
 
 この節は severity の計算を変えない。`hanjuku_tactical.reason=record_not_ready` は
 speedrun active 時にも従来どおり返るが、これは壊れではなく tactical 節が

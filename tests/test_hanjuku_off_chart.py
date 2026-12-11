@@ -84,6 +84,7 @@ def test_goal_anchor_ignores_ambiguous_or_absent_goal_roofs():
 
 
 def test_a_source_that_never_opens_its_menu_falls_back_home_then_fails(monkeypatch):
+    monkeypatch.setattr(policy, 'MENU_OPEN_GRACE_READS', 1)  # fast-forward the bounded open wait
     monkeypatch.setattr(policy, 'Y_JUMP_OFFSET', {})     # exercises roof navigation, not Y jumps
     def arrived(_screen, mem, *_a, **_k):
         mem['anchor'], mem['uncertain'], mem['cursor'] = 'キカンドン', False, [567, 725]
@@ -1970,8 +1971,9 @@ def test_select_to_hero_voids_an_earlier_source_verification(monkeypatch):
     assert 'castle_verified' not in mem
 
 
-def test_a_missed_castle_menu_voids_the_source_verification():
+def test_a_missed_castle_menu_voids_the_source_verification(monkeypatch):
     """A lost position means the next castle menu may be another castle's."""
+    monkeypatch.setattr(policy, 'MENU_OPEN_GRACE_READS', 1)  # fast-forward the bounded open wait
     mem = {'chapter': 1, 'variant': 'chart', 'active': '1-A1',
            'orders': {'1-A1': 'pending'}, 'picked': [],
            'cursor': list(CASTLES['アルマムーン']), 'castle_verified': '1-A1',

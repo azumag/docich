@@ -5985,12 +5985,25 @@ CORNER_STATE_FILES = {
     "nethack_corner": "nethack_corner.json",
     "nethack_corner_manual": "nethack_corner_manual.json",
     "soren91_corner": "soren91_corner.json",
+    "soren91_corner_manual": "soren91_corner_manual.json",
+    "retro_corner_manual": "retro_corner_manual.json",
     "chart": "chart_corner_659_runtime.json",
     "new_corner": "new_corner.json",
 }
 
 # Fixed enum of the switch result a corner recorded in its own state file.
 SWITCH_STATUSES = frozenset({"queued", "succeeded", "failed", "rolled_back"})
+
+# Fixed docich.game_switch ERROR_* values. Keep in sync (a test compares them);
+# corner_health.SWITCH_ERROR_CODES mirrors this set.
+SWITCH_ERROR_CODES = frozenset({
+    "busy", "queued", "request_conflict", "invalid_game", "already_active",
+    "no_active_game", "invalid_rotation", "prepare_failed", "quiesce_failed",
+    "round_boundary_unsupported", "start_failed", "readiness_timeout",
+    "agent_start_failed", "rollback_failed", "state_corrupt",
+    "recovery_required", "probe_failed", "timeout", "internal",
+    "source_fence_lost",
+})
 
 # These are the remaining sources consulted by rotation's live and retired
 # adapters. Do not derive filenames from state, catalog rows or request IDs.
@@ -6172,6 +6185,16 @@ WEATHER_OPERATIONS = frozenset({"start", "switch", "stop"})
 WEATHER_AUDIO_DELIVERY_STATUSES = frozenset({
     "running", "stopping", "completed", "stopped", "failed",
 })
+WEATHER_AUDIO_STOP_REASONS = frozenset({
+    "request-invalid", "audio-disabled", "forecast-expired", "runtime-transition",
+    "operator-moved", "corner-ended", "resume-stop",
+})
+WEATHER_AUDIO_REJECTED_REASONS = frozenset({
+    "expired", "runtime_mismatch", "queue_rejected", "player_rejected",
+})
+WEATHER_AUDIO_INTERRUPTED_REASONS = frozenset({
+    "runtime_fence_lost", "worker_interrupted", "playback_interrupted",
+})
 _WEATHER_UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
@@ -6194,6 +6217,20 @@ def _weather_selection_kind(request_id):
 
 def _weather_game(value):
     return value if isinstance(value, str) and _WEATHER_GAME_RE.fullmatch(value) else None
+
+
+def _weather_audio_delivery_reason(value):
+    """Project one fixed audio stop/rejection vocabulary, never free text."""
+    if not isinstance(value, str):
+        return "unknown"
+    if value in WEATHER_AUDIO_STOP_REASONS:
+        return value
+    prefix, separator, reason = value.partition(":")
+    if separator and prefix == "rejected" and reason in WEATHER_AUDIO_REJECTED_REASONS:
+        return value
+    if separator and prefix == "interrupted" and reason in WEATHER_AUDIO_INTERRUPTED_REASONS:
+        return value
+    return "unknown"
 
 
 def _weather_identity(value):
@@ -6338,6 +6375,7 @@ def _weather_corner_projection(state_dir, rotation, rotation_readable):
         "restored_runtime_matches_current": None,
         "audio_delivery_present": False,
         "audio_delivery_status": "unknown",
+        "audio_delivery_reason": "unknown",
         "audio_next_index": None,
     }
     if not readable:
@@ -6381,6 +6419,11 @@ def _weather_corner_projection(state_dir, rotation, rotation_readable):
         _rotation_enum(delivery.get("status"), WEATHER_AUDIO_DELIVERY_STATUSES)
         if audio_delivery_present else "unknown"
     )
+    audio_delivery_reason = "unknown"
+    if audio_delivery_present:
+        audio_delivery_reason = _weather_audio_delivery_reason(delivery.get("reason"))
+        if audio_delivery_reason == "unknown":
+            audio_delivery_reason = _weather_audio_delivery_reason(delivery.get("stop_reason"))
     audio_next_index = delivery.get("next_index") if audio_delivery_present else None
     if type(audio_next_index) is not int or not 0 <= audio_next_index <= 13:
         audio_next_index = None
@@ -6419,6 +6462,7 @@ def _weather_corner_projection(state_dir, rotation, rotation_readable):
         ),
         audio_delivery_present=audio_delivery_present,
         audio_delivery_status=audio_delivery_status,
+        audio_delivery_reason=audio_delivery_reason,
         audio_next_index=audio_next_index,
         start_request_matches_rotation=(
             start_id == owner_id if start_id is not None and owner_id is not None else None
@@ -7185,6 +7229,7 @@ def _project_corner_state(data):
         and (error_code == "recovery_required" or legacy_recovery_error)
     )
     finish_reason = data.get("finish_reason")
+    start_failure_code = data.get("start_failure_code")
     unchanged_seconds = _finite_number(data.get("screen_unchanged_seconds"))
     screen_readable = data.get("screen_readable")
     return {
@@ -7209,6 +7254,10 @@ def _project_corner_state(data):
             "recovery_required" if error_code == "recovery_required" else None
         ),
         "recovery_required": recovery_required,
+        "start_failure_code": (
+            start_failure_code if isinstance(start_failure_code, str)
+            and start_failure_code in SWITCH_ERROR_CODES else None
+        ),
         "announcements": announcements,
         "improve_job": improve_job,
         "end_reason": (data.get("end_reason") if data.get("end_reason")
@@ -8750,6 +8799,38 @@ def _project_corner_state(data):
             "hanjuku-chart-v1852-speedrun-road-attack-win-progress",
             "hanjuku-chart-v1853-confused-red-message",
             "hanjuku-chart-v1855-ch10-boss-two-sources",
+            "hanjuku-chart-v1856-carry-priority-healing",
+            "hanjuku-chart-v1856-speedrun-carry-priority-healing",
+            "hanjuku-chart-v1857-egg-resummon-block",
+            "hanjuku-chart-v1858-hero-only-retreat",
+            "hanjuku-chart-v1859-nebaneba-grey-egg-menu",
+            "hanjuku-chart-v1860-monster-enemy-cursor-hold",
+            "hanjuku-chart-v1861-target-owner-mismatch",
+            "hanjuku-chart-v1862-arrival-probe-menu-owner",
+            "hanjuku-chart-v1863-roster-next-stray-menu",
+            "hanjuku-chart-v1864-launched-kit-leftover",
+            "hanjuku-chart-v1865-recall-yes-no-release",
+            "hanjuku-chart-v1866-summon-plain-menu",
+            "hanjuku-chart-v1867-summon-card-priority",
+            "hanjuku-chart-v1869-status-attack-only",
+            "hanjuku-chart-v1870-summon-box-generic",
+            "hanjuku-chart-v1871-camp-abandon-receipt",
+            "hanjuku-chart-v1872-gold-enemy-castle",
+            "hanjuku-chart-v1873-card-chain-unconfirmed",
+            "hanjuku-chart-v1874-white-egg-open-hold",
+            "hanjuku-chart-v1875-card-open-per-card",
+            "hanjuku-chart-v1876-progress-live-march-defer",
+            "hanjuku-chart-v1876-speedrun-progress-live-march-defer",
+            "hanjuku-chart-v1877-card-select-torn-header",
+            "hanjuku-chart-v1877-speedrun-card-select-torn-header",
+            "hanjuku-chart-v1878-chapter12-blocked-legs",
+            "hanjuku-chart-v1879-retake-owner-mismatch",
+            "hanjuku-chart-v1880-elabel-fighter-strength",
+            "hanjuku-chart-v1881-ch12-staging-heliopolis",
+            "hanjuku-chart-v1882-progress-launch-prep",
+            "hanjuku-chart-v1883-egg-menu-retry",
+            "hanjuku-chart-v1884-menu-open-grace",
+            "hanjuku-chart-v1885-hero-castle-surplus",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
@@ -10424,6 +10505,7 @@ def _collect_corner_files(state_dir, payload, now):
 
     for name in (
         "retro_corner",
+        "retro_corner_manual",
         "paper_corner",
         "paper_corner_manual",
         "nethack_corner",
@@ -10434,6 +10516,7 @@ def _collect_corner_files(state_dir, payload, now):
         "mystery_corner",
         "lawsim_corner",
         "soren91_corner",
+        "soren91_corner_manual",
         "new_corner",
     ):
         present, readable, data = _load_state_file(state_dir / CORNER_STATE_FILES[name])
@@ -14357,6 +14440,20 @@ _SPEEDRUN_HISTORY_LIMIT = 4 * 1024 * 1024
 _SPEEDRUN_HISTORY_LINE_LIMIT = 16 * 1024
 _SPEEDRUN_HISTORY_ROWS = 2000
 _SPEEDRUN_SMALL_JSON_LIMIT = 256 * 1024
+_SPEEDRUN_ENDED_STATUSES = frozenset({"finished", "dnf"})
+_SPEEDRUN_RECENT_ATTEMPTS = 2
+_SPEEDRUN_LOG_STATES = frozenset({
+    "ok", "absent", "dropped", "local_clock", "read_error", "budget",
+})
+_SPEEDRUN_LLM_STATES = frozenset({"ok", "rotated", "absent", "deferred"})
+# Column order of one ``recent_segments[].segments`` row, after ``index`` and
+# ``end_index``.  Readers depend on the positions.
+_SPEEDRUN_SEGMENT_VALUES = (
+    "segment_ms", "battles", "sorties", "sortie_failures", "hold_ms",
+    "stall_ms", "llm_wait_ms", "observations",
+)
+# Compact-JSON ceiling of the whole section; ``recent_segments`` goes first.
+_SPEEDRUN_SECTION_BYTES = 4000
 _SPEEDRUN_ARCHIVE_CODES = frozenset({
     "invalid_attempt_id", "gzip_pending", "frames_tar_failed", "internal_error",
     "head_failed", "head_missing", "size_mismatch", "missing_attempt",
@@ -14365,6 +14462,9 @@ _SPEEDRUN_ARCHIVE_CODES = frozenset({
     "invalid_credentials", "missing_host", "file_unreadable", "invalid_endpoint",
     "insecure_endpoint", "invalid_object_key", "invalid_bucket", "network",
     "invalid_content_length",
+    "file_unwritable", "incomplete_body", "invalid_attempt_name", "invalid_listing",
+    "invalid_remote_manifest", "not_found", "output_not_empty", "output_not_writable",
+    "too_large", "too_many_files", "total_too_large", "unsafe_key", "unsafe_output",
 })
 _SPEEDRUN_HTTP_CODE_RE = re.compile(r"http_[1-5][0-9]{2}")
 
@@ -14625,6 +14725,7 @@ def _speedrun_history_projection(data_dir):
             continue
         rows.append({
             'attempt_id': row.get('attempt_id'),
+            'attempt_no': _speedrun_int(row.get('attempt_no'), 1, 1000000),
             'status': row.get('status'),
             'archived': row.get('archived') is True,
         })
@@ -14909,6 +15010,87 @@ def _speedrun_quarantined_files(data_dir):
     return count
 
 
+def _speedrun_code(value, allowed):
+    """A fixed code, ``other`` for an unknown string, otherwise ``None``."""
+    if not isinstance(value, str):
+        return None
+    return value if value in allowed else 'other'
+
+
+def _speedrun_segment_row(segment):
+    row = [_speedrun_int(segment.get(key), 0, _SPEEDRUN_SEGMENTS - 1)
+           for key in ('index', 'end_index')]
+    row.extend(_speedrun_int(segment.get(key), 0, 10**10)
+               for key in _SPEEDRUN_SEGMENT_VALUES)
+    return row
+
+
+def _speedrun_segments_entry(data_dir, attempt_id, attempt_no, status):
+    """Integer summary of one attempt's ``segments.json``."""
+    entry = {'state': 'invalid', 'attempt_no': attempt_no, 'result': status}
+    try:
+        document, _mtime = _speedrun_read_json(
+            Path(data_dir) / 'attempts' / attempt_id / 'segments.json',
+            _SPEEDRUN_SMALL_JSON_LIMIT)
+    except FileNotFoundError:
+        return {**entry, 'state': 'absent'}
+    except (OSError, ValueError, UnicodeError, TypeError, RecursionError):
+        return entry
+    segments = document.get('segments')
+    if (document.get('schema') != 1 or document.get('game') != _SPEEDRUN_GAME
+            or document.get('attempt_id') != attempt_id
+            or not isinstance(segments, list)):
+        return entry
+    measurement = document.get('measurement')
+    if not isinstance(measurement, dict):
+        measurement = {}
+    rows = [_speedrun_segment_row(segment)
+            for segment in segments[:_SPEEDRUN_SEGMENTS]
+            if isinstance(segment, dict)]
+    return {
+        **entry,
+        'state': 'ok',
+        'total_ms': _speedrun_int(document.get('total_ms'), 0, 10**10),
+        'measurement': _speedrun_code(measurement.get('logs'), _SPEEDRUN_LOG_STATES),
+        'llm': _speedrun_code(measurement.get('llm'), _SPEEDRUN_LLM_STATES),
+        'segments': rows or None,
+        'truncated': len(segments) > _SPEEDRUN_SEGMENTS,
+    }
+
+
+def _speedrun_recent_segments(data_dir, rows):
+    """The newest ended attempts, newest first; ``None`` when there are none.
+
+    ``attempt_id`` only locates the file and is never part of the output.
+    """
+    entries = []
+    seen = set()
+    for row in reversed(rows):
+        attempt_id = row.get('attempt_id')
+        if not _speedrun_valid_component(attempt_id) or attempt_id in seen:
+            continue
+        seen.add(attempt_id)
+        status = row.get('status')
+        if not (isinstance(status, str) and status in _SPEEDRUN_ENDED_STATUSES):
+            continue
+        entries.append(_speedrun_segments_entry(
+            data_dir, attempt_id, row.get('attempt_no'), status))
+        if len(entries) >= _SPEEDRUN_RECENT_ATTEMPTS:
+            break
+    return entries or None
+
+
+def _speedrun_fit_section(section):
+    """Drop ``recent_segments`` first when the section exceeds its ceiling."""
+    if 'recent_segments' in section:
+        encoded = json.dumps(section, separators=(',', ':'), sort_keys=True,
+                             ensure_ascii=False).encode('utf-8')
+        if len(encoded) > _SPEEDRUN_SECTION_BYTES:
+            del section['recent_segments']
+            section['recent_segments_omitted'] = True
+    return section
+
+
 def _collect_hanjuku_speedrun(state_dir, now, *, home):
     """Read-only fixed projection of the speedrun RTA records.
 
@@ -14944,6 +15126,11 @@ def _collect_hanjuku_speedrun(state_dir, now, *, home):
             data_dir, rows, dir_names, dir_truncated, timer_raw, now)
         archive['r2_env'] = _speedrun_r2_env_state(home)
         storage = _speedrun_storage_usage(data_dir)
+        try:
+            recent_segments = _speedrun_recent_segments(data_dir, rows)
+        except Exception:
+            # Optional evidence must not blank the rest of the section.
+            recent_segments = None
         full = {
             'status': 'ok',
             'active': active,
@@ -14953,6 +15140,7 @@ def _collect_hanjuku_speedrun(state_dir, now, *, home):
             'archive': archive,
             'storage': storage,
             'quarantined_files': _speedrun_quarantined_files(data_dir),
+            'recent_segments': recent_segments,
         }
         if not active:
             full = {
@@ -14972,8 +15160,9 @@ def _collect_hanjuku_speedrun(state_dir, now, *, home):
                     'scan_incomplete': storage.get('scan_complete') is False,
                 },
                 'quarantined_files': full['quarantined_files'],
+                'recent_segments': recent_segments,
             }
-        return _speedrun_prune(full)
+        return _speedrun_fit_section(_speedrun_prune(full))
     except Exception:
         return {'status': 'unavailable', 'active': active}
 
@@ -18357,13 +18546,55 @@ def _host_metrics_hard_trim(payload, text):
 # evidence bodies that pushed the envelope over (#2884).
 _CORNER_STUB_KEYS = (
     "present", "readable", "status", "game", "previous_game",
-    "end_reason", "finish_reason", "last_error_code", "completed_at",
-    "updated_at", "phase", "active_game",
+    "end_reason", "finish_reason", "last_error_code", "started_at", "completed_at",
+    "updated_at", "phase", "active_game", "recovery_required",
+    # corner_health reads the weather end/audio evidence and the start-failure
+    # alert from these fields; stubbing them away would silently close or
+    # misclassify the alert on a fat envelope.
+    "audio_delivery_status", "audio_delivery_reason", "audio_next_index",
+    "start_failure_code",
     # Retro-corner wedges are diagnosed from these two evidence fields alone
     # (g1163 2026-11-14: the whole entry was stubbed at the hard ceiling and
     # both the settle code and the lock probe disappeared).
     "restoring_settle_code", "lock_state",
 )
+
+# The monitor's fixed corner state names. Keep in sync with
+# ops/vm_actions/corner_health.py CORNER_STATE_NAMES (regression-tested). These
+# skeletons ride inside the hard-kept rotation ledger only when the whole
+# corners section is dropped; normal envelopes carry the full entries instead.
+CORNER_HEALTH_STATE_NAMES = (
+    "retro_corner",
+    "retro_corner_manual",
+    "paper_corner",
+    "paper_corner_manual",
+    "nethack_corner",
+    "nethack_corner_manual",
+    "tsuitate_corner",
+    "yoso_corner",
+    "doushi_corner",
+    "mystery_corner",
+    "lawsim_corner",
+    "soren91_corner",
+    "soren91_corner_manual",
+    "weather_corner",
+)
+
+_CORNER_MONITOR_KEYS = (
+    "present", "readable", "status", "game", "started_at", "completed_at",
+    "recovery_required", "end_reason", "start_failure_code",
+    "audio_delivery_status", "audio_delivery_reason", "audio_next_index",
+)
+
+
+def _corner_monitor_projection(entry):
+    """Minimum corner-health lifecycle evidence retained at the hard ceiling."""
+    if not isinstance(entry, dict) or entry.get("readable") is not True:
+        return None
+    row = {key: entry[key] for key in _CORNER_MONITOR_KEYS if key in entry}
+    return row or None
+
+
 # Corners entries that never stub individually: ``game_switch`` is the
 # identity of what is actually on screen and ``corner_rotation`` is the
 # ledger an operator opens diagnostics to check when the rotation wedges.
@@ -18391,6 +18622,17 @@ def _section_omission_stub(key, value):
         for keep in _CORNER_HARD_KEEP:
             entry = value.get(keep)
             if isinstance(entry, dict):
+                if keep == "corner_rotation":
+                    # Copy before attaching the monitor fallback: the entry
+                    # itself stays the operator's ledger projection.
+                    entry = dict(entry)
+                    corner_states = {}
+                    for name in CORNER_HEALTH_STATE_NAMES:
+                        row = _corner_monitor_projection(value.get(name))
+                        if row is not None:
+                            corner_states[name] = row
+                    if corner_states:
+                        entry["corner_states"] = corner_states
                 stub[keep] = entry
     elif key == "hanjuku_tactical" and isinstance(value, dict):
         # #4152: keep the same small projections the soft budget keeps, so a

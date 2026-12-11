@@ -75,8 +75,23 @@ def test_opening_menu_reaches_egg_use_for_the_wounded_holder():
     assert rec['observed_metric']['label'] == 'たまごをつかう'
 
 
+def test_opening_menu_b_is_not_repressed_while_the_box_may_be_sliding_in():
+    # docich#6648/g1635 グレイ vs ゼウス: the full HP panel stayed
+    # visible while the command box was sliding in. Two early retry B presses
+    # went out before the first readable menu while HP fell 31->9.
+    mem = memory(hp=24, enemy_hp=49, egg_uses=4)
+    screen = battle(mem)
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    for hp in (24, 20, 16, 12):
+        screen.battle.ally_hp = hp
+        assert p.battle_step(screen, mem) == [{'type': 'wait', 'ms': 50}]
+    assert mem['battle']['command_open_pending']['owner'] == 'survival'
+    assert sum(r.get('decision') == 'battle_command_open_requested'
+               for r in mem.get('_records', ())) == 1
+
+
 def test_opening_menu_still_offers_cards_first_when_held():
-    mem = memory(egg_uses=None, planned_cards=['エンジェリン'])
+    mem = memory(hp=13, egg_uses=0, planned_cards=['エンジェリン'])
     assert p.battle_step(battle(mem), mem) == [p.pad('b')]
     # docich#5998: a confirmed carried card opens proactively at battle start,
     # so the carried tactic owns the menu open instead of the bounded

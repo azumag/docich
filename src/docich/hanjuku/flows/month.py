@@ -6,7 +6,7 @@ the economy plan, and verifies each transaction against the visible receipt.
 from __future__ import annotations
 from ..state.session_phases import ArmyCheckStage, MonthSubStage
 from ..state.regions import flow as _flow, world as _world
-from ..strategy.orders import active_sortie_launch_priority
+from ..strategy.orders import _hero_station, active_sortie_launch_priority
 
 import re
 import unicodedata
@@ -61,14 +61,19 @@ RECRUIT_READ_DELAY = 40        # ticks after a join before the home roster is re
 
 
 def _schedule_recruit_roster_read(mem):
-    """Schedule the home roster receipt without delaying an earlier probe."""
+    """Schedule the hero castle's roster receipt without delaying a probe.
+
+    Recruits join the hero's castle (owner 2026-11-18), which is the home
+    castle only until he moves: reading the home list then left every recruit
+    uncounted, so none of them was ever moved forward or sent out.
+    """
     due = mem.setdefault('roster_read_due', {})
-    home = chart.home_castle(mem.get('chapter') or 0)
+    castle = _hero_station(mem, _owned(mem))
     new_due = int(mem.get('tick') or 0) + RECRUIT_READ_DELAY
-    existing_due = due.get(home)
+    existing_due = due.get(castle)
     # A recruitment receipt must not postpone a castle capture, return,
     # or reinforcement roster probe already scheduled for this castle.
-    due[home] = min(existing_due, new_due) if type(existing_due) is int else new_due
+    due[castle] = min(existing_due, new_due) if type(existing_due) is int else new_due
 
 
 def army_count_owned(mem):
@@ -1486,6 +1491,10 @@ def _month_extra(screen, mem, shop, *, recruit_only=False, egg_only=False):
             return move
         if opened:
             shop[sub] = 'opened'
+            if sub == 'recruit':
+                shop.pop('recruit_menu_wait', None)
+            elif sub == 'egg':
+                shop.pop('egg_menu_wait', None)
             _flow(mem)['month_sub'] = {'kind': sub, 'gold_before': gold, 'presses': 0, 'key': shop.get('key'),
                                 'left_menu': False}
             if sub == 'recruit':
@@ -1495,15 +1504,21 @@ def _month_extra(screen, mem, shop, *, recruit_only=False, egg_only=False):
                     reason=f'{label}を選択')
             return move if isinstance(move, list) else [pad('a')]
         if move is None:
-            if sub == 'egg' and shop.get('egg_before_recruit'):
+            if sub == 'egg' and (shop.get('egg_before_recruit') or shop.get('egg_priority')):
                 waits = int(shop.get('egg_menu_wait') or 0) + 1
                 shop['egg_menu_wait'] = waits
                 if waits <= 6:
+                    if waits == 1:
+                        _record(mem, 'egg_recover_menu_wait', month=shop.get('key'),
+                                observed_metric={'waits': waits},
+                                reason='卵回復欄の一時的な未読で当月の回復を打ち切らず、有限回だけ再観測する')
                     return []  # a blinking/unread hand is not an absent recovery menu
-                shop[sub] = 'unverified'
+                shop[sub] = 'unverified' if shop.get('egg_before_recruit') else 'skipped'
                 _record(mem, 'egg_recover_menu_unconfirmed', month=shop.get('key'),
-                        observed_metric={'waits': waits},
-                        reason='回復欄・カーソルを有限回待っても読めないため回復を未確認とし募集を行わない')
+                        observed_metric={'waits': waits, 'terminal': shop[sub]},
+                        reason=('回復欄・カーソルを有限回待っても読めないため回復を未確認とし募集を行わない'
+                                if shop.get('egg_before_recruit') else
+                                '回復欄・カーソルを有限回待っても読めないため当月の回復を見送り、回復費を兵士・切り札へ使わない'))
                 continue
             if sub == 'recruit' and shop.get('recruit_priority'):
                 # g508 1-8: the first menu/cursor reading was incomplete;
@@ -3198,7 +3213,7 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
                     country['count'] += 1
                     country['joined'].append(joined[1])
                 invalidate(mem)
-                # The new general is placed in our country; the home castle's
+                # The new general is placed in our country; the hero castle's
                 # own list is the receipt. Without a due nobody opens it and
                 # the join stays "unclassified" while the country count and
                 # the visible garrison disagree (g1163 2026-11-13 22:5x:

@@ -32,6 +32,20 @@ def menu(labels=('たまごをつかう', 'きりふだ', 'たいきゃく'), se
     return Screen(lines, hand, ''.join(labels), kind=kind)
 
 
+def grey_menu_label(screen, label):
+    """Move one synthetic command row to the disabled grey row set."""
+    compact = label.replace(' ', '')
+    grey = [line for line in screen.lines
+            if line.text.replace(' ', '').startswith(compact)]
+    if not grey:
+        return screen
+    screen.lines = [line for line in screen.lines if line not in grey]
+    screen.menu_rows = [line for line in (screen.menu_rows or ()) if line not in grey]
+    screen.grey_menu_rows = list(getattr(screen, 'grey_menu_rows', None) or ()) + grey
+    screen.text = (screen.text or '').replace(label, '')
+    return screen
+
+
 def test_danger_opens_menu_then_selects_visible_heal_before_damage():
     mem = memory()
     assert p.battle_step(battle(mem), mem) == [p.pad('b')]
@@ -51,7 +65,7 @@ def test_danger_opens_menu_then_selects_visible_heal_before_damage():
     assert not mem['battle']['card_flow']
 
 
-@pytest.mark.parametrize('cards', [('デッドガン', 'ファバード'), ()])
+@pytest.mark.parametrize('cards', [('デッドガン', 'ブレイコウ'), ()])
 def test_no_safe_card_returns_to_parent_menu_and_uses_egg(cards):
     mem = memory()
     p.battle_step(battle(mem), mem)
@@ -111,21 +125,21 @@ def test_rescue_prefers_a_card_that_drops_the_enemy_egg():
     cur = memory()['battle']
     cur.update(enemy='クミン', ally='ココット', start_enemy_hp=12, start_ally_hp=9,
                enemy_hp=12, ally_hp=9)
-    assert p._rescue_card(['ブラッキー', 'グリンボー'], cur) == 'グリンボー'
+    assert p._rescue_card({}, ['ブラッキー', 'グリンボー'], cur) == 'グリンボー'
 
 
 def test_rescue_keeps_the_heal_and_fixed_order_when_nothing_drops():
     cur = memory()['battle']
     cur.update(enemy='ブリー', ally='ココット')       # 29+24 = 53 -> 余り5
     # グリンボー(4) is not greater than 5, so the fixed order stands.
-    assert p._rescue_card(['ブラッキー', 'グリンボー'], cur) == 'ブラッキー'
-    assert p._rescue_card(['エンジェリン', 'ブラッキー'], cur) == 'エンジェリン'
+    assert p._rescue_card({}, ['ブラッキー', 'グリンボー'], cur) == 'ブラッキー'
+    assert p._rescue_card({}, ['エンジェリン', 'ブラッキー'], cur) == 'エンジェリン'
     # An eggless enemy never spends a card on a drop.
-    assert p._rescue_card(['ブラッキー', 'グリンボー'], {**cur, 'enemy': 'バジル'}) == 'ブラッキー'
+    assert p._rescue_card({}, ['ブラッキー', 'グリンボー'], {**cur, 'enemy': 'バジル'}) == 'ブラッキー'
     # An unknown general's max HP fails closed to the fixed order.
-    assert p._rescue_card(['グリンボー', 'ブラッキー'],
+    assert p._rescue_card({}, ['グリンボー', 'ブラッキー'],
                           {**cur, 'enemy': 'アルベルト'}) == 'グリンボー'
-    assert p._rescue_card(['グリンボー', 'ブラッキー'],
+    assert p._rescue_card({}, ['グリンボー', 'ブラッキー'],
                           {**cur, 'ally': 'だれか'}) == 'グリンボー'
 
 
@@ -169,11 +183,21 @@ def test_no_card_row_uses_readable_egg_despite_learned_pass():
     assert p.battle_menu_step(menu(('たまごをつかう',)), mem) == [p.pad('a')]
 
 
+def test_live_white_egg_row_outranks_a_zero_count():
+    # g1635 ch12 24-6 ガスパチョ: 卵0の台帳側だけを見て白行のメニューを
+    # 閉じると、危険HPの再確認Bが敗北へ間に合わない。実画面の白行を選ぶ。
+    mem = memory()
+    mem['egg_uses'] = {'どうし': 0}
+    p.battle_step(battle(mem), mem)
+    assert p.battle_menu_step(menu(('たまごをつかう',)), mem) == [p.pad('a')]
+    assert mem['battle']['survival']['egg_attempted'] is True
+
+
 def test_greyed_egg_and_unsafe_cards_are_not_selected():
     mem = memory()
     p.battle_step(battle(mem), mem)
     p.battle_menu_step(menu(('きりふだ',)), mem)
-    assert p.card_list_step(menu(('ファバード',), kind='text'), mem) == [p.pad('b')]
+    assert p.card_list_step(menu(('ブレイコウ',), kind='text'), mem) == [p.pad('b')]
     assert p.battle_menu_step(menu(('きりふだ',)), mem) == [p.pad('b')]
     assert mem['battle']['survival']['exhausted']
     assert p.battle_step(battle(mem), mem)[0] == p.pad('a', 3)
@@ -200,10 +224,9 @@ def test_unreadable_cursor_and_missing_menu_are_bounded():
     mem['battle']['ally'] = 'クミン'
     for _ in range(3):
         assert p.battle_step(battle(mem), mem) == [p.pad('b')]
-        # docich#6034: a fully readable battle panel verifiably has no menu
-        # open, so the swallowed-B hold is COMMAND_OPEN_BATTLE_WAITS long.
-        for _ in range(p.COMMAND_OPEN_BATTLE_WAITS):
+        for _ in range(p.COMMAND_OPEN_WAITS):
             assert p.battle_step(battle(mem), mem) == [{'type': 'wait', 'ms': 50}]
+        mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
     assert p.battle_step(battle(mem), mem)[0] == p.pad('a', 3)
     for _ in range(12):
         assert p.battle_menu_step(menu(selected=None), mem) == []
@@ -212,16 +235,21 @@ def test_unreadable_cursor_and_missing_menu_are_bounded():
 
 def test_missing_retreat_menu_still_exhausts_its_original_three_openings():
     mem = memory(9, 26)
-    mem['battle'].update(ally='クミン', enemy='キャンディー', start_ally_hp=23,
+    mem['battle'].update(ally=p.NAME, enemy='キャンディー', start_ally_hp=23,
                         start_enemy_hp=26, side='attack', planned_cards=[])
-    # HP9 is critical: the pinch budget caps the menu-open slide-in wait at one
-    # observation so B is re-sent fast instead of dying during a long blind wait.
+    # HP9 is critical, but even that menu-open B is a toggle: the slide-in
+    # hold is not shortened. Age only the synthetic receipt after the hold.
     for _ in range(3):
         assert p.battle_step(battle(mem), mem) == [p.pad('b')]
-        assert p.battle_step(battle(mem), mem) == [{'type': 'wait', 'ms': 50}]
+        for _ in range(p.COMMAND_OPEN_WAITS):
+            assert p.battle_step(battle(mem), mem) == [{'type': 'wait', 'ms': 50}]
+        mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
     assert mem['battle']['hero_retreat']['opens'] == 3
     for _ in range(40):
         p.battle_step(battle(mem), mem)
+        pending = mem['battle'].get('command_open_pending')
+        if pending and pending.get('waits') >= p.COMMAND_OPEN_WAITS:
+            pending['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
     assert mem['battle']['hero_retreat']['opens'] == 3
     assert not mem['battle'].get('command_open_pending')
     assert not mem['battle']['hero_retreat'].get('selected')
@@ -243,8 +271,8 @@ def test_opening_fade_with_high_no_input_streak_never_blindly_confirms():
     for _ in range(p.COMMAND_OPEN_WAITS):
         actions, state = decide(frame, state)
         assert actions == [{'type': 'wait', 'ms': 50}]
-    assert p.command_open_pending_step(parse(frame), state['policy']) is None
-    assert not state['policy']['battle'].get('command_open_pending')
+    assert p.command_open_pending_step(parse(frame), state['policy']) == [{'type': 'wait', 'ms': 50}]
+    assert state['policy']['battle'].get('command_open_pending')
 
 
 @pytest.mark.parametrize('kind', ['map', 'egg_choice_menu', 'monster_menu'])
@@ -548,11 +576,11 @@ def test_hero_disabled_retreat_falls_back_to_an_egg_and_other_generals_keep_figh
     # A defense never probes the retreat row at all: straight to the egg.
     assert 'hero_retreat' not in state['policy']['battle']
     assert state['policy']['battle']['survival']['egg_attempted']
-    # A low general now retreats too (no hero-only gate).
+    # A low non-hero general never opens the retreat menu in any chapter.
     mem=memory(6,50);mem['battle']['ally']='ココット'
     assert p._hero_retreat_needed(mem['battle'])
     p.battle_step(battle(mem),mem)
-    assert mem['battle']['hero_retreat']['opens'] == 1
+    assert 'hero_retreat' not in mem['battle']
     # Above the threshold she keeps fighting and the survival menu opens.
     mem=memory(30,50);mem['battle']['ally']='ココット'
     assert not p._hero_retreat_needed(mem['battle'])
@@ -582,12 +610,11 @@ def test_hero_retreat_cancels_unselected_cards_and_preempts_critical_pending_car
     assert any(r['decision'] == 'battle_retreat_preempted_card' for r in mem['_records'])
 
 
-@pytest.mark.parametrize('general', ['どうし', 'ココット', 'ヴィーナス', 'ゼウス'])
-def test_critical_hp_preempts_unconfirmed_card_for_every_general(general):
+def test_critical_hp_preempts_unconfirmed_card_for_the_hero():
     # docich#4999: HP4以下の即死帯では有界な grace を待たず即座に preempt
-    # する (g460: メニュー待ちで将軍を失わない線引き)。
+    # する (g460: メニュー待ちで主人公を失わない線引き)。
     mem = memory(4, 50)
-    mem['battle'].update(ally=general, enemy='タピオカ', start_ally_hp=24,
+    mem['battle'].update(ally='どうし', enemy='タピオカ', start_ally_hp=24,
                          side='attack', card_flow={
                              'stage': 'announce', 'card': 'グリンボー',
                              'selection_planned': True})
@@ -596,12 +623,24 @@ def test_critical_hp_preempts_unconfirmed_card_for_every_general(general):
     assert mem['battle']['cards_unclassified'] == ['グリンボー']
     record = next(r for r in mem['_records']
                   if r['decision'] == 'battle_retreat_preempted_card')
-    assert record['general'] == general
+    assert record['general'] == 'どうし'
     assert record['enemy'] == 'タピオカ'
     assert record['observed_metric'] == {
         'ally_hp': 4, 'enemy_hp': 50, 'card_confirmation': 'unclassified',
         'cards_selected': [], 'cards_used': [],
         'cards_unclassified': ['グリンボー']}
+
+
+@pytest.mark.parametrize('general', ['ココット', 'ヴィーナス', 'ゼウス'])
+def test_critical_hp_nonhero_does_not_preempt_a_card_for_retreat(general):
+    mem = memory(4, 50)
+    mem['battle'].update(ally=general, enemy='タピオカ', start_ally_hp=24,
+                         side='attack', card_flow={
+                             'stage': 'announce', 'card': 'グリンボー',
+                             'selection_planned': True})
+    p.battle_step(battle(mem), mem)
+    assert 'hero_retreat' not in mem['battle']
+    assert not any(r['decision'] == 'battle_retreat_preempted_card' for r in mem.get('_records', []))
 
 
 def test_pending_card_is_preserved_above_critical_general_hp():
@@ -985,7 +1024,7 @@ def test_duplicate_count_requires_two_agreeing_readings_and_real_cursor():
     assert other['battle']['cards_selected'] == ['イッテツーン']
 
 
-@pytest.mark.parametrize('ally,hp', [('バジル', 12), ('どうし', 12)])
+@pytest.mark.parametrize('ally,hp', [('どうし', 12)])
 def test_uncertain_copy_does_not_disable_measured_critical_retreat(ally, hp):
     mem = basil_rescue_memory()
     mem['battle'].update(ally=ally, ally_hp=hp,
@@ -1222,15 +1261,15 @@ def test_second_white_egg_row_after_summon_is_selected_despite_wide_spacing():
                    for r in mem.get('_records', ()))
 
 
-def test_recorded_retreat_ban_suppresses_later_retreat_reopens():
+def test_nonhero_retreat_ban_is_recorded_once_without_opening_the_menu():
     mem = memory(12, 50)
     mem['battle'].update(ally='ココット', enemy='タピオカ', start_ally_hp=24,
                          side='attack', survival={'exhausted': True})
-    assert p._hero_retreat_open(mem, mem['battle']) == [p.pad('b')]
-    assert mem['battle']['hero_retreat']['opens'] == 1
+    assert p._hero_retreat_open(mem, mem['battle']) is None
+    assert 'hero_retreat' not in mem['battle']
     assert p._hero_retreat_menu(menu(), mem, mem['battle']) is None
     assert mem['battle']['retreat_banned_noted'] is True
     assert p._hero_retreat_open(mem, mem['battle']) is None
-    assert mem['battle']['hero_retreat']['opens'] == 1
-    assert len([r for r in mem['_records'] if r['decision'] == 'battle_hero_retreat_open']) == 1
+    assert 'hero_retreat' not in mem['battle']
+    assert not any(r['decision'] == 'battle_hero_retreat_open' for r in mem['_records'])
     assert len([r for r in mem['_records'] if r['decision'] == 'battle_retreat_banned']) == 1

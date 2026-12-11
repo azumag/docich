@@ -1,7 +1,7 @@
 # 半熟英雄スピードランのログを Cloudflare R2 へ退避する手順
 
 - 対象: オーナー（R2 バケットと API トークンを作る人）
-- 実装: `src/docich/hanjuku_speedrun/rta/archive.py`（送信）と `sigv4.py`（署名）
+- 実装: `src/docich/hanjuku_speedrun/rta/archive.py`（送信・取得）と `sigv4.py`（署名）
 - 前提: 記録そのものは PR4a の spool が行う。送信は試走が終わった後だけ。
 - この文書に実際の資格情報を書かない。リポジトリ・ログ・Issue・Actions にも置かない（`AGENTS.md` §3）。
 
@@ -143,6 +143,44 @@ PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.archive \
 終了コードは固定: `0` 正常（未設定・ロック中を含む）/ `1` 失敗あり / `2` 引数不正。
 出力は固定コードと数値だけ。
 
+## 5.1 R2 から試走を取得する（読み取り専用）
+
+改善作業をする手元のマシンで、送信済みの試走を一覧・取得できる。どちらのコマンドも
+R2 には `GET` しか送らず（書き込み・コピー・削除をしない）、試走データディレクトリにも
+触れない。`--data-dir` は不要。
+
+**手元のマシンには、VM の書き込み用トークンを置かない。** 手順 3 と同じ画面で
+Permissions を **Object Read only**、対象バケットをこのバケットだけにした別のトークンを
+作り、手順 4 と同じ書式のファイル（権限 600）に置く。場所が
+`~/.config/docich/r2.env` でないときは `DOCICH_R2_ENV_FILE` で指定する。
+
+```sh
+# 新しい順に <attempt_no>-<attempt_id> を 1 行ずつ表示（既定 20 件）
+PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.archive list --limit 5
+
+# 1 試走を、まだ無いか空のディレクトリへ取得
+PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.archive \
+  download 0001-a0001-g1-abcdef --out /path/to/fetched
+
+# 取得した試走のレポートを作る
+PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.report \
+  --data-dir /path/to/fetched --attempt a0001-g1-abcdef
+```
+
+出力の配置は `<out>/attempts/<attempt_id>/{manifest.json,segments.json,spool/}`。
+
+- 取得するのは `attempts/` の `manifest.json` と、その `archived_files` に載っている
+  ファイルだけ。`keep/` は対象外。
+- `.gz` と `frames.tar` は展開しない。展開するときは自分でサイズに上限を付ける。
+- 上限: `manifest.json` は 1 MiB、ファイル数は 10,000、合計は既定 2 GiB
+  （`--max-bytes` でバイト数を指定して変更）。
+- 試走の prefix の外を指すキー、`..` などを含むキーが 1 つでもあれば、何も残さず失敗する。
+- 途中で失敗した場合、`--out` には何も残らない。同じコマンドをやり直せる。
+
+終了コード: `0` 成功 / `1` 失敗（**未設定も `1`**。送信コマンドと違い、データが
+取れていないため）/ `2` 引数不正。成功時の `download` は
+`archive: ok <ファイル数> <バイト数>`、失敗時は固定コードを標準エラーに出す。
+
 ## 6. ライフサイクル規則と保持
 
 R2 のバケット → **Settings** → **Object lifecycle rules** で次を作る。
@@ -205,6 +243,23 @@ Class A / Class B オペレーションに無料枠。最新の条件は必ず�
 | `locked` | 別の archive が動作中 | 待つ。すぐ終了する |
 | `no_data` | データディレクトリがまだ無い | 試走が始まれば作られる |
 | `partial_failure` | 複数試走のうち一部だけ失敗 | 成功分は消えている。失敗分は次回再試行 |
+
+`list` / `download`（手順 5.1）が出すコード。設定のコード（`unconfigured` など）は
+上の表と同じ:
+
+| コード | 意味 | 対処 |
+|---|---|---|
+| `invalid_attempt_name` | 引数が `<attempt_no>-<attempt_id>` の形でない | `list` の出力をそのまま渡す |
+| `not_found` | オブジェクトが無い（ライフサイクル規則で削除済みなど） | `list` で確認する |
+| `http_403` など `http_<番号>` | R2 が要求を拒否した | トークンの権限・バケット名・時計を確認 |
+| `network` / `incomplete_body` / `invalid_content_length` | 通信が失敗・中断した | やり直す |
+| `invalid_listing` | 一覧の応答が想定の形でない | やり直す。続くならエンドポイントを確認 |
+| `list_truncated` | 試走が一覧の上限（10,000）を超え、新しいものが欠ける可能性 | R2 側の古い試走を整理する |
+| `invalid_remote_manifest` / `unsafe_key` | R2 上の manifest が想定外・危険なキーを含む | 取得しない。中身をダッシュボードで調べる |
+| `size_mismatch` | manifest のサイズと実物が違う | 送信が再実行されていないか確認してやり直す |
+| `too_large` / `total_too_large` / `too_many_files` | 上限超え | 合計だけは `--max-bytes` で上げられる |
+| `output_not_empty` / `unsafe_output` | `--out` が空でない・シンボリックリンク | 新しいディレクトリを指定する |
+| `output_not_writable` / `file_unwritable` | 書き込めない | 権限とディスク容量を確認 |
 
 再試行は指数バックオフ（初回 60 秒、最大 24 時間）。`upload --attempt` で明示的に
 指定した場合はバックオフを待たずに試す。同じキーへの PUT は上書きなので、再送しても

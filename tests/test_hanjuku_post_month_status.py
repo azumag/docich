@@ -1261,6 +1261,25 @@ def test_recall_task_seeds_the_tent_body_cell_for_the_flag_retry(monkeypatch):
     assert _flow(mem)['recall']['camp_body'] == [160, 110]
 
 
+def test_wait_recall_releases_a_scene_covered_yes_no():
+    """docich#6643: 帰還待ちが月イチ確認画面を無入力で占有しない。
+
+    ch11 23-4 のボスフェーズでは、送信済み帰還を月初場面が覆った後の
+    yes_no を WAIT_RECALL が [] で握り続け、no_input_fallback まで約2.5分
+    止まった。recall 側は場面を「normal owner」へ返すため None を返す。
+    月次側もその None を透過し、prompts.yes_no_step へ渡す。
+    """
+    mem = memory(month='2-12')
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='wait_recall',
+                 job={'kind': 'recall', 'name': 'シェーブル'})
+    _flow(mem)['recall'] = {'stage': 'await_dispatch', 'scene_covered': True,
+                            'general': 'シェーブル', 'steps': 0}
+    prompt = Screen([], None, 'うむッ! いかんッ!', kind='yes_no')
+    assert post.step(prompt, mem, object()) is None
+
+
 def test_boss_adjacent_camp_exemption_expires_into_a_recall():
     # docich#3659: ボス城至近の野営除外に期限を設ける。除外が
     # BOSS_CAMP_EXEMPT_MONTHS か月連続した野営は、翌月の月次処理で
@@ -2494,6 +2513,42 @@ def test_an_overclosed_roster_next_reopens_from_the_main_menu():
     assert post.step(menu, mem, None) == [pad('up')]
     assert state['stage'] == 'open_menu'
     assert state['roster_reopens'] == 1
+
+
+def test_roster_next_releases_a_leftover_castle_menu():
+    # docich#6641: a swallowed second B left the sortie source castle menu
+    # open while the monthly scan was in roster_next. The scan cannot read
+    # that menu; claiming it with [] reached no_input_fallback after 101
+    # observations. Release it so the ordinary orderless castle-menu owner
+    # closes it on the same observation.
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster_next', names=['どうし'],
+                 statuses={'どうし': {'location': 'castle'}})
+    assert post.step(_castle_menu_with_hand(), mem, None) is None
+    assert state['stage'] == 'roster_next'
+
+
+def test_roster_next_leftover_castle_menu_is_closed_before_the_fallback(monkeypatch):
+    from docich.hanjuku import orchestrator as orchestrator_module
+    import docich.hanjuku.os_layer.screen as screen_module
+    from docich.hanjuku.os_layer.pixels import Frame
+
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster_next', names=['どうし'],
+                 statuses={'どうし': {'location': 'castle'}})
+    menu = Screen([], (120, 112, 136, 128), 'しゅつげき ステータス', kind='castle_menu')
+    monkeypatch.setattr(orchestrator_module, 'classify', lambda _frame: 'field_menu')
+    monkeypatch.setattr(screen_module, 'parse', lambda _frame, phase=None: menu)
+    frame = Frame(256, 224, bytes(256 * 224 * 3))
+
+    actions, updated = orchestrator_module.decide(frame, {'policy': mem})
+
+    assert actions == [pad('b')]
+    assert not any(row['decision'] == 'no_input_fallback' for row in updated['_records'])
 
 
 def test_an_overclosed_roster_recovers_from_the_field_map():

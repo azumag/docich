@@ -141,6 +141,38 @@ def test_the_middle_page_with_the_cursor_on_moukougeki_sends_up_without_a():
     assert [r['decision'] for r in records][-1] == 'battle_menu_scroll_attack'
 
 
+def test_a_carried_card_is_not_walked_past_by_the_attack_scroll():
+    # docich#6649 (g1613 ch12): with フットバース still carried, the visible
+    # きりふだ row owns the box.  The generic attack-scroll fallback must not
+    # keep walking up past it until the row-unread latch releases the turn.
+    records = []
+    st = state()
+    st['policy']['battle'].update(side='attack', planned_cards=['フットバース'],
+                                  cards_selected=[], cards_used=[], cards_unclassified=[])
+    actions, st = observe('up3', st, records)
+    assert actions == [['down']], actions
+    assert 'human_command_scroll' not in st['policy']['battle']
+    assert not any(r['decision'] in ('battle_menu_scroll_up', 'battle_menu_scroll_attack')
+                   for r in records)
+
+
+def test_a_carried_card_under_the_cursor_opens_instead_of_scrolling_to_attack():
+    # The same middle page is きりふだ with the cursor already on it.  Without
+    # a carried card the anti-stall owner walks it upward toward こうげき;
+    # with a usable carried card it must open that row instead.
+    records = []
+    st = state()
+    st['policy']['battle'].update(side='attack', planned_cards=['フットバース'],
+                                  cards_selected=[], cards_used=[], cards_unclassified=[])
+    actions, st = observe('up1', st, records)
+    assert actions == [['a']], actions
+    flow = st['policy']['battle'].get('card_flow')
+    assert flow and flow['card'] == 'フットバース'
+    assert 'human_command_scroll' not in st['policy']['battle']
+    assert any(r['decision'] == 'battle_card' and r.get('card') == 'フットバース'
+               for r in records)
+
+
 def test_upper_page_with_stale_battle_context_does_not_scroll_down_again():
     # No persisted scroll marker and a fresh down budget: the only reason not
     # to send down is the measured ally mismatch (アテナ on screen, エストラ

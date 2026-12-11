@@ -42,7 +42,8 @@ from .game_switch import (
     TERMINAL_RECEIPT_STATUSES,
     atomic_write_json,
 )
-from .lawsim_view import VIEW_NAME
+from .lawsim_view import PROGRESS_FILENAME, VIEW_NAME
+from .naming import runtime_directory
 
 STATE_FILENAME = "lawsim_corner.json"
 #: ``lawsim_corner.json`` 内の runtime identity 鍵（diagnostics 投影が
@@ -57,6 +58,10 @@ PENDING_SWITCH_STATUSES = frozenset({"queued", "in_progress", "busy"})
 #: corners keep their behavior; hiding is best-effort and never fails the corner.
 STATUS_OVERLAY_SCENE = "soren"
 STATUS_OVERLAY_CONTROL_TIMEOUT_S = 10.0
+VOICE_DRAIN_TIMEOUT_S = 90.0
+ESTIMATED_SPEECH_CHARS_PER_SEC = 6.0
+ESTIMATED_SPEECH_MARGIN_S = 10.0
+ESTIMATED_SPEECH_MAX_S = 120.0
 ROLLBACK_ERROR_CODES = frozenset({
     ERROR_AGENT_START_FAILED,
     ERROR_PREPARE_FAILED,
@@ -107,6 +112,15 @@ def default_status_overlay_control(g):
         return completed.returncode == 0
 
     return control
+
+
+def _estimated_speech_seconds(text):
+    """Fallback playback estimate when the audio queue is not observable."""
+    if not isinstance(text, str) or not text:
+        return 0.0
+    return min(ESTIMATED_SPEECH_MAX_S,
+               len(text) / ESTIMATED_SPEECH_CHARS_PER_SEC
+               + ESTIMATED_SPEECH_MARGIN_S)
 
 
 class LawSimCornerError(RuntimeError):
@@ -448,24 +462,121 @@ class LawSimCornerManager:
         self._save(state)
         self._narrate_due(state)
 
-    def _narrate_due(self, state):
-        """Enqueue at most one due narration frame (best-effort)."""
-        if not self.audio_enabled:
-            return
+    def _write_progress(self, state, frame_index, speaking):
+        """Publish the view-owned frame pointer into the active runtime directory."""
         try:
-            idx = state.get("narration_next_frame", 0)
-            if type(idx) is not int or isinstance(idx, bool) or idx < 0:
-                idx = 0
+            identity = state.get("lawsim_runtime_identity")
+            runtime_id = identity.get("runtime_id") if isinstance(identity, dict) else None
+            if (type(frame_index) is not int or isinstance(frame_index, bool)
+                    or frame_index < 0 or not isinstance(runtime_id, str) or not runtime_id):
+                return
+            path = runtime_directory(Path(self.g.state_dir), runtime_id) / PROGRESS_FILENAME
+            atomic_write_json(path, {
+                "frame_index": frame_index,
+                "speaking": speaking is True,
+                "updated_at": self.clock(),
+            })
+        except Exception:
+            pass
+
+    def _voice_queue_observable(self):
+        try:
+            from .lawsim_narration import voice_queue_dir
+
+            return voice_queue_dir(self.g).is_dir()
+        except Exception:
+            return False
+
+    def _narration_audio_finished(self, pending):
+        """Whether the pending utterance drained, estimated out, or hit its bound."""
+        now = self.clock()
+        timeout_at = pending.get("timeout_at")
+        if type(timeout_at) in (int, float) and now >= timeout_at:
+            return True
+        if pending.get("wait") == "queue":
+            try:
+                from .lawsim_narration import voice_items_in_flight
+
+                return voice_items_in_flight(self.g) == 0
+            except Exception:
+                return True
+        fallback_until = pending.get("fallback_until")
+        return type(fallback_until) not in (int, float) or now >= fallback_until
+
+    def _narrate_due(self, state):
+        """Advance at most one frame after its narration has finished.
+
+        The browser no longer owns a fixed page timer.  This state machine is
+        the frame owner: it publishes the current frame, waits for the lawsim
+        audio markers to drain (or for the bounded speech estimate where the
+        queue is unobservable), then enqueues and publishes the next frame.
+        """
+        try:
+            now = self.clock()
             frame_count = state.get("narration_frame_count", 0)
             if type(frame_count) is not int or isinstance(frame_count, bool) or frame_count < 0:
                 frame_count = 0
-            next_at = state.get("narration_next_at", self.clock())
-            if type(next_at) not in (int, float) or isinstance(next_at, bool):
-                next_at = self.clock()
+
+            pending = state.get("narration_pending")
+            if isinstance(pending, dict):
+                pending_index = pending.get("frame_index")
+                if type(pending_index) is not int or isinstance(pending_index, bool):
+                    pending_index = 0
+                if self._narration_audio_finished(pending):
+                    self._write_progress(state, pending_index, False)
+                    state["narration_next_frame"] = pending_index + 1
+                    state.pop("narration_pending", None)
+                    self._save(state)
+                else:
+                    self._write_progress(state, pending_index, pending.get("speaking") is True)
+                    return
+            elif pending is not None:
+                state.pop("narration_pending", None)
+                self._save(state)
+
+            idx = state.get("narration_next_frame", 0)
+            if type(idx) is not int or isinstance(idx, bool) or idx < 0:
+                idx = 0
             if frame_count and idx >= frame_count:
                 return
-            if self.clock() < next_at:
+
+            # Without audio there is nothing to synchronize to.  The manager,
+            # not the browser, still owns the legacy paced fallback so the
+            # board cannot freeze when the corner was explicitly started muted.
+            if not self.audio_enabled:
+                next_at = state.get("narration_next_at", now)
+                if type(next_at) not in (int, float) or isinstance(next_at, bool):
+                    next_at = now
+                if now < next_at:
+                    return
+                from .lawsim_narration import FRAME_INTERVAL_SECONDS, announcement
+                request_id = state.get("rotation_request_id")
+                result = announcement(
+                    self.g, request_id=request_id if isinstance(request_id, str) else None,
+                    audio_enabled=False, frame_index=idx, overlay=None,
+                )
+                if isinstance(result, dict):
+                    fc = result.get("frame_count", 0)
+                    if type(fc) is int and not isinstance(fc, bool) and fc > 0:
+                        frame_count = fc
+                        state["narration_frame_count"] = frame_count
+                if frame_count and idx >= frame_count:
+                    state["narration_next_frame"] = frame_count
+                    self._save(state)
+                    return
+                self._write_progress(state, idx, False)
+                state["narration_next_frame"] = idx + 1
+                state["narration_next_at"] = next_at + FRAME_INTERVAL_SECONDS
+                self._save(state)
                 return
+
+            # Only the first frame uses the activation timestamp.  Later frames
+            # are released by the audio drain above, never by PAGE_SECONDS.
+            if idx == 0:
+                next_at = state.get("narration_next_at", now)
+                if type(next_at) in (int, float) and not isinstance(next_at, bool) and now < next_at:
+                    return
+
             request_id = state.get("rotation_request_id")
             from .lawsim_narration import FRAME_INTERVAL_SECONDS, announcement
             result = announcement(
@@ -484,6 +595,9 @@ class LawSimCornerManager:
                 return
             speech = result.get("speech")
             overlay = result.get("overlay")
+            speech_text = result.get("speech_text")
+            if not isinstance(speech_text, str):
+                speech_text = ""
             oa = state.get("overlay_announcements")
             if not isinstance(oa, dict):
                 oa = {"sent": 0, "failed": 0, "skipped": 0}
@@ -505,8 +619,23 @@ class LawSimCornerManager:
                 narr["skipped"] = narr.get("skipped", 0) + 1
             narr["frames"] = idx + 1
             state["narration"] = narr
-            state["narration_next_frame"] = idx + 1
-            state["narration_next_at"] = next_at + FRAME_INTERVAL_SECONDS
+
+            queue_observable = speech == "sent" and self._voice_queue_observable()
+            fallback_seconds = (_estimated_speech_seconds(speech_text)
+                                if speech_text else FRAME_INTERVAL_SECONDS)
+            started = self.clock()
+            speaking = speech == "sent"
+            state["narration_pending"] = {
+                "frame_index": idx,
+                "speech_text": speech_text,
+                "speaking": speaking,
+                "wait": "queue" if queue_observable else "estimate",
+                "started_at": started,
+                "fallback_until": started + fallback_seconds,
+                "timeout_at": started + VOICE_DRAIN_TIMEOUT_S,
+            }
+            state["narration_next_at"] = started
+            self._write_progress(state, idx, speaking)
             self._save(state)
         except Exception:
             pass

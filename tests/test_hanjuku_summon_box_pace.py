@@ -163,6 +163,36 @@ def test_event_and_concert_phase_boss_entry_dialogue_is_owned_and_paced():
         assert any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
 
 
+
+def test_summon_menu_latch_paces_entrance_dialogue_before_a_battle_panel():
+    screen = Screen([], None, '', kind='unknown')
+    mem = {'_records': []}
+    menus._summon_scene(mem)
+    assert mem['summon_scene'] is True
+    for index in range(8):
+        assert menus.summon_dialogue_pace(
+            screen, mem, 'field', 'unknown', [menus.pad('a')], f'changing-{index}') == []
+    assert not any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
+    for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
+        assert menus.summon_dialogue_pace(screen, mem, 'field', 'unknown', [], 'stalled') == []
+    assert menus.summon_dialogue_pace(
+        screen, mem, 'field', 'unknown', [], 'stalled') == [menus.pad('a')]
+    assert sum(r['decision'] == 'summon_dialogue_paced' for r in mem['_records']) == 1
+    assert sum(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records']) == 1
+
+
+def test_pending_summon_scene_latch_is_transferred_to_the_battle():
+    screen = Screen([], None, ' entrance', kind='text')
+    mem = {'_records': []}
+    menus._summon_scene(mem)
+    assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', [], 'one') == []
+    mem['battle'] = {'ally': 'リーキ'}
+    assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', [], 'two') == []
+    assert mem['battle']['summon_scene'] is True
+    assert mem['battle']['summon_dialogue_paced'] is True
+    assert 'summon_scene' not in mem
+
+
 def test_field_phase_summon_dialogue_does_not_override_another_owner():
     screen = Screen([], None, 'あけまつ が あらわれた!', kind='text')
     mem = {'battle': {'summon_scene': True}, '_records': []}

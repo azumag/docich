@@ -11,6 +11,7 @@ from ..state.regions import world as _world, flow as _flow, journal as _journal,
 
 import re
 import time
+from collections import Counter
 from dataclasses import asdict
 
 from ..judgment.battle import _general_egg_rescue_recheck
@@ -20,6 +21,7 @@ from ..os_layer.font import UNKNOWN
 from ... import hanjuku_chart as chart, hanjuku_experience as experience
 from ... import hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
+from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record, _tally
 from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
                                OPENING_RESOURCE_MENU_LIMIT,
@@ -31,7 +33,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                HERO_RECALL_RATIO_TENTHS, MELEE_HOLD_LIMIT, MELEE_HP_HOLD_DIVISOR,
                                MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _begin_card_flow, _bind_battle_strategy,
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
-                               _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
+                               _card_chain_attempt_count, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
                                _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
                                _card_melee_ready, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_wait,
                                _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
@@ -41,7 +43,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _egg_race_pressure, _score_pressure,
                                _monster_only_eggless_card_allowed,
                                _release_interrupted_card_flow,
-                               _hero_losing_melee, _hero_retreat_needed, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
+                               _hero_losing_melee, _hero_retreat_needed, _is_hero_general, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
                                _launched_carried_snapshot,
                                _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal,
                                _hp1_resource_hold, _opening_resource_menu,
@@ -761,7 +763,7 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
     added = []
     ledger_tag = ledger_step or step
     indexed = list(enumerate(carried))
-    healing_needed = boss_entry and _card_healing_needed(cur)
+    healing_needed = _card_healing_needed(mem, cur)
     # Halve/control setup must precede fixed-damage cards: applying it first
     # also halves the pool that the follow-up damage has to remove.
     indexed.sort(key=lambda item: (
@@ -770,7 +772,7 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
     for slot, card in indexed:
         if card in reference.BOSS_ONLY_CARDS and not boss_entry:
             continue
-        if boss_entry and card == 'エンジェリン' and not healing_needed:
+        if card == 'エンジェリン' and not healing_needed:
             continue
         if not _monster_only_eggless_card_allowed(mem, cur, card):
             continue
@@ -831,7 +833,7 @@ def _carried_cards_left(mem, cur):
 
 
 def _card_chain_needed(mem, cur):
-    """Chain the next carried card right after a confirmed use (#5998/#5987).
+    """Chain the next carried card right after a settled card attempt.
 
     A card spent through the survival list used to wait for a fresh
     HP-loss/劣勢 trigger before the next きりふだ open, so the second and
@@ -847,7 +849,7 @@ def _card_chain_needed(mem, cur):
         return False
     if cur.get('card_flow') or cur.get('command_open_pending'):
         return False
-    if not (cur.get('cards_used') or []):
+    if _card_chain_attempt_count(cur) <= 0:
         return False
     enemy_hp = cur.get('enemy_hp')
     if type(enemy_hp) is not int or enemy_hp <= 1:
@@ -1607,19 +1609,22 @@ def battle_step(screen: Screen, mem):
     post_summon = _post_summon_rescue_rearm(mem, cur)
     if _survival_needed(cur) or chain or post_summon:
         rescue = _survival_state(mem, cur)
+        chain_attempts = _card_chain_attempt_count(cur)
         if (chain and not cur.get('cards_empty_observed') and rescue.get('exhausted')
-                and rescue.get('chain_rearmed_for') != len(cur.get('cards_used') or [])):
-            # docich#5998/#5987: 使用確認できた札1枚ごとに一度だけ、使い切り
-            # 判定を戻して次の携行札へ進める。確認数が増えない空振りでは
-            # 戻らないため有限。
+                and rescue.get('chain_rearmed_for') != chain_attempts):
+            # docich#5998/#5987: 確定使用または選択済み・告知未確認の決着1件
+            # ごとに一度だけ、使い切り判定を戻して次の携行札へ進める。
+            # 決着数が増えない空振りでは戻らないため有限。
             rescue.update(exhausted=False, menu_ticks=0, pending_opens=0,
                           cards_exhausted=False)
-            rescue['chain_rearmed_for'] = len(cur.get('cards_used') or [])
+            rescue['chain_rearmed_for'] = chain_attempts
             _record(mem, 'battle_card_chain_rearm', **_battle_labels(cur),
                     observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
                                      'cards_used': len(cur.get('cards_used') or []),
+                                     'cards_unclassified': len(cur.get('cards_unclassified') or []),
+                                     'card_chain_attempts': chain_attempts,
                                      'cards_left': _carried_cards_left(mem, cur)[:6]},
-                    reason='切り札を1枚使用確認したため、残りの携行札へ有限の追加枠で連続使用を再開する')
+                    reason='切り札の使用または選択済みの未確認決着が1件進んだため、残りの携行札へ有限の追加枠で連続使用を再開する')
         if (_critical_survival_needed(cur) and not rescue.get('critical_open_recheck')
                 and not _egg_attempt_spent(rescue, cur.get('ally_hp'))
                 and (rescue.get('exhausted') or rescue['opens'] >= 12
@@ -1928,15 +1933,10 @@ def _hero_retreat_open(mem, cur):
                                  'egg_attempts': rescue.get('egg_attempts')},
                 reason='防衛戦は退却できないため、危険時に卵の救済メニューを先に開く')
         return _human_menu_open(cur, 'survival', mem)
-    ally = cur.get('ally')
-    if (mem.get('chapter') == 9 and isinstance(ally, str)
-            and ally not in ('', NAME, 'しゅじんこう', 'しじんこう')):
-        # Owner 2026-11-09: in chapter 9 only the hero retreats, so the menu
-        # opened "to check the retreat" is refused at once
-        # (battle_retreat_forbidden) and, with the rescue already spent, it
-        # stayed open (the game paused) for 101 observations per cycle
-        # (g1190 2026-11-16 シェーブル vs ジェラート). Eggs and cards are
-        # still offered by the survival menu.
+    if not _is_hero_general(cur.get('ally')):
+        # Owner 2026-12-10: only the hero retreats in every chapter.  A
+        # non-hero must not open a retreat menu it cannot use; eggs, cards
+        # and おくのて stay with the survival path above/below.
         return None
     if _critical_safe_card(mem, cur, cur.get('survival') or {}, for_retreat=True):
         return None
@@ -2062,7 +2062,7 @@ def _hero_retreat_open(mem, cur):
                              if isinstance(cur.get('card_flow'), dict) else None,
                              'melee_balance': _melee_balance(cur),
                              'retreat_assessment': dict(cur.get('retreat_assessment') or {})},
-            reason='主人公の敗北によるゲームオーバーまたは一般将軍の喪失を避けるため退却の可否を確認')
+            reason='主人公の敗北によるゲームオーバーを避けるため退却の可否を確認')
     return _human_menu_open(cur, 'retreat', mem)
 
 
@@ -2205,6 +2205,9 @@ def _egg_available_unused(mem, cur):
     """
     if not isinstance(cur, dict):
         return False
+    ally = cur.get('ally')
+    if ally and observed_uses((mem.get('egg_uses') or {}).get(ally)) == 0:
+        return False
     if cur.get('egg_melee_only'):
         return False
     unavailable = (cur.get('egg_menu_unavailable_seen') is True
@@ -2229,6 +2232,60 @@ def _egg_available_unused(mem, cur):
     return bool(cur.get('own_egg_positive_observed'))
 
 
+def _launched_kit_cards(mem, step):
+    """The card list carried by this launch record, or None when unrecorded."""
+    if not step:
+        return None
+    snapshot = (_world(mem).get('launched_orders') or {}).get(step)
+    if isinstance(snapshot, dict) and isinstance(snapshot.get('cards'), list):
+        return snapshot['cards']
+    sortie = _sorties(mem).get(step)
+    if not isinstance(sortie, dict):
+        return None
+    evidence = sortie.get('evidence') if isinstance(sortie.get('evidence'), dict) else {}
+    metric = evidence.get('observed_metric') if isinstance(evidence.get('observed_metric'), dict) else {}
+    for source in (sortie.get('cards'), evidence.get('cards'), metric.get('cards')):
+        if isinstance(source, list):
+            return source
+    return None
+
+
+def _launch_spent_counts(mem, cur, step):
+    """Per-sortie consumption without double-counting this battle's ledger rows."""
+    ledger = Counter(card for card in ((mem.get('kit_spent') or {}).get(step) or ())
+                     if isinstance(card, str))
+    selected = Counter(card for card in (cur.get('cards_selected') or ())
+                       if isinstance(card, str))
+    settled = Counter(card for card in [*(cur.get('cards_used') or ()),
+                                        *(cur.get('cards_unclassified') or ())]
+                      if isinstance(card, str))
+    counts = Counter()
+    for card in set(ledger) | set(selected) | set(settled):
+        credited = min(settled[card], ledger[card])
+        current = max(selected[card], settled[card]) - credited
+        counts[card] = ledger[card] + max(current, 0)
+    return counts
+
+
+def _launched_leftover_cards(mem, cur):
+    cards = _launched_kit_cards(mem, cur.get('step'))
+    if cards is None:
+        return None
+    from .battle_menus import _card_usable_in_battle
+    missing = {card for card in (cur.get('cards_missing') or ()) if isinstance(card, str)}
+    spent = _launch_spent_counts(mem, cur, cur.get('step'))
+    remaining = []
+    for card in cards:
+        if not isinstance(card, str) or card in missing:
+            continue
+        if spent.get(card, 0) > 0:
+            spent[card] -= 1
+            continue
+        if _card_usable_in_battle(mem, cur, card):
+            remaining.append(card)
+    return remaining
+
+
 def _leftover_cards(mem, cur):
     """owner 2026-11-26: 携行していて未使用の切り札（実測の携行元から）。
 
@@ -2242,6 +2299,9 @@ def _leftover_cards(mem, cur):
     left = list(dict.fromkeys(_remaining_carried_cards(mem, cur)))[:6]
     if left:
         return left
+    launched = _launched_leftover_cards(mem, cur)
+    if launched is not None:
+        return launched[:6]
     # owner 2026-11-26 (クランベリー): 出撃確定の binding が読めない戦闘は
     # 確定キットが無いため上の経路が空になる。計画札（_deploy_cards）を
     # 代替の実測元として使い、未選択・未使用の札だけを残す。
@@ -2253,15 +2313,6 @@ def _leftover_cards(mem, cur):
             if isinstance(row, dict) and row.get('step') == cur.get('step'):
                 order = row
                 break
-    # owner 2026-11-26 (option B for cards): 計画も binding も読めない戦闘でも、
-    # 出撃記録が実際に携行した札を持っていればそれを証拠にする。
-    sortie = (_sorties(mem).get(cur.get('step')) if cur.get('step') else None)
-    if isinstance(sortie, dict):
-        recorded = [card for card in (sortie.get('cards') or ()) if isinstance(card, str)]
-        used = set(cur.get('cards_used') or ()) | set(cur.get('cards_selected') or ())
-        leftover = [card for card in recorded if card not in used]
-        if leftover:
-            return leftover[:6]
     if not isinstance(order, dict):
         return []
     from ..strategy.kit import _deploy_cards

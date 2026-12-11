@@ -50,6 +50,7 @@ Runner = Callable[[Sequence[str]], str]
 # published from diagnostics.
 CORNER_STATE_NAMES = (
     "retro_corner",
+    "retro_corner_manual",
     "paper_corner",
     "paper_corner_manual",
     "nethack_corner",
@@ -60,6 +61,7 @@ CORNER_STATE_NAMES = (
     "mystery_corner",
     "lawsim_corner",
     "soren91_corner",
+    "soren91_corner_manual",
     "weather_corner",
 )
 
@@ -87,6 +89,60 @@ FAILED_CORNER_REASONS = frozenset({
 PENDING_PHASES = frozenset({"selected", "dispatched", "unknown"})
 PENDING_OWNERS = frozenset({"absent", "none", "unknown", *CORNER_STATE_NAMES})
 ROTATION_STATUSES = frozenset({"ready", "waiting", "running", "recovery_required"})
+
+# A switch that failed before the corner became active settles as
+# ``interrupted`` within about a minute, so the ``failed`` rule never sees it.
+# Only corners whose manager records ``start_failure_code`` are listed.
+START_FAILURE_CORNERS = frozenset({
+    "retro_corner", "retro_corner_manual", "soren91_corner",
+    "soren91_corner_manual", "nethack_corner", "nethack_corner_manual",
+})
+START_FAILURE_END_REASON = "switch-terminal-before-corner-active"
+START_FAILURE_ABNORMAL_CODES = frozenset({
+    "readiness_timeout", "start_failed", "agent_start_failed",
+    "prepare_failed", "rollback_failed", "timeout",
+})
+# The outgoing game never reached its boundary: reported under its own label.
+START_FAILURE_BOUNDARY_CODES = frozenset({"quiesce_failed"})
+# Mirror of collect_diagnostics.SWITCH_ERROR_CODES (docich.game_switch ERROR_*).
+# Codes outside the two alert sets above (source_fence_lost, busy, ...) are
+# operator takeovers or contention and are deliberately silent.
+SWITCH_ERROR_CODES = frozenset({
+    "busy", "queued", "request_conflict", "invalid_game", "already_active",
+    "no_active_game", "invalid_rotation", "prepare_failed", "quiesce_failed",
+    "round_boundary_unsupported", "start_failed", "readiness_timeout",
+    "agent_start_failed", "rollback_failed", "state_corrupt",
+    "recovery_required", "probe_failed", "timeout", "internal",
+    "source_fence_lost",
+})
+
+WEATHER_END_REASONS = frozenset({
+    "forecast-unavailable-before-start", "forecast-expires-before-start",
+    "forecast-fetch-failed-before-start", "operator-stopped-before-start",
+    "operator-moved-after-start", "operator-moved-during-weather",
+    "operator-moved-before-restore", "switch-terminal-before-corner-active",
+    "manual", "forecast-expired", "duration", "audio-completed", "audio-unavailable",
+})
+WEATHER_ABNORMAL_COMPLETED_END_REASONS = frozenset({
+    "audio-unavailable", "forecast-expired",
+})
+WEATHER_ABNORMAL_INTERRUPTED_END_REASONS = frozenset({
+    "forecast-fetch-failed-before-start", "forecast-unavailable-before-start",
+    "forecast-expires-before-start",
+})
+WEATHER_AUDIO_DELIVERY_STATUSES = frozenset({
+    "running", "stopping", "completed", "stopped", "failed",
+})
+WEATHER_AUDIO_STOP_REASONS = frozenset({
+    "request-invalid", "audio-disabled", "forecast-expired", "runtime-transition",
+    "operator-moved", "corner-ended", "resume-stop",
+})
+WEATHER_AUDIO_REJECTED_REASONS = frozenset({
+    "expired", "runtime_mismatch", "queue_rejected", "player_rejected",
+})
+WEATHER_AUDIO_INTERRUPTED_REASONS = frozenset({
+    "runtime_fence_lost", "worker_interrupted", "playback_interrupted",
+})
 
 # Detection thresholds. They are intentionally conservative: the monitor runs
 # every ten minutes and a transient failure that the rotation settles in one
@@ -164,6 +220,39 @@ def _safe_id(value):
     return value if isinstance(value, str) and _SAFE_ID.fullmatch(value) else None
 
 
+def _weather_audio_reason(value):
+    if not isinstance(value, str):
+        return None
+    if value in WEATHER_AUDIO_STOP_REASONS:
+        return value
+    prefix, separator, reason = value.partition(":")
+    if separator and prefix == "rejected" and reason in WEATHER_AUDIO_REJECTED_REASONS:
+        return value
+    if separator and prefix == "interrupted" and reason in WEATHER_AUDIO_INTERRUPTED_REASONS:
+        return value
+    return "unknown"
+
+
+def _weather_details(entry):
+    """Carry only fixed weather fields useful for triage into an alert row."""
+    end_reason = entry.get("end_reason")
+    audio_status = entry.get("audio_delivery_status")
+    audio_reason = entry.get("audio_delivery_reason")
+    audio_next_index = entry.get("audio_next_index")
+    return {
+        "end_reason": end_reason if isinstance(end_reason, str) and end_reason in WEATHER_END_REASONS else None,
+        "audio_delivery_status": (
+            audio_status if isinstance(audio_status, str)
+            and audio_status in WEATHER_AUDIO_DELIVERY_STATUSES
+            else "unknown" if isinstance(audio_status, str) else None
+        ),
+        "audio_delivery_reason": _weather_audio_reason(audio_reason),
+        "audio_next_index": (
+            audio_next_index if type(audio_next_index) is int and 0 <= audio_next_index <= 13 else None
+        ),
+    }
+
+
 def _bool(value):
     return value if isinstance(value, bool) else None
 
@@ -233,6 +322,27 @@ def assess(document, *, now=None):
     }
 
 
+def _corner_state_entries(corners, rotation):
+    """Projected corner states, including the hard-ceiling fallback.
+
+    Diagnostics hard-keeps the rotation ledger when the whole corners section
+    is omitted. The collector embeds this small fixed-shape ``corner_states``
+    map there so a fat envelope cannot erase either an alertable failed state
+    or the later completion that clears a released audit row.
+    """
+    fallback = (rotation or {}).get("corner_states")
+    if not isinstance(fallback, dict):
+        fallback = {}
+    entries = {}
+    for name in CORNER_STATE_NAMES:
+        entry = corners.get(name)
+        if not isinstance(entry, dict) or entry.get("readable") is not True:
+            entry = fallback.get(name)
+        if isinstance(entry, dict) and entry.get("readable") is True:
+            entries[name] = entry
+    return entries
+
+
 def _matching_row(rows, corner):
     """Find a state row by state name or by the game it recorded.
 
@@ -249,13 +359,70 @@ def _matching_row(rows, corner):
     return None
 
 
+def _start_failure(name, entry):
+    """The alertable cause of a corner that never started, else ``None``."""
+    if (name not in START_FAILURE_CORNERS
+            or entry.get("status") != "interrupted"
+            or entry.get("end_reason") != START_FAILURE_END_REASON):
+        return None
+    code = entry.get("start_failure_code")
+    if not isinstance(code, str):
+        return None
+    if code in START_FAILURE_ABNORMAL_CODES or code in START_FAILURE_BOUNDARY_CODES:
+        return code
+    return None
+
+
+def _later_completed_corner_state(states, corner, at):
+    """Whether a later clean completed state proves the released corner recovered.
+
+    Rotation audit rows use catalog ids (``nethack``) while corner state files
+    use manager names (``nethack_corner``) and may be manual or automatic.  A
+    completed state is deliberately conservative evidence: failed,
+    recovery-required, interrupted, and weather-abnormal states never clear an
+    audit row early.
+    """
+    for name in CORNER_STATE_NAMES:
+        entry = states.get(name)
+        if not isinstance(entry, dict):
+            continue
+        same_corner = (
+            entry.get("game") == corner
+            or name == corner
+            or name in {f"{corner}_corner", f"{corner}_corner_manual"}
+        )
+        if not same_corner or entry.get("status") != "completed":
+            continue
+        if _bool(entry.get("recovery_required")) is True:
+            continue
+        if name == "weather_corner":
+            details = _weather_details(entry)
+            if details.get("end_reason") in WEATHER_ABNORMAL_COMPLETED_END_REASONS:
+                continue
+        completed_at = _epoch(entry.get("completed_at"))
+        if completed_at is not None and completed_at > at:
+            return True
+    return False
+
+
 def _abnormal_rows(corners, rotation, now):
     rows = {}
+    states = _corner_state_entries(corners, rotation)
     for name in CORNER_STATE_NAMES:
-        entry = corners.get(name)
-        if not isinstance(entry, dict) or entry.get("readable") is not True:
+        entry = states.get(name)
+        if not isinstance(entry, dict):
             continue
-        if entry.get("status") != "failed":
+        status = entry.get("status")
+        weather_details = _weather_details(entry) if name == "weather_corner" else {}
+        weather_abnormal_end = False
+        if name == "weather_corner":
+            end_reason = weather_details.get("end_reason")
+            weather_abnormal_end = (
+                (status == "completed" and end_reason in WEATHER_ABNORMAL_COMPLETED_END_REASONS)
+                or (status == "interrupted" and end_reason in WEATHER_ABNORMAL_INTERRUPTED_END_REASONS)
+            )
+        start_failure_code = _start_failure(name, entry)
+        if status != "failed" and not weather_abnormal_end and start_failure_code is None:
             continue
         at = _epoch(entry.get("completed_at"))
         if at is None:
@@ -263,20 +430,34 @@ def _abnormal_rows(corners, rotation, now):
         age = _age(now - at) if at is not None and at <= now else None
         if age is not None and age < FAILED_GRACE_SECONDS:
             continue
-        recovery_required = _bool(entry.get("recovery_required"))
-        if (age is not None and age > FAILED_STATE_MAX_AGE_SECONDS
-                and recovery_required is not True):
+        # A start failure is only a recent event; without a timestamp it could
+        # never age out of the alert.
+        if age is None and start_failure_code is not None:
             continue
-        rows[name] = {
+        recovery_required = _bool(entry.get("recovery_required"))
+        max_age = (
+            FAILED_STATE_MAX_AGE_SECONDS
+            if status == "failed" else RECENT_RELEASED_FAILURE_SECONDS
+        )
+        if (age is not None and age > max_age
+                and (status != "failed" or recovery_required is not True)):
+            continue
+        row = {
             "corner": name,
             "game": _safe_id(entry.get("game")),
             "source": "state",
+            "state_status": status if isinstance(status, str) else "unknown",
             "age_sec": age,
             "recovery_required": recovery_required,
             "resolution": "recovery-required" if recovery_required else None,
             "reason_code": None,
             "error_kind": None,
         }
+        row.update(weather_details)
+        if start_failure_code is not None:
+            row["end_reason"] = START_FAILURE_END_REASON
+            row["start_failure_code"] = start_failure_code
+        rows[name] = row
 
     audit = rotation.get("failed_corners")
     if isinstance(audit, list):
@@ -299,6 +480,9 @@ def _abnormal_rows(corners, rotation, now):
                 else FAILED_STATE_MAX_AGE_SECONDS
             )
             if age > max_age:
+                continue
+            if (resolution == "released-unverified"
+                    and _later_completed_corner_state(states, corner, at)):
                 continue
             current = _matching_row(rows, corner)
             if current is None:
@@ -460,6 +644,15 @@ def _rotation_rows(corners, rotation, now):
 
 def _abnormal_label(row):
     if row.get("source") == "state":
+        code = row.get("start_failure_code")
+        if code in START_FAILURE_BOUNDARY_CODES:
+            return "前ゲームの区切り待ちが失敗しコーナー未開始"
+        if code in START_FAILURE_ABNORMAL_CODES:
+            return "開始前に切替が失敗しコーナー未開始"
+        if row.get("state_status") == "completed":
+            return "状態ファイルが completed で異常な end_reason"
+        if row.get("state_status") == "interrupted":
+            return "状態ファイルが interrupted で開始前異常の end_reason"
         return "状態ファイルが failed"
     if row.get("resolution") == "released-unverified":
         return "失敗を記録してローテーションを継続"
@@ -494,6 +687,16 @@ def render_abnormal_body(assessment, *, repo, server=DEFAULT_SERVER):
         )
         if row.get("resolution"):
             lines.append(f"  - 監査上の扱い: {row['resolution']}")
+        if row.get("end_reason"):
+            lines.append(f"  - end_reason: `{row['end_reason']}`")
+        if row.get("start_failure_code"):
+            lines.append(f"  - start_failure_code: `{row['start_failure_code']}`")
+        if row.get("audio_delivery_status"):
+            lines.append(f"  - audio_delivery_status: `{row['audio_delivery_status']}`")
+        if row.get("audio_delivery_reason"):
+            lines.append(f"  - audio_delivery_reason: `{row['audio_delivery_reason']}`")
+        if type(row.get("audio_next_index")) is int:
+            lines.append(f"  - audio_next_index: {row['audio_next_index']}")
         if row.get("reason_code"):
             lines.append(f"  - 理由コード: {row['reason_code']}")
         if row.get("error_kind"):
@@ -501,7 +704,8 @@ def render_abnormal_body(assessment, *, repo, server=DEFAULT_SERVER):
     lines += [
         "",
         "状態ファイルが `failed` のままのコーナーは、異常終了後に回復していないことを示します。",
-        "ローテーションの監査に失敗だけが残っている場合は、記録から24時間でこの一覧から外れます。",
+        "ローテーションの監査に失敗だけが残っている場合は、同じコーナーの完了を確認するか、記録から24時間でこの一覧から外れます。",
+        "開始前の切替失敗は、同じコーナーの次回の開始か24時間の経過でこの一覧から外れます。",
         "ローテーションを再開・復旧する操作はこの監視では行いません。",
         "異常が解消すると、このIssueは監視workflowにより自動でクローズされます。",
         "恒久対応が必要なら別Issueで追跡してください。",

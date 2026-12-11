@@ -17,7 +17,7 @@ from .economy import (KNOWN_PRICES, UNPRICED_CARDS, _egg_recovery_targets,
 # Owner 2026-10-15: buy useful cheap cards from merchants/carts when cash is
 # plentiful. Do not buy a weak card merely because it costs only one gold.
 # Owner 2026-11-02: stock the useful vendor cards too, not only the cheap
-# four — マグネガキン halves egg/boss attack (STRONG_CARDS), エンジェリン
+# four — マグネガキン halves egg/boss attack (CARRY_PRIORITY_CARDS), エンジェリン
 # fully heals and refills the egg, ころぼぐんだん is the cheap egg-dropper
 # of the recommended sets.
 BARGAIN_TARGETS = {'ファバード': 1, 'エンジェリン': 2, 'ハリケーン': 1, 'ビッグウェイブ': 1,

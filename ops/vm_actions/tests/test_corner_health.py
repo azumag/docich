@@ -173,6 +173,204 @@ class AssessTests(unittest.TestCase):
             len(health.assess(base_document(states={"weather_corner": old}))["abnormal"]), 1
         )
 
+    def test_weather_completed_abnormal_end_reason_is_reported_with_audio_fields(self):
+        assessment = health.assess(base_document(states={
+            "weather_corner": {
+                "readable": True,
+                "status": "completed",
+                "completed_at": NOW - 900,
+                "end_reason": "audio-unavailable",
+                "audio_delivery_status": "failed",
+                "audio_delivery_reason": "request-invalid",
+                "audio_next_index": 0,
+            },
+        }))
+        self.assertEqual(len(assessment["abnormal"]), 1)
+        row = assessment["abnormal"][0]
+        self.assertEqual(row["corner"], "weather_corner")
+        self.assertEqual(row["state_status"], "completed")
+        self.assertEqual(row["end_reason"], "audio-unavailable")
+        self.assertEqual(row["audio_delivery_status"], "failed")
+        self.assertEqual(row["audio_delivery_reason"], "request-invalid")
+        self.assertEqual(row["audio_next_index"], 0)
+        body = health.render_abnormal_body(assessment, repo="azumag/docich")
+        self.assertIn("end_reason: `audio-unavailable`", body)
+        self.assertIn("audio_delivery_status: `failed`", body)
+        self.assertIn("audio_delivery_reason: `request-invalid`", body)
+        self.assertIn("audio_next_index: 0", body)
+
+    def test_weather_interrupted_before_start_end_reasons_are_reported(self):
+        for end_reason in sorted(health.WEATHER_ABNORMAL_INTERRUPTED_END_REASONS):
+            with self.subTest(end_reason=end_reason):
+                assessment = health.assess(base_document(states={
+                    "weather_corner": {
+                        "readable": True,
+                        "status": "interrupted",
+                        "completed_at": NOW - 900,
+                        "end_reason": end_reason,
+                        "audio_delivery_status": "stopped",
+                        "audio_delivery_reason": "interrupted:playback_interrupted",
+                        "audio_next_index": 3,
+                    },
+                }))
+                self.assertEqual(len(assessment["abnormal"]), 1)
+                row = assessment["abnormal"][0]
+                self.assertEqual(row["state_status"], "interrupted")
+                self.assertEqual(row["end_reason"], end_reason)
+                self.assertEqual(row["audio_delivery_reason"], "interrupted:playback_interrupted")
+
+    def test_weather_abnormal_end_reason_respects_grace_and_recent_window(self):
+        state = {
+            "readable": True,
+            "status": "completed",
+            "end_reason": "forecast-expired",
+        }
+        state["completed_at"] = NOW - 60
+        fresh = health.assess(base_document(states={"weather_corner": dict(state)}))
+        self.assertEqual(fresh["abnormal"], [])
+
+        state["completed_at"] = NOW - health.RECENT_RELEASED_FAILURE_SECONDS - 60
+        old = health.assess(base_document(states={"weather_corner": dict(state)}))
+        self.assertEqual(old["abnormal"], [])
+
+        state["completed_at"] = NOW - health.RECENT_RELEASED_FAILURE_SECONDS
+        boundary = health.assess(base_document(states={"weather_corner": dict(state)}))
+        self.assertEqual(len(boundary["abnormal"]), 1)
+
+    def test_weather_normal_end_reasons_are_not_reported(self):
+        for status, end_reason in (
+            ("completed", "audio-completed"),
+            ("completed", "duration"),
+            ("completed", "manual"),
+            ("interrupted", "operator-stopped-before-start"),
+        ):
+            with self.subTest(status=status, end_reason=end_reason):
+                assessment = health.assess(base_document(states={
+                    "weather_corner": {
+                        "readable": True,
+                        "status": status,
+                        "completed_at": NOW - 900,
+                        "end_reason": end_reason,
+                    },
+                }))
+                self.assertEqual(assessment["abnormal"], [])
+
+    def test_weather_alert_sanitizes_unknown_audio_fields(self):
+        assessment = health.assess(base_document(states={
+            "weather_corner": {
+                "readable": True,
+                "status": "completed",
+                "completed_at": NOW - 900,
+                "end_reason": "audio-unavailable",
+                "audio_delivery_status": "DO-NOT-PUBLISH-STATUS",
+                "audio_delivery_reason": "rejected:DO-NOT-PUBLISH-REASON",
+                "audio_next_index": 99,
+            },
+        }))
+        row = assessment["abnormal"][0]
+        self.assertEqual(row["audio_delivery_status"], "unknown")
+        self.assertEqual(row["audio_delivery_reason"], "unknown")
+        self.assertIsNone(row["audio_next_index"])
+        rendered = json.dumps(assessment) + health.render_abnormal_body(
+            assessment, repo="azumag/docich"
+        )
+        self.assertNotIn("DO-NOT-PUBLISH", rendered)
+
+    @staticmethod
+    def _start_failed(corner="soren91_corner", *, age=600, **overrides):
+        entry = {
+            "readable": True,
+            "status": "interrupted",
+            "game": "soren91",
+            "completed_at": NOW - age,
+            "end_reason": "switch-terminal-before-corner-active",
+            "start_failure_code": "readiness_timeout",
+            "recovery_required": False,
+        }
+        entry.update(overrides)
+        return health.assess(base_document(states={corner: entry}))
+
+    def test_start_failure_is_reported_for_every_covered_corner_and_code(self):
+        for corner in (
+            "retro_corner", "retro_corner_manual", "soren91_corner",
+            "soren91_corner_manual", "nethack_corner", "nethack_corner_manual",
+        ):
+            for code in (
+                "readiness_timeout", "start_failed", "agent_start_failed",
+                "prepare_failed", "rollback_failed", "timeout",
+            ):
+                with self.subTest(corner=corner, code=code):
+                    assessment = self._start_failed(corner, start_failure_code=code)
+                    [row] = assessment["abnormal"]
+                    self.assertEqual(row["corner"], corner)
+                    self.assertEqual(row["start_failure_code"], code)
+                    body = health.render_abnormal_body(assessment, repo="azumag/docich")
+                    self.assertIn("開始前に切替が失敗しコーナー未開始", body)
+                    self.assertIn(f"start_failure_code: `{code}`", body)
+                    self.assertIn(
+                        "end_reason: `switch-terminal-before-corner-active`", body)
+
+    def test_start_failure_respects_grace_and_recent_window(self):
+        self.assertEqual(self._start_failed(age=240)["abnormal"], [])
+        self.assertEqual(len(self._start_failed(age=600)["abnormal"]), 1)
+        self.assertEqual(self._start_failed(age=25 * 3600)["abnormal"], [])
+
+    def test_start_failure_without_a_timestamp_is_not_reported(self):
+        self.assertEqual(self._start_failed(completed_at=None)["abnormal"], [])
+
+    def test_start_failure_ignores_other_codes_reasons_and_statuses(self):
+        for overrides in (
+            {"start_failure_code": "source_fence_lost"},
+            {"start_failure_code": "busy"},
+            {"start_failure_code": None},
+            {"start_failure_code": "DO-NOT-PUBLISH"},
+            {"start_failure_code": ["timeout"]},
+            {"end_reason": "operator-stopped-before-start"},
+            {"end_reason": "start-deadline-expired"},
+            {"end_reason": None},
+            {"status": "completed"},
+            {"readable": False},
+        ):
+            with self.subTest(overrides=overrides):
+                self.assertEqual(self._start_failed(**overrides)["abnormal"], [])
+
+    def test_start_failure_is_limited_to_the_retro_family(self):
+        for corner in ("tsuitate_corner", "weather_corner", "mystery_corner",
+                       "paper_corner"):
+            with self.subTest(corner=corner):
+                self.assertEqual(self._start_failed(corner)["abnormal"], [])
+
+    def test_quiesce_failed_start_has_its_own_label(self):
+        assessment = self._start_failed(start_failure_code="quiesce_failed")
+        body = health.render_abnormal_body(assessment, repo="azumag/docich")
+        self.assertIn("前ゲームの区切り待ちが失敗しコーナー未開始", body)
+        self.assertNotIn("開始前に切替が失敗しコーナー未開始", body)
+
+    def test_start_failure_body_contains_no_free_text(self):
+        assessment = self._start_failed(
+            last_error="DO-NOT-PUBLISH-ERROR",
+            switch_error_code="DO-NOT-PUBLISH-CODE",
+            presentation_failure_reason="DO-NOT-PUBLISH-REASON",
+            presentation_failure={"reason": "DO-NOT-PUBLISH-NESTED"},
+        )
+        self.assertEqual(len(assessment["abnormal"]), 1)
+        body = health.render_abnormal_body(assessment, repo="azumag/docich")
+        self.assertNotIn("DO-NOT-PUBLISH", body)
+
+    def test_start_failure_vocabulary_matches_diagnostics(self):
+        from ops.vm_actions import collect_diagnostics
+
+        self.assertEqual(health.SWITCH_ERROR_CODES, collect_diagnostics.SWITCH_ERROR_CODES)
+        self.assertLessEqual(
+            health.START_FAILURE_ABNORMAL_CODES | health.START_FAILURE_BOUNDARY_CODES,
+            health.SWITCH_ERROR_CODES,
+        )
+        self.assertLessEqual(health.START_FAILURE_CORNERS, set(health.CORNER_STATE_NAMES))
+        self.assertLessEqual(
+            set(health.CORNER_STATE_NAMES), set(collect_diagnostics.CORNER_STATE_FILES))
+        self.assertEqual(health.CORNER_STATE_NAMES,
+                         collect_diagnostics.CORNER_HEALTH_STATE_NAMES)
+
     def test_recent_released_failure_is_reported_then_ages_out(self):
         recent = health.assess(base_document(rotation={"failed_corners": [{
             "corner": "mystery",
@@ -195,6 +393,167 @@ class AssessTests(unittest.TestCase):
             "resolution": "released-unverified",
         }]}))
         self.assertEqual(old["abnormal"], [])
+
+    def test_released_audit_row_is_suppressed_after_a_later_clean_completion(self):
+        audit_at = NOW - 3600
+        rotation = {"failed_corners": [{
+            "corner": "nethack",
+            "at": audit_at,
+            "resolution": "released-unverified",
+            "reason_code": "failed-corner-slot-released",
+            "error_kind": "execution-error",
+        }]}
+        completed = {
+            "readable": True,
+            "status": "completed",
+            "game": "nethack",
+            "started_at": audit_at + 60,
+            "completed_at": audit_at + 600,
+            "recovery_required": False,
+        }
+        assessment = health.assess(base_document(
+            rotation=rotation,
+            states={"nethack_corner": completed},
+        ))
+        self.assertEqual(assessment["abnormal"], [])
+
+        older_completion = dict(completed, completed_at=audit_at - 1)
+        still_current = health.assess(base_document(
+            rotation=rotation,
+            states={"nethack_corner": older_completion},
+        ))
+        self.assertEqual(len(still_current["abnormal"]), 1)
+
+    def test_hard_ceiling_corner_states_fallback_suppresses_a_released_row(self):
+        audit_at = NOW - 3600
+        document = base_document(rotation={"failed_corners": [{
+            "corner": "nethack",
+            "at": audit_at,
+            "resolution": "released-unverified",
+            "reason_code": "failed-corner-slot-released",
+            "error_kind": "execution-error",
+        }]})
+        corners = document["diagnostics"]["corners"]
+        rotation = corners["corner_rotation"]
+        rotation["corner_states"] = {
+            "nethack_corner": {
+                "present": True,
+                "readable": True,
+                "status": "completed",
+                "game": "nethack",
+                "started_at": audit_at + 60,
+                "completed_at": audit_at + 600,
+                "recovery_required": False,
+            },
+        }
+        document["diagnostics"]["corners"] = {
+            "status": "output_omitted",
+            "reason": "hard_ceiling",
+            "corner_rotation": rotation,
+        }
+        assessment = health.assess(document)
+        self.assertEqual(assessment["abnormal"], [])
+
+    def test_collector_hard_ceiling_output_clears_a_released_row(self):
+        from ops.vm_actions import collect_diagnostics as collector
+
+        audit_at = NOW - 3600
+        corners = {
+            "state_dir_found": True,
+            "game_switch": {
+                "present": True, "readable": True, "phase": "ready",
+                "active_game": "hanjuku-hero",
+            },
+            "corner_rotation": {
+                "present": True, "readable": True, "status": "waiting",
+                "failed_corners": [{
+                    "corner": "nethack",
+                    "at": audit_at,
+                    "resolution": "released-unverified",
+                    "reason_code": "failed-corner-slot-released",
+                    "error_kind": "execution-error",
+                }],
+            },
+            "nethack_corner": {
+                "present": True, "readable": True, "status": "completed",
+                "game": "nethack", "started_at": audit_at + 60,
+                "completed_at": audit_at + 600, "recovery_required": False,
+            },
+        }
+        for index in range(160):
+            corners[f"pad_{index:03d}"] = {
+                "present": True, "readable": True, "status": "failed",
+                "game": "nsnake", "evidence": "z" * 400,
+            }
+        payload = {
+            "meta": {"docich_head": "0" * 40},
+            "ai": {"recent_events": [], "anomalous_components": {}},
+            "workers": {"details": {}},
+            "soren91_drop_profile": {
+                "profileStatus": "ok", "groups": {}, "games": [],
+                "slowest": [], "omittedComparisonGroups": 0,
+                "omittedGameGroups": 0,
+            },
+            "corners": corners,
+            "storage_breakdown": {"filler": "w" * (44 * 1024)},
+        }
+        decoded = json.loads(collector._diagnostics_budget(payload))
+        self.assertEqual(decoded["corners"]["status"], "output_omitted")
+        self.assertEqual(decoded["corners"]["reason"], "hard_ceiling")
+        self.assertIn("nethack_corner", decoded["corners"]["corner_rotation"]["corner_states"])
+        assessment = health.assess(decoded, now=NOW)
+        self.assertEqual(assessment["abnormal"], [])
+
+    def test_hard_ceiling_corner_states_fallback_keeps_weather_alertable(self):
+        document = base_document()
+        corners = document["diagnostics"]["corners"]
+        rotation = corners["corner_rotation"]
+        rotation["corner_states"] = {
+            "weather_corner": {
+                "present": True,
+                "readable": True,
+                "status": "completed",
+                "completed_at": NOW - 900,
+                "end_reason": "audio-unavailable",
+                "audio_delivery_status": "failed",
+                "audio_delivery_reason": "request-invalid",
+                "audio_next_index": 0,
+            },
+        }
+        document["diagnostics"]["corners"] = {
+            "status": "output_omitted",
+            "reason": "hard_ceiling",
+            "corner_rotation": rotation,
+        }
+        assessment = health.assess(document)
+        self.assertEqual(len(assessment["abnormal"]), 1)
+        row = assessment["abnormal"][0]
+        self.assertEqual(row["corner"], "weather_corner")
+        self.assertEqual(row["end_reason"], "audio-unavailable")
+        self.assertEqual(row["audio_delivery_status"], "failed")
+        self.assertEqual(row["audio_delivery_reason"], "request-invalid")
+
+    def test_released_audit_row_survives_abnormal_or_incomplete_later_states(self):
+        audit_at = NOW - 3600
+        rotation = {"failed_corners": [{
+            "corner": "nethack",
+            "at": audit_at,
+            "resolution": "released-unverified",
+        }]}
+        for state in (
+            {"status": "failed", "game": "nethack", "completed_at": audit_at + 600},
+            {"status": "interrupted", "game": "nethack", "completed_at": audit_at + 600},
+            {"status": "completed", "game": "nethack", "completed_at": audit_at + 600,
+             "recovery_required": True},
+            {"status": "completed", "game": "nethack", "started_at": audit_at + 600},
+        ):
+            with self.subTest(state=state):
+                state.setdefault("readable", True)
+                assessment = health.assess(base_document(
+                    rotation=rotation,
+                    states={"nethack_corner": state},
+                ))
+                self.assertEqual(len(assessment["abnormal"]), 1)
 
     def test_recovery_required_audit_row_is_current_only_while_latched(self):
         row = {

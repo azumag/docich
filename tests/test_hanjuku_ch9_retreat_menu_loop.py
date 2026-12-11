@@ -25,9 +25,9 @@ def test_chapter_nine_non_hero_does_not_open_the_retreat_menu():
     assert not cur.get('hero_retreat')
 
 
-def test_the_hero_and_other_chapters_still_open_it():
+def test_only_the_hero_opens_it_in_any_chapter():
     mem, cur = nonhero(chapter=8)
-    assert _hero_retreat_open(mem, cur) is not None
+    assert _hero_retreat_open(mem, cur) is None
     mem, cur = nonhero()
     cur['ally'] = 'どうし'
     assert _hero_retreat_open(mem, cur) is not None

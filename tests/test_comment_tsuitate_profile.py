@@ -68,7 +68,7 @@ def test_tsuitate_profile_reports_queue_and_finished_result(tmp_path):
     )
     finished = _profile(tmp_path)["game_state"]
     assert "対局は終了しています" in finished
-    assert "終局結果は同志AIの負け、反則負け、50手です" in finished
+    assert "終局結果は同志AIの負け、反則回数上限負け、50手です" in finished
 
     _write_state(
         tmp_path,

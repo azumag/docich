@@ -21,6 +21,16 @@ GAP_MS_DEFAULT = 30_000
 TOP_DEFAULT = 10
 MISSING = '—（未計測）'
 ENDED_FINISHED = 'finished'
+#: Fixed text per ``measurement.logs`` code; the stored value is never echoed.
+UNMEASURED_REASONS = {
+    'absent': 'decisions / events ログ、または試走の開始情報がそろっていない',
+    'dropped': 'ログが容量上限で削除されたか、取りこぼしで欠けている',
+    'local_clock': 'local 環境の試走はログと区間タイムの時計が違う',
+    'read_error': 'ログを読み取れない',
+    'budget': 'ログの読み取りが時間または行数の上限を超えた',
+}
+OLD_SEGMENTS_REASON = '旧形式の segments.json で、ログからの計測がない'
+UNKNOWN_REASON = '計測状態が不明'
 
 
 class ReportError(Exception):
@@ -152,6 +162,7 @@ class AttemptInput:
         self.scan = None
         self.overview = {}
         self.segments = []
+        self.measurement = None
         self.dropped = None
         self.source = {}
 
@@ -227,6 +238,8 @@ def _load_attempt(attempt_id, root, *, data_dir=None):
     raw_segments = segments_doc.get('segments')
     item.segments = [dict(segment) for segment in raw_segments
                      if isinstance(segment, dict)] if isinstance(raw_segments, list) else []
+    measurement = segments_doc.get('measurement')
+    item.measurement = measurement if isinstance(measurement, dict) else None
     direct_dropped = _read_json(item.spool_dir / spool.DROPPED_FILE)
     item.dropped = (direct_dropped if isinstance(direct_dropped, dict)
                     else manifest.get('dropped') if isinstance(manifest.get('dropped'), dict)
@@ -576,10 +589,26 @@ def _overview_lines(item, heading='## 概要'):
     return lines
 
 
-def _segments_table_lines(segments):
+def _unmeasured_reason(measurement):
+    """Why the log measurements are missing, or ``None`` when they are there."""
+    if not isinstance(measurement, dict):
+        return OLD_SEGMENTS_REASON
+    status = measurement.get('logs')
+    if status == 'ok':
+        return None
+    if isinstance(status, str):
+        return UNMEASURED_REASONS.get(status, UNKNOWN_REASON)
+    return UNKNOWN_REASON
+
+
+def _count_text(value):
+    return str(value) if type(value) is int else MISSING
+
+
+def _segments_table_lines(segments, measurement):
     lines = ['## 区間表', '']
-    lines.append('| 区間 | 区間タイム | 累計 | 判定 | 根拠 | 戦闘数 | ゲーム内月数 | 観測数 | phase 別上位3 |')
-    lines.append('|---|---:|---:|---|---|---:|---:|---:|---|')
+    lines.append('| 区間 | 区間タイム | 累計 | 判定 | 根拠 | 戦闘数 | ゲーム内月数 | 観測数 | phase 別上位3 | 出撃 | 出撃失敗 | 保留 | 停滞 | LLM待ち |')
+    lines.append('|---|---:|---:|---|---|---:|---:|---:|---|---:|---:|---:|---:|---:|')
     for segment in segments:
         source = _text(segment.get('source'))
         if source == 'fallback':
@@ -600,9 +629,18 @@ def _segments_table_lines(segments):
             str(month_count) if month_count is not None else MISSING,
             str(observations) if observations is not None else MISSING,
             _phase_top(segment.get('phase_ms'), segment_ms=_int(segment.get('segment_ms'))),
+            _count_text(segment.get('sorties')),
+            _count_text(segment.get('sortie_failures')),
+            format_ms(_int(segment.get('hold_ms'))),
+            format_ms(_int(segment.get('stall_ms'))),
+            format_ms(_int(segment.get('llm_wait_ms'))),
         ]
         lines.append('| ' + ' | '.join(_escape(value) for value in row) + ' |')
     lines.append('')
+    reason = _unmeasured_reason(measurement)
+    if reason is not None:
+        lines.append(f'出撃・出撃失敗・保留・停滞は未計測: {reason}。')
+        lines.append('')
     lines.append('注: 表内の `—（未計測）` は 0 ではなく、トレースや計測データに値がないことを示す。なお `segments.json` 側の仕様上、DNF 後に最後の確定 split より後ろのトレースが最終確定章の phase・戦闘数・月数・観測数へ含まれることがあり、phase 別の合計が区間タイムを超える場合は `⚠ 合計超過` を付ける。')
     lines.append('')
     return lines
@@ -724,6 +762,37 @@ def _fallback_lines(scan):
     return lines
 
 
+def _sortie_failure_lines(item, top):
+    lines = ['### 出撃の失敗', '']
+    reason = _unmeasured_reason(item.measurement)
+    if not item.segments and (reason is None or item.measurement is None):
+        reason = '区間情報がない'
+    if reason is not None:
+        lines.append(f'{MISSING}（{reason}）')
+        lines.append('')
+        return lines
+    rows = []
+    for position, segment in enumerate(item.segments):
+        failures = _int(segment.get('sortie_failures'))
+        if failures:
+            rows.append((failures, position, segment))
+    if not rows:
+        lines.append('該当なし。')
+        lines.append('')
+        return lines
+    rows.sort(key=lambda row: (-row[0], row[1]))
+    lines.append('| 区間 | 出撃失敗 | 出撃 |')
+    lines.append('|---|---:|---:|')
+    for failures, _position, segment in rows[:top]:
+        lines.append('| {} | {} | {} |'.format(
+            _escape(_segment_label(segment)), failures,
+            _count_text(segment.get('sorties'))))
+    lines.append('')
+    lines.append('注: `order_failed` の記録数。記録を残さず打ち切られた出撃計画は含まない。')
+    lines.append('')
+    return lines
+
+
 def _improvement_lines(item, *, top, gap_ms):
     scan = item.scan
     lines = ['## 改善の目星', '']
@@ -731,10 +800,7 @@ def _improvement_lines(item, *, top, gap_ms):
     lines.extend(_months_lines(item.segments))
     lines.extend(_gaps_lines(scan, top, gap_ms))
     lines.extend(_decision_lines(scan, top))
-    lines.append('### 出撃の失敗')
-    lines.append('')
-    lines.append('—（未計測）（トレースに記録なし）')
-    lines.append('')
+    lines.extend(_sortie_failure_lines(item, top))
     return lines
 
 
@@ -745,7 +811,7 @@ def render_single(item, *, top=TOP_DEFAULT, gap_ms=GAP_MS_DEFAULT):
         lines.append('')
     lines.extend(_overview_lines(item))
     if item.segments:
-        lines.extend(_segments_table_lines(item.segments))
+        lines.extend(_segments_table_lines(item.segments, item.measurement))
     else:
         lines.extend(_fallback_lines(item.scan))
     lines.extend(_improvement_lines(item, top=top, gap_ms=gap_ms))
@@ -799,6 +865,29 @@ def _phase_diff_top(segment_a, segment_b):
                        for _abs, phase, diff in rows[:3])
 
 
+#: ``(segment field, column title, is a duration)`` for the log measurements.
+_MEASURED_COLUMNS = (
+    ('sorties', '出撃の差', False),
+    ('sortie_failures', '出撃失敗の差', False),
+    ('hold_ms', '保留の差', True),
+    ('stall_ms', '停滞の差', True),
+)
+
+
+def _measured_diffs(segment_a, segment_b):
+    diffs = []
+    for field, _title, duration in _MEASURED_COLUMNS:
+        value_a = _int(segment_a.get(field))
+        value_b = _int(segment_b.get(field))
+        if value_a is None or value_b is None:
+            diffs.append(MISSING)
+        elif duration:
+            diffs.append(format_diff_ms(value_a - value_b))
+        else:
+            diffs.append(f'{value_a - value_b:+d}')
+    return diffs
+
+
 def _comparison_segment_rows(a, b):
     map_a = {_segment_key(segment): segment for segment in a.segments
              if _segment_key(segment) is not None}
@@ -821,6 +910,7 @@ def _comparison_segment_rows(a, b):
                 'phase': '—',
                 'battles': MISSING,
                 'months': MISSING,
+                'measured': [MISSING] * len(_MEASURED_COLUMNS),
             })
             continue
         segment_a = map_a[key_a]
@@ -834,6 +924,7 @@ def _comparison_segment_rows(a, b):
                 'phase': '—',
                 'battles': MISSING,
                 'months': MISSING,
+                'measured': [MISSING] * len(_MEASURED_COLUMNS),
             })
             continue
         ms_a = _int(segment_a.get('segment_ms'))
@@ -855,6 +946,7 @@ def _comparison_segment_rows(a, b):
             'phase': _phase_diff_top(segment_a, segment_b),
             'battles': f'{battle_diff:+d}' if battle_diff is not None else MISSING,
             'months': f'{month_diff:+d}' if month_diff is not None else MISSING,
+            'measured': _measured_diffs(segment_a, segment_b),
         })
     return rows
 
@@ -917,14 +1009,22 @@ def render_compare(a, b, *, top=TOP_DEFAULT, gap_ms=GAP_MS_DEFAULT):
         lines.append('区間情報がないため比較不能。')
         lines.append('')
     else:
-        lines.append('| 区間 | 対象 A | 比較 B | 差 (対象 - 比較) | phase 別差の上位3 | 戦闘数の差 | 月数の差 |')
-        lines.append('|---|---:|---:|---:|---|---:|---:|')
+        titles = ' | '.join(title for _field, title, _duration in _MEASURED_COLUMNS)
+        lines.append(f'| 区間 | 対象 A | 比較 B | 差 (対象 - 比較) | phase 別差の上位3 | 戦闘数の差 | 月数の差 | {titles} |')
+        lines.append('|---|---:|---:|---:|---|---:|---:|' + '---:|' * len(_MEASURED_COLUMNS))
         for row in rows:
-            lines.append('| {} | {} | {} | {} | {} | {} | {} |'.format(
+            cells = [
                 _escape(row['label']), _escape(row['a']), _escape(row['b']),
                 _escape(row['diff']), row['phase'], _escape(row['battles']),
-                _escape(row['months'])))
+                _escape(row['months']),
+            ] + [_escape(value) for value in row['measured']]
+            lines.append('| ' + ' | '.join(cells) + ' |')
         lines.append('')
+        for label, item in (('対象 A', a), ('比較 B', b)):
+            reason = _unmeasured_reason(item.measurement)
+            if reason is not None:
+                lines.append(f'{label} の出撃・出撃失敗・保留・停滞は未計測: {reason}。')
+                lines.append('')
         lines.append('注: 差は両方に同じ `(index, end_index)` を持つ区間だけで計算する。片方にしかない区間は `片方のみ（比較不能）`、片方でも未計測なら `—（未計測）`。')
         lines.append('')
 

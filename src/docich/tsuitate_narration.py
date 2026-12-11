@@ -69,7 +69,7 @@ BOUNDARY_OUTCOMES = ("quiet", "timeout", "unavailable", "skipped")
 INTRO_TEXT = (
     "ここからはAI衝立将棋のコーナーです。衝立将棋は、相手の駒が見えない状態で指す将棋です。"
     "見えない駒の合法性を判定できるのはサーバーだけなので、合法だと思って指した手が反則になるのも"
-    "正常な流れで、反則しても手番は変わりません。反則が10回に達すると反則負けです。"
+    "正常な流れで、反則しても手番は変わりません。反則が10回に達すると反則回数上限負けです。"
     "このコーナーでは、同志AIが"
     f"{SITE_NAME}で1局だけ対局します。持ち時間は300秒で、1手ごとに3秒が加算されます。"
     "対局のあとには、公開された棋譜をもとに感想戦をお届けします。しばらくお付き合いください。"
@@ -78,7 +78,7 @@ INTRO_TEXT = (
 INTRO_OVERLAY_BODY = (
     "相手の駒が見えない状態で指す「衝立将棋」のコーナーです。\n"
     f"同志AIが{SITE_NAME}（beta.tsuitate.info）で1局対局し、終局後に公開棋譜から感想戦をお届けします。"
-    "持ち時間300秒＋1手3秒、反則10回で反則負けです。"
+    "持ち時間300秒＋1手3秒、反則10回で反則回数上限負けです。"
 )
 
 INTRO_CHAT_TEXT = (
@@ -89,7 +89,7 @@ INTRO_CHAT_TEXT = (
 #: End reasons the site publishes, in spoken Japanese.  An unknown reason is
 #: reported as-is from the fixed identifier instead of being guessed.
 REASON_LABELS = {
-    "foul_limit": "反則負け",
+    "foul_limit": "反則回数上限負け",
     "checkmate": "詰み",
     "resign": "投了",
     "timeout": "時間切れ",
@@ -282,12 +282,12 @@ def select_chunk(text, cards) -> str | None:
     return next((card["text"] for card in cards if card["focus"] == selection["focus"]), None)
 
 
-def chunk_commentary(g, agents: str, moves, start: int, end: int, *, generate_fn=None) -> tuple[str, str]:
+def chunk_commentary(g, agents: str, moves, start: int, end: int, *, generate_fn=None, bot_color=None) -> tuple[str, str]:
     """Select and render grounded analysis; outages retain the full explanation."""
     from .tsuitate_analysis import UNAVAILABLE, analysis_cards
     from .tsuitate_show import chunk_facts
 
-    cards = analysis_cards(moves, start, end)
+    cards = analysis_cards(moves, start, end, bot_color=bot_color)
     if not cards:
         return UNAVAILABLE, "fallback"
     fallback = cards[0]["text"]

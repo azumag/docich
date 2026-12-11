@@ -45,6 +45,9 @@ KEY_OWNERSHIP = {
     'balloon_finch_survival_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     # 召喚戦（通常battle記録なし）でのモンスターメニュー選択回数上限カウンタ
     'monster_menu_choices_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    # 召喚戦（通常battle記録なし）での再召喚抑止と停滞帰還後の再召喚回数
+    'egg_resummon_blocked_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    'monster_stall_resummons_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     'camp_battle_tick': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 戦闘中断の記録間隔(v815)
     'departure_miss':    {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
     # Released sent-request cycles before a departure failure may settle the order.
@@ -338,6 +341,7 @@ KEY_OWNERSHIP = {
     # --- FLOW: 手順セッション状態 ---
     '_map_registration_hold': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # decide冒頭で毎回popされる一時ホールド
     '_map_cursor_feedback': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 現観測の屋根補正証拠。decide冒頭で破棄し末尾で取り出す
+    '_align_observation': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 現観測の屋根合わせ診断値。decide冒頭で破棄
     '_nav_hold_feedback': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 現観測の方向ホールド証拠。decide冒頭で破棄し末尾で取り出す
     '_menu_navigation_feedback': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 実測Rピッカーの現観測だけに束縛する周期用証拠
     '_world_map_no_input': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 全体マップ無入力エピソードの自己消去型カウンタ。画面kindが変わればpopされる
@@ -357,6 +361,7 @@ KEY_OWNERSHIP = {
     'battle_menu_pending_ticks': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 戦闘メニューpending手順の待機tick
     'egg_battle_menu_pending_ticks': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 卵戦コマンドpending手順の待機tick
     'egg_battle_menu_pending_accepted': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 静止した卵戦コマンド不完全表示を通常経路へ委ねたスコープ
+    'egg_status_attack_ups': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # docich#6652: 赤字状態異常の召喚戦箱で灰色たいきゃく上のカーソルを戻す有界up回数 (egg_battle_menu 以外で pop)
     'bijin_gift_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 美女贈物プロンプト手順のホールド
     'gift_selection_pending': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 通常贈物の未読カーソル選択所有権
     'bijin_gift_waits': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上の待機カウンタ
@@ -433,6 +438,8 @@ KEY_OWNERSHIP = {
     'event_text_watch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # イベント文面停滞監視の自己消去型
     'event_text_last': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # タイプライター文字送り検出の直前文面キー
     'expect_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # メニュー期待のナビ状態
+    'expect_menu_reads': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城メニュー表示待ちの観測数
+    'expect_menu_count_tick': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城メニュー表示待ちを数えた観測tick
     'flow': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 領域dict自体の防御的pop
     'general_list_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト画面ホールド
     'general_list_scan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト走査手順状態
@@ -549,6 +556,8 @@ KEY_OWNERSHIP = {
     'summer_bonus_choice': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 夏ボーナス選択手順状態
     'summer_bonus_plan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上計画
     'summon_dialogue': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 召喚ダイアログペース管理
+    'summon_scene': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 召喚シーンの未確定ラッチ
+    'summon_dialogue_paced_pending': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 召喚会話pace済み証拠
     'target_cancel': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 目標キャンセルナビ
     'target_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 目標ミス
     'trade_guard': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 交易ガード(phase!=dialogueで毎回解放)

@@ -136,6 +136,13 @@ def test_t3_summon_menu_white_row_then_loss_is_a_high_egg_loss(runtime_dir):
     assert 'この戦闘の召喚 True' in audit.render(incidents[0])
 
 
+def test_t3b_white_row_with_current_zero_ledger_is_not_a_leftover(runtime_dir):
+    mem = memory(egg_white_seen=True, egg_selected=0, egg_battle=False)
+    assert mem['egg_uses'] == {'キッシュ': 0}
+    incidents = run_battle(runtime_dir, mem)
+    assert incidents == []
+
+
 def test_t4_grey_egg_row_in_summon_battle_is_not_reported(runtime_dir):
     # 灰色行は白行ではないので egg_white_seen は立たない。台帳が正でも
     # 召喚戦に入っているので残存の証拠にしない。
@@ -169,6 +176,7 @@ def test_t7_egg_plus_unconfirmed_card_stays_high_with_a_reason(runtime_dir):
     mem = memory(egg_white_seen=True, egg_selected=0, egg_battle=False,
                  cards_selected=['ブラッキー'], cards_used=[],
                  cards_unclassified=['ブラッキー'])
+    mem['egg_uses'] = {'キッシュ': 2}
     incidents = run_battle(runtime_dir, mem)
     assert len(incidents) == 1
     incident = incidents[0]
@@ -193,6 +201,7 @@ def test_t8_unconfirmed_card_only_stays_medium(runtime_dir):
 def test_t9_unclassified_ally_zero_enemy_unread_is_a_loss(runtime_dir):
     mem = memory(egg_white_seen=True, egg_selected=0, egg_battle=False,
                  ally_hp=0, enemy_hp=None)
+    mem['egg_uses'] = {'キッシュ': 2}
     incidents = run_battle(runtime_dir, mem)
     assert len(incidents) == 1
     event = incidents[0]['battle_event']
@@ -251,6 +260,7 @@ class FakeGh:
 
 def test_t11_human_comment_does_not_start_cooldown_but_bot_comment_does(runtime_dir):
     mem = memory(egg_white_seen=True, egg_selected=0, egg_battle=False)
+    mem['egg_uses'] = {'キッシュ': 2}
     incidents = run_battle(runtime_dir, mem)
     record = incidents[0]
     issue = {'number': 7,
@@ -281,6 +291,7 @@ def test_t12_tracker_failure_is_named_and_state_is_still_written(
 
     monkeypatch.setattr(audit, '_track_boss', boom)
     mem = memory(egg_white_seen=True, egg_selected=0, egg_battle=False)
+    mem['egg_uses'] = {'キッシュ': 2}
     incidents = run_battle(runtime_dir, mem)
     assert [row['kind'] for row in incidents] == ['battle_loss_with_resources']
     saved = json.loads((runtime_dir / audit.AUDIT_FILE).read_text(encoding='utf-8'))

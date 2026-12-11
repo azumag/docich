@@ -29,7 +29,7 @@ from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
                                _reserved_target_counts, RETAKE_WAVE_CONCURRENT_LIMIT,
                                _site_king_down, _source, site_companion_reserve,
                                _defense_move_pick, _defense_priority_castles, _defense_score,
-                               _garrison_plan, _post_conquest_wait,
+                               GARRISON_FRONT_TARGET, _garrison_plan, _post_conquest_wait,
                                _source_list_open, _source_location_recheck, _source_location_recheck_due,
                                _unplaced_castle_generals, _staffed_sortie_sources)
 
@@ -177,6 +177,8 @@ def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
             for c in owned}
     if routes.legs_constrained(chapter):
         # owner 2026-11-30: 第8話も「直行できない組」を出撃元から外す。
+        # owner 2026-12-11: 第12話（アルマムーン→バラタリア/ラグナグ/ファンゴル/
+        # ディランダ）も同じ。
         owned = {c for c in owned if routes.allowed(mem, c, target)}
     # Emptying a castle is how the undefended ジョンリギ fell (g401), so a
     # castle that keeps somebody behind is required. Owner 2026-11-02: an
@@ -998,9 +1000,74 @@ def _defense_rebalance(mem, owned, busy, heading):
 
 
 GARRISON_ROTATION_LIMIT = 3
+# A rear castle holding more than this is stockpiling: recruits join the
+# hero's castle every month, and once the front reached its own targets
+# nothing moved them again.
+GARRISON_SURPLUS_KEEP = GARRISON_FRONT_TARGET
+GARRISON_SURPLUS_LIMIT = 3     # surplus moves per plan, on top of the deficit moves
 
 
-def _garrison_rotation(mem, owned, busy, heading, taken=()):
+def _surplus_pushes(mem, owned, plan, free, donated, claimed):
+    """Forward moves for rear castles holding more than they need.
+
+    Runs after the deficits are filled and ignores the front's target size:
+    every castle farther from the enemy than the front ring sends its spares
+    beyond ``GARRISON_SURPLUS_KEEP`` to the front ring, the biggest stockpile
+    first. A constrained chapter walks the first hop of the measured route.
+    One move per destination, and a destination with an unread transfer still
+    waits for its list.
+    """
+    chapter = mem.get('chapter') or 0
+    # Corridor and gateway chapters have their own whole-army gathering.
+    if chart.corridor(chapter) or chart.gateway(chapter):
+        return []
+    front_distance = min(distance for distance, _want, _floor in plan.values())
+    front = [c for c in plan if plan[c][0] == front_distance]
+
+    def remaining(castle):
+        sent = donated.get(castle) or set()
+        return [g for g in dict.fromkeys(free[castle]) if g not in sent]
+
+    out = []
+    for source in sorted((c for c in plan if c not in front),
+                         key=lambda c: (-len(remaining(c)), -plan[c][0], c)):
+        for target in sorted(front, key=lambda c: (len(set(free[c])),
+                                                   _distance(chapter, source, c), c)):
+            if len(out) >= GARRISON_SURPLUS_LIMIT:
+                return out
+            available = remaining(source)
+            if len(available) <= GARRISON_SURPLUS_KEEP:
+                break
+            hop = target
+            if not (routes.allowed(mem, source, target)
+                    and routes.transfer_allowed(mem, source, target)):
+                route = (routes.path(mem, source, target, owned)
+                         if routes.legs_constrained(chapter) else None)
+                if not route or len(route) < 3:
+                    continue
+                hop = route[1]
+                if not routes.transfer_allowed(mem, source, hop):
+                    continue
+            # Strictly reduce distance to the nearest enemy so relay hops
+            # never bounce generals sideways or back into a ping-pong loop.
+            if hop not in plan or plan[hop][0] >= plan[source][0]:
+                continue
+            if hop in claimed or routes.unread_dispatches(mem, hop):
+                continue
+            spares = [g for g in _spares(available) if g != NAME]
+            if not spares:
+                break
+            general = _defense_move_pick(mem, source, hop, spares) or spares[0]
+            out.append({'general': general, 'target': hop, 'cards': [],
+                        'source': source, 'after': None, 'purpose': 'move',
+                        'garrison_rotate': True,
+                        'note': f'暫定: {source}の余剰の{_general_label(general)}を前線の{target}へ向けて移動'})
+            donated.setdefault(source, set()).add(general)
+            claimed.add(hop)
+    return out
+
+
+def _garrison_rotation(mem, owned, busy, heading, taken=(), surplus_push=True):
     """Owner 2026-11-04: rotate idle generals toward the enemy-facing castles.
 
     ``_garrison_plan`` sets the roster each owned castle should hold from its
@@ -1011,6 +1078,10 @@ def _garrison_rotation(mem, owned, busy, heading, taken=()):
     target with an unread transfer waits for its own list (the arrival
     receipt, #3037), and a castle already claimed by another candidate or an
     outgoing march is not targeted twice in one plan.
+
+    ``surplus_push`` then sends what is still stockpiled in the rear forward
+    (``_surplus_pushes``); it is off while the boss is open, where spares are
+    the next boss waves.
     """
     chapter = mem.get('chapter') or 0
     plan = _garrison_plan(mem)
@@ -1090,37 +1161,41 @@ def _garrison_rotation(mem, owned, busy, heading, taken=()):
                     'note': f'暫定: 敵城に近い{target}を厚くするため{_general_label(general)}を{source}から移動'})
         donated.setdefault(source, set()).add(general)
         claimed.add(target)
+    if surplus_push:
+        out.extend(_surplus_pushes(mem, owned, plan, free, donated, claimed))
     return out
 
 
 INTERIM_CARDS = ('イッテツーン', 'イッテツーン')
 
-def _strong_stock_kit(mem, stock):
+def _strong_stock_kit(mem, stock, general=None):
     """docich#4895: spare strong cards for the interim opener, use order first.
 
     クースカン・ミックミーが潤沢にあるのに暫定攻撃注文が弱い再挑戦用開幕札
-    (イッテツーンx2) のまま終盤の敵将軍に押し負けた。実在庫が余裕を持つ強い
-    切り札で開幕札を組み替える: ``STRONG_CARDS`` の使用優先順に各1枚ずつ取り、
-    残り携行枠はIDの小さい側 (同順の逆) からID合計48未満に収まる限り重ねる。
-    クースカンとミックミーが潤沢なら推奨組の クースカン+ミックミーx2 (ID合計47)
-    になる。
-    未完了のボス注文が必要とする枚数は残し (``boss_kit``、g825)、携行ID合計は
-    敵卵の閾値48未満を守る。
+    (イッテツーンx2) のまま終盤の敵将軍に押し負けた。実在庫が余裕を持つ
+    切り札で開幕札を組み替える: ``CARRY_PRIORITY_CARDS`` の携行優先順に各1枚
+    ずつ取り、残り携行枠は同順の逆からID合計48未満に収まる限り重ねる。
+    ボス専用札は通常戦へ回さず、卵なし将軍限定の札は ``card_carry_allowed``
+    を満たす場合だけ使う。未完了のボス注文が必要とする枚数は残し
+    (``boss_kit``、g825)、携行ID合計は敵卵の閾値48未満を守る。
     """
     from .boss_cards import boss_kit
     from .kit import CARRY_SLOTS
     kit = boss_kit(mem)
     need = kit[1] if kit else {}
+    priority = tuple(name for name in reference.CARRY_PRIORITY_CARDS
+                     if name not in reference.BOSS_ONLY_CARDS
+                     and reference.card_carry_allowed(name, general))
     spare = {name: stock[name] - int(need.get(name) or 0)
-             for name in reference.STRONG_CARDS if type(stock.get(name)) is int}
+             for name in priority if type(stock.get(name)) is int}
     ids, limit = reference.ALL_CARD_IDS, reference.ENEMY_EGG_CARD_ID_SUM
     cards, total = [], 0
-    for name in reference.STRONG_CARDS:
+    for name in priority:
         if (len(cards) < CARRY_SLOTS and spare.get(name, 0) > cards.count(name)
                 and total + ids.get(name, limit) < limit):
             cards.append(name)
             total += ids[name]
-    for name in reversed(reference.STRONG_CARDS):
+    for name in reversed(priority):
         while (len(cards) < CARRY_SLOTS and spare.get(name, 0) > cards.count(name)
                and total + ids.get(name, limit) < limit):
             cards.append(name)
@@ -1153,7 +1228,7 @@ def _stock_cards(mem, wanted, *, general=None):
         # eggless-only carry rule is known without a stock read.
         return [card for card in wanted if reference.card_carry_allowed(card, general)]
     if generic:
-        strong = _strong_stock_kit(mem, stock)
+        strong = _strong_stock_kit(mem, stock, general=general)
         if strong is not None:
             return strong
     # One planned copy per measured copy: planning イッテツーンx2 on a stock
@@ -1519,7 +1594,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             owned = [c for c in owned if c == road[-1]]
         # Owner 2026-11-24 (chapter 12): a wave from the home castle is absorbed
         # or camped on the way. While the staging gathers nothing leaves for the
-        # boss; once the hero stands at the chart's boss source only it sends.
+        # boss; once the hero stands at the chart's boss source (12-B1, owner
+        # 2026-12-11: ヘリオポリス) only it sends.
         stage_phase = routes.staging_phase(mem)
         if stage_phase == 'gathering':
             return None
@@ -1891,11 +1967,15 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # legs_constrained adds chapter 8 (#5981): its direct legs to
         # えど/しまばら/ひめじ are refused, so the surplus at あるまむーん
         # must relay through しらかわ/いちじょうだに/ながはま first.
+        # Chapter 12 (owner 2026-12-11) likewise relays アルマムーン's spares
+        # through ワフェルダ/ブラックランド toward バラタリア/ラグナグ/ファンゴル/ディランダ.
         seen_legs = set()
         for target in targets:
             options = []
             for donor in sorted(owned):
-                free = [g for g in garrison.get(donor) or () if g not in busy
+                # A crowded castle's list scrolls, so it may only hold a
+                # full-page lower bound: those names still stand there.
+                free = [g for g in _known_residents(mem, garrison, donor) or () if g not in busy
                         and g not in (_world(mem).get('general_location_unknown') or ())]
                 # A staging move out of a castle with fewer than two generals
                 # is only ever an arrival check. Wait until the transfer into
@@ -1916,7 +1996,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 if len(free) >= stage_min and not spares:
                     continue
                 route = routes.path(mem, donor, target, owned)
-                # Chapters 1 and 8 constrain only the measured impossible legs,
+                # Chapters 1, 8 and 12 constrain only the measured impossible legs,
                 # so a donor that can already march straight at the target needs
                 # no relay; staging it backwards would steal a wave attacker.
                 # Road chapters (3/9) only allow measured legs, so allowed() is
@@ -2161,7 +2241,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     rotation = _garrison_rotation(
         mem, owned, busy | planned_busy | wave_committed | site_companion_reserve(mem)
         | (committed - {MOVE_ANY_GENERAL}), heading,
-        taken={o['target'] for o in (*sorties['retake'], *sorties['attack'], *moves)})
+        taken={o['target'] for o in (*sorties['retake'], *sorties['attack'], *moves)},
+        surplus_push=not boss_open)
     # An owned castle recorded empty loses itself to the next enemy stack, and
     # the attack generator books every spare before the rotation can run (g1163
     # chapter 8 2026-11-09: しらかわ sat at 0 defenders while attacks kept the

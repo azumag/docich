@@ -436,7 +436,7 @@ def test_the_survival_rescue_picks_the_dropper_and_watches_it():
     # 救済 (HP低下) の選択も、卵落札なら同じ根拠 (最大HP合計→選択後HP低下) で監視する。
     cur = {'enemy': 'クミン', 'ally': 'しゅじんこう', 'ref_ally_hp': 90,
            'enemy_hp': 30, 'ally_hp': 11, 'step': '1-A1'}
-    assert policy._rescue_card(['マグネガキン', 'イッテツーン'], cur) == 'マグネガキン'
+    assert policy._rescue_card({}, ['マグネガキン', 'イッテツーン'], cur) == 'マグネガキン'
     policy._watch_egg_drop(cur, 'マグネガキン', cur['enemy_hp'],
                            policy._egg_drop_evidence(cur, 'マグネガキン'))
     assert cur['egg_drop_watch'] == {'card': 'マグネガキン', 'hp': 30, 'value': 8,

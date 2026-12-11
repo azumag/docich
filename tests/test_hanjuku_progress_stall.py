@@ -227,6 +227,130 @@ def test_an_active_battle_defers_the_incident_until_its_outcome(tmp_path):
     assert incidents[0]['signature'] == 'progress_stalled_30m:ch6'
 
 
+def test_a_live_attack_march_defers_the_incident_until_its_window_expires(tmp_path):
+    # g1635 ch12 24-10: two attack waves were still inside the measured long
+    # march window when the 30-minute clock fired. Their outcome, not a
+    # duplicate progress issue, is the next evidence boundary.
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['world'] = {'sorties': {'A:live:M1': {
+        'general': 'マサラ', 'source': 'アルマムーン', 'target': 'ファンゴル',
+        'purpose': 'attack', 'status': 'en_route', 'tick': 990,
+    }}}
+    for step in range(16):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+    mem['tick'] = 100000
+    mem['world']['sorties']['A:live:M1']['tick'] = 0
+    assert _sample(tmp_path, mem, now=1000.0 + 16 * 120) is not None
+    incidents = audit.load_incidents(tmp_path)
+    assert len(incidents) == 1
+    assert incidents[0]['signature'] == 'progress_stalled_30m:ch12'
+
+
+def test_a_fresh_attack_order_start_defers_during_launch_preparation(tmp_path):
+    # g1635 ch12 25-6 (2026-12-11 05:55-05:58Z): after the unverified launch
+    # was re-armed, the bot was actively walking the retake's source/cards/
+    # target path when the 30-minute boundary arrived. No world march exists
+    # yet in this phase, but the preparation itself is bounded forward work.
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['order_start_tick'] = {'A:live:M1': 990}
+    mem['plan'] = {
+        'active': 'A:live:M1',
+        'orders': {'A:live:M1': 'pending'},
+        'chart_plan': {'orders': [{
+            'step': 'A:live:M1', 'general': 'ランプータン', 'source': 'アルマムーン',
+            'target': 'アファニア', 'purpose': 'retake',
+        }]},
+    }
+    mem['world'] = {'sorties': {}, 'launched_orders': {}}
+    for step in range(16):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_a_confirmed_sortie_attempt_defers_during_target_walk(tmp_path):
+    # The confirmation at step 27180 was followed by a multi-minute target
+    # walk before ``sortie_departure_requested`` at step 27638. The live
+    # procedure state, not a world-map row, is the evidence in this gap.
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['flow'] = {'sortie_attempt': {'step': 'A:live:M1', 'confirmation_tick': 990}}
+    mem['plan'] = {
+        'orders': {'A:live:M1': 'pending'},
+        'chart_plan': {'orders': [{
+            'step': 'A:live:M1', 'general': 'ランプータン', 'source': 'アルマムーン',
+            'target': 'アファニア', 'purpose': 'retake',
+        }]},
+    }
+    mem['world'] = {'sorties': {}, 'launched_orders': {}}
+    for step in range(16):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_a_departure_request_defers_until_the_commit_boundary(tmp_path):
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['flow'] = {'departure_request': {
+        'step': 'A:live:M1', 'requested_tick': 990,
+        'snapshot': {'purpose': 'retake', 'source': 'アルマムーン', 'target': 'アファニア'},
+    }}
+    mem['plan'] = {'orders': {'A:live:M1': 'pending'}}
+    mem['world'] = {'sorties': {}, 'launched_orders': {}}
+    for step in range(16):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_a_stale_attack_order_start_does_not_defer_progress(tmp_path):
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['order_start_tick'] = {'A:live:M1': 100}
+    mem['plan'] = {
+        'active': 'A:live:M1',
+        'orders': {'A:live:M1': 'pending'},
+        'chart_plan': {'orders': [{
+            'step': 'A:live:M1', 'general': 'ランプータン', 'source': 'アルマムーン',
+            'target': 'アファニア', 'purpose': 'retake',
+        }]},
+    }
+    fires = [step for step in range(20)
+             if _sample(tmp_path, mem, now=1000.0 + step * 120) is not None]
+    assert fires == [15]
+
+
+def test_a_move_order_start_does_not_defer_progress(tmp_path):
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['order_start_tick'] = {'A:move:M1': 990}
+    mem['plan'] = {
+        'active': 'A:move:M1',
+        'orders': {'A:move:M1': 'pending'},
+        'chart_plan': {'orders': [{
+            'step': 'A:move:M1', 'general': 'コンポート', 'source': 'アルマムーン',
+            'target': 'ワフェルダ', 'purpose': 'move',
+        }]},
+    }
+    fires = [step for step in range(20)
+             if _sample(tmp_path, mem, now=1000.0 + step * 120) is not None]
+    assert fires == [15]
+
+
+def test_a_move_march_does_not_defer_the_progress_incident(tmp_path):
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['world'] = {'sorties': {'A:move:M1': {
+        'general': 'コンポート', 'source': 'アルマムーン', 'target': 'ワフェルダ',
+        'purpose': 'move', 'status': 'en_route', 'tick': 990,
+    }}}
+    fires = [step for step in range(20)
+             if _sample(tmp_path, mem, now=1000.0 + step * 120) is not None]
+    assert fires == [15]
+
+
 def test_a_battle_win_that_captures_before_the_outcome_resets_the_clock(tmp_path):
     mem = _mem()
     for step in range(15):
@@ -334,6 +458,7 @@ def test_run_phase_is_used_by_the_incident(tmp_path, monkeypatch):
     assert fires == [15]
     incident = audit.load_incidents(tmp_path)[0]
     assert incident['progress']['phase'] == 'field'
+    assert incident['evidence']['runtime_dir'] == tmp_path.name
 
 
 def test_the_accumulation_survives_a_run_restart(tmp_path):

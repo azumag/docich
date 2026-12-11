@@ -145,6 +145,14 @@ def build_promotion_shadow(trading_dir) -> dict[str, object]:
         (item for item in judged if item[1]["promoted_day"] is not None),
         key=lambda item: -float(item[1]["e_value"]),
     )
+    # Rule v5 (the LIVE gate since 2026-12-11) on the v4 promotable cells, report only.
+    from . import promotion_v5 as v5
+    trials = v5.Trials.of(_blocks(cell) for cell, _ in judged)
+    gates = {}
+    for cell, _ in promotable:
+        sells = sum(int(b.get("count", 0) or 0) for b in cell.get("return_blocks_v3") or []
+                    if isinstance(b, Mapping))
+        gates[id(cell)] = v5.judge(_blocks(cell), trials=trials, closed_sells=sells)
     return {
         **base,
         "status": str(result.get("status", "ok")),
@@ -153,10 +161,13 @@ def build_promotion_shadow(trading_dir) -> dict[str, object]:
         "ruined_count": sum(1 for _, o in judged if o["ruined"]),
         "max_e_value": (max(float(o["e_value"]) for _, o in judged) if judged else None),
         "promotable_count": len(promotable),
+        "v5_trials": trials.count,
+        "v5_promotable_count": sum(1 for verdict in gates.values() if verdict.ok),
         "promotable": [
             {"symbol": str(cell["symbol"]), "experiment_id": str(cell["experiment_id"]),
              "blocks": o["blocks"], "e_value": round(float(o["e_value"]), 1),
-             "promoted_day": o["promoted_day"], "closed_sells": cell.get("closed_sells")}
+             "promoted_day": o["promoted_day"], "closed_sells": cell.get("closed_sells"),
+             "v5": gates[id(cell)].evidence()}
             for cell, o in promotable[:MAX_LISTED]
         ],
     }
