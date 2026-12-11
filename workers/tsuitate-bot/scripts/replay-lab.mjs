@@ -398,6 +398,11 @@ export function buildTurns(positions, moves, foulAttempts, side) {
   if (nextIsOurs && terminalFouls.length) {
     const before = positions.at(-1);
     const ownNow = new Set(ownPieces(before, side).map((piece) => piece.square));
+    if (lastAfterOwn) {
+      for (const square of lastAfterOwn) {
+        if (!ownNow.has(square)) discovered.set(square, terminalNumber);
+      }
+    }
     const evidence = new Map();
     for (const [square, lostAt] of discovered) {
       if (ownNow.has(square)) continue;
