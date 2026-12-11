@@ -5,6 +5,7 @@ selects the option the judgment layer chose.
 """
 from __future__ import annotations
 
+import re
 from collections import Counter
 from types import SimpleNamespace
 
@@ -22,7 +23,7 @@ from .battle import _card_battle_reading, _card_gate_close, _hero_retreat_open, 
 from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CARD_LIST_CURSOR_LIMIT,
                                CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_spend_attempts, _note_card_spend_attempt,
                                OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels,
-                               _begin_card_flow, _card_miss_evidence, _card_usable_here,
+                               _begin_card_flow, _card_damage_context, _card_miss_evidence, _card_usable_here,
                                _confirm_card_effect,
                                _note_card_flow_event,
                                _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
@@ -145,6 +146,8 @@ def _note_egg_selected(mem):
 
 LAST_RESORT_STALL_TICKS = 60   # a full turn apart with the summon HP unmoved
 EMPTY_CARD_LIST_TEXTS = ('きりふだはありません', 'きりふだなし', 'なにももってない')
+CARD_DAMAGE_TEXT_RE = re.compile(r'([0-9０-９]+)ポイントのダメージ[!！]{2}')
+FULLWIDTH_DIGITS = str.maketrans('０１２３４５６７８９', '0123456789')
 CARD_LIST_SAME_FRAME_LIMIT = 12
 # docich#5981: idle observations allowed while no use receipt is calibrated.
 CARD_UNCLASSIFIED_LIMIT = 20
@@ -492,6 +495,37 @@ def _human_scroll_step(screen, mem, cur, labels):
                              'up_changed': changed, 'no_progress': no_progress},
             reason='攻撃コマンドが上にスクロールアウトした五項目リストのため、Bではなく上へ戻す')
     return [pad('up')]
+
+
+def _card_damage_text_points(text):
+    compact = ''.join((text or '').split())
+    match = CARD_DAMAGE_TEXT_RE.search(compact)
+    if match is None:
+        return None
+    return int(match.group(1).translate(FULLWIDTH_DIGITS))
+
+
+def observe_card_announce_text(screen: Screen, mem) -> bool:
+    """Book a selected damage card when its post-selection damage text is read."""
+    cur = mem.get('battle') or {}
+    flow = cur.get('card_flow') or {}
+    if flow.get('stage') != 'announce' or flow.get('selection_planned') is not True:
+        return False
+    card = flow.get('card')
+    points = _card_damage_text_points(getattr(screen, 'text', ''))
+    if not isinstance(card, str) or points is None:
+        return False
+    estimate = reference.card_damage_estimate(card, **_card_damage_context(mem, cur))
+    damages = any(type(estimate.get(key)) is int and estimate[key] > 0
+                  for key in ('raw_damage_min', 'damage_lower_bound'))
+    if not damages:
+        return False
+    return _confirm_card_effect(
+        mem, cur, flow,
+        observed={'evidence': 'damage_text', 'damage_points': points,
+                  'target_kind': estimate.get('target_kind')},
+        expected='切り札効果のダメージ表示',
+        reason='選択後の効果ダメージ表示を読んだため、切り札の使用を確定する')
 
 
 def _is_empty_card_list_text(screen: Screen) -> bool:
