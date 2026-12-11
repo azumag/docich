@@ -1098,3 +1098,19 @@ def test_two_menu_failures_route_the_source_through_the_y_jump():
     assert mem.get('castle_jump_y', {}).get('source') == 'アルマムーン'
     assert [r for r in mem['_records']
             if r['decision'] == 'castle_jump_y_fallback']
+
+
+def test_confirm_releases_an_interrupted_attack_message_to_its_owner():
+    # Same preemption class as docich#6706's roster jump: the castle SELECT
+    # cannot land while the game is showing an invasion message, so the jump
+    # must not spend its budget holding that message away from message_step.
+    mem = _memory()
+    mem['castle_jump'] = {'step': 'J1', 'source': 'アルマムーン', 'phase': 'confirm',
+                          'age': 0, 'total': 1, 'tick': 0}
+    screen = _screen('attack_started', [],
+                     text='ガスパチョしょうぐんがアファニアじょうにのりこんだ!!')
+    assert M.castle_jump_step(screen, mem, None) == []
+    assert 'castle_jump' not in mem
+    failed = [r for r in mem['_records'] if r.get('decision') == 'castle_jump_failed']
+    assert failed[-1]['observed_metric']['why'] == 'interrupted:attack_started'
+    assert M.castle_jump_step(screen, mem, None) is None

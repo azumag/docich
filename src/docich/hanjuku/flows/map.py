@@ -2162,6 +2162,12 @@ def castle_jump_step(screen, mem, frame):
                             if hero_select else
                             'しろ一覧で城名を確認したSELECT後のフィールドなので、屋根が隠れてもAで城メニューを開き実ステータスで出撃元を照合する'))
             return [pad('a')]
+        if screen.kind in BATTLE_INTERRUPT_KINDS:
+            # A battle/entry message preempts the SELECT fade. Holding it as a
+            # jump frame starves the real entry owner exactly like the roster
+            # jump did in docich#6706; end this trip and let the sortie restart
+            # after the battle instead of spending the whole jump budget here.
+            return _end_castle_jump(screen, mem, 'interrupted:' + screen.kind)
         if jump.get('mode') == 'hero_select' and screen.kind in ('main_menu', 'castle_info',
                                                                  'castle_menu', 'general_list'):
             # Not the field return SELECT should give: leave this panel and
@@ -2218,6 +2224,12 @@ def castle_jump_step(screen, mem, frame):
         return []
     return _end_castle_jump(screen, mem, 'unknown_phase:' + str(phase))
 
+
+BATTLE_INTERRUPT_KINDS = frozenset({
+    'attack_started', 'defense_started', 'boss_attack_started',
+    'field_encounter_started', 'battle', 'battle_menu', 'egg_battle_menu',
+    'egg_choice_menu', 'monster_menu',
+})
 
 GENERAL_JUMP_LIMIT = 96          # observations across the whole roster trip
 GENERAL_JUMP_SCROLL_LIMIT = 40   # the all-general roster outgrows the castle list's 16
@@ -2704,9 +2716,7 @@ def general_jump_step(screen, mem, frame):
             # screen_stalled). The SELECT cannot land on this screen, so
             # release it now and let the month flow own the frame.
             return _end_general_jump(screen, mem, 'month_menu')
-        if screen.kind in ('attack_started', 'defense_started', 'boss_attack_started',
-                           'field_encounter_started', 'battle', 'battle_menu',
-                           'egg_battle_menu', 'egg_choice_menu', 'monster_menu'):
+        if screen.kind in BATTLE_INTERRUPT_KINDS:
             # docich#6706: an invasion/battle message can interrupt the SELECT
             # fade. It is not a jump frame at all, but the confirm stage used
             # to answer [] until the 48-observation budget expired; the
