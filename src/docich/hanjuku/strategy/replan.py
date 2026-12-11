@@ -1316,8 +1316,8 @@ def _note_hero_hub_move(mem):
     # while the hero's own longer move waits behind that launch (#4547).
 
 
-def _hero_hub_move(mem, owned, garrison, busy, gate, home):
-    """The once-a-month order that carries the hero to the gateway hub.
+def _hero_hub_move(mem, owned, garrison, busy, hub, home):
+    """The once-a-month order that carries the hero to the chapter's hub.
 
     Owner 2026-11-18 02:4x: recruits join the hero's castle, so the army
     gathers at the hub only once he stands there. docich#4546 (g1190 62-9):
@@ -1329,10 +1329,9 @@ def _hero_hub_move(mem, owned, garrison, busy, gate, home):
     evidence is partial holds the order instead of guessing. Every held
     evaluation is recorded once a month as ``hero_hub_move_skipped``:
     ``partial 名簿`` when the complete rosters cannot prove the
-    preconditions (the hero at home, a staffed hub), ``計画競合`` when the
-    month already planned the move or the hero is marching.
+    preconditions (the hero's source castle or a staffed hub), ``計画競合``
+    when the month already planned the move or the hero is marching.
     """
-    hub = gate['hub']
     if hub not in owned:
         return None
     book = mem.get('hero_hub_move_eval')
@@ -1354,32 +1353,65 @@ def _hero_hub_move(mem, owned, garrison, busy, gate, home):
                     reason=detail)
         return None
 
-    home_roster = garrison.get(home)
-    hub_roster = garrison.get(hub)
-    if isinstance(hub_roster, (list, tuple)) and NAME in hub_roster:
+    def complete_roster(castle):
+        roster = garrison.get(castle)
+        return roster if isinstance(roster, (list, tuple)) else None
+
+    hub_roster = complete_roster(hub)
+    if hub_roster is not None and NAME in hub_roster:
         return None            # the latest complete roster already places him at the hub
-    if not (isinstance(home_roster, (list, tuple)) and NAME in home_roster):
-        # A complete home read that misses him places him elsewhere; a page or
-        # an unread list proves nothing, so an unproven hero is held, not fired.
-        if (isinstance(home_roster, (list, tuple))
-                and NAME not in (_partial_residents(mem, home) or ())
-                and NAME not in (_world(mem).get('general_location_unknown') or ())):
-            return None        # confirmed elsewhere by a complete roster
-        return hold('partial 名簿',
-                    '直近の完全な名簿で主人公の本城在城を確認できないため主人公のハブ移動を保留する',
-                    castle=home)
-    if not isinstance(hub_roster, (list, tuple)) or len(hub_roster) < HERO_HUB_MOVE_MIN:
+
+    source = None
+    source_roster = None
+    home_roster = complete_roster(home)
+    if home_roster is not None and NAME in home_roster:
+        source, source_roster = home, home_roster
+    else:
+        # Chapters 1/2 often send the hero out on the chart itself. Once his
+        # hub is ours, any complete roster may prove the transfer source.
+        for castle in sorted(owned):
+            if castle in (home, hub):
+                continue
+            roster = complete_roster(castle)
+            if roster is not None and NAME in roster:
+                source, source_roster = castle, roster
+                break
+    if source is None:
+        unknown = set(_world(mem).get('general_location_unknown') or ())
+        unproven = NAME in unknown or any(
+            castle != hub and complete_roster(castle) is None for castle in owned)
+        if unproven:
+            return hold('partial 名簿',
+                        '直近の完全な名簿で主人公の在城を確認できないため主人公のハブ移動を保留する',
+                        castle=home)
+        return None        # every owned castle's complete roster places him outside them
+
+    unavailable = set(busy) | set(_world(mem).get('general_location_unknown') or ())
+    available = set(source_roster) - unavailable
+    if len(available) < 2:
+        return hold('守備不足',
+                    '移動元に主人公以外の待機将軍が残らないため主人公のハブ移動を保留する',
+                    source=source, available=len(available))
+    if hub_roster is None or len(set(hub_roster)) < HERO_HUB_MOVE_MIN:
         return hold('partial 名簿',
                     f'ハブの駐留将軍を直近の完全な名簿で{HERO_HUB_MOVE_MIN}人以上確認できないため'
                     '主人公のハブ移動を保留する',
-                    hub_count=len(hub_roster) if isinstance(hub_roster, (list, tuple)) else None)
+                    hub_count=len(set(hub_roster)) if hub_roster is not None else None)
+    target_hop = routes.transfer_hop(mem, source, hub, owned)
+    if target_hop is None:
+        return hold('経路不可',
+                    '完全名簿の経路でハブへ向かう移動を計画できないため主人公のハブ移動を保留する',
+                    source=source)
     if book.get('planned') or _hero_hub_move_pending(mem):
         return hold('計画競合', '当月の主人公ハブ移動が既に計画されているため再計画しない')
     if NAME in busy:
         return hold('計画競合', '主人公が他の指示で行軍中のため主人公のハブ移動を保留する')
-    return {'general': NAME, 'target': hub, 'cards': [], 'source': home,
+    note = f"暫定: 主人公を{hub}へ移して将軍募集の拠点にする"
+    if target_hop != hub:
+        note = f"暫定: 主人公を{hub}へ向かわせるため{target_hop}へ移す"
+    return {'general': NAME, 'target': target_hop, 'cards': [], 'source': source,
             'after': None, 'purpose': 'move', 'hero_hub_move': True,
-            'note': f"暫定: 主人公を{hub}へ移して将軍募集の拠点にする"}
+            'note': note}
 
 
 ARMY_FLOOR = 20   # docich#4681: below this the army refills before attacking
@@ -1929,6 +1961,10 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         and not order.get('source_probe')
         and isinstance(order.get('source'), str)
     }
+    # The hero-hub guard counts generals already on the road, not generals
+    # only booked by this unfinished candidate list; deploy revalidates the
+    # live roster before any later order can empty the source.
+    march_busy = set(busy)
     # #3266: a general already committed to a sortie above is busy for the
     # staging/refill moves below as well — one plan must not book him twice.
     busy = busy | planned_busy
@@ -2118,11 +2154,6 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # どうし stayed home and only gathers started — the move now waits on
         # the latest complete rosters, fires once a month, and records every
         # hold (``hero_hub_move_skipped``).
-        hero_move = None
-        if not stage_lost_hub:
-            hero_move = _hero_hub_move(mem, owned, garrison, busy, gate, home)
-            if hero_move is not None:
-                moves.insert(0, hero_move)
         # docich#4547 (2): while the hub is undermanned, one reinforcement
         # move a month is promoted ahead of the front attacks — but only
         # issuance marks the month spent (``_note_hub_reinforce``), never a
@@ -2154,6 +2185,15 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 staged += 1
             if staged >= stage_limit:
                 break
+    # Chapters 1/2/4/5/8 name their own recruiting hub without chapter 11's
+    # front/back gateway rules. Chapter 11 keeps its original evaluation gate:
+    # a settled back half with no open boss does not restart the hero move.
+    hero_hub = chart.hero_hub(chapter)
+    if hero_hub and not stage_lost_hub and (
+            not gate or boss_open or any(c not in owned for c in gate['back'])):
+        hero_move = _hero_hub_move(mem, owned, garrison, march_busy, hero_hub, home)
+        if hero_move is not None:
+            moves.insert(0, hero_move)
     # A pending 四季王 site order with no companion needs an egg pair at one
     # castle: move a spare general to join a lone egg-holder (or the hero's
     # castle) so one can sortie while an egg-holder stays. g1075 held every
@@ -3231,16 +3271,22 @@ def _grant_stored_hero_permission(mem, stored):
     タタール while どうし stayed home — #4546). The only plan that names the
     hero for a move to the gateway hub is that owner's move.
     """
-    gate = chart.gateway(mem.get('chapter') or 0)
-    if not gate or not isinstance(stored, dict) or gate['hub'] not in _owned(mem):
+    hub = chart.hero_hub(mem.get('chapter') or 0)
+    owned = _owned(mem)
+    if not hub or not isinstance(stored, dict) or hub not in owned:
         return False
     changed = False
     for row in stored.get('orders') or ():
-        if (isinstance(row, dict) and row.get('general') == NAME
-                and row.get('purpose') == 'move' and row.get('target') == gate['hub']
-                and row.get('hero_hub_move') is not True):
-            row['hero_hub_move'] = True
-            changed = True
+        if not (isinstance(row, dict) and row.get('general') == NAME
+                and row.get('purpose') == 'move' and row.get('hero_hub_move') is not True):
+            continue
+        target = row.get('target')
+        if target != hub:
+            hop = routes.transfer_hop(mem, row.get('source'), hub, owned)
+            if target != hop:
+                continue
+        row['hero_hub_move'] = True
+        changed = True
     return changed
 
 

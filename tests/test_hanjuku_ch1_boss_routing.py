@@ -196,7 +196,9 @@ def test_post_conquest_boss_relay_then_boss_attack_has_priority_once_manned():
     manned_candidates = list(replan.interim_candidates(manned).values())
     assert manned_candidates
     first = manned_candidates[0]
-    assert (first.get('source'), first.get('target'), first.get('purpose')) == (
+    assert first.get('hero_hub_move') is True
+    boss_wave = manned_candidates[1]
+    assert (boss_wave.get('source'), boss_wave.get('target'), boss_wave.get('purpose')) == (
         'スペンソニア', BOSS, 'attack')
 
 

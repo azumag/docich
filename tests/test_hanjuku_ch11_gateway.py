@@ -531,13 +531,11 @@ def test_the_hero_hub_move_keeps_its_permission_through_the_plan_build():
     assert "'hero_hub_move': True" in src
 
 
-def test_the_hero_may_leave_the_home_castle_alone():
-    """Owner 2026-11-18 04:1x: 構わず主人公だけ移す (the home castle empties)."""
-    from docich import hanjuku_chart_adjust as chart_adjust
-    from docich.hanjuku.strategy import replan
+def test_the_hero_hub_move_keeps_a_defender_at_home():
+    """The hub move is held while moving the hero would empty his source castle."""
     from docich.hanjuku.strategy.replan import interim_candidates
     from docich.hanjuku.state.regions import world as _world
-    mem = {'chapter': 11, 'month': '85-7', 'tick': 100,
+    mem = {'chapter': 11, 'month': '85-7', 'tick': 100, '_records': [],
            'captured': ['マランマ', 'ゴンダル', 'チリベット', 'タプロベイン', 'ジャンセニア',
                         'タタール', 'ネペンテ', 'トリフェ'],
            'lost': ['アエンタール', 'クラボニア'], 'egg_types': {}, 'egg_uses': {}, 'house_eggs': {}}
@@ -546,10 +544,11 @@ def test_the_hero_may_leave_the_home_castle_alone():
                                'タプロベイン': ['t1'], 'ジャンセニア': ['j1'],
                                'ネペンテ': ['n1'], 'トリフェ': ['r1']}
     orders = [o for o in interim_candidates(mem).values() if isinstance(o, dict)]
-    hero = [o for o in orders if o.get('general') == 'どうし']
-    assert hero and hero[0].get('target') == 'タタール', orders
-    sit = replan._adjust_situation(mem)
-    assert chart_adjust.startable(hero[0], sit) is None
+    assert not [o for o in orders if o.get('hero_hub_move') is True]
+    skipped = [r for r in mem['_records'] if r['decision'] == 'hero_hub_move_skipped']
+    assert skipped and skipped[-1]['skip_reason'] == '守備不足'
+
+
 def test_the_recall_picker_holds_proportionally_to_the_distance():
     """Owner 2026-11-18: 帰還のカーソル移動が遅すぎて進行を阻害している.
 
