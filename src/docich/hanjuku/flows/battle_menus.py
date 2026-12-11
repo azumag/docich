@@ -4366,15 +4366,31 @@ def egg_battle_step(screen: Screen, mem):
         # went 152 -> 70 in the same fight. v562 wrote egg_uses=0 from this row
         # and would have benched the wave that was actually working, so the
         # evidence stays a log only.
-        if not empty_egg and chart.is_boss_castle((_plan_region(mem).get('attack') or {}).get('castle')):
-            general = ((_plan_region(mem).get('attack') or {}).get('general')
-                       or (battle or {}).get('ally'))
-            if isinstance(general, str) and general and not mem.get('egg_row_unavailable_logged'):
-                mem['egg_row_unavailable_logged'] = general
-                _record(mem, 'egg_row_unavailable', general=general,
-                        observed_metric={'castle': (_plan_region(mem).get('attack') or {}).get('castle'),
-                                         'egg_row': 'unavailable'},
-                        reason='ボス戦で卵の行が灰色だったことを記録する（召喚不能とは断定しない）')
+        battle = battle if isinstance(battle, dict) else {}
+        attack_context = _plan_region(mem).get('attack') or {}
+        castle = battle.get('castle') or attack_context.get('castle')
+        if not empty_egg and chart.is_boss_castle(castle):
+            general = battle.get('ally') or attack_context.get('general')
+            if isinstance(general, str) and general:
+                scope = '|'.join(str(part or '') for part in (
+                    general, castle, battle.get('step') or attack_context.get('step')))
+                logged = mem.get('egg_row_unavailable_logged')
+                if isinstance(logged, str):
+                    # Legacy chapters stored only the general. Keep that older
+                    # suppression for the same general, but do not let it hide
+                    # another wave's general.
+                    scopes = []
+                    already = logged == general
+                else:
+                    scopes = [row for row in (logged if isinstance(logged, list) else [])
+                              if isinstance(row, str)]
+                    already = scope in scopes
+                if not already:
+                    mem['egg_row_unavailable_logged'] = (scopes + [scope])[-16:]
+                    _record(mem, 'egg_row_unavailable', general=general,
+                            observed_metric={'castle': castle,
+                                             'egg_row': 'unavailable'},
+                            reason='ボス戦で卵の行が灰色だったことを記録する（召喚不能とは断定しない）')
         action = 'attack'
         if empty_egg:
             mem['egg_action'] = 'attack'

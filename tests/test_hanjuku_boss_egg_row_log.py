@@ -632,3 +632,27 @@ def test_a_selection_clears_the_unresolved_open_count():
     B._clear_summon_card_open_count(battle, 'ノリウツール')
 
     assert 'summon_card_open_counts' not in battle
+
+
+def test_parallel_attack_context_does_not_hide_the_boss_battle_grey_row():
+    # docich#6703: ch12's parallel boss entries left ``attack`` pointing at a
+    # non-boss/another wave while the visible battle itself was a boss entry.
+    # The diagnostic must use the battle context, or audit evidence loses the
+    # grey-row observation for exactly the fights that need it.
+    mem = memory()
+    mem['attack'].update(general='リーキ', castle='セレーネ', step='A:x:M2')
+    mem['battle'].update(step='A:x:M1')
+    B.egg_battle_step(screen(text='こうげき'), mem)
+    rows = [r for r in mem['_records'] if r['decision'] == 'egg_row_unavailable']
+    assert len(rows) == 1
+    assert rows[0]['general'] == 'ヘーゼル'
+    assert rows[0]['observed_metric']['castle'] == BOSS
+
+
+def test_grey_row_is_logged_once_per_battle_step_not_once_per_chapter():
+    mem = memory()
+    B.egg_battle_step(screen(text='こうげき'), mem)
+    mem['battle']['step'] = 'A:x:M2'
+    B.egg_battle_step(screen(text='こうげき'), mem)
+    rows = [r for r in mem['_records'] if r['decision'] == 'egg_row_unavailable']
+    assert len(rows) == 2
