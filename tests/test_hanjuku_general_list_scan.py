@@ -255,6 +255,36 @@ def test_a_dropped_dakuten_in_the_walk_does_not_hold_a_boss_sortie():
     assert not held
 
 
+def test_a_spaced_general_name_is_one_strictly_visible_menu_option():
+    screen = general_list(['ココット', 'ラ ターシュ', 'ゼウス'], 1)
+    assert policy._present_generals(screen) == ['ココット', 'ラ ターシュ', 'ゼウス']
+    assert policy._general_visible(screen, 'ラ ターシュ')
+    assert policy.menu_to(screen, 'ラ ターシュ') == 'here'
+
+
+def test_a_spaced_general_name_in_the_walk_does_not_hold_a_boss_sortie():
+    """docich#6715: ラ ターシュ is one roster row, not two unknown generals."""
+    mem = boss_site_memory()
+    home = ['どうし', 'ピスタチオ', 'キッシュ', 'クランベリー',
+            'ラ ターシュ', 'アポロン', 'ヘスティア']
+    rw = RosterWalk(home)
+    for _ in range(12):
+        rw.step(mem)
+        if (mem.get('general_list_scan') or {}).get('end'):
+            break
+    assert mem['general_list_scan']['end'] == 'wrapped'
+    for _ in range(15):
+        rw.step(mem)
+        if (_plan_region(mem).get('general_override') or {}).get('4-B2'):
+            break
+    assert _world(mem)['garrison']['アルマムーン'] == home
+    assert _plan_region(mem)['general_override']['4-B2'] == 'アポロン'
+    assert _plan_region(mem)['orders']['4-B2'] != 'failed'
+    held = [r for r in mem['_records']
+            if r.get('reason') == '出撃一覧の本人・カーソルを確認できないため保留']
+    assert not held
+
+
 def test_a_dropped_dakuten_on_the_visible_page_does_not_hold_a_boss_sortie():
     mem = boss_site_memory()
     rw = RosterWalk(HOME)

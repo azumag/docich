@@ -42,9 +42,38 @@ ALL_CARD_NAMES = frozenset(reference.ALL_CARD_IDS) | EXTRA_CARD_NAMES
 
 
 # ---------------------------------------------------------------- menus
+_SPACED_GENERALS = tuple(sorted((name for name in GENERAL_HP if ' ' in name),
+                                key=len, reverse=True))
+
+
+def _general_name_spans(line):
+    spans = line.spans()
+    if not _SPACED_GENERALS or len(spans) < 2:
+        return spans
+    out, i = [], 0
+    while i < len(spans):
+        x, word = spans[i]
+        merged, end = word, i
+        while end + 1 < len(spans):
+            nx, next_word = spans[end + 1]
+            if nx != x + 8 * (len(merged) + 1):
+                break
+            trial = f'{merged} {next_word}'
+            if not any(name.startswith(trial) for name in _SPACED_GENERALS):
+                break
+            merged, end = trial, end + 1
+        if merged in _SPACED_GENERALS:
+            out.append((x, merged))
+            i = end + 1
+        else:
+            out.append((x, word))
+            i += 1
+    return out
+
+
 def _options(screen: Screen) -> list[tuple[int, int, str]]:
     return [(x, line.y, _canonical_general(word))
-            for line in screen.lines for x, word in line.spans()]
+            for line in screen.lines for x, word in _general_name_spans(line)]
 
 
 def _current(screen: Screen):
@@ -113,7 +142,7 @@ def _general_strict_spans(screen, general):
     """Visible rows whose exact name has no adjacent unknown glyph."""
     rows = []
     for line in screen.lines:
-        for x, word in line.spans():
+        for x, word in _general_name_spans(line):
             if x <= 100 or _canonical_general(word) != general:
                 continue
             neighbors = (x - 8, x + 8 * len(word))
