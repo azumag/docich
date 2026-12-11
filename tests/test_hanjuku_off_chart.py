@@ -555,8 +555,9 @@ def test_moves_come_before_attacks_and_staff_an_empty_home_castle():
     assert candidates['move_2'].get('hero_hub_move') is True
     assert set(purposes[3:]) == {'attack', 'retake'}
     move = candidates['move_3']
-    # #3266: ゼウス is already booked by the retake and クミン/タルタル by the attacks.
-    assert (move['general'], move['source'], move['target']) == ('ジェラート', 'キカンドン', 'アルマムーン')
+    # #3266: ゼウス is already booked by the first retake; the shared
+    # strongest-first combat ordering books the later attack/retake waves.
+    assert (move['general'], move['source'], move['target']) == ('クミン', 'キカンドン', 'アルマムーン')
     # With nothing to retake, the hero-hub move leads and the staffing move
     # remains ahead of every attack.
     mem['lost'] = []

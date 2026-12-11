@@ -27,18 +27,18 @@ def _expired_hold(names, house_eggs=None):
     return step, mem, actions
 
 
-def test_expired_wait_does_not_send_the_hero_while_another_general_is_listed():
-    # The only other general cannot sortie (broken egg), so there is no
-    # candidate; the hero used to be chosen once the wait expired.
-    step, mem, actions = _expired_hold([p.NAME, 'シェーブル'],
-                                       {'シェーブル': {'broken': True}})
-    assert actions == [p.pad('b'), p.pad('b')]
-    assert not _plan_region(mem).get('sortie_general')
+def test_broken_egg_companion_is_a_candidate_and_the_hero_is_not_sent():
+    # A broken egg no longer excludes the companion: it only makes him the
+    # weak (eggless) side of the boss ordering. The hero is still forbidden.
+    order, mem = boss_memory()
+    step = order['step']
+    _plan_region(mem)['orders'][step] = 'pending'
+    mem['house_eggs'] = {'シェーブル': {'broken': True}}
+    actions = p.deploy_step(selected_list([p.NAME, 'シェーブル']), mem)
+    assert actions != [p.pad('b'), p.pad('b')]
+    assert p.NAME not in (_plan_region(mem).get('sortie_general') or {}).values()
     assert p.NAME not in (_plan_region(mem).get('general_override') or {}).values()
-    decisions = [r['decision'] for r in mem['_records']]
-    assert 'boss_companion_timeout' in decisions
-    assert 'boss_companion_hero_fallback' not in decisions
-    assert decisions[-1] == 'boss_companion_required'
+    assert 'boss_companion_required' not in [r['decision'] for r in mem['_records']]
 
 
 def test_expired_wait_does_not_send_the_hero_when_he_is_the_only_one_listed():

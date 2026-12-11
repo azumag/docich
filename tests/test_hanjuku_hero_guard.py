@@ -138,17 +138,25 @@ def test_adequate_companion_elsewhere_redirects_source_without_inventing_departu
     assert _plan_region(mem)['sortie_general'][order['step']] == 'ゼウス'
 
 
-@pytest.mark.parametrize('status', [{'broken': True}, {'uses': 0}, {'hp': 10, 'max_hp': 85}])
-def test_companion_preparation_waits_for_known_injury_or_egg_failure(status):
+def test_companion_preparation_waits_for_zero_remaining_egg_uses():
+    order, mem = boss_memory(); _plan_region(mem)['orders'][order['step']] = 'pending'
+    _world(mem)['garrison'] = {order['source']: [p.NAME, 'ゼウス']}
+    mem['house_eggs'] = {'ゼウス': {'uses': 0}}
+    assert p.next_order(mem) is None
+    assert not _plan_region(mem).get('sortie_general')
+    # The spent egg is respected initially, but it cannot keep a non-chapter-4
+    # boss order hidden beyond the shared deadline.
+    mem['tick'] += strategy_orders.BOSS_COMPANION_WAIT_TICKS
+    assert p.next_order(mem) is not None
+
+
+@pytest.mark.parametrize('status', [{'broken': True}, {'hp': 10, 'max_hp': 85}])
+def test_broken_or_low_hp_companion_is_not_excluded_from_boss_wave(status):
     order, mem = boss_memory(); _plan_region(mem)['orders'][order['step']] = 'pending'
     _world(mem)['garrison'] = {order['source']: [p.NAME, 'ゼウス']}
     mem['house_eggs'] = {'ゼウス': status}
-    assert p.next_order(mem) is None
+    assert p.next_order(mem) == order
     assert not _plan_region(mem).get('sortie_general')
-    # The known injury/egg blocker is respected initially, but it cannot
-    # keep a non-chapter-4 boss order hidden beyond the shared deadline.
-    mem['tick'] += strategy_orders.BOSS_COMPANION_WAIT_TICKS
-    assert p.next_order(mem) is not None
 
 
 def test_busy_unknown_location_and_duplicate_names_cannot_license_substitute():

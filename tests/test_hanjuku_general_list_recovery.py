@@ -35,7 +35,7 @@ def boss_site_memory(names=HOME):
 
 def test_completed_scan_recovers_when_an_unrelated_row_is_not_strict():
     mem = boss_site_memory()
-    screen = general_list(HOME[1:5], row=3, bad='ピスタチオ')
+    screen = general_list(HOME[1:5], row=2, bad='ピスタチオ')
 
     assert policy.deploy_step(screen, mem) == []
     assert policy.deploy_step(screen, mem) == []
@@ -47,12 +47,12 @@ def test_completed_scan_recovers_when_an_unrelated_row_is_not_strict():
     assert recovery['observed_metric']['scan_end'] == 'wrapped'
     assert recovery['observed_metric']['hold_count'] == deploy.GENERAL_LIST_SCAN_RECOVERY_AFTER
     (selected,) = [r for r in mem['_records'] if r['decision'] == 'hero_priority_selected']
-    assert selected['observed_metric']['selected'] == 'アポロン'
+    assert selected['observed_metric']['selected'] == 'クランベリー'
 
 
 def test_scan_recovery_never_selects_without_the_targets_strict_cursor_row():
     mem = boss_site_memory()
-    screen = general_list(HOME[1:5], row=3, bad='アポロン')
+    screen = general_list(HOME[1:5], row=2, bad='クランベリー')
 
     assert policy.deploy_step(screen, mem) == []
     assert policy.deploy_step(screen, mem) == []
@@ -60,9 +60,9 @@ def test_scan_recovery_never_selects_without_the_targets_strict_cursor_row():
 
     held = [r for r in mem['_records'] if r['decision'] == 'situation_held']
     assert held[-1]['observed_metric']['hold_variant'] == 'cursor_unconfirmed'
-    assert held[-1]['observed_metric']['selected_general'] == 'アポロン'
+    assert held[-1]['observed_metric']['selected_general'] == 'クランベリー'
     assert held[-1]['observed_metric']['strict_failures'] == [
-        {'general': 'アポロン', 'condition': 'not_strictly_visible'}]
+        {'general': 'クランベリー', 'condition': 'not_strictly_visible'}]
 
 
 def test_strict_failure_reason_is_recorded_when_scan_cannot_recover():

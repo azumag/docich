@@ -72,11 +72,11 @@ def test_defense_rebalance_is_behind_every_boss_wave():
         'キカンドン': ['ゼウス', 'ポセイドン'],
         'ナキューメラ': ['N'], 'ジョンリギ': ['J'],
         'ゴーメン': ['G'], 'カストーラ': ['C']})
-    # キカンドン の2将軍は卵なし実測済みなのでボス波には使われず、
+    # キカンドン の2将軍は卵使用回数ゼロ実測済みなのでボス波には使われず、
     # 防衛リバランスのドナーとしてだけ残る。
     mem = mem_ch1(garrison, general_statuses={'statuses': {
-        'ゼウス': {'hp': 85, 'egg': None},
-        'ポセイドン': {'hp': 85, 'egg': None}}})
+        'ゼウス': {'hp': 85, 'egg': 'ワンダーエッグ', 'uses': 0},
+        'ポセイドン': {'hp': 85, 'egg': 'ベビーエッグ', 'uses': 0}}})
     candidates = list(replan.interim_candidates(mem).values())
     boss_indices = [i for i, o in enumerate(candidates)
                     if o.get('target') == BOSS and o.get('purpose') == 'attack']

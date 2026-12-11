@@ -40,6 +40,30 @@ def with_companion_at_home(mem):
     return mem
 
 
+def spend_every_companion(mem):
+    """Mark every non-hero egg as measured spent (uses=0).
+
+    Eggless and broken eggs are legal weak-first candidates under the current
+    owner policy, so a bounded no-companion wait needs the sole remaining
+    exclusion: a measured zero-use egg.
+    """
+    for row in (mem.get('house_eggs') or {}).values():
+        if row.get('general') != 'どうし':
+            row['uses'] = 0
+    for row in ((mem.get('general_statuses') or {}).get('statuses') or {}).values():
+        if row.get('general') != 'どうし':
+            row['uses'] = 0
+    return mem
+
+
+def restore_egg(mem, name, uses=4):
+    for rows in ((mem.get('house_eggs') or {}),
+                 ((mem.get('general_statuses') or {}).get('statuses') or {})):
+        if isinstance(rows.get(name), dict):
+            rows[name]['uses'] = uses
+    return mem
+
+
 def test_live_snapshot_has_the_reported_shape():
     mem = live()
     assert status(mem) == {'4-B1': 'failed', '4-B2': 'pending', '4-B3': 'pending', '4-B4': 'failed'}
@@ -90,10 +114,11 @@ def test_a_site_whose_skull_is_gone_is_not_rearmed():
 
 
 def test_a_revived_site_step_launches_once_a_companion_is_present():
-    mem = live()
-    assert orders.next_order(mem) is None           # nobody eligible: a bounded wait, not a sortie
-    mem = live()
+    mem = spend_every_companion(live())
+    assert orders.next_order(mem) is None           # every egg is spent: a bounded wait, not a sortie
+    mem = spend_every_companion(live())
     mem['world']['garrison']['アルマムーン'].append('ヘーゼル')
+    restore_egg(mem, 'ヘーゼル')
     order = orders.next_order(json.loads(json.dumps(mem)))
     assert order is not None and order['target'] in (SW, SE)
     mem2 = json.loads(json.dumps(mem))
@@ -103,10 +128,10 @@ def test_a_revived_site_step_launches_once_a_companion_is_present():
 
 def test_the_pending_site_companion_is_reserved_from_interim_moves():
     mem = with_companion_at_home(live())
-    assert orders.site_companion_reserve(mem) == {'ポセイドン'}
+    assert orders.site_companion_reserve(mem) == {'ココット'}
     moves = replan.interim_candidates(copy.deepcopy(mem))
     assert moves, 'the rotation still has a move to make'
-    assert all(o.get('general') != 'ポセイドン' for o in moves.values())
+    assert all(o.get('general') != 'ココット' for o in moves.values())
 
 
 def test_without_a_pending_site_nothing_is_reserved():

@@ -22,6 +22,7 @@ from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
                                _boss_egg_depleted, boss_only_phase, boss_sole_consolidation_used,
                                note_boss_sole_starved, order_start_blocker,
                                _order_hero_alternatives, _strength,
+                               _boss_companion_unfit, _sortie_key, _sortie_ordered,
                                _spawned_boss_open,
                                drop_retired_step_context,
                                _distance, _hero_egg_broken, _holds_egg,
@@ -677,8 +678,8 @@ def _staging_moves(mem, owned, garrison, busy):
         keep = 2 if hero_stays and here == donor else 1
         roster = [g for g in names if g not in busy and g not in unknown and g not in sent
                   and not (g == NAME and hero_leaving)]
-        spares = [g for g in roster if g != NAME and not _boss_eggless(mem, g)]
-        spares.sort(key=lambda g: (_boss_egg_rank(mem, g), g))
+        spares = [g for g in roster if g != NAME and not _boss_companion_unfit(mem, g)]
+        spares = _sortie_ordered(mem, spares, weakest_first=True)
         room = len(set(names)) - (1 if hero_leaving and donor == here else 0) - keep
         for general in spares[:max(0, min(room, want))]:
             moves.append({'general': general, 'source': donor, 'target': nxt, 'cards': [],
@@ -778,33 +779,8 @@ def _current_hp(mem, general):
 
 
 def _strongest_first(mem, generals):
-    """Order a castle's spare generals by known current HP, strongest first.
-
-    g1163 chapter 5 (2026-11-09): プトレマイス was attacked five times with
-    expiring weak generals (ビシソワーズ 27, セミヨン 36) while カルーン held
-    ポセイドン 85. The garrison list is the game's roster order, not strength,
-    so the first spare was not the best one. A general whose HP is unread keeps
-    its list position after the measured ones.
-
-    Current HP is what a sortie fights with: g1163 chapter 7 2026-11-09 15:53
-    sent アルテミス (hp 1/49) and リーキ (hp 10/30) and both battles ended at
-    ally 0 before a single egg command. A general measured at 0 HP is left for
-    the repair pass instead of being sent to die.
-    """
-    statuses = ((mem.get('general_statuses') or {}).get('statuses') or {})
-    rows = statuses if isinstance(statuses, dict) else {}
-
-    def rank(item):
-        index, name = item
-        hp = _current_hp(mem, name)
-        row = rows.get(name)
-        max_hp = row.get('max_hp') if isinstance(row, dict) else None
-        value = hp if hp is not None else max_hp
-        dead = 1 if hp == 0 else 0
-        return (dead, 0 if type(value) is int else 1,
-                -(value if type(value) is int else 0), index)
-
-    return [name for _, name in sorted(enumerate(generals), key=rank)]
+    """Order normal-sortie spares by the shared strongest-first key."""
+    return _sortie_ordered(mem, generals)
 
 
 def _spares(free, unavailable=(), sole=False):
@@ -1703,32 +1679,24 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             if len(set(free)) < need:
                 continue
             spare = _spares(free, {NAME} if _hero_egg_broken(mem) else (), sole)
-            for g in spare:
+            for index, g in enumerate(spare):
                 if g != MOVE_ANY_GENERAL and g not in unavailable:
-                    if _boss_eggless(mem, g):
-                        continue          # an eggless wave is a pure loss
+                    if _boss_companion_unfit(mem, g):
+                        continue          # a measured spent egg cannot fight
                     xy = cells.get(c)
                     distance = (round(((xy[0] - boss_xy[0]) ** 2
                                        + (xy[1] - boss_xy[1]) ** 2) ** 0.5)
                                 if boss_xy and xy else 0)
-                    # The egg is the boss fight's damage (owner 2026-11-05), so
-                    # its rank outranks march distance: g1163 2026-11-09 13:36
-                    # sent an eggless ヘーゼル at ハードロボ (152) and lost
-                    # without a point of damage while egg-carrying generals
-                    # waited in the same chapter.
-                    # A general measured at 0 HP cannot fight: the boss wave
-                    # would end at ally 0 before any egg command (g1163
-                    # chapter 7 2026-11-09 15:53-16:02: five waves lost that
-                    # way). Rank him last within every other preference.
                     dead = 1 if _current_hp(mem, g) == 0 else 0
                     # A general whose boss wave left the monster's HP unchanged
                     # is ranked behind one that has not been tried there.
                     hurtless = 1 if g in (mem.get('boss_no_damage') or ()) else 0
+                    weak = _sortie_key(mem, g, weakest_first=True, index=index)
                     choices.append((c in prefer_not, c == home, dead, hurtless,
-                                    _boss_egg_rank(mem, g), distance, c, g))
+                                    weak, distance, c, g))
         if choices:
             choices.sort()
-            _, _, _, _, _, _, source, general = choices[0]
+            source, general = choices[0][-2:]
             return source, general
         # A roster can look large enough only because some entries are
         # location-unknown. The ordinary interim picker opens that source as
@@ -1870,7 +1838,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 # somebody who is really there.
                 free = [g for g in present if g not in planned_busy and g != NAME]
                 if free:
-                    general = _strongest_first(mem, free)[0]
+                    general = _sortie_ordered(
+                        mem, free, weakest_first=chart.is_boss_castle(target))[0]
                     present = tuple(present)
             if general in present:
                 planned_busy.add(general)
@@ -2945,13 +2914,12 @@ def _boss_last_general_source(mem, owned, free, reading):
         distance = (min(round(((xy[0] - t[0]) ** 2 + (xy[1] - t[1]) ** 2) ** 0.5)
                         for t in threats)
                     if isinstance(xy, (list, tuple)) and threats else 0)
-        strength = _strength(general)
-        ranked.append((castle == home, -distance, -strength[0], -strength[1],
-                       castle, general))
+        ranked.append((castle == home, -distance,
+                       _sortie_key(mem, general, weakest_first=True), castle, general))
     if not ranked:
         return None
     ranked.sort()
-    _, _, _, _, castle, general = ranked[0]
+    _, _, _, castle, general = ranked[0]
     return castle, general
 
 
@@ -3626,7 +3594,7 @@ def _note_boss_candidate_gap(mem, candidates):
     busy = _en_route(mem)[0]
     unknown = set(_world(mem).get('general_location_unknown') or ())
     garrison = _world(mem).get('garrison') or {}
-    pair_sources, eggless_sources, rechecks = [], [], []
+    pair_sources, spent_sources, rechecks = [], [], []
     for castle in owned:
         free = [g for g in _known_residents(mem, garrison, castle) or ()
                 if g not in busy and g not in unknown]
@@ -3634,8 +3602,8 @@ def _note_boss_candidate_gap(mem, candidates):
                          len(owned) == 1)
         if len(set(free)) >= 2 and spares:
             pair_sources.append(castle)
-            if all(_boss_eggless(mem, g) for g in spares):
-                eggless_sources.append(castle)
+            if all(_boss_companion_unfit(mem, g) for g in spares):
+                spent_sources.append(castle)
         if _source_location_recheck_due(mem, castle):
             rechecks.append(castle)
     if probes:
@@ -3644,9 +3612,9 @@ def _note_boss_candidate_gap(mem, candidates):
     elif staging_phase == 'gathering':
         kind = 'staging_gathering'
         reason = 'chapter12のボス拠点へ主人公と追従将軍を集めているため、拠点確立までボス波を出さない設計どおりの待機である'
-    elif pair_sources and len(eggless_sources) == len(pair_sources):
-        kind = 'no_legal_candidate_measured_eggless'
-        reason = '送出可能な候補は全て measured eggless のため、被害だけのボス出撃を強行せず安全側に停止する'
+    elif pair_sources and len(spent_sources) == len(pair_sources):
+        kind = 'no_legal_candidate_measured_spent_egg'
+        reason = '送出可能な候補は全て卵使用回数ゼロのため、回復・再測定を待って停止する'
     elif pair_sources:
         kind = 'boss_candidate_filtered'
         reason = '2名以上の確認済み守備があるのにボス波候補が残らないため、候補生成または最終filterの失敗として記録する'
@@ -3662,7 +3630,7 @@ def _note_boss_candidate_gap(mem, candidates):
     observed = {'kind': kind, 'probe_sources': probes[:8],
                 'staging_phase': staging_phase, 'staging_castle': staging_castle,
                 'pair_sources': pair_sources[:8],
-                'eggless_sources': eggless_sources[:8],
+                'spent_sources': spent_sources[:8],
                 'location_rechecks': rechecks[:8]}
     signature = repr(observed)
     now = int(mem.get('tick') or 0)
