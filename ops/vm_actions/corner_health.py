@@ -352,6 +352,38 @@ def _start_failure(name, entry):
     return None
 
 
+def _later_completed_corner_state(corners, corner, at):
+    """Whether a later clean completed state proves the released corner recovered.
+
+    Rotation audit rows use catalog ids (``nethack``) while corner state files
+    use manager names (``nethack_corner``) and may be manual or automatic.  A
+    completed state is deliberately conservative evidence: failed,
+    recovery-required, interrupted, and weather-abnormal states never clear an
+    audit row early.
+    """
+    for name in CORNER_STATE_NAMES:
+        entry = corners.get(name)
+        if not isinstance(entry, dict) or entry.get("readable") is not True:
+            continue
+        same_corner = (
+            entry.get("game") == corner
+            or name == corner
+            or name in {f"{corner}_corner", f"{corner}_corner_manual"}
+        )
+        if not same_corner or entry.get("status") != "completed":
+            continue
+        if _bool(entry.get("recovery_required")) is True:
+            continue
+        if name == "weather_corner":
+            details = _weather_details(entry)
+            if details.get("end_reason") in WEATHER_ABNORMAL_COMPLETED_END_REASONS:
+                continue
+        completed_at = _epoch(entry.get("completed_at"))
+        if completed_at is not None and completed_at > at:
+            return True
+    return False
+
+
 def _abnormal_rows(corners, rotation, now):
     rows = {}
     for name in CORNER_STATE_NAMES:
@@ -426,6 +458,9 @@ def _abnormal_rows(corners, rotation, now):
                 else FAILED_STATE_MAX_AGE_SECONDS
             )
             if age > max_age:
+                continue
+            if (resolution == "released-unverified"
+                    and _later_completed_corner_state(corners, corner, at)):
                 continue
             current = _matching_row(rows, corner)
             if current is None:
@@ -647,7 +682,7 @@ def render_abnormal_body(assessment, *, repo, server=DEFAULT_SERVER):
     lines += [
         "",
         "状態ファイルが `failed` のままのコーナーは、異常終了後に回復していないことを示します。",
-        "ローテーションの監査に失敗だけが残っている場合は、記録から24時間でこの一覧から外れます。",
+        "ローテーションの監査に失敗だけが残っている場合は、同じコーナーの完了を確認するか、記録から24時間でこの一覧から外れます。",
         "開始前の切替失敗は、同じコーナーの次回の開始か24時間の経過でこの一覧から外れます。",
         "ローテーションを再開・復旧する操作はこの監視では行いません。",
         "異常が解消すると、このIssueは監視workflowにより自動でクローズされます。",
