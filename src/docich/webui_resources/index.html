@@ -799,6 +799,28 @@ function hoursSetToWindows(set){
 function sanitizeAgent(agent){
   return String(agent||"").toLowerCase().replace(/[^a-z0-9._-]+/g,"_").replace(/^_+|_+$/g,"");
 }
+let CONFIG_ENTRIES = {};
+// Saving one panel sends every key the panel shows. A key that is not in .env
+// is shown with its config.sh default; writing it back unchanged would pin
+// that default into .env and stop it following later default changes. Drop
+// such keys (and empty values for keys not in .env, which delete nothing).
+// Keys already in .env are always sent, so edits and deletions still apply.
+function dropUntouchedDefaults(payload, entries){
+  const norm=s=>String(s||"").trim().replace(/\s*,\s*/g,",").replace(/\s+/g," ");
+  const out={};
+  for(const [k,v] of Object.entries(payload)){
+    const e=entries[k];
+    if(e && !e.in_env && (norm(v)==="" || norm(v)===norm(e.effective) || norm(v)===norm(e.default))) continue;
+    out[k]=v;
+  }
+  return out;
+}
+// end dropUntouchedDefaults
+async function putChangedConfig(payload){
+  const values=dropUntouchedDefaults(payload, CONFIG_ENTRIES);
+  if(Object.keys(values).length===0) return null;
+  return await api("/api/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values,expected_mtime:ENV_MTIME,confirm:true})});
+}
 async function loadConfig(){
   const data = await api("/api/config");
   ENV_MTIME = data.env_mtime||0;
@@ -808,6 +830,7 @@ async function loadConfig(){
   $("#soren-root").textContent = SOREN_ROOT;
   const entries = {};
   for(const e of data.entries) entries[e.key]=e;
+  CONFIG_ENTRIES = entries;
   // build paletteSet from all chain defaults/effective
   paletteSet = new Set();
   for(const k of chainKeys()){
@@ -1385,7 +1408,8 @@ async function saveChains(){
     payload[pausedKey(k)]=pausedItems.join(",");
   }
   try{
-    const res=await api("/api/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values:payload,expected_mtime:ENV_MTIME,confirm:true})});
+    const res=await putChangedConfig(payload);
+    if(!res){ toast("変更はありません"); return; }
     ENV_MTIME=res.env_mtime||ENV_MTIME;
     $("#env-mtime").textContent=`mtime=${ENV_MTIME} ${fmtTime(ENV_MTIME)}`;
     toast("保存しました。10秒以内に hot-reload されます");
@@ -1409,7 +1433,8 @@ async function saveBackoff(){
   if(parseInt(payload["AI_AGENT_BACKOFF_SEC"],10)<60){ toast("AI_AGENT_BACKOFF_SEC は60以上"); return; }
   if(parseInt(payload["AI_BACKOFF_FAILURE_SEC"],10)<30){ toast("AI_BACKOFF_FAILURE_SEC は30以上"); return; }
   try{
-    const res=await api("/api/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values:payload,expected_mtime:ENV_MTIME,confirm:true})});
+    const res=await putChangedConfig(payload);
+    if(!res){ toast("変更はありません"); return; }
     ENV_MTIME=res.env_mtime||ENV_MTIME;
     $("#env-mtime").textContent=`mtime=${ENV_MTIME} ${fmtTime(ENV_MTIME)}`;
     toast("保存しました");
@@ -1440,7 +1465,8 @@ async function savePeak(){
   for(const ag of peakState.prefItems){ if(!AGENT_RE.test(ag)){ toast("PREFERENCE 不正: "+ag); return; } }
   if(payload["PEAK_HOURS_TZ"] && !/^[A-Za-z0-9_+.\/:-]{1,64}$/.test(payload["PEAK_HOURS_TZ"])){ toast("TZ 不正"); return; }
   try{
-    const res=await api("/api/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values:payload,expected_mtime:ENV_MTIME,confirm:true})});
+    const res=await putChangedConfig(payload);
+    if(!res){ toast("変更はありません"); return; }
     ENV_MTIME=res.env_mtime||ENV_MTIME;
     $("#env-mtime").textContent=`mtime=${ENV_MTIME} ${fmtTime(ENV_MTIME)}`;
     toast("保存しました");
@@ -2061,7 +2087,8 @@ async function saveStreamSettings(){
   }
   const msg=$("#stream-settings-msg"); if(msg) msg.textContent="保存中...";
   try{
-    const res=await api("/api/config",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({values:payload,expected_mtime:ENV_MTIME,confirm:true})});
+    const res=await putChangedConfig(payload);
+    if(!res){ if(msg) msg.textContent="変更はありません"; toast("変更はありません"); return; }
     ENV_MTIME=res.env_mtime||ENV_MTIME;
     $("#env-mtime").textContent=`mtime=${ENV_MTIME} ${fmtTime(ENV_MTIME)}`;
     if(msg) msg.textContent="保存しました。配信の再起動 (stop → start) 後に反映されます。";

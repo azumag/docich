@@ -634,14 +634,18 @@ def test_chart_adjust_direct_chain_is_explicit_opt_in():
         'enabled': True,
         'agents': 'opencode:legacy',
         'direct_enabled': True,
-        'direct_agents': 'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8',
+        'direct_agents': 'cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast',
     })
     assert cfg['enabled'] is True
     assert cfg['direct_enabled'] is True
-    assert cfg['agents'] == 'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8'
+    assert cfg['agents'] == 'cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast'
 
 
-@pytest.mark.parametrize('direct_agents', ['', 'opencode:legacy', 'local:fixture'])
+@pytest.mark.parametrize('direct_agents', [
+    '', 'opencode:legacy', 'local:fixture',
+    # well-formed *-api but outside DIRECT_CHAT_MODELS, and over the 8-agent cap
+    'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8', ','.join(['cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast'] * 9),
+])
 def test_chart_adjust_direct_chain_rejects_missing_or_non_direct(direct_agents):
     with pytest.raises(ValueError):
         adjust.settings({
@@ -657,7 +661,7 @@ def test_chart_adjust_direct_off_keeps_legacy_chain():
         'enabled': True,
         'agents': 'opencode:legacy',
         'direct_enabled': False,
-        'direct_agents': 'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8',
+        'direct_agents': 'cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast',
     })
     assert cfg['enabled'] is True
     assert cfg['direct_enabled'] is False
