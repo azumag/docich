@@ -7,10 +7,11 @@
 
 | 変数 | 必須 | 既定 | 内容 |
 |---|---|---|---|
-| `DOCICH_CC_ADAPTER_UPSTREAM` | はい | なし | `<provider>:<model>` のカンマ区切り fallback chain（先頭が primary）。provider は `vercel-api` / `openrouter-api` / `cloudflare-api` / `sarashina-api` / `local`（LAN の Ollama。`LOCAL_LLM_BASE_URL` / `LOCAL_LLM_MODEL` は既定値でよい）。各 upstream に残り時間を渡して順次試行し、最初の成功を使う。provider が timeout を超過した場合の wall-clock 上限は保証しない |
+| `DOCICH_CC_ADAPTER_UPSTREAM` | はい | なし | `<provider>:<model>` のカンマ区切り fallback chain（先頭が primary）。provider は `vercel-api` / `openrouter-api` / `cloudflare-api` / `sarashina-api` / `amd-api`。`local` は廃止済みで、含まれていると起動に失敗する。各 upstream に残り時間を渡して順次試行し、最初の成功を使う。provider が timeout を超過した場合の wall-clock 上限は保証しない |
 | `DOCICH_CC_ADAPTER_PORT` | いいえ | `4100` | 127.0.0.1 の待受ポート（`.env` の `DOCICH_CC_TRANSLATION_URL` と一致させる） |
 | `DOCICH_CC_ADAPTER_TIMEOUT_SEC` | いいえ | `25` | fallback chain 全体の目標時間予算（0.1〜45秒）。各 provider の timeout 遵守が前提で、厳密な経過時間上限ではない。クライアント側 timeout より短く設定する |
-| `DOCICH_CHAT_VERCEL_UPSTREAM` 等 | upstream による | — | 既存 direct-chat の前提 env。`vercel-api` は単一の明示 upstream が要る |
+| `DOCICH_CHAT_VERCEL_UPSTREAM` 等 | いいえ | — | `vercel-api` / `openrouter-api` で上流 provider を 1 つに固定する場合だけ指定する。`DOCICH_CHAT_*_BILLING_MODE=credits_only` は引き続き必須 |
+| `DOCICH_CHAT_AMD_UPSTREAM` / `AMD_API_KEY`（`_FILE` 可） | `amd-api` のとき必須 | — | base URL（https のみ。userinfo・query・fragment・末尾 `/chat/completions` 不可）と key。起動時に確認し、値は表示しない |
 | `AI_GATEWAY_API_KEY` 等 | upstream による | — | 既存の secret。値は env ファイルか `*_FILE` でのみ渡し、ファイル・log・Actions 出力に書かない |
 | `DOCICH_CHAT_SARASHINA_UPSTREAM` | `sarashina-api` のとき必須 | — | 単一の endpoint。https のみ（loopback http だけ例外）。userinfo・query・fragment 不可。起動時に pin し、redirect は追従しない |
 | `SARASHINA_RELAY_TOKEN`（`_FILE` 可） | `sarashina-api` のとき必須 | — | adapter→リレーの bearer credential のみ。起動時に存在だけ確認し、値は表示しない。ファイル・log・Actions 出力に書かない。Sarashina の実 API キーは VM に置かない |

@@ -12,7 +12,10 @@ from dataclasses import dataclass, field
 MAX_IMAGE_BYTES = 1024 * 1024
 MAX_IMAGE_EDGE = 1280
 MAX_IMAGE_PIXELS = MAX_IMAGE_EDGE * MAX_IMAGE_EDGE
-IMAGE_PROVIDERS = frozenset({"local"})
+# No provider adapter currently delivers images, so every screen request takes
+# the text-only path. Add a name here only together with an adapter that sends
+# the bytes and reports images_sent.
+IMAGE_PROVIDERS = frozenset()
 
 
 @dataclass(frozen=True)

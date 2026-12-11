@@ -39,6 +39,10 @@ TRADE_COMPLETED_TOKENS = ('しゅうりょう',)
 # never armed (g1139 2026-11-07 00:47: ゼウス was traded for カシス while every
 # frame got the generic A). Only the marks are stripped, never other glyphs.
 TRADE_MATCH_TILDES = ('〜', '~')
+# The song's follow-up lines (「ビーツちゃんが ほ〜しいッ♪) carry no trade token, so
+# the armed guard held them forever. Fully readable prose advances before any
+# choice is seen, unless it carries one of these question/offer markers.
+TRADE_PROSE_HOLD_TOKENS = ('?', '？', 'しょうぐん', 'どーだ', 'どうだ', 'こうかん')
 
 
 def _trade_flat(text: str) -> str:
@@ -165,8 +169,9 @@ def trade_guard_step(screen: Screen, mem, *, phase=None):
 
     Only an explicit, complete label pair in the bottom choice band permits
     selecting. Its hand must match one of those exact rows. Readable trade
-    dialogue advances with A before any choice is seen; incomplete labels,
-    missing hands and unknown wording hold for measurement.
+    dialogue, and fully readable prose without a question/offer marker,
+    advance with A before any choice is seen; incomplete labels, missing hands
+    and partly read or question wording hold for measurement.
     """
     guard = mem.get('trade_guard')
     if isinstance(guard, dict):
@@ -255,6 +260,17 @@ def trade_guard_step(screen: Screen, mem, *, phase=None):
             and flat and UNKNOWN not in flat and any(tok in flat for tok in TRADE_GUARD_TOKENS)
             and not offer_question):
         return None   # positively readable trade prose, before a choice
+    if (not guard.get('choice_seen') and screen.hand is None and screen.kind == 'text'
+            and not offer_question
+            and not any(tok in flat for tok in TRADE_PROSE_HOLD_TOKENS)
+            and readable_prose_screen(screen)):
+        guard['tick'] = tick   # the choice still follows: keep the guard alive
+        if not guard.get('prose_advanced_recorded'):
+            guard['prose_advanced_recorded'] = True
+            _record(mem, 'trade_prose_advanced', screen=screen.kind, phase=phase,
+                    observed_metric={'text': screen.text[-80:]},
+                    reason='トレードの申し出中の完全に読める途中セリフは送り、選択肢まで保護を続ける')
+        return None
     cur = _current(screen)
     if pair is None or cur not in pair or not 0 <= cur[0] - screen.hand[2] <= 8:
         guard['held'] = True

@@ -6,6 +6,8 @@
 !src/docich/__init__.py
 !src/docich/discord_chat.py
 !src/docich/discord_memory.py
+!src/docich/llm/__init__.py
+!src/docich/llm/direct_http.py
 !src/docich/reply_routing.py
 !src/docich/reply_research.py
 !src/docich/reply_research_api.py

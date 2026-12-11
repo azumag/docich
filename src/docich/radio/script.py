@@ -14,7 +14,7 @@ from collections.abc import Mapping
 
 from ..ai_generate import run_prompt
 from ..comment.guard import contains_provider_error_text
-from ..discord_chat import DIRECT_CHAT_MODELS
+from ..llm.direct_http import DIRECT_CHAT_MODELS
 from ..llm.contracts import DispatchResult, LlmError
 from ..llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
 from ..model_output_guard import extract_final_text

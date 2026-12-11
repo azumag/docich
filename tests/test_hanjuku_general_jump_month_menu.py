@@ -66,3 +66,22 @@ def test_a_confirm_jump_still_finishes_normally_on_the_field():
     assert map_flow.general_jump_step(screen('map'), mem, None) is None
     assert 'general_jump' not in mem
     assert any(r.get('decision') == 'general_jump_confirm' for r in mem['_records'])
+
+
+def test_confirm_releases_an_interrupted_attack_message_to_its_owner():
+    # docich#6706: ガスパチョ's entry message interrupted the SELECT fade.
+    # Holding it for the whole jump budget kept the exact attack_started text
+    # frozen until semantic_stall; the jump must lose the frame immediately.
+    mem = {'tick': 10, '_records': [],
+           'general_jump': {'general': 'マーマレード', 'phase': 'confirm',
+                            'age': 0, 'total': 1, 'scrolls': 0}}
+    screen = Screen([], None, 'ガスパチョしょうぐんがアファニアじょうにのりこんだ!!',
+                    kind='attack_started')
+    assert map_flow.general_jump_step(screen, mem, None) == []
+    assert 'general_jump' not in mem
+    assert mem['general_jump_last']['why'] == 'interrupted:attack_started'
+    row = [r for r in mem['_records'] if r['decision'] == 'general_jump_failed'][-1]
+    assert row['observed_metric']['why'] == 'interrupted:attack_started'
+    # The next observation has no jump owner, so ordinary dispatch can reach
+    # battle_flow.message_step instead of another empty hold.
+    assert map_flow.general_jump_step(screen, mem, None) is None

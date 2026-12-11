@@ -166,18 +166,19 @@ class CcTranslationAdapterTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_upstream(raw)
 
-    def test_upstream_list_parses_fallback_chain_and_local(self):
-        specs = parse_upstreams("vercel-api:m1, local:gemma4:12b ,sarashina-api:sarashina3-nano")
+    def test_upstream_list_parses_fallback_chain(self):
+        specs = parse_upstreams("vercel-api:m1, amd-api:DeepSeek-V4-Flash ,sarashina-api:sarashina3-nano")
         self.assertEqual(
             [(s.provider, s.model) for s in specs],
             [
                 ("vercel-api", "m1"),
-                ("local", "gemma4:12b"),
+                ("amd-api", "DeepSeek-V4-Flash"),
                 ("sarashina-api", "sarashina3-nano"),
             ],
         )
         self.assertEqual(parse_upstreams("vercel-api:m")[0].raw, "vercel-api:m")
-        for raw in ("", "vercel-api:m,", ",vercel-api:m", "vercel-api:m,,local:x", "opencode:x"):
+        for raw in ("", "vercel-api:m,", ",vercel-api:m", "vercel-api:m,,amd-api:x", "opencode:x",
+                    "local:gemma4:12b", "vercel-api:m,local:x"):
             with self.assertRaises(ValueError):
                 parse_upstreams(raw)
 
@@ -235,7 +236,7 @@ if __name__ == "__main__":
 class CcTranslationDispatchIntegrationTest(unittest.TestCase):
     """Real dispatch_translator -> real call_agent -> real _direct_chat gate.
 
-    Only the transport (answer_once) is replaced, so a label or gate regression
+    Only the transport (complete_chat_once) is replaced, so a label or gate regression
     surfaces here instead of being hidden behind a stub translator.
     """
 
@@ -258,7 +259,7 @@ class CcTranslationDispatchIntegrationTest(unittest.TestCase):
         spec = parse_upstream("vercel-api:openai/gpt-4.1-nano")
         translate = dispatch_translator((spec,), self.ENV)
         with unittest.mock.patch(
-            "docich.reply_research_api.answer_once", return_value='{"translations":["hi"]}'
+            "docich.llm.direct_http.complete_chat_once", return_value='{"translations":["hi"]}'
         ) as answer:
             output, failure = translate("ja", 5.0)
         self.assertEqual((output, failure), ('{"translations":["hi"]}', ""))
@@ -269,7 +270,7 @@ class CcTranslationDispatchIntegrationTest(unittest.TestCase):
         spec = parse_upstream("vercel-api:openai/gpt-4.1-nano")
         translate = dispatch_translator((spec,), {})  # no key: gate must fail before transport
         url = self._serve(translate)
-        with unittest.mock.patch("docich.reply_research_api.answer_once") as answer:
+        with unittest.mock.patch("docich.llm.direct_http.complete_chat_once") as answer:
             status, body = _post(url, {"messages": [{"role": "user", "content": "secret prompt text"}]})
         self.assertEqual(status, 502)
         self.assertNotIn("secret prompt text", json.dumps(body))
@@ -289,12 +290,12 @@ class CcTranslationFallbackTest(unittest.TestCase):
                 return type("R", (), {"returncode": 1, "failure_kind": "rate_limit", "output": ""})()
             return type("R", (), {"returncode": 0, "failure_kind": "", "output": "ok"})()
 
-        specs = parse_upstreams("vercel-api:m1,local:gemma4:12b")
+        specs = parse_upstreams("vercel-api:m1,amd-api:DeepSeek-V4-Flash")
         with unittest.mock.patch("docich.llm.providers.call_agent", side_effect=fake_call_agent):
             translate = dispatch_translator(specs, {})
             output, kind = translate("ja", 5.0)
         self.assertEqual((output, kind), ("ok", ""))
-        self.assertEqual([raw for raw, _ in calls], ["vercel-api:m1", "local:gemma4:12b"])
+        self.assertEqual([raw for raw, _ in calls], ["vercel-api:m1", "amd-api:DeepSeek-V4-Flash"])
         self.assertTrue(all(0 < t <= 5.0 for _, t in calls))
 
     def test_all_upstreams_fail_returns_last_kind(self):
@@ -302,7 +303,7 @@ class CcTranslationFallbackTest(unittest.TestCase):
             kind = "rate_limit" if spec.provider == "vercel-api" else "provider_failed"
             return type("R", (), {"returncode": 1, "failure_kind": kind, "output": ""})()
 
-        specs = parse_upstreams("vercel-api:m1,local:gemma4:12b")
+        specs = parse_upstreams("vercel-api:m1,amd-api:DeepSeek-V4-Flash")
         with unittest.mock.patch("docich.llm.providers.call_agent", side_effect=fake_call_agent):
             translate = dispatch_translator(specs, {})
             output, kind = translate("ja", 5.0)

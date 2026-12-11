@@ -12,8 +12,8 @@ SAFE_LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 SAFE_AGENT_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$")
 SUPPORTED_PROVIDERS = {
     "amd",
+    "amd-api",
     "codex",
-    "local",
     "openrouter",
     "openrouter-api",
     "sarashina-api",
@@ -23,7 +23,18 @@ SUPPORTED_PROVIDERS = {
     "opencode-go",
     "vercel",
 }
-DIRECT_CHAT_PROVIDERS = frozenset({"openrouter-api", "vercel-api", "cloudflare-api", "sarashina-api"})
+DIRECT_CHAT_PROVIDERS = frozenset({
+    "amd-api", "openrouter-api", "vercel-api", "cloudflare-api", "sarashina-api",
+})
+# (label prefix, generation queue lane, env switch: anything but "1" splits the
+# lane back into one queue per label).
+LABEL_LANES = (
+    ("COMMENT", "comment", "AI_COMMENT_LANE_LOCK"),
+    ("RADIO", "radio", "AI_RADIO_LANE_LOCK"),
+    ("CORNER", "corner", "AI_CORNER_LANE_LOCK"),
+    ("IMPROVE", "improve", "AI_IMPROVE_LANE_LOCK"),
+    ("RESEARCH", "research", "AI_RESEARCH_LANE_LOCK"),
+)
 RETIRED_PROVIDER_RE = re.compile(r"(^|[:/])minimax([:/-]|$)", re.IGNORECASE)
 MAX_PROMPT_BYTES = 1024 * 1024
 
@@ -32,9 +43,19 @@ def validate_label(label: str) -> str:
     label = str(label or "").strip()
     if not SAFE_LABEL_RE.fullmatch(label):
         raise LlmError("label は英数字・._:- の安全な識別子に限定されます")
-    if not (label.startswith("COMMENT") or label.startswith("RADIO")):
-        raise LlmError("label は COMMENT または RADIO で始める必要があります")
+    if label_lane(label) is None:
+        prefixes = " / ".join(prefix for prefix, _, _ in LABEL_LANES)
+        raise LlmError(f"label は {prefixes} のいずれかで始める必要があります")
     return label
+
+
+def label_lane(label: str) -> str | None:
+    """Return the generation queue lane for a label, or None if it has none."""
+
+    for prefix, lane, _ in LABEL_LANES:
+        if label.startswith(prefix):
+            return lane
+    return None
 
 
 def _parse_one(raw: str) -> AgentSpec:
@@ -42,8 +63,10 @@ def _parse_one(raw: str) -> AgentSpec:
         raise LlmError("agents に安全でない識別子が含まれています")
     if RETIRED_PROVIDER_RE.search(raw) or raw.lower().startswith("minimax"):
         raise LlmError("退役済みのMiniMax providerは使用できません")
+    if raw.split(":", 1)[0].lower() == "local":
+        raise LlmError("local providerは廃止されました")
     if ":" not in raw:
-        if raw != "codex" and raw != "local":
+        if raw != "codex":
             raise LlmError("agent は provider:model 形式で指定してください")
         return AgentSpec(raw=raw, provider=raw)
     provider, model = raw.split(":", 1)
@@ -74,12 +97,6 @@ def parse_agents(raw: str, env: dict[str, str] | None = None) -> tuple[AgentSpec
             if model:
                 if not SAFE_AGENT_RE.fullmatch(model):
                     raise LlmError("CODEX_MODEL は安全なモデル識別子に限定されます")
-                spec = AgentSpec(raw=spec.raw, provider=spec.provider, model=model)
-        elif spec.provider == "local" and spec.model is None:
-            model = str(effective_env.get("LOCAL_LLM_MODEL", "") or "").strip()
-            if model:
-                if not SAFE_AGENT_RE.fullmatch(model):
-                    raise LlmError("LOCAL_LLM_MODEL は安全なモデル識別子に限定されます")
                 spec = AgentSpec(raw=spec.raw, provider=spec.provider, model=model)
         specs.append(spec)
     specs = tuple(specs)
@@ -116,8 +133,6 @@ def provider_timeout(
         return _positive_int(env, "RADIO_CODEX_TIMEOUT", 240)
     if spec.provider == "vercel":
         return _positive_int(env, "VERCEL_OPENCODE_TIMEOUT", 45)
-    if spec.provider == "local":
-        return _positive_int(env, "LOCAL_LLM_TIMEOUT", 180)
     return _positive_int(env, "CODEX_TIMEOUT", 300)
 
 

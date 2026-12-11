@@ -586,6 +586,7 @@ KEY_OWNERSHIP = {
     'boss_stock_cancelled_identity': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ボス在庫キャンセル同一性マーカー
     'enemy_general_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 敵将軍メニュー手順の保留状態
     'enemy_general_menu_pending': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上pending待機
+    'enemy_status_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 敵側状態異常コマンド表示の保留状態
     # --- JOURNAL: 注入入力・ラン同一性・集計 ---
     '_adjusted': {'region': JOURNAL, 'lifetime': 'run', 'migrated': False},  # 決定ごとに注入される入力バッファで宣言済み _departure_input/_recall_inputs と同列
     '_card_scroll_input': {'region': JOURNAL, 'lifetime': 'run', 'migrated': False},  # 同上・注入入力バッファ

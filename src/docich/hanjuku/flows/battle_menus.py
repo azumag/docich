@@ -4008,13 +4008,17 @@ def egg_battle_step(screen: Screen, mem):
     if enemy_status:
         decision = ('egg_battle_confused_enemy_wait' if enemy_status == 'confused'
                     else 'egg_battle_status_locked_enemy_wait')
-        _record(mem, decision,
-                observed_metric={'cursor_y': screen.menu_cursor,
-                                 'left_column_attack': True},
-                reason=('混乱表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ'
-                        if enemy_status == 'confused' else
-                        '赤字状態異常表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ'))
-        return []
+        labels = [word for line in screen.menu_rows or () for _, word in line.spans()]
+        scope = [enemy_status, screen.menu_cursor, '|'.join(labels), len(screen.egg_rows or ())]
+        wait_reason = ('混乱表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ'
+                       if enemy_status == 'confused' else
+                       '赤字状態異常表示でも左列は敵側コマンドなため、自軍のこうげきと誤認してAを押さず敵操作の終了を待つ')
+        return _enemy_command_wait(
+            mem, 'enemy_status_menu', scope, decision,
+            {'cursor_y': screen.menu_cursor, 'left_column_attack': True},
+            wait_reason,
+            '敵側の状態異常コマンド表示の再観測上限。味方の卵や攻撃を推測入力せず、無害な間欠キャンセルで入力待ちを確認する')
+    mem.pop('enemy_status_menu', None)
     if screen.kind != 'egg_battle_menu':
         mem.pop('egg_menu_stage', None)
         mem.pop('enemy_general_menu', None)
@@ -4197,7 +4201,16 @@ def egg_battle_step(screen: Screen, mem):
                         and (enemy_monsters[0].name == 'ダークエルフ'
                              or general_reading[0] * 10
                              <= enemy_monsters[0].hp * BEHIND_EGG_RATIO_TENTHS))
-    if summon_threat:
+    enemy_transformed = bool(isinstance(battle, dict)
+                             and battle.get('enemy_transform_observed'))
+    if enemy_transformed and not melee_only:
+        # The opening conservation was priced against the untransformed
+        # general.  Once the enemy spends its egg, that premise is gone even
+        # when the resulting monster is not independently over the threat
+        # ratio: re-arm our egg instead of keeping the stale attack latch.
+        wants_egg = True
+        egg_evidence = {**egg_evidence, 'rule': 'enemy_transformed'}
+    elif summon_threat:
         wants_egg = True
         egg_evidence = {**egg_evidence, 'rule': 'enemy_monster_threat',
                         'enemy_monster': enemy_monsters[0].name,
@@ -4368,15 +4381,31 @@ def egg_battle_step(screen: Screen, mem):
         # went 152 -> 70 in the same fight. v562 wrote egg_uses=0 from this row
         # and would have benched the wave that was actually working, so the
         # evidence stays a log only.
-        if not empty_egg and chart.is_boss_castle((_plan_region(mem).get('attack') or {}).get('castle')):
-            general = ((_plan_region(mem).get('attack') or {}).get('general')
-                       or (battle or {}).get('ally'))
-            if isinstance(general, str) and general and not mem.get('egg_row_unavailable_logged'):
-                mem['egg_row_unavailable_logged'] = general
-                _record(mem, 'egg_row_unavailable', general=general,
-                        observed_metric={'castle': (_plan_region(mem).get('attack') or {}).get('castle'),
-                                         'egg_row': 'unavailable'},
-                        reason='ボス戦で卵の行が灰色だったことを記録する（召喚不能とは断定しない）')
+        battle = battle if isinstance(battle, dict) else {}
+        attack_context = _plan_region(mem).get('attack') or {}
+        castle = battle.get('castle') or attack_context.get('castle')
+        if not empty_egg and chart.is_boss_castle(castle):
+            general = battle.get('ally') or attack_context.get('general')
+            if isinstance(general, str) and general:
+                scope = '|'.join(str(part or '') for part in (
+                    general, castle, battle.get('step') or attack_context.get('step')))
+                logged = mem.get('egg_row_unavailable_logged')
+                if isinstance(logged, str):
+                    # Legacy chapters stored only the general. Keep that older
+                    # suppression for the same general, but do not let it hide
+                    # another wave's general.
+                    scopes = []
+                    already = logged == general
+                else:
+                    scopes = [row for row in (logged if isinstance(logged, list) else [])
+                              if isinstance(row, str)]
+                    already = scope in scopes
+                if not already:
+                    mem['egg_row_unavailable_logged'] = (scopes + [scope])[-16:]
+                    _record(mem, 'egg_row_unavailable', general=general,
+                            observed_metric={'castle': castle,
+                                             'egg_row': 'unavailable'},
+                            reason='ボス戦で卵の行が灰色だったことを記録する（召喚不能とは断定しない）')
         action = 'attack'
         if empty_egg:
             mem['egg_action'] = 'attack'
