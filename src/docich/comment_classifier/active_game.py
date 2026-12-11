@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 
 from ..hanjuku_family import ORIGINAL, SPEEDRUN
+from ..comment.hanjuku_glossary import classifier_names
 
 ENABLE_ENV = "COMMENT_ACTIVE_GAME_ENABLED"
 KIND_ENV = "COMMENT_ACTIVE_GAME_KIND"
@@ -53,9 +54,14 @@ _QUESTION_RE = re.compile(r"[?？]")
 # "たまごかけごはん食べたの") is not hijacked.
 _COMMENT_FEEDBACK_RE = re.compile(
     r"コメント|返答|返信|読み上げ|拾|ワーカー|worker|閾値|分類|classifier", re.I)
+# Reference-owned monster/card names are prefiltered by the glossary against
+# two-character and everyday-word false positives.  The priority of
+# _NON_GAME_RE and body-only classification is unchanged.
+_HANJUKU_REFERENCE_VOCAB = "|".join(re.escape(name) for name in classifier_names())
 _HANJUKU_SPECIFIC_VOCAB_RE = re.compile(
     r"半熟|何話|何年目|将軍|エッグ|召喚|切り札|きりふだ|ふくら|膨ら|シャウト|"
-    r"退却|築城|バルーン|バルーンフィンチ|ヒュドラ")
+    r"退却|築城|バルーン|バルーンフィンチ|ヒュドラ"
+    + ("|" + _HANJUKU_REFERENCE_VOCAB if _HANJUKU_REFERENCE_VOCAB else ""))
 _HANJUKU_CONTEXTUAL_VOCAB_RE = re.compile(
     r"(?:(?:たまご|タマゴ).{0,10}(?:使|割|戻|出|持|温存))|"
     r"(?:(?:使|割|戻|出|持|温存).{0,10}(?:たまご|タマゴ))|"

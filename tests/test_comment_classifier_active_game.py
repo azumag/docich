@@ -155,6 +155,24 @@ def test_hanjuku_speedrun_hint_uses_the_same_hanjuku_vocabulary():
     assert heuristic.classify("viewer", "切り札使おう", game_hint=hint) == "strategy_advice"
 
 
+@pytest.mark.parametrize("text", ["ウゴカザルって何？", "ウゴカザルは強い？"])
+def test_hanjuku_reference_monster_names_resolve_as_game_questions(text):
+    assert active_game.suggest_category(text, "hanjuku-hero") == "game_question"
+    assert heuristic.classify("viewer", text, game_hint=HANJUKU_HINT) == "game_question"
+    assert active_game.suggest_category(text, "sorengame") is None
+    assert heuristic.classify("viewer", text, game_hint=HINT) in {"general_question", "chitchat"}
+
+
+def test_hanjuku_reference_card_name_resolves_only_for_hanjuku():
+    assert active_game.suggest_category("バルムンクって何？", "hanjuku-speedrun") == "game_question"
+    assert active_game.suggest_category("バルムンクって何？", "sorengame") is None
+
+
+def test_hanjuku_reference_expansion_keeps_everyday_words_out():
+    assert active_game.suggest_category("今日のご飯はボルシチ？", "hanjuku-hero") is None
+    assert active_game.suggest_category("ハリケーン怖い？", "hanjuku-hero") is None
+
+
 def test_stale_or_unknown_kind_degrades_to_body_only():
     assert active_game.settings({"COMMENT_ACTIVE_GAME_ENABLED": "1",
                                  "COMMENT_ACTIVE_GAME_KIND": "mystery-game"})[0] is False

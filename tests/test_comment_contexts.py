@@ -468,3 +468,23 @@ def test_jiji_context_names_breaking_news_and_deep_dive_corner(tmp_path):
 
     assert "[jiji] 時事ニュース速報をお伝えしました" in block
     assert "[jiji-news] 時事ニュースのまとめと深掘り解説をしました" in block
+
+
+def test_provider_threads_comment_text_to_the_hanjuku_game_profile(tmp_path):
+    root = _input_root(tmp_path)
+    (root / 'canonical.json').write_text(json.dumps({
+        'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'hanjuku-hero'}}))
+    provider = SorenGameContextProvider(root, _provider_env(root))
+    result = provider.build(host_mode='main', comments_text='viewer: ウゴカザルって何？')
+    assert 'ウゴカザル' in result.game_state_context
+    assert 'HP120' in result.game_state_context
+
+
+def test_build_game_context_threads_comment_text_when_supplied(tmp_path):
+    class Provider:
+        def build(self, *, host_mode, comments_text=''):
+            return contexts.GameContext(game_state_context=f'{host_mode}:{comments_text}')
+
+    result = contexts.build_game_context(
+        Provider(), host_mode='other', comments_text='viewer: ウゴカザルって何？')
+    assert result.game_state_context == 'main:viewer: ウゴカザルって何？'

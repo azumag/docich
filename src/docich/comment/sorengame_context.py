@@ -107,7 +107,7 @@ class SorenGameContextProvider:
         path = Path(raw)
         return path if path.is_absolute() else self.root / path
 
-    def build(self, *, host_mode: str) -> GameContext:
+    def build(self, *, host_mode: str, comments_text: str = "") -> GameContext:
         mode = normalize_host_mode(host_mode)
         canonical_path = self._path(
             "DOCICH_GAME_SWITCH_CANONICAL_FILE", "/home/ubuntu/docich/run-soren-live/game_switch.json")
@@ -125,7 +125,8 @@ class SorenGameContextProvider:
         elif game == DOUSHI_VIEW:
             game_state = self._doushi_state_context(canonical_path.parent)
         elif isinstance(game, str) and game != "sorengame":
-            profile = self._game_profile(game, state_dir=canonical_path.parent)
+            profile = self._game_profile(game, state_dir=canonical_path.parent,
+                                         comments_text=comments_text)
             game_state = (
                 (profile or {}).get("game_state")
                 or game_profile.non_soviet_game_state(game, GAME_BLURBS.get(game, ""))
@@ -577,7 +578,8 @@ class SorenGameContextProvider:
             output = "\n".join(head[:2] + profile["ops_lines"] + head[2:])
         return output
 
-    def _game_profile(self, game: str, *, state_dir: Path | None = None) -> dict | None:
+    def _game_profile(self, game: str, *, state_dir: Path | None = None,
+                      comments_text: str = "") -> dict | None:
         """The docich-owned replacement profile for ``game`` (``None`` when it has none)."""
         # The provider's env is an allowlist: pass the config path explicitly, never via os.environ.
         # Each Hanjuku corner reads its own config; other profiles ignore the value.
@@ -586,7 +588,8 @@ class SorenGameContextProvider:
                                 str(game_profile.REPO_SPEEDRUN_CONFIG))
         else:
             config = self._path("DOCICH_HANJUKU_CONFIG_FILE", str(game_profile.REPO_HANJUKU_CONFIG))
-        return game_profile.build(game, config=config, state_dir=state_dir)
+        return game_profile.build(game, config=config, state_dir=state_dir,
+                                  comments_text=comments_text)
 
     def _celebration_history_context(self) -> str:
         history_dir = self.env.get("TMP_HISTORY_DIR") or "tmp/history"
