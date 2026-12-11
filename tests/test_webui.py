@@ -4144,6 +4144,51 @@ class TestCornerManualCapabilities(unittest.TestCase):
                                           "manual_start_reason": None})
 
 
+class TestSaveDropsUntouchedDefaults(unittest.TestCase):
+    """Saving a panel must not pin unchanged config.sh defaults into .env."""
+
+    def _drop(self, payload, entries):
+        if shutil.which("node") is None:
+            self.skipTest("JS 検証には node が必要 (CI runner には同梱)")
+        source = "function dropUntouchedDefaults" + webui.INDEX_HTML.split(
+            "function dropUntouchedDefaults", 1)[1].split("// end dropUntouchedDefaults", 1)[0]
+        script = source + "\nprocess.stdout.write(JSON.stringify(dropUntouchedDefaults(" + \
+            json.dumps(payload) + "," + json.dumps(entries) + ")));\n"
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True,
+                                timeout=_NODE_TEST_TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_unchanged_default_keys_are_not_written(self):
+        entries = {
+            "PEAK_HOURS_AGENT_PREFERENCE": {"in_env": False, "value": "", "effective": "a:x,b:y", "default": "a:x,b:y"},
+            "PEAK_HOURS_TZ": {"in_env": False, "value": "", "effective": "Asia/Tokyo", "default": "Asia/Tokyo"},
+            "MODEL_IMPROVE_PEAK_LIST": {"in_env": False, "value": "", "effective": "", "default": ""},
+        }
+        out = self._drop({"PEAK_HOURS_AGENT_PREFERENCE": "a:x, b:y", "PEAK_HOURS_TZ": "Asia/Tokyo",
+                          "MODEL_IMPROVE_PEAK_LIST": ""}, entries)
+        self.assertEqual(out, {})
+
+    def test_changed_values_and_env_keys_are_still_sent(self):
+        entries = {
+            "PEAK_HOURS_AGENT_PREFERENCE": {"in_env": False, "value": "", "effective": "a:x,b:y", "default": "a:x,b:y"},
+            "PEAK_HOURS_TZ": {"in_env": True, "value": "UTC", "effective": "UTC", "default": "Asia/Tokyo"},
+            "AI_COMMON_AGENTS": {"in_env": True, "value": "a:x", "effective": "a:x", "default": "a:x,b:y"},
+        }
+        payload = {"PEAK_HOURS_AGENT_PREFERENCE": "b:y,a:x",  # reordered: a real edit
+                   "PEAK_HOURS_TZ": "UTC",                     # in .env: always sent
+                   "AI_COMMON_AGENTS": "",                     # in .env: empty deletes the line
+                   "UNKNOWN_KEY": "1"}                         # no entry: sent as before
+        self.assertEqual(self._drop(payload, entries), payload)
+
+    def test_every_config_put_goes_through_the_filter(self):
+        html = webui.INDEX_HTML
+        self.assertEqual(html.count("body:JSON.stringify({values:payload,expected_mtime"), 0)
+        for name in ("saveChains", "saveBackoff", "savePeak", "saveStreamSettings"):
+            body = html.split("async function " + name + "(", 1)[1].split("\nasync function ", 1)[0]
+            self.assertIn("putChangedConfig(payload)", body, name)
+
+
 class TestCornerReservationDisplay(unittest.TestCase):
     def _render(self, rotation, *, weather_status="completed", catalog=None,
                 corners=None, selected="weather", select_after=None):
