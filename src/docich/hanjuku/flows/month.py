@@ -6,7 +6,7 @@ the economy plan, and verifies each transaction against the visible receipt.
 from __future__ import annotations
 from ..state.session_phases import ArmyCheckStage, MonthSubStage
 from ..state.regions import flow as _flow, world as _world
-from ..strategy.orders import active_sortie_launch_priority
+from ..strategy.orders import _hero_station, active_sortie_launch_priority
 
 import re
 import unicodedata
@@ -61,14 +61,19 @@ RECRUIT_READ_DELAY = 40        # ticks after a join before the home roster is re
 
 
 def _schedule_recruit_roster_read(mem):
-    """Schedule the home roster receipt without delaying an earlier probe."""
+    """Schedule the hero castle's roster receipt without delaying a probe.
+
+    Recruits join the hero's castle (owner 2026-11-18), which is the home
+    castle only until he moves: reading the home list then left every recruit
+    uncounted, so none of them was ever moved forward or sent out.
+    """
     due = mem.setdefault('roster_read_due', {})
-    home = chart.home_castle(mem.get('chapter') or 0)
+    castle = _hero_station(mem, _owned(mem))
     new_due = int(mem.get('tick') or 0) + RECRUIT_READ_DELAY
-    existing_due = due.get(home)
+    existing_due = due.get(castle)
     # A recruitment receipt must not postpone a castle capture, return,
     # or reinforcement roster probe already scheduled for this castle.
-    due[home] = min(existing_due, new_due) if type(existing_due) is int else new_due
+    due[castle] = min(existing_due, new_due) if type(existing_due) is int else new_due
 
 
 def army_count_owned(mem):
@@ -3208,7 +3213,7 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
                     country['count'] += 1
                     country['joined'].append(joined[1])
                 invalidate(mem)
-                # The new general is placed in our country; the home castle's
+                # The new general is placed in our country; the hero castle's
                 # own list is the receipt. Without a due nobody opens it and
                 # the join stays "unclassified" while the country count and
                 # the visible garrison disagree (g1163 2026-11-13 22:5x:
