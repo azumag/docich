@@ -5511,6 +5511,49 @@ def _progress_advance(state, mem, chapter):
     return kind
 
 
+def _progress_live_attack_sortie(mem):
+    """An attack/retake march still inside its measured arrival window.
+
+    Long chapter marches can legitimately take longer than the 30-minute
+    progress alert. Their outcome is already bounded by the sortie/march
+    watchdogs, so the progress incident must wait for that outcome instead of
+    firing while the only correct action is to let the wave continue.
+    """
+    if not isinstance(mem, dict) or type(mem.get('tick')) is not int:
+        return None
+    world = mem.get('world') if isinstance(mem.get('world'), dict) else {}
+    sorties = world.get('sorties') if isinstance(world.get('sorties'), dict) else {}
+    launched = (world.get('launched_orders')
+                if isinstance(world.get('launched_orders'), dict) else {})
+    if not sorties:
+        return None
+    try:
+        from .os_layer.world import march_arrival_limit
+    except Exception:  # noqa: BLE001 - progress reporting must not stop the audit
+        return None
+    now = int(mem.get('tick') or 0)
+    for step, sortie in sorties.items():
+        if not isinstance(sortie, dict):
+            continue
+        if sortie.get('status') not in ('en_route', 'launched_unconfirmed'):
+            continue
+        order = launched.get(step) if isinstance(launched.get(step), dict) else {}
+        purpose = sortie.get('purpose') or order.get('purpose')
+        if purpose not in ('attack', 'retake') or type(sortie.get('tick')) is not int:
+            continue
+        age = now - sortie['tick']
+        if age < 0:
+            continue
+        try:
+            limit = march_arrival_limit(mem, sortie)
+        except Exception:  # noqa: BLE001 - unknown distance must not suppress
+            continue
+        if age < limit:
+            return {'step': step, 'age_ticks': age, 'limit_ticks': limit,
+                    'purpose': purpose}
+    return None
+
+
 def _carry_progress_state(runtime, identity):
     """Continue a resumed run's counter from its source runtime, else {}.
 
@@ -5644,6 +5687,13 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
         # battle remains the battle/screen watchdogs' responsibility.
         _write_json(path, state)
         return None
+    if _progress_live_attack_sortie(mem) is not None:
+        # Same boundary as an active battle, one level up: a long attack or
+        # retake march is already bounded by the march-overdue watchdog.  Keep
+        # the accumulated clock, but do not file while that wave can still
+        # produce the attack win/castle progress it was sent to make.
+        _write_json(path, state)
+        return None
     if accum < PROGRESS_STALL_ALERT_SECONDS or cooling:
         _write_json(path, state)
         return None
@@ -5772,6 +5822,7 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
         },
         'sorties': {},
         'evidence': {
+            'runtime_dir': str(Path(runtime).name),
             'decisions': 'hanjuku_decisions.jsonl',
             'events': 'hanjuku_events.jsonl',
             'frames': 'hanjuku_frames/',
