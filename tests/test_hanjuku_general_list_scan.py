@@ -183,9 +183,9 @@ def test_a_cursor_that_stops_moving_ends_the_walk():
     assert record['observed_metric']['end'] == 'stalled'
 
 
-def test_g1075_a_hidden_recruit_goes_to_the_season_king_site():
-    """The 11:16 lists left no source for 4-B2; the hero's castle hid two egg holders
-    (ヴィーナス in production; the test font has no ヴ, so アポロン stands in)."""
+def test_g1075_a_scanned_roster_sends_the_weak_companion_to_the_season_king_site():
+    """The 11:16 lists left no source for 4-B2; the walked hero-castle roster
+    still produces a boss companion under the weak-first owner policy."""
     from docich import hanjuku_chart as chart
     home = ['どうし', 'ピスタチオ', 'キッシュ', 'クランベリー', 'アポロン', 'ヘスティア']
     normal = [c for c in chart.CASTLE_NAMES[4] if c not in ('アルマムーン', 'ボス')]
@@ -198,14 +198,15 @@ def test_g1075_a_hidden_recruit_goes_to_the_season_king_site():
         rw.step(mem)
         if (mem.get('general_list_scan') or {}).get('end'):
             break
-    # アポロン (74/14, egg) is the strongest egg holder and leaves the hero four.
-    # The walked list knows his index, so the move ships as released batches.
+    # クランベリー (51/5, no egg) is the weakest measured companion and leaves
+    # the hero four. The walked list knows her index, so the move ships as
+    # released batches.
     for _ in range(15):
         actions = rw.step(mem)
         if (_plan_region(mem).get('general_override') or {}).get('4-B2'):
             break
     assert _world(mem)['garrison']['アルマムーン'] == home
-    assert _plan_region(mem)['general_override']['4-B2'] == 'アポロン'
+    assert _plan_region(mem)['general_override']['4-B2'] == 'クランベリー'
 
 
 def test_a_dropped_dakuten_in_the_walk_is_folded_back_to_the_roster():
@@ -242,14 +243,14 @@ def test_a_dropped_dakuten_in_the_walk_does_not_hold_a_boss_sortie():
         if (mem.get('general_list_scan') or {}).get('end'):
             break
     assert mem['general_list_scan']['end'] == 'wrapped'
-    # The walked list folds back to the roster; the アポロン pick keeps moving,
-    # now as one release-separated run for the known distance.
+    # The walked list folds back to the roster; the weak-first クランベリー
+    # pick keeps moving as one release-separated run for the known distance.
     for _ in range(15):
         actions = rw.step(mem)
         if (_plan_region(mem).get('general_override') or {}).get('4-B2'):
             break
     assert _world(mem)['garrison']['アルマムーン'] == HOME
-    assert _plan_region(mem)['general_override']['4-B2'] == 'アポロン'
+    assert _plan_region(mem)['general_override']['4-B2'] == 'クランベリー'
     held = [r for r in mem['_records']
             if r.get('reason') == '出撃一覧の本人・カーソルを確認できないため保留']
     assert not held
@@ -278,7 +279,7 @@ def test_a_spaced_general_name_in_the_walk_does_not_hold_a_boss_sortie():
         if (_plan_region(mem).get('general_override') or {}).get('4-B2'):
             break
     assert _world(mem)['garrison']['アルマムーン'] == home
-    assert _plan_region(mem)['general_override']['4-B2'] == 'アポロン'
+    assert _plan_region(mem)['general_override']['4-B2'] == 'クランベリー'
     assert _plan_region(mem)['orders']['4-B2'] != 'failed'
     held = [r for r in mem['_records']
             if r.get('reason') == '出撃一覧の本人・カーソルを確認できないため保留']
@@ -305,14 +306,14 @@ def test_a_dropped_dakuten_on_the_visible_page_does_not_hold_a_boss_sortie():
         if (mem.get('general_list_scan') or {}).get('end'):
             break
     assert mem['general_list_scan']['end'] == 'wrapped'
-    # The walked list folds back to the roster; the アポロン pick keeps moving,
-    # now as one release-separated run for the known distance.
+    # The walked list folds back to the roster; the weak-first クランベリー
+    # pick keeps moving as one release-separated run for the known distance.
     for _ in range(15):
         rw.step(mem)
         if (_plan_region(mem).get('general_override') or {}).get('4-B2'):
             break
     assert _world(mem)['garrison']['アルマムーン'] == HOME
-    assert _plan_region(mem)['general_override']['4-B2'] == 'アポロン'
+    assert _plan_region(mem)['general_override']['4-B2'] == 'クランベリー'
     held = [r for r in mem['_records']
             if r.get('reason') == '出撃一覧の本人・カーソルを確認できないため保留']
     assert not held
