@@ -2347,6 +2347,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             mem.pop(key,None)
     if kind in {'castle_menu','general_list'}:
         mem.pop('expect_menu',None)
+        mem.pop('expect_menu_reads',None)
         mem.pop('menu_miss',None)   # a real menu proves the cell was correct
     flow=(mem.get('battle') or {}).get('card_flow')
     # The persisted five-item scroll belongs to one battle menu only.  A stale
