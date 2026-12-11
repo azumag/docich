@@ -955,7 +955,7 @@ def _hero_retreat_menu(screen, mem, cur):
             _record(mem, 'battle_retreat_banned', **_battle_labels(cur),
                     general=cur.get('ally'), enemy=cur.get('enemy'),
                     castle=cur.get('castle'), side=cur.get('side'),
-                    reason='主人公と強い将軍（最大HP60以上・卵持ち・戦闘14以上）以外は退却しないため、卵・切り札・奥の手で応戦する')
+                    reason='主人公と強い将軍以外は退却しないため、卵・切り札・奥の手で応戦する')
         return None
     if _egg_rescue_pending(cur):
         return []

@@ -25,13 +25,27 @@ def test_strong_egg_bearing_generals_may_retreat(name):
     assert retreat_allowed_general(name) is True
 
 
-@pytest.mark.parametrize(('name', 'missing'), [
-    ('ポセイドン', 'egg'),
-    ('ゼウス', 'combat'),
-    ('ヴィーナス', 'combat'),
-    ('シェーブル', 'hp_and_combat'),
+@pytest.mark.parametrize(('name', 'max_hp', 'combat'), [
+    ('ゼウス', 85, 13),
+    ('ヴィーナス', 82, 12),
 ])
-def test_generals_missing_any_strong_retreat_condition_may_not_retreat(name, missing):
+def test_high_hp_egg_bearing_generals_may_retreat(name, max_hp, combat):
+    stats = retreat_rules.reference.general_strength(name)
+    assert (stats[0], stats[1]) == (max_hp, combat)
+    assert stats[0] >= retreat_rules.RETREAT_HIGH_HP_MIN_MAX_HP
+    assert stats[1] >= retreat_rules.RETREAT_HIGH_HP_MIN_COMBAT
+    assert stats[1] < retreat_rules.RETREAT_STRONG_MIN_COMBAT
+    assert stats[3] != '－'
+    assert retreat_allowed_general(name) is True
+
+
+@pytest.mark.parametrize('name', [
+    'ポセイドン',   # meets both numeric bands, but is statically eggless
+    'アテナ',       # egg-bearing, but in neither numeric band
+    'シフォン',     # egg-bearing and close to both bands, but in neither
+    'シェーブル',   # egg-bearing, but weak
+])
+def test_generals_missing_the_egg_or_numeric_conditions_may_not_retreat(name):
     assert retreat_allowed_general(name) is False
 
 
@@ -56,7 +70,9 @@ def dangerous_attack_memory(ally, max_hp, *, side='attack'):
     return mem
 
 
-@pytest.mark.parametrize(('ally', 'max_hp'), [('アポロン', 74), ('カイン', 74)])
+@pytest.mark.parametrize(('ally', 'max_hp'), [
+    ('アポロン', 74), ('カイン', 74), ('ゼウス', 85), ('ヴィーナス', 82),
+])
 def test_a_strong_general_opens_and_selects_retreat_in_a_dangerous_attack(ally, max_hp):
     mem = dangerous_attack_memory(ally, max_hp)
     assert p._hero_retreat_needed(mem['battle']) is True
@@ -76,7 +92,8 @@ def test_a_strong_general_opens_and_selects_retreat_in_a_dangerous_attack(ally, 
 
 @pytest.mark.parametrize(('ally', 'max_hp'), [
     ('ポセイドン', 85),   # HP/combat are enough, but statically eggless
-    ('ゼウス', 85),       # egg-bearing and high HP, but combat is below 14
+    ('アテナ', 66),       # egg-bearing, but in neither numeric band
+    ('シフォン', 62),     # egg-bearing and close to both bands, but in neither
     ('シェーブル', 27),   # egg-bearing, but weak
 ])
 def test_a_general_missing_a_condition_never_opens_or_selects_retreat(ally, max_hp):
@@ -88,12 +105,12 @@ def test_a_general_missing_a_condition_never_opens_or_selects_retreat(ally, max_
     assert p._hero_retreat_menu(menu(selected=2), mem, mem['battle']) is None
     banned = [r for r in mem['_records'] if r['decision'] == 'battle_retreat_banned']
     assert len(banned) == 1
-    assert '最大HP60以上・卵持ち・戦闘14以上' in banned[0]['reason']
+    assert '主人公と強い将軍以外は退却しないため' in banned[0]['reason']
     assert not any(r['decision'] == 'battle_hero_retreat_select' for r in mem['_records'])
 
 
 def test_a_strong_general_does_not_retreat_in_defense():
-    mem = dangerous_attack_memory('アポロン', 74, side='defense')
+    mem = dangerous_attack_memory('ヴィーナス', 82, side='defense')
     assert p._hero_retreat_needed(mem['battle']) is True
 
     assert p._hero_retreat_open(mem, mem['battle']) is None

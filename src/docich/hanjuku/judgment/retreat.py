@@ -28,6 +28,8 @@ def _is_hero_general(ally):
 
 RETREAT_STRONG_MIN_MAX_HP = 60
 RETREAT_STRONG_MIN_COMBAT = 14
+RETREAT_HIGH_HP_MIN_MAX_HP = 80
+RETREAT_HIGH_HP_MIN_COMBAT = 12
 
 
 def retreat_allowed_general(ally):
@@ -42,10 +44,14 @@ def retreat_allowed_general(ally):
     if not isinstance(ally, str) or not ally:
         return False
     stats = reference.general_strength(ally)
-    return bool(stats is not None and len(stats) >= 4
-                and type(stats[0]) is int and stats[0] >= RETREAT_STRONG_MIN_MAX_HP
-                and type(stats[1]) is int and stats[1] >= RETREAT_STRONG_MIN_COMBAT
-                and stats[3] != '－')
+    if (stats is None or len(stats) < 4
+            or type(stats[0]) is not int or type(stats[1]) is not int
+            or stats[3] == '－'):
+        return False
+    return bool((stats[0] >= RETREAT_STRONG_MIN_MAX_HP
+                 and stats[1] >= RETREAT_STRONG_MIN_COMBAT)
+                or (stats[0] >= RETREAT_HIGH_HP_MIN_MAX_HP
+                    and stats[1] >= RETREAT_HIGH_HP_MIN_COMBAT))
 
 
 STRONG_COMBAT = 10
