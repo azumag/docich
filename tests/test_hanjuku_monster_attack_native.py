@@ -104,3 +104,13 @@ def test_native_menu_general_prefers_multi_hit_skill_and_logs_the_scores():
     assert (evidence['score1'], evidence['score2']) == (11, 24)
     assert evidence['choice'] == 'skill2'
     assert evidence['rule'] == 'damage_rank'
+
+
+def test_monster_menu_choice_records_the_measured_battle_step_not_active_order():
+    screen, mem = policy_case(
+        'ラビットサタン', 'キャンディー', ('デスのカマ', 'ラビットキック'), enemy_hp=26)
+    mem['plan'] = {'active': 'A:next-order'}
+    mem['battle']['step'] = 'A:boss-entry'
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    record = next(r for r in mem['_records'] if r['decision'] == 'monster_menu_choice')
+    assert record['chart_step'] == 'A:boss-entry'

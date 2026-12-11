@@ -1337,9 +1337,9 @@ def test_battle_resource_repeat_is_cooled_down(runtime_dir):
     assert len(audit.load_incidents(runtime_dir)) == 2
 
 
-def _boss_entry(general, *, at=1000.0, castle='ボス'):
+def _boss_entry(general, *, at=1000.0, castle='ボス', step='A:1:boss'):
     return {'decision': 'attack_observed', 'general': general, 'castle': castle,
-            'chart_step': 'A:1:boss', 'at': at,
+            'chart_step': step, 'at': at,
             'observed_metric': {'general': general,
                                 'message': f'{general}しょうぐんがボスじょうにせめこんだ!!'},
             'reason': '実測済みのボス城突入文と出撃将軍が一致'}
@@ -1456,7 +1456,9 @@ def test_boss_entry_non_boss_castle_and_cleared_boss_are_ignored(runtime_dir):
     assert _boss_kinds(runtime_dir) == []
 
 
-def test_boss_entry_inside_the_window_waits_and_a_new_entry_closes_the_old_one(runtime_dir):
+def test_boss_entry_inside_the_window_waits_and_parallel_entries_expire_independently(runtime_dir):
+    # docich#6703: chapter-12 boss waves can enter in parallel. A second entry
+    # must not overwrite the first window before its own egg-use evidence arrives.
     value = state(5, '3-4', 10)
     value['policy']['egg_uses'] = {'アテナ': 4, 'リーキ': 4}
     audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
@@ -1464,9 +1466,55 @@ def test_boss_entry_inside_the_window_waits_and_a_new_entry_closes_the_old_one(r
                   now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS - 10)
     assert _boss_kinds(runtime_dir) == []
     audit.observe(runtime_dir, audit.capture(value), value,
-                  [_boss_entry('リーキ', at=1300.0)], now=1300)
+                  [_boss_entry('リーキ', at=1300.0, step='A:1:boss2')], now=1300)
+    assert _boss_kinds(runtime_dir) == []
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1601)
     assert _boss_kinds(runtime_dir) == ['boss_entry_eggs_unused']
     assert audit.load_incidents(runtime_dir)[0]['battle_event']['general'] == 'アテナ'
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1901)
+    assert _boss_kinds(runtime_dir) == ['boss_entry_eggs_unused'] * 2
+    assert [r['battle_event']['general'] for r in audit.load_incidents(runtime_dir)] == ['アテナ', 'リーキ']
+
+
+def test_parallel_boss_entries_match_resource_use_by_their_own_step(runtime_dir):
+    # The failing g1635 shape: フリオニール's egg evidence belonged to his boss
+    # sortie even while the next boss-wave order was already active elsewhere.
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4, 'リーキ': 4}
+    foreign_entry = _boss_entry('アテナ', at=1000.0, step='A:1:boss-a')
+    matched_entry = _boss_entry('リーキ', at=1100.0, step='A:1:boss-b')
+    use = {'decision': 'egg_choice_select', 'chart_step': 'A:1:boss-b',
+           'at': 1150.0, 'observed_metric': {}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [foreign_entry, matched_entry, use], now=1151)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1601)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['general'] == 'アテナ'
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1701)
+    assert len([r for r in audit.load_incidents(runtime_dir)
+                if r.get('kind') == 'boss_entry_eggs_unused']) == 1
+
+
+def test_parallel_boss_entries_match_unavailable_egg_row_by_their_own_step(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4, 'リーキ': 4}
+    foreign_entry = _boss_entry('アテナ', at=1000.0, step='A:1:boss-a')
+    matched_entry = _boss_entry('リーキ', at=1100.0, step='A:1:boss-b')
+    unavailable = {'decision': 'egg_row_unavailable', 'chart_step': 'A:1:boss-b',
+                   'general': 'リーキ', 'at': 1150.0,
+                   'observed_metric': {'castle': 'ボス', 'egg_row': 'unavailable'}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [foreign_entry, matched_entry, unavailable], now=1151)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1601)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['general'] == 'アテナ'
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1701)
+    assert len([r for r in audit.load_incidents(runtime_dir)
+                if r.get('kind') == 'boss_entry_eggs_unused']) == 1
 
 
 def _confirmed_card_boss_state(value, cards=('クースカン',)):

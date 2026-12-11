@@ -1594,6 +1594,7 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
         mem['summon_dialogue_paced_pending'] = True
     if not paced:
         _record(mem, 'summon_dialogue_paced',
+                **_battle_labels(battle if isinstance(battle, dict) else {}),
                 reason='召喚戦の会話は自動で進むため、同じページが続くときだけAを送り、最後のページへのAが次の技・コマンド欄を確定しないようにする')
     return []
 
@@ -3273,7 +3274,8 @@ def egg_choice_step(screen: Screen, mem):
     if slot:
         flow['selected'] += 1
         flow['wait'] = 0
-        _record(mem, 'egg_choice_select',
+        battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+        _record(mem, 'egg_choice_select', **_battle_labels(battle),
                 observed_metric={'candidates': names, 'mode': 'slot',
                                  'cursor_y': screen.menu_cursor},
                 resulting_event='slot_stop_requested_not_yet_confirmed',
@@ -3295,7 +3297,8 @@ def egg_choice_step(screen: Screen, mem):
         return _emit_moves(move)
     flow['selected'] += 1
     flow['wait'] = 0
-    _record(mem, 'egg_choice_select',
+    battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    _record(mem, 'egg_choice_select', **_battle_labels(battle),
             observed_metric={'candidates': names, 'choice': choice,
                              'scores': egg_choice_scores(names)},
             resulting_event='summon_selected_not_yet_confirmed',
@@ -4274,7 +4277,8 @@ def egg_battle_step(screen: Screen, mem):
             battle['independent'] = {'kind': 'egg_summon', 'key': key, 'action': action,
                                      'pattern': '⑥'}
             battle['egg_battle'] = True     # earlier retreat threshold (see _hero_retreat_needed)
-        _record(mem, 'egg_battle', strategy_variant=f'egg_battle_{action}',
+        _record(mem, 'egg_battle', chart_step=battle.get('step'),
+                strategy_variant=f'egg_battle_{action}',
                 deviation_reason='チャート外: 敵の卵召喚戦',
                 expected_metric='召喚獣への対処と戦闘結果',
                 observed_metric={'experience_key': key, 'egg_need': egg_evidence},
@@ -4317,7 +4321,8 @@ def egg_battle_step(screen: Screen, mem):
         mem['egg_action'] = 'use_egg'
         if isinstance(battle.get('independent'), dict):
             battle['independent']['action'] = 'use_egg'
-        _record(mem, 'egg_battle', strategy_variant='egg_battle_use_egg',
+        _record(mem, 'egg_battle', chart_step=battle.get('step'),
+                strategy_variant='egg_battle_use_egg',
                 deviation_reason='チャート外: 敵の卵召喚戦',
                 expected_metric='召喚獣への対処と戦闘結果',
                 observed_metric={'egg_need': egg_evidence}, source_pattern='⑥',
@@ -4335,7 +4340,8 @@ def egg_battle_step(screen: Screen, mem):
         # reversal once per battle; later observations just keep attacking.
         if mem.get('egg_action') != 'attack' and not battle.get('melee_only_override'):
             battle['melee_only_override'] = True
-            _record(mem, 'egg_battle', strategy_variant='egg_battle_melee_only',
+            _record(mem, 'egg_battle', chart_step=battle.get('step'),
+                    strategy_variant='egg_battle_melee_only',
                     deviation_reason='チャート外: 敵の卵召喚戦（0ダメージ召喚獣は白兵）',
                     expected_metric='0ダメージ召喚獣への白兵と戦闘結果',
                     observed_metric={'egg_need': egg_evidence,
@@ -4381,8 +4387,9 @@ def egg_battle_step(screen: Screen, mem):
         if not empty_egg and chart.is_boss_castle(castle):
             general = battle.get('ally') or attack_context.get('general')
             if isinstance(general, str) and general:
+                step = battle.get('step') or attack_context.get('step')
                 scope = '|'.join(str(part or '') for part in (
-                    general, castle, battle.get('step') or attack_context.get('step')))
+                    general, castle, step))
                 logged = mem.get('egg_row_unavailable_logged')
                 if isinstance(logged, str):
                     # Legacy chapters stored only the general. Keep that older
@@ -4396,7 +4403,7 @@ def egg_battle_step(screen: Screen, mem):
                     already = scope in scopes
                 if not already:
                     mem['egg_row_unavailable_logged'] = (scopes + [scope])[-16:]
-                    _record(mem, 'egg_row_unavailable', general=general,
+                    _record(mem, 'egg_row_unavailable', chart_step=step, general=general,
                             observed_metric={'castle': castle,
                                              'egg_row': 'unavailable'},
                             reason='ボス戦で卵の行が灰色だったことを記録する（召喚不能とは断定しない）')
@@ -5303,7 +5310,8 @@ def monster_menu_step(screen: Screen, mem):
         if cursor_rechecked:
             mem.pop('monster_menu_cursor_recheck', None)
         elif owner != 'enemy':
-            _record(mem, 'monster_menu_wait', deviation_reason='scope_cursor_unread',
+            _record(mem, 'monster_menu_wait', chart_step=(cur_battle or {}).get('step'),
+                    deviation_reason='scope_cursor_unread',
                     observed_metric={'owner': owner, 'scope': scope},
                     reason='所有者・召喚獣が変わり旧予測を破棄したため、実カーソルを再観測するまで確定しない')
             return []
@@ -5316,7 +5324,7 @@ def monster_menu_step(screen: Screen, mem):
         mem['monster_menu_hold'] = hold
         if hold <= MONSTER_MENU_HOLD_LIMIT:
             if hold == 1:
-                _record(mem, 'monster_menu_wait',
+                _record(mem, 'monster_menu_wait', chart_step=(cur_battle or {}).get('step'),
                         observed_metric={'owner': owner,
                                          'enemy': enemy.name if enemy else None,
                                          'enemy_hp': enemy.hp if enemy else None,
@@ -5324,7 +5332,8 @@ def monster_menu_step(screen: Screen, mem):
                         reason='技選択は敵側の表示（敵AIが選ぶ）ため入力を保留')
             return []
         if hold == MONSTER_MENU_HOLD_LIMIT + 1:
-            _record(mem, 'monster_menu_wait', deviation_reason='enemy_menu_stuck',
+            _record(mem, 'monster_menu_wait', chart_step=(cur_battle or {}).get('step'),
+                    deviation_reason='enemy_menu_stuck',
                     observed_metric={'hold_observations': hold, 'menu': list(menu_key)},
                     reason='敵側表示のまま停留が上限を超えたため、画面停止を避けて選択へ移行')
     else:
@@ -5704,7 +5713,7 @@ def monster_menu_step(screen: Screen, mem):
             why = f'{MONSTER_STALL_TURNS}ターン使っても敵のHPが変わらない技の代わりに試す（既定 {default}）'
         elif not special_cycle and action != default and action != 'retreat':
             why = f'過去の結果に基づく経験の選択（既定 {default}）'
-        _record(mem, 'monster_menu_choice',
+        _record(mem, 'monster_menu_choice', chart_step=(cur_battle or {}).get('step'),
                 strategy_variant=f'monster_menu_{action}',
                 deviation_reason='チャートに召喚獣ターンの指示がない',
                 expected_metric='召喚獣ターンの選択と戦闘結果',
