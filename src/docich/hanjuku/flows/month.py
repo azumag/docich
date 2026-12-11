@@ -1486,6 +1486,10 @@ def _month_extra(screen, mem, shop, *, recruit_only=False, egg_only=False):
             return move
         if opened:
             shop[sub] = 'opened'
+            if sub == 'recruit':
+                shop.pop('recruit_menu_wait', None)
+            elif sub == 'egg':
+                shop.pop('egg_menu_wait', None)
             _flow(mem)['month_sub'] = {'kind': sub, 'gold_before': gold, 'presses': 0, 'key': shop.get('key'),
                                 'left_menu': False}
             if sub == 'recruit':
@@ -1495,15 +1499,21 @@ def _month_extra(screen, mem, shop, *, recruit_only=False, egg_only=False):
                     reason=f'{label}を選択')
             return move if isinstance(move, list) else [pad('a')]
         if move is None:
-            if sub == 'egg' and shop.get('egg_before_recruit'):
+            if sub == 'egg' and (shop.get('egg_before_recruit') or shop.get('egg_priority')):
                 waits = int(shop.get('egg_menu_wait') or 0) + 1
                 shop['egg_menu_wait'] = waits
                 if waits <= 6:
+                    if waits == 1:
+                        _record(mem, 'egg_recover_menu_wait', month=shop.get('key'),
+                                observed_metric={'waits': waits},
+                                reason='卵回復欄の一時的な未読で当月の回復を打ち切らず、有限回だけ再観測する')
                     return []  # a blinking/unread hand is not an absent recovery menu
-                shop[sub] = 'unverified'
+                shop[sub] = 'unverified' if shop.get('egg_before_recruit') else 'skipped'
                 _record(mem, 'egg_recover_menu_unconfirmed', month=shop.get('key'),
-                        observed_metric={'waits': waits},
-                        reason='回復欄・カーソルを有限回待っても読めないため回復を未確認とし募集を行わない')
+                        observed_metric={'waits': waits, 'terminal': shop[sub]},
+                        reason=('回復欄・カーソルを有限回待っても読めないため回復を未確認とし募集を行わない'
+                                if shop.get('egg_before_recruit') else
+                                '回復欄・カーソルを有限回待っても読めないため当月の回復を見送り、回復費を兵士・切り札へ使わない'))
                 continue
             if sub == 'recruit' and shop.get('recruit_priority'):
                 # g508 1-8: the first menu/cursor reading was incomplete;
