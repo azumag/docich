@@ -368,6 +368,8 @@ class AssessTests(unittest.TestCase):
         self.assertLessEqual(health.START_FAILURE_CORNERS, set(health.CORNER_STATE_NAMES))
         self.assertLessEqual(
             set(health.CORNER_STATE_NAMES), set(collect_diagnostics.CORNER_STATE_FILES))
+        self.assertEqual(health.CORNER_STATE_NAMES,
+                         collect_diagnostics.CORNER_HEALTH_STATE_NAMES)
 
     def test_recent_released_failure_is_reported_then_ages_out(self):
         recent = health.assess(base_document(rotation={"failed_corners": [{
@@ -421,6 +423,115 @@ class AssessTests(unittest.TestCase):
             states={"nethack_corner": older_completion},
         ))
         self.assertEqual(len(still_current["abnormal"]), 1)
+
+    def test_hard_ceiling_corner_states_fallback_suppresses_a_released_row(self):
+        audit_at = NOW - 3600
+        document = base_document(rotation={"failed_corners": [{
+            "corner": "nethack",
+            "at": audit_at,
+            "resolution": "released-unverified",
+            "reason_code": "failed-corner-slot-released",
+            "error_kind": "execution-error",
+        }]})
+        corners = document["diagnostics"]["corners"]
+        rotation = corners["corner_rotation"]
+        rotation["corner_states"] = {
+            "nethack_corner": {
+                "present": True,
+                "readable": True,
+                "status": "completed",
+                "game": "nethack",
+                "started_at": audit_at + 60,
+                "completed_at": audit_at + 600,
+                "recovery_required": False,
+            },
+        }
+        document["diagnostics"]["corners"] = {
+            "status": "output_omitted",
+            "reason": "hard_ceiling",
+            "corner_rotation": rotation,
+        }
+        assessment = health.assess(document)
+        self.assertEqual(assessment["abnormal"], [])
+
+    def test_collector_hard_ceiling_output_clears_a_released_row(self):
+        from ops.vm_actions import collect_diagnostics as collector
+
+        audit_at = NOW - 3600
+        corners = {
+            "state_dir_found": True,
+            "game_switch": {
+                "present": True, "readable": True, "phase": "ready",
+                "active_game": "hanjuku-hero",
+            },
+            "corner_rotation": {
+                "present": True, "readable": True, "status": "waiting",
+                "failed_corners": [{
+                    "corner": "nethack",
+                    "at": audit_at,
+                    "resolution": "released-unverified",
+                    "reason_code": "failed-corner-slot-released",
+                    "error_kind": "execution-error",
+                }],
+            },
+            "nethack_corner": {
+                "present": True, "readable": True, "status": "completed",
+                "game": "nethack", "started_at": audit_at + 60,
+                "completed_at": audit_at + 600, "recovery_required": False,
+            },
+        }
+        for index in range(160):
+            corners[f"pad_{index:03d}"] = {
+                "present": True, "readable": True, "status": "failed",
+                "game": "nsnake", "evidence": "z" * 400,
+            }
+        payload = {
+            "meta": {"docich_head": "0" * 40},
+            "ai": {"recent_events": [], "anomalous_components": {}},
+            "workers": {"details": {}},
+            "soren91_drop_profile": {
+                "profileStatus": "ok", "groups": {}, "games": [],
+                "slowest": [], "omittedComparisonGroups": 0,
+                "omittedGameGroups": 0,
+            },
+            "corners": corners,
+            "storage_breakdown": {"filler": "w" * (44 * 1024)},
+        }
+        decoded = json.loads(collector._diagnostics_budget(payload))
+        self.assertEqual(decoded["corners"]["status"], "output_omitted")
+        self.assertEqual(decoded["corners"]["reason"], "hard_ceiling")
+        self.assertIn("nethack_corner", decoded["corners"]["corner_rotation"]["corner_states"])
+        assessment = health.assess(decoded, now=NOW)
+        self.assertEqual(assessment["abnormal"], [])
+
+    def test_hard_ceiling_corner_states_fallback_keeps_weather_alertable(self):
+        document = base_document()
+        corners = document["diagnostics"]["corners"]
+        rotation = corners["corner_rotation"]
+        rotation["corner_states"] = {
+            "weather_corner": {
+                "present": True,
+                "readable": True,
+                "status": "completed",
+                "completed_at": NOW - 900,
+                "end_reason": "audio-unavailable",
+                "audio_delivery_status": "failed",
+                "audio_delivery_reason": "request-invalid",
+                "audio_next_index": 0,
+            },
+        }
+        document["diagnostics"]["corners"] = {
+            "status": "output_omitted",
+            "reason": "hard_ceiling",
+            "corner_rotation": rotation,
+        }
+        assessment = health.assess(document)
+        self.assertEqual(len(assessment["abnormal"]), 1)
+        row = assessment["abnormal"][0]
+        self.assertEqual(row["corner"], "weather_corner")
+        self.assertEqual(row["end_reason"], "audio-unavailable")
+        self.assertEqual(row["audio_delivery_status"], "failed")
+        self.assertEqual(row["audio_delivery_reason"], "request-invalid")
 
     def test_released_audit_row_survives_abnormal_or_incomplete_later_states(self):
         audit_at = NOW - 3600

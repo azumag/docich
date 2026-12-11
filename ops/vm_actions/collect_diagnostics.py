@@ -18534,16 +18534,55 @@ def _host_metrics_hard_trim(payload, text):
 # evidence bodies that pushed the envelope over (#2884).
 _CORNER_STUB_KEYS = (
     "present", "readable", "status", "game", "previous_game",
-    "end_reason", "finish_reason", "last_error_code", "completed_at",
-    "updated_at", "phase", "active_game",
-    # corner_health reads the start-failure alert from this field; stubbing it
-    # away would silently close the alert on a fat envelope.
+    "end_reason", "finish_reason", "last_error_code", "started_at", "completed_at",
+    "updated_at", "phase", "active_game", "recovery_required",
+    # corner_health reads the weather end/audio evidence and the start-failure
+    # alert from these fields; stubbing them away would silently close or
+    # misclassify the alert on a fat envelope.
+    "audio_delivery_status", "audio_delivery_reason", "audio_next_index",
     "start_failure_code",
     # Retro-corner wedges are diagnosed from these two evidence fields alone
     # (g1163 2026-11-14: the whole entry was stubbed at the hard ceiling and
     # both the settle code and the lock probe disappeared).
     "restoring_settle_code", "lock_state",
 )
+
+# The monitor's fixed corner state names. Keep in sync with
+# ops/vm_actions/corner_health.py CORNER_STATE_NAMES (regression-tested). These
+# skeletons ride inside the hard-kept rotation ledger only when the whole
+# corners section is dropped; normal envelopes carry the full entries instead.
+CORNER_HEALTH_STATE_NAMES = (
+    "retro_corner",
+    "retro_corner_manual",
+    "paper_corner",
+    "paper_corner_manual",
+    "nethack_corner",
+    "nethack_corner_manual",
+    "tsuitate_corner",
+    "yoso_corner",
+    "doushi_corner",
+    "mystery_corner",
+    "lawsim_corner",
+    "soren91_corner",
+    "soren91_corner_manual",
+    "weather_corner",
+)
+
+_CORNER_MONITOR_KEYS = (
+    "present", "readable", "status", "game", "started_at", "completed_at",
+    "recovery_required", "end_reason", "start_failure_code",
+    "audio_delivery_status", "audio_delivery_reason", "audio_next_index",
+)
+
+
+def _corner_monitor_projection(entry):
+    """Minimum corner-health lifecycle evidence retained at the hard ceiling."""
+    if not isinstance(entry, dict) or entry.get("readable") is not True:
+        return None
+    row = {key: entry[key] for key in _CORNER_MONITOR_KEYS if key in entry}
+    return row or None
+
+
 # Corners entries that never stub individually: ``game_switch`` is the
 # identity of what is actually on screen and ``corner_rotation`` is the
 # ledger an operator opens diagnostics to check when the rotation wedges.
@@ -18571,6 +18610,17 @@ def _section_omission_stub(key, value):
         for keep in _CORNER_HARD_KEEP:
             entry = value.get(keep)
             if isinstance(entry, dict):
+                if keep == "corner_rotation":
+                    # Copy before attaching the monitor fallback: the entry
+                    # itself stays the operator's ledger projection.
+                    entry = dict(entry)
+                    corner_states = {}
+                    for name in CORNER_HEALTH_STATE_NAMES:
+                        row = _corner_monitor_projection(value.get(name))
+                        if row is not None:
+                            corner_states[name] = row
+                    if corner_states:
+                        entry["corner_states"] = corner_states
                 stub[keep] = entry
     elif key == "hanjuku_tactical" and isinstance(value, dict):
         # #4152: keep the same small projections the soft budget keeps, so a

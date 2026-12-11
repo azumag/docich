@@ -1384,6 +1384,11 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
     assert [row['corner'] for row in rows]==['hanjuku-hero','nsnake']
     assert rows[0]['error_kind']=='execution-error'
     assert rows[0]['reason_code']=='failed-corner-slot-released'
+    states=dec['corner_rotation']['corner_states']
+    assert states['yoso_corner']['status']=='completed'
+    assert states['yoso_corner']['end_reason']=='audio-complete'
+    assert states['yoso_corner']['readable'] is True
+    assert 'evidence' not in states['yoso_corner']
     assert len(json.dumps(decoded).encode('utf-8'))<=module.HARD_JSON_BYTES
 
 

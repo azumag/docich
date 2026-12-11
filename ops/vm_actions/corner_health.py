@@ -322,6 +322,27 @@ def assess(document, *, now=None):
     }
 
 
+def _corner_state_entries(corners, rotation):
+    """Projected corner states, including the hard-ceiling fallback.
+
+    Diagnostics hard-keeps the rotation ledger when the whole corners section
+    is omitted. The collector embeds this small fixed-shape ``corner_states``
+    map there so a fat envelope cannot erase either an alertable failed state
+    or the later completion that clears a released audit row.
+    """
+    fallback = (rotation or {}).get("corner_states")
+    if not isinstance(fallback, dict):
+        fallback = {}
+    entries = {}
+    for name in CORNER_STATE_NAMES:
+        entry = corners.get(name)
+        if not isinstance(entry, dict) or entry.get("readable") is not True:
+            entry = fallback.get(name)
+        if isinstance(entry, dict) and entry.get("readable") is True:
+            entries[name] = entry
+    return entries
+
+
 def _matching_row(rows, corner):
     """Find a state row by state name or by the game it recorded.
 
@@ -352,7 +373,7 @@ def _start_failure(name, entry):
     return None
 
 
-def _later_completed_corner_state(corners, corner, at):
+def _later_completed_corner_state(states, corner, at):
     """Whether a later clean completed state proves the released corner recovered.
 
     Rotation audit rows use catalog ids (``nethack``) while corner state files
@@ -362,8 +383,8 @@ def _later_completed_corner_state(corners, corner, at):
     audit row early.
     """
     for name in CORNER_STATE_NAMES:
-        entry = corners.get(name)
-        if not isinstance(entry, dict) or entry.get("readable") is not True:
+        entry = states.get(name)
+        if not isinstance(entry, dict):
             continue
         same_corner = (
             entry.get("game") == corner
@@ -386,9 +407,10 @@ def _later_completed_corner_state(corners, corner, at):
 
 def _abnormal_rows(corners, rotation, now):
     rows = {}
+    states = _corner_state_entries(corners, rotation)
     for name in CORNER_STATE_NAMES:
-        entry = corners.get(name)
-        if not isinstance(entry, dict) or entry.get("readable") is not True:
+        entry = states.get(name)
+        if not isinstance(entry, dict):
             continue
         status = entry.get("status")
         weather_details = _weather_details(entry) if name == "weather_corner" else {}
@@ -460,7 +482,7 @@ def _abnormal_rows(corners, rotation, now):
             if age > max_age:
                 continue
             if (resolution == "released-unverified"
-                    and _later_completed_corner_state(corners, corner, at)):
+                    and _later_completed_corner_state(states, corner, at)):
                 continue
             current = _matching_row(rows, corner)
             if current is None:
