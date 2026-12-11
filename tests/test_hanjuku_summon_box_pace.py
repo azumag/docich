@@ -198,3 +198,18 @@ def test_field_phase_summon_dialogue_does_not_override_another_owner():
     mem = {'battle': {'summon_scene': True}, '_records': []}
     other = [menus.pad('b')]
     assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', other, 'digest') is other
+
+
+def test_paced_summon_dialogue_records_the_measured_battle_step():
+    # Same attribution contract as docich#6703: summon dialogue belongs to the
+    # battle record, not to whichever boss-wave order is active in the plan.
+    screen = Screen([], None, 'あけまつ が あらわれた!', kind='text')
+    mem = {'plan': {'active': 'A:next-order'},
+           'battle': {'summon_scene': True, 'step': 'A:boss-entry'},
+           '_records': []}
+    for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
+        assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', [], 'digest') == []
+    assert menus.summon_dialogue_pace(
+        screen, mem, 'field', 'text', [], 'digest') == [menus.pad('a')]
+    paced = next(r for r in mem['_records'] if r['decision'] == 'summon_dialogue_paced')
+    assert paced['chart_step'] == 'A:boss-entry'

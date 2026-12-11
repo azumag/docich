@@ -170,3 +170,16 @@ def test_a_stale_pumpkin_egg_type_still_chooses_like_elabel():
     assert at_top['egg_choice']['mode'] == 'elabel'
     select = next(r for r in at_top['_records'] if r['decision'] == 'egg_choice_select')
     assert select['observed_metric']['choice'] == 'ぼーぼーどり'
+
+
+def test_the_picker_records_the_measured_battle_step_not_the_next_active_order():
+    # docich#6703 (g1635 ch12 26-11): the boss wave had already activated the
+    # next attack order, so egg_choice_select inherited that active step even
+    # though the visible summon belonged to the entered boss sortie. The audit
+    # then rejected the real egg use as foreign-step evidence.
+    mem = {'plan': {'active': 'A:5f77e647:M5932b4'},
+           'battle': {'ally': 'フリオニール', 'step': 'A:5f77e647:Ma78a82'}}
+    screen = parse(egg_choice_frame(cursor=0))
+    assert policy.egg_choice_step(screen, mem) == [policy.pad('a')]
+    select = next(r for r in mem['_records'] if r['decision'] == 'egg_choice_select')
+    assert select['chart_step'] == 'A:5f77e647:Ma78a82'
