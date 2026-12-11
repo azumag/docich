@@ -621,7 +621,7 @@ def test_default_llm_forwards_the_split_timeout_budget(monkeypatch):
     assert corner_improve._default_llm(
         None, agents='a', prompt_text='p', timeout=300, timeout_sec=1260.0) == 'ok'
     assert captured == {
-        'label': 'RADIO:retro-improve', 'timeout': 300, 'timeout_sec': 1260.0,
+        'label': 'IMPROVE:retro-improve', 'timeout': 300, 'timeout_sec': 1260.0,
     }
 
     # 予算未指定の従来呼び出し (数値重みの軽い候補) は既定のまま変えない。

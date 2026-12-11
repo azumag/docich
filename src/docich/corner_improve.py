@@ -736,7 +736,7 @@ def _default_llm(g, *, agents: str, prompt_text: str, timeout: int = 600,
     try:
         result = run_prompt(
             g,
-            label="RADIO:retro-improve",
+            label="IMPROVE:retro-improve",
             agents=agents,
             prompt_text=prompt_text,
             timeout=timeout,

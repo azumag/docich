@@ -503,7 +503,7 @@ input:checked+.slider:before{transform:translateX(20px)}
 </section>
 <!-- BACKOFF -->
 <section id="tab-backoff" style="display:none">
-<div class="card"><h2>モデル別バックオフ設定</h2><p class="desc"><code>AI_BACKOFF_SEC_ITEMS</code> は "model:sec" を空白区切り。例: <code>deepseek-v4-flash-free:86400 local:1800</code>。レート制限(429)はモデル別の長バックオフ、<code>AI_BACKOFF_FAILURE_SEC</code> は一過性のプロバイダ/CLI失敗に使う短いバックオフ。</p>
+<div class="card"><h2>モデル別バックオフ設定</h2><p class="desc"><code>AI_BACKOFF_SEC_ITEMS</code> は "model:sec" を空白区切り。例: <code>deepseek-v4-flash-free:86400 deepseek-v4-flash:18000</code>。レート制限(429)はモデル別の長バックオフ、<code>AI_BACKOFF_FAILURE_SEC</code> は一過性のプロバイダ/CLI失敗に使う短いバックオフ。</p>
 <div id="backoff-presets" style="margin-bottom:10px"><label>クイックプリセット (全モデル一括)</label>
 <button class="preset-btn" data-bpreset="1800">短 30分</button>
 <button class="preset-btn" data-bpreset="3600">1時間</button>
@@ -1057,7 +1057,7 @@ function renderBackoff(entries){
   // add new model row
   const addRow=document.createElement("div");
   addRow.className="card"; addRow.style.background="#111319";
-  addRow.innerHTML=`<label>新規モデル追加 (name:sec 形式、例: local:1800)</label><div class="row"><div style="flex:1"><input id="backoff-new-name" placeholder="モデル名"/><input id="backoff-new-sec" type="number" min="60" max="86400" placeholder="秒数" style="margin-top:6px"/></div><div style="align-self:end"><button class="btn" id="backoff-add">追加</button></div></div>`;
+  addRow.innerHTML=`<label>新規モデル追加 (name:sec 形式、例: deepseek-v4-flash:18000)</label><div class="row"><div style="flex:1"><input id="backoff-new-name" placeholder="モデル名"/><input id="backoff-new-sec" type="number" min="60" max="86400" placeholder="秒数" style="margin-top:6px"/></div><div style="align-self:end"><button class="btn" id="backoff-add">追加</button></div></div>`;
   cont.appendChild(addRow);
   // wire sliders
   backoffState.items.forEach((it,idx)=>{

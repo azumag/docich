@@ -337,7 +337,7 @@ def _ai_propose(g: GlobalConfig, *, agents: str, request: Mapping[str, object]) 
     try:
         result = run_prompt(
             g,
-            label="RADIO:nethack-improve",
+            label="IMPROVE:nethack-improve",
             agents=agents,
             prompt_text=_request_prompt(request),
             timeout=300,

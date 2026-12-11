@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import os
+from collections.abc import Mapping
 
 from .contracts import AgentSpec, LlmError
 
@@ -35,6 +36,12 @@ LABEL_LANES = (
     ("IMPROVE", "improve", "AI_IMPROVE_LANE_LOCK"),
     ("RESEARCH", "research", "AI_RESEARCH_LANE_LOCK"),
 )
+# Label prefixes whose normal generation may use the bounded direct chat API.
+# RESEARCH/PREPASS substrings stay CLI-only regardless of prefix.
+DIRECT_LABEL_PREFIXES = ("COMMENT", "RADIO", "CORNER", "IMPROVE")
+_DIRECT_FORBIDDEN_WORDS = ("RESEARCH", "PREPASS")
+# Lanes that share the RADIO timeout / queue-wait / 429-backoff defaults.
+RADIO_LIKE_PREFIXES = ("RADIO", "CORNER", "IMPROVE")
 RETIRED_PROVIDER_RE = re.compile(r"(^|[:/])minimax([:/-]|$)", re.IGNORECASE)
 MAX_PROMPT_BYTES = 1024 * 1024
 
@@ -56,6 +63,19 @@ def label_lane(label: str) -> str | None:
         if label.startswith(prefix):
             return lane
     return None
+
+
+def direct_label_allowed(label: str) -> bool:
+    """Whether a label may use the bounded direct chat API.
+
+    Single source of truth shared by dispatch and providers. Labels containing
+    RESEARCH or PREPASS stay CLI-only whatever their prefix; do not relax this
+    here (the RESEARCH lane is deliberately not direct-API capable).
+    """
+
+    label = str(label or "")
+    return (label.startswith(DIRECT_LABEL_PREFIXES)
+            and not any(word in label.upper() for word in _DIRECT_FORBIDDEN_WORDS))
 
 
 def _parse_one(raw: str) -> AgentSpec:
@@ -121,7 +141,7 @@ def provider_timeout(
     override: int | None,
     env: dict[str, str],
 ) -> int:
-    """Resolve the legacy COMMENT/RADIO timeout defaults deterministically."""
+    """Resolve the COMMENT / RADIO-like (RADIO, CORNER, IMPROVE) timeout defaults deterministically."""
 
     if override is not None:
         if type(override) is not int or override < 1:
@@ -129,7 +149,7 @@ def provider_timeout(
         return override
     if label.startswith("COMMENT"):
         return _positive_int(env, "COMMENT_CODEX_TIMEOUT", 90)
-    if label.startswith("RADIO"):
+    if label.startswith(RADIO_LIKE_PREFIXES):
         return _positive_int(env, "RADIO_CODEX_TIMEOUT", 240)
     if spec.provider == "vercel":
         return _positive_int(env, "VERCEL_OPENCODE_TIMEOUT", 45)
@@ -143,7 +163,7 @@ def queue_max_wait(label: str, env: dict[str, str]) -> int:
     if name in env:
         raw = env[name]
         return int(raw) if str(raw).isdigit() and int(raw) >= 0 else 0
-    if label.startswith("RADIO"):
+    if label.startswith(RADIO_LIKE_PREFIXES):
         raw = env.get("AI_RADIO_QUEUE_MAX_WAIT_SEC", "300")
         return int(raw) if str(raw).isdigit() and int(raw) >= 0 else 300
     return 0
@@ -158,3 +178,24 @@ def allow_vercel(spec: AgentSpec, env: dict[str, str]) -> bool:
     """Honor the existing emergency disable switch without exposing its value."""
 
     return spec.provider != "vercel" or bool(env.get("VERCEL_FREE_AGENTS", "").strip())
+
+
+def direct_chain(raw: str, env: Mapping[str, str], *, max_agents: int) -> str:
+    """Parse an explicit direct-API-only chain; ValueError("invalid_config") otherwise."""
+
+    from .direct_http import DIRECT_CHAT_MODELS
+
+    try:
+        specs = parse_agents(raw, dict(env))
+    except LlmError as exc:
+        raise ValueError("invalid_config") from exc
+    if not 1 <= len(specs) <= max_agents:
+        raise ValueError("invalid_config")
+    for spec in specs:
+        if spec.provider not in DIRECT_CHAT_PROVIDERS:
+            raise ValueError("invalid_config")
+        profile = spec.provider.removesuffix("-api")
+        model = "@" + spec.model if profile == "cloudflare" else spec.model
+        if model not in DIRECT_CHAT_MODELS.get(profile, ()):
+            raise ValueError("invalid_config")
+    return ",".join(spec.raw for spec in specs)

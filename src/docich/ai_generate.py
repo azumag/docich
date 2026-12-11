@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import sys
+from collections.abc import Mapping
 
 from .config import ConfigError, GlobalConfig
 from .llm.contracts import DispatchRequest, DispatchResult, LlmError
@@ -104,21 +105,23 @@ def run_ai(
     timeout_sec: float | None = None,
     last_agent_file: Path | None = None,
     failure_kind_file: Path | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> tuple[int, str]:
     """Run the native CLI contract; ``game_name`` is retained for compatibility."""
 
     del game_name  # The native dispatcher is intentionally game-independent.
+    effective_env = os.environ if env is None else env
     prompt = _read_prompt(Path(prompt_file))
     _validate_timeout(timeout)
     try:
         safe_label = validate_label(label)
-        specs = parse_agents(agents)
+        specs = parse_agents(agents, effective_env)
     except LlmError as exc:
         raise AiError(str(exc)) from exc
     if dry_run:
         models = ",".join(spec.resolved_model for spec in specs)
         return 0, f"label={safe_label} agents={','.join(spec.raw for spec in specs)} models={models} backend=native"
-    if os.environ.get("DOCICH_ALLOW_REAL_AI") != "1":
+    if effective_env.get("DOCICH_ALLOW_REAL_AI") != "1":
         raise AiError(
             "実実行は既定で無効です。--dry-run で確認するか、"
             "DOCICH_ALLOW_REAL_AI=1 で明示許可してください"
@@ -132,6 +135,7 @@ def run_ai(
         timeout_sec=timeout_sec,
         last_agent_file=last_agent_file,
         failure_kind_file=failure_kind_file,
+        env=effective_env,
     )
     if result.returncode != 0:
         return result.returncode, result.failure_kind or result.detail or "dispatch_failed"

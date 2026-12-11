@@ -644,9 +644,12 @@ def test_comment_and_radio_timeout_defaults_are_unchanged():
     spec = AgentSpec("opencode:x", "opencode", "x")
     assert policy.provider_timeout("COMMENT:x", spec, None, {}) == 90
     assert policy.provider_timeout("RADIO:x", spec, None, {}) == 240
-    for label in ("CORNER:x", "IMPROVE:x", "RESEARCH:x"):
-        assert policy.provider_timeout(label, spec, None, {}) == 300
-        assert policy.queue_max_wait(label, {}) == 0
+    # CORNER/IMPROVE share the RADIO defaults (Phase 2); RESEARCH keeps the legacy ones.
+    for label in ("CORNER:x", "IMPROVE:x"):
+        assert policy.provider_timeout(label, spec, None, {}) == 240
+        assert policy.queue_max_wait(label, {}) == 300
+    assert policy.provider_timeout("RESEARCH:x", spec, None, {}) == 300
+    assert policy.queue_max_wait("RESEARCH:x", {}) == 0
 
 
 def test_provider_sets():

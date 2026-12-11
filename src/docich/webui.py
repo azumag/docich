@@ -854,6 +854,8 @@ def _label_chain_hint(label: str) -> str:
         if "JIJI" in label:
             return "RADIO:JIJI_RESEARCH"
         return "RADIO_AGENTS"
+    if label.startswith(("CORNER:", "IMPROVE:")):
+        return "(corner config)"
     if label.startswith("COMMENT_TRANSLATION"):
         return "COMMENT_TRANSLATION_AGENTS"
     if label.startswith("COMMENT_CLASSIFIER"):

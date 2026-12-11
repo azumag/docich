@@ -237,17 +237,25 @@ def test_generate_text_falls_back_closed(monkeypatch, tmp_path):
 
 
 def test_generate_text_accepts_sanitized_model_output(monkeypatch, tmp_path):
+    from docich.llm.contracts import DispatchResult
+
     g = _g(tmp_path)
-
-    class Result:
-        text = ("こちらが生成した日本語の読み上げ文です。事件の確定した事実の範囲内で、"
-                "視聴者に向けてていねいにお伝えします。")
-
-    monkeypatch.setattr("docich.ai_generate.run_prompt", lambda *a, **k: Result())
+    jp = ("こちらが生成した日本語の読み上げ文です。事件の確定した事実の範囲内で、"
+          "視聴者に向けてていねいにお伝えします。")
+    result = {"value": DispatchResult(0, output=jp)}
+    monkeypatch.setattr("docich.ai_generate.run_prompt", lambda *a, **k: result["value"])
     spoken, kind = generate_text(g, "opencode:x", "事実", "固定文")
     assert kind == "ai" and "生成した" in spoken
 
-    Result.text = "English only output without any Japanese characters at all. OK."
+    # A non-zero return code is never adopted even if some output is attached.
+    result["value"] = DispatchResult(1, output=jp)
+    assert generate_text(g, "opencode:x", "事実", "固定文") == ("固定文", "fallback")
+    # Empty output is a failure result and falls back.
+    result["value"] = DispatchResult(0, output="")
+    assert generate_text(g, "opencode:x", "事実", "固定文") == ("固定文", "fallback")
+    # Output without Japanese is rejected by the sanitizer.
+    result["value"] = DispatchResult(
+        0, output="English only output without any Japanese characters at all. OK.")
     assert generate_text(g, "opencode:x", "事実", "固定文") == ("固定文", "fallback")
 
 
