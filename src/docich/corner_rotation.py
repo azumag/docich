@@ -2680,6 +2680,13 @@ class CornerRotationManager:
         # 予想王 (#933): Soren の resolve 済み row を台帳へ記録する。best-effort で、
         # 失敗しても rotation の tick は止めない。
         soren_prediction_tick(self.g)
+        # Speedrun RTA wager: this timer settles it after the corner retreats,
+        # even with rotation disabled. Best-effort; never blocks a tick.
+        try:
+            from .hanjuku_speedrun.rta import predictions as rta_predictions
+            rta_predictions.tick(self.g)
+        except Exception:
+            pass
         if not rotation_enabled(self.g):
             return {"status": "disabled"}
         with self.locked() as acquired:
