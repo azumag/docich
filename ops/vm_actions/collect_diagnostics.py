@@ -8825,6 +8825,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1877-speedrun-card-select-torn-header",
             "hanjuku-chart-v1878-chapter12-blocked-legs",
             "hanjuku-chart-v1879-retake-owner-mismatch",
+            "hanjuku-chart-v1880-elabel-fighter-strength",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
