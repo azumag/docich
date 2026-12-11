@@ -561,3 +561,74 @@ def test_issue_5331_uses_the_confirmed_carried_kit_when_battle_plan_is_empty(mon
               if r['decision'] == 'battle_summon_card_scroll'][-1]
     assert scroll['observed_metric']['cards_left'] == ['イッテツーン']
     assert scroll['observed_metric']['own_attack_menu'] is True
+
+
+def test_unconfirmed_card_opens_do_not_cap_the_remaining_kit(monkeypatch):
+    # docich#6668 (g1635 ch12 24-8): フットバース/ノリウツール selections
+    # stayed unconfirmed and consumed the global two-open budget.  The live
+    # きりふだ row was then walked back up to こうげき while ビッグウェイブ
+    # was still carried.  A settled unconfirmed episode is already removed
+    # from the kit ledger; it must not cap a different remaining card.
+    rows = [TextLine(176, ((176, 'もうこうげき'),)),
+            TextLine(208, ((176, 'きりふだ'),))]
+    sc = Screen(rows, None, 'もうこうげききりふだ', kind='egg_battle_menu',
+                menu_rows=rows, menu_cursor=208,
+                egg_rows=[EggRow('ジン', 50, 'ally', 80),
+                          EggRow('とうめいにんげん', 100, 'enemy', 80)])
+    mem = memory()
+    mem['chapter'] = 12
+    battle = mem['battle']
+    battle.update(side='attack',
+                  planned_cards=['フットバース', 'ノリウツール', 'ビッグウェイブ'],
+                  cards_selected=['フットバース', 'ノリウツール', 'ノリウツール'],
+                  cards_used=[], cards_unclassified=['フットバース', 'ノリウツール'],
+                  summon_card_opens=B.SUMMON_CARD_OPEN_LIMIT,
+                  enemy_summon_observed=True, egg_battle=True,
+                  summon_egg_unavailable=True)
+    monkeypatch.setattr(B, '_battle_menu_to', lambda *a, **k: 'here')
+    monkeypatch.setattr(B, '_menu_move_batch', lambda *a, **k: 'here')
+
+    assert B.egg_battle_step(sc, mem) == [B.pad('a')]
+    assert battle['card_flow']['card'] == 'ビッグウェイブ'
+    opened = [r for r in mem['_records'] if r['decision'] == 'battle_summon_card_open']
+    assert len(opened) == 1
+    assert opened[0]['card'] == 'ビッグウェイブ'
+    assert not any(r['decision'] in ('battle_menu_scroll_up', 'battle_menu_scroll_attack')
+                   for r in mem['_records'])
+
+
+def test_unresolved_open_cap_is_per_card_and_does_not_block_another_card(monkeypatch):
+    # The remaining safety valve is scoped to the card whose opens never
+    # reached a selection.  It may skip that unresolved card, but it must not
+    # strand a different carried card behind the same visible きりふだ row.
+    rows = [TextLine(176, ((176, 'もうこうげき'),)),
+            TextLine(208, ((176, 'きりふだ'),))]
+    sc = Screen(rows, None, 'もうこうげききりふだ', kind='egg_battle_menu',
+                menu_rows=rows, menu_cursor=208,
+                egg_rows=[EggRow('ジン', 50, 'ally', 80),
+                          EggRow('とうめいにんげん', 100, 'enemy', 80)])
+    mem = memory()
+    mem['chapter'] = 12
+    battle = mem['battle']
+    battle.update(side='attack', planned_cards=['エンジェリン', 'ノリウツール'],
+                  summon_card_open_counts={'エンジェリン': B.SUMMON_CARD_OPEN_LIMIT},
+                  enemy_summon_observed=True, egg_battle=True,
+                  summon_egg_unavailable=True)
+    monkeypatch.setattr(B, '_battle_menu_to', lambda *a, **k: 'here')
+    monkeypatch.setattr(B, '_menu_move_batch', lambda *a, **k: 'here')
+
+    assert B.egg_battle_step(sc, mem) == [B.pad('a')]
+    assert battle['card_flow']['card'] == 'ノリウツール'
+    opened = [r for r in mem['_records'] if r['decision'] == 'battle_summon_card_open']
+    assert len(opened) == 1
+    assert opened[0]['card'] == 'ノリウツール'
+
+
+def test_a_selection_clears_the_unresolved_open_count():
+    mem = memory()
+    battle = mem['battle']
+    battle['summon_card_open_counts'] = {'ノリウツール': 1}
+
+    B._clear_summon_card_open_count(battle, 'ノリウツール')
+
+    assert 'summon_card_open_counts' not in battle
