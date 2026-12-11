@@ -2863,8 +2863,12 @@ def map_step(screen: Screen, mem, frame):
     if mem.get('expect_menu'):
         # decide() counts every post-A observation, including text/fade frames.
         # Direct map_step unit tests use the same per-tick counter, so the two
-        # entry points never double-count one orchestrated observation.
-        reads = _count_menu_open_read(mem)
+        # entry points never double-count one orchestrated observation. An
+        # invalid run identity keeps the old immediate-miss path: a menu
+        # transaction adopted from another run must not stall identity cleanup.
+        identity_invalid = '_run_identity' in mem and mem.get('_run_identity') is None
+        reads = (MENU_OPEN_GRACE_READS if identity_invalid
+                 else _count_menu_open_read(mem))
         if reads < MENU_OPEN_GRACE_READS:
             _record(mem, 'menu_open_wait', screen=screen.kind,
                     observed_metric={'reads': reads, 'limit': MENU_OPEN_GRACE_READS,

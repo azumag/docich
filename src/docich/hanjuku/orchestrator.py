@@ -1479,6 +1479,10 @@ BATTLE_COMMAND_MENU_KINDS = frozenset({'battle_menu', 'egg_battle_menu', 'monste
 
 def menu_open_grace_active(mem):
     """True while a post-A castle menu is still inside its bounded open wait."""
+    if '_run_identity' in mem and mem.get('_run_identity') is None:
+        # An adopted/hotloaded menu transaction has no authority outside the
+        # run that measured it. Do not let its grace outvote identity cleanup.
+        return False
     return (bool(mem.get('expect_menu'))
             and int(mem.get('expect_menu_reads') or 0) < map_flow.MENU_OPEN_GRACE_READS)
 
