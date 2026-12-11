@@ -4387,8 +4387,9 @@ def egg_battle_step(screen: Screen, mem):
         if not empty_egg and chart.is_boss_castle(castle):
             general = battle.get('ally') or attack_context.get('general')
             if isinstance(general, str) and general:
+                step = battle.get('step') or attack_context.get('step')
                 scope = '|'.join(str(part or '') for part in (
-                    general, castle, battle.get('step') or attack_context.get('step')))
+                    general, castle, step))
                 logged = mem.get('egg_row_unavailable_logged')
                 if isinstance(logged, str):
                     # Legacy chapters stored only the general. Keep that older
@@ -4402,7 +4403,7 @@ def egg_battle_step(screen: Screen, mem):
                     already = scope in scopes
                 if not already:
                     mem['egg_row_unavailable_logged'] = (scopes + [scope])[-16:]
-                    _record(mem, 'egg_row_unavailable', general=general,
+                    _record(mem, 'egg_row_unavailable', chart_step=step, general=general,
                             observed_metric={'castle': castle,
                                              'egg_row': 'unavailable'},
                             reason='ボス戦で卵の行が灰色だったことを記録する（召喚不能とは断定しない）')

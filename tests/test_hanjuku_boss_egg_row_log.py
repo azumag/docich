@@ -43,6 +43,16 @@ def test_a_boss_entry_with_a_grey_egg_row_is_logged_but_not_benched():
     assert not any(r['decision'] == 'egg_unusable_recorded' for r in mem['_records'])
 
 
+def test_the_grey_egg_row_carries_the_battle_step():
+    mem = memory()
+    mem['battle']['step'] = 'A:x:M-battle'
+    mem['plan'] = {'active': 'A:x:M-active'}
+    B.egg_battle_step(screen(text='こうげき'), mem)
+    rows = [r for r in mem['_records'] if r['decision'] == 'egg_row_unavailable']
+    assert len(rows) == 1
+    assert rows[0]['chart_step'] == 'A:x:M-battle'
+
+
 def test_a_normal_castle_battle_never_logs_it():
     mem = memory(castle='セレーネ')
     B.egg_battle_step(screen(text='こうげき'), mem)
