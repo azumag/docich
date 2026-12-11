@@ -21,6 +21,7 @@ from ..state.regions import plan as _plan_region
 from . import egg_bait
 from .battle import _card_battle_reading, _card_gate_close, _hero_retreat_open, _remember_general_for_summon
 from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CARD_LIST_CURSOR_LIMIT,
+                               CARD_MENU_OPEN_DRAW_WAITS, CARD_MENU_OPEN_RETRIES,
                                CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_spend_attempts, _note_card_spend_attempt,
                                OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels,
                                _begin_card_flow, _card_damage_context, _card_miss_evidence, _card_usable_here,
@@ -692,6 +693,42 @@ def orphan_battle_menu_step(screen, mem, *, owner_active=None):
                 reason='閉じない実戦闘メニューの先頭コマンドを1回だけ確定して戦闘を進める')
         return [pad('a')]
     return []
+
+
+def card_menu_open_transition_step(screen, mem):
+    """Count unreadable battle/menu draw frames toward a card menu open retry.
+
+    ``flows.battle`` can retry the opening B only while the panel is classified
+    as ``battle``. A fast lethal fight instead spends the whole open window in
+    ``unknown`` draw frames, so no retry ever fires and the general dies with
+    the planned card still held (docich#6679, g1635 ch12 26-6). The same
+    spaced budget applies here; after the bounded retries the frame falls back
+    to the ordinary unreadable-screen recovery.
+    """
+    if screen.kind != 'unknown':
+        return None
+    cur = mem.get('battle') or {}
+    flow = cur.get('card_flow')
+    if not isinstance(flow, dict) or flow.get('stage') != 'menu':
+        return None
+    flow['battle_frames_without_receipt'] = int(flow.get('battle_frames_without_receipt') or 0) + 1
+    waited = flow['battle_frames_without_receipt']
+    since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
+    if since_b < CARD_MENU_OPEN_DRAW_WAITS:
+        return []
+    retries = int(flow.get('menu_open_retries') or 0)
+    if retries >= CARD_MENU_OPEN_RETRIES:
+        return None
+    flow['menu_open_last_b_frame'] = waited
+    flow['menu_open_retries'] = retries + 1
+    _record(mem, 'battle_card_menu_open_retry', **_battle_labels(cur),
+            card=flow.get('card'),
+            observed_metric={'retry': retries + 1,
+                             'battle_frames_without_receipt': waited,
+                             'transition_screen': screen.kind},
+            resulting_event='menu_open_retry_not_yet_confirmed',
+            reason='開放Bのあと戦闘とメニューの描画途中が描画待ちを超えて続くため、開き途中の取消しを避けつつ間隔を置いて再送する')
+    return [pad('b')]
 
 
 def command_open_pending_step(screen, mem):
