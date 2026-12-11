@@ -47,4 +47,4 @@ def test_old_hp_only_monster_retreat_is_invalidated_on_hotload(saved,monkeypatch
     if saved=='roundtrip':mem=json.loads(json.dumps(mem))
     if saved=='learned':monkeypatch.setattr(experience,'preferred',lambda *a,**k:'retreat')
     monster_menu_step(s,mem)
-    assert mem['monster_menu_choice']=='skill2'
+    assert mem['monster_menu_choice']=='skill1'

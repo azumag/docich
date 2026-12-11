@@ -5580,23 +5580,21 @@ def monster_menu_step(screen: Screen, mem):
         # Gate rationale:
         #   - special_cycle/damage_first/damage_second/powerless/heal_first are
         #     already-resolved tactics that must not be overridden.
-        #   - `default == 'skill1'`: only intervene when the generic default
-        #     is the first skill; if experience/owner already chose skill2
-        #     (effect-only second skill), keep that conservative choice.
-        #   - `not behind`: when the summoner is behind, keep the existing
-        #     behind-policy (skill2 effect) rather than the opponent-aware
-        #     attack pick, matching policy 1-3 which assume a non-behind
-        #     position for the summoned monster's own attack.
+        #   - Monsters with a measured ALL attack (or a multi-hit row in a
+        #     general battle) use the opponent-aware table even while behind:
+        #     the behind effect-skill fallback must not hide the damage rule.
+        #     Other monsters keep that conservative behind policy.
         #   - `not heal_first` keeps heal-first monsters on their recovery path.
         policy_evidence = None
         if (not special_cycle and not damage_first and not damage_second and not chikyu
                 and not lampkin and not powerless and len(skill_lines) >= 2
-                and default == 'skill1' and not heal_first and not behind):
+                and not heal_first):
             policy_evidence = {}
             policy_default = _monster_attack_policy_default(
                 owner, ally, enemy, skill_lines, first, second, ally_hp, enemy_hp, mem,
-                evidence=policy_evidence)
-            if policy_default is not None:
+                evidence=policy_evidence, enemy_soldiers=enemy_soldiers)
+            if (policy_default is not None
+                    and (not behind or policy_evidence.get('use_policy_while_behind'))):
                 default = policy_default
             if not policy_evidence:
                 policy_evidence = None
