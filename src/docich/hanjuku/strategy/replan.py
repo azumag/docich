@@ -1523,7 +1523,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             owned = [c for c in owned if c == road[-1]]
         # Owner 2026-11-24 (chapter 12): a wave from the home castle is absorbed
         # or camped on the way. While the staging gathers nothing leaves for the
-        # boss; once the hero stands at the chart's boss source only it sends.
+        # boss; once the hero stands at the chart's boss source (12-B1, owner
+        # 2026-12-11: ヘリオポリス) only it sends.
         stage_phase = routes.staging_phase(mem)
         if stage_phase == 'gathering':
             return None

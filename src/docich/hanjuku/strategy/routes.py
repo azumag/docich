@@ -449,8 +449,8 @@ def observed_roster(mem, castle, names):
 # A boss march straight from the home castle is absorbed by the castle on the
 # line (measured: the hero sent home -> ディランダ stopped inside ヘリオポリス)
 # or camps on the way, and every wave from home ended ``boss_sortie_overdue``.
-# The chart's own boss source (12-B1, also the target of the hero's last relay
-# 12-A3) is where the assault starts: the hero walks the chart's relay first
+# The chart's own boss source (12-B1; owner 2026-12-11: ヘリオポリス, no longer
+# ディランダ) is where the assault starts: the hero walks the chart's relay first
 # (a castle never sends its last general, so each hop needs a companion), the
 # other generals follow, and only then do boss waves leave from that castle.
 # Every phase is bounded: a staging that makes no progress for
