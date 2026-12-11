@@ -1488,15 +1488,17 @@ def egg_choice_names(screen):
     A slot reel can show ハズレ. A single frame does not establish that these
     three rows are selectable; the flow uses the actor's egg type or this
     slot-only label to distinguish stopping a reel from choosing a summon.
+    Labels match MONSTER_SKILLS with digits folded (v99) or one of the
+    on-screen spellings in EGG_MONSTER_SCREEN_ALIASES (フリージボーイ,
+    タマゴキャリー); before that, one such row hid the whole picker.
     """
-    from ...hanjuku_reference import MONSTER_SKILLS
-    digit_fold = str.maketrans('０１２３４５６７８９', '0123456789')
-    known = {name.translate(digit_fold) for name in MONSTER_SKILLS} | {'ハズレ'}
+    from ...hanjuku_reference import egg_monster_key
     rows = {line.y: line.spans() for line in screen.menu_rows}
     choices = []
     for y in (176, 192, 208):
         spans = rows.get(y, [])
-        if len(spans) != 1 or spans[0][0] != 176 or spans[0][1].translate(digit_fold) not in known:
+        if (len(spans) != 1 or spans[0][0] != 176
+                or (spans[0][1] != 'ハズレ' and egg_monster_key(spans[0][1]) is None)):
             return []
         choices.append(spans[0][1])
     return choices if screen.battle is None and not screen.egg_rows else []

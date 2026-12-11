@@ -4475,6 +4475,10 @@ def test_elabel_choice_is_an_exit_from_unrelated_month_transaction():
 @pytest.mark.parametrize('cursor', [0, 1, 2])
 def test_elabel_choice_matches_actual_ascii_digit_but_preserves_visible_labels(cursor):
     from docich.hanjuku_screen import egg_choice_names
+    # The top row also wins on strength (v1880): ユニコーン 429 x 12 x
+    # (うしろあしキック 9x2) = 92664 > てつじん8ごう 481 x 12 x (コダイミサイル 4x4)
+    # = 92352 > ドラゴンパピー 322 x 11 x 7 (ALL) = 24794. A near tie: a
+    # formula change can flip it.
     names = ('ユニコーン', 'てつじん8ごう', 'ドラゴンパピー')
     s = parse(egg_choice_frame(names, cursor=cursor))
     assert s.kind == 'egg_choice_menu'
