@@ -2196,6 +2196,17 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
                 used.append('egg')
             if all(name in used for name in (active.get('resources') or [])):
                 active = None
+        elif (active is not None and decision == 'egg_row_unavailable'
+                and _boss_entry_decision_matches(active, record)):
+            # A measured grey/unavailable egg row contradicts the weaker
+            # entry-time ledger: the bot cannot be faulted for not pressing a
+            # row the menu does not offer.  This is not a use receipt, but it
+            # removes the egg from the resources this window can demand.
+            used = active.setdefault('used_resources', [])
+            if 'egg' in (active.get('resources') or []) and 'egg' not in used:
+                used.append('egg')
+            if all(name in used for name in (active.get('resources') or [])):
+                active = None
         elif (active is not None and decision in {'battle_card', 'battle_card_selected', 'battle_card_effect_confirmed'}
                 and _boss_entry_decision_matches(active, record)):
             used = active.setdefault('used_resources', [])

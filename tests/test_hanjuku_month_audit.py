@@ -4599,3 +4599,36 @@ def test_card_miss_without_unclassified_use_stays_high_confidence():
     ])
     assert audit._card_miss_confidence('ミックミー', battle) == (
         'high', ['loss_with_allowed_card_and_survival_need'])
+
+
+def test_boss_entry_measured_unavailable_egg_row_is_not_demanded(runtime_dir):
+    # docich#6703: the entry-time ledger can still carry a positive egg count
+    # while the actual boss battle menu measures the egg row unavailable.
+    # That menu measurement is contrary battle evidence, so the resource-loss
+    # audit must not demand an egg-use receipt the menu could not produce.
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    unavailable = {'decision': 'egg_row_unavailable', 'chart_step': 'A:1:boss',
+                   'at': 1030.0, 'general': 'アテナ',
+                   'observed_metric': {'castle': 'ボス', 'egg_row': 'unavailable'}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), unavailable], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_unavailable_egg_does_not_close_a_confirmed_card_window(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    unavailable = {'decision': 'egg_row_unavailable', 'chart_step': 'A:1:boss',
+                   'at': 1030.0, 'general': 'アテナ',
+                   'observed_metric': {'castle': 'ボス', 'egg_row': 'unavailable'}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), unavailable], now=1031)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['resources'] == ['card']
