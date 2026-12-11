@@ -255,6 +255,13 @@ def test_a_dropped_dakuten_in_the_walk_does_not_hold_a_boss_sortie():
     assert not held
 
 
+def test_a_spaced_general_name_is_one_strictly_visible_menu_option():
+    screen = general_list(['ココット', 'ラ ターシュ', 'ゼウス'], 1)
+    assert policy._present_generals(screen) == ['ココット', 'ラ ターシュ', 'ゼウス']
+    assert policy._general_visible(screen, 'ラ ターシュ')
+    assert policy.menu_to(screen, 'ラ ターシュ') == 'here'
+
+
 def test_a_spaced_general_name_in_the_walk_does_not_hold_a_boss_sortie():
     """docich#6715: ラ ターシュ is one roster row, not two unknown generals."""
     mem = boss_site_memory()
