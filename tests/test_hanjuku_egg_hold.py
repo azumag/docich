@@ -183,6 +183,33 @@ def test_egg_battle_starts_by_preserving_the_egg_when_white_melee_is_enough():
     assert not any(r['decision'] == 'battle_egg_retreat_attempt' for r in mem['_records'])
 
 
+
+def test_enemy_transform_invalidates_a_preserved_egg_and_escalates():
+    # docich#6707: the opening read can preserve the egg while the enemy is
+    # still untransformed.  Once the enemy spends its own egg, that premise
+    # is invalid even when the transformed monster is below the independent
+    # threat ratio; the stale attack latch must not fight on until HP0.
+    mem = egg_memory(60, 60, (6, 1))
+    assert p.egg_battle_step(egg_screen(60), mem) == [p.pad('a')]
+    assert mem['egg_action'] == 'attack' and mem['egg_needed'] is False
+
+    mem['battle']['enemy_transform_observed'] = True
+    assert p.egg_battle_step(egg_screen(60), mem) == [p.pad('down')]
+    assert mem['egg_action'] == 'use_egg'
+    rows = [r for r in mem['_records']
+            if r.get('strategy_variant') == 'egg_battle_use_egg']
+    assert rows[-1]['observed_metric']['egg_need']['rule'] == 'enemy_transformed'
+
+
+def test_enemy_transform_to_a_melee_only_summon_still_preserves_the_egg():
+    mem = egg_memory(60, 60, (6, 1))
+    assert p.egg_battle_step(egg_screen(60), mem) == [p.pad('a')]
+    mem['battle']['enemy_transform_observed'] = True
+    screen = wounded_egg_screen(60, enemy='ゾンビ', enemy_hp=45)
+    screen.text += 'たまごをつかう'
+    assert p.egg_battle_step(screen, mem) == [p.pad('a')]
+    assert mem['egg_action'] == 'attack'
+
 def test_a_later_bad_reading_escalates_to_the_egg_but_never_back():
     mem = egg_memory(60, 60, (6, 1))
     assert p.egg_battle_step(egg_screen(60), mem) == [p.pad('a')]

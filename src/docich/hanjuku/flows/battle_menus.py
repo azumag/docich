@@ -4198,7 +4198,16 @@ def egg_battle_step(screen: Screen, mem):
                         and (enemy_monsters[0].name == 'ダークエルフ'
                              or general_reading[0] * 10
                              <= enemy_monsters[0].hp * BEHIND_EGG_RATIO_TENTHS))
-    if summon_threat:
+    enemy_transformed = bool(isinstance(battle, dict)
+                             and battle.get('enemy_transform_observed'))
+    if enemy_transformed and not melee_only:
+        # The opening conservation was priced against the untransformed
+        # general.  Once the enemy spends its egg, that premise is gone even
+        # when the resulting monster is not independently over the threat
+        # ratio: re-arm our egg instead of keeping the stale attack latch.
+        wants_egg = True
+        egg_evidence = {**egg_evidence, 'rule': 'enemy_transformed'}
+    elif summon_threat:
         wants_egg = True
         egg_evidence = {**egg_evidence, 'rule': 'enemy_monster_threat',
                         'enemy_monster': enemy_monsters[0].name,
