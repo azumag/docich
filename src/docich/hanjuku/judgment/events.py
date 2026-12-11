@@ -272,19 +272,24 @@ def _score_monster_attack(entry, opponent_kind, multiple):
             and _fold_skill(_name) in _MONSTER_INSTANT_DEATH):
         return 10 ** 6
     base = vs_monster if opponent_kind == 'monster' else vs_general
-    score = base * (hits if isinstance(hits, int) and hits > 0 else 1)
-    # Owner 2026-11-09: in a summon battle against another monster the ALL
-    # attack is the pick. An ALL row clears the enemy monster's escort as well
-    # as the monster, so it outranks a bigger single-target number; the damage
-    # columns still order the ALL rows among themselves. General battles keep
-    # the existing rule (ALL only while enemy soldiers remain).
-    if is_all and (opponent_kind == 'monster' or (opponent_kind == 'general' and multiple)):
-        score += 100000
-    return score
+    h = hits if isinstance(hits, int) and hits > 0 else 1
+    dmg = base * h
+    # Owner 2026-12-12: ALL attacks are for breaking a general's soldier line.
+    # Single-target general attacks prefer hit count before total damage;
+    # against monsters/bosses (no soldier line) their total power decides.
+    # Zero-damage rows receive no bonus, so a damaging ALL row still beats a
+    # status/halving/self-destruct partner when no positive single-target row exists.
+    if dmg <= 0:
+        return 0
+    if is_all:
+        return (200000 + dmg) if opponent_kind == 'general' and multiple else dmg
+    if opponent_kind == 'general':
+        return 100000 + h * 1000 + dmg
+    return 100000 + dmg
 
 
 def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, second,
-                                    ally_hp, enemy_hp, mem, evidence=None):
+                                    ally_hp, enemy_hp, mem, evidence=None, *, enemy_soldiers=None):
     """Choose from verified attack data; unread/unknown menus keep old default.
 
     ``evidence`` is an optional mutable dict filled with the scored rows so the
@@ -326,11 +331,17 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
         return None
 
     opponent_kind = 'monster' if _is_monster_opponent(enemy) else 'general'
-    multiple = False
-    battle = mem.get('battle') if isinstance(mem, dict) else None
-    if isinstance(battle, dict):
-        es = battle.get('enemy_soldiers')
-        multiple = type(es) is int and es > 0
+    soldiers = enemy_soldiers if type(enemy_soldiers) is int else None
+    if soldiers is None:
+        battle = mem.get('battle') if isinstance(mem, dict) else None
+        if isinstance(battle, dict) and type(battle.get('enemy_soldiers')) is int:
+            soldiers = battle['enemy_soldiers']
+    multiple = type(soldiers) is int and soldiers > 0
+    has_all_attack = any(len(row) > 4 and row[4] is True
+                         for row in (data['skill1'], data['skill2']))
+    has_multi_hit_attack = any(len(row) > 3 and type(row[3]) is int and row[3] > 1
+                               and not (len(row) > 4 and row[4] is True)
+                               for row in (data['skill1'], data['skill2']))
 
     s1 = _score_monster_attack(data['skill1'], opponent_kind, multiple)
     s2 = _score_monster_attack(data['skill2'], opponent_kind, multiple)
@@ -341,7 +352,12 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
                 'monster': ally.name,
                 'opponent': enemy.name,
                 'opponent_kind': opponent_kind,
-                'enemy_soldiers': multiple,
+                'enemy_soldiers': soldiers,
+                'multiple': multiple,
+                'has_all_attack': has_all_attack,
+                'has_multi_hit_attack': has_multi_hit_attack,
+                'use_policy_while_behind': (has_all_attack or
+                                            (opponent_kind == 'general' and has_multi_hit_attack)),
                 'skill1': expected_first,
                 'skill2': expected_second,
                 'score1': s1,
@@ -351,9 +367,11 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
             })
         return choice
 
-    if 0 < enemy_hp <= 10:
-        return _decide('skill2' if _is_self_damage_skill(first) else 'skill1',
-                       'low_hp_finisher')
+    if 0 < enemy_hp <= 10 and (s1 > 0 or s2 > 0):
+        # A finisher still follows the ALL/single-target and damage/no-damage
+        # ranking; it must never spend the last hit on a zero-effect row just
+        # because that row happens to occupy a menu slot.
+        return _decide('skill1' if s1 >= s2 else 'skill2', 'low_hp_finisher')
     if s1 < 0 and s2 >= 0:
         return _decide('skill2', 'self_damage')
     if s2 < 0 and s1 >= 0:

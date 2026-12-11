@@ -81,7 +81,7 @@ def test_evidence_reports_the_scored_pair_for_the_decision_log():
                   evidence=evidence) == 'skill2'
     assert evidence['monster'] == 'ラビットサタン'
     assert evidence['opponent_kind'] == 'general'
-    assert (evidence['score1'], evidence['score2']) == (11, 24)
+    assert (evidence['score1'], evidence['score2']) == (101011, 104024)
     assert evidence['choice'] == 'skill2'
     assert evidence['rule'] == 'damage_rank'
 
@@ -106,3 +106,72 @@ def test_the_menu_skills_identify_a_monster_the_panel_name_missed():
     assert choice in ('skill1', 'skill2')
     assert evidence.get('monster') == 'エクスカリバる'
     assert evidence.get('skill1') in reference.MONSTER_ATTACK_DATA['エクスカリバー']['skill1'][0]
+
+
+def attack_skills(name):
+    rows = reference.MONSTER_ATTACK_DATA[name]
+    return rows['skill1'][0], rows['skill2'][0]
+
+
+def test_all_attack_wins_only_against_a_general_with_soldiers():
+    cases = (
+        ('レッドドラゴン', 'skill1', 'skill2'),
+        ('バール', 'skill1', 'skill2'),
+        ('アレス', 'skill2', 'skill1'),
+    )
+    for ally, all_choice, normal_choice in cases:
+        skills = attack_skills(ally)
+        assert choose(ally, 'キャンディー', *skills, battle={'enemy_soldiers': 3}) == all_choice
+        assert choose(ally, 'キャンディー', *skills, battle={'enemy_soldiers': 0}) == normal_choice
+        assert choose(ally, 'エッグスライム', *skills, battle={'enemy_soldiers': 0}) == normal_choice
+        assert choose(ally, 'クイーン', *skills, battle={'enemy_soldiers': 0}) == normal_choice
+        assert choose(ally, 'エッグスライム', *skills, enemy_hp=10,
+                      battle={'enemy_soldiers': 0}) == normal_choice
+
+
+def test_zero_damage_or_self_damage_partner_does_not_beat_a_damaging_all_attack():
+    # クレクレ's ムシャムシャくう is also a guaranteed instant-death row against
+    # a lone general, so that explicit exception keeps winning there.  Against
+    # monsters its zero score does not receive the single-target bonus.
+    cases = (
+        ('スモーキーガスト', 'skill1'),
+        ('バブリー', 'skill1'),
+        ('ローラーキラー', 'skill1'),
+        ('ハデデス', 'skill1'),
+        ('クレクレ', 'skill2'),
+    )
+    for ally, all_choice in cases:
+        skills = attack_skills(ally)
+        assert choose(ally, 'エッグスライム', *skills) == all_choice
+        assert choose(ally, 'クイーン', *skills) == all_choice
+        assert choose(ally, 'エッグスライム', *skills, enemy_hp=10) == all_choice
+    for ally, all_choice in cases[:-1]:
+        assert choose(ally, 'キャンディー', *attack_skills(ally),
+                      battle={'enemy_soldiers': 0}) == all_choice
+
+
+def test_lone_general_instant_death_remains_the_exception():
+    assert choose('クレクレ', 'キャンディー', *attack_skills('クレクレ'),
+                  battle={'enemy_soldiers': 0}) == 'skill1'
+
+
+def test_explicit_zero_enemy_soldiers_overrides_a_stale_battle_count():
+    from docich.hanjuku.judgment.events import _monster_attack_policy_default
+    skills = attack_skills('レッドドラゴン')
+    choice = _monster_attack_policy_default(
+        'ally', monster('レッドドラゴン'), monster('キャンディー'), list(skills), *skills,
+        100, 100, {'battle': {'enemy_soldiers': 3}}, enemy_soldiers=0)
+    assert choice == 'skill2'
+
+
+def test_equal_power_general_rows_prefer_the_skill_with_more_hits():
+    cases = (
+        ('フラフラ', 'skill2'),
+        ('ヘビーモス', 'skill2'),
+        ('サンドワーム', 'skill2'),
+    )
+    for ally, expected in cases:
+        skills = attack_skills(ally)
+        for soldiers in (0, 3):
+            assert choose(ally, 'キャンディー', *skills,
+                          battle={'enemy_soldiers': soldiers}) == expected

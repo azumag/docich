@@ -2133,8 +2133,8 @@ def test_monster_menu_keeps_useful_attack_despite_half_hp_or_less():
                                ally=('ローラーキラー', 40), enemy=('クイーン', 100), cursor=0)
     actions, state = decide(frame, {'policy': {'chapter': 1}})
     choice = next(r for r in state['_records'] if r['decision'] == 'monster_menu_choice')
-    assert choice['strategy_variant'] == 'monster_menu_skill2'
-    assert actions[0]['buttons'] == ['down']
+    assert choice['strategy_variant'] == 'monster_menu_skill1'
+    assert actions[0]['buttons'] == ['a']
     # HP pools alone do not establish that the available attack cannot win.
     ok = monster_menu_frame(['ダッシュプレス'], ally=('ローラーキラー', 51),
                             enemy=('クイーン', 100), cursor=0)
@@ -2233,8 +2233,8 @@ def test_enemy_monster_menu_cursor_recheck_still_uses_the_bounded_hold():
 
 
 def test_monster_menu_without_a_knight_steps_rows_then_confirms():
-    frame = monster_menu_frame(['ダッシュプレス', 'メガトンプレス'],
-                               ally=('ローラーキラー', 40), enemy=('クイーン', 100), cursor=None)
+    frame = monster_menu_frame(['たべちゃうぞー', 'とけこむそー'],
+                               ally=('カメレオンマン', 40), enemy=('ダークエルフ', 100), cursor=None)
     state = {'policy': {'chapter': 1}}
     for expected in ('down', 'a', 'a'):
         actions, state = decide(frame, state)

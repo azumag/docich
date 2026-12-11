@@ -8855,6 +8855,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1907-sortie-strength-order",
             "hanjuku-chart-v1908-starter-full-scan",
             "hanjuku-chart-v1909-monster-soldier-damage",
+            "hanjuku-chart-v1911-monster-attack-scoring",
 
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",

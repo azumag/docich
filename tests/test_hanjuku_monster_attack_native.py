@@ -70,12 +70,12 @@ def test_native_menu_button_changes_between_monster_and_general_opponents():
     assert general_mem['monster_menu_choice'] == 'skill1'
 
 
-def test_native_menu_low_hp_finisher_keeps_first_skill():
+def test_native_menu_low_hp_finisher_follows_the_damage_rank():
     screen, mem = policy_case(
         'ワラワラ', 'エッグスライム', ('９９かいパンチ', '９９かいキック'), enemy_hp=10)
 
-    assert monster_menu_step(screen, mem) == [pad('a')]
-    assert mem['monster_menu_choice'] == 'skill1'
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
 
 
 def test_native_menu_general_count_switches_single_vs_all_target():
@@ -104,7 +104,7 @@ def test_native_menu_general_prefers_multi_hit_skill_and_logs_the_scores():
     assert record['decision'] == 'monster_menu_choice'
     evidence = record['observed_metric']['monster_attack_policy']
     assert evidence['opponent_kind'] == 'general'
-    assert (evidence['score1'], evidence['score2']) == (11, 24)
+    assert (evidence['score1'], evidence['score2']) == (101011, 104024)
     assert evidence['choice'] == 'skill2'
     assert evidence['rule'] == 'damage_rank'
 
@@ -117,3 +117,41 @@ def test_monster_menu_choice_records_the_measured_battle_step_not_active_order()
     assert monster_menu_step(screen, mem) == [pad('down')]
     record = next(r for r in mem['_records'] if r['decision'] == 'monster_menu_choice')
     assert record['chart_step'] == 'A:boss-entry'
+
+
+def test_native_menu_all_attack_holder_uses_policy_while_behind_and_at_low_enemy_hp():
+    skills = ('ウイング', 'マグマふんしゃ')
+    screen, mem = policy_case('レッドドラゴン', 'キャンディー', skills,
+                              enemy_hp=100, enemy_soldiers=0)
+    screen.egg_rows[0].hp = 20       # behind: the effect-skill fallback must not bypass policy
+
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
+
+    screen, mem = policy_case('レッドドラゴン', 'キャンディー', skills,
+                              enemy_hp=10, enemy_soldiers=0)
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
+
+
+def test_native_menu_switches_from_all_to_single_target_when_soldiers_are_gone():
+    skills = ('ウイング', 'マグマふんしゃ')
+    screen, mem = policy_case('レッドドラゴン', 'キャンディー', skills,
+                              enemy_hp=100, enemy_soldiers=3)
+    assert monster_menu_step(screen, mem) == [pad('a')]
+    assert mem['monster_menu_choice'] == 'skill1'
+
+    mem['tick'] = int(mem.get('tick') or 0) + 20
+    screen.field_soldiers = (None, 0)
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
+
+
+def test_native_menu_multi_hit_policy_is_not_hidden_by_the_behind_fallback():
+    skills = ('フラフラアタック', 'バタバタアタック')
+    screen, mem = policy_case('フラフラ', 'キャンディー', skills,
+                              enemy_hp=100, enemy_soldiers=0)
+    screen.egg_rows[0].hp = 20       # behind: multi-hit scoring must still decide
+
+    assert monster_menu_step(screen, mem) == [pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
