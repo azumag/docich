@@ -392,6 +392,58 @@ class AssessTests(unittest.TestCase):
         }]}))
         self.assertEqual(old["abnormal"], [])
 
+    def test_released_audit_row_is_suppressed_after_a_later_clean_completion(self):
+        audit_at = NOW - 3600
+        rotation = {"failed_corners": [{
+            "corner": "nethack",
+            "at": audit_at,
+            "resolution": "released-unverified",
+            "reason_code": "failed-corner-slot-released",
+            "error_kind": "execution-error",
+        }]}
+        completed = {
+            "readable": True,
+            "status": "completed",
+            "game": "nethack",
+            "started_at": audit_at + 60,
+            "completed_at": audit_at + 600,
+            "recovery_required": False,
+        }
+        assessment = health.assess(base_document(
+            rotation=rotation,
+            states={"nethack_corner": completed},
+        ))
+        self.assertEqual(assessment["abnormal"], [])
+
+        older_completion = dict(completed, completed_at=audit_at - 1)
+        still_current = health.assess(base_document(
+            rotation=rotation,
+            states={"nethack_corner": older_completion},
+        ))
+        self.assertEqual(len(still_current["abnormal"]), 1)
+
+    def test_released_audit_row_survives_abnormal_or_incomplete_later_states(self):
+        audit_at = NOW - 3600
+        rotation = {"failed_corners": [{
+            "corner": "nethack",
+            "at": audit_at,
+            "resolution": "released-unverified",
+        }]}
+        for state in (
+            {"status": "failed", "game": "nethack", "completed_at": audit_at + 600},
+            {"status": "interrupted", "game": "nethack", "completed_at": audit_at + 600},
+            {"status": "completed", "game": "nethack", "completed_at": audit_at + 600,
+             "recovery_required": True},
+            {"status": "completed", "game": "nethack", "started_at": audit_at + 600},
+        ):
+            with self.subTest(state=state):
+                state.setdefault("readable", True)
+                assessment = health.assess(base_document(
+                    rotation=rotation,
+                    states={"nethack_corner": state},
+                ))
+                self.assertEqual(len(assessment["abnormal"]), 1)
+
     def test_recovery_required_audit_row_is_current_only_while_latched(self):
         row = {
             "corner": "weather",
