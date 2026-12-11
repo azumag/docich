@@ -7,6 +7,7 @@ from docich import hanjuku_policy as policy
 from docich.hanjuku_font import TextLine
 from docich.hanjuku_screen import Screen
 from test_hanjuku_chart_bot import sortie_canvas
+from test_hanjuku_survival import grey_menu_label
 
 
 def memory(uses=0):
@@ -60,11 +61,12 @@ def test_saved_use_intention_cannot_bypass_a_newly_observed_zero():
 
 def test_survival_keeps_cards_first_but_never_attempts_the_empty_egg():
     mem = memory()
-    assert policy._survival_menu(menu(), mem, mem['battle']) == [policy.pad('down')]
+    greyed = grey_menu_label(menu(), 'たまごをつかう')
+    assert policy._survival_menu(greyed, mem, mem['battle']) == [policy.pad('down')]
     assert mem['battle']['survival']['egg_attempted'] is False
     mem['battle']['card_flow'] = None
     mem['battle']['survival']['cards_checked'] = 3
-    assert policy._survival_menu(menu(), mem, mem['battle']) == [policy.pad('b')]
+    assert policy._survival_menu(greyed, mem, mem['battle']) == [policy.pad('b')]
     assert mem['battle']['survival']['exhausted'] is True
     assert mem['battle']['survival']['egg_attempted'] is False
     assert 'egg_recheck' not in mem

@@ -1023,7 +1023,11 @@ def _survival_menu(screen, mem, cur):
         rescue['egg_wait_timed_out'] = True
     if _summon_plain_command_box(screen, mem, cur, labels):
         return None
-    if _white_egg_available(screen):
+    white_egg = _white_egg_available(screen)
+    grey_egg_row = any(word == 'たまごをつかう'
+                       for line in (getattr(screen, 'grey_menu_rows', None) or ())
+                       for _, word in line.spans())
+    if white_egg:
         # joined() removes the wide spacing inside a menu row, while
         # TextLine.spans() keeps that spacing as a word break. The white row
         # is positive evidence even when its glyphs are spaced too widely for
@@ -1034,7 +1038,7 @@ def _survival_menu(screen, mem, cur):
     egg_spent = _egg_attempt_spent(rescue, cur.get('ally_hp'))
     resummon_block = _egg_resummon_block_reason(mem, cur)
     egg_ready = ('たまごをつかう' in labels and not egg_spent
-                 and not _own_egg_empty(mem, cur))
+                 and (white_egg or not _own_egg_empty(mem, cur)))
     if egg_ready and resummon_block:
         egg_ready = False
         _note_egg_resummon_blocked(mem, cur, resummon_block)
@@ -1148,7 +1152,7 @@ def _survival_menu(screen, mem, cur):
         label = 'きりふだ'
     elif egg_ready:
         label = 'たまごをつかう'
-    elif ('たまごをつかう' in labels and critical
+    elif (('たまごをつかう' in labels or grey_egg_row) and critical
           and cur.get('side') == 'defense'
           and cur.get('castle') in chart.castles(mem.get('chapter') or 0)
           and not rescue.get('egg_break_bait') and _own_egg_empty(mem, cur)):
@@ -1166,6 +1170,7 @@ def _survival_menu(screen, mem, cur):
                 reason='卵残0で使えず敗勢のため、卵を出して敵の一撃で殻を割らせ、おくのてを使える状態にする')
     elif (not labels.intersection({'たまごをつかう', 'きりふだ', 'たいきゃく',
                                     'おくのて', 'こうげき', 'もうこうげき'})
+          and not grey_egg_row
           and not (getattr(screen, 'disabled_item_box', False)
                    or getattr(screen, 'hidden_battle_commands', False)
                    or getattr(screen, 'okunote_only_box', False))):

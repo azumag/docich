@@ -68,6 +68,9 @@ def test_bounded_opens_exhaust_and_return_to_melee():
     for _ in range(40):
         if p.battle_step(panel(mem), mem) == [p.pad('b')]:
             opens += 1
+        pending = mem['battle'].get('command_open_pending')
+        if isinstance(pending, dict) and type(pending.get('issued_at')) in (int, float):
+            pending['issued_at'] -= 6.0
         if mem['battle']['okunote_summon_preempt'].get('exhausted'):
             break
     assert opens == p.DEFENDER_SUMMON_OPEN_LIMIT

@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import hanjuku_policy as p
 from docich.hanjuku.judgment import battle as rules
-from test_hanjuku_survival import battle as battle_screen, menu
+from test_hanjuku_survival import battle as battle_screen, grey_menu_label, menu
 
 
 def _cur(**over):
@@ -88,9 +88,11 @@ def test_retreat_menu_detours_to_survival_and_spends_the_card():
     """退却メニューの手前でも残り札があれば救済メニューへ回し、実一覧で選ぶ。"""
     mem = _mem(cards_selected=['フットバース'], hero_retreat={'opens': 1})
     cur = mem['battle']
-    assert p.battle_menu_step(menu(), mem) == [p.pad('down')]
+    greyed = grey_menu_label(menu(), 'たまごをつかう')
+    assert p.battle_menu_step(greyed, mem) == [p.pad('down')]
     assert not cur['hero_retreat'].get('selected')
-    assert p.battle_menu_step(menu(selected=1), mem) == [p.pad('a')]
+    greyed_selected = grey_menu_label(menu(selected=1), 'たまごをつかう')
+    assert p.battle_menu_step(greyed_selected, mem) == [p.pad('a')]
     assert cur['survival']['cards_checked'] == 1
     assert cur['card_flow']['stage'] == 'list' and cur['card_flow']['survival']
     # 一覧に残った未選択札は通常の候補として選ばれる

@@ -9,6 +9,7 @@ from __future__ import annotations
 from ..state import egg_memory
 from ..state.regions import world as _world, sorties as _sorties, plan as _plan_region
 
+import time
 from dataclasses import asdict
 
 from ...hanjuku_egg_reference import GENERAL_EGGS, enemy_egg_triggers, general_max_hp
@@ -3456,18 +3457,17 @@ def _healthy_melee_advantage(cur):
 
 
 # Measured B-to-menu latency in production (g1059-g1075, n=47): median
-# 1.9 s, p90 2.8 s, max 5.0 s, at ~0.65 s per battle observation. Two waits
-# (~1.3 s) re-pressed B while the box was still sliding in and closed it: 34
-# of 81 openings failed and generals died with eggs and cards unused (g1075
-# ドンダム 28->2 HP, 2026-10-28).
+# 1.9 s, p90 2.8 s, max 5.0 s; g1635 confirmed-menu episodes (n=21) had
+# median 2.83 s and max 5.32 s. Two waits re-pressed B while the box was
+# still sliding in and closed it: 34 of 81 openings failed and generals died
+# with eggs and cards unused (g1075 ドンダム 28->2 HP, 2026-10-28). The
+# screen can keep the full battle panel during that slide, so neither a
+# readable panel nor continued melee damage proves the press was dropped.
+# Wait out the measured latency plus a small margin before a retry; the
+# count budget below is only for pending receipts written before issued_at
+# existed.
+COMMAND_OPEN_CONFIRM_SECONDS = 5.5
 COMMAND_OPEN_WAITS = 4
-# docich#6034: on a fully readable battle panel the command menu is
-# verifiably closed, so a first B swallowed by the opening animation only
-# costs the enemy the first summon while the hold waits out the full
-# budget. Reobserve briefly, then let the flow resend B. The unknown/text/
-# pending kinds keep COMMAND_OPEN_WAITS because the menu may be sliding in
-# there and a second B would close it again.
-COMMAND_OPEN_BATTLE_WAITS = 2
 
 
 def _full_hp_melee_advantage(cur):
@@ -3506,27 +3506,28 @@ def _command_open_wait(mem, cur, screen_kind=None):
         cur.pop('command_open_pending', None)
         return None
     # A complete HP panel can survive while the command box slides in.
-    # Repeated B there can close the menu just requested. Current HP is still
-    # read before this short wait, and the old opening budgets are retained.
-    # B was dropped if the melee kept moving while no menu appeared: the
-    # panel HP fell after the open was requested. Release the hold at once so
-    # the same frame can resend B instead of waiting out COMMAND_OPEN_WAITS.
-    issue_hp = pending.get('ally_hp')
-    hp_now = cur.get('ally_hp')
-    if (type(issue_hp) is int and type(hp_now) is int and hp_now < issue_hp):
-        cur.pop('command_open_pending', None)
-        return None
+    # Repeated B there can close the menu just requested. Melee damage during
+    # the slide is expected too, so it is not evidence that the open was
+    # dropped; only the measured maximum draw latency can end the hold.
     pending['waits'] = pending.get('waits', 0) + 1
-    limit = COMMAND_OPEN_BATTLE_WAITS if screen_kind == 'battle' else COMMAND_OPEN_WAITS
-    if (_critical_survival_needed(cur)
-            or (type(hp_now) is int and _ally_burst_danger(cur, hp_now))):
-        limit = 1
-    if pending['waits'] > limit:
+    issued_at = pending.get('issued_at')
+    elapsed = (time.monotonic() - float(issued_at)
+               if type(issued_at) in (int, float) else None)
+    if elapsed is not None and elapsed < COMMAND_OPEN_CONFIRM_SECONDS:
+        expired = False
+    elif elapsed is None and pending['waits'] <= COMMAND_OPEN_WAITS:
+        expired = False
+    else:
+        expired = True
+    if expired:
         cur.pop('command_open_pending', None)
         return None
+    metric = {'owner': pending['owner'], 'waits': pending['waits'],
+              'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}
+    if elapsed is not None:
+        metric['open_elapsed_s'] = round(max(0.0, elapsed), 3)
     _record(mem, 'battle_command_open_wait', **_battle_labels(cur),
-            observed_metric={'owner': pending['owner'], 'waits': pending['waits'],
-                             'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
+            observed_metric=metric,
             reason='戦闘メニューの表示を短く再観測し、未確認の再BやAを送らない')
     return [{'type': 'wait', 'ms': 50}]
 

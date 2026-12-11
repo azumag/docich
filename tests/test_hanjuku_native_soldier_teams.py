@@ -57,10 +57,11 @@ def test_current_hp_danger_still_overrides_prior_native_conservation():
     assert p.battle_menu_step(native(24407), mem) == [p.pad('a')]
 
 
-def test_current_owner_zero_is_not_unlocked_by_native_army_advantage():
+def test_white_owner_egg_row_outranks_a_stale_zero_count():
     mem = memory(); mem['egg_uses'] = {'ココット': 0}
     p.battle_step(native(24397), mem)
-    assert p.battle_menu_step(native(24407), mem) == [p.pad('b')]
+    assert p.battle_menu_step(native(24407), mem) == [p.pad('a')]
+    assert mem['battle']['egg_selected'] == 1
     assert p._own_egg_empty(mem, mem['battle'])
 
 
