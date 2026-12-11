@@ -4726,6 +4726,32 @@ def _live_march_wave(context):
     return False
 
 
+def _boss_held_for_hero_only(rows):
+    """The month's boss holds all name a source that lists only the hero.
+
+    Owner 2026-12-12: the hero never sorties alone against a boss (a defeat
+    is game over and a restart), so a boss month that stays at zero because
+    every source roster held only him is the accepted outcome, not a defect to
+    file. One roster naming any other general keeps the month a candidate.
+    """
+    chart = _progress_chart()
+    hero = getattr(chart, 'HERO', None) or 'どうし'
+    hero_only = False
+    for row in rows:
+        if row.get('decision') != 'boss_companion_required':
+            continue
+        metric = row.get('observed_metric')
+        present = metric.get('present') if isinstance(metric, dict) else None
+        if not isinstance(present, list):
+            continue
+        names = {name for name in present if isinstance(name, str)}
+        if names - {hero}:
+            return False
+        if hero in names:
+            hero_only = True
+    return hero_only
+
+
 def _no_measured_sortie_source(context):
     """No measured castle can legally launch while keeping a defender.
 
@@ -6258,6 +6284,11 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
         confidence = 'low'
     if (boss_month is not None and boss_departures == 0 and confidence == 'high'
             and _no_measured_sortie_source(context)):
+        confidence = 'medium'
+        if 'no_source' not in reasons:
+            reasons.append('no_source')
+    if (boss_month is not None and boss_departures == 0 and confidence == 'high'
+            and _boss_held_for_hero_only(rows)):
         confidence = 'medium'
         if 'no_source' not in reasons:
             reasons.append('no_source')
