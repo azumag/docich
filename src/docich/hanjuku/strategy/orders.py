@@ -1082,10 +1082,15 @@ def _with_hero_hub_permission(mem, order):
     if (not isinstance(order, dict) or order.get('hero_hub_move') is True
             or order.get('general') != NAME or order.get('purpose') != 'move'):
         return order
-    gate = chart.gateway(mem.get('chapter') or 0)
-    if (not gate or order.get('target') != gate.get('hub')
-            or gate['hub'] not in _owned(mem)):
+    hub = chart.hero_hub(mem.get('chapter') or 0)
+    owned = _owned(mem)
+    if not hub or hub not in owned:
         return order
+    target = order.get('target')
+    if target != hub:
+        hop = routes.transfer_hop(mem, order.get('source'), hub, owned)
+        if target != hop:
+            return order
     return {**order, 'hero_hub_move': True}
 
 

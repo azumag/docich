@@ -124,12 +124,13 @@ def test_a_hero_already_at_the_hub_is_not_moved(monkeypatch):
     assert not skipped(mem)
 
 
-def test_a_hero_confirmed_elsewhere_is_not_moved(monkeypatch):
-    """A complete home read that misses him needs no record: he is elsewhere."""
+def test_a_hero_confirmed_elsewhere_moves_from_that_castle(monkeypatch):
+    """A complete roster outside the home castle is a valid transfer source."""
     monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
     mem = memory({'アルマムーン': ['g1', 'g2'], 'ゴンダル': ['どうし', 'g3'],
                   HUB: ['h1', 'h2']})
-    assert not hero_moves(mem)
+    [move] = hero_moves(mem)
+    assert (move['general'], move['source'], move['target']) == ('どうし', 'ゴンダル', HUB)
     assert not skipped(mem)
 
 

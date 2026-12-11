@@ -552,15 +552,19 @@ def test_moves_come_before_attacks_and_staff_an_empty_home_castle():
     candidates = policy.interim_candidates(mem)
     purposes = [c['purpose'] for c in candidates.values()]
     assert purposes[0] == 'retake' and purposes[1] == 'move'
-    assert set(purposes[2:]) == {'attack', 'retake'}
-    move = candidates['move_2']
+    assert candidates['move_2'].get('hero_hub_move') is True
+    assert set(purposes[3:]) == {'attack', 'retake'}
+    move = candidates['move_3']
     # #3266: ゼウス is already booked by the first retake; the shared
     # strongest-first combat ordering books the later attack/retake waves.
     assert (move['general'], move['source'], move['target']) == ('クミン', 'キカンドン', 'アルマムーン')
-    # With nothing to retake, the move is the first candidate (the fallback).
+    # With nothing to retake, the hero-hub move leads and the staffing move
+    # remains ahead of every attack.
     mem['lost'] = []
-    first_label, first = next(iter(policy.interim_candidates(mem).items()))
-    assert first_label == 'move_1' and first['target'] == 'アルマムーン'
+    staffing_candidates = policy.interim_candidates(mem)
+    first_label, first = next(iter(staffing_candidates.items()))
+    assert first_label == 'move_1' and first.get('hero_hub_move') is True
+    assert staffing_candidates['move_2']['target'] == 'アルマムーン'
 
 
 def test_a_move_already_marching_is_not_offered_again():

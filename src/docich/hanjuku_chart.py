@@ -1263,6 +1263,26 @@ def gateway(chapter):
     return GATEWAYS.get(chapter)
 
 
+# Castles the hero moves to once they are ours: recruits join the hero's
+# castle, so these chapter-specific recruiting bases must not be encoded in
+# GATEWAYS (which carries chapter 11's front/back movement restrictions).
+HERO_HUB_CASTLES = {
+    1: 'ジョンリギ',
+    2: 'ドミノーラ',
+    4: 'ビクトリア',
+    5: 'カルーン',
+    8: 'おかざき',
+}
+
+
+def hero_hub(chapter):
+    """The castle the hero uses as this chapter's recruiting hub, else None."""
+    hub = HERO_HUB_CASTLES.get(chapter)
+    if hub is not None:
+        return hub
+    return (GATEWAYS.get(chapter) or {}).get('hub')
+
+
 # Chapter 12 (owner 2026-11-24): a boss march straight from the home castle is
 # absorbed or camped by the terrain between, so the boss assault is staged at
 # the chart's own boss source (12-B1). Owner 2026-12-11 moved that source from
