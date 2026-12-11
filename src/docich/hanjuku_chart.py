@@ -1098,7 +1098,10 @@ CHAPTER_12_ORDERS = (
     {'step': '12-A3', 'general': HERO, 'source': 'ヘリオポリス', 'cards': (),
      'target': 'ディランダ', 'after': ('captured', 'ヘリオポリス'),
      'note': '主人公 ディランダ城を拠点に'},
-    {'step': '12-B1', 'general': '騎馬A', 'source': 'ディランダ',
+    # owner 2026-12-11: 全城獲得後のボス出撃の拠点は ディランダ ではなく
+    # ヘリオポリス にする (原典チャートは ディランダ)。12-A3 は ディランダ への
+    # 唯一の中継 leg (legs(12)) なので残す。
+    {'step': '12-B1', 'general': '騎馬A', 'source': 'ヘリオポリス',
      'cards': ('マグネガキン', 'ハリケーン', 'ファバード'),
      'target': 'ボス', 'after': ('all_captured',),
      'note': 'クーモン→スーモン→ボイルド ボス城攻略'},
@@ -1262,18 +1265,20 @@ def gateway(chapter):
 
 # Chapter 12 (owner 2026-11-24): a boss march straight from the home castle is
 # absorbed or camped by the terrain between, so the boss assault is staged at
-# the chart's own boss source. The chart already names it twice: the hero's
-# last relay order (12-A3 ``主人公 ディランダ城を拠点に``) and the boss order's
-# source (12-B1). The speedrun chart is abolished (``orders`` is empty), so the
-# interim planner never ran either; ``boss_staging`` reads the encoded orders.
+# the chart's own boss source (12-B1), reached by the hero's relay orders that
+# lead to it (12-A1 -> 12-A2). Owner 2026-12-11 moved that source from
+# ディランダ (the original chart's 12-A3 target) to ヘリオポリス, so the staging
+# and the mechanical boss plan, which both read 12-B1, stay on one castle. The
+# speedrun chart is abolished (``orders`` is empty), so the interim planner
+# never ran either; ``boss_staging`` reads the encoded orders.
 STAGING_CHAPTERS = frozenset({12})
 
 
 def boss_staging(chapter):
     """``{'castle', 'path'}`` of a chapter's boss staging castle, else None.
 
-    ``castle`` is the source of the boss order that the hero's relay also
-    targets (12-B1 / 12-A3); ``path`` is the hero's relay walked back from it
+    ``castle`` is the source of the boss order (12-B1), which the hero's relay
+    also targets (12-A2); ``path`` is the hero's relay walked back from it
     through the encoded orders (home -> ... -> castle), so no castle name is
     hard-coded here. A chapter without that pair of orders has no staging.
     """
