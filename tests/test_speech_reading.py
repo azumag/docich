@@ -334,5 +334,180 @@ class TestShowNormalizedCli(unittest.TestCase):
             self.assertIn("きりふだを使う。", out.getvalue())
 
 
+
+class TestReadingRulesKeepExistingInputs(unittest.TestCase):
+    """Fixed inputs of the older tests read the same with the new layers on."""
+
+    INPUTS = (
+        "切り札を使う。", "札を1枚買う。", "札が足りない。", "手札と山札と名札。",
+        "花札、立て札、値札。", "一万円札を出す。", "入札する。落札した。", "札束を数える。",
+        "改札、開札、検札、発札。", "新札、旧札、偽札、お札。", "四千円札と十万札。",
+        "一万円札で切り札を買う。", "二十五枚の札と千円札。", "札を数える。札を崩す。",
+        "札はあと2枚。", "一日中と一日も。人間と時間。", "上手い。上手くいく。",
+        "下手なプレイ。", "為替と相場。", "一日、人気、辛い、空、角。", "切り札と手札。",
+        "地政学的な話です。", "こんにちは。世界。\n次です。", "あ、い、う、え、お。",
+        "半熟ヒーロー ああ、世界よ半熟なれ…!!。英雄の活躍です。", "続く縮む", "テストです",
+        "長い。テキスト。",
+    )
+
+    def test_same_output_with_and_without_rules(self):
+        for source in self.INPUTS:
+            for label in (None, "hanjuku_terminal", "crypto_paper"):
+                with self.subTest(source=source, label=label):
+                    self.assertEqual(
+                        norm(source, context_label=label),
+                        norm(source, context_label=label, reading_rules=False),
+                    )
+
+
+class TestAsciiCasefold(unittest.TestCase):
+    PAIRS = [("NetHack", "ネットハック"), ("AI", "エーアイ")]
+
+    def test_any_case_matches(self):
+        self.assertEqual(
+            norm("nethackとNETHACKとNetHack。", replacements=self.PAIRS),
+            "ネットハックとネットハックとネットハック。",
+        )
+
+    def test_needs_word_boundaries(self):
+        self.assertEqual(norm("mailとaiと。", replacements=self.PAIRS), "mailとエーアイと。")
+
+    def test_exact_case_substring_replacement_is_unchanged(self):
+        # Layer (a) still replaces inside words, as before; (a') never does.
+        self.assertEqual(norm("zzAIzz", replacements=self.PAIRS), "zzエーアイzz")
+        self.assertEqual(norm("Mail", replacements=self.PAIRS), "Mail")
+
+    def test_backslash_in_reading_is_literal(self):
+        self.assertEqual(norm("abc", replacements=[("ABC", "\\1")]), "\\1")
+
+
+class TestSymbolRules(unittest.TestCase):
+    def check(self, cases):
+        for source, expected in cases:
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), expected)
+
+    def test_quotes_and_ellipses_become_pauses(self):
+        self.check((
+            ("彼は「はい」と言った。", "彼は、はい、と言った。"),
+            ("「はい」。", "はい。"),
+            ("そうか……", "そうか"),
+            ("「そうか……」", "そうか"),
+            ("えっと...それは", "えっと、それは"),
+            ("あ、、い", "あ、い"),
+            ("【速報】です。", "速報、です。"),
+            ("『本』\n「次」", "本\n次"),
+        ))
+
+    def test_ellipsis_before_exclamation_is_kept(self):
+        self.check((("なれ…!!。", "なれ…!!。"), ("えっ……？", "えっ……？")))
+
+    def test_math_symbols(self):
+        self.check((
+            ("1＋2＝3", "1たす2イコール3"),
+            ("5−3", "5ひく3"),
+            ("2×3", "2かける3"),
+            ("6÷2", "6わる2"),
+            ("1 = 1", "1イコール1"),
+            ("1+です", "1プラスです"),
+        ))
+
+    def test_non_math_use_is_untouched(self):
+        for source in ("key=value", "C++", "C#", "10-12", "×印"):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), source)
+
+
+class TestNumberRules(unittest.TestCase):
+    def test_every_table_row(self):
+        for _pattern, _builder, source, expected in speech_reading._NUMBER_RULES:
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), expected)
+
+    def test_more_readings(self):
+        for source, expected in (
+            ("1回転", "いっかいてん"),
+            ("600回転", "ろっぴゃっかいてん"),
+            ("１２センチ", "じゅうにセンチ"),
+            ("1センチ", "いっセンチ"),
+            ("10センチ", "じゅっセンチ"),
+            ("6センチ", "ろくセンチ"),
+            ("6.5倍", "ろくてんごばい"),
+            ("100.5倍", "ひゃくてんごばい"),
+            ("約3分の1です", "約さんぶんのいちです"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), expected)
+
+    def test_unlisted_or_ambiguous_numbers_are_untouched(self):
+        for source in (
+            "90度", "2枚", "1枚", "3年2組", "1,000回転", "10000回転", "12.5センチ",
+            "-3センチ", "平均0.5", "平均10", "v1.2.3", "1.5.2倍", "12:30",
+            "2026/12/11", "3/4", "https://x.y/100回転",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), source)
+
+    def test_int_to_kana_boundaries(self):
+        for number, expected in (
+            (0, "ゼロ"), (10, "じゅう"), (100, "ひゃく"), (300, "さんびゃく"),
+            (600, "ろっぴゃく"), (800, "はっぴゃく"), (1000, "せん"), (3000, "さんぜん"),
+            (8000, "はっせん"), (9999, "きゅうせんきゅうひゃくきゅうじゅうきゅう"),
+            (10000, None),
+        ):
+            with self.subTest(number=number):
+                self.assertEqual(speech_reading._int_to_kana(number), expected)
+
+
+class TestSingleLetterRule(unittest.TestCase):
+    def test_lone_letters_are_spelled(self):
+        for source, expected in (
+            ("Dレンジ", "ディーレンジ"),
+            ("dレンジ", "ディーレンジ"),
+            ("Ｄレンジ", "ディーレンジ"),
+            ("Tシャツ", "ティーシャツ"),
+            ("ギアをRに", "ギアをアールに"),
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), expected)
+
+    def test_english_words_and_ids_are_untouched(self):
+        for source in (
+            "this is a pen", "lsd", "3x3", "I'm", "I’m", "e1e0bc8b52", "~/a/b.txt",
+            "user@example.com", "www.example.com/a",
+        ):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), source)
+
+    def test_laughing_w_is_not_spelled_out(self):
+        for source in ("草w", "それなｗ。", "草w！", "それw そうだね", "草W"):
+            with self.subTest(source=source):
+                self.assertEqual(norm(source), source)
+        self.assertEqual(norm("W杯"), "ダブリュー杯")
+
+    def test_private_use_input_is_left_alone(self):
+        source = "\ue000Dレンジ「」"
+        self.assertEqual(speech_reading.apply_reading_rules(source), source)
+
+
+class TestReadingRulesSwitch(unittest.TestCase):
+    SOURCE = "「nethack」を毎分90回転でDレンジ……"
+
+    def test_off_disables_both_new_layers(self):
+        pairs = [("NetHack", "ネットハック")]
+        self.assertEqual(
+            norm(self.SOURCE, replacements=pairs, reading_rules=False), self.SOURCE
+        )
+        self.assertEqual(
+            norm(self.SOURCE, replacements=pairs),
+            "ネットハック、をまいふんきゅうじゅっかいてんでディーレンジ",
+        )
+
+    def test_env_switch_reaches_the_synthesis_text(self):
+        self.assertTrue(speech.SpeechConfig.from_env(env={}).reading_rules)
+        cfg = speech.SpeechConfig.from_env(env={"VOICEVOX_READING_RULES": "0"})
+        self.assertFalse(cfg.reading_rules)
+        self.assertEqual(speech.normalized_speech_text(self.SOURCE, cfg), self.SOURCE)
+
 if __name__ == "__main__":
     unittest.main()

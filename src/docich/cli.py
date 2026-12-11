@@ -87,6 +87,7 @@ USER_ERRORS = (
     CliError,
     trading_cli.TradingCliError,
     paper_ai_canary.PaperAiCanaryError,
+    speech.SpeechError,
     tts.TtsError,
     vrchat_osc.VrOscError,
 )
