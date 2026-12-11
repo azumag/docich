@@ -1846,8 +1846,46 @@ def test_chart_decisions_are_mirrored_into_their_own_bounded_log(tmp_path, decis
     assert not (tmp_path/'hanjuku_chart_decisions.jsonl').read_text().count('order_launched')
 
 
-def test_failed_menu_drops_cursor_estimate_and_stops_sea_a_spam():
+def test_castle_menu_open_wait_covers_the_select_camera_pan():
+    """g1635 ch12: the castle menu opened about 8 s after the SELECT jump.
+
+    The old next-frame miss started recovery while that menu was still
+    opening; the follow-up SELECT/probe inputs moved the cursor to the hero's
+    castle and the open menu was then read as the wrong source. The grace is
+    bounded: after the twelfth unread post-A observation the old
+    localize/nav_reset recovery still runs.
+    """
+    from docich.hanjuku_pixels import Frame
+    from docich.hanjuku_screen import Screen
+    frame = Frame(256, 224, bytes(256 * 224 * 3))
+    mem = {'chapter': 1, 'variant': 'chart', 'active': '1-A1',
+           'orders': {'1-A1': 'pending'}, 'picked': [],
+           'cursor': list(policy.chart.castles(1)['アルマムーン']),
+           'expect_menu': True, '_records': [], 'select_used': True}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(200, 160))
+
+    for reads in range(1, policy.MENU_OPEN_GRACE_READS):
+        mem['tick'] = int(mem.get('tick') or 0) + 1
+        assert policy.map_step(screen, mem, frame) == []
+        assert mem['expect_menu'] is True
+        assert mem['expect_menu_reads'] == reads
+        kinds = [r['decision'] for r in mem['_records']]
+        assert 'localize' not in kinds and 'nav_reset' not in kinds
+        assert kinds[-1] == 'menu_open_wait'
+        assert mem['_records'][-1]['observed_metric']['reads'] == reads
+
+    mem['tick'] = int(mem.get('tick') or 0) + 1
+    actions = policy.map_step(screen, mem, frame)
+    assert actions and all(a['buttons'][0] in ('up', 'down', 'left', 'right') for a in actions)
+    assert mem['menu_miss'] == 1 and mem['uncertain'] is True
+    kinds = [r['decision'] for r in mem['_records']]
+    assert 'localize' in kinds and 'nav_reset' in kinds
+    assert 'expect_menu' not in mem and 'expect_menu_reads' not in mem
+
+
+def test_failed_menu_drops_cursor_estimate_and_stops_sea_a_spam(monkeypatch):
     """g340: A on open water with a stale アルマムーン estimate looped forever."""
+    monkeypatch.setattr(policy, 'MENU_OPEN_GRACE_READS', 1)  # fast-forward the bounded open wait
     from docich.hanjuku_pixels import Frame
     from docich.hanjuku_screen import Screen
     frame = Frame(256, 224, bytes(256 * 224 * 3))
@@ -1890,6 +1928,7 @@ def test_failed_menu_drops_cursor_estimate_and_stops_sea_a_spam():
 
 def test_failed_menu_on_open_sea_steers_inland_until_roofs_reanchor(monkeypatch):
     """g358: after nav_reset on open water every map frame held input (140 s)."""
+    monkeypatch.setattr(policy, 'MENU_OPEN_GRACE_READS', 1)  # fast-forward the bounded open wait
     monkeypatch.setattr(policy, 'Y_JUMP_OFFSET', {})     # exercises roof navigation, not Y jumps
     from docich.hanjuku_pixels import Frame
     from docich.hanjuku_screen import Screen
@@ -1942,6 +1981,7 @@ def test_leaving_the_map_discards_pending_motion():
 
 def test_castle_menu_seen_clears_menu_miss():
     state = {'policy': {'chapter': 1, 'menu_miss': 2, 'expect_menu': True,
+                        'expect_menu_reads': 3, 'expect_menu_count_tick': 7,
                         'orders': {}, 'picked': []}}
     c = Canvas()
     c.text(64, 31, 'しゅつげき')
@@ -1950,6 +1990,8 @@ def test_castle_menu_seen_clears_menu_miss():
     actions, state = decide(c.frame(), state)
     assert 'menu_miss' not in state['policy']
     assert 'expect_menu' not in state['policy']
+    assert 'expect_menu_reads' not in state['policy']
+    assert 'expect_menu_count_tick' not in state['policy']
 
 
 def test_chart_adjust_request_commentary_states_ai_is_generating():

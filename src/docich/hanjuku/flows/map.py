@@ -186,6 +186,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
             _commit_departure(mem, order, request['context'], request['snapshot'])
             attempt['interrupted'] = True
             mem.pop('expect_menu', None)
+            mem.pop('expect_menu_reads', None)
+            mem.pop('expect_menu_count_tick', None)
             return
         flow(mem).pop('departure_request', None)
         # The picker closed without a recorded send, or into a screen that
@@ -240,6 +242,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
                   reason='目標決定前に出撃先選択を離れたため出撃の成否と行先を未確定として記録')
     attempt['interrupted'] = True
     mem.pop('expect_menu', None)
+    mem.pop('expect_menu_reads', None)
+    mem.pop('expect_menu_count_tick', None)
 WORLD_SURVEY_TICKS = 200       # observations between surveys (~5 min at 1.5 s)
 # Owner 2026-11-21: the ch9 boss runs a fixed track; to place generals on it
 # the trace has to be dense. While a boss wave is out, survey the whole-island
@@ -258,6 +262,21 @@ PICKER_LOOP_MIN_STEP = 8       # px a step must move before it counts as a visit
 PICKER_NO_GOAL_LIMIT = 30      # aimless picker observations before confirming where it stands
 SELECT_FOCUS_INTERVAL = 300    # observations between hero re-focuses (~7.5 min)
 MAP_BLIND_ADVANCE = 12         # cursorless/HUD-less map reads before pressing A (#3721)
+# A castle-menu A can stay unobserved while the SELECT camera pan and menu
+# fade are still settling. g1635 ch12 took eight to nine seconds and crossed
+# status-like text frames; treating the next field frame as a miss made the
+# recovery inputs collide with that opening menu. Keep the wait bounded, then
+# retain the old recovery.
+MENU_OPEN_GRACE_READS = 12     # post-A observations before a missing menu counts as a miss
+
+
+def _count_menu_open_read(mem):
+    """Count one castle-menu-open observation per policy tick."""
+    tick = int(mem.get('tick') or 0)
+    if mem.get('expect_menu_count_tick') != tick:
+        mem['expect_menu_count_tick'] = tick
+        mem['expect_menu_reads'] = int(mem.get('expect_menu_reads') or 0) + 1
+    return int(mem.get('expect_menu_reads') or 0)
 
 
 def survey_interval(mem) -> int:
@@ -1347,6 +1366,12 @@ def _watch_cursor_still(mem):
     roofs. The legacy nav_search path remains a bounded fallback if the menu
     jump cannot be completed.
     """
+    # A post-A castle-menu wait is intentionally stationary while the game
+    # finishes the SELECT camera pan. That bounded wait is not a frozen
+    # cursor; counting it would open the Y recovery before the menu can draw.
+    if mem.get('expect_menu'):
+        mem.pop('cursor_still', None)
+        return False
     # With no order the map deliberately waits for armies/events. A missing
     # roof anchor during that wait is not evidence of failed navigation.
     # Clear old counts as well, including those left by a hotloaded policy.
@@ -2105,6 +2130,8 @@ def castle_jump_step(screen, mem, frame):
                 if actions:
                     return actions
             mem['expect_menu'] = True
+            mem.pop('expect_menu_reads', None)
+            mem.pop('expect_menu_count_tick', None)
             mem.pop('castle_jump', None)
             mem.pop('castle_jump_skip', None)
             # SELECT from the named row (or onto the hero's castle) put the
@@ -2833,7 +2860,25 @@ def map_step(screen: Screen, mem, frame):
     _release_stale_active(mem)
     if _drop_stale_y_jump(screen, mem):
         return []
-    if mem.pop('expect_menu', False):
+    if mem.get('expect_menu'):
+        # decide() counts every post-A observation, including text/fade frames.
+        # Direct map_step unit tests use the same per-tick counter, so the two
+        # entry points never double-count one orchestrated observation. An
+        # invalid run identity keeps the old immediate-miss path: a menu
+        # transaction adopted from another run must not stall identity cleanup.
+        identity_invalid = '_run_identity' in mem and mem.get('_run_identity') is None
+        reads = (MENU_OPEN_GRACE_READS if identity_invalid
+                 else _count_menu_open_read(mem))
+        if reads < MENU_OPEN_GRACE_READS:
+            _record(mem, 'menu_open_wait', screen=screen.kind,
+                    observed_metric={'reads': reads, 'limit': MENU_OPEN_GRACE_READS,
+                                     'cursor': mem.get('cursor'),
+                                     'screen_cursor': list(_cursor(screen) or ())},
+                    reason='城メニューはSELECT後のカメラ移動で遅れて開くことがあるため、上限つきで表示を待つ')
+            return []
+        mem.pop('expect_menu', None)
+        mem.pop('expect_menu_reads', None)
+        mem.pop('expect_menu_count_tick', None)
         mem['menu_miss'] = int(mem.get('menu_miss', 0)) + 1
         missed = _order(mem)
         if missed is not None:
@@ -3071,6 +3116,8 @@ def map_step(screen: Screen, mem, frame):
             mem.pop('near_goal', None)
             mem['cursor'], mem['uncertain'] = list(goal), False
             mem['expect_menu'] = True
+            mem.pop('expect_menu_reads', None)
+            mem.pop('expect_menu_count_tick', None)
             # Only the しろ-list SELECT read the castle's name. A cursor placed
             # by estimate must prove the castle on its ステータス (g1546
             # 2026-12-09: イデ！'s generals were sent off as サヌト's).
@@ -3166,6 +3213,8 @@ def map_step(screen: Screen, mem, frame):
         mem.pop('off_castle', None)
         # If no castle menu follows, the cell was wrong: re-localize.
         mem['expect_menu'] = True
+        mem.pop('expect_menu_reads', None)
+        mem.pop('expect_menu_count_tick', None)
         # An arrival by estimate never inherits the しろ-list name check
         # (g1546 2026-12-09: イデ！ taken for サヌト after select_to_hero).
         mem.pop('castle_verified', None)
