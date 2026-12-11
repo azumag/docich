@@ -26,6 +26,34 @@ def _is_hero_general(ally):
     return ally in (NAME, 'しゅじんこう', 'しじんこう')
 
 
+RETREAT_STRONG_MIN_MAX_HP = 60
+RETREAT_STRONG_MIN_COMBAT = 14
+RETREAT_HIGH_HP_MIN_MAX_HP = 80
+RETREAT_HIGH_HP_MIN_COMBAT = 12
+
+
+def retreat_allowed_general(ally):
+    """Whether the owner permits this actor to use the retreat row.
+
+    The hero always may. Other generals must be strong *and* statically
+    egg-bearing; a consumed or broken egg does not turn a strong general
+    expendable mid-battle. Unread, missing or unlisted names fail closed.
+    """
+    if _is_hero_general(ally):
+        return True
+    if not isinstance(ally, str) or not ally:
+        return False
+    stats = reference.general_strength(ally)
+    if (stats is None or len(stats) < 4
+            or type(stats[0]) is not int or type(stats[1]) is not int
+            or stats[3] == '－'):
+        return False
+    return bool((stats[0] >= RETREAT_STRONG_MIN_MAX_HP
+                 and stats[1] >= RETREAT_STRONG_MIN_COMBAT)
+                or (stats[0] >= RETREAT_HIGH_HP_MIN_MAX_HP
+                    and stats[1] >= RETREAT_HIGH_HP_MIN_COMBAT))
+
+
 STRONG_COMBAT = 10
 STRONG_MAX_HP = 75
 WEAK_COMBAT = 6

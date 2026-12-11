@@ -646,16 +646,29 @@ def test_critical_hp_preempts_unconfirmed_card_for_the_hero():
         'cards_unclassified': ['グリンボー']}
 
 
-@pytest.mark.parametrize('general', ['ココット', 'ヴィーナス', 'ゼウス'])
-def test_critical_hp_nonhero_does_not_preempt_a_card_for_retreat(general):
+def test_critical_hp_retreat_forbidden_general_does_not_preempt_a_card():
     mem = memory(4, 50)
-    mem['battle'].update(ally=general, enemy='タピオカ', start_ally_hp=24,
+    mem['battle'].update(ally='ココット', enemy='タピオカ', start_ally_hp=24,
                          side='attack', card_flow={
                              'stage': 'announce', 'card': 'グリンボー',
                              'selection_planned': True})
     p.battle_step(battle(mem), mem)
     assert 'hero_retreat' not in mem['battle']
     assert not any(r['decision'] == 'battle_retreat_preempted_card' for r in mem.get('_records', []))
+
+
+@pytest.mark.parametrize(('general', 'max_hp'), [('ヴィーナス', 82), ('ゼウス', 85)])
+def test_critical_hp_strong_general_preempts_an_unconfirmed_card_for_retreat(general, max_hp):
+    mem = memory(4, 50)
+    mem['battle'].update(ally=general, enemy='タピオカ', start_ally_hp=max_hp,
+                         side='attack', card_flow={
+                             'stage': 'announce', 'card': 'グリンボー',
+                             'selection_planned': True})
+    assert p.battle_step(battle(mem), mem) == [p.pad('b')]
+    assert mem['battle']['hero_retreat']['opens'] == 1
+    assert mem['battle']['cards_unclassified'] == ['グリンボー']
+    assert any(r['decision'] == 'battle_retreat_preempted_card' for r in mem['_records'])
+    assert any(r['decision'] == 'battle_hero_retreat_open' for r in mem['_records'])
 
 
 def test_pending_card_is_preserved_above_critical_general_hp():

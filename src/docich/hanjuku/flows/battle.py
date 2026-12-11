@@ -51,6 +51,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _survival_state, _tactic_enemy_ok, _unreadable_power_mash_ready,
                                reset_battle_controls,
                                HERO_SURVIVAL_REOPEN_LIMIT)
+from ..judgment.retreat import retreat_allowed_general
 from ..os_layer.commands import _human_menu_open, pad
 from ..os_layer.navigation import forget_target_placement
 from ..os_layer.readers import STATUS_NAMES
@@ -1941,10 +1942,9 @@ def _hero_retreat_open(mem, cur):
                                  'egg_attempts': rescue.get('egg_attempts')},
                 reason='防衛戦は退却できないため、危険時に卵の救済メニューを先に開く')
         return _human_menu_open(cur, 'survival', mem)
-    if not _is_hero_general(cur.get('ally')):
-        # Owner 2026-12-10: only the hero retreats in every chapter.  A
-        # non-hero must not open a retreat menu it cannot use; eggs, cards
-        # and おくのて stay with the survival path above/below.
+    if not retreat_allowed_general(cur.get('ally')):
+        # Ordinary or weak generals must not open a retreat menu they cannot
+        # use; eggs, cards and おくのて stay with the survival path.
         return None
     if _critical_safe_card(mem, cur, cur.get('survival') or {}, for_retreat=True):
         return None
@@ -2070,7 +2070,7 @@ def _hero_retreat_open(mem, cur):
                              if isinstance(cur.get('card_flow'), dict) else None,
                              'melee_balance': _melee_balance(cur),
                              'retreat_assessment': dict(cur.get('retreat_assessment') or {})},
-            reason='主人公の敗北によるゲームオーバーを避けるため退却の可否を確認')
+            reason='主人公または強い将軍の敗北を避けるため退却の可否を確認')
     return _human_menu_open(cur, 'retreat', mem)
 
 
