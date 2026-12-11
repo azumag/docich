@@ -3198,10 +3198,20 @@ def _target_confirm_actions(mem, order):
     return [pad('a')]
 
 
+# A retake is an attack on a castle recorded as lost. It needs the same
+# owner-mismatch exit: g1635 2026-12-11 ch12 (16:0x JST) moved エピィ into
+# アファニア while it was ours, ヘラ took it, and エピィ's march recaptured it
+# (enemy HP 0). The plan still listed it as lost, so the retake landed on our
+# own unclipped roof (dx -1, dy -3, Y residual -0.5/-1.0) and reopened the Y
+# view 7-8 times per episode because only 'attack' reached this check.
+OWNER_MISMATCH_PURPOSES = frozenset({'attack', 'retake'})
+
+
 def _own_only_roof_near_marker(screen, mem, frame, order, radius):
-    """An attack target visibly has only our unclipped roof by the marker."""
+    """An attack/retake target visibly has only our unclipped roof by the marker."""
     if (frame is None or not screen.marker or chart.is_boss_castle(order.get('target'))
-            or order.get('purpose') != 'attack' or order.get('target') in _owned(mem)):
+            or order.get('purpose') not in OWNER_MISMATCH_PURPOSES
+            or order.get('target') in _owned(mem)):
         return False
     s = _cursor(screen)
     if not s:
@@ -3269,8 +3279,9 @@ def _target_owner_mismatch_response(screen, mem, order, frame, radius):
     _plan_region(mem).setdefault('order_context', {}).pop(step, None)
     mem['world_map_due'] = True
     _record(mem, 'target_owner_mismatch', chart_step=step, target=target,
-            observed_metric={'marker': list(_cursor(screen) or ()), 'roof': 'own'},
-            reason='攻撃目標の着地点に非クリップの自軍屋根だけが見えるため、Yジャンプを空転させず全体マップで所有を再確認する')
+            observed_metric={'marker': list(_cursor(screen) or ()), 'roof': 'own',
+                             'purpose': order.get('purpose')},
+            reason='攻撃・奪還目標の着地点に非クリップの自軍屋根だけが見えるため、Yジャンプを空転させず全体マップで所有を再確認する')
     return [pad('b')]
 
 

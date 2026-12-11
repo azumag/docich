@@ -97,3 +97,80 @@ def test_arrival_with_only_own_roof_uses_the_same_mismatch_backout(monkeypatch):
     assert mem['world_map_due'] is True
     assert 'target_owner_mismatch' in decisions(mem)
     assert _plan_region(mem)['orders'][STEP] == 'pending'
+
+
+# g1635 2026-12-11 ch12: the interim retake of アファニア (purpose 'retake')
+# landed precisely on our own roof (エピィ had already recaptured it) and
+# reopened the Y view 7-8 times per episode, because only 'attack' took the
+# owner-mismatch exit.
+RETAKE = {**ORDER, 'purpose': 'retake'}
+
+
+def install_retake_doubles(monkeypatch, *, near_goal=True):
+    install_target_doubles(monkeypatch, near_goal=near_goal)
+    monkeypatch.setattr(m, '_order', lambda mem: dict(RETAKE))
+
+
+def test_retake_landing_on_our_own_roof_backs_out_for_world_map(monkeypatch):
+    mem = memory()
+    install_retake_doubles(monkeypatch)
+    mem['y_jumped'] = {STEP: TARGET}
+    mem['y_jumped_res'] = {STEP: (-0.5, -1.0)}
+
+    actions = m.target_step(picker(), mem, FRAME)
+
+    assert actions == [m.pad('b')]
+    assert mem['world_map_due'] is True
+    assert 'target_owner_mismatch' in decisions(mem)
+    assert 'align_failed' not in decisions(mem)
+    mismatch = next(r for r in mem['_records'] if r['decision'] == 'target_owner_mismatch')
+    assert mismatch['observed_metric']['purpose'] == 'retake'
+    assert _plan_region(mem)['orders'][STEP] == 'pending'
+    assert not (mem.get('y_jumped') or {}).get(STEP)
+
+
+def test_retake_with_pending_own_flag_confirms_recapture_and_settles(monkeypatch):
+    mem = memory({TARGET: 'own'})
+    install_retake_doubles(monkeypatch)
+
+    actions = m.target_step(picker(), mem, FRAME)
+
+    assert actions == [m.pad('b'), m.pad('b')]
+    assert TARGET in mem['captured']
+    assert TARGET not in mem['lost']
+    assert mem['world_map_flags'][TARGET] == 'own'
+    assert _plan_region(mem)['orders'][STEP] == 'done'
+    assert 'castle_owned_observed' in decisions(mem)
+    assert 'sortie_settled_owned_target' in decisions(mem)
+    assert 'align_failed' not in decisions(mem)
+
+
+def test_retake_arrival_with_only_own_roof_uses_the_same_backout(monkeypatch):
+    mem = memory()
+    install_retake_doubles(monkeypatch, near_goal=False)
+    monkeypatch.setattr(m, 'nav_step', lambda *_args, **_kwargs: 'arrived')
+    monkeypatch.setattr(m, '_target_roof_under_marker', lambda *_: False)
+
+    actions = m.target_step(picker(101, 100), mem, FRAME)
+
+    assert actions == [m.pad('b')]
+    assert 'target_owner_mismatch' in decisions(mem)
+
+
+def test_a_move_never_takes_the_owner_mismatch_exit(monkeypatch):
+    mem = memory()
+    monkeypatch.setattr(m, 'castle_roofs', lambda _frame: [
+        {'kind': 'own', 'target': (104, 100), 'clipped': False}])
+    move = {**ORDER, 'purpose': 'move'}
+    assert not m._own_only_roof_near_marker(picker(), mem, FRAME, move, 24)
+    assert m._own_only_roof_near_marker(picker(), mem, FRAME, RETAKE, 24)
+
+
+def test_a_retake_beside_an_enemy_roof_is_not_a_mismatch(monkeypatch):
+    mem = memory()
+    roofs = [{'kind': 'own', 'target': (104, 100), 'clipped': False},
+             {'kind': 'enemy', 'target': (96, 100), 'clipped': False}]
+    monkeypatch.setattr(m, 'castle_roofs', lambda _frame: roofs)
+    assert not m._own_only_roof_near_marker(picker(), mem, FRAME, RETAKE, 24)
+    roofs.pop()
+    assert m._own_only_roof_near_marker(picker(), mem, FRAME, RETAKE, 24)
