@@ -2325,8 +2325,8 @@ def site_companion_reserve(mem):
     g1342 2026-11-25 01:12:59: the only eligible companion (ポセイドン) sat at
     アルマムーン while 4-B2 waited out a cancelled-departure gate, and the
     garrison rotation moved him to ネクスドリア. 4-B2 then had no companion
-    anywhere and started a fresh wait. The reserve is the strongest eligible
-    companions of the castle the order would sortie from, one per live site.
+    anywhere and started a fresh wait. The reserve is the first eligible
+    companion in the shared weak-first boss order, one per live site.
     """
     if (mem.get('chapter') or 0) != 4:
         return set()
