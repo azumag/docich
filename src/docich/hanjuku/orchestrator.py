@@ -2436,12 +2436,13 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if kind not in ('egg_battle_menu', 'egg_battle_menu_pending'):
         # The pending kind is the same box mid-draw or accepted as static.
         battle_menus_flow.reset_egg_attack_turn_counters(mem)
-    if kind != 'egg_battle_menu':
+    if kind not in ('egg_battle_menu', 'egg_battle_menu_pending'):
         mem.pop('egg_menu_stage',None)
         mem.pop('egg_status_attack_ups',None)
         mem.pop('egg_battle_row_dead',None)
         mem.pop('enemy_general_menu', None)
         mem.pop('enemy_general_menu_pending', None)
+        mem.pop('enemy_status_menu', None)
     if (kind not in ('monster_menu', 'monster_menu_pending', 'unknown')
             and (kind != 'text' or screen.text)):
         balloon_turn_boundary(mem)
@@ -3267,9 +3268,13 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                      and mem['boss_card_hold'].get(_plan_region(mem).get('active')))
             and not isinstance(mem.get('resume_egg_ritual'), dict)
             and not isinstance(mem.get('orphan_battle_menu'), dict)
-            and not (kind == 'egg_battle_menu'
-                     and (battle_menus_flow._enemy_general_command(screen) is not None
-                          or battle_menus_flow._partial_enemy_general_command(screen) is not None))
+            and not (kind in ('egg_battle_menu', 'egg_battle_menu_pending')
+                     and (battle_menus_flow._confused_enemy_left_command(screen)
+                          or battle_menus_flow._enemy_general_command(screen) is not None
+                          or battle_menus_flow._partial_enemy_general_command(screen) is not None
+                          or isinstance(mem.get('enemy_general_menu'), dict)
+                          or isinstance(mem.get('enemy_general_menu_pending'), dict)
+                          or isinstance(mem.get('enemy_status_menu'), dict)))
             and not army_owned
             and recruit_guard is None):
         # Even this last-resort path must not confirm an unread summer option:
