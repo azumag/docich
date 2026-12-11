@@ -7,6 +7,8 @@ layers want.
 """
 from __future__ import annotations
 
+import time
+
 from .screen import Screen, month_confirmation_positions
 from . import menu_feedback
 from ..decision_log import _record
@@ -510,6 +512,7 @@ def _human_menu_open(cur, owner, mem=None):
     if (not cur.get('egg_battle')
             and all(type(cur.get(k)) is int and cur[k] > 0 for k in ('ally_hp', 'enemy_hp'))):
         cur['command_open_pending'] = {'owner': owner, 'waits': 0,
+                                       'issued_at': time.monotonic(),
                                        'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}
         if mem is not None:
             _record(mem, 'battle_command_open_requested',

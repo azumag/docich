@@ -227,8 +227,9 @@ def test_failed_opening_is_bounded_and_does_not_restore_an_infinite_hold():
     mem['battle']['melee_holds'] = p.MELEE_HOLD_LIMIT
     for _ in range(p.DEFENDER_EGG_OPEN_LIMIT):
         assert p.battle_step(panel(mem), mem) == [p.pad('b')]
-        for _ in range(p.COMMAND_OPEN_BATTLE_WAITS):
+        for _ in range(p.COMMAND_OPEN_WAITS):
             assert p.battle_step(panel(mem), mem) == [{'type': 'wait', 'ms': 50}]
+        mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
 
     for _ in range(3):
         assert p.battle_step(panel(mem), mem)[0] == p.pad('a', 3)

@@ -21,6 +21,7 @@ from ..os_layer.font import UNKNOWN
 from ... import hanjuku_chart as chart, hanjuku_experience as experience
 from ... import hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
+from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record, _tally
 from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
                                OPENING_RESOURCE_MENU_LIMIT,
@@ -2203,6 +2204,9 @@ def _egg_available_unused(mem, cur):
     orchestrator clears it every frame, so scanning it was unreliable.
     """
     if not isinstance(cur, dict):
+        return False
+    ally = cur.get('ally')
+    if ally and observed_uses((mem.get('egg_uses') or {}).get(ally)) == 0:
         return False
     if cur.get('egg_melee_only'):
         return False

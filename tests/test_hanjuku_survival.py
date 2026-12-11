@@ -200,10 +200,9 @@ def test_unreadable_cursor_and_missing_menu_are_bounded():
     mem['battle']['ally'] = 'クミン'
     for _ in range(3):
         assert p.battle_step(battle(mem), mem) == [p.pad('b')]
-        # docich#6034: a fully readable battle panel verifiably has no menu
-        # open, so the swallowed-B hold is COMMAND_OPEN_BATTLE_WAITS long.
-        for _ in range(p.COMMAND_OPEN_BATTLE_WAITS):
+        for _ in range(p.COMMAND_OPEN_WAITS):
             assert p.battle_step(battle(mem), mem) == [{'type': 'wait', 'ms': 50}]
+        mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
     assert p.battle_step(battle(mem), mem)[0] == p.pad('a', 3)
     for _ in range(12):
         assert p.battle_menu_step(menu(selected=None), mem) == []
@@ -214,14 +213,19 @@ def test_missing_retreat_menu_still_exhausts_its_original_three_openings():
     mem = memory(9, 26)
     mem['battle'].update(ally=p.NAME, enemy='キャンディー', start_ally_hp=23,
                         start_enemy_hp=26, side='attack', planned_cards=[])
-    # HP9 is critical: the pinch budget caps the menu-open slide-in wait at one
-    # observation so B is re-sent fast instead of dying during a long blind wait.
+    # HP9 is critical, but even that menu-open B is a toggle: the slide-in
+    # hold is not shortened. Age only the synthetic receipt after the hold.
     for _ in range(3):
         assert p.battle_step(battle(mem), mem) == [p.pad('b')]
-        assert p.battle_step(battle(mem), mem) == [{'type': 'wait', 'ms': 50}]
+        for _ in range(p.COMMAND_OPEN_WAITS):
+            assert p.battle_step(battle(mem), mem) == [{'type': 'wait', 'ms': 50}]
+        mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
     assert mem['battle']['hero_retreat']['opens'] == 3
     for _ in range(40):
         p.battle_step(battle(mem), mem)
+        pending = mem['battle'].get('command_open_pending')
+        if pending and pending.get('waits') >= p.COMMAND_OPEN_WAITS:
+            pending['issued_at'] -= p.COMMAND_OPEN_CONFIRM_SECONDS
     assert mem['battle']['hero_retreat']['opens'] == 3
     assert not mem['battle'].get('command_open_pending')
     assert not mem['battle']['hero_retreat'].get('selected')
@@ -243,8 +247,8 @@ def test_opening_fade_with_high_no_input_streak_never_blindly_confirms():
     for _ in range(p.COMMAND_OPEN_WAITS):
         actions, state = decide(frame, state)
         assert actions == [{'type': 'wait', 'ms': 50}]
-    assert p.command_open_pending_step(parse(frame), state['policy']) is None
-    assert not state['policy']['battle'].get('command_open_pending')
+    assert p.command_open_pending_step(parse(frame), state['policy']) == [{'type': 'wait', 'ms': 50}]
+    assert state['policy']['battle'].get('command_open_pending')
 
 
 @pytest.mark.parametrize('kind', ['map', 'egg_choice_menu', 'monster_menu'])
