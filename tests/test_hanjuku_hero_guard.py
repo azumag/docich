@@ -22,7 +22,12 @@ def boss_memory(chapter=2):
 
 
 @pytest.mark.parametrize('names', [[p.NAME]])
-def test_readable_boss_list_without_companion_waits_then_uses_hero_at_bound(names):
+def test_readable_boss_list_without_companion_never_uses_the_hero(names):
+    """Owner 2026-12-12: no hero-alone boss sortie, even after the bounded wait.
+
+    A defeat is game over and a restart (g1635 ch12 クーモン). The wait still
+    records its timeout; the order keeps waiting for a companion.
+    """
     order, mem = boss_memory(); step = order['step']
     _plan_region(mem)['orders'][step] = 'pending'
     actions = p.deploy_step(selected_list(names), mem)
@@ -34,9 +39,12 @@ def test_readable_boss_list_without_companion_waits_then_uses_hero_at_bound(name
     mem['tick'] += strategy_orders.BOSS_COMPANION_WAIT_TICKS
     _plan_region(mem)['active'] = step
     actions = p.deploy_step(selected_list(names), mem)
-    assert p.pad('b') not in actions
-    assert _plan_region(mem)['sortie_general'][step] == p.NAME
+    assert actions == [p.pad('b'), p.pad('b')]
+    assert not _plan_region(mem).get('sortie_general')
+    assert _plan_region(mem)['orders'][step] in {'pending', 'failed'}
     assert [r['decision'] for r in mem['_records']].count('boss_companion_timeout') == 1
+    assert mem['_records'][-1]['decision'] == 'boss_companion_required'
+    assert mem['_records'][-1]['observed_metric']['wait_expired'] is True
 
 
 def test_non_site_boss_without_companion_reaches_bounded_deploy_wait():
@@ -92,7 +100,7 @@ def test_boss_companion_timeout_does_not_send_a_broken_hero():
     mem['tick'] += strategy_orders.BOSS_COMPANION_WAIT_TICKS
     _plan_region(mem)['active'] = step
     assert p.deploy_step(selected_list([p.NAME]), mem) == [p.pad('b'), p.pad('b')]
-    assert _plan_region(mem)['orders'][step] == 'failed'
+    assert _plan_region(mem)['orders'][step] in {'pending', 'failed'}
     assert not _plan_region(mem).get('sortie_general') and not mem.get('sorties')
 
 
