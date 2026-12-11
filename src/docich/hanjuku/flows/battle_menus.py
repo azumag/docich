@@ -29,7 +29,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _note_card_flow_event,
                                _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
                                _card_gate_alternatives, _card_gate_choice,
-                               _card_gate_refused, _card_use_unclassified, _command_open_wait, _confirmed_carried_kit, _critical_safe_card,
+                               _card_gate_refused, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
                                _release_interrupted_card_flow,
                                DEFENDER_EGG_OPEN_LIMIT, DEFENDER_SUMMON_SCROLL_LIMIT, DEFENSE_MENU_READ_LIMIT,
                                EGG_WALL_DAMAGE, SUMMON_OKUNOTE_LOW_HP_LIMIT, SUMMON_SCROLL_BATCH,
@@ -736,7 +736,8 @@ def command_open_pending_step(screen, mem):
     if not cur.get('command_open_pending'):
         return None
     if screen.kind in ('unknown', 'text'):
-        return _command_open_wait(mem, cur, screen.kind)
+        opening_wait = _command_open_wait(mem, cur, screen.kind)
+        return [pad('b')] if opening_wait == COMMAND_OPEN_RETRY else opening_wait
     if screen.kind not in ('battle', 'battle_menu_pending'):
         cur.pop('command_open_pending', None)
     # HP readings belong to battle_step. A measured clipped command belongs

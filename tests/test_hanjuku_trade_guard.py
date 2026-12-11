@@ -603,13 +603,14 @@ def test_trade_guard_is_released_before_a_real_pending_command_owner(phase):
     # The real higher-priority owner consumes its waits without dispatching
     # trade_guard_step. A prior exchange must already be gone on that field/fade.
     waits = [(blank_dialogue, [{'type': 'wait', 'ms': 50}])] * (policy.COMMAND_OPEN_WAITS - 1)
-    for frame, expected in ((other_frame, [{'type': 'wait', 'ms': 50}]), *waits,
-                            (blank_dialogue, [policy.pad('a')])):
+    sequence = [(other_frame, [{'type': 'wait', 'ms': 50}]), *waits,
+                (blank_dialogue, [policy.pad('b')])]
+    for frame, expected in sequence:
         actions, state = decide(frame, json.loads(json.dumps(state)))
         control_actions, control = decide(frame, json.loads(json.dumps(control)))
         assert actions == control_actions == expected
         assert 'trade_guard' not in state['policy']
-    assert 'command_open_pending' not in state['policy']['battle']
+    assert state['policy']['battle']['command_open_pending']['open_retries'] == 1
 
 
 @pytest.mark.parametrize('phase', [None, 'dialogue', 'concert', 'event'])

@@ -121,7 +121,7 @@ def test_command_open_wait_retries_after_the_measured_draw_latency_then_expires(
                                     'ally_hp': 20, 'enemy_hp': 25}}
     mem = _wait_mem()
     for retry in range(1, p.COMMAND_OPEN_RETRIES + 1):
-        assert p._command_open_wait(mem, cur, 'battle') == [p.pad('b')]
+        assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_RETRY
         pending = cur['command_open_pending']
         assert pending['open_retries'] == retry
         assert pending['waits'] == 0
@@ -152,7 +152,7 @@ def test_command_open_wait_keeps_the_full_budget_while_the_menu_may_be_opening()
     mem = _wait_mem()
     for _ in range(p.COMMAND_OPEN_WAITS):
         assert p._command_open_wait(mem, cur, 'unknown') == [{'type': 'wait', 'ms': 50}]
-    assert p._command_open_wait(mem, cur, 'unknown') == [p.pad('b')]
+    assert p._command_open_wait(mem, cur, 'unknown') == p.COMMAND_OPEN_RETRY
     assert cur['command_open_pending']['open_retries'] == 1
 
 

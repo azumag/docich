@@ -17,7 +17,6 @@ from ... import hanjuku_chart as chart, hanjuku_reference as reference
 from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record
 from ..os_layer.readers import ALL_CARD_NAMES, CARD_NAMES
-from ..os_layer.commands import pad
 from ..os_layer.world import NAME, SORTIE_BUSY_TICKS
 from .retreat import _is_hero_general
 from ..strategy.kit import CARD_IDS, ENEMY_EGG_CARD_ID_SUM, _deploy_cards, _is_boss_order
@@ -3470,6 +3469,7 @@ def _healthy_melee_advantage(cur):
 COMMAND_OPEN_CONFIRM_SECONDS = 5.5
 COMMAND_OPEN_WAITS = 4
 COMMAND_OPEN_RETRIES = 2      # spaced re-sends of one unconfirmed menu-open B
+COMMAND_OPEN_RETRY = 'command_open_retry'
 
 
 def _command_open_retry(mem, cur, pending, screen_kind=None, *, evidence=None):
@@ -3505,7 +3505,7 @@ def _command_open_retry(mem, cur, pending, screen_kind=None, *, evidence=None):
             observed_metric=metric,
             resulting_event='command_open_retry_not_yet_confirmed',
             reason='開放Bの確認が描画待ち上限まで取れないため、開き途中の連打を避けて間隔を置いて再送する')
-    return [pad('b')]
+    return True
 
 
 def _full_hp_melee_advantage(cur):
@@ -3560,8 +3560,8 @@ def _command_open_wait(mem, cur, screen_kind=None):
     if expired:
         retry = _command_open_retry(mem, cur, pending, screen_kind,
                                     evidence='confirm_wait_expired')
-        if retry is not None:
-            return retry
+        if retry:
+            return COMMAND_OPEN_RETRY
         cur.pop('command_open_pending', None)
         return None
     metric = {'owner': pending['owner'], 'waits': pending['waits'],

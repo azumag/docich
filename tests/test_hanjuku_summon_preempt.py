@@ -64,17 +64,20 @@ def test_menu_observed_okunote_only_also_preempts_without_egg_flag():
 
 def test_bounded_opens_exhaust_and_return_to_melee():
     mem = memory(egg_empty=True)
-    opens = 0
+    b_presses = 0
     for _ in range(40):
         if p.battle_step(panel(mem), mem) == [p.pad('b')]:
-            opens += 1
+            b_presses += 1
         pending = mem['battle'].get('command_open_pending')
         if isinstance(pending, dict) and type(pending.get('issued_at')) in (int, float):
             pending['issued_at'] -= 6.0
         if mem['battle']['okunote_summon_preempt'].get('exhausted'):
             break
-    assert opens == p.DEFENDER_SUMMON_OPEN_LIMIT
+    assert b_presses > p.DEFENDER_SUMMON_OPEN_LIMIT
+    assert mem['battle']['okunote_summon_preempt']['opens'] == p.DEFENDER_SUMMON_OPEN_LIMIT
     assert mem['battle']['okunote_summon_preempt']['exhausted']
+    assert sum(r['decision'] == 'battle_command_open_retry' for r in mem['_records']) == (
+        p.DEFENDER_SUMMON_OPEN_LIMIT * p.COMMAND_OPEN_RETRIES)
     assert any(r['decision'] == 'battle_okunote_summon_open_failed' for r in mem['_records'])
     assert p.battle_step(panel(mem), mem) != [p.pad('b')]
 
