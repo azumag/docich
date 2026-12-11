@@ -18,6 +18,7 @@ is stated.
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
@@ -28,7 +29,7 @@ import time
 from pathlib import Path
 
 from .. import hanjuku_family
-from . import paper_corner_profile, tsuitate_corner_profile
+from . import hanjuku_glossary, paper_corner_profile, tsuitate_corner_profile
 
 SCHEMA = 1
 HANJUKU = "hanjuku-hero"
@@ -132,6 +133,7 @@ SPEEDRUN_OPS_LINE = (
 # whose heartbeat is older than this is not presented as current.
 SPEEDRUN_STALE_MS = 30_000
 SPEEDRUN_NO_INFO = "いまは半熟英雄スピードランのコーナー中。計測情報なし"
+HANJUKU_GLOSSARY_SUFFIX = "メモにない細かい仕様は推測しないこと。"
 _SPEEDRUN_VERDICTS = {
     "gold": "区間ベスト更新",
     "blue": "PB時の区間より速い",
@@ -627,15 +629,43 @@ def _valid_hanjuku_active(active) -> bool:
                 and isinstance(active.get("lease_id"), str) and active.get("lease_id"))
 
 
-def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None) -> tuple[str, str]:
+def _safe_hanjuku_glossary(comments_text: str, *, state_names=()) -> str:
+    """Glossary extraction is prompt enrichment only; never break the profile."""
+    try:
+        return hanjuku_glossary.build_memo(comments_text, state_names=state_names)
+    except Exception:
+        return ""
+
+
+def _inject_hanjuku_state_glossary(text: str, glossary_memo: str) -> str:
+    """Insert a glossary before the mandatory non-Soviet safety suffix."""
+    if not glossary_memo:
+        return text
+    suffix = NON_SOVIET_STATE_SUFFIX
+    base = text[:-len(suffix)] if text.endswith(suffix) else text
+    return _join_fact_parts([base, glossary_memo, suffix], 1200)
+
+
+def _hanjuku_glossary_ui_memo(glossary_memo: str) -> str:
+    """Standalone UI memo for glossary-only/fallback cases, safety suffix last."""
+    if not glossary_memo:
+        return ""
+    return _join_fact_parts([glossary_memo, HANJUKU_GLOSSARY_SUFFIX], 700)
+
+
+def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None,
+                             comments_text: str = "") -> tuple[str, str]:
     """Measured original-Hanjuku state for game-state and chitchat UI memo.
 
     The read path is fail-closed: a missing, stale, cross-game, cross-runtime,
-    terminal, or symlinked state returns the long-standing static fallback and
-    an empty UI memo, with no number or name carried over.
+    terminal, or symlinked state returns the long-standing static fallback,
+    with no runtime number or name carried over.  ``comments_text`` may still
+    add static reference facts for explicitly mentioned monsters/cards.
     """
-    fallback = non_soviet_game_state(HANJUKU, HANJUKU_BLURB)
-    empty = (fallback, "")
+    base_glossary = _safe_hanjuku_glossary(comments_text)
+    fallback = _inject_hanjuku_state_glossary(
+        non_soviet_game_state(HANJUKU, HANJUKU_BLURB), base_glossary)
+    empty = (fallback, _hanjuku_glossary_ui_memo(base_glossary))
     if state_dir is None:
         return empty
     try:
@@ -693,18 +723,22 @@ def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None)
         facts, core_fact = _hanjuku_measured_facts(policy, bot)
         if not facts or not core_fact:
             return empty
+        glossary_memo = _safe_hanjuku_glossary(
+            comments_text, state_names=hanjuku_glossary.state_panel_names(policy))
+        if glossary_memo:
+            facts.append(glossary_memo)
 
         prefix = f"現在のメイン画面: {HANJUKU} — {HANJUKU_BLURB}。"
         suffix = ("ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません。"
                   "このメモにない細かい画面表示や未確認の勝敗・理由は推測して補わないでください。")
-        game_state = _facts_with_required_suffix(prefix, facts, suffix, 600)
+        game_state = _facts_with_required_suffix(prefix, facts, suffix, 1200)
         if not game_state:
             return empty
 
         ui_suffix = ("ゲームに関係ない雑談には無理にゲームの話を混ぜず、ゲームの話題・質問・ツッコミのときだけ"
                      "この実測状況を使って答え、メモにないことは推測しないこと。")
         ui_memo = _facts_with_required_suffix(
-            "【現在のメイン画面（半熟英雄の実測状況）】", facts, ui_suffix, 300)
+            "【現在のメイン画面（半熟英雄の実測状況）】", facts, ui_suffix, 700)
         if not ui_memo:
             return empty
         return game_state, ui_memo
@@ -713,7 +747,7 @@ def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None)
 
 
 def build(game: str, *, config: Path | None = None, state_dir: Path | None = None,
-          now: float | None = None) -> dict | None:
+          now: float | None = None, comments_text: str = "") -> dict | None:
     """Return the replacement profile for ``game``; ``None`` when docich has none.
 
     ``state_dir`` is the docich state directory (holding ``game_switch.json``
@@ -747,20 +781,28 @@ def build(game: str, *, config: Path | None = None, state_dir: Path | None = Non
         ops_lines = hanjuku_how_it_works(config)
         # The shared explanation comes first; this line says what the corner is.
         ops_lines.insert(1, SPEEDRUN_OPS_LINE)
+        speedrun_game_state = speedrun_state(state_dir, now=now)
+        speedrun_glossary = _safe_hanjuku_glossary(comments_text)
+        speedrun_ui_memo = ""
+        if speedrun_glossary:
+            speedrun_game_state = _join_fact_parts(
+                [speedrun_game_state, speedrun_glossary, HANJUKU_GLOSSARY_SUFFIX], 1200)
+            speedrun_ui_memo = _hanjuku_glossary_ui_memo(speedrun_glossary)
         return {
             "schema": SCHEMA,
             "game": game,
             "persona_replace": [list(pair) for pair in PERSONA_REPLACE],
-            "game_state": speedrun_state(state_dir, now=now),
+            "game_state": speedrun_game_state,
             # The Soviet UI memo (graph/status windows, Meriken AI) is not this screen.
-            "ui_memo": "",
+            "ui_memo": speedrun_ui_memo,
             "game_rules": SPEEDRUN_RULES_EN,
             "game_rules_ja": SPEEDRUN_RULES_JA,
             "ops_lines": ops_lines,
         }
     if game != HANJUKU:
         return None
-    game_state, ui_memo = hanjuku_profile_context(state_dir, now=now)
+    game_state, ui_memo = hanjuku_profile_context(
+        state_dir, now=now, comments_text=comments_text)
     return {
         "schema": SCHEMA,
         "game": game,
@@ -794,12 +836,33 @@ def default_state_dir() -> Path:
     return resolve_state_dir()
 
 
+MAX_COMMENTS_FILE_BYTES = 64 * 1024
+
+
+def read_comments_file(path: str | None) -> str:
+    """Read a bounded UTF-8 comments file fail-open; invalid input is empty."""
+    if not isinstance(path, str) or not path:
+        return ""
+    try:
+        file_path = Path(path).expanduser()
+        meta = os.lstat(file_path)
+        if not stat.S_ISREG(meta.st_mode):
+            return ""
+        with file_path.open("rb") as stream:
+            data = stream.read(MAX_COMMENTS_FILE_BYTES + 1)
+        return data[:MAX_COMMENTS_FILE_BYTES].decode("utf-8", errors="ignore")
+    except Exception:
+        return ""
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
-    if len(args) != 1:
-        print("usage: docich-comment-profile <game>", file=sys.stderr)
-        return 2
-    profile = build(args[0], state_dir=default_state_dir())
+    parser = argparse.ArgumentParser(prog="docich-comment-profile")
+    parser.add_argument("game")
+    parser.add_argument("--comments-file", default=None,
+                        help="optional UTF-8 comment batch used for Hanjuku glossary extraction")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    profile = build(args.game, state_dir=default_state_dir(),
+                    comments_text=read_comments_file(args.comments_file))
     if profile is not None:  # an unsupported game prints nothing: the shell keeps its own prompt
         sys.stdout.write(json.dumps(profile, ensure_ascii=False, separators=(",", ":")))
     return 0

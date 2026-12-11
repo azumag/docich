@@ -142,7 +142,6 @@ def test_core_modules_still_start_the_workflows_that_import_them():
     "src/docich/hanjuku/strategy/goals.py",
     "src/docich/hanjuku/flows/battle.py",
     "src/docich/hanjuku/judgment/battle.py",
-    "src/docich/hanjuku_reference.py",
     "tests/test_hanjuku_goals.py",
     "tests/test_hanjuku_chart_bot.py",
 ])
@@ -156,6 +155,7 @@ def test_hanjuku_internal_logic_alone_does_not_start_retro_regressions(path):
     "src/docich/hanjuku_family.py",
     "src/docich/hanjuku_scene_process.py",
     "src/docich/hanjuku/state_budget.py",
+    "src/docich/hanjuku_reference.py",
     "src/docich/retroarch_boundary.py",
     "tests/test_hanjuku_saved_stop.py",
     "tests/test_hanjuku_scene_process.py",

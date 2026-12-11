@@ -204,7 +204,7 @@ def test_hanjuku_profile_uses_fresh_measured_runtime_facts(tmp_path):
     assert state.endswith("このメモにない細かい画面表示や未確認の勝敗・理由は推測して補わないでください。")
     assert ui_memo.startswith("【現在のメイン画面（半熟英雄の実測状況）】")
     assert "ゲームに関係ない雑談には無理にゲームの話を混ぜず" in ui_memo
-    assert len(state) <= 600 and len(ui_memo) <= 300
+    assert len(state) <= 1200 and len(ui_memo) <= 700
     for ch in "$`\\<>\x7f":
         assert ch not in state and ch not in ui_memo
 
@@ -417,3 +417,70 @@ def test_default_rules_slots_are_the_template_blocks_the_slots_replaced():
         assert "16 countries" not in text and "16種類の国" not in text
     assert prompt.asset("comment_response_game.md").count("${_comment_game_rules}") == 1
     assert prompt.asset("comment_template.md").count("${_comment_game_rules_ja}") == 1
+
+
+def test_hanjuku_profile_adds_the_ugokazaru_confirmed_memo_from_comment_text():
+    profile = game_profile.build(
+        "hanjuku-hero", comments_text="viewer: ウゴカザルって何？")
+    for field, limit in (("game_state", 1200), ("ui_memo", 700)):
+        text = profile[field]
+        assert len(text) <= limit <= 1500
+        assert "【言及された半熟英雄の確定データ】" in text
+        for needle in ("ウゴカザル", "HP120", "威力0", "無力枠", "白兵で対処"):
+            assert needle in text, (field, needle)
+    assert profile["game_state"].endswith("推測して補わないでください。")
+    assert profile["ui_memo"].endswith("メモにない細かい仕様は推測しないこと。")
+
+
+def test_hanjuku_profile_uses_live_monster_panel_names_as_extraction_input(tmp_path):
+    _identity, at = _write_hanjuku_runtime(tmp_path)
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at,
+                                 comments_text="viewer: これ何？")
+    assert "バルーンフィンチ" in profile["game_state"]
+    assert "ふくらむ" in profile["ui_memo"]
+    assert len(profile["game_state"]) <= 1200 and len(profile["ui_memo"]) <= 700
+
+
+def test_hanjuku_profile_does_not_add_a_memo_for_unrelated_chitchat_or_other_games():
+    profile = game_profile.build("hanjuku-hero", comments_text="viewer: 今日は楽しいね")
+    assert "【言及された半熟英雄の確定データ】" not in profile["game_state"]
+    assert profile["ui_memo"] == ""
+    assert game_profile.build("sorengame", comments_text="viewer: ウゴカザルって何？") is None
+
+
+def test_speedrun_profile_accepts_comment_text_for_the_same_glossary():
+    profile = game_profile.build(game_profile.SPEEDRUN,
+                                 comments_text="viewer: ウゴカザルって何？")
+    assert "ウゴカザル" in profile["game_state"]
+    assert "HP120" in profile["ui_memo"]
+    assert len(profile["game_state"]) <= 1200 and len(profile["ui_memo"]) <= 700
+
+
+def test_read_comments_file_is_bounded_and_fail_open(tmp_path):
+    path = tmp_path / "comments.txt"
+    path.write_text("viewer: ウゴカザルって何？\n" + "x" * 70000, encoding="utf-8")
+    text = game_profile.read_comments_file(str(path))
+    assert len(text.encode("utf-8")) <= game_profile.MAX_COMMENTS_FILE_BYTES
+    assert "ウゴカザル" in text
+    assert game_profile.read_comments_file(str(tmp_path / "missing.txt")) == ""
+    assert game_profile.read_comments_file(str(tmp_path)) == ""
+
+
+def test_launcher_accepts_an_optional_comments_file_and_bad_paths_fail_open(tmp_path):
+    comments = tmp_path / "comments.txt"
+    comments.write_text("viewer: ウゴカザルって何？\n", encoding="utf-8")
+    state_dir = tmp_path / "empty-state"
+    state_dir.mkdir()
+    env = {"DOCICH_STATE_DIR": str(state_dir)}
+    result = _run("hanjuku-hero", "--comments-file", str(comments), cwd=tmp_path, env_extra=env)
+    assert result.returncode == 0, result.stderr
+    profile = json.loads(result.stdout)
+    assert "ウゴカザル" in profile["game_state"]
+    assert "HP120" in profile["ui_memo"]
+
+    missing = _run("hanjuku-hero", "--comments-file", str(tmp_path / "missing"),
+                   cwd=tmp_path, env_extra=env)
+    assert missing.returncode == 0, missing.stderr
+    missing_profile = json.loads(missing.stdout)
+    assert "ウゴカザル" not in missing_profile["game_state"]
+    assert missing_profile["ui_memo"] == ""

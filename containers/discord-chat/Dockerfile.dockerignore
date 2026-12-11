@@ -16,6 +16,10 @@
 !src/docich/reply_research_web.py
 !src/docich/reply_research_diagnostic.py
 !src/docich/hanjuku_family.py
+!src/docich/hanjuku_reference.py
+!src/docich/hanjuku_egg_reference.py
+!src/docich/comment/__init__.py
+!src/docich/comment/hanjuku_glossary.py
 !src/docich/comment_classifier/__init__.py
 !src/docich/comment_classifier/heuristic.py
 !src/docich/comment_classifier/active_game.py
