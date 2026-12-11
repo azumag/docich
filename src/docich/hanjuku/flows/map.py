@@ -49,6 +49,7 @@ from ..strategy.orders import (BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIM
                                _sortie_general, _sortie_resume_arm, _sortie_resume_due,
                                _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed,
                                _sortie_resume_target_unverified, _source,
+                               hero_attack_sortie_allowed,
                                SORTIE_PICKER_RESUME_LIMIT,
                                next_order, order_dispatch_starved, parked_boss_steps,
                                active_sortie_floor_dispatch,
@@ -3415,6 +3416,14 @@ def target_step(screen: Screen, mem, frame):
         return _hold_guarded_sortie(mem, order, 'boss_companion_required',
             '未送信の主人公のボス目標を取り消し、十分な戦力の代役を待つ',
             {'general': NAME, 'screen': screen.kind, 'hero_forbidden': True})
+    if (order.get('purpose') != 'move' and _sortie_general(order, mem) == NAME
+            and not hero_attack_sortie_allowed(order, mem)
+            and (_plan_region(mem).get('orders') or {}).get(order['step']) not in {'launched', 'launched_unconfirmed'}):
+        _flow(mem).pop('sortie_attempt', None)
+        return _hold_guarded_sortie(mem, order, 'hero_sortie_forbidden',
+            'この章では主人公の攻撃出撃が禁止されているため未送信の目標確定を取り消す',
+            {'general': NAME, 'screen': screen.kind, 'hero_forbidden': True,
+             'chapter': mem.get('chapter')})
     if _broken_hero_order(order, mem):
         return _cancel_broken_hero_sortie(mem, order)
     if _is_boss_order(order, mem):
