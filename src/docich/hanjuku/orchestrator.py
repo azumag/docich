@@ -1488,6 +1488,12 @@ def status_panel_close_step(screen, mem, phase, actions):
         mem.pop('status_panel_holds', None)
         return None
     text = ''.join((screen.text or '').split())
+    if 'きりふだセ' in text and any(f'あと{n}こ' in text for n in '0123'):
+        # A torn card-select header can fall back to kind=text. B is the
+        # picker's cancel key, so never treat that foreground as a disposable
+        # status panel (measured 2026-12-11: セレクト -> セ��ト).
+        mem.pop('status_panel_holds', None)
+        return None
     if not any(label in text for label in STATUS_PANEL_LABELS):
         mem.pop('status_panel_holds', None)
         return None

@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import re
 
-from .screen import (SUMMER_BONUS_CHOICES, Screen, castle_roofs, field_card_list_rows,
-                     month_confirmation_positions)
+from .screen import (SUMMER_BONUS_CHOICES, Screen, card_select_header, castle_roofs,
+                     field_card_list_rows, month_confirmation_positions)
 # The policy's map readers. Flows import them from here (not from .screen) so a
 # rebinding through the hanjuku_policy facade reaches every policy caller while
 # screen.parse keeps its own binding, as in the single-module policy.
@@ -1172,7 +1172,7 @@ def _measured_card_select(screen, frame=None):
     remaining = dict(header).get(224)
     if remaining not in ('0', '1', '2', '3'):
         return None
-    if header != text_cells(136, 'きりふだセレクト') + text_cells(208, f'あと{remaining}こ'):
+    if not card_select_header(screen.lines):
         return None
     # The description line is a static label, not data: an OCR dropout of one
     # glyph ('バトルよ' + 'のきりふだです' with う missing) rejected the whole
