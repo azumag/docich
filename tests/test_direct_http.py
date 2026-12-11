@@ -1,0 +1,656 @@
+"""Contracts of the stdlib-only direct HTTP module and the llm package around it.
+
+Synthetic keys and loopback servers only; no real provider or public network.
+"""
+from __future__ import annotations
+
+import ast
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from unittest import mock
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+sys.path.insert(0, str(SRC))
+
+from docich import reply_research_api as research_api  # noqa: E402
+from docich.cc_translation_adapter import check_amd_startup, main as adapter_main, parse_upstream  # noqa: E402
+from docich.comment.screen_reply import generate_screen_reply  # noqa: E402
+from docich.llm import direct_http, images, policy  # noqa: E402
+from docich.llm.contracts import AgentSpec, DispatchRequest, DispatchResult, LlmError  # noqa: E402
+from docich.llm.dispatch import Dispatcher, _queue_path  # noqa: E402
+from docich.llm.providers import call_agent  # noqa: E402
+
+LLM_DIR = SRC / "docich" / "llm"
+MESSAGES = [{"role": "user", "content": "synthetic"}]
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+VERCEL_URL = "https://ai-gateway.vercel.sh/v1"
+
+
+def profile(provider="openrouter", **changes):
+    values = {
+        "openrouter": dict(base_url=OPENROUTER_URL, model="openai/gpt-4.1-nano",
+                           upstream="openai", billing_mode="credits_only"),
+        "vercel": dict(base_url=VERCEL_URL, model="openai/gpt-4.1-nano",
+                       upstream="openai", billing_mode="credits_only"),
+        "amd": dict(base_url="https://amd.example.test/v1", model="DeepSeek-V4-Flash"),
+        "sarashina": dict(base_url="https://relay.example.test", model="sarashina3-nano"),
+        "compatible": dict(base_url="https://example.invalid/v1", model="synthetic"),
+    }[provider]
+    return direct_http.DirectChatSettings(**{"api_key": "SYNTHETIC_KEY", "provider": provider,
+                                             **values, **changes})
+
+
+def run_python(code: str, *args: str, src: Path = SRC) -> subprocess.CompletedProcess:
+    """A clean interpreter: sys.modules assertions cannot depend on test order."""
+    preamble = f"import sys; sys.path.insert(0, {str(src)!r})\n"
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", preamble + code, *args],
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    return result
+
+
+# --- module boundaries -------------------------------------------------------
+
+def _imports(path: Path):
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield 0, alias.name
+        elif isinstance(node, ast.ImportFrom):
+            yield node.level, node.module or ""
+            for alias in node.names:
+                yield node.level, (node.module + "." if node.module else "") + alias.name
+
+
+@pytest.mark.parametrize("path", sorted(LLM_DIR.glob("*.py")), ids=lambda p: p.name)
+def test_llm_package_never_imports_discord_or_research_modules(path):
+    for _, name in _imports(path):
+        assert not {"discord_chat", "reply_research_api"} & set(name.split(".")), (path.name, name)
+
+
+def test_direct_http_uses_only_the_standard_library():
+    for level, name in _imports(LLM_DIR / "direct_http.py"):
+        assert level == 0, name
+        root = name.split(".")[0]
+        assert root == "__future__" or root in sys.stdlib_module_names, name
+
+
+def test_llm_package_init_is_lazy():
+    run_python("""
+import docich.llm.direct_http
+loaded = {name for name in sys.modules if name.startswith("docich.llm.")}
+assert loaded == {"docich.llm.direct_http"}, loaded
+import docich.llm
+assert {"AgentSpec", "DispatchRequest", "DispatchResult", "Dispatcher", "ProviderResult"} <= set(dir(docich.llm))
+from docich.llm import AgentSpec, Dispatcher
+assert Dispatcher.__module__ == "docich.llm.dispatch" and AgentSpec.__module__ == "docich.llm.contracts"
+try:
+    docich.llm.missing
+except AttributeError:
+    pass
+else:
+    raise AssertionError("unknown attribute resolved")
+""")
+
+
+def test_direct_chat_provider_never_loads_discord_or_research_modules():
+    run_python("""
+from docich.llm import direct_http
+from docich.llm.contracts import DispatchRequest
+from docich.llm.policy import parse_agents
+from docich.llm.providers import call_agent
+direct_http._run_isolated = lambda *a: b'{"reply":"ok"}'
+spec = parse_agents("openrouter-api:openai/gpt-4.1-nano")[0]
+env = {"OPENROUTER_API_KEY": "SYNTHETIC_KEY", "DOCICH_CHAT_OPENROUTER_BILLING_MODE": "credits_only"}
+result = call_agent(spec, DispatchRequest("COMMENT:x", "synthetic", (spec,)), timeout=5, env=env)
+assert (result.returncode, result.output) == (0, "ok"), result
+assert not {"docich.discord_chat", "docich.reply_research_api"} & set(sys.modules)
+""")
+
+
+def _copy_modules(target: Path, names) -> None:
+    for name in names:
+        destination = target / "docich" / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(SRC / "docich" / name, destination)
+
+
+def test_sandbox_public_modules_are_import_complete(tmp_path):
+    _copy_modules(tmp_path, research_api.PUBLIC_MODULES)
+    run_python("""
+import docich.reply_research_api, docich.discord_chat
+docich.discord_chat.ChatBackend
+assert docich.discord_chat.__file__.startswith(sys.argv[1])
+""", str(tmp_path.resolve()), src=tmp_path.resolve())
+
+
+def _runtime_copy_sources():
+    text = (ROOT / "containers/discord-chat/Dockerfile").read_text()
+    runtime = text.split("AS test")[0].replace("\\\n", " ")
+    sources = []
+    for line in runtime.splitlines():
+        if line.startswith("COPY "):
+            sources += [part for part in line.split()[1:-1] if part.startswith("src/docich/")]
+    return sources
+
+
+def test_container_runtime_copy_set_is_import_complete_and_allowlisted(tmp_path):
+    sources = _runtime_copy_sources()
+    assert {"src/docich/llm/__init__.py", "src/docich/llm/direct_http.py"} <= set(sources)
+    allowed = (ROOT / "containers/discord-chat/Dockerfile.dockerignore").read_text().splitlines()
+    for source in sources:
+        path = ROOT / source
+        if path.is_dir():
+            shutil.copytree(path, tmp_path / source, ignore=shutil.ignore_patterns("__pycache__"))
+        else:
+            assert "!" + source in allowed, source
+            (tmp_path / source).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, tmp_path / source)
+    run_python("""
+import docich.discord_chat, docich.reply_research_api, docich.reply_routing, docich.reply_research
+assert docich.discord_chat.__file__.startswith(sys.argv[1])
+assert not {"docich.llm.contracts", "docich.llm.dispatch"} & set(sys.modules)
+""", str(tmp_path.resolve()), src=tmp_path.resolve() / "src")
+
+
+# --- local provider is gone ----------------------------------------------------
+
+@pytest.mark.parametrize("raw", ["local", "LOCAL", "Local:fixture", "local:fixture", "local:gemma4:12b",
+                                 "opencode:first,local", "openrouter-api:openai/gpt-4.1-nano,local:x"])
+def test_parse_agents_rejects_local(raw):
+    with pytest.raises(LlmError):
+        policy.parse_agents(raw, {"LOCAL_LLM_MODEL": "gemma4:12b"})
+
+
+@pytest.mark.parametrize("spec", [AgentSpec("local", "local"), AgentSpec("local:fixture", "local", "fixture"),
+                                  AgentSpec("local:fixture", "opencode", "fixture")])
+def test_dispatch_rejects_typed_local_request(tmp_path, spec):
+    provider = mock.Mock()
+    env = {"DOCICH_LLM_STATE_DIR": str(tmp_path), "AI_GENERATION_QUEUE_ENABLED": "0"}
+    with pytest.raises(LlmError):
+        Dispatcher(env=env, provider_caller=provider).dispatch(
+            DispatchRequest("COMMENT:x", "synthetic", (spec,)))
+    provider.assert_not_called()
+
+
+@pytest.mark.parametrize("model", [None, "fixture"])
+def test_call_agent_rejects_local_without_any_transport(model):
+    spec = AgentSpec("local:fixture" if model else "local", "local", model)
+    with mock.patch("docich.llm.providers._process") as cli, \
+            mock.patch.object(direct_http, "complete_chat_once") as direct, \
+            mock.patch("socket.create_connection") as connect:
+        result = call_agent(spec, DispatchRequest("COMMENT:x", "synthetic", (spec,)), timeout=5,
+                            env={"LOCAL_LLM_BASE_URL": "http://127.0.0.1:9"})
+    assert (result.returncode, result.failure_kind) == (2, "invalid_provider")
+    cli.assert_not_called(); direct.assert_not_called(); connect.assert_not_called()
+
+
+@pytest.mark.parametrize("raw", ["local:gemma4:12b", "local:x", "LOCAL:x", "local"])
+def test_adapter_rejects_local_upstream(raw):
+    with pytest.raises(ValueError):
+        parse_upstream(raw)
+
+
+def test_screen_reply_falls_back_to_text_with_no_image_provider():
+    assert images.IMAGE_PROVIDERS == frozenset()
+    agent = AgentSpec("openrouter-api:openai/gpt-4.1-nano", "openrouter-api", "openai/gpt-4.1-nano")
+    request = DispatchRequest("COMMENT", "original prompt", (agent,))
+    dispatcher = mock.Mock()
+    dispatcher.dispatch.return_value = DispatchResult(0, output="text reply")
+    capture = mock.Mock()
+    rows = [{"index": 1, "screen_need": "required", "screen_status": "jev",
+             "screen_confidence": .9, "category": "general_question"}]
+    reply = generate_screen_reply(
+        request, rows, dispatcher=dispatcher, provider_factory=capture,
+        env={"COMMENT_SCREEN_CONTEXT_ENABLED": "1", "DOCICH_LLM_IMAGE_AGENTS": agent.raw})
+    assert reply.screen_status == "no_image_model" and reply.result.output == "text reply"
+    sent = dispatcher.dispatch.call_args.args[0]
+    assert not sent.images and sent.agents == (agent,) and "確認できていません" in sent.prompt
+    capture.assert_not_called()
+
+
+# --- profile policy matrix -----------------------------------------------------
+
+@pytest.mark.parametrize("upstream,expected", [
+    ("openai", {"provider": {"only": ["openai"], "order": ["openai"],
+                             "allow_fallbacks": False, "require_parameters": True}}),
+    ("", {"provider": {"allow_fallbacks": False, "require_parameters": True}}),
+])
+def test_openrouter_options(upstream, expected):
+    assert direct_http.direct_chat_options(profile(upstream=upstream)) == expected
+
+
+@pytest.mark.parametrize("upstream,expected", [
+    ("openai", {"providerOptions": {"gateway": {"only": ["openai"]}}}),
+    ("", {}),
+])
+def test_vercel_options(upstream, expected):
+    assert direct_http.direct_chat_options(profile("vercel", upstream=upstream)) == expected
+
+
+def test_every_registered_model_passes_the_shape_gate_and_table_is_read_only():
+    assert set(direct_http.DIRECT_CHAT_MODELS) == set(direct_http.DIRECT_CHAT_PROFILES)
+    for name, models in direct_http.DIRECT_CHAT_MODELS.items():
+        assert type(models) is frozenset and models
+        assert all(direct_http._model_shape_ok(name, model) for model in models)
+    with pytest.raises(TypeError):
+        direct_http.DIRECT_CHAT_MODELS["openrouter"] = frozenset()
+    assert {"inclusionai/ling-3.0-flash-fin", "zai/glm-5.3-flash", "xiaomi/mimo-v2.5",
+            "xiaomi/mimo-v2.5-pro", "alibaba/qwen3.8-flash"} <= direct_http.DIRECT_CHAT_MODELS["vercel"]
+    assert direct_http.DIRECT_CHAT_MODELS["amd"] == {"DeepSeek-V4-Flash"}
+
+
+@pytest.mark.parametrize("name,model,ok", [
+    *[(name, model, False) for name in direct_http.DIRECT_CHAT_PROFILES
+      for model in ("auto", "openrouter/auto", "openrouter/free")],
+    ("openrouter", "vendor/model", True), ("openrouter", "vendor/model:free", True),
+    ("openrouter", "vendor/model:online", False), ("openrouter", "vendor/model:nitro", False),
+    ("openrouter", "vendor/model:floor", False), ("openrouter", "vendor/model:free:online", False),
+    ("openrouter", "openrouter/auto:free", False), ("openrouter", ":free", False),
+    ("vercel", "vendor/model", True), ("vercel", "vendor/model:free", False),
+    ("cloudflare", "@cf/vendor/model", True), ("cloudflare", "cf/vendor/model", False),
+])
+def test_model_shape(name, model, ok):
+    assert direct_http._model_shape_ok(name, model) is ok
+
+
+def test_shape_gate_still_applies_to_an_allowlisted_variant(monkeypatch):
+    monkeypatch.setattr(direct_http, "DIRECT_CHAT_MODELS",
+                        {"openrouter": frozenset({"vendor/model:online", "vendor/model:free"})})
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.direct_chat_options(profile(model="vendor/model:online"))
+    assert direct_http.direct_chat_options(profile(model="vendor/model:free"))
+
+
+@pytest.mark.parametrize("name,changes", [
+    ("openrouter", dict(model="openai/gpt-4.1-nano:online")), ("openrouter", dict(model="openrouter/auto")),
+    ("openrouter", dict(billing_mode="")), ("openrouter", dict(upstream="a,b")),
+    ("openrouter", dict(base_url=VERCEL_URL)), ("vercel", dict(billing_mode="byok")),
+    ("vercel", dict(model="vmc/abc")), ("amd", dict(upstream="openai")),
+    ("amd", dict(billing_mode="credits_only")), ("amd", dict(model="deepseek-v4-flash")),
+    ("amd", dict(api_key="")), ("amd", dict(api_key="has space")), ("amd", dict(api_key="x" * 4097)),
+    ("amd", dict(base_url="http://127.0.0.1:8080/v1")), ("amd", dict(base_url="http://amd.example.test/v1")),
+    ("compatible", dict(upstream="openai")), ("compatible", dict(billing_mode="credits_only")),
+])
+def test_invalid_profiles_fail(name, changes):
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.direct_chat_options(profile(name, **changes))
+
+
+def test_amd_options_add_nothing():
+    assert direct_http.direct_chat_options(profile("amd")) == {}
+    assert direct_http.direct_chat_options(profile("amd", api_key="x" * 4096)) == {}
+
+
+@pytest.mark.parametrize("bad", [
+    "", "http://amd.example.test/v1", "http://localhost:8080/v1", "https://u@amd.example.test",
+    "https://u:p@amd.example.test", "https://amd.example.test/v1?x=1", "https://amd.example.test?",
+    "https://amd.example.test#", "https://amd.example.test/v1#f", "https://amd.example.test/a b",
+    "https://amd .example.test", "https://amd.example.test/v1/../x",
+    "https://amd.example.test/v1/chat/completions",
+])
+def test_amd_pin_rejects(bad):
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.amd_pin({"DOCICH_CHAT_AMD_UPSTREAM": bad})
+
+
+def test_amd_pin_and_settings_from_env():
+    env = {"DOCICH_CHAT_AMD_UPSTREAM": " https://amd.example.test:8443/v1/ ", "AMD_API_KEY": "SYNTHETIC_KEY"}
+    assert direct_http.amd_pin(env) == "https://amd.example.test:8443/v1"
+    settings = direct_http.direct_settings_from_env("amd", "DeepSeek-V4-Flash", env)
+    assert (settings.base_url, settings.provider, settings.api_key, settings.upstream, settings.billing_mode) == (
+        "https://amd.example.test:8443/v1", "amd", "SYNTHETIC_KEY", "", "")
+    assert "SYNTHETIC_KEY" not in repr(settings)
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.direct_settings_from_env("amd", "DeepSeek-V4-Flash", {**env, "AMD_API_KEY": ""})
+
+
+@pytest.mark.parametrize("name,key", [("openrouter", "OPENROUTER_API_KEY"), ("vercel", "AI_GATEWAY_API_KEY")])
+def test_gateway_settings_from_env_upstream_is_optional(name, key):
+    env = {key: "SYNTHETIC_KEY", f"DOCICH_CHAT_{name.upper()}_BILLING_MODE": "credits_only"}
+    assert direct_http.direct_settings_from_env(name, "openai/gpt-4.1-nano", env).upstream == ""
+    pinned = {**env, f"DOCICH_CHAT_{name.upper()}_UPSTREAM": "openai"}
+    assert direct_http.direct_settings_from_env(name, "openai/gpt-4.1-nano", pinned).upstream == "openai"
+
+
+def test_settings_from_env_rejects_unknown_profile():
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.direct_settings_from_env("compatible", "synthetic", {})
+
+
+def test_from_profile_copies_six_attributes_and_requires_strings():
+    class Wide:
+        base_url, model, api_key, provider, upstream, billing_mode = "u", "m", "k", "compatible", "", ""
+        token = "PRIVATE_BOT"
+    copied = direct_http.DirectChatSettings.from_profile(Wide())
+    assert type(copied) is direct_http.DirectChatSettings and not hasattr(copied, "token")
+    for name in ("base_url", "model", "api_key", "provider", "upstream", "billing_mode"):
+        broken = Wide()
+        setattr(broken, name, None)
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.DirectChatSettings.from_profile(broken)
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.DirectChatSettings.from_profile(object())
+
+
+# sarashina and amd add no request options, so an options-based guard missed them.
+@pytest.mark.parametrize("name", ["openrouter", "vercel", "amd", "sarashina"])
+@pytest.mark.parametrize("kwargs", [dict(proxy_url="http://127.0.0.1:3456"), dict(strict_proposal=True),
+                                    dict(session_id="a" * 32)])
+def test_named_profiles_refuse_research_proposal_features(name, kwargs):
+    changes = {"upstream": ""} if name == "vercel" else {}
+    with mock.patch.object(direct_http, "build_opener") as opener:
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http.post_chat_completion(profile(name, **changes), MESSAGES, **kwargs)
+    opener.assert_not_called()
+
+
+def test_amd_startup_check_runs_before_listening():
+    good = {"DOCICH_CHAT_AMD_UPSTREAM": "https://amd.example.test/v1", "AMD_API_KEY": "SYNTHETIC_KEY"}
+    check_amd_startup(good)
+    for change in ({"AMD_API_KEY": ""}, {"DOCICH_CHAT_AMD_UPSTREAM": "http://127.0.0.1:1"}):
+        env = {**good, **change, "DOCICH_CC_ADAPTER_UPSTREAM": "amd-api:DeepSeek-V4-Flash"}
+        with mock.patch("docich.cc_translation_adapter.make_server") as server:
+            with pytest.raises((ValueError, direct_http.DirectChatError)):
+                adapter_main(env)
+        server.assert_not_called()
+
+
+# --- isolated worker -------------------------------------------------------------
+
+def _gone(pid: int) -> bool:
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(.02)
+    return False
+
+
+def _spawn_recorder(monkeypatch):
+    original = direct_http.subprocess.Popen
+    spawned = []
+    def spawn(argv, **kwargs):
+        process = original(argv, **kwargs)
+        spawned.append((process, kwargs))
+        return process
+    monkeypatch.setattr(direct_http.subprocess, "Popen", spawn)
+    return spawned
+
+
+@pytest.mark.parametrize("leader_exits", [False, True])
+def test_run_isolated_timeout_kills_the_process_group_and_reaps(monkeypatch, tmp_path, leader_exits):
+    """The grandchild inherits stdout; it must die even if the leader already exited."""
+    marker = tmp_path / "grandchild"
+    code = ("import subprocess, sys, time\n"
+            "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'])\n"
+            f"open({str(marker)!r}, 'w').write(str(child.pid))\n"
+            + ("" if leader_exits else "time.sleep(30)\n"))
+    spawned = _spawn_recorder(monkeypatch)
+    started = time.monotonic()
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http._run_isolated([sys.executable, "-I", "-c", code], b"", {}, 2.0)
+    assert time.monotonic() - started < 10
+    process, kwargs = spawned[0]
+    assert process.returncode is not None
+    assert kwargs["start_new_session"] and kwargs["close_fds"] and kwargs["cwd"] == "/"
+    assert kwargs["stderr"] == subprocess.DEVNULL
+    assert _gone(int(marker.read_text()))
+
+
+def test_run_isolated_passes_stdin_and_only_the_given_environment(monkeypatch):
+    monkeypatch.setenv("PRIVATE_PARENT_SECRET", "do-not-inherit")
+    code = ("import os, sys; sys.stdout.write(sys.stdin.read() + '|' + os.getcwd() + '|' "
+            "+ str('PRIVATE_PARENT_SECRET' in os.environ))")
+    assert direct_http._run_isolated([sys.executable, "-I", "-c", code], b"payload", {}, 10) == b"payload|/|False"
+
+
+@pytest.mark.parametrize("size,ok", [(direct_http.MAX_WORKER_OUTPUT_BYTES, True),
+                                     (direct_http.MAX_WORKER_OUTPUT_BYTES + 1, False)])
+def test_run_isolated_output_boundary(size, ok):
+    argv = [sys.executable, "-I", "-c", f"import sys; sys.stdout.buffer.write(b'x' * {size})"]
+    if ok:
+        assert len(direct_http._run_isolated(argv, b"", {}, 10)) == size
+    else:
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http._run_isolated(argv, b"", {}, 10)
+
+
+def test_run_isolated_nonzero_exit_and_spent_budget_fail(monkeypatch):
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http._run_isolated([sys.executable, "-I", "-c", "print('x'); raise SystemExit(3)"], b"", {}, 10)
+    monkeypatch.setattr(direct_http.subprocess, "Popen", lambda *a, **k: pytest.fail("spawned"))
+    for budget in (0, -1, float("nan")):
+        with pytest.raises(direct_http.DirectChatError):
+            direct_http._run_isolated([sys.executable], b"", {}, budget)
+
+
+@pytest.mark.parametrize("remaining", [0, -1, 45.001, float("nan"), float("inf"), True, None, "3"])
+def test_complete_chat_once_rejects_bad_budget(monkeypatch, remaining):
+    monkeypatch.setattr(direct_http, "_run_isolated", lambda *a: pytest.fail("spawned"))
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.complete_chat_once(profile(), MESSAGES, remaining)
+
+
+@pytest.mark.parametrize("messages", [
+    [], None, "x", [{}], [{"role": "tool", "content": "x"}], [{"role": "user", "content": []}],
+    [{"role": "user", "content": "x", "name": "y"}],
+    [{"role": "user", "content": "x" * direct_http.MAX_WORKER_INPUT_BYTES}],
+])
+def test_complete_chat_once_rejects_bad_or_oversized_messages(monkeypatch, messages):
+    monkeypatch.setattr(direct_http, "_run_isolated", lambda *a: pytest.fail("spawned"))
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.complete_chat_once(profile(), messages, 3)
+
+
+def test_complete_chat_once_validates_profile_before_spawn(monkeypatch):
+    monkeypatch.setattr(direct_http, "_run_isolated", lambda *a: pytest.fail("spawned"))
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.complete_chat_once(profile(api_key=""), MESSAGES, 3)
+
+
+def test_complete_chat_once_command_environment_and_payload(monkeypatch):
+    seen = []
+    def runner(argv, payload, env, timeout):
+        seen.append((argv, json.loads(payload), env, timeout))
+        return b'{"reply":"ok"}'
+    monkeypatch.setattr(direct_http, "_run_isolated", runner)
+    assert direct_http.complete_chat_once(profile(), MESSAGES, 45, max_tokens=64) == "ok"
+    argv, payload, env, timeout = seen[0]
+    assert argv == [sys.executable, "-I", "-B", str(Path(direct_http.__file__).resolve()), "complete"]
+    assert env == {"DOCICH_DIRECT_API_KEY": "SYNTHETIC_KEY"}
+    assert "SYNTHETIC_KEY" not in json.dumps(payload) and payload["max_tokens"] == 64
+    assert 0 < timeout <= 45
+
+
+@pytest.mark.parametrize("raw,error", [
+    (b'{"error":"rate_limit"}', direct_http.DirectChatRateLimit),
+    (b'{"error":"other"}', direct_http.DirectChatError), (b'{"reply":1}', direct_http.DirectChatError),
+    (b'{"reply":"a","extra":1}', direct_http.DirectChatError),
+    (b'{"reply":"a","reply":"b"}', direct_http.DirectChatError),
+    (b'', direct_http.DirectChatError), (b'{"reply":"trunc', direct_http.DirectChatError),
+    (b'[]', direct_http.DirectChatError),
+])
+def test_complete_chat_once_strict_worker_response(monkeypatch, raw, error):
+    monkeypatch.setattr(direct_http, "_run_isolated", lambda *a: raw)
+    with pytest.raises(direct_http.DirectChatError) as caught:
+        direct_http.complete_chat_once(profile(), MESSAGES, 3)
+    assert type(caught.value) is error
+
+
+# --- loopback end to end ---------------------------------------------------------
+
+@pytest.fixture
+def serve():
+    servers = []
+    def start(status=200, headers=(), body=b""):
+        calls = []
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *_):
+                pass
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", 0))
+                calls.append((self.path, self.headers.get("Authorization"), self.rfile.read(length)))
+                self.send_response(status)
+                for name, value in headers:
+                    self.send_header(name, value)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            do_GET = do_POST
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        servers.append((server, thread))
+        return f"http://127.0.0.1:{server.server_port}", calls
+    yield start
+    for server, thread in servers:
+        server.shutdown()
+        server.server_close()
+        thread.join(5)
+
+
+REPLY = json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": "loopback reply"}}],
+                    "usage": {"completion_tokens": 3}}).encode()
+
+
+@pytest.mark.parametrize("name", ["compatible", "sarashina"])
+def test_loopback_worker_posts_once_and_ignores_ambient_proxy(monkeypatch, serve, name):
+    base, calls = serve(body=REPLY)
+    proxy, proxied = serve(body=REPLY)
+    for variable in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.setenv(variable, proxy)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    monkeypatch.delenv("no_proxy", raising=False)
+    assert direct_http.complete_chat_once(profile(name, base_url=base), MESSAGES, 20) == "loopback reply"
+    assert len(calls) == 1 and not proxied
+    assert calls[0][:2] == ("/chat/completions", "Bearer SYNTHETIC_KEY")
+
+
+def test_loopback_worker_refuses_redirect(serve):
+    target, followed = serve(body=REPLY)
+    base, calls = serve(status=302, headers=(("Location", target + "/chat/completions"),))
+    with pytest.raises(direct_http.DirectChatError):
+        direct_http.complete_chat_once(profile("sarashina", base_url=base), MESSAGES, 20)
+    assert len(calls) == 1 and not followed
+
+
+def test_loopback_worker_reports_rate_limit_without_retry(serve):
+    base, calls = serve(status=429, body=b"PRIVATE_PROVIDER_BODY")
+    with pytest.raises(direct_http.DirectChatRateLimit, match="^LLM rate limited$"):
+        direct_http.complete_chat_once(profile("sarashina", base_url=base), MESSAGES, 20)
+    assert len(calls) == 1
+
+
+def test_script_runs_directly_without_the_package(serve):
+    base, calls = serve(body=REPLY)
+    payload = {"base": base, "model": "synthetic", "messages": MESSAGES, "timeout": 20,
+               "provider": "compatible", "upstream": "", "billing_mode": "", "raw_reply": False,
+               "max_tokens": 500}
+    result = subprocess.run(
+        [sys.executable, "-I", "-B", str(LLM_DIR / "direct_http.py"), "complete"],
+        input=json.dumps(payload).encode(), env={direct_http.API_KEY_ENV: "SYNTHETIC_KEY"},
+        capture_output=True, timeout=60)
+    assert result.returncode == 0 and result.stderr == b""
+    assert json.loads(result.stdout) == {"reply": "loopback reply"}
+    assert len(calls) == 1
+
+
+# --- worker input validation -------------------------------------------------------
+
+def _payload(**changes):
+    value = {"base": "https://example.invalid/v1", "model": "synthetic", "messages": MESSAGES,
+             "timeout": 3, "provider": "compatible", "upstream": "", "billing_mode": "",
+             "raw_reply": False, "max_tokens": 500}
+    value.update(changes)
+    return json.dumps(value).encode()
+
+
+def _worker(raw, argv=("complete",), environ=None):
+    output = io.BytesIO()
+    environ = {direct_http.API_KEY_ENV: "SYNTHETIC_KEY"} if environ is None else environ
+    return direct_http._worker_main(list(argv), io.BytesIO(raw), output, environ), output.getvalue()
+
+
+@pytest.mark.parametrize("raw,argv,environ", [
+    (_payload(), (), None), (_payload(), ("answer",), None), (_payload(), ("complete", "x"), None),
+    (_payload(), ("complete",), {}),
+    (b"not json", ("complete",), None), (b"[]", ("complete",), None),
+    (b'{"base":"a","base":"b"}', ("complete",), None),
+    (_payload(extra=1), ("complete",), None), (_payload(raw_reply=1), ("complete",), None),
+    (_payload(timeout=46), ("complete",), None), (_payload(timeout=True), ("complete",), None),
+    (_payload(messages=[]), ("complete",), None), (_payload(model=1), ("complete",), None),
+    (b" " * (direct_http.MAX_WORKER_INPUT_BYTES + 1), ("complete",), None),
+])
+def test_worker_rejects_invalid_input_without_post(monkeypatch, raw, argv, environ):
+    monkeypatch.setattr(direct_http, "build_opener", lambda *a: pytest.fail("post"))
+    assert _worker(raw, argv, environ) == (2, b"")
+
+
+@pytest.mark.parametrize("change", [dict(max_tokens=501), dict(provider="unknown"), dict(upstream="x")])
+def test_worker_failure_emits_nothing(monkeypatch, change):
+    monkeypatch.setattr(direct_http, "build_opener", lambda *a: pytest.fail("post"))
+    assert _worker(_payload(**change)) == (1, b"")
+
+
+# --- label lanes -------------------------------------------------------------------
+
+LANES = (("COMMENT", "comment", "AI_COMMENT_LANE_LOCK"), ("RADIO", "radio", "AI_RADIO_LANE_LOCK"),
+         ("CORNER", "corner", "AI_CORNER_LANE_LOCK"), ("IMPROVE", "improve", "AI_IMPROVE_LANE_LOCK"),
+         ("RESEARCH", "research", "AI_RESEARCH_LANE_LOCK"))
+
+
+def test_label_lane_table():
+    assert policy.LABEL_LANES == LANES
+
+
+@pytest.mark.parametrize("prefix,lane,switch", LANES)
+def test_label_lane_queue_assignment(tmp_path, prefix, lane, switch):
+    label = prefix + ":topic"
+    assert policy.validate_label(label) == label
+    assert policy.label_lane(label) == lane
+    queue = tmp_path / "generation_queue"
+    assert _queue_path(tmp_path, label, {}) == queue / lane
+    assert _queue_path(tmp_path, label, {switch: "1"}) == queue / lane
+    split = _queue_path(tmp_path, label, {switch: "0"})
+    assert split.parent == queue and split.name not in {name for _, name, _ in LANES}
+    assert _queue_path(tmp_path, label, {switch: "0", "AI_GENERATION_QUEUE_LOCK_DIR": "/x"}) == Path("/x")
+    others = {name: "0" for _, _, name in LANES if name != switch}
+    assert _queue_path(tmp_path, label, others) == queue / lane
+
+
+@pytest.mark.parametrize("label", ["", "OTHER", "comment", "radio:x", "PROBE", "X-COMMENT", "CORNER x"])
+def test_validate_label_rejects_other_prefixes(label):
+    with pytest.raises(LlmError):
+        policy.validate_label(label)
+
+
+def test_comment_and_radio_timeout_defaults_are_unchanged():
+    spec = AgentSpec("opencode:x", "opencode", "x")
+    assert policy.provider_timeout("COMMENT:x", spec, None, {}) == 90
+    assert policy.provider_timeout("RADIO:x", spec, None, {}) == 240
+    for label in ("CORNER:x", "IMPROVE:x", "RESEARCH:x"):
+        assert policy.provider_timeout(label, spec, None, {}) == 300
+        assert policy.queue_max_wait(label, {}) == 0
+
+
+def test_provider_sets():
+    assert "local" not in policy.SUPPORTED_PROVIDERS and "amd-api" in policy.SUPPORTED_PROVIDERS
+    assert policy.DIRECT_CHAT_PROVIDERS == {"amd-api", "openrouter-api", "vercel-api",
+                                            "cloudflare-api", "sarashina-api"}
+    assert policy.DIRECT_CHAT_PROVIDERS <= policy.SUPPORTED_PROVIDERS

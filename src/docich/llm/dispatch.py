@@ -16,10 +16,12 @@ from .images import image_capable, validate_images
 from .locks import FileLock, LockTimeout
 from .policy import (
     DIRECT_CHAT_PROVIDERS,
+    LABEL_LANES,
     MAX_PROMPT_BYTES,
     SAFE_AGENT_RE,
     SUPPORTED_PROVIDERS,
     allow_vercel,
+    label_lane,
     opencode_max_wait,
     parse_agents,
     provider_timeout,
@@ -74,12 +76,11 @@ def _queue_path(state_dir: Path, label: str, env: dict[str, str]) -> Path:
     explicit = env.get("AI_GENERATION_QUEUE_LOCK_DIR")
     if explicit:
         return Path(explicit)
-    if label.startswith("COMMENT") and env.get("AI_COMMENT_LANE_LOCK", "1") != "1":
-        return state_dir / "generation_queue" / safe_key(label)
-    if label.startswith("RADIO") and env.get("AI_RADIO_LANE_LOCK", "1") != "1":
-        return state_dir / "generation_queue" / safe_key(label)
-    lane = "comment" if label.startswith("COMMENT") else "radio" if label.startswith("RADIO") else "other"
-    return state_dir / "generation_queue" / lane
+    lane = label_lane(label)
+    for _, name, switch in LABEL_LANES:
+        if name == lane and env.get(switch, "1") != "1":
+            return state_dir / "generation_queue" / safe_key(label)
+    return state_dir / "generation_queue" / (lane or "other")
 
 
 def _opencode_path(state_dir: Path, spec: AgentSpec, env: dict[str, str]) -> Path:

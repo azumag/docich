@@ -17,7 +17,7 @@ from collections.abc import Mapping, Sequence
 from typing import Callable
 
 from .ai_generate import run_prompt
-from .discord_chat import DIRECT_CHAT_MODELS
+from .llm.direct_http import DIRECT_CHAT_MODELS
 from .llm.contracts import DispatchResult, LlmError
 from .llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
 from .model_output_guard import extract_final_text
