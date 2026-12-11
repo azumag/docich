@@ -164,6 +164,16 @@ def transfer_allowed(mem, source, target):
     return True
 
 
+def transfer_hop(mem, source, target, owned):
+    """The transfer destination for one order: direct, or the first relay hop."""
+    if transfer_allowed(mem, source, target):
+        return target
+    route = path(mem, source, target, owned)
+    if route and len(route) > 1 and transfer_allowed(mem, source, route[1]):
+        return route[1]
+    return None
+
+
 def move_leg(mem, source, target, owned=None):
     """A chapter 9 transfer may ride the owned road past relay castles.
 
