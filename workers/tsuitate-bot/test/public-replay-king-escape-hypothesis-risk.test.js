@@ -41,7 +41,7 @@ function choose(attemptBudget, foulMoves) {
 }
 
 test("v24 blends checker-hypothesis risk into king escape ordering", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v24");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v25");
   assert.equal(choose(4, []).usi, "7h7i");
   assert.equal(choose(3, ["7h7i"]).usi, "7h6i");
   assert.equal(choose(2, ["7h7i", "7h6i"]).usi, "7h6h");

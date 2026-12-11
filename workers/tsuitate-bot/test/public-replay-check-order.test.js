@@ -24,7 +24,7 @@ const state = {
 };
 
 test("v19 probes the visible king escape before a blind block", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v24");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v25");
   const choice = chooseMove(state, { profile, seed: "fixture:52" });
   assert.equal(choice.usi, "6a7a");
   assert.equal(choice.features.kingMove, 1);
@@ -32,7 +32,8 @@ test("v19 probes the visible king escape before a blind block", () => {
   assert.equal(retry.usi, "6a5a");
   assert.equal(retry.features.kingMove, 1);
   // Only after the visible escapes are excluded does the response pool (a drop
-  // that may block the unknown checker) return.
+  // that may block the unknown checker) return. v25 then breaks the tied drops
+  // toward the home side.
   const fallback = chooseMove(state, {
     profile,
     seed: "fixture:52",
@@ -40,7 +41,7 @@ test("v19 probes the visible king escape before a blind block", () => {
     foulMoves: ["6a7a", "6a5a", "6a7b"],
   });
   assert.equal(fallback.features.kingMove, 0);
-  assert.equal(fallback.usi, "P*5b");
+  assert.equal(fallback.usi, "P*5a");
 });
 
 test("v19 uses hypothesis coverage to order even the final response-pool attempt", () => {

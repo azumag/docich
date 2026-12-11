@@ -25,7 +25,7 @@ const state = {
 };
 
 test("v19 stops retrying a blocked long ray after a foul", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v24");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v25");
   const retry = chooseMove(state, {
     profile,
     seed: "fixture:30",
