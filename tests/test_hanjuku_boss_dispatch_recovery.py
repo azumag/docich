@@ -359,3 +359,70 @@ def test_decide_measures_dispatch_starvation_before_screen_owners(monkeypatch):
     mem = boss_phase_mem(order_dispatch_since=10_000 - STARVE - 1)
     O.decide(frame, {'policy': mem})
     assert calls == [10_001]  # decide() increments tick before dispatch
+
+
+
+def _egg_list_canvas():
+    c = Canvas()
+    c.text(32, 47, 'ぜんかいふく')
+    c.text(32, 71, 'ココット'); c.text(104, 71, '2')
+    c.text(24, 183, 'どのしょうぐんのたまごを おはらいしますか?')
+    c.hand(10, 41)
+    return c
+
+
+def _egg_quote_over_list_canvas():
+    c = Canvas()
+    c.text(48, 15, '2ねん 3のつき 42G')
+    c.text(32, 47, 'ぜんかいふく')
+    c.text(32, 71, 'ココット'); c.text(104, 71, '2')
+    c.text(24, 183, '1こで50Gになりまんな! よろしいでっか?')
+    c.text(184, 183, 'うむッ!'); c.text(184, 199, 'いかんッ!')
+    c.hand(162, 177)
+    return c
+
+
+def test_yield_on_the_egg_list_closes_it_with_b():
+    # g1639 2-3 (2026-12-12): the yield returned None on the egg list, the
+    # legacy A opened the 50G full-recovery quote with 42G in hand, and the
+    # list/quote/「おかねがたりませんぞ」 loop never ended.
+    mem = _yield_mem(shop={'key': '1-6', 'egg': 'opened'},
+                     month_sub={'kind': 'egg', 'key': '1-6', 'presses': 1})
+    screen = parse(_egg_list_canvas().frame())
+    assert month_flow.month_sub_step(screen, mem, boss_dispatch=True) == [month_flow.pad('b')]
+    assert 'month_sub' not in _flow(mem)
+    assert mem['shop']['egg'] == 'pending'
+    assert mem['shop']['egg_dispatch_yielded'] == '1-6'
+
+
+def test_reopened_egg_sub_is_not_yielded_twice_in_one_month():
+    mem = _yield_mem(shop={'key': '1-6', 'egg': 'opened', 'egg_dispatch_yielded': '1-6'},
+                     month_sub={'kind': 'egg', 'key': '1-6', 'presses': 1})
+    month_flow.month_sub_step(parse(_egg_list_canvas().frame()), mem, boss_dispatch=True)
+    assert 'month_sub' in _flow(mem)
+    assert mem['shop']['egg'] == 'opened'
+    assert not any(r['decision'] == 'month_sub_yielded_to_dispatch'
+                   for r in mem['_records'])
+    assert any(r['decision'] == 'month_sub_yield_suppressed'
+               and r['observed_metric'].get('repeat') for r in mem['_records'])
+
+
+def _unowned_egg_state():
+    from test_hanjuku_partial_egg_recovery import memory as egg_memory
+    mem = egg_memory(gold=42)
+    _flow(mem).pop('month_sub', None)
+    return {'policy': mem}
+
+
+def test_unowned_egg_list_closes_with_b_instead_of_a():
+    actions, state = O.decide(_egg_list_canvas().frame(), _unowned_egg_state())
+    assert actions == [O.pad('b')]
+    assert any(r['decision'] == 'egg_recovery_unowned_close' for r in state['_records'])
+
+
+def test_unowned_egg_quote_is_declined_not_accepted():
+    actions, state = O.decide(_egg_quote_over_list_canvas().frame(), _unowned_egg_state())
+    assert actions == [O.pad('b')]
+    decisions = [r['decision'] for r in state['_records']]
+    assert 'egg_recovery_unowned_close' in decisions
+    assert 'quantity_confirm_accept' not in decisions

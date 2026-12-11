@@ -23,7 +23,8 @@ from ..state import egg_memory
 from ..os_layer.commands import (MENU_NAV_BATCH_MAX, MENU_NAV_PRESS_LIMIT, MENU_NAV_RELEASE_MS,
                                 guarded_menu_to, menu_confirm_batch, menu_to, pad)
 from ..os_layer.readers import (RECRUIT_GOODBYE, RECRUIT_INTRO, STATUS_NAMES, _current, _month_dialog_body,
-                                _month_dialog_unread, _month_menu_quiet, _options, month_menu_ready)
+                                _month_dialog_unread, _month_menu_quiet, _options, egg_recovery_foreground,
+                                month_menu_ready)
 from ..os_layer.world import NAME, _owned
 from ..strategy import goals
 from ..strategy.bargains import HOLD_CAP, RICH_MERCHANT_GOLD, held, plan_bargains
@@ -3083,6 +3084,19 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
                                          'recruit_paid_gold': sub.get('recruit_paid_gold')},
                         reason='支払い確認送信済み・支払い観測済みの月一取引を出撃への譲渡で'
                                '中断すると未確認終了にしかならないため、上限付きの追跡を継続する')
+        elif (launches == 0 and sub.get('kind') == 'egg'
+              and (mem.get('shop') or {}).get('egg_dispatch_yielded') == sub.get('key')):
+            # g1639 2-3: the yield re-queues the egg slot as 'pending', so
+            # the month menu reopens it and a starved boss dispatch (no frame
+            # bound there) would yield again: open/close forever. The second
+            # sub of the same month runs its own short bounded transaction.
+            if not sub.get('yield_suppressed_repeat'):
+                sub['yield_suppressed_repeat'] = True
+                _record(mem, 'month_sub_yield_suppressed', month=sub.get('key'),
+                        screen=screen.kind,
+                        observed_metric={'kind': 'egg', 'repeat': True},
+                        reason='同じ月に卵回復を一度出撃へ譲ったため、開き直した卵回復は'
+                               '上限付きの取引を最後まで行い、開く・譲るの往復を防ぐ')
         elif launches == 0:
             # docich#6209: the sub is popped here, so an opened-but-unpaid
             # egg/recruit slot must re-queue exactly like the
@@ -3106,6 +3120,15 @@ def month_sub_step(screen: Screen, mem, *, boss_dispatch=False):
                                      'selected': screen.selected},
                     reason='ボスフェーズで dispatch が枯渇しているため月一処理を中断し、'
                            'マップを出撃計画へ明け渡す')
+            if sub.get('kind') == 'egg':
+                shop = mem.get('shop')
+                if isinstance(shop, dict) and shop.get('key') == sub.get('key'):
+                    shop['egg_dispatch_yielded'] = sub.get('key')
+                if egg_recovery_foreground(screen):
+                    # g1639 2-3: returning None here left the list to the
+                    # legacy A, which opened the unaffordable full-recovery
+                    # quote. The sub no longer owns the list, so close it.
+                    return [pad('b')]
             return None
     kind = screen.kind
     if kind != 'month_menu':
