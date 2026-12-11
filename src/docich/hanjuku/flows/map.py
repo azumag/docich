@@ -3412,10 +3412,9 @@ def target_step(screen: Screen, mem, frame):
     if (_is_boss_order(order, mem) and _sortie_general(order, mem) == NAME
             and (_plan_region(mem).get('orders') or {}).get(order['step']) not in {'launched', 'launched_unconfirmed'}):
         _flow(mem).pop('sortie_attempt', None)
-        if not _boss_companion_wait_expired(mem, order):
-            return _hold_guarded_sortie(mem, order, 'boss_companion_required',
-                '未送信の主人公のボス目標を取り消し、十分な戦力の代役を待つ',
-                {'general': NAME, 'screen': screen.kind, 'hero_forbidden': True})
+        return _hold_guarded_sortie(mem, order, 'boss_companion_required',
+            '未送信の主人公のボス目標を取り消し、十分な戦力の代役を待つ',
+            {'general': NAME, 'screen': screen.kind, 'hero_forbidden': True})
     if _broken_hero_order(order, mem):
         return _cancel_broken_hero_sortie(mem, order)
     if _is_boss_order(order, mem):

@@ -3503,28 +3503,16 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                           or order.get('source_probe') is True else [])
             fallback_hero = False
             if _is_boss_order(order, mem) and not candidates:
-                if not _boss_companion_wait_expired(mem, order):
-                    return _hold_guarded_sortie(mem, order, 'boss_companion_required',
-                        '十分な能力の代役を実一覧で確認できないため、上限までは準備を待つ',
-                        {'present': present[:8], 'hero_forbidden': True})
-                others = [g for g in present if g != NAME]
-                if others:
-                    # The hero-alone fallback exists for a source that lists
-                    # only him (#5279). With any other general present it
-                    # would send the hero into a boss fight the game-over
-                    # rule forbids (g1635 ch12 クーモン); keep waiting.
-                    return _hold_guarded_sortie(mem, order, 'boss_companion_required',
-                        '出撃元に主人公以外の将軍がいるため、主人公を代役にせず適格な将軍を待つ',
-                        {'present': present[:8], 'hero_forbidden': True,
-                         'non_hero_present': others[:7]})
-                if NAME not in present:
-                    _finish_order(mem, 'failed',
-                                  deviation_reason='代役待ち上限後も主人公が出撃元にいない',
-                                  observed_metric={'present': present[:8], 'hero_present': False},
-                                  source=_source(order, mem),
-                                  reason='代役待ち上限に達したが主人公を実一覧で確認できないため出撃を取り消す')
-                    return [pad('b'), pad('b')]
-                fallback_hero = True
+                # Owner 2026-12-12: the hero never sorties alone against a
+                # boss, whatever the wait. A defeat is game over and a restart
+                # from chapter 1 (g1635 ch12 クーモン). The bounded wait still
+                # records its timeout receipt, but the order keeps waiting for
+                # an eligible companion instead of falling back to the hero.
+                expired = _boss_companion_wait_expired(mem, order)
+                return _hold_guarded_sortie(mem, order, 'boss_companion_required',
+                    '十分な能力の代役を実一覧で確認できないため、主人公を出さずに待つ',
+                    {'present': present[:8], 'hero_forbidden': True,
+                     'wait_expired': expired})
             general = candidates[0] if candidates else (NAME if fallback_hero else order['general'])
             # A stale override is not a receipt, and a companion selected in
             # this list must not inherit the hero's depleted-egg guard.
@@ -3648,8 +3636,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                              '出撃将軍を選択')
     if kind in {'card_select', 'sortie_confirm'}:
         if (_is_boss_order(order, mem) and _sortie_general(order, mem) == NAME
-                and (_plan_region(mem).get('orders') or {}).get(order['step']) != 'launched_unconfirmed'
-                and not _boss_companion_wait_expired(mem, order)):
+                and (_plan_region(mem).get('orders') or {}).get(order['step']) != 'launched_unconfirmed'):
             return _hold_guarded_sortie(mem, order, 'boss_companion_required',
                 '主人公のボス出撃を取り消し、十分な戦力の代役を待つ',
                 {'general': NAME, 'screen': kind, 'hero_forbidden': True})

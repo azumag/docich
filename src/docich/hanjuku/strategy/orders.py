@@ -802,18 +802,6 @@ def _season_site_waits_for_visible_skull(order, mem):
 
 
 BOSS_COMPANION_WAIT_TICKS = 200   # bounded wait before a safe hero-only boss attempt
-FINAL_CHAPTER = 12                # the hero never fights the last boss (loss = game over)
-
-
-def hero_boss_fallback_forbidden(mem) -> bool:
-    """The bounded hero-alone boss fallback (#5279) is never open in the final chapter.
-
-    g1635 2026-12-12: after ``boss_companion_timeout`` the fallback sent the
-    hero alone to クーモン although シェーブル/ラズベリー/アクアビット stood in
-    the source list; the hero's defeat ended the game. 主人公boss禁止 stays
-    absolute here: the order keeps waiting for an eligible companion.
-    """
-    return (mem.get('chapter') or 0) == FINAL_CHAPTER
 
 
 def _boss_companion_wait_expired(mem, order):
@@ -827,9 +815,6 @@ def _boss_companion_wait_expired(mem, order):
     flow_state = _flow(mem)
     step = order.get('step')
     if not isinstance(step, str) or not step:
-        return False
-    if hero_boss_fallback_forbidden(mem):
-        # Not even an old/hot-loaded expiry receipt may open the hero fallback.
         return False
     expired = flow_state.setdefault('boss_companion_wait_expired', {})
     if expired.get(step) is True:

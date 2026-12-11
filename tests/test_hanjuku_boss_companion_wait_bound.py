@@ -46,10 +46,14 @@ def test_general_list_companion_hold_expires():
 
     mem['tick'] += 1
     _reactivate(mem, order)
-    D.deploy_step(screen, mem)
+    # Owner 2026-12-12: the wait still records its timeout, but the hero is
+    # never sent alone; the order keeps waiting for a companion.
+    assert D.deploy_step(screen, mem) == [D.pad('b'), D.pad('b')]
     decisions = [r['decision'] for r in mem['_records']]
     assert 'boss_companion_timeout' in decisions
-    assert decisions[-1] != 'boss_companion_required'
+    assert decisions[-1] == 'boss_companion_required'
+    assert mem['_records'][-1]['observed_metric']['wait_expired'] is True
+    assert not D._plan_region(mem).get('sortie_general')
 
 
 @pytest.mark.parametrize('kind', ['card_select', 'sortie_confirm'])
@@ -66,10 +70,9 @@ def test_card_stage_hero_hold_expires(kind):
     mem['tick'] += orders.BOSS_COMPANION_WAIT_TICKS
     _reactivate(mem, order)
     D._plan_region(mem)['sortie_general'] = {order['step']: D.NAME}
-    D.deploy_step(screen, mem)
-    decisions = [r['decision'] for r in mem['_records']]
-    assert 'boss_companion_timeout' in decisions
-    assert decisions[-1] != 'boss_companion_required'
+    # Even after the wait expires, a hero-led boss selection backs out.
+    assert D.deploy_step(screen, mem) == [D.pad('b'), D.pad('b')]
+    assert mem['_records'][-1]['decision'] == 'boss_companion_required'
 
 
 
@@ -81,22 +84,23 @@ def test_general_list_timeout_receipt_survives_card_select_stage():
 
     mem['tick'] += orders.BOSS_COMPANION_WAIT_TICKS
     _reactivate(mem, order)
-    D.deploy_step(selected_list([D.NAME]), mem)
+    assert D.deploy_step(selected_list([D.NAME]), mem) == [D.pad('b'), D.pad('b')]
     flow_state = orders._flow(mem)
     assert flow_state['boss_companion_wait_expired'][step] is True
     assert step not in flow_state.get('boss_companion_wait', {})
-    assert _plan_region(mem)['sortie_general'][step] == D.NAME
+    # The hero is never chosen, even once the wait has expired.
+    assert not _plan_region(mem).get('sortie_general')
     assert [r['decision'] for r in mem['_records']].count('boss_companion_timeout') == 1
 
-    # The same order now reaches card selection. Its expired receipt must
-    # bypass the hold without starting another 200-tick window.
+    # A hero-led card selection still backs out, without starting another
+    # 200-tick window or a second timeout receipt.
     _reactivate(mem, order)
     D._plan_region(mem).setdefault('sortie_general', {})[step] = D.NAME
-    D.deploy_step(actor_panel(measured_card_select(), D.NAME), mem)
+    assert D.deploy_step(actor_panel(measured_card_select(), D.NAME), mem) == [D.pad('b'), D.pad('b')]
     assert flow_state['boss_companion_wait_expired'][step] is True
     assert step not in flow_state.get('boss_companion_wait', {})
     assert [r['decision'] for r in mem['_records']].count('boss_companion_timeout') == 1
-    assert [r['decision'] for r in mem['_records']].count('boss_companion_required') == 1
+    assert mem['_records'][-1]['decision'] == 'boss_companion_required'
 
 def test_strategy_companion_source_gate_expires():
     # Chapter 9 has no static chart.orders() because its boss moves; use a
