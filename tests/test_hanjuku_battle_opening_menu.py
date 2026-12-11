@@ -76,9 +76,9 @@ def test_opening_menu_reaches_egg_use_for_the_wounded_holder():
 
 
 def test_opening_menu_b_is_not_repressed_while_the_box_may_be_sliding_in():
-    # docich#6648/g1635 デュオニソス vs バゲット: the full HP panel stayed
+    # docich#6648/g1635 グレイ vs ゼウス: the full HP panel stayed
     # visible while the command box was sliding in. Two early retry B presses
-    # toggled it shut; the general fell with egg_uses=4 and egg_selected=0.
+    # went out before the first readable menu while HP fell 31->9.
     mem = memory(hp=24, enemy_hp=49, egg_uses=4)
     screen = battle(mem)
     assert p.battle_step(screen, mem) == [p.pad('b')]
