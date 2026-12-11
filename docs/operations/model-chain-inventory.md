@@ -1,13 +1,13 @@
 # モデルチェーン棚卸し（2026-12-12、挙動変更なし）
 
 AI 呼び出しの整理（#6721 まで）の後、「モデルチェーンの定義はどこにあり、どれが実際に使われるか」を
-リポジトリだけで実測した記録。**この文書は値も挙動も変えない。** 統合の設計は §5 に案として置くだけで、
+リポジトリだけで実測した記録。**この文書は値も挙動も変えない。** 統合の設計は §7 に案として置くだけで、
 実装していない。
 
 - 基準: docich `main` `4d03621a0e`（2026-12-12 実測）
 - 範囲: リポジトリで読める定義（`games/soviet_now/core/config.sh`、`src/docich/webui_resources/defaults.json`、
   `config/*.toml`、`src/docich/` の読み手）。
-- 範囲外: 本番 VM の `.env` と稼働状態。ここは §4 に「未確認」としてまとめる。この文書は `.env` の中身も VM 固有の値も
+- 範囲外: 本番 VM の `.env` と稼働状態。ここは §6 に「未確認」としてまとめる。この文書は `.env` の中身も VM 固有の値も
   含めない（リポジトリは public）。
 
 ## 1. 2 系統のチェーン
@@ -25,7 +25,9 @@ COMMENT / RADIO / CORNER / IMPROVE だけで、RESEARCH・PREPASS を含むラ�
 
 ## 2. シェル系の解決順序
 
-`config.sh` は `.env`（`set -a; . ./.env`）を読んだ後に既定値を埋める。実際に効く順序は次のとおり。
+ワーカーは先に `.env` を `set -a; . ./.env` で読み、その後に `config.sh` を source する（実測: `eloop_lib.sh` の
+10 行目と 13 行目。ほかの worker スクリプトも同じ形で `.env` を先に source する）。`config.sh` は未設定のキーだけを
+既定値で埋める。`config.sh` を source した時点で決まるもの（1〜4）と、呼び出し時に効くもの（5〜7）に分けて書く。
 
 1. **`.env`**。ほとんどのキーは `${VAR:-既定}` なので、空文字は「未設定」と同じ扱い。例外が 2 組ある。
    `VERCEL_FREE_AGENTS` と `VERCEL_CATEGORY_A/B_AGENTS`、および `PEAK_HOURS_WINDOWS` は `${VAR-既定}` で、
@@ -36,20 +38,24 @@ COMMENT / RADIO / CORNER / IMPROVE だけで、RESEARCH・PREPASS を含むラ�
    `COMMENT_AGENTS` 系はそれを継承する。`BATCH_COMMENTARY_AGENTS` は `RADIO_AGENTS` を継承する。
    `MODEL_IMPROVE_LIST` は別系統（opencode / opencode-go のみ。`amd:` は改善ループの `run_cmd()` で
    モデル指定が保持されないため含めない）。`MODEL_IMPROVE_PEAK_LIST` は空なら `MODEL_IMPROVE_LIST` を継承する。
-4. **ピーク帯の並べ替え**（`helpers.sh` の `_peak_priority_agent_list`）。`PEAK_HOURS_AGENT_PREFERENCE` に
+4. **退役 MiniMax の除去と `export`**（`config.sh` 末尾、1172 行付近のループ）。`MODEL_IMPROVE_LIST`・
+   `AI_COMMON_AGENTS`・`RADIO_*`・`COMMENT_*`・`PEAK_HOURS_*`・`BATCH_COMMENTARY_AGENTS` など 30 個の変数について、
+   設定済みなら `minimax` を含むトークン（大文字小文字を区別しない）を除いて `export` し直す。`.env` 由来の値にも
+   既定値にも効く。解決の最終段で、値の追加はしない。
+5. **ピーク帯の並べ替え**（呼び出し時。`helpers.sh` の `_peak_priority_agent_list`）。`PEAK_HOURS_AGENT_PREFERENCE` に
    一致する候補を優先順に先頭へ寄せる。**並べ替えだけで、候補の追加・削除はしない**（チェーンに無いモデルは無視される）。
-5. **`RADIO_MAIN_AGENT` / `RADIO_MAIN_FALLBACK` / `RADIO_MAIN_PREPASS_AGENT`**。`radio_engine.sh`（primary / second）と
+6. **`RADIO_MAIN_AGENT` / `RADIO_MAIN_FALLBACK` / `RADIO_MAIN_PREPASS_AGENT`**。`radio_engine.sh`（primary / second）と
    `radio_corners.sh`（research 用）が参照する。適用順の詳細は今回未確認。
-6. **`<CHAIN>_PAUSED`**。WebUI だけが読み書きする記録で、シェルは読まない（実測: `games/soviet_now` 内に
-   チェーン用の読み手なし）。WebUI は停止中のモデルを本体チェーンから除いて保存するので、シェルから見えるチェーンには
-   最初から含まれない。
+7. **`<CHAIN>_PAUSED`**。WebUI だけが読み書きする記録で、シェルは読まない（実測: `games/soviet_now` と `src/` の
+   `.sh` / `.py` に、WebUI 以外のチェーン用の読み手なし）。WebUI は停止中のモデルを本体チェーンから除いて保存するので、
+   シェルから見えるチェーンには最初から含まれない。
 
 ### 半熟の定期解説だけは TOML から env を通す
 
 `config/games/*.toml` の `[hanjuku.periodic_commentary] agents` は、`hanjuku_periodic_worker.py` が環境変数
 `HANJUKU_PERIODIC_AGENTS` に入れ、`scripts/hanjuku_scene_generate.sh` が `scene_agents` として使う。
 `config.sh` の `BATCH_COMMENTARY_AGENTS` は通らない。docich の TOML を正本にして、シェルへ env で渡す構成が
-すでに 1 つある（§5 の前例）。
+すでに 1 つある（§7 の前例）。
 
 ## 3. ドリフト: `config.sh` と WebUI の `defaults.json`
 
@@ -76,29 +82,32 @@ laguna は 2026-09-05 に「本番から同期」として `config.sh` に入っ
 - `.env` に値が無ければ `config.sh` ではなく **`defaults.json` を返す**。実際に動くチェーンと、画面に出る「実効値」が
   §3 の差の分だけ違う。
 - `VERCEL_FREE_AGENTS` の空文字による停止を扱わない（`defaults.json` に Vercel の項目が固定で入っている）。
-- ピーク帯の並べ替え（§2-4）は反映しない（これは「基底」の表示としては妥当）。
+- ピーク帯の並べ替え（§2-5）と退役 MiniMax の除去（§2-4）は反映しない（これは「基底」の表示としては妥当）。
 - 画面の「実効値」・ピーク状態・バックオフの既知エージェント一覧は、いずれも `defaults.json` を元にしている。
 
 ## 4. TOML のチェーンキーと、読み手の生死
 
-`tomllib` で各ファイルのセクション付きキーを列挙し、各キーを `src/` から引いた結果。区分の意味:
+`config/` の全 19 ファイルを `tomllib` で走査し、セクション付きでキーを列挙した（チェーンを持つのは下表の
+4 ファイルだけ。`soren91.toml` の `agent_*_env` は環境変数名で、チェーンではない）。各キーを `src/` から引き、
+`ops` / `scripts` / `.github` / `docs` も検索した。区分の意味:
 **自動** = 通常運転で呼ばれる経路、**手動のみ** = 手動 CLI だけ、**読み手なし** = `src/` に読む所がない。
 
 | 節 / キー | 読み手 | 区分 |
 | --- | --- | --- |
 | `[paper_corner] script_agents` | `paper_corner.py` `_script_agents_for_dispatch` | 自動。ただし `DOCICH_PAPER_SCRIPT_DIRECT_ENABLED=0`（既定）のときだけ使う |
 | `[paper_corner] direct_script_agents` | 同上 | 上の env が `1` のときだけ使う。env の本番値は未確認 |
-| `[paper_corner] improve_agents` / `improve_direct_agents` | `PaperCornerManager.improve_agents`（`paper_corner.py:112`） | **読み手なし**。代入されるだけで、`src/` に参照が無い（テストだけが読む）。値の検証 `_paper_corner_improve_agents` は構築時に走り、`DOCICH_PAPER_IMPROVE_DIRECT_ENABLED=1` かつ `improve_direct_agents` が空だと例外になる |
+| `[paper_corner] improve_agents` | 市場 PAPER の `trading/markets/__main__.py` `_improvement_agents`（TOML を直読み） | 読み手あり（間接）。`[ai] agents` が空で `DOCICH_MARKET_PAPER_DIRECT_ENABLED=0`（既定）のときのフォールバックに使う。市場 PAPER の AI 改善が本番で起動するかは未確認。なお `PaperCornerManager.improve_agents`（`paper_corner.py:112`）への代入は、`src/` に読み手がない（テストだけが読む） |
+| `[paper_corner] improve_direct_agents` | `_paper_corner_improve_agents`（`DOCICH_PAPER_IMPROVE_DIRECT_ENABLED=1` のときだけ） | 実質の読み手なし。結果は上記の未使用属性に入るだけ。検証は構築時に走り、env が `1` で値が空だと例外になる。市場 PAPER は自前の `[ai] direct_agents` を使うので、このキーは読まない |
 | `[retro_corner] improve_agents` | `retro_corner.py` `improve_once` | 手動のみ（終了時の自動起動は撤去済み。`retro-corner improve-once`） |
-| `[retro_corner] improve_direct_agents` | なし | **読み手なし**（`src/` にキー名の参照が無い） |
+| `[retro_corner] improve_direct_agents` | 見つからない | 検索範囲（`src/`・`ops`・`scripts`・`.github`・`docs`）では参照なし。キー名を組み立てて読む書き方も `direct_agents` の全文検索で探したが該当なし。TOML の注記は PAPER 用の env（`DOCICH_PAPER_IMPROVE_DIRECT_ENABLED`）を指している |
 | `[nethack_corner] daily_improvement_direct_agents` | `nethack_daily_improve.py` | 手動のみ（日次 timer は撤去済み。`docich nethack-daily-improve`） |
 | `[tsuitate_corner] review_agents` | `tsuitate_narration.py` | 自動。非空であること自体が課金実行の同意になる |
 | `[jiji_news_corner] script_agents` | `adapters/jiji_news_program.py` | 自動 |
 | `[mystery_corner] narration_agents`（空） | `mystery_narration.py` | 経路は生きているが、空なので機能オフ（opt-in） |
 | `[new_corner] draft_agents` | `adapters/new_corner_program.py` | 読み手あり。`new_corner` が有効な構成かは未確認 |
-| `[hanjuku.chart_adjust] agents` / `direct_agents` | `hanjuku_chart_adjust.py` | `agents` は読み手あり（`enabled = true`）。`direct_agents` は `direct_enabled = false` で未使用。チャート調整の実起動条件は未確認 |
+| `[hanjuku.chart_adjust] agents` / `direct_agents` | `hanjuku_chart_adjust.py`、`comment/game_profile.py`（画面の説明文の出し分けだけ） | `agents` は読み手あり（`enabled = true`）。`direct_agents` は `direct_enabled = false` で未使用。チャート調整の実起動条件は未確認 |
 | `[hanjuku.periodic_commentary] agents` | `hanjuku_periodic_worker.py` → env → `hanjuku_scene_generate.sh` | 自動（§2 末尾） |
-| `config/market-paper.toml` `[ai] agents`（空）/ `direct_agents` | `trading/markets/__main__.py` | `direct_agents` だけが実質の入力 |
+| `config/market-paper.toml` `[ai] agents`（空）/ `direct_agents` | `trading/markets/__main__.py` `_improvement_agents` | `DOCICH_MARKET_PAPER_DIRECT_ENABLED` が `0`（既定）なら `agents`、空なら上の `[paper_corner] improve_agents` へフォールバック。`1` なら `direct_agents` だけを使い、フォールバックしない |
 
 longcat / space-bunny が現役で残っているのは TOML 側（`soren-live.toml` の PAPER・時事・追立て、半熟の
 chart_adjust）。シェル系の共通チェーンには入っていないので、**同じモデルが片方の系統にだけ載っている**。
@@ -113,7 +122,7 @@ chart_adjust）。シェル系の共通チェーンには入っていないの�
   初期値は `pr.value || pr.effective || pr.default` で、`.env` に当該キーが無ければ `effective` が
   `defaults.json` の値になる。つまり、ピーク時間帯を変えて保存しただけで、`defaults.json` の 14 件が
   `PEAK_HOURS_AGENT_PREFERENCE` として `.env` に固定される。
-  - 影響は限定的: §2-4 のとおり並べ替えのみなので、チェーンに無い 4 件は無視される。残る差は 2 つで、
+  - 影響は限定的: §2-5 のとおり並べ替えのみなので、チェーンに無い 4 件は無視される。残る差は 2 つで、
     laguna が優先対象から外れること、固定された後は `config.sh` 側の既定の変更が効かなくなること。
 - **(B) チェーン設定の「保存」（`#chains-save` → `saveChains()`）**。「継承」を外すと、編集の起点は `effective`
   （`.env` が空なら `defaults.json`）になり、そのまま保存すると `AI_COMMON_AGENTS` などに書き込まれる。
@@ -127,7 +136,11 @@ chart_adjust）。シェル系の共通チェーンには入っていないの�
 - 本番 `.env` が `AI_COMMON_AGENTS` / `MODEL_IMPROVE_LIST` / `PEAK_HOURS_AGENT_PREFERENCE` を上書きしているか
   （§5 の経路が実際に使われたか、を含む）。
 - 本番にデプロイ済みの `config.sh` が、このリポジトリの内容と同じか（Soren への反映は A/B 稼働中は保留される）。
-- `DOCICH_PAPER_SCRIPT_DIRECT_ENABLED` / `DOCICH_PAPER_IMPROVE_DIRECT_ENABLED` の本番値。
+- `.env` を書き換えた後、実行中のワーカーの派生値（`RADIO_AGENTS` など `config.sh` の source 時に決まるもの）が
+  いつ作り直されるか。`runtime_toggles.sh` の hot-reload は帯域脱出機構のトグル用と書かれており、チェーン変数を
+  再計算するかは今回確認していない（WebUI は保存後に「10 秒以内に反映」と表示する）。
+- `DOCICH_PAPER_SCRIPT_DIRECT_ENABLED` / `DOCICH_PAPER_IMPROVE_DIRECT_ENABLED` /
+  `DOCICH_MARKET_PAPER_DIRECT_ENABLED` の本番値。
 - `new_corner` とチャート調整が、本番で実際に起動する構成か。
 
 ## 7. 統合の方向（案・未実装）
