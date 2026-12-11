@@ -361,15 +361,20 @@ def test_an_exit_or_a_month_sub_still_blocks_the_read():
 
 
 def test_a_waiting_plan_and_cooldown_guards_do_not_block_the_read():
-    """'active' is the sortie plan's idle marker (PLAN, chapter lifetime) and
-    recall_skip / sortie_retry_guard are cooldown guards, not in-flight
-    procedures: none of them may starve the census into card_census_overdue."""
+    """'active' is the sortie plan's idle marker (PLAN, chapter lifetime).
+    recall_skip / sortie_retry_guard are cooldown guards, departure_miss is a
+    failure count, and recall_verification is terminal evidence: none of them
+    is an in-flight procedure that may starve the census into
+    card_census_overdue."""
     from docich.hanjuku.state.regions import plan as plan_region
     mem = {'chapter': 9, 'month': '9-1', 'tick': 100,
            'shop': {'key': '9-1', 'closed': True}}
     booking.book(mem, 'ledger_migration', month='9-1')
     plan_region(mem)['active'] = '9-B1'
     _flow(mem)['recall_skip'] = {'general': 'アルテミス'}
+    _flow(mem)['departure_miss'] = {'9-B1': 1}
+    _flow(mem)['recall_verification'] = {'status': 'arrival_unconfirmed',
+                                         'interrupted': True}
     mem['sortie_retry_guard'] = {'9-B1': 1}
     assert census_flow.start_step(map_screen(), mem) == [pad('x')]
     assert _flow(mem)['card_census']['stage'] == 'menu'

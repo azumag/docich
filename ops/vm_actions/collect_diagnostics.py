@@ -8832,6 +8832,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1884-menu-open-grace",
             "hanjuku-chart-v1885-hero-castle-surplus",
             "hanjuku-chart-v1886-card-damage-receipt",
+            "hanjuku-chart-v1887-card-census-unblock",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
