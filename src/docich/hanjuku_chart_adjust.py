@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import re
 import json
 from pathlib import Path
@@ -94,13 +95,12 @@ def settings(raw) -> dict:
     if direct_enabled:
         if not direct_agents.strip():
             raise ValueError('hanjuku.chart_adjust.direct_agents is required when direct_enabled')
-        from .llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
+        from .llm.policy import direct_chain
         try:
-            specs = parse_agents(direct_agents.strip())
+            direct_chain(direct_agents.strip(), os.environ, max_agents=8)
         except Exception as exc:
-            raise ValueError('invalid hanjuku.chart_adjust.direct_agents') from exc
-        if any(spec.provider not in DIRECT_CHAT_PROVIDERS for spec in specs):
-            raise ValueError('hanjuku.chart_adjust.direct_agents must use explicit *-api providers')
+            raise ValueError(
+                'hanjuku.chart_adjust.direct_agents must be allowlisted *-api models') from exc
         agents = direct_agents.strip()
     if type(timeout) is not int or not 30 <= timeout <= 600:
         raise ValueError('hanjuku.chart_adjust.timeout_s must be 30..600')
