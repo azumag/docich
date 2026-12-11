@@ -75,7 +75,7 @@ def test_open_limit_is_not_an_owned_card_wait():
     s = _screen()
     mem = _mem()
     mem['battle'].update(planned_cards=['エンジェリン'],
-                         summon_card_opens=B.SUMMON_CARD_OPEN_LIMIT,
+                         summon_card_open_counts={'エンジェリン': B.SUMMON_CARD_OPEN_LIMIT},
                          summon_card_scroll=B.SUMMON_CARD_SCROLL_LIMIT,
                          summon_card_rearms=0,
                          summon_card_exhausted_tick=0)

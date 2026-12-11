@@ -1345,6 +1345,7 @@ def _survival_card_list(screen, mem, cur, flow, names):
     rescue['cards_uncertain'] = False
     cur['card_consumption_complete'] = False
     cur.setdefault('cards_selected', []).append(card)
+    _clear_summon_card_open_count(cur, card)
     _note_card_flow_event(mem, cur, 'select', card=card, allowed=gate.get('allowed'),
                           role=gate.get('role'), ally_hp=cur.get('ally_hp'),
                           enemy_hp=cur.get('enemy_hp'))
@@ -1784,6 +1785,44 @@ def _carried_cards_with_reconcile(mem, cur):
     return [card, *cards_left]
 
 
+def _summon_card_open_counts(cur):
+    """Unresolved summon-menu open attempts per card."""
+    counts = cur.get('summon_card_open_counts') if isinstance(cur, dict) else None
+    return counts if isinstance(counts, dict) else {}
+
+
+def _summon_card_open_candidates(cur, cards):
+    """Cards whose bounded summon-menu open attempts are not exhausted.
+
+    The bound is per card and counts only opens that never reached a selection.
+    A settled selected/unconfirmed episode is already subtracted from the kit;
+    it must not consume the budget for a different remaining card (#6668).
+    """
+    counts = _summon_card_open_counts(cur)
+    return [card for card in cards
+            if int(counts.get(card) or 0) < SUMMON_CARD_OPEN_LIMIT]
+
+
+def _note_summon_card_open(cur, card):
+    """Count one physical open of the summon menu's card row for this card."""
+    if not isinstance(cur, dict) or not isinstance(card, str) or not card:
+        return
+    counts = cur.setdefault('summon_card_open_counts', {})
+    counts[card] = int(counts.get(card) or 0) + 1
+
+
+def _clear_summon_card_open_count(cur, card):
+    """A reached selection proves the open did not fail before the list."""
+    if not isinstance(cur, dict) or not isinstance(card, str) or not card:
+        return
+    counts = cur.get('summon_card_open_counts')
+    if not isinstance(counts, dict):
+        return
+    counts.pop(card, None)
+    if not counts:
+        cur.pop('summon_card_open_counts', None)
+
+
 def _boss_egg_priority_pending(mem, cur):
     """True while a boss fight must spend its usable egg before the cards.
 
@@ -1807,8 +1846,8 @@ def _boss_card_priority_cards(mem, cur):
 
     Owner 2026-12-08: the egg keeps the general alive first.  The boss kit is
     opened only once the allied egg monster has ended (or there was no usable
-    egg to begin with); reveal failure and the bounded open limit still close
-    that card stage instead of looping the menu forever.
+    egg to begin with); reveal failure and the per-card unresolved-open bound
+    still close that card stage instead of looping the menu forever.
     """
     if not isinstance(cur, dict) or not _boss_battle(cur) or not _card_usable_here(cur):
         return []
@@ -1816,9 +1855,7 @@ def _boss_card_priority_cards(mem, cur):
         return []
     if cur.get('summon_card_reveal_failed') or cur.get('summon_card_row_unread'):
         return []
-    if int(cur.get('summon_card_opens') or 0) >= SUMMON_CARD_OPEN_LIMIT:
-        return []
-    return _carried_cards_with_reconcile(mem, cur)
+    return _summon_card_open_candidates(cur, _carried_cards_with_reconcile(mem, cur))
 
 
 def _summon_card_priority_pending(screen, mem, cur):
@@ -1835,8 +1872,6 @@ def _summon_card_priority_pending(screen, mem, cur):
         return False
     if cur.get('summon_card_reveal_failed') or cur.get('summon_card_row_unread'):
         return False
-    if int(cur.get('summon_card_opens') or 0) >= SUMMON_CARD_OPEN_LIMIT:
-        return False
     enemy_summon_row = any(getattr(row, 'side', None) == 'enemy'
                            and getattr(row, 'name', None) in _MONSTER_SKILLS
                            for row in (getattr(screen, 'egg_rows', None) or ()))
@@ -1846,7 +1881,7 @@ def _summon_card_priority_pending(screen, mem, cur):
         return False
     if _boss_battle(cur) and _boss_egg_priority_pending(mem, cur):
         return False
-    return bool(_carried_cards_with_reconcile(mem, cur))
+    return bool(_summon_card_open_candidates(cur, _carried_cards_with_reconcile(mem, cur)))
 
 
 def _carried_card_left(mem, cur):
@@ -2950,6 +2985,7 @@ def card_list_step(screen: Screen, mem):
         cur['card_damage_rescue_needed'] = False
         cur['card_consumption_complete'] = False
         cur.setdefault('cards_selected', []).append(flow['card'])
+        _clear_summon_card_open_count(cur, flow['card'])
         _note_card_flow_event(mem, cur, 'select', card=flow['card'],
                               allowed=gate.get('allowed'), role=gate.get('role'),
                               ally_hp=cur.get('ally_hp'), enemy_hp=cur.get('enemy_hp'))
@@ -3693,10 +3729,10 @@ def _summon_card_owned_wait(screen, mem, battle):
     if not isinstance(battle, dict) or not _card_usable_here(battle):
         return False
     if (battle.get('summon_card_reveal_failed')
-            or battle.get('summon_card_row_unread')
-            or int(battle.get('summon_card_opens') or 0) >= SUMMON_CARD_OPEN_LIMIT):
+            or battle.get('summon_card_row_unread')):
         return False
-    cards_left = _carried_cards_with_reconcile(mem, battle)
+    cards_left = _summon_card_open_candidates(
+        battle, _carried_cards_with_reconcile(mem, battle))
     if not cards_left:
         return False
     empty_egg = _screen_egg_empty(screen, mem, battle)
@@ -4370,7 +4406,8 @@ def egg_battle_step(screen: Screen, mem):
                         observed_metric={'cancels': battle.get('card_retreat_cancels'),
                                          'abandoned': abandoned},
                         reason='退却禁止のため切り札一覧の再オープンが空転する。札は使えないものとして攻撃へ切り替える')
-        cards_left = _carried_cards_with_reconcile(mem, battle)
+        cards_left = _summon_card_open_candidates(
+            battle, _carried_cards_with_reconcile(mem, battle))
         resume_pending = battle.get('summon_card_resume')
         reconcile_card = (resume_pending.get('card')
                           if isinstance(resume_pending, dict)
@@ -4482,10 +4519,6 @@ def egg_battle_step(screen: Screen, mem):
                                          'screen_kind': screen.kind,
                                          'text': (screen.text or '')[:60]},
                         reason='有界スクロールと再開の上限まで切り札行が読めないため、攻撃への復帰を切り札不使用の起票ではなく行揭示失敗の証拠として記録する')
-        if int(battle.get('summon_card_opens') or 0) >= SUMMON_CARD_OPEN_LIMIT:
-            # Reopening the same carried card after the retreat-cancel loop only
-            # churns the menu (retreat is banned); attack instead.
-            cards_left = []
         resume = battle.get('summon_card_resume')
         if not isinstance(resume, dict) or resume.get('card') not in cards_left:
             resume = None
@@ -4522,6 +4555,7 @@ def egg_battle_step(screen: Screen, mem):
                 battle.pop('summon_card_row_unread', None)
                 if not reconcile:
                     battle['summon_card_opens'] = int(battle.get('summon_card_opens') or 0) + 1
+                _note_summon_card_open(battle, card)
                 battle.pop('summon_card_resume', None)
                 _record(mem, 'battle_summon_card_open', **_battle_labels(battle),
                         card=card,
@@ -4852,7 +4886,7 @@ SUMMON_CARD_SCROLL_LIMIT = 3
 SUMMON_CARD_REARM_TICKS = 8       # observations (~12 s) before one more look
 SUMMON_CARD_REARM_LIMIT = 2       # extra bounded looks per battle
 CARD_RETREAT_CANCEL_LIMIT = 2
-SUMMON_CARD_OPEN_LIMIT = 2      # reopen attempts per battle before giving up   # cancels before the carried card is abandoned
+SUMMON_CARD_OPEN_LIMIT = 2      # unresolved opens per card before giving up
 # egg_battle_menu observations a selected-but-unconfirmed card flow may sit
 # frozen before it is booked unclassified and released.  The flow can only
 # advance on a card_list screen, so attacking while it is parked would skip
