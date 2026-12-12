@@ -44,3 +44,4 @@ def test_white_egg_preempts_active_opening_card_flow_for_dying_holder():
     assert cur.get('cards_selected', []) == []
     select = next(r for r in mem['_records'] if r['decision'] == 'battle_survival_select')
     assert select['observed_metric']['label'] == 'たまごをつかう'
+
