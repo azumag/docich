@@ -1056,8 +1056,9 @@ def test_unclassified_card_beside_a_plain_card_stays_high(runtime_dir):
 
 def test_one_survival_attempt_does_not_cover_duplicate_remaining_cards(runtime_dir):
     # docich#5198: one attempted copy plus its overlapping unclassified receipt
-    # cannot account for five identical remaining copies. Keep the loss high
-    # confidence because four copies have no attempt evidence.
+    # cannot account for the other identical selection-copy episodes. Even after
+    # collapsing the one retry lineage, several copies have no attempt evidence,
+    # so keep the loss high confidence.
     value = state(9, '1-1', 0)
     record = _battle_record('battle_result', outcome='loss',
                             metric={'cards_selected': ['ノリウツール'] * 5,
