@@ -1611,7 +1611,10 @@ def test_egg_use_does_not_close_a_confirmed_card_window(runtime_dir):
     value = _confirmed_card_boss_state(state(5, '3-4', 10))
     value['policy']['egg_uses'] = {'アテナ': 4}
     egg_use = {'decision': 'egg_choice_select', 'at': 1030.0, 'observed_metric': {}}
-    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ'), egg_use], now=1031)
+    egg_end = {'decision': 'battle_ally_egg_ended', 'at': 1040.0,
+               'observed_metric': {'ally': 'アテナ'}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), egg_use, egg_end], now=1041)
     audit.observe(runtime_dir, audit.capture(value), value, [],
                   now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
     records = [r for r in audit.load_incidents(runtime_dir)
@@ -1639,6 +1642,18 @@ def test_boss_entry_card_is_not_due_before_the_allied_egg_stage_ends(runtime_dir
     assert _boss_kinds(runtime_dir) == []
 
 
+def test_boss_entry_unused_egg_defers_the_card_until_the_egg_stage_resolves(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['resources'] == ['egg']
+
+
 def test_boss_entry_card_is_still_due_after_the_allied_egg_stage_ends(runtime_dir):
     value = _confirmed_card_boss_state(state(5, '3-4', 10))
     value['policy']['egg_uses'] = {'アテナ': 4}
@@ -1654,6 +1669,25 @@ def test_boss_entry_card_is_still_due_after_the_allied_egg_stage_ends(runtime_di
                                     'cards_selected': []}}
     audit.observe(runtime_dir, audit.capture(value), value,
                   [_boss_entry('アテナ'), egg_use, egg_end, terminal], now=1101)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['resources'] == ['card']
+
+
+def test_boss_entry_terminal_unavailable_egg_leaves_the_card_due(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10))
+    value['policy']['egg_uses'] = {'アテナ': 4}
+    terminal = {'decision': 'battle_result', 'chart_step': 'A:1:boss', 'ally': 'アテナ',
+                'castle': 'ボス', 'side': 'attack', 'outcome': 'unclassified', 'at': 1100.0,
+                'observed_metric': {'egg_battle': True, 'egg_summon_seen': True,
+                                    'egg_menu_unavailable_seen': True,
+                                    'cards_left_unused': ['クースカン'], 'cards_used': [],
+                                    'cards_selected': []}}
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_entry('アテナ'), terminal], now=1101)
     audit.observe(runtime_dir, audit.capture(value), value, [],
                   now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 5)
     records = [r for r in audit.load_incidents(runtime_dir)

@@ -2101,8 +2101,12 @@ def _boss_entry_resource_names(resources):
 
 def _boss_entry_event(entry, now):
     used = set(entry.get('used_resources') or ())
-    resources = [name for name in (entry.get('resources') or ['egg']) if name not in used]
-    if entry.get('card_stage_not_reached') is True:
+    entry_resources = entry.get('resources') or ['egg']
+    resources = [name for name in entry_resources if name not in used]
+    egg_required = 'egg' in entry_resources
+    egg_ended = type(entry.get('ally_egg_ended_at')) in (int, float)
+    egg_unavailable = type(entry.get('egg_unavailable_at')) in (int, float)
+    if egg_required and not egg_ended and not egg_unavailable:
         resources = [name for name in resources if name != 'card']
     if not resources:
         return None
@@ -2334,7 +2338,6 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
                 target_record['general'] = metric.get('ally')
             for entry in _boss_entry_use_targets(active, target_record):
                 entry['ally_egg_ended_at'] = float(at)
-                entry.pop('card_stage_not_reached', None)
         elif decision in BOSS_ENTRY_EGG_USE_DECISIONS:
             for entry in _boss_entry_use_targets(active, record):
                 used = entry.setdefault('used_resources', [])
@@ -2348,6 +2351,7 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
                 # entry-time ledger: the bot cannot be faulted for not pressing a
                 # row the menu does not offer.  This is not a use receipt, but it
                 # removes the egg from the resources this window can demand.
+                entry['egg_unavailable_at'] = float(at)
                 used = entry.setdefault('used_resources', [])
                 if 'egg' in (entry.get('resources') or []) and 'egg' not in used:
                     used.append('egg')
@@ -2366,16 +2370,17 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
                 terminal['general'] = terminal.get('ally')
             metric = record.get('observed_metric')
             metric = metric if isinstance(metric, dict) else {}
-            egg_stage = (type(metric.get('egg_selected')) is int and metric['egg_selected'] > 0
-                         or metric.get('egg_summon_seen') is True
-                         or metric.get('egg_battle') is True)
+            egg_unavailable = (metric.get('egg_menu_unavailable_seen') is True
+                               or metric.get('egg_broken_known') is True
+                               or metric.get('egg_absent_known') is True)
             for entry in _boss_entry_use_targets(active, terminal):
                 if float(entry.get('at') or 0) <= float(at):
                     entry['terminal_at'] = float(at)
-                    ended_at = entry.get('ally_egg_ended_at')
-                    if (egg_stage and not (type(ended_at) in (int, float)
-                                           and float(ended_at) <= float(at))):
-                        entry['card_stage_not_reached'] = True
+                    if egg_unavailable:
+                        entry['egg_unavailable_at'] = float(at)
+                        used = entry.setdefault('used_resources', [])
+                        if 'egg' in (entry.get('resources') or []) and 'egg' not in used:
+                            used.append('egg')
             _record_boss_entry_terminal(state, record, at)
         elif decision in BOSS_ENTRY_EGG_CLEARED_DECISIONS:
             active.clear()
