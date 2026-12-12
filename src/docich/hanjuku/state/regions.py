@@ -99,6 +99,7 @@ KEY_OWNERSHIP = {
     'unreadable_card_strikes': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 不可読カード窓の連続回数 (docich#6044)
     'sortie_launch_screen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # launch 不可画面の連続観測 (docich#6058)
     'attack':           {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
+    'boss_entry_last':  {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},  # 将軍別に保持した実測ボス突入文 (並行突入の上書き対策)
     # --- 出撃/帰還が観測する WorldState ---
     'garrison':        {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
     'garrison_observed_at': {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},

@@ -7,7 +7,7 @@ from docich.hanjuku.flows import battle as battle_flow
 from docich.hanjuku.flows import battle_menus
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.screen import Battle, EggRow, Screen, _partial_egg_battle_menu, classify_text
-from docich.hanjuku.state.regions import plan as _plan_region
+from docich.hanjuku.state.regions import plan as _plan_region, world as _world
 
 MESSAGE = 'ゼウスしょうぐんがボスじょうにせめこんだ!!'
 
@@ -105,6 +105,38 @@ def test_a_consecutive_entry_replacement_closes_the_old_seed_once():
     assert len(closed) == 1
     assert closed[0]['ally'] == 'ゼウス'
     assert closed[0]['screen_kind'] == 'boss_attack_started'
+
+
+def test_remembered_entry_binds_a_standard_panel_after_the_shared_attack_slot_is_gone():
+    entry = {'general': 'ゼウス', 'castle': 'けっかい', 'side': 'attack', 'step': '1-B1',
+             'entry_evidence': 'measured_boss_entry'}
+    mem = {'chapter': 1, 'world': {'boss_entry_last': {'ゼウス': dict(entry)}}}
+    panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
+    assert policy.battle_step(panel, mem) == []
+    policy.battle_step(panel, mem)
+    cur = mem['battle']
+    assert (cur['castle'], cur['side'], cur['step'], cur['entry_evidence']) == (
+        'けっかい', 'attack', '1-B1', 'measured_boss_entry')
+
+
+def test_a_seed_closed_back_to_management_expires_the_remembered_entry():
+    mem = {'chapter': 1, 'launched': {'けっかい': {'general': 'ゼウス', 'step': '1-B1'}}}
+    assert policy.message_step(entry(), mem) == [policy.pad('a')]
+    assert _world(mem)['boss_entry_last']['ゼウス']['step'] == '1-B1'
+    policy.battle_end(mem, 'main_menu')
+    policy.battle_end(mem, 'main_menu')
+    assert 'ゼウス' not in (_world(mem).get('boss_entry_last') or {})
+
+
+def test_an_attack_defender_successor_keeps_the_entry_until_the_chain_ends():
+    entry = {'general': 'ゼウス', 'castle': 'けっかい', 'side': 'attack', 'step': '1-B1',
+             'entry_evidence': 'measured_boss_entry'}
+    mem = {'chapter': 1, 'world': {'boss_entry_last': {'ゼウス': dict(entry)}},
+           'battle': seed_record(panel='boss_entry_measured', precombat=False,
+                                 enemy='クイーン', enemy_hp=0, ally_hp=12,
+                                 start_enemy_hp=70, start_ally_hp=30)}
+    battle_flow.battle_end(mem, 'attack_defender_successor', attack_continues=True)
+    assert _world(mem)['boss_entry_last']['ゼウス']['step'] == '1-B1'
 
 
 def test_mismatched_complete_panel_closes_the_seed_instead_of_absorbing_it():
