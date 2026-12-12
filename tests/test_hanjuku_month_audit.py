@@ -1774,6 +1774,61 @@ def test_blind_a_boss_window_ends_when_an_egg_decision_closes_it(runtime_dir):
     assert _blind_kinds(runtime_dir) == []
 
 
+def _boss_terminal_result(general, *, at=1040.0, step='A:1:boss', outcome='win'):
+    return {'decision': 'battle_result', 'ally': general, 'enemy': 'プリンス',
+            'chart_step': step, 'at': at, 'outcome': outcome,
+            'observed_metric': {'ally_hp': 0 if outcome == 'loss' else 12,
+                                'enemy_hp': 100 if outcome == 'loss' else 0},
+            'reason': '戦闘終了時のHP表示から判定'}
+
+
+def test_blind_a_boss_window_ends_at_the_matching_terminal_battle_result(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'チコリ': 4}
+    a = [{'type': 'pad', 'buttons': ['a']}]
+    value['screen_kind'] = 'text'
+    value['phase'] = 'dialogue'
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('チコリ')],
+                  now=1000, actions=a)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_terminal_result('チコリ')], now=1041, actions=a)
+    value['phase'] = 'concert'
+    for i in range(2, audit.BLIND_A_BOSS_THRESHOLD + 6):
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1040 + i, actions=a)
+    assert _blind_kinds(runtime_dir) == []
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_terminal_result_does_not_hide_the_unused_resource_window(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'チコリ': 4}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('チコリ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_terminal_result('チコリ', outcome='loss')], now=1041)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['general'] == 'チコリ'
+
+
+def test_blind_a_boss_window_survives_an_unmatched_terminal_battle_result(runtime_dir):
+    value = state(5, '3-4', 10)
+    value['policy']['egg_uses'] = {'チコリ': 4}
+    a = [{'type': 'pad', 'buttons': ['a']}]
+    value['screen_kind'] = 'text'
+    value['phase'] = 'dialogue'
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('チコリ')],
+                  now=1000, actions=a)
+    audit.observe(runtime_dir, audit.capture(value), value,
+                  [_boss_terminal_result('チコリ', step='A:1:other')], now=1041, actions=a)
+    value['phase'] = 'concert'
+    for i in range(2, audit.BLIND_A_BOSS_THRESHOLD + 2):
+        audit.observe(runtime_dir, audit.capture(value), value, [], now=1040 + i, actions=a)
+    assert _blind_kinds(runtime_dir) == ['blind_a_streak']
+
+
 class _DiagFrame:
     def __init__(self, tag=b'x'):
         self.tag = tag
