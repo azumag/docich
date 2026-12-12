@@ -2196,6 +2196,22 @@ def battle_menu_step(screen: Screen, mem):
     retreat = _hero_retreat_menu(screen, mem, cur)
     if retreat is not None:
         return retreat
+    if flow and _white_egg_available(screen) and _dying_with_egg(mem, cur):
+        rescue = _survival_state(mem, cur)
+        if (not cur.get('egg_selected') and not cur.get('egg_battle') and not mem.get('egg_battle')
+                and not cur.get('egg_menu_unavailable_seen') and not cur.get('summon_egg_unavailable')
+                and not rescue.get('egg_wait_timed_out')
+                and not _egg_attempt_spent(rescue, cur.get('ally_hp'))):
+            card = flow.get('card')
+            _release_interrupted_card_flow(
+                mem, cur, '危険HPで白文字の卵行を確認したため、切り札の続行をやめ卵を優先する')
+            rescue['egg_priority'] = True
+            _record(mem, 'battle_egg_card_preempt', **_battle_labels(cur), card=card,
+                    observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
+                                     'card': card, 'stage': flow.get('stage')},
+                    resulting_event='card_flow_preempted_by_egg',
+                    reason='次の被弾で倒れる危険HPで使える卵行を実測したため、切り札の開放・確認より卵を先に選ぶ')
+            flow = None
     if flow and flow.get('survival'):
         flow['menu_returns'] = flow.get('menu_returns', 0) + 1
         if flow['stage'] == 'list' and flow['menu_returns'] <= 2:
