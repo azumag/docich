@@ -5690,13 +5690,18 @@ def _progress_advance(state, mem, chapter):
     """Record observed progress in ``state``; return its kind or None.
 
     Only a larger chapter, a newly cleared chapter, a castle name never held
-    in this chapter, a chart order that just became launched, or a new
-    attack-side battle win counts. A road win by a unique marching attack /
-    retake sortie is attack-side evidence even when the entry message did not
-    establish the battle location. Attack wins are forward evidence: a castle
-    siege can need several defender defeats before the capture itself. Counts,
-    losses, defensive wins, the chart step visited and the home castle are not
-    progress by themselves.
+    in this chapter, a chart order that just became launched, a new
+    attack-side battle win, or a measured chapter-end transition milestone
+    counts. A road win by a unique marching attack / retake sortie is
+    attack-side evidence even when the entry message did not establish the
+    battle location. Attack wins are forward evidence: a castle siege can
+    need several defender defeats before the capture itself. Boss defeat,
+    the measured chapter-end save and the completed starter-party departure
+    are likewise one-shot end-of-chapter outcomes: the concert/starter
+    sequence can take many minutes before the next chapter number is
+    measured, but it is not stalled play. Counts, losses, defensive wins,
+    the chart step visited and the home castle are not progress by
+    themselves.
     """
     kind = None
     cleared = _progress_cleared(mem)
@@ -5735,6 +5740,24 @@ def _progress_advance(state, mem, chapter):
         # not evidence that the run moved forward during this audit.
         row = {'castles': [], 'orders': []}
         chapters[str(chapter)] = row
+    save = mem.get('chapter_end_save')
+    transition_milestones = (
+        ('boss_defeated', mem.get('boss_defeated') == chapter),
+        ('chapter_end_save', isinstance(save, dict) and save.get('chapter') == chapter),
+        ('chapter_transition', mem.get('chapter_transition_pending') is True),
+    )
+    for milestone, present in transition_milestones:
+        if not present:
+            continue
+        seen_key = f'{milestone}_progress'
+        if row.get(seen_key) is True:
+            continue
+        row[seen_key] = True
+        # Unlike the initial castle/order inventory these markers exist only
+        # while the current chapter is ending. Even when the audit first sees
+        # the chapter in that state, the marker is fresh transition evidence
+        # and must not be treated as pre-existing inventory.
+        kind = kind or milestone
     castles = row.get('castles') if isinstance(row.get('castles'), list) else []
     row['castles'] = castles
     chart = _progress_chart()
@@ -6097,7 +6120,8 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
     identity = _identity(after, mem)
     last = last_progress if isinstance(last_progress, dict) else {}
     last_kind = (last.get('kind')
-                 if last.get('kind') in {'cleared', 'chapter', 'castle', 'chart_step', 'attack_win'}
+                 if last.get('kind') in {'cleared', 'chapter', 'castle', 'chart_step', 'attack_win',
+                                         'boss_defeated', 'chapter_end_save', 'chapter_transition'}
                  else None)
     last_at = last.get('at') if type(last.get('at')) in (int, float) else None
     plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
