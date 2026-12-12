@@ -8859,6 +8859,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1911-monster-attack-scoring",
             "hanjuku-chart-v1912-monster-soldier-clipped-scan",
             "hanjuku-chart-v1913-resource-menu-opportunity",
+            "hanjuku-chart-v1914-boss-terminal-window-close",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

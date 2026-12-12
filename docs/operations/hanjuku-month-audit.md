@@ -193,6 +193,9 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
   起点にしない。
 - 終了: `egg_choice_select` / `monster_menu_choice` / `monster_menu_wait` /
   `summon_dialogue_paced`（召喚の決定）が出たら卵を使ったとみなして終わり。
+  記録された将軍・stepが矛盾しない `battle_result` が出たら、戦闘自体は終わった証拠として
+  blind-A 用の boss window は終わる。ただし資源使用の観測窓は閉じず、使用決定がないまま
+  600秒へ達した場合は従来どおり `boss_entry_eggs_unused` を保存する。
   `victory_menu_advance` / `chapter_end_save_accept` / `password_entry_seen` /
   `chapter_scope_cleared`、章の変化、が出たらボス撃破として終わり（起票しない）。
 - 起票: 召喚の決定が出ないまま 600 秒（`BOSS_ENTRY_EGG_WINDOW_SECONDS`）経つか、次のボス

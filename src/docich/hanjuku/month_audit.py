@@ -2184,6 +2184,51 @@ def _boss_entry_use_targets(entries, record):
     return [entry for entry in plausible if float(entry.get('at') or 0) == latest]
 
 
+def _boss_entry_terminal_rows(state):
+    rows = state.get('boss_entry_terminal_results')
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows
+            if isinstance(row, dict) and type(row.get('at')) in (int, float)]
+
+
+def _record_boss_entry_terminal(state, record, at):
+    general = _bounded_text(record.get('general') or record.get('ally'), 48)
+    step = _bounded_text(record.get('chart_step'), 64)
+    if not general and not step:
+        return
+    rows = _boss_entry_terminal_rows(state)
+    row = {'general': general or None, 'step': step or None, 'at': float(at)}
+    if not any(existing.get('general') == row['general']
+               and existing.get('step') == row['step']
+               and float(existing.get('at') or 0) == row['at']
+               for existing in rows):
+        rows.append(row)
+    state['boss_entry_terminal_results'] = rows[-30:]
+
+
+def _boss_entry_terminal_seen(state, entry):
+    if type(entry.get('terminal_at')) in (int, float):
+        return True
+    for row in _boss_entry_terminal_rows(state):
+        if float(row.get('at') or 0) < float(entry.get('at') or 0):
+            continue
+        general = row.get('general')
+        step = row.get('step')
+        if general and entry.get('general') and general != entry.get('general'):
+            continue
+        if step and entry.get('step') and step != entry.get('step'):
+            continue
+        if general or step:
+            return True
+    return False
+
+
+def _boss_entry_combat_window_open(state):
+    return any(not _boss_entry_terminal_seen(state, entry)
+               for entry in _boss_entry_active_entries(state))
+
+
 def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
     """Boss entries by generals with resources that never produced use decisions.
 
@@ -2295,6 +2340,14 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
                     used.append('card')
                 if all(name in used for name in (entry.get('resources') or [])):
                     remove_entry(entry)
+        elif decision == 'battle_result':
+            terminal = dict(record)
+            if not terminal.get('general') and terminal.get('ally'):
+                terminal['general'] = terminal.get('ally')
+            for entry in _boss_entry_use_targets(active, terminal):
+                if float(entry.get('at') or 0) <= float(at):
+                    entry['terminal_at'] = float(at)
+            _record_boss_entry_terminal(state, record, at)
         elif decision in BOSS_ENTRY_EGG_CLEARED_DECISIONS:
             active.clear()
     for entry in list(active):
@@ -2323,7 +2376,7 @@ def _diag_buttons(actions):
 def _diag_frame_wanted(state, after):
     if after.get('screen_kind') not in DIAG_FRAME_KINDS:
         return False
-    return bool(state.get('boss_entry_eggs')) or bool(state.get('blind_a'))
+    return _boss_entry_combat_window_open(state) or bool(state.get('blind_a'))
 
 
 def _save_diag_frame(runtime, state, after, actions, frame, now):
@@ -2447,7 +2500,7 @@ def _track_blind_a(runtime, state, after, actions, now, records=None, on_sealed=
     kind = after.get('screen_kind')
     phase = after.get('phase')
     last_phase = phase
-    if kind in ('unknown', 'text') and state.get('boss_entry_eggs'):
+    if kind in ('unknown', 'text') and _boss_entry_combat_window_open(state):
         phase = BLIND_A_BOSS_WINDOW
         eligible = True
     else:
