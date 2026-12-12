@@ -2833,6 +2833,7 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                              'cards_attempted': list((cur.get('survival') or {})
                                                      .get('cards_attempted') or []),
                              'cards_spend_retry': list(cur.get('cards_spend_retry') or ()),
+                             'cards_retry_selected': list(cur.get('cards_retry_selected') or ()),
                              'cards_spend_attempts': dict(cur.get('cards_spend_attempts') or {}),
                              'cards_uncertain': bool((cur.get('survival') or {})
                                                      .get('cards_uncertain')),

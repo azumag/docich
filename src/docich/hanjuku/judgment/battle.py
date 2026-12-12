@@ -10,6 +10,7 @@ from ..state import egg_memory
 from ..state.regions import world as _world, sorties as _sorties, plan as _plan_region
 
 import time
+from collections import Counter
 from dataclasses import asdict
 
 from ...hanjuku_egg_reference import GENERAL_EGGS, enemy_egg_triggers, general_max_hp
@@ -3101,9 +3102,7 @@ def _retreat_remaining_cards(cur):
                if isinstance(card, str)}
     used = [card for card in (cur.get('cards_used') or ()) if isinstance(card, str)]
     remaining = []
-    for card in cur.get('cards_selected') or ():
-        if not isinstance(card, str):
-            continue
+    for card in _card_selection_copy_entries(cur):
         if card in used:
             used.remove(card)
         elif card not in missing:
@@ -3140,6 +3139,41 @@ def _note_card_spend_attempt(cur, card):
     legacy = cur.setdefault('cards_spend_retry', [])
     if card not in legacy:
         legacy.append(card)
+
+
+def _card_selection_copy_entries(cur, *, legacy_retry_attempts=False):
+    """Selection actions collapsed to the distinct-copy episodes they prove.
+
+    ``cards_selected`` is an action ledger, not an inventory count. A bounded
+    retry deliberately selects the same unconfirmed physical card again, so
+    that repeated action must not mint another remaining copy. New states mark
+    the exact re-selection in ``cards_retry_selected``. The legacy spend-attempt
+    count is only for post-battle audit compatibility: during live play it can
+    precede the re-selection input, so it must not consume an untouched copy.
+    At least one selection for a name always remains: a retry count can
+    collapse duplicate actions but cannot erase the first copy.
+    """
+    cur = cur if isinstance(cur, dict) else {}
+    selected = [card for card in (cur.get('cards_selected') or ())
+                if isinstance(card, str)]
+    counts = Counter(selected)
+    retry_counts = Counter(card for card in (cur.get('cards_retry_selected') or ())
+                           if isinstance(card, str))
+    if legacy_retry_attempts:
+        for card, count in _card_spend_attempts(cur).items():
+            if count > 0:
+                retry_counts[card] = max(retry_counts.get(card, 0), count)
+    keep = {}
+    for card, count in counts.items():
+        retries = min(retry_counts.get(card, 0), max(0, count - 1))
+        keep[card] = count - retries
+    emitted = Counter()
+    entries = []
+    for card in selected:
+        if emitted[card] < keep.get(card, 0):
+            entries.append(card)
+            emitted[card] += 1
+    return entries
 
 
 def _retreat_cards_to_spend(cur):

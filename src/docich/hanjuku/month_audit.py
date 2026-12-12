@@ -1631,7 +1631,12 @@ def _battle_resources(record):
     pending = record.get('card')
     if not isinstance(pending, str):
         pending = metric.get('card_pending') if isinstance(metric.get('card_pending'), str) else None
-    remaining = _remaining_cards(selected, used)
+    from .judgment.battle import _card_selection_copy_entries
+    # cards_selected records selection actions. A bounded retry is another
+    # action against the same unconfirmed copy, so collapse that lineage before
+    # treating duplicate entries as separate remaining resources (#6777).
+    remaining = _remaining_cards(_card_selection_copy_entries(
+        metric, legacy_retry_attempts=True), used)
     if pending and pending not in remaining and pending not in used:
         remaining.append(pending)
     # owner 2026-11-26: a battle that never opened the card list carries no
@@ -1672,6 +1677,8 @@ def _battle_resources(record):
         'card_pending': pending,
         'cards_attempted': sorted(attempted)[:12],
         'cards_spend_retry': sorted(retried)[:12],
+        'cards_retry_selected': sorted(card for card in (metric.get('cards_retry_selected') or ())
+                                       if isinstance(card, str))[:12],
         'cards_unconfirmed_egg_drop': _egg_drop_cards(remaining)[:12],
         # docich#5158: selections whose announce receipt never calibrated are
         # the same structural gap as egg-drop cards — the audit cannot tell a
@@ -1802,9 +1809,10 @@ def _battle_resource_event(record):
         # docich#5198: a remaining card the survival list already tried is the
         # same unconfirmed signature even when the settle never reached the
         # cards_unclassified ledger (e.g. the flow was dropped or the battle
-        # ended mid-attempt). docich#5676: an announce retry's re-selection
-        # leaves the same detection-limit remnant when measured use confirms
-        # only one of the intentional duplicate selected entries.
+        # ended mid-attempt). docich#6777: an announce retry's re-selection is
+        # collapsed back into the same physical-copy lineage before this check;
+        # the retry receipt therefore downgrades that one ambiguous copy instead
+        # of minting extra high-confidence remaining copies.
         'cards_unconfirmed_only': _remaining_cards_are_unconfirmed(
             resources['cards_remaining'], resources['cards_unconfirmed_egg_drop'],
             resources['cards_unclassified'], resources['cards_attempted'],
@@ -1812,6 +1820,7 @@ def _battle_resource_event(record):
         'cards_unclassified': resources['cards_unclassified'],
         'cards_attempted': resources['cards_attempted'],
         'cards_spend_retry': resources['cards_spend_retry'],
+        'cards_retry_selected': resources.get('cards_retry_selected') or [],
         'card_pending': resources['card_pending'],
         'general': general,
         'enemy': _bounded_text(record.get('enemy') or metric.get('enemy'), 48),

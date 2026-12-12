@@ -119,3 +119,4 @@ def test_critical_survival_retries_unconfirmed_card_and_allows_extra_checks():
     assert p.card_list_step(two, mem) == []
     assert p.card_list_step(two, mem) == [p.pad('a')]
     assert cur['cards_spend_attempts']['イッテツーン'] == 1
+    assert cur['cards_retry_selected'] == ['イッテツーン']

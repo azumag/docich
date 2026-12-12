@@ -22,7 +22,8 @@ from . import egg_bait
 from .battle import _card_battle_reading, _card_gate_close, _hero_retreat_open, _remember_general_for_summon
 from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CARD_LIST_CURSOR_LIMIT,
                                CARD_MENU_OPEN_DRAW_WAITS, CARD_MENU_OPEN_RETRIES,
-                               CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_spend_attempts, _note_card_spend_attempt,
+                               CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_selection_copy_entries,
+                               _card_spend_attempts, _note_card_spend_attempt,
                                OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels,
                                _begin_card_flow, _card_damage_context, _card_miss_evidence, _card_usable_here,
                                _confirm_card_effect,
@@ -1417,6 +1418,8 @@ def _survival_card_list(screen, mem, cur, flow, names):
     rescue['cards_uncertain'] = False
     cur['card_consumption_complete'] = False
     cur.setdefault('cards_selected', []).append(card)
+    if card in retry:
+        cur.setdefault('cards_retry_selected', []).append(card)
     _clear_summon_card_open_count(cur, card)
     _note_card_flow_event(mem, cur, 'select', card=card, allowed=gate.get('allowed'),
                           role=gate.get('role'), ally_hp=cur.get('ally_hp'),
@@ -1829,7 +1832,9 @@ def _remaining_carried_cards(mem, cur):
         return []
     missing = set(cur.get('cards_missing') or ())
     used_counts = Counter(c for c in (cur.get('cards_used') or []) if isinstance(c, str))
-    selected_counts = Counter(c for c in (cur.get('cards_selected') or []) if isinstance(c, str))
+    # Selection is an action ledger. A bounded re-selection of the same
+    # unconfirmed copy must not consume a second physical copy from the kit.
+    selected_counts = Counter(_card_selection_copy_entries(cur))
     unclassified_counts = Counter(c for c in (cur.get('cards_unclassified') or []) if isinstance(c, str))
 
     def _left_from(source):
@@ -3095,6 +3100,9 @@ def card_list_step(screen: Screen, mem):
         cur['card_damage_rescue_needed'] = False
         cur['card_consumption_complete'] = False
         cur.setdefault('cards_selected', []).append(flow['card'])
+        if (flow.get('announce_retried') is True
+                and flow.get('announce_retry_card') == flow.get('card')):
+            cur.setdefault('cards_retry_selected', []).append(flow['card'])
         _clear_summon_card_open_count(cur, flow['card'])
         _note_card_flow_event(mem, cur, 'select', card=flow['card'],
                               allowed=gate.get('allowed'), role=gate.get('role'),
@@ -3186,6 +3194,7 @@ def card_list_step(screen: Screen, mem):
             # missing-card path; a still-carried row gets one more A.
             if not flow.get('announce_retried'):
                 flow['announce_retried'] = True
+                flow['announce_retry_card'] = flow.get('card')
                 flow.update(stage='list', selection_planned=False,
                             announce_ticks=0, cursor_ticks=0, list_observations=0,
                             list_same_observations=0, list_obs_sha=None, announce_absent_frames=[])
