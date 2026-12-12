@@ -8864,6 +8864,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1916-source-probe-menu-ownership",
             "hanjuku-chart-v1917-successor-egg-evidence",
             "hanjuku-chart-v1918-boss-card-after-egg-stage",
+            "hanjuku-chart-v1919-boss-card-egg-priority",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
