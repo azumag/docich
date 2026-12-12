@@ -249,6 +249,52 @@ def test_a_live_attack_march_defers_the_incident_until_its_window_expires(tmp_pa
     assert incidents[0]['signature'] == 'progress_stalled_30m:ch12'
 
 
+def test_a_live_chart_attack_march_without_a_purpose_field_defers_the_incident(tmp_path):
+    # docich#6764 / g1639 ch4: boss retry evidence left 4-B2 en route to an
+    # unowned season-king site with purpose=None. The wave itself was still
+    # the forward work the month was waiting for, so the audit must use the
+    # unowned target as attack evidence instead of filing at 30 minutes.
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['world'] = {'sorties': {'A:live:M1': {
+        'general': 'マサラ', 'source': 'アルマムーン', 'target': 'ファンゴル',
+        'status': 'en_route', 'tick': 990,
+    }}}
+    for step in range(16):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_an_unpurposed_march_to_an_owned_castle_does_not_defer_progress(tmp_path):
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['world'] = {'sorties': {'A:move:M1': {
+        'general': 'コンポート', 'source': 'ワフェルダ', 'target': 'アルマムーン',
+        'status': 'en_route', 'tick': 990,
+    }}}
+    fires = [step for step in range(20)
+             if _sample(tmp_path, mem, now=1000.0 + step * 120) is not None]
+    assert fires == [15]
+
+
+def test_an_unpurposed_attack_order_start_defers_during_launch_preparation(tmp_path):
+    mem = _mem(chapter=12)
+    mem['tick'] = 1000
+    mem['order_start_tick'] = {'A:live:M1': 990}
+    mem['plan'] = {
+        'active': 'A:live:M1',
+        'orders': {'A:live:M1': 'pending'},
+        'chart_plan': {'orders': [{
+            'step': 'A:live:M1', 'general': 'ランプータン', 'source': 'アルマムーン',
+            'target': 'アファニア',
+        }]},
+    }
+    mem['world'] = {'sorties': {}, 'launched_orders': {}}
+    for step in range(16):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+
 def test_a_fresh_attack_order_start_defers_during_launch_preparation(tmp_path):
     # g1635 ch12 25-6 (2026-12-11 05:55-05:58Z): after the unverified launch
     # was re-armed, the bot was actively walking the retake's source/cards/
