@@ -44,6 +44,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _monster_only_eggless_card_allowed,
                                _release_interrupted_card_flow,
                                _hero_losing_melee, _hero_retreat_needed, _is_hero_general, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
+                               _measured_boss_entry_context,
                                _launched_carried_snapshot,
                                _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal,
                                _hp1_resource_hold, _opening_resource_menu,
@@ -65,6 +66,34 @@ from ..strategy.orders import (LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_so
                                 _garrison_move, _match_sortie, _order_for_step, _tactics)
 
 
+def _remember_boss_entry(mem, general, castle, step):
+    """Keep a measured boss entry keyed by its actor.
+
+    Chapter boss waves can enter in parallel.  ``plan.attack`` necessarily
+    names only the newest message, but each actor's later battle panel still
+    needs the castle/step carried by its own measured entry.
+    """
+    if not isinstance(general, str) or not general or not isinstance(castle, str) or not castle:
+        return
+    entries = _world(mem).setdefault('boss_entry_last', {})
+    entries.pop(general, None)
+    entries[general] = {'general': general, 'castle': castle, 'side': 'attack', 'step': step,
+                        'entry_evidence': 'measured_boss_entry',
+                        'tick': int(mem.get('tick') or 0)}
+    while len(entries) > 12:
+        entries.pop(next(iter(entries)))
+
+
+def _forget_boss_entry(mem, general):
+    if not isinstance(general, str) or not general:
+        return
+    store = _world(mem)
+    entries = store.get('boss_entry_last') or {}
+    entries.pop(general, None)
+    if not entries:
+        store.pop('boss_entry_last', None)
+
+
 def observe_entry_return(screen, mem):
     """A measured management menu ends an entry that never reached combat.
 
@@ -81,6 +110,7 @@ def observe_entry_return(screen, mem):
             side=entry.get('side'), general=entry.get('general'), screen=screen.kind,
             resulting_event='unclassified_entry_closed',
             reason='戦闘未開始のまま管理画面へ戻ったため古い城情報を解除')
+    _forget_boss_entry(mem, entry.get('general'))
     _plan_region(mem)['attack'] = None
     mem.pop('battle_seen', None)
 
@@ -135,8 +165,12 @@ def observe_season_king_panel(screen, mem):
         return
     attack = _plan_region(mem).get('attack') or {}
     rows = _season_king_rows(screen) if (not cur or seed) and mem.get('chapter') == 4 else None
-    if (not rows or attack.get('side') != 'attack' or attack.get('entry_evidence') != 'measured_boss_entry'
-            or rows[0].name != attack.get('general')):
+    entry = _measured_boss_entry_context(mem, rows[0].name) if rows else None
+    if entry is None and rows and rows[0].name == attack.get('general'):
+        entry = attack
+    if (not rows or not isinstance(entry, dict) or entry.get('side') != 'attack'
+            or entry.get('entry_evidence') != 'measured_boss_entry'
+            or rows[0].name != entry.get('general')):
         mem.pop('season_king_seen', None)
         return
     ally, king = rows
@@ -2398,6 +2432,8 @@ def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=Fal
     mem.pop('melee_opening_candidate', None)
     mem.pop('boss_seed_handoff', None)
     mem.pop('battle', None)
+    if screen_kind in ENTRY_RETURN_KINDS:
+        _forget_boss_entry(mem, cur.get('ally'))
     if not preserve_attack:
         _plan_region(mem)['attack'] = None
     _record(mem, 'boss_battle_seed_closed', **_battle_labels(cur),
@@ -2437,6 +2473,7 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                                selected_interrupted=selected_interrupted)
     mem['battle_seen'] = None
     mem.pop('battle', None)
+    _forget_boss_entry(mem, cur.get('ally'))
     _plan_region(mem)['attack'] = None
     enemy_hp, ally_hp = cur.get('enemy_hp'), cur.get('ally_hp')
     # docich#6220: a 0 that was never verified by a positive ally HP reading
@@ -3154,6 +3191,7 @@ def message_step(screen: Screen, mem):
                         reason='ボス城への出撃が複数在途のため注文は特定せず、実測文のみで進行')
                 _plan_region(mem)['attack'] = {'general': general, 'castle': boss_cell, 'side': 'attack',
                                  'step': None, 'entry_evidence': 'measured_boss_entry'}
+                _remember_boss_entry(mem, general, boss_cell, None)
                 return [pad('a')]
             held = mem.get('boss_entry_hold') or {}
             misses = held.get('n') + 1 if held.get('text') == text else 1
@@ -3176,10 +3214,12 @@ def message_step(screen: Screen, mem):
                     reason=f'出撃注文と一致しない突入文を{BOSS_ENTRY_HOLD_LIMIT}回保留したため表示を閉じる')
             _plan_region(mem)['attack'] = {'general': general, 'castle': boss_cell, 'side': 'attack',
                              'step': step, 'entry_evidence': 'measured_boss_entry'}
+            _remember_boss_entry(mem, general, boss_cell, step)
             return [pad('a')]
         _bind_sortie(mem, step, boss_cell, general)
         _plan_region(mem)['attack'] = {'general': general, 'castle': boss_cell, 'side': 'attack', 'step': step,
                          'entry_evidence': 'measured_boss_entry'}
+        _remember_boss_entry(mem, general, boss_cell, step)
         _boss_entry_seed(mem, general, boss_cell, step)
         _record(mem, 'attack_observed', chart_step=step, general=general, castle=boss_cell,
                 expected_metric={'general': general}, observed_metric={'general': general, 'message': text},

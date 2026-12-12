@@ -28,10 +28,37 @@ ENTRY_RETURN_KINDS = frozenset({'main_menu', 'castle_info', 'castle_menu',
     'shop_quantity_prompt', 'shop_quantity', 'shop_exit_confirm', 'discharge_menu'})
 
 
+def _measured_boss_entry_context(mem, general):
+    """Newest measured boss-entry context for this general.
+
+    ``plan.attack`` is one shared slot, so a parallel boss entry overwrites an
+    earlier one before either fight reaches its panel.  The entry message
+    itself is measured per general; keep that per-general receipt available
+    when the shared slot already points at another wave.
+    """
+    if not isinstance(general, str) or not general:
+        return None
+    entries = _world(mem).get('boss_entry_last') or {}
+    entry = entries.get(general)
+    if (not isinstance(entry, dict) or entry.get('general') != general
+            or entry.get('side') != 'attack'
+            or entry.get('entry_evidence') != 'measured_boss_entry'
+            or not entry.get('castle')):
+        return None
+    return dict(entry)
+
+
 def _battle_context(mem, ally):
     """Only a matching attack message establishes a battle location and side."""
     attack = _plan_region(mem).get('attack') or {}
     captured = set(mem.get('captured', []))
+    boss_entry = _measured_boss_entry_context(mem, ally)
+    if boss_entry is not None and attack.get('general') != ally:
+        step = boss_entry.get('step')
+        if step is None:
+            step = _sortie_step_for(mem, ally, boss_entry.get('castle'))
+        return {'castle': boss_entry.get('castle'), 'side': 'attack', 'step': step,
+                'entry_evidence': 'measured_boss_entry'}
     if attack.get('side') == 'defense' or (attack.get('general') and attack.get('general') == ally):
         side = attack.get('side')
         if side == 'attack' and attack.get('castle') in captured:
