@@ -1002,6 +1002,50 @@ def _unreadable_battle_frame(screen, mem, cur):
     same reviewed A burst used for 'unknown' frames resume an established
     melee.
     """
+    from . import battle_menus
+    if battle_menus._is_empty_card_list_text(screen) or _card_picker_rows(screen):
+        return battle_menus.card_list_step(screen, mem)
+    flow = cur.get('card_flow')
+    if isinstance(flow, dict):
+        stage = flow.get('stage')
+        selection_in_flight = _card_flow_has_selection(cur, flow)
+        if stage == 'menu' and not flow.get('read_kit'):
+            flow['battle_frames_without_receipt'] = int(flow.get('battle_frames_without_receipt') or 0) + 1
+            waited = flow['battle_frames_without_receipt']
+            since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
+            if since_b < CARD_MENU_OPEN_DRAW_WAITS:
+                return []
+            retries = int(flow.get('menu_open_retries') or 0)
+            if retries < CARD_MENU_OPEN_RETRIES:
+                flow['menu_open_last_b_frame'] = waited
+                flow['menu_open_retries'] = retries + 1
+                _record(mem, 'battle_card_menu_open_retry', **_battle_labels(cur),
+                        card=flow.get('card'),
+                        observed_metric={'retry': retries + 1,
+                                         'battle_frames_without_receipt': waited,
+                                         'transition_screen': 'battle_unreadable'},
+                        resulting_event='menu_open_retry_not_yet_confirmed',
+                        reason='開放Bのあと未読可の戦闘画面が描画待ちを超えて続くため、開き途中の取消しを避けつつ間隔を置いて再送する')
+                return [pad('b')]
+            _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
+            if selection_in_flight:
+                cur['card_unreadable_released'] = True
+            return []
+        if stage in ('down', 'list'):
+            waits = int(flow.get('list_open_battle_waits') or 0) + 1
+            flow['list_open_battle_waits'] = waits
+            if waits >= CARD_LIST_OPEN_WAITS:
+                _card_use_unclassified(mem, cur, '切り札一覧が開かないまま白兵へ戻った')
+                if selection_in_flight:
+                    cur['card_unreadable_released'] = True
+            return []
+        if stage == 'announce' and selection_in_flight:
+            waited = int(flow.get('battle_frames_without_receipt') or 0) + 1
+            flow['battle_frames_without_receipt'] = waited
+            if waited >= 2:
+                _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
+                cur['card_unreadable_released'] = True
+            return []
     pending = cur.get('command_open_pending')
     if isinstance(pending, dict):
         waits = int(pending.get('unreadable_waits') or 0) + 1
@@ -1017,7 +1061,8 @@ def _unreadable_battle_frame(screen, mem, cur):
         if retry:
             return [pad('b')]
         _settle_unreadable_command_open(mem, cur, pending)
-    if cur.get('command_open_unreadable_expired') and _unreadable_power_mash_ready(mem, cur):
+    if ((cur.get('command_open_unreadable_expired') or cur.get('card_unreadable_released'))
+            and _unreadable_power_mash_ready(mem, cur)):
         _record(mem, 'battle_melee', **_battle_labels(cur),
                 enemy=cur.get('enemy'), enemy_hp=cur.get('enemy_hp'),
                 ally_hp=cur.get('ally_hp'),
@@ -1025,7 +1070,7 @@ def _unreadable_battle_frame(screen, mem, cur):
                                  'screen': screen.kind},
                 melee_control_mode='unreadable_power_mash',
                 a_frames_sent=POWER_TAPS * 3,
-                reason='開放待ちの清算後もパネルが未読可で白兵が続くため、確立済みのA連打入力を再開')
+                reason='未読可パネルの操作待ちを清算しても白兵が続くため、A連打入力を再開')
         return _power_mash(mem, cur)
     return []
 
