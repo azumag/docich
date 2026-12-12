@@ -1548,6 +1548,27 @@ def test_boss_entry_with_confirmed_carried_card_and_no_use_is_recorded(runtime_d
     assert '卵使用の決定なし' not in comment
 
 
+def test_boss_entry_spent_confirmed_card_is_not_demanded(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10), cards=('クースカン', 'ノリウツール'))
+    value['policy']['kit_spent'] = {'A:1:boss': ['クースカン', 'ノリウツール']}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    assert _boss_kinds(runtime_dir) == []
+
+
+def test_boss_entry_only_the_unspent_confirmed_card_is_demanded(runtime_dir):
+    value = _confirmed_card_boss_state(state(5, '3-4', 10), cards=('クースカン', 'ノリウツール'))
+    value['policy']['kit_spent'] = {'A:1:boss': ['クースカン']}
+    audit.observe(runtime_dir, audit.capture(value), value, [_boss_entry('アテナ')], now=1000)
+    audit.observe(runtime_dir, audit.capture(value), value, [],
+                  now=1000 + audit.BOSS_ENTRY_EGG_WINDOW_SECONDS + 1)
+    records = [r for r in audit.load_incidents(runtime_dir)
+               if r.get('kind') == 'boss_entry_eggs_unused']
+    assert len(records) == 1
+    assert records[0]['battle_event']['cards_remaining'] == ['ノリウツール']
+
+
 def test_boss_entry_ignores_a_resource_use_from_another_step(runtime_dir):
     # docich#6381/#6370: boss_window中の ``monster_menu_choice`` は別stepの
     # 戦闘でも記録される。明示stepが違う決定で卵使用済みにしない。

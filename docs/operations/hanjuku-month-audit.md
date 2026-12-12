@@ -198,6 +198,9 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
   600秒へ達した場合は従来どおり `boss_entry_eggs_unused` を保存する。
   `victory_menu_advance` / `chapter_end_save_accept` / `password_entry_seen` /
   `chapter_scope_cleared`、章の変化、が出たらボス撃破として終わり（起票しない）。
+- 切り札: 出撃確定の `departure_binding` だけを使い、同じstepの `kit_spent` にある
+  確定使用済みカードは残り札へ数えない。ボス突入前の通常戦闘で使い切った札を
+  「ボス戦で未使用」と扱わない。
 - 起票: 召喚の決定が出ないまま 600 秒（`BOSS_ENTRY_EGG_WINDOW_SECONDS`）経つか、次のボス
   突入が来たとき。同じ `(chapter, kind, general, step)` は900秒cooldown。
 - **勝敗は測れない**ので題名に「敗北」を使わない。HP0は観測していないと本文に書く。

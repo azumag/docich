@@ -2074,13 +2074,21 @@ def _boss_entry_confirmed_cards(mem, general, step):
     else:
         snapshots = []
     cards = []
+    spent_by_step = mem.get('kit_spent') if isinstance(mem.get('kit_spent'), dict) else {}
+    spent = spent_by_step.get(step) if isinstance(step, str) else []
+    spent = spent if isinstance(spent, list) else []
     for snapshot in snapshots:
         binding = snapshot.get('departure_binding')
         binding = binding if isinstance(binding, dict) else {}
         if binding.get('general') != general:
             continue
-        for card in binding.get('cards') or []:
-            if isinstance(card, str) and card and card not in cards:
+        remaining = [card for card in (binding.get('cards') or [])
+                     if isinstance(card, str) and card]
+        for card in spent:
+            if card in remaining:
+                remaining.remove(card)
+        for card in remaining:
+            if card not in cards:
                 cards.append(card)
     return cards[:3]
 
