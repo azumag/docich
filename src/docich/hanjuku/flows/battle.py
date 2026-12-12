@@ -260,6 +260,20 @@ def _attack_defender_successor(mem, cur, b):
     context = {'castle': cur['castle'], 'side': 'attack', 'general': cur['ally'],
                'step': cur.get('step'), 'entry_evidence': cur.get('entry_evidence')}
     beaten = cur['enemy']
+    previous_egg = cur.get('predecessor_egg_evidence')
+    egg_evidence = dict(previous_egg) if isinstance(previous_egg, dict) else {}
+    if type(cur.get('egg_selected')) is int and cur['egg_selected'] > 0:
+        egg_evidence['egg_selected'] = max(int(egg_evidence.get('egg_selected') or 0),
+                                           cur['egg_selected'])
+    for key in ('egg_summon_seen', 'egg_battle', 'egg_menu_unavailable_seen'):
+        if cur.get(key) is True:
+            egg_evidence[key] = True
+    if egg_evidence:
+        mem['attack_successor_egg_evidence'] = {
+            'ally': cur.get('ally'), 'enemy': b.enemy, 'castle': cur.get('castle'),
+            'evidence': egg_evidence}
+    else:
+        mem.pop('attack_successor_egg_evidence', None)
     battle_end(mem, 'attack_defender_successor', attack_continues=True)
     reset_battle_controls(mem)
     _plan_region(mem)['attack'] = context
@@ -1090,6 +1104,15 @@ def battle_step(screen: Screen, mem):
         # ally above 0 in the fight it just closed; consume that receipt once.
         if mem.pop('battle_ally_hp_verified', None) == b.ally:
             cur['ally_hp_positive_seen'] = True
+        successor_egg = mem.pop('attack_successor_egg_evidence', None)
+        if (isinstance(successor_egg, dict)
+                and successor_egg.get('ally') == b.ally
+                and successor_egg.get('enemy') == b.enemy
+                and successor_egg.get('castle') == cur.get('castle')):
+            # docich#6757: keep predecessor evidence separate from the live
+            # battle controls. It is terminal-receipt evidence for the same
+            # continuous attack, not proof that this defender's menu was opened.
+            cur['predecessor_egg_evidence'] = dict(successor_egg.get('evidence') or {})
         if seed_handoff is not None:
             cur['panel'] = 'boss_entry_measured'
             cur['precombat'] = False
@@ -2679,6 +2702,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         resulting = f'attack_continues:{castle}'
     elif defense_retained:
         resulting = f'defense_retained:{castle}'
+    predecessor_egg = cur.get('predecessor_egg_evidence')
+    predecessor_egg = predecessor_egg if isinstance(predecessor_egg, dict) else {}
     # owner 2026-11-26: ボス戦で携行切り札を使わずに終わった戦闘は issue にする
     # （召喚獣戦メニューを通らない白兵のボス戦でも同じ証拠を残す）。
     _boss_card = _boss_card_left_unused(mem, cur)
@@ -2717,15 +2742,19 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                              # False に戻っても、この戦闘が召喚戦に入った証拠。
                              'egg_battle': bool(cur.get('egg_summon_seen')
                                                 or cur.get('egg_battle')
-                                                or mem.get('egg_battle')),
-                             'egg_selected': int(cur.get('egg_selected') or 0),
-                             'egg_summon_seen': bool(cur.get('egg_summon_seen')),
+                                                or mem.get('egg_battle')
+                                                or predecessor_egg.get('egg_battle')),
+                             'egg_selected': max(int(cur.get('egg_selected') or 0),
+                                                 int(predecessor_egg.get('egg_selected') or 0)),
+                             'egg_summon_seen': bool(cur.get('egg_summon_seen')
+                                                     or predecessor_egg.get('egg_summon_seen')),
                              # owner (F2): 白行の実測。台帳由来の
                              # own_egg_positive_observed だけでは「使える卵を
                              # 見た」証拠にならないため、監査が両者を区別
                              # できるよう実測フラグを残す。
                              'egg_white_seen': bool(cur.get('egg_white_seen')),
-                             'egg_menu_unavailable_seen': bool(cur.get('egg_menu_unavailable_seen')),
+                             'egg_menu_unavailable_seen': bool(cur.get('egg_menu_unavailable_seen')
+                                                               or predecessor_egg.get('egg_menu_unavailable_seen')),
                              'egg_menu_unread_seen': bool(cur.get('egg_menu_unread_seen')),
                              'command_open_pending': isinstance(cur.get('command_open_pending'), dict),
                              'command_open_owner': ((cur.get('command_open_pending') or {})
