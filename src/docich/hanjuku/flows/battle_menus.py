@@ -697,21 +697,44 @@ def orphan_battle_menu_step(screen, mem, *, owner_active=None):
     return []
 
 
+def card_menu_open_transition_owned(screen, mem):
+    """Whether the card-menu open transition owns this text/unknown frame.
+
+    The ownership test is separate from the mutating step so the no-input
+    fallback can stand down while the transition intentionally waits.  Once
+    the spaced retry budget and the final draw window are both exhausted the
+    frame is no longer owned and the ordinary bounded recovery may run.
+    """
+    if screen.kind not in ('unknown', 'text'):
+        return False
+    cur = mem.get('battle') or {}
+    flow = cur.get('card_flow')
+    if not isinstance(flow, dict) or flow.get('stage') != 'menu' or flow.get('read_kit'):
+        return False
+    retries = int(flow.get('menu_open_retries') or 0)
+    if retries < CARD_MENU_OPEN_RETRIES:
+        return True
+    waited = int(flow.get('battle_frames_without_receipt') or 0)
+    since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
+    return since_b < CARD_MENU_OPEN_DRAW_WAITS
+
+
 def card_menu_open_transition_step(screen, mem):
     """Count unreadable battle/menu draw frames toward a card menu open retry.
 
     ``flows.battle`` can retry the opening B only while the panel is classified
     as ``battle``. A fast lethal fight instead spends the whole open window in
-    ``unknown`` draw frames, so no retry ever fires and the general dies with
-    the planned card still held (docich#6679, g1635 ch12 26-6). The same
-    spaced budget applies here; after the bounded retries the frame falls back
-    to the ordinary unreadable-screen recovery.
+    ``unknown`` or typed ``text`` draw frames, so no retry ever fires and the
+    general dies with the planned card still held (docich#6679, g1635 ch12
+    26-6; docich#6786, g1639 ch8 7-5). The same spaced budget applies here;
+    after the bounded retries the frame falls back to the ordinary
+    unreadable-screen recovery.
     """
-    if screen.kind != 'unknown':
+    if screen.kind not in ('unknown', 'text'):
         return None
     cur = mem.get('battle') or {}
     flow = cur.get('card_flow')
-    if not isinstance(flow, dict) or flow.get('stage') != 'menu':
+    if not isinstance(flow, dict) or flow.get('stage') != 'menu' or flow.get('read_kit'):
         return None
     flow['battle_frames_without_receipt'] = int(flow.get('battle_frames_without_receipt') or 0) + 1
     waited = flow['battle_frames_without_receipt']

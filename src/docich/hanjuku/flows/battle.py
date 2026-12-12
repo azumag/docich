@@ -1103,6 +1103,12 @@ def battle_step(screen: Screen, mem):
             mem['battle'].pop('finished_replacement_seen', None)
             return _unreadable_battle_frame(screen, mem, mem['battle'])
         return []  # partial panel must not replace the last clear HP/context
+    # The measured battle foreground supersedes any castle-menu open that was
+    # still inside its bounded post-A grace.  Keeping that grace into the fight
+    # makes text/unknown battle transitions look like a castle menu owner and
+    # can starve the opening card input (#6786).
+    for key in ('expect_menu', 'expect_menu_reads', 'expect_menu_count_tick'):
+        mem.pop(key, None)
     _migrate_card_evidence(mem)
     cur = mem.get('battle')
     seed_handoff = _prepare_boss_seed_handoff(mem, cur, b)

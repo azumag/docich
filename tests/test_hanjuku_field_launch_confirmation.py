@@ -51,7 +51,8 @@ def test_field_encounter_confirms_the_unique_unconfirmed_launch_once():
     assert len(confirmed(mem)) == 1
     assert confirmed(mem)[0]['observed_metric']['evidence'] == 'field_encounter_observed'
 
-    policy.message_step(screen, mem)
+    from docich.hanjuku.strategy.orders import _bind_sortie
+    _bind_sortie(mem, STEP, TARGET, GENERAL)
     assert len(confirmed(mem)) == 1
     assert mem['month_sorties']['launches'] == 1
 
@@ -109,3 +110,34 @@ def test_read_only_roster_probe_starts_alone_do_not_raise_order_start_without_la
     assert counts['order_start_roster_probe'] == 2
     assert counts['order_start_departure'] == 0
     assert 'order_start_without_launch' not in month_audit._signals({}, counts, 0, 0, 0)
+
+
+def test_castle_entry_arrival_settles_the_unconfirmed_launch_and_probe():
+    # docich#6786: the attack-entry message is stronger evidence than the
+    # marker/roster launch probe.  If it only marks arrival, the probe and
+    # launch latch survive into the battle and the month audit falsely sees
+    # order_start_without_launch even though the attacker is already fighting.
+    mem = memory()
+    mem['sortie_launch_pending'] = STEP
+    _flow(mem)['launch_probe'] = {STEP: {'general': GENERAL, 'source': SOURCE,
+                                         'target': TARGET, 'blind': True, 'kept': True,
+                                         'reads': 5, 'tick': 90}}
+    screen = Screen([], None, GENERAL + 'しょうぐんが' + TARGET + 'じょうにのりこんだ!!',
+                    kind='attack_started')
+    assert policy.message_step(screen, mem) == [policy.pad('a')]
+    sortie = _sorties(mem)[STEP]
+    assert sortie['launch_confirmed'] is True
+    assert STEP not in (_flow(mem).get('launch_probe') or {})
+    assert mem.get('sortie_launch_pending') is None
+    assert _plan_region(mem)['orders'][STEP] == 'launched'
+    assert GENERAL not in _world(mem)['garrison'][SOURCE]
+    assert mem['month_sorties']['launches'] == 1
+    rows = confirmed(mem)
+    assert len(rows) == 1
+    assert rows[0]['observed_metric']['evidence'] == 'attack_entry_arrival'
+    assert rows[0]['observed_metric']['probe_blind'] is True
+    assert rows[0]['observed_metric']['probe_kept'] is True
+
+    policy.message_step(screen, mem)
+    assert len(confirmed(mem)) == 1
+    assert mem['month_sorties']['launches'] == 1
