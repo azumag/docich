@@ -27,6 +27,7 @@ from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..strategy.bargains import forget_picked, note_card_carried
 from ..strategy.boss_cards import UNSEEN, boss_card_reserved, boss_kit
 from ..strategy import card_census as card_census_booking
+from ..strategy import unreadable_card_block
 from ..strategy.kit import (CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS,
                            NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT,
                             ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids,
@@ -3269,6 +3270,9 @@ def _empty_card_select_step(screen, mem, order):
         return None
     step = order['step']
     census_was_due = card_census_booking.due(mem) is not None
+    # This panel is readable positive evidence about the inventory, so the
+    # source is not an unreadable-card source any more.
+    unreadable_card_block.clear(mem, source=_source(order, mem))
     observe_full_card_inventory(mem, [])
     mem.pop(BALMUNG_HELD, None)
     # Drift records inside the full read may themselves book a census. This
@@ -3747,7 +3751,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                              'screen_text': getattr(screen, 'text', '')[:200],
                                              'partial_cards': (partial or {}).get('visible_cards', []),
                                              'partial_stock': (partial or {}).get('visible_stock', {})},
-                            reason='切り札一覧を読み取れないため、計画の切り札無しで出撃を続行する')
+                            reason='切り札一覧を読み取れないため選択を打ち切り、実携行を確認画面で判定する')
                     if attempts == 0:
                         # One B closes the card list and reaches the departure
                         # confirmation.
@@ -3783,6 +3787,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             return _hold_deploy(screen, mem, order,
                                 '切り札一覧の名前・数量・配置またはカーソルが実測構造と一致しないため保留', card=card)
         mem.get('card_unreadable', {}).pop(order['step'], None)
+        # A measured card panel is positive evidence that this source is not
+        # trapped in the unreadable-list state.
+        unreadable_card_block.clear(mem, source=_source(order, mem))
         if _observe_card_stock(mem, inventory):
             wanted = _deploy_cards(order, mem)
             for card in picked:
@@ -3981,40 +3988,39 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                   reason='出撃確認を読み取れないため出撃を取り消して次の指示へ進む')
                     return [pad('b'), pad('b')]
                 if misses[order['step']] == limit:
-                    # docich#5914 (owner 2026-12-01): 計画の札が確定しないことを
-                    # 理由に出撃を取り消さない。出撃時点の所持札は card_select
-                    # 側で最大3枚まで携行され、ここでは読み取れた携行（空を含む）
-                    # をそのまま承認する。基礎チャートのボス注文だけは必須キット
-                    # の購入計画があるため、従来どおり空携行を取消す。
-                    if (_strict_boss_cards(order, mem)
-                            and _empty_kit_blocks_departure(want, carried)
+                    # docich#6789: a readable empty confirmation must never
+                    # become a cardless launch while the order still expects
+                    # cards. The unreadable-list escape cannot prove either
+                    # the inventory or the kit, so cancel the attempt, block
+                    # that source for the month and let the bounded full-card
+                    # census rebuild the ledger before the retry.
+                    if (_empty_kit_blocks_departure(want, carried)
                             and not _corridor_nonboss_attack(order, mem)):
                         misses.pop(order['step'], None)
+                        unreadable_attempt = int((mem.get('card_skip_departure') or {}).get(order['step']) or 0)
+                        if unreadable_attempt:
+                            row, created = unreadable_card_block.mark(
+                                mem, order, source=_source(order, mem), cards=want,
+                                step=order['step'], screen=screen.kind, attempt=unreadable_attempt)
+                            if created:
+                                _record(mem, 'unreadable_card_loop_blocked',
+                                        **_deploy_context(order, mem),
+                                        observed_metric={'source': row['source'], 'cards': row['cards'],
+                                                         'month': row.get('month'), 'screen': row.get('screen'),
+                                                         'attempt': row.get('attempt'), 'strikes': row.get('strikes')},
+                                        reason='不可読の切り札一覧から空携行確認へ進んだため、この出撃元の札付き出撃を同じ月内で停止する')
+                            card_census_booking.book(mem, 'unreadable_card_loop')
+                            card_census_booking.demand(mem, 'unreadable_card_loop')
                         _record(mem, 'sortie_kit_empty_cancel',
                                 **_deploy_context(order, mem, expected_metric=want),
                                 carried=carried,
-                                observed_metric={'carried': carried, 'planned': want},
-                                reason='計画の切り札が携行されていないため出撃を取り消し、次回に持ち越す')
+                                observed_metric={'carried': carried, 'planned': want,
+                                                 'unreadable_attempt': unreadable_attempt},
+                                reason='計画の切り札が携行されていないため出撃を取り消し、在庫読み直し後の再出撃に持ち越す')
                         _finish_order(mem, 'failed', deviation_reason='carried_kit_empty',
                                       observed_metric={'carried': [], 'planned': want},
                                       reason='携行札なしの出撃を避けるため取り消して次の指示へ進む')
                         return [pad('b'), pad('b')]
-                    if (_empty_kit_blocks_departure(want, carried)
-                            and not _corridor_nonboss_attack(order, mem)):
-                        # docich#6072: this departure can follow the
-                        # unreadable-list escape (card_skip_departure), where
-                        # the planned kit was never plannable and the ledger
-                        # may be stale. Re-arm the bounded full inventory
-                        # read; demand() re-arms a disabled chapter at most
-                        # once per measured month (#5904/#5907).
-                        if (mem.get('card_skip_departure') or {}).get(order['step']):
-                            card_census_booking.book(mem, 'unreadable_card_loop')
-                            card_census_booking.demand(mem, 'unreadable_card_loop')
-                        _record(mem, 'sortie_kit_empty_depart',
-                                **_deploy_context(order, mem, expected_metric=want),
-                                carried=carried,
-                                observed_metric={'carried': carried, 'planned': want},
-                                reason='計画の切り札が確定しないため、札なしのまま出撃を承認する')
                     else:
                         # A readable panel is the truth: approve the shown kit.
                         _record(mem, 'sortie_kit_mismatch',

@@ -18,6 +18,7 @@ from ..os_layer.world import (NAME, SORTIE_BUSY_TICKS, _en_route, _owned,
 from .kit import _deploy_cards, _is_boss_order
 from . import edition
 from . import routes
+from . import unreadable_card_block
 from .execution import bound_fields, execution_claimed, execution_order
 from ..state import egg_memory
 from ..state.lifecycle import (LIVE_ORDER_STATES, RETIRED_ORDER_STATES, SortieStatus,
@@ -929,6 +930,8 @@ def _ready(order, mem) -> bool:
         cells = chart.castles(mem.get('chapter') or 0)
         if _source(order, mem) not in cells or order.get('target') not in cells:
             return False
+    if unreadable_card_block.order_blocked(mem, order):
+        return False
     if _sortie_cancelled_observed_suppressed(order, mem):
         return False
     if _source_defender_suppressed(order, mem):
