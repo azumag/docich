@@ -2334,6 +2334,7 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
                 target_record['general'] = metric.get('ally')
             for entry in _boss_entry_use_targets(active, target_record):
                 entry['ally_egg_ended_at'] = float(at)
+                entry.pop('card_stage_not_reached', None)
         elif decision in BOSS_ENTRY_EGG_USE_DECISIONS:
             for entry in _boss_entry_use_targets(active, record):
                 used = entry.setdefault('used_resources', [])
