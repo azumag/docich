@@ -23,7 +23,7 @@ from ... import hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record, _tally
-from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
+from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
                                OPENING_RESOURCE_MENU_LIMIT,
                                CARD_CONTROL_SETUP,
                                _conserved_army_recheck,
@@ -1359,7 +1359,19 @@ def battle_step(screen: Screen, mem):
         return _hp1_hold_step(mem, cur)
     opening_wait = _command_open_wait(mem, cur, screen.kind)
     if opening_wait is not None:
-        return [pad('b')] if opening_wait == COMMAND_OPEN_RETRY else opening_wait
+        if opening_wait == COMMAND_OPEN_RETRY:
+            return [pad('b')]
+        if opening_wait == COMMAND_OPEN_CRITICAL_MELEE:
+            _record(mem, 'battle_melee', **_battle_labels(cur),
+                    enemy=cur.get('enemy'), enemy_hp=cur.get('enemy_hp'),
+                    ally_hp=cur.get('ally_hp'),
+                    observed_metric={'melee_balance': _melee_balance(cur),
+                                     'screen': screen.kind},
+                    melee_control_mode='critical_command_open_power_mash',
+                    a_frames_sent=POWER_TAPS * 3,
+                    reason='卵優先メニュー未確認のまま致死ペースの被弾が続くため、Bは再送せず白兵A連打で耐える')
+            return _power_mash(mem, cur)
+        return opening_wait
     if _egg_rescue_pending(cur):
         return [{'type': 'wait', 'ms': 50}]
     dropper_due = (bool((cur.get('egg_plan') or {}).get('dropper'))

@@ -90,6 +90,31 @@ def test_opening_menu_b_is_not_repressed_while_the_box_may_be_sliding_in():
                for r in mem.get('_records', ())) == 1
 
 
+def test_opening_menu_mashes_after_a_single_lethal_hit_during_the_slide():
+    # docich#6773/g1639 デュオニソス vs マスカット: the first open press was
+    # followed by a fresh 44->35-class hit. Waiting inputless for the whole
+    # measured 5.5 s slide consumed the remaining HP. The egg-priority open
+    # keeps its no-double-B guard but resumes melee instead of retrying early.
+    mem = memory(hp=24, enemy_hp=49, egg_uses=4)
+    screen = battle(mem)
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    mem['battle']['command_open_pending']['issued_at'] -= 2.5
+    screen.battle.ally_hp = 15
+    actions = p.battle_step(screen, mem)
+    assert actions[0]['buttons'] == ['a']
+    assert all(action.get('buttons') != ['b'] for action in actions)
+    assert mem['battle']['command_open_pending']['critical_hp_drop'] == 9
+    assert 'open_retries' not in mem['battle']['command_open_pending']
+    assert any(r.get('decision') == 'battle_command_open_critical_melee'
+               for r in mem.get('_records', []))
+    assert not any(r.get('decision') == 'battle_command_open_retry'
+                   for r in mem.get('_records', []))
+    # If the original B was in fact accepted, the readable menu still owns
+    # the egg selection after the intervening melee burst.
+    assert p.battle_menu_step(menu(), mem) == [p.pad('a')]
+    assert mem['battle']['survival']['egg_attempted'] is True
+
+
 def test_opening_menu_still_offers_cards_first_when_held():
     mem = memory(hp=13, egg_uses=0, planned_cards=['エンジェリン'])
     assert p.battle_step(battle(mem), mem) == [p.pad('b')]

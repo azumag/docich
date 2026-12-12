@@ -111,6 +111,97 @@ def test_command_open_wait_on_a_full_battle_panel_never_toggles_the_opening_menu
     assert cur['command_open_pending']
 
 
+def _egg_priority_open(hp, opened_hp, drop, elapsed=1.0):
+    cur = {'ally': 'デュオニソス', 'enemy': 'マスカット', 'ally_hp': hp, 'enemy_hp': 27,
+           'last_ally_hp_drop': drop,
+           'survival': {'opens': 1, 'pending_opens': 1, 'menu_ticks': 0,
+                        'cards_checked': 0, 'cards_attempted': [],
+                        'egg_attempted': False, 'egg_priority': True},
+           'command_open_pending': {'owner': 'survival', 'waits': 1,
+                                    'issued_at': time.monotonic() - elapsed,
+                                    'ally_hp': opened_hp, 'enemy_hp': 27}}
+    mem = _wait_mem()
+    mem['egg_uses'] = {'デュオニソス': 4}
+    return mem, cur
+
+
+def test_command_open_wait_uses_critical_melee_when_a_single_hit_collapses_hp():
+    """docich#6773: lethal burst damage must not leave the battle inputless.
+
+    The full latency guard still applies to the B transport, but an egg-first
+    survival open cannot simply wait while one hit removes a fifth of the HP
+    pool.  The judgment layer licenses melee without re-pressing B.
+    """
+    mem, cur = _egg_priority_open(35, 44, 9, elapsed=2.5)
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    pending = cur['command_open_pending']
+    assert pending['critical_hp_drop'] == 9
+    assert 'open_retries' not in pending
+    row = [r for r in mem['_records']
+           if r['decision'] == 'battle_command_open_critical_melee'][-1]
+    metric = row['observed_metric']
+    assert metric['hp_since_open'] == 9
+    assert metric['critical_hp_drop'] == 9
+
+
+def test_command_open_critical_melee_latches_across_unchanged_frames():
+    mem, cur = _egg_priority_open(35, 44, 9, elapsed=1.0)
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    cur['last_ally_hp_drop'] = 0
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    assert sum(r['decision'] == 'battle_command_open_critical_melee'
+               for r in mem['_records']) == 1
+
+
+def test_command_open_critical_melee_requires_the_egg_priority_menu():
+    mem, cur = _egg_priority_open(35, 44, 9, elapsed=2.5)
+    cur['survival']['egg_priority'] = False
+    assert p._command_open_wait(mem, cur, 'battle') == [{'type': 'wait', 'ms': 50}]
+    assert 'critical_hp_drop' not in cur['command_open_pending']
+
+
+def test_command_open_critical_melee_at_the_immediate_loss_floor():
+    mem, cur = _egg_priority_open(4, 10, 2, elapsed=1.0)
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    row = [r for r in mem['_records']
+           if r['decision'] == 'battle_command_open_critical_melee'][-1]
+    assert row['observed_metric']['critical_hp_floor'] is True
+
+
+def test_command_open_wait_keeps_full_latency_for_small_step_hp_loss():
+    mem, cur = _egg_priority_open(40, 44, 4, elapsed=2.5)
+    assert p._command_open_wait(mem, cur, 'battle') == [{'type': 'wait', 'ms': 50}]
+    assert 'open_retries' not in cur['command_open_pending']
+
+
+def test_command_open_critical_melee_is_limited_to_readable_battle_panels():
+    mem, cur = _egg_priority_open(35, 44, 9, elapsed=1.0)
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    assert cur['command_open_pending']['critical_hp_drop'] == 9
+    assert p._command_open_wait(mem, cur, 'unknown') == [{'type': 'wait', 'ms': 50}]
+
+
+def test_command_open_critical_melee_never_shortens_the_b_retry_window():
+    mem, cur = _egg_priority_open(35, 44, 9, elapsed=2.5)
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    cur['command_open_pending']['issued_at'] = time.monotonic() - p.COMMAND_OPEN_CONFIRM_SECONDS
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_RETRY
+    retry = [r for r in mem['_records'] if r['decision'] == 'battle_command_open_retry'][-1]
+    assert retry['observed_metric']['evidence'] == 'confirm_wait_expired'
+
+
+def test_command_open_wait_never_retries_after_a_zero_hp_terminal_panel():
+    cur = {'ally': 'デュオニソス', 'enemy': 'マスカット', 'ally_hp': 0, 'enemy_hp': 27,
+           'command_open_pending': {'owner': 'survival', 'waits': 3,
+                                    'issued_at': time.monotonic() - 11.0,
+                                    'ally_hp': 3, 'enemy_hp': 27}}
+    mem = _wait_mem()
+    assert p._command_open_wait(mem, cur, 'battle') is None
+    assert 'command_open_pending' not in cur
+    assert not [r for r in mem['_records'] if r['decision'] == 'battle_command_open_retry']
+    assert mem['_records'][-1]['decision'] == 'battle_command_open_terminal_cancelled'
+
+
 def test_command_open_wait_retries_after_the_measured_draw_latency_then_expires():
     # docich#6690: the first menu-open B can be dropped while the battle is
     # classified unknown. Expiry is no longer immediate surrender: the same
