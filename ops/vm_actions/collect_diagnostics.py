@@ -8873,6 +8873,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1925-chapter-transition-progress",
             "hanjuku-chart-v1926-dying-egg-preempts-cardflow",
             "hanjuku-chart-v1927-unreadable-card-flow-melee",
+            "hanjuku-chart-v1927-speedrun-unreadable-card-flow-melee",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
