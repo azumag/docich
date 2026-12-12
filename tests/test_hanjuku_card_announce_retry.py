@@ -54,6 +54,25 @@ def test_announce_timeout_retries_same_card_once():
                for r in mem.get('_records') or [])
 
 
+def test_retry_reselection_does_not_consume_second_carried_copy():
+    # The retry entry is the same physical copy again. With two copies planned,
+    # the untouched second copy must remain available instead of being consumed
+    # by duplicate entries in the selection-action ledger.
+    from docich.hanjuku.flows import battle_menus as menus
+    mem = memory(enemy_hp=32, soldiers=(0, 0))
+    cur = mem['battle']
+    cur['planned_cards'] = ['ゼンマイン', 'ゼンマイン']
+    flow = cur['card_flow']
+    assert p.card_list_step(cards(['ゼンマイン', 'ゼンマイン']), mem) == [p.pad('a')]
+    assert cur['cards_selected'] == ['ゼンマイン']
+    _first_timeout(mem, ['ゼンマイン'])
+    assert flow.get('announce_retried') is True and flow['stage'] == 'list'
+    assert p.card_list_step(cards(['ゼンマイン', 'ゼンマイン']), mem) == [p.pad('a')]
+    assert cur['cards_selected'] == ['ゼンマイン', 'ゼンマイン']
+    assert cur['cards_retry_selected'] == ['ゼンマイン']
+    assert menus._remaining_carried_cards(mem, cur) == ['ゼンマイン']
+
+
 def test_announce_retry_still_fires_card_then_second_timeout_backs_out():
     mem = memory(enemy_hp=32, soldiers=(0, 0))
     flow = mem['battle']['card_flow']
@@ -191,11 +210,10 @@ def test_announce_timeout_enemy_soldiers_drop_confirms_use():
     assert _effect_confirmed(mem)['observed_metric']['evidence'] == 'enemy_soldiers_drop'
 
 
-def test_retry_then_measured_use_leaves_an_unconfirmed_residual_copy(tmp_path):
-    # docich#5676: the retry re-selects the same physical card, so
-    # cards_selected intentionally has two entries while cards_used has one.
-    # The remaining copy is the retry lineage's detection-limit remnant, not
-    # high-confidence proof of an unused card.
+def test_retry_then_measured_use_leaves_no_remaining_copy(tmp_path):
+    # docich#6777 design change: cards_selected is an action ledger. The retry
+    # re-selects the same physical card, so two entries plus one confirmed use
+    # are one consumed copy, not evidence of another remaining copy.
     from docich.hanjuku import month_audit as audit
     from test_hanjuku_month_audit import state as audit_state
 
@@ -217,6 +235,7 @@ def test_retry_then_measured_use_leaves_an_unconfirmed_residual_copy(tmp_path):
 
     assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
     assert cur['cards_selected'] == ['ゼンマイン', 'ゼンマイン']
+    assert cur['cards_retry_selected'] == ['ゼンマイン']
     for i in range(7):
         screen = _card_screen(['ゼンマイン'], sha=_sha(i + 10))
         screen.battle = Battle('クミン', 16, 'ココット', 22)
@@ -233,19 +252,11 @@ def test_retry_then_measured_use_leaves_an_unconfirmed_residual_copy(tmp_path):
     assert result['observed_metric']['cards_selected'] == ['ゼンマイン', 'ゼンマイン']
     assert result['observed_metric']['cards_used'] == ['ゼンマイン']
     assert result['observed_metric']['cards_spend_retry'] == ['ゼンマイン']
+    assert result['observed_metric']['cards_retry_selected'] == ['ゼンマイン']
 
     value = audit_state(7, '6-5', 0)
     audit.observe(tmp_path, audit.capture(value), value, [result], now=1000)
-    incident = audit.load_incidents(tmp_path)[0]
-    assert incident['confidence'] == 'medium'
-    assert incident['confidence_reasons'] == ['cards_unconfirmed_signature']
-    battle = incident['battle_event']
-    assert battle['cards_remaining'] == ['ゼンマイン']
-    assert battle['cards_unconfirmed_only'] is True
-    assert battle['cards_unclassified'] == []
-    assert battle['cards_attempted'] == []
-    assert battle['cards_spend_retry'] == ['ゼンマイン']
-    assert '消費未確認の再選択: [\'ゼンマイン\']' in audit.render(incident)
+    assert audit.load_incidents(tmp_path) == []
 
 
 def test_unreadable_list_wait_counts_only_distinct_frames():

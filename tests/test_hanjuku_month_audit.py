@@ -1056,8 +1056,9 @@ def test_unclassified_card_beside_a_plain_card_stays_high(runtime_dir):
 
 def test_one_survival_attempt_does_not_cover_duplicate_remaining_cards(runtime_dir):
     # docich#5198: one attempted copy plus its overlapping unclassified receipt
-    # cannot account for five identical remaining copies. Keep the loss high
-    # confidence because four copies have no attempt evidence.
+    # cannot account for the other identical selection-copy episodes. Even after
+    # collapsing the one retry lineage, several copies have no attempt evidence,
+    # so keep the loss high confidence.
     value = state(9, '1-1', 0)
     record = _battle_record('battle_result', outcome='loss',
                             metric={'cards_selected': ['ノリウツール'] * 5,
@@ -1070,6 +1071,29 @@ def test_one_survival_attempt_does_not_cover_duplicate_remaining_cards(runtime_d
     audit.observe(runtime_dir, audit.capture(value), value, [record], now=1000)
     incident = audit.load_incidents(runtime_dir)[0]
     assert incident['confidence'] == 'high'
+
+
+def test_announce_retry_duplicate_selection_is_one_unconfirmed_copy(runtime_dir):
+    # docich#6777: cards_selected is an action ledger. Two entries plus one
+    # bounded announce retry are the same unconfirmed physical card being
+    # re-selected, not high-confidence proof that two copies were left unused.
+    value = state(6, '6-2', 0)
+    record = _battle_record('battle_result', outcome='loss',
+                            metric={'cards_selected': ['ノリウツール', 'ノリウツール'],
+                                    'cards_used': [],
+                                    'cards_attempted': [],
+                                    'cards_spend_retry': ['ノリウツール'],
+                                    'cards_spend_attempts': {'ノリウツール': 1},
+                                    'cards_unclassified': ['ノリウツール'],
+                                    'ally_hp': 0, 'enemy_hp': 43}, general='ラズベリー')
+    audit.observe(runtime_dir, audit.capture(value), value, [record], now=1000)
+    incident = audit.load_incidents(runtime_dir)[0]
+    battle = incident['battle_event']
+    assert battle['cards_remaining'] == ['ノリウツール']
+    assert incident['confidence'] == 'medium'
+    assert incident['confidence_reasons'] == ['cards_unconfirmed_signature']
+    assert audit.file_issue(runtime_dir, gh=FakeGh(),
+                            scanner=lambda path: True)['status'] == 'no_incident'
 
 
 def test_all_survival_attempted_duplicate_cards_are_unconfirmed(runtime_dir):
