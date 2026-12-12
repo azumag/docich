@@ -453,33 +453,193 @@ def _capacity_admission(queue: Path, message_bytes: int) -> tuple[bool, str]:
     return True, "capacity_ok"
 
 
+_LOCK_OWNER_PREFIX = ".owner."
+_LOCK_RECOVERY_DIR = ".enqueue.lock.recovering"
+
+
+def _lock_identity(lock: Path) -> tuple[int, int]:
+    stat = lock.stat()
+    return stat.st_dev, stat.st_ino
+
+
+def _new_lock_owner_token() -> str:
+    return "%s%d.%d.%s" % (
+        _LOCK_OWNER_PREFIX,
+        os.getpid(),
+        time.time_ns(),
+        os.urandom(6).hex(),
+    )
+
+
+def _lock_recovery_marker(queue: Path) -> Path:
+    return queue / _LOCK_RECOVERY_DIR
+
+
+def _recovery_marker_active(marker: Path, now: float) -> bool:
+    try:
+        return now - marker.stat().st_mtime <= _LOCK_STALE_SEC
+    except OSError:
+        return False
+
+
+def _claim_lock_recovery(queue: Path, now: float) -> Path | None:
+    marker = _lock_recovery_marker(queue)
+    for _attempt in range(2):
+        try:
+            marker.mkdir()
+            return marker
+        except FileExistsError:
+            try:
+                age = now - marker.stat().st_mtime
+            except OSError:
+                continue
+            if age <= _LOCK_STALE_SEC:
+                return None
+            try:
+                marker.rmdir()
+            except OSError:
+                return None
+        except OSError:
+            return None
+    return None
+
+
+def _owner_tokens(lock: Path) -> list[Path]:
+    try:
+        return sorted(
+            child for child in lock.iterdir()
+            if child.is_file() and child.name.startswith(_LOCK_OWNER_PREFIX)
+        )
+    except OSError:
+        return []
+
+
+def _recover_stale_enqueue_lock(queue: Path, lock: Path, now: float) -> None:
+    marker = _claim_lock_recovery(queue, now)
+    if marker is None:
+        return
+    detached_token: Path | None = None
+    try:
+        try:
+            if now - lock.stat().st_mtime <= _LOCK_STALE_SEC:
+                return
+        except OSError:
+            return
+        tokens = _owner_tokens(lock)
+        for token in tokens:
+            try:
+                if now - token.stat().st_mtime <= _LOCK_STALE_SEC:
+                    return
+            except OSError:
+                return
+        if tokens:
+            detached_token = queue / (".enqueue.owner.%d.%d" % (os.getpid(), time.time_ns()))
+            try:
+                os.rename(tokens[0], detached_token)
+            except OSError:
+                return
+        quarantine = queue / (".enqueue.lock.recovered.%d.%d" % (os.getpid(), time.time_ns()))
+        try:
+            os.rename(lock, quarantine)
+        except OSError:
+            return
+        shutil.rmtree(quarantine, ignore_errors=True)
+    finally:
+        if detached_token is not None:
+            try:
+                detached_token.unlink()
+            except OSError:
+                pass
+        try:
+            marker.rmdir()
+        except OSError:
+            pass
+
+
+def _write_lock_owner_token(lock: Path, token: str) -> bool:
+    path = lock / token
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except OSError:
+        return False
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write((token + "\n").encode("ascii"))
+    except OSError:
+        return False
+    return True
+
+
+def _discard_unvalidated_lock(lock: Path, token: str, identity: tuple[int, int]) -> None:
+    try:
+        if _lock_identity(lock) != identity:
+            return
+    except OSError:
+        return
+    try:
+        (lock / token).unlink()
+    except OSError:
+        pass
+    try:
+        lock.rmdir()
+    except OSError:
+        pass
+
+
+def _validate_new_enqueue_lock(queue: Path, lock: Path, token: str, identity: tuple[int, int], now: float) -> bool:
+    try:
+        if _lock_identity(lock) != identity:
+            return False
+        if {child.name for child in lock.iterdir()} != {token}:
+            return False
+    except OSError:
+        return False
+    return not _recovery_marker_active(_lock_recovery_marker(queue), now)
+
+
 def _acquire_enqueue_lock(queue: Path):
     lock = queue / LOCK_DIR
     deadline = _now() + _LOCK_TIMEOUT_SEC
     while True:
+        now = _now()
         try:
             lock.mkdir()
-            return lock
+            identity = _lock_identity(lock)
+            token = _new_lock_owner_token()
+            if _write_lock_owner_token(lock, token) and _validate_new_enqueue_lock(queue, lock, token, identity, now):
+                return lock, token, identity
+            _discard_unvalidated_lock(lock, token, identity)
+            if now >= deadline:
+                return None
+            time.sleep(0.02)
         except FileExistsError:
             try:
-                if _now() - lock.stat().st_mtime > _LOCK_STALE_SEC:
+                if now - lock.stat().st_mtime > _LOCK_STALE_SEC:
                     # The critical section is small and bounded; a lock this old
                     # belongs to a killed producer.
-                    for child in lock.iterdir():
-                        child.unlink()
-                    lock.rmdir()
+                    _recover_stale_enqueue_lock(queue, lock, now)
                     continue
             except OSError:
                 pass
-            if _now() >= deadline:
+            if now >= deadline:
                 return None
             time.sleep(0.02)
         except OSError:
             return None
 
 
-def _release_enqueue_lock(lock: Path | None) -> None:
-    if lock is None:
+def _release_enqueue_lock(lock_handle) -> None:
+    if lock_handle is None:
+        return
+    lock, token, identity = lock_handle
+    try:
+        if _lock_identity(lock) != identity:
+            return
+    except OSError:
+        return
+    try:
+        (lock / token).unlink()
+    except OSError:
         return
     try:
         lock.rmdir()
