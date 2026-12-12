@@ -64,6 +64,42 @@ def test_the_next_defender_opens_a_battle_and_the_loss_is_not_a_capture():
     assert CASTLE not in mem['captured']
 
 
+def test_attack_successor_carries_egg_unavailability_into_the_loss_receipt():
+    # docich#6757: ココットが前の守備将軍戦で「たまごをつかう」が使えないことを
+    # 測定済みでも、次の守備将軍へ記録が切り替わると証拠が落ち、台帳の正数だけで
+    # 卵残し敗北に見えていた。同じ攻撃側の連続戦では証拠を引き継ぐ。
+    mem = memory()
+    mem['battle'].update(egg_battle=True, egg_menu_unavailable_seen=True)
+    for screen in screens() * 2:
+        policy.battle_step(screen, mem)
+        mem['tick'] += 1
+    assert decisions(mem, 'attack_defender_successor')
+    assert mem['battle'].get('egg_menu_unavailable_seen') is not True
+    assert mem['battle']['predecessor_egg_evidence']['egg_menu_unavailable_seen'] is True
+    for _ in range(2):
+        policy.battle_end(mem, 'map')
+    metric = decisions(mem, 'battle_result')[-1]['observed_metric']
+    assert metric['egg_battle'] is True
+    assert metric['egg_menu_unavailable_seen'] is True
+
+
+def test_attack_successor_carries_an_already_selected_egg():
+    mem = memory()
+    mem['battle'].update(egg_selected=1, egg_summon_seen=True)
+    for screen in screens() * 2:
+        policy.battle_step(screen, mem)
+        mem['tick'] += 1
+    assert decisions(mem, 'attack_defender_successor')
+    assert mem['battle'].get('egg_selected') in (None, 0)
+    assert mem['battle']['predecessor_egg_evidence']['egg_selected'] == 1
+    assert mem['battle']['predecessor_egg_evidence']['egg_summon_seen'] is True
+    for _ in range(2):
+        policy.battle_end(mem, 'map')
+    metric = decisions(mem, 'battle_result')[-1]['observed_metric']
+    assert metric['egg_selected'] == 1
+    assert metric['egg_summon_seen'] is True
+
+
 def test_attack_defender_successor_keeps_monthly_status_waiting_for_the_live_battle():
     mem = memory()
     mem.update(month='11-2', gold=250, _records=[],
