@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v25";
+export const BRAIN_VERSION = "tsuitate-brain-v26";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -633,12 +633,19 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     return age !== undefined && age <= RECAPTURE_AGE_LIMIT;
   }) : [];
 
-  // Only a known sufficient budget may spend an early attempt on a speculative
-  // capture/block instead of a visible escape. Once the response pool is already
-  // in use, hypothesis coverage still orders it; an unknown budget stays on the
+  // Only a known sufficient budget — or the two-attempt point after an observed
+  // king-probe foul — may spend an early attempt on a speculative capture/block
+  // instead of a visible escape. Once the response pool is already in use,
+  // hypothesis coverage still orders it; an unknown budget stays on the
   // conservative escape-first ordering.
+  const kingProbeFailed = foulMoves.some((move) => {
+    const candidate = generated.find((item) => item.usi === move);
+    return candidate && candidate.role === "K";
+  });
   const hypothesisProbe = observation.inCheck === true && prioritizeEscapes && checkContext
-    && Number.isInteger(observation.attemptBudget) && observation.attemptBudget >= CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET;
+    && Number.isInteger(observation.attemptBudget)
+    && (observation.attemptBudget >= CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET
+      || (kingProbeFailed && observation.attemptBudget === 2));
   const strongResponses = hypothesisProbe
     ? responses.filter((candidate) => {
       if (candidate.role === "K" || candidate.usi[1] === "*") return false;
