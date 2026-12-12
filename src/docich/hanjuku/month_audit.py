@@ -1785,6 +1785,10 @@ def _battle_resource_event(record):
         'egg_white_seen': metric.get('egg_white_seen') is True,
         'egg_menu_unavailable_seen': metric.get('egg_menu_unavailable_seen') is True,
         'egg_menu_unread_seen': metric.get('egg_menu_unread_seen') is True,
+        'command_open_pending': metric.get('command_open_pending') is True,
+        'command_open_owner': _bounded_text(metric.get('command_open_owner'), 32),
+        'resource_menu_observed': metric.get('resource_menu_observed') is True,
+        'resource_menu_after_egg': metric.get('resource_menu_after_egg') is True,
         'egg_broken_known': metric.get('egg_broken_known') is True,
         'egg_absent_known': metric.get('egg_absent_known') is True,
         'cards_selected': resources['cards_selected'],
@@ -1899,7 +1903,16 @@ def _build_battle_resource_incident(runtime, state, after, event, now):
     # evidence on its own: keep the incident high and only record the card
     # signature limit in the reasons.
     confidence, confidence_reasons = 'high', []
-    if event.get('cards_unconfirmed_only'):
+    post_summon = (type(event.get('egg_selected')) is int and event['egg_selected'] > 0
+                   and event.get('egg_summon_seen') is True)
+    resource_menu_opportunity = (event.get('resource_menu_observed') is True
+                                 and (not post_summon
+                                      or event.get('resource_menu_after_egg') is True))
+    if (event.get('command_open_pending') is True
+            and not resource_menu_opportunity):
+        confidence = 'medium'
+        confidence_reasons = ['resource_menu_open_unconfirmed']
+    elif event.get('cards_unconfirmed_only'):
         # docich#5542/F2: 台帳の正数だけでは戦闘時点の残数を確定できない。
         # ただし battle 側の ``egg_available_unused`` は「この戦闘で卵戦・
         # melee-only 召喚・使用不可表示が無く、所持卵が残っていた」ことの

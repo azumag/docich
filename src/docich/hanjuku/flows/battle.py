@@ -2727,6 +2727,11 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                              'egg_white_seen': bool(cur.get('egg_white_seen')),
                              'egg_menu_unavailable_seen': bool(cur.get('egg_menu_unavailable_seen')),
                              'egg_menu_unread_seen': bool(cur.get('egg_menu_unread_seen')),
+                             'command_open_pending': isinstance(cur.get('command_open_pending'), dict),
+                             'command_open_owner': ((cur.get('command_open_pending') or {})
+                                                    .get('owner')),
+                             'resource_menu_observed': bool(cur.get('resource_menu_observed')),
+                             'resource_menu_after_egg': bool(cur.get('resource_menu_after_egg')),
                              'egg_broken_known': bool(
                                  (egg_memory.record(mem, cur.get('ally')) or {}).get('broken') is True),
                              'egg_absent_known': bool(

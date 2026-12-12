@@ -560,3 +560,43 @@ def test_t25_menu_unread_evidence_is_carried_into_the_incident(runtime_dir):
     assert event['egg_menu_unread_seen'] is True
     assert event['egg_menu_unavailable_seen'] is False
     assert 'menu未読 True' in audit.render(incidents[0])
+
+
+def test_t26_unresolved_command_open_at_terminal_loss_is_medium(runtime_dir):
+    mem = memory(egg_white_seen=True, egg_selected=1, egg_battle=True,
+                 egg_summon_seen=True, resource_menu_observed=True,
+                 command_open_pending={'owner': 'survival', 'waits': 2,
+                                       'ally_hp': 20, 'enemy_hp': 100})
+    mem['egg_uses'] = {'キッシュ': 1}
+    incidents = run_battle(runtime_dir, mem)
+    assert len(incidents) == 1
+    incident = incidents[0]
+    assert incident['confidence'] == 'medium'
+    assert incident['confidence_reasons'] == ['resource_menu_open_unconfirmed']
+    event = incident['battle_event']
+    assert event['resources'] == ['egg']
+    assert event['command_open_pending'] is True
+    assert event['command_open_owner'] == 'survival'
+    assert event['resource_menu_observed'] is True
+    assert event['resource_menu_after_egg'] is False
+
+
+def test_t27_post_egg_resource_menu_keeps_the_loss_high(runtime_dir):
+    mem = memory(egg_white_seen=True, egg_selected=1, egg_battle=True,
+                 egg_summon_seen=True, resource_menu_observed=True,
+                 resource_menu_after_egg=True,
+                 command_open_pending={'owner': 'survival', 'waits': 1,
+                                       'ally_hp': 20, 'enemy_hp': 100})
+    mem['egg_uses'] = {'キッシュ': 1}
+    incidents = run_battle(runtime_dir, mem)
+    assert len(incidents) == 1
+    assert incidents[0]['confidence'] == 'high'
+    assert incidents[0]['confidence_reasons'] == []
+
+
+def test_t28_menu_after_allied_egg_end_latches_the_post_egg_receipt():
+    mem = memory(egg_white_seen=True, egg_selected=1, egg_battle=True,
+                 egg_summon_seen=True, ally_egg_lost=True)
+    BM.battle_menu_step(_normal_menu_screen(['きりふだ', 'たいきゃく']), mem)
+    assert mem['battle']['resource_menu_observed'] is True
+    assert mem['battle']['resource_menu_after_egg'] is True
