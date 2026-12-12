@@ -1890,7 +1890,10 @@ def step(screen, mem, frame, *, boss_dispatch=False):
                                'attack_started', 'defense_started',
                                'boss_attack_started', 'field_encounter_started'}):
         return None
-    if boss_dispatch:
+    if boss_dispatch and screen.kind == 'map':
+        # Only a free field map can be handed to the starved dispatch. On the
+        # scan's own X menu/status close path, yielding cannot start a sortie;
+        # it strands the foreground with no owner input (docich#6749).
         if not state.get('boss_dispatch_floor_logged'):
             state['boss_dispatch_floor_logged'] = True
             _log(mem, 'post_month_boss_dispatch_floor',
