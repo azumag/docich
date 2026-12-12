@@ -2059,6 +2059,8 @@ def battle_menu_step(screen: Screen, mem):
                 reason='実画面の本人は残数0のため、旧戦闘文脈で卵を選ばず戻る')
         return [pad('b')]
     cur['resource_menu_observed'] = True  # a B attempt alone never proves this
+    if cur.get('ally_egg_lost') is True:
+        cur['resource_menu_after_egg'] = True
     cur.pop('command_open_pending', None)  # foreground receipt, not a planned B
     _card_battle_reading(screen, cur, mem)
     if _white_egg_available(screen):
@@ -4183,6 +4185,7 @@ def egg_battle_step(screen: Screen, mem):
             battle['ally_egg_summoned'] = True
             battle['ally_egg_lost'] = False
             battle.pop('ally_egg_lost_tick', None)
+            battle.pop('resource_menu_after_egg', None)
         egg_rows = getattr(screen, 'egg_rows', ()) or ()
         general_visible = any(getattr(row, 'side', None) == 'ally'
                               and getattr(row, 'name', None) == battle.get('ally')
@@ -5329,6 +5332,7 @@ def monster_menu_step(screen: Screen, mem):
         cur['ally_egg_summoned'] = True
         cur['ally_egg_lost'] = False
         cur.pop('ally_egg_lost_tick', None)
+        cur.pop('resource_menu_after_egg', None)
         rescue = cur.get('survival')
         if isinstance(rescue, dict):
             rescue['egg_pending'] = False
