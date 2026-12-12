@@ -1002,6 +1002,25 @@ def _unreadable_battle_frame(screen, mem, cur):
     same reviewed A burst used for 'unknown' frames resume an established
     melee.
     """
+    flow = cur.get('card_flow')
+    if isinstance(flow, dict):
+        stage = flow.get('stage')
+        selection_in_flight = _card_flow_has_selection(cur, flow)
+        if stage in ('down', 'list'):
+            waits = int(flow.get('list_open_battle_waits') or 0) + 1
+            flow['list_open_battle_waits'] = waits
+            if waits >= CARD_LIST_OPEN_WAITS:
+                _card_use_unclassified(mem, cur, '切り札一覧が開かないまま白兵へ戻った')
+                if selection_in_flight:
+                    cur['card_unreadable_released'] = True
+            return []
+        if stage == 'announce' and selection_in_flight:
+            waited = int(flow.get('battle_frames_without_receipt') or 0) + 1
+            flow['battle_frames_without_receipt'] = waited
+            if waited >= 2:
+                _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
+                cur['card_unreadable_released'] = True
+            return []
     pending = cur.get('command_open_pending')
     if isinstance(pending, dict):
         waits = int(pending.get('unreadable_waits') or 0) + 1
@@ -1017,7 +1036,8 @@ def _unreadable_battle_frame(screen, mem, cur):
         if retry:
             return [pad('b')]
         _settle_unreadable_command_open(mem, cur, pending)
-    if cur.get('command_open_unreadable_expired') and _unreadable_power_mash_ready(mem, cur):
+    if ((cur.get('command_open_unreadable_expired') or cur.get('card_unreadable_released'))
+            and _unreadable_power_mash_ready(mem, cur)):
         _record(mem, 'battle_melee', **_battle_labels(cur),
                 enemy=cur.get('enemy'), enemy_hp=cur.get('enemy_hp'),
                 ally_hp=cur.get('ally_hp'),
@@ -1025,7 +1045,7 @@ def _unreadable_battle_frame(screen, mem, cur):
                                  'screen': screen.kind},
                 melee_control_mode='unreadable_power_mash',
                 a_frames_sent=POWER_TAPS * 3,
-                reason='開放待ちの清算後もパネルが未読可で白兵が続くため、確立済みのA連打入力を再開')
+                reason='未読可パネルの操作待ちを清算しても白兵が続くため、A連打入力を再開')
         return _power_mash(mem, cur)
     return []
 

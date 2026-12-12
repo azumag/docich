@@ -5,9 +5,9 @@ from pathlib import Path
 import pytest
 
 from docich import hanjuku_policy as p
-from docich.hanjuku_font import TextLine
+from docich.hanjuku_font import TextLine, UNKNOWN
 from docich.hanjuku_pixels import read_png
-from docich.hanjuku_screen import parse
+from docich.hanjuku_screen import Battle, Screen, parse
 from docich.hanjuku.os_layer.commands import _battle_menu_to
 from docich.hanjuku.os_layer.readers import ALL_CARD_NAMES, _options
 from docich.hanjuku.os_layer.screen import _card_picker_rows
@@ -259,6 +259,57 @@ def test_announce_retry_battle_panel_hp_drop_confirms_before_reselecting():
                                           'enemy_hp_at_open': 37,
                                           'enemy_hp': 19}
     assert '戦闘判断へ戻る' in record['reason']
+
+
+def test_announce_retry_unreadable_battle_frames_count_toward_open_timeout():
+    mem = memory('クースカン', enemy='シュゼット', enemy_hp=90, ally='エシャロット', ally_hp=90,
+                 soldiers=(0, 0))
+    cur = mem['battle']
+    visible = ('クースカン', 'ノリウツール')
+    assert p.card_list_step(cards(visible), mem) == [p.pad('a')]
+    assert cur['cards_selected'] == ['クースカン']
+    for _ in range(p.CARD_ANNOUNCE_LIMIT + 1):
+        assert p.card_list_step(cards(visible), mem) == []
+    flow = cur['card_flow']
+    assert flow['stage'] == 'list' and flow['announce_retried'] is True
+
+    unreadable = Screen([], None, '', kind='battle', battle=Battle(UNKNOWN, None, UNKNOWN, None))
+    for _ in range(p.CARD_LIST_OPEN_WAITS - 1):
+        assert p.battle_step(unreadable, mem) == []
+        assert cur['card_flow'] is flow
+    assert p.battle_step(unreadable, mem) == []
+    assert cur['card_flow'] is None
+    assert cur['cards_unclassified'] == ['クースカン']
+    record = mem['_records'][-1]
+    assert record['decision'] == 'battle_card_unclassified'
+    assert record['card'] == 'クースカン'
+
+    actions = p.battle_step(unreadable, mem)
+    assert p.pad('a', 3) in actions
+    assert cur['power_mash'] is True
+
+    mem['egg_uses'] = {'エシャロット': 4}
+    cur['ally_hp'] = 30
+    assert p.battle_step(panel(mem, soldiers=(0, 0)), mem) == [p.pad('b')]
+    assert cur['command_open_pending']['owner'] == 'survival'
+
+
+def test_announce_unreadable_battle_frames_release_selection_to_power_mash():
+    mem = memory('ノリウツール', enemy='シュゼット', enemy_hp=90, ally='エシャロット', ally_hp=90,
+                 soldiers=(0, 0))
+    cur = mem['battle']
+    assert p.card_list_step(cards(('ノリウツール', 'クースカン')), mem) == [p.pad('a')]
+    assert cur['card_flow']['stage'] == 'announce'
+    unreadable = Screen([], None, '', kind='battle', battle=Battle(UNKNOWN, None, UNKNOWN, None))
+
+    assert p.battle_step(unreadable, mem) == []
+    assert cur['card_flow'] is not None
+    assert p.battle_step(unreadable, mem) == []
+    assert cur['card_flow'] is None
+    assert cur['cards_unclassified'] == ['ノリウツール']
+    actions = p.battle_step(unreadable, mem)
+    assert p.pad('a', 3) in actions
+    assert cur['power_mash'] is True
 
 
 def test_pre_selection_unreadable_list_does_not_book_cards_unclassified():

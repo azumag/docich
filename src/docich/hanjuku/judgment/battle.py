@@ -1447,7 +1447,7 @@ def _unreadable_power_mash_ready(mem, cur):
             or preempt.get('close_pending')):
         return False
     return bool(cur.get('event_duel') or cur.get('power_mash') or cur.get('melee_forced')
-                or rescue.get('exhausted'))
+                or rescue.get('exhausted') or cur.get('card_unreadable_released'))
 
 
 def _summon_pair_behind(cur: dict):
