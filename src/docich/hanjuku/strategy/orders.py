@@ -4507,11 +4507,57 @@ def _bind_sortie(mem, step, castle, general=None):
     if general and (sortie is None or sortie.get('general') != general):
         sortie = _promote_retired_sortie(mem, step, castle, general) or sortie
     if sortie:
+        # A measured entry into the destination castle is stronger launch
+        # evidence than the marker/roster probe. Settle that probe here too:
+        # otherwise the launch latch survives into the battle, housekeeping
+        # keeps yielding text/unknown transition frames to it, and the month
+        # audit reads the month as order_start_without_launch even though the
+        # attacker is already fighting (#6786).
+        probe = (_flow(mem).get('launch_probe') or {}).get(step)
+        first_launch_confirmation = sortie.get('launch_confirmed') is not True
+        if first_launch_confirmation:
+            order = _order_for_step(mem, step) or {}
+            purpose = sortie.get('purpose') or (order.get('purpose') if isinstance(order, dict) else None)
+            if purpose and sortie.get('purpose') is None:
+                sortie['purpose'] = purpose
+            sortie['launch_confirmed'] = True
+            sortie.pop('launch_kept', None)
+            _garrison_move(mem, sortie['general'], source=sortie.get('source'))
+            if purpose != 'move':
+                month_sorties = mem.setdefault('month_sorties', {})
+                scope = [mem.get('chapter'), mem.get('month')]
+                if month_sorties.get('scope') != scope:
+                    month_sorties['scope'] = scope
+                    month_sorties['launches'] = 0
+                month_sorties['launches'] = int(month_sorties.get('launches') or 0) + 1
+        (_flow(mem).get('launch_probe') or {}).pop(step, None)
+        (_flow(mem).get('launch_miss') or {}).pop(step, None)
+        for key, row in list((mem.get('equivalent_launch_miss') or {}).items()):
+            if isinstance(row, dict) and row.get('step') == step:
+                (mem.get('equivalent_launch_miss') or {}).pop(key, None)
+        clear_sortie_launch_priority(mem, step)
+        orders = _plan_region(mem).setdefault('orders', {})
+        if orders.get(step) == 'launched_unconfirmed':
+            orders[step] = 'launched'
+            _sortie_resume_outcome(mem, step, 'established',
+                reason='目的城への入城表示で出撃成立が確認できたため、割り込み再開の帰結を成立として記録')
+        if first_launch_confirmation:
+            _record(mem, 'sortie_launch_confirmed', chart_step=step, general=sortie.get('general'),
+                    observed_metric={'evidence': 'attack_entry_arrival', 'castle': castle,
+                                     'general': sortie.get('general'), 'source': sortie.get('source'),
+                                     'target': sortie.get('target') or castle,
+                                     'purpose': sortie.get('purpose'),
+                                     'planned_target': sortie.get('planned_target'),
+                                     'probe_blind': bool((probe or {}).get('blind')),
+                                     'probe_kept': bool((probe or {}).get('kept')),
+                                     'probe_reads': (probe or {}).get('reads')},
+                    reason='将軍が目的城への入城表示まで実測されたため、出撃未確定のままにせず発射成立を確認')
         if sortie.get('target') is None:
             _record(mem, 'sortie_arrival_confirmed', chart_step=step, general=sortie['general'],
                     castle=castle, reason='将軍名の一致する入城表示で未確定だった出撃と行先を確定')
-            _garrison_move(mem, sortie['general'], source=sortie.get('source'))
-            _plan_region(mem).setdefault('orders', {})[step] = 'launched'
+            if not first_launch_confirmation:
+                _garrison_move(mem, sortie['general'], source=sortie.get('source'))
+            orders[step] = 'launched'
             if _plan_region(mem).get('active') == step:
                 _plan_region(mem)['active'] = None
             if (_flow(mem).get('sortie_attempt') or {}).get('step') == step:
