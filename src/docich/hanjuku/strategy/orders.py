@@ -1613,10 +1613,13 @@ def _relaunch_overdue_boss(mem):
         stale_ready = _boss_stale_wait_ready(mem, step, reading, now)
         stale_ready = (stale and (stale_ready if stale_ready is not None
                                   else now - sortie['tick'] >= BOSS_STALE_COOLDOWN))
+        overdue_budgeted = (sortie.get('status') == 'overdue'
+                            and relaunches.get(step, 0) < BOSS_RELAUNCH_LIMIT)
         if (sortie.get('status') not in ('en_route', 'launched_unconfirmed')
                 and not (sortie.get('status') == 'arrived'
                          and not _site_king_down(mem, target)
                          and not _boss_fight_live(mem, step))
+                and not overdue_budgeted
                 and not stale_ready):
             continue
         entered = sortie.get('status') == 'arrived'
