@@ -51,6 +51,21 @@ def test_post_month_scan_yields_a_free_map_to_starved_boss_dispatch():
                for r in mem['_records'])
 
 
+def test_post_month_scan_does_not_yield_an_owned_menu_to_starved_boss_dispatch():
+    """docich#6749: boss dispatch needs a free field map. Yielding while the
+    scan itself is on the X menu cannot start the sortie; it only strands the
+    menu with no owner input."""
+    mem = boss_phase_mem(month='1-1', _run_identity=None)
+    _flow(mem)['post_month_status'] = {
+        'scope': [1, '1-1'], 'identity': None, 'stage': 'open_menu',
+        'statuses': {}, 'steps': 0, 'phase_reads': 0,
+    }
+    menu = Screen([], None, 'ステータスしょうぐんしろきりふだセーブ', kind='main_menu')
+    assert post_month_status.step(menu, mem, None, boss_dispatch=True) == [post_month_status.pad('up')]
+    assert not any(r['decision'] == 'post_month_boss_dispatch_floor'
+                   for r in mem['_records'])
+
+
 def test_unread_recruit_payment_confirmation_aborts_after_a_bound():
     mem = recruit_memory()
     c = Canvas()

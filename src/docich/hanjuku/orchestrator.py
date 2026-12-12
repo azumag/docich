@@ -918,21 +918,11 @@ def _roster_owner_active(mem):
 
     docich#4695: the main menu's しょうぐん help line matches the all-generals
     panel's text, so the generic close-with-B rule must stand down while the
-    monthly scan or a source-list probe is opening that row.
+    monthly scan is opening that row. docich#6749: an active source probe is
+    only a plan intent; it is not evidence that any flow owns this X menu.
     """
     state = _flow(mem).get('post_month_status')
-    if isinstance(state, dict) and state.get('stage') in MENU_SCAN_STAGES:
-        return True
-    from .state.regions import plan as _plan_region
-    active = _plan_region(mem).get('active')
-    if not isinstance(active, str):
-        return False
-    plan = _plan_region(mem).get('chart_plan') or {}
-    for order in plan.get('orders') or ():
-        if isinstance(order, dict) and order.get('step') == active:
-            return order.get('source_probe') is True
-    interim = (mem.get('chart_adjust') or {}).get('interim_order')
-    return isinstance(interim, dict) and interim.get('source_probe') is True
+    return isinstance(state, dict) and state.get('stage') in MENU_SCAN_STAGES
 
 
 
