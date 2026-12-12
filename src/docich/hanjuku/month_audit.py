@@ -5796,10 +5796,32 @@ def _progress_live_attack_sortie(mem):
     if not sorties and not launched and not plan:
         return None
     try:
-        from .os_layer.world import march_arrival_limit
+        from .os_layer.world import _owned, march_arrival_limit
     except Exception:  # noqa: BLE001 - progress reporting must not stop the audit
         return None
     now = int(mem.get('tick') or 0)
+    try:
+        owned = _owned(mem)
+    except Exception:  # noqa: BLE001 - unknown ownership must not suppress
+        owned = set()
+
+    def attack_purpose(purpose, *probes):
+        if purpose:
+            return purpose
+        # Chart orders carry attack semantics by target rather than a purpose
+        # field. Boss retry evidence can therefore leave a live en-route wave
+        # with purpose=None even though its destination is still hostile
+        # (docich#6764). Treat only an unowned final target as attack evidence;
+        # explicit move/house purposes and transfers into owned castles still
+        # do not defer the progress incident.
+        for probe in probes:
+            if not isinstance(probe, dict):
+                continue
+            for key in ('target', 'transit_to', 'planned_target'):
+                target = probe.get(key)
+                if isinstance(target, str) and target and target not in owned:
+                    return 'attack'
+        return None
 
     def bounded(step, probe, start_tick, purpose, evidence, fixed_limit=None):
         if type(start_tick) is not int:
@@ -5825,7 +5847,7 @@ def _progress_live_attack_sortie(mem):
         if sortie.get('status') not in ('en_route', 'launched_unconfirmed'):
             continue
         order = launched.get(step) if isinstance(launched.get(step), dict) else {}
-        purpose = sortie.get('purpose') or order.get('purpose')
+        purpose = attack_purpose(sortie.get('purpose') or order.get('purpose'), order, sortie)
         if purpose not in ('attack', 'retake'):
             continue
         live = bounded(step, sortie, sortie.get('tick'), purpose, 'world_sortie')
@@ -5860,6 +5882,7 @@ def _progress_live_attack_sortie(mem):
         order = planned.get(step) or {}
         snapshot = request.get('snapshot') if step == request.get('step') else {}
         purpose = order.get('purpose') or (snapshot.get('purpose') if isinstance(snapshot, dict) else None)
+        purpose = attack_purpose(purpose, order, snapshot)
         if purpose not in ('attack', 'retake'):
             continue
         if type(start_tick) is not int:
