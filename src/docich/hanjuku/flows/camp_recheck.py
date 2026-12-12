@@ -9,7 +9,7 @@ from ..state import egg_memory
 from ..state.recall_phases import (CampRecheckStage, RecallStage,
                                    coerce_camp_recheck_stage, coerce_recall_stage,
                                    RecallVerificationStatus)
-from ..state.regions import flow as _flow, journal as _journal, plan as _plan_region, owned_value
+from ..state.regions import flow as _flow, journal as _journal, plan as _plan_region, owned_value, sorties as _sorties
 
 RETRY_TICKS = 30
 ATTEMPT_LIMIT = 3
@@ -353,6 +353,20 @@ def observe_departure(mem, actor, started_tick):
     _record(mem, 'camp_status_episode_departed', general=actor,
             observed_metric={'started_tick': started_tick},
             reason='本人の新しい出発を実観測。前任務と同じHP・卵でも次の在営を再確認できる')
+
+
+def observe_bound_departure(mem, step, fallback_actor=None):
+    """Treat a sortie bound by measured arrival as departure evidence too.
+
+    ``strategy.orders`` owns the order bookkeeping but must not import this
+    flow module.  The flow that measured the entry calls here after binding;
+    an entry can only exist after that sortie actually departed, even when the
+    departure frame itself was hidden behind the march/battle transition.
+    """
+    if not isinstance(step, str) or not step:
+        return
+    row = _sorties(mem).get(step) or {}
+    observe_departure(mem, row.get('general') or fallback_actor, row.get('tick'))
 
 
 def departure_requested(mem, actor, started_tick):

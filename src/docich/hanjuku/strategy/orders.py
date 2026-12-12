@@ -4523,8 +4523,6 @@ def _bind_sortie(mem, step, castle, general=None):
             sortie['launch_confirmed'] = True
             sortie.pop('launch_kept', None)
             _garrison_move(mem, sortie['general'], source=sortie.get('source'))
-            from ..flows.camp_recheck import observe_departure
-            observe_departure(mem, sortie.get('general'), sortie.get('tick'))
             if purpose != 'move':
                 month_sorties = mem.setdefault('month_sorties', {})
                 scope = [mem.get('chapter'), mem.get('month')]

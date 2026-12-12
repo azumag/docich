@@ -3282,6 +3282,8 @@ def message_step(screen: Screen, mem):
             _remember_boss_entry(mem, general, boss_cell, step)
             return [pad('a')]
         _bind_sortie(mem, step, boss_cell, general)
+        from .camp_recheck import observe_bound_departure
+        observe_bound_departure(mem, step, general)
         _plan_region(mem)['attack'] = {'general': general, 'castle': boss_cell, 'side': 'attack', 'step': step,
                          'entry_evidence': 'measured_boss_entry'}
         _remember_boss_entry(mem, general, boss_cell, step)
@@ -3311,6 +3313,8 @@ def message_step(screen: Screen, mem):
                 or _friendly_general(mem, general))
         side = 'attack' if ours else 'enemy'
         _bind_sortie(mem, step, castle, general)
+        from .camp_recheck import observe_bound_departure
+        observe_bound_departure(mem, step, general)
         _record(mem, 'attack_observed', chart_step=step, general=general, castle=castle,
                 expected_metric=launched.get('general'), observed_metric=general,
                 deviation_reason=(None if step or not ours

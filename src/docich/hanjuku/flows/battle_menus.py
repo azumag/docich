@@ -3538,6 +3538,8 @@ def note_boss_monster_hp(mem, battle, enemy_rows):
         step, match = _match_sortie(mem, attack.get('castle'), general)
         if step is not None and match == 'matched':
             _bind_sortie(mem, step, attack.get('castle'), general)
+            from .camp_recheck import observe_bound_departure
+            observe_bound_departure(mem, step, general)
             attack['step'] = step
             _plan_region(mem)['attack'] = attack
             from ..decision_log import _record
