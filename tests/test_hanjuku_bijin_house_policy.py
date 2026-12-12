@@ -100,7 +100,7 @@ def test_item_hold_survives_unread_observation_and_json_resume(gold, house):
 
 
 @pytest.mark.parametrize('kind', ['map', 'map_target', 'world_map', 'month_menu',
-                                  'battle', 'battle_menu', 'egg_battle_menu', 'monster_menu'])
+                                  'battle', 'battle_menu', 'egg_battle_menu', 'monster_menu', 'main_menu'])
 def test_item_hold_releases_on_explicit_foreground_end(kind):
     from docich.hanjuku_screen import Screen
     mem = {'bijin_gift_hold': True}

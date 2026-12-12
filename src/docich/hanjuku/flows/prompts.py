@@ -387,7 +387,7 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None):
     """
     if mem.get('bijin_gift_hold') is True:
         if (_flow(mem).get('month_sub') or screen.kind in (
-                'map', 'map_target', 'world_map', 'month_menu', 'battle',
+                'map', 'map_target', 'world_map', 'month_menu', 'main_menu', 'battle',
                 'battle_menu', 'egg_battle_menu', 'monster_menu')
                 or readable_prose_screen(screen)):
             mem.pop('bijin_gift_hold', None)
