@@ -2102,6 +2102,8 @@ def _boss_entry_resource_names(resources):
 def _boss_entry_event(entry, now):
     used = set(entry.get('used_resources') or ())
     resources = [name for name in (entry.get('resources') or ['egg']) if name not in used]
+    if entry.get('card_stage_not_reached') is True:
+        resources = [name for name in resources if name != 'card']
     if not resources:
         return None
     cards = list(entry.get('confirmed_cards') or []) if 'card' in resources else []
@@ -2323,6 +2325,16 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
                                'resources': resources, 'used_resources': [],
                                'confirmed_cards': cards,
                                'egg_uses': uses, 'egg_source': source})
+        elif decision == 'battle_ally_egg_ended':
+            metric = record.get('observed_metric')
+            metric = metric if isinstance(metric, dict) else {}
+            target_record = record
+            if isinstance(metric.get('ally'), str) and metric.get('ally') and not record.get('general'):
+                target_record = dict(record)
+                target_record['general'] = metric.get('ally')
+            for entry in _boss_entry_use_targets(active, target_record):
+                entry['ally_egg_ended_at'] = float(at)
+                entry.pop('card_stage_not_reached', None)
         elif decision in BOSS_ENTRY_EGG_USE_DECISIONS:
             for entry in _boss_entry_use_targets(active, record):
                 used = entry.setdefault('used_resources', [])
@@ -2352,9 +2364,18 @@ def _track_boss_entry_eggs(runtime, state, after, records, now, on_sealed=None):
             terminal = dict(record)
             if not terminal.get('general') and terminal.get('ally'):
                 terminal['general'] = terminal.get('ally')
+            metric = record.get('observed_metric')
+            metric = metric if isinstance(metric, dict) else {}
+            egg_stage = (type(metric.get('egg_selected')) is int and metric['egg_selected'] > 0
+                         or metric.get('egg_summon_seen') is True
+                         or metric.get('egg_battle') is True)
             for entry in _boss_entry_use_targets(active, terminal):
                 if float(entry.get('at') or 0) <= float(at):
                     entry['terminal_at'] = float(at)
+                    ended_at = entry.get('ally_egg_ended_at')
+                    if (egg_stage and not (type(ended_at) in (int, float)
+                                           and float(ended_at) <= float(at))):
+                        entry['card_stage_not_reached'] = True
             _record_boss_entry_terminal(state, record, at)
         elif decision in BOSS_ENTRY_EGG_CLEARED_DECISIONS:
             active.clear()
