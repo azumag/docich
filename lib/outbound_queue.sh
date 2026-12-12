@@ -598,22 +598,145 @@ outbound_queue_summary() {
 # bound the best-effort audio playback queue.  Producers report the admission
 # result in COMMENT_AUDIO_ENQUEUE_RESULT and silently defer overload instead of
 # building unbounded backlog while audio_worker is stopped.
+_comment_audio_path_mtime() {
+	local mt
+	mt=$(stat -f %m "$1" 2>/dev/null) || mt=$(stat -c %Y "$1" 2>/dev/null) || mt=""
+	printf '%s' "$mt"
+}
+
+_comment_audio_path_identity() {
+	stat -c '%d:%i' "$1" 2>/dev/null || stat -f '%d:%i' "$1" 2>/dev/null
+}
+
+_comment_audio_lock_token() {
+	printf '.owner.%s.%s.%s' "$$" "$(date +%s%N 2>/dev/null || date +%s)" "$RANDOM"
+}
+
+_comment_audio_recovery_marker_active() {
+	local marker="$1" now mt
+	[ -e "$marker" ] || return 1
+	now=$(date +%s)
+	mt=$(_comment_audio_path_mtime "$marker")
+	case "$mt" in ''|*[!0-9]*) return 1 ;; esac
+	[ $((now - mt)) -le 30 ]
+}
+
+_comment_audio_lock_recovery_claim() {
+	local marker="$1" now mt attempt=0
+	now=$(date +%s)
+	while [ "$attempt" -lt 2 ]; do
+		if mkdir "$marker" 2>/dev/null; then
+			return 0
+		fi
+		mt=$(_comment_audio_path_mtime "$marker")
+		case "$mt" in ''|*[!0-9]*) return 1 ;; esac
+		[ $((now - mt)) -gt 30 ] || return 1
+		rmdir "$marker" 2>/dev/null || return 1
+		attempt=$((attempt + 1))
+	done
+	return 1
+}
+
+_comment_audio_lock_first_owner_token() {
+	local lock="$1" token
+	for token in "$lock"/.owner.*; do
+		[ -f "$token" ] || continue
+		printf '%s' "$token"
+		return 0
+	done
+	return 1
+}
+
+_comment_audio_lock_has_fresh_owner_token() {
+	local lock="$1" now token mt
+	now=$(date +%s)
+	for token in "$lock"/.owner.*; do
+		[ -f "$token" ] || continue
+		mt=$(_comment_audio_path_mtime "$token")
+		case "$mt" in ''|*[!0-9]*) continue ;; esac
+		if [ $((now - mt)) -le 30 ]; then
+			return 0
+		fi
+	done
+	return 1
+}
+
+_comment_audio_lock_recover_stale() {
+	local queue_dir="$1" lock="$2" marker="$1/.enqueue.lock.recovering"
+	local now mt token="" backup="" quarantine=""
+	now=$(date +%s)
+	_comment_audio_lock_recovery_claim "$marker" || return 0
+	mt=$(_comment_audio_path_mtime "$lock")
+	case "$mt" in ''|*[!0-9]*)
+		rmdir "$marker" 2>/dev/null || true
+		return 0
+		;;
+	esac
+	if [ $((now - mt)) -le 30 ] || _comment_audio_lock_has_fresh_owner_token "$lock"; then
+		rmdir "$marker" 2>/dev/null || true
+		return 0
+	fi
+	token=$(_comment_audio_lock_first_owner_token "$lock" || true)
+	if [ -n "$token" ]; then
+		backup="$queue_dir/.enqueue.owner.$$.$(date +%s%N 2>/dev/null || date +%s).$RANDOM"
+		if ! mv "$token" "$backup" 2>/dev/null; then
+			rmdir "$marker" 2>/dev/null || true
+			return 0
+		fi
+	fi
+	quarantine="$queue_dir/.enqueue.lock.recovered.$$.$(date +%s%N 2>/dev/null || date +%s).$RANDOM"
+	if mv "$lock" "$quarantine" 2>/dev/null; then
+		rm -rf "$quarantine" 2>/dev/null || true
+	fi
+	[ -z "$backup" ] || rm -f "$backup" 2>/dev/null || true
+	rmdir "$marker" 2>/dev/null || true
+}
+
+_comment_audio_lock_validate_new() {
+	local queue_dir="$1" lock="$2" token="$3" identity="$4" entries current
+	current=$(_comment_audio_path_identity "$lock")
+	[ -n "$current" ] && [ "$current" = "$identity" ] || return 1
+	entries=$(find "$lock" -mindepth 1 -maxdepth 1 -print 2>/dev/null)
+	[ "$entries" = "$lock/$token" ] || return 1
+	! _comment_audio_recovery_marker_active "$queue_dir/.enqueue.lock.recovering"
+}
+
+_comment_audio_lock_write_owner() {
+	local lock="$1" token="$2"
+	(set -o noclobber; umask 077; printf '%s\n' "$token" >"$lock/$token") 2>/dev/null
+}
+
 _comment_audio_lock_acquire() {
 	local queue_dir="${COMMENT_QUEUE_DIR:-tmp/.comment_queue}"
-	local lock="$queue_dir/.enqueue.lock" now deadline
+	local lock="$queue_dir/.enqueue.lock" now deadline mt identity token current
 	mkdir -p "$queue_dir" 2>/dev/null || true
 	deadline=$(( $(date +%s) + 5 ))
 	while true; do
 		if mkdir "$lock" 2>/dev/null; then
-			_COMMENT_AUDIO_LOCK_DIR="$lock"
-			return 0
+			identity=$(_comment_audio_path_identity "$lock")
+			token=$(_comment_audio_lock_token)
+			if [ -n "$identity" ] \
+				&& _comment_audio_lock_write_owner "$lock" "$token" \
+				&& _comment_audio_lock_validate_new "$queue_dir" "$lock" "$token" "$identity"; then
+				_COMMENT_AUDIO_LOCK_DIR="$lock"
+				_COMMENT_AUDIO_LOCK_TOKEN="$token"
+				_COMMENT_AUDIO_LOCK_IDENTITY="$identity"
+				return 0
+			fi
+			current=$(_comment_audio_path_identity "$lock")
+			if [ -n "$current" ] && [ "$current" = "$identity" ]; then
+				rm -f "$lock/$token" 2>/dev/null || true
+				rmdir "$lock" 2>/dev/null || true
+			fi
+			[ "$(date +%s)" -lt "$deadline" ] || return 1
+			sleep 0.02 2>/dev/null || sleep 1
+			continue
 		fi
 		now=$(date +%s)
-		local mt
-		mt=$(stat -f %m "$lock" 2>/dev/null) || mt=$(stat -c %Y "$lock" 2>/dev/null) || mt="$now"
+		mt=$(_comment_audio_path_mtime "$lock")
 		case "$mt" in ''|*[!0-9]*) mt="$now" ;; esac
 		if [ $((now - mt)) -gt 30 ]; then
-			rmdir "$lock" 2>/dev/null || true
+			_comment_audio_lock_recover_stale "$queue_dir" "$lock"
 			continue
 		fi
 		[ "$now" -lt "$deadline" ] || return 1
@@ -623,8 +746,17 @@ _comment_audio_lock_acquire() {
 
 _comment_audio_lock_release() {
 	[ -n "${_COMMENT_AUDIO_LOCK_DIR:-}" ] || return 0
-	rmdir "$_COMMENT_AUDIO_LOCK_DIR" 2>/dev/null || true
+	local lock="$_COMMENT_AUDIO_LOCK_DIR" token="${_COMMENT_AUDIO_LOCK_TOKEN:-}"
+	local identity="${_COMMENT_AUDIO_LOCK_IDENTITY:-}" current=""
 	_COMMENT_AUDIO_LOCK_DIR=""
+	_COMMENT_AUDIO_LOCK_TOKEN=""
+	_COMMENT_AUDIO_LOCK_IDENTITY=""
+	[ -n "$token" ] && [ -n "$identity" ] || return 0
+	current=$(_comment_audio_path_identity "$lock")
+	[ -n "$current" ] && [ "$current" = "$identity" ] || return 0
+	[ -f "$lock/$token" ] || return 0
+	rm -f "$lock/$token" 2>/dev/null || return 0
+	rmdir "$lock" 2>/dev/null || true
 }
 
 _comment_audio_file_size() {
