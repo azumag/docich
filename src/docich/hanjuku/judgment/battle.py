@@ -3497,6 +3497,31 @@ COMMAND_OPEN_CONFIRM_SECONDS = 5.5
 COMMAND_OPEN_WAITS = 4
 COMMAND_OPEN_RETRIES = 2      # spaced re-sends of one unconfirmed menu-open B
 COMMAND_OPEN_RETRY = 'command_open_retry'
+COMMAND_OPEN_CRITICAL_MELEE = 'command_open_critical_melee'
+COMMAND_OPEN_CRITICAL_HP_DROP = 8  # g1639#6773: the unrescued burst landed as 9/9/14
+
+
+def _command_open_critical_egg_melee(mem, cur, pending):
+    if pending.get('owner') != 'survival':
+        return False, 0, 0
+    rescue = cur.get('survival')
+    if (not isinstance(rescue, dict) or rescue.get('egg_priority') is not True
+            or rescue.get('egg_attempted') or rescue.get('egg_pending')
+            or not _own_egg_positive(mem, cur) or _own_egg_empty(mem, cur)):
+        return False, 0, 0
+    hp = cur.get('ally_hp')
+    opened_hp = pending.get('ally_hp')
+    fresh_damage = (type(hp) is int and type(opened_hp) is int
+                    and 0 < hp < opened_hp)
+    hp_since_open = opened_hp - hp if fresh_damage else 0
+    if fresh_damage:
+        drop = cur.get('last_ally_hp_drop')
+        if type(drop) is int and drop >= COMMAND_OPEN_CRITICAL_HP_DROP:
+            pending['critical_hp_drop'] = max(int(pending.get('critical_hp_drop') or 0), drop)
+        if hp <= RETREAT_RESOURCE_FLOOR_HP:
+            pending['critical_hp_floor'] = True
+    critical = bool(pending.get('critical_hp_drop') or pending.get('critical_hp_floor'))
+    return critical, hp_since_open, int(pending.get('critical_hp_drop') or 0)
 
 
 def _command_open_retry(mem, cur, pending, screen_kind=None, *, evidence=None):
@@ -3570,6 +3595,14 @@ def _command_open_wait(mem, cur, screen_kind=None):
     if owner_flow.get('exhausted') or owner_flow.get('unavailable'):
         cur.pop('command_open_pending', None)
         return None
+    if cur.get('ally_hp') == 0 or cur.get('enemy_hp') == 0:
+        owner = pending.get('owner')
+        cur.pop('command_open_pending', None)
+        _record(mem, 'battle_command_open_terminal_cancelled', **_battle_labels(cur),
+                observed_metric={'owner': owner,
+                                 'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
+                reason='戦闘HP0の終了パネルでは救済メニューを開けないため、未確認の開放待ちを再送せず清算')
+        return None
     # A complete HP panel can survive while the command box slides in.
     # Repeated B there can close the menu just requested. Melee damage during
     # the slide is expected too, so it is not evidence that the open was
@@ -3578,6 +3611,10 @@ def _command_open_wait(mem, cur, screen_kind=None):
     issued_at = pending.get('issued_at')
     elapsed = (time.monotonic() - float(issued_at)
                if type(issued_at) in (int, float) else None)
+    critical = False
+    hp_since_open = critical_hp_drop = 0
+    if screen_kind == 'battle':
+        critical, hp_since_open, critical_hp_drop = _command_open_critical_egg_melee(mem, cur, pending)
     if elapsed is not None and elapsed < COMMAND_OPEN_CONFIRM_SECONDS:
         expired = False
     elif elapsed is None and pending['waits'] <= COMMAND_OPEN_WAITS:
@@ -3591,6 +3628,20 @@ def _command_open_wait(mem, cur, screen_kind=None):
             return COMMAND_OPEN_RETRY
         cur.pop('command_open_pending', None)
         return None
+    if critical:
+        if not pending.get('critical_melee_noted'):
+            pending['critical_melee_noted'] = True
+            metric = {'owner': pending['owner'], 'waits': pending['waits'],
+                      'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
+                      'hp_since_open': hp_since_open, 'critical_hp_drop': critical_hp_drop}
+            if pending.get('critical_hp_floor'):
+                metric['critical_hp_floor'] = True
+            if elapsed is not None:
+                metric['open_elapsed_s'] = round(max(0.0, elapsed), 3)
+            _record(mem, 'battle_command_open_critical_melee', **_battle_labels(cur),
+                    observed_metric=metric,
+                    reason='卵優先の開放待ち中に致死ペースの被弾を実測したため、Bは再送せず白兵入力へ戻す')
+        return COMMAND_OPEN_CRITICAL_MELEE
     metric = {'owner': pending['owner'], 'waits': pending['waits'],
               'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}
     if elapsed is not None:
@@ -3599,7 +3650,6 @@ def _command_open_wait(mem, cur, screen_kind=None):
             observed_metric=metric,
             reason='戦闘メニューの表示を短く再観測し、未確認の再BやAを送らない')
     return [{'type': 'wait', 'ms': 50}]
-
 
 
 def _available_rare_tactic(mem, cur):
