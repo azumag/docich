@@ -1,7 +1,7 @@
 # lib/outbound_queue.sh - outbound chat queue helpers
 #
 # 全 worker は配信チャットに直接投稿せず、この queue にメッセージを積む。
-# 送信は chat_worker (暫定: twitch_chat_daemon.sh) が一元的に行う。
+# 送信は chat_worker が一元的に行う。twitch_chat_daemon.sh は IRC ingest 専用。
 
 
 # Canonical helper resolution. This library lives in docich/lib, while the
@@ -12,14 +12,23 @@ _DOCICH_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 _DOCICH_ROOT="$(cd "$_DOCICH_LIB_DIR/.." && pwd)"
 DOCICH_RUNTIME_AUDIO_FENCE_PY="${DOCICH_RUNTIME_AUDIO_FENCE_PY:-$_DOCICH_ROOT/src/docich/runtime_audio_fence.py}"
 DOCICH_OUTBOUND_QUEUE_ORDER_PY="${DOCICH_OUTBOUND_QUEUE_ORDER_PY:-$_DOCICH_ROOT/src/docich/outbound_queue_order.py}"
+DOCICH_OUTBOUND_QUEUE_STATE_PY="${DOCICH_OUTBOUND_QUEUE_STATE_PY:-$_DOCICH_ROOT/src/docich/outbound_queue_state.py}"
+OUTBOUND_CHAT_QUEUE_ORDER_PY="${OUTBOUND_CHAT_QUEUE_ORDER_PY:-$DOCICH_OUTBOUND_QUEUE_ORDER_PY}"
+OUTBOUND_CHAT_QUEUE_STATE_PY="${OUTBOUND_CHAT_QUEUE_STATE_PY:-$DOCICH_OUTBOUND_QUEUE_STATE_PY}"
+OUTBOUND_CHAT_RUNTIME_FENCE_PY="${OUTBOUND_CHAT_RUNTIME_FENCE_PY:-$DOCICH_RUNTIME_AUDIO_FENCE_PY}"
 
 OUTBOUND_CHAT_QUEUE_DIR="${OUTBOUND_CHAT_QUEUE_DIR:-tmp/.outbound_chat_queue}"
 OUTBOUND_CHAT_PENDING_DIR="$OUTBOUND_CHAT_QUEUE_DIR/pending"
 OUTBOUND_CHAT_PROCESSING_DIR="$OUTBOUND_CHAT_QUEUE_DIR/processing"
 OUTBOUND_CHAT_SENT_DIR="$OUTBOUND_CHAT_QUEUE_DIR/sent"
+OUTBOUND_CHAT_FAILED_DIR="$OUTBOUND_CHAT_QUEUE_DIR/failed"
+OUTBOUND_CHAT_UNKNOWN_DIR="$OUTBOUND_CHAT_QUEUE_DIR/unknown"
+OUTBOUND_CHAT_DLQ_DIR="$OUTBOUND_CHAT_QUEUE_DIR/dlq"
+OUTBOUND_CHAT_EXPIRED_DIR="$OUTBOUND_CHAT_QUEUE_DIR/expired"
+OUTBOUND_CHAT_META_DIR="$OUTBOUND_CHAT_QUEUE_DIR/meta"
 OUTBOUND_CHAT_DEDUP_DIR="$OUTBOUND_CHAT_QUEUE_DIR/dedup"
 
-mkdir -p "$OUTBOUND_CHAT_PENDING_DIR" "$OUTBOUND_CHAT_PROCESSING_DIR" "$OUTBOUND_CHAT_SENT_DIR" "$OUTBOUND_CHAT_DEDUP_DIR" 2>/dev/null || true
+mkdir -p "$OUTBOUND_CHAT_PENDING_DIR" "$OUTBOUND_CHAT_PROCESSING_DIR" "$OUTBOUND_CHAT_SENT_DIR" "$OUTBOUND_CHAT_FAILED_DIR" "$OUTBOUND_CHAT_UNKNOWN_DIR" "$OUTBOUND_CHAT_DLQ_DIR" "$OUTBOUND_CHAT_EXPIRED_DIR" "$OUTBOUND_CHAT_META_DIR" "$OUTBOUND_CHAT_DEDUP_DIR" 2>/dev/null || true
 
 _outbound_chat_hash() {
 	if command -v md5 >/dev/null 2>&1; then
@@ -394,6 +403,7 @@ enqueue_chat_message() {
 	local source="${2:-unknown}"
 	local priority="${3:-5}"
 	local delivery_key="${4:-}"
+	OUTBOUND_CHAT_ENQUEUE_RESULT=rejected
 
 	if [ -z "$message" ]; then
 		return 1
@@ -401,10 +411,36 @@ enqueue_chat_message() {
 
 	# chat pause 中は投稿を止めるだけでなく、キューに積まない（蓄積防止）
 	if _outbound_chat_paused; then
+		OUTBOUND_CHAT_ENQUEUE_RESULT=deferred
 		return 0
 	fi
 
+	if [ -f "$OUTBOUND_CHAT_QUEUE_STATE_PY" ]; then
+		local helper_result
+		helper_result=$(python3 "$OUTBOUND_CHAT_QUEUE_STATE_PY" enqueue \
+			--queue-dir "$OUTBOUND_CHAT_QUEUE_DIR" \
+			--message "$message" \
+			--source "$source" \
+			--priority "$priority" \
+			--delivery-key "$delivery_key" \
+			--pause-marker "${OUTBOUND_CHAT_PAUSE_MARKER:-tmp/state/chat_worker.paused}" 2>/dev/null || true)
+		case "$helper_result" in
+		accepted|coalesced|deferred)
+			OUTBOUND_CHAT_ENQUEUE_RESULT="$helper_result"
+			return 0
+			;;
+		rejected)
+			OUTBOUND_CHAT_ENQUEUE_RESULT=rejected
+			return 1
+			;;
+		esac
+	fi
+
+	# Legacy fallback for a stripped-down checkout without the Python state
+	# helper.  Production uses the state machine above; this path preserves the
+	# pre-protocol enqueue behavior rather than making the queue unavailable.
 	if ! _outbound_chat_claim_enqueue_key "$message" "$source" "$priority" "$delivery_key"; then
+		OUTBOUND_CHAT_ENQUEUE_RESULT=coalesced
 		return 0
 	fi
 
@@ -436,6 +472,7 @@ enqueue_chat_message() {
 	# atomic write: tmp → rename
 	printf '%s\n' "$message" > "$tmpfile" 2>/dev/null || return 1
 	mv "$tmpfile" "$destfile" 2>/dev/null || return 1
+	OUTBOUND_CHAT_ENQUEUE_RESULT=accepted
 	return 0
 }
 
@@ -446,26 +483,54 @@ enqueue_chat_message() {
 #   Twitch 送信成功後に YouTube の安全な送信予算へ意味単位で分割して mirror する。
 #   戻り値: 0=送信成功, 1=キューが空 or 送信失敗
 outbound_queue_consume_once() {
-	mkdir -p "$OUTBOUND_CHAT_PENDING_DIR" "$OUTBOUND_CHAT_PROCESSING_DIR" "$OUTBOUND_CHAT_SENT_DIR" 2>/dev/null || true
+	mkdir -p "$OUTBOUND_CHAT_PENDING_DIR" "$OUTBOUND_CHAT_PROCESSING_DIR" "$OUTBOUND_CHAT_SENT_DIR" "$OUTBOUND_CHAT_FAILED_DIR" "$OUTBOUND_CHAT_UNKNOWN_DIR" "$OUTBOUND_CHAT_DLQ_DIR" "$OUTBOUND_CHAT_EXPIRED_DIR" "$OUTBOUND_CHAT_META_DIR" 2>/dev/null || true
+
+	local use_state=0 owner lease_sec claim_out basename claim_file
+	if [ -f "$OUTBOUND_CHAT_QUEUE_STATE_PY" ]; then
+		use_state=1
+		python3 "$OUTBOUND_CHAT_QUEUE_STATE_PY" reap --queue-dir "$OUTBOUND_CHAT_QUEUE_DIR" >/dev/null 2>&1 || true
+	fi
 	_outbound_chat_twitch_backoff_active && return 1
 
-	local msg_file
-	msg_file=$(python3 "$DOCICH_OUTBOUND_QUEUE_ORDER_PY" "$OUTBOUND_CHAT_PENDING_DIR" 2>/dev/null || true)
-	if [ -z "$msg_file" ] || [ ! -f "$msg_file" ]; then
-		msg_file=$(ls -1t "$OUTBOUND_CHAT_PENDING_DIR"/*.msg 2>/dev/null | tail -1)
+	if [ "$use_state" -eq 1 ]; then
+		owner="${OUTBOUND_CHAT_OWNER:-chat_worker}:${BASHPID:-$$}"
+		lease_sec="${OUTBOUND_CHAT_LEASE_SEC:-120}"
+		case "$lease_sec" in ''|*[!0-9.]*) lease_sec=120 ;; esac
+		claim_out=$(python3 "$OUTBOUND_CHAT_QUEUE_STATE_PY" claim \
+			--queue-dir "$OUTBOUND_CHAT_QUEUE_DIR" \
+			--owner "$owner" \
+			--lease-sec "$lease_sec" 2>/dev/null || true)
+		[ -n "$claim_out" ] || return 1
+		basename="$claim_out"
+	else
+		local msg_file
+		msg_file=$(python3 "$OUTBOUND_CHAT_QUEUE_ORDER_PY" "$OUTBOUND_CHAT_PENDING_DIR" 2>/dev/null || true)
+		if [ -z "$msg_file" ] || [ ! -f "$msg_file" ]; then
+			msg_file=$(ls -1t "$OUTBOUND_CHAT_PENDING_DIR"/*.msg 2>/dev/null | tail -1)
+		fi
+		[ -n "$msg_file" ] && [ -f "$msg_file" ] || return 1
+		basename=$(basename "$msg_file")
+		claim_file="$OUTBOUND_CHAT_PROCESSING_DIR/$basename"
+		if ! mv "$msg_file" "$claim_file" 2>/dev/null; then
+			return 1
+		fi
 	fi
-	[ -n "$msg_file" ] && [ -f "$msg_file" ] || return 1
 
-	local basename claim_file
-	basename=$(basename "$msg_file")
 	claim_file="$OUTBOUND_CHAT_PROCESSING_DIR/$basename"
-	if ! mv "$msg_file" "$claim_file" 2>/dev/null; then
-		return 1
-	fi
-
 	local message
 	message=$(cat "$claim_file" 2>/dev/null)
-	[ -n "$message" ] || { rm -f "$claim_file"; return 1; }
+	if [ -z "$message" ]; then
+		if [ "$use_state" -eq 1 ]; then
+			python3 "$OUTBOUND_CHAT_QUEUE_STATE_PY" finish \
+				--queue-dir "$OUTBOUND_CHAT_QUEUE_DIR" \
+				--item-id "$basename" \
+				--owner "$owner" \
+				--outcome failed >/dev/null 2>&1 || true
+		else
+			rm -f "$claim_file"
+		fi
+		return 1
+	fi
 
 	local err_file
 	err_file=$(mktemp "${OUTBOUND_CHAT_QUEUE_DIR}/.twitch_send_err.XXXXXXXX" 2>/dev/null || echo "${OUTBOUND_CHAT_QUEUE_DIR}/.twitch_send_err_${RANDOM}")
@@ -474,16 +539,51 @@ outbound_queue_consume_once() {
 		rm -f "$err_file"
 		_outbound_chat_clear_twitch_failure_state
 		_outbound_chat_send_youtube_mirror "$message" "$basename"
-		mv "$claim_file" "$OUTBOUND_CHAT_SENT_DIR/$basename" 2>/dev/null || rm -f "$claim_file"
+		if [ "$use_state" -eq 1 ]; then
+			python3 "$OUTBOUND_CHAT_QUEUE_STATE_PY" finish \
+				--queue-dir "$OUTBOUND_CHAT_QUEUE_DIR" \
+				--item-id "$basename" \
+				--owner "$owner" \
+				--outcome sent >/dev/null 2>&1 || return 1
+		else
+			mv "$claim_file" "$OUTBOUND_CHAT_SENT_DIR/$basename" 2>/dev/null || rm -f "$claim_file"
+		fi
 		return 0
 	else
 		_outbound_chat_log_twitch_failure "$basename" "$err_file"
 		_outbound_chat_maybe_backoff_twitch_failure "$err_file"
 		rm -f "$err_file"
-		# 送信失敗: pending に戻す (次回リトライ)
-		mv "$claim_file" "$OUTBOUND_CHAT_PENDING_DIR/$basename" 2>/dev/null || true
+		if [ "$use_state" -eq 1 ]; then
+			local max_attempts="${OUTBOUND_CHAT_MAX_ATTEMPTS:-5}"
+			case "$max_attempts" in ''|*[!0-9]*) max_attempts=5 ;; esac
+			# A synchronous provider failure is safe to retry.  A crash or stale
+			# lease is different: recovery moves that item to unknown instead.
+			python3 "$OUTBOUND_CHAT_QUEUE_STATE_PY" finish \
+				--queue-dir "$OUTBOUND_CHAT_QUEUE_DIR" \
+				--item-id "$basename" \
+				--owner "$owner" \
+				--outcome retry \
+				--max-attempts "$max_attempts" >/dev/null 2>&1 || true
+		else
+			# 送信失敗: pending に戻す (次回リトライ)
+			mv "$claim_file" "$OUTBOUND_CHAT_PENDING_DIR/$basename" 2>/dev/null || true
+		fi
 		return 1
 	fi
+}
+
+# outbound_queue_status
+#   state 件数・最古 active age・pressure・processing owner を JSON で返す。
+outbound_queue_status() {
+	[ -f "$OUTBOUND_CHAT_QUEUE_STATE_PY" ] || return 1
+	python3 "$OUTBOUND_CHAT_QUEUE_STATE_PY" status --queue-dir "$OUTBOUND_CHAT_QUEUE_DIR" 2>/dev/null
+}
+
+# outbound_queue_summary
+#   show_status などの人向け表示用に1行 summary を返す。
+outbound_queue_summary() {
+	[ -f "$OUTBOUND_CHAT_QUEUE_STATE_PY" ] || return 1
+	python3 "$OUTBOUND_CHAT_QUEUE_STATE_PY" summary --queue-dir "$OUTBOUND_CHAT_QUEUE_DIR" 2>/dev/null
 }
 
 # outbound_queue_cleanup_sent [MAX_AGE_SEC]
@@ -494,6 +594,104 @@ outbound_queue_consume_once() {
 # soren_loop / eloop / improve から直接 say_enqueue.sh を呼ばず、
 # この関数で queue に書いて audio_worker に再生を委譲する。
 
+# COMMENT_AUDIO_MAX_COUNT / COMMENT_AUDIO_MAX_BYTES / COMMENT_AUDIO_ITEM_TTL_SEC
+# bound the best-effort audio playback queue.  Producers report the admission
+# result in COMMENT_AUDIO_ENQUEUE_RESULT and silently defer overload instead of
+# building unbounded backlog while audio_worker is stopped.
+_comment_audio_lock_acquire() {
+	local queue_dir="${COMMENT_QUEUE_DIR:-tmp/.comment_queue}"
+	local lock="$queue_dir/.enqueue.lock" now deadline
+	mkdir -p "$queue_dir" 2>/dev/null || true
+	deadline=$(( $(date +%s) + 5 ))
+	while true; do
+		if mkdir "$lock" 2>/dev/null; then
+			_COMMENT_AUDIO_LOCK_DIR="$lock"
+			return 0
+		fi
+		now=$(date +%s)
+		local mt
+		mt=$(stat -f %m "$lock" 2>/dev/null) || mt=$(stat -c %Y "$lock" 2>/dev/null) || mt="$now"
+		case "$mt" in ''|*[!0-9]*) mt="$now" ;; esac
+		if [ $((now - mt)) -gt 30 ]; then
+			rmdir "$lock" 2>/dev/null || true
+			continue
+		fi
+		[ "$now" -lt "$deadline" ] || return 1
+		sleep 0.02 2>/dev/null || sleep 1
+	done
+}
+
+_comment_audio_lock_release() {
+	[ -n "${_COMMENT_AUDIO_LOCK_DIR:-}" ] || return 0
+	rmdir "$_COMMENT_AUDIO_LOCK_DIR" 2>/dev/null || true
+	_COMMENT_AUDIO_LOCK_DIR=""
+}
+
+_comment_audio_file_size() {
+	local file="$1" size=""
+	size=$(stat -f %z "$file" 2>/dev/null) || size=$(stat -c %s "$file" 2>/dev/null) || size=0
+	case "$size" in ''|*[!0-9]*) size=0 ;; esac
+	printf '%s' "$size"
+}
+
+_comment_audio_active_stats() {
+	local queue_dir="$1" file size count=0 bytes=0
+	while IFS= read -r file; do
+		[ -f "$file" ] || continue
+		size=$(_comment_audio_file_size "$file")
+		count=$((count + 1))
+		bytes=$((bytes + size))
+	done < <(find "$queue_dir" -maxdepth 1 -type f \( -name 'comment_*.txt' -o -name 'comment_*.playing' \) -print 2>/dev/null)
+	printf '%s %s' "$count" "$bytes"
+}
+
+_comment_audio_capacity_admit() {
+	local message_bytes="${1:-0}"
+	local queue_dir="${COMMENT_QUEUE_DIR:-tmp/.comment_queue}"
+	local max_count="${COMMENT_AUDIO_MAX_COUNT:-100}"
+	local max_bytes="${COMMENT_AUDIO_MAX_BYTES:-262144}"
+	local high="${COMMENT_AUDIO_HIGH_WATERMARK_PCT:-90}"
+	local low="${COMMENT_AUDIO_LOW_WATERMARK_PCT:-70}"
+	case "$message_bytes" in ''|*[!0-9]*) message_bytes=0 ;; esac
+	case "$max_count" in ''|*[!0-9]*) max_count=100 ;; esac
+	case "$max_bytes" in ''|*[!0-9]*) max_bytes=262144 ;; esac
+	case "$high" in ''|*[!0-9]*) high=90 ;; esac
+	case "$low" in ''|*[!0-9]*) low=70 ;; esac
+	[ "$low" -le "$high" ] || low="$high"
+	mkdir -p "$queue_dir" 2>/dev/null || true
+
+	local stats count bytes count_util=0 bytes_util=0 util=0
+	stats=$(_comment_audio_active_stats "$queue_dir")
+	count="${stats% *}"
+	bytes="${stats#* }"
+	case "$count" in ''|*[!0-9]*) count=0 ;; esac
+	case "$bytes" in ''|*[!0-9]*) bytes=0 ;; esac
+	if [ "$max_count" -gt 0 ]; then
+		[ $((count + 1)) -le "$max_count" ] || return 1
+		count_util=$(( (count * 100) / max_count ))
+	fi
+	if [ "$max_bytes" -gt 0 ]; then
+		[ $((bytes + message_bytes)) -le "$max_bytes" ] || return 1
+		bytes_util=$(( (bytes * 100) / max_bytes ))
+	fi
+	util="$count_util"
+	[ "$bytes_util" -gt "$util" ] && util="$bytes_util"
+
+	local marker="$queue_dir/.capacity_pressure"
+	if [ -f "$marker" ]; then
+		if [ "$util" -le "$low" ]; then
+			rm -f "$marker" 2>/dev/null || true
+		else
+			return 1
+		fi
+	fi
+	if [ "$util" -ge "$high" ]; then
+		printf '%s\n' "$(date +%s)" >"$marker" 2>/dev/null || true
+		return 1
+	fi
+	return 0
+}
+
 # enqueue_audio_text TEXT [SOURCE] [SPEAKER_OVERRIDE] [RUNTIME_FENCE_JSON] [DEDUP_SCOPE]
 # Runtime fence: game/runtime_id/generation/lease_id/expires_at (<=120s).
 #   A fence binds the line to one live runtime; the sink refuses a fence it
@@ -502,13 +700,14 @@ outbound_queue_consume_once() {
 #   Without it the text hash is global, so a legitimate repeat in a later
 #   scene or a later run is dropped instead of spoken.
 #   テキストを comment queue に積む。audio_worker の _play_comment_queue が再生する。
-enqueue_audio_text() {
+_enqueue_audio_text_unlocked() {
 	local text="${1:-}"
 	local source="${2:-unknown}"
 	local speaker_override="${3:-}"
 	local runtime_fence="${4:-}" encoded_fence=""
 	local dedup_scope="${5:-}"
 	local dedup_key="" dedup_key_file=""
+	COMMENT_AUDIO_ENQUEUE_RESULT=rejected
 	# Source becomes a filename component; never accept paths or shell syntax.
 	case "$source" in ''|hanjuku:commentary|*[!a-zA-Z0-9_.:-]*) return 1 ;; esac
 	# A runtime-bound source must carry its fence, and a fence only belongs to
@@ -520,7 +719,7 @@ enqueue_audio_text() {
 	trpg:*) source_game="trpg-view" ;;
 	esac
 	if [ -n "$runtime_fence" ]; then
-		encoded_fence=$(python3 "$DOCICH_RUNTIME_AUDIO_FENCE_PY" encode "$runtime_fence") || return 1
+		encoded_fence=$(python3 "$OUTBOUND_CHAT_RUNTIME_FENCE_PY" encode "$runtime_fence") || return 1
 		fence_game=$(printf '%s' "$encoded_fence" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("game",""))' 2>/dev/null) || return 1
 		[ -n "$source_game" ] || return 1
 		[ "$fence_game" = "$source_game" ] || return 1
@@ -530,7 +729,14 @@ enqueue_audio_text() {
 		return 1
 	fi
 	[ -n "$text" ] || return 1
+	local text_bytes
+	text_bytes=$(printf '%s\n' "$text" | wc -c | tr -d ' ')
+	if ! _comment_audio_capacity_admit "$text_bytes"; then
+		COMMENT_AUDIO_ENQUEUE_RESULT=deferred
+		return 0
+	fi
 	if ! _comment_audio_claim_enqueue_key "$text" "$dedup_scope"; then
+		COMMENT_AUDIO_ENQUEUE_RESULT=coalesced
 		return 0
 	fi
 	# Persist the dedup identity so the consumer can keep the same-text
@@ -567,7 +773,20 @@ enqueue_audio_text() {
 		rm -f "$tmpfile" "$fencefile" "${destfile}.speaker" "$dedup_key_file"
 		return 1
 	fi
+	COMMENT_AUDIO_ENQUEUE_RESULT=accepted
 	return 0
+}
+
+enqueue_audio_text() {
+	COMMENT_AUDIO_ENQUEUE_RESULT=rejected
+	if ! _comment_audio_lock_acquire; then
+		COMMENT_AUDIO_ENQUEUE_RESULT=deferred
+		return 0
+	fi
+	_enqueue_audio_text_unlocked "$@"
+	local rc=$?
+	_comment_audio_lock_release
+	return "$rc"
 }
 
 # enqueue_weather_audio_request REQUEST_JSON
@@ -592,11 +811,18 @@ get_weather_audio_receipt() {
 
 # enqueue_audio_file FILE [SOURCE] [SPEAKER_OVERRIDE]
 #   既存のテキストファイルを comment queue にコピーして積む。
-enqueue_audio_file() {
+_enqueue_audio_file_unlocked() {
 	local file="${1:-}"
 	local source="${2:-unknown}"
 	local speaker_override="${3:-}"
+	COMMENT_AUDIO_ENQUEUE_RESULT=rejected
 	[ -f "$file" ] && [ -s "$file" ] || return 1
+	local file_bytes
+	file_bytes=$(_comment_audio_file_size "$file")
+	if ! _comment_audio_capacity_admit "$file_bytes"; then
+		COMMENT_AUDIO_ENQUEUE_RESULT=deferred
+		return 0
+	fi
 	# dedup by file content hash (same text file should not be enqueued twice within TTL)
 	local _audio_file_hash=""
 	if command -v md5 >/dev/null 2>&1; then
@@ -606,6 +832,7 @@ enqueue_audio_file() {
 	fi
 	if [ -n "$_audio_file_hash" ]; then
 		if ! _comment_audio_claim_enqueue_key "$_audio_file_hash"; then
+			COMMENT_AUDIO_ENQUEUE_RESULT=coalesced
 			return 0
 		fi
 	else
@@ -613,6 +840,7 @@ enqueue_audio_file() {
 		local _content
 		_content=$(cat "$file" 2>/dev/null || echo "")
 		if [ -n "$_content" ] && ! _comment_audio_claim_enqueue_key "$_content"; then
+			COMMENT_AUDIO_ENQUEUE_RESULT=coalesced
 			return 0
 		fi
 	fi
@@ -630,7 +858,20 @@ enqueue_audio_file() {
 	if [ -n "$speaker_override" ]; then
 		printf '%s' "$speaker_override" > "${destfile}.speaker" 2>/dev/null || true
 	fi
+	COMMENT_AUDIO_ENQUEUE_RESULT=accepted
 	return 0
+}
+
+enqueue_audio_file() {
+	COMMENT_AUDIO_ENQUEUE_RESULT=rejected
+	if ! _comment_audio_lock_acquire; then
+		COMMENT_AUDIO_ENQUEUE_RESULT=deferred
+		return 0
+	fi
+	_enqueue_audio_file_unlocked "$@"
+	local rc=$?
+	_comment_audio_lock_release
+	return "$rc"
 }
 
 outbound_queue_cleanup_sent() {

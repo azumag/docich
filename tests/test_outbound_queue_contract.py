@@ -86,6 +86,17 @@ class OutboundQueueShellContractTests(unittest.TestCase):
         self.assertFalse(list((self.work / "outbound queue" / "pending").glob("*.msg")))
         self.assertEqual(len(list((self.work / "outbound queue" / "sent").glob("*.msg"))), 1)
 
+    def test_audio_enqueue_capacity_defers_over_count_and_reports_result(self):
+        result = self.shell(
+            "COMMENT_AUDIO_MAX_COUNT=1 COMMENT_AUDIO_HIGH_WATERMARK_PCT=100 COMMENT_AUDIO_LOW_WATERMARK_PCT=0; "
+            "enqueue_audio_text one weather; first=$COMMENT_AUDIO_ENQUEUE_RESULT; "
+            "enqueue_audio_text two weather; second=$COMMENT_AUDIO_ENQUEUE_RESULT; "
+            "printf '%s %s' \"$first\" \"$second\""
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "accepted deferred")
+        self.assertEqual(len(list((self.work / "comment queue").glob("comment_*.txt"))), 1)
+
     def test_youtube_split_preserves_multibyte_message_and_byte_budget(self):
         message = (
             "アルマムーン城への進出を狙い、アンディーブ将軍を出撃させました。"
