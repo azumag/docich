@@ -51,8 +51,7 @@ def test_field_encounter_confirms_the_unique_unconfirmed_launch_once():
     assert len(confirmed(mem)) == 1
     assert confirmed(mem)[0]['observed_metric']['evidence'] == 'field_encounter_observed'
 
-    from docich.hanjuku.strategy.orders import _bind_sortie
-    _bind_sortie(mem, STEP, TARGET, GENERAL)
+    policy.message_step(screen, mem)
     assert len(confirmed(mem)) == 1
     assert mem['month_sorties']['launches'] == 1
 
@@ -138,6 +137,7 @@ def test_castle_entry_arrival_settles_the_unconfirmed_launch_and_probe():
     assert rows[0]['observed_metric']['probe_blind'] is True
     assert rows[0]['observed_metric']['probe_kept'] is True
 
-    policy.message_step(screen, mem)
+    from docich.hanjuku.strategy.orders import _bind_sortie
+    _bind_sortie(mem, STEP, TARGET, GENERAL)
     assert len(confirmed(mem)) == 1
     assert mem['month_sorties']['launches'] == 1
