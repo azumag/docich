@@ -2473,7 +2473,8 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                                selected_interrupted=selected_interrupted)
     mem['battle_seen'] = None
     mem.pop('battle', None)
-    _forget_boss_entry(mem, cur.get('ally'))
+    if not attack_continues:
+        _forget_boss_entry(mem, cur.get('ally'))
     _plan_region(mem)['attack'] = None
     enemy_hp, ally_hp = cur.get('enemy_hp'), cur.get('ally_hp')
     # docich#6220: a 0 that was never verified by a positive ally HP reading

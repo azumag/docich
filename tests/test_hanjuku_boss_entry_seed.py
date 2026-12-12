@@ -128,6 +128,17 @@ def test_a_seed_closed_back_to_management_expires_the_remembered_entry():
     assert 'ゼウス' not in (_world(mem).get('boss_entry_last') or {})
 
 
+def test_an_attack_defender_successor_keeps_the_entry_until_the_chain_ends():
+    entry = {'general': 'ゼウス', 'castle': 'けっかい', 'side': 'attack', 'step': '1-B1',
+             'entry_evidence': 'measured_boss_entry'}
+    mem = {'chapter': 1, 'world': {'boss_entry_last': {'ゼウス': dict(entry)}},
+           'battle': seed_record(panel='boss_entry_measured', precombat=False,
+                                 enemy='クイーン', enemy_hp=0, ally_hp=12,
+                                 start_enemy_hp=70, start_ally_hp=30)}
+    battle_flow.battle_end(mem, 'attack_defender_successor', attack_continues=True)
+    assert _world(mem)['boss_entry_last']['ゼウス']['step'] == '1-B1'
+
+
 def test_mismatched_complete_panel_closes_the_seed_instead_of_absorbing_it():
     mem = {'chapter': 1, 'battle': seed_record()}
     panel = Screen([], None, '', battle=Battle('ゴブリン', 12, 'ヘラ', 30), kind='battle')
