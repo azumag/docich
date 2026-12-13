@@ -4394,6 +4394,44 @@ def _last_castle_held(mem, order) -> bool:
 
 
 # ---------------------------------------------------------------- battles
+def _match_sortie_record(mem, castle, general):
+    """The execution id, match state and exact sortie record for an entry.
+
+    ``_match_sortie`` keeps the legacy two-value contract for ordinary attack
+    binding. Boss-probe confirmation needs the third value: several retired
+    attempts of one general can exist under the same step, and only the record
+    selected here may supply the candidate that actually entered.
+    """
+    sorties = _world(mem).get('sorties') or {}
+    retired = _world(mem).get('retired_sorties')
+    retired = retired if isinstance(retired, dict) else {}
+    now = int(mem.get('tick') or 0)
+    candidates = [step for step, sortie in sorties.items()
+                  if sortie.get('status') in ('en_route', 'launched_unconfirmed')
+                  and sortie.get('target') in (None, castle)
+                  and sortie.get('general') == general
+                  # A record with no tick predates the bound: it stays a
+                  # candidate so two of them are still ambiguous, never guessed.
+                  and (sortie.get('tick') is None
+                       or 0 <= now - int(sortie['tick']) < SORTIE_BUSY_TICKS)]
+    if len(candidates) == 1:
+        step = candidates[0]
+        return step, 'matched', sorties.get(step)
+    if candidates:
+        return None, 'ambiguous', None
+    launched = (_world(mem).get('launched') or {}).get(castle) or {}
+    found = _long_march_record(
+        sorties, castle, general, now, retired,
+        moving_boss=(mem.get('chapter') == chart.MOVING_BOSS_CHAPTER),
+    )
+    if found is not None:
+        step, sortie = found
+        return step, 'matched', sortie
+    if launched.get('general') == general and launched.get('step') not in sorties:
+        return launched.get('step'), 'legacy', None
+    return None, 'none', None
+
+
 def _match_sortie(mem, castle, general):
     """The execution id of the sortie a measured entry message belongs to.
 
@@ -4409,32 +4447,8 @@ def _match_sortie(mem, castle, general):
     was never bound, the castle list never recorded the army that had actually
     arrived, and no further sortie could start.
     """
-    sorties = _world(mem).get('sorties') or {}
-    retired = _world(mem).get('retired_sorties')
-    retired = retired if isinstance(retired, dict) else {}
-    now = int(mem.get('tick') or 0)
-    candidates = [step for step, sortie in sorties.items()
-                  if sortie.get('status') in ('en_route', 'launched_unconfirmed')
-                  and sortie.get('target') in (None, castle)
-                  and sortie.get('general') == general
-                  # A record with no tick predates the bound: it stays a
-                  # candidate so two of them are still ambiguous, never guessed.
-                  and (sortie.get('tick') is None
-                       or 0 <= now - int(sortie['tick']) < SORTIE_BUSY_TICKS)]
-    if len(candidates) == 1:
-        return candidates[0], 'matched'
-    if candidates:
-        return None, 'ambiguous'
-    launched = (_world(mem).get('launched') or {}).get(castle) or {}
-    step = _long_march(
-        sorties, castle, general, now, retired,
-        moving_boss=(mem.get('chapter') == chart.MOVING_BOSS_CHAPTER),
-    )
-    if step is not None:
-        return step, 'matched'
-    if launched.get('general') == general and launched.get('step') not in sorties:
-        return launched.get('step'), 'legacy'
-    return None, 'none'
+    step, status, _ = _match_sortie_record(mem, castle, general)
+    return step, status
 
 
 def _arrival_limit(mem, sortie):
@@ -4442,7 +4456,7 @@ def _arrival_limit(mem, sortie):
     return march_arrival_limit(mem, sortie)
 
 
-def _long_march(sorties, castle, general, now, retired=None, *, moving_boss=False):
+def _long_march_record(sorties, castle, general, now, retired=None, *, moving_boss=False):
     """A march longer than SORTIE_BUSY_TICKS: the general's newest sortie.
 
     g1075 2026-10-29 12:45: ポセイドン took 677 observations from グリン to リグア.
@@ -4477,10 +4491,17 @@ def _long_march(sorties, castle, general, now, retired=None, *, moving_boss=Fals
             or not (target == castle or (target is None and sortie.get('planned_target') == castle))
             or not 0 <= now - newest < limit):
         return None
-    return step
+    return step, sortie
 
 
-def _promote_retired_sortie(mem, step, castle, general):
+def _long_march(sorties, castle, general, now, retired=None, *, moving_boss=False):
+    """The step of ``_long_march_record`` for legacy callers/tests."""
+    found = _long_march_record(sorties, castle, general, now, retired,
+                               moving_boss=moving_boss)
+    return found[0] if found is not None else None
+
+
+def _promote_retired_sortie(mem, step, castle, general, preferred=None):
     """Make a retired attempt the step's current record before binding it.
 
     The newest launch may still be marching while an older shot at the same
@@ -4492,7 +4513,13 @@ def _promote_retired_sortie(mem, step, castle, general):
     rows = retired.get(step) if isinstance(retired, dict) else None
     if not isinstance(rows, list):
         return None
-    for index, old in enumerate(rows):
+    # Rows are appended oldest-first. The matcher has already chosen the
+    # newest matching march; scan backwards even without its object so a
+    # direct caller cannot silently revive the oldest same-general attempt.
+    for index in range(len(rows) - 1, -1, -1):
+        old = rows[index]
+        if preferred is not None and old is not preferred:
+            continue
         if not isinstance(old, dict) or old.get('general') != general:
             continue
         target = old.get('target') or old.get('planned_target')
@@ -4508,10 +4535,10 @@ def _promote_retired_sortie(mem, step, castle, general):
     return None
 
 
-def _bind_sortie(mem, step, castle, general=None):
+def _bind_sortie(mem, step, castle, general=None, preferred=None):
     sortie = _sorties(mem).get(step)
     if general and (sortie is None or sortie.get('general') != general):
-        sortie = _promote_retired_sortie(mem, step, castle, general) or sortie
+        sortie = _promote_retired_sortie(mem, step, castle, general, preferred) or sortie
     if sortie:
         # A measured entry into the destination castle is stronger launch
         # evidence than the marker/roster probe. Settle that probe here too:

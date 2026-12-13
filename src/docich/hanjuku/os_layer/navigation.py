@@ -427,6 +427,10 @@ def boss_probe_cell(mem, name, step=None):
     """
     chapter = mem.get('chapter') or 0
     index = chart.confirmed_boss_probe(mem)
+    if index is not None:
+        fixed = chart.confirmed_boss_probe_cell(mem)
+        if fixed is not None:
+            return fixed
     if index is None:
         index = (mem.get('boss_step_probe') or {}).get(step) or 0
     cell = chart.boss_probe_cell(chapter, name, index)

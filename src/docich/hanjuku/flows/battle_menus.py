@@ -3725,11 +3725,11 @@ def note_boss_monster_hp(mem, battle, enemy_rows):
     # recorded, so the wave stayed en route and was re-sent as overdue at 14:00
     # while the boss HP never moved). Bind the in-flight sortie here.
     if attack.get('step') is None:
-        from ..strategy.orders import _bind_sortie, _match_sortie
+        from ..strategy.orders import _bind_sortie, _match_sortie_record
         general = attack.get('general') or battle.get('ally')
-        step, match = _match_sortie(mem, attack.get('castle'), general)
+        step, match, matched_sortie = _match_sortie_record(mem, attack.get('castle'), general)
         if step is not None and match == 'matched':
-            _bind_sortie(mem, step, attack.get('castle'), general)
+            _bind_sortie(mem, step, attack.get('castle'), general, preferred=matched_sortie)
             from .camp_recheck import observe_bound_departure
             observe_bound_departure(mem, step, general)
             attack['step'] = step

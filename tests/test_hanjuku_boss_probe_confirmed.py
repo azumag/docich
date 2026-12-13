@@ -8,9 +8,10 @@ import pytest
 from docich import hanjuku_chart as chart
 from docich import hanjuku_policy as policy
 from docich.hanjuku.flows import battle as battle_flow
+from docich.hanjuku.flows import map as map_flow
 from docich.hanjuku.os_layer import navigation as N
 from docich.hanjuku.os_layer.screen import Screen
-from docich.hanjuku.state.regions import plan as _plan_region, world as _world
+from docich.hanjuku.state.regions import plan as _plan_region, world as _world, flow as _flow
 from docich.hanjuku.strategy import orders as O
 from docich.hanjuku.strategy import replan
 
@@ -26,8 +27,10 @@ def order(step=STEP):
 
 
 def sortie(probe=2, general=GENERAL, tick=4800):
+    cell = chart.boss_probe_cell(6, 'ボス', probe)
     return {'general': general, 'source': 'アルマムーン', 'target': 'ボス',
-            'status': 'en_route', 'tick': tick, 'aimed_probe': probe}
+            'status': 'en_route', 'tick': tick, 'aimed_probe': probe,
+            'aimed_probe_cell': list(cell)}
 
 
 def memory(*, sorties=None, **extra):
@@ -117,3 +120,70 @@ def test_an_unfixed_chapter_keeps_rotating():
     replan._adopt_plan(mem, {'source': 'mechanical',
                              'orders': [order('M1'), order('M2'), order('M3')]}, 'abcd1234')
     assert sorted(mem['boss_step_probe'].values()) == [0, 1, 2]
+
+
+
+def test_the_fixed_cell_is_absolute_when_the_boss_measurement_moves():
+    probe = 2
+    aimed = chart.boss_probe_cell(6, 'ボス', probe)
+    mem = memory(sorties={STEP: sortie(probe)})
+    enter(mem)
+    assert mem['boss_probe_confirmed_cell'] == list(aimed)
+
+    moved = (aimed[0] + 128, aimed[1] + 64)
+    chart.set_boss_cell(6, moved)
+    try:
+        assert chart.castles(6)['ボス'] == moved
+        assert N.boss_probe_cell(mem, 'ボス', STEP) == aimed
+    finally:
+        chart.set_boss_cell(6, None)
+
+
+def test_a_later_parallel_entry_does_not_replace_the_first_fix():
+    fixed = chart.boss_probe_cell(6, 'ボス', 2)
+    mem = memory(sorties={STEP: sortie(5)},
+                 boss_probe_confirmed=2,
+                 boss_probe_confirmed_cell=list(fixed))
+    enter(mem)
+    assert mem['boss_probe_confirmed'] == 2
+    assert mem['boss_probe_confirmed_cell'] == list(fixed)
+
+
+def test_the_newest_retired_attempt_of_the_same_general_supplies_its_candidate():
+    older = {**sortie(2, tick=4800), 'status': 'overdue'}
+    newer = {**sortie(5, tick=4900), 'status': 'overdue'}
+    other = sortie(7, general='ヘルメス', tick=4950)
+    mem = memory(sorties={STEP: other},
+                 retired_sorties={STEP: [older, newer]})
+    enter(mem)
+    current = (_world(mem).get('sorties') or {})[STEP]
+    assert current is newer
+    assert current['aimed_probe'] == 5
+    assert mem['boss_probe_confirmed'] == 5
+    assert mem['boss_probe_confirmed_cell'] == list(chart.boss_probe_cell(6, 'ボス', 5))
+
+
+def test_the_departure_record_keeps_the_exact_picker_cell():
+    exact = (BOSS6[0] + 24, BOSS6[1] - 8)
+    fields = map_flow._aimed_probe({'chapter': 6, 'boss_step_probe': {STEP: 2}},
+                                   'ボス', STEP, exact)
+    assert fields == {'aimed_probe': 2, 'aimed_probe_cell': list(exact)}
+
+
+def test_an_interrupted_departure_keeps_the_request_exact_cell():
+    exact = (BOSS6[0] + 24, BOSS6[1] - 8)
+    mem = memory(sorties={},
+                 active=STEP,
+                 orders={STEP: 'pending'},
+                 order_context={STEP: {'actual_general': GENERAL}},
+                 sortie_attempt={'step': STEP, 'target_seen': True})
+    snapshot = {'step': STEP, 'general': GENERAL, 'source': 'アルマムーン',
+                'target': 'ボス', 'cards': [], 'after': None,
+                'aimed_probe_cell': list(exact)}
+    _flow(mem)['departure_request'] = {
+        'step': STEP, 'target': 'ボス', 'general': GENERAL, 'source': 'アルマムーン',
+        'context': {'actual_general': GENERAL}, 'snapshot': snapshot,
+        'requested_tick': 4999, 'status': 'requested', 'resends': 0}
+    screen = Screen(lines=[], hand=None, text='', kind='battle')
+    policy.observe_sortie_transition(screen, mem, 'map_target')
+    assert _world(mem)['sorties'][STEP]['aimed_probe_cell'] == list(exact)

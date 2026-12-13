@@ -245,6 +245,20 @@ def confirmed_boss_probe(mem):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def confirmed_boss_probe_cell(mem):
+    """The absolute entry cell fixed with ``boss_probe_confirmed``, or None.
+
+    The boss's Y-view base cell can be measured again after a sortie starts.
+    The confirmed entry therefore carries its own absolute cell instead of
+    reinterpreting the probe index against whichever base is current later.
+    """
+    value = mem.get('boss_probe_confirmed_cell')
+    if (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(type(item) is int for item in value)):
+        return (value[0], value[1])
+    return None
+
+
 SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}
 for _chapter, _cells in SECRET_BASE_CELLS.items():
     CASTLES[_chapter].update(_cells)
