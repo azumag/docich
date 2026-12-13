@@ -1653,17 +1653,39 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         # waypoint. The visible-camp path must not drag it home as an ordinary
         # recall (that cuts the monthly boss_move relay); leave it to the
         # monthly task, which judges HP/broken itself. Same shape as the
-        # chapter-9 on-orbit keep above. An unresolved camp_world keeps the
-        # ordinary recall.
+        # chapter-9 on-orbit keep above. A camp_world bound by two roofs is
+        # judged directly; some relay points (e.g. the south road) show fewer
+        # than two roofs, so there the tent is instead estimated from the
+        # confirmed cursor cell and protected only when it lands on a
+        # recorded relay leg. Anything else keeps the ordinary recall.
         cw = state.get('camp_world')
-        if (mem.get('chapter') == 10 and _camp_target(cw)
-                and _whitehouse_open(mem)):
-            if chart.in_ch10_wh_area(cw):
+        if mem.get('chapter') == 10 and _whitehouse_open(mem):
+            kept_world = (cw if _camp_target(cw) and chart.in_ch10_wh_area(cw)
+                          else None)
+            estimated = None
+            if (kept_world is None and cw is None
+                    and mem.get('uncertain') is False
+                    and _camp_target(mem.get('cursor'))
+                    and _camp_target(cursor)
+                    and _camp_target(camp.get('target'))):
+                estimated = [mem['cursor'][0] + camp['target'][0] - cursor[0],
+                             mem['cursor'][1] + camp['target'][1] - cursor[1]]
+                legs = _flow(mem).get('ch10_relay_legs')
+                if (chart.in_ch10_wh_area(estimated)
+                        and isinstance(legs, (list, tuple))
+                        and any(_camp_target(leg)
+                                and abs(estimated[0] - leg[0]) <= 48
+                                and abs(estimated[1] - leg[1]) <= 48
+                                for leg in legs)):
+                    kept_world = estimated
+            if kept_world is not None:
                 _arm_recall_skip(mem, state)
                 _flow(mem).pop('recall', None)
                 _record(mem, 'camp_whitehouse_kept',
                         observed_metric={'camp': list(camp['target']),
-                                         'camp_world': list(cw)},
+                                         'camp_world': list(kept_world),
+                                         **({'camp_world_estimated': list(kept_world)}
+                                            if kept_world is estimated else {})},
                         reason='第10話ホワイトハウス領域内の野営は壁迂回リレーの中継点として月次タスクに委ね、即時帰還させない')
                 return None
         if _camp_target(state.get('camp_world')):

@@ -140,6 +140,10 @@ def test_recall_boss_jump_relays_around_the_whitehouse_wall(monkeypatch, origin,
 
 @pytest.mark.parametrize('camp_world, cursor, expected', [
     ((584, 440), (590, 446), chart.CH10_WALL_SE),
+    # Exactly 4px of drift: the stale cursor (584, 444) already sits on the
+    # south road (oy >= 444), so any threshold that trusts the cursor here
+    # sends the leg straight through the wall to the south gate point.
+    ((584, 440), (584, 444), chart.CH10_WALL_SE),
     ((300, 400), (380, 445), chart.CH10_WALL_SW),
 ])
 def test_second_relay_jump_uses_camp_world_not_the_stale_cursor(
@@ -163,6 +167,29 @@ def test_second_relay_jump_uses_camp_world_not_the_stale_cursor(
     assert jump['goal_cell'] != list(chart.CH10_BOSS_WAYPOINT)
     assert jump['goal_cell'] != list(BOSS_CELL)
     assert jump['ch10_leg'] is True
+
+
+def test_first_relay_jump_saves_its_origin_as_camp_world_for_the_second(monkeypatch):
+    # No camp_world yet (roofless terrain): the first Y view opens on the
+    # camp itself, so that opening cursor must be kept as camp_world.
+    # The second jump then opens at the first jump's stale stop (590, 446)
+    # -- on the south road -- but must still relay from the camp at
+    # (584, 440), i.e. to CH10_WALL_SE, not straight to the south gate.
+    assert chart.ch10_whitehouse_boss_leg((590, 446), BOSS_CELL) == chart.CH10_BOSS_WAYPOINT
+    m = _jump_mem('RECALL')
+    _flow_region(m)['recall'] = {}
+    _patch_view(monkeypatch, (584, 440))
+    nav._y_jump_step(m, _Frame())
+    assert _flow_region(m)['recall']['camp_world'] == [584, 440]
+    assert m['y_jump']['goal_cell'] == list(chart.CH10_WALL_SE)
+
+    m['y_jump'] = {'goal': BOSS, 'mode': 'target', 'step': 'RECALL',
+                   'moves': 0, 'wait': 0, 'tick': 100}
+    jump = m['y_jump']
+    _patch_view(monkeypatch, (590, 446))
+    nav._y_jump_step(m, _Frame())
+    assert jump['goal_cell'] == list(chart.CH10_WALL_SE)
+    assert _flow_region(m)['recall']['camp_world'] == [584, 440]
 
 
 @pytest.mark.parametrize('source', BLOCKED)
@@ -582,6 +609,57 @@ def test_relay_leg_residual_failure_does_not_pollute_the_boss_goal(monkeypatch):
     assert m2['y_jump_unreachable']['ボス']['count'] == 1
 
 
+def test_south_gate_relay_only_confirms_inside_the_gate_entry_tolerance(monkeypatch):
+    # (472, 424) stops 2.5 view px short of the gate point (492, 436):
+    # inside the ordinary Y_JUMP_FINAL_TOL (3.0) it used to confirm, and
+    # the next month's relay sent the camp to the same gate point again.
+    # A ch10_leg onto the gate point now only confirms within
+    # CH10_GATE_ENTER_PX / 8 = 1.5 view px, so this closes as a residual
+    # failure without marking the boss goal unreachable.
+    m = _residual_jump(monkeypatch, (472, 424), chart.CH10_BOSS_WAYPOINT,
+                       ch10_leg=True)
+    assert 'y_jump_failed' in _decisions(m)
+    assert 'y_jump_confirm' not in _decisions(m)
+    assert 'ボス' not in (m.get('y_jump_unreachable') or {})
+
+    # Exactly on the +/-1.5 view px boundary (dx=1.5, dy=1.5) it confirms.
+    m2 = _residual_jump(monkeypatch, (480, 424), chart.CH10_BOSS_WAYPOINT,
+                        ch10_leg=True)
+    assert 'y_jump_confirm' in _decisions(m2)
+    assert 'y_jump_failed' not in _decisions(m2)
+
+    # The tighter tolerance must not spill onto a direct boss sortie: the
+    # same 2.5px residual still confirms against the boss cell itself.
+    direct_origin = (BOSS_CELL[0] - 20, BOSS_CELL[1] - 12)
+    m3 = _residual_jump(monkeypatch, direct_origin, BOSS_CELL, ch10_leg=False)
+    assert 'y_jump_confirm' in _decisions(m3)
+    assert 'y_jump_failed' not in _decisions(m3)
+
+
+def test_confirmed_ch10_leg_is_recorded_as_a_relay_leg(monkeypatch):
+    m = mem()
+
+    def confirm_leg(cell):
+        m['y_jump'] = {'goal': BOSS, 'mode': 'target', 'step': 'RECALL',
+                       'moves': 0, 'wait': 0, 'tick': 100,
+                       'goal_cell': list(cell), 'ch10_leg': True}
+        _patch_view(monkeypatch, cell)
+        nav._y_jump_step(m, _Frame())
+
+    confirm_leg(chart.CH10_WALL_SE)
+    assert _flow_region(m)['ch10_relay_legs'] == [list(chart.CH10_WALL_SE)]
+    # Confirming the same destination again does not duplicate the leg.
+    confirm_leg(chart.CH10_WALL_SE)
+    assert _flow_region(m)['ch10_relay_legs'] == [list(chart.CH10_WALL_SE)]
+    # The ledger is capped: a ninth distinct leg drops the oldest entry.
+    _flow_region(m)['ch10_relay_legs'] = [[x, 452] for x in range(8)]
+    confirm_leg(chart.CH10_BOSS_WAYPOINT)
+    legs = _flow_region(m)['ch10_relay_legs']
+    assert len(legs) == 8
+    assert legs[0] == [1, 452]
+    assert legs[-1] == list(chart.CH10_BOSS_WAYPOINT)
+
+
 _VISIBLE_FRAME = Frame(256, 224, b'\x00' * (256 * 224 * 3))
 
 
@@ -614,6 +692,51 @@ def test_visible_relay_camp_is_kept_for_the_monthly_boss_move(monkeypatch):
 def test_visible_camp_outside_the_relay_conditions_still_recalls(monkeypatch, spot, extra):
     m = mem(**extra)
     _visible_camp(m, monkeypatch, spot)
+    assert 'recall' in _flow_region(m)
+    assert 'camp_found' in _decisions(m)
+    assert 'camp_whitehouse_kept' not in _decisions(m)
+
+
+def _visible_camp_roofless(mem_, monkeypatch):
+    # Fewer than two roofs in frame: observed_cursor_cell cannot bind the
+    # tent, so camp_world resolves to None.
+    monkeypatch.setattr(recall_flow, 'castle_roofs', lambda _f: [])
+    monkeypatch.setattr(world_layer, 'observed_cursor_cell',
+                        lambda _s, _m, _f: None)
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(60, 60))
+    return recall_flow._camp_recall_step(screen, mem_, _VISIBLE_FRAME,
+                                         observed_camps=[{'target': [60, 60]}])
+
+
+def _roofless_relay_mem(legs, cursor=(536, 452), uncertain=False):
+    m = mem(boss_cell={'chapter': 10, 'cell': [482, 365], 'tick': 90},
+            cursor=list(cursor), uncertain=uncertain)
+    _flow_region(m)['ch10_relay_legs'] = [list(leg) for leg in legs]
+    return m
+
+
+def test_roofless_relay_camp_on_a_recorded_leg_is_kept(monkeypatch):
+    # The south road relay point (536, 452) shows fewer than two castle
+    # roofs, so camp_world is None. The confirmed cursor cell plus the
+    # screen offset to the tent estimates the tent at (536, 452) itself,
+    # which matches the recorded relay leg: keep it for the monthly task.
+    m = _roofless_relay_mem([(536, 452)])
+    assert _visible_camp_roofless(m, monkeypatch) is None
+    assert 'recall' not in _flow_region(m)
+    assert _flow_region(m).get('recall_skip')
+    assert 'camp_whitehouse_kept' in _decisions(m)
+    assert 'camp_found' not in _decisions(m)
+
+
+@pytest.mark.parametrize('legs, cursor, uncertain', [
+    ([], (536, 452), False),                 # no relay leg was ever recorded
+    ([(386, 452)], (536, 452), False),       # an unrelated leg, 150px away
+    ([(536, 452)], (536, 452), True),        # cursor position is uncertain
+])
+def test_roofless_camp_without_a_matching_relay_leg_still_recalls(
+        monkeypatch, legs, cursor, uncertain):
+    m = _roofless_relay_mem(legs, cursor=cursor, uncertain=uncertain)
+    _visible_camp_roofless(m, monkeypatch)
     assert 'recall' in _flow_region(m)
     assert 'camp_found' in _decisions(m)
     assert 'camp_whitehouse_kept' not in _decisions(m)

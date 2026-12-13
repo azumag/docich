@@ -267,6 +267,7 @@ Y_JUMP_MOVES = 8               # D-pad steps inside one jump before confirming a
 BOSS_JUMP_MOVES = 64
 Y_JUMP_WAIT = 6                # frames without a readable cursor before closing Y
 Y_JUMP_FINAL_TOL = 3.0         # view px: beyond this at the move limit the jump is abandoned
+CH10_RELAY_LEGS_LIMIT = 8      # confirmed chapter-10 relay destinations kept for roofless-camp protection
 Y_JUMP_OPEN_GRACE = 6          # observations the old screen may still show after Y
 Y_JUMP_TOL = 1.0               # view px (8 world px); roofs close the rest. 0.5 oscillated
 Y_JUMP_STILL_LIMIT = 3         # readable observations unchanged after directional inputs
@@ -871,22 +872,24 @@ def _y_jump_step(mem, frame):
                 # Same shape as _ch9_jump_leg: the first view opens on the
                 # camp itself, but a second view (the first jump closed on
                 # a residual) opens where that jump stopped. Trust the
-                # measured camp cell over a cursor that has drifted from
-                # it: the leg boundaries are sharp measured lines (the
-                # south road starts at oy >= 444, between a camp at 440
-                # and a stale stop at 446), so even a few px of drift
-                # would send the leg straight to the south gate through
-                # the wall. CH10_CAMP_CURSOR_PX stays far tighter than
-                # chapter 9's 24px for exactly that reason.
+                # measured camp cell over the opening cursor whenever it
+                # is known: the leg boundaries are sharp measured lines
+                # (the south road starts at oy >= 444, between a camp at
+                # 440 and a stale stop at 446), so even 4px of drift would
+                # send the leg straight to the south gate through the wall.
                 recall_state = _flow(mem).get('recall')
                 recall_state = (recall_state if isinstance(recall_state, dict)
                                 else {})
                 camp = recall_state.get('camp_world')
                 unit = origin
-                if (_cell_pair(camp)
-                        and (abs(camp[0] - origin[0]) > CH10_CAMP_CURSOR_PX
-                             or abs(camp[1] - origin[1]) > CH10_CAMP_CURSOR_PX)):
+                if _cell_pair(camp):
                     unit = (camp[0], camp[1])
+                elif isinstance(_flow(mem).get('recall'), dict):
+                    # No measured camp cell (roofless terrain): keep this
+                    # first opening cursor, which sits on the camp itself,
+                    # so a later jump that opens at a stale stop still
+                    # relays from the camp's own cell (chapter 9 shape).
+                    _flow(mem)['recall']['camp_world'] = [origin[0], origin[1]]
                 boss_cell = (gx, gy)
                 leg = chart.ch10_whitehouse_boss_leg(unit, boss_cell)
                 if leg is not None and tuple(leg) != boss_cell:
@@ -954,6 +957,14 @@ def _y_jump_step(mem, frame):
     def x_within(tol):
         return -tol <= dx <= (0 if one_sided else tol)
 
+    # A chapter-10 relay leg onto the measured south-gate point may only
+    # confirm inside that gate's entry tolerance (+/-12 world px = 1.5 view
+    # px): a landing anywhere in the wider Y_JUMP_FINAL_TOL band would be
+    # re-sent to the same gate point next month forever. Direct boss
+    # sorties and every other jump keep the ordinary final tolerance.
+    final_tol = (chart.CH10_GATE_ENTER_PX / 8
+                 if jump.get('ch10_leg') and (gx, gy) == chart.CH10_BOSS_WAYPOINT
+                 else Y_JUMP_FINAL_TOL)
     scales = jump.get('axis_scale')
     if not (isinstance(scales, list) and len(scales) == 2):
         scales = [1.0, 1.0]
@@ -964,7 +975,7 @@ def _y_jump_step(mem, frame):
     prev_frames = jump.get('last_frames')
     if isinstance(prev_delta, list) and len(prev_delta) == 2 and jump['moves'] >= 1:
         for i, (prev_d, cur_d) in enumerate(((prev_delta[0], dx), (prev_delta[1], dy))):
-            if abs(cur_d) > Y_JUMP_FINAL_TOL:
+            if abs(cur_d) > final_tol:
                 settled[i] = False
             if abs(prev_d) > Y_JUMP_TOL and prev_d * cur_d < 0:
                 # Overshot the target on this axis: halve the hold gain so a
@@ -972,12 +983,12 @@ def _y_jump_step(mem, frame):
                 # (#4853: 64-move left+up <-> right+down limit cycle).
                 scales[i] = max(0.01, scales[i] * 0.5)
                 if (isinstance(prev_frames, list) and len(prev_frames) == 2
-                        and prev_frames[i] == 1 and abs(cur_d) <= Y_JUMP_FINAL_TOL):
+                        and prev_frames[i] == 1 and abs(cur_d) <= final_tol):
                     # A 1-frame minimum tap already straddled the goal within
-                    # Y_JUMP_FINAL_TOL: no finer step exists (#4859).
+                    # the final tolerance: no finer step exists (#4859).
                     settled[i] = True
             if (one_sided and i == 0 and prev_d > 0
-                    and -Y_JUMP_FINAL_TOL <= cur_d < -Y_JUMP_TOL
+                    and -final_tol <= cur_d < -Y_JUMP_TOL
                     and isinstance(prev_frames, list) and len(prev_frames) == 2
                     and prev_frames[i] == 1):
                 # The right tap from just left of the aim cannot stop nearer.
@@ -985,11 +996,11 @@ def _y_jump_step(mem, frame):
     jump['axis_scale'] = scales
     jump['min_step_settled'] = settled
     axis_done = [
-        x_within(Y_JUMP_TOL) or (settled[0] and x_within(Y_JUMP_FINAL_TOL)),
-        abs(dy) <= Y_JUMP_TOL or (settled[1] and abs(dy) <= Y_JUMP_FINAL_TOL),
+        x_within(Y_JUMP_TOL) or (settled[0] and x_within(final_tol)),
+        abs(dy) <= Y_JUMP_TOL or (settled[1] and abs(dy) <= final_tol),
     ]
     limit = BOSS_JUMP_MOVES if chart.is_boss_castle(jump.get('goal') or '') else Y_JUMP_MOVES
-    if jump['moves'] >= limit and not (x_within(Y_JUMP_FINAL_TOL) and abs(dy) <= Y_JUMP_FINAL_TOL):
+    if jump['moves'] >= limit and not (x_within(final_tol) and abs(dy) <= final_tol):
         # Never confirm far from the goal (g419 10:49: 50 px off after a misread).
         mem.pop('y_jump', None)
         _note_failed_jump(mem, jump, 'residual')
@@ -1027,6 +1038,18 @@ def _y_jump_step(mem, frame):
         mem['uncertain'] = False
         for key in ('anchor', 'nav_last', 'nav_search', 'nav_search_leg'):
             mem.pop(key, None)
+        if jump.get('ch10_leg'):
+            # Remember where this relay actually landed. A camp resting at
+            # a relay point whose frame shows fewer than two castle roofs
+            # cannot bind its world cell, so the recall flow later matches
+            # its estimated tent position against these confirmed legs
+            # instead of dragging the relay camp home.
+            legs = _flow(mem).get('ch10_relay_legs')
+            legs = ([list(leg) for leg in legs if _cell_pair(leg)]
+                    if isinstance(legs, (list, tuple)) else [])
+            if [gx, gy] not in legs:
+                legs.append([gx, gy])
+            _flow(mem)['ch10_relay_legs'] = legs[-CH10_RELAY_LEGS_LIMIT:]
         _record(mem, 'y_jump_confirm', chart_step=jump['step'], target=jump['goal'],
                 observed_metric={'world_cursor': list(cursor), 'residual': [round(dx, 1), round(dy, 1)],
                                  'moves': jump['moves']},
@@ -1074,7 +1097,6 @@ SELECT_EVERY = 40              # observations between hero-castle SELECTs
 
 
 CH9_CAMP_CURSOR_PX = 24        # world px a Y view cursor may sit from the camp it opened on
-CH10_CAMP_CURSOR_PX = 4        # past this from camp_world the cursor is a stale previous stop (see _y_jump_step)
 
 ALIGN_RADIUS = 28              # screen px: a roof this close to the cursor after a Y jump
 ALIGN_TOL = 3                  # cursor-to-roof-target distance that selects the castle
