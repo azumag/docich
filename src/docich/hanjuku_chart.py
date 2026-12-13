@@ -209,11 +209,12 @@ del _chapter, _cells
 # the entry, and a live measurement replaces it.
 # A boss cell that never accepts an army is probed one tile at a time (v403).
 # 1 tile = 8 px = 64 chart units. The first candidate is the chart cell itself.
-# Chapter 6's cell is a Y-view estimate; chapters 7, 8, 10, 11 and 12 use the
+# Chapter 6's cell is a Y-view estimate; chapters 7, 8, 11 and 12 use the
 # source map's boss flag (the same approximation class as their ordinary
 # castles), so a miss there would otherwise re-send the same cell until the
-# chapter can never end. Chapter 5's cell is WRAM-measured and chapter 9's boss
-# moves, so neither carries probes.
+# chapter can never end. Chapter 10's cell is a Y-map measurement that keeps its
+# probes. Chapter 5's cell is WRAM-measured and chapter 9's boss moves, so
+# neither carries probes.
 BOSS_PROBE_CHAPTERS = (6, 7, 8, 10, 11, 12)
 # A source-map estimate can be off by one or two castle tiles, so the first
 # ring is fine (2 tiles) and the coarse 8-tile ring follows. The old order
@@ -261,6 +262,15 @@ def confirmed_boss_probe_cell(mem):
 
 SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}
 for _chapter, _cells in SECRET_BASE_CELLS.items():
+    CASTLES[_chapter].update(_cells)
+del _chapter, _cells
+
+# Chapter 10's White House: (482, 365) is the roof centre measured on the Y map
+# (#4922). Entry has only been confirmed as an いどう from the south gate
+# apron (492, 436). Whether a direct sortie from アルマムーン / トルストリア
+# enters at this cell is still to be measured in production after deploy.
+WHITE_HOUSE_CELLS = {10: {'ボス': (482, 365)}}
+for _chapter, _cells in WHITE_HOUSE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells
 
@@ -651,7 +661,7 @@ BOSS_CASTLES: dict[int, str] = {
 
 # Chapters 7-12 each have one public boss flag. The same flag->cell anchor as
 # ordinary castles gives an approximate boss cell so the planner has a target
-# at all_captured instead of stopping with next_order() == None. Chapters 5/6
+# at all_captured instead of stopping with next_order() == None. Chapters 5/6/10
 # already carry measured cells above and win here; chapter 4's four sites and
 # chapter 9's moving boss stay special.
 APPROX_BOSS_CELLS: dict[int, tuple[int, int]] = {}
