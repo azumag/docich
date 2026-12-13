@@ -83,7 +83,7 @@ def fit_dashboard_lines(lines, width=W):
     prefixes = (
         '  投影余白:', '  余白占領記録:', '  余白駐留:', '  余白行軍:', '  余白出撃:', '  余白出撃意図:', '  余白交戦HP:',
         '  余白交戦兵数:', '  余白戦闘計画:', '  余白切り札:', '  余白戦闘判断:', '  余白卵対策:',
-        '  余白進行:', '  余白判断:', '  余白進軍数:', '  余白帰還:',
+        '  余白進行:', '  余白判断:', '  余白進軍数:', '  余白帰還:', '  余白城座標:',
         '  出撃意図:', '  敵将軍:', '  味方将軍:', '  卵落:', '  切り札:', '  切り札在庫:',
     )
     return [line if line.startswith(prefixes) else truncate_ansi_display(line, width) for line in lines]
@@ -636,6 +636,9 @@ def render_hanjuku_status(value):
         route = gap.get('recall_route')
         if isinstance(route, dict):
             lines.append("  余白帰還: " + json.dumps(route, ensure_ascii=False, separators=(',', ':')))
+        castle_cells = gap.get('castle_cells')
+        if isinstance(castle_cells, dict) and castle_cells:
+            lines.append("  余白城座標: " + json.dumps(castle_cells, ensure_ascii=False, separators=(',', ':')))
         names = gap.get('captured_names') or []
         if names:
             lines.append("  余白占領記録: " + " / ".join(names))

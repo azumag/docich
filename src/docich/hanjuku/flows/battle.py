@@ -63,7 +63,7 @@ from ..strategy.execution import bound_fields
 from ..strategy.orders import (LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie,
                                 clear_sortie_launch_priority,
                                 drop_retired_step_context,
-                                _garrison_move, _match_sortie, _order_for_step, _tactics)
+                                _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics)
 
 
 def _remember_boss_entry(mem, general, castle, step):
@@ -3268,6 +3268,34 @@ def _prepare_boss_seed_handoff(mem, cur, b):
     return None
 
 
+def _confirm_boss_probe(mem, step, boss_cell, general):
+    """Fix the chapter's boss candidate on the one a measured entry used.
+
+    Read after ``_bind_sortie``: it may have promoted a retired attempt, whose
+    candidate is the one this general actually marched on.
+    """
+    if chart.confirmed_boss_probe(mem) is not None:
+        return
+    sortie = _sorties(mem).get(step)
+    if not isinstance(sortie, dict) or sortie.get('general') != general:
+        return
+    index = sortie.get('aimed_probe')
+    if not isinstance(index, int) or isinstance(index, bool):
+        return
+    aimed = sortie.get('aimed_probe_cell')
+    if (isinstance(aimed, (list, tuple)) and len(aimed) == 2
+            and all(type(item) is int for item in aimed)):
+        cell = (aimed[0], aimed[1])
+    else:
+        cell = chart.boss_probe_cell(mem.get('chapter') or 0, boss_cell, index)
+    mem['boss_probe_confirmed'] = index
+    if cell is not None:
+        mem['boss_probe_confirmed_cell'] = list(cell)
+    _record(mem, 'boss_probe_confirmed', chart_step=step, general=general,
+            observed_metric={'probe_index': index, 'cell': list(cell or ())},
+            reason='実測の突入文と一致した出撃の候補セルを、この章のボス行き先に固定する')
+
+
 def message_step(screen: Screen, mem):
     text = screen.text
     encounter = re.fullmatch(r'([^\ufffd\s]+)しょうぐんがてきとそうぐうしました!!', text)
@@ -3287,7 +3315,7 @@ def message_step(screen: Screen, mem):
         general = boss_entry.group(1)
         boss_cell = _boss_entry_cell(mem, general)
         current = _plan_region(mem).get('attack') or {}
-        step, match = _match_sortie(mem, boss_cell, general)
+        step, match, matched_sortie = _match_sortie_record(mem, boss_cell, general)
         if (match != 'matched' and current.get('castle') == boss_cell
                 and current.get('general') == general
                 and current.get('entry_evidence') == 'measured_boss_entry'):
@@ -3333,7 +3361,9 @@ def message_step(screen: Screen, mem):
                              'step': step, 'entry_evidence': 'measured_boss_entry'}
             _remember_boss_entry(mem, general, boss_cell, step)
             return [pad('a')]
-        _bind_sortie(mem, step, boss_cell, general)
+        _bind_sortie(mem, step, boss_cell, general, preferred=matched_sortie)
+        if match == 'matched':
+            _confirm_boss_probe(mem, step, boss_cell, general)
         from .camp_recheck import observe_bound_departure
         observe_bound_departure(mem, step, general)
         _plan_region(mem)['attack'] = {'general': general, 'castle': boss_cell, 'side': 'attack', 'step': step,
@@ -3351,7 +3381,7 @@ def message_step(screen: Screen, mem):
         castle = _castle_label(mem, castle)
         launched = (_world(mem).get('launched') or {}).get(castle) or {}
         current = _plan_region(mem).get('attack') or {}
-        step, match = _match_sortie(mem, castle, general)
+        step, match, matched_sortie = _match_sortie_record(mem, castle, general)
         if match != 'matched' and current.get('castle') == castle and current.get('general') == general:
             return [pad('a')]              # same entry text still on screen
         # 'legacy' is our own launched record for this general and castle; it
@@ -3364,7 +3394,7 @@ def message_step(screen: Screen, mem):
                 or general in (NAME, 'ヴィーナス', 'ココット', 'ゼウス')
                 or _friendly_general(mem, general))
         side = 'attack' if ours else 'enemy'
-        _bind_sortie(mem, step, castle, general)
+        _bind_sortie(mem, step, castle, general, preferred=matched_sortie)
         from .camp_recheck import observe_bound_departure
         observe_bound_departure(mem, step, general)
         _record(mem, 'attack_observed', chart_step=step, general=general, castle=castle,

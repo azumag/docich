@@ -20,7 +20,8 @@ from docich.hanjuku.flows import battle_menus as menus
 from docich.hanjuku.judgment.akematsu import akematsu_assessment
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku.os_layer.pixels import read_png
-from docich.hanjuku.os_layer.screen import Battle, Screen, parse
+from docich.hanjuku.os_layer.screen import Battle, Screen, parse, _card_picker_rows
+from docich.hanjuku_font import TextLine
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'tests' / 'fixtures' / 'hanjuku'
 PAN_EDGE = FIXTURES / 'g1075-dionysus-command-pan-edge.png'   # 19:16:32, こ/も/た at x248
@@ -191,6 +192,21 @@ def test_pending_summon_scene_latch_is_transferred_to_the_battle():
     assert mem['battle']['summon_scene'] is True
     assert mem['battle']['summon_dialogue_paced'] is True
     assert 'summon_scene' not in mem
+
+
+def test_summon_pacing_does_not_swallow_a_card_picker_selection():
+    # g1639 2026-12-13 11:55/11:56: a text-classified in-battle card picker
+    # returned its selection A, but the summon-dialogue pacer treated that
+    # same-shaped single A as dialogue input and replaced it with no input.
+    # cards_selected had already been mutated, so the unpressed card became
+    # selected-but-unconfirmed and the rescue flow wasted the battle retrying it.
+    row = TextLine(176, tuple((176 + 8 * i, ch) for i, ch in enumerate('ゼンマイン')))
+    screen = Screen([], None, 'ゼンマイン', kind='text')
+    screen.menu_rows = [row]
+    assert _card_picker_rows(screen) is True
+    mem = {'battle': {'summon_scene': True, 'card_flow': {'stage': 'list', 'card': 'ゼンマイン'}}, '_records': []}
+    action = [menus.pad('a')]
+    assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', action, 'digest') is action
 
 
 def test_field_phase_summon_dialogue_does_not_override_another_owner():
