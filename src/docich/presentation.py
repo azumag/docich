@@ -314,9 +314,12 @@ def _ensure_projection_undecorated(title, env, x, y, *, process=None):
 
     Best effort: a missing window, missing tools, or a failed hint change
     must never stop the projection itself; the post-deploy realign still
-    fails closed on a real geometry mismatch. Returns the visible window id,
-    or '' when it never appeared (or on any failure), so callers that must
-    require a window can fail closed without extra polling.
+    fails closed on a real geometry mismatch. Returns the visible window id
+    once one has been identified, even if a later best-effort hint query or
+    change fails, so a healthy player is not killed merely because decoration
+    removal failed. Returns '' when no window appeared or identification itself
+    failed, so callers that must require a window can fail closed without
+    extra polling.
     """
     window_id = ''
     try:

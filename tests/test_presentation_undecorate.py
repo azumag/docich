@@ -110,6 +110,14 @@ class EnsureProjectionUndecoratedTests(unittest.TestCase):
         self.assertEqual(result, "4242")
         undecorate.assert_not_called()
 
+    def test_returns_found_window_id_even_if_hint_change_raises(self):
+        with patch.object(mod, "_projection_window_id", return_value="4242"), \
+             patch.object(mod, "_frame_extents", return_value=(1, 1, 1, 1)), \
+             patch.object(mod, "_undecorate_window",
+                          side_effect=RuntimeError("boom")):
+            result = mod._ensure_projection_undecorated("title", ENV, 239, 90)
+        self.assertEqual(result, "4242")
+
 
 class ProjectionWindowIdTests(unittest.TestCase):
     def test_returns_the_single_visible_window(self):
