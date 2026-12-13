@@ -9,18 +9,25 @@ returned records and sends the bounded pad actions.
 from __future__ import annotations
 
 from .os_layer.pixels import Frame
+import unicodedata
+
 from . import decision_log
 from .flows import (battle as battle_flow, battle_menus as battle_menus_flow,
                     card_census as card_census_flow,
                     deploy as deploy_flow, egg_recovery as egg_recovery_flow, map as map_flow,
                     month as month_flow, name as name_flow, password as password_flow,
-                    prompts as prompts_flow, recall as recall_flow, shop as shop_flow)
+                    prompts as prompts_flow, recall as recall_flow, shop as shop_flow,
+                    status_panel)
 from .judgment import battle as battle_judgment
-from .strategy import campaign, card_census as card_census_booking, edition, goals
+from .judgment.balloon import balloon_turn_boundary
+from .state.recall_phases import RecallStage
+from .strategy import campaign, card_census as card_census_booking, edition, goals, orders as strategy_orders
 from .os_layer import readers
 from .os_layer.navigation import observe_jump_foreground
 from .os_layer.phase import classify, shop_exit_confirmation
 from .version import BOT_VERSION
+from .state.regions import flow as _flow, owned_value
+from .state.session_phases import ArmyCheckStage, CardCensusStage, PostMonthStage
 
 
 # Owner directive (2026-10-03): 保留 is not an end state. When one screen stays
@@ -53,6 +60,27 @@ MAP_UNOWNED_HOLD_MAX = 10
 # sooner; the orphan-menu hold and every bounded battle flow stay excluded by
 # the same gate.
 BATTLE_COMMAND_MENU_HOLD_MAX = 30
+# docich#6053 (g1373): an unowned month_menu whose owners all returned []
+# sat for the whole 300 s stall terminal; the generic backstop's single B per
+# NO_INPUT_HOLD_MAX could not break it. B is the month menu's own safe key
+# (never a purchase), so an ownerless frame gets it at the same ~60 s bound
+# the map idle already uses, repeating each window until an owner returns.
+MONTH_MENU_UNOWNED_STALL = 40
+# docich#6100 (g1433, third recurrence after g1373/g1403): one B per ~40
+# observations never freed the frame before screen_stalled. While the same
+# unowned screen persists, B is pressed every observation for this budget -
+# cancel is the only key that cannot start a purchase - then the measured
+# も〜おしまい! exit takes over for a bounded tail.
+MONTH_MENU_UNOWNED_BUDGET = 24
+MONTH_MENU_UNOWNED_HARD_LIMIT = 84
+# docich#6163 (g1494): the unowned month menu blinked between two frame
+# digests every observation, so the escape's exact-digest guard discarded
+# the episode on every flip and presses never reached the B budget. A digest
+# outside the episode's pair is admitted only provisionally: it joins the
+# pair once a known member returns (the alternation that proves a blink),
+# and a foreign digest that holds the frame this many observations without
+# a return ends the episode as a real screen change.
+MONTH_MENU_UNOWNED_BLINK_LIMIT = 4
 # A message box over the field that no flow claims is acknowledged sooner:
 # the fallback presses A there anyway (g1067 11:13: a castle-progress notice).
 FIELD_TEXT_HOLD_MAX = 4
@@ -64,6 +92,15 @@ FIELD_TEXT_HOLD_MAX = 4
 # bot resumes steering instead of standing still.
 MAP_NO_INPUT_HOLD_MAX = 40
 MAP_HOLD_KINDS = frozenset({'map', 'map_target', 'world_map', 'field_menu'})
+# The whole map animates constantly (flags blink, units march), so the raw
+# frame digest changes every observation and the no-input streak never
+# accumulates there: every owner can return [] forever without the generic
+# backstop noticing. A legitimate owner never holds a world_map frame longer
+# than the bounded fade/settle waits below (Y_JUMP_UNKNOWN_HOLD_MAX = 6), so
+# past this many consecutive no-input observations the view is unowned or its
+# owner is stuck. B cancels a destination picker; Y closes the owner survey.
+WORLD_MAP_NO_INPUT_CLOSE = 12
+WORLD_MAP_NO_INPUT_RETRY = 4
 
 # The title screen's つづき (battery-save resume) gets this many tries before a
 # blind Start; a new game from the title must never happen while a save exists.
@@ -115,7 +152,7 @@ BATTLE_DRAW_HOLD_MAX = 3
 # foreground. A 'text' conversation or an unreadable frame never qualifies.
 BATTLE_OWNED_KINDS = frozenset({'battle', 'battle_menu', 'battle_menu_pending',
                                 'okunote_menu', 'egg_battle_menu', 'egg_choice_menu',
-                                'monster_menu', 'monster_menu_pending'})
+                                'monster_menu', 'monster_menu_pending', 'egg_battle_menu_pending'})
 # The concert's optional music picker is closed with B, but a stale gold-
 # cursor match can keep the picker test true on a screen B never changes. On
 # 2026-10-10 17:45 UTC exactly that sent B 128 times until the 300 s
@@ -150,7 +187,21 @@ MENU_HOLD_KINDS = frozenset({
     'sealed_castle', 'boss_attack_started', 'field_encounter_started',
     'attack_started', 'defense_started', 'barrier_removed',
     'field_card_list',
+    # Battle resource menus are panel text over the same animated battle/map
+    # background. The semantic key only feeds the no-input watchdog; bounded
+    # command-open waits and enemy-owned display holds are decided elsewhere.
+    'monster_menu', 'okunote_menu', 'egg_choice_menu',
 })
+
+
+def _no_input_hold_key(kind, screen, digest):
+    """Identity key for the no-input watchdog on one parsed screen."""
+    if kind == 'text' and screen.text:
+        return f'text:{screen.text}'
+    if kind in MENU_HOLD_KINDS and screen.text:
+        return (f'menu:{kind}:{screen.text}:{screen.menu_cursor}'
+                f':{screen.selected}:{screen.hand}')
+    return digest
 
 
 def _same_event_line(watch, key):
@@ -215,6 +266,66 @@ def event_text_advance(mem, phase, kind, key, actions, guarded=False):
     return advance
 
 
+def _chikujou_partial_castle_label(text, chapter):
+    """Recognize a typewriter prefix of a catalog castle without changing state labels."""
+    folded = ''.join(unicodedata.normalize('NFKC', text or '').split())
+    if len(folded) < 2:
+        return False
+    labels = (month_flow.STATUS_NAMES.get(name, name)
+              for name in month_flow.chart.CASTLE_NAMES.get(chapter or 1, ()))
+    for label in labels:
+        native = ''.join(unicodedata.normalize('NFKC', label).split())
+        if native.startswith(folded):
+            return True
+        if folded.startswith(native) and folded[len(native):].startswith('じょう'):
+            return True
+    return False
+
+
+def _chikujou_menu_text_owned(mem, kind, key):
+    """A live castle list/result owns its text; generic event A must not select it."""
+    sub = _flow(mem).get('month_sub')
+    if (kind != 'text' or not isinstance(sub, dict)
+            or sub.get('kind') != 'chikujou'):
+        return False
+    text = key[5:] if isinstance(key, str) and key.startswith('text:') else ''
+    return (_is_chikujou_prompt(text)
+            or _chikujou_partial_castle_label(text, mem.get('chapter'))
+            or any(token in text for token in
+                   ('どのしろをぞうちく', 'どのしろをそうたく',
+                    'これいじょうのぞうちく', 'うむッ', 'いかんッ',
+                    'よろしいですかな', 'かかりますが',
+                    'おかねがたりません', 'しょうぐんがおりませなんだ')))
+
+
+def _dome_camp_menu_text_owned(recall, recall_dialog, kind):
+    """Recognize recall-owned dome text so its bounded menu wait can restart once."""
+    return bool(recall_dialog and isinstance(recall, dict)
+                and recall.get('stage') == RecallStage.MENU
+                and recall.get('camp_kind') == 'dome'
+                and kind == 'text')
+
+
+def event_text_advance_step(mem, phase, kind, key, actions, guarded=False, dome_recall=None):
+    """Advance unrelated event narration without consuming a live foreground-owner wait."""
+    guarded = guarded or _chikujou_menu_text_owned(mem, kind, key)
+    advanced = event_text_advance(mem, phase, kind, key, actions, guarded)
+    if advanced:
+        sub = _flow(mem).get('month_sub')
+        if isinstance(sub, dict) and sub.get('kind') == 'chikujou':
+            # The A belongs to unrelated scripted narration, not a failed
+            # castle transition. Give the resumed native list its own wait.
+            sub['build_wait'] = 0
+        if (isinstance(dome_recall, dict) and dome_recall.get('stage') == RecallStage.MENU
+                and dome_recall.get('camp_kind') == 'dome'
+                and dome_recall.get('event_text_advance_restarted') is not True):
+            # One known text advance gets a fresh menu window. Further event
+            # A presses must not extend the dome's bounded close indefinitely.
+            dome_recall['menu_other'] = 0
+            dome_recall['event_text_advance_restarted'] = True
+    return advanced
+
+
 # docich#4632: an unreadable scripted-scene frame (kind 'unknown' in a
 # concert/event/dialogue phase) held by a foreground owner got no input until
 # NO_INPUT_HOLD_MAX, and a fade or animation restarted even that streak: the
@@ -247,18 +358,25 @@ def shop_exit_unowned_input(kind, streak, *, guarded=False, army_owned=False,
     return 'a'
 
 
+def _shop_list_plan_pending(mem):
+    shop = mem.get('shop')
+    return isinstance(shop, dict) and bool(shop.get('items') or shop.get('want'))
+
+
 def shop_list_unowned_input(kind, streak, *, guarded=False, army_owned=False,
                             map_registration_hold=False,
-                            orphan_battle_menu=False):
-    '''docich#4650: the key an unowned shop list should get.
+                            orphan_battle_menu=False,
+                            shop_plan_pending=False):
+    '''docich#4650: leave only a genuinely unowned merchant list.
 
-    Returns 'b' (leave the shop) past a short settle and None otherwise. The
-    shop flow owns the list while it plans purchases; when no flow owns it the
-    no-input backstop waited NO_INPUT_HOLD_MAX. Guarded scenes stay fail-closed.
+    A remaining purchase row or quote is still owned by the shop flow even when
+    its cursor is unreadable. Do not let the early B fallback discard that plan.
+    Guarded scenes and pending purchases stay fail-closed.
     '''
     if kind != 'shop_list' or streak <= SHOP_LIST_HOLD_MAX:
         return None
-    if guarded or army_owned or map_registration_hold or orphan_battle_menu:
+    if (guarded or army_owned or map_registration_hold or orphan_battle_menu
+            or shop_plan_pending):
         return None
     return 'b'
 
@@ -266,17 +384,17 @@ def shop_list_unowned_input(kind, streak, *, guarded=False, army_owned=False,
 def gift_request_unowned_input(kind, streak, *, guarded=False,
                               bijin_gift_hold=False, army_owned=False,
                               map_registration_hold=False,
-                              orphan_battle_menu=False):
-    '''docich#4650: the key an unowned gift request should get.
+                              orphan_battle_menu=False,
+                              gift_selection_pending=False):
+    '''docich#4650: accept only a genuinely unowned gift request.
 
-    Returns 'a' (accept the default) past a short settle and None otherwise.
-    The bijin gift flow owns the screen while it decides; guarded scenes and an
-    active bijin gift hold stay fail-closed.
+    A parsed gift row with an unread cursor is still owned by gift_step; it must
+    not be confirmed by the default-A fallback. Guarded scenes stay fail-closed.
     '''
     if kind != 'gift_request' or streak <= GIFT_REQUEST_HOLD_MAX:
         return None
     if (guarded or bijin_gift_hold or army_owned or map_registration_hold
-            or orphan_battle_menu):
+            or orphan_battle_menu or gift_selection_pending):
         return None
     return 'a'
 
@@ -299,6 +417,76 @@ def map_unowned_input(kind, streak, *, guarded=False, army_owned=False,
     # (g1288 2026-11-20 13:57: streak 24..29, 19 records in one frozen map).
     # The streak is not reset by this key, so gate on its period instead.
     return 'select' if streak % (MAP_UNOWNED_HOLD_MAX + 1) == 0 else None
+
+
+def _mark_unowned_map_recenter(mem):
+    '''Invalidate the old route estimate after the fallback SELECT.
+
+    SELECT moves the field cursor to the hero. Keep the old cell unusable until
+    the next map observation consumes the same select_centered receipt used by
+    map_step's normal focus path.
+    '''
+    tick = int(mem.get('tick') or 0)
+    mem['nav_last'] = None
+    mem['uncertain'] = True
+    mem['select_focus_tick'] = tick
+    if mem.get('chapter'):
+        mem['select_centered'] = tick
+    else:
+        mem.pop('select_centered', None)
+
+
+FIELD_IDLE_WORLD_MAP_STREAK = 1       # the field hold itself: one no-input observation
+FIELD_IDLE_WORLD_MAP_INTERVAL = 200   # ~5 min between whole-map observations
+
+
+def field_idle_world_map_nudge(mem, phase, kind, streak):
+    """Open the whole map with Y when the field is completely idle.
+
+    Owner 2026-11-23: a held field map should observe the whole board instead
+    of sitting still.  The world-map step reads every castle/flag and closes
+    again; a 200-tick interval keeps it from reopening continuously.
+    """
+    if phase != 'field' or kind not in ('map', 'map_target'):
+        return None
+    if streak < FIELD_IDLE_WORLD_MAP_STREAK:
+        return None
+    # The whole-map observation is only a bounded refresh for an established,
+    # unowned field. It must not bootstrap an unbound runtime or interrupt a
+    # map-discovery transaction / pending sortie.
+    identity = mem.get('_run_identity')
+    if (
+        not isinstance(identity, dict)
+        or identity.get('game') != 'hanjuku-hero'
+        or type(identity.get('generation')) is not int
+        or not isinstance(identity.get('runtime_id'), str) or not identity['runtime_id']
+        or not isinstance(identity.get('lease_id'), str) or not identity['lease_id']
+    ):
+        return None
+    from .state.regions import plan as _plan_region
+    plan = _plan_region(mem)
+    orders = plan.get('orders')
+    if plan.get('active') or (
+        isinstance(orders, dict) and any(value == 'pending' for value in orders.values())
+    ):
+        return None
+    # Native map discovery owns the field until its measured registration
+    # flow returns control. Do not interrupt the one-roof bootstrap or a
+    # partially registered chapter with an unsolicited Y.
+    if isinstance(mem.get('map_discovery'), dict):
+        return None
+    if mem.get('world_map_due') or mem.get('world_map_pending') or mem.get('y_jump'):
+        return None
+    now = int(mem.get('tick') or 0)
+    last = mem.get('world_map_tick')
+    if type(last) is int and 0 <= now - last < FIELD_IDLE_WORLD_MAP_INTERVAL:
+        return None
+    mem['world_map_due'] = True
+    decision_log._record(mem, 'field_idle_world_map', screen=kind, phase=phase,
+                         observed_metric={'streak': streak, 'tick': now},
+                         reason='フィールドが完全な待状態のためYで全体マップを開き、全城を観察する')
+    return [pad('y')]
+
 
 def scene_hold_advance(mem, phase, kind, digest, actions, guarded, *,
                         blocked=False):
@@ -353,6 +541,24 @@ def scene_hold_advance(mem, phase, kind, digest, actions, guarded, *,
 SCENE_HOLD_PHASES = frozenset({'concert', 'event'})
 SCENE_HOLD_FORCE_MAX = 40      # ~60 s of held scene frames -> forced response
 SCENE_HOLD_FORCE_SEQUENCES = 3 # forced responses per unchanged episode
+
+
+def live_summon_scene_battle(mem):
+    battle = mem.get('battle')
+    return (isinstance(battle, dict)
+            and bool(battle.get('summon_scene') or mem.get('summon_scene')))
+
+
+def scene_forced_blocked(mem, kind):
+    flow = _flow(mem)
+    recall = bool(flow.get('recall'))
+    sortie_or_house = bool(flow.get('sortie_attempt') or owned_value(mem, 'house'))
+    other_bounded = any(owned_value(mem, key) for key in
+                        ('month_sub', 'y_jump', 'resume_egg_ritual'))
+    if live_summon_scene_battle(mem) and kind in ('text', 'unknown'):
+        return bool(mem.get('_map_registration_hold') or recall or other_bounded)
+    return bool(recall or sortie_or_house or other_bounded
+                or mem.get('battle') or mem.get('_map_registration_hold'))
 
 
 def scene_hold_forced_step(screen, mem, phase, kind, actions, *, guarded, blocked):
@@ -604,17 +810,36 @@ def plan_starved_rearm(mem, phase, kind):
         status = plan.get('orders') or {}
         if chart_plan.get('source') == 'mechanical' and not plan.get('active') and not mem.get('_adjusted'):
             from .strategy import orders as order_mod
+            from .. import hanjuku_chart as _chart
             owned = order_mod._owned(mem)
+            _normal = {c for c in _chart.castles(mem.get('chapter') or 0)
+                       if not _chart.is_boss_castle(c)}
+            boss_locked = bool(_normal) and not _normal <= owned
             for order in chart_plan.get('orders') or ():
                 step = order.get('step')
                 if status.get(step) not in (None, 'pending'):
                     continue
                 full = order_mod._order_for_step(mem, step) or order
+                if (boss_locked and isinstance(full, dict)
+                        and _chart.is_boss_castle(full.get('target'))):
+                    # A boss plan built before the chapter's normal castles were
+                    # captured stays locked; activating it only walks into
+                    # boss_target_locked every observation (chapter 1 loop).
+                    continue
                 if (isinstance(full, dict) and 'source' in full and 'target' in full
                         and (not order_mod._ready(full, mem)
                              or order_mod._source(full, mem) not in owned
                              or not order_mod._source_list_open(full, mem)
                              or order_mod._retake_reserved(full, mem)
+                             # Same stale-step gate next_order applies: an
+                             # attack whose target is already ours can never
+                             # launch, and activating it only walks into the
+                             # deploy route check every observation
+                             # (docich#5623).
+                             or (full.get('purpose') != 'move'
+                                 and not _chart.is_boss_castle(full.get('target'))
+                                 and full.get('roster_probe') is not True
+                                 and full.get('target') in owned)
                              or order_mod._source_spare_missing(full, mem, allow_probe=True))):
                     continue
                 plan['active'] = step
@@ -646,6 +871,7 @@ def plan_starved_rearm(mem, phase, kind):
         # rearm from rebuilding). Keep the plan only if some pending order
         # survives next_order's own launch gates.
         from .strategy import orders, replan
+        from .. import hanjuku_chart as _chart
         situation = replan._adjust_situation(mem)
         owned = orders._owned(mem)
         if any(replan.chart_adjust.startable(o, situation) is None
@@ -653,58 +879,52 @@ def plan_starved_rearm(mem, phase, kind):
                and orders._source(o, mem) in owned
                and orders._source_list_open(o, mem)
                and not orders._retake_reserved(o, mem)
+               and (o.get('purpose') == 'move'
+                    or _chart.is_boss_castle(o.get('target'))
+                    or o.get('roster_probe') is True
+                    or o.get('target') not in owned)
                and not orders._source_spare_missing(o, mem, allow_probe=True)
                for o in pending):
             return False
     if not mem.get('chapter'):
         return False
     tick, last = mem.get('tick'), mem.get('chart_plan_tick')
-    if type(tick) is not int or type(last) is not int or tick - last < PLAN_STARVE_TICKS:
+    from .strategy import orders, replan
+    boss_rearm = orders.boss_only_phase(mem) and not replan._boss_order_covered(mem)
+    starve_ticks = replan.BOSS_NO_START_REPLAN_TICKS if boss_rearm else PLAN_STARVE_TICKS
+    stale_ticks = (tick - last if type(tick) is int and type(last) is int
+                   else starve_ticks if type(tick) is int and boss_rearm else 0)
+    if type(tick) is not int or stale_ticks < starve_ticks:
         return False
     live = [s for s in ((mem.get('world') or {}).get('sorties') or {}).values()
             if isinstance(s, dict) and s.get('status') in ('en_route', 'launched_unconfirmed')]
     if live:
         return False   # a march still walking keeps the plan's reservation
-    from .strategy import replan
     try:
         replan._off_chart(mem)
     except Exception:
         return False
     mem['chart_plan_tick'] = tick
     decision_log._record(mem, 'plan_starved_rearm', screen=kind, phase=phase,
-                         observed_metric={'stale_ticks': tick - last},
+                         observed_metric={'stale_ticks': stale_ticks},
                          reason='戦闘や月次が続いてフィールド計画が止まっているため、待機中に計画を組み直す')
     return True
 
 
-MENU_SCAN_STAGES = frozenset({'open_menu', 'task_menu'})
+MENU_SCAN_STAGES = frozenset({PostMonthStage.OPEN_MENU, PostMonthStage.TASK_MENU})
 
 def _roster_owner_active(mem):
     """Is a flow currently walking this menu to read the roster?
 
     docich#4695: the main menu's しょうぐん help line matches the all-generals
     panel's text, so the generic close-with-B rule must stand down while the
-    monthly scan or a source-list probe is opening that row.
+    monthly scan is opening that row. docich#6749: an active source probe is
+    only a plan intent; it is not evidence that any flow owns this X menu.
     """
-    state = mem.get('post_month_status')
-    if isinstance(state, dict) and state.get('stage') in MENU_SCAN_STAGES:
-        return True
-    from .state.regions import plan as _plan_region
-    active = _plan_region(mem).get('active')
-    if not isinstance(active, str):
-        return False
-    plan = _plan_region(mem).get('chart_plan') or {}
-    for order in plan.get('orders') or ():
-        if isinstance(order, dict) and order.get('step') == active:
-            return order.get('source_probe') is True
-    interim = (mem.get('chart_adjust') or {}).get('interim_order')
-    return isinstance(interim, dict) and interim.get('source_probe') is True
+    state = _flow(mem).get('post_month_status')
+    return isinstance(state, dict) and state.get('stage') in MENU_SCAN_STAGES
 
 
-# House phases that legitimately sit on the X command menu (open_roster waits
-# for main_menu+hand after its X retry; field_roster_open sends X for the same
-# roster; month_open walks the month menu rows).
-HOUSE_MENU_PHASES = frozenset({'open_roster', 'field_roster_open', 'month_open'})
 
 
 def _xmenu_owner_active(mem):
@@ -717,23 +937,26 @@ def _xmenu_owner_active(mem):
     every X menu attempt ended as menu_not_open (live g1190-ch1v4 v1231:
     castle_jump_open -> close_panel -> castle_jump_failed, repeatedly).
     """
-    for key in ('castle_jump', 'general_jump', 'arrival_status_probe',
-                'boss_pursuit'):
-        if isinstance(mem.get(key), dict):
+    for key in ('castle_jump', 'general_jump', 'boss_pursuit'):
+        if isinstance(owned_value(mem, key), dict):
             return True
-    house = mem.get('house')
-    if isinstance(house, dict) and house.get('phase') in HOUSE_MENU_PHASES:
+    probe = owned_value(mem, 'arrival_status_probe')
+    if (isinstance(probe, dict)
+            and not (_flow(mem).get('post_month_status') or _flow(mem).get('house')
+                     or _flow(mem).get('recall'))):
         return True
-    from .state.regions import flow as _flow
-    recall = _flow(mem).get('recall') or {}
-    return (isinstance(recall, dict)
-            and str(recall.get('stage') or '').startswith('recheck_'))
+    from .state.house_phases import is_menu_owner
+    if is_menu_owner(mem):
+        return True
+    from .flows import camp_recheck as hanjuku_camp_recheck
+    recall = hanjuku_camp_recheck.camp_state(mem)
+    return isinstance(recall, dict)
 
 
 # Census stages that sit on the X command menu or on the list it opens. The
 # list's reading stage stays ``open_list`` for every page; ``close`` and
 # ``abort_close`` already have their own B step.
-CARD_CENSUS_MENU_STAGES = frozenset({'menu', 'open_list'})
+CARD_CENSUS_MENU_STAGES = frozenset({CardCensusStage.MENU, CardCensusStage.OPEN_LIST})
 
 
 def _card_census_owns_menu(mem):
@@ -744,13 +967,13 @@ def _card_census_owns_menu(mem):
     panel is on screen, so the stray-panel close-with-B rule and the parked
     boss escape both have to stand down until the census has left the menu.
     """
-    state = mem.get('card_census')
+    state = _flow(mem).get('card_census')
     return isinstance(state, dict) and state.get('stage') in CARD_CENSUS_MENU_STAGES
 
 
 def _post_month_menu_owns(mem):
     '''docich#4658: does the monthly roster scan own this frame's menu?'''
-    state = mem.get('post_month_status')
+    state = _flow(mem).get('post_month_status')
     return isinstance(state, dict) and state.get('stage') in MENU_SCAN_STAGES
 
 def _recall_owns_dialog(kind, recall_dialog, ch9_field_recall):
@@ -816,6 +1039,7 @@ CAMP_RECALL_SCENE_RESUMES = 2   # scenes may cut a recall twice before the camp 
 # A presses on a screen that never reacts.
 UNKNOWN_HOLD_ADVANCE = 4      # identical unreadable frames before one A is sent
 UNKNOWN_BATTLE_ADVANCE = 10   # any unreadable frames inside a battle before one A
+UNKNOWN_BATTLE_POWER_ADVANCE = 4  # unreadable frames before an established melee burst resumes
 # g1253 2026-11-16: an unclassified concert/dance screen sat on `unknown` and
 # took 23 A presses in one generation. One unchanged-digest episode gets at most
 # this many presses; after that stop pressing and leave the frozen screen to the
@@ -823,28 +1047,21 @@ UNKNOWN_BATTLE_ADVANCE = 10   # any unreadable frames inside a battle before one
 UNKNOWN_HOLD_BURST_MAX = 3
 
 
-# A sortie in flight keeps the field for this many ticks before the camp
-# recall may re-open its own picker.
-RECALL_YIELD_TO_SORTIE = 300
+# Backward-compatible name for the sortie freshness window used by the
+# shared recall/sortie ownership predicate.
+RECALL_YIELD_TO_SORTIE = recall_flow.DISPATCH_OWNER_SORTIE_TICKS
 
 
 def _sortie_owns_the_field(mem) -> bool:
     """A march/departure is being steered right now.
 
-    g1190 2026-11-17 20:27: `y_jump_open/confirm` (the sortie flow) and
-    `camp_recall_picker_step` alternated every observation, so the ring was
-    steered at two different castles and looked aimless on screen. One owner
-    at a time: the sortie is the committed action, the recall waits.
+    docich#5860 keeps this router predicate identical to the recall flow's
+    dispatch-owner test: a fresh sortie attempt, a departure request, a
+    foreign target Y jump, or the start-to-launch priority lane all own the
+    field. One owner at a time: the sortie is the committed action, the
+    recall waits.
     """
-    from .state.regions import flow as _flow
-    attempt = _flow(mem).get('sortie_attempt')
-    if not isinstance(attempt, dict):
-        return False
-    tick = attempt.get('confirmation_tick')
-    if type(tick) is not int:
-        tick = attempt.get('tick')
-    now = mem.get('tick')
-    return type(tick) is int and type(now) is int and 0 <= now - tick <= RECALL_YIELD_TO_SORTIE
+    return recall_flow._dispatch_owner_foreign(mem)
 
 
 def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
@@ -858,16 +1075,32 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
     if not (recall and phase != 'concert'):
         return False
     if _sortie_owns_the_field(mem):
-        return False
+        if recall_flow.is_awaiting_dispatch(mem, recall):
+            # Coverage outside the window is stopped, not consumed.  Let one
+            # frame through only after the bounded hold so the dispatch head
+            # can file the bounded preemption terminal.
+            blocked = recall_flow._note_dispatch_owner_block(mem, recall)
+            if blocked < recall_flow.RECALL_HOLD_TICK_LIMIT:
+                return False
+        else:
+            return False
     from .flows import camp_recheck as hanjuku_camp_recheck
     if hanjuku_camp_recheck.owns_dialog(screen, mem):
         return True
     kind = screen.kind
     return (not recall.get('retreat_recheck') and not recall.get('anonymous_recheck')
-            and (not mem.get('month_sub')
-                 or (recall.get('stage') == 'dest' and kind == 'map_target'))
+            and (not _flow(mem).get('month_sub')
+                 or (recall.get('stage') == RecallStage.DEST and kind == 'map_target'))
             and (kind in ('map', 'map_target', 'text')
-                 or (recall.get('stage') == 'await_dispatch' and kind in ('unknown', 'yes_no'))
+                 or (recall_flow.is_awaiting_dispatch(mem, recall)
+                     and kind in ('world_map', 'unknown', 'yes_no'))
+                 # docich#5452: a castle menu during destination steering is
+                 # mode-loss evidence only the recall's own mis-fired input
+                 # could open; route it back so the recall can close it and
+                 # restart instead of stalling behind someone else's menu.
+                 or (recall_flow.is_move_mode(mem, recall)
+                     and kind in ('castle_menu', 'general_list', 'castle_info',
+                                  'main_menu'))
                  # Between a 砦's screens the default A would pick the list's
                  # top row or confirm the marker on the 砦 itself, which
                  # cancels the sortie.
@@ -878,16 +1111,22 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
 def _recall_after_scene(mem, recall, kind, phase):
     """Keep a scene-cut recall pending instead of starting it over.
 
-    The scene closes the destination picker but not the intent: the camped
-    general still stands where he was. Dropping the recall made every attempt
-    begin from finding the camp again, and the retry landed near the next
-    month's end just as often (g1163 2026-11-12 03:5x-04:1x: six attempts an
-    hour, none completed). The destination is chosen again, so a picker that
-    really closed cannot be confirmed by a stale marker.
+    A pre-dispatch scene resumes the field route because the old picker is
+    gone. A scene over await_dispatch is different: retain its request/receipt
+    and mark the evidence window as covered, since the later field map cannot
+    distinguish scene closure from destination-picker acceptance.
     """
-    from .state.regions import flow as _flow
+    if recall_flow.is_awaiting_dispatch(mem, recall):
+        # The A already has a receipt (or is still awaiting one). A concert
+        # scene may cover the picker, but it must not erase the request and
+        # make a later field map look like picker acceptance.
+        if not recall.get('scene_pending'):
+            recall_flow._mark_recall_interrupted(mem)
+            recall['scene_pending'] = True
+        return recall
     _flow(mem).pop('recall_interrupted', None)
     for key in ('dest', 'dest_target', 'marker', 'picker_closed', 'input_sent',
+                'input_receipt_confirmed', 'input_receipt_recorded',
                 'request_trace', 'a_inputs', 'requested_tick'):
         recall.pop(key, None)
     resumes = int(recall.get('scene_resumes') or 0) + 1
@@ -912,7 +1151,7 @@ def _recall_after_scene(mem, recall, kind, phase):
                                               'target': recall.get('target')},
                              reason='場面の割り込みで帰還が繰り返し中断されるため、この野営を一定期間見送る')
         return None
-    recall.update(stage='to_camp', steps=0, resumed_after_scene=True,
+    recall.update(stage=RecallStage.TO_CAMP, steps=0, resumed_after_scene=True,
                   scene_pending=True, scene_resumes=resumes)
     _flow(mem)['recall'] = recall
     return recall
@@ -974,6 +1213,14 @@ def map_unsteerable_nudge(screen, mem, kind, phase, streak, digest):
     return actions
 
 
+def _text_identity_extends(previous, current):
+    if not (isinstance(previous, str) and isinstance(current, str)
+            and previous.startswith('text:') and current.startswith('text:')):
+        return False
+    old, new = previous[5:], current[5:]
+    return len(new) > len(old) and new.startswith(old)
+
+
 def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     """Break a frozen unreadable screen with a bounded burst of A presses.
 
@@ -1001,28 +1248,74 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
     most UNKNOWN_HOLD_BURST_MAX presses; a new digest resets the budget and the
     run's screen_stalled watch remains the final backstop.
     """
+    if menu_open_grace_active(mem):
+        # A/SELECT/B probes during the bounded castle-menu open can move the
+        # cursor or cancel the menu before the game finishes drawing it.
+        mem.pop('unknown_hold_watch', None)
+        return actions
     watch = mem.get('unknown_hold_watch') or {}
+    plain = plain_text_hold(screen)
+    # A message box over the animated field keeps one readable line while the
+    # background pixels change every frame (docich#6441). Digest identity never
+    # stabilizes there, so the generic field/text fallback fired before this
+    # bounded owner. For plain text the parsed line is the episode identity;
+    # unreadable screens keep the two-digest blink identity.
+    hold_identity = (f'text:{screen.text}' if plain and screen.text else digest)
     recent = [d for d in (watch.get('recent') or []) if isinstance(d, str)][:2]
-    same = digest in recent
+    same = hold_identity in recent
+    if not same and plain:
+        same = any(_text_identity_extends(previous, hold_identity) for previous in recent)
     if not same:
-        # A digest outside the two-image blink pair starts a new episode: the
-        # A burst budget and its one-shot stop record both reset.
+        # A key outside the two-image blink pair starts a new episode: the
+        # A burst budget and its one-shot stop record both reset. Plain text
+        # that is still advancing also restarts the consecutive-frame count;
+        # only unreadable battle frames keep the animation-tolerant total.
         watch['presses'] = 0
         watch['capped'] = False
+        if plain:
+            watch['total'] = 0
     watch['n'] = (int(watch.get('n') or 0) + 1) if same else 1
-    watch['recent'] = ([digest] + [d for d in recent if d != digest])[:2]
+    watch['recent'] = ([hold_identity] + [d for d in recent if d != hold_identity])[:2]
     watch['digest'] = digest
     watch['total'] = int(watch.get('total') or 0) + 1
     mem['unknown_hold_watch'] = watch
-    in_battle = bool(mem.get('battle'))
+    cur = mem.get('battle') if isinstance(mem.get('battle'), dict) else None
+    in_battle = bool(cur)
+    if (in_battle and watch['total'] >= UNKNOWN_BATTLE_POWER_ADVANCE
+            and battle_judgment._unreadable_power_mash_ready(mem, cur)):
+        # An unreadable frame during a live clash is still melee, not a frozen
+        # scene needing one probing press.  The three-press blind-escape budget
+        # must not apply here: without the burst the fight keeps running while
+        # the bot sends almost no A (owner report 2026-12-05).
+        watch['n'] = 0
+        watch['total'] = 0
+        decision_log._record(mem, 'battle_melee', **battle_judgment._battle_labels(cur),
+                             enemy=cur.get('enemy'), enemy_hp=cur.get('enemy_hp'),
+                             ally_hp=cur.get('ally_hp'),
+                             observed_metric={'melee_balance': battle_judgment._melee_balance(cur),
+                                              'screen': screen.kind, 'digest': digest[:16]},
+                             melee_control_mode='unreadable_power_mash',
+                             a_frames_sent=battle_flow.POWER_TAPS * 3,
+                             reason='戦闘パネルが激突中の描画で読めないため、確立済みの白兵入力をA連打で継続')
+        return battle_flow._power_mash(mem, cur)
+    # A message box whose sprite keeps animating never repeats a digest, so the
+    # identical-frame bound is never reached and the box is held forever
+    # (measured chapter 12: thousands of field_menu holds on a text panel).
+    # Count consecutive plain-text frames like the battle case and send the same
+    # bounded A to advance it.
     # After one press this screen already proved it does not clear itself:
     # waiting the full six frames again just costs frames (g1163 2026-11-12
     # 22:1x: 66 no-input `unknown` frames in ten minutes, mostly three-frame
     # episodes). The first episode is unchanged.
+    legacy_single_a = (isinstance(actions, list) and len(actions) == 1
+                       and isinstance(actions[0], dict) and actions[0].get('type') == 'pad'
+                       and actions[0].get('buttons') == ['a'])
     limit = UNKNOWN_HOLD_ADVANCE - 1 if watch.get('pressed') else UNKNOWN_HOLD_ADVANCE
     if watch['n'] < limit and not (
-            in_battle and watch['total'] >= UNKNOWN_BATTLE_ADVANCE):
-        return actions
+            (in_battle or plain) and watch['total'] >= UNKNOWN_BATTLE_ADVANCE):
+        # The generic legacy confirm is itself an unreviewed blind A on this
+        # unreadable screen; only the bounded press below may send it.
+        return [] if legacy_single_a else actions
     presses = int(watch.get('presses') or 0)
     if presses >= UNKNOWN_HOLD_BURST_MAX:
         # Further A presses would be blind input on a screen that never reacts.
@@ -1035,7 +1328,7 @@ def unknown_hold_advance(screen, mem, actions, digest, phase=None):
                                  'variant': mem.get('variant'),
                                  'digest': digest[:16], 'presses': presses},
                 reason='読めない画面にAを複数回送っても変化しないため、これ以上の盲目的な入力を止める')
-        return actions
+        return [] if legacy_single_a else actions
     watch['presses'] = presses + 1
     watch['pressed'] = True
     watch['n'] = 0
@@ -1075,6 +1368,7 @@ def y_jump_unknown_hold_step(screen, mem, previous_kind, generic):
         decision_log._record(mem, 'y_jump_failed', chart_step=jump.get('step'), target=jump.get('goal'),
                              screen=screen.kind,
                              observed_metric={'moves': jump.get('moves'), 'unknown_holds': held},
+                             resulting_event='view_unreadable',
                              reason='全体マップのジャンプ中に読めない画面が続いたため、ジャンプを中断して既定の入力に戻す')
         return None
     jump['unknown_holds'] = held + 1
@@ -1171,6 +1465,116 @@ def y_jump_close_settle_step(screen, mem, generic):
 # The same freeze reaches the egg and monster command boxes, which ignore one
 # button exactly like the ordinary たまごをつかう／きりふだ／たいきゃく box.
 BATTLE_COMMAND_MENU_KINDS = frozenset({'battle_menu', 'egg_battle_menu', 'monster_menu'})
+
+
+def menu_open_grace_active(mem):
+    """True while a post-A castle menu is still inside its bounded open wait."""
+    if '_run_identity' in mem and mem.get('_run_identity') is None:
+        # An adopted/hotloaded menu transaction has no authority outside the
+        # run that measured it. Do not let its grace outvote identity cleanup.
+        return False
+    return (bool(mem.get('expect_menu'))
+            and int(mem.get('expect_menu_reads') or 0) < map_flow.MENU_OPEN_GRACE_READS)
+
+
+STATUS_PANEL_LABELS = ('ステータス', 'てきぜんいん', 'ぜんいん', 'しょうぐん')
+STATUS_PANEL_HOLD_LIMIT = 3
+
+
+def status_panel_close_step(screen, mem, phase, actions):
+    """Close a castle/sortie status panel that the policy has no task for.
+
+    Measured chapter 12: 出撃ステータス / てきぜんいん panels opened from the
+    field menu cost thousands of no-input holds because the panel's sprite
+    animates (every frame is a new digest, so the frozen-screen fallback never
+    fires). B is the panel's own exit key; bounded so a real menu is untouched.
+    """
+    if actions or phase != 'field_menu' or screen.kind != 'text':
+        mem.pop('status_panel_holds', None)
+        return None
+    if menu_open_grace_active(mem):
+        # The castle menu can pass through a status-like text frame while it
+        # opens. B at this point cancels the very menu the sortie is waiting
+        # for; once the bounded grace expires the ordinary close resumes.
+        mem.pop('status_panel_holds', None)
+        return None
+    text = ''.join((screen.text or '').split())
+    if 'きりふだセ' in text and any(f'あと{n}こ' in text for n in '0123'):
+        # A torn card-select header can fall back to kind=text. B is the
+        # picker's cancel key, so never treat that foreground as a disposable
+        # status panel (measured 2026-12-11: セレクト -> セ��ト).
+        mem.pop('status_panel_holds', None)
+        return None
+    if not any(label in text for label in STATUS_PANEL_LABELS):
+        mem.pop('status_panel_holds', None)
+        return None
+    n = int(mem.get('status_panel_holds') or 0) + 1
+    if n < STATUS_PANEL_HOLD_LIMIT:
+        mem['status_panel_holds'] = n
+        return None
+    mem['status_panel_holds'] = 0
+    decision_log._record(mem, 'status_panel_close', screen=screen.kind, phase=phase,
+                         observed_metric={'text': text[:40], 'holds': n},
+                         reason='城メニューの出撃ステータス/敵全員パネルを読めず無入力が続くため、Bで閉じて再観測する')
+    return [pad('b')]
+
+
+VICTORY_MENU_HOLD_LIMIT = 3   # battle-menu observations with the enemy at HP0
+
+
+def victory_menu_advance(screen, mem, kind, phase, actions):
+    """Advance a battle command menu left open after the enemy reached HP0.
+
+    Measured chapter 5 (クロチェット defence): ヴィーナス 82 vs マングスチン 0,
+    the command menu stayed on screen and the bot sent no input until
+    input_stalled. A is the menu's own advance key once the fight is over.
+    """
+    if actions or kind != 'battle_menu':
+        mem.pop('victory_menu_holds', None)
+        return None
+    battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    if not (type(battle.get('enemy_hp')) is int and battle['enemy_hp'] <= 0):
+        mem.pop('victory_menu_holds', None)
+        return None
+    n = int(mem.get('victory_menu_holds') or 0) + 1
+    if n < VICTORY_MENU_HOLD_LIMIT:
+        mem['victory_menu_holds'] = n
+        return None
+    mem['victory_menu_holds'] = 0
+    decision_log._record(mem, 'victory_menu_advance', screen=screen.kind, phase=phase,
+                         observed_metric={'holds': n, 'enemy': battle.get('enemy'),
+                                          'ally': battle.get('ally')},
+                         reason='敵HP0で戦闘メニューが残り無入力のため、Aで戦闘終了フローを進める')
+    return [pad('a')]
+
+
+CHAPTER_END_SAVE_HOLD = 3
+
+
+def chapter_end_save_accept(screen, mem, kind, phase, actions):
+    """Accept a chapter-end save prompt the choice rows cannot resolve.
+
+    Measured chapter 8 end (6ねん12のつき): 「セーブをしゅうりょうして
+    よろしいですか?」 held for minutes while the no-input fallback sent B in the
+    shop phase, cancelling the save and re-asking. The prompt opens on the
+    upper (うむッ!) row, so A is the wanted answer; bounded per episode.
+    """
+    if actions or kind not in ('yes_no', 'text'):
+        mem.pop('chapter_end_save_holds', None)
+        return None
+    text = ''.join((screen.text or '').split())
+    if 'セーブ' not in text or 'よろし' not in text:
+        mem.pop('chapter_end_save_holds', None)
+        return None
+    n = int(mem.get('chapter_end_save_holds') or 0) + 1
+    if n < CHAPTER_END_SAVE_HOLD:
+        mem['chapter_end_save_holds'] = n
+        return None
+    mem['chapter_end_save_holds'] = 0
+    decision_log._record(mem, 'chapter_end_save_accept', screen=screen.kind, phase=phase,
+                         observed_metric={'holds': n, 'text': text[:40]},
+                         reason='章末セーブ確認の選択行を読めないため、既定（うむッ!）でAを送る')
+    return [pad('a')]
 
 
 def field_fallback_actions(kind):
@@ -1425,6 +1829,17 @@ def _no_input_hold_max(kind, phase, screen, bounded_wait):
     return NO_INPUT_HOLD_MAX
 
 
+def _fort_picker_owns_map_target(recall, kind, phase):
+    """Only the picker opened by the fort-status A belongs to camp recall."""
+    return (
+        isinstance(recall, dict)
+        and recall.get('stage') == RecallStage.FORT_STATUS
+        and recall.get('fort_picker_requested') is True
+        and kind == 'map_target'
+        and phase != 'concert'
+    )
+
+
 def decide(frame: Frame, state: dict, *, adjusted: dict | None = None,
            interim: dict | None = None, experience: dict | None = None,
            recall_inputs: dict | None = None, card_scroll_input: dict | None = None,
@@ -1446,6 +1861,20 @@ def decide(frame: Frame, state: dict, *, adjusted: dict | None = None,
         for key in ('orphan_battle_menu', 'resume_battle_menu',
                     'battle_menu_hold', 'battle_draw_hold'):
             memory.pop(key, None)
+        # docich#6789: the deleted cardless escalation (docich#6044) forced a
+        # repeatedly unreadable source into a cardless sortie by writing an
+        # empty ``card_override`` for its steps. A hot-loaded run can still
+        # carry that override, and an empty plan would read as "no cards
+        # wanted", silently defeating the empty-kit cancel. No current writer
+        # needs a persisted empty kit — the chapter-9 cursor picker rewrites
+        # its override on every pick and a mechanical order names no cards —
+        # so a version change drops the stale empties once.
+        from .state.regions import plan as _plan_region
+        overrides = _plan_region(memory).get('card_override')
+        if isinstance(overrides, dict):
+            for step, cards in list(overrides.items()):
+                if cards == []:
+                    overrides.pop(step, None)
     # A location mark from an overdue march expires here rather than in the
     # corridor planner: g1163 2026-11-11 23:15-00:05 spent an hour in battles
     # and the month menu without ever planning a sortie, so the planner-only
@@ -1480,7 +1909,7 @@ IDLE_TEXT_HEAD = 16      # leading characters of the screen text kept
 # drop log can report exactly which observations were discarded.
 IDENTITY_RESET_KEYS = (
     'house', 'post_month_status', 'post_month_status_last', 'boss_camp_exempt',
-    'boss_camp_exempt_scope', 'general_statuses', 'house_field_scan',
+    'boss_camp_exempt_scope', 'boss_camp_counted', 'general_statuses', 'house_field_scan',
     'house_scan_tick', 'house_scan_month', 'month_roster_scan',
     'country_income', 'country_wages', 'recruit_field_scan_attempts',
     'recruit_month_scan_attempts', 'recruit_roster_attempts', 'house_eggs',
@@ -1543,6 +1972,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     step=int(state.get('step',0))+1
     phase_step=int(state.get('phase_step',0))+1 if state.get('phase')==phase else 1
     mem=_memory
+    # The month-scan floor latch belongs to the observation that produced it.
+    # Clearing it here makes a persisted latch inert after a restart and lets
+    # each new yield re-arm exactly one dispatch-priority frame.
+    strategy_orders.clear_sortie_floor_dispatch(mem)
     # v1356/S3b: a policy written before the field-inventory ledger's semantics
     # changed carries an old ``card_stock``. There is no reservation on a
     # hotload, so the first observation after the deploy books exactly one
@@ -1550,9 +1983,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     card_census_booking.note_ledger_version(mem)
     mem.pop('_map_registration_hold', None)
     mem.pop('_map_cursor_feedback', None)
+    mem.pop('_align_observation', None)
     mem.pop('_nav_hold_feedback', None)
     mem.pop('_menu_navigation_feedback', None)
-    if phase != 'dialogue':
+    if phase not in ('dialogue', 'concert', 'event'):
         mem.pop('trade_guard', None)  # release before an earlier foreground owner
     identity = hanjuku_roster.run_identity(run_identity)
     mem['_run_identity'] = identity
@@ -1563,9 +1997,12 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         hanjuku_roster.invalidate(mem)
         if previous_identity != identity:
             reset_native_map_scope = bool(mem.get('map_registration') or mem.get('map_discovery'))
-            removed = [key for key in IDENTITY_RESET_KEYS if key in mem]
+            flow_store = _flow(mem)
+            removed = [key for key in IDENTITY_RESET_KEYS
+                       if key in mem or key in flow_store]
             for key in IDENTITY_RESET_KEYS:
                 mem.pop(key, None)
+                flow_store.pop(key, None)
             if removed:
                 from .state_budget import log_dropped_keys
                 log_dropped_keys(source='identity_change', keys=removed,
@@ -1587,7 +2024,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if reset_native_map_scope and type(mem.get('chapter')) is int and mem['chapter'] in hanjuku_chart.CASTLE_NAMES:
         campaign._enter_chapter(mem, mem['chapter'], evidence='native_map_run_identity_changed',
                                 reason='ランIDが変わったため旧ランの実測地図と出撃状態を破棄')
-    from .state.regions import flow as _flow, journal as _journal, plan as _plan_region
+    from .state.regions import journal as _journal, plan as _plan_region
     mem['_adjusted']=adjusted
     mem['_interim']=interim
     _journal(mem)['_recall_inputs']=recall_inputs
@@ -1645,7 +2082,22 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # frame and the read starts only when the map is actually free.
     card_census_flow.wait_step(screen, mem)
     kind=screen.kind
-    month_sub = mem.get('month_sub')
+    if kind != 'yes_no':
+        # yes_no の保留回数は同一画面エピソードだけのもの。商店や別画面を
+        # 挟んだ再表示へ forced 回数を持ち越すと、手を読み直す前に無入力
+        # 保留上限へ落ちる。
+        mem.pop('yes_no_unread', None)
+    # docich#6053: the launch latch releases itself after a bounded run of
+    # observations on screens no launch step can advance (month_menu etc.).
+    # Feed this frame's kind before any owner evaluates the latch.
+    strategy_orders.note_sortie_launch_screen(mem, kind)
+    if kind != 'gift_request':
+        mem.pop('gift_selection_pending', None)
+    # Measure dispatch starvation before any foreground owner runs: battles,
+    # monthly scenes, recalls and jumps otherwise keep the check itself from
+    # ever being evaluated, which is exactly the #5155/#5681 blind spot.
+    boss_dispatch_starved = strategy_orders.order_dispatch_starved(mem)
+    month_sub = _flow(mem).get('month_sub')
     # docich#5046: a live egg recovery owns its own quote screen. The priest's
     # 「NこでNGになりまんな! よろしでっか?」 classifies as shop_quantity too, but
     # only _egg_recovery_step validates the amount and binds the fee
@@ -1655,8 +2107,22 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # v1380: the merchant's own confirmation is equally owned by flows/shop.py,
     # which alone records buy/last_buy/card_stock; the generic A spent the
     # money without any of them.
-    if (_is_quantity_confirm(kind, screen.text)
-            and not (isinstance(month_sub, dict) and month_sub.get('kind') == 'egg')
+    egg_sub_live = isinstance(month_sub, dict) and month_sub.get('kind') == 'egg'
+    generic_answer = None
+    if not egg_sub_live and readers.egg_recovery_foreground(screen):
+        # g1639 2-3 (2026-12-12): a dispatch yield dropped the egg sub on
+        # its own list, a later A opened the full-recovery quote (50G with
+        # 42G in hand), the generic accept below confirmed it, the game
+        # answered 「おかねがたりませんぞ」 and the list/quote/refusal loop ran
+        # for 10+ minutes. Only _egg_recovery_step checks the fee against
+        # the gold, so with no egg sub the list and its quotes close with B.
+        decision_log._record(mem, 'egg_recovery_unowned_close', screen=kind,
+                             observed_metric={'text': (screen.text or '')[:60],
+                                              'selected': screen.selected},
+                             reason='卵回復の追跡がない卵回復一覧・見積もりは費用と所持金を照合できないため、決定せずBで閉じる')
+        generic_answer = [pad('b')]
+    elif (_is_quantity_confirm(kind, screen.text)
+            and not egg_sub_live
             and not _shop_owns_quantity_confirm(mem, kind, screen)):
         # The purchase confirmation (「1こで50Gになりまんな! よろしでっか?」)
         # overlays the quantity menu; the quantity step waits on its own
@@ -1665,7 +2131,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         decision_log._record(mem, 'quantity_confirm_accept', screen=kind,
                              observed_metric={'text': (screen.text or '')[:60]},
                              reason='数量の購入確認（よろしでっか?/うむッ!）は手が うむッ! にあるためAで確定する')
-        actions = [pad('a')]
+        generic_answer = [pad('a')]
+    if generic_answer is not None:
+        actions = generic_answer
         updated.update(screen_kind=kind, no_input_streak=0, no_input_frames=[])
         for key in ('_adjusted', '_interim', '_card_scroll_input'):
             mem.pop(key, None)
@@ -1819,23 +2287,21 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         updated['policy'] = mem
         return [pad('a')], updated
     if kind == 'password_entry':
-        # Chapter clear door: sweep the word list top-down and enter every
-        # word. 実機プローブで A+down の全語掃引が扉を開くことを確認した
-        # (g1190 2026-11-19, #4564)。単に A/B/START を押しても進まない。
+        # 章クリア後のパスワード画面 (第11話オヴァリウム扉). 実機プローブ
+        # 2026-11-24: 左下は「入力済みの語が増える欄」で、右リストの白行に
+        # 手を合わせて A した語だけが受理される。語順はランごとに変わる。
+        # ディスパッチはこの 1 本だけ (旧 generic 分岐は到達不能だった)。
         if not mem.get('password_entry_seen'):
             mem['password_entry_seen'] = True
             decision_log._record(mem, 'password_entry_seen', screen=kind,
                                  observed_metric={'text': (screen.text or '')[:120]},
-                                 reason='章クリアのパスワード入力を検出。単語リストを掃引して全語入力する')
+                                 reason='章クリアのパスワード入力を検出。画面の入力済み欄と右リストから PHRASE 順に入力する')
         updated.update(screen_kind=kind, no_input_streak=0, no_input_frames=[])
         for key in ('_adjusted', '_interim', '_card_scroll_input'):
             mem.pop(key, None)
         _journal(mem).pop('_departure_input', None)
         _journal(mem).pop('_recall_inputs', None)
-        # 2026-11-22: the measured chapter-11 order (list indices
-        # 1,0,5,3,2,4,9,8,6,7) is the only one that opens the door; the old
-        # "A+down over the display order" was rejected as too long.  The flow
-        # moves one list step per observation and presses A on the target.
+        # 1 観測につき 1 入力。進捗は毎回、左下の入力済み欄から計算する。
         actions = password_flow.password_step(screen, mem)
         updated['_records'] = mem.pop('_records')
         updated['_experience'] = mem.pop('_experience', None)
@@ -1922,22 +2388,42 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             mem.pop(key,None)
     if kind in {'castle_menu','general_list'}:
         mem.pop('expect_menu',None)
+        mem.pop('expect_menu_reads',None)
+        mem.pop('expect_menu_count_tick',None)
         mem.pop('menu_miss',None)   # a real menu proves the cell was correct
+    elif mem.get('expect_menu'):
+        # The open sequence crosses text/unknown/fade frames before either the
+        # menu or the field returns. Count the whole transaction, not only map
+        # frames, so the protection below stays bounded even if neither appears.
+        map_flow._count_menu_open_read(mem)
     flow=(mem.get('battle') or {}).get('card_flow')
+    # The persisted five-item scroll belongs to one battle menu only.  A stale
+    # policy.battle can outlive its battle (g1190 ch12 2026-11-24), so expiry
+    # is checked against every live frame, not only battle_end.
+    battle_menus_flow.expire_human_scroll(screen, mem)
+    if flow:
+        battle_menus_flow.observe_card_announce_text(screen, mem)
+        flow=(mem.get('battle') or {}).get('card_flow')
     # A readable card name routes the open list, but a depleted list draws no
     # card name at all (g452 07:14: ヴィーナス had spent both イッテツーン, the
     # きりふだ menu showed nothing, the flow stayed on this text screen and
     # legacy A presses stalled the run). The open list itself is evidence
     # enough to let card_list_step back out with B.
-    card_list=bool(flow) and kind in {'text','unknown'} and (
-        (flow.get('stage') == 'list' and (kind == 'text' or flow.get('survival')))
-        or any(w in readers.ALL_CARD_NAMES for line in screen.lines for _,w in line.spans()))
+    empty_card_text = battle_menus_flow._is_empty_card_list_text(screen)
+    card_list=bool(flow) and (
+        (kind in {'text','unknown'} and (
+            (flow.get('stage') == 'list' and (kind == 'text' or flow.get('survival')))
+            or any(w in readers.ALL_CARD_NAMES for line in screen.lines for _,w in line.spans())))
+        or (kind in {'battle','text','unknown'} and empty_card_text))
     # Egg/card announcements and fades inside a battle are not its end; only
     # a return to the map or a following event/menu closes the record.
     if kind != 'battle_menu_pending':
         mem.pop('battle_menu_pending_ticks', None)
     if kind != 'monster_menu_pending':
         mem.pop('monster_menu_pending_ticks', None)
+    if kind != 'egg_battle_menu_pending':
+        mem.pop('egg_battle_menu_pending_ticks', None)
+        mem.pop('egg_battle_menu_pending_accepted', None)
     if (mem.get('monster_unchosen') and kind not in ('monster_menu', 'monster_menu_pending', 'unknown')
             and (kind != 'text' or screen.text)):
         # The turn moved on (a message, the enemy's menu, the battle field).
@@ -1964,14 +2450,22 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # A spinning reel can be unreadable between full glyphs. Such a frame
     # must not refill its bounded stop allowance or lose proven slot mode.
     slot_drawing = ((mem.get('egg_choice') or {}).get('mode') == 'slot'
-                    and kind in {'unknown', 'text', 'battle_menu_pending', 'monster_menu_pending'})
+                    and kind in {'unknown', 'text', 'battle_menu_pending', 'monster_menu_pending', 'egg_battle_menu_pending'})
     if kind != 'egg_choice_menu' and not slot_drawing:
         mem.pop('egg_choice', None)
-    if kind != 'egg_battle_menu':
+    if kind not in ('egg_battle_menu', 'egg_battle_menu_pending'):
+        # The pending kind is the same box mid-draw or accepted as static.
+        battle_menus_flow.reset_egg_attack_turn_counters(mem)
+    if kind not in ('egg_battle_menu', 'egg_battle_menu_pending'):
         mem.pop('egg_menu_stage',None)
+        mem.pop('egg_status_attack_ups',None)
         mem.pop('egg_battle_row_dead',None)
         mem.pop('enemy_general_menu', None)
         mem.pop('enemy_general_menu_pending', None)
+        mem.pop('enemy_status_menu', None)
+    if (kind not in ('monster_menu', 'monster_menu_pending', 'unknown')
+            and (kind != 'text' or screen.text)):
+        balloon_turn_boundary(mem)
     if kind != 'monster_menu':
         for key in ('monster_menu_key','monster_menu_cursor','monster_menu_hold',
                     'monster_menu_choice','monster_menu_choice_key','monster_panel'):
@@ -1982,25 +2476,31 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # Every explicit foreground confirmation keeps its owner's amount/target
     # checks. A missing hand alone is not evidence of such a foreground: after
     # an egg ritual it may simply be a monthly return with a blinking cursor.
-    sub = mem.get('month_sub') or {}
+    sub = _flow(mem).get('month_sub') or {}
+    # An armed, unconsumed trade guard owns the unlabeled yes/no that follows
+    # its offer even when the prompt carries no trade wording. A monthly owner
+    # keeps its dialogue and a consumed guard releases normally.
+    trade_guard_pending = (isinstance(mem.get('trade_guard'), dict)
+                           and not mem['trade_guard'].get('chosen') and not sub)
     event_confirmation = (bool(month_confirmation_positions(screen))
-                          and (readers._is_general_trade_prompt(screen.text)
+                          and (trade_guard_pending
+                               or readers._is_general_trade_prompt(screen.text)
                                or readers._is_goninja_prompt(screen.text)))
     month_dialog = ((sub.get('kind') == 'recruit' and not readers.month_menu_ready(screen))
                     or (bool(sub) and bool(month_confirmation_positions(screen))))
-    recall = _flow(mem).get('recall') or {}
-    if (recall and phase == 'concert' and recall.get('stage') != 'await_dispatch'
+    from .flows import camp_recheck as hanjuku_camp_recheck
+    recall = hanjuku_camp_recheck.active_owner_state(mem)
+    if (recall and phase == 'concert'
             and not recall.get('retreat_recheck') and not recall.get('anonymous_recheck')
             and not recall.get('scene_pending')):
         # g1075 2026-10-29 13:02: the month rolled over while the camp recall
-        # was choosing its destination. The month-start scene (「こんげつは……」,
-        # phase 'concert') was handed to the recall, which waits on text, so
-        # nothing was pressed for 91 observations until the recall gave up;
-        # meanwhile ポセイドン (HP 1, no soldiers) marched back into リグア and
-        # fell. The scene closes the picker anyway: drop the recall and let the
-        # scene advance. The camp is found again on the map afterwards.
-        # #3544: the interruption marker belongs to this recall; sweep it too
-        # so a later unrelated recall cannot inherit the short retry hold.
+        # was choosing its destination. A scene still owns its text frames.
+        # For a pre-dispatch recall, keep the existing bounded resume path.
+        # For await_dispatch, preserve the sent request and mark the scene as
+        # covering its receipt window; a later map cannot prove picker closure.
+        # A pre-dispatch resume clears stale interruption state; an
+        # await_dispatch scene keeps a fresh marker only when no input receipt
+        # exists, so it cannot be inherited by an unrelated recall.
         usable = [int(d) for d in (mem.get('month_durations') or [])[-3:] if type(d) is int]
         stages = {'stage': recall.get('stage'), 'steps': recall.get('steps'),
                   'goal': recall.get('goal'), 'target': recall.get('target'),
@@ -2008,9 +2508,17 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                   **({'month_estimate': max(usable)} if usable else {})}
         recall = _recall_after_scene(mem, recall, kind, phase) or {}
         mem['uncertain'] = True
-        decision_log._record(mem, 'camp_recall_interrupted', screen=kind, phase=phase,
-                             observed_metric=stages,
-                             reason='舞台の場面（月初など）が始まり帰還先の選択が閉じたため、帰還指示を中断して場面を進める')
+        scene_covered = bool(recall.get('scene_covered'))
+        if scene_covered:
+            stages.update(scene_covered=True,
+                          scene_covered_tick=recall.get('scene_covered_tick'))
+            decision = 'camp_recall_scene_covered'
+            reason = '送信済み帰還のピッカーが月初場面に覆われたため、再送も受理も推測せず未確認のまま場面を進める'
+        else:
+            decision = 'camp_recall_interrupted'
+            reason = '舞台の場面（月初など）が始まり帰還先の選択が閉じたため、帰還指示を中断して場面を進める'
+        decision_log._record(mem, decision, screen=kind, phase=phase,
+                             observed_metric=stages, reason=reason)
     if isinstance(recall, dict) and recall.get('scene_pending') and phase != 'concert':
         # One interruption per scene: the scene can stay on screen for many
         # frames, and counting each of them would abandon the camp at once.
@@ -2025,16 +2533,17 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # (``boss_phase``/``camp_stays`` redirect, skip cooldowns, the named
     # recheck queue of #3008) still apply inside.
     ch9_field_recall = (not recall_dialog and not _sortie_owns_the_field(mem)
-                        and not mem.get('month_sub')
+                        and not _flow(mem).get('month_sub')
                         and phase != 'concert' and kind == 'map'
                         and frame is not None and _chapter9_field_recall(mem))
     # Cancel an outstanding repair before an emergency recall can move its
     # general; the old house route must not resume afterwards.
-    if mem.get('house') and _flow(mem).get('recall'):
+    if _flow(mem).get('house') and _flow(mem).get('recall'):
         hanjuku_house.step(screen, mem, frame)
     # A planned summon-preemption must not become a blind A on an unfinished
     # command menu, or be replaced by an old monthly/house transaction.
     battle_flow.note_duel_event(screen, mem)
+    recall_flow.note_battle_interruption(screen, mem)
     # A camp recall already in flight outranks the sortie plan's castle jump
     # on the field map and on the camp menu. The jump's confirm A otherwise
     # consumed the frame and the recall was dropped before its first approach
@@ -2042,26 +2551,50 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # castle_jump_confirm, and the camp menu was closed as 'not a recall in
     # flight'). The same jump ended on the camp menu at 77-8 (173415
     # castle_jump_failed text) and closed it before いどう could be chosen.
-    recall_in_flight = _flow(mem).get('recall') or {}
+    recall_in_flight = hanjuku_camp_recheck.active_owner_state(mem)
+    # Snapshot the general-status panel's owner before any flow runs: a flow
+    # may pop its state mid-frame, and orphan_battle_menu_step must still know
+    # this frame's page belonged to a live reader (post_month_status failed
+    # every month with status_unreadable because the orphan B ran first).
+    status_panel_owner = status_panel.status_panel_owner_active(mem, screen)
     actions = None
     # S3: an open census owns its map/menu/list frames before every other
     # owner. It returns None on anything else (a battle, a message), so the
     # screen goes to its real owner and the census never holds input.
-    actions = card_census_flow.resume_step(screen, mem, frame)
+    recall_y_transition = (recall_flow.recall_y_jump_transition_step(screen, mem)
+                           if kind == 'map_target' else None)
+    # A RECALL Y press owns the picker fade before every other owner: another
+    # input on the old picker can toggle the opening whole-map view closed.
+    actions = (recall_y_transition if recall_y_transition is not None
+               else card_census_flow.resume_step(screen, mem, frame))
     if isinstance(recall_in_flight, dict):
         stage = recall_in_flight.get('stage')
-        camp_menu = (stage == 'menu'
+        camp_menu = (stage == RecallStage.MENU
                      and (recall_flow.is_camp_menu(screen)
                           or recall_flow.is_fort_menu(screen)))
         fort_route = (recall_flow.in_fort_route(recall_in_flight)
                       and kind in ('text', 'unknown') and phase != 'concert')
+        # A fort's A on the selected general status panel opens its own
+        # map_target. Route that frame back to recall only while that exact
+        # request is pending; unrelated order pickers remain with map_flow.
+        fort_picker = _fort_picker_owns_map_target(recall_in_flight, kind, phase)
         # The menu stage also owns the field frames: when the A on the tent
         # did not open the menu, the recall has to re-centre the tent; the
         # sortie's castle jump otherwise consumed the frame (g1190 77-10
         # 178836 camp_enter -> 178838 castle_jump_confirm).
-        field_picker = ((stage in ('to_camp', 'dest', 'menu')
-                         and kind in ('map', 'map_target') and phase != 'concert'))
-        if camp_menu or fort_route or field_picker:
+        field_picker = ((stage in {RecallStage.TO_CAMP, RecallStage.DEST, RecallStage.MENU,
+                                   RecallStage.Y_ROUTE}
+                         and kind in ('map', 'map_target', 'world_map') and phase != 'concert'))
+        # At the coverage-timeout frame the recall deliberately outranks the
+        # foreign jump/launch owner for one observation; otherwise that owner
+        # would consume every frame forever and the bounded preemption terminal
+        # required by docich#5860 could never be written.
+        coverage_terminal = (recall_dialog
+                             and recall_flow.is_awaiting_dispatch(mem)
+                             and _sortie_owns_the_field(mem))
+        if (recall_y_transition is None
+                and (camp_menu or fort_route or fort_picker or field_picker
+                     or coverage_terminal)):
             actions = recall_flow.camp_recall_step(screen, mem, frame)
     if actions is None:
         actions = map_flow.general_jump_step(screen, mem, frame)
@@ -2080,11 +2613,21 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         actions = deploy_flow.boss_stock_restart_step(screen, mem)
         sortie_cancel_hold = actions == [] and bool(mem.get('boss_stock_restart') or mem.get('boss_stock_cancelled'))
     if actions is None:
-        actions = battle_menus_flow.orphan_battle_menu_step(screen, mem)
+        actions = battle_menus_flow.orphan_battle_menu_step(
+            screen, mem, owner_active=status_panel_owner)
     if actions is None:
         actions = battle_menus_flow.defender_egg_pending_step(screen, mem)
     if actions is None:
         actions = battle_menus_flow.command_open_pending_step(screen, mem)
+    if actions is None and not card_list:
+        # A live opening-card flow owns the battle/menu transition even when
+        # the foreground is typed text rather than a fully classified battle
+        # panel.  This must run before field/house/month housekeeping: those
+        # owners may hold text/unknown frames for a sortie, but they must not
+        # starve the lethal battle's bounded card-menu retry clock (#6786).
+        # A text/unknown frame that already carries card-list evidence stays
+        # with card_list_step instead: it is the menu receipt, not dead time.
+        actions = battle_menus_flow.card_menu_open_transition_step(screen, mem)
     trade_guard_hold = False
     if actions is None:
         actions = prompts_flow.trade_guard_step(screen, mem, phase=phase)
@@ -2118,11 +2661,11 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # month_sub answered them with its own keys (and a B), so the scan
         # saw the menu for one frame and never reached roster.
         from .flows import post_month_status as _pm_flow
-        actions = _pm_flow.step(screen, mem, frame)
+        actions = _pm_flow.step(screen, mem, frame, boss_dispatch=boss_dispatch_starved)
     if actions is None:
         actions = (recall_flow.camp_recall_step(screen, mem, frame)
                    if _recall_owns_dialog(kind, recall_dialog, ch9_field_recall)
-                   else month_flow.month_sub_step(screen, mem) if mem.get('month_sub') and (kind != 'month_menu' or month_dialog)
+                   else month_flow.month_sub_step(screen, mem, boss_dispatch=boss_dispatch_starved) if _flow(mem).get('month_sub') and (kind != 'month_menu' or month_dialog)
                    else None)
     # No house phase expects a red-curtain screen (concert/merchant backdrop):
     # every branch answers such a text frame with [] or B, which advances
@@ -2133,28 +2676,41 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # the event without consuming the bounded house budget; the house route
     # resumes on its own screen. This covers return and outbound flows alike.
     concert_house_event = (
-        mem.get('house') is not None and phase == 'concert' and kind == 'text')
+        _flow(mem).get('house') is not None and phase == 'concert' and kind == 'text')
     if actions is None:
         from .flows import post_month_status
-        actions = post_month_status.step(screen, mem, frame)
-        monthly = mem.get('post_month_status') or {}
+        actions = post_month_status.step(screen, mem, frame, boss_dispatch=boss_dispatch_starved)
+        monthly = _flow(mem).get('post_month_status') or {}
         # Only this owner's freshly entered status stage may accelerate A.
         # A generic confirm, a pending/retried read, or another flow cannot
         # borrow an old marker. The next frame must still prove the panel.
         if (kind == 'text' and actions == [pad('a')]
-                and monthly.get('stage') == 'status' and monthly.get('phase_reads') == 0
+                and monthly.get('stage') == PostMonthStage.STATUS and monthly.get('phase_reads') == 0
                 and monthly.get('selected') == screen.selected
                 and navigation and navigation.get('menu') == 'global_roster'):
             updated['status_panel_feedback'] = {
                 'step': step, 'kind': kind, 'transition': 'general_status_open'}
         elif (kind == 'text' and actions == [pad('b')]
-                and monthly.get('stage') == 'roster_next' and monthly.get('phase_reads') == 0
+                and monthly.get('stage') == PostMonthStage.ROSTER_NEXT and monthly.get('phase_reads') == 0
                 and monthly.get('close_probe_pending') is True):
             updated['status_panel_feedback'] = {
                 'step': step, 'kind': kind, 'transition': 'general_status_close'}
     if actions is None:
         from .flows import arrival_status
         actions = arrival_status.step(screen, mem)
+    # docich#5812: when the month scan yielded this exact map frame to a
+    # startable order, dispatch owns it before boss pursuit or housekeeping.
+    # The latch is re-armed only while the bounded floor yield repeats, so a
+    # spent/reclaimed floor returns these owners to their normal priority.
+    if (actions is None and kind == 'map' and mem.get('chapter')
+            and strategy_orders.active_sortie_floor_dispatch(mem)):
+        actions = map_flow.map_step(screen, mem, frame)
+    if actions is None:
+        # S3: the month's menu work is over and the floor dispatch yielded --
+        # this is the fixed frame for the full inventory read. It runs before
+        # boss pursuit / map registration / house so a due census completes
+        # inside the month instead of starving behind them.
+        actions = card_census_flow.start_step(screen, mem, frame)
     if actions is None:
         from .flows import boss_pursuit
         actions = boss_pursuit.step(screen, mem, frame)
@@ -2162,11 +2718,28 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         from .flows import map_registration
         actions = map_registration.step(screen, mem, frame)
     if actions is None and not concert_house_event:
-        actions = hanjuku_house.step(screen, mem, frame)
-    if actions is None:
-        # S3: every owner declined, the map is free and the month's actions
-        # are over -- this is the fixed frame for the full inventory read.
-        actions = card_census_flow.start_step(screen, mem, frame)
+        # docich#6159: while the unowned month-menu escape is driving the
+        # measured exit, the monthly status scan must not take the frame.
+        # Its menu_to('メインメニュー') step answered the hand-readable
+        # confirm frame with pad('left'), the created house owner then made
+        # the menu "bounded_wait" and the escape episode was dropped before
+        # month_exit was set. month_step drives the same bounded
+        # も〜おしまい! walk on these frames; the escape block below stays
+        # the backstop when it returns [].
+        escape = mem.get('month_menu_unowned_escape')
+        if not (kind == 'month_menu' and isinstance(escape, dict)
+                and int(escape.get('presses') or 0) >= MONTH_MENU_UNOWNED_BUDGET):
+            actions = hanjuku_house.step(screen, mem, frame)
+    if actions is None and menu_open_grace_active(mem) and kind in {'text', 'unknown'}:
+        # The castle-menu open crosses unreadable/status-like transition frames.
+        # They belong to the sortie owner until the bounded grace expires; the
+        # generic text/unknown probes otherwise cancel the menu or move the
+        # cursor before it can finish drawing (g1635 ch12 08:35).
+        decision_log._record(mem, 'menu_open_wait', screen=kind, phase=phase,
+                observed_metric={'reads': int(mem.get('expect_menu_reads') or 0),
+                                 'limit': map_flow.MENU_OPEN_GRACE_READS},
+                reason='城メニューの表示遷移を上限つきで待つため、汎用の読めない画面入力を保留する')
+        actions = []
     if actions is not None:
         pass
     elif phase=='name' and kind!='name_entry':
@@ -2210,6 +2783,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         actions=battle_menus_flow.monster_menu_step(screen,mem)
     elif kind=='monster_menu_pending':
         actions=battle_menus_flow.monster_menu_pending_step(screen,mem)
+    elif kind=='egg_battle_menu_pending':
+        actions=battle_menus_flow.egg_battle_menu_pending_step(screen,mem)
     elif kind=='egg_battle_menu' or (mem.get('egg_battle') and kind=='text'):
         actions=battle_menus_flow.egg_battle_step(screen,mem)
     elif kind=='okunote_menu':
@@ -2257,8 +2832,6 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         actions=prompts_flow.summer_bonus_step(screen,mem)
     elif kind=='summer_bonus_message':
         actions=[pad('a')]
-    elif kind=='password_entry':
-        actions=prompts_flow.password_step(screen,mem)
     elif kind=='yes_no':
         actions=prompts_flow.yes_no_step(screen,mem)
     elif menu_owner_active:
@@ -2376,8 +2949,28 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     event_guarded = (trade_guard_hold or bijin_guard_hold
                      or mem.get('bijin_gift_hold') is True
                      or (mem.get('trade_guard') or {}).get('held') is True
-                     or bool(mem.get('battle')))
-    if event_text_advance(mem, phase, kind, concert_key, actions, event_guarded):
+                     or bool(mem.get('battle'))
+                     or menu_open_grace_active(mem))
+    # A stale battle record must not block a plain narration line: the
+    # reviewed battle menus are other kinds (yes_no/card/skill), while a
+    # dialogue/text screen can be advanced with A even just after a battle
+    # (ch2 3-x balloon-finch line held indefinitely).
+    named_hold = (trade_guard_hold or bijin_guard_hold
+                  or mem.get('bijin_gift_hold') is True
+                  or (mem.get('trade_guard') or {}).get('held') is True)
+    battle = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
+    # A live summon scene keeps its paced A: only a stale battle record is
+    # allowed to be ignored for a plain dialogue line.
+    summon_scene = bool(battle.get('summon_scene') or mem.get('summon_scene'))
+    from .state.regions import plan as _plan_here
+    plan_active = bool(_plan_here(mem).get('active'))
+    dome_recall = (recall if _dome_camp_menu_text_owned(recall, recall_dialog, kind)
+                    else None)
+    text_guarded = event_guarded and not (
+        kind == 'text' and phase == 'dialogue' and screen.text
+        and not named_hold and not summon_scene and not plan_active)
+    if event_text_advance_step(mem, phase, kind, concert_key, actions, text_guarded,
+                               dome_recall=dome_recall):
         decision_log._record(mem,'event_text_advance',screen=kind,phase=phase,
                        observed_metric={'unchanged_observations':EVENT_TEXT_ADVANCE_MAX,
                                         'frame_sha256':digest},
@@ -2400,13 +2993,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     # key (see MENU_HOLD_KINDS) so background animation cannot restart the
     # count. Cursor position and hand location are part of the key, so moving
     # the selection still counts as a real change and restarts the streak.
-    if kind=='text' and screen.text:
-        hold_key=f'text:{screen.text}'
-    elif kind in MENU_HOLD_KINDS and screen.text:
-        hold_key=(f'menu:{kind}:{screen.text}:{screen.menu_cursor}'
-                  f':{screen.selected}:{screen.hand}')
-    else:
-        hold_key=digest
+    hold_key = _no_input_hold_key(kind, screen, digest)
     frozen=[d for d in (updated.get('no_input_frames') or []) if isinstance(d,str)][:2]
     # A raw digest in the recent list is still evidence of the same screen:
     # it keeps a blinking menu counted and stays compatible with state written
@@ -2418,8 +3005,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     else:
         streak=1
     bounded_wait=(any(_flow(mem).get(k) for k in ('recall','sortie_attempt'))
-                  or any(mem.get(k) for k in ('house','month_sub','y_jump',
-                                           'resume_egg_ritual')))
+                  or any(owned_value(mem, k) for k in ('house','month_sub','y_jump',
+                                           'resume_egg_ritual'))
+                  or menu_open_grace_active(mem))
     # docich#4632: a scripted scene an owner holds with no input is nudged
     # after a few unchanged frames, and a hold that outlives the long bound
     # gets a forced answer. Guarded choices stay fail-closed: no blind key.
@@ -2430,8 +3018,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
     if advance is not None:
         actions = advance
     forced = scene_hold_forced_step(
-        screen, mem, phase, kind, actions, guarded=event_guarded,
-        blocked=scene_blocked)
+        screen, mem, phase, kind, actions, guarded=named_hold,
+        blocked=scene_forced_blocked(mem, kind))
     if forced is not None:
         actions = forced
     semantic_stall_observe(mem, phase, kind, screen, guarded=bounded_wait)
@@ -2440,6 +3028,10 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         nudge = map_unsteerable_nudge(screen, mem, kind, phase, streak, digest)
         if nudge is not None:
             actions = nudge
+        if not actions:
+            idle = field_idle_world_map_nudge(mem, phase, kind, streak)
+            if idle is not None:
+                actions = idle
     hold_max = _no_input_hold_max(kind, phase, screen, bounded_wait)
     army_owned = month_flow.army_count_owned(mem)
     recruit_guard = month_flow.recruit_input_guard(screen, mem)
@@ -2449,7 +3041,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # month menu forever. g1107 46-9 stalled 300 s with no input and the
         # run ended screen_stalled. Close the shop with B (never buy here),
         # release the check, and let the next observation re-read the menu.
-        mem.pop('army_count_check', None)
+        _flow(mem).pop('army_count_check', None)
         if isinstance(mem.get('shop'), dict) and not mem['shop'].get('soldier_receipt'):
             mem['shop']['soldiers_done'] = True
         decision_log._record(mem, 'month_menu_stall_release', screen=kind, phase=phase,
@@ -2458,6 +3050,114 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                 reason='月一メニューで兵数・募集の確認が進まず無入力のまま停滞したため、購入せずBで閉じて再観測する')
         army_owned = False
         recruit_guard = None
+    unowned_menu = (kind == 'month_menu' and not bounded_wait
+            and not army_owned and recruit_guard is None
+            and not trade_guard_hold and not bijin_guard_hold and not event_guarded
+            and not mem.get('_map_registration_hold')
+            and not isinstance(mem.get('orphan_battle_menu'), dict)
+            and not _post_month_menu_owns(mem)
+            and not (isinstance(mem.get('shop'), dict)
+                     and (mem['shop'].get('soldier_receipt') or {}).get('status') == 'pending'))
+    escape = mem.get('month_menu_unowned_escape')
+    if isinstance(escape, dict):
+        # docich#6163 (g1494): the episode used to require one exact digest,
+        # so a screen blinking between two frames (the g1494 menu flipped
+        # between two digests every observation) discarded the episode on
+        # every flip and presses never reached the B budget. Match the
+        # run-level stasis clock and the other unchanged-screen watches: the
+        # last two distinct digests of the episode are one screen. A digest
+        # outside that pair is admitted only provisionally - it joins the
+        # pair once a known member returns (the alternation that proves a
+        # blink); a foreign digest that keeps the frame without a return
+        # ends the episode as a real screen change.
+        recent = [d for d in (escape.get('recent') or [])
+                  if isinstance(d, str)][:2]
+        if not recent and isinstance(escape.get('digest'), str):
+            recent = [escape['digest']]
+        driving_exit = int(escape.get('presses') or 0) >= MONTH_MENU_UNOWNED_BUDGET
+        if digest in recent:
+            foreign = escape.get('foreign')
+            escape['recent'] = ([digest] + [d for d in recent if d != digest])[:2]
+            escape['digest'] = digest
+            if isinstance(foreign, str):
+                # A known member returned after the foreign sighting: the two
+                # digests alternate, so the foreign frame is the blink's other
+                # half and joins the ring.
+                escape['recent'] = ([digest, foreign]
+                                     + [d for d in escape['recent']
+                                        if d not in (digest, foreign)])[:2]
+                escape.pop('foreign', None)
+                escape.pop('foreign_n', None)
+        elif driving_exit and unowned_menu:
+            # docich#6126: once the B budget is spent the escape drives the
+            # measured exit, which moves the cursor and therefore changes the
+            # digest on purpose. Keep the episode while this is still an
+            # unowned month menu so the confirmation frame can accept the
+            # cursor position; only a different screen (or a real owner) ends
+            # it. A flickering screen is still bounded by the hard limit.
+            escape['digest'] = digest
+            escape['recent'] = [digest]
+            escape.pop('foreign', None)
+            escape.pop('foreign_n', None)
+        else:
+            foreign = escape.get('foreign')
+            foreign_n = int(escape.get('foreign_n') or 0)
+            if foreign == digest:
+                foreign_n += 1
+                if foreign_n >= MONTH_MENU_UNOWNED_BLINK_LIMIT:
+                    mem.pop('month_menu_unowned_escape', None)
+                    escape = None
+                else:
+                    escape['foreign_n'] = foreign_n
+                    escape['digest'] = digest
+            elif foreign is None and len(recent) < 2:
+                escape['foreign'] = digest
+                escape['foreign_n'] = 1
+                escape['digest'] = digest
+            else:
+                mem.pop('month_menu_unowned_escape', None)
+                escape = None
+    if (not actions and unowned_menu and isinstance(escape, dict)):
+        # docich#6100: the episode already fired once; while this exact
+        # screen persists, keep cancelling every observation instead of
+        # waiting another ~40-frame window, then drive the measured exit.
+        presses = int(escape.get('presses') or 0)
+        if presses < MONTH_MENU_UNOWNED_BUDGET:
+            escape['presses'] = presses + 1
+            actions = [pad('b')]
+            streak = 0
+        else:
+            exit_actions = month_flow.unowned_exit_step(screen, mem)
+            if exit_actions:
+                # docich#6126: the exit steps are bounded too. Without this the
+                # cursor move / A sequence could return actions forever and the
+                # hard limit would never be reached.
+                escape['presses'] = presses + 1
+                actions = exit_actions
+                streak = 0
+            elif presses < MONTH_MENU_UNOWNED_HARD_LIMIT:
+                escape['presses'] = presses + 1
+                actions = [pad('b')]
+                streak = 0
+            else:
+                mem.pop('month_menu_unowned_escape', None)
+    elif (not actions and kind == 'month_menu' and streak > MONTH_MENU_UNOWNED_STALL
+            and unowned_menu):
+        # docich#6053 (g1373): every month_menu owner returned [] while the
+        # launch latch deferred the house scan, and the 100-observation
+        # backstop's lone B never freed the frame before screen_stalled. An
+        # ownerless month menu gets its own exit key at the ~60 s bound,
+        # including while a launch latch is held: the latch only suppresses
+        # housekeeping, it is no reason to keep an unowned menu frozen.
+        mem.pop('month_nav', None)
+        mem.pop('house_nav', None)
+        mem['month_menu_unowned_escape'] = {'digest': digest, 'presses': 1,
+                                            'recent': [digest]}
+        decision_log._record(mem, 'month_menu_unowned_escape', screen=kind, phase=phase,
+                observed_metric={'streak': streak},
+                reason='所有者のいない月一メニューが無入力で停滞したため、購入せずBで閉じて再観測する')
+        actions = [pad('b')]
+        streak = 0
     if (army_owned and kind == 'discharge_menu'
             and (type((screen.header or {}).get('gold')) is int
                  or streak > hold_max)):
@@ -2469,9 +3169,9 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         # no-input bound release the check either way so the fallback's exit
         # can fire. The game itself refuses B while the balance is negative,
         # so a still-negative release only re-enables the last-resort exit.
-        check = mem.get('army_count_check')
+        check = _flow(mem).get('army_count_check')
         if isinstance(check, dict):
-            check.update(stage='unverified', result='unverified')
+            check.update(stage=ArmyCheckStage.UNVERIFIED, result='unverified')
         if isinstance(mem.get('shop'), dict) and not mem['shop'].get('soldier_receipt'):
             month_flow.refill_outcome(mem, mem['shop'], 'cancelled', screen=kind,
                     reason='強制解雇画面が兵数確認・補充の完了場所ではないため当月の補充を中止。購入はしていない')
@@ -2495,13 +3195,18 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                 reason='商店の退出確認を所有者なしで検出したため、既定のAで閉じて再観測する')
             actions = [pad(hint)]
     if not actions:
+        status_close = status_panel_close_step(screen, mem, phase, actions)
+        if status_close is not None:
+            actions = status_close
+    if not actions:
         hint = shop_list_unowned_input(
             kind, streak,
             guarded=(trade_guard_hold or bijin_guard_hold or bounded_wait
                      or event_guarded),
             army_owned=army_owned,
             map_registration_hold=bool(mem.get('_map_registration_hold')),
-            orphan_battle_menu=isinstance(mem.get('orphan_battle_menu'), dict))
+            orphan_battle_menu=isinstance(mem.get('orphan_battle_menu'), dict),
+            shop_plan_pending=_shop_list_plan_pending(mem))
         if hint:
             decision_log._record(mem, 'shop_list_unowned_exit', screen=kind,
                 phase=phase, observed_metric={'streak': streak},
@@ -2515,7 +3220,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             bijin_gift_hold=mem.get('bijin_gift_hold') is True,
             army_owned=army_owned,
             map_registration_hold=bool(mem.get('_map_registration_hold')),
-            orphan_battle_menu=isinstance(mem.get('orphan_battle_menu'), dict))
+            orphan_battle_menu=isinstance(mem.get('orphan_battle_menu'), dict),
+            gift_selection_pending=bool(mem.get('gift_selection_pending')))
         if hint:
             decision_log._record(mem, 'gift_request_unowned_accept', screen=kind,
                 phase=phase, observed_metric={'streak': streak},
@@ -2530,12 +3236,59 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             map_registration_hold=bool(mem.get('_map_registration_hold')),
             orphan_battle_menu=isinstance(mem.get('orphan_battle_menu'), dict))
         if hint:
+            _mark_unowned_map_recenter(mem)
             decision_log._record(mem, 'map_unowned_recenter', screen=kind,
                 phase=phase, observed_metric={'streak': streak},
                 reason='戦闘後の地図を所有者なしで検出したため、SELECTで再フォーカスして再観測する')
             actions = [pad(hint)]
+    # The whole map never accumulates the no-input streak: its flags blink and
+    # its units march, so the raw frame digest changes every observation even
+    # while no owner steers it. Count kind-level no-input episodes instead.
+    # Escape alternates B (cancels a left-open destination picker, the key a
+    # player uses to abort いどう) with Y (closes the owner survey view);
+    # neither key can confirm a destination or open a purchase.
+    if kind != 'world_map':
+        mem.pop('_world_map_no_input', None)
+    elif not actions:
+        episode = mem.get('_world_map_no_input')
+        episode = episode if isinstance(episode, dict) else {}
+        episode['count'] = int(episode.get('count') or 0) + 1
+        mem['_world_map_no_input'] = episode
+        threshold = (WORLD_MAP_NO_INPUT_RETRY if episode.get('escapes')
+                     else WORLD_MAP_NO_INPUT_CLOSE)
+        if episode['count'] >= threshold:
+            episode['count'] = 0
+            episode['escapes'] = int(episode.get('escapes') or 0) + 1
+            press = 'b' if episode['escapes'] % 2 == 1 else 'y'
+            decision_log._record(mem, 'world_map_no_input_escape', screen=kind,
+                phase=phase,
+                observed_metric={'escapes': episode['escapes'], 'key': press},
+                reason='全体マップが無入力のまま停滞したため、帰還先ピッカーならBで中止し観測ビューならYで閉じて再観測する')
+            actions = [pad(press)]
+    elif isinstance(mem.get('_world_map_no_input'), dict):
+        mem['_world_map_no_input']['count'] = 0
+    if not actions:
+        _victory = victory_menu_advance(screen, mem, kind, phase, actions)
+        if _victory is not None:
+            actions = _victory
+    if not actions:
+        _save = chapter_end_save_accept(screen, mem, kind, phase, actions)
+        if _save is not None:
+            actions = _save
+    if not actions and kind == 'egg_battle_menu':
+        escape = battle_menus_flow.egg_menu_escape(screen, mem)
+        if escape is not None:
+            actions = escape
     if (not actions and streak>hold_max and not trade_guard_hold and not bijin_guard_hold
+            # docich#6394: an uncalibrated card announce/list is already owned
+            # by card_list_step and has its own bounded exit. The generic text
+            # fallback fires much sooner and presses A through the evidence
+            # collection before that owner can finish.
+            and not card_list
+            and not battle_menus_flow.card_menu_open_transition_owned(screen, mem)
             and not (kind == 'gift_request' and mem.get('bijin_gift_hold') is True)
+            and not (kind == 'gift_request' and bool(mem.get('gift_selection_pending')))
+            and not (kind == 'shop_list' and _shop_list_plan_pending(mem))
             and not (sortie_cancel_hold or (kind == 'sortie_confirm'
                      and isinstance(mem.get('boss_stock_cancelled'), dict)))
             and not mem.get('_map_registration_hold')
@@ -2543,9 +3296,13 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                      and mem['boss_card_hold'].get(_plan_region(mem).get('active')))
             and not isinstance(mem.get('resume_egg_ritual'), dict)
             and not isinstance(mem.get('orphan_battle_menu'), dict)
-            and not (kind == 'egg_battle_menu'
-                     and (battle_menus_flow._enemy_general_command(screen) is not None
-                          or battle_menus_flow._partial_enemy_general_command(screen) is not None))
+            and not (kind in ('egg_battle_menu', 'egg_battle_menu_pending')
+                     and (battle_menus_flow._confused_enemy_left_command(screen)
+                          or battle_menus_flow._enemy_general_command(screen) is not None
+                          or battle_menus_flow._partial_enemy_general_command(screen) is not None
+                          or isinstance(mem.get('enemy_general_menu'), dict)
+                          or isinstance(mem.get('enemy_general_menu_pending'), dict)
+                          or isinstance(mem.get('enemy_status_menu'), dict)))
             and not army_owned
             and recruit_guard is None):
         # Even this last-resort path must not confirm an unread summer option:

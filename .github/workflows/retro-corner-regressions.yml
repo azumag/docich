@@ -21,8 +21,43 @@ on:
       - 'src/docich/config.py'
       - 'src/docich/corner*.py'
       - 'src/docich/game_switch.py'
-      - 'src/docich/hanjuku*.py'
-      - 'src/docich/hanjuku/**'
+      - 'src/docich/hanjuku/__init__.py'
+      - 'src/docich/hanjuku/month_audit.py'
+      - 'src/docich/hanjuku/os_layer/__init__.py'
+      - 'src/docich/hanjuku/os_layer/pixels.py'
+      - 'src/docich/hanjuku/state/regions.py'
+      - 'src/docich/hanjuku/state_budget.py'
+      - 'src/docich/hanjuku_admin_result.py'
+      - 'src/docich/hanjuku_bot.py'
+      - 'src/docich/hanjuku_chart_review.py'
+      - 'src/docich/hanjuku_chart_worker.py'
+      - 'src/docich/hanjuku_commentary.py'
+      - 'src/docich/hanjuku_corner.py'
+      - 'src/docich/hanjuku_entry*.py'
+      - 'src/docich/hanjuku_family.py'
+      - 'src/docich/hanjuku_history.py'
+      - 'src/docich/hanjuku_hotload.py'
+      - 'src/docich/hanjuku_log_retention.py'
+      - 'src/docich/hanjuku_manual_admin_release.py'
+      - 'src/docich/hanjuku_manual_cancel.py'
+      - 'src/docich/hanjuku_manual_evidence.py'
+      - 'src/docich/hanjuku_narration.py'
+      - 'src/docich/hanjuku_periodic.py'
+      - 'src/docich/hanjuku_periodic_worker.py'
+      - 'src/docich/hanjuku_pixels.py'
+      - 'src/docich/hanjuku_policy.py'
+      - 'src/docich/hanjuku_prediction_api.py'
+      - 'src/docich/hanjuku_predictions.py'
+      - 'src/docich/hanjuku_progress.py'
+      - 'src/docich/hanjuku_reference.py'
+      - 'src/docich/hanjuku_resume.py'
+      - 'src/docich/hanjuku_resume_recovery.py'
+      - 'src/docich/hanjuku_run.py'
+      - 'src/docich/hanjuku_saved*.py'
+      - 'src/docich/hanjuku_scene.py'
+      - 'src/docich/hanjuku_scene_grounding.py'
+      - 'src/docich/hanjuku_scene_process.py'
+      - 'src/docich/hanjuku_scene_worker.py'
       - 'src/docich/meriken_voice.py'
       - 'src/docich/naming.py'
       - 'src/docich/nethack*.py'
@@ -36,9 +71,6 @@ on:
       - 'src/docich/retro_corner.py'
       - 'src/docich/retro_corner_manual.py'
       - 'src/docich/retroarch_boundary.py'
-      - 'ops/vm_actions/collect_diagnostics.py'
-      - 'ops/vm_actions/tests/test_hanjuku_checkpoint_diagnostics.py'
-      - 'ops/vm_actions/tests/test_hanjuku_resume_diagnostics.py'
       - 'src/docich/soren_recovery_process.py'
       - 'src/docich/soren_round_recovery.py'
       - 'src/docich/soren91*.py'
@@ -54,7 +86,17 @@ on:
       - 'games/soviet_now'
       - '.github/scripts/soren_gitlink_gate.py'
       - 'tests/test_retro*.py'
-      - 'tests/test_hanjuku*.py'
+      - 'tests/test_hanjuku_brain.py'
+      - 'tests/test_hanjuku_corner*.py'
+      - 'tests/test_hanjuku_entry*.py'
+      - 'tests/test_hanjuku_manual_admin_release.py'
+      - 'tests/test_hanjuku_manual_cancel.py'
+      - 'tests/test_hanjuku_retro_registration.py'
+      - 'tests/test_hanjuku_saved*.py'
+      - 'tests/test_hanjuku_scene*.py'
+      - 'tests/test_hanjuku_seal_dead_save.py'
+      - 'tests/test_hanjuku_stall_checkpoint.py'
+      - 'tests/test_hanjuku_start_policy.py'
       - 'tests/test_nethack*.py'
       - 'tests/test_ninvaders*.py'
       - 'tests/test_corner*.py'
@@ -114,8 +156,43 @@ on:
       - 'src/docich/config.py'
       - 'src/docich/corner*.py'
       - 'src/docich/game_switch.py'
-      - 'src/docich/hanjuku*.py'
-      - 'src/docich/hanjuku/**'
+      - 'src/docich/hanjuku/__init__.py'
+      - 'src/docich/hanjuku/month_audit.py'
+      - 'src/docich/hanjuku/os_layer/__init__.py'
+      - 'src/docich/hanjuku/os_layer/pixels.py'
+      - 'src/docich/hanjuku/state/regions.py'
+      - 'src/docich/hanjuku/state_budget.py'
+      - 'src/docich/hanjuku_admin_result.py'
+      - 'src/docich/hanjuku_bot.py'
+      - 'src/docich/hanjuku_chart_review.py'
+      - 'src/docich/hanjuku_chart_worker.py'
+      - 'src/docich/hanjuku_commentary.py'
+      - 'src/docich/hanjuku_corner.py'
+      - 'src/docich/hanjuku_entry*.py'
+      - 'src/docich/hanjuku_family.py'
+      - 'src/docich/hanjuku_history.py'
+      - 'src/docich/hanjuku_hotload.py'
+      - 'src/docich/hanjuku_log_retention.py'
+      - 'src/docich/hanjuku_manual_admin_release.py'
+      - 'src/docich/hanjuku_manual_cancel.py'
+      - 'src/docich/hanjuku_manual_evidence.py'
+      - 'src/docich/hanjuku_narration.py'
+      - 'src/docich/hanjuku_periodic.py'
+      - 'src/docich/hanjuku_periodic_worker.py'
+      - 'src/docich/hanjuku_pixels.py'
+      - 'src/docich/hanjuku_policy.py'
+      - 'src/docich/hanjuku_prediction_api.py'
+      - 'src/docich/hanjuku_predictions.py'
+      - 'src/docich/hanjuku_progress.py'
+      - 'src/docich/hanjuku_reference.py'
+      - 'src/docich/hanjuku_resume.py'
+      - 'src/docich/hanjuku_resume_recovery.py'
+      - 'src/docich/hanjuku_run.py'
+      - 'src/docich/hanjuku_saved*.py'
+      - 'src/docich/hanjuku_scene.py'
+      - 'src/docich/hanjuku_scene_grounding.py'
+      - 'src/docich/hanjuku_scene_process.py'
+      - 'src/docich/hanjuku_scene_worker.py'
       - 'src/docich/meriken_voice.py'
       - 'src/docich/naming.py'
       - 'src/docich/nethack*.py'
@@ -129,9 +206,6 @@ on:
       - 'src/docich/retro_corner.py'
       - 'src/docich/retro_corner_manual.py'
       - 'src/docich/retroarch_boundary.py'
-      - 'ops/vm_actions/collect_diagnostics.py'
-      - 'ops/vm_actions/tests/test_hanjuku_checkpoint_diagnostics.py'
-      - 'ops/vm_actions/tests/test_hanjuku_resume_diagnostics.py'
       - 'src/docich/soren_recovery_process.py'
       - 'src/docich/soren_round_recovery.py'
       - 'src/docich/soren91*.py'
@@ -147,7 +221,17 @@ on:
       - 'games/soviet_now'
       - '.github/scripts/soren_gitlink_gate.py'
       - 'tests/test_retro*.py'
-      - 'tests/test_hanjuku*.py'
+      - 'tests/test_hanjuku_brain.py'
+      - 'tests/test_hanjuku_corner*.py'
+      - 'tests/test_hanjuku_entry*.py'
+      - 'tests/test_hanjuku_manual_admin_release.py'
+      - 'tests/test_hanjuku_manual_cancel.py'
+      - 'tests/test_hanjuku_retro_registration.py'
+      - 'tests/test_hanjuku_saved*.py'
+      - 'tests/test_hanjuku_scene*.py'
+      - 'tests/test_hanjuku_seal_dead_save.py'
+      - 'tests/test_hanjuku_stall_checkpoint.py'
+      - 'tests/test_hanjuku_start_policy.py'
       - 'tests/test_nethack*.py'
       - 'tests/test_ninvaders*.py'
       - 'tests/test_corner*.py'
@@ -234,8 +318,43 @@ jobs:
             --root-path 'src/docich/config.py' \
             --root-path 'src/docich/corner*.py' \
             --root-path 'src/docich/game_switch.py' \
-            --root-path 'src/docich/hanjuku*.py' \
-            --root-path 'src/docich/hanjuku/**' \
+            --root-path 'src/docich/hanjuku/__init__.py' \
+            --root-path 'src/docich/hanjuku/month_audit.py' \
+            --root-path 'src/docich/hanjuku/os_layer/__init__.py' \
+            --root-path 'src/docich/hanjuku/os_layer/pixels.py' \
+            --root-path 'src/docich/hanjuku/state/regions.py' \
+            --root-path 'src/docich/hanjuku/state_budget.py' \
+            --root-path 'src/docich/hanjuku_admin_result.py' \
+            --root-path 'src/docich/hanjuku_bot.py' \
+            --root-path 'src/docich/hanjuku_chart_review.py' \
+            --root-path 'src/docich/hanjuku_chart_worker.py' \
+            --root-path 'src/docich/hanjuku_commentary.py' \
+            --root-path 'src/docich/hanjuku_corner.py' \
+            --root-path 'src/docich/hanjuku_entry*.py' \
+            --root-path 'src/docich/hanjuku_family.py' \
+            --root-path 'src/docich/hanjuku_history.py' \
+            --root-path 'src/docich/hanjuku_hotload.py' \
+            --root-path 'src/docich/hanjuku_log_retention.py' \
+            --root-path 'src/docich/hanjuku_manual_admin_release.py' \
+            --root-path 'src/docich/hanjuku_manual_cancel.py' \
+            --root-path 'src/docich/hanjuku_manual_evidence.py' \
+            --root-path 'src/docich/hanjuku_narration.py' \
+            --root-path 'src/docich/hanjuku_periodic.py' \
+            --root-path 'src/docich/hanjuku_periodic_worker.py' \
+            --root-path 'src/docich/hanjuku_pixels.py' \
+            --root-path 'src/docich/hanjuku_policy.py' \
+            --root-path 'src/docich/hanjuku_prediction_api.py' \
+            --root-path 'src/docich/hanjuku_predictions.py' \
+            --root-path 'src/docich/hanjuku_progress.py' \
+            --root-path 'src/docich/hanjuku_reference.py' \
+            --root-path 'src/docich/hanjuku_resume.py' \
+            --root-path 'src/docich/hanjuku_resume_recovery.py' \
+            --root-path 'src/docich/hanjuku_run.py' \
+            --root-path 'src/docich/hanjuku_saved*.py' \
+            --root-path 'src/docich/hanjuku_scene.py' \
+            --root-path 'src/docich/hanjuku_scene_grounding.py' \
+            --root-path 'src/docich/hanjuku_scene_process.py' \
+            --root-path 'src/docich/hanjuku_scene_worker.py' \
             --root-path 'src/docich/meriken_voice.py' \
             --root-path 'src/docich/naming.py' \
             --root-path 'src/docich/nethack*.py' \
@@ -249,9 +368,6 @@ jobs:
             --root-path 'src/docich/retro_corner.py' \
             --root-path 'src/docich/retro_corner_manual.py' \
             --root-path 'src/docich/retroarch_boundary.py' \
-            --root-path 'ops/vm_actions/collect_diagnostics.py' \
-            --root-path 'ops/vm_actions/tests/test_hanjuku_checkpoint_diagnostics.py' \
-            --root-path 'ops/vm_actions/tests/test_hanjuku_resume_diagnostics.py' \
             --root-path 'src/docich/soren_recovery_process.py' \
             --root-path 'src/docich/soren_round_recovery.py' \
             --root-path 'src/docich/soren91*.py' \
@@ -266,7 +382,17 @@ jobs:
             --root-path 'config/games/**' \
             --root-path '.github/scripts/soren_gitlink_gate.py' \
             --root-path 'tests/test_retro*.py' \
-            --root-path 'tests/test_hanjuku*.py' \
+            --root-path 'tests/test_hanjuku_brain.py' \
+            --root-path 'tests/test_hanjuku_corner*.py' \
+            --root-path 'tests/test_hanjuku_entry*.py' \
+            --root-path 'tests/test_hanjuku_manual_admin_release.py' \
+            --root-path 'tests/test_hanjuku_manual_cancel.py' \
+            --root-path 'tests/test_hanjuku_retro_registration.py' \
+            --root-path 'tests/test_hanjuku_saved*.py' \
+            --root-path 'tests/test_hanjuku_scene*.py' \
+            --root-path 'tests/test_hanjuku_seal_dead_save.py' \
+            --root-path 'tests/test_hanjuku_stall_checkpoint.py' \
+            --root-path 'tests/test_hanjuku_start_policy.py' \
             --root-path 'tests/test_nethack*.py' \
             --root-path 'tests/test_ninvaders*.py' \
             --root-path 'tests/test_corner*.py' \
@@ -386,8 +512,6 @@ jobs:
           tests/test_coordinator_adapter_retroarch.py tests/test_retroarch_readiness_contract.py
           tests/test_presentation.py tests/test_presentation_viewer_wait.py tests/test_presentation_script_volume.py
           tests/test_presentation_projection_latency.py
-      - name: Hanjuku checkpoint diagnostics and redaction
-        run: python3 -m pytest -q ops/vm_actions/tests/test_hanjuku_checkpoint_diagnostics.py
       - name: Transactional switch contract
         run: >-
           python3 -m pytest -q
@@ -401,6 +525,3 @@ jobs:
           tests/test_soren_round_recovery.py
       - name: Round-boundary contract
         run: python3 -m pytest -q tests/test_round_boundary.py
-
-      - name: Hanjuku checkpoint resume metadata diagnostics
-        run: python3 -m pytest -q ops/vm_actions/tests/test_hanjuku_resume_diagnostics.py

@@ -31,7 +31,7 @@ CARDS: dict[str, dict] = {
     'イッテツーン': {'id': 0, 'general_damage': 10, 'monster_damage': 32, 'boss_damage': 16,
                      'soldier_damage': 0, 'egg_drop': 8, 'price': 1, 'effect': ''},
     'ダイチスイム': {'id': 1, 'general_damage': 6, 'monster_damage': 22, 'boss_damage': 8,
-                     'soldier_damage': 3, 'egg_drop': 1, 'price': None, 'effect': ''},
+                     'soldier_damage': 3, 'egg_drop': 1, 'price': 2, 'effect': ''},
     'ブラッキー': {'id': 2, 'general_damage': 22, 'monster_damage': 50, 'boss_damage': 20,
                    'soldier_damage': 0, 'egg_drop': 3, 'price': None, 'effect': ''},
     'フットバース': {'id': 3, 'general_damage': 6, 'monster_damage': 48, 'boss_damage': 2,
@@ -52,7 +52,7 @@ CARDS: dict[str, dict] = {
     'カンケリン': {'id': 9, 'general_damage': 10, 'monster_damage': 50, 'boss_damage': 24,
                    'soldier_damage': 1, 'egg_drop': 1, 'price': None, 'effect': ''},
     'デッドガン': {'id': 10, 'general_damage': 0, 'monster_damage': 0, 'boss_damage': 0,
-                   'soldier_damage': 0, 'egg_drop': 0, 'price': None,
+                   'soldier_damage': 0, 'egg_drop': 0, 'price': 16,
                    'effect': '両軍全滅。城内戦で使用すると城Lvが1になる'},
     'ノリウツール': {'id': 11, 'general_damage': 0, 'monster_damage': 8, 'boss_damage': 8,
                      'soldier_damage': 0, 'egg_drop': 0, 'price': 18,
@@ -73,7 +73,7 @@ CARDS: dict[str, dict] = {
     'ミックミー': {'id': 17, 'general_damage': 64, 'monster_damage': 7, 'boss_damage': 32,
                    'soldier_damage': 0, 'egg_drop': 2, 'price': 40, 'effect': ''},
     'ファイアーボイス': {'id': 18, 'general_damage': 16, 'monster_damage': 16, 'boss_damage': 7,
-                         'soldier_damage': 0, 'egg_drop': 4, 'price': None,
+                         'soldier_damage': 0, 'egg_drop': 4, 'price': 44,
                          'effect': '敵兵士全滅'},
     'グルミー': {'id': 19, 'general_damage': 68, 'monster_damage': 96, 'boss_damage': 100,
                  'soldier_damage': 4, 'egg_drop': 15, 'price': None,
@@ -113,6 +113,272 @@ CARDS: dict[str, dict] = {
                    'effect': 'もえている！！の追加効果。自軍の将軍、兵士のHP半減'},
 }
 
+# 召喚獣（エッグモンスター）の素の5能力。owner 2026-11-26: 選べるエッグの三択は
+# 「強いモンスター」を選ぶ。出典: https://gcgx.games/hanjuku/egg_all.html
+# (2026-11-26 取得, HP / 攻撃 / 防御 / 命中 / 速さ)。既知でない名前は順位付けしない
+# （先頭候補）。owner 2026-12-11: 合計（ほぼHP）だけでは しろまどうし などの無力な
+# 召喚獣を選ぶため、強さは egg_monster_strength (無力でない方が先、その中は
+# HP × 攻撃 × 技威力) で決める。同点は先頭の候補を残す。
+EGG_MONSTER_STATS: dict[str, tuple[int, int, int, int, int]] = {
+    'エッグマン': (1, 1, 1, 1, 4),
+    'エッグスライム': (15, 7, 3, 14, 2),
+    'コロボックル': (29, 2, 1, 1, 15),
+    'バリゾーゴン': (40, 6, 4, 12, 1),
+    'ライトきょうだい': (129, 8, 3, 13, 2),
+    'モザイクマン': (114, 7, 3, 15, 1),
+    'ケロベロス': (119, 9, 4, 13, 2),
+    'ランプキン': (100, 8, 7, 13, 6),
+    'ウッドボール': (233, 9, 4, 13, 4),
+    'セクシーボンバー': (190, 10, 3, 11, 2),
+    'おーでーん': (233, 11, 3, 12, 1),
+    'バルーンフィンチ': (192, 10, 1, 15, 3),
+    'ボルシチ': (270, 11, 5, 10, 0),
+    'くちびるナイト': (340, 12, 4, 12, 2),
+    'てつじん８ごう': (481, 12, 6, 12, 1),
+    'はんぎょじん': (300, 13, 3, 15, 3),
+    'グランドパパ': (541, 10, 4, 15, 0),
+    'ガートルード': (479, 14, 2, 14, 4),
+    'デス': (502, 14, 4, 15, 3),
+    'さすらいマンボー': (555, 13, 4, 15, 3),
+    'しろまどうし': (786, 8, 6, 10, 1),
+    'ワラワラ': (689, 15, 1, 15, 1),
+    'ピスクピグプレム': (892, 13, 3, 10, 2),
+    'ムーンマッスル': (908, 14, 5, 15, 0),
+    'スカイプリンセス': (922, 13, 4, 11, 2),
+    'ハデデス': (666, 15, 3, 15, 0),
+    'おやすみメリー': (45, 8, 4, 14, 3),
+    'さんようちゅう': (34, 6, 1, 15, 8),
+    'ムンクゴースト': (60, 6, 1, 15, 4),
+    'メイジュース': (129, 9, 3, 12, 3),
+    'ファイナルゼリー': (151, 10, 2, 15, 1),
+    'やよい': (141, 10, 4, 14, 2),
+    'オイジュース': (234, 11, 4, 13, 1),
+    'カメレオンマン': (213, 11, 3, 15, 1),
+    'ダークエルフ': (240, 10, 3, 13, 2),
+    'ウゴカザル': (120, 8, 0, 12, 0),
+    'プチデビル': (267, 10, 3, 13, 3),
+    'キャンドロー': (289, 12, 2, 15, 2),
+    'なめくじおとこ': (373, 14, 2, 15, 1),
+    'キノコやろう': (409, 15, 1, 12, 2),
+    'ゲーラス': (375, 11, 3, 10, 2),
+    'クレクレ': (521, 11, 4, 14, 1),
+    'とうめいにんげん': (44, 12, 15, 13, 15),
+    'ラビットサタン': (513, 12, 4, 12, 3),
+    'スモーキーガスト': (602, 12, 2, 14, 1),
+    'フランソワーズ': (929, 13, 2, 13, 2),
+    'アモン': (699, 14, 4, 13, 2),
+    'デビルウーマン': (889, 13, 2, 14, 6),
+    'ルキュフェル': (899, 15, 1, 13, 4),
+    'バブリー': (999, 14, 1, 11, 1),
+    'バール': (1207, 13, 4, 13, 1),
+    'フラフラ': (40, 7, 3, 14, 1),
+    'ゾンビ': (177, 15, 3, 15, 0),
+    'ニンフ': (100, 11, 4, 14, 1),
+    'エルフドラゴン': (147, 9, 2, 15, 7),
+    'ドラゴンたろう': (116, 10, 3, 14, 3),
+    'ベビーモス': (136, 10, 5, 15, 2),
+    'モーグリ': (215, 10, 2, 10, 5),
+    'ハーフドラゴン': (270, 11, 1, 13, 0),
+    'コマイヌ': (246, 12, 5, 12, 1),
+    'ドラゴンフライ': (263, 12, 2, 15, 3),
+    'ローラーキラー': (348, 11, 2, 14, 1),
+    'タマゴキャリー': (323, 12, 4, 13, 1),
+    'ぼーぼーどり': (371, 12, 1, 13, 5),
+    'マシンナイト': (496, 12, 6, 13, 1),
+    'ダディ': (577, 13, 1, 14, 3),
+    'ドラゴンパピー': (322, 11, 6, 14, 2),
+    'ヘビーモス': (557, 13, 4, 13, 1),
+    'テュポーン': (564, 12, 3, 15, 2),
+    'ハニワゴーレム': (648, 14, 8, 10, 1),
+    'あ　た　し　☆': (770, 15, 2, 10, 2),
+    'ぞうさんだいおう': (835, 15, 2, 11, 3),
+    'サイクロプス': (1034, 13, 3, 12, 2),
+    'にんげんライダー': (889, 13, 4, 11, 2),
+    'てんりゅう': (1216, 15, 1, 12, 6),
+    'ちきゅうちゃん': (9999, 15, 1, 12, 1),
+    'コロコロムシ': (18, 7, 13, 15, 5),
+    'あいのししゃ': (40, 9, 1, 15, 1),
+    'マミー': (71, 7, 2, 14, 4),
+    'メトロノーム': (115, 8, 4, 14, 2),
+    'フリージボーイ': (144, 10, 1, 14, 3),
+    'ニンニクマン': (140, 10, 3, 13, 2),
+    'バッティングマン': (165, 11, 3, 14, 2),
+    'エルフ': (175, 10, 3, 15, 9),
+    'サンドワーム': (202, 11, 5, 11, 1),
+    'コーヒービート': (261, 13, 3, 12, 3),
+    'なると': (330, 8, 0, 15, 0),
+    'エクスカリバー': (299, 15, 4, 14, 1),
+    'ヒュドラ': (396, 12, 3, 13, 4),
+    'ユニコーン': (429, 12, 4, 15, 5),
+    'ガーコイル': (217, 13, 9, 15, 6),
+    'スロウケンタ': (495, 13, 4, 14, 1),
+    'メデューサ': (497, 14, 4, 14, 2),
+    'たまごまじん': (561, 12, 3, 14, 3),
+    'アマゾン': (647, 10, 2, 14, 5),
+    'シカルドラゴン': (707, 14, 2, 15, 4),
+    'フロストベビー': (682, 13, 5, 11, 1),
+    'アレス': (677, 14, 5, 13, 1),
+    'レッドドラゴン': (912, 15, 3, 12, 3),
+    'カバドラゴン': (1255, 15, 7, 13, 1),
+    'ハデス': (6666, 15, 3, 15, 1),
+    'スプリミリョーネ': (544, 13, 6, 12, 1),
+    'フォーリシア': (483, 12, 5, 12, 6),
+    'ウイナッツォ': (537, 13, 8, 13, 1),
+    'サマカンテ': (614, 14, 3, 13, 5),
+    'エッグママ': (2345, 12, 7, 14, 1),
+    'ノブナーガ': (1582, 11, 7, 9, 1),
+    'ランパイア': (426, 12, 8, 12, 1),
+    'だいとうりょう': (2301, 15, 9, 14, 1),
+    'だいまおう': (1218, 13, 6, 13, 1),
+    'ハードマン': (500, 1, 1, 13, 1),
+    'ハードロボ': (1688, 13, 6, 11, 1),
+    'グランドパパ(怒)': (501, 15, 2, 12, 3),
+    'サナギボイルド': (250, 15, 1, 13, 1),
+    'クーモン': (1600, 15, 7, 15, 2),
+    'スーモン': (1620, 12, 7, 15, 7),
+    'シリアスボイルド': (1999, 15, 9, 13, 0),
+    'ハイパーボイルド': (1999, 15, 11, 14, 0),
+    'エッグマンナイト': (2, 10, 4, 2, 4),
+    'キングエッグマン': (999, 15, 4, 4, 2),
+    'あけまつ': (256, 1, 1, 1, 15),
+    'しんエッグマン': (3, 4, 15, 4, 2),
+    'おめでとり': (1000, 1, 1, 1, 1),
+    'エッグベビー': (1, 5, 15, 15, 15),
+}
+
+
+def egg_monster_total(name):
+    """Return the summed five stats for a known monster, else None."""
+    stats = EGG_MONSTER_STATS.get(name) if isinstance(name, str) else None
+    return sum(stats) if stats else None
+
+
+# Picker labels that differ from the MONSTER_SKILLS spelling. Only spellings
+# actually read on screen belong here: the battle panel's フリージボーイ and
+# タマゴキャリー (judgment/events.py _MONSTER_DISPLAY_ALIASES). The g502
+# picker's ASCII 8 in てつじん8ごう (v99) is handled by the digit fold below.
+EGG_MONSTER_SCREEN_ALIASES: dict[str, str] = {
+    'フリージボーイ': 'フリージーボーイ',
+    'タマゴキャリー': 'たまごキャリー',
+}
+# The four monsters whose EGG_MONSTER_STATS (gcgx) key is spelled differently
+# from MONSTER_SKILLS / MONSTER_ATTACK_DATA (wikiwiki). Used only to look up
+# the stats, never accepted as an on-screen label.
+_EGG_STATS_SPELLING: dict[str, str] = {
+    'あ た し ♥': 'あ　た　し　☆',
+    'たまごキャリー': 'タマゴキャリー',
+    'スプリミョーネ': 'スプリミリョーネ',
+    'フリージーボーイ': 'フリージボーイ',
+}
+_EGG_DIGIT_FOLD = str.maketrans('０１２３４５６７８９', '0123456789')
+
+# Summons with no way to fight (wikiwiki hjksfc エッグモンスター/攻撃データ,
+# fetched 2026-12-11). Both skills have 威力 0 and neither is 即死, 自爆 or
+# HP半減:
+#   しろまどうし  ケアル (HP回復) / ソーリー (両軍エグモンを卵に戻す).
+#                 Owner 2026-12-11 called it 無力.
+#   ゾンビ        ゾンビパンチ (自分に100ダメージ) / ケアル (自滅).
+#   ウゴカザル    なぐれっ！ / かきむしれ！ (効果なし).
+#                 ゾンビ and ウゴカザル are the owner's MELEE_ONLY_SUMMONS
+#                 (2026-11-24).
+#   あけまつ      ごあいさつ (敵味方ステータス交換) / おもてなし (エグモン召喚).
+#   エッグマン    エッグチョップ / エッグキック (効果なし).
+#   しんエッグマン メガチョップ / メガキック (効果なし).
+# A 威力 0 table row is not proof of powerlessness. These still fight:
+# ちきゅうちゃん (自爆, 全員HP半減), ダークエルフ / マミー / とうめいにんげん /
+# クーモン (即死), ランプキン / くちびるナイト / バリゾーゴン / フリージーボーイ /
+# バルーンフィンチ (HP半減).
+EGG_POWERLESS_MONSTERS: frozenset[str] = frozenset({
+    'しろまどうし', 'ゾンビ', 'ウゴカザル', 'あけまつ', 'エッグマン', 'しんエッグマン',
+})
+
+
+def egg_monster_key(name):
+    """The MONSTER_SKILLS name for an on-screen picker label, else None.
+
+    Digits compare folded (v99: the picker drew ASCII 8 in てつじん8ごう while
+    the table has a full-width ８), so a different number (てつじん9ごう)
+    stays unknown.
+    """
+    if not isinstance(name, str):
+        return None
+    folded = EGG_MONSTER_SCREEN_ALIASES.get(name, name).translate(_EGG_DIGIT_FOLD)
+    for key in MONSTER_SKILLS:
+        if key.translate(_EGG_DIGIT_FOLD) == folded:
+            return key
+    return None
+
+
+def egg_monster_stats(name):
+    """The five gcgx stats (HP, 攻撃, 防御, 命中, 速さ) for a picker label, else None."""
+    key = egg_monster_key(name)
+    return EGG_MONSTER_STATS.get(_EGG_STATS_SPELLING.get(key, key)) if key else None
+
+
+def egg_monster_power(name):
+    """攻撃力 x the best usable skill's 威力 x 回数, else None.
+
+    wikiwiki 攻撃データ: damage is basically エグモンの攻撃力 x 技威力. An ALL
+    row deals only the 攻撃力 to a general, so ALL rows count their 対モ
+    column only. 自爆 rows are left out because the normal skill choice never
+    fires them. A monster whose skills are effects only (即死, HP半減) keeps
+    威力 1, so it ranks by HP x 攻撃力 instead of scoring zero.
+    """
+    key = egg_monster_key(name)
+    stats = egg_monster_stats(key)
+    data = MONSTER_ATTACK_DATA.get(key) if key else None
+    if stats is None or not isinstance(data, dict):
+        return None
+    best = 0
+    for _skill, vs_monster, vs_general, hits, is_all, self_damage in data.values():
+        if self_damage:
+            continue
+        per_hit = vs_monster if is_all else max(vs_monster, vs_general)
+        best = max(best, per_hit * max(1, hits))
+    return stats[1] * max(1, best)
+
+
+def egg_monster_strength(name):
+    """(tier, HP x power) for a picker label, else None.
+
+    tier 1 = can fight, 0 = EGG_POWERLESS_MONSTERS. Comparing the tuples puts
+    every fighter above every powerless monster.
+    """
+    key = egg_monster_key(name)
+    stats, power = egg_monster_stats(key), egg_monster_power(key)
+    if stats is None or power is None:
+        return None
+    return (0 if key in EGG_POWERLESS_MONSTERS else 1, stats[0] * power)
+
+
+def egg_choice_scores(names):
+    """Evidence rows [label, tier, score] for the decision log (None if unknown)."""
+    rows = []
+    for name in names or ():
+        strength = egg_monster_strength(name)
+        rows.append([name, *strength] if strength else [name, None, None])
+    return rows
+
+
+def strongest_egg_candidate(names):
+    """Pick the strongest selectable monster; unknown names keep the old order.
+
+    Owner 2026-12-11: ranking by HP alone picked powerless summons such as
+    しろまどうし. Rank by egg_monster_strength instead: any fighter beats any
+    powerless monster, then HP x 攻撃力 x best 威力 decides. Ties keep the
+    first row. A single unreadable name must not reorder the picker (the three
+    rows are OCR'd independently), so a candidate with no known stats only
+    wins when every candidate is unknown. Returns the visible label.
+    """
+    best, best_strength = None, None
+    for name in names or ():
+        strength = egg_monster_strength(name)
+        if strength is None:
+            continue
+        if best_strength is None or strength > best_strength:
+            best, best_strength = name, strength
+    return best
+
 # 卵落 values: CARDS が唯一の出典 (owner 2026-10-03: 全32札を保持)。既存19件の値は
 # gcgx card table (fetched 2026-09-29) と同一のまま。A card drops the enemy egg
 # when its 卵落 is strictly greater than the two generals' max-HP sum mod 16
@@ -148,39 +414,87 @@ RECOMMENDED_CARD_SETS = (
     ('エンジェリン', 'エンジェリン', 'イッテツーン'),
 )
 
-# 強い切り札 (owner 2026-10-03: 「強い切り札を偶然手に入れている時などは、
-# 強い将軍とたたかうときに積極的に利用するようにして下さい」)。
-# gcgx kirihuda.html (fetched 2026-10-03) の将軍戦ダメージと効果から、強い将軍
-# を倒せる札だけを携行・開幕使用の対象にする。将軍戦48以上、または将軍のHPを
-# 半減させる効果を持つ札のみ: ミックミー64 / マグネガキン48 / クースカン(敵将軍・
-# 兵士のHP半減) / ノリウツール(使用者の現在HP半分をダメージ)。
-# 並びは使用優先順。ファバードは自軍も半減させる犠牲札のため対象外(救済の
-# SURVIVAL_CARDS も含まない)、キャトルミューはレアイベント札の専用経路、
-# エンジェリンは救済優先、デッドガン等の全滅/退却札は対象外。
-STRONG_CARDS = ('クースカン', 'ミックミー', 'マグネガキン', 'ノリウツール')
-
-# ボス戦の切り札 (owner 2026-11-04: 「ボスモンスターにも切り札は効くものがあるので、
-# 積極利用すること。クースカンなどは効かないが、バルムンクなどは有効。弱い将軍なら
-# バグストーム自爆でもいいかも」)。gcgx kirihuda.html (fetched 2026-11-04) の
-# ボスダメージ列と効果から、ボスへ実ダメージが入る札を並べる。クースカン(ボス20・
-# HP半減はボス/エグモンに効かない)・ノリウツール(ボス8)・ミックミー(32)は第5話以降の
-# モンスター型ボスには使わない。並びは使用優先順 (ボスダメージの大きい順)。
-#   バルムンク250(イベント限定) / ハリケーン100 / ビッグウェイブ100 / ファバード100
-#   (自軍半減) / マグネガキン80(+攻撃半減) / ドデカヘー70(+防御半減) / リューキーシ60 /
-#   ゼンマイン50。グルミー100・キャトルミュー90 はイベント限定で別経路(レア札)。
-BOSS_DAMAGE_CARDS = ('バルムンク', 'ハリケーン', 'ビッグウェイブ', 'ファバード',
-                     'マグネガキン', 'ドデカヘー', 'リューキーシ', 'ゼンマイン')
+# 携行切り札の統一優先順 (owner 2026-12-08)。ダメージ札だけでなく、
+# 回復・状態異常・防御半減・条件付きバグストームまで1つの順序で選ぶ。
+#   フットバース: エグモン・ボスの防御力半減
+#   ノリウツール: めをまわしてる！の追加効果
+#   クースカン: 気絶の追加効果
+#   バグストーム: モンスターへだけ100/50ダメージ。両軍半減のため卵なし将軍限定
+CARRY_PRIORITY_CARDS = ('バルムンク', 'グルミー', 'エンジェリン', 'ファバード',
+                        'ハリケーン', 'ビッグウェイブ', 'マグネガキン', 'リューキーシ',
+                        'ドデカヘー', 'キャトルミュー', 'ゼンマイン', 'フットバース',
+                        'ノリウツール', 'クースカン', 'バグストーム')
 # ボス以外に使わない札 (owner 2026-11-06: 「バルムンクはボス専用」)。将軍へのダメージは
 # 16しかなく、ボス250・モンスター255が本領なので、通常戦の卵落としや強い札として
 # 携行しても戦闘側の使用直前ゲートが開かない。携行だけして将軍の敗北で失う矛盾を
 # 防ぐため、出撃側の追加札選びからも外す (owner 2026-11-08、g1153 ココット)。
 BOSS_ONLY_CARDS = ('バルムンク',)
+# 通常戦の自動使用判断で使わない、または自傷・退却などで自動携行に適さない札。
+# egg_drop が 0 でも、自動携行・追加携行・第9話のカーソル順携行では持たせない。
+# チャートが明示した札はこの表で携行計画自体を消さない。
+AUTO_CARRY_EXCLUDED_CARDS = ('デッドガン', 'ブレイコウ', 'ブラックホール',
+                             'シュプレボイス')
+# 卵なし将軍だけが携行でき、戦闘ではモンスターへだけ使える札。
+# バグストームは両軍の将軍・兵士を半減させるため、卵で身を守れない将軍の
+# 対召喚獣/対モンスター型ボス用に限る。対将軍・対象不明・卵持ちでは使わない。
+MONSTER_ONLY_EGGLESS_CARDS = ('バグストーム',)
 # 自爆札: ボス50ダメージと引き換えに両軍の将軍・兵士のHPを半減する(イベント限定)。
-# 使い捨てにできる弱い将軍の出撃だけに携行する。
+# 携行可否は MONSTER_ONLY_EGGLESS_CARDS の専用ルールが持ち、この表は
+# 無条件の携行禁止には使わない。
 BOSS_SACRIFICE_CARDS = ('バグストーム',)
 # 自爆してよい「弱い将軍」: 卵を持たず(owner 2026-11-04)、最大HPと戦闘が低い将軍だけ。
 SACRIFICE_GENERAL_MAX_HP = 50      # この最大HP以下
 SACRIFICE_GENERAL_MAX_COMBAT = 5   # かつ gcgx shogun.html の戦闘がこの値以下
+
+
+def is_eggless_general(name: str | None) -> bool:
+    """True only when the shogun table proves this general has no egg.
+
+    ``どうし`` is the protagonist's display name and is normalized to the
+    table's ``しゅじんこう`` row.  Unknown or unread names are fail-closed:
+    they are not eggless and may not carry monster-only eggless cards.
+    """
+    stats = GENERAL_STATS.get('しゅじんこう' if name == 'どうし' else name) if name else None
+    return bool(stats and stats[3] == '－')
+
+
+def card_carry_allowed(card: str | None, general: str | None) -> bool:
+    """Whether a sortie general may carry this card under static ownership rules."""
+    if card not in MONSTER_ONLY_EGGLESS_CARDS:
+        return True
+    return is_eggless_general(general)
+
+
+def boss_carry_priority_cards(available, general: str | None, slots: int = 3) -> list[str]:
+    """Choose stocked boss-carry copies in ``CARRY_PRIORITY_CARDS`` order.
+
+    ``available`` is a measured card-name -> copy-count mapping.  Copies of a
+    higher-priority card keep their rank before lower cards, and the priority
+    walk fills every requested slot it can.  Unknown or malformed stock counts
+    are ignored rather than treated as inventory.
+    """
+    if not isinstance(available, dict) or type(slots) is not int or slots <= 0:
+        return []
+    chosen = []
+    # 状態異常・防御半減・自軍半減の札は重ねても効果が伸びず/危険だけ増える。
+    # ダメージ・回復札は従来どおり実在庫の複数枚を優先度順に使える。
+    single_copy = {'フットバース', 'ノリウツール', 'クースカン', 'バグストーム'}
+    for card in CARRY_PRIORITY_CARDS:
+        if not card_carry_allowed(card, general):
+            continue
+        try:
+            count = int(available.get(card) or 0)
+        except (TypeError, ValueError):
+            continue
+        if card in single_copy:
+            count = min(count, 1)
+        if ALL_CARD_IDS.get(card) is None:
+            continue
+        for _copy in range(count):
+            if len(chosen) >= slots:
+                return chosen
+            chosen.append(card)
+    return chosen
 
 
 def sacrifice_general(name: str | None) -> bool:
@@ -395,6 +709,10 @@ GENERAL_STATS: dict[str, tuple[int, int, str, str, int]] = {
     'ヴィーナス': (82, 12, '3', 'スーパー', 2),  # 126
     'ゼウス': (85, 13, '0', 'ワンダー', 2),  # 127
 }
+
+# ``GENERAL_STATS`` is ordered by the SFC general id (0..127); keep the id
+# derived from that single table instead of copying the numbers elsewhere.
+GENERAL_IDS: dict[str, int] = {name: idx for idx, name in enumerate(GENERAL_STATS)}
 
 # 騎馬 (wikiwiki 将軍ページの「馬」列、2026-10-20 確認)。ここに無い将軍は
 # 徒歩。騎馬は移動・突撃に有利なため、強制解雇の比較では同条件なら徒歩を先に
@@ -1596,6 +1914,42 @@ STRONG_GENERAL_HP_GAP = 20         # 敵の最大HPが味方をこの値以上�
 def general_strength(name: str | None):
     """gcgx shogun.html の (HP, 戦闘, 補正, エッグ種別, 思考)。表に無ければ None。"""
     return GENERAL_STATS.get(name) if name else None
+
+
+def general_id(name: str | None) -> int | None:
+    """SFC general id (0..127), with the display hero name canonicalized."""
+    canonical = 'しゅじんこう' if name == 'どうし' else name
+    return GENERAL_IDS.get(canonical) if isinstance(canonical, str) else None
+
+
+def general_sortie_key(name, *, current_hp=None, has_egg=None,
+                       weakest_first=False, index=0):
+    """Sort key for normal (strongest-first) and boss (weakest-first) sorties.
+
+    HP=0 is a measured unable-to-fight reading and always goes last. Unknown
+    stats sort after known stats; general ids break remaining ties (descending
+    for normal sorties, ascending for boss sorties), then ``index`` keeps the
+    caller's roster order deterministic.
+    """
+    canonical = 'しゅじんこう' if name == 'どうし' else name
+    stats = general_strength(canonical)
+    effective_hp = (current_hp if type(current_hp) is int and current_hp >= 0
+                    else (stats[0] if stats else None))
+    combat = stats[1] if stats else None
+    egg_flag = (bool(has_egg) if type(has_egg) is bool
+                else bool(stats and stats[3] != '－'))
+    dead = 1 if current_hp == 0 else 0
+    gid = general_id(canonical)
+    known = 0 if effective_hp is not None and combat is not None else 1
+    product = (effective_hp * combat
+               if effective_hp is not None and combat is not None else 0)
+    hp_value = effective_hp if effective_hp is not None else 0
+    combat_value = combat if combat is not None else 0
+    if weakest_first:
+        return (dead, known, 0 if not egg_flag else 1, product, hp_value,
+                combat_value, gid if gid is not None else 10**6, index)
+    return (dead, known, 0 if egg_flag else 1, -product, -hp_value,
+            -combat_value, -(gid if gid is not None else -1), index)
 
 
 def general_profile(name: str | None) -> dict | None:

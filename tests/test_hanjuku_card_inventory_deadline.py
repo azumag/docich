@@ -12,6 +12,8 @@ def refused_card(monkeypatch):
     The rule for hits that do not finish the enemy is in test_hanjuku_card_wear_down.py.
     """
     monkeypatch.setattr('docich.hanjuku.judgment.battle._card_wears_down_enemy', lambda estimate: False)
+    # owner 2026-11-25: 総合スコア劣勢の押し込みは tests/test_hanjuku_score_pressure.py が持つ。
+    monkeypatch.setattr('docich.hanjuku.judgment.battle._score_pressure', lambda *a: False)
 
 
 def rescue(enemy_hp=32, soldiers=(0, 0)):
@@ -48,12 +50,16 @@ def test_expired_missing_or_wrong_cursor_does_not_get_more_navigation(cursor):
 
 
 @pytest.mark.parametrize('enemy_hp,soldiers', [(33, (0, 0)), (32, (0, None))])
-def test_current_cursor_cannot_override_damage_or_unread_soldier_gates(enemy_hp, soldiers):
+def test_current_cursor_selects_despite_retired_damage_or_unread_soldier_roles(enemy_hp, soldiers, monkeypatch):
+    # The exact damage role is preserved as evidence, but nonlethal/unclassified
+    # roles no longer close the list at any HP.
+    monkeypatch.setattr('docich.hanjuku.judgment.battle._ordinary_general_losing_battle',
+                        lambda cur: False)
     mem = rescue(enemy_hp, soldiers)
     mem['battle']['card_flow']['list_ticks'] = p.CARD_LIST_CURSOR_LIMIT
-    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('b')]
+    assert p.card_list_step(cards(['ゼンマイン']), mem) == [p.pad('a')]
     assert mem['battle']['card_assessment']['allowed'] is False
-    assert not mem['battle']['cards_selected']
+    assert mem['battle']['cards_selected'] == ['ゼンマイン']
 
 
 def test_an_unchanged_selected_copy_is_still_unconfirmed_not_a_new_card():

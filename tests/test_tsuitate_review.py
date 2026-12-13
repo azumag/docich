@@ -45,12 +45,25 @@ def _fixture(*, game_id=GAME_ID, result="gote_win", reason="foul_limit", moves=N
             "usi": add(move["usi"]), "byColor": add(move["by"]), "ms": add(move["ms"]),
             "foulsBefore": add(move["foulsBefore"]),
         }))
+    if isinstance(foul_attempts, int):
+        raw_attempts = [
+            {"moveNumber": index + 1, "byColor": "gote" if index % 2 else "sente",
+             "usi": "P*5b" if index % 2 else "7g7f"}
+            for index in range(foul_attempts)
+        ]
+    else:
+        raw_attempts = foul_attempts
+    attempt_refs = []
+    for attempt in raw_attempts:
+        attempt_refs.append(add({
+            key: add(value) for key, value in attempt.items()
+        }))
     game = {
         "id": add(game_id),
         "result": add(result),
         "reason": add(reason),
         "moves": add(move_refs),
-        "foulAttempts": add([add({"at": add(index)}) for index in range(foul_attempts)]),
+        "foulAttempts": add(attempt_refs),
         "senteFouls": add(fouls[0]),
         "goteFouls": add(fouls[1]),
         "senteRatingBefore": add(ratings[0][0]),
@@ -133,6 +146,10 @@ def test_read_replay_parses_the_bounded_public_facts():
     assert parsed["moves"] == MOVES
     assert parsed["fouls"] == {"sente": 10, "gote": 0}
     assert parsed["foulAttempts"] == 2
+    assert parsed["foulAttemptList"] == [
+        {"moveNumber": 1, "by": "sente", "usi": "7g7f"},
+        {"moveNumber": 2, "by": "gote", "usi": "P*5b"},
+    ]
     assert parsed["ratings"]["sente"] == {"before": 1005, "after": 1003}
     assert parsed["ratings"]["gote"] == {"before": 1471, "after": 1473}
     assert parsed["names"] == {"sente": "DoCiAI", "gote": "kakuren_bot"}
@@ -140,6 +157,21 @@ def test_read_replay_parses_the_bounded_public_facts():
     # The reader only ever asks the pinned https URL.
     assert opener.requests[0].full_url == review.replay_url(GAME_ID)
     assert opener.requests[0].method == "GET"
+
+
+def test_foul_attempt_details_skip_legacy_and_malformed_entries():
+    legacy = review.parse_review(_fixture(foul_attempts=[{"at": 12}]), GAME_ID)
+    assert legacy["foulAttempts"] == 1
+    assert legacy["foulAttemptList"] == []
+
+    mixed = review.parse_review(_fixture(foul_attempts=[
+        {"moveNumber": 3, "byColor": "gote", "usi": "B*5b"},
+        {"moveNumber": "3", "byColor": "gote", "usi": "B*5b"},
+        {"moveNumber": 3, "byColor": "white", "usi": "B*5b"},
+        {"moveNumber": 3, "byColor": "gote", "usi": "not-a-move"},
+    ]), GAME_ID)
+    assert mixed["foulAttempts"] == 4
+    assert mixed["foulAttemptList"] == [{"moveNumber": 3, "by": "gote", "usi": "B*5b"}]
 
 
 def test_read_replay_fails_closed_on_every_drift():

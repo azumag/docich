@@ -30,6 +30,11 @@ class Corner:
     fetch_on_start: bool = False
     # Manual queue only: visible/operable from the owner UI, never auto-selected.
     manual_only: bool = False
+    # text_game only: concrete CLI subgames inside one parent corner, and
+    # optional per-subgame match-target overrides. Appended to preserve the
+    # positional constructor shape of the existing catalog row type.
+    games: tuple[str, ...] = ()
+    target_matches_by_game: dict[str, int] | None = None
 
 
 # Dispatch policies. "interval" keeps a fixed cadence: `interval_minutes` when
@@ -135,10 +140,13 @@ def load_catalog(g) -> tuple[Corner, ...]:
     for row in rows:
         if not isinstance(row, dict) or set(row) - {
             "id", "adapter", "game", "enabled", "paused", "live_eligible", "target_matches",
+            "games", "target_matches_by_game",
             "duration_minutes", "audio_enabled", "fetch_on_start", "manual_only",
         }:
             raise CornerCatalogError("invalid corner catalog entry")
         row = dict(row)
+        if row.get("games") is not None:
+            row["games"] = tuple(row["games"]) if isinstance(row["games"], list) else row["games"]
         if row.get("adapter") == "weather":
             # A future config row cannot silently turn this view on just by
             # naming the adapter. Enabling it requires an explicit duration.
@@ -152,6 +160,29 @@ def load_catalog(g) -> tuple[Corner, ...]:
             raise CornerCatalogError("invalid corner identity") from exc
         if item.adapter not in ADAPTERS:
             raise CornerCatalogError("unsupported corner adapter")
+        if item.adapter == "text_game":
+            if item.id != "text-game" or item.game != "text-game":
+                raise CornerCatalogError("text_game requires id=text-game and game=text-game")
+            if (not isinstance(item.games, tuple) or not item.games
+                    or any(not isinstance(game, str) for game in item.games)
+                    or len(set(item.games)) != len(item.games)):
+                raise CornerCatalogError("text_game games must be a non-empty unique list")
+            try:
+                for game in item.games:
+                    validate_game_name(game)
+            except ValueError as exc:
+                raise CornerCatalogError("invalid text_game subgame name") from exc
+            if item.target_matches_by_game is not None:
+                if not isinstance(item.target_matches_by_game, dict):
+                    raise CornerCatalogError("target_matches_by_game must be a table")
+                for game, target in item.target_matches_by_game.items():
+                    if (game not in item.games or type(target) is not int
+                            or not 1 <= target <= 100):
+                        raise CornerCatalogError(
+                            "target_matches_by_game keys must be text_game games with integer values 1-100"
+                        )
+        elif item.games or item.target_matches_by_game is not None:
+            raise CornerCatalogError("games and target_matches_by_game require text_game adapter")
         if item.adapter == "weather":
             if (item.id != "weather" or item.game != "weather-view"
                     or item.duration_minutes is not None and (
@@ -283,6 +314,19 @@ def load_catalog(g) -> tuple[Corner, ...]:
                     type(item.duration_minutes) is not int
                     or not 1 <= item.duration_minutes <= 14):
                 raise CornerCatalogError("lawsim duration_minutes must be an integer 1-14")
+        elif item.adapter == "jiji_news":
+            # 時事ニュースコーナー: soviet_now の速報アーカイブを使う bounded
+            # fullscreen briefing. 1-14分、音声は boolean opt-in。
+            if item.id != "jiji-news" or item.game != "jiji-news-view":
+                raise CornerCatalogError("jiji_news requires id=jiji-news and game=jiji-news-view")
+            if item.fetch_on_start or type(item.audio_enabled) is not bool:
+                raise CornerCatalogError(
+                    "jiji_news accepts no fetch_on_start; audio_enabled is a boolean opt-in"
+                )
+            if item.duration_minutes is not None and (
+                    type(item.duration_minutes) is not int
+                    or not 1 <= item.duration_minutes <= 14):
+                raise CornerCatalogError("jiji_news duration_minutes must be an integer 1-14")
         elif item.adapter == "chart":
             # チャート解説コーナー (issue #659): manual-only, non-live read-only
             # view. Content is generated offline by the program adapter before
@@ -304,17 +348,44 @@ def load_catalog(g) -> tuple[Corner, ...]:
                     type(item.duration_minutes) is not int
                     or not 1 <= item.duration_minutes <= 14):
                 raise CornerCatalogError("chart duration_minutes must be an integer 1-14")
+        elif item.adapter == "newcorner":
+            # data-driven production adapter for every new_corner_runtime
+            # corner (#5584): the catalog id selects CORNER_SPECS and the game
+            # is the derived <id>-view. The production path is gated by
+            # DOCICH_NEW_CORNER_ENABLED (default OFF); while off the adapter
+            # is ineligible and rotation is unchanged. fetch_on_start is
+            # rejected — verified material collection lives in the program
+            # adapter's fail-closed preflight, not a fetch timer. Speech stays
+            # a boolean opt-in for a future narration step.
+            from .new_corner_runtime import CORNER_SPECS
+            from .new_corner_view import view_name_for
+            if item.id not in CORNER_SPECS or item.game != view_name_for(item.id):
+                raise CornerCatalogError(
+                    "newcorner requires a CORNER_SPECS id and game=<id>-view"
+                )
+            if item.fetch_on_start or type(item.audio_enabled) is not bool:
+                raise CornerCatalogError(
+                    "newcorner accepts no fetch_on_start; audio_enabled is a boolean opt-in"
+                )
+            if item.duration_minutes is not None and (
+                    type(item.duration_minutes) is not int
+                    or not 1 <= item.duration_minutes <= 14):
+                raise CornerCatalogError("newcorner duration_minutes must be an integer 1-14")
         elif item.duration_minutes is not None or item.audio_enabled or item.fetch_on_start:
             raise CornerCatalogError("duration_minutes, audio_enabled and fetch_on_start require weather adapter")
         if item.target_matches is not None and (
-            item.adapter != "game" or type(item.target_matches) is not int
+            item.adapter not in {"game", "text_game"} or type(item.target_matches) is not int
             or not 1 <= item.target_matches <= 100
         ):
-            raise CornerCatalogError("target_matches requires game adapter and integer 1-100")
+            raise CornerCatalogError("target_matches requires game/text_game adapter and integer 1-100")
         if any(type(value) is not bool for value in
                (item.enabled, item.paused, item.live_eligible, item.manual_only)) or item.live_eligible:
             raise CornerCatalogError("corners must remain live_eligible=false")
         result.append(item)
     if len({c.id for c in result}) != len(result) or len({c.game for c in result}) != len(result):
         raise CornerCatalogError("duplicate corner id or game")
+    corner_games = {c.game for c in result}
+    nested = [game for c in result if c.adapter == "text_game" for game in c.games]
+    if len(set(nested)) != len(nested) or any(game in corner_games for game in nested):
+        raise CornerCatalogError("text_game subgames must not duplicate corner games")
     return tuple(result)

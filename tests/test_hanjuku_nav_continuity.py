@@ -51,12 +51,16 @@ def test_the_jump_hold_slows_down_near_the_goal():
 
     The old hold (two frames per view pixel) carried the cursor beyond the goal
     and the next read steered it back the other way, so the sortie never
-    confirmed. Close range now uses about one frame per pixel.
+    confirmed. Close range now uses about one frame per pixel.  The careful
+    band is limited to the overshoot-prone vicinity (<= 12 view px); mid range
+    approaches faster and the sign-flip damping still guards the landing.
     """
     from docich.hanjuku.os_layer.navigation import _jump_hold_frames
     assert _jump_hold_frames(2) < 2 * 2
     assert _jump_hold_frames(8) == 8
-    assert _jump_hold_frames(32) <= 20
+    assert _jump_hold_frames(12) == 12
+    assert _jump_hold_frames(20) == 32
+    assert _jump_hold_frames(32) == 48
     assert _jump_hold_frames(60) == 56
 
 

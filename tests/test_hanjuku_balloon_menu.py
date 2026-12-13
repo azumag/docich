@@ -4,6 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from docich.hanjuku.flows import battle_menus as menus
+from docich.hanjuku.judgment.balloon import balloon_turn_boundary
 
 
 @pytest.fixture
@@ -138,8 +139,49 @@ def test_old_cached_full_hp_only_choice_is_invalidated_on_hotloaded_policy(recor
     )
     assert menus.monster_menu_step(screen(6144), mem) == [menus.pad('down')]
     assert mem['monster_menu_choice'] == 'skill2'
-    assert mem['monster_menu_choice_policy_epoch'] == '20261016-balloon-akematsu-v2'
+    assert mem['monster_menu_choice_policy_epoch'] == '20261208-balloon-inflate-cap-v1'
     assert records[-1][1]['observed_metric']['balloon_survival']['rule'] == 'unmeasured_reserve'
+
+
+def test_same_hp_closed_turns_reach_the_inflate_cap_shout(records):
+    mem = memory()
+    assert menus.monster_menu_step(screen(800), mem) == [menus.pad('a')]
+    for count in (1, 2):
+        balloon_turn_boundary(mem)
+        assert menus.monster_menu_step(screen(800), mem) == [menus.pad('a')]
+        assert mem['monster_menu_choice'] == 'skill1'
+        assert mem['battle']['balloon_finch_survival']['inflates'] == count
+    balloon_turn_boundary(mem)
+    assert menus.monster_menu_step(screen(800), mem) == [menus.pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
+    proof = records[-1][1]['observed_metric']['balloon_survival']
+    assert proof['rule'] == 'inflate_cap_shout'
+    assert proof['consecutive_inflates'] == 3
+
+
+def test_final_jelly_inflates_to_1000_then_shouts_consecutively(records):
+    mem = memory()
+    # 999 HP: still inflating toward the owner's 1000 threshold.
+    assert menus.monster_menu_step(
+        screen(999, enemy='ファイナルゼリー'), mem) == [menus.pad('a')]
+    assert mem['monster_menu_choice'] == 'skill1'
+    assert (records[-1][1]['observed_metric']['balloon_survival']['rule']
+            == 'final_jelly_inflate')
+    # The threshold is reached: shout.
+    assert menus.monster_menu_step(
+        screen(1000, enemy='ファイナルゼリー'), mem) == [menus.pad('down')]
+    assert mem['monster_menu_choice'] == 'skill2'
+    assert (records[-1][1]['observed_metric']['balloon_survival']['rule']
+            == 'final_jelly_shout')
+    assert menus.monster_menu_step(
+        screen(1000, 176, enemy='ファイナルゼリー'), mem) == [menus.pad('a')]
+    # Shout halved our own HP below 1000; the next turn must shout again
+    # instead of waiting for another inflation.
+    assert menus.monster_menu_step(
+        screen(500, 176, enemy='ファイナルゼリー'), mem) == [menus.pad('a')]
+    assert mem['monster_menu_choice'] == 'skill2'
+    assert (records[-1][1]['observed_metric']['balloon_survival']['rule']
+            == 'final_jelly_shout')
 
 
 @pytest.mark.parametrize('skills', [

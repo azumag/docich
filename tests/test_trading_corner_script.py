@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 import pytest  # noqa: E402
 
 from docich.trading.corner_script import (  # noqa: E402
+    MAX_INTERVAL_FACT_FILLS,
     MAX_SEGMENT_CHARS,
     SEGMENT_KEYS,
     CornerScriptError,
@@ -140,7 +141,8 @@ def test_both_prompts_connect_meriken_to_paper_with_grounding_and_no_canned_quip
         assert "ひねくれた自信家" in prompt
         assert "一人称は「僕」" in prompt
         assert "アメリカンジョーク" in prompt
-        assert "PAPER暗号資産の模擬売買" in prompt
+        assert "PAPERとLIVEの成績を解説する" in prompt
+        assert "免責や前置きを毎スロット繰り返さない" in prompt
         assert "日本語のです・ます調" in prompt
         assert "以下の実データ(facts)だけを根拠" in prompt
         assert "存在しない数値・銘柄・ニュース・因果関係は絶対に作らない" in prompt
@@ -155,6 +157,47 @@ def test_both_prompts_connect_meriken_to_paper_with_grounding_and_no_canned_quip
     assert covered[0] in prompts[1]
     assert "【重複の禁止】" in prompts[1]
     assert "同じ切り口とみなし、もう一度話さない" in prompts[1]
+
+
+def test_result_prompts_include_free_strategy_details_and_no_fabrication_rule():
+    facts = {"capital_jpy": "10000", "research": {"news_items": []}}
+    full = build_prompt(facts)
+    targeted = build_next_prompt(facts, [], target_key="result")
+    assert "候補名・family・phase・純損益" in full
+    assert "e_value / blocks" in full
+    assert "available=false または候補が空なら捏造せず" in full
+    assert "【自由戦略の解説】" in targeted
+    assert "name・family・phase・net_pnl_jpy" in targeted
+    assert "stale=true などヘルス異常" in targeted
+    assert "available=false または候補が空なら" in targeted
+
+
+def test_free_strategy_fallback_explains_phase_health_and_promotion_state():
+    facts = {"free_strategies": {
+        "available": True,
+        "experiments": [
+            {"name": "alpha", "family": "momentum", "phase": "incubation",
+             "net_pnl_jpy": "123", "stale": True},
+            {"name": "beta", "family": "mean_reversion", "phase": "validate",
+             "net_pnl_jpy": "-45", "stale": False},
+        ],
+        "promotion_candidate": {"e_value": 0.625, "blocks": 12},
+    }}
+    script = render_fallback(facts)
+    text = script["result"]
+    assert "alpha（momentum、incubationフェーズ）は純損益123円" in text
+    assert "観測が古く健全性の確認が必要" in text
+    assert "beta（mean_reversion、validateフェーズ）は純損益-45円" in text
+    assert "昇格候補の評価値は0.625、ブロックは12です" in text
+
+
+def test_live_fallback_is_a_single_natural_transition_without_verbose_disclaimer():
+    script = render_fallback({"live": {"available": True, "realized_pnl_jpy": "10"}})
+    assert script["live"].startswith("ここからは実取引の結果です。")
+    assert "仮想資金の成績とは別物" not in script["live"]
+    missing = render_fallback({"live": {"available": False}})["live"]
+    assert missing.startswith("ここからは実取引の結果ですが")
+    assert "仮想資金の成績とは分けて" not in missing
 
 
 @pytest.mark.parametrize(
@@ -235,7 +278,9 @@ def test_render_fallback_is_deterministic_and_grounded(tmp_path):
     assert "10,000" in first["result"]
     assert "btc_jpy" in first["result"]
     assert "xrp_jpy" not in first["result"]
-    assert "区間の確定損益（前回説明から今回説明まで）" in first["result"]
+    # The fixture intentionally has no PAPER fill ledger; fail closed instead of narrating a zero/known interval result.
+    assert "評価待ち" in first["result"]
+    assert "区間の確定損益（前回説明から今回説明まで）" not in first["result"]
     assert "戦略" in first["strategy"]
     assert all(isinstance(value, str) and value for value in first.values())
     assert sum(len(value) for value in first.values()) >= 500
@@ -391,7 +436,7 @@ def test_build_facts_and_prompt_include_multi_timeframe_walk(tmp_path):
     assert facts["fill_timeframes"][0]["symbol"] == "eth_jpy"
     prompt = build_prompt(facts)
     assert "時間足チャートの解説" in prompt
-    assert "次の11キー" in prompt
+    assert "次の12キー" in prompt
     assert "- chart:" in prompt
     assert "- fills:" in prompt
     assert "- review:" in prompt
@@ -555,7 +600,7 @@ def test_generate_merges_partial_ai_with_fallback(tmp_path, monkeypatch):
     )
     assert result["source"] == "ai-partial"
     assert sorted(result["fallback_segments"]) == [
-        "fills", "improve", "news", "result", "review", "strategy"
+        "fills", "improve", "live", "news", "result", "review", "strategy"
     ]
     assert result["segments"]["corner"] == "AI corner"
     assert result["segments"]["chart"] == "AI chart"
@@ -723,7 +768,7 @@ def test_generate_accepts_multiline_model_json(tmp_path, monkeypatch):
     _write_status(tmp_path)
     monkeypatch.setenv("DOCICH_ALLOW_REAL_AI", "1")
     monkeypatch.setattr(corner_script, "prepare_research_context", lambda *a, **k: {})
-    body = '{\n  "corner": "生成文1\nつづき",\n  "news": "生成文2",\n  "chart": "生成文3",\n  "strategy": "生成文4",\n  "result": "生成文5",\n  "fills": "生成文6",\n  "review": "生成文7",\n  "improve": "生成文8"\n}'
+    body = '{\n  "corner": "生成文1\nつづき",\n  "news": "生成文2",\n  "chart": "生成文3",\n  "strategy": "生成文4",\n  "result": "生成文5",\n  "live": "生成文LIVE",\n  "fills": "生成文6",\n  "review": "生成文7",\n  "improve": "生成文8"\n}'
     monkeypatch.setattr(corner_script, "generate_text", lambda *a, **k: body)
     result = generate_corner_script(
         object(), trading_dir=tmp_path, agents="opencode:x", now=1010.0,
@@ -1063,3 +1108,61 @@ def test_generate_next_narration_keeps_segment_when_research_finalize_fails(tmp_
     )
     assert item["status"] == "item"
     assert item["text"] == "板厚の変化を観測します。"
+
+
+def test_build_facts_bounds_interval_fills_and_reports_total_count(tmp_path):
+    """Regression: an unbounded interval_fills list produced a ~3MB prompt
+    that failed the 1MB prompt limit on every AI call (invocation-error)."""
+    from docich.llm.policy import MAX_PROMPT_BYTES
+
+    _write_status(tmp_path)
+    db = tmp_path / "paper.sqlite3"
+    with sqlite3.connect(db) as conn:
+        conn.execute(
+            "CREATE TABLE paper_fills("
+            "fill_id TEXT PRIMARY KEY, symbol TEXT, side TEXT, amount TEXT, "
+            "price TEXT, filled_at TEXT, reason_code TEXT)"
+        )
+        conn.executemany(
+            "INSERT INTO paper_fills VALUES(?,?,?,?,?,?,?)",
+            [
+                (f"fill-{i:03d}", "BTC/JPY", "buy", "1", "100", str(1000 + i), "")
+                for i in range(80)
+            ],
+        )
+
+    facts = build_facts(tmp_path, now=99999.0)
+    assert facts["interval_fill_count"] == 80
+    assert len(facts["interval_fills"]) == MAX_INTERVAL_FACT_FILLS
+    # The most recent fills are kept, in interval (chronological) order.
+    assert facts["interval_fills"][0]["fill_id"] == "fill-030"
+    assert facts["interval_fills"][-1]["fill_id"] == "fill-079"
+    prompt = build_next_prompt(facts, [], "fills")
+    assert len(prompt.encode("utf-8")) < MAX_PROMPT_BYTES
+
+
+def test_build_facts_interval_count_zero_without_db(tmp_path):
+    facts = build_facts(tmp_path, now=5.0)
+    assert facts["interval_fill_count"] == 0
+    assert facts["interval_fills"] == []
+
+
+def test_safe_reason_keeps_bounded_ai_text_detail():
+    from docich.trading.ai_text import AiTextError
+    from docich.trading.corner_script import _safe_reason
+
+    exc = AiTextError(
+        "AI呼び出しに失敗しました: プロンプトが大きすぎます",
+        kind="invocation-error",
+    )
+    assert _safe_reason(exc) == (
+        "AiTextError:invocation-error:AI呼び出しに失敗しました: プロンプトが大きすぎます"
+    )
+
+    long_exc = AiTextError("x" * 500, kind="invocation-error")
+    reason = _safe_reason(long_exc)
+    assert reason.startswith("AiTextError:invocation-error:")
+    assert len(reason) <= len("AiTextError:invocation-error:") + 120
+
+    # Non-AiTextError exceptions keep the class-name-only contract.
+    assert _safe_reason(RuntimeError("boom")) == "RuntimeError"

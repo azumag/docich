@@ -11,6 +11,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import config  # noqa: E402
+from docich.trading.arbitrage import TopOfBook  # noqa: E402
+from docich.trading.depth import DepthBook, DepthLevel  # noqa: E402
 from docich.trading.experiment_control import (  # noqa: E402
     CONTROL_FILENAME, assess_experiment, experiment_lock,
 )
@@ -29,6 +31,14 @@ from docich.trading.symbol_slots import (  # noqa: E402
     SLOTS_DIRNAME, create_slot, read_slot_layout, slot_dir,
 )
 from docich.trading.worker import run_worker_cycle  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _taker_entries(monkeypatch):
+    """These tests pin immediate (v3 taker) buy fills; maker entries are covered in
+    tests/test_trading_paper_maker.py (design 2026-12-03 M1)."""
+    from docich.trading import paper as paper_module
+    monkeypatch.setattr(paper_module, "PAPER_ENTRY_EXECUTION", "taker")
 
 D = Decimal
 NOW = 1_800_000_000.0
@@ -100,7 +110,11 @@ def _fill(target, oid, side, price, *, symbol, at, experiment_id="active"):
     )
     ledger = PaperLedger(target / "paper.sqlite3")
     try:
-        PaperBroker(ledger).fill(decision, timestamp=at)
+        PaperBroker(ledger).fill(
+            decision, timestamp=at,
+            book=TopOfBook(symbol, price, price, float(at),
+                           bid_amount=decision.amount, ask_amount=decision.amount),
+        )
     finally:
         ledger.close()
 
@@ -136,6 +150,28 @@ class Gateway:
             timestamps=tuple(now - (count - index - 1) * 300 for index in range(count)),
             closes=tuple(D(str(value)) for value in values), volumes=(D("1"),) * count,
         )}
+
+    def fetch_top_books(self, symbols, *, now, limit=20):
+        books = {}
+        for symbol in symbols:
+            price = D(str(self.prices[symbol][-1]))
+            books[symbol] = TopOfBook(
+                symbol, price * D("0.999"), price * D("1.001"), now,
+                bid_amount=D("100000000"), ask_amount=D("100000000"),
+            )
+        return books
+
+    def fetch_depth_books(self, symbols, *, now, limit=20):
+        books = {}
+        for symbol in symbols:
+            price = D(str(self.prices[symbol][-1]))
+            books[symbol] = DepthBook(
+                symbol,
+                (DepthLevel(price * D("0.999"), D("100000000")),),
+                (DepthLevel(price * D("1.001"), D("100000000")),),
+                now,
+            )
+        return books
 
 
 def _cycle(g, prices, *, now=NOW, index=1):

@@ -161,7 +161,8 @@ def test_model_selects_only_a_supplied_grounded_point():
         seen.append(facts)
         return '{"focus": 2}'
     text, kind = narration.chunk_commentary(None, "fixture", moves, 1, 2, generate_fn=choose)
-    assert kind == "ai" and "焦点は2手目" in text
+    assert kind == "ai" and "2手目△3四歩" in text
+    assert "焦点は" not in text
     assert "比較候補" in text and text.endswith(analysis.LIMIT)
     assert "assessment" in seen[0] and "alternative" in seen[0]
     assert "board" not in seen[0] and "gameId" not in seen[0]
@@ -197,3 +198,131 @@ def test_lost_drop_is_not_described_as_a_recapture_or_exchange():
     card = analysis.analysis_cards(moves, 5, 5)[0]
     assert "6手目△同金で取られ" in card["assessment"]
     assert "交換" not in card["assessment"] and "取り返され" not in card["assessment"]
+
+
+def test_check_purpose_is_prioritized_and_names_the_checked_king():
+    moves = kifu("7g7f", "3c3d", "8h3c+")
+
+    own = analysis.analysis_cards(moves, 1, 3, bot_color="sente")[0]
+    assert own["focus"] == 3
+    assert "相手玉に王手をかけています" in own["observation"]
+
+    adverse = analysis.analysis_cards(moves, 1, 3, bot_color="gote")[0]
+    assert "同志AI玉に王手をかけています" in adverse["observation"]
+    assert not own["observation"].startswith("焦点は")
+    assert "後で打つ選択肢を得ています" not in own["text"]
+
+
+def test_capture_check_and_check_resolution_use_clear_actor_wording():
+    before = board(**{"5i": "K", "5a": "k", "5b": "g", "5c": "R"})
+    after = board(**{"5i": "K", "5a": "k", "5b": "R"})
+    text, priority = analysis._purpose(before, after, "5c5b", "sente", "g", bot_color="sente")
+    assert priority == 9
+    assert text == "金を取りつつ相手玉に王手をかけています"
+
+    before = board(**{"5i": "K", "9a": "k", "5a": "r"})
+    after = board(**{"4i": "K", "9a": "k", "5a": "r"})
+    text, priority = analysis._purpose(before, after, "5i4i", "sente", bot_color="sente")
+    assert priority == 8
+    assert text == "同志AI玉への王手を解消しています"
+    text, _ = analysis._purpose(before, after, "5i4i", "sente", bot_color="gote")
+    assert text == "相手玉への王手を解消しています"
+
+
+def test_chunk_commentary_propagates_bot_color_to_check_analysis():
+    moves = kifu("7g7f", "3c3d", "8h3c+")
+    text, kind = narration.chunk_commentary(None, "", moves, 1, 3, bot_color="gote")
+    assert kind == "fallback"
+    assert "同志AI玉に王手をかけています" in text
+    assert "焦点は" not in text
+
+
+def test_explain_foul_describes_an_occupied_drop_as_hidden_piece_evidence():
+    position, _turn, _hands = sb.parse_sfen(sb.STANDARD_START)
+    card = analysis.explain_foul(position, "sente", "P*5c", bot_color="sente",
+                                 move_number=3, hands={"sente": {"P": 1}, "gote": {}})
+
+    assert card["actor"] == "同志AI" and card["reason"] == "occupied_drop"
+    assert card["from_sq"] is None and card["to_sq"] == "5c"
+    assert "▲5三歩打" in card["commentary"]
+    assert "5三に相手の歩がいた" in card["commentary"]
+    assert "位置を探る" in card["commentary"]
+    assert "最善" not in card["commentary"]
+    assert card["note"].startswith("同志AI ▲5三歩打 — 駒のあるマスへの駒打ち（")
+    assert "位置を探る" not in card["note"]
+
+
+def test_explain_foul_describes_a_hidden_slider_blocker():
+    position, _turn, hands = sb.parse_sfen(sb.STANDARD_START)
+    position[analysis._index("7g")] = "p"  # a hidden enemy pawn on the bishop's path
+    card = analysis.explain_foul(position, "sente", "8h2b", bot_color="gote",
+                                 move_number=5, hands=hands)
+
+    assert card["actor"] == "相手" and card["reason"] == "blocked"
+    assert card["from_sq"] == "8h" and card["to_sq"] == "2b"
+    assert "7七に相手の歩がいた" in card["commentary"]
+    assert "途中に駒があることが判明" in card["commentary"]
+
+
+def test_explain_foul_describes_uncovered_check_and_rule_fouls():
+    pinned = board(**{"5i": "K", "9a": "k", "5a": "r", "5h": "G"})
+    card = analysis.explain_foul(pinned, "sente", "5h4h", bot_color="sente",
+                                 move_number=8, hands={"sente": {}, "gote": {}})
+    assert card["reason"] == "into_check"
+    assert "王手が残っていた" in card["commentary"] or "利きに入っていた" in card["commentary"]
+    assert "見えない相手の駒の利き" in card["commentary"]
+
+    position, _turn, _hands = sb.parse_sfen(sb.STANDARD_START)
+    nifu = analysis.explain_foul(position, "sente", "P*5e", bot_color="sente",
+                                 move_number=2, hands={"sente": {"P": 1}, "gote": {}})
+    assert nifu["reason"] == "nifu" and "二歩" in nifu["commentary"]
+
+
+def test_ending_commentary_names_checkmate_and_other_endings():
+    moves = [{"notation": "▲2二角成"}]
+    mate = analysis.ending_commentary(moves, {"reason": "checkmate", "outcome": "win"},
+                                      bot_color="sente")
+    assert mate.startswith("ここで詰みです。")
+    assert "最終手▲2二角成" in mate and "同志AIの勝ち" in mate
+
+    fouls = analysis.ending_commentary(moves, {"reason": "foul_limit", "outcome": "loss"},
+                                       bot_color="sente")
+    assert "反則が10回" in fouls and "同志AIの負け" in fouls
+    resign = analysis.ending_commentary(moves, {"reason": "resign", "outcome": "win"},
+                                        bot_color="gote")
+    assert "相手の投了" in resign
+
+
+def test_explain_foul_never_uses_a_tautological_reason_label(monkeypatch):
+    position, _turn, hands = sb.parse_sfen(sb.STANDARD_START)
+    assert all("反則" not in label for label in analysis.FOUL_LABELS.values())
+    assert analysis.FOUL_LABELS["invalid_usi"] == "不正な指し手形式"
+    assert analysis.FOUL_LABELS["into_check"] == "王手放置・自殺手"
+    assert analysis.FOUL_LABELS["unknown"] == "ルール違反"
+
+    for reason, label in analysis.FOUL_LABELS.items():
+        monkeypatch.setattr(
+            analysis, "_classify_foul",
+            lambda *_args, reason=reason: (reason, "盤面の事実が確認できた", "確認する意味がある"),
+        )
+        card = analysis.explain_foul(position, "sente", "P*5c", bot_color="sente",
+                                     move_number=3, hands=hands)
+        assert "反則は反則" not in card["commentary"]
+        assert f"{label}は反則です" not in card["commentary"]
+        assert "盤面の事実が確認できたため、反則です。" in card["commentary"]
+
+
+def test_explain_foul_without_detail_uses_a_plain_foul_sentence(monkeypatch):
+    position, _turn, hands = sb.parse_sfen(sb.STANDARD_START)
+    monkeypatch.setattr(analysis, "_classify_foul", lambda *_args: ("unknown", "", ""))
+
+    card = analysis.explain_foul(position, "sente", "P*5c", bot_color="sente",
+                                 move_number=3, hands=hands)
+
+    assert card["commentary"] == "3手目の前、同志AIが▲5三歩打としました。反則です。"
+    assert "反則は反則" not in card["commentary"]
+    assert "。。" not in card["commentary"]
+
+
+def test_foul_limit_ending_label_is_the_explicit_count_limit_loss():
+    assert analysis._ENDING_LABELS["foul_limit"] == "反則回数上限負け"

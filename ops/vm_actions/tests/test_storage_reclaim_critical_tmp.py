@@ -1,10 +1,11 @@
 import os
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 from pathlib import Path
+
+from temp_roots import real_tempdir
 
 ROOT = Path(__file__).resolve().parents[3]
 HELPER = ROOT / "ops" / "vm_actions" / "storage_reclaim_critical_tmp.sh"
@@ -12,9 +13,27 @@ OLD = time.time() - 13 * 3600
 RECENT = time.time() - 60
 
 
+def wait_for_process_args(proc, needle):
+    # Popen returns before the child necessarily execs; xdist load makes a fixed
+    # short sleep race the argv scan in the helper.
+    deadline = time.time() + 5
+    needle = str(needle)
+    while time.time() < deadline:
+        found = subprocess.run(
+            ["ps", "-ww", "-p", str(proc.pid), "-o", "args="],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, check=False,
+        ).stdout
+        if needle in found:
+            return
+        if proc.poll() is not None:
+            break
+        time.sleep(0.05)
+    raise AssertionError(f"process {proc.pid} did not expose expected argv reference: {needle}")
+
+
 class CriticalTmpReclaimTests(unittest.TestCase):
     def setUp(self):
-        self.tempdir = tempfile.TemporaryDirectory()
+        self.tempdir = real_tempdir()
         self.tmp = Path(self.tempdir.name)
 
     def tearDown(self):
@@ -80,7 +99,7 @@ class CriticalTmpReclaimTests(unittest.TestCase):
             stderr=subprocess.DEVNULL,
         )
         try:
-            time.sleep(0.2)
+            wait_for_process_args(proc, target)
             result = self.run_helper(apply=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertTrue(target.exists(), result.stdout)

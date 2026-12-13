@@ -3,15 +3,21 @@ import json, os, re, sys
 
 OWNER='azumag'
 OWNER_ID='9018513'
+# The owner's Devin GitHub App merges reviewed PRs to protected main. Those
+# merges must deploy like owner pushes (owner decision 2026-12-05), but the
+# app identity is trusted only for the fixed push deploy path: manual
+# workflow_dispatch operations stay owner-only.
+MERGE_BOT='devin-ai-integration[bot]'
+MERGE_BOT_ID='158243242'
 REPOSITORY='azumag/docich'
 REPOSITORY_ID='1327276249'
 WORKFLOW='.github/workflows/vm-operations.yml'
 OPS={'deploy','exec','configure_jev','disable_jev','configure_jev_route_direct','configure_jev_route_vercel',
      'configure_jev_route_clef','configure_jev_route_clef_reuse',
-     'disable_jev_route','status','bootstrap','diagnostics','cpu_profile','audio_gap_measure','reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable',
+     'disable_jev_route','status','bootstrap','diagnostics','probe_projection_blob_state','cpu_profile','audio_gap_measure','reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable',
      'restart_chat_kick_workers','restart_webui',
      'recover_soren_game','recover_soren_round','recover_bgm_mute','recover_hanjuku_projection',
-     'release_soren_loop_pause','browser_profile_reclaim'}
+     'release_soren_loop_pause','browser_profile_reclaim','restart_hanjuku_agent'}
 TARGETS={'preview','production'}
 REF_RE=re.compile(r'[A-Za-z0-9][A-Za-z0-9_./-]{0,199}\Z')
 SHA_RE=re.compile(r'[0-9a-f]{40}\Z')
@@ -25,19 +31,24 @@ def main():
     repo_private=env.get('GITHUB_REPOSITORY_PRIVATE','').lower()
     if repo_private not in {'true','false'}:
         fail('invalid repository visibility context')
+    event=env.get('GITHUB_EVENT_NAME')
+    owner_actor=(env.get('GITHUB_ACTOR')==OWNER
+                 and env.get('GITHUB_ACTOR_ID')==OWNER_ID
+                 and env.get('GITHUB_TRIGGERING_ACTOR')==OWNER)
+    merge_bot_push=(event=='push'
+                    and env.get('GITHUB_ACTOR')==MERGE_BOT
+                    and env.get('GITHUB_ACTOR_ID')==MERGE_BOT_ID
+                    and env.get('GITHUB_TRIGGERING_ACTOR')==MERGE_BOT)
     checks=[
         repo==REPOSITORY,
         env.get('GITHUB_REPOSITORY_ID')==REPOSITORY_ID,
         env.get('GITHUB_REPOSITORY_OWNER')==OWNER,
         env.get('GITHUB_REPOSITORY_OWNER_ID')==OWNER_ID,
-        env.get('GITHUB_ACTOR')==OWNER,
-        env.get('GITHUB_ACTOR_ID')==OWNER_ID,
-        env.get('GITHUB_TRIGGERING_ACTOR')==OWNER,
+        owner_actor or merge_bot_push,
         env.get('GITHUB_REF')=='refs/heads/main',
         env.get('GITHUB_WORKFLOW_REF')==f'{repo}/{WORKFLOW}@refs/heads/main',
     ]
     if not all(checks): fail('VM Actions authorization denied')
-    event=env.get('GITHUB_EVENT_NAME')
     sha=env.get('GITHUB_SHA','')
     if not SHA_RE.fullmatch(sha): fail('invalid workflow SHA')
     if event=='push':
@@ -54,6 +65,8 @@ def main():
             fail('arbitrary VM exec is disabled when the repository is public')
         if op=='bootstrap' and target!='production': fail('bootstrap is production-only')
         if op=='diagnostics' and target!='production': fail('diagnostics is production-only')
+        if op=='probe_projection_blob_state' and (target!='production' or ref!='main'):
+            fail('probe_projection_blob_state requires production/main')
         if op=='cpu_profile' and (target!='production' or ref!='main'):
             fail('cpu_profile requires production/main')
         if op=='audio_gap_measure' and (target!='production' or ref!='main'):
@@ -83,6 +96,8 @@ def main():
             fail('recover_bgm_mute requires production/main')
         if op=='release_soren_loop_pause' and (target!='production' or ref!='main'):
             fail('release_soren_loop_pause requires production/main')
+        if op=='restart_hanjuku_agent' and (target!='production' or ref!='main'):
+            fail('restart_hanjuku_agent requires production/main')
         # browser_profile_reclaim is wired for phase 1 only (read-only
         # dry-run plan); like diagnostics it needs owner gating but no
         # separate production confirmation.
@@ -102,7 +117,7 @@ def main():
                                             'reclaim','rebaseline','market_paper','paper_ai_canary','paper_ai_enable','paper_ai_disable','restart_webui',
                                             'restart_chat_kick_workers',
                                             'recover_soren_game','recover_soren_round','recover_bgm_mute','recover_hanjuku_projection',
-                                            'release_soren_loop_pause'} and confirm!='production':
+                                            'release_soren_loop_pause','restart_hanjuku_agent','probe_projection_blob_state'} and confirm!='production':
             fail('production confirmation required')
         # diagnostics, cpu_profile and audio_gap_measure are bounded read-only
         # operations, so they

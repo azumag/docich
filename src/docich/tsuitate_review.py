@@ -132,6 +132,28 @@ def _moves(table, game):
     return moves
 
 
+def _foul_attempts(table, raw):
+    """Bounded detailed foul attempts; unknown/legacy shapes are skipped.
+
+    The current site schema is ``moveNumber`` / ``byColor`` / ``usi``.  Older
+    fixtures only proved that the counter existed, so their entries carry no
+    usable attempt and must not make the whole replay unreadable.
+    """
+    attempts = []
+    for reference in raw:
+        try:
+            attempt = _entry(table, reference)
+            if not isinstance(attempt, dict):
+                continue
+            move_number = _bounded_number(table, attempt["moveNumber"], MAX_MOVES + 1)
+            by = _text(table, attempt["byColor"], re.compile(r"(?:sente|gote)\Z"))
+            usi = _text(table, attempt["usi"], USI)
+        except (KeyError, ReviewError):
+            continue
+        attempts.append({"moveNumber": move_number, "by": by, "usi": usi})
+    return attempts
+
+
 def _names(root):
     names = {}
     for side in ("sente", "gote"):
@@ -178,6 +200,7 @@ def parse_review(payload, game_id: str) -> dict:
             "gote": _bounded_number(table, game["goteFouls"], 10),
         },
         "foulAttempts": len(attempts),
+        "foulAttemptList": _foul_attempts(table, attempts),
         "ratings": {
             side: {
                 "before": _bounded_number(table, game[f"{side}RatingBefore"], 100000),

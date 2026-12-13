@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Read national totals before monthly purchases; unread counts never recruit."""
 from copy import deepcopy
 
@@ -12,6 +13,7 @@ from docich import hanjuku_policy as p
 from test_hanjuku_chart_bot import month_canvas
 from test_hanjuku_level_scan import _country_page1, _country_page2, _main_on, _month_memory
 from test_hanjuku_recruit_wage_headroom import _previous_country_memory
+from docich.hanjuku.state.regions import flow as _flow
 
 
 IDENTITY = {'game': 'hanjuku-hero', 'generation': 7,
@@ -35,10 +37,10 @@ def test_month_start_inspects_counts_before_unopened_purchases(block):
     frame = month_canvas(250, on='メインメニュー', month=7)
     actions, state = decide(frame, {'policy': mem}, run_identity=IDENTITY)
     assert actions == [p.pad('a')]
-    assert state['policy']['house']['level_only'] is True
-    assert state['policy']['house']['month_scan'] is True
-    assert not state['policy'].get('month_sub')
-    assert not state['policy'].get('army_count_check')
+    assert _flow(state['policy'])['house']['level_only'] is True
+    assert _flow(state['policy'])['house']['month_scan'] is True
+    assert not _flow(state['policy']).get('month_sub')
+    assert not _flow(state['policy']).get('army_count_check')
 
 
 def test_national_counts_replace_old_four_before_recruitment_planning():
@@ -103,9 +105,9 @@ def test_unread_information_row_starts_bounded_inspection_without_a_purchase(mon
     monkeypatch.setattr(p, 'menu_to', lambda *_args: None)
     menu = month_canvas(250, on='しょうぐんぼしゅう', month=7)
     assert house.step(parse(menu), mem, menu) == []
-    assert mem['house']['phase'] == 'month_open'
+    assert _state_flow(mem)['house']['phase'] == 'month_open'
     assert mem['recruit_month_scan_attempts']['count'] == 1
-    assert not mem.get('month_sub')
+    assert not _flow(mem).get('month_sub')
 
 
 def test_a_paid_batch_cannot_bypass_an_unverified_monthly_general_count():

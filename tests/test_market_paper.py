@@ -255,11 +255,11 @@ class PaperTests(unittest.TestCase):
         r = self.runtime()
         try:
             r.settings["ai"]["agents"] = "opencode:legacy"
-            r.settings["ai"]["direct_agents"] = "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8"
+            r.settings["ai"]["direct_agents"] = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
             with patch.dict("os.environ", {"DOCICH_MARKET_PAPER_DIRECT_ENABLED": "1"}, clear=False):
                 self.assertEqual(
                     r._improvement_agents(),
-                    "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8",
+                    "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast",
                 )
             with patch.dict("os.environ", {"DOCICH_MARKET_PAPER_DIRECT_ENABLED": "0"}, clear=False):
                 self.assertEqual(r._improvement_agents(), "opencode:legacy")
@@ -270,7 +270,7 @@ class PaperTests(unittest.TestCase):
         r = self.runtime()
         try:
             r.settings["ai"]["agents"] = "opencode:legacy"
-            r.settings["ai"]["direct_agents"] = "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8"
+            r.settings["ai"]["direct_agents"] = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
             with patch.dict("os.environ", {"DOCICH_MARKET_PAPER_DIRECT_ENABLED": "invalid"}, clear=False):
                 self.assertEqual(r._improvement_agents(), "")
         finally:
@@ -295,6 +295,7 @@ class PaperTests(unittest.TestCase):
                     "opencode:legacy", "opencode:one,opencode-go:two", "local", "vercel:legacy",
                     "cloudflare-api:model,opencode:legacy", "cloudflare-api:",
                     "cloudflare-api:model,", "unknown:model", "cloudflare-api:unsafe model", None,
+                    "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8", ",".join(["cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"] * 9),
                 ):
                     with self.subTest(agents=agents):
                         r.settings["ai"]["direct_agents"] = agents

@@ -15,6 +15,8 @@ read-only diagnostics から検知し、固定タイトルの Issue を自動で
 | 種別 | 条件 | 主な根拠 |
 | --- | --- | --- |
 | コーナー不正終了 | コーナーstateが `failed` のまま（5分の猶予後）。`recovery_required=true` は期間を問わない | `corners.<corner>.status` / `recovery_required` |
+| weather不正終了 | `weather_corner` が `completed` でも `end_reason` が `audio-unavailable` / `forecast-expired`、または `interrupted` で `forecast-fetch-failed-before-start` / `forecast-unavailable-before-start` / `forecast-expires-before-start`（5分の猶予後・24時間以内） | `corners.weather_corner.status` / `end_reason` / `audio_delivery_*` |
+| 開始前の切替失敗 | `retro_corner` / `retro_corner_manual` / `soren91_corner` / `soren91_corner_manual` / `nethack_corner` / `nethack_corner_manual` が `interrupted` + `end_reason=switch-terminal-before-corner-active` で、`start_failure_code` が `readiness_timeout` / `start_failed` / `agent_start_failed` / `prepare_failed` / `rollback_failed` / `timeout`、または `quiesce_failed`（別ラベル）（5分の猶予後・24時間以内） | `corners.<corner>.status` / `end_reason` / `start_failure_code` |
 | 失敗の記録 | ローテーションの `failed_corners` に直近の失敗がある。`released-unverified` は24時間、`recovery-required` は現在の latch 中だけ（最大7日） | `corners.corner_rotation.failed_corners` |
 | 要復旧ラッチ | `corner_rotation.status == recovery_required` | `corner_rotation.status` / `error_kind` |
 | 待機の詰まり | `waiting_overdue=true`（同じ reason のまま `next_due_at` を10分以上超過） | #4333 で diagnostics に投影済みの signal |
@@ -37,6 +39,20 @@ read-only diagnostics から検知し、固定タイトルの Issue を自動で
   失敗時刻が欠落した state は経過を判定できないため対象に残す。
 - ローテーション監査の `released-unverified` は「失敗を記録して継続した」記録なので
   24時間だけ一覧に残す。
+- `weather_corner` の `completed` / `interrupted` は通常終了・手動停止・運用移行と
+  区別し、上表の異常 `end_reason` のみを24時間以内に限って不正終了として扱う。
+  `audio-completed` / `duration` / `manual` などの正常終了ではアラートを出さない。
+  本文には `end_reason`、固定enumの `audio_delivery_status` / `audio_delivery_reason`、
+  有界整数の `audio_next_index` だけを載せ、音声本文や例外文は載せない。
+- 開始前に切替が失敗したコーナーは、ローテーションが約1分で `failed` から
+  `interrupted` へ確定するため、`failed` の規則では観測できない。コーナーstateに
+  固定enumの `start_failure_code` を残して判定する。`source_fence_lost`（別の操作が
+  切替を引き取った）などの上表以外のコード、コードなし、別の `end_reason`、時刻が
+  読めないstateは通知しない。同じコーナーの次回の開始でstateが作り直されると一覧から
+  外れる。この変更の反映前に書かれたstateにはコードがないので遡って通知しない。
+  本文に載せるのは固定enumの `end_reason` / `start_failure_code` だけ。
+- 手動開始の `retro_corner_manual` / `soren91_corner_manual` も監視対象なので、上の
+  state の `failed` の規則（`recovery_required=true` は期間を問わない）も適用される。
 - `recovery-required` の監査行は latch が解消した後も ledger に残るため、現在の
   `corner_rotation.status == recovery_required` の間だけ現在の異常として扱う
   （最大7日）。latch が解消していれば履歴として扱い、state の `failed` だけで判断する。

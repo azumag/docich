@@ -27,6 +27,18 @@ from . import map as _map
 _CANCEL_DECISIONS = frozenset({
     'sortie_held_source_defender',
     'sortie_held_hero_guard',
+    # The hero-only castle refuses a regular march at the general list and
+    # closes the sortie window.  Re-issued interim steps reopened it every
+    # ~10 s (ch9 1-1: only the hero left after every general sortied).
+    'hero_move_refused',
+    # A general-list selection that kept confirming the same list or ping-ponged
+    # between rows is an equivalent sortie failure for the same logical order:
+    # the next A:/I: step must not reopen it until the world state changes.
+    'general_select_exhausted',
+    # Chapter 3+ attacks may not fall back to the hero. Without carrying this
+    # refusal across equivalent interim ids, the same hero-only castle is
+    # reopened every plan reconstruction.
+    'hero_sortie_forbidden',
 })
 
 
@@ -109,6 +121,12 @@ def _remember_cancel(order, mem, decision):
     }
 
 
+def note_cancel(mem, order, decision) -> None:
+    """Record a refusal that closes the sortie window outside the hold path."""
+    if decision in _CANCEL_DECISIONS:
+        _remember_cancel(order, mem, decision)
+
+
 def _equivalent_cancel_suppressed(order, mem) -> bool:
     key = _logical_key(order, mem)
     ledger = mem.get('equivalent_sortie_cancels') or {}
@@ -118,6 +136,12 @@ def _equivalent_cancel_suppressed(order, mem) -> bool:
     current = _cancel_fingerprint(order, mem)
     if row.get('fingerprint') != current:
         ledger.pop(key, None)
+        # The selection budget's counters belong to the same world fingerprint:
+        # a released sortie starts a fresh attempt, so its exhausted watch must
+        # not back the first observation out (M4, v1624 review).
+        watch = mem.get('general_select_watch')
+        if isinstance(watch, dict):
+            watch.pop(key, None)
         _record(mem, 'sortie_equivalent_released', chart_step=order.get('step'),
                 source=current.get('source'), target=current.get('target'),
                 observed_metric={'previous_step': row.get('step'),
@@ -192,6 +216,11 @@ def install() -> None:
     original_probe = _map._probe_launch_markers
 
     def ready(order, mem):
+        # A logical sortie whose selection keeps failing is held for a bounded
+        # backoff before it may run again. A changed world fingerprint alone is
+        # not enough while that wait is still running: both must clear.
+        if _deploy._general_select_backoff_active(order, mem):
+            return False
         if _equivalent_cancel_suppressed(order, mem):
             return False
         return original_ready(order, mem)

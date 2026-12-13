@@ -28,7 +28,8 @@ def _global(tmp_path):
         state_dir=tmp_path / "run",
         config_path=tmp_path / "docich.toml",
         display=SimpleNamespace(
-            name=":98", viewport_x=0, viewport_y=90,
+            name=":98", width=1280, height=720,
+            viewport_x=0, viewport_y=90,
             viewport_width=960, viewport_height=540,
         ),
     )
@@ -96,12 +97,34 @@ def test_tsuitate_view_factory_uses_generation_owned_loopback_page(tmp_path, mon
         "--lease-id", spec.lease_id,
     ]
     viewer = adapter._viewer_command()
+    assert viewer[0] == sys.executable
+    assert "--x" in viewer and viewer[viewer.index("--x") + 1] == "0"
+    assert "--y" in viewer and viewer[viewer.index("--y") + 1] == "0"
+    assert "--width" in viewer and viewer[viewer.index("--width") + 1] == "1280"
+    assert "--height" in viewer and viewer[viewer.index("--height") + 1] == "720"
     assert "--app=http://127.0.0.1:8804/broadcast" in viewer
+    assert "--window-size=1280,720" in viewer
     assert spec.runtime_id in " ".join(viewer)
     # Repository standard: no browser translation over the broadcast frame.
     assert "--lang=ja-JP" in viewer
     assert "--disable-translate" in viewer
     assert "--disable-features=Translate,TranslateUI,BackForwardCache" in viewer
+
+
+def test_tsuitate_viewer_command_falls_back_to_the_game_viewport(tmp_path, monkeypatch):
+    g = _global(tmp_path)
+    g.display.width = 0
+    g.display.height = 0
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    adapter = make_coordinator_adapter(g, _spec(tmp_path))
+
+    viewer = adapter._viewer_command()
+
+    assert viewer[viewer.index("--x") + 1] == "0"
+    assert viewer[viewer.index("--y") + 1] == "90"
+    assert viewer[viewer.index("--width") + 1] == "960"
+    assert viewer[viewer.index("--height") + 1] == "540"
+    assert "--window-size=960,540" in viewer
 
 
 def test_tsuitate_view_preflight_requires_ready_beta_owner(tmp_path, monkeypatch):
@@ -143,9 +166,13 @@ def test_broadcast_view_shows_the_settled_result_but_never_a_live_one(monkeypatc
     finished = tsuitate_view.status_projection("g4-a1b2c3d4", 4, "lease-fixture")
     assert finished["gameResult"] == _settled_result()
     assert "result" in tsuitate_view.HTML and "rv-outcome" in tsuitate_view.HTML
-    assert "AIの勝ち" in tsuitate_view.HTML and "詰み" in tsuitate_view.HTML
-    for forbidden in ["yourPieces", "yourHand", "decisions", "usi", "opponentPieces"]:
+    assert "同志AIの勝ち" in tsuitate_view.HTML and "詰み" in tsuitate_view.HTML
+    for forbidden in ["yourPieces", "yourHand", "decisions", "opponentPieces"]:
         assert forbidden not in tsuitate_view.HTML
+    # The finished-game kifu contains public USI moves and the review renderer
+    # parses them for highlights. They must not become part of the live-game
+    # spectator projection.
+    assert "usi" not in json.dumps(finished["spectatorView"], ensure_ascii=False)
 
     monkeypatch.setattr(
         tsuitate_view, "call_beta_control",
@@ -154,6 +181,26 @@ def test_broadcast_view_shows_the_settled_result_but_never_a_live_one(monkeypatc
     )
     malformed = tsuitate_view.status_projection("g4-a1b2c3d4", 4, "lease-fixture")
     assert malformed["ok"] is True and malformed["gameResult"] is None
+
+
+def test_review_renderer_marks_players_hands_move_effects_and_render_guard():
+    html = tsuitate_view.HTML
+
+    for marker in [
+        "viewer===\"gote\"?80-pos:pos",  # 同志AIが後手でも常に手前表示
+        "同志AI（",
+        "opponentLabel",
+        "handHtml(hands[viewer])",
+        "handHtml(hands[opponentSide])",
+        "hl-own-to", "hl-own-from", "hl-opp-to", "hl-opp-from",
+        "capturePulse", "promoted", "dropped",
+        "同志AIが相手の", "同志AIの\"+move.captured+\"を取られた！",
+        "mv '+(own?\"own\":\"opp\")",
+        "lastKifuKey", "if(key===lastKifuKey)return;",
+        "grid-template-columns:351px minmax(0,1fr)",
+        "height:500px",
+    ]:
+        assert marker in html
 
 
 def test_broadcast_reports_a_missing_control_capability(monkeypatch):

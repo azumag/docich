@@ -110,6 +110,20 @@ class TestLoadSnapshot(unittest.TestCase):
             snapshot, closes = load_snapshot(root / "trading")
             self.assertEqual((snapshot, closes), ({}, {}))
 
+    def test_snapshot_identity_is_preserved_for_dashboard_consumers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            trading = root / "trading"
+            trading.mkdir()
+            snapshot_id = "paper:7:1800000000000000"
+            (trading / "status.json").write_text(json.dumps(_snapshot(
+                snapshot_id=snapshot_id,
+                performance_summary={"snapshot_id": snapshot_id, "as_of": NOW},
+            )), encoding="utf-8")
+            snapshot, _closes = load_snapshot(trading)
+            self.assertEqual(snapshot["snapshot_id"], snapshot_id)
+            self.assertEqual(snapshot["performance_summary"]["snapshot_id"], snapshot_id)
+
     def test_closes_use_stored_values_only(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -200,6 +214,25 @@ class TestProgramViewAdapter(unittest.TestCase):
             self.assertIn("--app=http://127.0.0.1:8799/", joined)
             self.assertIn("--window-size=960,540", joined)
             self.assertNotIn("xterm", joined)
+
+    def test_html_viewer_uses_the_full_display_when_known(self):
+        from types import SimpleNamespace
+        from unittest import mock
+        from docich.adapters import program
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            g = SimpleNamespace(
+                config_path=str(root / "missing.toml"), state_dir=root / "run",
+                display=SimpleNamespace(name=":99", width=1280, height=720,
+                                        viewport_width=960, viewport_height=540,
+                                        viewport_x=0, viewport_y=90))
+            with mock.patch.object(program, "_browser_bin", return_value="/usr/bin/chromium"):
+                adapter = program.make_program_view_adapter(g, self._spec(tmp))
+                viewer = adapter._viewer_command()
+            joined = " ".join(viewer)
+            self.assertIn("--x 0 --y 0 --width 1280 --height 720", joined)
+            self.assertIn("--window-size=1280,720", joined)
+            self.assertIn("--window-position=0,0", joined)
 
     def test_view_config_is_synthetic(self):
         from docich.adapters.program import paper_view_game_config

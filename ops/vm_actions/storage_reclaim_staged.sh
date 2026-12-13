@@ -68,10 +68,10 @@ if should_run journal_vacuum; then
   if ! command -v journalctl >/dev/null 2>&1; then
     stage_line journal_vacuum failed not_present
   elif [[ "$apply" == 0 ]]; then
-    say "CMD sudo -n journalctl --vacuum-size=200M"
+    say "CMD sudo -n journalctl --rotate --vacuum-size=200M"
     stage_line journal_vacuum ok none
   else
-    err="$(sudo -n journalctl --vacuum-size=200M 2>&1 >/dev/null)"; rc=$?
+    err="$(sudo -n journalctl --rotate --vacuum-size=200M 2>&1 >/dev/null)"; rc=$?
     if [[ $rc -eq 0 ]]; then stage_line journal_vacuum ok none
     elif [[ "$err" == *"password is required"* || "$err" == *"a password is required"* || "$err" == *"sudo:"* ]]; then stage_line journal_vacuum failed sudo_denied
     else stage_line journal_vacuum failed command_failed; fi

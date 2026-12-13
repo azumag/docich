@@ -6,7 +6,9 @@ priorities; the month/shop flows carry them out through the menus.
 """
 from __future__ import annotations
 from ..state import egg_memory
-from ..state.regions import world as _world, sorties as _sorties, plan as _plan_region
+from ..state.regions import (world as _world, sorties as _sorties,
+                             plan as _plan_region, flow as _flow)
+from ..state.house_phases import HousePhase
 
 from ... import hanjuku_chart as chart
 from ...hanjuku_egg_reference import general_max_hp
@@ -38,6 +40,23 @@ KNOWN_PRICES.update({name: data['price'] for name, data in REFERENCE_CARDS.items
 # they may be bought only after a readable real listing and verified quote.
 UNPRICED_CARDS = ('フットバース', 'ピッグローラー')
 KNOWN_PRICES.update({name: 999 for name in UNPRICED_CARDS})
+
+# KNOWN_PRICES is the reference/lowest price used for budgets and discount
+# detection. Legitimate chapter-shop and vendor prices can be higher; payment
+# validation uses these maximum documented sale prices instead (gcgx kirihuda).
+SHOP_PRICE_CEILING_OVERRIDES = {
+    'ファバード': 96,    # 10/12話の通常価格（屋台64G・洞窟40G）
+    'エンジェリン': 99,  # 屋台2（洞窟32G）
+    'ハリケーン': 92,    # 8話の通常価格（屋台64G・洞窟38G）
+    'マグネガキン': 80,  # 11話の通常価格（屋台48G・洞窟34G）
+}
+
+
+def shop_price_ceiling(name):
+    base = KNOWN_PRICES.get(name)
+    if type(base) is not int:
+        return None
+    return max(base, SHOP_PRICE_CEILING_OVERRIDES.get(name, base))
 
 # 兵士は1G=1人で2桁入力が上限。チャート計画の無い月の残金はここまでの補充に使う。
 SOLDIER_CAP = 99
@@ -103,20 +122,20 @@ def _low_army_refill(mem, shop, header):
     if isinstance(state, dict):
         state['active'] = False  # revalidate even on a faded/stale observation
     scope = _soldier_count_scope(mem, header)
-    check = mem.get('army_count_check')
+    check = _flow(mem).get('army_count_check')
     if (isinstance(check, dict) and check.get('scope') == scope
             and (check.get('stage') == 'unverified'
                  or (check.get('stage') == 'closing' and check.get('result') == 'unverified'))):
         return  # an aborted inspection/refill cannot renew its monthly budget
     if (not _soldier_count_current(mem, header) or mem['soldiers_seen'] > LOW_ARMY
             or not shop or shop.get('key') != _month_key(header)
-            or shop.get('soldier_receipt') or mem.get('month_sub')
+            or shop.get('soldier_receipt') or _flow(mem).get('month_sub')
             or shop.get('recruit') in ('opened', 'unverified')
             or egg_deferred_for_soldiers(shop)):
         return
     gold = (header or {}).get('gold')
     proposal = dict(shop, reserve=0, recruit_reserve=0, merchant_done=True)
-    available = _soldier_spendable(mem, proposal, header, recruit=False)
+    available = _soldier_spendable(mem, proposal, header, recruit=False, low_army=True)
     if available is None:
         return
     count = mem['soldiers_seen']
@@ -191,7 +210,7 @@ def _soldier_wage_hold(mem):
     return WAGE_SPEND_HOLD
 
 
-def _soldier_spendable(mem, shop, header, *, recruit=True):
+def _soldier_spendable(mem, shop, header, *, recruit=True, low_army=False):
     """One actual cash/reservation gate for planning and payment."""
     if (not isinstance(header, dict)
             or any(type(header.get(k)) is not int for k in ('year', 'month', 'gold'))
@@ -203,9 +222,10 @@ def _soldier_spendable(mem, shop, header, *, recruit=True):
     # Pending chapter arrivals cannot block soldier cash entirely (#2611).
     # Necessary spending has no wage hold (#2367); measured reservations and
     # payment verification still apply.
-    repair = _house_repair_reserve(shop)
+    first = low_army or low_army_first(shop)
+    repair = (_affordable_repair_reserve(shop, header['gold']) if first
+              else _house_repair_reserve(shop))
     egg, hiring = shop.get('reserve', 0), shop.get('recruit_reserve', 0) if recruit else 0
-    first = low_army_first(shop)
     cards = [] if shop.get('merchant_done') or first else shop.get('items') or []
     if (repair is None or any(type(v) is not int or v < 0 for v in (egg, hiring))
             or not isinstance(cards, (list, tuple))
@@ -238,16 +258,61 @@ def _collapsed_army(mem, shop, header, target):
             and type(target) is int and count * 2 <= target)
 
 
+def _unaffordable_live_recovery(shop, gold):
+    """A live egg recovery this month's gold cannot pay keeps its hold.
+
+    The collapsed rebuild may pass a recovery hold the month can actually pay
+    (#4555), but the accumulating hold of a recovery it cannot pay is never
+    troop money: spending it guarantees the egg stays broken (owner 2026-09-28,
+    test_unaffordable_recovery_never_consumes_its_money_on_troops).
+    """
+    if shop.get('egg') in ('done', 'not_needed', 'skipped', None) or not shop.get('reserve'):
+        return False
+    if type(gold) is not int or gold < 0:
+        return False
+    return gold < _egg_estimate(shop)
+
+
 def _collapsed_refill_budget(shop, gold):
     """Cash bound a collapsed army's refill may use: all but the repair money."""
-    repair = _house_repair_reserve(shop)
+    repair = (_affordable_repair_reserve(shop, gold) if low_army_first(shop)
+              else _house_repair_reserve(shop))
     return max(0, gold - repair) if type(gold) is int and type(repair) is int else None
+
+
+# A zero refill plan may be redone once for each of these: it was sized before
+# the month's count was read, or by an egg hold the game has since released.
+REPLAN_FLAGS = ('soldier_replan_after_measurement', 'soldier_replan_after_release')
+
+
+def _replan_armed(shop):
+    return (shop.get('variant') == 'soldier_refill_only' and not shop.get('refill_outcome')
+            and any(shop.get(flag) for flag in REPLAN_FLAGS))
+
+
+def _release_egg_reserve(shop):
+    """Drop the egg hold on evidence it is not owed; reopen the zero plan it sized.
+
+    docich#6270: the count was already read when 2-10 (23 soldiers) and 4-1
+    (37 soldiers) planned zero behind the hold. The game then said no recovery
+    was needed and both months closed with the cash unspent.
+    """
+    previous = shop.get('reserve', 0)
+    shop['reserve'] = 0
+    if (type(previous) is int and previous > 0 and not shop.get('soldiers')
+            and shop.get('variant') == 'soldier_refill_only'
+            and not shop.get('soldier_receipt') and not shop.get('refill_outcome')):
+        shop['soldier_replan_after_release'] = True
 
 
 def _limit_soldier_refill(mem, shop, header, *, payment=False):
     # Never rewrite a dispatched purchase or its pending payment receipt.
-    if (shop.get('soldier_receipt') or shop.get('soldiers_done') is True
-            or mem.get('month_sub')):
+    if shop.get('soldier_receipt') or _flow(mem).get('month_sub'):
+        return
+    # A zero plan closes with soldiers_done before the month's count is even
+    # measured; that unpaid close is exactly what the replan below reopens.
+    # Every other finished refill (paid, cancelled, limited) stays final.
+    if shop.get('soldiers_done') is True and (payment or not _replan_armed(shop)):
         return
     target = _soldier_target(mem, shop, header)
     key = (_month_key(header) if isinstance(header, dict)
@@ -277,15 +342,32 @@ def _limit_soldier_refill(mem, shop, header, *, payment=False):
         # necessary reservations, even down to 0G. The optional recruitment
         # fee is not one of them: it must not shrink the necessary refill and
         # then use that artificial spare cash to authorise itself (#2367).
-        held = _month_held_reserve(shop)
         if low_army_first(shop):
-            held -= shop.get('reserve', 0)  # the egg hold waits behind a low army
-        if collapsed:
-            repair = _house_repair_reserve(shop)
-            held = repair if type(repair) is int else held
-        budget = max(0, gold - held)
+            repair = _affordable_repair_reserve(shop, gold)
+            held = repair if type(repair) is int else _month_held_reserve(shop)
+        else:
+            held = _month_held_reserve(shop)
+            if type(held) is int and collapsed and not _unaffordable_live_recovery(shop, gold):
+                repair = _house_repair_reserve(shop)
+                held = repair if type(repair) is int else held
+        budget = max(0, gold - held) if type(held) is int else 0
     if budget is not None:
         cap = min(cap, budget)
+    if not payment and _soldier_count_current(mem, header) and _replan_armed(shop):
+        current = shop.get('soldiers')
+        if type(current) is int and 0 <= current < cap:
+            shop['soldiers'] = cap
+            shop['soldiers_done'] = False
+            # Once per arming: the recruit hold may trim this plan again and
+            # must not be undone on every following frame.
+            for flag in REPLAN_FLAGS:
+                shop.pop(flag, None)
+            _record(mem, 'soldier_refill_replanned', month=shop.get('key'),
+                    observed_metric={'before': current, 'after': cap, 'soldiers': count,
+                                     'target': target, 'gold': (header or {}).get('gold'),
+                                     'reserve': shop.get('reserve', 0),
+                                     'repair_reserve': _house_repair_reserve(shop)},
+                    reason='当月の実兵数を基に、兵数未確認時または解放済みの卵予約で0になった兵士補充を同じ月内で再計画する')
     for field in ('soldiers', 'soldiers_target', 'soldiers_before_recruit'):
         value = shop.get(field)
         if type(value) is int and value >= 0:
@@ -388,6 +470,10 @@ WAGE_SPEND_HOLD = 0
 # 月一の たまごのかいふく / しょうぐんぼしゅう (gcgx: どちらも50G)。
 EGG_RECOVER_COST = 50
 RECRUIT_COST = 50
+# Owner 2026-12-06: do not open a recruitment while the measured balance
+# is below 60G. This is a pre-payment balance floor, not a post-payment
+# 60G reserve; the existing repair/egg holds can still require more.
+RECRUIT_MINIMUM_GOLD = 60
 # Owner 2026-11-02: with cash to spare (1000G or more) a general shortage is
 # filled in one monthly visit instead of one general per month.
 RECRUIT_BATCH_GOLD = 1000
@@ -416,6 +502,11 @@ MONTH_SUB_LIMIT = 8              # A presses through an unmeasured sub-screen
 # The month menu stays on screen for a few observations after the A press that
 # opens a sub (g462 18:06:02-05); only that stale frame may not end the sub.
 MONTH_SUB_MENU_WAIT = 4
+# docich#6053: an absolute bound on a pending soldier receipt. The menu-wait
+# count only advances on frames where the month menu reads ready; a payment
+# confirmation parked over the menu kept it false forever and month_step
+# returned [] until screen_stalled (g1373). ~90 s at the 1.5 s cadence.
+SOLDIER_RECEIPT_PENDING_LIMIT = 60
 RECRUIT_CANDIDATE_LIMIT = 32     # paid candidate introductions outlast the generic 8 observations
 EGG_RITUAL_LIMIT = 64            # measured paid recovery includes a long chant
 MONTH_SUB_ABORT_B_LIMIT = 12     # ignored Bs (~18 s) before plain text is advanced with A (g662)
@@ -431,7 +522,7 @@ def _eligible_recovery_actors(mem, actors):
     from ..os_layer.roster import completed_survey
     survey = completed_survey(mem)
     if (survey is None or mem.get('recruit_payroll_pending')
-            or 'roster_started' in (mem.get('house') or {})):
+            or 'roster_started' in (_flow(mem).get('house') or {})):
         return set(actors)
     return set(actors).intersection(survey['receipt']['names'])
 
@@ -502,7 +593,7 @@ def _extras_reserve(mem, header):
     else:
         # 卵へ温存（兵士は今月見送り）。給与の留保はしない (Issue #2367)。
         reserve = min(cost, gold)
-    return reserve, not _charted_purchase_ahead(mem, header)
+    return reserve, True
 
 
 def _egg_recheck(mem):
@@ -527,12 +618,13 @@ def _refresh_egg_priority(mem, shop, header):
     if not targets:
         from ..os_layer.roster import completed_survey
         if (completed_survey(mem) is not None and not mem.get('recruit_payroll_pending')
-                and 'roster_started' not in (mem.get('house') or {})
+                and 'roster_started' not in (_flow(mem).get('house') or {})
                 and shop.get('egg') not in ('opened', 'unverified')
-                and (mem.get('month_sub') or {}).get('kind') != 'egg'
+                and (_flow(mem).get('month_sub') or {}).get('kind') != 'egg'
                 and (shop.get('reserve', 0) or shop.get('egg_priority'))):
             previous = shop.get('reserve', 0)
-            shop.update(reserve=0, egg_cost=0, egg_priority=False)
+            _release_egg_reserve(shop)
+            shop.update(egg_cost=0, egg_priority=False)
             if (shop.get('egg_before_recruit') and shop.get('egg') == 'skipped'
                     and not shop.get('egg_recheck_settled')):
                 shop['egg'] = 'check'  # a probe, never an inferred full egg
@@ -575,7 +667,7 @@ def _prepare_recruit_egg_check(mem, shop, gold):
     shop['egg_before_recruit'] = True
     if shop.get('egg') in (None, 'check', 'skipped') and not shop.get('egg_recheck_settled'):
         shop['egg'] = 'pending'
-    elif shop.get('egg') == 'opened' and not mem.get('month_sub'):
+    elif shop.get('egg') == 'opened' and not _flow(mem).get('month_sub'):
         shop['egg'] = 'unverified'
     shop['egg_cost'] = _egg_measured_cost(mem)
     cost = EGG_RECOVER_COST * len(_egg_recovery_targets(mem))
@@ -638,7 +730,7 @@ def _reset_unstarted_recruit_plan(mem):
     """A fresh national total supersedes an unpaid provisional batch."""
     shop = mem.get('shop')
     if (not isinstance(shop, dict) or shop.get('key') != mem.get('month')
-            or mem.get('month_sub') or _batch_continuing(shop)
+            or _flow(mem).get('month_sub') or _batch_continuing(shop)
             or shop.get('recruit') in ('opened', 'done', 'unverified')):
         return
     for key in ('recruit_batch', 'recruit_budget_version', 'recruit_measured_budget'):
@@ -767,7 +859,7 @@ def _recruit_cash_floor(shop):
            and (shop.get('egg') in ('pending', 'check') or _egg_before_soldiers(shop)) else 0)
     if any(type(value) is not int or value < 0 for value in (repair, egg)):
         return None
-    return RECRUIT_COST + repair + egg
+    return max(RECRUIT_MINIMUM_GOLD, RECRUIT_COST + repair + egg)
 
 
 def _recruit_dialog_cash_ready(mem, shop, gold):
@@ -789,9 +881,11 @@ def _defer_recruit_cash(mem, shop, gold, evidence):
                  or (shop.get('soldier_receipt') or {}).get('status') == 'paid')
     cards = [] if shop.get('merchant_done') else shop.get('items') or []
     if not completed and type(original) is int and original >= 0:
-        affordable = (max(0, gold - _month_held_reserve(shop)
+        held = _month_held_reserve(shop)
+        affordable = (max(0, gold - held
                          - sum(KNOWN_PRICES[name] * qty for name, qty in cards))
-                      if type(gold) is int and all(name in KNOWN_PRICES for name, _ in cards) else 0)
+                      if type(gold) is int and type(held) is int
+                      and all(name in KNOWN_PRICES for name, _ in cards) else 0)
         shop['soldiers'] = min(original, affordable)
         shop['soldiers_done'] = shop['soldiers'] == 0  # no purchase claimed
     shop.update(recruit='deferred_cash', recruit_priority=False, recruit_reserve=0)
@@ -978,8 +1072,24 @@ def _house_repair_reserve(shop):
     return sum(values) if all(type(v) is int and v >= 0 for v in values) else None
 
 
+def _affordable_repair_reserve(shop, gold):
+    """The hero-first repair reservation this month's gold can actually pay."""
+    hero = shop.get('hero_repair_reserve', 0)
+    general = shop.get('general_repair_reserve', 0)
+    if any(type(v) is not int or v < 0 for v in (gold, hero, general)):
+        return None
+    kept = 0
+    if hero and gold >= hero:
+        kept += hero
+    if general and gold - kept >= general:
+        kept += general
+    return kept
+
+
 def _month_held_reserve(shop):
-    return shop.get('reserve', 0) + _house_repair_reserve(shop)
+    egg = shop.get('reserve', 0)
+    repair = _house_repair_reserve(shop)
+    return egg + repair if type(egg) is int and egg >= 0 and type(repair) is int else None
 
 
 def _general_repair_targets(mem):
@@ -1030,9 +1140,11 @@ def _reserve_general_repair(mem, shop, gold):
         cards = [] if shop.get('merchant_done') else shop.get('items') or []
         if all(n in KNOWN_PRICES for n, _ in cards):
             card_cost = sum(KNOWN_PRICES[n] * qty for n, qty in cards)
-            shop['soldiers'] = min(shop.get('soldiers', 0), max(0, gold - card_cost
-                - _month_held_reserve(shop) - shop.get('recruit_reserve', 0)))
-            shop['soldiers_done'] = shop['soldiers'] == 0
+            held = _month_held_reserve(shop)
+            if type(held) is int:
+                shop['soldiers'] = min(shop.get('soldiers', 0), max(0, gold - card_cost
+                    - held - shop.get('recruit_reserve', 0)))
+                shop['soldiers_done'] = shop['soldiers'] == 0
     if changed:
         _record(mem, 'general_repair_funds_reserved', month=shop.get('key'),
                 observed_metric={'generals': targets, 'reserve': reserve, 'gold': gold,
@@ -1094,9 +1206,9 @@ def _hero_repair_defer_reason(mem):
                         'reason': 'wounded' if known_hp and hp < maximum else 'moving',
                         'observed_tick': info['observed_tick'], 'month': info['month']}
             mem[key] = deferred
-    state = mem.get('house') or {}
-    if (mem.get('month_sub') or (state.get('general') == NAME and (
-            state.get('phase') not in (None, 'close')
+    state = _flow(mem).get('house') or {}
+    if (_flow(mem).get('month_sub') or (state.get('general') == NAME and (
+            state.get('phase') not in (None, HousePhase.CLOSE)
             or any(state.get(k) for k in ('purchase', 'purchased', 'returning', 'departure_pending'))))):
         return None
     return deferred['reason'] if deferred is not None else None
@@ -1129,10 +1241,11 @@ def _reserve_hero_repair(mem, shop, gold):
     items = [] if shop.get('merchant_done') else shop.get('items') or []
     card_cost = (sum(KNOWN_PRICES[n] * qty for n, qty in items)
                  if all(n in KNOWN_PRICES for n, _ in items) else None)
+    held = _month_held_reserve(shop)
     if (not shop.get('soldiers_done') and type(gold) is int and card_cost is not None
-            and not low_army_first(shop)):
+            and type(held) is int and not low_army_first(shop)):
         shop['soldiers'] = min(shop.get('soldiers', 0), max(0, gold - card_cost
-                               - _month_held_reserve(shop)
+                               - held
                                - shop.get('recruit_reserve', 0)))
         shop['soldiers_done'] = shop['soldiers'] == 0
     _record(mem, 'hero_repair_funds_reserved', month=shop.get('key'),
@@ -1224,8 +1337,9 @@ def _prioritise_recruit(mem, shop, gold):
     # already shows the remaining balance.
     if shop.get('merchant_done'):
         card_cost = 0
-    available = (max(0, gold - card_cost - _month_held_reserve(shop))
-                 if type(gold) is int and card_cost is not None else 0)
+    held = _month_held_reserve(shop)
+    available = (max(0, gold - card_cost - held)
+                 if type(gold) is int and card_cost is not None and type(held) is int else 0)
     budget = 0 if shop.get('recruit') == 'done' else min(RECRUIT_COST * _recruit_units(shop), available)
     shop['recruit_reserve'] = budget
     if not shop.get('soldiers_done'):
@@ -1281,6 +1395,14 @@ def _plan_extras(mem, shop, reserve, recruit):
                         month=shop.get('key'),
                         reason='第9話でも壊れた家の修理費を優先し、築城は見送る')
             shop['chikujou'] = 'skipped'
+            # Leave the eval marker too, so the month audit recognises the
+            # skipped row as an explained hold instead of filing a reason-less
+            # chikujou_available_at_end (docich#5163).
+            shop['chikujou_last_eval'] = {'month': shop.get('key'),
+                                          'gold': shop.get('gold_start'),
+                                          'reserve': shop.get('reserve'),
+                                          'affordable': False,
+                                          'reason': 'hero_repair'}
         else:
             shop['chikujou'] = 'check'
     else:
@@ -1308,61 +1430,22 @@ def _plan_extras(mem, shop, reserve, recruit):
                         '使用回数が減った卵の全回復費を兵士より先に確保し、必要な兵士の補充の後に余りがあれば将軍を募集'))
 
 
-def _adjusted_plan(mem, header, key):
-    """Month purchases from an adopted adjusted chart (#1085 L2).
-
-    Cards reuse the merchant flow (unlisted/unaffordable items are skipped
-    and recorded there). An adjusted chart may buy cards whose price was never
-    measured, so the soldier count here is only a provisional estimate: after
-    the merchant, ``month_step`` recomputes it from the gold read on screen
-    (``_recalc_soldiers``) before opening the refill. General recruitment has
-    no measured menu yet, so it is recorded as a deviation and not attempted.
-    """
-    spec = (_plan_region(mem).get('chart_plan') or {}).get('purchases')
-    if not spec or key != f'{spec["month"][0]}-{spec["month"][1]}':
-        return None
-    gold = header['gold']
-    items = [list(i) for i in spec['cards']]
-    target = min(spec['soldiers'], 99)
-    unpriced = sorted({name for name, _ in items if name not in KNOWN_PRICES})
-    reserve, recruit = _extras_reserve(mem, header)
-    left = gold - sum(KNOWN_PRICES.get(name, 0) * qty for name, qty in items) - reserve
-    soldiers = max(0, min(target, left))
-    shop = mem['shop'] = {'key': key, 'items': items, 'soldiers': soldiers, 'merchant_done': False,
-                          'variant': 'chart_adjusted', 'soldiers_done': target == 0,
-                          'soldiers_target': target, 'soldiers_from_gold': True,
-                          'gold_start': gold}
-    _plan_extras(mem, shop, reserve, recruit)
-    _record(mem, 'month_plan', chart_step='adjusted-month', strategy_variant='chart_adjusted',
-            month=key, gold=gold,
-            plan={'cards': items, 'soldiers_provisional': soldiers, 'unpriced_cards': unpriced},
-            deviation_reason=('recruit_owner_rule' if spec.get('generals') else None),
-            expected_metric={'adjusted_cards': [list(i) for i in spec['cards']],
-                             'adjusted_soldiers': spec['soldiers'],
-                             'adjusted_generals': spec.get('generals', 0)},
-            reason=spec.get('note') or '調整チャートの月次購入')
-    return shop
-
-
-def _charted_purchase_ahead(mem, header):
-    """True while a charted month purchase still lies ahead.
-
-    Its budget stays reserved: the chart's own soldier count caps the refill
-    there, and a month the chart does not cover buys nothing at all.
-    """
-    if not header:
-        return False
-    here = (header['year'], header['month'])
-    planned = [tuple(p.get('month') or ()) for p in chart.purchases(mem.get('chapter') or 0)]
-    adjusted = ((_plan_region(mem).get('chart_plan') or {}).get('purchases') or {}).get('month')
-    if adjusted:
-        planned.append(tuple(adjusted))
-    return any(plan > here for plan in planned)
-
-
 def _plan(mem, header):
     from .bargains import plan_bargains
-    return plan_bargains(mem, _base_month_plan(mem, header), header)
+    shop = plan_bargains(mem, _base_month_plan(mem, header), header)
+    if isinstance(shop, dict) and 'merchant_spendable_start' not in shop:
+        # The first plan-time budget is the month-end evidence for the
+        # no-card-purchase alarm. Later frames may already include soldiers,
+        # recruitment or recovery payments and must not replace it.
+        spendable = _merchant_alarm_spendable(mem, shop, header)
+        if type(spendable) is int and spendable >= 0:
+            shop['merchant_spendable_start'] = spendable
+        chart_spendable = _merchant_spendable(mem, shop, header)
+        if type(chart_spendable) is int and chart_spendable >= 0:
+            # Chart/adjusted purchases are allowed to use this raw balance at
+            # payment time; keep it separately from the reserve-net extras budget.
+            shop['merchant_chart_spendable_start'] = chart_spendable
+    return shop
 
 
 def _base_month_plan(mem, header):
@@ -1373,63 +1456,7 @@ def _base_month_plan(mem, header):
         _reserve_general_repair(mem, shop, (header or {}).get('gold'))
         _limit_soldier_refill(mem, shop, header)
         return shop
-    adjusted = _adjusted_plan(mem, header, key) if header else None
-    if adjusted:
-        return adjusted
-    spec = None
-    if header:
-        spec = chart.purchase_for(mem.get('chapter') or 0, header['year'], header['month'])
-    ahead = _charted_purchase_ahead(mem, header)
-    if not spec:
-        if ahead:
-            if _soldier_count_current(mem, header) and mem['soldiers_seen'] <= LOW_ARMY:
-                return _soldier_refill_plan(mem, header, key)
-            reserve, _ = _extras_reserve(mem, header)
-            if not reserve and not _recruit_shortage(mem):
-                return None
-            shop = mem['shop'] = {'key': key, 'items': [], 'soldiers': 0,
-                'merchant_done': True, 'soldiers_done': True, 'gold_start': header['gold'],
-                'variant': 'egg_recovery_only'}
-            _plan_extras(mem, shop, reserve, False)
-            return shop
-        return _soldier_refill_plan(mem, header, key)
-    gold = header['gold']
-    if gold >= spec['chart_gold']:
-        items = [list(i) for i in spec['cards']]
-        variant, deviation = 'chart', None
-        # Unpriced cards would overstate the gold left for soldiers.
-        leftover = (gold - sum(KNOWN_PRICES[name] * qty for name, qty in items)
-                    if all(name in KNOWN_PRICES for name, _ in items) else None)
-    else:
-        items, left = [], gold
-        for name, qty in spec['priority']:
-            if name not in KNOWN_PRICES:
-                break
-            n = min(qty, left // KNOWN_PRICES[name])
-            if n:
-                items.append([name, n])
-                left -= n * KNOWN_PRICES[name]
-        leftover = left
-        variant = 'budget_boss_kit_first'
-        deviation = f"所持金{gold}Gがチャート想定{spec['chart_gold']}G未満"
-    # With a later charted purchase ahead, its budget wins: the chart's own
-    # soldier count is the ceiling. Otherwise the gold left goes to soldiers.
-    limit = spec['soldiers'] if ahead else SOLDIER_CAP
-    reserve, recruit = _extras_reserve(mem, header)
-    if leftover is None:
-        reserve = 0          # unpriced cards: no measured room for the egg
-    soldiers = (spec['soldiers'] if leftover is None
-                else max(0, min(limit, leftover - reserve)))
-    shop = mem['shop'] = {'key': key, 'items': items, 'soldiers': soldiers, 'merchant_done': False,
-                          'variant': variant,
-                          'soldiers_done': soldiers == 0, 'gold_start': gold}
-    _plan_extras(mem, shop, reserve, recruit)
-    _record(mem, 'month_plan', chart_step=month_chart_step(mem), strategy_variant=variant, month=key, gold=gold,
-            plan={'cards': items, 'soldiers': shop['soldiers']}, deviation_reason=deviation,
-            expected_metric={'chart_cards': [list(i) for i in spec['cards']],
-                             'chart_soldiers': spec['soldiers'], 'chart_gold': spec['chart_gold']},
-            reason=spec['note'])
-    return shop
+    return _soldier_refill_plan(mem, header, key)
 
 
 def _soldier_refill_plan(mem, header, key):
@@ -1446,6 +1473,12 @@ def _soldier_refill_plan(mem, header, key):
     shop = mem['shop'] = {'key': key, 'items': [], 'soldiers': soldiers, 'merchant_done': False,
                           'variant': 'soldier_refill_only', 'soldiers_done': soldiers == 0,
                           'gold_start': gold}
+    if not _soldier_count_current(mem, header):
+        # The zero/small plan was sized without this month's real count: after
+        # the free measurement lands it may be replanned once. A plan made
+        # with the count already known is deliberate and must not be second-
+        # guessed (docich#6270 review: fully stocked merchant month).
+        shop['soldier_replan_after_measurement'] = True
     _plan_extras(mem, shop, reserve, recruit)
     _record(mem, 'month_plan', chart_step=month_chart_step(mem), strategy_variant='soldier_refill_only',
             month=key, gold=gold,
@@ -1556,7 +1589,9 @@ def _chikujou_reserve(mem, shop):
         # g684 2-9: deferral zeroed recruit_reserve, so building spent the
         # fee every month while generals stayed short (7 of 13).
         recruit = max(recruit, RECRUIT_COST)
-    cards = [] if shop.get('merchant_done') else shop.get('items') or []
+    bargain_extras = set(shop.get('bargain_cards') or ())
+    cards = ([] if shop.get('merchant_done') else
+             [row for row in (shop.get('items') or []) if row[0] not in bargain_extras])
     if any(name not in KNOWN_PRICES for name, _ in cards):
         return None  # an unpriced required purchase is not spare money
     return (max(WAGE_RESERVE, _egg_recovery_wage_floor(mem)) + egg + repair + recruit + soldiers
@@ -1640,14 +1675,19 @@ def _merchant_spendable(mem, shop, header):
     if repair is None or any(type(v) is not int or v < 0 for v in (egg, recruit)):
         return None
     if (shop.get('recruit_priority')
-            and shop.get('recruit') not in ('done', 'not_needed', 'opened', 'unverified')):
+            and shop.get('recruit') in ('check', 'pending')):
         # The merchant is visited before _prioritise_recruit measures the fee.
         # Keep the whole batch's fee out of the spare-cash budget so an
         # optional card cannot spend the month's recruitment money. The live
         # 49-10 merchant had 8734G yet skipped an affordable card because the
         # boolean necessity hold treated the pending recruit as unaffordable.
         recruit = max(recruit, RECRUIT_COST * _recruit_units(shop))
-    return max(0, header['gold'] - _egg_recovery_wage_floor(mem) - egg - repair - recruit)
+    return max(0, header['gold'] - WAGE_SPEND_HOLD - egg - repair - recruit)
+
+
+def _merchant_alarm_spendable(mem, shop, header):
+    """Month-end evidence budget available to this month's merchant cards."""
+    return _merchant_spendable(mem, shop, header)
 
 
 def _goninja_budget(mem, header):

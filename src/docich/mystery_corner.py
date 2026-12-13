@@ -29,11 +29,13 @@ so the board must not depend on which ones won. The prediction therefore
 always opens on the complete clue/alibi set, from which exactly one suspect's
 alibi fails.
 
-Time bounds: ``ends_at`` (catalog duration) stays the hard cap; every wait is
-clamped to the remaining budget minus the reveal/restore reserve
-(``SESSION_RESERVE_S`` = the four reveal parts plus the restore handshake).
-The reveal always runs before the restore so the audience sees the answer the
-commitment covered.
+Time bounds: ``ends_at`` (catalog duration) stays the hard cap for the
+earlier phases; every wait there is clamped to the remaining budget minus
+the reveal/restore reserve (``SESSION_RESERVE_S`` = the four reveal parts,
+one bounded narration-drain window, plus the restore handshake). The reveal
+itself is the committed ending: its parts keep a minimum dwell and drain
+their queued narration even past ``ends_at``, so the audience always sees
+and hears the answer the commitment covered.
 """
 from __future__ import annotations
 
@@ -63,6 +65,7 @@ from .game_switch import (
 from .mystery_case import CaseError, ai_detective_choice, generate, new_seed
 from .mystery_case import VERSION as CASE_VERSION
 from .mystery_case import (
+    PATTERN_LABELS,
     clue_for_room,
     poll_actions,
     poll_question,
@@ -97,13 +100,26 @@ REVEAL_PARTS = (
     ("motive", 40),
     ("reasoning", 55),
 )
-#: Total reveal dwell; the session reserve below is this plus the restore.
+#: Total reveal dwell; the session reserve below adds the drain + restore.
 REVEAL_SECONDS = sum(seconds for _name, seconds in REVEAL_PARTS)
 
-#: Time kept aside for the reveal display + the restore switch.
-#: #2757 allocates the reveal as four explained parts (200s) plus the restore
-#: handshake, so the reserve covers both and every earlier wait is clamped.
-SESSION_RESERVE_S = REVEAL_SECONDS + 100.0
+#: Reveal waits never collapse to zero. Each part keeps a minimum on-screen
+#: dwell and its queued narration is drained (bounded) before the next part
+#: or the restore switch, even when ``ends_at`` has already passed — the
+#: reveal is the committed ending, not a phase that may be skipped.
+MIN_REVEAL_PART_SECONDS = 15.0
+VOICE_DRAIN_POLL_S = 2.0
+VOICE_DRAIN_TIMEOUT_S = 90.0
+#: Queue-unobservable fallback: estimated Japanese speech rate plus margin.
+ESTIMATED_SPEECH_CHARS_PER_SEC = 6.0
+ESTIMATED_SPEECH_MARGIN_S = 10.0
+ESTIMATED_SPEECH_MAX_S = 120.0
+
+#: Time kept aside for the reveal display + narration drain + the restore
+#: switch. #2757 allocates the reveal as four explained parts (200s); the
+#: reserve adds one bounded drain window and the restore handshake so the
+#: committed ending fits even when earlier phases run long.
+SESSION_RESERVE_S = REVEAL_SECONDS + VOICE_DRAIN_TIMEOUT_S + 70.0
 INTRO_SECONDS = 30
 #: Twitch poll bounds are 15..1800s; the corner stays well inside them.
 POLL_DURATION_S = 120
@@ -256,6 +272,15 @@ def _sink_counts(value, total):
         raw = value.get(key)
         out[key] = raw if type(raw) is int and 0 <= raw <= total else 0
     return out if sum(out.values()) <= total else fallback
+
+
+def _estimated_speech_seconds(text):
+    """Fallback playback estimate when the audio queue is not observable."""
+    if not isinstance(text, str) or not text:
+        return 0.0
+    return min(ESTIMATED_SPEECH_MAX_S,
+               len(text) / ESTIMATED_SPEECH_CHARS_PER_SEC
+               + ESTIMATED_SPEECH_MARGIN_S)
 
 
 def _contested_outcomes(remote):
@@ -846,6 +871,9 @@ class MysteryCornerManager:
                 "speech": _sink_counts(result.get("speech"), 1),
                 "kind": spoken_kind,
             }
+        # The reveal waits on the spoken text (drain + estimate fallback);
+        # ``None`` marks an already-announced part on resume.
+        return spoken
 
     def _poll_client(self, state):
         try:
@@ -896,15 +924,7 @@ class MysteryCornerManager:
             session checks between phases so an operator move (or another
             owner's durable switch request) is noticed promptly.
             """
-            canonical = self._canonical()
-            if canonical is None:
-                return None
-            if (canonical.get("phase") == "draining"
-                    and self._matches_active(canonical, identity)):
-                return "draining"
-            if _stable(canonical) and not self._matches_active(canonical, identity):
-                return "moved"
-            return None
+            return self._slot_interrupted(state)
 
         interrupted = None
         try:
@@ -965,6 +985,10 @@ class MysteryCornerManager:
             # Another owner's durable switch request is draining: hand the slot
             # back (the restore queues behind the drain like yoso's does).
             return self._restore(state, end_reason="manual")
+        # Last stragglers: narration enqueued by the reveal (or an earlier
+        # phase) must not still be playing when the slot switches away. The
+        # wait is bounded and aborts instantly on manual stop / slot loss.
+        self._wait_audio(state)
         return self._restore(state, end_reason=end_reason)
 
     def _record_run_ledger(self, state, case, session, *, end_reason):
@@ -1014,13 +1038,114 @@ class MysteryCornerManager:
             return
         self.sleep(min(seconds, remaining))
 
+    def _slot_interrupted(self, state):
+        """``"moved"``/``"draining"`` when the shared slot left this corner.
+
+        Same conditions ``_run_active_session`` polls between phases; the
+        reveal waits observe them between ticks so an operator move or
+        another owner's durable switch is noticed promptly.
+        """
+        identity = state.get("mystery_runtime_identity")
+        canonical = self._canonical()
+        if canonical is None:
+            return None
+        if (canonical.get("phase") == "draining"
+                and self._matches_active(canonical, identity)):
+            return "draining"
+        if _stable(canonical) and not self._matches_active(canonical, identity):
+            return "moved"
+        return None
+
+    def _reveal_wait_aborted(self, state):
+        """Manual stop or slot loss ends a reveal wait immediately."""
+        if self._stop_requested():
+            return True
+        return self._slot_interrupted(state) == "moved"
+
+    def _voice_queue_observable(self):
+        try:
+            from .mystery_narration import voice_queue_dir
+
+            return voice_queue_dir(self.g).is_dir()
+        except Exception:
+            return False
+
+    def _wait_audio(self, state, *, spoken=None, speech_started=None):
+        """Bounded wait until this corner's queued narration has played out.
+
+        The shared Soren audio queue is fire-and-forget
+        (``enqueue_audio_text`` only drops a marker file), so callers poll
+        the ``mystery:*`` markers until they drain — the same contract
+        ``yoso_narration.voice_items_in_flight`` exposes. When the queue
+        directory is not observable (offline runs, tests) the wait falls
+        back to the estimated speech time derived from the spoken text,
+        measured from ``speech_started`` (the enqueue moment) so a caller
+        that already dwelled on the part does not double-count the
+        estimate (#6073). Manual stop and slot loss abort immediately, and
+        the whole wait is capped so a stuck audio worker can never hang
+        the corner.
+        """
+        if not self.audio_enabled:
+            return
+        try:
+            from .mystery_narration import voice_items_in_flight
+        except Exception:
+            return
+        if self._voice_queue_observable():
+            deadline = self.clock() + VOICE_DRAIN_TIMEOUT_S
+            while self.clock() < deadline:
+                if self._reveal_wait_aborted(state):
+                    return
+                try:
+                    if voice_items_in_flight(self.g) == 0:
+                        return
+                except Exception:
+                    return
+                self.sleep(min(VOICE_DRAIN_POLL_S,
+                                max(0.05, deadline - self.clock())))
+            return
+        # Queue state is not observable: wait out the estimated playback,
+        # counted from the enqueue so time already spent on the part's
+        # dwell is not waited twice.
+        estimate = _estimated_speech_seconds(spoken)
+        end = ((speech_started if speech_started is not None else self.clock())
+               + estimate)
+        while self.clock() < end:
+            if self._reveal_wait_aborted(state):
+                return
+            self.sleep(min(VOICE_DRAIN_POLL_S, max(0.05, end - self.clock())))
+
+    def _reveal_part_wait(self, state, *, seconds, spoken):
+        """One reveal part: guaranteed dwell + narration drain, never 0s.
+
+        ``ends_at`` remains the hard cap for the earlier phases, but the
+        reveal is the committed ending: every part keeps at least
+        ``MIN_REVEAL_PART_SECONDS`` on screen and its queued narration is
+        drained before the next part or ``_restore``. Both waits are
+        chunked so ``_stop_requested()``/``"moved"`` abort them promptly.
+        """
+        remaining = self._remaining(state)
+        dwell = max(MIN_REVEAL_PART_SECONDS, min(seconds, remaining))
+        # ``_speak`` enqueued this part's narration just before this wait,
+        # so the unobservable-queue estimate is measured from ~now: the
+        # part's total budget is max(dwell, estimate), never dwell +
+        # estimate (#6073 — the estimate already ran during the dwell).
+        speech_started = self.clock()
+        end = speech_started + dwell
+        while self.clock() < end:
+            if self._reveal_wait_aborted(state):
+                return
+            self.sleep(min(VOICE_DRAIN_POLL_S, max(0.05, end - self.clock())))
+        self._wait_audio(state, spoken=spoken, speech_started=speech_started)
+
     def _phase_intro(self, state, case, session):
         session["phase"] = "intro"
         self._write_view(state, case, session, phase="intro")
         from .mystery_narration import intro_text
 
-        facts = (f"舞台: {case.place}\n被害者: {case.victim}\n時刻: {case.time_label}\n"
-                 f"容疑者: {len(case.suspects)}人")
+        facts = (f"舞台: {case.theme_label}（{case.place}）\n被害者: {case.victim}\n"
+                 f"時刻: {case.time_label}\n容疑者: {len(case.suspects)}人\n"
+                 + "\n".join(case.intro))
         overlay = f"{case.headline()}（{case.time_label}）\n容疑者 {len(case.suspects)}人"
         self._speak(state, session, kind="intro", fallback=intro_text(case),
                     overlay=overlay, facts=facts)
@@ -1047,18 +1172,26 @@ class MysteryCornerManager:
     def _phase_deduction(self, state, case, session):
         session["phase"] = "deduction"
         self._write_view(state, case, session, phase="deduction")
-        from .mystery_narration import deduction_summary_text
+        from .mystery_narration import deduction_rule_text, deduction_summary_text
 
         overlay = (
             f"推理タイム：手がかり{len(case.rooms)}件／アリバイ{len(case.suspects)}人分\n"
-            "時刻つきの手がかりの場所と、各人の証言の場所を突き合わせてください"
+            + deduction_rule_text(case)
         )
-        facts_lines = [f"事件: {case.headline()}（{case.time_label}）"]
+        facts_lines = [
+            f"事件: {case.headline()}（{case.time_label}）",
+            f"推理アーキタイプ: {PATTERN_LABELS.get(case.pattern, case.pattern)}",
+            f"冒頭の異変: {case.intro[2]}",
+            f"推理の切り口: {deduction_rule_text(case)}",
+        ]
         for room in case.rooms:
             clue = clue_for_room(case, room.id)
             facts_lines.append(f"手がかり（{room.name}）: {clue.text if clue else 'なし'}")
         for index, suspect in enumerate(case.suspects):
             facts_lines.append(f"アリバイ（{suspect.name}）: {case.alibi_of(index)}")
+            sighting = case.sighting_of(index)
+            if sighting is not None:
+                facts_lines.append(f"追加証言（{suspect.name}）: {sighting.text}")
         self._speak(state, session, kind="deduction",
                     fallback=deduction_summary_text(case),
                     overlay=overlay, facts="\n".join(facts_lines),
@@ -1114,9 +1247,17 @@ class MysteryCornerManager:
             if index not in session["revealed_suspects"]:
                 session["revealed_suspects"].append(index)
             alibi = case.alibi_of(index)
-            fallback = interrogate_text(suspect.name, alibi)
+            sighting = case.sighting_of(index)
+            fallback = interrogate_text(
+                suspect.name, alibi, relation=suspect.relation,
+                sighting=sighting.text if sighting is not None else None)
             overlay = f"尋問「{suspect.name}（{suspect.role}）」\n{alibi}"
-            facts = f"尋問した容疑者: {suspect.name}（{suspect.role}）\nアリバイ: {alibi}"
+            if sighting is not None:
+                overlay += f"\n追加証言：{sighting.text}"
+            facts = (f"尋問した容疑者: {suspect.name}（{suspect.role}）\n"
+                     f"関係: {suspect.relation}\nアリバイ: {alibi}")
+            if sighting is not None:
+                facts += f"\n追加証言: {sighting.text}"
         session["phase"] = phase
         poll_view = poll_view or {"question": question, "status": "solo"}
         self._write_view(state, case, session, phase=phase, poll=poll_view)
@@ -1446,7 +1587,12 @@ class MysteryCornerManager:
         if not verify_reveal(revealed, case):
             raise MysteryCornerError("mystery reveal does not match the case")
         session["revealed"] = True
-        self._write_view(state, case, session, phase="reveal", reveal_step=1)
+        # docich#6104: the slot guard must run before the first board
+        # write too. A moved slot belongs to another corner now, so even
+        # the step-1 publish and its radio flag refresh must be skipped
+        # (the runner loop below guards the remaining parts).
+        if self._slot_interrupted(state) != "moved":
+            self._write_view(state, case, session, phase="reveal", reveal_step=1)
         from .mystery_narration import (
             reveal_motive_text,
             reveal_reasoning_text,
@@ -1469,17 +1615,19 @@ class MysteryCornerManager:
         verdict_overlay = (
             f"犯人は {culprit_label}\n"
             f"手法：{case.method}／動機：{case.motive}\n"
+            f"トリック：{PATTERN_LABELS.get(case.pattern, case.pattern)}\n"
             f"commit {case.commitment[:16]}… seed {case.seed}\n{result_line}"
         )
         story_overlay = ("事件の全容\n" + "\n".join(revealed["timeline"])
+                         + f"\nトリック：{PATTERN_LABELS.get(case.pattern, case.pattern)}"
                          + f"\n手法：{case.method_how}／証拠：{case.method_evidence}")
         motive_overlay = (
             f"動機：{case.motive}\n{case.motive_reason}。\n"
             f"証拠：{case.motive_room}で見つかった「{case.motive_evidence}」"
-            f"（{case.culprit.name}の名あり）"
         )
         reasoning_overlay = (
-            "推理\n決定打：" + revealed["contradiction"] + "\n\n"
+            f"推理（{PATTERN_LABELS.get(case.pattern, case.pattern)}）\n決定打："
+            + revealed["contradiction"] + "\n\n"
             + "\n".join(f"・{line}" for line in revealed["exclusions"])
         )
         parts = {
@@ -1489,12 +1637,32 @@ class MysteryCornerManager:
             "motive": (reveal_motive_text(case), motive_overlay),
             "reasoning": (reveal_reasoning_text(case), reasoning_overlay),
         }
+        reveal_facts = "\n".join((
+            f"トリック: {PATTERN_LABELS.get(case.pattern, case.pattern)}",
+            f"冒頭の異変: {case.intro[2]}",
+            "時系列: " + " / ".join(revealed["timeline"]),
+            f"決定打: {revealed['contradiction']}",
+        ))
         for step, (name, seconds) in enumerate(REVEAL_PARTS, start=1):
+            if self._slot_interrupted(state) == "moved":
+                # The shared slot belongs to another corner now (#6073):
+                # stop writing the board and stop enqueueing narration into
+                # the shared audio queue — the remaining parts would play
+                # over the next corner. A manual stop is different: this
+                # corner still owns the slot and the reveal is the committed
+                # ending, so the remaining parts are still announced while
+                # their waits abort on the first tick.
+                break
             self._write_view(state, case, session, phase="reveal", reveal_step=step)
             fallback, overlay = parts[name]
-            self._speak(state, session, kind="reveal", fallback=fallback,
-                        overlay=overlay, marker=f"reveal:{name}", allow_llm=False)
-            self._grace_display(state, seconds)
+            spoken = self._speak(state, session, kind="reveal", fallback=fallback,
+                                 overlay=overlay, facts=reveal_facts,
+                                 marker=f"reveal:{name}", allow_llm=False)
+            if spoken is not None:
+                # Never a zero-second skip: the dwell floor plus the bounded
+                # narration drain guarantee the part is actually seen/heard
+                # even when ``ends_at`` has already passed.
+                self._reveal_part_wait(state, seconds=seconds, spoken=spoken)
         session["reveal_done"] = True
         self._save(state)
 

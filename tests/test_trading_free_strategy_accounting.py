@@ -14,7 +14,6 @@ from docich.trading.depth import DepthBook, DepthLevel  # noqa: E402
 from docich.trading.free_strategy.broker import settle_observation  # noqa: E402
 from docich.trading.free_strategy.contract import Artifact, StrategyError  # noqa: E402
 from docich.trading.free_strategy.evaluation import evaluate  # noqa: E402
-from docich.trading.free_strategy.generation import generate  # noqa: E402
 from docich.trading.free_strategy.service import build_context, run_cycle  # noqa: E402
 from docich.trading.free_strategy.store import LabStore  # noqa: E402
 from docich.trading.market_data import MarketFrame  # noqa: E402
@@ -131,6 +130,35 @@ def test_target_waits_for_post_decision_book_then_fills_once(tmp_path):
         store.close()
 
 
+def test_buy_budget_walks_best_asks_instead_of_deepest_level(tmp_path):
+    store, identity = _experiment(tmp_path)
+    try:
+        store.accept(
+            identity, 0, bar=900.0, accepted_at=1_000.0, run_id="run-thin-book",
+            decision=_target("0.002"), prices={"BTC/JPY": D("1000000")},
+        )
+        markets, books, statuses = _observation(D("1000000"), book_at=1_002.0, fetched_at=1_002.0)
+        template = books["BTC/JPY"]
+        asks = [DepthLevel(D("1001000"), D("1"))]
+        asks.extend(DepthLevel(D("100000000") + index, D("1")) for index in range(19))
+        books = {"BTC/JPY": DepthBook(template.symbol, template.bids, tuple(asks), as_of=template.as_of)}
+
+        exp = settle_observation(
+            store, identity, markets=markets, books=books, statuses=statuses, now=1_002.0,
+        )
+
+        fills = store.recent_fills(identity)
+        assert len(fills) == 1
+        # capital 10000 × max_deployed 0.30 = 3000 JPY. The best ask costs
+        # 1001000 × 1.001 slippage per BTC, so the rounded affordable amount
+        # covers the whole 0.002 BTC target even though the twentieth ask is
+        # near 100M JPY.
+        assert D(fills[0]["amount"]) == D("0.002")
+        assert D(exp["account"]["positions"]["BTC/JPY"]) == D("0.002")
+    finally:
+        store.close()
+
+
 def test_fill_records_fees_and_account_is_net_of_costs(tmp_path):
     store, identity = _experiment(tmp_path)
     try:
@@ -207,7 +235,11 @@ def test_service_uses_gateway_fetched_at_contract(tmp_path):
     candidate = _artifact()
     try:
         store.register(candidate)
-        store.create(candidate.digest, now=1_000.0, capital="10000", days=1)
+        identity = store.create(candidate.digest, now=1_000.0, capital="10000", days=1)
+        store.accept(
+            identity, 0, bar=900.0, accepted_at=1_000.0, run_id="run-target",
+            decision=_target("0.001"), prices={"BTC/JPY": D("1000000")},
+        )
     finally:
         store.close()
 
@@ -273,7 +305,7 @@ def test_evaluation_never_grants_live_authority(tmp_path):
         report = evaluate(store, identity, now=1_100.0)
         assert report["net_pnl_jpy"] == "100"
         assert report["live_eligible"] is False
-        assert "live_broker_not_implemented" in report["blockers"]
+        assert "promotion_judgement_required" in report["blockers"]
     finally:
         store.close()
 
@@ -305,26 +337,166 @@ def test_evaluation_keeps_intrabucket_drawdown_after_recovery(tmp_path):
         store.close()
 
 
-def test_generation_daily_budget_allows_only_one_provider_request(tmp_path):
-    calls = []
-
-    def provider(prompt: str) -> str:
-        calls.append(prompt)
-        return json.dumps({
-            "source": "def decide(context): return {'schema_version': 1, 'target_positions': [], 'state': {}, 'reason': 'wait'}",
-            "name": "generated",
-            "family": "daily-budget",
-            "thesis": "one provider request per UTC day",
-        })
-
-    first = generate(
-        tmp_path, image=IMAGE, symbols=["BTC/JPY"], brief="test daily budget",
-        now_fn=lambda: 10 * 86400 + 100.0, text_fn=provider,
+def test_cycle_accepts_twelve_symbols_without_a_symbol_cap(tmp_path):
+    symbols = [f"S{index:02d}/JPY" for index in range(12)]
+    trading_dir = tmp_path / "trading"
+    store = LabStore(trading_dir / "free-strategies" / "lab.sqlite3")
+    candidate = Artifact.create(
+        source="def decide(context): return {'schema_version': 1, 'target_positions': [], 'state': {}, 'reason': 'wait'}",
+        image=IMAGE, name="twelve", family="no-cap", thesis="twelve pairs", symbols=symbols,
     )
-    second = generate(
-        tmp_path, image=IMAGE, symbols=["BTC/JPY"], brief="test daily budget",
-        now_fn=lambda: 10 * 86400 + 200.0, text_fn=provider,
+    try:
+        store.register(candidate)
+        store.create(candidate.digest, now=1_000.0, capital="10000", days=1)
+    finally:
+        store.close()
+
+    def market(symbol):
+        return MarketInfo(symbol=symbol, base=symbol.split("/")[0], quote="JPY", spot=True,
+                          active=True, amount_step=D("0.0001"), min_amount=D("0.0001"),
+                          min_cost=D("1"), taker_fee_rate_base=D("0"), taker_fee_rate_quote=D("0"))
+
+    class Gateway:
+        def discover_markets(self):
+            return {symbol: market(symbol) for symbol in symbols}
+
+        def fetch_market_frames(self, requested, *, timeframe, limit, now):
+            assert list(requested) == symbols
+            assert timeframe == "5m" and limit == 144 and now == 2_000.0
+            return {symbol: MarketFrame(
+                symbol=symbol, timeframe_seconds=300, timestamps=(1_200.0, 1_500.0),
+                closes=(D("100"), D("101")), volumes=(D("1"), D("1")),
+            ) for symbol in symbols}
+
+        def fetch_circuit_break_statuses(self, requested, *, fetched_at=None):
+            return {}
+
+        def fetch_depth_books(self, requested, *, now, limit=20):
+            return {}
+
+    class Runner:
+        def __init__(self):
+            self.preflights = 0
+            self.contexts = []
+
+        def preflight(self):
+            self.preflights += 1
+
+        def run(self, artifact, context):
+            self.contexts.append(context)
+            return {"schema_version": 1, "target_positions": [], "state": {}, "reason": "wait"}
+
+    runner = Runner()
+    result = run_cycle(trading_dir, image=IMAGE, gateway=Gateway(), runner=runner,
+                       now_fn=lambda: 2_000.0)
+    assert result == {"mode": "PAPER", "status": "idle", "completed": 1, "error_codes": []}
+    assert runner.preflights == 1 and len(runner.contexts) == 1
+    assert runner.contexts[0]["allowed_symbols"] == symbols
+
+
+def test_cycle_fetches_valuation_books_only_for_open_or_pending_symbols(tmp_path):
+    symbols = ["BTC/JPY", "ETH/JPY"]
+    trading_dir = tmp_path / "trading"
+    store = LabStore(trading_dir / "free-strategies" / "lab.sqlite3")
+    candidate = Artifact.create(
+        source="def decide(context): return {'schema_version': 1, 'target_positions': [], 'state': {}, 'reason': 'wait'}",
+        image=IMAGE, name="selective-depth", family="no-cap", thesis="selective depth", symbols=symbols,
     )
-    assert first["status"] == "registered"
-    assert second == {"status": "skipped", "reason": "generation_daily_budget"}
-    assert len(calls) == 1
+    try:
+        store.register(candidate)
+        identity = store.create(candidate.digest, now=1_000.0, capital="10000", days=1)
+        store.accept(
+            identity, 0, bar=900.0, accepted_at=1_000.0, run_id="run-target",
+            decision=_target("0.001"), prices={"BTC/JPY": D("1000000"), "ETH/JPY": D("300000")},
+        )
+    finally:
+        store.close()
+
+    def market(symbol):
+        return MarketInfo(symbol=symbol, base=symbol.split("/")[0], quote="JPY", spot=True,
+                          active=True, amount_step=D("0.0001"), min_amount=D("0.0001"),
+                          min_cost=D("1"), taker_fee_rate_base=D("0"), taker_fee_rate_quote=D("0"))
+
+    class Gateway:
+        def __init__(self):
+            self.circuit_requests = []
+            self.depth_requests = []
+
+        def discover_markets(self):
+            return {symbol: market(symbol) for symbol in symbols}
+
+        def fetch_market_frames(self, requested, *, timeframe, limit, now):
+            return {symbol: MarketFrame(
+                symbol=symbol, timeframe_seconds=300, timestamps=(1_200.0, 1_500.0),
+                closes=(D("100"), D("101")), volumes=(D("1"), D("1")),
+            ) for symbol in symbols}
+
+        def fetch_circuit_break_statuses(self, requested, *, fetched_at=None):
+            self.circuit_requests.append(list(requested))
+            return {symbol: CircuitBreakStatus(
+                symbol, "NONE", "NORMAL", fetched_at, fetched_at=fetched_at,
+            ) for symbol in requested}
+
+        def fetch_depth_books(self, requested, *, now, limit=20):
+            self.depth_requests.append(list(requested))
+            return {symbol: DepthBook(
+                symbol,
+                bids=(DepthLevel(D("999000"), D("1")),),
+                asks=(DepthLevel(D("1001000"), D("1")),),
+                as_of=now,
+            ) for symbol in requested}
+
+    class Runner:
+        def preflight(self):
+            return None
+
+        def run(self, artifact, context):
+            return {"schema_version": 1, "target_positions": [], "state": {}, "reason": "wait"}
+
+    gateway = Gateway()
+    result = run_cycle(trading_dir, image=IMAGE, gateway=gateway, runner=Runner(),
+                       now_fn=lambda: 2_000.0)
+    assert result["error_codes"] == []
+    assert gateway.circuit_requests == [["BTC/JPY"]]
+    assert gateway.depth_requests == [["BTC/JPY"]]
+
+
+def test_oversized_context_fails_before_any_guest_launch(tmp_path):
+    trading_dir = tmp_path / "trading"
+    store = LabStore(trading_dir / "free-strategies" / "lab.sqlite3")
+    candidate = _artifact()
+    try:
+        store.register(candidate)
+        store.create(candidate.digest, now=1_000.0, capital="10000", days=1)
+    finally:
+        store.close()
+
+    huge = D("1" + "0" * 600_000)       # two bars put the rendered context above MAX_INPUT
+
+    class Gateway:
+        def discover_markets(self):
+            return {"BTC/JPY": _market()[0]}
+
+        def fetch_market_frames(self, requested, *, timeframe, limit, now):
+            return {"BTC/JPY": MarketFrame(
+                symbol="BTC/JPY", timeframe_seconds=300,
+                timestamps=(1_200.0, 1_500.0), closes=(huge, huge), volumes=(D("1"), D("1")),
+            )}
+
+        def fetch_circuit_break_statuses(self, requested, *, fetched_at=None):
+            return {}
+
+        def fetch_depth_books(self, requested, *, now, limit=20):
+            return {}
+
+    class ForbiddenRunner:
+        def preflight(self):
+            raise AssertionError("guest must not launch for an oversized context")
+
+        def run(self, artifact, context):
+            raise AssertionError("guest must not launch for an oversized context")
+
+    result = run_cycle(trading_dir, image=IMAGE, gateway=Gateway(), runner=ForbiddenRunner(),
+                       now_fn=lambda: 2_000.0)
+    assert result == {"mode": "PAPER", "status": "degraded", "completed": 0,
+                      "error_codes": ["context_input_limit"]}

@@ -156,6 +156,41 @@ def _stream_profile_diagnostics(cfg, repo):
     return result
 
 
+def _stream_profile_actionable(stream):
+    """Whether a stream projection may raise the runtime severity.
+
+    The old Soren-side ``configure_linux_stream_profile.sh`` was retired with
+    the direct-stream ownership migration. Its absence therefore is not an
+    actionable production drift: it only makes the legacy comparison
+    unavailable. Missing effective values remain fail-closed evidence, and an
+    actual drift against a complete reference remains actionable.
+    """
+    if not isinstance(stream, dict):
+        return False
+    if stream.get("status") == "warn":
+        return True
+    if stream.get("status") != "unavailable":
+        return False
+    missing = stream.get("missing")
+    if (isinstance(missing, list) and missing
+            and all(isinstance(item, str) and item.startswith("profile_default.")
+                    for item in missing)):
+        return False
+    return True
+
+
+def _enforce_severity_trigger_invariant(diagnostics):
+    """Ensure a gateway-promoted WARN/CRITICAL names at least one trigger."""
+    if not isinstance(diagnostics, dict) or diagnostics.get("status") not in {"warn", "critical"}:
+        return
+    triggers = diagnostics.get("severity_triggers")
+    if not isinstance(triggers, dict):
+        triggers = {}
+        diagnostics["severity_triggers"] = triggers
+    if not any(value is True for value in triggers.values()):
+        triggers["severity_unattributed"] = True
+
+
 def _augment_stream_profile(result, cfg, repo, gateway):
     diagnostics = result.get("diagnostics")
     if not isinstance(diagnostics, dict):
@@ -168,8 +203,18 @@ def _augment_stream_profile(result, cfg, repo, gateway):
         return result
     stream = _stream_profile_diagnostics(cfg, repo)
     diagnostics["stream"] = stream
-    if stream["status"] != "ok" and diagnostics.get("status") == "ok":
+    triggers = diagnostics.get("severity_triggers")
+    if not isinstance(triggers, dict):
+        triggers = {}
+        diagnostics["severity_triggers"] = triggers
+    actionable = _stream_profile_actionable(stream)
+    triggers["stream_profile_drift"] = stream.get("status") == "warn"
+    triggers["stream_profile_comparison_unavailable"] = (
+        stream.get("status") == "unavailable" and actionable
+    )
+    if actionable and diagnostics.get("status") == "ok":
         diagnostics["status"] = "warn"
+    _enforce_severity_trigger_invariant(diagnostics)
     if len(json.dumps(diagnostics, separators=(",", ":")).encode()) > gateway.DIAGNOSTICS_JSON_MAX:
         raise ValueError("diagnostics output too large")
     return result

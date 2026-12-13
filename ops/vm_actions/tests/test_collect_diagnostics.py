@@ -1,8 +1,14 @@
+import contextlib
+import copy
 import importlib.util
+import io
 import json
 import os
+import re
+import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -164,6 +170,26 @@ def test_rotation_excluded_map_collapses_non_string_reasons():
     module = load_collector()
     for reason in ([], {}, [{}], {"unexpected": "DO-NOT-PUBLISH"}, None, True, 7, 3.5):
         assert module._rotation_excluded_projection({"yosou-oh": reason}) == {"yosou-oh": "unknown"}
+
+
+def test_pause_owner_record_marks_an_operator_pause(tmp_path):
+    module = load_collector()
+    (tmp_path / "radio_worker.paused").write_text("")
+    (tmp_path / "radio_worker.paused.owner.json").write_text(json.dumps({"owner": "operator"}))
+    assert module._pause_owner(tmp_path, "radio_worker", 1000) == "operator_owned"
+
+
+def test_pause_owner_without_an_owner_record_stays_unknown(tmp_path):
+    module = load_collector()
+    (tmp_path / "radio_worker.paused").write_text("")
+    assert module._pause_owner(tmp_path, "radio_worker", 1000) == "unknown"
+
+
+def test_pause_owner_with_a_malformed_owner_record_stays_unknown(tmp_path):
+    module = load_collector()
+    (tmp_path / "radio_worker.paused").write_text("")
+    (tmp_path / "radio_worker.paused.owner.json").write_text("{not json")
+    assert module._pause_owner(tmp_path, "radio_worker", 1000) == "unknown"
 
 
 def test_rotation_excluded_map_is_absent_and_bounded(tmp_path):
@@ -441,6 +467,9 @@ def test_auto_restore_detail_and_released_settles_are_fixed_enums(tmp_path):
                          "attempts": 1, "next_attempt_at": 120,
                          "last_status": "noop",
                          "last_detail": "restore-failure-unproven"},
+        "auto_restore_skip": {"request_id": "DO-NOT-PUBLISH", "corner": "nethack",
+                              "reason": "plane_phase_parked",
+                              "plane_phase": "failed", "at": 115},
         "released_settle_outcomes": {
             "nethack": {"request_id": "DO-NOT-PUBLISH", "at": 110,
                         "outcome": "deferred"},
@@ -452,6 +481,8 @@ def test_auto_restore_detail_and_released_settles_are_fixed_enums(tmp_path):
     module._collect_corner_files(tmp_path, output, 100)
     rotation = output["corner_rotation"]
     assert rotation["auto_restore_detail"] == "restore-failure-unproven"
+    assert rotation["auto_restore_skip_reason"] == "plane_phase_parked"
+    assert rotation["auto_restore_skip_at"] == 115
     assert rotation["released_settles"] == {
         "nethack": "deferred", "ninvaders": "unknown"}
     rendered = json.dumps(output, ensure_ascii=False)
@@ -663,6 +694,14 @@ def test_hanjuku_telemetry_is_enum_only_and_never_publishes_frames_or_state():
     assert output['end_reason']=='screen_stalled'
     assert output['bot_phase']=='battle' and output['bot_actions_sent']==17
     assert output['battles_finished']==1
+    state['bot_version']='hanjuku-chart-v1457-empty-kit-cancel'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1457-empty-kit-cancel'
+    state['bot_version']='hanjuku-chart-v1458-merchant-mickey-priority'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1458-merchant-mickey-priority'
+    state['bot_version']='hanjuku-chart-v1567-sortie-panel-occluded'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1567-sortie-panel-occluded'
+    state['bot_version']='hanjuku-chart-v1569-chikujou-scan'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1569-chikujou-scan'
     assert 'SECRET' not in json.dumps(output)
     state.update(end_reason='SECRET-OUTCOME',bot_phase='SECRET-PHASE',bot_actions_sent='SECRET-COUNT',screen_unchanged_seconds=float('nan'))
     output=module._project_corner_state(state)
@@ -1170,6 +1209,7 @@ def test_lawsim_counters_are_collected_and_survive_the_hard_ceiling(tmp_path):
         'narration':{'enqueued':3,'delivery_failed':1,'skipped':2,'frames':6,
                      'text':'DO-NOT-PUBLISH'},
         'overlay_announcements':{'sent':5,'failed':0,'skipped':1,'title':'DO-NOT-PUBLISH'},
+        'status_overlay_hidden_sources':['statsOverlay','opsOverlay'],
         'bills':[{'name':'DO-NOT-PUBLISH'}]}),encoding='utf-8')
     programs=module._collect_programs(state_dir,tmp_path/'soren',now)
     corners={**programs,'state_dir_found':True}
@@ -1177,6 +1217,7 @@ def test_lawsim_counters_are_collected_and_survive_the_hard_ceiling(tmp_path):
                                       'state_dir_found':True},now)
     assert lawsim['narration']=={'enqueued':3,'delivery_failed':1,'skipped':2,'frames':6}
     assert lawsim['overlay_announcements']=={'sent':5,'failed':0,'skipped':1}
+    assert lawsim['status_overlay_hidden_count']==2
     assert lawsim['status']=='completed' and lawsim['game']=='lawsim-view'
     assert lawsim['end_reason']=='operator-moved-during-lawsim'
     assert lawsim['present'] is True and lawsim['readable'] is True
@@ -1204,6 +1245,8 @@ def test_lawsim_counters_are_collected_and_survive_the_hard_ceiling(tmp_path):
     assert dropped['corner_rotation']['present'] is False
     assert decoded['lawsim']['narration']=={'enqueued':3,'delivery_failed':1,'skipped':2,'frames':6}
     assert decoded['lawsim']['overlay_announcements']=={'sent':5,'failed':0,'skipped':1}
+    assert decoded['lawsim']['status_overlay_hidden_count']==2
+    assert 'statsOverlay' not in json.dumps(decoded['lawsim'],ensure_ascii=False)
     # Unknown status/game values never leave the collector.
     odd=module._lawsim_projection({'lawsim_corner':{'present':True,'readable':True,
                                                     'status':'SECRET-STATUS','game':'x'}},now)
@@ -1341,6 +1384,11 @@ def test_corners_whole_section_drop_keeps_switch_and_ledger_skeleton():
     assert [row['corner'] for row in rows]==['hanjuku-hero','nsnake']
     assert rows[0]['error_kind']=='execution-error'
     assert rows[0]['reason_code']=='failed-corner-slot-released'
+    states=dec['corner_rotation']['corner_states']
+    assert states['yoso_corner']['status']=='completed'
+    assert states['yoso_corner']['end_reason']=='audio-complete'
+    assert states['yoso_corner']['readable'] is True
+    assert 'evidence' not in states['yoso_corner']
     assert len(json.dumps(decoded).encode('utf-8'))<=module.HARD_JSON_BYTES
 
 
@@ -1373,6 +1421,49 @@ def test_soren91_corner_reports_the_switch_error_that_ended_the_corner(tmp_path)
     assert 'viewer_timeout' in entry['last_error']
     rendered=json.dumps(result,ensure_ascii=False)
     assert 'DO-NOT-PUBLISH' not in rendered and '70eb5f95' not in rendered
+
+
+def test_switch_error_codes_match_game_switch():
+    module=load_collector()
+    with mock.patch.object(sys,'path',[str(ROOT/'src'),*sys.path]):
+        from docich import game_switch, retro_corner
+    expected={value for name,value in vars(game_switch).items()
+              if name.startswith('ERROR_') and isinstance(value,str)}
+    assert module.SWITCH_ERROR_CODES==expected
+    assert retro_corner.SWITCH_ERROR_CODES==expected
+
+
+def test_corner_start_failure_code_is_a_fixed_enum(tmp_path):
+    module=load_collector()
+    assert module._project_corner_state(
+        {'start_failure_code':'readiness_timeout'})['start_failure_code']=='readiness_timeout'
+    for value in (None,'DO-NOT-PUBLISH','token=SUPERSECRET123',1,True,['timeout'],{}):
+        entry=module._project_corner_state({'start_failure_code':value})
+        assert entry['start_failure_code'] is None
+    assert module._corner_stub(
+        {'status':'interrupted','start_failure_code':'timeout'})['start_failure_code']=='timeout'
+
+
+def test_manual_retro_and_soren91_corners_are_projected(tmp_path):
+    module=load_collector()
+    state_dir=tmp_path/'run'
+    state_dir.mkdir(parents=True)
+    for name,game in (('retro_corner_manual','nsnake'),('soren91_corner_manual','soren91')):
+        (state_dir/f'{name}.json').write_text(json.dumps({
+            'status':'interrupted','game':game,'completed_at':1.0,
+            'end_reason':'switch-terminal-before-corner-active',
+            'start_failure_code':'start_failed',
+            'switch_request_id':'DO-NOT-PUBLISH'}),encoding='utf-8')
+
+    result=module._collect_programs(state_dir,tmp_path/'soren',int(time.time()))
+
+    for name,game in (('retro_corner_manual','nsnake'),('soren91_corner_manual','soren91')):
+        entry=result[name]
+        assert entry['present'] is True and entry['readable'] is True
+        assert entry['status']=='interrupted' and entry['game']==game
+        assert entry['end_reason']=='switch-terminal-before-corner-active'
+        assert entry['start_failure_code']=='start_failed'
+        assert 'DO-NOT-PUBLISH' not in json.dumps(entry)
 
 
 def test_soren91_corner_redacts_the_error_and_refuses_unknown_enums(tmp_path):
@@ -1626,6 +1717,75 @@ def test_hanjuku_chart_progress_is_allowlisted_counters_only():
     assert chart['strategy_variant']=='budget_boss_kit_first' and chart['name_entered'] is True
     output=module._project_corner_state(state)
     assert output['bot_version']=='hanjuku-chart-v2'
+    state['bot_version']='hanjuku-chart-v1433-fort-recall-evidence'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1433-fort-recall-evidence'
+    state['bot_version']='hanjuku-chart-v1434-camp-dispatch-evidence'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1434-camp-dispatch-evidence'
+    state['bot_version']='hanjuku-chart-v1435-recall-dispatch-unattributed'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1435-recall-dispatch-unattributed'
+    state['bot_version']='hanjuku-chart-v1442-adjusted-plan-stock-cards'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1442-adjusted-plan-stock-cards'
+    state['bot_version']='hanjuku-chart-v1438-chikujou-castle-width-fold'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1438-chikujou-castle-width-fold'
+    state['bot_version']='hanjuku-chart-v1443-boss-companion-stage-timeout'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1443-boss-companion-stage-timeout'
+    state['bot_version']='hanjuku-chart-v1448-auto-carry-safe-card'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1448-auto-carry-safe-card'
+    state['bot_version']='hanjuku-chart-v1449-chikujou-hold-note'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1449-chikujou-hold-note'
+    state['bot_version']='hanjuku-chart-v1450-attack-route-revalidation'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1450-attack-route-revalidation'
+    state['bot_version']='hanjuku-chart-v1451-dome-camp-terminal-evidence'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1451-dome-camp-terminal-evidence'
+    state['bot_version']='hanjuku-chart-v1450-password-dispatch'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1450-password-dispatch'
+    state['bot_version']='hanjuku-chart-v1451-defense-wait-probe'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1451-defense-wait-probe'
+    state['bot_version']='hanjuku-chart-v1452-battle-card-row-evidence'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1452-battle-card-row-evidence'
+    state['bot_version']='hanjuku-chart-v1449-dome-camp-terminal-evidence'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1449-dome-camp-terminal-evidence'
+    state['bot_version']='hanjuku-chart-v1447-password-measured-order'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1447-password-measured-order'
+    state['bot_version']='hanjuku-chart-v1440-chikujou-event-text-advance'
+    assert module._project_corner_state(state)['bot_version'] == 'hanjuku-chart-v1440-chikujou-event-text-advance'
+    for marker in (
+        'hanjuku-chart-v1460-password-entered-field',
+        'hanjuku-chart-v1461-melee-only-ugokazaru',
+        'hanjuku-chart-v1462-status-panel-owner-guard',
+        'hanjuku-chart-v1463-battle-menu-scrolled-bottom',
+        'hanjuku-chart-v1464-status-panel-owner-followups',
+        'hanjuku-chart-v1465-unowned-screen-review-guards',
+        'hanjuku-chart-v1466-status-panel-owner-name',
+        'hanjuku-chart-v1467-status-panel-owner-unreadable-egg',
+        'hanjuku-chart-v1469-recall-yjump-goal',
+        'hanjuku-chart-v1470-ch4-site-bounded-wait',
+        'hanjuku-chart-v1473-hidden-season-site-priority',
+        'hanjuku-chart-v1474-departure-request-ownership',
+        'hanjuku-chart-v1476-site-cursor-shape',
+        'hanjuku-chart-v1480-ch4-boss-dispatch',
+        'hanjuku-chart-v1478-site-nearest-source',
+        'hanjuku-chart-v1472-status-panel-owner-unreadable-skip',
+        'hanjuku-chart-v1477-boss-camp-recall',
+        'hanjuku-chart-v1483-ch12-boss-staging',
+        'hanjuku-chart-v1486-ch4-southern-kings',
+        'hanjuku-chart-v1487-ch4-southern-kings',
+        'hanjuku-chart-v1478-departure-request-ownership',
+        'hanjuku-chart-v1481-boss-camp-recall-followup',
+        'hanjuku-chart-v1482-departure-request-ownership',
+        'hanjuku-chart-v1484-sortie-kit-evidence-confidence',
+        'hanjuku-chart-v1490-fort-recall-picker-owner-bounded',
+        'hanjuku-chart-v1491-card-abandon-retreat-ban',
+        'hanjuku-chart-v1492-boss-only-card-miss-eligibility',
+        'hanjuku-chart-v1493-card-open-bounded',
+        'hanjuku-chart-v1494-card-open-bounded-audit',
+        'hanjuku-chart-v1493-recall-scene-covered-dispatch',
+        'hanjuku-chart-v1495-recall-scene-covered-dispatch-audit',
+        'hanjuku-chart-v1498-recall-battle-mode-lost',
+        'hanjuku-chart-v1500-boss-wave-stock-cards',
+    ):
+        state['bot_version'] = marker
+        assert module._project_corner_state(state)['bot_version'] == marker
     assert 'SECRET' not in json.dumps(output)
     state['bot_chart'].update(chart_step='SECRET step',month='SECRET',strategy_variant='SECRET-X',
                               wins=True,gold='12')
@@ -1673,7 +1833,61 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
     from docich.hanjuku.version import BOT_VERSION
 
     module = load_collector()
-    versions = (BOT_VERSION, "hanjuku-script-v1", "hanjuku-chart-v2",
+    versions = (BOT_VERSION, "hanjuku-chart-v1811-speedrun-event-merchant-reentry",
+                "hanjuku-chart-v1785-speedrun-precached-broken-recall",
+                "hanjuku-chart-v1786-speedrun-phantom-campaign-rearm",
+                "hanjuku-chart-v1788-speedrun-summon-dialogue-receipt",
+                "hanjuku-chart-v1788-speedrun-summon-dialogue-receipt",
+                "hanjuku-chart-v1787-speedrun-unrevealed-card-audit",
+                "hanjuku-chart-v1789-speedrun-phantom-observed-age",
+                "hanjuku-chart-v1790-speedrun-active-wave-zero-audit",
+            "hanjuku-chart-v1791-stale-sortie-cancel-audit",
+            "hanjuku-chart-v1791-speedrun-stale-sortie-cancel-audit",
+            "hanjuku-chart-v1792-boss-summon-audit",
+            "hanjuku-chart-v1792-speedrun-boss-summon-audit",
+            "hanjuku-chart-v1831-ch9-ambush-right",
+            "hanjuku-chart-v1831-speedrun-ch9-ambush-right",
+            "hanjuku-chart-v1832-shop-list-header-filter",
+            "hanjuku-chart-v1832-speedrun-shop-list-header-filter",
+            "hanjuku-chart-v1833-corridor-home-owned-audit",
+            "hanjuku-chart-v1838-boss-launch-audit-evidence",
+            "hanjuku-chart-v1838-speedrun-boss-launch-audit-evidence",
+            "hanjuku-chart-v1839-empty-card-list-audit",
+            "hanjuku-chart-v1839-speedrun-empty-card-list-audit",
+            "hanjuku-chart-v1835-camp-target-shift-lock",
+            "hanjuku-chart-v1837-merchant-review-followup",
+            "hanjuku-chart-v1837-speedrun-merchant-review-followup",
+            "hanjuku-chart-v1840-confirmed-card-kit-spent",
+            "hanjuku-chart-v1840-speedrun-confirmed-card-kit-spent",
+            "hanjuku-chart-v1841-ch9-boss-x-offset",
+            "hanjuku-chart-v1841-speedrun-ch9-boss-x-offset",
+            "hanjuku-chart-v1842-diag-map-movement",
+            "hanjuku-chart-v1842-speedrun-diag-map-movement",
+            "hanjuku-chart-v1843-opening-control-order",
+            "hanjuku-chart-v1843-speedrun-opening-control-order",
+            "hanjuku-chart-v1844-okunote-effect-text",
+            "hanjuku-chart-v1844-speedrun-okunote-effect-text",
+            "hanjuku-chart-v1845-card-refusal-retired",
+            "hanjuku-chart-v1845-speedrun-card-refusal-retired",
+            "hanjuku-chart-v1846-speedrun-chapter-card-price-ceiling",
+            "hanjuku-chart-v1847-ch10-direct-boss-gather",
+            "hanjuku-chart-v1847-speedrun-ch10-direct-boss-gather",
+            "hanjuku-chart-v1848-post-month-roster-reopen",
+            "hanjuku-chart-v1849-egg-pending-settled",
+            "hanjuku-chart-v1849-speedrun-egg-pending-settled",
+            "hanjuku-chart-v1851-speedrun-sortie-interrupt-unsent",
+            "hanjuku-chart-v1852-road-attack-win-progress",
+            "hanjuku-chart-v1852-speedrun-road-attack-win-progress",
+            "hanjuku-chart-v1853-confused-red-message",
+            "hanjuku-chart-v1855-ch10-boss-two-sources",
+            "hanjuku-chart-v1857-egg-resummon-block",
+            "hanjuku-chart-v1858-hero-only-retreat",
+            "hanjuku-chart-v1859-nebaneba-grey-egg-menu",
+            "hanjuku-chart-v1860-monster-enemy-cursor-hold",
+            "hanjuku-chart-v1861-target-owner-mismatch",
+            "hanjuku-chart-v1862-arrival-probe-menu-owner",
+
+                "hanjuku-script-v1", "hanjuku-chart-v2",
                 "hanjuku-chart-v129-battle-card-progress",
                 "hanjuku-chart-v130-summer-cursor-evidence",
                 "hanjuku-chart-v131-defense-month-economy",
@@ -1694,11 +1908,94 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                 "hanjuku-chart-v158-native-starter-pane",
                 "hanjuku-chart-v159-egg-recheck-wall-risk",
                 "hanjuku-chart-v162-starter-selected-row-cursor",
+                "hanjuku-chart-v1628-general-loop-permanent",
+                "hanjuku-chart-v1629-general-jump-confirmed-absence",
+                "hanjuku-chart-v1632-merchant-unbought-issue-body",
+                "hanjuku-chart-v1640-summon-egg-reselect",
+                "hanjuku-chart-v1659-flow-session-enums",
+                "hanjuku-chart-v1648-menu-and-egg-loss-review",
+                "hanjuku-chart-v1653-recall-stage-ownership",
+                "hanjuku-chart-v1651-sortie-lifecycle-enum",
+                "hanjuku-chart-v1646-blind-a-reviewed-decision",
+                "hanjuku-chart-v1639-soldier-wait-plan",
+                "hanjuku-chart-v1650-house-phase-enum",
+                "hanjuku-chart-v1634-broken-egg-not-loss",
+                "hanjuku-chart-v1655-camp-abandon-flow-summary",
+                "hanjuku-chart-v1657-merchant-payroll-budget",
+                "hanjuku-chart-v1658-hub-first-launch-priority",
+                "hanjuku-chart-v1660-recall-stage-ownership",
+                "hanjuku-chart-v1671-cursor-diagonal-feedback",
+                "hanjuku-chart-v1680-stall-battle-counts",
+                "hanjuku-chart-v1690-castle-jump-unlisted",
+                "hanjuku-chart-v1696-cardless-escalation",
+                "hanjuku-chart-v1695-diag-frame-staleness",
+                "hanjuku-chart-v1699-wave-sortie-3way",
+                "hanjuku-chart-v1701-dying-egg-priority",
+                "hanjuku-chart-v1707-general-list-press-ceiling",
+            "hanjuku-chart-v1708-unreadable-block-order-hold",
+            "hanjuku-chart-v1709-month-menu-unowned-exit",
+            "hanjuku-chart-v1710-card-unreadable-hold",
+            "hanjuku-chart-v1711-card-unreadable-depart-record",
+            "hanjuku-chart-v1712-unowned-exit-outranks-house",
+            "hanjuku-chart-v1713-month-dialog-voicing-advance",
+            "hanjuku-chart-v1714-unowned-escape-blink-pair",
+            "hanjuku-chart-v1715-battle-panel-egg-evidence",
+            "hanjuku-chart-v1716-spent-panel-egg-gray",
+            "hanjuku-chart-v1717-conserved-panel-egg-order",
+            "hanjuku-chart-v1718-panel-egg-zero-wins",
+            "hanjuku-chart-v1719-unreadable-melee-power",
+            "hanjuku-chart-v1720-yield-requeue-unpaid-month-sub",
+            "hanjuku-chart-v1721-unreadable-command-open-expiry",
+            "hanjuku-chart-v1722-ally-hp0-unreadable-recheck",
+            "hanjuku-chart-v1723-chikujou-abort-scroll-state",
+            "hanjuku-chart-v1724-chikujou-yield-requeue",
+            "hanjuku-chart-v1725-payment-confirm-yield-guard",
+                "hanjuku-chart-v1706-soldier-receipt-settle",
+                "hanjuku-chart-v1691-card-unclassified-bound",
+                "hanjuku-chart-v1692-sortie-walk-inflight",
+                "hanjuku-chart-v1693-order-blocker-record",
+                "hanjuku-chart-v1694-order-starve-normal-yield",
+                "hanjuku-chart-v1697-general-list-batch-scan",
+                "hanjuku-chart-v1698-chikujou-unverified-hold",
+                "hanjuku-chart-v1700-battle-card-proactive",
+                "hanjuku-chart-v1701-launch-latch-offscreen",
+                "hanjuku-chart-v1702-unconfirmed-kit-depart",
+                "hanjuku-chart-v1703-unconfirmed-kit-depart",
+                "hanjuku-chart-v1704-unconfirmed-kit-depart",
+                "hanjuku-chart-v1705-dying-egg-priority",
+                "hanjuku-chart-v1688-camp-first-month",
+            "hanjuku-chart-v1689-camp-recall-arrival-track",
+                "hanjuku-chart-v1683-chikujou-scan-evidence",
+                "hanjuku-chart-v1684-chikujou-unseen-ledger",
+                "hanjuku-chart-v1686-diag-frames-newest",
+                "hanjuku-chart-v1681-chikujou-frames",
+                "hanjuku-chart-v1682-chapter8-relay-staging",
+                "hanjuku-chart-v1685-menu-lag-speedup",
+                "hanjuku-chart-v1687-card-census-unblock",
+                "hanjuku-chart-v1679-stall-months-advanced",
+                "hanjuku-chart-v1678-stall-window-progress",
+                "hanjuku-chart-v1677-battle-start-hp-unread",
+                "hanjuku-chart-v1675-resume-close-bound",
+                "hanjuku-chart-v1673-month-yield-dispatch",
+                "hanjuku-chart-v1672-chapter8-blocked-legs",
+                "hanjuku-chart-v1669-burst-pinch-resend",
+                "hanjuku-chart-v1668-battle-opening-menu",
+                "hanjuku-chart-v1662-camp-receipt-loss",
+                "hanjuku-chart-v1664-menu-batch-diag-nav",
+                "hanjuku-chart-v1661-corridor-cardless-wave",
+                "hanjuku-chart-v1663-egg-loss-card-signature",
+                "hanjuku-chart-v1647-egg-unavailable-menu-proof",
+                "hanjuku-chart-v1633-empty-card-select-zero-stock",
+                "hanjuku-chart-v1645-chikujou-sortie-deferred",
                 "hanjuku-chart-v163-recruit-dialog-eligibility",
                 "hanjuku-chart-v164-source-location-recheck",
                 "hanjuku-chart-v165-resume-starter-readiness",
                 "hanjuku-chart-v166-egg-recovery-receipt",
                 "hanjuku-chart-v167-fake-hero-reveal",
+                "hanjuku-chart-v1674-serve-worker-250ms",
+                "hanjuku-chart-v1676-agent-hot-reload",
+                "hanjuku-chart-v1670-launch-confirm-retry",
+                "hanjuku-chart-v1672-month-yield-dispatch",
                 "hanjuku-chart-v168-general-repair-budget",
                 "hanjuku-chart-v169-repair-interruption",
                 "hanjuku-chart-v170-chapter-two-boss",
@@ -1850,10 +2147,109 @@ def test_hanjuku_hotload_versions_are_fixed_values_not_an_arbitrary_prefix():
                  "hanjuku-chart-v1373-egg-receipt-settle",
                  "hanjuku-chart-v1375-boss-dispatch-guarantee",
                  "hanjuku-chart-v1392-dispatch-starve-measure",
+                 "hanjuku-chart-v1393-roster-due-consume",
                  "hanjuku-chart-v1397-recall-map-hold",
                  "hanjuku-chart-v1398-egg-retry-on-hp-loss",
                  "hanjuku-chart-v1399-recall-map-hold",
+                 "hanjuku-chart-v1445-early-resource-rescue",
+                 "hanjuku-chart-v1446-password-measured-order",
+                 "hanjuku-chart-v1446-boss-companion-wait-bound",
+                 "hanjuku-chart-v1447-password-measured-order",
+                 "hanjuku-chart-v1448-auto-carry-safe-card",
+                 "hanjuku-chart-v1449-chikujou-hold-note",
+                 "hanjuku-chart-v1450-attack-route-revalidation",
+                 "hanjuku-chart-v1450-password-dispatch",
+                 "hanjuku-chart-v1451-defense-wait-probe",
+                 "hanjuku-chart-v1452-battle-card-row-evidence",
+                 "hanjuku-chart-v1453-attack-route-revalidation",
+                 "hanjuku-chart-v1464-verified-month-blind-nav",
+                 "hanjuku-chart-v1456-live-boss-sortie-audit",
                  "hanjuku-chart-v1402-sortie-audit-confidence",
+                 "hanjuku-chart-v1409-chikujou-affordability-retry",
+                 "hanjuku-chart-v1415-merchant-strong-first",
+                 "hanjuku-chart-v1416-card-miss-after-use",
+                 "hanjuku-chart-v1417-stall-refresh",
+                 "hanjuku-chart-v1418-spend-next-card",
+                 "hanjuku-chart-v1419-hero-move-backoff",
+                 "hanjuku-chart-v1420-chikujou-reserve-check",
+                 "hanjuku-chart-v1424-sortie-measured-kit",
+                 "hanjuku-chart-v1442-adjusted-plan-stock-cards",
+                 "hanjuku-chart-v1443-boss-companion-stage-timeout",
+                 "hanjuku-chart-v1485-camp-watch-identity-subset",
+                 "hanjuku-chart-v1551-boss-month-phase-guard",
+                 "hanjuku-chart-v1561-camp-resend-scene-reset",
+                 "hanjuku-chart-v1566-egg-attempt-retry",
+                 "hanjuku-chart-v1569-chikujou-scan",
+                 "hanjuku-chart-v1552-chapter-end-save-accept",
+                 "hanjuku-chart-v1552-ch9-sortie-speed",
+                 "hanjuku-chart-v1555-spend-eggs-and-cards",
+                 "hanjuku-chart-v1557-order-start-proof",
+                 "hanjuku-chart-v1559-selected-card-interruption",
+                 "hanjuku-chart-v1558-game-over-issue",
+                 "hanjuku-chart-v1562-ch9-road-and-boss-efficiency",
+                 "hanjuku-chart-v1565-camp-recall-dome-text-hold",
+                 "hanjuku-chart-v1571-duel-melee-only",
+                 "hanjuku-chart-v1572-sortie-picker-resume",
+                 "hanjuku-chart-v1573-recall-preempt",
+                 "hanjuku-chart-v1574-audit-reissue-dedupe",
+                 "hanjuku-chart-v1574-clear-ending-scene-scan",
+                 "hanjuku-chart-v1575-ch9-ambush-x-offset",
+                 "hanjuku-chart-v1575-ch9-cliff-camp-recall",
+                 "hanjuku-chart-v1576-stale-wave-fresh-cell",
+                 "hanjuku-chart-v1577-boss-redirect-y-jump",
+                 "hanjuku-chart-v1581-move-arrival-observed",
+                 "hanjuku-chart-v1582-mechanical-boss-purpose",
+                 "hanjuku-chart-v1583-ch9-cavalry-and-ch12-keep-three",
+                 "hanjuku-chart-v1583-card-miss-evidence",
+                 "hanjuku-chart-v1584-stepless-card-ledger",
+                 "hanjuku-chart-v1585-card-row-unread",
+                 "hanjuku-chart-v1587-sortie-launch-latch",
+                 "hanjuku-chart-v1586-corridor-probe-count",
+                 "hanjuku-chart-v1586-announce-interrupt-settle",
+                 "hanjuku-chart-v1592-unreadable-card-loop",
+                 "hanjuku-chart-v1593-unreadable-card-source",
+                 "hanjuku-chart-v1594-boss-no-start",
+                 "hanjuku-chart-v1596-boss-card-retreat-residual",
+                 "hanjuku-chart-v1590-boss-sole-starved-break",
+                 "hanjuku-chart-v1594-chikujou-hold-receipt",
+                 "hanjuku-chart-v1595-boss-order-recovery",
+                 "hanjuku-chart-v1598-boss-move-retry",
+                 "hanjuku-chart-v1599-boss-move-retry",
+                 "hanjuku-chart-v1600-ch4-boss-not-direct",
+                 "hanjuku-chart-v1601-sortie-identity",
+                 "hanjuku-chart-v1602-sortie-fail-identity",
+                 "hanjuku-chart-v1605-boss-egg-unread",
+                 "hanjuku-chart-v1606-ch4-boss-source-reach",
+                 "hanjuku-chart-v1607-chikujou-noncontiguous",
+                 "hanjuku-chart-v1609-normal-loss-no-refusal",
+                 "hanjuku-chart-v1612-month-floor-dispatch",
+                 "hanjuku-chart-v1613-general-loss-card-spend",
+                 "hanjuku-chart-v1614-boss-last-general-escape",
+                 "hanjuku-chart-v1615-boss-egg-audit",
+                 "hanjuku-chart-v1616-fort-deferral-requeue",
+                 "hanjuku-chart-v1617-frontline-refill",
+                 "hanjuku-chart-v1618-chikujou-defer-resume",
+                 "hanjuku-chart-v1619-boss-entry-seed",
+                 "hanjuku-chart-v1620-boss-entry-seed-review",
+                 "hanjuku-chart-v1621-boss-entry-seed-survival",
+                 "hanjuku-chart-v1622-recall-dispatch-owner",
+                 "hanjuku-chart-v1623-recall-y-jump-no-resend",
+                 "hanjuku-chart-v1624-progress-stall-issue",
+                 "hanjuku-chart-v1625-bounded-roster-retry",
+                 "hanjuku-chart-v1626-card-purchase-path",
+                 "hanjuku-chart-v1627-general-loop-diag",
+                 "hanjuku-chart-v1628-progress-stall-hardening",
+                 "hanjuku-chart-v1608-recall-y-recovery",
+                 "hanjuku-chart-v1610-general-list-recovery",
+                 "hanjuku-chart-v1611-sortie-floor-priority",
+                 "hanjuku-chart-v1605-retreat-card-flow",
+                 "hanjuku-chart-v1606-normal-general-card-spend",
+                 "hanjuku-chart-v1607-chikujou-scan-inner",
+                 "hanjuku-chart-v1601-comment-strategy",
+                 "hanjuku-chart-v1602-sortie-identity",
+                 "hanjuku-chart-v1597-chikujou-defer-reason",
+                 "hanjuku-chart-v1598-egg-row-scroll",
+                 "hanjuku-chart-v1596-chikujou-deferral-skip",
 )
     for version in versions:
         assert module._project_corner_state({'bot_version': version})['bot_version'] == version
@@ -2242,11 +2638,13 @@ class CollectorContractTests(CollectorFixture):
     def test_infra_pid_file_is_recorded_not_unregistered(self):
         self.write_required_alive()
         (self.soren / "tmp" / "state" / "start_all.pid").write_text(f"{self.alive_pid()}\n")
-        proc = self.run_collector()
-        data = json.loads(proc.stdout)
-        self.assertNotIn("start_all", data["workers"]["unregistered"])
-        self.assertEqual(data["workers"]["details"]["start_all"]["infra"], True)
-        self.assertEqual(data["workers"]["details"]["start_all"]["alive"], True)
+        # Inspect the worker projection before the JSON size budget: the budget
+        # is allowed to clear the whole details block, while this classification
+        # contract belongs to the collector projection itself.
+        workers = load_collector()._collect_workers(self.soren, self.now)
+        self.assertNotIn("start_all", workers["unregistered"])
+        self.assertEqual(workers["details"]["start_all"]["infra"], True)
+        self.assertEqual(workers["details"]["start_all"]["alive"], True)
 
     def test_lane_guard_dirs_are_not_lanes(self):
         self.write_required_alive()
@@ -3160,8 +3558,35 @@ class RotationTimerUnitProjectionTests(unittest.TestCase):
         self.assertIs(timer["active"], True)
         self.assertIs(timer["enabled"], True)
         self.assertIs(timer["legacy_alias"], True)
+        self.assertEqual(
+            set(timer["system_legacy"]),
+            {"service_active", "service_enabled", "timer_active", "timer_enabled"},
+        )
+        self.assertIs(timer["duplicate_owner"], True)
         self.assertNotIn("DO-NOT-PUBLISH", json.dumps(result))
         self.assertNotIn(str(self.base), json.dumps(result))
+
+    def test_system_legacy_owner_projection_exposes_only_booleans(self):
+        module = self.module
+
+        def active(unit, scope="user"):
+            if scope == "system":
+                return unit == module.SYSTEM_LEGACY_ROTATION_SERVICE
+            return True
+
+        with mock.patch.object(module, "_unit_is_active", side_effect=active), \
+             mock.patch.object(module, "_unit_is_enabled", return_value=True):
+            result = module._collect_system_legacy_rotation_owner(True)
+        self.assertIs(result["duplicate_owner"], True)
+        self.assertEqual(result["system_legacy"], {
+            "service_active": True,
+            "service_enabled": True,
+            "timer_active": False,
+            "timer_enabled": True,
+        })
+        rendered = json.dumps(result)
+        self.assertNotIn("docich", rendered)
+        self.assertNotIn(str(self.base), rendered)
 
 
 def test_rotation_latch_projects_fixed_identity_without_request_id(tmp_path):
@@ -3269,6 +3694,16 @@ def test_manual_reservation_is_visible_without_automatic_pending(tmp_path):
     assert output["retro_corner"]["game_audio"]["status"] == "applied"
     assert "DO-NOT-PUBLISH" not in json.dumps(output)
     assert before == {p.name: p.read_bytes() for p in tmp_path.iterdir()}
+
+
+def test_manual_projection_accepts_text_game_parent(tmp_path):
+    module = load_collector()
+    projection = module._rotation_manual_pending_projection(tmp_path, {"manual_pending": {
+        "corner": "text-game", "state_file": "retro_corner_manual.json",
+        "selected_at": 100, "request_id": "request-1",
+    }}, 200)
+    assert projection["manual_pending_corner"] == "text-game"
+    assert projection["manual_pending_state_file"] == "retro_corner_manual"
 
 
 def test_manual_projection_requires_exact_declared_owner(tmp_path):
@@ -3650,6 +4085,28 @@ def test_weather_completion_matches_automatic_rotation_and_game_switch_restore(t
                       for p in tmp_path.rglob("*") if p.is_file()}
 
 
+def test_weather_audio_delivery_reason_projects_only_the_fixed_enum(tmp_path):
+    module = load_collector()
+    cases = (
+        ({"status": "failed", "next_index": 0, "reason": "request-invalid"}, "request-invalid"),
+        ({"status": "stopped", "next_index": 2, "reason": "interrupted:playback_interrupted"},
+         "interrupted:playback_interrupted"),
+        ({"status": "stopping", "next_index": 2, "stop_reason": "rejected:runtime_mismatch"},
+         "rejected:runtime_mismatch"),
+        ({"status": "stopped", "next_index": 2, "reason": "DO-NOT-PUBLISH-REASON"}, "unknown"),
+        ({"status": "stopped", "next_index": 2, "reason": "rejected:DO-NOT-PUBLISH-REASON"}, "unknown"),
+    )
+    for delivery, expected in cases:
+        with unittest.mock.patch.object(module, "_rotation_time", side_effect=lambda value: value):
+            (tmp_path / "weather_corner.json").write_text(json.dumps({
+                "status": "completed", "end_reason": "audio-unavailable",
+                "audio_delivery": delivery,
+            }))
+            projection = module._weather_corner_projection(tmp_path, {}, True)
+        assert projection["audio_delivery_reason"] == expected
+        assert "DO-NOT-PUBLISH" not in json.dumps(projection)
+
+
 def test_weather_invalid_request_identity_never_builds_receipt_path(tmp_path):
     module = load_collector()
     valid_rotation_id = "123e4567-e89b-42d3-a456-426614174020"
@@ -3828,6 +4285,8 @@ def test_rotation_error_kind_taxonomy_matches_the_durable_ledger():
     assert module.ROTATION_ERROR_KINDS == corner_rotation.ERROR_KINDS
     assert module.ROTATION_FAILED_CORNER_REASONS == corner_rotation.FAILED_CORNER_REASONS
     assert module.ROTATION_AUTO_RESTORE_STATUSES == corner_rotation.AUTO_RESTORE_STATUSES
+    assert (module.ROTATION_AUTO_RESTORE_SKIP_REASONS
+            == corner_rotation.AUTO_RESTORE_SKIP_REASONS)
     assert (module.ROTATION_AUTO_RESTORE_ATTEMPT_LIMIT
             == corner_rotation.AUTO_RESTORE_ATTEMPT_LIMIT)
 
@@ -5222,9 +5681,12 @@ def test_tsuitate_review_projection_is_bounded():
                   'model_failure':'gate','moves':50,'text':'DO-NOT-PUBLISH',
                   'opponent':'someone','moves_list':['5g5h']},
         'overlay_announcements':{'sent':1,'failed':0,'skipped':0},
+        'chat_announcements':{'sent':1,'failed':0,'skipped':0,'text':'DO-NOT-PUBLISH-CHAT'},
         'narration':{'enqueued':1,'delivery_failed':0,'skipped':0}})
     assert output['review']=={'source':'replay','kind':'ai','failure':'verify-failed',
                              'boundary':'quiet','model_failure':'gate','moves':50}
+    assert output['chat_announcements']=={'sent':1,'failed':0,'skipped':0}
+    assert 'DO-NOT-PUBLISH-CHAT' not in json.dumps(output)
     assert 'DO-NOT-PUBLISH' not in json.dumps(output)
     assert 'someone' not in json.dumps(output)
     assert '5g5h' not in json.dumps(output)
@@ -5662,3 +6124,1512 @@ class BroadcastTemplateProbePermissionTests(unittest.TestCase):
                                    side_effect=PermissionError(13, "denied")):
                 result = module._broadcast_template_probe(template, 100)
         self.assertEqual(result, {"present": False})
+
+
+def test_hanjuku_selection_policy_is_fixed_shape_and_nameless():
+    module = load_collector()
+    mem = {
+        'chapter': 6, 'tick': 1000,
+        'general_select_watch': {
+            '6|アルマムーン|ボス|attack': {
+                'step': 'A:bf8c3dee:Mbe5689', 'obs': 41, 'limit': 40,
+                'roster_size': 2, 'target_slot': 1, 'target_switches': 7,
+                'direction_flips': 6, 'confirm_miss': 3, 'last_action': 'a',
+                'unconfirmed_visits': 4,
+                'last_target': 'マスカット', 'last_cursor': 'シナモン',
+                'state': 'exhausted', 'chapter': 6, 'last_tick': 990,
+                'first_tick': 950}},
+        'general_jump': {'general': 'マスカット', 'phase': 'list', 'age': 5,
+                         'total': 10, 'scrolls': 20, 'menu_presses': 0},
+        'general_jump_skip': {
+            'シナモン': {'tick': 900, 'absent': False},
+            'マスカット': {'tick': 0, 'absent': True}},
+        'general_jump_last': {'why': 'select_opens_status', 'tick': 950},
+        'general_jump_budget': {'last_start': 800, 'sorties': {
+            'A:bf8c3dee:Mbe5689': {'tick0': 1, 'status': 'overdue',
+                                   'count': 3, 'reported': True}}},
+        'orders': {'A:x:Mabc': 'pending', 'A:y:Mabc': 'pending',
+                   'A:z:Mdef': 'done', 'I:w:Mghi': 'failed'},
+    }
+    plans = {
+        'top_signature': {'screen_kind': 'general_list', 'buttons': ['down'],
+                          'count': 80},
+        'trailing_repeat': {'period': 2, 'repeats': 8, 'signatures': [
+            {'screen_kind': 'general_list', 'buttons': ['down']},
+            {'screen_kind': 'general_list', 'buttons': ['a']}]},
+    }
+    policy = module._compact_hanjuku_policy(mem, plan_repeats=plans)
+    loop = policy['selection_loop']
+    assert loop == {
+        'state': 'exhausted', 'obs': 41, 'limit': 40, 'roster_size': 2,
+        'target_slot': 1, 'target_switches': 7, 'direction_flips': 6,
+        'confirm_without_transition': 3, 'unconfirmed_visits': 4,
+        'last_action': 'a', 'age_ticks': 10}
+    jump = policy['general_jump']
+    assert jump['phase'] == 'list' and jump['skips_active'] == 2
+    assert jump['absent_active'] == 1 and jump['budget_spent_sorties'] == 1
+    assert jump['last_why'] == 'select_opens_status' and jump['last_age_ticks'] == 50
+    assert policy['orders_duplicates'] == {
+        'orders_total': 4, 'local_steps': 3, 'duplicated_local_steps': 1,
+        'max_prefixes_per_local_step': 2}
+    assert policy['plan_repeats']['trailing_repeat']['period'] == 2
+    rendered = json.dumps({key: policy[key] for key in (
+        'selection_loop', 'general_jump', 'orders_duplicates', 'plan_repeats')},
+        ensure_ascii=False)
+    for private in ('マスカット', 'シナモン', 'アルマムーン', 'A:x:Mabc',
+                    'A:bf8c3dee:Mbe5689'):
+        assert private not in rendered
+    # The fixed tokens are the only strings; everything else is a count/slot.
+    assert set(loop) == {
+        'state', 'obs', 'limit', 'roster_size', 'target_slot',
+        'target_switches', 'direction_flips', 'confirm_without_transition',
+        'last_action', 'age_ticks', 'unconfirmed_visits'}
+    assert all(type(value) in (int, str, type(None)) for value in loop.values())
+
+
+def test_hanjuku_selection_policy_malformed_values_collapse_to_fixed_tokens():
+    module = load_collector()
+    policy = module._compact_hanjuku_policy({
+        'chapter': 6, 'tick': 100,
+        'general_select_watch': {'秘密の城|秘密|ボス|attack': {
+            'step': 'A:秘密', 'obs': -1, 'limit': 'huge', 'roster_size': 999,
+            'target_switches': 10 ** 9, 'direction_flips': 'x',
+            'confirm_miss': -2, 'unconfirmed_visits': 10 ** 9,
+            'last_action': '自由文', 'state': 'PRIVATE',
+            'last_tick': 90}},
+        'general_jump_skip': {'秘密': {'tick': 'yesterday', 'absent': True}},
+        'general_jump_last': {'why': '自由文', 'tick': 'yesterday'},
+        'orders': {'A:秘密': 'pending'},
+    }, plan_repeats={'top_signature': {'screen_kind': 'PRIVATE',
+                                      'buttons': ['秘密', 'a'], 'count': -1},
+                     'trailing_repeat': {'period': 9, 'repeats': -1,
+                                         'signatures': [{'screen_kind': 'PRIVATE',
+                                                         'buttons': ['秘密']}]}})
+    assert policy['selection_loop']['state'] == 'other'
+    assert policy['selection_loop']['last_action'] == 'other'
+    assert policy['selection_loop']['obs'] is None
+    assert policy['selection_loop']['roster_size'] is None
+    assert policy['selection_loop']['unconfirmed_visits'] is None
+    assert policy['general_jump']['last_why'] == 'other'
+    assert policy['plan_repeats']['top_signature']['screen_kind'] == 'other'
+    assert policy['plan_repeats']['top_signature']['buttons'] == ['other', 'a']
+    assert policy['plan_repeats']['trailing_repeat']['period'] is None
+    assert 'PRIVATE' not in json.dumps(policy) and '秘密' not in json.dumps(policy)
+
+
+def test_hanjuku_absent_skip_window_matches_the_bot_backoff():
+    """The collector mirrors map's bounded backoff without importing it."""
+    from docich.hanjuku.flows import map as map_flow
+
+    module = load_collector()
+    assert (module.HANJUKU_GENERAL_JUMP_ABSENT_LIMIT
+            == map_flow.GENERAL_JUMP_ABSENT_SKIP)
+    assert (module.HANJUKU_GENERAL_JUMP_ABSENT_MAX
+            == map_flow.GENERAL_JUMP_ABSENT_SKIP_MAX)
+    for strikes in (None, 0, -1, 1, 2, 3, 4, 9, 10, 'x'):
+        assert (module._hanjuku_absent_skip_window(strikes)
+                == map_flow._absent_skip_window(strikes))
+
+
+def test_hanjuku_absent_active_uses_the_strike_window_not_a_fixed_hour():
+    module = load_collector()
+    mem = {
+        'tick': 5000,
+        'general_jump_skip': {
+            'g2': {'tick': 0, 'absent': True, 'strikes': 2},
+            'g3': {'tick': 0, 'absent': True, 'strikes': 3},
+            'g0': {'tick': 0, 'absent': True},
+            'seen': {'tick': 0, 'absent': False, 'strikes': 3},
+        },
+    }
+    jump = module._compact_hanjuku_general_jump(mem)
+    # strikes 2 -> 7200 ticks, strikes 3 -> 14400; the old fixed 3600 counted
+    # neither, and the legacy no-strike row stays on 3600.
+    assert jump['absent_active'] == 2
+    assert jump['skips_active'] == 2
+
+    mem['tick'] = 7200
+    assert module._compact_hanjuku_general_jump(mem)['absent_active'] == 1
+    mem['tick'] = 14400
+    assert module._compact_hanjuku_general_jump(mem)['absent_active'] == 0
+
+
+def test_hanjuku_selection_policy_stays_under_the_soft_budget_and_survives_it():
+    module = load_collector()
+    loop = {'obs': 41, 'limit': 40, 'roster_size': 64, 'target_slot': 63,
+            'target_switches': 99, 'direction_flips': 99, 'confirm_miss': 99,
+            'unconfirmed_visits': 8, 'last_action': 'move', 'state': 'exhausted',
+            'last_tick': 990}
+    mem = {'chapter': 6, 'tick': 1000,
+           'general_select_watch': {'x': loop},
+           'general_jump': {'phase': 'confirm', 'age': 96, 'total': 96,
+                            'scrolls': 40},
+           'general_jump_skip': {f'g{i}': {'tick': 0, 'absent': True}
+                                 for i in range(64)},
+           'general_jump_last': {'why': 'general_missing', 'tick': 0},
+           'general_jump_budget': {'last_start': 0, 'sorties': {
+               f'A:{i}:M{i}': {'tick0': i, 'status': 'overdue', 'count': 3}
+               for i in range(64)}},
+           'orders': {f'A:{i}:M{i}': 'pending' for i in range(64)}}
+    plans = {'top_signature': {'screen_kind': 'general_list',
+                               'buttons': ['down', 'a', 'b', 'up'],
+                               'count': 1000000},
+             'trailing_repeat': {'period': 4, 'repeats': 1000000,
+                                 'signatures': [{'screen_kind': 'general_list',
+                                                 'buttons': ['down', 'a']}] * 4}}
+    policy = module._compact_hanjuku_policy(mem, plan_repeats=plans)
+    new_bytes = sum(len(json.dumps(policy[key], ensure_ascii=False).encode())
+                    for key in ('selection_loop', 'general_jump',
+                                'orders_duplicates', 'plan_repeats'))
+    assert new_bytes < 1536
+    # The soft omission keeps policy whole; the hard skeleton keeps it too.
+    payload = {
+        'meta': {'docich_head': '0' * 40},
+        'ai': {'recent_events': [], 'anomalous_components': {}},
+        'workers': {'details': {}},
+        'soren91_drop_profile': {'profileStatus': 'ok', 'groups': {}, 'games': [],
+                                 'slowest': [], 'omittedComparisonGroups': 0,
+                                 'omittedGameGroups': 0},
+        'corners': {'status': 'ok'},
+        'hanjuku_tactical': {'status': 'ok', 'chapter': 6, 'age_sec': 1,
+                             'policy': policy},
+        'storage_breakdown': {'filler': 'x' * (40 * 1024)},
+    }
+    soft = json.loads(module._diagnostics_budget(payload))
+    assert soft['hanjuku_tactical']['status'] == 'output_omitted'
+    for key in ('selection_loop', 'general_jump', 'orders_duplicates',
+                'plan_repeats'):
+        assert key in soft['hanjuku_tactical']['policy']
+
+    payload['storage_breakdown'] = {'filler': 'x' * (70 * 1024)}
+    hard = json.loads(module._diagnostics_budget(payload))
+    assert hard['corners'] == {'status': 'output_omitted',
+                               'reason': 'hard_ceiling'}
+    for key in ('selection_loop', 'general_jump', 'orders_duplicates',
+                'plan_repeats'):
+        assert key in hard['hanjuku_tactical']['policy']
+
+
+def test_hanjuku_decision_buttons_skip_release_waits_and_stay_bounded():
+    module = load_collector()
+    assert module._hanjuku_decision_buttons_skipping_wait([
+        {'type': 'pad', 'buttons': ['down']},
+        {'type': 'wait', 'ms': 60},
+        {'type': 'pad', 'buttons': ['a']}]) == ['down', 'a']
+    assert module._hanjuku_decision_buttons_skipping_wait(
+        [{'type': 'pad', 'buttons': ['up']}] * (module.HANJUKU_DECISION_MAX_ACTIONS + 1)) is None
+    assert module._hanjuku_decision_buttons_skipping_wait([{'type': 'move'}]) is None
+    assert module._hanjuku_decision_buttons_skipping_wait(
+        [{'type': 'pad', 'buttons': ['down', 'down', 'down', 'down']},
+         {'type': 'wait', 'ms': 60},
+         {'type': 'pad', 'buttons': ['a', 'a', 'a', 'a']}]) == \
+        ['down', 'down', 'down', 'down', 'a', 'a', 'a', 'a']
+    assert module._hanjuku_decision_buttons_skipping_wait(
+        [{'type': 'pad', 'buttons': ['down', 'down', 'down', 'down']},
+         {'type': 'wait', 'ms': 60},
+         {'type': 'pad', 'buttons': ['a', 'a', 'a', 'a']}]) is not None
+
+
+def test_hanjuku_decision_rows_carry_planned_buttons(tmp_path):
+    module = load_collector()
+    active = {'game': 'hanjuku-hero', 'runtime_id': 'g1-abcdef12',
+              'generation': 3, 'lease_id': 'lease-1'}
+    identity = {key: active[key] for key in module.HANJUKU_SCENE_IDENTITY}
+    now = 1000.0
+    rows = [
+        {'schema': 1, 'event': 'action_plan', 'at': now - 2,
+         'screen_kind': 'general_list', **identity,
+         'planned_actions': [
+             {'type': 'pad', 'buttons': ['down']},
+             {'type': 'wait', 'ms': 60},
+             {'type': 'pad', 'buttons': ['a']}]},
+        {'schema': 1, 'event': 'decision', 'at': now - 1,
+         'screen_kind': 'general_list', 'decision': 'general_select_exhausted',
+         **identity},
+    ]
+    (tmp_path / 'hanjuku_decisions.jsonl').write_text(
+        '\n'.join(json.dumps(row, ensure_ascii=False) for row in rows) + '\n')
+    parsed = module._hanjuku_decision_rows(tmp_path, active, now)
+    assert parsed[0]['buttons'] == ['down', 'a']
+    assert parsed[1]['buttons'] is None
+    assert 'マスカット' not in json.dumps(parsed, ensure_ascii=False)
+
+
+def _diagnostics_json_bytes(value):
+    return len(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                          separators=(',', ':')).encode('utf-8'))
+
+
+def _headroom_host_section():
+    samples = []
+    for index in range(8):
+        samples.append({
+            'age_sec': 18 + 60 * (7 - index), 'boot': 'a1b2c3d4e5f6',
+            't': 1800000000 - 18 - 60 * (7 - index),
+            'uptime_s': 1000 + 60 * index, 'load1': 0.42, 'load5': 0.5,
+            'load15': 0.6, 'cpu_busy_pct': None if index == 0 else 30.0,
+            'mem_available_kb': 111111, 'mem_total_kb': 444444,
+            'swap_free_kb': 222222, 'swap_total_kb': 333333,
+            'dirty_kb': 1, 'writeback_kb': 0, 'psi_cpu_some10': 1.0,
+            'psi_cpu_full10': 2.0, 'psi_io_some10': 3.0,
+            'psi_io_full10': 4.0, 'psi_mem_some10': 5.0,
+            'psi_mem_full10': 6.0,
+            'disk_read_sectors': None if index == 0 else 1024,
+            'disk_write_sectors': None if index == 0 else 2048,
+            'disk_io_ms': None if index == 0 else 20,
+            'units': 63, 'down_units': []})
+    return {
+        'status': 'ok',
+        'retention': {'interval_sec': 60, 'max_points': 240,
+                      'max_bytes': 262144},
+        'unit_order': ['docich-radio.target', 'docich-worker.service'],
+        'ring_bytes': 54800, 'points_available': 137, 'points': 8,
+        'samples_omitted': 0, 'oldest_age_sec': 420, 'newest_age_sec': 18,
+        'ring_path_kind': 'share', 'boots': 1, 'current_boot': 'a1b2c3d4e5f6',
+        'spans_reboot': False,
+        'runtime': {'service_state': 'failed', 'service_enabled': False,
+                    'timer_state': 'active', 'timer_enabled': True,
+                    'service_result': 'exit-code', 'service_exec_code': 1,
+                    'service_exec_status': 2, 'service_n_restarts': 0,
+                    'journal': {'readable': True, 'lines': 4,
+                                'newest_age_sec': 30,
+                                'signature': 'python_traceback',
+                                'refused_record_bytes': None}},
+        'samples': samples}
+
+
+def _headroom_storage_section():
+    section = {'version': 2, 'categories_overlap': True,
+               'max_entries_per_tree': 100000}
+    names = [
+        'opencode_default_total', 'opencode_worker_total',
+        'opencode_default_snapshot', 'opencode_default_storage',
+        'opencode_default_tool_output', 'opencode_default_log',
+        'opencode_default_other', 'soren_logs', 'soren_tmp', 'say_queue',
+        'browser_profile', 'strategy_archive', 'docich_git', 'soren_live_git',
+        'soren_persist_git', 'voicevox_root', 'gateway_state',
+        'gateway_bundles', 'gateway_releases', 'alt_checkout_tmp_sync',
+        'alt_checkout_soren_src', 'system_journal', 'system_log', 'sys_tmp',
+        'docich_git_objects', 'docich_git_objects_pack']
+    for index, name in enumerate(names):
+        present = index % 3 == 0
+        section[name] = {
+            'present': present, 'scan_complete': True,
+            'count': 1000 * index if present else 0,
+            'allocated_bytes': 1000000 * index if present else 0,
+            'symlink_entries': 0, 'hardlink_duplicates': 0}
+    for family in ('opencode_default', 'opencode_worker'):
+        leaf = {'present': True, 'scan_complete': True, 'count': 1,
+                'allocated_bytes': 100000, 'symlink_entries': 0,
+                'hardlink_duplicates': 0}
+        section[family] = {'scan_complete': True, 'present_count': 3,
+                           'allocated_bytes': 300000,
+                           'db': dict(leaf), 'wal': dict(leaf),
+                           'shm': dict(leaf)}
+    section['sys_tmp_top_level'] = {
+        'git_worktree': {'count': 2, 'allocated_bytes': 2000000},
+        'by_extension': {
+            'ext%02d' % index: {'count': 10 + index,
+                                'allocated_bytes': 1000 * (index + 1)}
+            for index in range(80)},
+        'other': {'count': 3, 'allocated_bytes': 3000},
+        'scan_complete': True}
+    section['sys_tmp_reclaim_candidates'] = {
+        'count': 0, 'allocated_bytes': 0, 'scan_complete': True}
+    return section
+
+
+def _headroom_hanjuku_section():
+    orders = {'9-mechanical-%02d' % index: 'launched'
+              for index in range(20)}
+    orders.update({'9-B1': 'launched', '9-B2': 'pending'})
+    policy = {
+        'chapter': 9, 'bot_version': 'v', 'screen_kind': 'map',
+        'phase': 'field', 'step': 100, 'no_input_streak': 0,
+        'variant': 'chart', 'active': '9-B2', 'tick': 12345,
+        'month': '47-9', 'orders': orders,
+        'captured_count': 9, 'castle_loss_count': 0, 'home_taken': False,
+        'boss_defeated': 0,
+        'retries': {'retry-%02d' % index: index for index in range(18)},
+        'garrison': {'タオ': 2, 'ドンドン': 3}, 'unknown_generals': 0,
+        'sorties': {'s%02d' % index: {'status': 'en_route', 'target': 'タオ',
+                                      'age_ticks': 30 + index, 'relaunch': 0}
+                    for index in range(12)},
+        'march': {'state': 'active', 'overdue': [], 'exhausted': [],
+                  'oldest_age_ticks': None},
+        'boss_victories': {'count': 0, 'sites': []},
+        'boss_cell': {'chapter': 9, 'cell': [874, 637], 'readings': 2,
+                      'age_ticks': 12},
+        'boss_probes': {}, 'post_month': None, 'cursor': [100, 200],
+        'uncertain': False, 'nav_search': False, 'y_jump': None,
+        'approx_map': False, 'approx_fallback': False,
+        'approx_localize_miss': None, 'map_discovery': None,
+        'map_registration_castles': 12,
+        'chart_adjust': {'interim_wanted': False, 'has_plan': True},
+        'recall': {'visible': False},
+        'selection_loop': {'state': 'none'},
+        'general_jump': {'state': 'none'},
+        'orders_duplicates': {'count': 0},
+        'plan_repeats': {'top_signature': {'decision': 'x', 'count': 2},
+                         'trailing_repeat': None},
+        'battle': None, 'monster_panel': None,
+        'recent_decisions': [
+            {'event': 'decision', 'decision': 'order_start',
+             'screen_kind': 'map', 'age_sec': 10 + index * 7,
+             'strategy_variant': None,
+             'buttons': None if index % 3 == 0 else ['a']}
+            for index in range(8)],
+        'sortie_launch': {'order_start': 3, 'order_launched': 1,
+                          'stalled': False},
+        'camp': []}
+    refill = {key: None for key in (
+        'hero_reserve', 'general_reserve', 'payroll_pending', 'low_priority',
+        'done', 'egg_hold', 'recruit_hold')}
+    refill.update({'scope': 'current', 'roster': 'complete_all_seen',
+                   'count': 'enough', 'basis': 'panel', 'check': 'none',
+                   'check_result': 'none', 'outcome': 'none',
+                   'receipt': 'none', 'repair': 'none',
+                   'hero_deferred': 'none', 'planned': 'positive',
+                   'recruit': 'none'})
+    worker = {'present': True, 'readable': True, 'attempts': 5,
+              'rate_limited': 0, 'last_status': 'saved', 'last_detail': None,
+              'last_age_sec': 20, 'claim_age_sec': None,
+              'cooldown_remaining_sec': None,
+              'recent': [{'event': 'adjust_worker', 'age_sec': 30 + index,
+                          'status': 'saved', 'detail': None, 'elapsed_s': 1.2,
+                          'cooldown_s': None} for index in range(4)]}
+    return {'status': 'unsupported_chapter', 'basis': 'bot_record',
+            'age_sec': 2, 'chapter': 9, 'policy': policy,
+            'last_card_assessment': None, 'refill': refill,
+            'last_house_deferral': None, 'chart_worker': worker}
+
+
+def _headroom_corners_section():
+    corners = {
+        'game_switch': {'phase': 'ready', 'active_game': 'hanjuku-hero',
+                        'previous_game': None},
+        'corner_rotation': {'status': 'waiting', 'pending': False,
+                            'failed_corners': []},
+        'retro_corner': {'present': True, 'readable': True,
+                         'status': 'active', 'game': 'hanjuku-hero',
+                         'last_error_code': None,
+                         'decision_plans': {'rows': [{'x': 'y' * 2600}]},
+                         'lock_state': None},
+        'boundary': {'prediction': {'round': None},
+                     'improvement': {'last': None}}}
+    for name in ('weather_corner', 'yoso_corner', 'lawsim_corner',
+                 'paper_corner', 'nethack_corner', 'mystery_corner',
+                 'doushi_corner', 'new_corner'):
+        corners[name] = {'present': False, 'readable': False, 'status': None,
+                         'game': None, 'last_error_code': None,
+                         'updated_at': None}
+    return corners
+
+
+def _headroom_issue_payload():
+    payload = {
+        'status': 'ok', 'meta': {'generated_at': 1800000000},
+        'ai': {'recent_events': [], 'recent_events_omitted': False,
+               'anomalous_components': {}},
+        'workers': {'details': {}}, 'queues': {},
+        'nethack_history': {
+            'daily': {'records': [], 'omitted_records': 0,
+                      'output_omitted': False},
+            'completed_runs': {'records': [], 'omitted_records': 0,
+                               'output_omitted': False}},
+        'nethack_xlog': {},
+        'soren91_drop_profile': {'profileStatus': 'unavailable', 'groups': [],
+                                 'games': [], 'slowest': []},
+        'storage_breakdown': _headroom_storage_section(),
+        'host_metrics': _headroom_host_section(),
+        'hanjuku_tactical': _headroom_hanjuku_section(),
+        'corners': _headroom_corners_section(),
+        'prediction': {}, 'lawsim': {},
+        # The remaining fixed diagnostics sections in the #5754 envelope. The
+        # exact key mix is not important here; this is non-compressible evidence
+        # outside the four sections this regression exercises.
+        'other_sections': {'evidence': 'x' * 1000}}
+    filler = payload['other_sections']['evidence']
+    for _round in range(4):
+        delta = 54048 - _diagnostics_json_bytes(payload)
+        if delta == 0:
+            break
+        size = max(0, len(filler) + delta)
+        payload['other_sections']['evidence'] = 'x' * size
+        filler = payload['other_sections']['evidence']
+    return payload
+
+
+def test_headroom_compaction_omits_storage_defaults_without_scan_ambiguity():
+    module = load_collector()
+    original = _headroom_storage_section()
+    before = _diagnostics_json_bytes(original)
+    compacted = module._compact_storage_headroom(copy.deepcopy(original))
+    after = _diagnostics_json_bytes(compacted)
+
+    assert after < before * 0.60
+    absent = compacted['opencode_default_snapshot']
+    assert absent == {'scan_complete': True}
+    present = compacted['opencode_default_total']
+    assert present == {'present': True, 'scan_complete': True}
+    buckets = compacted['sys_tmp_top_level']['by_extension']
+    assert len(buckets) == module.SYS_TMP_EXTENSION_KEEP + 1
+    assert buckets['other_extensions']['omitted_extensions'] == 76
+    assert compacted['sys_tmp_reclaim_candidates'] == {'scan_complete': True}
+
+
+def test_headroom_compaction_leaves_small_payloads_untouched():
+    module = load_collector()
+    payload = {'storage_breakdown': _headroom_storage_section(),
+               'host_metrics': _headroom_host_section()}
+    text = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    assert module._headroom_compact_budget(payload, text) == text
+    assert len(payload['host_metrics']['samples']) == 8
+    assert 'present' in payload['storage_breakdown']['opencode_default_snapshot']
+
+
+def test_issue5754_representative_envelope_stays_below_seventy_percent():
+    module = load_collector()
+    payload = _headroom_issue_payload()
+    # 54,048 B is the collector total in the #5754 alert; the gateway wrapper
+    # accounted for the remaining 144 B of the reported 54,192 B envelope.
+    assert _diagnostics_json_bytes(payload) == 54048
+    before_sections = module._compute_section_bytes(payload)['top']
+
+    rendered = module._diagnostics_budget(copy.deepcopy(payload))
+    compacted = json.loads(rendered)
+    envelope_bytes = len(rendered.encode('utf-8')) + 144
+    after_sections = module._compute_section_bytes(compacted)['top']
+
+    assert envelope_bytes < int(65536 * 0.70)
+    for key in ('storage_breakdown', 'hanjuku_tactical', 'host_metrics',
+                'corners'):
+        assert after_sections[key] < before_sections[key]
+    assert len(compacted['host_metrics']['samples']) <= module.HEADROOM_HOST_SAMPLES + 1
+    assert compacted['host_metrics']['samples_omitted'] >= 3
+    policy = compacted['hanjuku_tactical']['policy']
+    assert len(policy['recent_decisions']) == 2
+    assert '9-B1' in policy['orders'] and '9-B2' in policy['orders']
+    assert policy['orders_omitted'] > 0
+    retro = compacted['corners']['retro_corner']
+    assert retro['decision_plans'] == {'status': 'output_omitted',
+                                       'reason': 'headroom_compact'}
+
+
+def test_issue6269_hard_cascade_landing_in_headroom_band_gets_final_compact():
+    module = load_collector()
+    payload = {
+        'status': 'ok', 'meta': {'generated_at': 1},
+        'ai': {'recent_events': [], 'recent_events_omitted': False,
+               'anomalous_components': {}},
+        'workers': {'details': {}}, 'queues': {},
+        'nethack_history': {
+            'daily': {'records': [], 'omitted_records': 0, 'output_omitted': False},
+            'completed_runs': {'records': [], 'omitted_records': 0,
+                               'output_omitted': False}},
+        'nethack_xlog': {},
+        'soren91_drop_profile': {'profileStatus': 'unavailable', 'detail': 'p' * 1300},
+        'stream_title_attempts': {'rows': [{'x': 't' * 1800}]},
+        'opencode_session_attribution': {'rows': [{'x': 'a' * 1800}]},
+        'opencode_retention': {'rows': [{'x': 'r' * 1800}]},
+        'storage_breakdown': {}, 'host_metrics': {}, 'hanjuku_tactical': {},
+        'corners': {'bulk': {'x': 'c' * 10000}},
+        'prediction': {}, 'lawsim': {'evidence': 'x' * 45000},
+    }
+    assert _diagnostics_json_bytes(payload) > module.HARD_JSON_BYTES
+
+    rendered = module._diagnostics_budget(copy.deepcopy(payload))
+    compacted = json.loads(rendered)
+
+    assert compacted['corners']['bulk']['output_omitted'] == 'hard_ceiling'
+    assert len(rendered.encode('utf-8')) < 52428
+    for key in module.HEADROOM_AUX_SECTIONS:
+        assert compacted[key] == {'status': 'output_omitted',
+                                  'reason': 'headroom_compact'}
+
+
+class TestHanjukuSpeedrunDiagnostics(unittest.TestCase):
+    """Read-only projection contract for the hanjuku-speedrun RTA records."""
+
+    def setUp(self):
+        self.module = load_collector()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name).resolve()
+        self.state = self.root / 'run-soren-live'
+        self.data = self.state / 'speedrun' / 'hanjuku-speedrun'
+        self.home = self.root / 'home'
+        self.home.mkdir(parents=True)
+        self.now = int(time.time())
+        self.runtime_id = 'g7-deadbeef'
+        self.attempt_id = 'a0003-g7-deadbeef'
+
+    def write_json(self, path, value):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(value, separators=(',', ':')), encoding='utf-8')
+
+    def write_game(self, *, active=True, runtime_id=None):
+        self.state.mkdir(parents=True, exist_ok=True)
+        game = 'hanjuku-speedrun' if active else 'hanjuku-hero'
+        self.write_json(self.state / 'game_switch.json', {
+            'phase': 'ready',
+            'active': {'game': game, 'runtime_id': runtime_id or self.runtime_id,
+                       'generation': 7, 'lease_id': 'lease'},
+        })
+
+    def timer_document(self, **updates):
+        timer = {
+            'schema': 1,
+            'game': 'hanjuku-speedrun',
+            'runtime_id': self.runtime_id,
+            'generation': 7,
+            'attempt_id': self.attempt_id,
+            'attempt_no': 3,
+            'status': 'running',
+            'started_at_ms': (self.now - 100) * 1000,
+            'start_source': 'name_screen',
+            'current_index': 2,
+            'splits': [{'segment_ms': 1000}, {'segment_ms': 2000}],
+            'pb_eligible': True,
+            'heartbeat_at_ms': self.now * 1000,
+            'env': 'soren',
+        }
+        timer.update(updates)
+        return timer
+
+    def write_timer(self, **updates):
+        self.write_json(self.data / 'timer.json', self.timer_document(**updates))
+
+    def write_records(self, **updates):
+        records = {
+            'schema': 1,
+            'game': 'hanjuku-speedrun',
+            'next_attempt_no': 4,
+            'pb': {'total_ms': 123456},
+            'sum_of_best_ms': 120000,
+        }
+        records.update(updates)
+        self.write_json(self.data / 'records.json', records)
+
+    def write_history(self, rows=(), *, extra=b''):
+        self.data.mkdir(parents=True, exist_ok=True)
+        body = b''.join(json.dumps(row, separators=(',', ':')).encode() + b'\n'
+                        for row in rows) + extra
+        (self.data / 'attempts.jsonl').write_bytes(body)
+
+    def write_archive_state(self, attempt_id, state):
+        self.write_json(self.data / 'attempts' / attempt_id / 'archive_state.json', state)
+
+    def write_manifest(self, attempt_id, manifest):
+        self.write_json(self.data / 'attempts' / attempt_id / 'manifest.json', manifest)
+
+    def collect(self, *, state=None, now=None, home=None):
+        return self.module._collect_hanjuku_speedrun(
+            state or self.state, self.now if now is None else now,
+            home=self.home if home is None else home)
+
+    def reset_state(self):
+        if self.state.exists():
+            shutil.rmtree(self.state)
+        self.state.mkdir(parents=True)
+
+    def compact_bytes(self, section):
+        return len(json.dumps(section, separators=(',', ':'), sort_keys=True,
+                              ensure_ascii=False).encode('utf-8'))
+
+    def segments_path(self, attempt_id):
+        return self.data / 'attempts' / attempt_id / 'segments.json'
+
+    def segments_document(self, attempt_id, **updates):
+        document = {
+            'schema': 1,
+            'game': 'hanjuku-speedrun',
+            'attempt_id': attempt_id,
+            'total_ms': 9000,
+            'measurement': {'logs': 'ok', 'llm': 'deferred'},
+            'segments': [{
+                'index': 0, 'end_index': 0, 'segment_ms': 4000, 'battles': 3,
+                'sorties': 2, 'sortie_failures': 0, 'hold_ms': 500,
+                'stall_ms': 0, 'llm_wait_ms': None, 'observations': 40,
+            }],
+        }
+        document.update(updates)
+        return document
+
+    def write_segments(self, attempt_id, **updates):
+        self.write_json(self.segments_path(attempt_id),
+                        self.segments_document(attempt_id, **updates))
+
+    def write_worst_segments(self, attempt_id):
+        """Every projected value at its longest, plus one segment too many."""
+        keys = ('segment_ms', 'battles', 'sorties', 'sortie_failures', 'hold_ms',
+                'stall_ms', 'llm_wait_ms', 'observations')
+        segment = {'index': 11, 'end_index': 11, **{key: 10**10 for key in keys}}
+        self.write_segments(
+            attempt_id, total_ms=10**10,
+            measurement={'logs': 'local_clock', 'llm': 'deferred'},
+            segments=[segment] * 13)
+
+    def test_t1_running_projection(self):
+        self.write_game(active=True)
+        self.write_timer()
+        self.write_records()
+        row = {'attempt_id': self.attempt_id, 'status': 'running', 'archived': False}
+        self.write_history([row])
+        spool = self.data / 'attempts' / self.attempt_id / 'spool'
+        spool.mkdir(parents=True)
+        (spool / 'x.jsonl').write_text('{}\n', encoding='utf-8')
+
+        output = self.collect()
+        self.assertEqual(output['status'], 'ok')
+        self.assertIs(output['active'], True)
+        timer = output['timer']
+        self.assertEqual(timer['state'], 'ok')
+        self.assertEqual(timer['status'], 'running')
+        self.assertEqual(timer['attempt_no'], 3)
+        self.assertEqual(timer['generation'], 7)
+        self.assertEqual(timer['current_index'], 2)
+        self.assertEqual(timer['splits_count'], 2)
+        self.assertIs(timer['runtime_matches_active'], True)
+        self.assertIs(timer['attempt_id_consistent'], True)
+        # False is a schema default and is omitted; semantically this is stale=false.
+        self.assertNotIn('stale', timer)
+        self.assertEqual(output['records']['next_attempt_no'], 4)
+        self.assertEqual(output['history']['rows'], 1)
+
+    def test_t2_stale_conditions(self):
+        self.write_game(active=True)
+        self.write_timer(heartbeat_at_ms=(self.now - 31) * 1000)
+        timer = self.collect()['timer']
+        self.assertIs(timer['stale'], True)
+        self.assertEqual(timer['heartbeat_age_sec'], 31)
+
+        self.write_timer(heartbeat_at_ms=(self.now - 31) * 1000, env='local')
+        self.assertNotIn('stale', self.collect()['timer'])
+
+        self.write_timer(heartbeat_at_ms=(self.now - 31) * 1000)
+        self.write_game(active=False)
+        inactive = self.collect()
+        self.assertIs(inactive['active'], False)
+        self.assertNotIn('stale', inactive.get('timer', {}))
+
+        self.write_game(active=True)
+        self.write_timer(status='finished', heartbeat_at_ms=(self.now - 31) * 1000,
+                         total_ms=1234)
+        self.assertNotIn('stale', self.collect()['timer'])
+
+        self.write_timer(heartbeat_at_ms=(self.now + 120) * 1000)
+        timer = self.collect()['timer']
+        self.assertIs(timer['heartbeat_future'], True)
+        self.assertNotIn('stale', timer)
+
+    def test_t3_never_emits_runtime_attempt_or_path_fragments(self):
+        self.write_game(active=True)
+        self.write_timer()
+        self.write_records()
+        output = self.collect()
+        encoded = json.dumps(output, ensure_ascii=False)
+        self.assertNotIn('deadbeef', encoded)
+        self.assertNotIn('a0003', encoded)
+        self.assertNotIn(self.root.name, encoded)
+        self.assertNotIn(str(self.data), encoded)
+
+    def test_t4_never_emits_free_text(self):
+        self.write_game(active=True)
+        self.write_timer(
+            status='dnf', total_ms=999, reason='R2_SECRET_ACCESS_KEY=abc',
+            bot_version='SECRET-CANARY', chart_edition='SECRET-CANARY',
+            dnf_reason='SECRET-CANARY', start_source='x' * 200)
+        self.write_archive_state(self.attempt_id, {
+            'last_error': 'R2_SECRET_ACCESS_KEY=abc',
+            'next_retry_at_ms': (self.now + 60) * 1000,
+        })
+        output = self.collect()
+        encoded = json.dumps(output, ensure_ascii=False)
+        self.assertNotIn('SECRET-CANARY', encoded)
+        self.assertNotIn('abc', encoded)
+        self.assertNotIn('reason', output['timer'])
+        self.assertNotIn('bot_version', output['timer'])
+        self.assertNotIn('chart_edition', output['timer'])
+        self.assertEqual(output['timer']['dnf_reason'], 'other')
+        self.assertEqual(output['timer']['start_source'], 'other')
+        self.assertEqual(output['archive']['last_errors'], {'other': 1})
+
+    def test_t5_r2_env_is_lstat_only(self):
+        self.write_game(active=True)
+        self.write_timer()
+        r2 = self.home / '.config' / 'docich' / 'r2.env'
+        r2.parent.mkdir(parents=True)
+        r2.write_text('R2_SECRET_ACCESS_KEY=canary\n', encoding='utf-8')
+        real_open = os.open
+        real_builtin_open = open
+        real_read_text = Path.read_text
+        real_read_bytes = Path.read_bytes
+        real_path_open = Path.open
+        real_io_open = io.open
+
+        def target(value):
+            return str(value) == str(r2)
+
+        def guarded_os_open(file, *args, **kwargs):
+            if target(file):
+                raise AssertionError('r2.env opened')
+            return real_open(file, *args, **kwargs)
+
+        def guarded_builtin_open(file, *args, **kwargs):
+            if target(file):
+                raise AssertionError('r2.env opened')
+            return real_builtin_open(file, *args, **kwargs)
+
+        def guarded_read_text(instance, *args, **kwargs):
+            if target(instance):
+                raise AssertionError('r2.env read')
+            return real_read_text(instance, *args, **kwargs)
+
+        def guarded_read_bytes(instance, *args, **kwargs):
+            if target(instance):
+                raise AssertionError('r2.env read')
+            return real_read_bytes(instance, *args, **kwargs)
+
+        def guarded_path_open(instance, *args, **kwargs):
+            if target(instance):
+                raise AssertionError('r2.env opened')
+            return real_path_open(instance, *args, **kwargs)
+
+        def guarded_io_open(file, *args, **kwargs):
+            if target(file):
+                raise AssertionError('r2.env opened')
+            return real_io_open(file, *args, **kwargs)
+
+        patches = (
+            mock.patch.object(self.module.os, 'open', guarded_os_open),
+            mock.patch('builtins.open', guarded_builtin_open),
+            mock.patch.object(Path, 'read_text', guarded_read_text),
+            mock.patch.object(Path, 'read_bytes', guarded_read_bytes),
+            mock.patch.object(Path, 'open', guarded_path_open),
+            mock.patch('io.open', guarded_io_open),
+        )
+        with contextlib.ExitStack() as stack:
+            for patch in patches:
+                stack.enter_context(patch)
+            os.chmod(r2, 0o600)
+            output = self.collect()
+            self.assertEqual(output['archive']['r2_env'], 'present')
+            os.chmod(r2, 0o644)
+            self.assertEqual(self.collect()['archive']['r2_env'], 'insecure_mode')
+            r2.unlink()
+            r2.mkdir()
+            self.assertEqual(self.collect()['archive']['r2_env'], 'not_regular')
+            r2.rmdir()
+            self.assertEqual(self.collect()['archive']['r2_env'], 'absent')
+            self.assertNotIn('canary', json.dumps(self.collect()))
+
+    def test_t6_damaged_records_are_never_written_or_repaired(self):
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        (self.data / 'timer.json').write_text('{', encoding='utf-8')
+        (self.data / 'records.json').write_text('{', encoding='utf-8')
+        long_line = b'{' + b' ' * (17 * 1024) + b'}\n'
+        (self.data / 'attempts.jsonl').write_bytes(
+            b'not-json\n' + long_line + b'{"attempt_id":"ok","status":"finished"}\n')
+
+        def snapshot():
+            result = {}
+            for path in [self.data, *self.data.rglob('*')]:
+                meta = path.lstat()
+                result[str(path.relative_to(self.data))] = (
+                    meta.st_size, meta.st_mtime_ns, stat.S_IMODE(meta.st_mode))
+            return result
+
+        before = snapshot()
+        output = self.collect()
+        after = snapshot()
+        self.assertEqual(before, after)
+        self.assertEqual(output['timer']['state'], 'invalid')
+        self.assertEqual(output['records']['state'], 'invalid')
+        self.assertEqual(output['history']['state'], 'damaged')
+        names = set(after)
+        self.assertFalse(any('.corrupt-' in name for name in names))
+        self.assertFalse(any(name.endswith('.lock') for name in names))
+
+    def test_t7_symlinks_and_non_regular_files_are_not_followed(self):
+        self.write_game(active=True)
+        target = self.root / 'elsewhere'
+        target.mkdir()
+        self.data.parent.mkdir(parents=True)
+        self.data.symlink_to(target, target_is_directory=True)
+        self.assertEqual(self.collect()['status'], 'unavailable')
+
+        self.reset_state()
+        self.write_game(active=True)
+        ext_speedrun = self.root / 'ext-speedrun'
+        ext_spool = ext_speedrun / 'hanjuku-speedrun' / 'attempts' / self.attempt_id / 'spool'
+        ext_spool.mkdir(parents=True)
+        (ext_spool / 'payload.bin').write_bytes(b'x' * 12345)
+        (self.state / 'speedrun').symlink_to(ext_speedrun, target_is_directory=True)
+        output = self.collect()
+        self.assertEqual(output, {'status': 'unavailable', 'active': True})
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        (self.data / 'attempts').symlink_to(target, target_is_directory=True)
+        output = self.collect()
+        self.assertEqual(output['archive'].get('attempt_dirs', 0), 0)
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        real_timer = self.root / 'real-timer.json'
+        real_timer.write_text('{}', encoding='utf-8')
+        (self.data / 'timer.json').symlink_to(real_timer)
+        self.assertEqual(self.collect()['timer']['state'], 'invalid')
+
+        self.reset_state()
+        self.write_game(active=True)
+        (self.data / 'timer.json').mkdir(parents=True)
+        self.assertEqual(self.collect()['timer']['state'], 'invalid')
+
+        self.reset_state()
+        self.write_game(active=True)
+        spool = self.data / 'attempts' / self.attempt_id / 'spool'
+        spool.mkdir(parents=True)
+        (spool / 'link.jsonl').symlink_to(self.root / 'missing-target')
+        output = self.collect()
+        self.assertGreaterEqual(output['storage'].get('symlink_entries', 0), 1)
+
+    def test_t7b_history_ids_do_not_traverse_attempt_symlinks(self):
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        attempt = 'a0101-g7-deadbeef'
+        self.write_history([{'attempt_id': attempt, 'status': 'finished', 'archived': False}])
+        external_root = self.root / 'external-attempts'
+        external_spool = external_root / attempt / 'spool'
+        external_spool.mkdir(parents=True)
+        for index in range(4):
+            (external_spool / f'd{index}').mkdir()
+        (self.data / 'attempts').symlink_to(external_root, target_is_directory=True)
+
+        output = self.collect()
+        self.assertEqual(output['archive'].get('pending', 0), 0)
+        self.assertEqual(output['archive'].get('archived', 0), 0)
+        self.assertEqual(output['archive'].get('failed', 0), 0)
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        attempts = self.data / 'attempts'
+        attempts.mkdir()
+        retained = 'a0102-g7-deadbeef'
+        rows = [
+            {'attempt_id': attempt, 'status': 'finished', 'archived': False},
+            {'attempt_id': retained, 'status': 'finished', 'archived': True},
+        ]
+        self.write_history(rows)
+        (attempts / attempt).symlink_to(external_root / attempt, target_is_directory=True)
+        retained_spool = attempts / retained / 'spool'
+        retained_spool.mkdir(parents=True)
+
+        with mock.patch.object(self.module, '_SPEEDRUN_MAX_ENTRIES', 2):
+            output = self.collect()
+        self.assertEqual(output['archive'].get('archived', 0), 1)
+        self.assertEqual(output['archive'].get('pending', 0), 1)
+
+    def test_t8_bounds_are_enforced_quickly(self):
+        started = time.monotonic()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        (self.data / 'timer.json').write_bytes(b' ' * (65 * 1024))
+        self.assertEqual(self.collect()['timer']['state'], 'invalid')
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        with (self.data / 'attempts.jsonl').open('wb') as stream:
+            stream.truncate(self.module._SPEEDRUN_HISTORY_LIMIT + 1)
+        history = self.collect()['history']
+        self.assertEqual(history['state'], 'oversize')
+        self.assertEqual(history.get('rows', 0), 0)
+
+        self.reset_state()
+        self.write_game(active=True)
+        for index in range(300):
+            (self.data / 'attempts' / f'a{index:04d}-x').mkdir(parents=True)
+        archive = self.collect()['archive']
+        self.assertEqual(archive['attempt_dirs'], 256)
+        self.assertIs(archive['attempt_dirs_truncated'], True)
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.write_timer()
+        self.write_records()
+        self.write_history([{'attempt_id': self.attempt_id, 'status': 'running'}])
+        (self.data / 'extra.json').write_text('{}', encoding='utf-8')
+        with mock.patch.object(self.module, '_SPEEDRUN_MAX_ENTRIES', 3):
+            storage = self.collect()['storage']
+            self.assertIsNot(storage.get('scan_complete'), True)
+        self.assertLess(time.monotonic() - started, 5.0)
+
+    def test_t8b_history_keeps_the_newest_rows_and_counts_newline_bytes(self):
+        self.write_game(active=True)
+        first = 'a0001-g7-deadbeef'
+        rows = [{'attempt_id': first, 'status': 'finished', 'archived': False}]
+        rows.extend(
+            {'attempt_id': f'a{index:04d}-g7-deadbeef', 'status': 'running', 'archived': False}
+            for index in range(1001, 3001))
+        self.write_history(rows)
+
+        output = self.collect()
+        self.assertEqual(output['history']['rows'], 2000)
+        self.assertNotIn('pending', output['archive'])
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        row = json.dumps({'attempt_id': 'a0002-g7-deadbeef', 'status': 'finished'},
+                         separators=(',', ':')).encode()
+        oversized = row + b' ' * (self.module._SPEEDRUN_HISTORY_LINE_LIMIT - len(row)) + b'\n'
+        self.assertEqual(len(oversized), self.module._SPEEDRUN_HISTORY_LINE_LIMIT + 1)
+        valid = json.dumps({'attempt_id': 'a0003-g7-deadbeef', 'status': 'running'},
+                           separators=(',', ':')).encode() + b'\n'
+        (self.data / 'attempts.jsonl').write_bytes(oversized + valid)
+        output = self.collect()
+        self.assertEqual(output['history']['state'], 'damaged')
+        self.assertEqual(output['history']['rows'], 1)
+
+    def test_t9_archive_status_parity(self):
+        self.write_game(active=True)
+        self.write_timer(status='running', attempt_id='a0008-g7-deadbeef')
+        rows = [
+            {'attempt_id': 'a0001-g7-deadbeef', 'status': 'finished', 'archived': True},
+            {'attempt_id': 'a0002-g7-deadbeef', 'status': 'dnf', 'archived': False},
+            {'attempt_id': 'a0003-g7-deadbeef', 'status': 'finished', 'archived': True},
+            {'attempt_id': 'a0004-g7-deadbeef', 'status': 'finished', 'archived': False},
+            {'attempt_id': 'a0005-g7-deadbeef', 'status': 'finished', 'archived': True},
+            {'attempt_id': 'a0007-g7-deadbeef', 'status': 'running', 'archived': False},
+            {'attempt_id': 'a0008-g7-deadbeef', 'status': 'finished', 'archived': True},
+        ]
+        self.write_history(rows)
+        for row in rows:
+            attempt = row['attempt_id']
+            if attempt == 'a0005-g7-deadbeef':
+                continue  # retention already removed this directory; the row remains
+            self.write_manifest(attempt, {
+                'status': row['status'], 'archived': row['archived']})
+            if attempt in {'a0002-g7-deadbeef', 'a0003-g7-deadbeef'}:
+                spool = self.data / 'attempts' / attempt / 'spool'
+                spool.mkdir(parents=True, exist_ok=True)
+                (spool / 'x.jsonl').write_text('{}\n', encoding='utf-8')
+        self.write_archive_state('a0004-g7-deadbeef', {
+            'last_error': 'network', 'next_retry_at_ms': (self.now + 600) * 1000,
+            'dropped_for_cap': 2,
+        })
+        self.write_manifest('a0006-g7-deadbeef', {
+            'status': 'finished', 'archived': False})
+
+        ours = self.collect()['archive']
+        copy_root = self.root / 'parity-copy' / 'speedrun' / 'hanjuku-speedrun'
+        copy_root.parent.mkdir(parents=True)
+        shutil.copytree(self.data, copy_root, symlinks=True)
+        archive = importlib.import_module('docich.hanjuku_speedrun.rta.archive')
+        missing_env = self.root / 'definitely-missing-r2.env'
+        with mock.patch.dict(os.environ, {'DOCICH_R2_ENV_FILE': str(missing_env)}):
+            reference = archive.status(copy_root)
+        self.assertEqual(ours['pending'], reference['pending'])
+        self.assertEqual(ours['archived'], reference['archived'])
+        self.assertEqual(ours['failed'], reference['failed'])
+        self.assertEqual((ours['pending'], ours['archived'], ours['failed']), (4, 2, 1))
+
+    def test_t10_fixed_vocabulary_stays_in_sync_and_http_codes_are_bounded(self):
+        module = self.module
+        timer = importlib.import_module('docich.hanjuku_speedrun.rta.timer')
+        store = importlib.import_module('docich.hanjuku_speedrun.rta.store')
+        self.assertEqual(module._SPEEDRUN_TIMER_STATUSES, timer.STATUSES)
+        self.assertEqual(module._SPEEDRUN_SEGMENTS, timer.SEGMENT_COUNT)
+        self.assertEqual(module._SPEEDRUN_DNF_REASONS,
+                         frozenset(set(timer.DNF_REASONS.values()) | {'stopped'}))
+        self.assertEqual(module._SPEEDRUN_ENVS, frozenset(store.ENVIRONMENTS))
+        self.assertEqual(module._SPEEDRUN_TIMER_LIMIT, store.MAX_TIMER_BYTES)
+        self.assertEqual(module._SPEEDRUN_RECORDS_LIMIT, store.MAX_RECORDS_BYTES)
+        self.assertEqual(module._SPEEDRUN_HISTORY_LIMIT, store.MAX_ATTEMPTS_BYTES)
+        self.assertEqual(module._SPEEDRUN_HISTORY_LINE_LIMIT, store.MAX_ATTEMPT_LINE_BYTES)
+        self.assertEqual(module._SPEEDRUN_HISTORY_ROWS, store.MAX_ATTEMPT_ROWS)
+
+        code_re = re.compile(r"(?:ArchiveError|ConfigError|SigV4Error)\('([a-z_]+)'\)")
+        return_re = re.compile(r"return None, '([a-z_]+)'")
+        found = set()
+        for relative in ('src/docich/hanjuku_speedrun/rta/archive.py',
+                         'src/docich/hanjuku_speedrun/rta/sigv4.py'):
+            text = (ROOT / relative).read_text(encoding='utf-8')
+            found.update(code_re.findall(text))
+            found.update(return_re.findall(text))
+        self.assertLessEqual(found, module._SPEEDRUN_ARCHIVE_CODES)
+        self.assertIn("SigV4Error(f'http_{status}')",
+                      (ROOT / 'src/docich/hanjuku_speedrun/rta/sigv4.py').read_text(encoding='utf-8'))
+
+        self.write_game(active=True)
+        self.write_timer()
+        for index, code in enumerate(('http_403', 'http_4031', 'http_x'), 1):
+            self.write_archive_state(f'a{index:04d}-g7-deadbeef', {'last_error': code})
+        errors = self.collect()['archive']['last_errors']
+        self.assertEqual(errors.get('http_403'), 1)
+        self.assertEqual(errors.get('other'), 2)
+        self.assertNotIn('http_4031', errors)
+        self.assertNotIn('http_x', errors)
+
+    def test_t11_compact_byte_budget_and_default_omission(self):
+        self.write_game(active=True)
+        r2 = self.home / '.config' / 'docich' / 'r2.env'
+        r2.parent.mkdir(parents=True, exist_ok=True)
+        r2.write_text('redacted\n', encoding='utf-8')
+        os.chmod(r2, 0o644)
+        attempt_no = 1000000
+        worst_attempt_id = f'a{attempt_no:04d}-g7-deadbeef'
+        self.write_timer(
+            status='finished', attempt_no=attempt_no, attempt_id=worst_attempt_id,
+            generation=10**9, total_ms=10**10,
+            heartbeat_at_ms=(self.now - 604800) * 1000,
+            current_index=12, splits=[{}] * 99, dnf_reason='game_over',
+            start_source='name_screen', pb_eligible=True)
+        old_timer_time = self.now - 604800
+        os.utime(self.data / 'timer.json', (old_timer_time, old_timer_time))
+        self.write_records(next_attempt_no=10**9, rebuilt=True,
+                           pb={'total_ms': 10**10}, sum_of_best_ms=10**10)
+
+        rows = []
+        for index in range(1, 2001):
+            rows.append({
+                'attempt_id': f'a{index:04d}-g7-deadbeef',
+                'status': 'finished',
+                'archived': index <= 1000,
+            })
+        for row in rows[-2:]:
+            row['attempt_no'] = attempt_no
+        self.write_history(rows)
+        with (self.data / 'attempts.jsonl').open('ab') as stream:
+            stream.truncate(self.module._SPEEDRUN_HISTORY_LIMIT)
+        for row in rows[-2:]:
+            self.write_worst_segments(row['attempt_id'])
+
+        codes = ('invalid_content_length', 'insecure_permissions',
+                 'invalid_credentials', 'insecure_endpoint', 'network')
+        for index in range(2, 1002):
+            self.write_archive_state(f'a{index:04d}-g7-deadbeef', {
+                'last_error': codes[(index - 2) % len(codes)],
+                'next_retry_at_ms': (self.now + 600) * 1000,
+                'dropped_for_cap': 10**9 if index == 2 else 0,
+            })
+        for index in range(3000, 3257):
+            (self.data / 'attempts' / f'x{index}').mkdir(parents=True, exist_ok=True)
+
+        storage_worst = {
+            'scan_complete': True,
+            'files': self.module._SPEEDRUN_MAX_ENTRIES,
+            'apparent_bytes': 99_999_999_999,
+            'allocated_bytes': 99_999_999_999,
+            'symlink_entries': self.module._SPEEDRUN_MAX_ENTRIES - 1,
+        }
+        with mock.patch.object(self.module, '_speedrun_storage_usage', return_value=storage_worst), \
+                mock.patch.object(self.module, '_speedrun_quarantined_files', return_value=1000):
+            active_output = self.collect()
+        self.assertLessEqual(self.compact_bytes(active_output), 4000)
+        self.assertNotIn('recent_segments_omitted', active_output)
+        recent = active_output['recent_segments']
+        self.assertEqual(len(recent), 2)
+        for entry in recent:
+            self.assertEqual(entry['state'], 'ok')
+            self.assertEqual(len(entry['segments']), 12)
+            self.assertIs(entry['truncated'], True)
+            self.assertEqual(entry['segments'][0], [11, 11] + [10**10] * 8)
+        base = {key: value for key, value in active_output.items()
+                if key != 'recent_segments'}
+        self.assertLessEqual(self.compact_bytes(base), 1088)
+        self.assertEqual(active_output['timer']['file_age_sec'], 604800)
+        self.assertEqual(active_output['timer']['heartbeat_age_sec'], 604800)
+        self.assertEqual(active_output['timer']['generation'], 10**9)
+        self.assertEqual(active_output['history']['rows'], 2000)
+        self.assertEqual(active_output['history']['bytes'],
+                         self.module._SPEEDRUN_HISTORY_LIMIT)
+        self.assertEqual(active_output['archive']['pending'], 1000)
+        self.assertEqual(active_output['archive']['archived'], 1000)
+        self.assertEqual(active_output['archive']['failed'], 1000)
+        self.assertEqual(active_output['archive']['backoff_active'], 1000)
+        self.assertEqual(active_output['archive']['dropped_for_cap'], 10**9)
+        self.assertEqual(set(active_output['archive']['last_errors']), {
+            'invalid_content_length', 'insecure_permissions',
+            'invalid_credentials', 'insecure_endpoint', 'other',
+        })
+        self.assertEqual(active_output['archive']['r2_env'], 'insecure_mode')
+
+        self.reset_state()
+        self.write_game(active=False)
+        self.write_timer(status='finished', attempt_no=attempt_no,
+                         attempt_id=worst_attempt_id, total_ms=10**10)
+        ended = [{'attempt_id': f'a{index:04d}-g7-deadbeef', 'status': 'finished',
+                  'attempt_no': attempt_no} for index in (1, 2)]
+        self.write_history(ended)
+        for row in ended:
+            self.write_worst_segments(row['attempt_id'])
+        archive_worst = {
+            'pending': 9999,
+            'archived': 9999,
+            'failed': 9999,
+            'backoff_active': 9999,
+            'dropped_for_cap': 10**9,
+            'last_errors': {'invalid_content_length': 9999},
+            'attempt_dirs': 256,
+            'attempt_dirs_truncated': True,
+        }
+        inactive_storage_worst = {
+            'scan_complete': False,
+            'files': self.module._SPEEDRUN_MAX_ENTRIES,
+            'apparent_bytes': 9_999_999_999,
+            'allocated_bytes': 99_999_999_999,
+            'symlink_entries': self.module._SPEEDRUN_MAX_ENTRIES - 1,
+        }
+        with mock.patch.object(self.module, '_speedrun_archive_projection', return_value=archive_worst), \
+                mock.patch.object(self.module, '_speedrun_storage_usage', return_value=inactive_storage_worst), \
+                mock.patch.object(self.module, '_speedrun_quarantined_files', return_value=1000):
+            inactive_output = self.collect()
+        self.assertLessEqual(self.compact_bytes(inactive_output), 3200)
+        self.assertEqual(len(inactive_output['recent_segments']), 2)
+        base = {key: value for key, value in inactive_output.items()
+                if key != 'recent_segments'}
+        self.assertLessEqual(self.compact_bytes(base), 256)
+        self.assertIn('status', inactive_output)
+        self.assertIn('active', inactive_output)
+        self.assertIs(inactive_output['active'], False)
+        self.assertEqual(inactive_output['timer'], {
+            'status': 'finished', 'attempt_no': attempt_no,
+        })
+        self.assertEqual(inactive_output['archive'], {
+            'pending': 9999, 'failed': 9999, 'r2_env': 'insecure_mode',
+        })
+        self.assertNotIn('backoff_active', inactive_output['archive'])
+        self.assertEqual(inactive_output['storage'], {
+            'apparent_bytes': 9_999_999_999, 'scan_incomplete': True,
+        })
+        self.assertEqual(inactive_output['quarantined_files'], 1000)
+
+        def bad_defaults(value, path=()):
+            bad = []
+            if isinstance(value, dict):
+                for key, item in value.items():
+                    top_level_contract = not path and key in {'status', 'active'}
+                    if not top_level_contract and (
+                            item is None or item is False or item == 0
+                            or isinstance(item, dict) and not item):
+                        bad.append((*path, key))
+                    bad.extend(bad_defaults(item, (*path, key)))
+            elif isinstance(value, list):
+                for index, item in enumerate(value):
+                    bad.extend(bad_defaults(item, (*path, index)))
+            return bad
+
+        self.assertEqual(bad_defaults(active_output), [])
+        self.assertEqual(bad_defaults(inactive_output), [])
+
+        self.reset_state()
+        self.write_game(active=True)
+        self.data.mkdir(parents=True)
+        missing_timer_output = self.collect()
+        self.assertEqual(missing_timer_output['timer']['state'], 'absent')
+        self.assertNotIn('status', missing_timer_output['timer'])
+        self.assertEqual(bad_defaults(missing_timer_output), [])
+        self.write_json(self.data / 'timer.json', {})
+        invalid_timer_output = self.collect()
+        self.assertEqual(invalid_timer_output['timer']['state'], 'invalid')
+        self.assertNotIn('status', invalid_timer_output['timer'])
+        self.assertEqual(bad_defaults(invalid_timer_output), [])
+
+        self.reset_state()
+        self.write_game(active=False)
+        self.data.mkdir(parents=True)
+        omission_output = self.collect()
+        self.assertNotIn('timer', omission_output)
+        self.assertNotIn('pending', omission_output.get('archive', {}))
+        self.assertNotIn('failed', omission_output.get('archive', {}))
+        self.assertNotIn('backoff_active', omission_output.get('archive', {}))
+        self.assertNotIn('quarantined_files', omission_output)
+        self.assertEqual(bad_defaults(omission_output), [])
+
+        absent_state = self.root / 'empty-state'
+        absent_state.mkdir()
+        absent_output = self.collect(state=absent_state)
+        self.assertLessEqual(self.compact_bytes(absent_output), 64)
+        self.assertEqual(set(absent_output), {'status', 'active'})
+        self.assertEqual(bad_defaults(absent_output), [])
+
+    def test_t12_speedrun_active_does_not_change_hanjuku_tactical_gate(self):
+        self.write_game(active=True)
+        output = self.module._collect_hanjuku_tactical(self.state, self.now)
+        self.assertEqual(output, {
+            'status': 'unavailable', 'basis': 'bot_record', 'age_sec': None,
+            'reason': 'record_not_ready',
+        })
+
+    def test_t13_main_wires_section_and_byte_accounting(self):
+        module = self.module
+        absent_state = self.root / 'main-state'
+        absent_state.mkdir()
+        captured = {}
+
+        def fake_collect(name):
+            if name == '_collect_soren91_manual_evidence':
+                return {'active': False}
+            if name == '_collect_opencode_retention':
+                return {'attempt': {'present': False}, 'timer': {}}
+            if name == '_collect_ai':
+                return {'queue_giveups': 0, 'attempts': 0, 'failures': 0,
+                        'rate_limits': 0, 'fallbacks': 0, 'all_failed': 0,
+                        'budget_exhausted': 0}
+            return {}
+
+        def budget(payload):
+            captured['payload'] = copy.deepcopy(payload)
+            return json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                              separators=(',', ':'))
+
+        with contextlib.ExitStack() as stack:
+            for name, value in list(vars(module).items()):
+                if name.startswith('_collect_') and callable(value) and name != '_collect_hanjuku_speedrun':
+                    stack.enter_context(mock.patch.object(
+                        module, name,
+                        side_effect=lambda *args, _name=name, **kwargs: fake_collect(_name)))
+            stack.enter_context(mock.patch.object(module, '_program_state_dir', lambda: absent_state))
+            stack.enter_context(mock.patch.object(module, '_host_metrics_home', lambda: self.home))
+            stack.enter_context(mock.patch.object(
+                module, '_severity_report', lambda *args, **kwargs: {'status': 'ok', 'triggers': []}))
+            stack.enter_context(mock.patch.object(module, '_prediction_projection', lambda *args, **kwargs: {}))
+            stack.enter_context(mock.patch.object(module, '_lawsim_projection', lambda *args, **kwargs: {}))
+            stack.enter_context(mock.patch.object(module, '_nethack_evidence_player', lambda: None))
+            stack.enter_context(mock.patch.object(module, '_diagnostics_budget', budget))
+            stdout = io.StringIO()
+            with mock.patch('sys.stdout', stdout):
+                result = module.main(['collect_diagnostics.py', str(self.root)])
+
+        self.assertEqual(result, 0)
+        output = json.loads(stdout.getvalue())
+        self.assertIn('hanjuku_speedrun', output)
+        self.assertEqual(output['hanjuku_speedrun'], {'status': 'absent', 'active': False})
+        self.assertIn('hanjuku_speedrun', output['meta']['section_bytes']['top'])
+        self.assertNotIn('hanjuku_speedrun', module._HARD_KEEP)
+        self.assertNotIn('hanjuku_speedrun', module._HARD_DROP_ORDER)
+        self.assertIn('hanjuku_speedrun', captured['payload'])
+
+    def test_t14_recent_segments_are_the_two_newest_ended_attempts(self):
+        ids = [f'a{index:04d}-g7-deadbeef' for index in range(1, 5)]
+        self.write_history([
+            {'attempt_id': ids[0], 'attempt_no': 1, 'status': 'finished'},
+            {'attempt_id': ids[1], 'attempt_no': 2, 'status': 'finished'},
+            {'attempt_id': ids[2], 'attempt_no': 3, 'status': 'dnf'},
+            {'attempt_id': ids[3], 'attempt_no': 4, 'status': 'running'},
+        ])
+        for attempt_id in ids:
+            self.write_segments(attempt_id)
+        self.write_segments(ids[2], total_ms=7000,
+                            measurement={'logs': 'dropped', 'llm': 'deferred'},
+                            segments=[
+                                {'index': 0, 'end_index': 1, 'segment_ms': 7000,
+                                 'observations': 0},
+                            ])
+        expected = [
+            {'state': 'ok', 'attempt_no': 3, 'result': 'dnf', 'total_ms': 7000,
+             'measurement': 'dropped', 'llm': 'deferred',
+             # Row columns keep their positions: null stays null, 0 stays 0.
+             'segments': [[0, 1, 7000, None, None, None, None, None, None, 0]]},
+            {'state': 'ok', 'attempt_no': 2, 'result': 'finished', 'total_ms': 9000,
+             'measurement': 'ok', 'llm': 'deferred',
+             'segments': [[0, 0, 4000, 3, 2, 0, 500, 0, None, 40]]},
+        ]
+        for active in (True, False):
+            self.write_game(active=active)
+            self.assertEqual(self.collect()['recent_segments'], expected)
+
+        self.write_history([{'attempt_id': ids[3], 'status': 'running'}])
+        self.assertNotIn('recent_segments', self.collect())
+
+    def test_t15_recent_segments_emit_only_numbers_and_fixed_codes(self):
+        self.write_game(active=True)
+        self.write_history([
+            {'attempt_id': self.attempt_id, 'attempt_no': 'SECRET-CANARY',
+             'status': 'finished'},
+        ])
+        self.write_segments(
+            self.attempt_id, total_ms='SECRET-CANARY', runtime_id=self.runtime_id,
+            result='SECRET-CANARY', bot_version='SECRET-CANARY',
+            bot_versions=['SECRET-CANARY'], chart_editions=['SECRET-CANARY'],
+            measurement={'logs': 'SECRET-CANARY', 'llm': ['SECRET-CANARY']},
+            segments=[
+                'SECRET-CANARY',
+                {'index': 12, 'end_index': True, 'segment_ms': -1,
+                 'battles': 10**10 + 1, 'sorties': 1.5,
+                 'sortie_failures': 'SECRET-CANARY', 'hold_ms': {'SECRET-CANARY': 1},
+                 'stall_ms': False, 'llm_wait_ms': ['SECRET-CANARY'],
+                 'observations': 5, 'verdict': 'SECRET-CANARY',
+                 'source': 'SECRET-CANARY', 'phase_ms': {'SECRET-CANARY': 1},
+                 'months': ['SECRET-CANARY'], 'bot_versions': ['SECRET-CANARY']},
+            ])
+
+        output = self.collect()
+        self.assertEqual(output['recent_segments'], [{
+            'state': 'ok', 'result': 'finished', 'measurement': 'other',
+            'segments': [[None] * 9 + [5]],
+        }])
+        encoded = json.dumps(output, ensure_ascii=False)
+        for fragment in ('SECRET-CANARY', 'deadbeef', 'a0003', self.root.name):
+            self.assertNotIn(fragment, encoded)
+
+    def test_t16_missing_or_damaged_segments_fall_back_per_attempt(self):
+        self.write_game(active=True)
+        self.write_timer(status='finished')
+        older = 'a0002-g7-deadbeef'
+        self.write_history([
+            {'attempt_id': older, 'attempt_no': 2, 'status': 'dnf'},
+            {'attempt_id': self.attempt_id, 'attempt_no': 3, 'status': 'finished'},
+        ])
+        self.write_segments(older)
+        path = self.segments_path(self.attempt_id)
+
+        output = self.collect()
+        self.assertEqual(output['recent_segments'][0], {
+            'state': 'absent', 'attempt_no': 3, 'result': 'finished'})
+        self.assertEqual(output['recent_segments'][1]['state'], 'ok')
+
+        path.parent.mkdir(parents=True, exist_ok=True)
+        limit = self.module._SPEEDRUN_SMALL_JSON_LIMIT
+        valid = self.segments_document(self.attempt_id)
+        bodies = [
+            b'', b'{', b'[]', b'\xff\xfe', b'[' * 100000,
+            json.dumps(valid).encode() + b' ' * limit,
+        ]
+        bodies.extend(json.dumps({**valid, **update}).encode() for update in (
+            {'schema': 2}, {'game': 'hanjuku-hero'}, {'attempt_id': older},
+            {'segments': {}},
+        ))
+        for body in bodies:
+            with self.subTest(body=body[:40], size=len(body)):
+                path.write_bytes(body)
+                output = self.collect()
+                self.assertEqual(output['status'], 'ok')
+                self.assertEqual(output['timer']['state'], 'ok')
+                self.assertEqual(output['recent_segments'][0], {
+                    'state': 'invalid', 'attempt_no': 3, 'result': 'finished'})
+                self.assertEqual(output['recent_segments'][1]['state'], 'ok')
+
+        with mock.patch.object(self.module, '_speedrun_recent_segments',
+                               side_effect=RuntimeError('boom')):
+            output = self.collect()
+        self.assertEqual(output['status'], 'ok')
+        self.assertEqual(output['timer']['state'], 'ok')
+        self.assertNotIn('recent_segments', output)
+
+    def test_t17_recent_segments_refuse_symlinks_at_every_level(self):
+        external = self.root / 'external-attempts'
+        target = external / self.attempt_id / 'segments.json'
+        self.write_json(target, self.segments_document(self.attempt_id))
+        attempts = self.data / 'attempts'
+        attempt_dir = attempts / self.attempt_id
+
+        def link_file():
+            attempt_dir.mkdir(parents=True)
+            (attempt_dir / 'segments.json').symlink_to(target)
+
+        def link_attempt():
+            attempts.mkdir(parents=True)
+            attempt_dir.symlink_to(target.parent, target_is_directory=True)
+
+        def link_attempts():
+            self.data.mkdir(parents=True, exist_ok=True)
+            attempts.symlink_to(external, target_is_directory=True)
+
+        def fifo():
+            attempt_dir.mkdir(parents=True)
+            os.mkfifo(attempt_dir / 'segments.json')
+
+        for arrange in (link_file, link_attempt, link_attempts, fifo):
+            with self.subTest(arrange.__name__):
+                self.reset_state()
+                self.write_game(active=True)
+                self.write_history([
+                    {'attempt_id': self.attempt_id, 'status': 'finished'}])
+                arrange()
+                self.assertEqual(self.collect()['recent_segments'], [
+                    {'state': 'invalid', 'result': 'finished'}])
+
+    def test_t18_recent_segments_do_not_write_and_ignore_unsafe_ids(self):
+        self.write_game(active=True)
+        self.write_history([
+            {'attempt_id': self.attempt_id, 'status': 'finished'},
+            {'attempt_id': '../escape', 'status': 'finished'},
+            {'attempt_id': '..', 'status': 'finished'},
+        ])
+        self.write_segments(self.attempt_id)
+
+        def snapshot():
+            return {str(path.relative_to(self.data)): (
+                path.lstat().st_size, path.lstat().st_mtime_ns)
+                for path in [self.data, *self.data.rglob('*')]}
+
+        before = snapshot()
+        output = self.collect()
+        self.assertEqual(before, snapshot())
+        self.assertEqual([entry['state'] for entry in output['recent_segments']], ['ok'])
+
+    def test_t19_section_ceiling_drops_recent_segments_first(self):
+        self.write_game(active=True)
+        self.write_timer(status='finished')
+        self.write_history([{'attempt_id': self.attempt_id, 'status': 'finished'}])
+        self.write_segments(self.attempt_id)
+        with mock.patch.object(self.module, '_SPEEDRUN_SECTION_BYTES', 64):
+            output = self.collect()
+        self.assertNotIn('recent_segments', output)
+        self.assertIs(output['recent_segments_omitted'], True)
+        self.assertEqual(output['timer']['state'], 'ok')
+
+    def test_t20_recent_segments_read_what_the_rta_writer_produces(self):
+        report_segments = importlib.import_module(
+            'docich.hanjuku_speedrun.rta.report_segments')
+        timer = importlib.import_module('docich.hanjuku_speedrun.rta.timer')
+        self.assertEqual(self.module._SPEEDRUN_SEGMENTS, timer.SEGMENT_COUNT)
+        self.assertLessEqual(set(self.module._SPEEDRUN_SEGMENT_VALUES),
+                             set(report_segments._segment_skeletons(
+                                 [{'index': 0}])[0]))
+        source = Path(report_segments.__file__).read_text(encoding='utf-8')
+        codes = set(re.findall(r"(?:_Unmeasured\(|return )'([a-z_]+)'", source))
+        self.assertIn('ok', codes)
+        self.assertLessEqual(codes, self.module._SPEEDRUN_LOG_STATES)
+
+        self.write_game(active=True)
+        self.write_timer(
+            status='dnf', total_ms=1000, ended_at_ms=self.now * 1000,
+            splits=[{'index': 0, 'end_index': 0, 'segment_ms': 1000,
+                     'cumulative_ms': 1000}])
+        self.write_history([
+            {'attempt_id': self.attempt_id, 'attempt_no': 3, 'status': 'dnf'}])
+        report_segments.build_segments_at(self.data, self.attempt_id)
+
+        self.assertEqual(self.collect()['recent_segments'], [{
+            'state': 'ok', 'attempt_no': 3, 'result': 'dnf', 'total_ms': 1000,
+            'measurement': 'absent', 'llm': 'deferred',
+            'segments': [[0, 0, 1000, None, None, None, None, None, None, 0]],
+        }])
+
+
+
+def test_retained_corner_reason_matches_text_game_subgame(tmp_path):
+    module = load_collector()
+    (tmp_path / "corner_rotation.json").write_text(json.dumps({
+        "known_corners": {"text-game": {
+            "id": "text-game", "adapter": "text_game", "game": "text-game",
+            "games": ["ninvaders", "nsnake", "bastet"],
+        }},
+        "failed_corners": [{"corner": "text-game", "game": "nsnake",
+                            "reason_code": "base-game-unrestored"}],
+    }))
+    _write_retained_game_switch(tmp_path, game="nsnake")
+    (tmp_path / "retro_corner.json").write_text(json.dumps({
+        "status": "failed", "game": "nsnake"}))
+    output = {}
+    module._collect_corner_files(tmp_path, output, 100)
+    assert output["retro_corner"]["retained_reason"] == "base-game-unrestored"

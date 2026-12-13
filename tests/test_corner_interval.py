@@ -48,7 +48,7 @@ def test_first_run_interval_includes_the_first_fill(db):
     from docich.trading import corner_interval as ci
 
     fills = ci.fills_in_interval(db, None, now=5000.0)
-    assert [f["fill_id"] for f in fills] == ["b1", "s1", "b2", "b3", "s2", "s3"]
+    assert [f["fill_id"] for f in fills] == ["b1", "s1", "b2", "s2", "b3", "s3"]
     assert ci.interval_realized(db, None, now=5000.0) == Decimal("-1400")
 
 
@@ -83,7 +83,7 @@ def test_fills_in_interval_excludes_cursor_and_before(db):
     cursor = (1000.0, "b1")
     fills = ci.fills_in_interval(db, cursor, now=5000.0)
     ids = [f["fill_id"] for f in fills]
-    assert ids == ["s1", "b2", "b3", "s2", "s3"]
+    assert ids == ["s1", "b2", "s2", "b3", "s3"]
 
 
 def test_interval_realized(db):
@@ -98,10 +98,10 @@ def test_same_second_cursor_carries_pre_cursor_fifo_basis(tmp_path):
     from docich.trading.performance import build_performance
 
     db = _create_db(tmp_path / "same-second.sqlite3", [
-        # Deliberately insert the sell first: FIFO must use the canonical
-        # (filled_at, fill_id) order, not SQLite rowid insertion order.
-        ("b_sell", "X", "sell", "10", "12", "1000", ""),
+        # Same timestamp: buy is recorded before sell in ledger rowid order,
+        # and the cursor sits on the buy so only the sell falls in the interval.
         ("a_buy", "X", "buy", "10", "10", "1000", ""),
+        ("b_sell", "X", "sell", "10", "12", "1000", ""),
     ])
     cursor = (1000.0, "a_buy")
     fills = ci.fills_in_interval(db, cursor, now=1000.0)
@@ -118,6 +118,18 @@ def test_same_second_cursor_carries_pre_cursor_fifo_basis(tmp_path):
     )
     assert performance["interval_realized_pnl_jpy"] == "20"
     assert performance["theoretical_benchmark"]["reason"] == "history_not_configured"
+
+
+def test_interval_realized_replays_same_timestamp_buy_then_sell_by_rowid(tmp_path):
+    from docich.trading import corner_interval as ci
+
+    db = _create_db(tmp_path / "same-second-lab.sqlite3", [
+        # "paper:lab-exit:..." sorts lexically before "paper:lab:..." ('-' < ':'),
+        # so FIFO replay must follow ledger rowid order rather than fill_id order.
+        ("paper:lab:avax:entry-1", "AVAX/JPY", "buy", "10", "100", "1000", ""),
+        ("paper:lab-exit:avax:exit-1", "AVAX/JPY", "sell", "10", "110", "1000", ""),
+    ])
+    assert ci.interval_realized(db, cursor=None, now=1000.0) == Decimal("100")
 
 
 def _tier_db(path: Path) -> Path:
@@ -158,3 +170,63 @@ def test_select_picks_pick_main_and_state_cursor(db):
     picked_ids = [p["fill_id"] for p in picks]
     # Realized abs max: s3 (-1500), then amount max: earliest 100-unit fill b1.
     assert picked_ids == ["s3", "b1"]
+
+
+
+
+def test_same_second_reverse_lexical_cursor_keeps_later_rowid_fill(tmp_path):
+    from docich.trading import corner_interval as ci
+
+    db = _create_db(tmp_path / "same-second-cursor.sqlite3", [
+        ("paper:lab:avax:entry-1", "AVAX/JPY", "buy", "10", "100", "1000", ""),
+        ("paper:lab-exit:avax:exit-1", "AVAX/JPY", "sell", "10", "110", "1000", ""),
+    ])
+    cursor = (1000.0, "paper:lab:avax:entry-1")
+    fills = ci.fills_in_interval(db, cursor, now=1000.0)
+    assert [row["fill_id"] for row in fills] == ["paper:lab-exit:avax:exit-1"]
+    assert ci.interval_realized(db, cursor, now=1000.0) == Decimal("100")
+
+
+def test_state_change_replay_uses_rowid_order_for_reverse_lexical_same_second_fills(tmp_path):
+    from docich.trading import corner_interval as ci
+
+    target_buy = "paper:lab:avax:entry-1"
+    target_sell = "paper:lab-exit:avax:exit-1"
+    decoy_buy = "paper:lab:btc:entry-1"
+    decoy_sell = "paper:lab-exit:btc:exit-1"
+    db = _create_db(tmp_path / "same-second-picks.sqlite3", [
+        (target_buy, "AVAX/JPY", "buy", "10", "100", "1000", ""),
+        (target_sell, "AVAX/JPY", "sell", "10", "101", "1000", ""),
+        (decoy_buy, "BTC/JPY", "buy", "1", "10", "1100", ""),
+        (decoy_sell, "BTC/JPY", "sell", "1", "30", "1200", ""),
+    ])
+    fills = ci.fills_in_interval(db, None, now=5000.0)
+    state_changes = ci._state_change_ids(fills)
+    assert target_buy in state_changes
+    assert target_sell in state_changes
+
+
+def test_select_picks_scores_realized_in_one_ledger_pass(db, monkeypatch):
+    """Regression: realized scoring must not rescan the ledger per fill.
+
+    realized_pnl_for_fill re-reads and re-parses every row per call, so
+    scoring an interval of N fills was O(n^2) — on a ~14k-fill cursor-less
+    ledger this stalled narration and paper improve for tens of minutes.
+    """
+    from docich.trading import corner_interval as ci
+    from docich.trading import performance
+
+    calls = []
+    real_map = performance.realized_pnl_map
+
+    def counting(path):
+        calls.append(path)
+        return real_map(path)
+
+    monkeypatch.setattr(performance, "realized_pnl_map", counting)
+
+    fills = ci.fills_in_interval(db, None, now=5000.0)
+    picks = ci.select_picks(db, fills, max_picks=4)
+    assert len(calls) == 1
+    # Same picks the per-fill implementation produced.
+    assert [p["fill_id"] for p in picks] == ["s3", "b1", "s1", "s2"]

@@ -12,6 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import config  # noqa: E402
 from docich.trading.ai_text import AiTextError  # noqa: E402
+from docich.trading.arbitrage import TopOfBook  # noqa: E402
+from docich.trading.depth import DepthBook, DepthLevel  # noqa: E402
 from docich.trading.experiment_control import (  # noqa: E402
     CONTROL_FILENAME,
     assess_experiment,
@@ -38,6 +40,14 @@ from docich.trading.strategy_lab import (  # noqa: E402
 from docich.trading.strategy_runtime import set_active_experiment  # noqa: E402
 from docich.trading.worker import run_worker_cycle  # noqa: E402
 
+
+@pytest.fixture(autouse=True)
+def _taker_entries(monkeypatch):
+    """These tests pin immediate (v3 taker) buy fills; maker entries are covered in
+    tests/test_trading_paper_maker.py (design 2026-12-03 M1)."""
+    from docich.trading import paper as paper_module
+    monkeypatch.setattr(paper_module, "PAPER_ENTRY_EXECUTION", "taker")
+
 D = Decimal
 NOW = 1_800_000_000.0
 
@@ -61,6 +71,11 @@ def _spec(experiment_id="active", *, lookback=3, hold_minutes=60):
         "exit_rules": [{
             "rule_id": "exit", "combine": "all",
             "conditions": [{"feature": "hold_minutes", "op": ">=", "threshold": hold_minutes}],
+        }, {
+            # A take profit above the cost floor, so generated copies pass the
+            # design 2026-12-03 M2 check; these tests are about ids and baselines.
+            "rule_id": "exit-take", "combine": "all",
+            "conditions": [{"feature": "pnl_bps", "op": ">=", "threshold": 500}],
         }],
     })
 
@@ -104,12 +119,22 @@ def _seed_losses(target, *, count=8, open_at=None):
         broker = PaperBroker(ledger)
         for index in range(count):
             stamp = NOW - 3 * 3600 + index * 120
-            broker.fill(_decision(f"loss-buy-{index}", "buy", "100"), timestamp=stamp)
-            broker.fill(_decision(f"loss-sell-{index}", "sell", "99"), timestamp=stamp + 60)
+            buy = _decision(f"loss-buy-{index}", "buy", "100")
+            sell = _decision(f"loss-sell-{index}", "sell", "99")
+            broker.fill(buy, timestamp=stamp, book=_book(buy, stamp))
+            broker.fill(sell, timestamp=stamp + 60, book=_book(sell, stamp + 60))
         if open_at is not None:
-            broker.fill(_decision("still-open", "buy", "100", symbol="BTC/JPY"), timestamp=open_at)
+            buy = _decision("still-open", "buy", "100", symbol="BTC/JPY")
+            broker.fill(buy, timestamp=open_at, book=_book(buy, open_at))
     finally:
         ledger.close()
+
+
+def _book(decision, at):
+    return TopOfBook(
+        decision.symbol, decision.price, decision.price, float(at),
+        bid_amount=decision.amount, ask_amount=decision.amount,
+    )
 
 
 class HistoryGateway:
@@ -138,6 +163,28 @@ class HistoryGateway:
             timestamps=tuple(now - (count - index - 1) * 300 for index in range(count)),
             closes=tuple(D(str(value)) for value in values), volumes=(D("1"),) * count,
         )}
+
+    def fetch_top_books(self, symbols, *, now, limit=20):
+        books = {}
+        for symbol in symbols:
+            price = D(str(self.prices[symbol][-1]))
+            books[symbol] = TopOfBook(
+                symbol, price * D("0.999"), price * D("1.001"), now,
+                bid_amount=D("100000000"), ask_amount=D("100000000"),
+            )
+        return books
+
+    def fetch_depth_books(self, symbols, *, now, limit=20):
+        books = {}
+        for symbol in symbols:
+            price = D(str(self.prices[symbol][-1]))
+            books[symbol] = DepthBook(
+                symbol,
+                (DepthLevel(price * D("0.999"), D("100000000")),),
+                (DepthLevel(price * D("1.001"), D("100000000")),),
+                now,
+            )
+        return books
 
 
 def _cycle(g, gateway, *, now=NOW, index=1):
@@ -288,8 +335,9 @@ def test_drain_latch_survives_unavailable_evaluation_and_lost_candidate(tmp_path
         active_path.write_bytes(active_bytes)
     ledger = PaperLedger(ledger_path)
     try:
+        decision = _decision("drain-exit", "sell", "100", symbol="BTC/JPY")
         PaperBroker(ledger).fill(
-            _decision("drain-exit", "sell", "100", symbol="BTC/JPY"), timestamp=NOW + 200,
+            decision, timestamp=NOW + 200, book=_book(decision, NOW + 200),
         )
     finally:
         ledger.close()

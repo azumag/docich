@@ -2,6 +2,7 @@
 measured yes/no, A accepted and ヴィーナス (82) was traded for シェーブル (27)."""
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import pytest
@@ -103,7 +104,8 @@ def test_measured_yes_no_accepts_only_a_weak_general():
     assert policy.yes_no_step(yn('アルファルファ', 'yes'), mem) == [policy.pad('a')]
     assert mem['_records'][-1]['strategy_variant'] == 'accept_weak_general_trade'
     mem = {'chapter': 1}
-    assert policy.yes_no_step(yn('ゼウス', 'yes'), mem) == [policy.pad('down')]
+    assert policy.yes_no_step(yn('ゼウス', 'yes'), mem) == [
+        policy.pad('down'), {'type': 'wait', 'ms': 60}, policy.pad('a')]
 
 
 def trade_pixels(*, question=True, rows=('そうする', 'やめる'), selected=0,
@@ -221,6 +223,32 @@ def test_the_monthly_scene_phases_own_trade_wording(phase):
     assert mem['trade_guard']['tick'] == 1
 
 
+def test_an_armed_concert_trade_guard_survives_the_unlabeled_question_frame():
+    mem = {'tick': 1}
+    assert policy.trade_guard_step(text('トレードをしようじゃないか'), mem, phase='concert') is None
+    mem['tick'] = 2
+    assert policy.trade_guard_step(
+        text('そちらのゼウスしょうぐんとイキのいいのとではどーだ?'), mem,
+        phase='concert') == []
+    assert 'trade_guard' in mem
+
+
+def test_an_armed_trade_guard_declines_a_yes_no_even_without_trade_wording():
+    from docich.hanjuku_font import TextLine as T
+    lines = [T(183, tuple((184 + 8 * j, ch) for j, ch in enumerate('うむッ!'))),
+             T(199, tuple((184 + 8 * j, ch) for j, ch in enumerate('いかんッ!')))]
+    screen = Screen(lines=lines, hand=(162, 177, 182, 189),
+                    text='うむッ!いかんッ!', kind='yes_no')
+    mem = {'tick': 1, 'chapter': 1}
+    _offer(mem, 'ゼウス')
+    mem.pop('_records', None)
+    assert policy.yes_no_step(screen, mem) == [
+        policy.pad('down'), {'type': 'wait', 'ms': 60}, policy.pad('a')]
+    rec = mem['_records'][-1]
+    assert rec['strategy_variant'] == 'decline_general_trade'
+    assert rec['observed_metric']['basis'] == 'armed_trade_guard'
+
+
 def test_a_combat_phase_trade_lookalike_is_not_owned():
     mem = {'tick': 1}
     assert policy.trade_guard_step(text('トレードをしよう'), mem, phase='battle') is None
@@ -312,8 +340,18 @@ def test_readable_trade_dialogue_without_choices_still_advances():
     actions, state = decide_trade(canvas.frame(), {'policy': {'chapter': 1}})
     assert actions == [policy.pad('a')]
     assert not state['policy']['trade_guard']['chosen']
-    actions, state = decide_trade(trade_pixels(rows=(), hand=False), state)
+
+
+def test_the_offer_question_without_choices_does_not_advance():
+    from test_hanjuku_chart_bot import Canvas, GREEN
+    canvas = Canvas((0, 0, 0))
+    canvas.rgb[144 * 256 * 3:] = bytes(GREEN) * (256 * 80)
+    canvas.text(24, 183, 'トレードをしようじゃないか')
+    actions, state = decide_trade(canvas.frame(), {'policy': {'chapter': 1}})
     assert actions == [policy.pad('a')]
+    actions, state = decide_trade(trade_pixels(rows=(), hand=False), state)
+    assert actions == []
+    assert 'trade_guard' in state['policy']
 
 
 def test_trade_guard_expiry_keeps_its_observation_boundary():
@@ -408,7 +446,7 @@ def test_a_new_monthly_owner_clears_a_previous_trade_hold():
     from docich.hanjuku_screen import parse
     _, state = decide_trade(trade_pixels(hand=False))
     mem = state['policy']
-    mem['month_sub'] = {'kind': 'recruit'}
+    _flow(mem)['month_sub'] = {'kind': 'recruit'}
     assert policy.trade_guard_step(parse(trade_pixels(hand=False)), mem, phase='dialogue') is None
     assert 'trade_guard' not in mem
 
@@ -565,13 +603,14 @@ def test_trade_guard_is_released_before_a_real_pending_command_owner(phase):
     # The real higher-priority owner consumes its waits without dispatching
     # trade_guard_step. A prior exchange must already be gone on that field/fade.
     waits = [(blank_dialogue, [{'type': 'wait', 'ms': 50}])] * (policy.COMMAND_OPEN_WAITS - 1)
-    for frame, expected in ((other_frame, [{'type': 'wait', 'ms': 50}]), *waits,
-                            (blank_dialogue, [policy.pad('a')])):
+    sequence = [(other_frame, [{'type': 'wait', 'ms': 50}]), *waits,
+                (blank_dialogue, [policy.pad('b')])]
+    for frame, expected in sequence:
         actions, state = decide(frame, json.loads(json.dumps(state)))
         control_actions, control = decide(frame, json.loads(json.dumps(control)))
         assert actions == control_actions == expected
         assert 'trade_guard' not in state['policy']
-    assert 'command_open_pending' not in state['policy']['battle']
+    assert state['policy']['battle']['command_open_pending']['open_retries'] == 1
 
 
 @pytest.mark.parametrize('phase', [None, 'dialogue', 'concert', 'event'])
@@ -608,3 +647,213 @@ def test_tilde_flattening_leaves_other_words_alone():
     from docich.hanjuku.flows.prompts import _trade_flat
     assert _trade_flat('トレード する') == 'トレードする'
     assert _trade_flat('〜〜') == ''
+
+
+def concert_yes_no(*, prompt=None, cursor='accept'):
+    """A うむッ!/いかんッ! confirmation on the red-curtain concert scene."""
+    from test_hanjuku_chart_bot import Canvas, GREEN
+    canvas = Canvas((0, 0, 0))
+    for y in range(128):
+        for x in range(32):
+            canvas.put(x, y, (200, 40, 50))
+            canvas.put(224 + x, y, (200, 40, 50))
+    for y in range(150, 208):
+        for x in range(18, 236):
+            canvas.put(x, y, GREEN)
+    if prompt is not None:
+        canvas.text(24, 151, prompt)
+    canvas.text(184, 183, 'うむッ!')
+    canvas.text(184, 199, 'いかんッ!')
+    if cursor == 'accept':
+        canvas.hand(162, 177)
+    elif cursor == 'decline':
+        canvas.hand(162, 193)
+    return canvas.frame()
+
+
+def test_an_armed_concert_trade_guard_answers_the_unlabeled_yes_no_once():
+    # docich#6281: the concert trade offer arms the guard and keeps the named
+    # general; the follow-up yes/no carries no trade wording, must be declined
+    # through the armed guard (not the generic accept), and the sent answer
+    # must consume the guard so the next yes/no keeps its own owner.
+    from docich.hanjuku_bot import classify, decide
+    from docich.hanjuku_screen import parse
+
+    def decide_kind(frame, state):
+        screen = parse(frame)
+        assert classify(frame) == 'concert' and screen.kind == 'yes_no'
+        return decide(frame, state)
+
+    actions, state = decide_concert(concert_pixels(
+        question=False, rows=(), hand=False,
+        prose='そちらのゼウスしょうぐんとわがぐんのイキのいいのとではどーだ?'))
+    guard = state['policy']['trade_guard']
+    assert guard['named'] == 'ゼウス' and guard['accept'] is False
+
+    actions, state = decide_kind(concert_yes_no(), state)
+    assert actions == [policy.pad('down'), {'type': 'wait', 'ms': 60}, policy.pad('a')]
+    assert 'trade_guard' not in state['policy']
+    rec = state['_records'][-1]
+    assert rec['strategy_variant'] == 'decline_general_trade'
+    assert rec['observed_metric']['basis'] == 'armed_trade_guard'
+    assert rec['observed_metric']['general'] == 'ゼウス'
+
+    # A different yes/no later in the same scene (chapter-end save) must not
+    # be hijacked by a leftover guard: it keeps its own accept owner.
+    actions, state = decide_kind(
+        concert_yes_no(prompt='セーブをしゅうりょうして よろしいですかな?'), state)
+    assert actions == [policy.pad('a')]
+    assert state['_records'][-1]['strategy_variant'] == 'chapter_end_save'
+    assert 'trade_guard' not in state['policy']
+
+
+# The 花いちもんめ song continues with lines that carry no trade token.
+SONG_LINE = 'ふるさともとめては〜ない〜ちも〜んめ♪'
+BEETS_LINE = '「ビーツちゃんがほ〜しいッ♪'
+
+
+def _prose_frame(prose):
+    return concert_pixels(question=False, rows=(), hand=False, prose=prose)
+
+
+def _next_observation(frame, state, tick=None):
+    """One more public decision after the production JSON round trip."""
+    import json
+    state = json.loads(json.dumps(state, ensure_ascii=False))
+    if tick is not None:
+        state['policy']['tick'] = tick
+    return decide_concert(frame, state)
+
+
+def _advanced_records(state):
+    return [row for row in state.get('_records', []) if row['decision'] == 'trade_prose_advanced']
+
+
+def test_a_song_follow_up_line_advances_and_the_choice_is_still_declined():
+    from docich.hanjuku.flows.prompts import readable_prose_screen
+    from docich.hanjuku_screen import parse
+    actions, state = decide_concert(_prose_frame(SONG_LINE))
+    assert actions == [policy.pad('a')]
+    assert 'trade_guard' in state['policy']
+    armed_tick = state['policy']['trade_guard']['tick']
+
+    beets = _prose_frame(BEETS_LINE)
+    assert readable_prose_screen(parse(beets))
+    actions, state = _next_observation(beets, state)
+    assert actions == [policy.pad('a')]
+    guard = state['policy']['trade_guard']
+    assert guard['tick'] == state['policy']['tick'] > armed_tick
+    assert not guard.get('choice_seen')
+    assert len(_advanced_records(state)) == 1
+    # The same guard records the advance only once.
+    actions, state = _next_observation(beets, state)
+    assert actions == [policy.pad('a')]
+    assert not _advanced_records(state)
+
+    actions, state = _next_observation(
+        concert_pixels(rows=(), hand=False), state)
+    assert actions == []
+    assert state['policy']['trade_guard']['held'] is True
+
+    actions, state = _next_observation(concert_pixels(), state)
+    assert actions == [policy.pad('down')]
+    actions, state = _next_observation(concert_pixels(selected=1), state)
+    assert actions == [policy.pad('a')]
+    assert state['_records'][-1]['strategy_variant'] == 'decline_general_trade'
+
+
+def test_a_song_follow_up_line_alone_does_not_arm_the_guard():
+    _, state = decide_concert(_prose_frame(BEETS_LINE))
+    assert 'trade_guard' not in state['policy']
+    assert not _advanced_records(state)
+
+
+@pytest.mark.parametrize('x', [24, 24 + 8 * (len(BEETS_LINE) + 1)])
+def test_a_follow_up_line_with_an_unread_edge_cell_is_held(x):
+    from test_hanjuku_chart_bot import Canvas, GREEN
+    from docich.hanjuku.flows.prompts import readable_prose_screen
+    from docich.hanjuku_screen import parse
+    canvas = Canvas((0, 0, 0))
+    for y in range(128):
+        for column in range(32):
+            canvas.put(column, y, (200, 40, 50))
+            canvas.put(224 + column, y, (200, 40, 50))
+    for y in range(150, 208):
+        for column in range(18, 236):
+            canvas.put(column, y, GREEN)
+    # Leading tile at x=24, or a trailing tile one cell after the sentence.
+    canvas.text(32, 151, BEETS_LINE)
+    canvas.tile(x, 151, 0x0123456789ABCDEF)
+    frame = canvas.frame()
+    assert not readable_prose_screen(parse(frame))
+    _, state = decide_concert(_prose_frame(SONG_LINE))
+    actions, state = _next_observation(frame, state)
+    assert actions == []
+    assert state['policy']['trade_guard']['held'] is True
+    assert not _advanced_records(state)
+
+
+@pytest.mark.parametrize('prose', [
+    'ビーツちゃんでいいかな?',
+    'しょうぐんをもらおう',
+    'こうかんしてもらおう',
+])
+def test_question_or_offer_wording_is_not_advanced(prose):
+    from docich.hanjuku.flows.prompts import readable_prose_screen
+    from docich.hanjuku_screen import parse
+    frame = _prose_frame(prose)
+    assert readable_prose_screen(parse(frame))   # held by wording, not by OCR
+    _, state = decide_concert(_prose_frame(SONG_LINE))
+    actions, state = _next_observation(frame, state)
+    assert actions == []
+    assert state['policy']['trade_guard']['held'] is True
+    assert not _advanced_records(state)
+
+
+def test_a_fullwidth_question_mark_is_not_advanced():
+    # The tile font has no '？' glyph, so inject the text next to real cells.
+    from dataclasses import replace
+    from docich.hanjuku_screen import parse
+    screen = replace(parse(_prose_frame(BEETS_LINE)), text='ビーツちゃんでいいかな？')
+    mem = {'tick': 2, 'trade_guard': {'tick': 1, 'chosen': False}}
+    assert policy.trade_guard_step(screen, mem, phase='concert') == []
+    assert mem['trade_guard']['held'] is True
+
+
+def test_a_follow_up_line_in_the_choice_band_is_held():
+    from test_hanjuku_chart_bot import Canvas, GREEN
+    canvas = Canvas((0, 0, 0))
+    canvas.rgb[144 * 256 * 3:] = bytes(GREEN) * (256 * 80)
+    canvas.text(24, 183, BEETS_LINE)
+    actions, state = decide_trade(canvas.frame(), {'policy': {
+        'tick': 10, 'chapter': 1, 'trade_guard': {'tick': 10, 'chosen': False}}})
+    assert actions == []
+    assert state['policy']['trade_guard']['held'] is True
+    assert not _advanced_records(state)
+
+
+def test_a_follow_up_line_after_a_seen_choice_is_not_owned_by_the_new_advance():
+    # Pre-existing rule: readable different prose after a seen choice releases
+    # the guard. The new pre-choice branch must not take part in it.
+    _, state = decide_concert(concert_pixels(hand=False))
+    assert state['policy']['trade_guard']['choice_seen'] is True
+    actions, state = _next_observation(_prose_frame(BEETS_LINE), state)
+    assert actions == [policy.pad('a')]
+    assert 'trade_guard' not in state['policy']
+    assert not _advanced_records(state)
+
+
+def test_a_follow_up_line_renews_the_guard_lease_until_the_choice():
+    _, state = decide_concert(_prose_frame(SONG_LINE))
+    armed = state['policy']['trade_guard']['tick']
+    # decide() advances the tick by one before the guard reads it.
+    actions, state = _next_observation(
+        _prose_frame(BEETS_LINE), state, tick=armed + policy.TRADE_GUARD_OBSERVATIONS - 1)
+    assert actions == [policy.pad('a')]
+    renewed = state['policy']['trade_guard']['tick']
+    assert renewed == armed + policy.TRADE_GUARD_OBSERVATIONS
+    # The choice frame carries no trade wording, so it cannot renew the lease
+    # itself: only the follow-up line's renewal keeps the guard alive here.
+    actions, state = _next_observation(
+        concert_pixels(question=False), state, tick=renewed + 5)
+    assert actions == [policy.pad('down')]

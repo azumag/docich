@@ -9,6 +9,7 @@ prompts, and it never makes a trading decision.
 from __future__ import annotations
 
 import math
+import sqlite3
 import time
 from pathlib import Path
 from typing import Mapping
@@ -26,7 +27,10 @@ from .free_strategy.contract import decode as free_strategy_decode
 from .free_strategy.evaluation import public_summary as free_strategy_public_summary
 from .slot_overview import build_slot_overview
 from .corner_interval import get_cursor
+from .corner_state import effective_corner_state
+from .arbitrage_probe import latest_arbitrage_probe
 from .performance import build_performance, realized_pnl_for_fill, recent_orders
+from .session_comparison import build_prior_comparison
 from .status import signal_context_payload
 
 DISCLAIMER = "PAPER / 模擬取引（bitbank公開データ・実取引なし）"
@@ -109,6 +113,32 @@ def _skip_details(snapshot: Mapping[str, object]) -> list[dict[str, str]]:
         {"symbol": "", "side": "unknown", "side_label": "取引", "code": code, "label": _reason_ja(code)}
         for code in _reason_list(snapshot.get("skipped_reason_codes"), MAX_SKIPS)
     ]
+
+
+def _matching_nav_snapshot(db_path: Path, snapshot_id: object, performance: Mapping[str, object]) -> str | None:
+    """Publish a snapshot id only when the same immutable NAV row matches."""
+    if not isinstance(snapshot_id, str) or not snapshot_id.startswith("paper:"):
+        return None
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=ro", uri=True)
+        row = conn.execute(
+            "SELECT cash, positions_value, nav FROM paper_nav_history WHERE snapshot_id = ?",
+            (snapshot_id,),
+        ).fetchone()
+    except (OSError, sqlite3.Error):
+        return None
+    finally:
+        if conn is not None:
+            conn.close()
+    if row is None:
+        return None
+    expected = (performance.get("cash_jpy"), performance.get("positions_value_jpy"), performance.get("nav_jpy"))
+    return snapshot_id if tuple(row) == expected else None
+
+
+def _corner_state(trading_dir: Path) -> dict[str, object]:
+    return effective_corner_state(trading_dir)
 
 
 def build_dashboard_snapshot(trading_dir: Path, *, now: float | None = None) -> dict[str, object]:
@@ -215,7 +245,14 @@ def build_dashboard_snapshot(trading_dir: Path, *, now: float | None = None) -> 
             "fresh_markets": fresh,
             "total_markets": total,
         },
-        "performance": performance,
+        "performance": {
+            **performance,
+            **({"snapshot_id": matching_snapshot}
+               if (matching_snapshot := _matching_nav_snapshot(db_path, snapshot.get("snapshot_id"), performance)) is not None
+               else {}),
+        },
+        "prior_comparison": build_prior_comparison(target, _corner_state(target)),
+        "arbitrage_probe": latest_arbitrage_probe(db_path),
         "chart": {
             "symbol": focus,
             "closes": series,
@@ -254,3 +291,10 @@ def build_dashboard_snapshot(trading_dir: Path, *, now: float | None = None) -> 
         "free_strategies": free_strategies,
         "disclaimer": DISCLAIMER,
     }
+
+
+# LIVE snapshots live in a separate module so the PAPER worker/CLI do not depend
+# on the LIVE ledger package.  The re-export keeps the public builder easy to find.
+from .dashboard_live_snapshot import (  # noqa: E402,F401
+    LIVE_DISCLAIMER, LIVE_TITLE, build_live_dashboard_snapshot,
+)

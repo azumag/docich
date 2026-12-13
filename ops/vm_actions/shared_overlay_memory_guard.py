@@ -19,7 +19,15 @@ import sys
 import time
 from pathlib import Path
 
+# Legacy default; the measured unit is resolved per call from
+# DOCICH_SHARED_OVERLAY_OWNER (ADR 0006 stage 3, ledger PR 6b).
 UNIT = 'soren-shared-overlay.service'
+ENV_FILE = Path('/home/ubuntu/soren/.env')
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT / 'src') not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT / 'src'))
+from docich.shared_overlay_owner import resolve_unit as _resolve_overlay_unit
 DEFAULT_LIMIT_BYTES = 4 * 1024 ** 3
 DEFAULT_COOLDOWN_SECONDS = 6 * 3600
 STATE_PATH = Path('/home/ubuntu/soren/tmp/state/shared_overlay_memory_guard.json')
@@ -41,8 +49,9 @@ def parse_memory_current(text):
     return int(value)
 
 
-def memory_current(unit=UNIT, *, run=subprocess.run):
-    completed = run(['systemctl', 'show', unit, '-p', 'MemoryCurrent', '--value'],
+def memory_current(unit=None, *, run=subprocess.run):
+    target = unit or _resolve_overlay_unit(env_file=ENV_FILE)
+    completed = run(['systemctl', 'show', target, '-p', 'MemoryCurrent', '--value'],
                     capture_output=True, text=True, timeout=10, check=False)
     return parse_memory_current(getattr(completed, 'stdout', ''))
 
@@ -73,6 +82,18 @@ def _store_state(path, value):
     os.replace(temporary, path)
 
 
+def _last_reload_attempt(state):
+    """Newest of `reloaded_at` / `attempted_at`, or None.
+
+    A failed reload may already have restarted the service, so the attempt
+    counts against the cooldown too. Older state files only carry
+    `reloaded_at`.
+    """
+    stamps = [float(value) for value in (state.get('reloaded_at'), state.get('attempted_at'))
+              if isinstance(value, (int, float)) and not isinstance(value, bool)]
+    return max(stamps, default=None)
+
+
 def run_guard(*, limit=DEFAULT_LIMIT_BYTES, cooldown=DEFAULT_COOLDOWN_SECONDS,
               memory=memory_current, reload=None, now=time.time, state_path=STATE_PATH):
     if reload is None:
@@ -84,17 +105,21 @@ def run_guard(*, limit=DEFAULT_LIMIT_BYTES, cooldown=DEFAULT_COOLDOWN_SECONDS,
             from reload_shared_overlay import reload_shared_overlay as reload
     used = memory()
     state = _load_state(state_path)
-    last = state.get('reloaded_at')
+    last = _last_reload_attempt(state)
     remaining = 0.0
-    if isinstance(last, (int, float)):
-        remaining = max(0.0, float(cooldown) - (float(now()) - float(last)))
+    if last is not None:
+        remaining = max(0.0, float(cooldown) - (float(now()) - last))
     decision = decide(used, limit=limit, cooldown_remaining=remaining)
     if decision != 'reload':
         return {'decision': decision, 'memory_current': used,
                 'cooldown_remaining': int(remaining)}
+    # Persist before reloading: if the reload raises (or the unit times out),
+    # the next timer tick must still honour the cooldown.
+    attempted_at = now()
+    _store_state(state_path, {**state, 'attempted_at': attempted_at})
     receipt = reload()
-    _store_state(state_path, {'reloaded_at': now(), 'memory_current': used,
-                              'limit': int(limit)})
+    _store_state(state_path, {'reloaded_at': now(), 'attempted_at': attempted_at,
+                              'memory_current': used, 'limit': int(limit)})
     return {'decision': 'reloaded', 'memory_current': used, 'receipt': receipt}
 
 

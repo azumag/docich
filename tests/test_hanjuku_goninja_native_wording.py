@@ -3,8 +3,6 @@
 https://gcgx.games/hanjuku/img/ninja.png reads うちとってみせるが, not
 the former fixture's うちとおすか. No live input or incident match is claimed.
 """
-import json
-
 import pytest
 
 from docich import hanjuku_policy as p
@@ -17,14 +15,11 @@ NATIVE = 'うちとってみせるがいかがかな!?'
 
 @pytest.mark.parametrize('background', [False, True])
 @pytest.mark.parametrize('owner', ['none', 'recruit', 'month_exit'])
-def test_native_twenty_seven_gold_offer_moves_to_decline_then_confirms(background, owner):
+def test_native_twenty_seven_gold_offer_batches_move_and_decline_confirm(background, owner):
     frame = offer(27, background=background, prompt=NATIVE)
     assert parse(frame).header['gold'] == 27
     actions, state = decide(frame, owned_state(owner))
-    assert actions == [p.pad('down')]
-    frame = offer(27, background=background, cursor='decline', prompt=NATIVE)
-    actions, state = decide(frame, json.loads(json.dumps(state)))
-    assert actions == [p.pad('a')]
+    assert actions == [p.pad('down'), {'type': 'wait', 'ms': p.MENU_NAV_RELEASE_MS}, p.pad('a')]
     record = state['_records'][-1]
     assert record['choice'] == 'いかんッ!' and record['strategy_variant'] == 'decline_goninja_below_floor'
     assert record['observed_metric'] == {'gold': 27, 'minimum_gold': 300}

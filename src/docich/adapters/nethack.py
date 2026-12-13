@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import shutil
 import stat
@@ -28,11 +29,12 @@ import sys
 import time
 from dataclasses import replace
 from pathlib import Path
+from typing import Mapping
 
 from ..game_switch import DeadlineExceededError, ReadinessTimeoutError, atomic_write_json
 from ..nethack_tiles_supervisor import (
     PRESENTATION_WINDOW_WAIT_S,
-    _proc_start_ticks,
+    _proc_identity,
     presentation_window_pattern,
     stop_manifest_process_group,
 )
@@ -95,6 +97,9 @@ TILES_MANIFEST_STATUSES = frozenset(
         "cleanup_failed",
     }
 )
+_STALE_PRESENTATION_STATUSES = frozenset(
+    {"starting", "ready", "presentation_failed", "cleanup_failed"}
+)
 _PLAYER_RE = re.compile(r"^[A-Za-z0-9_]{1,31}$")
 _SAVE_CONFIRMATION_RE = re.compile(r"really\s+save\?\s*\[yn\]", re.IGNORECASE)
 # The confirmation while it is still waiting for an answer: NetHack shows the
@@ -136,6 +141,30 @@ def _is_save_confirmation_screen(text: str) -> bool:
 
 def _is_save_prompt_pending(text: str) -> bool:
     return _SAVE_PROMPT_PENDING_RE.search(text) is not None
+
+
+def _procfs_available() -> bool:
+    return Path("/proc").is_dir()
+
+
+def _presentation_recorded_groups_absent(presentation: Mapping[str, object]) -> bool:
+    """True only when every process group recorded by the presenter is gone."""
+    if "groups" not in presentation:
+        return True
+    groups = presentation.get("groups")
+    if not isinstance(groups, list) or len(groups) > 8:
+        raise AdapterError("NetHack presentation process groupsが不正です")
+    for pid in groups:
+        if type(pid) is not int or pid <= 1:
+            raise AdapterError("NetHack presentation process groupsが不正です")
+        try:
+            os.killpg(pid, 0)
+        except ProcessLookupError:
+            continue
+        except OSError:
+            return False
+        return False
+    return True
 
 
 def _is_dead_disclosure_prompt(text: str) -> bool:
@@ -250,6 +279,11 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
             raise AdapterError("NetHack corner はwizard/explore modeを使用できません")
         return [*command, "-u", self.player_name]
 
+    def _game_session_env(self) -> dict[str, str]:
+        # NetHack hides the turn counter unless the time option is enabled;
+        # turn-driven progress and watchdog logic depend on the visible T: field.
+        return {"NETHACKOPTIONS": "time"}
+
     def _xterm_command(self) -> list[str]:
         if self.presentation_mode != "tiles":
             return super()._xterm_command()
@@ -320,6 +354,15 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
         as a real game end: that would turn a tmux probe failure into false
         success.  With the presentation window present, no remaining birth
         window means the NetHack process has genuinely ended.
+
+        Since Issue #4344 the birth window is a persistent launch shell that
+        outlives NetHack: after a death or a save the window stays, back at a
+        shell prompt and renamed by tmux.  Treating that window as the live
+        game wedged every boundary on a corpse (docich#5708: cancel refused
+        with ``prompt_not_pending`` forever).  So a birth window that is
+        *proven* to run nothing but its launch shell
+        (``_birth_window_only_launch_shell``) also means the process ended.
+        An unprovable check keeps returning the window, as before.
         """
         names = self.tmux.list_windows()
         if not names:
@@ -334,7 +377,46 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
             raise AdapterError(
                 f"NetHack runtime process windowを一意に特定できません: {candidates}"
             )
-        return f"{self.spec.adapter_session}:{candidates[0]}"
+        target = f"{self.spec.adapter_session}:{candidates[0]}"
+        if self._birth_window_only_launch_shell(target):
+            return None
+        return target
+
+    def _birth_window_only_launch_shell(self, target: str) -> bool:
+        """True only when ``target`` provably hosts nothing but its shell (#5708).
+
+        Any missing capability, probe failure or unprovable proof is
+        ``False`` -- i.e. the window keeps meaning "the game may still run",
+        which is the conservative pre-#5708 reading.  Never sends a key.
+        """
+        probe = getattr(self.tmux, "pane_runs_only_launch_shell", None)
+        if not callable(probe):
+            return False
+        try:
+            return probe(target, self._ownership("adapter")) is True
+        except Exception:  # noqa: BLE001 - an unprovable check is not an exit
+            return False
+
+    def _runtime_process_survivors(self) -> tuple[int, ...] | None:
+        """NetHack death proof, including an operator-removed session (#5708).
+
+        The generic proof walks the adapter session and therefore becomes
+        unprovable exactly after the approved remediation drops that session.
+        For NetHack, a strictly missing session may instead use the tmux
+        ownership-tag scan for reparented leftovers.  Any missing capability,
+        live-session ambiguity or probe failure stays ``None`` (fail closed).
+        """
+        try:
+            if not self.tmux.session_target_exists(self.spec.adapter_session):
+                probe = getattr(
+                    self.tmux, "owned_processes_alive_after_session_loss", None
+                )
+                if not callable(probe):
+                    return None
+                return probe(self._ownership("adapter"))
+        except Exception:  # noqa: BLE001 - an unprovable check fails closed
+            return None
+        return super()._runtime_process_survivors()
 
     def readiness(self, deadline: float, cancel) -> None:
         if self.presentation_mode != "tiles":
@@ -427,25 +509,42 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
         if prior:
             self._validate_tiles_manifest(prior)
         super().cleanup_runtime(deadline, cancel)
+        shutdown_confirmed = False
+        next_shutdown_scan_at = float("-inf")
         while True:
             self._check_active(deadline, cancel)
             manifest = self._tiles_manifest()
             presentation = self._read_presentation_state()
+            now = time.monotonic()
+            status = presentation.get("status")
+            if status == "stopped":
+                shutdown_confirmed = True
+            elif status in _STALE_PRESENTATION_STATUSES:
+                if not _presentation_recorded_groups_absent(presentation):
+                    shutdown_confirmed = False
+                elif now >= next_shutdown_scan_at:
+                    shutdown_confirmed = self._presentation_shutdown_confirmed(
+                        presentation, deadline=deadline, cancel=cancel
+                    )
+                    next_shutdown_scan_at = now + 0.5
+            else:
+                shutdown_confirmed = False
             if not manifest:
                 if prior:
                     raise AdapterError("NetHack tiles ownership manifestがcleanup中に消失しました")
                 if not presentation:
                     return
-                if presentation.get("status") == "stopped":
+                if shutdown_confirmed:
                     return
             else:
                 self._validate_tiles_manifest(manifest)
             if (
-                manifest.get("status") in {"stopped", "cleanup_failed"}
+                manifest
+                and manifest.get("status") in {"stopped", "cleanup_failed"}
                 and manifest.get("cleanup_complete") is True
                 and manifest.get("browser_pid") is None
                 and manifest.get("tty_pid") is None
-                and presentation.get("status") == "stopped"
+                and shutdown_confirmed
             ):
                 return
             if manifest and manifest.get("cleanup_complete") is not True:
@@ -454,14 +553,35 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
                     manifest = self._resume_orphaned_tiles_cleanup(
                         manifest, deadline=deadline, cancel=cancel
                     )
-                    if presentation.get("status") == "stopped":
-                        self._finish_orphaned_tiles_cleanup(
-                            manifest, deadline=deadline, cancel=cancel
-                        )
-                        return
+                    if shutdown_confirmed:
+                        presentation = self._read_presentation_state()
+                        if self._presentation_shutdown_confirmed(
+                            presentation, deadline=deadline, cancel=cancel
+                        ):
+                            self._finish_orphaned_tiles_cleanup(
+                                manifest, deadline=deadline, cancel=cancel
+                            )
+                            return
             if time.monotonic() >= deadline:
                 raise ReadinessTimeoutError("NetHack tiles child cleanupが確認できません")
             time.sleep(min(0.1, max(0.0, deadline - time.monotonic())))
+
+    def _presentation_shutdown_confirmed(
+        self,
+        presentation: Mapping[str, object],
+        *,
+        deadline: float,
+        cancel,
+    ) -> bool:
+        """True only with the presenter's normal or proven-stale shutdown evidence."""
+        status = presentation.get("status")
+        if status == "stopped":
+            return True
+        if status not in _STALE_PRESENTATION_STATUSES:
+            return False
+        if not _presentation_recorded_groups_absent(presentation):
+            return False
+        return self.runtime_processes_gone(deadline, cancel) is True
 
     def _tiles_supervisor_alive(self, manifest: dict) -> bool | None:
         """Return liveness only when the manifest records a verifiable owner."""
@@ -472,7 +592,14 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
             or type(owner_start_ticks) is not int or owner_start_ticks <= 0
         ):
             return None
-        return _proc_start_ticks(owner_pid) == owner_start_ticks
+        if not _procfs_available():
+            return None
+        identity = _proc_identity(owner_pid)
+        if identity is None:
+            return False
+        if not identity:
+            return None
+        return identity.get("start_ticks") == owner_start_ticks
 
     def _resume_orphaned_tiles_cleanup(
         self,
@@ -949,6 +1076,10 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
             except Exception as exc:
                 # A failed tmux probe is not evidence that the game exited.
                 raise AdapterError("NetHack runtime processを確認できません") from exc
+            if process_alive and self._birth_window_only_launch_shell(process_target):
+                # The shell-first birth window outlives the saved game
+                # (#4344/#5708); only the proven-empty shell counts as exited.
+                process_alive = False
 
             if process_alive and not save_confirmed:
                 try:
@@ -1017,7 +1148,11 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
         recycled PID cannot forge the proof.  A live game that merely left
         the save prompt (stalled-but-live), any surviving orphan and any
         unprovable check keep refusing; the refusal records the live owned
-        count as ``orphan_processes_present`` for the owner.
+        count as ``orphan_processes_present`` for the owner.  When the runtime
+        session itself has already been removed (docich#5708), the same zero-
+        process proof is repeated with the session-loss orphan scan before the
+        missing session may be acknowledged as a dead runtime; otherwise it
+        remains the historical hard refusal.
 
         Every refusal path records a bounded observation first (#1015) so the
         owner can classify *why* the cancel was refused without pane text.
@@ -1038,8 +1173,27 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
             )
             raise
         if not self.tmux.session_target_exists(self.spec.adapter_session):
+            # A missing session cannot have a pending save prompt, but only a
+            # completed ownership-tag death proof may turn that operational
+            # fact into an acknowledgement (docich#5708).  A survivor or an
+            # unprovable scan keeps the historical hard refusal.
+            survivors = self._runtime_process_survivors()
+            if survivors == ():
+                return self._ack_dead_runtime_cancel(
+                    request_id,
+                    present=False,
+                    alive=False,
+                    prompt_class="unknown",
+                    refuse_reason="session_missing",
+                )
             self._refuse_cancel(
-                "session_missing", present=None, alive=None, prompt_class="unknown"
+                "session_missing",
+                present=None,
+                alive=None,
+                prompt_class="unknown",
+                orphan_processes_present=(
+                    None if survivors is None else len(survivors)
+                ),
             )
             return False
         try:
@@ -1065,8 +1219,9 @@ class NethackCoordinatorAdapter(CliCoordinatorAdapter):
             )
             raise
         if process_target is None:
-            # Birth window gone + presentation window present means the game
-            # process genuinely ended (see _runtime_process_window_target).
+            # Birth window gone (or proven to be only its launch shell,
+            # #5708) + presentation window present means the game process
+            # genuinely ended (see _runtime_process_window_target).
             # Record the same terminal boundary request_round_boundary derives
             # from this evidence, then acknowledge so the expired drain can be
             # cancelled (#1015 requirement 3). Refuse when the evidence itself

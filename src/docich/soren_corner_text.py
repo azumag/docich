@@ -19,6 +19,8 @@ import statistics
 import unicodedata
 from datetime import datetime, timezone
 
+from .hanjuku_family import is_hanjuku
+
 W = 57
 
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
@@ -81,7 +83,7 @@ def fit_dashboard_lines(lines, width=W):
     prefixes = (
         '  投影余白:', '  余白占領記録:', '  余白駐留:', '  余白行軍:', '  余白出撃:', '  余白出撃意図:', '  余白交戦HP:',
         '  余白交戦兵数:', '  余白戦闘計画:', '  余白切り札:', '  余白戦闘判断:', '  余白卵対策:',
-        '  余白進行:', '  余白判断:', '  余白進軍数:', '  余白帰還:',
+        '  余白進行:', '  余白判断:', '  余白進軍数:', '  余白帰還:', '  余白城座標:',
         '  出撃意図:', '  敵将軍:', '  味方将軍:', '  卵落:', '  切り札:', '  切り札在庫:',
     )
     return [line if line.startswith(prefixes) else truncate_ansi_display(line, width) for line in lines]
@@ -596,7 +598,11 @@ def render_hanjuku_status(value):
     generals = value.get("generals")
     if type(generals) is int and generals >= 0:
         base, joins = value.get("generals_roster"), value.get("generals_joins")
-        if type(joins) is int and joins > 0 and type(base) is int:
+        if value.get("generals_source") == "country":
+            # No complete roster yet: the しょうぐん row on the country-status
+            # page is the game's own headcount and labels itself as such.
+            basis = "前月の国ステータス" if value.get("generals_previous") is True else "国ステータス"
+        elif type(joins) is int and joins > 0 and type(base) is int:
             # A confirmed 加入 is added to the last complete list, so a month
             # command that recruits still shows a number (not 不明).
             basis = f"{'前月' if value.get('generals_previous') is True else '名簿'}{base}人＋加入{joins}名"
@@ -630,6 +636,9 @@ def render_hanjuku_status(value):
         route = gap.get('recall_route')
         if isinstance(route, dict):
             lines.append("  余白帰還: " + json.dumps(route, ensure_ascii=False, separators=(',', ':')))
+        castle_cells = gap.get('castle_cells')
+        if isinstance(castle_cells, dict) and castle_cells:
+            lines.append("  余白城座標: " + json.dumps(castle_cells, ensure_ascii=False, separators=(',', ':')))
         names = gap.get('captured_names') or []
         if names:
             lines.append("  余白占領記録: " + " / ".join(names))
@@ -902,7 +911,7 @@ def render_console_progress(value):
     reason = value.get("reason")
     evidence = "Evidence: completed results / live score unobserved"
     if reason:
-        reasons = {"game_over": "game over", "screen_stalled": "screen stalled",
+        reasons = {"game_over": "game over", "game_clear": "cleared", "screen_stalled": "screen stalled",
                    "manual_saved_stop": "saved stop", "manual_forced_stop": "forced stop",
                    "switch-terminal-before-corner-active": "switch stopped",
                    "recovery_required": "recovery needed", "quiesce_failed": "quiesce failed",
@@ -951,7 +960,7 @@ def render_docich_corner_stats(corner):
             f"{'Record' if corner.get('console') else 'Live'}: this corner matches {progress}",
         ]
         lines += render_console_progress(corner.get("console"))
-        if corner.get("game") == "hanjuku-hero":
+        if is_hanjuku(corner.get("game")):
             lines += render_hanjuku_status(corner.get("hanjuku"))
         # Hanjuku is a scripted corner: it never appends to scores/<game>.jsonl
         # (docich retro_corner waits for game over, not a scorelog target), so
@@ -971,7 +980,7 @@ def render_docich_corner_stats(corner):
                     if isinstance(row, dict)
                 )
             )
-        elif corner.get("game") != "hanjuku-hero":
+        elif not is_hanjuku(corner.get("game")):
             lines.append("Strategy: no corner ranking data")
         return lines
 

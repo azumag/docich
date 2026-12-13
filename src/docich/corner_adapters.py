@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from dataclasses import replace
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -53,6 +54,15 @@ def _improvement_released(status_path, state):
     return timestamp(status.get("started_at")) >= timestamp(state.get("completed_at"))
 
 
+TARGET_MATCH_ENV = {
+    "ninvaders": "NINVADERS_MAX_MATCHES",
+    "nsnake": "NSNAKE_MAX_MATCHES",
+    "bastet": "BASTET_MAX_MATCHES",
+    "moon-buggy": "MOONBUGGY_MAX_MATCHES",
+    "pacman4console": "PACMAN_MAX_MATCHES",
+}
+
+
 class GameCornerAdapter:
     def __init__(self, g, corner):
         self.g, self.corner = g, corner
@@ -61,13 +71,6 @@ class GameCornerAdapter:
         if corner.target_matches is not None:
             cfg = replace(cfg, target_matches=corner.target_matches)
         self.target_matches = cfg.target_matches
-        self._target_matches_env = {
-            "ninvaders": "NINVADERS_MAX_MATCHES",
-            "nsnake": "NSNAKE_MAX_MATCHES",
-            "bastet": "BASTET_MAX_MATCHES",
-            "moon-buggy": "MOONBUGGY_MAX_MATCHES",
-            "pacman4console": "PACMAN_MAX_MATCHES",
-        }.get(corner.game)
         self.manager = RetroCornerManager(g, config=cfg)
 
     @property
@@ -76,6 +79,9 @@ class GameCornerAdapter:
 
     def eligible(self):
         return self.corner.game in self.manager._playable_games()
+
+    def _environment_game(self, request=None):
+        return self.corner.game
 
     def _runtime_target_matches(self, request=None):
         target = self.target_matches
@@ -104,7 +110,8 @@ class GameCornerAdapter:
         """
         ab_remaining = None
         ab_active = False
-        if getattr(getattr(self, "corner", None), "game", None) == "moon-buggy":
+        game = self._environment_game(request) if hasattr(self, "corner") else None
+        if game == "moon-buggy":
             from .moon_buggy_ab import MoonBuggyABError, pending_matches
 
             request_id = request.get("request_id") if isinstance(request, dict) else None
@@ -126,7 +133,7 @@ class GameCornerAdapter:
             return
 
         env_names = ["DOCICH_TARGET_MATCHES"]
-        target_env = getattr(self, "_target_matches_env", None)
+        target_env = TARGET_MATCH_ENV.get(game)
         if target_env:
             env_names.append(target_env)
         if ab_active:
@@ -138,19 +145,19 @@ class GameCornerAdapter:
         for name in env_names:
             if name == "DOCICH_TARGET_MATCHES" or name == target_env:
                 os.environ[name] = str(target_matches)
-        manager_config = self.manager.config if ab_active else None
+        manager_config = self.manager.config
+        if manager_config.target_matches != target_matches:
+            self.manager.config = replace(manager_config, target_matches=target_matches)
         if ab_active:
             from .moon_buggy_ab import active_path, state_path
 
             os.environ["DOCICH_MOON_BUGGY_AB_STATE"] = str(state_path(self.g.state_dir))
             os.environ["DOCICH_MOON_BUGGY_AB_ACTIVE"] = str(active_path(self.g.state_dir))
             os.environ["DOCICH_MOON_BUGGY_AB_REQUEST"] = request_id
-            self.manager.config = replace(manager_config, target_matches=target_matches)
         try:
             yield
         finally:
-            if ab_active:
-                self.manager.config = manager_config
+            self.manager.config = manager_config
             for name, value in previous.items():
                 if value is None:
                     os.environ.pop(name, None)
@@ -232,7 +239,7 @@ class GameCornerAdapter:
         out of selection and retries), ``False`` not applicable.
         """
 
-        if getattr(self.corner, "adapter", None) not in {"game", "nethack", "meriken"}:
+        if getattr(self.corner, "adapter", None) not in {"game", "text_game", "nethack", "meriken"}:
             return False
         settle = getattr(self.manager, "settle_released_failure", None)
         if not callable(settle):
@@ -254,6 +261,21 @@ class GameCornerAdapter:
         if not callable(runner):
             return None
         return runner()
+
+    def resume_released_restore_request(self):
+        """Drive the recorded post-finish restore request to terminal (#6029).
+
+        Only retro-family managers own a ``switch_request_id`` restore
+        request; anything else has no hook and the rotation simply skips it.
+        """
+
+        resume = getattr(self.manager, "resume_released_restore_request", None)
+        if not callable(resume):
+            return None
+        try:
+            return resume()
+        except Exception:
+            return None
 
     def improvement_paths(self):
         root = Path(self.g.state_dir)
@@ -282,6 +304,142 @@ class GameCornerAdapter:
             job = state.get("improve_job") or {}
             if job.get("spawned") is not True:
                 continue
+            if not _improvement_released(status_path, state):
+                return False
+        return True
+
+
+class TextGameCornerAdapter(GameCornerAdapter):
+    """One rotation parent that deterministically delegates to a CLI subgame."""
+
+    def __init__(self, g, corner):
+        self.g, self.corner = g, corner
+        cfg = replace(load_retro_corner_config(g), games=list(corner.games),
+                      daily_each_game=False, randomize_start=False)
+        if corner.target_matches is not None:
+            cfg = replace(cfg, target_matches=corner.target_matches)
+        self.base_target_matches = cfg.target_matches
+        self.target_matches = cfg.target_matches
+        self.manager = RetroCornerManager(g, config=cfg)
+
+    def _paused(self, game):
+        return (Path(self.g.state_dir) / "corners" / f"{game}.paused").exists()
+
+    def _candidates(self):
+        playable = set(self.manager._playable_games())
+        return [game for game in self.corner.games
+                if game in playable and not self._paused(game)]
+
+    def _state(self):
+        try:
+            state = json.loads(self.state_path.read_text())
+        except (OSError, ValueError):
+            return {}
+        return state if isinstance(state, dict) else {}
+
+    def _select_game(self, request_id, pinned=None):
+        if not isinstance(request_id, str) or not request_id:
+            raise CornerExecutionError("text-game selection requires a request id")
+        state = self._state()
+        current = state.get("game")
+        if pinned is not None:
+            if pinned not in self.corner.games:
+                raise CornerExecutionError("requested game is outside the text-game corner")
+            if (state.get("rotation_request_id") == request_id and current == pinned
+                    or pinned in self._candidates()):
+                return pinned
+            raise CornerExecutionError("requested text-game subgame is not playable")
+        if (state.get("rotation_request_id") == request_id
+                and current in self.corner.games):
+            return current
+        candidates = self._candidates()
+        if not candidates:
+            raise CornerExecutionError("no playable text-game subgame")
+        if len(candidates) > 1 and current in self.corner.games:
+            candidates = [game for game in candidates if game != current]
+        return min(
+            candidates,
+            key=lambda game: hashlib.sha256(f"{request_id}:{game}".encode()).digest(),
+        )
+
+    def _environment_game(self, request=None):
+        request_id = request.get("request_id") if isinstance(request, dict) else None
+        pinned = request.get("game") if isinstance(request, dict) else None
+        return self._select_game(request_id, pinned=pinned)
+
+    def _runtime_target_matches(self, request=None):
+        game = self._environment_game(request)
+        overrides = self.corner.target_matches_by_game or {}
+        self.target_matches = overrides.get(game, self.base_target_matches)
+        return super()._runtime_target_matches(request)
+
+    def subgame_eligible(self, game):
+        return game in self._candidates()
+
+    def eligible(self):
+        return bool(self._candidates())
+
+    def observations(self):
+        paths = [self.state_path, self.state_path.with_name(self.state_path.stem + "_manual.json")]
+        for path in paths:
+            if path.exists():
+                state = json.loads(path.read_text())
+                if not isinstance(state, dict):
+                    raise CornerExecutionError("invalid adapter state")
+                if state.get("game") in self.corner.games:
+                    yield state
+
+    def run(self, request):
+        game = self._select_game(request["request_id"], pinned=request.get("game"))
+        return self.manager.run_rotation(request["request_id"], game)
+
+    def _manager_for_state_file(self, state_file):
+        if not isinstance(state_file, str) or Path(state_file).name != state_file:
+            return None
+        current = Path(self.state_path)
+        if state_file == current.name:
+            return self.manager
+        if state_file != f"{current.stem}_manual.json":
+            return None
+        path = Path(self.g.state_dir) / state_file
+        try:
+            state = json.loads(path.read_text())
+        except (OSError, ValueError):
+            return None
+        game = state.get("game") if isinstance(state, dict) else None
+        if game not in self.corner.games:
+            return None
+        from .retro_corner_manual import ManualRetroCornerManager
+
+        return ManualRetroCornerManager(self.g, game=game)
+
+    def _improvement_paths_for(self, game):
+        root = Path(self.g.state_dir)
+        return (root / "locks" / f"corner-improve-{game}.lock",
+                root / f"corner_improve_{game}.json")
+
+    def improvement_paths(self):
+        state = self._state()
+        game = state.get("game") if state.get("game") in self.corner.games else self.corner.games[0]
+        return self._improvement_paths_for(game)
+
+    def resources_released(self):
+        if _queue_dispatch(self.g):
+            return True
+        for game in self.corner.games:
+            lock_path, _ = self._improvement_paths_for(game)
+            if lock_path.exists():
+                with lock_path.open("a") as lock:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return False
+        for state in self.observations():
+            job = state.get("improve_job") or {}
+            if job.get("spawned") is not True:
+                continue
+            game = state.get("game") if state.get("game") in self.corner.games else self.corner.games[0]
+            _, status_path = self._improvement_paths_for(game)
             if not _improvement_released(status_path, state):
                 return False
         return True
@@ -473,11 +631,52 @@ class PaperCornerAdapter(GameCornerAdapter):
         return root / "locks/paper-improve.lock", root / "trading/paper_improve_status.json"
 
 
+class ResearchPaperCornerAdapter:
+    """Production research paper corner through GameSwitch and the common program slot."""
+
+    def __init__(self, g, corner):
+        from .research_paper_corner import ResearchPaperCornerManager, RESEARCH_PAPER_VIEW_NAME
+
+        if corner.game != RESEARCH_PAPER_VIEW_NAME or corner.live_eligible is not False:
+            raise CornerExecutionError("Research paper identity/safety contract mismatch")
+        if corner.duration_minutes is None:
+            raise CornerExecutionError("research paper requires duration_minutes in catalog")
+        self.g, self.corner = g, corner
+        self.manager = ResearchPaperCornerManager(
+            g,
+            duration_minutes=corner.duration_minutes,
+        )
+        self.state_path = self.manager.state_path
+
+    def eligible(self):
+        return self.manager.eligible()
+
+    def observations(self):
+        return iter(self.manager.observations())
+
+    def run(self, request):
+        return self.manager.run_rotation(request["request_id"])
+
+    def reconcile_failed_start(self, request_id, *, state_file=None):
+        if state_file is not None and state_file != self.state_path.name:
+            return False
+        return self.manager.reconcile_failed_start(request_id)
+
+    def resources_released(self):
+        return self.manager.resources_released()
+
+    def recover_failed_restore(self):
+        """Timer-safe restore replay owned by the common scheduler (#2199)."""
+        runner = getattr(self.manager, "recover_failed_restore", None)
+        return runner() if callable(runner) else None
+
+
 class RetiredCornerObserver:
     """Observe a removed catalog entry until its old work is terminal."""
 
     STATE_FILES = {
         "game": "retro_corner.json",
+        "text_game": "retro_corner.json",
         "paper": "paper_corner.json",
         "weather": "weather_corner.json",
         "tsuitate": "tsuitate_corner.json",
@@ -486,16 +685,19 @@ class RetiredCornerObserver:
         "puyo": "puyo_program.json",
         "mystery": "mystery_corner.json",
         "lawsim": "lawsim_corner.json",
+        "jiji_news": "jiji_news_corner.json",
         "chart": "chart_corner_659_runtime.json",
         "trpg": "trpg_corner_state.json",
         "meriken": "soren91_corner.json",
         "nethack": "nethack_corner.json",
+        "newcorner": "new_corner.json",
     }
 
     def __init__(self, g, record):
         self.g = g
         self.corner_id = record["id"]
         self.game = record["game"]
+        self.games = tuple(record.get("games") or ())
         self.adapter_name = record["adapter"]
         self.state_path = Path(g.state_dir) / self.STATE_FILES[self.adapter_name]
 
@@ -507,7 +709,13 @@ class RetiredCornerObserver:
             state = json.loads(path.read_text())
             if not isinstance(state, dict):
                 raise CornerExecutionError("invalid retired corner state")
-            if self.adapter_name == "paper" or state.get("game", self.game) == self.game:
+            if self.adapter_name == "text_game":
+                owned = self.games or (self.game,)
+                if state.get("game") not in owned:
+                    continue
+            elif self.adapter_name != "paper" and state.get("game", self.game) != self.game:
+                continue
+            if self.adapter_name == "paper" or self.adapter_name == "text_game" or state.get("game", self.game) == self.game:
                 if self.adapter_name == "paper":
                     state = normalize_terminal_paper_failure(self.g.state_dir, state, self.game)
                 yield state
@@ -517,27 +725,37 @@ class RetiredCornerObserver:
             return _reconcile_terminal_paper_failures(self.g)
         return True
 
-    def improvement_paths(self):
+    def improvement_path_sets(self):
         root = Path(self.g.state_dir)
         if self.adapter_name == "paper":
-            return root / "locks/paper-improve.lock", root / "trading/paper_improve_status.json"
-        return root / "locks" / f"corner-improve-{self.game}.lock", root / f"corner_improve_{self.game}.json"
+            return ((root / "locks/paper-improve.lock", root / "trading/paper_improve_status.json"),)
+        games = self.games if self.adapter_name == "text_game" and self.games else (self.game,)
+        return tuple((root / "locks" / f"corner-improve-{game}.lock",
+                      root / f"corner_improve_{game}.json")
+                     for game in games)
+
+    def improvement_paths(self):
+        return self.improvement_path_sets()[0]
 
     def resources_released(self):
         if _queue_dispatch(self.g):
             return True
-        lock_path, status_path = self.improvement_paths()
-        if lock_path.exists():
-            with lock_path.open("a") as lock:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    return False
+        pairs = self.improvement_path_sets()
+        for lock_path, _status_path in pairs:
+            if lock_path.exists():
+                with lock_path.open("a") as lock:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        return False
         for state in self.observations():
             job = state.get("improve_job") or {}
             if job.get("spawned") is not True:
                 continue
-            if not _improvement_released(status_path, state):
+            game = state.get("game") if self.adapter_name == "text_game" else self.game
+            pair = next((pair for pair in pairs
+                         if pair[1].name == f"corner_improve_{game}.json"), pairs[0])
+            if not _improvement_released(pair[1], state):
                 return False
         return True
 
@@ -932,7 +1150,11 @@ class LawSimCornerAdapter:
     """
 
     def __init__(self, g, corner):
-        from .lawsim_corner import DEFAULT_DURATION_MINUTES, LawSimCornerManager
+        from .lawsim_corner import (
+            DEFAULT_DURATION_MINUTES,
+            LawSimCornerManager,
+            default_status_overlay_control,
+        )
         from .lawsim_view import VIEW_NAME
 
         if corner.game != VIEW_NAME or corner.live_eligible is not False:
@@ -947,6 +1169,7 @@ class LawSimCornerAdapter:
                               if corner.duration_minutes is not None
                               else DEFAULT_DURATION_MINUTES),
             audio_enabled=self.audio_enabled,
+            status_overlay_control=default_status_overlay_control(g),
         )
         self.state_path = self.manager.state_path
 
@@ -969,6 +1192,53 @@ class LawSimCornerAdapter:
 
     def resources_released(self):
         return self.manager.resources_released()
+
+
+class JijiNewsCornerAdapter:
+    """Bounded 時事ニュースコーナー display through the shared program slot."""
+
+    def __init__(self, g, corner):
+        from .jiji_news_corner import DEFAULT_DURATION_MINUTES, JijiNewsCornerManager, MAX_DURATION_MINUTES
+        from .jiji_news_view import VIEW_NAME
+
+        if corner.game != VIEW_NAME or corner.live_eligible is not False:
+            raise CornerExecutionError("JijiNews identity/safety contract mismatch")
+        if type(corner.audio_enabled) is not bool:
+            raise CornerExecutionError("JijiNews corner requires a boolean audio_enabled")
+        duration = corner.duration_minutes if corner.duration_minutes is not None else DEFAULT_DURATION_MINUTES
+        if type(duration) is not int or not 1 <= duration <= MAX_DURATION_MINUTES:
+            raise CornerExecutionError("JijiNews duration exceeds the reviewed bound")
+        self.g, self.corner = g, corner
+        self.manager = JijiNewsCornerManager(
+            g,
+            duration_minutes=duration,
+            audio_enabled=corner.audio_enabled,
+        )
+        self.state_path = self.manager.state_path
+
+    def eligible(self):
+        return self.manager.eligible()
+
+    def observations(self):
+        return iter(self.manager.observations())
+
+    def run(self, request):
+        return self.manager.run_rotation(request["request_id"])
+
+    def reconcile_failed_start(self, request_id, *, state_file=None):
+        if state_file is not None and state_file != self.state_path.name:
+            return False
+        return self.manager.reconcile_failed_start(request_id)
+
+    def settle_released_failure(self, request_id):
+        return self.manager.settle_released_failure(request_id)
+
+    def resources_released(self):
+        return self.manager.resources_released()
+
+    def recover_failed_restore(self):
+        runner = getattr(self.manager, "recover_failed_restore", None)
+        return runner() if callable(runner) else None
 
 
 class ChartCornerAdapter:
@@ -1017,8 +1287,62 @@ class ChartCornerAdapter:
         return self.manager.resources_released()
 
 
+class NewCornerAdapter:
+    """Bounded new_corner_runtime view through the shared slot (#5584).
+
+    One data-driven adapter for every corner registered in ``CORNER_SPECS``:
+    the catalog row's ``id`` selects the runtime spec and ``<id>-view`` the
+    program view. Real-material collection and ``RADIO:*`` generation happen
+    in the program adapter's preflight (fail-closed) behind
+    ``DOCICH_NEW_CORNER_ENABLED`` — while the flag is off this adapter stays
+    ineligible and existing rotation behaviour is unchanged.
+    """
+
+    def __init__(self, g, corner):
+        from .new_corner_manager import DEFAULT_DURATION_MINUTES, NewCornerManager
+        from .new_corner_view import view_name_for
+
+        view_name = view_name_for(corner.id)
+        if corner.game != view_name or corner.live_eligible is not False:
+            raise CornerExecutionError("NewCorner identity/safety contract mismatch")
+        if type(corner.audio_enabled) is not bool:
+            raise CornerExecutionError("NewCorner corner requires a boolean audio_enabled")
+        self.audio_enabled = corner.audio_enabled
+        self.g, self.corner = g, corner
+        self.manager = NewCornerManager(
+            g,
+            corner.id,
+            duration_minutes=(corner.duration_minutes
+                              if corner.duration_minutes is not None
+                              else DEFAULT_DURATION_MINUTES),
+            audio_enabled=self.audio_enabled,
+        )
+        self.state_path = self.manager.state_path
+
+    def eligible(self):
+        return self.manager.eligible()
+
+    def observations(self):
+        return iter(self.manager.observations())
+
+    def run(self, request):
+        return self.manager.run_rotation(request["request_id"])
+
+    def reconcile_failed_start(self, request_id, *, state_file=None):
+        if state_file is not None and state_file != self.state_path.name:
+            return False
+        return self.manager.reconcile_failed_start(request_id)
+
+    def settle_released_failure(self, request_id):
+        return self.manager.settle_released_failure(request_id)
+
+    def resources_released(self):
+        return self.manager.resources_released()
+
+
 ADAPTERS = {
     "game": GameCornerAdapter,
+    "text_game": TextGameCornerAdapter,
     "meriken": MerikenCornerAdapter,
     "paper": PaperCornerAdapter,
     "nethack": NethackCornerAdapter,
@@ -1030,7 +1354,9 @@ ADAPTERS = {
     "trpg": TrpgCornerAdapter,
     "mystery": MysteryCornerAdapter,
     "lawsim": LawSimCornerAdapter,
+    "jiji_news": JijiNewsCornerAdapter,
     "chart": ChartCornerAdapter,
+    "newcorner": NewCornerAdapter,
 }
 
 
@@ -1070,8 +1396,19 @@ class CornerExecutionCoordinator:
                     wait_deadline_ts=self.clock() + self.wait_seconds,
                     wait_boundary=True, sleep=self.sleep, now=self.clock,
                 ):
-                    from .hanjuku_resume import prepare_start
-                    prepare_start(self.g, request)
+                    # Dispatch the corner's own Hanjuku package.  A queued
+                    # request names its corner (and, in newer records, the
+                    # game); the configured adapter is the fallback.  A
+                    # Non-family corner skips the call, which is what the
+                    # original prepare_start did by returning early.
+                    from .hanjuku_family import is_hanjuku, module
+                    game = request.get('game')
+                    if not isinstance(game, str):
+                        game = request.get('corner')
+                    if not isinstance(game, str):
+                        game = getattr(getattr(adapter, 'corner', None), 'game', None)
+                    if is_hanjuku(game):
+                        module(game, 'hanjuku_resume').prepare_start(self.g, request)
                     return adapter.run(request)
         except CornerWaitExpired:
             return "queued"

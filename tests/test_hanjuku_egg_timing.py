@@ -5,7 +5,7 @@ import pytest
 
 from docich import hanjuku_policy as p
 from docich.hanjuku_screen import Battle, Screen
-from test_hanjuku_survival import menu
+from test_hanjuku_survival import grey_menu_label, menu
 
 
 def memory(hp=90, enemy_hp=20, *, soldiers=(6, 0), uses=2):
@@ -76,7 +76,8 @@ def test_hp3_defense_uses_a_real_egg_without_an_unmeasured_card_scout(stale):
     for _ in range(20):
         p.battle_menu_step(menu(), mem)
     assert rescue['egg_attempted'] is True
-    assert rescue['exhausted'] is True  # no reset loop or second egg selection
+    assert rescue['egg_attempts'] == 2  # bounded second selection, then no reset loop
+    assert rescue['exhausted'] is True
 
 
 @pytest.mark.parametrize('card', ['エンジェリン', 'ゼンマイン'])
@@ -107,7 +108,7 @@ def test_critical_menu_never_blindly_confirms_unknown_cursor_or_zero_egg(uses):
     assert p.battle_menu_step(menu(selected=None), mem) != [p.pad('a')]
     assert not mem['battle']['survival']['egg_attempted']
     if uses == 0:
-        p.battle_menu_step(menu(), mem)
+        p.battle_menu_step(grey_menu_label(menu(), 'たまごをつかう'), mem)
         assert not mem['battle']['survival']['egg_attempted']
         assert 'egg_recheck' not in mem
 

@@ -1,0 +1,24 @@
+[Unit]
+Description=docich common fallback BGM loop (game-aware, independent of game supervisor)
+# The shared PulseAudio server is owned by the ubuntu user manager. This unit
+# must never autospawn or own a replacement server inside its cgroup.
+Requires=user@1001.service
+After=user@1001.service
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/home/ubuntu/soren
+Environment=HOME=/home/ubuntu
+Environment=XDG_RUNTIME_DIR=/run/user/1001
+Environment=PULSE_SERVER=unix:/run/user/1001/pulse/native
+Environment=SOREN_RUNTIME_REPO=/home/ubuntu/soren
+ExecStartPre=/home/ubuntu/docich/bin/docich-bgm-wait-pulse
+ExecStart=/home/ubuntu/docich/bin/docich-bgm-run
+Restart=always
+RestartSec=10
+SuccessExitStatus=75
+RestartPreventExitStatus=75 2
+
+[Install]
+WantedBy=multi-user.target

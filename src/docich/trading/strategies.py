@@ -9,9 +9,9 @@ from typing import Mapping, Sequence
 
 from .market_data import MarketFrame
 from .models import Opportunity, SkipDecision, TradingValidationError, as_decimal
-from .paper import paper_execution_price
 from .strategy_lab import (
     built_in_reason_context,
+    exit_sell_execution_price,
     scan_experiment_entries,
     scan_experiment_exits,
 )
@@ -305,11 +305,13 @@ def scan_exit_opportunities(
     take_profit: Decimal = EXIT_TAKE_PROFIT,
     stop_loss: Decimal = EXIT_STOP_LOSS,
     max_hold_s: float = EXIT_MAX_HOLD_S,
+    books: Mapping[str, object] | None = None,
+    markets: Mapping[str, object] | None = None,
 ) -> tuple[Opportunity, ...]:
     """SELL opportunities that release inventory (take-profit/stop-loss/max hold)."""
     experiment = get_active_experiment()
     if experiment is not None:
-        result = scan_experiment_exits(frames, cost_basis, experiment, now=now)
+        result = scan_experiment_exits(frames, cost_basis, experiment, now=now, books=books, markets=markets)
         register_reason_contexts(result.reason_contexts)
         return result.opportunities
 
@@ -326,7 +328,9 @@ def scan_exit_opportunities(
         frame = frames.get(str(symbol))
         if frame is None:
             continue
-        price = paper_execution_price(frame.last_price, "sell")
+        price = exit_sell_execution_price(
+            str(symbol), entry[0], frame.last_price, books=books, markets=markets
+        )
         change = price / average - D("1")
         reason: str | None = None
         if change >= take_profit:
@@ -362,6 +366,8 @@ def scan_exit_opportunities(
             take_profit=take_profit,
             stop_loss=stop_loss,
             max_hold_s=max_hold_s,
+            books=books,
+            markets=markets,
         )
         register_reason_context(opportunity.opportunity_id, context)
     return tuple(sorted(opportunities, key=lambda item: (item.symbol, item.opportunity_id)))
@@ -375,9 +381,7 @@ def _returns(frame: MarketFrame) -> list[float]:
     ]
 
 
-def _pearson(left: MarketFrame, right: MarketFrame) -> float | None:
-    a = _returns(left)
-    b = _returns(right)
+def _pearson_returns(a: list[float], b: list[float]) -> float | None:
     count = min(len(a), len(b))
     if count < 3:
         return None
@@ -389,6 +393,10 @@ def _pearson(left: MarketFrame, right: MarketFrame) -> float | None:
     if denom == 0:
         return None
     return sum(x*y for x, y in zip(da, db)) / denom
+
+
+def _pearson(left: MarketFrame, right: MarketFrame) -> float | None:
+    return _pearson_returns(_returns(left), _returns(right))
 
 
 def _skip(opportunity: Opportunity, reason: str) -> SkipDecision:
@@ -430,6 +438,13 @@ def select_diversified_opportunities(
     selected: list[Opportunity] = []
     rejected: list[SkipDecision] = []
     seen_symbols: set[str] = set()
+    returns_cache: dict[str, list[float]] = {}
+
+    def returns_for(symbol: str, frame: MarketFrame) -> list[float]:
+        if symbol not in returns_cache:
+            returns_cache[symbol] = _returns(frame)
+        return returns_cache[symbol]
+
     ordered = sorted(opportunities, key=lambda item: (-item.score, item.opportunity_id))
     for opportunity in ordered:
         if opportunity.symbol in seen_symbols:
@@ -446,7 +461,9 @@ def select_diversified_opportunities(
             if other is None:
                 unknown = True
                 break
-            correlation = _pearson(frame, other)
+            correlation = _pearson_returns(
+                returns_for(opportunity.symbol, frame), returns_for(existing.symbol, other)
+            )
             if correlation is None:
                 unknown = True
                 break

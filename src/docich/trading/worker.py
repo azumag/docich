@@ -1,7 +1,8 @@
 """Continuously usable paper-only crypto worker orchestration."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, replace
 from decimal import Decimal
 import math
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any, Mapping
 
 from ..config import GlobalConfig
 from .arbitrage import TopOfBook, find_triangle_symbols, scan_triangular_arbitrage
+from .backtest_store import backtest_warning_state
 from .corner_interval import get_cursor
 from .events import append_public_event, build_fill_event, build_settlement_event
 from .experiment_control import ExperimentStep, assess_experiment, experiment_key, experiment_lock
@@ -19,14 +21,24 @@ from .freshness import (
     assess_market_freshness,
 )
 from .ledger import PaperLedger
+from .liquidity import MIN_ACTIVE_BAR_FRACTION, active_bar_fraction, best_bid_ask, entry_block
 from .market_cache import load_cache, prune_cache, save_cache, store_frames
 from .market_data import MarketFrame
+from .models import AllocationDecision, MarketInfo, Opportunity, SkipReason
 from .notifications import deliver_pending_notifications
-from .paper import PaperBroker
+from .ohlcv_store import OhlcvStore, ohlcv_db_path, spread_samples_from_books
+from . import paper as paper_module
+from .paper import PaperBroker, PaperFillSkipped
 from .performance import build_performance
 from .relative_value import scan_relative_value_opportunities
 from .risk import CapitalPolicy, allocate_opportunities
-from .status import build_public_status, freshness_summary_payload, write_public_status
+from .status import (
+    _snapshot_identity,
+    build_public_status,
+    freshness_summary_payload,
+    write_public_status,
+)
+from .session_comparison import evaluation_model, update_session_history
 from .settlement import settlement_observation_id, simulate_multileg_settlement
 from .strategies import scan_exit_opportunities, scan_opportunities, select_diversified_opportunities
 from .strategy_runtime import get_active_experiment, pop_reason_context
@@ -168,12 +180,14 @@ def _performance_summary(
     *,
     now: float,
     fallback: dict[str, object] | None = None,
+    snapshot_id: str | None = None,
+    markets: Mapping[str, MarketInfo] | None = None,
 ) -> dict[str, object]:
     """Read-only performance calculation; failures keep the last safe summary."""
     try:
         db_path = g.state_dir / "trading" / "paper.sqlite3"
         cursor = get_cursor(db_path, "paper")
-        return build_performance(
+        performance = build_performance(
             db_path,
             capital_reference=D(str(g.trading.paper_capital_jpy)),
             positions=ledger.positions(),
@@ -184,6 +198,41 @@ def _performance_summary(
         )
     except Exception:
         return dict(fallback or {})
+    if snapshot_id is not None:
+        try:
+            ledger.record_nav_snapshot(
+                snapshot_id,
+                recorded_at=float(now),
+                cash=performance.get("cash_jpy"),
+                positions_value=performance.get("positions_value_jpy"),
+                nav=performance.get("nav_jpy"),
+                fee_model_version=(
+                    "paper-cost-v4+legacy-v1-restore"
+                    if paper_module.PAPER_ENTRY_EXECUTION == "maker"
+                    else "paper-cost-v3+legacy-v1-restore"
+                ),
+                quote_currency="JPY",
+                complete=performance.get("complete") is True,
+                reason_code=performance.get("ledger_reason_code"),
+            )
+        except Exception:
+            # NAV history is accounting evidence; it must never stop trading.
+            pass
+    try:
+        import json as _json
+        try:
+            corner_state = _json.loads((g.state_dir / "paper_corner.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            corner_state = {}
+        update_session_history(
+            g.state_dir / "trading", corner_state, performance,
+            model=evaluation_model(markets), now=now,
+        )
+    except Exception:
+        # Session comparison is presentation evidence only; never degrade the
+        # performance snapshot or the trading cycle because its sidecar write failed.
+        pass
+    return performance
 
 
 def _rotation_order(symbols: list[str], cycle_index: int) -> list[str]:
@@ -244,6 +293,16 @@ def _status_payload(
             "new_settlement_count": int(new_settlement_count),
             "error_codes": list(error_codes),
         }
+    else:
+        worker_summary = dict(worker_summary)
+    try:
+        backtest_warning = backtest_warning_state(g.state_dir / "trading", now=now)
+    except Exception:
+        backtest_warning = None
+    if backtest_warning is None:
+        worker_summary.pop("backtest_warning", None)
+    else:
+        worker_summary["backtest_warning"] = backtest_warning
     return build_public_status(
         worker_state=worker_state,
         last_cycle_at=now,
@@ -268,6 +327,7 @@ def _run_arbitrage_phase(
     event_path,
     now: float,
     observation_now_fn=time.time,
+    book_top_store: OhlcvStore | None = None,
 ) -> tuple[int, int, list[str]]:
     """Scan and persist complete public-data multi-leg observations."""
     triangle_symbols = find_triangle_symbols(markets)
@@ -278,6 +338,7 @@ def _run_arbitrage_phase(
     try:
         circuit_statuses = gateway.fetch_circuit_break_statuses(triangle_symbols)
         depth_books = gateway.fetch_depth_books(triangle_symbols, now=now, limit=BOOK_LIMIT)
+        _record_book_top_samples(book_top_store, depth_books)
         expected = set(triangle_symbols)
         if set(circuit_statuses) != expected or set(depth_books) != expected:
             raise ValueError("arbitrage public data set is incomplete")
@@ -340,9 +401,169 @@ def _carry_snapshot(
     as new. Only a successful market batch or ledger update advances it."""
     payload["snapshot_seq"] = seq
     payload["snapshot_generated_at"] = generated
+    snapshot_id = _snapshot_identity(seq, generated)
+    payload["snapshot_id"] = snapshot_id
+    performance = payload.get("performance_summary")
+    if isinstance(performance, dict):
+        if snapshot_id is None:
+            performance.pop("snapshot_id", None)
+        else:
+            performance["snapshot_id"] = snapshot_id
     payload["market_freshness"] = freshness
     payload["coverage"] = coverage
     payload["freshness_summary"] = freshness_summary_payload(freshness)
+
+
+def _cap_reduced_buy(
+    decision: AllocationDecision,
+    market: MarketInfo | None,
+    book_price: Decimal,
+) -> tuple[AllocationDecision | None, str | None]:
+    """Keep a book-priced buy inside the decision's reference notional cap.
+
+    Allocation sizes the amount at the close.  When the executable book VWAP
+    makes that amount exceed the risk-approved reference notional, recompute the
+    amount at the book price (rounding down to the market step).  Anything below
+    the exchange minimum cannot be traded at this price and is skipped.
+    """
+    if market is None:
+        return decision, None
+    if decision.amount * book_price <= decision.reference_notional:
+        return decision, None
+    raw_amount = decision.reference_notional / book_price
+    step = market.amount_step
+    amount = raw_amount if step is None or step <= 0 else (raw_amount // step) * step
+    if amount <= 0:
+        return None, "below_min_amount"
+    if market.min_amount is not None and amount < market.min_amount:
+        return None, "below_min_amount"
+    if market.min_cost is not None and amount * book_price < market.min_cost:
+        return None, "below_min_cost"
+    if amount * book_price > decision.reference_notional:
+        # The market step cannot reduce this order enough to respect the cap.
+        return None, "below_min_amount"
+    quote_notional = amount * decision.price
+    if decision.quote_notional > 0:
+        reference_notional = (
+            quote_notional * decision.reference_notional / decision.quote_notional
+        )
+    else:
+        reference_notional = quote_notional
+    return replace(
+        decision,
+        amount=amount,
+        quote_notional=quote_notional,
+        reference_notional=reference_notional,
+    ), None
+
+
+def _record_book_top_samples(store: OhlcvStore | None, books) -> None:
+    """Best-effort spread evidence; persistence failure must never stop trading."""
+    if store is None or not isinstance(books, dict) or not books:
+        return
+    try:
+        samples = spread_samples_from_books(books)
+    except Exception:
+        return
+    try:
+        store.record_book_tops(samples)
+    except Exception:
+        pass
+
+
+def _fetch_cycle_books(
+    gateway: Any,
+    symbols: list[str],
+    *,
+    now: float,
+    limit: int = BOOK_LIMIT,
+    book_top_store: OhlcvStore | None = None,
+) -> dict[str, object]:
+    """Fetch one executable book per symbol, isolating each symbol's failure.
+
+    ``fetch_depth_books`` is preferred so the fill can walk the visible 20
+    levels instead of only the best bid/ask.  The real gateway raises for the
+    whole batch when one symbol's book is malformed, so call it one symbol at a
+    time: a bad book must not erase the other symbols' books.  Gateways without
+    depth support fall back to the top-of-book method with the same per-symbol
+    isolation.
+    """
+    fetch = getattr(gateway, "fetch_depth_books", None)
+    if not callable(fetch):
+        fetch = getattr(gateway, "fetch_top_books", None)
+    if not callable(fetch):
+        return {}
+    def fetch_one(symbol: str):
+        try:
+            batch = fetch([symbol], now=now, limit=limit)
+        except Exception:
+            return symbol, None
+        if not isinstance(batch, dict):
+            return symbol, None
+        book = batch.get(symbol)
+        if book is None or getattr(book, "symbol", symbol) != symbol:
+            return symbol, None
+        return symbol, book
+
+    ordered = sorted(set(symbols))
+    workers = getattr(gateway, "fetch_book_workers", getattr(gateway, "max_workers", 1))
+    try:
+        workers = max(1, min(4, int(workers)))
+    except (TypeError, ValueError):
+        workers = 1
+    if len(ordered) > 1 and workers > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(ordered))) as pool:
+            rows = list(pool.map(fetch_one, ordered))
+    else:
+        rows = [fetch_one(symbol) for symbol in ordered]
+    books = {symbol: book for symbol, book in rows if book is not None}
+    _record_book_top_samples(book_top_store, books)
+    return books
+
+
+def _maker_trigger(order, frame, book) -> str | None:
+    """How a resting maker BUY filled, or None (design 2026-12-03 M1).
+
+    A buy limit fills only when the market traded STRICTLY below it after the
+    order was placed: a 5m close of a bar that started strictly after both the
+    placement second and the newest bar already observed at placement (the
+    +1s clock skew in ``frame_from_ohlcv`` cannot count either), or the cycle's
+    best ask.  An equal price never fills (queue position is unknown).
+    The frames carry closes only, so a dip inside a bar that closed back above
+    the limit is not counted (conservative).
+    """
+    limit = order.decision.price
+    threshold = order.created_at
+    if order.placed_bar_start is not None:
+        threshold = max(threshold, float(order.placed_bar_start))
+    if frame is not None:
+        for stamp, close in zip(frame.timestamps, frame.closes):
+            if float(stamp) > threshold and close < limit:
+                return "close_through"
+    top = best_bid_ask(book)
+    if top is not None and top[1] < limit:
+        return "ask_through"
+    return None
+
+
+def _maker_limit_decision(decision: AllocationDecision, market: MarketInfo | None,
+                          limit: Decimal) -> tuple[AllocationDecision | None, str | None]:
+    """The resting buy at ``limit``: the amount kept inside the decision's cap."""
+    adjusted, reason = _cap_reduced_buy(decision, market, limit)
+    if reason is not None or adjusted is None:
+        return None, reason or "below_min_amount"
+    # ``_cap_reduced_buy`` returns early when the amount fits the reference
+    # cap, so the exchange minimums must be rechecked at the (lower) limit.
+    if market is not None:
+        if market.min_amount is not None and adjusted.amount < market.min_amount:
+            return None, "below_min_amount"
+        if market.min_cost is not None and adjusted.amount * limit < market.min_cost:
+            return None, "below_min_cost"
+    quote_notional = adjusted.amount * limit
+    reference = (quote_notional * decision.reference_notional / decision.quote_notional
+                 if decision.quote_notional > 0 else quote_notional)
+    return replace(adjusted, price=limit, quote_notional=quote_notional,
+                   reference_notional=reference), None
 
 
 def run_worker_cycle(
@@ -371,6 +592,11 @@ def run_worker_cycle(
     prev_seq, prev_generated, prev_freshness, prev_coverage = _preserved_snapshot(previous)
     market_cache = load_cache((state_dir / "market_cache.json"))
     prune_cache(market_cache, now=now)
+    book_top_store = None
+    try:
+        book_top_store = OhlcvStore(ohlcv_db_path(g.state_dir))
+    except Exception:
+        book_top_store = None
     try:
         write_public_status(
             status_path,
@@ -413,80 +639,88 @@ def run_worker_cycle(
         attempted = 0
         budget_exceeded = False
         retry_symbols: list[str] = []
-        for symbol in ordered:
-            if float(monotonic_fn()) >= fetch_deadline:
-                budget_exceeded = True
-                break
-            attempted += 1
+        frame_workers = getattr(gateway, "market_frame_workers", getattr(gateway, "max_workers", 1))
+        try:
+            frame_workers = max(1, min(4, int(frame_workers)))
+        except (TypeError, ValueError):
+            frame_workers = 1
+
+        def accept_frame(symbol: str, batch) -> bool:
+            nonlocal frame_error_count
+            fetched_at = float(observation_now_fn())
+            frame = batch.get(symbol) if isinstance(batch, dict) else None
+            if not isinstance(frame, MarketFrame) or frame.symbol != symbol:
+                raise ValueError("public frame missing or mismatched")
+            assessment = assess_market_freshness(
+                symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
+                timeframe_s=frame.timeframe_seconds,
+                last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
+                now=now,
+            )
+            freshness[symbol] = assessment.payload()
+            if assessment.quality != QUALITY_FRESH:
+                frame_error_count += 1
+                return False
+            frames[symbol] = frame
+            store_frames(
+                market_cache, symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
+                last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
+                timeframe_s=frame.timeframe_seconds, last_close=str(frame.last_price),
+                closes=[str(value) for value in frame.closes],
+                timestamps=frame.timestamps, now=now,
+            )
+            return True
+
+        def fetch_frame(symbol: str):
             try:
-                batch = gateway.fetch_market_frames(
+                return symbol, gateway.fetch_market_frames(
                     [symbol], timeframe=TIMEFRAME, limit=HISTORY_LIMIT, now=now
-                )
-                fetched_at = float(observation_now_fn())
-                frame = batch.get(symbol) if isinstance(batch, dict) else None
-                if not isinstance(frame, MarketFrame) or frame.symbol != symbol:
-                    raise ValueError("public frame missing or mismatched")
-                assessment = assess_market_freshness(
-                    symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
-                    timeframe_s=frame.timeframe_seconds,
-                    last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
-                    now=now,
-                )
-                freshness[symbol] = assessment.payload()
-                if assessment.quality != QUALITY_FRESH:
-                    frame_error_count += 1
-                    continue
-                frames[symbol] = frame
-                store_frames(
-                    market_cache, symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
-                    last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
-                    timeframe_s=frame.timeframe_seconds, last_close=str(frame.last_price),
-                    closes=[str(value) for value in frame.closes],
-                    timestamps=frame.timestamps, now=now,
-                )
-            except Exception:
-                # A transient public fetch failure is retried once below; the
-                # symbol is counted only if the retry also fails.
-                retry_symbols.append(symbol)
+                ), None
+            except Exception as exc:
+                return symbol, None, exc
+
+        def frame_pass(pass_symbols: list[str], *, retrying: bool) -> None:
+            nonlocal attempted, budget_exceeded, frame_error_count
+            if not pass_symbols:
+                return
+            if len(pass_symbols) > 1 and frame_workers > 1:
+                width = min(frame_workers, len(pass_symbols))
+                chunks = [pass_symbols[index:index + width]
+                          for index in range(0, len(pass_symbols), width)]
+            else:
+                chunks = [[symbol] for symbol in pass_symbols]
+            for chunk in chunks:
+                if float(monotonic_fn()) >= fetch_deadline:
+                    budget_exceeded = True
+                    break
+                if not retrying:
+                    attempted += len(chunk)
+                if len(chunk) > 1 and frame_workers > 1:
+                    with ThreadPoolExecutor(max_workers=min(frame_workers, len(chunk))) as pool:
+                        rows = list(pool.map(fetch_frame, chunk))
+                else:
+                    rows = [fetch_frame(symbol) for symbol in chunk]
+                for symbol, batch, error in rows:
+                    if error is None:
+                        try:
+                            accept_frame(symbol, batch)
+                            continue
+                        except Exception as exc:
+                            error = exc
+                    if retrying:
+                        frame_error_count += 1
+                        freshness[symbol] = assess_market_freshness(
+                            symbol, fetched_at=None, data_as_of=None, timeframe_s=None,
+                            last_bar_start=None, now=now, error="fetch_error",
+                        ).payload()
+                    else:
+                        retry_symbols.append(symbol)
+
+        frame_pass(ordered, retrying=False)
         # One bounded retry pass for symbols whose first fetch raised. A
         # transient gateway/HTTP hiccup is the common case; a symbol that keeps
         # failing is isolated (cached values are never reused for trading).
-        for symbol in retry_symbols:
-            if float(monotonic_fn()) >= fetch_deadline:
-                budget_exceeded = True
-                break
-            try:
-                batch = gateway.fetch_market_frames(
-                    [symbol], timeframe=TIMEFRAME, limit=HISTORY_LIMIT, now=now
-                )
-                fetched_at = float(observation_now_fn())
-                frame = batch.get(symbol) if isinstance(batch, dict) else None
-                if not isinstance(frame, MarketFrame) or frame.symbol != symbol:
-                    raise ValueError("public frame missing or mismatched")
-                assessment = assess_market_freshness(
-                    symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
-                    timeframe_s=frame.timeframe_seconds,
-                    last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
-                    now=now,
-                )
-                freshness[symbol] = assessment.payload()
-                if assessment.quality != QUALITY_FRESH:
-                    frame_error_count += 1
-                    continue
-                frames[symbol] = frame
-                store_frames(
-                    market_cache, symbol, fetched_at=fetched_at, data_as_of=frame.as_of,
-                    last_bar_start=frame.timestamps[-1] if frame.timestamps else None,
-                    timeframe_s=frame.timeframe_seconds, last_close=str(frame.last_price),
-                    closes=[str(value) for value in frame.closes],
-                    timestamps=frame.timestamps, now=now,
-                )
-            except Exception:
-                frame_error_count += 1
-                freshness[symbol] = assess_market_freshness(
-                    symbol, fetched_at=None, data_as_of=None, timeframe_s=None,
-                    last_bar_start=None, now=now, error="fetch_error",
-                ).payload()
+        frame_pass(retry_symbols, retrying=True)
         if budget_exceeded:
             for symbol in ordered[attempted:]:
                 freshness[symbol] = assess_market_freshness(
@@ -530,6 +764,51 @@ def run_worker_cycle(
             planned_slot_keys = slot_runtime.planned_keys(slot_steps)
             policy = load_strategy_policy(state_dir)
             planned_experiment_key = experiment_key(get_active_experiment())
+
+            def current_entry_key(symbol: str) -> str | None:
+                """The experiment key a new buy of ``symbol`` would use now, or None."""
+                step = slot_steps.get(symbol) if symbol in dedicated_symbols else experiment_step
+                if step is None or not step.entries_allowed:
+                    return None
+                return experiment_key(step.active)
+
+            # Resting maker buys (design 2026-12-03 M1) settle before any new decision.
+            maker_counts = {"maker_filled": 0, "maker_expired": 0, "maker_cancelled": 0,
+                            "maker_placed": 0}
+            maker_fill_count = 0
+            open_resting = ledger.open_resting_orders()
+            if open_resting:
+                maker_broker = PaperBroker(ledger, markets=markets)
+                resting_books = _fetch_cycle_books(
+                    gateway, sorted({order.decision.symbol for order in open_resting}),
+                    now=decision_now, book_top_store=book_top_store)
+                for order in open_resting:
+                    symbol = order.decision.symbol
+                    if decision_now >= order.expires_at:
+                        if ledger.close_resting_order(order.order_id, status="expired",
+                                                      reason="ttl", now=decision_now):
+                            maker_counts["maker_expired"] += 1
+                        continue
+                    if current_entry_key(symbol) != order.experiment_key:
+                        if ledger.close_resting_order(order.order_id, status="cancelled",
+                                                      reason="experiment_changed", now=decision_now):
+                            maker_counts["maker_cancelled"] += 1
+                        continue
+                    trigger = _maker_trigger(order, frames.get(symbol), resting_books.get(symbol))
+                    if trigger is None:
+                        continue
+                    fill = maker_broker.fill_maker(
+                        order.decision, timestamp=decision_now, trigger=trigger,
+                        placed_at=order.created_at, signal_context=order.signal_context,
+                        resting_order_id=order.order_id)
+                    if fill is None:
+                        continue
+                    maker_counts["maker_filled"] += 1
+                    if append_public_event(event_path, build_fill_event(
+                            fill, reason_context=order.signal_context)):
+                        maker_fill_count += 1
+            resting_by_symbol = {order.decision.symbol: order.order_id
+                                 for order in ledger.open_resting_orders()}
             common_frames = frames if not dedicated_symbols else {
                 symbol: frame for symbol, frame in frames.items() if symbol not in dedicated_symbols
             }
@@ -561,16 +840,36 @@ def run_worker_cycle(
             common_basis = cost_basis if not slot_excluded else {
                 symbol: basis for symbol, basis in cost_basis.items() if symbol not in slot_excluded
             }
+            held_books = _fetch_cycle_books(
+                gateway, sorted(cost_basis), now=decision_now,
+                book_top_store=book_top_store,
+            ) if cost_basis else {}
             exit_opportunities = () if unknown_exit_policy else scan_exit_opportunities(
                 frames, common_basis, now=decision_now,
+                books=held_books, markets=markets,
             )
             if slot_owned:
                 exit_opportunities = tuple(exit_opportunities) + slot_runtime.scan_slot_exits(
-                    frames, cost_basis, slot_steps, now=decision_now)
+                    frames, cost_basis, slot_steps, now=decision_now,
+                    books=held_books, markets=markets)
             exit_symbols = {opportunity.symbol for opportunity in exit_opportunities}
             entries = tuple(
                 opportunity for opportunity in candidates if opportunity.symbol not in exit_symbols
             )
+            # Drop illiquid BUYS before capital allocation: otherwise a high-ranked
+            # illiquid candidate can reserve this cycle's remaining budget and starve
+            # a liquid one.  Exits are never filtered.  The spread part of
+            # entry_block stays at fill time because it needs the book; fetching
+            # books for every candidate here would multiply public API calls.
+            illiquid_codes: list[SkipReason] = []
+            liquid_entries: list[Opportunity] = []
+            for opportunity in entries:
+                if active_bar_fraction(frames.get(opportunity.symbol)) < MIN_ACTIVE_BAR_FRACTION:
+                    illiquid_codes.append(
+                        SkipReason("illiquid", symbol=opportunity.symbol, side="buy"))
+                else:
+                    liquid_entries.append(opportunity)
+            entries = tuple(liquid_entries)
             selection = (
                 select_diversified_opportunities(
                     entries, frames, symbol_thresholds=slot_runtime.correlation_thresholds(slot_steps))
@@ -578,7 +877,8 @@ def run_worker_cycle(
             )
             prices = {symbol: frame.last_price for symbol, frame in frames.items()}
             capital = D(str(g.trading.paper_capital_jpy))
-            deployed_before = ledger.deployed_reference()
+            # Open resting maker buys hold their notional: never allocate it twice.
+            deployed_before = ledger.deployed_reference() + ledger.resting_buy_reserved()
             available_jpy = max(D("0"), capital - deployed_before)
             allocation = allocate_opportunities(
                 exit_opportunities + selection.selected,
@@ -594,22 +894,15 @@ def run_worker_cycle(
             )
 
             broker = PaperBroker(ledger, markets=markets)
-            books: dict[str, object] = {}
-            fetch_top_books = getattr(gateway, "fetch_top_books", None)
-            if callable(fetch_top_books):
-                try:
-                    top_books = fetch_top_books(
-                        [item.symbol for item in allocation.decisions],
-                        now=decision_now,
-                        limit=5,
-                    )
-                    if isinstance(top_books, dict):
-                        books = dict(top_books)
-                except Exception:
-                    # Public depth is best-effort: missing books fail safe to
-                    # the conservative fixed slippage inside the broker.
-                    books = {}
-            new_fill_count = 0
+            books = dict(held_books)
+            books.update(_fetch_cycle_books(
+                gateway,
+                [item.symbol for item in allocation.decisions if item.symbol not in books],
+                now=decision_now,
+                book_top_store=book_top_store,
+            ))
+            new_fill_count = maker_fill_count
+            fill_skip_codes: list[SkipReason] = []
             checked_entry_gate = False
             # Realized losses become known on exits. Recheck before any buys,
             # not after executing all orders precomputed for this cycle.
@@ -641,10 +934,80 @@ def run_worker_cycle(
                 # order (observed signal vs threshold). Pop it once and persist it
                 # with the fill as well as the public event.
                 signal_context = pop_reason_context(decision.opportunity_id)
-                fill = broker.fill(
-                    decision, timestamp=decision_now, signal_context=signal_context,
-                    book=books.get(decision.symbol),
-                )
+                book = books.get(decision.symbol)
+                if decision.side == "sell" and decision.symbol in resting_by_symbol:
+                    # An exit decided for the symbol withdraws its waiting maker buy first.
+                    if ledger.close_resting_order(resting_by_symbol.pop(decision.symbol),
+                                                  status="cancelled", reason="exit_decided",
+                                                  now=decision_now):
+                        maker_counts["maker_cancelled"] += 1
+                if decision.side == "buy":
+                    # The liquidity gate only ever blocks NEW BUYS.  A sell must
+                    # stay executable even in a wide or empty market.
+                    block = entry_block(book, frames.get(decision.symbol))
+                    if block is not None:
+                        fill_skip_codes.append(
+                            SkipReason(block, symbol=decision.symbol, side="buy"))
+                        continue
+                    if paper_module.PAPER_ENTRY_EXECUTION == "maker":
+                        # Design 2026-12-03 M1: rest a maker limit at the best bid
+                        # instead of taking the asks.  It fills in a later cycle only
+                        # when the market trades strictly through it.
+                        if decision.symbol in resting_by_symbol:
+                            fill_skip_codes.append(SkipReason(
+                                "resting_order_exists", symbol=decision.symbol, side="buy"))
+                            continue
+                        top = best_bid_ask(book)
+                        if top is None:
+                            fill_skip_codes.append(SkipReason(
+                                "maker_book_unavailable", symbol=decision.symbol, side="buy"))
+                            continue
+                        placed, cap_reason = _maker_limit_decision(
+                            decision, markets.get(decision.symbol), top[0])
+                        if cap_reason is not None or placed is None:
+                            fill_skip_codes.append(SkipReason(
+                                cap_reason or "below_min_amount", symbol=decision.symbol, side="buy"))
+                            continue
+                        placed_frame = frames.get(decision.symbol)
+                        order = ledger.place_resting_order(
+                            placed, experiment_key=experiment_key(gate_step.active),
+                            signal_context=signal_context, now=decision_now,
+                            expires_at=decision_now + paper_module.MAKER_TTL_S,
+                            placed_bar_start=(
+                                float(placed_frame.timestamps[-1])
+                                if placed_frame is not None and placed_frame.timestamps
+                                else None))
+                        if order is None:
+                            # The same 5m-bar opportunity is already recorded
+                            # (filled/cancelled resting order or a fill).
+                            fill_skip_codes.append(SkipReason(
+                                "already_ordered", symbol=decision.symbol, side="buy"))
+                            continue
+                        resting_by_symbol[decision.symbol] = order.order_id
+                        maker_counts["maker_placed"] += 1
+                        continue
+                    try:
+                        cost = broker.resolve_cost(decision, book=book)
+                    except PaperFillSkipped as exc:
+                        fill_skip_codes.append(
+                            SkipReason(exc.reason_code, symbol=decision.symbol, side="buy"))
+                        continue
+                    adjusted, cap_reason = _cap_reduced_buy(
+                        decision, markets.get(decision.symbol), cost.vwap)
+                    if cap_reason is not None:
+                        fill_skip_codes.append(
+                            SkipReason(cap_reason, symbol=decision.symbol, side="buy"))
+                        continue
+                    decision = adjusted
+                try:
+                    fill = broker.fill(
+                        decision, timestamp=decision_now, signal_context=signal_context,
+                        book=book,
+                    )
+                except PaperFillSkipped as exc:
+                    fill_skip_codes.append(
+                        SkipReason(exc.reason_code, symbol=decision.symbol, side=decision.side))
+                    continue
                 if append_public_event(event_path, build_fill_event(fill, reason_context=signal_context)):
                     new_fill_count += 1
 
@@ -676,11 +1039,13 @@ def run_worker_cycle(
         else:
             arbitrage_candidate_count, new_settlement_count, arbitrage_errors = _run_arbitrage_phase(
                 gateway=gateway, markets=markets, ledger=ledger, event_path=event_path, now=now,
-                observation_now_fn=observation_now_fn,
+                observation_now_fn=observation_now_fn, book_top_store=book_top_store,
             )
             errors.extend(arbitrage_errors)
         rejected_codes = [item.reason_code for item in selection.rejected]
         skipped_codes = rejected_codes + [item.reason_code for item in allocation.skipped]
+        skipped_codes.extend(fill_skip_codes)
+        skipped_codes.extend(illiquid_codes)
         if not experiment_step.entries_allowed:
             skipped_codes.append("experiment_" + experiment_step.reason_code)
         # Two distinct success notions (documented, not a contradiction):
@@ -733,10 +1098,14 @@ def run_worker_cycle(
                 market_cache,
                 now=valuation_now,
                 fallback=_preserved_summary(previous, "performance_summary"),
+                snapshot_id=_snapshot_identity(snapshot_seq, snapshot_generated),
+                markets=markets,
             ),
             market_freshness=freshness,
         )
         payload["worker_summary"].update({
+            "resting_order_count": len(ledger.open_resting_orders()),
+            **maker_counts,
             "experiment_status": experiment_step.status,
             "experiment_reason_code": experiment_step.reason_code,
             "experiment_entries_allowed": experiment_step.entries_allowed,
@@ -746,11 +1115,7 @@ def run_worker_cycle(
             **slot_runtime.slot_summary(slot_steps, markets.keys(), invalid=not slot_layout.ok),
         })
         payload["heartbeat_at"] = float(now)
-        payload["snapshot_seq"] = snapshot_seq
-        payload["snapshot_generated_at"] = snapshot_generated
-        payload["market_freshness"] = freshness
-        payload["coverage"] = coverage
-        payload["freshness_summary"] = freshness_summary_payload(freshness)
+        _carry_snapshot(payload, snapshot_seq, snapshot_generated, freshness, coverage)
         write_public_status(status_path, payload)
         return WorkerCycleResult(
             cycle_index=cycle_index,
@@ -766,6 +1131,11 @@ def run_worker_cycle(
         )
     finally:
         ledger.close()
+        if book_top_store is not None:
+            try:
+                book_top_store.close()
+            except Exception:
+                pass
 
 def _write_cycle_failure_status(
     g: GlobalConfig, *, cycle_index: int, now: float, last_success_at: float | None

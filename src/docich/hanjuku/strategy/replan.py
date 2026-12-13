@@ -8,6 +8,7 @@ from __future__ import annotations
 from ..state import egg_memory
 from ..state.regions import world as _world, sorties as _sorties, plan as _plan_region
 
+from collections import Counter
 import hashlib
 
 from ... import (hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust,
@@ -15,17 +16,24 @@ from ... import (hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust,
 from ..decision_log import _record, _tally
 from ..os_layer.world import NAME, SORTIE_BUSY_TICKS, _en_route, _owned
 from . import routes
-from .orders import (RETIRED_ORDER_STATES,
-                               _arrival_castle, _boss_companion_source, _boss_egg_depleted,
-                               _whitehouse_open,
+from . import unreadable_card_block
+from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
+                               ORDER_DISPATCH_STARVE_TICKS,
+                               _arrival_castle, _boss_companion_source, _boss_consolidation_book,
+                               _boss_egg_depleted, boss_only_phase, boss_sole_consolidation_used,
+                               note_boss_sole_starved, order_start_blocker,
+                               _order_hero_alternatives, _strength,
+                               _boss_companion_unfit, _sortie_key, _sortie_ordered,
+                               _spawned_boss_open,
                                drop_retired_step_context,
                                _distance, _hero_egg_broken, _holds_egg,
                                _hero_source_alternative, _orders, _plan_pending, _ready, _reserved_targets,
-                               _site_king_down, _source,
+                               _reserved_target_counts, RETAKE_WAVE_CONCURRENT_LIMIT,
+                               _site_king_down, _source, site_companion_reserve,
                                _defense_move_pick, _defense_priority_castles, _defense_score,
-                               _garrison_plan, _post_conquest_wait,
+                               GARRISON_FRONT_TARGET, _garrison_plan, _post_conquest_wait,
                                _source_list_open, _source_location_recheck, _source_location_recheck_due,
-                               _unplaced_castle_generals)
+                               _unplaced_castle_generals, _staffed_sortie_sources)
 
 
 def _march_blocked(chapter, source, target, owned):
@@ -63,6 +71,105 @@ def _too_hurt_to_attack(mem, general):
     return hp < max(1, int(maximum * ATTACK_MIN_HP_RATIO))
 
 
+# Chapter 10 (owner 2026-11-25): the map's cliffs only allow these approaches.
+# ジュアム is reachable only from ケントルム/カロナック, ケントルム only from
+# ファルゲ/コッカーニュ, カロナック only from カルカル/トルストリア, and the
+# boss may only be entered from トルストリア/アルマムーン (owner 2026-12-10:
+# ファルゲ cannot march there directly either).
+CH10_APPROACH = {
+    'ジュアム': ('ケントルム', 'カロナック'),
+    'ケントルム': ('ファルゲ', 'コッカーニュ'),
+    'カロナック': ('カルカル', 'トルストリア'),
+    'ボス': routes.CHAPTER10_BOSS_SOURCES,
+}
+
+# Castle pairs (both directions) a rear general may walk on the way to a boss
+# source. Only the boss gather and the sole-starved consolidation use them:
+# they are not ``routes.legs()``, so attacks and retakes are unaffected.
+CH10_GATHER_LEGS = (
+    ('ジュアム', 'カロナック'), ('ジュアム', 'ケントルム'),
+    ('ケントルム', 'ファルゲ'), ('ケントルム', 'コッカーニュ'),
+    ('カロナック', 'トルストリア'), ('カロナック', 'カルカル'),
+    ('ファルゲ', 'アルマムーン'),
+    ('コッカーニュ', 'マカリア'),
+    ('マカリア', 'アルマムーン'), ('ピランドリア', 'アルマムーン'),
+    ('ピランドリア', 'トルストリア'), ('カルカル', 'トルストリア'),
+)
+
+
+def _drop_depleted_sources(mem, owned):
+    """Skip castles that already failed to keep a defender this month.
+
+    Owner 2026-11-27: a chart attack from a one-general castle is cancelled by
+    the defender rule every time, and the month ends with zero launches. Drop
+    such a source while another castle can still send one; if every castle is
+    depleted the set is left as-is (never starve the planner completely).
+    """
+    raw = mem.get('sortie_source_depleted')
+    if not isinstance(raw, dict):
+        return set(owned)
+    blocked = {castle for castle, month in raw.items() if month == mem.get('month')}
+    remaining = {castle for castle in owned if castle not in blocked}
+    return remaining or set(owned)
+
+
+def _filter_failed_move_legs(mem, moves):
+    """Drop move legs that already failed this month (owner 2026-11-27).
+
+    The same 移動 (アルマムーン>スペンソニア) used to be re-planned under a fresh
+    step name after every cancel, so a month could spend its whole budget on one
+    impossible transfer. A failed leg is remembered per month.
+    """
+    raw = mem.get('move_leg_failed')
+    if not isinstance(raw, dict):
+        return list(moves)
+    failed = {leg for leg, row in raw.items() if _move_leg_still_failed(mem, leg, row)}
+    if not failed:
+        return list(moves)
+    return [m for m in moves
+            if f"{m.get('source')}>{m.get('target')}" not in failed]
+
+
+def _move_leg_still_failed(mem, leg, row):
+    """Whether this month's failure of ``leg`` still stands.
+
+    Older records hold only the month. On chapter 9 evidence recorded after the
+    failure that somebody is at the donor again reopens the leg.
+    """
+    if not isinstance(row, dict):
+        return row == mem.get('month')
+    if row.get('month') != mem.get('month'):
+        return False
+    since = row.get('tick')
+    if type(since) is not int or not chart.guard_free(mem.get('chapter')):
+        return True
+    donor = str(leg).split('>')[0]
+    world = _world(mem)
+
+    def later(tick):
+        return type(tick) is int and tick > since
+
+    for names, ticks in (('garrison', 'garrison_tick'),
+                         ('garrison_partial', 'garrison_partial_tick')):
+        if later((world.get(ticks) or {}).get(donor)) and (world.get(names) or {}).get(donor):
+            return False
+    if later(routes.roster_read_due(mem).get(donor)):
+        return False
+    return not any(later(sortie.get('tick'))
+                   for _, sortie in routes._moves_into(mem, donor))
+
+
+def _status_resident_unlisted(mem, castle):
+    """A status row newer than ``castle``'s last full list puts someone there."""
+    read = (_world(mem).get('garrison_tick') or {}).get(castle)
+    rows = (mem.get('general_statuses') or {}).get('statuses')
+    return any(isinstance(row, dict) and row.get('location') == 'castle'
+               and row.get('location_observed') is True and row.get('castle') == castle
+               and type(row.get('tick')) is int
+               and (type(read) is not int or row['tick'] > read)
+               for row in (rows.values() if isinstance(rows, dict) else ()))
+
+
 def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
     """(source, general) for an interim sortie to ``target``, or None.
 
@@ -78,6 +185,15 @@ def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
     chapter = mem.get('chapter') or 0
     home = chart.home_castle(chapter)
     garrison = _world(mem).get('garrison') or {}
+    approach = CH10_APPROACH.get(target) if chapter == 10 else None
+    if approach:
+        # Only the measured approaches are reachable; any other source walks
+        # into the cliffs (owner 2026-11-25: アルマムーン→ジュアム で障害物).
+        owned = {c for c in owned if c in approach}
+    if chapter in routes.BOSS_BLOCKED_SOURCES and chart.is_boss_castle(target):
+        # The boss-source gate is shared with routes/orders/replan: chapters
+        # with measured impassable boss legs never fall back to those castles.
+        owned = {c for c in owned if routes.allowed(mem, c, target)}
     gate = chart.gateway(chapter)
     if gate and target in gate['back']:
         # The map's halves are joined only through the hub (owner 2026-11-17,
@@ -96,9 +212,15 @@ def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
                        and chart.corridor_next(chapter, owned) is None)
     if boss_gather:
         owned = {c for c in owned if c == road[-1]}
+    # owner 2026-11-27: その月に守備を残せず出撃を取り消した城は、別の城が
+    # 使えるなら出撃元から外す（同じ城で毎回キャンセルすると出撃0で月が終わる）。
+    owned = _drop_depleted_sources(mem, owned)
     free = {c: [g for g in _known_residents(mem, garrison, c) or () if g not in busy]
             for c in owned}
-    if routes.is_road(chapter):
+    if routes.legs_constrained(chapter):
+        # owner 2026-11-30: 第8話も「直行できない組」を出撃元から外す。
+        # owner 2026-12-11: 第12話（アルマムーン→バラタリア/ラグナグ/ファンゴル/
+        # ディランダ）も同じ。
         owned = {c for c in owned if routes.allowed(mem, c, target)}
     # Emptying a castle is how the undefended ジョンリギ fell (g401), so a
     # castle that keeps somebody behind is required. Owner 2026-11-02: an
@@ -458,6 +580,21 @@ def _known_residents(mem, garrison, castle):
     return _partial_residents(mem, castle)
 
 
+def _freshest_residents(mem, garrison, castle):
+    """Latest measured residents at ``castle`` (newer partial beats stale full)."""
+    full = garrison.get(castle) if isinstance(garrison, dict) else None
+    partial = _partial_residents(mem, castle)
+    if partial:
+        if full is None:
+            return partial
+        world = _world(mem)
+        ftick = (world.get('garrison_tick') or {}).get(castle)
+        ptick = (world.get('garrison_partial_tick') or {}).get(castle)
+        if type(ptick) is int and (type(ftick) is not int or ptick > ftick):
+            return partial
+    return full if full is not None else partial
+
+
 # Owner 2026-11-11: 三人づつとかじゃなくて全員移動するようにしないとだし、主人公も
 # 移動しないと新しく雇った将軍は後方からしか出れない. Chapter 9 sorties only
 # leave the road castle beside the target and recruits join at the hero's
@@ -490,7 +627,7 @@ def _corridor_forward_moves(mem, owned, garrison, busy, road_next, nearest_first
             # (g1190 22-x: イソ kept 17 generals while イデ！ stood empty
             # because the front-adjacent move was skipped).
             continue
-        names = _known_residents(mem, garrison, donor)
+        names = _freshest_residents(mem, garrison, donor)
         if names is None:
             # An unread rear list: open it with one probe move, as before.
             (rest if lead else lead).append({
@@ -498,17 +635,115 @@ def _corridor_forward_moves(mem, owned, garrison, busy, road_next, nearest_first
                 'after': None, 'purpose': 'move', 'source_probe': True,
                 'note': f'暫定: {road_next}への中継として{route[1]}へ移動'})
             continue
+        if not names:
+            # Recorded empty, yet somebody was sent or recalled there: only a
+            # read-only look at its list can notice him.
+            if (donor in routes.roster_read_due(mem)
+                    or _status_resident_unlisted(mem, donor)
+                    or routes.probe_due(mem, donor)):
+                (rest if lead else lead).append({
+                    'general': MOVE_ANY_GENERAL, 'source': donor, 'target': route[1],
+                    'cards': [], 'after': None, 'purpose': 'move',
+                    'source_probe': True, 'roster_probe': True,
+                    'note': f'暫定: {donor}の将軍一覧を読んで到着を確認する'})
+            continue
         free = [g for g in names if g not in busy and g not in unknown and g not in staged]
         others = _strongest_first(mem, [g for g in free if g != NAME])
-        order = others[:1] + ([NAME] if NAME in free else []) + others[1:]
+        if nearest_first and NAME in free and len(free) >= 2:
+            order = [NAME] + others
+        else:
+            order = others[:1] + ([NAME] if NAME in free else []) + others[1:]
         for general in order:
             staged.add(general)
             label = '主人公' if general == NAME else general
-            (rest if lead else lead).append({
+            entry = {
                 'general': general, 'source': donor, 'target': route[1], 'cards': [],
                 'after': None, 'purpose': 'move',
-                'note': f'暫定: {road_next}への中継として{route[1]}へ{label}を移動'})
+                'note': f'暫定: {road_next}への中継として{route[1]}へ{label}を移動',
+            }
+            if general == NAME and (nearest_first or len(route) > 3):
+                entry['corridor_hero'] = True
+            (rest if lead else lead).append(entry)
     return lead, rest, staged
+
+
+def _staged_army(mem, garrison):
+    """Generals standing on the staging relay (every path castle but the home)."""
+    spec = chart.boss_staging(mem.get('chapter') or 0)
+    if spec is None or routes.staging_phase(mem) not in routes.STAGING_PHASES:
+        return set()
+    return {g for castle in spec['path'][1:]
+            for g in (_known_residents(mem, garrison, castle) or ())
+            if isinstance(g, str)}
+
+
+def _staging_moves(mem, owned, garrison, busy):
+    """Moves that walk the hero and then the other generals to the staging castle.
+
+    Owner 2026-11-24 (chapter 12): まずボス近くの城に主人公を移動した上で、他の
+    将軍も追従する. The relay is the chart's own hero chain (home -> ... ->
+    staging castle), one hop per move, because a march aimed past a castle is
+    absorbed by it. The game never lets a castle send its last general, so the
+    hero leaves a relay castle only while somebody else stays with him, and
+    followers leave only while the castle (and a waiting hero's companion)
+    keeps its people. Returns the hero's move first.
+    """
+    chapter = mem.get('chapter') or 0
+    spec = chart.boss_staging(chapter)
+    if spec is None or routes.staging_phase(mem) not in routes.STAGING_PHASES:
+        return []
+    stage, path = spec['castle'], spec['path']
+    unknown = set(_world(mem).get('general_location_unknown') or ())
+    here = routes.hero_castle(mem, path)
+    moves = []
+    sent = set()
+    hero_leaving = False
+    if (here is not None and here != stage and NAME not in busy and NAME not in unknown
+            and here in owned):
+        nxt = path[path.index(here) + 1]
+        roster = [g for g in (_known_residents(mem, garrison, here) or ())
+                  if g not in busy and g not in unknown]
+        if nxt in owned and len(set(roster)) >= 2 and NAME in roster:
+            moves.append({
+                'general': NAME, 'source': here, 'target': nxt, 'cards': [], 'after': None,
+                'purpose': 'move', 'hero_hub_move': True, 'stage_first': True,
+                'note': f'暫定: ボス出撃の拠点{stage}へ主人公を{here}から{nxt}へ進める'})
+            sent.add(NAME)
+            hero_leaving = True
+    # Followers: everything already standing at or marching to the chain counts.
+    in_pipe = {g for g in busy}
+    at_stage = [g for g in (_known_residents(mem, garrison, stage) or ()) if g != NAME]
+    inbound = sum(1 for _, sortie in _sorties(mem).items()
+                  if isinstance(sortie, dict) and sortie.get('target') in path[1:]
+                  and sortie.get('general') != NAME
+                  and sortie.get('status') == 'en_route')
+    want = routes.STAGING_FOLLOWERS - len(at_stage) - inbound
+    for idx in range(len(path) - 2, -1, -1):          # nearest to the staging castle first
+        if want <= 0:
+            break
+        donor, nxt = path[idx], path[idx + 1]
+        if donor not in owned or nxt not in owned:
+            continue
+        names = _known_residents(mem, garrison, donor)
+        if not names:
+            continue
+        hero_stays = NAME in names and not hero_leaving
+        keep = 2 if hero_stays and here == donor else 1
+        roster = [g for g in names if g not in busy and g not in unknown and g not in sent
+                  and not (g == NAME and hero_leaving)]
+        spares = [g for g in roster if g != NAME and not _boss_companion_unfit(mem, g)]
+        spares = _sortie_ordered(mem, spares, weakest_first=True)
+        room = len(set(names)) - (1 if hero_leaving and donor == here else 0) - keep
+        for general in spares[:max(0, min(room, want))]:
+            moves.append({'general': general, 'source': donor, 'target': nxt, 'cards': [],
+                          'after': None, 'purpose': 'move',
+                          'note': f'暫定: ボス出撃の拠点{stage}へ{_general_label(general)}を'
+                                  f'{donor}から{nxt}へ追従させる'})
+            sent.add(general)
+            want -= 1
+    if moves and not any(o.get('stage_first') for o in moves):
+        moves[0]['stage_first'] = True
+    return moves
 
 
 def routes_len(mem, donor, target, owned):
@@ -597,33 +832,8 @@ def _current_hp(mem, general):
 
 
 def _strongest_first(mem, generals):
-    """Order a castle's spare generals by known current HP, strongest first.
-
-    g1163 chapter 5 (2026-11-09): プトレマイス was attacked five times with
-    expiring weak generals (ビシソワーズ 27, セミヨン 36) while カルーン held
-    ポセイドン 85. The garrison list is the game's roster order, not strength,
-    so the first spare was not the best one. A general whose HP is unread keeps
-    its list position after the measured ones.
-
-    Current HP is what a sortie fights with: g1163 chapter 7 2026-11-09 15:53
-    sent アルテミス (hp 1/49) and リーキ (hp 10/30) and both battles ended at
-    ally 0 before a single egg command. A general measured at 0 HP is left for
-    the repair pass instead of being sent to die.
-    """
-    statuses = ((mem.get('general_statuses') or {}).get('statuses') or {})
-    rows = statuses if isinstance(statuses, dict) else {}
-
-    def rank(item):
-        index, name = item
-        hp = _current_hp(mem, name)
-        row = rows.get(name)
-        max_hp = row.get('max_hp') if isinstance(row, dict) else None
-        value = hp if hp is not None else max_hp
-        dead = 1 if hp == 0 else 0
-        return (dead, 0 if type(value) is int else 1,
-                -(value if type(value) is int else 0), index)
-
-    return [name for _, name in sorted(enumerate(generals), key=rank)]
+    """Order normal-sortie spares by the shared strongest-first key."""
+    return _sortie_ordered(mem, generals)
 
 
 def _spares(free, unavailable=(), sole=False):
@@ -668,6 +878,92 @@ def _boss_eggless(mem, general):
     return egg_memory.eggless(mem, general, row)
 
 
+def _ch10_boss_gather_target(mem, donor, owned):
+    """The next castle on ``donor``'s walk to a chapter-10 boss source.
+
+    A breadth-first search over ``CH10_GATHER_LEGS`` through owned castles
+    only; ties go to (hops, summed Manhattan distance, castle names). None
+    when ``donor`` already is a boss source or no owned route exists: a
+    straight march would walk into the terrain, so there is no fallback.
+    """
+    sources = set(CH10_APPROACH.get('ボス') or ())
+    if donor in sources:
+        return None
+    chapter = mem.get('chapter') or 0
+    seen = {donor}
+    frontier = [(0, (donor,))]
+    while frontier:
+        reached = {}
+        for travelled, route in frontier:
+            here = route[-1]
+            for a, b in CH10_GATHER_LEGS:
+                if here not in (a, b):
+                    continue
+                step = b if here == a else a
+                if step in seen or step not in owned:
+                    continue
+                walk = (travelled + _distance(chapter, here, step), (*route, step))
+                if step not in reached or walk < reached[step]:
+                    reached[step] = walk
+        arrived = [walk for castle, walk in reached.items() if castle in sources]
+        if arrived:
+            return min(arrived)[1][1]
+        seen.update(reached)
+        frontier = list(reached.values())
+    return None
+
+
+def _ch10_boss_gather_moves(mem, owned, garrison, busy):
+    """Collect chapter-10's rear spares at the two legal boss sources.
+
+    Only アルマムーン/トルストリア may march directly at the White House. In
+    the boss-only endgame, every measured spare left in the other eight
+    castles walks one hop toward the closest of those two (relaying through
+    owned castles); the move keeps one resident behind, and the hero moves
+    only while another resident stays.
+    """
+    chapter = mem.get('chapter') or 0
+    if chapter != 10 or not boss_only_phase(mem):
+        return []
+    owned = set(owned) & set(chart.castles(chapter))
+    permitted = {c for c in CH10_APPROACH.get('ボス') or () if c in owned}
+    if not permitted:
+        return []
+    unknown = set(_world(mem).get('general_location_unknown') or ())
+    unavailable = set(busy) | unknown
+    moves = []
+    hops = {c: _ch10_boss_gather_target(mem, c, owned) for c in owned - permitted}
+    donors = sorted((c for c, hop in hops.items() if hop is not None),
+                    key=lambda c: (_distance(chapter, c, hops[c]), c))
+    for donor in donors:
+        names = _freshest_residents(mem, garrison, donor)
+        if names is None:
+            continue
+        free = [g for g in dict.fromkeys(names or ()) if g not in unavailable]
+        if len(set(free)) < 2:
+            continue
+        target = hops[donor]
+        if not routes.transfer_allowed(mem, donor, target):
+            continue
+        if NAME in free:
+            general = NAME
+        else:
+            spares = [g for g in _spares(free) if g not in unavailable]
+            if not spares:
+                continue
+            best_egg = min(_boss_egg_rank(mem, g) for g in spares)
+            pool = [g for g in spares if _boss_egg_rank(mem, g) == best_egg]
+            general = min(_strongest_first(mem, pool),
+                          key=lambda g: (tuple(-v for v in _strength(g)), g))
+        label = '主人公' if general == NAME else _general_label(general)
+        moves.append({'general': general, 'source': donor, 'target': target,
+                      'cards': [], 'after': None, 'purpose': 'move',
+                      'boss_gather': True,
+                      'note': f'暫定: ボス出撃元へ向けて{donor}から{target}へ{label}を集める'})
+        unavailable.add(general)
+    return moves
+
+
 def _defense_rebalance(mem, owned, busy, heading):
     """Boss-wait moves that staff a weak priority castle (#2985).
 
@@ -683,6 +979,9 @@ def _defense_rebalance(mem, owned, busy, heading):
     garrison = _world(mem).get('garrison') or {}
     home = chart.home_castle(chapter)
     priority = _defense_priority_castles(mem)
+    boss_frontier = set(priority) - {home}
+    boss_frontier |= {o.get('source') for o in chart.all_orders(chapter)
+                      if chart.is_boss_castle(o.get('target')) and o.get('source')}
     unlocated = set(_world(mem).get('general_location_unknown') or ())
     free = {c: [g for g in (garrison.get(c) or ())
                 if g not in busy and g not in unlocated] for c in owned}
@@ -700,7 +999,9 @@ def _defense_rebalance(mem, owned, busy, heading):
             # castle between and is absorbed — タオ→オシロガ over サヌト kept
             # settling as move_overdue. The donor must be a road neighbour.
             if (source == target or len(free[source]) < 2
-                    or not routes.allowed(mem, source, target)):
+                    or (target == home and source in boss_frontier)
+                    or not routes.allowed(mem, source, target)
+                    or not routes.transfer_allowed(mem, source, target)):
                 continue
             sendable = [g for g in _spares(free[source]) if g != NAME]
             if not sendable:
@@ -728,9 +1029,74 @@ def _defense_rebalance(mem, owned, busy, heading):
 
 
 GARRISON_ROTATION_LIMIT = 3
+# A rear castle holding more than this is stockpiling: recruits join the
+# hero's castle every month, and once the front reached its own targets
+# nothing moved them again.
+GARRISON_SURPLUS_KEEP = GARRISON_FRONT_TARGET
+GARRISON_SURPLUS_LIMIT = 3     # surplus moves per plan, on top of the deficit moves
 
 
-def _garrison_rotation(mem, owned, busy, heading, taken=()):
+def _surplus_pushes(mem, owned, plan, free, donated, claimed):
+    """Forward moves for rear castles holding more than they need.
+
+    Runs after the deficits are filled and ignores the front's target size:
+    every castle farther from the enemy than the front ring sends its spares
+    beyond ``GARRISON_SURPLUS_KEEP`` to the front ring, the biggest stockpile
+    first. A constrained chapter walks the first hop of the measured route.
+    One move per destination, and a destination with an unread transfer still
+    waits for its list.
+    """
+    chapter = mem.get('chapter') or 0
+    # Corridor and gateway chapters have their own whole-army gathering.
+    if chart.corridor(chapter) or chart.gateway(chapter):
+        return []
+    front_distance = min(distance for distance, _want, _floor in plan.values())
+    front = [c for c in plan if plan[c][0] == front_distance]
+
+    def remaining(castle):
+        sent = donated.get(castle) or set()
+        return [g for g in dict.fromkeys(free[castle]) if g not in sent]
+
+    out = []
+    for source in sorted((c for c in plan if c not in front),
+                         key=lambda c: (-len(remaining(c)), -plan[c][0], c)):
+        for target in sorted(front, key=lambda c: (len(set(free[c])),
+                                                   _distance(chapter, source, c), c)):
+            if len(out) >= GARRISON_SURPLUS_LIMIT:
+                return out
+            available = remaining(source)
+            if len(available) <= GARRISON_SURPLUS_KEEP:
+                break
+            hop = target
+            if not (routes.allowed(mem, source, target)
+                    and routes.transfer_allowed(mem, source, target)):
+                route = (routes.path(mem, source, target, owned)
+                         if routes.legs_constrained(chapter) else None)
+                if not route or len(route) < 3:
+                    continue
+                hop = route[1]
+                if not routes.transfer_allowed(mem, source, hop):
+                    continue
+            # Strictly reduce distance to the nearest enemy so relay hops
+            # never bounce generals sideways or back into a ping-pong loop.
+            if hop not in plan or plan[hop][0] >= plan[source][0]:
+                continue
+            if hop in claimed or routes.unread_dispatches(mem, hop):
+                continue
+            spares = [g for g in _spares(available) if g != NAME]
+            if not spares:
+                break
+            general = _defense_move_pick(mem, source, hop, spares) or spares[0]
+            out.append({'general': general, 'target': hop, 'cards': [],
+                        'source': source, 'after': None, 'purpose': 'move',
+                        'garrison_rotate': True,
+                        'note': f'暫定: {source}の余剰の{_general_label(general)}を前線の{target}へ向けて移動'})
+            donated.setdefault(source, set()).add(general)
+            claimed.add(hop)
+    return out
+
+
+def _garrison_rotation(mem, owned, busy, heading, taken=(), surplus_push=True):
     """Owner 2026-11-04: rotate idle generals toward the enemy-facing castles.
 
     ``_garrison_plan`` sets the roster each owned castle should hold from its
@@ -741,6 +1107,10 @@ def _garrison_rotation(mem, owned, busy, heading, taken=()):
     target with an unread transfer waits for its own list (the arrival
     receipt, #3037), and a castle already claimed by another candidate or an
     outgoing march is not targeted twice in one plan.
+
+    ``surplus_push`` then sends what is still stockpiled in the rear forward
+    (``_surplus_pushes``); it is off while the boss is open, where spares are
+    the next boss waves.
     """
     chapter = mem.get('chapter') or 0
     plan = _garrison_plan(mem)
@@ -820,37 +1190,41 @@ def _garrison_rotation(mem, owned, busy, heading, taken=()):
                     'note': f'暫定: 敵城に近い{target}を厚くするため{_general_label(general)}を{source}から移動'})
         donated.setdefault(source, set()).add(general)
         claimed.add(target)
+    if surplus_push:
+        out.extend(_surplus_pushes(mem, owned, plan, free, donated, claimed))
     return out
 
 
 INTERIM_CARDS = ('イッテツーン', 'イッテツーン')
 
-def _strong_stock_kit(mem, stock):
+def _strong_stock_kit(mem, stock, general=None):
     """docich#4895: spare strong cards for the interim opener, use order first.
 
     クースカン・ミックミーが潤沢にあるのに暫定攻撃注文が弱い再挑戦用開幕札
-    (イッテツーンx2) のまま終盤の敵将軍に押し負けた。実在庫が余裕を持つ強い
-    切り札で開幕札を組み替える: ``STRONG_CARDS`` の使用優先順に各1枚ずつ取り、
-    残り携行枠はIDの小さい側 (同順の逆) からID合計48未満に収まる限り重ねる。
-    クースカンとミックミーが潤沢なら推奨組の クースカン+ミックミーx2 (ID合計47)
-    になる。
-    未完了のボス注文が必要とする枚数は残し (``boss_kit``、g825)、携行ID合計は
-    敵卵の閾値48未満を守る。
+    (イッテツーンx2) のまま終盤の敵将軍に押し負けた。実在庫が余裕を持つ
+    切り札で開幕札を組み替える: ``CARRY_PRIORITY_CARDS`` の携行優先順に各1枚
+    ずつ取り、残り携行枠は同順の逆からID合計48未満に収まる限り重ねる。
+    ボス専用札は通常戦へ回さず、卵なし将軍限定の札は ``card_carry_allowed``
+    を満たす場合だけ使う。未完了のボス注文が必要とする枚数は残し
+    (``boss_kit``、g825)、携行ID合計は敵卵の閾値48未満を守る。
     """
     from .boss_cards import boss_kit
     from .kit import CARRY_SLOTS
     kit = boss_kit(mem)
     need = kit[1] if kit else {}
+    priority = tuple(name for name in reference.CARRY_PRIORITY_CARDS
+                     if name not in reference.BOSS_ONLY_CARDS
+                     and reference.card_carry_allowed(name, general))
     spare = {name: stock[name] - int(need.get(name) or 0)
-             for name in reference.STRONG_CARDS if type(stock.get(name)) is int}
+             for name in priority if type(stock.get(name)) is int}
     ids, limit = reference.ALL_CARD_IDS, reference.ENEMY_EGG_CARD_ID_SUM
     cards, total = [], 0
-    for name in reference.STRONG_CARDS:
+    for name in priority:
         if (len(cards) < CARRY_SLOTS and spare.get(name, 0) > cards.count(name)
                 and total + ids.get(name, limit) < limit):
             cards.append(name)
             total += ids[name]
-    for name in reversed(reference.STRONG_CARDS):
+    for name in reversed(priority):
         while (len(cards) < CARRY_SLOTS and spare.get(name, 0) > cards.count(name)
                and total + ids.get(name, limit) < limit):
             cards.append(name)
@@ -859,7 +1233,7 @@ def _strong_stock_kit(mem, stock):
     return cards if len(cards) >= len(INTERIM_CARDS) else None
 
 
-def _stock_cards(mem, wanted):
+def _stock_cards(mem, wanted, *, general=None):
     '''docich#4685 + #4895: carry cards the country actually holds; the
     interim opener upgrades to spare strong cards when they are abundant.
 
@@ -879,22 +1253,26 @@ def _stock_cards(mem, wanted):
     wanted = list(INTERIM_CARDS) if generic else list(wanted)
     stock = mem.get('card_stock') or {}
     if not isinstance(stock, dict) or not stock:
-        return wanted         # unread stock is not evidence of an empty one
+        # Unread stock is not evidence of an empty one, but the static
+        # eggless-only carry rule is known without a stock read.
+        return [card for card in wanted if reference.card_carry_allowed(card, general)]
     if generic:
-        strong = _strong_stock_kit(mem, stock)
+        strong = _strong_stock_kit(mem, stock, general=general)
         if strong is not None:
             return strong
     # One planned copy per measured copy: planning イッテツーンx2 on a stock
     # of 1 stalled the list on the second, never-held copy before the drop.
     held = []
     for card in wanted:
-        if type(stock.get(card)) is int and stock[card] > held.count(card):
+        if (type(stock.get(card)) is int and stock[card] > held.count(card)
+                and reference.card_carry_allowed(card, general)):
             held.append(card)
     if held:
         return held
     # Generic fallback must not consume cards reserved for a pending boss kit.
     # The strong opener above already subtracts those copies; apply the same
     # constraint when no wanted card is held and we rank the remaining stock.
+    # Boss-only cards are never ordinary fallback stock, however abundant.
     if generic:
         from .boss_cards import boss_kit
         kit = boss_kit(mem)
@@ -903,10 +1281,35 @@ def _stock_cards(mem, wanted):
         reserved = {}
     ranked = sorted(((n, q) for n, q in stock.items()
                      if type(q) is int and q > int(reserved.get(n) or 0)
-                     and isinstance(n, str)),
+                     and isinstance(n, str) and n not in reference.BOSS_ONLY_CARDS
+                     and n not in reference.AUTO_CARRY_EXCLUDED_CARDS
+                     and reference.card_carry_allowed(n, general)),
                     key=lambda row: -row[1])
     return [n for n, _ in ranked[:2]]
    # same opener as a lost melee's retry
+
+
+def _boss_stock_cards(mem, wanted=None, *, general=None, reserve=None):
+    """Choose stocked boss-carry cards in the unified priority order."""
+    from .kit import CARRY_SLOTS
+
+    stock = mem.get('card_stock')
+    if not isinstance(stock, dict) or not stock:
+        return _stock_cards(mem, wanted, general=general)
+    reserved = reserve or {}
+    avail = {
+        name: count - int(reserved.get(name) or 0)
+        for name, count in stock.items()
+        if isinstance(name, str) and type(count) is int
+        and count - int(reserved.get(name) or 0) > 0
+    }
+    if not avail:
+        return [] if reserved else _stock_cards(mem, wanted, general=general)
+
+    chosen = reference.boss_carry_priority_cards(avail, general, slots=CARRY_SLOTS)
+    if chosen:
+        return chosen
+    return [] if reserved else _stock_cards(mem, wanted, general=general)
 
 # Generals the hub's latest complete roster must show before the hero joins
 # it: a confirmed staffed hub, so he is never dropped into an unmeasured one.
@@ -937,13 +1340,13 @@ def _note_hero_hub_move(mem):
         book.clear()
         book.update({'month': mem.get('month'), 'planned': False, 'skipped': []})
     book['planned'] = True
-    # The hero's hub move is itself the month's reinforcement: it also spends
-    # the promoted-gather slot so a thin hub never gets both (docich#4547).
-    _note_hub_reinforce(mem)
+    # The hero's move is monthly bookkeeping only. It must not spend the
+    # promoted reinforcement slot: a nearby general can still lead the plan
+    # while the hero's own longer move waits behind that launch (#4547).
 
 
-def _hero_hub_move(mem, owned, garrison, busy, gate, home):
-    """The once-a-month order that carries the hero to the gateway hub.
+def _hero_hub_move(mem, owned, garrison, busy, hub, home):
+    """The once-a-month order that carries the hero to the chapter's hub.
 
     Owner 2026-11-18 02:4x: recruits join the hero's castle, so the army
     gathers at the hub only once he stands there. docich#4546 (g1190 62-9):
@@ -955,10 +1358,9 @@ def _hero_hub_move(mem, owned, garrison, busy, gate, home):
     evidence is partial holds the order instead of guessing. Every held
     evaluation is recorded once a month as ``hero_hub_move_skipped``:
     ``partial 名簿`` when the complete rosters cannot prove the
-    preconditions (the hero at home, a staffed hub), ``計画競合`` when the
-    month already planned the move or the hero is marching.
+    preconditions (the hero's source castle or a staffed hub), ``計画競合``
+    when the month already planned the move or the hero is marching.
     """
-    hub = gate['hub']
     if hub not in owned:
         return None
     book = mem.get('hero_hub_move_eval')
@@ -980,32 +1382,65 @@ def _hero_hub_move(mem, owned, garrison, busy, gate, home):
                     reason=detail)
         return None
 
-    home_roster = garrison.get(home)
-    hub_roster = garrison.get(hub)
-    if isinstance(hub_roster, (list, tuple)) and NAME in hub_roster:
+    def complete_roster(castle):
+        roster = garrison.get(castle)
+        return roster if isinstance(roster, (list, tuple)) else None
+
+    hub_roster = complete_roster(hub)
+    if hub_roster is not None and NAME in hub_roster:
         return None            # the latest complete roster already places him at the hub
-    if not (isinstance(home_roster, (list, tuple)) and NAME in home_roster):
-        # A complete home read that misses him places him elsewhere; a page or
-        # an unread list proves nothing, so an unproven hero is held, not fired.
-        if (isinstance(home_roster, (list, tuple))
-                and NAME not in (_partial_residents(mem, home) or ())
-                and NAME not in (_world(mem).get('general_location_unknown') or ())):
-            return None        # confirmed elsewhere by a complete roster
-        return hold('partial 名簿',
-                    '直近の完全な名簿で主人公の本城在城を確認できないため主人公のハブ移動を保留する',
-                    castle=home)
-    if not isinstance(hub_roster, (list, tuple)) or len(hub_roster) < HERO_HUB_MOVE_MIN:
+
+    source = None
+    source_roster = None
+    home_roster = complete_roster(home)
+    if home_roster is not None and NAME in home_roster:
+        source, source_roster = home, home_roster
+    else:
+        # Chapters 1/2 often send the hero out on the chart itself. Once his
+        # hub is ours, any complete roster may prove the transfer source.
+        for castle in sorted(owned):
+            if castle in (home, hub):
+                continue
+            roster = complete_roster(castle)
+            if roster is not None and NAME in roster:
+                source, source_roster = castle, roster
+                break
+    if source is None:
+        unknown = set(_world(mem).get('general_location_unknown') or ())
+        unproven = NAME in unknown or any(
+            castle != hub and complete_roster(castle) is None for castle in owned)
+        if unproven:
+            return hold('partial 名簿',
+                        '直近の完全な名簿で主人公の在城を確認できないため主人公のハブ移動を保留する',
+                        castle=home)
+        return None        # every owned castle's complete roster places him outside them
+
+    unavailable = set(busy) | set(_world(mem).get('general_location_unknown') or ())
+    available = set(source_roster) - unavailable
+    if len(available) < 2:
+        return hold('守備不足',
+                    '移動元に主人公以外の待機将軍が残らないため主人公のハブ移動を保留する',
+                    source=source, available=len(available))
+    if hub_roster is None or len(set(hub_roster)) < HERO_HUB_MOVE_MIN:
         return hold('partial 名簿',
                     f'ハブの駐留将軍を直近の完全な名簿で{HERO_HUB_MOVE_MIN}人以上確認できないため'
                     '主人公のハブ移動を保留する',
-                    hub_count=len(hub_roster) if isinstance(hub_roster, (list, tuple)) else None)
+                    hub_count=len(set(hub_roster)) if hub_roster is not None else None)
+    target_hop = routes.transfer_hop(mem, source, hub, owned)
+    if target_hop is None:
+        return hold('経路不可',
+                    '完全名簿の経路でハブへ向かう移動を計画できないため主人公のハブ移動を保留する',
+                    source=source)
     if book.get('planned') or _hero_hub_move_pending(mem):
         return hold('計画競合', '当月の主人公ハブ移動が既に計画されているため再計画しない')
     if NAME in busy:
         return hold('計画競合', '主人公が他の指示で行軍中のため主人公のハブ移動を保留する')
-    return {'general': NAME, 'target': hub, 'cards': [], 'source': home,
+    note = f"暫定: 主人公を{hub}へ移して将軍募集の拠点にする"
+    if target_hop != hub:
+        note = f"暫定: 主人公を{hub}へ向かわせるため{target_hop}へ移す"
+    return {'general': NAME, 'target': target_hop, 'cards': [], 'source': source,
             'after': None, 'purpose': 'move', 'hero_hub_move': True,
-            'note': f"暫定: 主人公を{hub}へ移して将軍募集の拠点にする"}
+            'note': note}
 
 
 ARMY_FLOOR = 20   # docich#4681: below this the army refills before attacking
@@ -1096,6 +1531,14 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     targets = [c for c in (*lost, *chart_orders, *castles)
                if c in castles and c not in owned and not chart.is_boss_castle(c)]
     targets = list(dict.fromkeys(targets))
+    if chapter == 4:
+        # owner 2026-11-28: 第4話は最初からボス城が出現しているので、敵城を攻める
+        # 必要はない。アルマムーンからボスへ行くための経由城（アルカ/ネクスドリア/
+        # フヌイヌム/ミヒラギアン）を確保すればよく、それ以外の敵城は攻めない。
+        # 失った城の奪還は残す（経由城を落とされた場合に必要）。
+        bridges = set(chart.boss_bridge_sources(4))
+        lost_set = set(lost)
+        targets = [c for c in targets if c in bridges or c in lost_set]
     if mechanical:
         # Owner 2026-11-02 (スピードランチャート廃止): lost castles first (home,
         # then the rest), then the others nearest an owned castle first.
@@ -1126,11 +1569,18 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # Owner 2026-11-04: a castle whose retake keeps failing to launch must
     # not hold the boss waves forever (g1133 17:48-18:50, クロチェット).
     retakes_stalled = (not chain_held) and _retakes_stalled(mem, blocking)
-    # #4922: once chapter 10's White House is open (all castles held, or its
-    # cell measured), a recapture must not stop the boss waves again.
+    # #4922/#6698: once a late-chapter boss castle has spawned (all castles
+    # held, or its cell measured), a recapture must not stop the boss waves
+    # again. Evaluate the latch even while the chain is currently held;
+    # otherwise the first loss before a short-circuited evaluation would be
+    # indistinguishable from a boss that never spawned.
+    spawned_open = _spawned_boss_open(mem)
     boss_open = bool(boss in castles and boss_path
-                     and (chain_held or retakes_stalled or _whitehouse_open(mem))
+                     and (chain_held or retakes_stalled or spawned_open)
                      and not (mem.get('boss_victories') or {}))
+    if boss_open:
+        routes.staging_arm(mem)
+        routes.staging_update(mem)
     if boss_open:
         # Owner 2026-11-21: そもそもボス攻撃を最優先に. The boss used to sit
         # last in the candidate list, so every retake/staffing order ran first
@@ -1144,28 +1594,43 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # to arrive must not hold its target forever (launched/launched_orders are
     # never pruned).
     now = int(mem.get('tick') or 0)
-    inflight = {sortie['target'] for step, sortie in _sorties(mem).items()
-                if isinstance(step, str) and step.startswith(chart_adjust.INTERIM_PREFIX)
+    inflight = {}
+    for step, sortie in _sorties(mem).items():
+        if (isinstance(step, str) and step.startswith(chart_adjust.INTERIM_PREFIX)
                 and isinstance(sortie, dict)
                 and sortie.get('status') in ('en_route', 'launched_unconfirmed', 'launched', 'pending')
                 and sortie.get('target') is not None and sortie.get('tick') is not None
-                and 0 <= now - int(sortie['tick']) < SORTIE_BUSY_TICKS}
+                and 0 <= now - int(sortie['tick']) < SORTIE_BUSY_TICKS):
+            inflight[sortie['target']] = inflight.get(sortie['target'], 0) + 1
     # Owner 2026-11-04: the boss is the one target that keeps taking waves
     # while a sortie to it is still in flight (the 2026-11-02 design above).
     # Every other target keeps the one-expedition rule.
     # Chapter 9's road castle likewise (owner 2026-11-11), up to
     # SQUAD sorties at once (#3944).
-    targets = [c for c in targets if c not in inflight or _boss_wave_open(mem, c)
-               or _corridor_wave_open(mem, c)]
+    # Owner 2026-11-28: a normal target now keeps taking waves too, up to
+    # RETAKE_WAVE_CONCURRENT_LIMIT in flight — the same cap orders.py's
+    # ``_retake_reserved`` enforces, so the planner and the gate agree and a
+    # minted wave is never held by the gate it just passed (#3944 pattern).
+    targets = [c for c in targets
+               if inflight.get(c, 0) < RETAKE_WAVE_CONCURRENT_LIMIT
+               or _boss_wave_open(mem, c) or _corridor_wave_open(mem, c)]
     # One recent expedition per target. Unobserved old arrivals stop reserving
     # after SORTIE_BUSY_TICKS; they must not empty every castle in the meantime.
-    targets = [c for c in targets if c not in heading or _boss_wave_open(mem, c)
-               or _corridor_wave_open(mem, c)]
+    heading_counts = _reserved_target_counts(mem)
+    targets = [c for c in targets
+               if heading_counts.get(c, 0) < RETAKE_WAVE_CONCURRENT_LIMIT
+               or _boss_wave_open(mem, c) or _corridor_wave_open(mem, c)]
     sorties = {'retake': [], 'attack': []}
     # #3266: a concrete general chosen for one target is already unavailable
     # to later targets in the same plan; otherwise every retake names the first spare.
     planned_busy = set()
     planned_probe_sources = set()
+    # Sources the stale-roster reread below picked: their order is a
+    # read-only roster probe, so the deploy flow reads the list and backs out
+    # instead of sending whoever it lists (the planner's eggless/HP filter
+    # has not seen the fresh list yet).
+    stale_reread_sources = set()
+
     def _boss_wave_pick(mem, owned, busy, allow_sole, prefer_not=(),
                         allow_probe=True):
         """(source, general) of the next sendable spare for the boss.
@@ -1192,9 +1657,39 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         road = chart.corridor(chapter) or ()
         if road and chart.corridor_next(chapter, owned) is None:
             owned = [c for c in owned if c == road[-1]]
+        # Owner 2026-11-24 (chapter 12): a wave from the home castle is absorbed
+        # or camped on the way. While the staging gathers nothing leaves for the
+        # boss; once the hero stands at the chart's boss source (12-B1, owner
+        # 2026-12-11: ヘリオポリス) only it sends.
+        stage_phase = routes.staging_phase(mem)
+        if stage_phase == 'gathering':
+            return None
+        if stage_phase == 'ready':
+            staging = chart.boss_staging(chapter)['castle']
+            owned = [c for c in owned if c == staging]
+        gate = chart.gateway(chapter)
+        if gate:
+            # Chapter 11's boss castle is across the same central divide as the
+            # back half. A wave or roster probe from a front castle can open
+            # the sortie menu, but the march then turns back at the impassable
+            # terrain (#5342), so even evidence gathering must stay on the
+            # reachable side.
+            owned = [c for c in owned if c == gate['hub'] or c in gate['back']]
+        if chapter in routes.BOSS_BLOCKED_SOURCES:
+            # owner 2026-12-06: a chapter with measured impassable boss legs
+            # never sends even a probe/wave from those sources. Chapter 1 in
+            # particular must wait for the relay to スペンソニア instead of
+            # falling back to アルマムーン/ナキューメラ/ジョンリギ.
+            # Chapter 4 keeps the fallback-to-home rule when no other owned
+            # castle is available (owner 2026-11-28, orders.py:188-195).
+            boss_target = chart.boss_castle(chapter)
+            allowed_owned = [c for c in owned if routes.allowed(mem, c, boss_target)]
+            if chapter in (1, 2, 10) or allowed_owned:
+                owned = allowed_owned
         boss_xy = next((xy for name, xy in cells.items() if chart.is_boss_castle(name)), None)
         garrison = _world(mem).get('garrison') or {}
-        unavailable = set(busy) | set(_world(mem).get('general_location_unknown') or ()) | {NAME}
+        unknown = set(_world(mem).get('general_location_unknown') or ())
+        unavailable = set(busy) | unknown | {NAME}
         if _hero_egg_broken(mem):
             unavailable |= {NAME}
         sole = len(owned) == 1
@@ -1228,43 +1723,47 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 pass
         choices = []
         for c in owned:
-            free = [g for g in _known_residents(mem, garrison, c) or () if g not in busy]
+            # ``next_order`` subtracts location-unknown generals before the
+            # two-defender pre-flight check. Use the same measured defenders
+            # here; otherwise the planner mints a boss wave that is vetoed on
+            # every map frame and the identical mechanical rebuild repeats it.
+            free = [g for g in _known_residents(mem, garrison, c) or ()
+                    if g not in busy and g not in unknown]
             if len(set(free)) < need:
                 continue
             spare = _spares(free, {NAME} if _hero_egg_broken(mem) else (), sole)
-            for g in spare:
+            for index, g in enumerate(spare):
                 if g != MOVE_ANY_GENERAL and g not in unavailable:
-                    if _boss_eggless(mem, g):
-                        continue          # an eggless wave is a pure loss
+                    if _boss_companion_unfit(mem, g):
+                        continue          # a measured spent egg cannot fight
                     xy = cells.get(c)
                     distance = (round(((xy[0] - boss_xy[0]) ** 2
                                        + (xy[1] - boss_xy[1]) ** 2) ** 0.5)
                                 if boss_xy and xy else 0)
-                    # The egg is the boss fight's damage (owner 2026-11-05), so
-                    # its rank outranks march distance: g1163 2026-11-09 13:36
-                    # sent an eggless ヘーゼル at ハードロボ (152) and lost
-                    # without a point of damage while egg-carrying generals
-                    # waited in the same chapter.
-                    # A general measured at 0 HP cannot fight: the boss wave
-                    # would end at ally 0 before any egg command (g1163
-                    # chapter 7 2026-11-09 15:53-16:02: five waves lost that
-                    # way). Rank him last within every other preference.
                     dead = 1 if _current_hp(mem, g) == 0 else 0
                     # A general whose boss wave left the monster's HP unchanged
                     # is ranked behind one that has not been tried there.
                     hurtless = 1 if g in (mem.get('boss_no_damage') or ()) else 0
-                    # #4922: chapter 10's White House opens only at the south
-                    # gate's red carpet, so a wave from a castle south of its
-                    # wall (y >= the gate) marches the open road instead of
-                    # camping behind the ring. Other chapters are unaffected.
-                    north_of_wall = bool(chapter == 10 and xy
-                                         and xy[1] < chart.CH10_BOSS_WAYPOINT[1])
-                    choices.append((c in prefer_not, north_of_wall, c == home, dead, hurtless,
-                                    _boss_egg_rank(mem, g), distance, c, g))
+                    weak = _sortie_key(mem, g, weakest_first=True, index=index)
+                    choices.append((c in prefer_not, c == home, dead, hurtless,
+                                    weak, distance, c, g))
         if choices:
             choices.sort()
-            _, _, _, _, _, _, _, source, general = choices[0]
+            source, general = choices[0][-2:]
             return source, general
+        # A roster can look large enough only because some entries are
+        # location-unknown. The ordinary interim picker opens that source as
+        # a bounded recheck; the boss wave needs the same recovery probe or it
+        # either invents an unstartable wave (old behavior) or stops with no
+        # evidence-gathering order at all.
+        if allow_probe:
+            boss = chart.boss_castle(chapter)
+            rechecks = sorted(
+                (c for c in owned if c not in prefer_not
+                 and _source_location_recheck_due(mem, c)),
+                key=lambda c: (c == home, _distance(chapter, c, boss), c))
+            if rechecks:
+                return rechecks[0], MOVE_ANY_GENERAL
         # #4869: when transfers have reached a front castle whose recorded
         # garrison is still stale (e.g., 1 known defender at イデ！ while a
         # whole wave arrived from イソ), choices stays empty (need=2) and the
@@ -1300,6 +1799,33 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 key=lambda c: (c == home, c))
             if unread:
                 return unread[0], MOVE_ANY_GENERAL
+        # A list read once long ago is not evidence that the castle still
+        # lacks a pair. g1546 chapter 9 18-x: the corridor restricts boss
+        # waves to イデ！, whose recorded list was ['どうし'] from tick 25938
+        # (~14000 ticks earlier) while the generals walked there; none of the
+        # probes above fires for a known-but-stale roster, so no boss wave was
+        # ever minted. Reread the stalest such list, throttled like the
+        # unread probe above. Only once the normal castles are all taken:
+        # before that the attacks themselves keep the lists fresh.
+        if allow_probe and boss_only_phase(mem):
+            now = int(mem.get('tick') or 0)
+            read_at = _world(mem).get('garrison_tick') or {}
+            partial_at = _world(mem).get('garrison_partial_tick') or {}
+            asked = mem.get('arrival_probe_tick') or {}
+            stale = sorted(
+                (c for c in owned
+                 if c not in prefer_not
+                 and _known_residents(mem, garrison, c) is not None
+                 and type(read_at.get(c)) is int
+                 and now - int(read_at[c]) >= STALE_ROSTER_PROBE_INTERVAL
+                 and not (type(partial_at.get(c)) is int
+                          and 0 <= now - int(partial_at[c]) < STALE_ROSTER_PROBE_INTERVAL)
+                 and not (type(asked.get(c)) is int
+                          and 0 <= now - int(asked[c]) < routes.PROBE_INTERVAL)),
+                key=lambda c: (int(read_at[c]), c == home, c))
+            if stale:
+                stale_reread_sources.add(stale[0])
+                return stale[0], MOVE_ANY_GENERAL
         # Owner 2026-11-05 (差分管理): when no castle knows a spare, read one
         # castle's list instead of idling. The sortie menu opens the roster
         # (general_list_scanned) and the deploy step then picks a measured
@@ -1316,6 +1842,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 return c, MOVE_ANY_GENERAL
         return None
     wave_target = None
+    boss_card_reserve = Counter()
     for target in targets:
         picked = (_boss_wave_pick(mem, owned, busy | planned_busy, allow_sole)
                   if chart.is_boss_castle(target) else
@@ -1341,6 +1868,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                                         for p in _probes.values()))
             except Exception:
                 roster_probe = False
+            if chart.is_boss_castle(target) and source in stale_reread_sources:
+                roster_probe = True
         else:
             # Reserve only an actor measured in this source castle. Unread chart
             # actors are alternative future candidates, not simultaneous commitments.
@@ -1362,7 +1891,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 # somebody who is really there.
                 free = [g for g in present if g not in planned_busy and g != NAME]
                 if free:
-                    general = _strongest_first(mem, free)[0]
+                    general = _sortie_ordered(
+                        mem, free, weakest_first=chart.is_boss_castle(target))[0]
                     present = tuple(present)
             if general in present:
                 planned_busy.add(general)
@@ -1375,9 +1905,17 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # this castle, else the retry opener (two イッテツーン). Cards out of
         # stock are dropped at the card list (card_drop), never waited for.
         base = chart_orders.get(target) or card_orders.get(target)
-        cards = _stock_cards(mem, list(base['cards']) if base and base.get('cards') else None)
+        wanted = list(base['cards']) if base and base.get('cards') else None
+        # Boss waves carry the stock-aware fallback. A source/roster probe
+        # is not a committed sortie and remains cardless.
         if chart.is_boss_castle(target):
-            cards = []   # 波: strict kit waits for nobody — carry what is there
+            if general == MOVE_ANY_GENERAL:
+                cards = []
+            else:
+                cards = _boss_stock_cards(mem, wanted, general=general, reserve=boss_card_reserve)
+                boss_card_reserve.update(cards)
+        else:
+            cards = _stock_cards(mem, wanted, general=general)
         sorties[purpose].append({
             'general': general, 'target': target, 'cards': cards, 'source': source,
             'after': None, 'purpose': purpose, 'note': note,
@@ -1415,8 +1953,15 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                                             for p in _probes.values()))
                 except Exception:
                     roster_probe = False
+                roster_probe = roster_probe or source2 in stale_reread_sources
+            if probe:
+                cards2 = []
+            else:
+                cards2 = _boss_stock_cards(mem, None, general=general2, reserve=boss_card_reserve)
+                boss_card_reserve.update(cards2)
             boss_wave_orders.append({
-                'general': general2, 'target': boss, 'cards': [], 'source': source2,
+                'general': general2, 'target': boss,
+                'cards': cards2, 'source': source2,
                 'after': None, 'purpose': 'attack',
                 'note': ((f'暫定: {source2}の将軍一覧を読んでボス出撃の成立を確認する' if roster_probe
                           else f'暫定: {source2}の将軍一覧を読んでボスへ送る' if probe
@@ -1438,12 +1983,29 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         and not order.get('source_probe')
         and isinstance(order.get('source'), str)
     }
+    # The hero-hub guard counts generals already on the road, not generals
+    # only booked by this unfinished candidate list; deploy revalidates the
+    # live roster before any later order can empty the source.
+    march_busy = set(busy)
     # #3266: a general already committed to a sortie above is busy for the
     # staging/refill moves below as well — one plan must not book him twice.
     busy = busy | planned_busy
     garrison = _world(mem).get('garrison') or {}
     moves = []
     stage_more = []
+    gather_rest = []
+    ch10_gather = _ch10_boss_gather_moves(mem, owned, garrison, busy)
+    moves.extend(ch10_gather)
+    busy = busy | {o['general'] for o in ch10_gather if isinstance(o.get('general'), str)}
+    # Owner 2026-11-24 (chapter 12): the hero walks to the boss staging castle
+    # and the other generals follow before any boss wave leaves.
+    staging_moves = _staging_moves(mem, owned, garrison, busy)
+    moves.extend(staging_moves)
+    busy = busy | {o['general'] for o in staging_moves if isinstance(o.get('general'), str)}
+    # The army standing on the relay is the staged army: no other generator
+    # (defence refill, front thickening) may pull it away again (e2e 2026-11-25:
+    # ペコリーノ was sent from ディランダ to ファンゴル while the hero walked).
+    busy = busy | _staged_army(mem, garrison)
     road_next = chart.corridor_next(chapter, owned) if chart.corridor(chapter) else None
     if road_next is not None:
         lead_moves, stage_more, staged = _corridor_forward_moves(mem, owned, garrison, busy, road_next)
@@ -1458,18 +2020,31 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         road = chart.corridor(chapter) or ()
         gather = road[-1] if road else None
         if gather in owned:
-            lead_moves, stage_more, staged = _corridor_forward_moves(
+            lead_moves, rest, staged = _corridor_forward_moves(
                 mem, owned, garrison, busy, gather, nearest_first=True)
             moves.extend(lead_moves)
+            if chapter == 9:
+                # The rear generals are what the boss waves are waiting for:
+                # their moves follow the waves, not the whole plan's tail.
+                gather_rest = _filter_failed_move_legs(mem, rest)
+            else:
+                stage_more = rest
             busy = busy | staged
-    elif routes.is_road(chapter):
+    elif routes.legs_constrained(chapter):
         # Stage spare generals along chart legs rather than aiming a distant
         # enemy straight across a cliff. Every stage ends at an owned castle.
+        # legs_constrained adds chapter 8 (#5981): its direct legs to
+        # えど/しまばら/ひめじ are refused, so the surplus at あるまむーん
+        # must relay through しらかわ/いちじょうだに/ながはま first.
+        # Chapter 12 (owner 2026-12-11) likewise relays アルマムーン's spares
+        # through ワフェルダ/ブラックランド toward バラタリア/ラグナグ/ファンゴル/ディランダ.
         seen_legs = set()
         for target in targets:
             options = []
             for donor in sorted(owned):
-                free = [g for g in garrison.get(donor) or () if g not in busy
+                # A crowded castle's list scrolls, so it may only hold a
+                # full-page lower bound: those names still stand there.
+                free = [g for g in _known_residents(mem, garrison, donor) or () if g not in busy
                         and g not in (_world(mem).get('general_location_unknown') or ())]
                 # A staging move out of a castle with fewer than two generals
                 # is only ever an arrival check. Wait until the transfer into
@@ -1490,7 +2065,14 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 if len(free) >= stage_min and not spares:
                     continue
                 route = routes.path(mem, donor, target, owned)
-                if route and len(route) > 2 and route[1] not in heading:
+                # Chapters 1, 8 and 12 constrain only the measured impossible legs,
+                # so a donor that can already march straight at the target needs
+                # no relay; staging it backwards would steal a wave attacker.
+                # Road chapters (3/9) only allow measured legs, so allowed() is
+                # False for multi-hop pairs and their relays stay intact.
+                if (route and len(route) > 2 and route[1] not in heading
+                        and not (routes.legs_constrained(chapter)
+                                 and routes.allowed(mem, donor, target))):
                     # Keep donor-specific spares paired with the option; the
                     # shortest route may not belong to the last donor visited.
                     options.append((len(route), donor, route, free, probe, spares))
@@ -1505,6 +2087,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                        else (_defense_move_pick(mem, donor, route[1], spares) or spares[0]))
             moves.append({'general': general, 'source': donor, 'target': route[1],
                           'cards': [], 'after': None, 'purpose': 'move',
+                          'interim_relay': True,
+                          **({'boss_relay': True} if chart.is_boss_castle(target) else {}),
                           'note': f'暫定: {target}への中継として{route[1]}へ移動',
                           **({'source_probe': True} if general == MOVE_ANY_GENERAL else {})})
     # A castle that was sent a move after its list was last read is not known
@@ -1549,7 +2133,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     gate = chart.gateway(chapter)
     stage_lost_hub = bool(gate and gate['hub'] not in owned)
     if gate and (gate['hub'] in owned or stage_lost_hub) and (
-            stage_lost_hub or any(c not in owned for c in gate['back'])):
+            stage_lost_hub or boss_open or any(c not in owned for c in gate['back'])):
         hub = gate['hub']
         if stage_lost_hub:
             # The hub is the enemy's, so the army has nowhere to stage: g1190
@@ -1599,17 +2183,12 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         # どうし stayed home and only gathers started — the move now waits on
         # the latest complete rosters, fires once a month, and records every
         # hold (``hero_hub_move_skipped``).
-        hero_move = None
-        if not stage_lost_hub:
-            hero_move = _hero_hub_move(mem, owned, garrison, busy, gate, home)
-            if hero_move is not None:
-                moves.insert(0, hero_move)
         # docich#4547 (2): while the hub is undermanned, one reinforcement
         # move a month is promoted ahead of the front attacks — but only
         # issuance marks the month spent (``_note_hub_reinforce``), never a
         # candidates-only evaluation. The hero's own once-a-month hub move is
-        # itself the month's reinforcement, so it does not double up.
-        promoted = (undermanned and hero_move is None
+        # separate and must not consume this promotion.
+        promoted = (undermanned
                     and _hub_reinforce_available(mem)
                     and not _hub_reinforce_pending(mem))
         # Owner 2026-11-18 02:4x: once the hub is ours, gather the WHOLE army
@@ -1635,6 +2214,15 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 staged += 1
             if staged >= stage_limit:
                 break
+    # Chapters 1/2/4/5/8 name their own recruiting hub without chapter 11's
+    # front/back gateway rules. Chapter 11 keeps its original evaluation gate:
+    # a settled back half with no open boss does not restart the hero move.
+    hero_hub = chart.hero_hub(chapter)
+    if hero_hub and not stage_lost_hub and (
+            not gate or boss_open or any(c not in owned for c in gate['back'])):
+        hero_move = _hero_hub_move(mem, owned, garrison, march_busy, hero_hub, home)
+        if hero_move is not None:
+            moves.insert(0, hero_move)
     # A pending 四季王 site order with no companion needs an egg pair at one
     # castle: move a spare general to join a lone egg-holder (or the hero's
     # castle) so one can sortie while an egg-holder stays. g1075 held every
@@ -1680,7 +2268,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # covered by an ordinary move above are not duplicated.
     if _post_conquest_wait(mem):
         moved = {o['target'] for o in moves}
-        moves.extend(o for o in _defense_rebalance(mem, owned, busy, heading)
+        moves.extend(o for o in _defense_rebalance(
+                         mem, owned, busy | site_companion_reserve(mem), heading)
                      if o['target'] not in moved)
     # Owner 2026-11-04: 人数に余裕があるときは一つの城へ波状攻撃.
     # Generate the first attempt for every target (and the moves that staff
@@ -1701,7 +2290,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         wave_busy = busy | planned_busy | committed
         purpose = 'retake' if wave_target in lost else 'attack'
         base = chart_orders.get(wave_target) or card_orders.get(wave_target)
-        cards = _stock_cards(mem, list(base['cards']) if base and base.get('cards') else None)
+        wanted = list(base['cards']) if base and base.get('cards') else None
         extra = 0
         while extra < INTERIM_WAVE_LIMIT:
             more = _wave_pick(mem, wave_target, owned, wave_busy, allow_sole)
@@ -1710,6 +2299,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             source2, general2 = more
             committed.add(general2)
             wave_busy = wave_busy | {general2}
+            cards = _stock_cards(mem, wanted, general=general2)
             wave_orders.append({
                 'general': general2, 'target': wave_target, 'cards': cards,
                 'source': source2, 'after': None, 'purpose': purpose,
@@ -1722,9 +2312,10 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # 後ろに置く。
     committed = {o['general'] for o in (*moves, *sorties['retake'], *sorties['attack'])}
     rotation = _garrison_rotation(
-        mem, owned, busy | planned_busy | wave_committed
+        mem, owned, busy | planned_busy | wave_committed | site_companion_reserve(mem)
         | (committed - {MOVE_ANY_GENERAL}), heading,
-        taken={o['target'] for o in (*sorties['retake'], *sorties['attack'], *moves)})
+        taken={o['target'] for o in (*sorties['retake'], *sorties['attack'], *moves)},
+        surplus_push=not boss_open)
     # An owned castle recorded empty loses itself to the next enemy stack, and
     # the attack generator books every spare before the rotation can run (g1163
     # chapter 8 2026-11-09: しらかわ sat at 0 defenders while attacks kept the
@@ -1757,6 +2348,37 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                              'garrison_rotate': True,
                              'note': f'暫定: 空の{castle}へ{_general_label(general)}を{source}から移動'})
             covered.add(castle)
+    # docich#5127: the recall flow registers ``roster_read_due`` in any
+    # chapter, but only chapter 9's corridor probe consumed it — and the boss
+    # wave only for a blind/kept launch_probe's own source. In every other
+    # chapter the due expired unread and the recalled general stayed
+    # unaccounted. Mint one read-only roster probe for the least-read due
+    # castle: the sortie menu's list read is the arrival receipt. The due is
+    # popped by the complete read (deploy._observe_garrison), never by the
+    # mint, so a rebuilt plan keeps offering the same step until the roster
+    # is actually read.
+    # Any order out of the due castle already opens its list, which consumes
+    # the due at the read — a second probe for the same source is noise.
+    opened = {o.get('source') for o in (*sorties['retake'], *sorties['attack'],
+                                      *moves, *gather_rest, *staffing, *rotation,
+                                      *boss_wave_orders, *wave_orders)}
+    due_orders = []
+    due_sources = sorted((c for c in routes.roster_read_due(mem)
+                          if c in owned and c not in opened),
+                         key=lambda c: ((mem.get('route_probe_read_tick') or {}).get(c, 0), c))
+    if due_sources:
+        source = due_sources[0]
+        # The probe never launches: the boss castle label is legal from every
+        # chapter's own castle (``order_allowed``), and 'move' keeps the read
+        # out of the thin-army attack gate.
+        target = chart.boss_castle(chapter)
+        if target == source or target not in castles:
+            target = next((c for c in castles if c != source), source)
+        due_orders.append({
+            'general': MOVE_ANY_GENERAL, 'source': source, 'target': target,
+            'cards': [], 'after': None, 'purpose': 'move',
+            'source_probe': True, 'roster_probe': True,
+            'note': f'暫定: 帰還の到着確認として{source}の将軍一覧を読む'})
     # Every candidate must be startable from the recorded garrisons, so a
     # chart general named in another castle never reaches the castle menu.
     situation = _adjust_situation(mem)
@@ -1774,6 +2396,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # first direction only.
     pairs = set()
     unique_moves = []
+    # owner 2026-11-27: この月に「移動元に残す将軍がいない」で失敗した leg は
+    # 再計画しない（毎回新しい step 名で同じ失敗を繰り返していた）。
+    moves = _filter_failed_move_legs(mem, moves)
     for move_order in moves:
         key = (move_order.get('source'), move_order.get('target'))
         if (key[1], key[0]) in pairs:
@@ -1781,7 +2406,13 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         pairs.add(key)
         unique_moves.append(move_order)
     moves = unique_moves
-    lead = [*known_retakes, *moves, *unread_retakes]
+    defense_moves = [o for o in moves if o.get('defense_rebalance') is True]
+    boss_relay_moves = [o for o in moves if o.get('boss_relay') is True]
+    boss_gather_moves = [o for o in moves if o.get('boss_gather') is True]
+    lead_moves = [o for o in moves if o.get('defense_rebalance') is not True
+                  and o.get('boss_relay') is not True
+                  and o.get('boss_gather') is not True]
+    lead = [*known_retakes, *lead_moves, *unread_retakes]
     # A lost hub leaves the army at home; the staging move leads so the next
     # month's wave starts from a castle near the hub instead of the home
     # castle (g1190 2026-11-18, #4495).
@@ -1799,8 +2430,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         front, tail = [], lead
     else:
         front, tail = lead[:1], lead[1:]
-    for order in (*front, *staffing, *waves, *boss_wave_orders, *tail,
-                  *attacks, *stage_more, *rotation, *wave_orders):
+    for order in (*due_orders, *front, *staffing, *waves, *boss_wave_orders,
+                  *gather_rest, *boss_gather_moves, *boss_relay_moves, *defense_moves,
+                  *tail, *attacks, *stage_more, *rotation, *wave_orders):
         if order.get('purpose') == 'move':
             leg = (order.get('source'), order.get('target'))
             if (leg[1], leg[0]) in pairs:
@@ -1840,7 +2472,9 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             order['roster_probe'] = True
             order['note'] = (f"暫定: {order['source']}の将軍一覧を読んで"
                              "増援の到着を確認する")
-        if (routes.is_road(chapter) and not chart.is_boss_castle(order.get('target'))
+        if (routes.legs_constrained(chapter)
+                and not (order.get('roster_probe') is True
+                         and chart.is_boss_castle(order.get('target')))
                 and not routes.order_allowed(mem, order, order['source'])):
             continue        # a road chapter's ``_ready`` would reject it on every tick
         if (_army_below_floor(mem) and order.get('purpose') == 'attack'
@@ -1848,6 +2482,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             # docich#4681: an attack with the army under the floor loses the
             # castle it marched from; refill first.
             continue
+        if unreadable_card_block.order_blocked(mem, order):
+            continue            # a fresh interim order must not bypass the source's monthly block
         if chart_adjust.startable(order, situation) is not None:
             continue
         out[f"{order['purpose']}_{len(out) + 1}"] = order
@@ -1875,7 +2511,17 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             kept = set(garrison_map.get(src) or ())
             if len(kept) >= 2 or not settled:
                 continue
+            donor_legs = []
             for donor in donors:
+                if routes.transfer_allowed(mem, donor, src):
+                    donor_legs.append((donor, src, False))
+            if not donor_legs:
+                for donor in donors:
+                    route = routes.path(mem, donor, src, owned)
+                    if (route and len(route) > 1
+                            and routes.transfer_allowed(mem, donor, route[1])):
+                        donor_legs.append((donor, route[1], True))
+            for donor, move_target, relayed in donor_legs:
                 names = [g for g in (garrison_map.get(donor) or ())
                          if g not in kept and g != NAME]
                 if not names:
@@ -1888,10 +2534,11 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                 if not free:
                     continue
                 general = _strongest_first(mem, free)[0]
+                via = f'へ中継してから{src}' if relayed else ''
                 out[f'move_{len(out) + 1}'] = {
-                    'general': general, 'source': donor, 'target': src,
+                    'general': general, 'source': donor, 'target': move_target,
                     'cards': [], 'after': None, 'purpose': 'move',
-                    'note': f'暫定: ボス注文の出撃元{src}が1将軍のため{donor}から増援を送る'}
+                    'note': f'暫定: ボス注文の出撃元{src}が1将軍のため{donor}から{move_target}{via}へ増援を送る'}
                 break
     # docich#4689: every castle holding exactly one general can neither donate
     # nor attack, so a stuck army needs one read of a castle list to see the
@@ -1900,7 +2547,23 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # candidate ever offered, and the recruits never entered a castle list.
     # One read-only probe from the home castle to the nearest enemy castle
     # opens that list; whatever it shows, the next plan is built from it.
-    if not out and not _army_below_floor(mem):
+    hidden_roster_probe = False
+    if not chart.guard_free(chapter) and _staffed_sortie_sources(mem) == 0:
+        garrison_now = _world(mem).get('garrison') or {}
+        located_now = {
+            general
+            for names in garrison_now.values()
+            if isinstance(names, (list, tuple))
+            for general in names
+            if isinstance(general, str) and general
+        }
+        in_flight_now, _ = _en_route(mem)
+        located_now.update(general for general in in_flight_now
+                           if isinstance(general, str) and general)
+        totals_now = mem.get('country_general_count')
+        total_now = totals_now.get('count') if isinstance(totals_now, dict) else None
+        hidden_roster_probe = type(total_now) is int and total_now > len(located_now)
+    if (not out or hidden_roster_probe) and not _army_below_floor(mem):
         home = chart.home_castle(chapter)
         garrison_map = _world(mem).get('garrison') or {}
         # Count each known general once. A general still marching is already
@@ -1943,8 +2606,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             # (Devin follow-up on #5182, 2026-11-23).
             already_sources = {
                 order.get('source')
-                for order in (*front, *staffing, *waves, *boss_wave_orders, *tail,
-                              *attacks, *stage_more, *rotation, *wave_orders)
+                for order in (*front, *staffing, *waves, *boss_wave_orders,
+                              *gather_rest, *tail, *attacks, *stage_more, *rotation, *wave_orders)
                 if isinstance(order.get('source'), str)
             }
             for candidate_source in owned:
@@ -1955,8 +2618,20 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                     and (not routes.is_road(chapter)
                          or not chart.march_blocked(chapter, candidate_source, e, owned))
                 ]
-                if not reachable:
-                    continue
+                no_attack_leg = not reachable
+                if no_attack_leg:
+                    # A read-only roster probe never marches (deploy backs out
+                    # after opening the list), so a measured attack leg is not
+                    # required to open it. Requiring one skipped the home
+                    # castle, whose measured legs all lead to castles we
+                    # already own: 2026-11-24 ch3 had 24 generals country-wide
+                    # and four located, every castle kept one, the home list
+                    # was never reopened, and months passed with no sortie
+                    # (#5324, the same deadlock #4689 fixed before the probe
+                    # was narrowed to reachable attack sources). Any enemy
+                    # castle serves as the nominal target; no march uses it.
+                    reachable = [min(enemies,
+                                     key=lambda e: (_distance(chapter, candidate_source, e), e))]
                 unread = routes.unread_dispatches(mem, candidate_source)
                 arrival_due = bool(unread) and routes.arrival_probe_due(
                     mem, candidate_source, cooldown=True)
@@ -1976,7 +2651,12 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                                 min(unread_ticks, default=now),
                                 candidate_source != home, candidate_source)
                 else:
-                    priority = (1, 1 if planned_source else 0,
+                    # Among castles with no measured attack leg the home
+                    # castle comes first: joiners appear where the hero is
+                    # (``_arrival_castle``), so its list is the one that
+                    # actually hides the generals missing from the count.
+                    home_first = 0 if (no_attack_leg and candidate_source == home) else 1
+                    priority = (1, 1 if planned_source else 0, home_first,
                                 last_tick if type(last_tick) is int else -1,
                                 candidate_source != home, candidate_source)
                 candidates.append((priority, candidate_source, reachable[0]))
@@ -1995,6 +2675,13 @@ def interim_candidates(mem, allow_sole=False) -> dict:
                     # not resolve, and the garrison stayed at four castles.
                     'roster_probe': True,
                     'note': f'暫定: 膠着のため{source}の将軍一覧を読んでから{target}へ出撃する'}
+    if hidden_roster_probe and 'probe_stuck_1' in out:
+        probe = out.pop('probe_stuck_1')
+        # docich#6267/#6272: when every cached castle is a singleton, the
+        # ordinary orders it produced are not legal launch sources. Read the
+        # stalest roster first; otherwise monthly scan/rearms can keep the
+        # probe behind work that can never dispatch.
+        out = {'probe_stuck_1': probe, **out}
     return out
 
 
@@ -2110,6 +2797,10 @@ def _defense_gate(mem):
     and no per-tick record. 'break': the monthly fallback lets one general
     leave its castle. Records are written on entry, on each monthly evaluation
     and on release only.
+
+    A read-only roster probe is not a candidate for this decision: it opens a
+    castle list and never sends anybody, so it must neither release the wait
+    nor stop the probe from running.
     """
     # A break whose source was lost afterwards is never repeated from there.
     sources = mem.get('defense_break_sources') or {}
@@ -2121,7 +2812,16 @@ def _defense_gate(mem):
                 expected_metric={'castle_kept': True},
                 reason='1将軍出撃の出撃元が落ちたため、同じ城からの守備崩し出撃を禁止する')
         sources.pop(source)
-    if interim_candidates(mem):
+    candidates = interim_candidates(mem)
+    # docich#5324: a probe-only candidate used to count as "a second general
+    # became available" and cleared the wait. The wait then never aged: on
+    # 2026-11-24 ch3 it was released six times in 35 minutes, each release
+    # followed by the same read-only order and the same wait again, while
+    # every castle kept one general and no sortie left for over an hour.
+    probe_only = bool(candidates) and all(
+        isinstance(order, dict) and order.get('roster_probe') is True
+        for order in candidates.values())
+    if candidates and not probe_only:
         if mem.pop('defense_wait', None):
             _record(mem, 'chart_defense_wait_released', chart_step=None,
                     strategy_variant='chart_defense_wait',
@@ -2147,9 +2847,212 @@ def _defense_gate(mem):
                 observed_metric={**observed, 'cycles': wait['cycles']},
                 reason='月次評価: 2人目の将軍がまだ使えない')
     cycles, prospects = wait['cycles'], observed['prospects']
+    if probe_only:
+        # The probe still runs (the caller plans it), but it adds no general:
+        # keep the wait so the monthly count keeps ageing towards the break.
+        return None
     if cycles >= DEFENSE_WAIT_MAX_CYCLES or (cycles >= 1 and not prospects):
         return 'break'
     return 'hold'
+
+
+def _stable_interim_step(state, rid, order):
+    """The deterministic interim step id for ``order`` (docich#4728 naming).
+
+    An identical (purpose, source, target, general) keeps its step within one
+    state so a failure is not re-issued every rebuild, while a changed state
+    starts a fresh namespace and a retry is possible after the board moved
+    (docich#4729).
+    """
+    steps = state.setdefault('interim_steps', {})
+    identity = '|'.join(str(order.get(k) or '')
+                        for k in ('purpose', 'source', 'target', 'general'))
+    stable = steps.get(identity)
+    if not stable:
+        state['interim_count'] = state.get('interim_count', 0) + 1
+        digest = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:8]
+        stable = f"{chart_adjust.INTERIM_PREFIX}{rid[:6]}:{digest}"
+        steps[identity] = stable
+    return stable
+
+
+def _boss_last_general_besieged(mem):
+    """Castles under an active siege the exception must not empty (docich#5082).
+
+    A live ``plan.attack`` record means the castle is besieged right now;
+    ``defense_seen`` keeps the same recency window the corridor's
+    ``_defended_recently`` uses, so a just-defended castle is not drained
+    while the enemy may still be at its gate.
+    """
+    from .corridor import DEFENSE_WINDOW_TICKS
+    now = int(mem.get('tick') or 0)
+    attack = _plan_region(mem).get('attack') or {}
+    out = {attack['castle']} if (attack.get('side') == 'defense'
+                                 and isinstance(attack.get('castle'), str)) else set()
+    for castle, tick in (mem.get('defense_seen') or {}).items():
+        if type(tick) is int and 0 <= now - tick <= DEFENSE_WINDOW_TICKS:
+            out.add(castle)
+    return out
+
+
+def _boss_last_general_ready(mem):
+    """``(owned, free, reading)`` while the 'last general' pre-conditions hold.
+
+    docich#5082, all required at once: an active boss phase (the audit's
+    ``boss_only_phase`` twin) with a confirmed boss cell — two same-cell
+    readings, and a still-fresh one for the moving boss — every owned
+    castle's roster read (an unread one keeps the probe route, which
+    outranks this exception), and no measured castle holding two free
+    generals (``need=2`` fails everywhere, so the ordinary source selection
+    is empty). Returns None as soon as any condition breaks.
+    """
+    if not boss_only_phase(mem):
+        return None
+    chapter = mem.get('chapter') or 0
+    reading = mem.get('boss_cell')
+    if not (isinstance(reading, dict) and reading.get('chapter') == chapter
+            and type(reading.get('readings')) is int and reading['readings'] >= 2
+            and isinstance(reading.get('cell'), (list, tuple))
+            and len(reading['cell']) == 2):
+        return None
+    if chapter == chart.MOVING_BOSS_CHAPTER:
+        tick, measured = mem.get('tick'), reading.get('tick')
+        if not (type(tick) is int and type(measured) is int
+                and 0 <= tick - measured <= chart.MOVING_BOSS_TICKS):
+            return None
+    if chart.boss_castle(chapter) not in chart.castles(chapter):
+        return None      # no navigable boss cell: the order could never start
+    owned = (_owned(mem) - set(mem.get('lost') or ())) & set(chart.castles(chapter))
+    if not owned:
+        return None
+    garrison = _world(mem).get('garrison') or {}
+    if any(garrison.get(c) is None for c in owned):
+        return None      # an unread roster keeps the probe route
+    busy = (_en_route(mem)[0]
+            | set(_world(mem).get('general_location_unknown') or ()))
+    free = {c: [g for g in _known_residents(mem, garrison, c) or ()
+                if g not in busy] for c in owned}
+    if any(len(set(names)) >= 2 for names in free.values()):
+        return None      # a measured pair means need=2 works somewhere
+    return owned, free, reading
+
+
+def _boss_last_general_source(mem, owned, free, reading):
+    """``(source, general)`` of the exception order, or None (docich#5082).
+
+    Farthest from the threats first — the boss cell plus every enemy castle
+    cell — the stronger general on a tie, and the home castle only when
+    nothing else can send (its pick is recorded ``source=home``). A castle
+    under siege is skipped, and the named general is the one deploy's
+    companion picker would take, so the minted order can actually start.
+    """
+    chapter = mem.get('chapter') or 0
+    cells = chart.castles(chapter)
+    home = chart.home_castle(chapter)
+    threats = []
+    if isinstance(reading.get('cell'), (list, tuple)):
+        threats.append(tuple(reading['cell']))
+    threats += [tuple(xy) for name, xy in cells.items()
+                if name not in owned and not chart.is_boss_castle(name)
+                and isinstance(xy, (list, tuple))]
+    stub = {'target': chart.boss_castle(chapter), 'purpose': 'attack'}
+    besieged = _boss_last_general_besieged(mem)
+    boss = chart.boss_castle(chapter)
+    ranked = []
+    for castle in owned:
+        if castle in besieged or not free.get(castle):
+            continue
+        if chapter in (1, 2) and not routes.allowed(mem, castle, boss):
+            # owner 2026-12-06: the bounded exception is still a boss march;
+            # a blocked source (第1話 アルマムーン/ナキューメラ/ジョンリギ)
+            # would camp on the cliff, so the starvation must break through
+            # the relay into スペンソニア instead.
+            continue
+        alternatives = _order_hero_alternatives(stub, mem, free[castle])
+        if not alternatives:
+            continue     # nobody deployable: the survival guards stand
+        general = alternatives[0]
+        xy = cells.get(castle)
+        distance = (min(round(((xy[0] - t[0]) ** 2 + (xy[1] - t[1]) ** 2) ** 0.5)
+                        for t in threats)
+                    if isinstance(xy, (list, tuple)) and threats else 0)
+        ranked.append((castle == home, -distance,
+                       _sortie_key(mem, general, weakest_first=True), castle, general))
+    if not ranked:
+        return None
+    ranked.sort()
+    _, _, _, castle, general = ranked[0]
+    return castle, general
+
+
+def _boss_last_general_order(mem, state, rid):
+    """Mint the bounded boss-phase 'last general' order, or None (docich#5082).
+
+    The exception is a fail-open but bounded escape from the
+    ``chart_interim_hold`` loop: it fires at most once per continuous
+    starvation episode after ``ORDER_DISPATCH_STARVE_TICKS`` (the same
+    ~90-second bound #5095's dispatch guarantee uses), and only while
+    ``_boss_last_general_ready`` holds. ``boss_last_general_used`` latches
+    the episode's order; when its general is no longer in the field (his
+    return or loss is the next evaluation) the episode closes and a fresh
+    bounded wait re-arms. An order that never launched keeps the episode
+    latched — the exception does not spam a sortie the game refused.
+    """
+    now = int(mem.get('tick') or 0)
+    conditions = _boss_last_general_ready(mem)
+    if conditions is None:
+        mem.pop('boss_last_general_since', None)
+        return None
+    since = mem.get('boss_last_general_since')
+    if type(since) is not int:
+        mem['boss_last_general_since'] = now
+        return None
+    used = mem.get('boss_last_general_used')
+    if isinstance(used, dict):
+        busy = (_en_route(mem)[0]
+                | set(_world(mem).get('general_location_unknown') or ()))
+        if used.get('general') in busy:
+            return None          # still out: one outstanding exception at a time
+        if _sorties(mem).get(used.get('step')):
+            # The issued sortie actually left and its general is back or
+            # lost: close the episode and re-arm the bounded wait.
+            mem.pop('boss_last_general_used', None)
+            mem['boss_last_general_since'] = now
+            return None
+        if used.get('since') == since:
+            return None          # fired but never launched in this episode
+    if now - since < ORDER_DISPATCH_STARVE_TICKS:
+        return None
+    owned, free, reading = conditions
+    picked = _boss_last_general_source(mem, owned, free, reading)
+    if picked is None:
+        return None
+    source, general = picked
+    chapter = mem.get('chapter') or 0
+    home, boss = chart.home_castle(chapter), chart.boss_castle(chapter)
+    order = {'general': general, 'source': source, 'target': boss, 'cards': [],
+             'after': None, 'purpose': 'attack', 'boss_last_general': True,
+             'note': (f'暫定: 全城実測済みでneed=2を満たす城が無いため、'
+                      f'ボス追跡のために{source}の最後の1将軍{general}を出す')}
+    step = _stable_interim_step(state, rid, order)
+    status = _plan_region(mem).get('orders') or {}
+    if status.get(step) in RETIRED_ORDER_STATES:
+        return None     # this exact order already ran its course
+    order['step'] = step
+    mem['boss_last_general_used'] = {'since': since, 'step': step,
+                                   'general': general, 'source': source}
+    _record(mem, 'boss_last_general_order', chart_step=step,
+            strategy_variant='chart_adjust_pending', request_id=rid,
+            choice='boss_last_general', confidence=None,
+            general=general, source=source, target=boss, purpose='attack',
+            deviation_reason='boss_last_general',
+            observed_metric={'since': since, 'wait': now - since,
+                             'boss_cell': list(reading.get('cell')),
+                             'source_is_home': source == home},
+            reason=('全城実測済みで need=2 を満たす城が無いため、ボス追跡のために'
+                    + ('本城(source=home)の' if source == home else f'{source}の')
+                    + '最後の1将軍を出す（ボスフェーズ限定・1エピソード1件）'))
+    return order
 
 
 def _mechanical_interim(mem, state, rid, digest, allow_sole=False):
@@ -2176,10 +3079,21 @@ def _mechanical_interim(mem, state, rid, digest, allow_sole=False):
             # (read empty, no probe due); waiting on it held every other
             # candidate (g1075 2026-10-29 11:38-11:47, リグア retake).
             and _source_list_open(interim, mem))
+    if (busy and interim.get('boss_last_general') is True
+            and status.get(interim['step']) not in ('launched', 'launched_unconfirmed')
+            and _boss_last_general_ready(mem) is None):
+        # The exception's pre-conditions broke before its sortie launched:
+        # release the slot rather than hold it forever (docich#5082).
+        state['interim_order'] = None
+        busy = None
     if busy:
         return
     candidates = interim_candidates(mem, allow_sole)
     if not candidates:
+        order = _boss_last_general_order(mem, state, rid)
+        if order is not None:
+            state['interim_order'] = order
+            return
         # A hold nobody can act on used to be silent (g530: sortie
         # stopped with zero evidence); record the starvation once per
         # request revision so diagnostics can see it.
@@ -2201,26 +3115,8 @@ def _mechanical_interim(mem, state, rid, digest, allow_sole=False):
     # forever. Name the interim step after the order itself: an identical
     # (purpose, source, target, general) keeps its step, and a failed one is
     # skipped instead of re-tried.
-    steps = state.setdefault('interim_steps', {})
-
     def stable_step(order):
-        identity = '|'.join(str(order.get(k) or '')
-                            for k in ('purpose', 'source', 'target', 'general'))
-        stable = steps.get(identity)
-        if not stable:
-            state['interim_count'] = state.get('interim_count', 0) + 1
-            digest = hashlib.sha256(identity.encode('utf-8')).hexdigest()[:8]
-            # Namespace the identity by the request id: within one state the
-            # same order keeps its step (so a failure is not re-issued every
-            # rebuild), but a changed state starts a fresh namespace, so a
-            # retry is still possible after the board actually moved
-            # (docich#4729: the bare hash made ユージア→セレーネ permanently
-            # failed and next_order returned None while four candidates were
-            # ready).
-            stable = f"{chart_adjust.INTERIM_PREFIX}{rid[:6]}:{digest}"
-            steps[identity] = stable
-        return stable
-
+        return _stable_interim_step(state, rid, order)
     # A settled interim step must not be re-issued: the top candidate whose
     # step already read 'failed' was re-picked on every rebuild, so
     # ``chart_interim_order`` looped and the slot never advanced to the next
@@ -2317,6 +3213,8 @@ def _release_stale_failures(mem, orders, rid):
     for order in orders:
         if chart.is_boss_castle(order.get('target')):
             continue          # the boss keeps its own bounded re-arm below
+        if unreadable_card_block.order_blocked(mem, order):
+            continue          # a cancelled unreadable-kit attempt stays blocked for its window
         step = chart_adjust.execution_step(rid, order['step'])
         if status.get(step) != 'failed':
             continue
@@ -2384,14 +3282,15 @@ def _carry_hero_permission(stored, orders):
     ``_move_general_pick`` refused the hero, sending ロックフォール instead —
     the hub never got its recruiting base, #4546).
     """
-    granted = {o.get('local_step') or o.get('step') for o in orders
-               if o.get('hero_hub_move') is True}
     changed = False
-    for row in stored.get('orders') or ():
-        if (isinstance(row, dict) and row.get('local_step') in granted
-                and row.get('hero_hub_move') is not True):
-            row['hero_hub_move'] = True
-            changed = True
+    for flag in ('hero_hub_move', 'corridor_hero'):
+        granted = {o.get('local_step') or o.get('step') for o in orders
+                   if o.get(flag) is True}
+        for row in stored.get('orders') or ():
+            if (isinstance(row, dict) and row.get('local_step') in granted
+                    and row.get(flag) is not True):
+                row[flag] = True
+                changed = True
     return changed
 
 
@@ -2405,17 +3304,171 @@ def _grant_stored_hero_permission(mem, stored):
     タタール while どうし stayed home — #4546). The only plan that names the
     hero for a move to the gateway hub is that owner's move.
     """
-    gate = chart.gateway(mem.get('chapter') or 0)
-    if not gate or not isinstance(stored, dict) or gate['hub'] not in _owned(mem):
+    hub = chart.hero_hub(mem.get('chapter') or 0)
+    owned = _owned(mem)
+    if not hub or not isinstance(stored, dict) or hub not in owned:
         return False
     changed = False
     for row in stored.get('orders') or ():
-        if (isinstance(row, dict) and row.get('general') == NAME
-                and row.get('purpose') == 'move' and row.get('target') == gate['hub']
-                and row.get('hero_hub_move') is not True):
-            row['hero_hub_move'] = True
-            changed = True
+        if not (isinstance(row, dict) and row.get('general') == NAME
+                and row.get('purpose') == 'move' and row.get('hero_hub_move') is not True):
+            continue
+        target = row.get('target')
+        if target != hub:
+            hop = routes.transfer_hop(mem, row.get('source'), hub, owned)
+            if target != hop:
+                continue
+        row['hero_hub_move'] = True
+        changed = True
     return changed
+
+
+def _grant_stored_corridor_hero_permission(mem, stored):
+    """Restore the chapter-9 gather permission on an already adopted plan.
+
+    The boss gather rebuild marks its trusted forward hero move
+    ``corridor_hero`` so deploy deliberately picks the hero instead of treating
+    him as the general who must never leave. Validation and older adopted plans
+    do not carry that internal marker; without this migration the same pending
+    order is retried, refused, and reissued while the boss wave never starts
+    (docich#6809).
+    """
+    if not isinstance(stored, dict) or stored.get('source') != 'mechanical':
+        return False
+    road = tuple(chart.corridor(mem.get('chapter') or 0) or ())
+    if not road or any(castle not in _owned(mem) for castle in road):
+        return False
+    changed = False
+    for row in stored.get('orders') or ():
+        if not (isinstance(row, dict) and row.get('general') == NAME
+                and row.get('purpose') == 'move'
+                and row.get('corridor_hero') is not True):
+            continue
+        try:
+            forward = road.index(row.get('target')) > road.index(row.get('source'))
+        except ValueError:
+            forward = False
+        if not forward:
+            continue
+        row['corridor_hero'] = True
+        changed = True
+    return changed
+
+
+def _restore_stored_mechanical_permissions(mem):
+    """Migrate internal permissions on an already stored mechanical plan."""
+    stored_plan = _plan_region(mem).get('chart_plan') or {}
+    if _grant_stored_hero_permission(mem, stored_plan):
+        _note_hero_hub_move(mem)    # the month's hero move already lives in the stored plan
+    _grant_stored_corridor_hero_permission(mem, stored_plan)
+
+
+def _mechanical_plan_order(order):
+    copied = {**order, 'cards': list(order.get('cards') or ()),
+              'after': order.get('after')}
+    if (chart.is_boss_castle(copied.get('target'))
+            and copied.get('purpose') is None
+            and copied.get('roster_probe') is not True
+            and copied.get('source_probe') is not True):
+        copied['purpose'] = 'attack'
+    return copied
+
+
+BOSS_SOLE_STARVED_TICKS = 300       # observations (~7.5 min) before the bounded exception
+
+
+def _boss_sole_recovery_due(mem):
+    row = mem.get('boss_sole_starved')
+    return (isinstance(row, dict) and row.get('chapter') == (mem.get('chapter') or 0)
+            and type(row.get('since')) is int
+            and int(mem.get('tick') or 0) - row['since'] >= BOSS_SOLE_STARVED_TICKS)
+
+
+def _boss_source_consolidation(mem, rid, chapter, owned, boss_orders):
+    """One bounded transfer that makes a boss source usable again.
+
+    Only when the measured boss-only endgame has stayed sole-starved for
+    BOSS_SOLE_STARVED_TICKS may one singleton donor empty its castle; that
+    exception is chapter-scoped, starts at most BOSS_SOLE_CONSOLIDATION_LIMIT
+    times, and is revalidated at the pre-flight and list gates. The boss source
+    is the castle that keeps a defender after the boss wave leaves, so the
+    bounded cost is the donor castle alone rather than an unconditional
+    relaxation of "never empty a castle" (owner 2026-11-06). A castle with a
+    real spare never needs this exception and remains with the ordinary planner.
+    """
+    if not boss_orders or chart.guard_free(chapter):
+        return None
+    if note_boss_sole_starved(mem) is None:
+        return None   # ordinary boss-phase reinforcement remains with the normal planner
+    garrison = _world(mem).get('garrison') or {}
+    busy, inbound = _en_route(mem)
+    busy = busy | set(_world(mem).get('general_location_unknown') or ())
+
+    def free_at(castle):
+        names = _known_residents(mem, garrison, castle)
+        if names is None:
+            return None
+        return [g for g in dict.fromkeys(names or ()) if g not in busy]
+
+    for boss in boss_orders:
+        source = boss.get('source')
+        if source not in owned or source in inbound:
+            continue
+        source_free = free_at(source)
+        if source_free is None or len(source_free) >= 2:
+            continue
+        options = []
+        for donor in sorted(owned - {source}):
+            # Chapter 10 walks only the gather legs: a donor further away than
+            # one leg would march straight into the terrain.
+            if chapter == 10 and _ch10_boss_gather_target(mem, donor, owned) != source:
+                continue
+            free = free_at(donor)
+            if not free:
+                continue
+            leg = {'purpose': 'move', 'source': donor, 'target': source}
+            if not routes.order_allowed(mem, leg, donor):
+                continue
+            distance = _distance(chapter, donor, source)
+            if len(free) == 1:
+                general = free[0]
+                # A non-hero donor is preferred; the hero remains the last resort
+                # because the mechanical boss plan already expects him at the source.
+                options.append((1 if general != NAME else 2, distance, donor, general))
+        if not options:
+            continue
+        options.sort()
+        row = mem.get('boss_sole_starved') or {}
+        now = int(mem.get('tick') or 0)
+        due = (type(row.get('since')) is int
+               and now - row['since'] >= BOSS_SOLE_STARVED_TICKS)
+        if not due or boss_sole_consolidation_used(mem, chapter) >= BOSS_SOLE_CONSOLIDATION_LIMIT:
+            continue
+        _, _, donor, general = options[0]
+        order = {'step': f"C:{rid}:sole:{donor}>{source}",
+                 'general': general, 'source': donor, 'target': source,
+                 'cards': [], 'after': None, 'purpose': 'move',
+                 'boss_consolidation': True,
+                 'note': (f'暫定: ボス出撃元{source}を2将軍にするため'
+                          f'{donor}から{_general_label(general)}を集める')}
+        probe = dict(order)
+        if not routes.order_allowed(mem, probe, donor):
+            continue
+        order['boss_sole_consolidation'] = True
+        book = _boss_consolidation_book(mem, chapter)
+        if order['step'] not in book['steps']:
+            book['steps'].append(order['step'])
+            del book['steps'][:-8]
+            row = mem.get('boss_sole_starved') or {}
+            _record(mem, 'boss_sole_consolidation', chart_step=order['step'],
+                    general=general, source=donor, target=source,
+                    observed_metric={'wait': int(mem.get('tick') or 0) - int(row.get('since') or 0),
+                                     'used': boss_sole_consolidation_used(mem, chapter),
+                                     'limit': BOSS_SOLE_CONSOLIDATION_LIMIT},
+                    reason='ボスフェーズで全城が1将軍以下の膠着が上限時間を超えたため、'
+                           '章内2回までの集約移動でボス出撃元を2将軍に戻す')
+        return order
+    return None
 
 
 def _mechanical_boss_plan(mem, rid):
@@ -2437,7 +3490,7 @@ def _mechanical_boss_plan(mem, rid):
     owned = _owned(mem)
     if not normal or not normal <= owned:
         return False
-    base = list(chart.orders(chapter))
+    base = list(chart.orders(chapter)) or list(chart.all_orders(chapter))
     boss_orders = [o for o in base if chart.is_boss_castle(o.get('target'))
                    and not _site_king_down(mem, o.get('target'))]
     if not boss_orders:
@@ -2447,6 +3500,20 @@ def _mechanical_boss_plan(mem, rid):
     live = {step for step, sortie in ((mem.get('world') or {}).get('sorties') or {}).items()
             if isinstance(sortie, dict)
             and sortie.get('status') in ('en_route', 'launched_unconfirmed')}
+    # Synthetic hero moves embed the request id in their step names. Reuse the
+    # still-pending step for the same actor/leg across rebuilds; otherwise every
+    # boss no-start replan adds another copy of the same move to ``plan.orders``.
+    reusable_moves = {}
+    previous_plan = plan_region.get('chart_plan') or {}
+    for row in previous_plan.get('orders') or ():
+        if not isinstance(row, dict):
+            continue
+        step = row.get('step')
+        key = (row.get('general'), row.get('source'), row.get('target'))
+        if (isinstance(step, str) and step.startswith('M:')
+                and step not in live and status.get(step) in (None, 'pending')
+                and all(isinstance(part, str) and part for part in key)):
+            reusable_moves.setdefault(key, step)
     for order in base:
         step = order.get('step')
         if step in live:
@@ -2475,6 +3542,16 @@ def _mechanical_boss_plan(mem, rid):
             status[step] = 'pending'
     boss_actors = {o.get('general') for o in boss_orders if o.get('general')}
     boss_sources = {o.get('source') for o in boss_orders}
+    ch10_gather = []
+    if chapter == 10:
+        busy_generals, _ = _en_route(mem)
+        garrison_now = _world(mem).get('garrison') or {}
+        for gather in _ch10_boss_gather_moves(mem, owned, garrison_now, busy_generals):
+            source, target, general = gather['source'], gather['target'], gather['general']
+            gather['step'] = reusable_moves.get((general, source, target),
+                                                f"M:{rid}:{source}>{target}")
+            ch10_gather.append(gather)
+    consolidation = _boss_source_consolidation(mem, rid, chapter, owned, boss_orders)
     moves = [o for o in base
              if o.get('purpose') == 'move'
              and o.get('target') in boss_sources
@@ -2492,14 +3569,21 @@ def _mechanical_boss_plan(mem, rid):
             source = boss.get('source')
             if not isinstance(source, str):
                 continue
-            if current and current != source:
-                move_step = f"M:{rid}:{current}>{source}"
-                if move_step not in seen:
-                    seen.add(move_step)
-                    chosen.append({'step': move_step, 'source': current,
-                                   'general': hero, 'target': source,
-                                   'purpose': 'move', 'cards': [], 'after': None,
-                                   'note': f'機械ボス移動 {current}→{source}'})
+            if current and current != source and chapter != 10:
+                if routes.transfer_allowed(mem, current, source):
+                    hops = ((current, source),)
+                else:
+                    route = routes.path(mem, current, source, owned)
+                    hops = tuple(zip(route, route[1:])) if route else ()
+                for hop_src, hop_dst in hops:
+                    move_step = reusable_moves.get((hero, hop_src, hop_dst),
+                                                   f"M:{rid}:{hop_src}>{hop_dst}")
+                    if move_step not in seen:
+                        seen.add(move_step)
+                        chosen.append({'step': move_step, 'source': hop_src,
+                                       'general': hero, 'target': hop_dst,
+                                       'purpose': 'move', 'cards': [], 'after': None,
+                                       'note': f'機械ボス移動 {hop_src}→{hop_dst}'})
             step = boss.get('step')
             if isinstance(step, str) and step not in seen:
                 seen.add(step)
@@ -2512,13 +3596,24 @@ def _mechanical_boss_plan(mem, rid):
                 continue
             seen.add(step)
             chosen.append(order)
+    for gather in ch10_gather:
+        if gather['step'] not in seen:
+            seen.add(gather['step'])
+            chosen.append(gather)
     if not any(chart.is_boss_castle(o.get('target')) for o in chosen):
         return False
+    if consolidation is not None:
+        # The consolidation itself supplies the hero move when the hero is the
+        # only singleton left to move; do not queue the same leg twice.
+        duplicate = (consolidation.get('general'), consolidation.get('source'),
+                     consolidation.get('target'), 'move')
+        chosen = [o for o in chosen
+                  if (o.get('general'), o.get('source'), o.get('target'), o.get('purpose')) != duplicate]
+        chosen.insert(0, consolidation)
     plan_region = _plan_region(mem)
     plan_region['chart_plan'] = {
         'request_id': rid, 'source': 'mechanical',
-        'orders': [{**o, 'cards': list(o.get('cards') or ()),
-                    'after': o.get('after')} for o in chosen],
+        'orders': [_mechanical_plan_order(o) for o in chosen],
         'purchases': None, 'recruitment': None,
     }
     status = plan_region.setdefault('orders', {})
@@ -2526,6 +3621,12 @@ def _mechanical_boss_plan(mem, rid):
     live = {step for step, sortie in ((mem.get('world') or {}).get('sorties') or {}).items()
             if isinstance(sortie, dict)
             and sortie.get('status') in ('en_route', 'launched_unconfirmed')}
+    chosen_steps = {order.get('step') for order in chosen}
+    for step, state in list(status.items()):
+        if (isinstance(step, str) and step.startswith('M:')
+                and step not in chosen_steps and step not in live
+                and state in (None, 'pending', 'failed')):
+            status.pop(step, None)
     for order in chosen:
         step = order['step']
         if status.get(step) in (None, 'failed'):
@@ -2561,11 +3662,96 @@ def _mechanical_boss_plan(mem, rid):
     return True
 
 
-def _mechanical_chart(mem, state, rid, digest):
+def _note_boss_candidate_gap(mem, candidates):
+    """Classify a boss-only candidate list that contains no concrete wave.
+
+    The safe stop (every measured candidate is eggless, or no source can
+    keep a defender) must remain distinguishable from a planner/filter bug.
+    This record is a bounded classification of the deterministic generator's
+    input; it never changes the candidate list itself.
+    """
+    if not boss_only_phase(mem):
+        return
+    boss = chart.boss_castle(mem.get('chapter') or 0)
+    orders = [o for o in (candidates or {}).values() if isinstance(o, dict)]
+    boss_orders = [o for o in orders if o.get('target') == boss]
+    concrete = [o for o in boss_orders if o.get('source_probe') is not True]
+    key = 'boss_candidate_gap_seen'
+    if concrete:
+        mem.pop(key, None)
+        return
+    probes = [o.get('source') for o in boss_orders if o.get('source_probe') is True]
+    chapter = mem.get('chapter') or 0
+    owned = sorted(_owned(mem) & set(chart.castles(chapter)))
+    # Mirror ``_boss_wave_pick``: once a road chapter is fully captured, only
+    # the final corridor castle can legally launch at the moving boss.  Pairs
+    # measured farther back are consolidation material, not evidence that the
+    # wave generator/filter dropped a legal candidate (#6490).
+    road = chart.corridor(chapter) or ()
+    if road and chart.corridor_next(chapter, set(owned)) is None:
+        owned = [c for c in owned if c == road[-1]]
+    staging_phase = routes.staging_phase(mem)
+    staging_castle = (chart.boss_staging(chapter) or {}).get('castle')
+    if staging_phase == 'ready' and staging_castle:
+        # ``_boss_wave_pick`` can only use the staging castle in this phase;
+        # staffed pairs elsewhere are deliberately not legal boss sources.
+        owned = [c for c in owned if c == staging_castle]
+    busy = _en_route(mem)[0]
+    unknown = set(_world(mem).get('general_location_unknown') or ())
+    garrison = _world(mem).get('garrison') or {}
+    pair_sources, spent_sources, rechecks = [], [], []
+    for castle in owned:
+        free = [g for g in _known_residents(mem, garrison, castle) or ()
+                if g not in busy and g not in unknown]
+        spares = _spares(free, {NAME} if _hero_egg_broken(mem) else (),
+                         len(owned) == 1)
+        if len(set(free)) >= 2 and spares:
+            pair_sources.append(castle)
+            if all(_boss_companion_unfit(mem, g) for g in spares):
+                spent_sources.append(castle)
+        if _source_location_recheck_due(mem, castle):
+            rechecks.append(castle)
+    if probes:
+        kind = 'probe_prioritized'
+        reason = 'ボス出撃の合法候補を作る前に、所在地・名簿を測るprobeを優先する'
+    elif staging_phase == 'gathering':
+        kind = 'staging_gathering'
+        reason = 'chapter12のボス拠点へ主人公と追従将軍を集めているため、拠点確立までボス波を出さない設計どおりの待機である'
+    elif pair_sources and len(spent_sources) == len(pair_sources):
+        kind = 'no_legal_candidate_measured_spent_egg'
+        reason = '送出可能な候補は全て卵使用回数ゼロのため、回復・再測定を待って停止する'
+    elif pair_sources:
+        kind = 'boss_candidate_filtered'
+        reason = '2名以上の確認済み守備があるのにボス波候補が残らないため、候補生成または最終filterの失敗として記録する'
+    elif staging_phase == 'ready' and staging_castle:
+        kind = 'staging_source_unstaffed'
+        reason = 'ボス拠点がreadyだが、拠点に守備を残して送れる確認済み将軍がいないため、集結/名簿確認を待つ'
+    elif rechecks:
+        kind = 'location_recheck_not_generated'
+        reason = '所在地不明の将軍を確かめるprobeが必要なのに候補へ出ていないため、候補生成失敗として記録する'
+    else:
+        kind = 'no_sendable_source'
+        reason = 'ボスへ送っても守備を残せる城が測定上ないため、移動・集約・月次回復を待ち出撃は強行しない'
+    observed = {'kind': kind, 'probe_sources': probes[:8],
+                'staging_phase': staging_phase, 'staging_castle': staging_castle,
+                'pair_sources': pair_sources[:8],
+                'spent_sources': spent_sources[:8],
+                'location_rechecks': rechecks[:8]}
+    signature = repr(observed)
+    now = int(mem.get('tick') or 0)
+    seen = mem.get(key) if isinstance(mem.get(key), dict) else {}
+    if (seen.get('signature') == signature and type(seen.get('tick')) is int
+            and 0 <= now - int(seen['tick']) < BOSS_NO_START_REPLAN_TICKS):
+        return
+    mem[key] = {'signature': signature, 'tick': now}
+    _record(mem, 'boss_candidate_gap', chart_step=None,
+            observed_metric=observed, reason=reason)
+
+
+def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     """Construct and adopt a full chart mechanically (no LLM answer)."""
-    if _grant_stored_hero_permission(mem, _plan_region(mem).get('chart_plan') or {}):
-        _note_hero_hub_move(mem)    # the month's hero move already lives in the stored plan
-    if _plan_pending(mem):
+    _restore_stored_mechanical_permissions(mem)
+    if _plan_pending(mem) and not force_boss_replan:
         return
     allow_sole = False   # no castle is ever emptied (owner 2026-11-06)
     stored = _plan_region(mem).get('chart_plan') or {}
@@ -2588,9 +3774,13 @@ def _mechanical_chart(mem, state, rid, digest):
                 reason='計画のrequest_idが現在の状態と一致しないため破棄して組み直す')
         _plan_region(mem)['chart_plan'] = None
         stored = {}
+    preserved = (stored if force_boss_replan and stored.get('source') == 'mechanical'
+                 and stored.get('request_id') == rid else None)
     if stored.get('request_id') == rid and stored.get('source') == 'mechanical':
         # Even within the same month, rebuild an exhausted mechanical chart
         # against the current garrison and in-flight sorties (keep defenders).
+        # A forced boss-only rebuild may still be holding useful non-boss
+        # housekeeping; restore it below when no valid boss replacement exists.
         _plan_region(mem)['chart_plan'] = None
     # A previously adopted LLM chart with no startable orders must also be
     # replaced by a new full mechanical plan, not just one interim sortie.
@@ -2604,10 +3794,15 @@ def _mechanical_chart(mem, state, rid, digest):
     # ``local_step`` — the execution id is derived from the request and never
     # equals the local id the rebuild produces (#3729).
     previous_local = [o.get('local_step') for o in stored.get('orders') or ()]
+    if _boss_sole_recovery_due(mem) and _mechanical_boss_plan(mem, rid):
+        return   # boss progress outranks rear-castle shuffles once the exception is due
     candidates = interim_candidates(mem, allow_sole=allow_sole)
+    _note_boss_candidate_gap(mem, candidates)
     if not candidates:
         if _mechanical_boss_plan(mem, rid):
             return
+        if preserved is not None:
+            _plan_region(mem)['chart_plan'] = preserved
         _mechanical_interim(mem, state, rid, digest, allow_sole=allow_sole)
         return
     chapter = mem.get('chapter') or 0
@@ -2633,8 +3828,52 @@ def _mechanical_chart(mem, state, rid, digest):
             # The promoted hub reinforcement keeps its flag so a later replan
             # does not mint a second promoted move while this one is queued.
             **({'hub_first': True} if order.get('hub_first') is True else {}),
+            # The chapter-9 boss gather's trusted hero move has to reach deploy
+            # as such; otherwise the generic picker refuses the named hero and
+            # the same move is reissued without ever starting the boss wave.
+            **({'corridor_hero': True} if order.get('corridor_hero') is True else {}),
         })
     _suppress_recent_failures(mem, orders)
+    # Owner 2026-12-09: 計画後にチェックして棄却するのは無駄、停滞の原因になる.
+    # A mechanical plan is never refused as a whole. Orders the chart
+    # validation cannot accept are left out one by one (and recorded, so the
+    # generator gap stays visible), and a list longer than MAX_ORDERS is
+    # trimmed by priority: boss waves and the month's hero-hub move first,
+    # then the remaining rows in candidate order. (docich#6483: 6 boss waves +
+    # 15 gather moves used to be refused whole and the boss never started.)
+    accepted, dropped = chart_adjust.acceptable_orders(chapter, orders)
+    orders = accepted
+    trimmed = []
+    if len(orders) > chart_adjust.MAX_ORDERS:
+        def _protected(o):
+            return chart.is_boss_castle(o.get('target')) or o.get('hero_hub_move') is True
+        keep = [o for o in orders if _protected(o)][:chart_adjust.MAX_ORDERS]
+        room = chart_adjust.MAX_ORDERS - len(keep)
+        keep += [o for o in orders if not _protected(o)][:room]
+        allowed_ids = {id(o) for o in keep}
+        trimmed = [o.get('step') for o in orders if id(o) not in allowed_ids]
+        orders = [o for o in orders if id(o) in allowed_ids]
+    if dropped or trimmed:
+        # The same situation rebuilds the same plan on every call; record each
+        # distinct drop/trim once per window, not on every rebuild (g1133:
+        # 487 identical records).
+        observed = {'dropped': dropped[:8], 'dropped_count': len(dropped),
+                    'trimmed': trimmed[:8], 'trimmed_count': len(trimmed)}
+        signature = repr(observed)
+        now = int(mem.get('tick') or 0)
+        seen = mem.get('mechanical_order_dropped_seen')
+        seen = seen if isinstance(seen, dict) else {}
+        if not (seen.get('signature') == signature and type(seen.get('tick')) is int
+                and 0 <= now - int(seen['tick']) < BOSS_NO_START_REPLAN_TICKS):
+            mem['mechanical_order_dropped_seen'] = {'signature': signature, 'tick': now}
+            _record(mem, 'mechanical_order_dropped', chart_step=None,
+                    observed_metric=observed,
+                    reason='検証で受理できない注文と上限超過分だけを外し、残りの計画は採用する')
+    if not orders:
+        if preserved is not None:
+            _plan_region(mem)['chart_plan'] = preserved
+        _mechanical_interim(mem, state, rid, digest, allow_sole=allow_sole)
+        return
     # Failed steps the plan still offers are retried after their bounded
     # windows. This runs even when the rebuilt plan is identical: that is the
     # stuck case, and the early return below would otherwise skip both re-arms
@@ -2665,16 +3904,20 @@ def _mechanical_chart(mem, state, rid, digest):
     try:
         validated = chart_adjust.validate(doc)
     except ValueError:
+        if preserved is not None:
+            _plan_region(mem)['chart_plan'] = preserved
         _mechanical_interim(mem, state, rid, digest, allow_sole=allow_sole)
         return
     # Validation deliberately drops internal-only permissions. Restore the
     # trusted mechanical permission by local step, never from external plans.
     hero_steps = {o['step'] for o in orders if o.get('hero_hub_move') is True}
     hub_first_steps = {o['step'] for o in orders if o.get('hub_first') is True}
+    corridor_hero_steps = {o['step'] for o in orders if o.get('corridor_hero') is True}
     validated = dict(validated, request_digest=digest, orders=[
         {**o,
          **({'hero_hub_move': True} if o['step'] in hero_steps else {}),
-         **({'hub_first': True} if o['step'] in hub_first_steps else {})}
+         **({'hub_first': True} if o['step'] in hub_first_steps else {}),
+         **({'corridor_hero': True} if o['step'] in corridor_hero_steps else {})}
         for o in validated['orders']])
     _adopt_plan(mem, validated, rid)
     if hero_steps:
@@ -2744,8 +3987,8 @@ def _release_stale_steps(mem, steps):
     2026-11-05: plan_step_released for ポセイドン's boss march at age 872,
     then ブレッツェル was sent on the same step).
     """
-    from .orders import (_arrival_limit, _drop_spent_sortie_attempt,
-                         _queue_overdue_location_recheck)
+    from .orders import (_arrival_limit, clear_sortie_launch_priority,
+                         _drop_spent_sortie_attempt, _queue_overdue_location_recheck)
     now = int(mem.get('tick') or 0)
     status = _plan_region(mem).setdefault('orders', {})
     for step in steps:
@@ -2763,6 +4006,7 @@ def _release_stale_steps(mem, steps):
         _plan_region(mem).setdefault('order_context', {}).pop(step, None)
         _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
         _drop_spent_sortie_attempt(mem, step)
+        clear_sortie_launch_priority(mem, step)
         # Owner 2026-11-05: a released attempt must not leave its march behind.
         # グレナデン stayed launched_unconfirmed for 5971 observations while
         # every plan kept the step, so the expiry's "planned" guard never let
@@ -2781,6 +4025,21 @@ def _release_stale_steps(mem, steps):
                                      'age': now - sortie['tick']
                                      if type(sortie.get('tick')) is int else None},
                     reason='解放した指示の行軍記録を破棄し、将軍の所在地を月次確認で再取得する')
+        elif (isinstance(sortie, dict) and sortie.get('status') == 'arrived'
+              and sortie.get('transit_to')):
+            # docich#6483: a stale transit-arrival residue at an own castle
+            # must not stay bound to the step the plan re-issues. Plain
+            # 'arrived' records without ``transit_to`` (e.g. a boss or ch4
+            # site entry whose battle is still running) stay intact for
+            # ``judgment.battle._battle_context``.
+            _sorties(mem).pop(step, None)
+            _record(mem, 'sortie_record_expired', chart_step=step,
+                    general=sortie.get('general'),
+                    observed_metric={'general': sortie.get('general'),
+                                     'source': sortie.get('source'),
+                                     'status': sortie.get('status'),
+                                     'transit_to': sortie.get('transit_to')},
+                    reason='解放した指示に中継到着状態の古い出撃記録が残っていたため破棄する')
         status[step] = 'pending'
         _record(mem, 'plan_step_released', chart_step=step,
                 observed_metric={'sortie_status': sortie.get('status'), 'general': sortie.get('general'),
@@ -2824,6 +4083,31 @@ def _rearm_failed_boss_steps(mem, orders, rid):
         entry['count'] += 1
         entry['tick'] = now
         rearmed[step] = entry
+        # docich#6483: re-arming must drop terminal residue (e.g. an own-castle
+        # transit arrival) and stale picker overrides, while preserving an
+        # still-marching ('en_route' / 'launched_unconfirmed') record and its
+        # ``world.launched_orders`` kit snapshot in case the unconfirmed march
+        # enters the boss castle late (g1133 / g460).
+        from .orders import (_drop_spent_sortie_attempt, clear_sortie_launch_priority)
+        stale = _sorties(mem).get(step)
+        in_flight = (isinstance(stale, dict)
+                     and stale.get('status') in ('en_route', 'launched_unconfirmed'))
+        (_plan_region(mem).get('general_override') or {}).pop(step, None)
+        _drop_spent_sortie_attempt(mem, step)
+        clear_sortie_launch_priority(mem, step)
+        if not in_flight:
+            for key in RELEASE_KEYS:
+                (mem.get(key) or {}).pop(step, None)
+            for key in ('source_override', 'card_override'):
+                (_plan_region(mem).get(key) or {}).pop(step, None)
+            _plan_region(mem).setdefault('order_context', {}).pop(step, None)
+            _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
+            (_world(mem).get('launched_orders') or {}).pop(step, None)
+            if isinstance(stale, dict):
+                _sorties(mem).pop(step, None)
+        recent = mem.get('failed_local_step')
+        if isinstance(recent, dict):
+            recent.pop(order['step'], None)
         status[step] = 'pending'
         _record(mem, 'plan_step_rearmed', chart_step=step, general=order.get('general'),
                 target=order.get('target'),
@@ -2900,9 +4184,21 @@ def _supersede_unstarted_steps(mem, new_orders):
 
 def _adopt_plan(mem, doc, rid):
     """Adopt a validated adjusted chart as the plan, with per-generation step ids."""
-    orders = [{**o, 'step': chart_adjust.execution_step(rid, o['step']), 'local_step': o['step'],
-               'cards': list(o['cards']), 'after': list(o['after']) if o['after'] else None}
-              for o in doc['orders']]
+    orders = []
+    for o in doc['orders']:
+        cards = list(o['cards'])
+        # Adjusted charts validate card names, not the live inventory. Mirror
+        # the interim planner's stock fallback before adoption; otherwise all
+        # suggested cards can be dropped at the menu and the sortie still
+        # launches empty (#5282). Explicitly cardless orders, staging moves,
+        # and boss kits retain their dedicated behavior.
+        if (cards and o.get('purpose') != 'move'
+                and not o.get('source_probe') and not o.get('roster_probe')
+                and not chart.is_boss_castle(o['target'])):
+            cards = _stock_cards(mem, cards, general=o.get('general'))
+        orders.append({**o, 'step': chart_adjust.execution_step(rid, o['step']),
+                       'local_step': o['step'], 'cards': cards,
+                       'after': list(o['after']) if o['after'] else None})
     garrison = _world(mem).get('garrison') or {}
     for order in orders:
         present = garrison.get(order['source'])
@@ -2912,13 +4208,10 @@ def _adopt_plan(mem, doc, rid):
             # the game refuses to dispatch its last defender, so the order is
             # a read-only roster probe even if the plan called it a sortie.
             order['roster_probe'] = True
-    purchases = doc.get('purchases')
     _supersede_unstarted_steps(mem, orders)
     _plan_region(mem)['chart_plan'] = {
         'request_id': rid, 'source': doc.get('source'), 'orders': orders,
-        'recruitment': doc.get('recruitment'),
-        'purchases': ({**purchases, 'month': list(purchases['month']),
-                       'cards': [list(c) for c in purchases['cards']]} if purchases else None)}
+        'recruitment': doc.get('recruitment')}
     from .orders import _clear_stale_pending_overrides
     _clear_stale_pending_overrides(mem)
     mem['chart_plan_tick'] = int(mem.get('tick') or 0)
@@ -2935,8 +4228,13 @@ def _adopt_plan(mem, doc, rid):
         # ``rotation.get(6)`` missed the stored "6" every time, and all sixteen
         # boss steps kept probe index 0 — every wave aimed at the same cell.
         chapter = str(mem.get('chapter') or 0)
+        confirmed = chart.confirmed_boss_probe(mem)
         for order in orders:
             if not chart.is_boss_castle(order['target']) or order['step'] in assigned:
+                continue
+            if confirmed is not None:
+                # A measured entry fixed the candidate: no more rotation.
+                assigned[order['step']] = confirmed
                 continue
             assigned[order['step']] = int(rotation.get(chapter) or 0) % len(probes)
             rotation[chapter] = (int(rotation.get(chapter) or 0) + 1) % len(probes)
@@ -2988,7 +4286,10 @@ def _drop_stale_plan(mem):
     if not plan.get('orders') or type(adopted) is not int:
         return
     now = int(mem.get('tick') or 0)
-    if now - adopted < PLAN_STALE_TICKS:
+    recovery_missing = (_boss_sole_recovery_due(mem)
+                        and not any(isinstance(o, dict) and o.get('boss_sole_consolidation') is True
+                                    for o in plan.get('orders') or ()))
+    if not recovery_missing and now - adopted < PLAN_STALE_TICKS:
         return
     status = _plan_region(mem).get('orders') or {}
     # docich#4642: an all-failed (or completed) plan must rebuild the same
@@ -3004,7 +4305,70 @@ def _drop_stale_plan(mem):
     _tally(mem, 'plan_stale_rebuild')
 
 
-def _off_chart_mechanical(mem, state, rid, gate):
+BOSS_NO_START_REPLAN_TICKS = 60   # bounded re-check while a boss-only month is held
+
+
+def _boss_order_covered(mem):
+    """A boss order is either startable now or already measurably in flight."""
+    status = _plan_region(mem).get('orders') or {}
+    owned = _owned(mem)
+    sorties = _world(mem).get('sorties') or {}
+    now = int(mem.get('tick') or 0)
+    active = _plan_region(mem).get('active')
+    for order in _orders(mem):
+        if not isinstance(order, dict) or not chart.is_boss_castle(order.get('target')):
+            continue
+        step = order.get('step')
+        if step == active or status.get(step) in ('launched', 'launched_unconfirmed'):
+            return True
+        sortie = sorties.get(step) if isinstance(step, str) else None
+        if (isinstance(sortie, dict)
+                and sortie.get('status') in ('en_route', 'launched_unconfirmed')
+                and type(sortie.get('tick')) is int
+                and 0 <= now - int(sortie['tick']) < SORTIE_BUSY_TICKS):
+            return True
+        if order_start_blocker(order, mem, status=status, owned=owned) is None:
+            return True
+    return False
+
+
+def _boss_no_start_replan_due(mem):
+    """Whether a boss-only plan without boss progress may be rebuilt now.
+
+    ``_plan_pending`` is deliberately broader than ``next_order``: it treats
+    non-boss moves and orders waiting on captures as live. In a boss-only
+    month that let housekeeping keep a plan alive while every boss candidate
+    was absent or blocked before dispatch. This bounded exception does not
+    force a sortie; it only lets deterministic candidate generation run. If
+    generation still finds no legal wave, the safe stop remains.
+    """
+    key = 'boss_no_start_replan'
+    if not boss_only_phase(mem):
+        mem.pop(key, None)
+        return False
+    if routes.staging_phase(mem) == 'gathering':
+        # Chapter 12 deliberately sends no boss wave while the hero and
+        # followers are still moving to the staging castle. Rebuilding the
+        # plan cannot produce a legal wave and only rewrites the gathering
+        # orders (docich#6698).
+        mem.pop(key, None)
+        return False
+    if _boss_order_covered(mem):
+        mem.pop(key, None)
+        return False
+    now = int(mem.get('tick') or 0)
+    row = mem.get(key) if isinstance(mem.get(key), dict) else {}
+    if (row.get('chapter') == mem.get('chapter') and type(row.get('tick')) is int
+            and 0 <= now - int(row['tick']) < BOSS_NO_START_REPLAN_TICKS):
+        return False
+    mem[key] = {'chapter': mem.get('chapter'), 'tick': now}
+    _record(mem, 'boss_no_start_replan', chart_step=None,
+            observed_metric={'boss_only': True},
+            reason='ボスフェーズで開始可能または行军中のボス注文がないため、非ボス注文の保留を置いて候補生成をやり直す')
+    return True
+
+
+def _off_chart_mechanical(mem, state, rid, gate, *, force_boss_replan=False):
     """Speedrun chart abolished: take castles mechanically, ask no model.
 
     The same stand-in the adjusted-chart path uses while an answer is pending,
@@ -3024,12 +4388,12 @@ def _off_chart_mechanical(mem, state, rid, gate):
         state['request_digest'] = digest
         if (_plan_region(mem).get('chart_plan') or {}).get('source') == 'mechanical':
             _plan_region(mem)['chart_plan'] = None     # built for an older situation
-    if _plan_pending(mem):
+    if _plan_pending(mem) and not force_boss_replan:
         return
     if gate == 'break':
         _mechanical_interim(mem, state, rid, digest, allow_sole=False)
     else:
-        _mechanical_chart(mem, state, rid, digest)
+        _mechanical_chart(mem, state, rid, digest, force_boss_replan=force_boss_replan)
 
 
 def _off_chart(mem):
@@ -3042,9 +4406,21 @@ def _off_chart(mem):
     with no plan waiting, the first deterministic interim candidate runs. No
     model answer is required for progress.
     """
+    from .campaign import normalize_castle_names
+    from .orders import _rescue_transit_boss_arrivals
+    normalize_castle_names(mem)
+    _rescue_transit_boss_arrivals(mem)
+    # Monthly/block-window expiry runs here because this entry point is reached
+    # exactly when no ready order remains (the blocked chart order included).
+    for row in unreadable_card_block.expire(mem):
+        _record(mem, 'unreadable_card_block_expired', chart_step=None,
+                observed_metric={'source': row.get('source'), 'cards': list(row.get('cards') or ()),
+                                 'month': row.get('month'), 'steps': list(row.get('steps') or ())},
+                reason='月または停止上限が進んだため、不可読切り札一覧による出撃元停止を解除して再計画する')
     # Before any path below can drop the stored plan, keep its failed retake
     # steps: a castle whose retake keeps failing stops gating the boss wave.
     _failed_retakes(mem, record=True)
+    _restore_stored_mechanical_permissions(mem)
     # A deliberate recovery wait is not an exhausted chart. Do not ask the
     # planner to replace the boss order or send an interim sortie while the
     # next normal month advances. Other ready orders were considered first.
@@ -3064,13 +4440,15 @@ def _off_chart(mem):
                     reason='第1話ボス出撃前に主人公の卵が消耗しているため、通常の月次回復を待つ')
         return
     mem.pop('boss_egg_wait', None)
+    force_boss_replan = _boss_no_start_replan_due(mem)
     gate = _defense_gate(mem)
     if gate == 'hold' and not _plan_pending(mem):
         return  # wait for a second general: no model request, no per-tick churn
     state = mem.setdefault('chart_adjust', {})
     rid = chart_adjust.request_id(mem)
     if not chart.speedrun_enabled(mem.get('chapter') or 0):
-        return _off_chart_mechanical(mem, state, rid, gate)
+        return _off_chart_mechanical(mem, state, rid, gate,
+                                     force_boss_replan=force_boss_replan)
     plan = _plan_region(mem).get('chart_plan') or {}
     # A mechanical chart is only a stand-in while waiting for an adjusted chart,
     # so its orders must not replace the base chart when computing blocked/reason
@@ -3125,7 +4503,7 @@ def _off_chart(mem):
     # request id (g514: retake Nakyume waited for Nakyume to be captured).
     # Adoption identity prevents replay above; only a live plan may block
     # the interim candidates from being evaluated again.
-    if _plan_pending(mem):
+    if _plan_pending(mem) and not force_boss_replan:
         return
     # Never overwrite an adopted (non-mechanical) chart with a mechanical one:
     # the mechanical chart is only a stand-in while the LLM answer is pending.
@@ -3136,4 +4514,5 @@ def _off_chart(mem):
     if gate == 'break':
         _mechanical_interim(mem, state, rid, digest, allow_sole=False)
     else:
-        _mechanical_chart(mem, state, rid, digest)
+        _mechanical_chart(mem, state, rid, digest,
+                          force_boss_replan=force_boss_replan)

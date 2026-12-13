@@ -57,6 +57,38 @@ class TestNethackExplorer(unittest.TestCase):
         observation = obs(("d@!+^      ", "            "))
         self.assertIsNone(NethackExplorer().plan_step(observation))
 
+    def test_boxed_in_by_a_floor_item_gets_one_unblock_step(self) -> None:
+        # Live 2026-12-02: boulder west, potion east, corridor continues east.
+        # Strict planning must still refuse the item, but the bounded unblock
+        # step walks onto it instead of resting at full HP forever.
+        observation = obs(("`@!########", "           "))
+        self.assertIsNone(NethackExplorer().plan_step(observation))
+        step = NethackExplorer().plan_unblock_step(observation)
+        self.assertIsNotNone(step)
+        assert step is not None
+        self.assertEqual(step.key, "l")
+        self.assertEqual(step.target_glyph, "!")
+
+    def test_unblock_step_is_not_used_when_a_normal_route_exists(self) -> None:
+        observation = obs(("`@.########", "           "))
+        self.assertIsNotNone(NethackExplorer().plan_step(observation))
+        self.assertIsNone(NethackExplorer().plan_unblock_step(observation))
+
+    def test_unblock_step_never_targets_a_door_or_boulder(self) -> None:
+        # '+' is both a closed door and a spellbook, and '`' is a boulder.
+        self.assertIsNone(
+            NethackExplorer().plan_unblock_step(obs(("`@+########", "           ")))
+        )
+        self.assertIsNone(
+            NethackExplorer().plan_unblock_step(obs(("`@`########", "           ")))
+        )
+
+    def test_unblock_step_respects_a_refused_direction(self) -> None:
+        observation = obs(("`@!########", "           "))
+        explorer = NethackExplorer()
+        explorer.blocked_steps.add((observation.player, "l"))
+        self.assertIsNone(explorer.plan_unblock_step(observation))
+
     def test_visit_memory_changes_tie_breaking(self) -> None:
         explorer = NethackExplorer()
         first = obs(("..@..      ", "            "))

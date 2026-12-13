@@ -144,7 +144,7 @@ def test_recall_fort_menu_not_closed_by_close_panel_even_during_sortie_yield(mon
 @pytest.mark.parametrize('origin,expected_goal', [
     ((536, 416), list(chart.CH9_BOSS_WAYPOINT)),   # イデ！ pocket -> north corridor
     ((568, 212), list(chart.CH9_EAST_MOUTH)),      # north corridor -> east mouth
-    ((700, 300), [810, 645]),                      # east side -> direct boss cell
+    ((700, 300), [810 + chart.CH9_AMBUSH_X_OFFSET, 645]),  # east side -> shifted boss cell
 ])
 def test_ch9_recall_y_jump_applies_cliff_detour(monkeypatch, origin, expected_goal):
     chart.set_moving_boss_cell(9, (810, 645))

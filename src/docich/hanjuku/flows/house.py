@@ -7,6 +7,7 @@ Coordinates and menu paths are measured in the isolated libretro probe.
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from ..os_layer.font import UNKNOWN
 from ...hanjuku_egg_stock import observed_uses
@@ -14,9 +15,15 @@ from ..os_layer import roster as receipts
 # World facts shared with the economy strategy live in the OS layer.
 from ..os_layer.world import HOUSE_VIEW, _castle_status_after_sortie, _repair_hp_ready
 from ..strategy import goals
+from ..strategy.orders import active_sortie_launch_priority
 from ..state import egg_memory
-from ..state.regions import (world as _world, flow as _flow, journal as _journal,
+from ..state.lifecycle import SortieStatus, transition_sortie_status
+from ..state.regions import (world as _world, flow as _flow, journal as _journal, owned_value,
                               sorties as _sorties, plan as _plan_region)
+from ..state.house_phases import (HousePhase, PRE_DISPATCH_PHASES, HOUSE_IDLE_PHASES,
+                           HOUSE_BOSS_DEFER_PHASES, coerce as _coerce_phase,
+                           house_state, set_house_state, clear_house_state,
+                           is_status_phase)
 
 # The heart's centre and the selectable cell differ by half a view pixel
 # (four field pixels). Chapter 2's successful isolated trip used (128, 94).
@@ -114,6 +121,13 @@ def _entry_exit(mem, reason, code, entry=None):
 GIFTS = (('スカーフ', 200), ('みずぎ', 100), ('ピアス', 50))
 ROSTER_LIMIT = receipts.MAX_GENERALS
 STEP_LIMIT = 24
+# The general status page is reopened/held by the roster walk; the orchestrator
+# now stands down its orphan B while this flow is the owner
+# (status_panel.status_panel_owner_active).  A panel that cannot be read as the
+# selected general must therefore leave after a bounded number of observations
+# with B instead of spending the whole STEP_LIMIT as no-input holds.  Matches
+# post_month_status.STATUS_RETRIES (12).
+STATUS_READ_LIMIT = 12
 # Expected cells of the empty-inventory receipt that may be hidden under the
 # source castle's sprite (g1163 2026-11-11 いちじょうだに needs 1).
 SORTIE_PANEL_OCCLUDED = 2
@@ -142,9 +156,6 @@ OPEN_ALIGN_KEYS = {'castle_open': 'HOUSE:source', 'income_open': 'HOUSE:income'}
 # This covers a castle footprint/localisation error and either axis-first route;
 # it is not a measured terrain path or permission to invent detour waypoints.
 HOUSE_ROUTE_CLEARANCE = 8
-PRE_DISPATCH_PHASES = frozenset({
-    'find_castle', 'castle_view', 'castle_open', 'castle_verify',
-    'castle_sortie', 'castle_pick', 'castle_kit', 'castle_confirm'})
 
 
 def location_row(screen):
@@ -158,19 +169,65 @@ def location_row(screen):
     return next((r.span(24, 168).replace(' ', '') for r in screen.lines if r.y == 151), None)
 
 
-def general_status(screen):
+def name_has_digits(name):
+    """True when an *expected* general name carries a digit of its own.
+
+    Live panels in this repository only show digit-free names, so a digit in
+    an OCR'd name is normally evidence of a misread (``ヴィーナス1``), and both
+    readers reject it.  When the caller is matching one known general whose
+    real name contains a digit (later chapters, e.g. ``てつじん8ごう``), the
+    digit is part of the expected identity instead: the readers may accept it
+    but only for that exact expected name.
+    """
+    return isinstance(name, str) and bool(re.search(r'\d', name))
+
+
+def _name_row_readable(name, allow_digits):
+    """Reject blank/unknown names and, unless the target has a digit, digits."""
+    return (bool(name) and UNKNOWN not in name
+            and not re.search(r'\s' if allow_digits else r'[\d\s]', name))
+
+
+def general_status_name(screen, *, expected=None):
+    """Read the named-general heading without requiring a readable egg row.
+
+    A status reader must retain ownership when the name is visible but the egg
+    row is temporarily unreadable; its bounded retry is responsible for that
+    row. The name and adjacent しょうぐん label identify the page.
+
+    ``expected`` only decides whether the target's own digits are acceptable;
+    a different (digit-free) name is still returned so the caller can prove
+    this is another general's page.
+    """
+    allow_digits = name_has_digits(expected)
+    for x, y in ((24, 39), (16, 31)):
+        row = next((r for r in screen.lines if r.y == y), None)
+        if row is None:
+            continue
+        name = row.span(x, x + 64).strip()
+        if (not _name_row_readable(name, allow_digits)
+                or row.span(x + 64, x + 112) != 'しょうぐん'):
+            continue
+        return name
+    return None
+
+
+def general_status(screen, *, expected=None):
     """Read the named general and egg row, never equate zero uses with broken.
 
     Main-menu panels use x=24/88, y=39 and egg y=119. Field/sortie panels
     use x=16/80, y=31 and egg y=111. Unknown tiles invalidate the egg row.
+    ``expected`` admits digits only when the target general's own name has
+    one; every other caller keeps the measured digit rejection.
     """
+    allow_digits = name_has_digits(expected)
     for x, y in ((24, 39), (16, 31)):
         row = next((r for r in screen.lines if r.y == y), None)
         egg = next((r for r in screen.lines if r.y == y + 80), None)
         if row is None or egg is None:
             continue
         name = row.span(x, x + 64).strip()
-        if (not name or UNKNOWN in name or re.search(r'[\d\s]', name)
+        if (not _name_row_readable(name, allow_digits)
                 or row.span(x + 64, x + 112) != 'しょうぐん'):
             continue
         text = egg.span(x, x + 112).replace(' ', '')
@@ -302,7 +359,7 @@ def affordable_gift(gold, reserve):
 
 def _record(mem, event, **fields):
     from ..decision_log import _record
-    state = mem.get('house') or {}
+    state = house_state(mem) or {}
     general = fields.pop('general', state.get('general'))
     _record(mem, 'house_' + event, chart_step=None, general=general,
             strategy_variant='broken_egg_repair', **fields)
@@ -538,7 +595,7 @@ def _tally_open_once(mem, state, purpose, info):
 
 def _phase(state, phase, **fields):
     state.pop('_open_counted', None)  # Issue #3194 (36): per-phase open tally
-    state.update(phase=phase, age=0, **fields)
+    state.update(phase=_coerce_phase(phase), age=0, **fields)
 
 
 def _choose(screen, label, *, mem=None):
@@ -566,7 +623,7 @@ def _goal_note(mem, state, outcome, name):
 
 
 def _exit(mem, reason, *, limit=None, diagnostic_code="other"):
-    state = mem['house']
+    state = house_state(mem)
     # A single diagnostic receipt survives close/finish; it never authorizes input.
     mem['last_house_deferral'] = {
         'identity': receipts.run_identity(mem.get('_run_identity')),
@@ -587,7 +644,7 @@ def _exit(mem, reason, *, limit=None, diagnostic_code="other"):
 
 
 def _finish(mem):
-    state = mem.get('house') or {}
+    state = house_state(mem) or {}
     # A trip that ends without a seen arrival leaves its bookkeeping sortie
     # looking like a marching army. target=None then matches every castle in
     # _bind_sortie, which claimed キカンドン as this sortie's arrival at
@@ -597,7 +654,8 @@ def _finish(mem):
              if sortie.get('purpose') == 'house'
              and sortie.get('status') in ('en_route', 'launched_unconfirmed')]
     for key in stale:
-        _world(mem).setdefault('sorties', {})[key]['status'] = 'closed'
+        transition_sortie_status(_world(mem).setdefault('sorties', {})[key], SortieStatus.CLOSED,
+                             reason='house_finish_without_arrival', strict=True)
     if stale:
         # The registered entry cell can sit on a neighbouring impassable
         # tile in some chapters (g1097 ch5: the general stopped beside the
@@ -616,7 +674,7 @@ def _finish(mem):
                 'entry_miss': misses[chapter], 'entry': attempted,
                 'entry_failures': _entry_failures(mem, attempted)},
                 reason='到着を確認できないまま卵修理を終了したため仮の出撃を閉じて入城表示との誤結合を防ぐ')
-    state = mem.pop('house', None) or {}
+    state = clear_house_state(mem) or {}
     # A session that ends before its repairs leaves every still-broken target
     # queued; the ledger keeps it until a later status proves it fixed.
     interrupted = {name for name in (state.get('pending') or ())} | (
@@ -702,6 +760,8 @@ def _record_castle_location(mem, name, castle, evidence=None):
     """Bind one observed general to a castle without inventing a roster."""
     if not isinstance(name, str) or not name or not isinstance(castle, str) or not castle:
         return
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, castle)
     garrison = _world(mem).setdefault('garrison', {})
     for other, names in list(garrison.items()):
         if other != castle and isinstance(names, list) and name in names:
@@ -749,11 +809,11 @@ def _capture_selection_marker(state, mem, frame, name):
                                'tick': mem.get('tick')}
 
 
-def _observe_status(screen, mem):
-    info = general_status(screen)
+def _observe_status(screen, mem, *, expected=None):
+    info = general_status(screen, expected=expected)
     if info:
         name = info['general']
-        state = mem.get('house') or {}
+        state = house_state(mem) or {}
         pending = state.get('pending_marker') or {}
         if isinstance(pending, dict) and pending.get('general') == name:
             if info.get('location') == 'castle' and info.get('location_observed') is True:
@@ -782,9 +842,15 @@ def _observe_status(screen, mem):
             **info, 'month': mem.get('month'), 'observed_chapter': mem.get('chapter'),
             'observed_tick': mem.get('tick'),
             'observed_run_identity': receipts.run_identity(mem.get('_run_identity'))}
-        if info['uses'] is not None:
+        if info['uses'] is not None and info.get('egg') != egg_memory.ROTTEN:
             mem.setdefault('egg_uses', {})[name] = info['uses']
             mem.setdefault('egg_types', {})[name] = info['egg']
+        elif (info.get('broken') is True or info.get('egg') == egg_memory.ROTTEN
+              or (info.get('egg') is None and info.get('uses') is None)):
+            # A broken/no-egg row is a newer measurement, not an unknown one.
+            # Clear the stale positive count without writing 0: zero remains the
+            # distinct spent-egg state (never equate zero with broken).
+            mem.setdefault('egg_uses', {}).pop(name, None)
         # #4415: record the no-egg reading too, with the observation tick, so a
         # later boss-wave/recovery read can outrank an older remembered egg.
         egg_memory.observe(mem, name, egg=info.get('egg'), uses=info.get('uses'),
@@ -808,7 +874,7 @@ def _view_move(screen, mem, frame, target, next_phase, tolerance=0.6):
     from ..os_layer.commands import pad
     from ..os_layer.readers import world_cursor, world_flags
     from ..os_layer.world import _apply_world_flags
-    state = mem['house']
+    state = house_state(mem)
     if screen.kind != 'world_map':
         return []
     cursor = world_cursor(frame)
@@ -825,8 +891,11 @@ def _view_move(screen, mem, frame, target, next_phase, tolerance=0.6):
         if next_phase in OPEN_ALIGN_KEYS:
             _fresh_align_budget(mem, OPEN_ALIGN_KEYS[next_phase])
         return [pad('a')]
-    return [pad('right' if dx > 0 else 'left', min(56, max(1, round(abs(dx) * 2))))] if abs(dx) > tolerance else [
-        pad('down' if dy > 0 else 'up', min(56, max(1, round(abs(dy) * 2))))]
+    from ..os_layer.navigation import _diag_actions
+    fx = min(56, max(1, round(abs(dx) * 2))) if abs(dx) > tolerance else 0
+    fy = min(56, max(1, round(abs(dy) * 2))) if abs(dy) > tolerance else 0
+    return _diag_actions('right' if dx > 0 else 'left', fx,
+                         'down' if dy > 0 else 'up', fy)
 
 
 def _castle_view(mem, name):
@@ -849,7 +918,7 @@ def _house_route_problem(mem):
     from ... import hanjuku_chart as chart
     from ..os_layer.navigation import Y_JUMP_OFFSET
     from ..os_layer.world import WORLD_FLAG_TRUST, _owned
-    state = mem['house']
+    state = house_state(mem)
     chapter = mem.get('chapter')
     source = state.get('source')
     castles = chart.castles(chapter)
@@ -944,7 +1013,7 @@ def _defer_unsafe_house_route(mem):
     if problem is None:
         return False
     reason, blocked = problem
-    state = mem['house']
+    state = house_state(mem)
     # A serialized/partially prepared movement intent is not an issued trip.
     # Close through the existing bounded cancel path and retain the broken egg
     # observation; _finish applies the normal field-scan cooldown.
@@ -963,7 +1032,7 @@ def _next_general(mem):
     from ... import hanjuku_chart as chart
     from ..os_layer.world import _owned
     from ..strategy.economy import WAGE_SPEND_HOLD
-    state = mem['house']
+    state = house_state(mem)
     pending = state.get('pending') or []
     if not pending:
         _phase(state, 'close')
@@ -1122,14 +1191,15 @@ def _resume_completed_survey(screen, mem, frame, scope, field_count, field_tick)
         return False, None
     if (screen.kind != 'map' or mem.get('chapter') not in HOUSE_VIEW
             or _plan_region(mem).get('active')
-            or any(mem.get(k) for k in ('y_jump', 'month_sub', 'battle')) or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))):
+            or any(owned_value(mem, k) for k in ('y_jump', 'month_sub', 'battle')) or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))):
         return True, None
     dirty = receipts.recheck_targets(mem)
     pending = [name for name, info in survey['statuses'].items()
                if info.get('broken') is True and 'egg' not in survey.get('dirty', {}).get(name, [])]
-    missing = ([c for c in sorted(_owned(mem))
-                if receipts.economics(mem, [STATUS_NAMES.get(c, c)]) is None]
-               if _recruit_shortage(mem) and not mem.get('recruit_payroll_pending') else [])
+    missing_incomes = ([c for c in sorted(_owned(mem))
+                        if receipts.economics(mem, [STATUS_NAMES.get(c, c)]) is None]
+                       if _recruit_shortage(mem) and not mem.get('recruit_payroll_pending') else [])
+    missing = list(dict.fromkeys([*missing_incomes, *_unseen_castle_sources(mem)]))
     if not dirty and not pending and not missing:
         return True, None  # returning to the field is not a status change
     goal_due = goals.repair_dispatch_due(mem)
@@ -1143,14 +1213,15 @@ def _resume_completed_survey(screen, mem, frame, scope, field_count, field_tick)
                 observed_metric={'goals': [goals._summary(g) for g in goals.pending(mem, 'repair')],
                                  'field_count': field_count, 'since_field_tick': int(mem.get('tick') or 0) - int(field_tick)},
                 reason='延期されていた卵修理を、出撃・月一の無い空き時間に台帳から再開する')
-    state = mem['house'] = {'phase': 'open_roster' if dirty else 'income_next' if missing else 'close',
+    state = set_house_state(mem, {'phase': 'open_roster' if dirty else 'income_next' if missing else 'close',
         'chapter': mem['chapter'], 'roster_month': scope[1], 'month_scan': False,
         'age': 0, 'total': 0, 'seen': [], 'pending': pending, 'from_survey': True,
-        'status_targets': dirty, 'income_castles': missing, 'income_failures': []}
+        'status_targets': dirty, 'income_castles': missing, 'income_failures': []})
     mem['recruit_field_scan_attempts']['count'] = field_count + 1
     _record(mem, 'survey_reused', observed_metric={'status_targets': dirty,
-            'broken': pending, 'missing_incomes': missing},
-            reason='同月・同ランで読めた本人の情報を引き継ぎ、変化した本人や未読の城収入だけ確認する')
+            'broken': pending, 'missing_incomes': missing_incomes,
+            'unseen_castles': [c for c in missing if c not in missing_incomes]},
+            reason='同月・同ランで読めた本人の情報を引き継ぎ、変化した本人や未読の城収入・一覧未出現の城だけ確認する')
     for _name in survey['statuses']:
         if _name not in dirty:
             _tally(mem, 'cache_hit', _name)
@@ -1162,7 +1233,7 @@ def _resume_completed_survey(screen, mem, frame, scope, field_count, field_tick)
 
 
 def _retry_target_current(mem):
-    state = mem['house']
+    state = house_state(mem)
     name = state.get('general')
     info = (mem.get('house_eggs') or {}).get(name) or {}
     observed, now = info.get('observed_tick'), mem.get('tick')
@@ -1179,7 +1250,7 @@ def _retry_target_current(mem):
 
 
 def _retry_interrupted_repair(mem):
-    state = mem['house']
+    state = house_state(mem)
     retries = state.get('interruption_retries', 0)
     if (state['phase'] not in PRE_DISPATCH_PHASES or not _retry_target_current(mem)
             or type(retries) is not int or not 0 <= retries < INTERRUPTION_RETRIES
@@ -1289,8 +1360,6 @@ MAX_INPUT_FREE_HOPS = 2
 # walk is counted: other phases wait on a map screen by design (open_roster
 # retries at age 3/6, travel), so a long wait there is not a spin.
 HOUSE_IDLE_LIMIT = 10
-HOUSE_IDLE_PHASES = frozenset({'roster', 'roster_next', 'roster_advance', 'status'})
-HOUSE_BOSS_DEFER_PHASES = frozenset({'roster', 'roster_next', 'roster_advance'})
 
 
 def _corridor_march(mem) -> bool:
@@ -1316,7 +1385,7 @@ def step(screen, mem, frame):
     Consecutive observations that issue no pad are counted as well: a menu that
     never accepts input is left (``house_idle_escape``) instead of spinning.
     """
-    state = mem.get('house')
+    state = house_state(mem)
     # Do not import/evaluate the chapter-9 predicate for unrelated chapters or
     # when the house flow does not own a boss-deferable phase. Apart from
     # avoiding needless work, this keeps the normal policy facade's chart
@@ -1336,7 +1405,7 @@ def step(screen, mem, frame):
             # while the boss waves camp (live g1288 2026-11-20 09:2x: five waves,
             # house roster_next, no pursuit). Leave the scan; the next month/reason
             # re-arms it after the waves settle.
-            mem.pop('house', None)
+            clear_house_state(mem)
             _record(mem, 'scan_deferred_for_boss',
                     observed_metric={'phase': state.get('phase'),
                                      'roster_month': state.get('roster_month'),
@@ -1346,7 +1415,7 @@ def step(screen, mem, frame):
                             'ボス波が飛んでいるため卵・名簿スキャンを保留し、フィールドをボス追撃へ明け渡す'))
             return None
     actions = _step_chain(screen, mem, frame)
-    state = mem.get('house')
+    state = house_state(mem)
     if state is None:
         return actions
     if actions != [] or screen.kind != 'text' or state.get('phase') not in HOUSE_IDLE_PHASES:
@@ -1376,17 +1445,40 @@ def step(screen, mem, frame):
 def _step_chain(screen, mem, frame):
     """``step`` body: one handler run plus the bounded input-free hops."""
     for _ in range(MAX_INPUT_FREE_HOPS + 1):
-        before = (mem.get('house') or {}).get('phase')
-        house_state = mem.get('house')
+        before = (house_state(mem) or {}).get('phase')
+        current_state = house_state(mem)
         actions = _step_once(screen, mem, frame)
-        after_state = mem.get('house')
-        if (actions != [] or after_state is None or after_state is not house_state
+        after_state = house_state(mem)
+        if (actions != [] or after_state is None or after_state is not current_state
                 or (before, after_state.get('phase')) not in INPUT_FREE_HOPS):
             return actions
         _tally(mem, 'input_free_hop')
         _record(mem, 'input_free_hop', observed_metric={'from': before, 'to': after_state['phase']},
                 reason='入力を伴わない内部遷移を同じ観測内で進め、観測周期の消費を省く')
     return actions
+
+
+# The minister's line drawn over the monthly menu after メインメニュー is chosen
+# (measured live g1506 4-9, 2026-12-06 08:50; it takes one A).
+MAIN_MENU_NOTICE = 'ステータスやじかんのながれなどメインのメニューにうつりますぞ!'
+
+
+def _main_menu_handoff(screen, mem):
+    """Keep the frames between choosing メインメニュー and its arrival.
+
+    Releasing them let month_step start the free army count on the survey's own
+    way out; the main menu then read as a foreign owner and the whole month's
+    refill was cancelled (1 soldier left, 95G unspent). Any other foreground
+    text is still the monthly policy's (None).
+    """
+    from ..os_layer.readers import _month_dialog_body
+    from .month import _month_text_advance
+    body = _month_dialog_body(screen)
+    if not MAIN_MENU_NOTICE.startswith(body) and 'メインのメニューにうつりますぞ' not in body:
+        return None
+    if 'メインのメニューにうつりますぞ' not in body:
+        return []  # blank or still being typed
+    return _month_text_advance(screen, mem, 'メインメニュー') or []
 
 
 def _step_once(screen, mem, frame):
@@ -1399,7 +1491,7 @@ def _step_once(screen, mem, frame):
     from ..os_layer.readers import STATUS_NAMES, month_menu_ready
     from ..os_layer.world import _owned
     from ..strategy.economy import _egg_recovery_targets, _recruit_shortage, _recruit_sufficient
-    state = mem.get('house')
+    state = house_state(mem)
     if state and screen.kind == 'name_entry':
         _finish(mem)
         return None  # let the caller initialize the new game immediately
@@ -1411,12 +1503,20 @@ def _step_once(screen, mem, frame):
         tick = int(mem.get('tick') or 0)
         scope = [mem.get('chapter'), mem.get('month')]
         field_count, legacy_monthly = _field_budget(mem, scope)
-        monthly = month_menu_ready(screen) and not mem.get('month_sub')
+        monthly = month_menu_ready(screen) and not _flow(mem).get('month_sub')
         if not monthly and _corridor_march(mem):
+            return None
+        # owner 2026-11-27 (#5702): 出撃の開始から発射確認までの間は、家来一覧や
+        # 状態確認の探索より発射確認を優先する（メニューを開くとマップの▲が見えない）。
+        launch_step = active_sortie_launch_priority(mem)
+        if launch_step and not monthly:
+            _record(mem, 'deferred_sortie',
+                    observed_metric={'step': launch_step},
+                    reason='出撃の開始から発射確認までのため、家来・状態の探索を見送る')
             return None
         # An explicit month-end inspection now owns returns and repairs.
         # Once it finishes, field surveys must not steal the next map plan.
-        if (not monthly and (mem.get('post_month_status_last') or {}).get('scope') == scope):
+        if (not monthly and (_flow(mem).get('post_month_status_last') or {}).get('scope') == scope):
             return None
         if monthly:
             if mem.get('battle') or _flow(mem).get('recall'):
@@ -1511,7 +1611,7 @@ def _step_once(screen, mem, frame):
                 or mem.get('chapter') is None
                 or (not monthly and mem.get('chapter') not in HOUSE_VIEW)
                 or (not monthly and (_plan_region(mem).get('active')
-                                    or any(mem.get(k) for k in ('y_jump', 'month_sub', 'battle')) or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))))
+                                    or any(owned_value(mem, k) for k in ('y_jump', 'month_sub', 'battle')) or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))))
                 or (not monthly and not goal_due and recent)
                 or (not monthly and field_count >= field_cap)
                 or (not monthly and field_month == mem.get('month') and not mem.get('recruit_roster_recheck')
@@ -1526,9 +1626,9 @@ def _step_once(screen, mem, frame):
                                      'field_count': field_count, 'field_cap': field_cap,
                                      'since_field_tick': tick - int(field_tick)},
                     reason='延期されていた卵修理を、出撃・月一の無い空き時間に台帳から再開する')
-        state = mem['house'] = {'phase': ('month_open' if monthly and move != 'here' else 'open_roster'),
+        state = set_house_state(mem, {'phase': ('month_open' if monthly and move != 'here' else 'open_roster'),
                                 'age': 0, 'total': 0,
-                                'chapter': mem['chapter'], 'seen': [], 'pending': [], 'month_scan': monthly}
+                                'chapter': mem['chapter'], 'seen': [], 'pending': [], 'month_scan': monthly})
         if monthly:
             state['level_only'] = True  # status only; no roster receipt or walk
         else:
@@ -1589,7 +1689,7 @@ def _step_once(screen, mem, frame):
             # Only a tracked transaction may pause the scan budget. Losing a
             # hand without such an owner is a failed observation, not an
             # unbounded suspension of this month's roster survey.
-            if not mem.get('month_sub'):
+            if not _flow(mem).get('month_sub'):
                 if phase == 'close':
                     _finish(mem)
                     return None
@@ -1598,6 +1698,8 @@ def _step_once(screen, mem, frame):
                 if state['age'] >= STEP_LIMIT or state['total'] >= SESSION_LIMIT:
                     _exit(mem, '月初の前面を読み取れないため募集確認を有限に終了',
                           limit='step' if state['age'] >= STEP_LIMIT else 'session')
+                elif phase == 'open_roster':
+                    return _main_menu_handoff(screen, mem)
             return None
         if phase in ('level_status', 'leave_status'):
             # The country-status visit returned to the monthly row; reopen
@@ -1646,7 +1748,7 @@ def _step_once(screen, mem, frame):
         state['roster_invalidated'] = True
         return _exit(mem, '月が変わったため一覧の同一scanを破棄して次の再観測へ戻る')
     receipts.page(mem, roster(screen))
-    owns_observation = (bool(mem.get('battle')) or bool(mem.get('month_sub')) or screen.kind in {
+    owns_observation = (bool(mem.get('battle')) or bool(_flow(mem).get('month_sub')) or screen.kind in {
         'battle', 'battle_menu', 'egg_battle_menu', 'egg_choice_menu', 'monster_menu',
         'okunote_menu', 'attack_started', 'defense_started', 'boss_attack_started',
         'field_encounter_started'})
@@ -1659,7 +1761,7 @@ def _step_once(screen, mem, frame):
             'monster_menu', 'okunote_menu', 'attack_started', 'defense_started', 'boss_attack_started',
             'field_encounter_started',
             'month_menu', 'shop_quantity', 'shop_quantity_prompt', 'shop_exit_confirm', 'discharge_menu'}
-            or mem.get('month_sub')):
+            or _flow(mem).get('month_sub')):
         if phase not in ('travel', 'close', 'repair_recheck'):
             state['interrupted'] = True
         return None
@@ -1878,7 +1980,7 @@ def _step_once(screen, mem, frame):
             if actions == [pad('a')]:
                 state['selected'] = target
                 _capture_selection_marker(state, mem, frame, target)
-                _phase(state, 'status')
+                _phase(state, 'status', status_reads=0)
             elif actions:
                 from ..os_layer.commands import roster_list_batch
                 actions = roster_list_batch(screen, target) or actions
@@ -1893,12 +1995,26 @@ def _step_once(screen, mem, frame):
             return [pad('b')]
         state['selected'] = selected
         _capture_selection_marker(state, mem, frame, selected)
-        _phase(state, 'status')
+        _phase(state, 'status', status_reads=0)
         return [pad('a')]
     if phase == 'status':
         info = _observe_status(screen, mem)
         if not info or info['general'] != state.get('selected'):
+            reads = int(state.get('status_reads') or 0) + 1
+            state['status_reads'] = reads
+            if reads >= STATUS_READ_LIMIT:
+                # The orphan close now yields this page to us, so an unreadable
+                # or wrong general must still end in a real B (one observation,
+                # not a STEP_LIMIT of no-input holds with the panel held open).
+                _record(mem, 'status_unreadable',
+                        observed_metric={'reads': reads, 'limit': STATUS_READ_LIMIT,
+                                         'selected': state.get('selected'),
+                                         'screen': screen.kind},
+                        reason='一覧から開いた本人ステータスを読めないため卵修理の観察を有限に終了')
+                _exit(mem, '本人ステータスを読めないまま観察上限に達したため入力を止める')
+                return [pad('b')]
             return []
+        state.pop('status_reads', None)
         name = info['general']
         _tally_open_once(mem, state, 'partial' if state.get('from_survey') else 'full', info)
         receipts.wage(mem, info)
@@ -1981,9 +2097,12 @@ def _step_once(screen, mem, frame):
                 _record(mem, 'castle_check_started', observed_metric={'generals': targets},
                         reason='選択マークで城名を確定できなかった在城将軍を、SELECTから城ステータスで確認する')
                 return []
-            if complete and _recruit_shortage(mem):
+            if complete and (_recruit_shortage(mem) or _unseen_castle_sources(mem)):
                 owned = sorted(_owned(mem))
-                missing = [c for c in owned if receipts.economics(mem, [STATUS_NAMES.get(c, c)]) is None]
+                missing_incomes = [c for c in owned
+                                   if receipts.economics(mem, [STATUS_NAMES.get(c, c)]) is None]
+                missing = list(dict.fromkeys(
+                    [*missing_incomes, *_unseen_castle_sources(mem)]))
                 if missing and not mem.get('recruit_payroll_pending'):
                     _phase(state, 'income_next', income_castles=missing, income_failures=[])
                     return []
@@ -2026,7 +2145,7 @@ def _castle_check_step(screen, mem, frame):
     """
     from ..os_layer.commands import menu_to, pad
     from ..os_layer.readers import CASTLE_STATUS, is_camp_menu
-    state = mem['house']
+    state = house_state(mem)
     phase = state['phase']
     name = state.get('castle_current')
     state['age'] = int(state.get('age') or 0) + 1
@@ -2128,7 +2247,8 @@ def _castle_check_step(screen, mem, frame):
                 if actions:
                     return actions
             return []
-        castle = match[1]
+        from ..strategy.campaign import canonical_castle_name
+        castle = canonical_castle_name(mem, match[1])
         count = re.search(r'しょうぐん(\d+)めい', screen.text)
         names = _general_names(_names_at(screen, 144, 95, 159))
         if not count or len(names) != int(count[1]) or any(UNKNOWN in g for g in names):
@@ -2162,13 +2282,60 @@ def _castle_check_step(screen, mem, frame):
     return None
 
 
+def _label_key(text):
+    return ''.join(unicodedata.normalize('NFKC', text or '').split())
+
+
+def _unseen_castle_sources(mem):
+    """Owned castles whose build-list row never appeared in an exhaustive scan."""
+    from ..os_layer.readers import STATUS_NAMES
+    from ..os_layer.world import _owned
+    ledger = _world(mem).get('chikujou_unseen')
+    if not isinstance(ledger, dict) or not ledger:
+        return []
+    keys = set()
+    for key, entry in ledger.items():
+        keys.add(_label_key(str(key)))
+        if isinstance(entry, dict) and isinstance(entry.get('castle'), str):
+            keys.add(_label_key(entry['castle']))
+    return [castle for castle in sorted(_owned(mem))
+            if _label_key(STATUS_NAMES.get(castle, castle)) in keys
+            or _label_key(castle) in keys]
+
+
+def _record_castle_panel(mem, castle, screen):
+    """Store the level/resident facts a verified castle-status panel exposes."""
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, castle)
+    observed = False
+    count = re.search(r'しょうぐん(\d+)めい', screen.text)
+    names = _general_names(_names_at(screen, 144, 95, 159))
+    if count and len(names) == int(count[1]) and not any(UNKNOWN in name for name in names):
+        _world(mem).setdefault('garrison', {})[castle] = names
+        observed = True
+    level = re.search(r'レベル\s*(\d+)', screen.text)
+    if level:
+        _world(mem).setdefault('castle_level', {})[castle] = int(level[1])
+        observed = True
+    ledger = _world(mem).get('chikujou_unseen')
+    if observed and isinstance(ledger, dict):
+        from ..os_layer.readers import STATUS_NAMES
+        targets = {_label_key(castle), _label_key(STATUS_NAMES.get(castle, castle))}
+        for key, entry in list(ledger.items()):
+            entry_key = _label_key(str(key))
+            entry_name = (_label_key(entry.get('castle'))
+                          if isinstance(entry, dict) and isinstance(entry.get('castle'), str) else '')
+            if entry_key in targets or entry_name in targets:
+                ledger.pop(key, None)
+
+
 def _income_step(screen, mem, frame):
     from ... import hanjuku_chart as chart
     from ..os_layer.commands import pad
     from ..os_layer.navigation import Y_JUMP_TOL, _align_on_roof
     from ..os_layer.readers import CASTLE_STATUS, STATUS_NAMES, is_camp_menu
     from ..os_layer.world import _owned
-    state = mem['house']
+    state = house_state(mem)
     phase = state['phase']
     if phase == 'income_next':
         if screen.kind != 'map':
@@ -2177,7 +2344,7 @@ def _income_step(screen, mem, frame):
         if not queue:
             _record(mem, 'income_survey_finished', observed_metric={
                 'failures': state.get('income_failures') or []},
-                reason='募集収支の実城収入確認を有限回で終了し通常進行へ戻る')
+                reason='城ステータスの収入・一覧未出現候補を有限回で確認し通常進行へ戻る')
             _next_general(mem)
             return []
         source = queue.pop(0)
@@ -2202,9 +2369,13 @@ def _income_step(screen, mem, frame):
     if phase == 'income_verify':
         match = CASTLE_STATUS.search(screen.text)
         if match:
-            source = state['source']
-            if match[1] not in (source, STATUS_NAMES.get(source)):
+            from ..strategy.campaign import canonical_castle_name
+            source = canonical_castle_name(mem, state['source'])
+            observed_castle = canonical_castle_name(mem, match[1])
+            if observed_castle not in (source, STATUS_NAMES.get(source)):
                 state['income_failures'].append(source)
+            else:
+                _record_castle_panel(mem, source, screen)
             _phase(state, 'income_close')
             return [pad('b')]
         if screen.kind == 'castle_menu':
@@ -2258,7 +2429,7 @@ def _repair_step(screen, mem, frame):
     from ..os_layer.world import NAME, VENUS_NAME, _owned
     from ..strategy.economy import WAGE_SPEND_HOLD
     from ..strategy.orders import _garrison_move
-    state = mem['house']
+    state = house_state(mem)
     phase, name = state['phase'], state['general']
     if (phase in ('castle_kit', 'castle_confirm', 'house_confirm')
             and state.get('sole_defender')):
@@ -2297,8 +2468,10 @@ def _repair_step(screen, mem, frame):
     if phase == 'castle_verify':
         match = CASTLE_STATUS.search(screen.text)
         if match:
-            source = state['source']
-            if match[1] not in (source, STATUS_NAMES.get(source)):
+            from ..strategy.campaign import canonical_castle_name
+            source = canonical_castle_name(mem, state['source'])
+            observed_castle = canonical_castle_name(mem, match[1])
+            if observed_castle not in (source, STATUS_NAMES.get(source)):
                 _phase(state, 'find_castle')
                 return [pad('b')]
             count = re.search(r'しょうぐん(\d+)めい', screen.text)
@@ -2519,12 +2692,13 @@ def _repair_step(screen, mem, frame):
                     return _entry_exit(mem, '家への実マーカー位置合わせが有限上限に達したため派遣を保留',
                                        'alignment_limit', entry=entry)
                 state['alignment_moves'] = moves + 1
-                axis = 0 if abs(delta[0]) >= abs(delta[1]) else 1
-                button = ('right' if delta[axis] > 0 else 'left') if axis == 0 else (
-                          'down' if delta[axis] > 0 else 'up')
+                from ..os_layer.navigation import _diag_actions
+                fx = min(HOUSE_ALIGN_CELL, abs(delta[0])) if abs(delta[0]) > accept else 0
+                fy = min(HOUSE_ALIGN_CELL, abs(delta[1])) if abs(delta[1]) > accept else 0
                 # One cell per press toward the door cell: a longer hold can
                 # overshoot the one-cell doorway (docich#4737).
-                return [pad(button, min(HOUSE_ALIGN_CELL, abs(delta[axis])))]
+                return _diag_actions('right' if delta[0] > 0 else 'left', fx,
+                                     'down' if delta[1] > 0 else 'up', fy)
             state['target_observation'] = {'position': position, 'target': target,
                                            'entry': list(entry), 'basis': basis,
                                            'tick': mem.get('tick')}
@@ -2553,11 +2727,12 @@ def _repair_step(screen, mem, frame):
                 # reroute, issuecomment-6645962702).
                 for sortie in _sorties(mem).values():
                     if sortie.get('general') == name and sortie.get('status') in ('en_route', 'launched_unconfirmed'):
-                        sortie['status'] = 'redirected_house'
+                        transition_sortie_status(sortie, SortieStatus.REDIRECTED_HOUSE,
+                                             reason='house_departure_redirect', strict=True)
                 tick = int(mem.get('tick') or 0)
                 _world(mem).setdefault('sorties', {})[f'HOUSE_OUT:{tick}'] = {
                     'general': name, 'source': state.get('source'),
-                    'target': None, 'status': 'en_route', 'purpose': 'house', 'tick': tick}
+                    'target': None, 'status': SortieStatus.EN_ROUTE, 'purpose': 'house', 'tick': tick}
                 _record(mem, 'departed', reason='移動先選択からフィールドへ戻ったことを確認')
                 return []
             if discovery:
@@ -2570,7 +2745,8 @@ def _repair_step(screen, mem, frame):
             for sortie in _sorties(mem).values():
                 if (sortie.get('general') == name and sortie.get('purpose') == 'house'
                         and sortie.get('status') in ('en_route', 'launched_unconfirmed')):
-                    sortie['status'] = 'arrived_house'
+                    transition_sortie_status(sortie, SortieStatus.ARRIVED_HOUSE,
+                                     reason='house_arrival_observed', strict=True)
             entry_key = _entry_failure_key(mem, (state.get('target_observation') or {}).get('entry'))
             if entry_key:
                 (mem.get('house_entry_failures') or {}).pop(entry_key, None)
@@ -2696,9 +2872,10 @@ def _repair_step(screen, mem, frame):
             tick = int(mem.get('tick') or 0)
             for sortie in _sorties(mem).values():
                 if sortie.get('general') == name and sortie.get('purpose') == 'house':
-                    sortie['status'] = 'recalled'
+                    transition_sortie_status(sortie, SortieStatus.RECALLED,
+                                     reason='house_return_started', strict=True)
             _world(mem).setdefault('sorties', {})[f'HOUSE:{tick}'] = {
-                'general': name, 'target': state['return_goal'], 'status': 'en_route',
+                'general': name, 'target': state['return_goal'], 'status': SortieStatus.EN_ROUTE,
                 'purpose': 'move', 'tick': tick}
             _next_general(mem)
         return []
@@ -2709,7 +2886,7 @@ def _field_step(screen, mem, frame):
     from ..os_layer.commands import menu_to, pad
     from ..os_layer.readers import is_camp_menu
     from ..os_layer.world import NAME
-    state = mem['house']
+    state = house_state(mem)
     phase, name = state['phase'], state['general']
     if phase == 'find_field':
         if screen.kind != 'map':
@@ -2810,7 +2987,7 @@ def _return_step(screen, mem, frame):
     from ..os_layer.commands import pad
     from ..os_layer.navigation import _align_on_roof
     from ..os_layer.readers import WORLD_MAP_OFFSET, world_cursor, world_flags
-    state = mem['house']
+    state = house_state(mem)
     if screen.kind == 'world_map':
         cursor = world_cursor(frame)
         if cursor is None:
@@ -2848,7 +3025,7 @@ def _return_step(screen, mem, frame):
 
 
 def _return_requested(mem):
-    state = mem['house']
+    state = house_state(mem)
     _record(mem, 'return_requested', target=state['return_goal'],
             reason='本人の部隊メニューから自軍城への帰還を指示（到着は未確認）')
     _phase(state, 'return_done')

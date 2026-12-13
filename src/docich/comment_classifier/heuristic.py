@@ -91,8 +91,17 @@ STREAM_BUG_TERMS = (
 
 def _with_hint(base: str, text: str, game_hint) -> str:
     """Apply an active-game hint only over non-game body-only results."""
-    if base in {"general_question", "chitchat"} and _hint_active(game_hint):
-        return active_game.suggest_category(text) or base
+    if not _hint_active(game_hint):
+        return base
+    kind = game_hint.get("active_game_kind") if isinstance(game_hint, dict) else None
+    if base in {"general_question", "chitchat"}:
+        return active_game.suggest_category(text, kind) or base
+    # A Hanjuku advice sentence (``ほうがいい``) otherwise lands in the generic
+    # comment-feedback bucket before the hint is consulted. Reclassify only
+    # unambiguous Hanjuku strategy advice; any comment/reply/worker feedback
+    # stays in comment_advice.
+    if base == "comment_advice" and kind in (active_game.ORIGINAL, active_game.SPEEDRUN):
+        return active_game.suggest_category(text, kind, from_comment_advice=True) or base
     return base
 
 
@@ -135,7 +144,9 @@ def classify(user: str, comment: str, *, game_hint=None) -> str:
     if re.search(r"スコア|点|ロシア|ソ連|建国|ウクライナ|カザフ|盤面|落下|テンポ", text):
         return "game_status"
     if re.search(r"したほうが|すべき|狙|置|改善|閾値|ワーカー|返答|コメント", text):
-        return "strategy_advice" if re.search(r"戦略|置|狙|スコア|閾値", text) else "comment_advice"
+        category = ("strategy_advice" if re.search(r"戦略|置|狙|スコア|閾値", text)
+                    else "comment_advice")
+        return _with_hint(category, text, game_hint)
     return _with_hint("chitchat", text, game_hint)
 
 

@@ -32,9 +32,8 @@ MAX_TIMEOUT_SEC = 45.0
 CHAT_PATH = "/v1/chat/completions"
 HEALTH_PATH = "/healthz"
 
-# Adapter upstreams are the direct-chat providers plus the LAN ``local``
-# Ollama runtime, which call_agent routes without the direct-chat gate.
-ADAPTER_UPSTREAM_PROVIDERS = DIRECT_CHAT_PROVIDERS | {"local"}
+# Adapter upstreams are exactly the bounded direct-chat providers.
+ADAPTER_UPSTREAM_PROVIDERS = DIRECT_CHAT_PROVIDERS
 
 # (prompt, timeout) -> (output, failure_kind); failure_kind is "" on success.
 Translator = Callable[[str, float], tuple[str, str]]
@@ -234,10 +233,18 @@ def make_server(
 
 def check_sarashina_startup(env: Mapping[str, str]) -> None:
     """Fail before listening: valid pinned endpoint and a present API key (value never logged)."""
-    from .discord_chat import read_secret, sarashina_pin
+    from .llm.direct_http import read_secret, sarashina_pin
     sarashina_pin(env)
     if not read_secret(env, "SARASHINA_RELAY_TOKEN"):
         raise ValueError("sarashina API key is required")
+
+
+def check_amd_startup(env: Mapping[str, str]) -> None:
+    """Same fail-before-listening contract for the pinned AMD endpoint."""
+    from .llm.direct_http import amd_pin, read_secret
+    amd_pin(env)
+    if not read_secret(env, "AMD_API_KEY"):
+        raise ValueError("amd API key is required")
 
 
 def main(env: Mapping[str, str] | None = None) -> int:
@@ -245,6 +252,8 @@ def main(env: Mapping[str, str] | None = None) -> int:
     specs = parse_upstreams(env.get("DOCICH_CC_ADAPTER_UPSTREAM", ""))
     if any(spec.provider == "sarashina-api" for spec in specs):
         check_sarashina_startup(env)
+    if any(spec.provider == "amd-api" for spec in specs):
+        check_amd_startup(env)
     try:
         port = int(env.get("DOCICH_CC_ADAPTER_PORT", str(DEFAULT_PORT)))
         timeout = float(env.get("DOCICH_CC_ADAPTER_TIMEOUT_SEC", str(DEFAULT_TIMEOUT_SEC)))

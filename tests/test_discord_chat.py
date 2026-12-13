@@ -17,6 +17,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from docich import discord_chat as chat
+from docich.llm import direct_http
 from docich.discord_memory import MemoryStore
 
 ENV = {
@@ -113,7 +114,7 @@ class BackendTests(unittest.TestCase):
         response.read.return_value = value if raw else json.dumps(value).encode()
         opener = Mock()
         opener.open.return_value = response
-        with patch.object(chat, "build_opener", return_value=opener) as build:
+        with patch.object(direct_http, "build_opener", return_value=opener) as build:
             result = chat.ChatBackend(settings()).complete([{"role": "user", "content": "hello"}])
         return result, opener, build, response
 
@@ -144,7 +145,7 @@ class BackendTests(unittest.TestCase):
                 self.complete(raw, raw=True)
 
     def test_transport_error_redacted(self):
-        with patch.object(chat, "build_opener", side_effect=RuntimeError("test-llm-secret")):
+        with patch.object(direct_http, "build_opener", side_effect=RuntimeError("test-llm-secret")):
             with self.assertRaisesRegex(chat.ChatError, "^LLM request failed$"):
                 chat.ChatBackend(settings()).complete([])
 
@@ -512,7 +513,11 @@ class DirectProfileTests(unittest.TestCase):
         cf = self.profile("cloudflare", upstream="", billing_mode="", model="@cf/meta/llama-3.1-8b-instruct-fp8-fast",
                           base_url="https://api.cloudflare.com/client/v4/accounts/" + "a" * 32 + "/ai/v1")
         self.assertEqual(chat.direct_chat_options(cf), {"options": {"rejectIfBusy": True}})
-        invalid = [dict(provider="unknown"), dict(upstream=""), dict(upstream="openai,azure"),
+        # An upstream pin is optional; without it fallbacks stay disabled.
+        self.assertEqual(chat.direct_chat_options(self.profile(upstream="")), {"provider": {
+            "allow_fallbacks": False, "require_parameters": True}})
+        self.assertEqual(chat.direct_chat_options(self.profile("vercel", upstream="")), {})
+        invalid = [dict(provider="unknown"), dict(upstream="openai,azure"),
                    dict(base_url="http://openrouter.ai/api/v1"), dict(base_url="https://evil.invalid/v1"),
                    dict(model="openrouter/auto"), dict(model="openrouter/free"), dict(model="a,b"),
                    dict(model="openai/gpt-4.1-nano:online"), dict(model="openrouter/auto:online"),
@@ -520,7 +525,7 @@ class DirectProfileTests(unittest.TestCase):
                    dict(api_key=""), dict(api_key="key\n"), dict(api_key="x" * 4097), dict(billing_mode=""),
                    dict(billing_mode="byok")]
         for changes in invalid:
-            with self.subTest(changes=changes), patch.object(chat, "build_opener") as opener:
+            with self.subTest(changes=changes), patch.object(direct_http, "build_opener") as opener:
                 with self.assertRaises(chat.ChatError):
                     chat.ChatBackend(self.profile(**changes))._complete_api([])
                 opener.assert_not_called()
@@ -529,7 +534,7 @@ class DirectProfileTests(unittest.TestCase):
         with self.assertRaises(chat.ChatError):
             chat.direct_chat_options(replace(cf, upstream="openai"))
         for model in ("vmc/abc-123", "openai/gpt-4.1-nano:online", "openai/unknown"):
-            with patch.object(chat, "build_opener") as opener:
+            with patch.object(direct_http, "build_opener") as opener:
                 with self.assertRaises(chat.ChatError):
                     chat.ChatBackend(self.profile("vercel", model=model))._complete_api([])
                 opener.assert_not_called()
@@ -540,7 +545,8 @@ class DirectProfileTests(unittest.TestCase):
                "DOCICH_DISCORD_LLM_PROVIDER": "openrouter", "DOCICH_DISCORD_LLM_UPSTREAM": "openai",
                "DOCICH_DISCORD_LLM_BILLING_MODE": "credits_only"}
         self.assertEqual(chat.Settings.from_env(env).provider, "openrouter")
-        for key in ("DOCICH_DISCORD_LLM_UPSTREAM", "DOCICH_DISCORD_LLM_BILLING_MODE", "DOCICH_DISCORD_LLM_API_KEY"):
+        self.assertEqual(chat.Settings.from_env({**env, "DOCICH_DISCORD_LLM_UPSTREAM": ""}).upstream, "")
+        for key in ("DOCICH_DISCORD_LLM_BILLING_MODE", "DOCICH_DISCORD_LLM_API_KEY"):
             with self.subTest(key=key), self.assertRaises(chat.ChatError):
                 chat.Settings.from_env({**env, key: ""})
 
@@ -554,7 +560,7 @@ class DirectProfileTests(unittest.TestCase):
             response.__enter__.return_value = response
             response.read.return_value = json.dumps(payload).encode()
             opener = Mock(open=Mock(return_value=response))
-            with patch.object(chat, "build_opener", return_value=opener) as build:
+            with patch.object(direct_http, "build_opener", return_value=opener) as build:
                 self.assertEqual(backend._complete_api([{"role": "system", "content": "persona"}]), "reply")
             req = opener.open.call_args.args[0]
             body = json.loads(req.data)
@@ -567,15 +573,15 @@ class DirectProfileTests(unittest.TestCase):
                         dict(payload, choices=[{"finish_reason": "length", "message": {"content": "partial"}}]),
                         dict(payload, usage={"completion_tokens": 501}), dict(payload, usage={})]:
                 response.read.return_value = json.dumps(bad).encode()
-                with patch.object(chat, "build_opener", return_value=opener), self.assertRaises(chat.ChatError):
+                with patch.object(direct_http, "build_opener", return_value=opener), self.assertRaises(chat.ChatError):
                     backend._complete_api([])
             response.read.return_value = b'{"choices":[],"choices":[]}'
-            with patch.object(chat, "build_opener", return_value=opener), self.assertRaises(chat.ChatError):
+            with patch.object(direct_http, "build_opener", return_value=opener), self.assertRaises(chat.ChatError):
                 backend._complete_api([])
 
     def test_named_profile_limits_no_research_proxy_and_no_bare_api(self):
         backend = chat.ChatBackend(self.profile())
-        with patch.object(chat, "build_opener") as opener:
+        with patch.object(direct_http, "build_opener") as opener:
             for kwargs in (dict(proxy_url="http://127.0.0.1:3456"), dict(strict_proposal=True),
                            dict(session_id="a" * 32)):
                 with self.assertRaises(chat.ChatError): backend._complete_api([], **kwargs)
@@ -590,7 +596,7 @@ class DirectProfileTests(unittest.TestCase):
     def test_429_is_fixed_and_body_is_not_read(self):
         from urllib.error import HTTPError
         error = HTTPError(self.profile().base_url, 429, "PRIVATE", {}, io.BytesIO(b"SECRET_PROVIDER_BODY"))
-        with patch.object(chat, "build_opener", return_value=Mock(open=Mock(side_effect=error))):
+        with patch.object(direct_http, "build_opener", return_value=Mock(open=Mock(side_effect=error))):
             with self.assertRaisesRegex(chat.ChatRateLimit, "^LLM rate limited$"):
                 chat.ChatBackend(self.profile())._complete_api([])
         self.assertTrue(error.fp.closed)

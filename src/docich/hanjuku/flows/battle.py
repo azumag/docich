@@ -5,10 +5,13 @@ tactic or rescue is due, opens the command menu for it and settles the record
 when the battle ends.
 """
 from __future__ import annotations
+from ..state import egg_memory
+from ..state.recall_phases import RecallStage
 from ..state.regions import world as _world, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
 
 import re
 import time
+from collections import Counter
 from dataclasses import asdict
 
 from ..judgment.battle import _general_egg_rescue_recheck
@@ -18,34 +21,79 @@ from ..os_layer.font import UNKNOWN
 from ... import hanjuku_chart as chart, hanjuku_experience as experience
 from ... import hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
+from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record, _tally
-from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_LIST_OPEN_WAITS, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
+from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD_MENU_OPEN_RETRIES, CARD_MENU_OPEN_DRAW_WAITS, CARD_LIST_OPEN_WAITS, COMMAND_OPEN_CONFIRM_SECONDS, COMMAND_OPEN_CRITICAL_MELEE, COMMAND_OPEN_CRITICAL_RETRY_SECONDS, COMMAND_OPEN_RETRY, DEFENDER_EGG_OPEN_LIMIT, DUEL_EVENT_TOKENS,
+                               OPENING_RESOURCE_MENU_LIMIT,
+                               CARD_CONTROL_SETUP,
                                _conserved_army_recheck,
                                ENTRY_RETURN_KINDS, GENERAL_CRITICAL_RETREAT_HP, HERO_RECALL_MIN_HP,
-                               RETREAT_CARD_GRACE_LIMIT, _retreat_cards_to_spend, _retreat_immediate_loss,
+                               RETREAT_CARD_GRACE_LIMIT, CARD_OPEN_ATTEMPTS, CARD_SPEND_ATTEMPT_LIMIT,
+                               _retreat_cards_to_spend, _retreat_immediate_loss,
                                HERO_RECALL_RATIO_TENTHS, MELEE_HOLD_LIMIT, MELEE_HP_HOLD_DIVISOR,
-                               MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _bind_battle_strategy,
+                               MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _begin_card_flow, _bind_battle_strategy,
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
-                               _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
-                               _card_melee_ready, _card_use_unclassified, _charted_melee, _command_open_wait,
+                               _card_chain_attempt_count, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
+                               _card_selection_copy_entries,
+                               _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
+                               _card_melee_ready, _card_menu_open_retry_due, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
                                _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
-                               _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
+                               _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
                                _egg_drop_trace, _egg_plan, _hero_marching,
-                               _hero_losing_melee, _hero_retreat_needed, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
+                               _egg_race_pressure, _score_pressure,
+                               _monster_only_eggless_card_allowed,
+                               _release_interrupted_card_flow,
+                               _hero_losing_melee, _hero_retreat_needed, _is_hero_general, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
+                               _measured_boss_entry_context,
+                               _launched_carried_snapshot, _note_card_used,
                                _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal,
-                               _own_egg_empty, _own_egg_positive, _strong_card_tactics, _strong_enemy, _survival_needed,
-                               _survival_state, _tactic_enemy_ok, reset_battle_controls,
+                               _hp1_resource_hold, _opening_resource_menu,
+                               _early_resource_rescue_needed, _own_egg_empty, _own_egg_positive, _strong_card_tactics, _strong_enemy, _survival_needed,
+                               _survival_state, _tactic_enemy_ok, _unreadable_power_mash_ready,
+                               reset_battle_controls,
                                HERO_SURVIVAL_REOPEN_LIMIT)
+from ..judgment.retreat import retreat_allowed_general
 from ..os_layer.commands import _human_menu_open, pad
+from ..os_layer.navigation import forget_target_placement
 from ..os_layer.readers import STATUS_NAMES
 from ..os_layer.world import NAME, CAPTURE_READ_DELAY, garrison_lost
 from ..strategy.campaign import _castle_label, observe_chapter_castle, observe_chapter_general
 from ..strategy.kit import _is_boss_order
+from ..strategy.bargains import note_cards_returned
 from ..strategy.execution import bound_fields
 from ..strategy.orders import (LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie,
+                                clear_sortie_launch_priority,
                                 drop_retired_step_context,
-                                _garrison_move, _match_sortie, _order_for_step, _tactics)
+                                _garrison_move, _match_sortie, _match_sortie_record, _order_for_step, _tactics)
+
+
+def _remember_boss_entry(mem, general, castle, step):
+    """Keep a measured boss entry keyed by its actor.
+
+    Chapter boss waves can enter in parallel.  ``plan.attack`` necessarily
+    names only the newest message, but each actor's later battle panel still
+    needs the castle/step carried by its own measured entry.
+    """
+    if not isinstance(general, str) or not general or not isinstance(castle, str) or not castle:
+        return
+    entries = _world(mem).setdefault('boss_entry_last', {})
+    entries.pop(general, None)
+    entries[general] = {'general': general, 'castle': castle, 'side': 'attack', 'step': step,
+                        'entry_evidence': 'measured_boss_entry',
+                        'tick': int(mem.get('tick') or 0)}
+    while len(entries) > 12:
+        entries.pop(next(iter(entries)))
+
+
+def _forget_boss_entry(mem, general):
+    if not isinstance(general, str) or not general:
+        return
+    store = _world(mem)
+    entries = store.get('boss_entry_last') or {}
+    entries.pop(general, None)
+    if not entries:
+        store.pop('boss_entry_last', None)
 
 
 def observe_entry_return(screen, mem):
@@ -64,6 +112,7 @@ def observe_entry_return(screen, mem):
             side=entry.get('side'), general=entry.get('general'), screen=screen.kind,
             resulting_event='unclassified_entry_closed',
             reason='戦闘未開始のまま管理画面へ戻ったため古い城情報を解除')
+    _forget_boss_entry(mem, entry.get('general'))
     _plan_region(mem)['attack'] = None
     mem.pop('battle_seen', None)
 
@@ -96,7 +145,8 @@ def observe_season_king_panel(screen, mem):
     fight's dialogue pages are recorded so its end message can be measured.
     """
     cur = mem.get('battle')
-    if cur and cur.get('panel') == 'season_king_stack':
+    seed = cur if _is_boss_entry_seed(cur) else None
+    if cur and not seed and cur.get('panel') == 'season_king_stack':
         if screen.kind == 'text' and screen.text:
             texts = cur.setdefault('texts', [])
             if screen.text not in texts and len(texts) < SEASON_KING_TEXT_LIMIT:
@@ -116,9 +166,13 @@ def observe_season_king_panel(screen, mem):
                     cur['ally_hp'] = ally.hp
         return
     attack = _plan_region(mem).get('attack') or {}
-    rows = _season_king_rows(screen) if not cur and mem.get('chapter') == 4 else None
-    if (not rows or attack.get('side') != 'attack' or attack.get('entry_evidence') != 'measured_boss_entry'
-            or rows[0].name != attack.get('general')):
+    rows = _season_king_rows(screen) if (not cur or seed) and mem.get('chapter') == 4 else None
+    entry = _measured_boss_entry_context(mem, rows[0].name) if rows else None
+    if entry is None and rows and rows[0].name == attack.get('general'):
+        entry = attack
+    if (not rows or not isinstance(entry, dict) or entry.get('side') != 'attack'
+            or entry.get('entry_evidence') != 'measured_boss_entry'
+            or rows[0].name != entry.get('general')):
         mem.pop('season_king_seen', None)
         return
     ally, king = rows
@@ -132,14 +186,54 @@ def observe_season_king_panel(screen, mem):
                            'cards_used': [], 'plan': None, 'cards_selected': [], 'cards_missing': [],
                            'cards_unclassified': [], 'card_consumption_complete': True,
                            'card_evidence_version': 1, 'panel': 'season_king_stack', 'away': 0,
+                           'precombat': False,
                            **_battle_context(mem, ally.name)}
     _bind_battle_strategy(mem, cur)
+    if seed:
+        cur['summon_scene'] = True
+        cur['enemy_expected'] = seed.get('enemy_expected')
+        cur['seed_panel'] = seed.get('panel')
+        cur['planned_cards'] = list(seed.get('planned_cards') or [])
+    else:
+        cur['planned_cards'] = list(_planned_battle_cards(mem, cur, king.name))
     _record(mem, 'battle_start', **_battle_labels(cur), enemy=king.name, ally=ally.name,
             expected_metric=cur.get('strategy_expected'),
             observed_metric={'enemy_hp': king.hp, 'ally_hp': ally.hp, 'panel': 'season_king_stack'},
             context=cur.get('context', 'message'), enemy_hp=king.hp, ally_hp=ally.hp,
             castle=cur.get('castle'), reason='四季王戦の召喚獣戦パネルで将軍名と四季王のHPを確認')
     _tally(mem, 'battles_started')
+
+
+def _battle_start_ally_hp(mem, ally, ally_hp):
+    """(hp, unread) for the battle panel's ally reading.
+
+    A battle always opens above zero HP, so a panel reading of 0 is a failed
+    read, not a wounded general (docich#5983: カシュー read ally_hp=0 at
+    battle_start against the chapter-8 boss; every survival path needs
+    hp > 0, so none of them ran and the general died with an unused egg).
+    Keep the last measured HP for that general and mark the reading unread
+    instead of trusting the zero.
+    """
+    if type(ally_hp) is not int or ally_hp > 0:
+        return ally_hp, False
+    known = ((_world(mem).get('general_hp') or {}).get(ally) or {})
+    fallback = known.get('hp') if isinstance(known, dict) else None
+    return (fallback if type(fallback) is int and fallback > 0 else None), True
+
+
+def _ally_zero_unverified(cur):
+    """A battle-panel ally HP of 0 is a failed read while this fight has
+    never measured a positive ally HP (docich#6220).
+
+    ``battle_start`` already refuses a zero opening reading
+    (``_battle_start_ally_hp``, #5983), but the continued panel reading had
+    no matching guard: the same misread 0 was written as a measurement and
+    ``battle_step`` ended the fight's input every frame. A fight always
+    opens above zero HP, so a 0 is only a real measurement once a positive
+    HP was seen in this battle; until then it stays unread.
+    """
+    return (isinstance(cur, dict) and cur.get('ally_hp_unread') is True
+            and cur.get('ally_hp_positive_seen') is not True)
 
 
 def _defender_successor(mem, cur, b):
@@ -151,7 +245,8 @@ def _defender_successor(mem, cur, b):
     """
     maximum = general_max_hp('しゅじんこう' if b.ally == NAME else b.ally)
     eligible = (cur.get('side') == 'defense' and bool(cur.get('castle'))
-                and cur.get('ally_hp') == 0 and (cur.get('enemy_hp') or 0) > 0
+                and (cur.get('ally_hp') == 0 or _ally_zero_unverified(cur))
+                and (cur.get('enemy_hp') or 0) > 0
                 and b.enemy == cur.get('enemy') and b.ally != cur.get('ally')
                 and maximum is not None and 0 < b.ally_hp <= maximum)
     reading = [b.enemy, b.ally]
@@ -201,10 +296,34 @@ def _attack_defender_successor(mem, cur, b):
     context = {'castle': cur['castle'], 'side': 'attack', 'general': cur['ally'],
                'step': cur.get('step'), 'entry_evidence': cur.get('entry_evidence')}
     beaten = cur['enemy']
+    previous_egg = cur.get('predecessor_egg_evidence')
+    egg_evidence = dict(previous_egg) if isinstance(previous_egg, dict) else {}
+    if type(cur.get('egg_selected')) is int and cur['egg_selected'] > 0:
+        egg_evidence['egg_selected'] = max(int(egg_evidence.get('egg_selected') or 0),
+                                           cur['egg_selected'])
+    for key in ('egg_summon_seen', 'egg_battle', 'egg_menu_unavailable_seen'):
+        if cur.get(key) is True:
+            egg_evidence[key] = True
+    if egg_evidence:
+        mem['attack_successor_egg_evidence'] = {
+            'ally': cur.get('ally'), 'enemy': b.enemy, 'castle': cur.get('castle'),
+            'evidence': egg_evidence}
+    else:
+        mem.pop('attack_successor_egg_evidence', None)
+    if cur.get('cards_empty_observed') is True:
+        mem['attack_successor_cards_empty'] = {
+            'ally': cur.get('ally'), 'enemy': b.enemy, 'castle': cur.get('castle')}
+    else:
+        mem.pop('attack_successor_cards_empty', None)
     battle_end(mem, 'attack_defender_successor', attack_continues=True)
     reset_battle_controls(mem)
     _plan_region(mem)['attack'] = context
     mem['battle_seen'] = reading
+    # docich#6220: the same ally continues and the just-ended record measured
+    # ally_hp > 0, so the new record's opening panel may legitimately read 0
+    # (the fight's death frame). Carry that verification into the next
+    # battle record so the unread-zero guard does not mask a real loss.
+    mem['battle_ally_hp_verified'] = b.ally
     _record(mem, 'attack_defender_successor', ally=b.ally, enemy=b.enemy,
             castle=context['castle'], previous_enemy=beaten,
             observed_metric={'ally_hp': b.ally_hp, 'enemy_hp': b.enemy_hp},
@@ -260,7 +379,7 @@ def _unlocated_successor(mem, cur, b):
     eligible = (scope is not None and isinstance(proof, dict) and proof.get('scope') == scope
                 and type(proof.get('tick')) is int and 0 < now - proof['tick'] <= 32
                 and type(proof.get('enemy_hp')) is int
-                and type(cur.get('ally_hp')) is int and cur['ally_hp'] == 0
+                and (cur.get('ally_hp') == 0 or _ally_zero_unverified(cur))
                 and type(cur.get('enemy_hp')) is int and cur['enemy_hp'] > 0
                 and b.enemy == cur['enemy'] and b.ally != cur['ally']
                 and type(maximum) is int and 0 < b.ally_hp <= maximum
@@ -312,7 +431,7 @@ def _entered_battle_successor(mem, cur, b):
         return False
     context = dict(entry)
     previous_ally, previous_enemy = cur['ally'], cur['enemy']
-    battle_end(mem, 'confirmed_new_entry')
+    battle_end(mem, 'confirmed_new_entry', panel_changed=True)
     reset_battle_controls(mem)
     _plan_region(mem)['attack'] = context
     mem['battle_seen'] = reading
@@ -379,6 +498,18 @@ def _card_battle_reading(screen, cur, mem=None):
         if mem is not None:
             egg_bait.cancel(mem, cur, '本人HPまたは戦闘パネルが未確認になったため召喚待ちを終了')
         return
+    # docich#6220: a battle that opened on an unread ally HP keeps treating a
+    # continued 0 as unread — never as a measurement — until a positive HP
+    # proves the panel trustworthy. enemy_hp stays live so card timings and
+    # the enemy-0 finish still work while the ally side is unverified.
+    ally_zero_unread = b.ally_hp == 0 and _ally_zero_unverified(cur)
+    if ally_zero_unread and mem is not None and not cur.get('ally_hp_zero_unread_noted'):
+        cur['ally_hp_zero_unread_noted'] = True
+        _record(mem, 'battle_ally_hp_zero_unread', **_battle_labels(cur),
+                enemy=cur.get('enemy'), ally=cur.get('ally'),
+                observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
+                                 'start_ally_hp': cur.get('start_ally_hp')},
+                reason='開戦の味方HP未読が続く戦闘で味方HP=0を実測とせず、未読のまま戦闘判断を継続')
     previous = cur.get('enemy_hp')
     maximum = general_max_hp(cur.get('enemy'))
     if (cur.get('side') == 'defense' and type(previous) is int
@@ -387,14 +518,31 @@ def _card_battle_reading(screen, cur, mem=None):
         # lower HP panel is already behind an open card/command menu.
         cur['defender_enemy_hp_drop'] = max(int(cur.get('defender_enemy_hp_drop') or 0),
                                             previous - b.enemy_hp)
-    cur['card_hp_unread'] = False
+    cur['card_hp_unread'] = ally_zero_unread
     cur['card_context_unclassified'] = False
     cur['card_combatants_changed'] = False
     cur['card_summon_observed'] = False
     cur['egg_battle'] = False
     if mem is not None:
         mem['egg_battle'] = False
-    cur['enemy_hp'], cur['ally_hp'] = b.enemy_hp, b.ally_hp
+    prev_ally = cur.get('ally_hp')
+    if not ally_zero_unread and type(prev_ally) is int and prev_ally > b.ally_hp:
+        drop = prev_ally - b.ally_hp
+        cur['last_ally_hp_drop'] = drop
+        cur['max_ally_hp_drop'] = max(int(cur.get('max_ally_hp_drop') or 0), drop)
+    else:
+        cur['last_ally_hp_drop'] = 0
+    cur['enemy_hp'] = b.enemy_hp
+    if ally_zero_unread:
+        if cur.get('ally_hp') == 0:
+            # A stored 0 is the same unverified read (a pre-#6220 hotload).
+            cur.pop('ally_hp', None)
+    else:
+        cur['ally_hp'] = b.ally_hp
+        if b.ally_hp > 0:
+            cur['ally_hp_positive_seen'] = True
+    cur['enemy_panel_egg_seen'] = bool(getattr(b, 'enemy_egg', False))
+    cur['ally_panel_egg_seen'] = bool(getattr(b, 'ally_egg', False))
     if mem is not None:
         _remember_general_for_summon(mem, cur, b.ally, b.ally_hp)
     # Trigger B: HP re-observation invalidates a stale conserve latch.
@@ -444,7 +592,8 @@ def _card_battle_reading(screen, cur, mem=None):
 
 
 def _card_gate_close(mem, cur, names):
-    cur['card_flow'] = None
+    _release_interrupted_card_flow(
+        mem, cur, '選択済み・消費未確認のまま切り札ゲートが閉じたため中断')
     cur['card_damage_list_blocked'] = {'key': _card_damage_key(mem, cur), 'cards': list(names)}
     rescue = _survival_state(mem, cur)
     # These cards still exist; they are unsafe for this observation.  This
@@ -455,32 +604,38 @@ def _card_gate_close(mem, cur, names):
 
 
 def _observe_clash_gauge(mem, cur, screen):
-    """Keep the measured 連打ゲージ beside the battle, and contrast it with
-    the predicted egg state the first time a calibrated blue window appears.
+    """Keep the measured 連打ゲージ beside the battle, and contrast its first
+    visible timing cue with the predicted egg state.
 
     対比は記録だけ (docich#1553): 青窓と卵落予測の一致・矛盾の判定は、青の
     実機校正が済むまで 'unclassified' に留める。測定が予測を書き換えることは
     なく、power_mash / egg_safe_hold の切替も ASSIST_PULSE も追加しない
     (#1180 Phase 1 の契約)。confidence 基準: state 'blue' は校正済み
     CLASH_GAUGE_BLUE のパレットが枠内の最頻色であることだけを根拠にする。
-    未校正 (表が空) の間は blue は一度も立たない。
+    未校正 (表が空) の間は blue は一度も立たない。2章以降の実窓である dim
+    も同じ記録に残し、連打タイミングを後から実画面と照合できるようにする。
     """
     gauges = getattr(screen, 'clash_gauges', None) or []
     cur['clash_gauge'] = ({g.side: {'state': g.state, 'filled': g.filled,
                                     'box': list(g.box), 'tones': [list(t) for t in g.tones]}
                            for g in gauges} or None)
-    blue = next((g for g in gauges if g.state == 'blue'), None)
-    if blue is None or cur.get('clash_gauge_blue_seen'):
+    cue = next((g for g in gauges if g.state == 'blue'), None)
+    cue_state = 'blue'
+    if cue is None:
+        cue = next((g for g in gauges if g.state == 'dim'), None)
+        cue_state = 'dim'
+    if cue is None or cur.get('clash_gauge_cue_seen'):
         return
-    cur['clash_gauge_blue_seen'] = True
+    cur['clash_gauge_cue_seen'] = True
     _record(mem, 'battle_clash_gauge_cross_check', **_battle_labels(cur),
             enemy=cur.get('enemy'), enemy_hp=cur.get('enemy_hp'), ally_hp=cur.get('ally_hp'),
-            observed_metric={'clash_gauge': cur['clash_gauge'], 'blue_side': blue.side},
+            observed_metric={'clash_gauge': cur['clash_gauge'],
+                             'cue_state': cue_state, f'{cue_state}_side': cue.side},
             expected_metric={'enemy_egg_drop_expected': cur.get('enemy_egg_drop_expected') is True,
                              'egg_drop_watch': cur.get('egg_drop_watch'),
                              'dropper_plan': (cur.get('plan') or {}).get('egg_drop')},
             verdict='unclassified',
-            reason='接触の青ゲージを実測した。卵落予測との一致・矛盾は青の校正後に判定し、制御は変更しない')
+            reason='接触ゲージの実測タイミング窓を記録した。卵落予測との一致・矛盾は校正後に判定し、制御は変更しない')
 
 
 def _observe_defender(mem, cur):
@@ -555,20 +710,51 @@ def _drop_defender_record(mem, castles):
         defenders.pop(castle, None)
 
 
-def _carried_opening_tactics(mem, cur, existing):
+def _egg_opening_preempt(mem, cur):
+    """True while a dying egg holder must reach the egg before any opening card.
+
+    The preempt is a priority, not a permanent card ban: once the egg was
+    selected, measured unavailable, or the bounded selection attempts were
+    spent, the ordinary card tactics may continue.  Recording stays here so
+    chart/override/opening-carried cards all share one receipt.
+    """
+    if not isinstance(cur, dict) or not _dying_with_egg(mem, cur):
+        return False
+    rescue = cur.get('survival') or {}
+    if (cur.get('egg_selected') or cur.get('egg_battle') or mem.get('egg_battle')
+            or cur.get('egg_menu_unavailable_seen') or cur.get('summon_egg_unavailable')
+            or rescue.get('egg_wait_timed_out')
+            or _egg_attempt_spent(rescue, cur.get('ally_hp'))):
+        return False
+    if not cur.get('egg_opening_preempt_recorded'):
+        cur['egg_opening_preempt_recorded'] = True
+        _record(mem, 'battle_egg_opening_preempt', **_battle_labels(cur),
+                observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
+                reason='敵HPの半分以下で倒れかけの将軍は、開幕切り札を消費する前に卵の変身だけが生存を保つため、開幕札を撃たず卵を優先する')
+    return True
+
+
+def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_reason=None):
     """Spend otherwise-unused, *confirmed carried* cards at the fight opening.
 
     The battle chart still owns the timings of its named cards. An observed
     sortie kit may contain additional cards that otherwise sit unused until
     retreat. Never invent cards from the shop stock or an unconfirmed plan.
+
+    Under ``pressure`` (own egg gone / enemy egg still usable, or the
+    戦闘力×残HP×残兵士 score is behind; owner 2026-11-25), the chart's later
+    timing does not hold a carried card back: a card whose charted tactic
+    names another enemy is added here, and the caller opens any charted
+    tactic that has not come due yet.
     """
     step = cur.get('step')
-    if _dying_with_egg(mem, cur):
-        if not cur.get('egg_opening_preempt_recorded'):
-            cur['egg_opening_preempt_recorded'] = True
-            _record(mem, 'battle_egg_opening_preempt', **_battle_labels(cur),
-                    observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
-                    reason='敵HPの半分以下で倒れかけの将軍は、開幕切り札を消費する前に卵の変身だけが生存を保つため、開幕札を撃たず卵を優先する')
+    ledger_step = step
+    if _egg_opening_preempt(mem, cur):
+        return []
+    # docich#5998/#5987: 自城防衛ではゲーム仕様上きりふだを選べず、一騎打ち
+    # イベントにはコマンドメニューがない。確認済み携行札があっても開幕使用の
+    # 対象にしない（既存の防衛・イベント除外を維持）。
+    if not _card_usable_here(cur) or cur.get('event_duel'):
         return []
     order = _order_for_step(mem, step)
     bound = bound_fields(order, mem)
@@ -584,6 +770,7 @@ def _carried_opening_tactics(mem, cur, existing):
                 and isinstance(snapshot.get('cards'), list) and snapshot['cards']):
             # The launched snapshot carries the measured actor and carried kit.
             bound = {'general': snapshot['general'], 'cards': list(snapshot['cards'])}
+            ledger_step = snapshot.get('step') or ledger_step
         else:
             context = (_plan_region(mem).get('order_context') or {}).get(step) or {}
             observed = context.get('observed_metric')
@@ -591,6 +778,7 @@ def _carried_opening_tactics(mem, cur, existing):
             if (snapshot.get('corridor') is True and isinstance(cards, list) and cards
                     and context.get('actual_general') == cur.get('ally')):
                 bound = {'general': context['actual_general'], 'cards': list(cards)}
+                ledger_step = snapshot.get('step') or ledger_step
             else:
                 # The battle's step and the sortie's launch step can disagree
                 # (a retry mints a new step; the march context may not be set
@@ -604,35 +792,68 @@ def _carried_opening_tactics(mem, cur, existing):
                 if cur.get('side') == 'defense':
                     return []
                 ally = cur.get('ally')
-                recent = [(snap.get('confirmation_tick') or 0, snap) for snap in
-                          (_world(mem).get('launched_orders') or {}).values()
-                          if isinstance(snap, dict) and snap.get('general') == ally
-                          and isinstance(snap.get('cards'), list) and snap['cards']]
-                if not recent:
-                    return []
-                chosen = max(recent, key=lambda item: item[0])[1]
-                bound = {'general': ally, 'cards': list(chosen['cards'])}
+                snapshot_step, chosen = _launched_carried_snapshot(mem, ally)
+                if (isinstance(chosen, dict) and isinstance(chosen.get('cards'), list)
+                        and chosen['cards']):
+                    ledger_step = snapshot_step or ledger_step
+                    bound = {'general': ally, 'cards': list(chosen['cards'])}
+    if not bound:
+        # docich#5998/#5987: 出撃バインドが解決できない再試行・未確認発進でも、
+        # planned_cards または確認済み携行キットから残りを実測できるなら
+        # 開幕使用の対象にする。発明した札は入れない
+        # (_remaining_carried_cards は確定分だけを返す)。
+        from .battle_menus import _remaining_carried_cards
+        remaining = _remaining_carried_cards(mem, cur)
+        if remaining:
+            bound = {'general': cur.get('ally'), 'cards': list(remaining)}
+            ledger_step = step
+    if not bound:
+        return []
     boss_entry = _boss_tactics_allowed(mem, cur)
     if _is_boss_order(order, mem) and not boss_entry:
         return []  # reserve the boss kit on the road to the boss
-    covered = {}
-    for tactic in existing:
-        card = tactic['card']
-        covered[card] = covered.get(card, 0) + 1
     carried = list(bound['cards'])
-    for card in (mem.get('kit_spent') or {}).get(step) or ():
+    for card in (mem.get('kit_spent') or {}).get(ledger_step) or ():
         if card in carried:
             carried.remove(card)
     added = []
-    for slot, card in enumerate(carried):
+    ledger_tag = ledger_step or step
+    indexed = list(enumerate(carried))
+    healing_needed = _card_healing_needed(mem, cur)
+    # Halve/control setup must precede fixed-damage cards: applying it first
+    # also halves the pool that the follow-up damage has to remove.
+    indexed.sort(key=lambda item: (
+        item[1] != 'エンジェリン' if healing_needed else False,
+        item[1] not in CARD_CONTROL_SETUP))
+    for slot, card in indexed:
         if card in reference.BOSS_ONLY_CARDS and not boss_entry:
             continue
-        if covered.get(card, 0) > 0:
-            covered[card] -= 1
+        if card == 'エンジェリン' and not healing_needed:
             continue
-        added.append({'enemy': cur.get('enemy'), 'card': card, 'open': True,
-                      'step': step, 'tactic_id': f'carried:{step}:{card}:{slot}',
-                      'note': '実携行を確認した未指定の切り札を温存せず開幕に使用'})
+        if not _monster_only_eggless_card_allowed(mem, cur, card):
+            continue
+        # docich#5998/#5987: チャートがこの敵へ適用する札はチャートの
+        # 時期（after_clash/when_hp_at_most 等）が持ち主なので開幕札を
+        # 重ねない。対象外の敵向け・未指定の携行札だけを開幕に使う。
+        applies = any(_tactic_enemy_ok(tactic, cur.get('enemy'), cur)
+                      for tactic in existing if tactic.get('card') == card)
+        if applies:
+            continue
+        if pressure and not applies:
+            tactic = {'enemy': cur.get('enemy'), 'card': card, 'open': True,
+                      'step': step, 'egg_race': True,
+                      'tactic_id': f'pressure:{ledger_tag}:{card}:{slot}',
+                      'note': f'{pressure_reason or "切り札の押し込み"}のため、'
+                              'チャートの対象外でも携行札を開幕に使用'}
+        else:
+            tactic = {'enemy': cur.get('enemy'), 'card': card, 'open': True,
+                      'step': step, 'tactic_id': f'carried:{ledger_tag}:{card}:{slot}',
+                      'note': ('実携行を確認した切り札を劣勢を待たず開幕に使用'
+                               if applies else
+                               '実携行を確認した未指定の切り札を温存せず開幕に使用')}
+        if ledger_step:
+            tactic['kit_step'] = ledger_step
+        added.append(tactic)
     return added
 
 
@@ -657,7 +878,77 @@ def _planned_battle_cards(mem, cur, enemy):
         planned = [card for card in planned if card in bound['cards']]
     if not _boss_tactics_allowed(mem, cur):
         planned = [card for card in planned if card not in reference.BOSS_ONLY_CARDS]
-    return planned
+    return [card for card in planned
+            if _monster_only_eggless_card_allowed(mem, cur, card)]
+
+
+def _carried_cards_left(mem, cur):
+    """Usable carried cards still in hand, shared by the chain/rearm checks."""
+    from .battle_menus import _remaining_carried_cards
+    return list(_remaining_carried_cards(mem, cur) or [])
+
+
+def _card_chain_needed(mem, cur):
+    """Chain the next carried card right after a settled card attempt.
+
+    A card spent through the survival list used to wait for a fresh
+    HP-loss/劣勢 trigger before the next きりふだ open, so the second and
+    later carried cards arrived after the fight was already lost. While the
+    enemy general still stands (HP > 1) and a usable carried card remains,
+    the next battle panel opens the command menu again without a melee
+    re-trigger. The shared rescue open budget (opens/pending_opens) and the
+    remaining-kit count keep the chain finite; _one_hit_finish/_hp1_hold
+    already returned earlier for the no-waste cases.
+    """
+    if (not _card_usable_here(cur) or cur.get('event_duel') or cur.get('egg_battle')
+            or mem.get('egg_battle')):
+        return False
+    if cur.get('card_flow') or cur.get('command_open_pending'):
+        return False
+    if _card_chain_attempt_count(cur) <= 0:
+        return False
+    enemy_hp = cur.get('enemy_hp')
+    if type(enemy_hp) is not int or enemy_hp <= 1:
+        return False
+    return bool(_carried_cards_left(mem, cur))
+
+
+def _post_summon_rescue_rearm(mem, cur):
+    """Rearm the bounded rescue budget once after a summon battle ends.
+
+    docich#5998/#5987: menu inspections spent before the egg summon left
+    rescue['exhausted']/cards_checked/opens consumed, so the card menu could
+    not reopen after returning to the normal battle panel. One rearm per
+    battle, only while carried cards remain and the enemy general still
+    stands; the summon battle itself (live egg_battle flags) is excluded.
+    """
+    if (cur.get('side') == 'defense' or cur.get('event_duel') or cur.get('cards_empty_observed')
+            or mem.get('egg_battle') or cur.get('egg_battle')
+            or cur.get('card_summon_observed')):
+        return False
+    # 敵召喚 (enemy_summon_observed/egg_summon_seen) と自軍召喚
+    # (summon_enemy_hp に敵召喚獣HPが残る) の両方を「召喚戦を経た」証拠にする。
+    if not (cur.get('enemy_summon_observed') or cur.get('egg_summon_seen')
+            or type(cur.get('summon_enemy_hp')) is int):
+        return False
+    enemy_hp = cur.get('enemy_hp')
+    if type(enemy_hp) is not int or enemy_hp <= 1:
+        return False
+    rescue = cur.get('survival')
+    if (not isinstance(rescue, dict) or not rescue.get('exhausted')
+            or rescue.get('post_summon_rearmed')):
+        return False
+    left = _carried_cards_left(mem, cur)
+    if not left:
+        return False
+    rescue.update(exhausted=False, menu_ticks=0, pending_opens=0,
+                  opens=0, cards_checked=0, cards_exhausted=False)
+    rescue['post_summon_rearmed'] = True
+    _record(mem, 'battle_post_summon_rescue_rearm', **_battle_labels(cur),
+            observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': enemy_hp,
+                             'cards_left': left[:6]},
+            reason='召喚戦から通常戦闘へ戻ったため、卵使用前に消費した救済予算を一度だけ戻して切り札使用を再開する')
+    return True
 
 
 def _mark_defense_seen(mem, cur):
@@ -669,6 +960,157 @@ def _mark_defense_seen(mem, cur):
     """
     if isinstance(cur, dict) and cur.get('side') == 'defense' and cur.get('castle'):
         mem.setdefault('defense_seen', {})[cur['castle']] = int(mem.get('tick') or 0)
+
+
+# docich#6213: the command-open confirmation wait lives past the
+# unreadable-panel early return in battle_step, so a pending menu-open B
+# used to leak for the rest of the fight (ch8 27-6: ~12 s of zero input
+# after the retreat-open B, pending never aged, popped or recorded). Age
+# the pending on the unreadable frames themselves; past the bound the
+# unconfirmed open is settled and the reviewed unreadable-melee A burst
+# may resume. The bound covers the measured B-to-menu latency (max ~5 s).
+COMMAND_OPEN_UNREADABLE_WAITS = 8
+
+
+def _settle_unreadable_command_open(mem, cur, pending):
+    """Expire a menu-open B whose panel never became readable again.
+
+    The pending only records that a B was planned. For the retreat owner the
+    dead open also releases the flow's in-flight mark (see below) so
+    ``_unreadable_power_mash_ready`` is not pinned by a menu that was never
+    confirmed; the other owners keep their own bounded ledgers.
+    """
+    owner = pending.get('owner')
+    if owner == 'retreat':
+        # hero_retreat has no "observation owed" counter: opens > 0 pins
+        # _unreadable_power_mash_ready until exhausted/unavailable, and an
+        # unconfirmed open would hold that gate for the rest of the fight.
+        # The survival/defender flows keep their own pending_opens/menu_ticks
+        # ledgers, which the menu path still resolves on a readable frame.
+        flow = cur.get('hero_retreat')
+        if isinstance(flow, dict):
+            flow['unavailable'] = True
+    cur.pop('command_open_pending', None)
+    cur['command_open_unreadable_expired'] = True
+    _record(mem, 'battle_command_open_unreadable_expired', **_battle_labels(cur),
+            observed_metric={'owner': owner,
+                             'unreadable_waits': pending.get('unreadable_waits'),
+                             'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')},
+            reason='開くBの確認が未読可パネルのまま上限を超えたため、未確認の開放待ちを清算して白兵へ戻す')
+
+
+def _unreadable_battle_frame(screen, mem, cur, *, transition_screen='battle_unreadable'):
+    """One 'battle'-classified frame whose HP panel cannot be read.
+
+    ``_command_open_wait`` sits past this early return, so while the panel
+    stays unreadable a pending open never aged, never popped and never
+    reached the unreadable-melee fallback (docich#6213). A missing panel
+    with no dead open still holds: only after an expired pending does the
+    same reviewed A burst used for 'unknown' frames resume an established
+    melee.
+    """
+    from . import battle_menus
+    if battle_menus._is_empty_card_list_text(screen) or _card_picker_rows(screen):
+        return battle_menus.card_list_step(screen, mem)
+    flow = cur.get('card_flow')
+    if isinstance(flow, dict):
+        stage = flow.get('stage')
+        selection_in_flight = _card_flow_has_selection(cur, flow)
+        if stage == 'menu' and not flow.get('read_kit'):
+            flow['battle_frames_without_receipt'] = int(flow.get('battle_frames_without_receipt') or 0) + 1
+            waited = flow['battle_frames_without_receipt']
+            evidence, open_elapsed = _card_menu_open_retry_due(mem, cur, flow)
+            if evidence is None:
+                return []
+            retries = int(flow.get('menu_open_retries') or 0)
+            if retries < CARD_MENU_OPEN_RETRIES:
+                flow['menu_open_last_b_frame'] = waited
+                flow['menu_open_retries'] = retries + 1
+                flow['menu_open_issued_at'] = time.monotonic()
+                if evidence == 'critical_open_unconfirmed':
+                    flow['critical_open_retry_used'] = True
+                metric = {'retry': retries + 1,
+                          'battle_frames_without_receipt': waited,
+                          'transition_screen': transition_screen,
+                          'evidence': evidence}
+                if open_elapsed is not None:
+                    metric['open_elapsed_s'] = round(open_elapsed, 3)
+                _record(mem, 'battle_card_menu_open_retry', **_battle_labels(cur),
+                        card=flow.get('card'),
+                        observed_metric=metric,
+                        resulting_event='menu_open_retry_not_yet_confirmed',
+                        reason=('開放Bのあと未読可の戦闘画面が致死圏の早期窓まで続くため、1回だけ再送する'
+                                if evidence == 'critical_open_unconfirmed' else
+                                '開放Bのあと未読可の戦闘画面が描画待ちを超えて続くため、開き途中の取消しを避けつつ間隔を置いて再送する'))
+                return [pad('b')]
+            _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
+            if selection_in_flight:
+                cur['card_unreadable_released'] = True
+            return []
+        if stage in ('down', 'list'):
+            waits = int(flow.get('list_open_battle_waits') or 0) + 1
+            flow['list_open_battle_waits'] = waits
+            if waits >= CARD_LIST_OPEN_WAITS:
+                _card_use_unclassified(mem, cur, '切り札一覧が開かないまま白兵へ戻った')
+                if selection_in_flight:
+                    cur['card_unreadable_released'] = True
+            return []
+        if stage == 'announce' and selection_in_flight:
+            waited = int(flow.get('battle_frames_without_receipt') or 0) + 1
+            flow['battle_frames_without_receipt'] = waited
+            if waited >= 2:
+                _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
+                cur['card_unreadable_released'] = True
+            return []
+    pending = cur.get('command_open_pending')
+    if isinstance(pending, dict):
+        issued_at = pending.get('issued_at')
+        elapsed = (time.monotonic() - float(issued_at)
+                   if type(issued_at) in (int, float) else None)
+        critical, _, _ = _command_open_critical_egg_melee(mem, cur, pending)
+        dying_with_egg = _command_open_dying_egg(mem, cur, pending)
+        if ((critical or dying_with_egg) and not pending.get('critical_open_retry_used')
+                and elapsed is not None and elapsed >= COMMAND_OPEN_CRITICAL_RETRY_SECONDS):
+            retry = _command_open_retry(mem, cur, pending, screen.kind,
+                                        evidence='critical_open_unconfirmed')
+            if retry:
+                pending['critical_open_retry_used'] = True
+                return [pad('b')]
+        waits = int(pending.get('unreadable_waits') or 0) + 1
+        pending['unreadable_waits'] = waits
+        if waits <= COMMAND_OPEN_UNREADABLE_WAITS:
+            return []
+        if elapsed is not None and elapsed < COMMAND_OPEN_CONFIRM_SECONDS:
+            return []
+        retry = _command_open_retry(mem, cur, pending, screen.kind,
+                                    evidence='unreadable_panel_wait_exceeded')
+        if retry:
+            return [pad('b')]
+        _settle_unreadable_command_open(mem, cur, pending)
+    if ((cur.get('command_open_unreadable_expired') or cur.get('card_unreadable_released'))
+            and _unreadable_power_mash_ready(mem, cur)):
+        _record(mem, 'battle_melee', **_battle_labels(cur),
+                enemy=cur.get('enemy'), enemy_hp=cur.get('enemy_hp'),
+                ally_hp=cur.get('ally_hp'),
+                observed_metric={'melee_balance': _melee_balance(cur),
+                                 'screen': screen.kind},
+                melee_control_mode='unreadable_power_mash',
+                a_frames_sent=POWER_TAPS * 3,
+                reason='未読可パネルの操作待ちを清算しても白兵が続くため、A連打入力を再開')
+        return _power_mash(mem, cur)
+    return []
+
+
+def _end_allied_egg_on_melee(mem, cur):
+    """A full general melee panel ends the allied egg monster stage."""
+    if not isinstance(cur, dict) or not cur.get('ally_egg_summoned') or cur.get('ally_egg_lost'):
+        return
+    cur['ally_egg_lost'] = True
+    cur['ally_egg_lost_tick'] = int(mem.get('tick') or 0)
+    _record(mem, 'battle_ally_egg_ended', **_battle_labels(cur),
+            observed_metric={'ally': cur.get('ally'), 'enemy': cur.get('enemy'),
+                             'tick': cur['ally_egg_lost_tick'], 'evidence': 'melee_panel'},
+            reason='味方卵モンスターの召喚後に将軍の白兵パネルへ戻ったため、卵段階の終了として切り札優先へ進む')
 
 
 def battle_step(screen: Screen, mem):
@@ -685,9 +1127,19 @@ def battle_step(screen: Screen, mem):
             mem['battle'].pop('unlocated_successor_seen', None)
             mem['battle'].pop('unlocated_zero_candidate', None)
             mem['battle'].pop('finished_replacement_seen', None)
+            return _unreadable_battle_frame(screen, mem, mem['battle'])
         return []  # partial panel must not replace the last clear HP/context
+    # The measured battle foreground supersedes any castle-menu open that was
+    # still inside its bounded post-A grace.  Keeping that grace into the fight
+    # makes text/unknown battle transitions look like a castle menu owner and
+    # can starve the opening card input (#6786).
+    for key in ('expect_menu', 'expect_menu_reads', 'expect_menu_count_tick'):
+        mem.pop(key, None)
     _migrate_card_evidence(mem)
     cur = mem.get('battle')
+    seed_handoff = _prepare_boss_seed_handoff(mem, cur, b)
+    if seed_handoff is not None or _is_boss_entry_seed(cur):
+        cur = None
     if cur:
         cur.pop('defeat_owner', None)  # a later complete combat panel invalidates the post-combat flag
         # docich#4707: the announce banner covers the HP panel, so the drop a
@@ -699,10 +1151,11 @@ def battle_step(screen: Screen, mem):
             opening = pending.get('hp')
             tick = int(mem.get('tick') or 0)
             if type(opening) is int and type(b.enemy_hp) is int and b.enemy_hp < opening:
-                used = cur.setdefault('cards_used', [])
                 card = pending.get('card')
-                if card and card not in used:
-                    used.append(card)
+                _note_card_used(cur, card)
+                unclassified = cur.get('cards_unclassified')
+                if isinstance(unclassified, list) and card in unclassified:
+                    unclassified.remove(card)
                 cur['card_consumption_complete'] = True
                 _record(mem, 'battle_card_effect_confirmed',
                         **_battle_labels(cur), card=card,
@@ -717,6 +1170,16 @@ def battle_step(screen: Screen, mem):
                 or _attack_defender_successor(mem, cur, b) or _unlocated_successor(mem, cur, b)):
             if not _finished_record_replaced(mem, cur, b):
                 _card_battle_reading(screen, cur, mem)
+                flow = cur.get('card_flow')
+                if (isinstance(flow, dict) and flow.get('stage') == 'menu'
+                        and not flow.get('read_kit')):
+                    # The opening exchange can make a complete OCR read stale or
+                    # wrong while the command menu is still drawing.  Keep that
+                    # bounded open clock moving; otherwise no retry is ever sent
+                    # even though every foreground frame is battle-classified
+                    # (#6806).  The unchanged retry budget bounds a truly new battle.
+                    return _unreadable_battle_frame(
+                        screen, mem, cur, transition_screen='battle_context_mismatch')
                 return []
         cur = None
     elif cur:
@@ -745,11 +1208,45 @@ def battle_step(screen: Screen, mem):
         # runs before the new battle record is built.
         observe_chapter_general(mem, b.enemy)
         context = _battle_context(mem, b.ally)
+        # A battle always opens above zero HP, so a panel reading of 0 is a
+        # failed read, not a wounded general (docich#5983: カシュー read ally_hp=0
+        # at battle_start against the chapter-8 boss, which silently disabled
+        # every survival path -- those all require hp > 0 -- and the general
+        # died with an unused egg). Keep the last measured HP and mark the
+        # reading unread instead of trusting the zero.
+        ally_hp, ally_hp_unread = _battle_start_ally_hp(mem, b.ally, b.ally_hp)
         cur = mem['battle'] = {'enemy': b.enemy, 'ally': b.ally, 'start_enemy_hp': b.enemy_hp,
-                               'start_ally_hp': b.ally_hp, 'cards_used': [], 'plan': None,
+                               'start_ally_hp': ally_hp, 'cards_used': [], 'plan': None,
                                'cards_selected': [], 'cards_missing': [], 'cards_unclassified': [],
                                'card_consumption_complete': True, 'card_evidence_version': 1,
                                **context}
+        if ally_hp_unread:
+            cur['ally_hp_unread'] = True
+        # docich#6220: a defender-successor handoff already measured this
+        # ally above 0 in the fight it just closed; consume that receipt once.
+        if mem.pop('battle_ally_hp_verified', None) == b.ally:
+            cur['ally_hp_positive_seen'] = True
+        successor_egg = mem.pop('attack_successor_egg_evidence', None)
+        if (isinstance(successor_egg, dict)
+                and successor_egg.get('ally') == b.ally
+                and successor_egg.get('enemy') == b.enemy
+                and successor_egg.get('castle') == cur.get('castle')):
+            # docich#6757: keep predecessor evidence separate from the live
+            # battle controls. It is terminal-receipt evidence for the same
+            # continuous attack, not proof that this defender's menu was opened.
+            cur['predecessor_egg_evidence'] = dict(successor_egg.get('evidence') or {})
+        successor_cards_empty = mem.pop('attack_successor_cards_empty', None)
+        if (isinstance(successor_cards_empty, dict)
+                and successor_cards_empty.get('ally') == b.ally
+                and successor_cards_empty.get('enemy') == b.enemy
+                and successor_cards_empty.get('castle') == cur.get('castle')):
+            cur['cards_empty_observed'] = True
+        if seed_handoff is not None:
+            cur['panel'] = 'boss_entry_measured'
+            cur['precombat'] = False
+            cur['summon_scene'] = True
+            cur['enemy_expected'] = seed_handoff.get('enemy_expected')
+            cur['seed_panel'] = seed_handoff.get('panel')
         if (identity is not None and isinstance(previous_candidate, list)
                 and len(previous_candidate) == 3
                 and run_identity(previous_candidate[0]) == identity
@@ -768,6 +1265,10 @@ def battle_step(screen: Screen, mem):
             mem['hero_max_hp'] = max(int(mem.get('hero_max_hp') or 0), b.ally_hp)
             cur['ref_ally_hp'] = mem['hero_max_hp']
         _bind_battle_strategy(mem, cur)
+        if cur.get('step') and cur.get('context') == 'unclassified_location':
+            from .map import confirm_sortie_launch_from_field
+            confirm_sortie_launch_from_field(mem, general=b.ally, step=cur.get('step'),
+                                             evidence='battle_start', enemy=b.enemy)
         if cur.get('step') and not (_plan_region(mem).get('attack') or {}).get('step'):
             # The order id stayed unknown (ambiguous entry): only the marching
             # sortie's kit is bound, and the record says so.
@@ -777,7 +1278,7 @@ def battle_step(screen: Screen, mem):
                     reason='出撃注文を特定できない突入のため、同じ将軍の進軍中出撃の携行札だけを結び付け')
         _bind_substitute_defender(mem, cur, b)
         _bind_event_duel(mem, cur)
-        planned = _planned_battle_cards(mem, cur, b.enemy)
+        planned = [] if cur.get('event_duel') is True else _planned_battle_cards(mem, cur, b.enemy)
         cur['planned_cards'] = list(planned)
         if isinstance(b.ally, str) and type(b.ally_hp) is int:
             # The HP this general brought into the fight is the only measured
@@ -799,6 +1300,7 @@ def battle_step(screen: Screen, mem):
         _record(mem, 'battle_start', **_battle_labels(cur), enemy=b.enemy, ally=b.ally,
                 expected_metric=cur['strategy_expected'],
                 observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
+                                 'ally_hp_unread': ally_hp_unread,
                                  'ally_soldiers': army[0], 'enemy_soldiers': army[1]},
                 planned_cards=planned, context=cur.get('context', 'message'),
                 enemy_hp=b.enemy_hp, ally_hp=b.ally_hp, castle=cur['castle'],
@@ -807,6 +1309,14 @@ def battle_step(screen: Screen, mem):
         _note_boss_panel_hp(mem, b)
         _mark_defense_seen(mem, cur)
         _tally(mem, 'battles_started')
+        if seed_handoff is not None:
+            _record(mem, 'boss_battle_seed_handoff', **_battle_labels(cur),
+                    enemy=b.enemy, ally=b.ally, castle=cur.get('castle'), side=cur.get('side'),
+                    observed_metric={'seed_panel': seed_handoff.get('panel'),
+                                     'panel': cur.get('panel'),
+                                     'enemy_expected': seed_handoff.get('enemy_expected'),
+                                     'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp},
+                    reason='ボス突入の戦闘前記録を完全パネルの実測戦闘記録へ明示的に移行')
         # 将軍 (最大HP) と携行切り札 (卵落・ID合計) の組み合わせで、この戦闘の
         # 「卵を使わせない／落とさせる」方針を先に決めて記録する。卵を使える能力が
         # ない・不明な敵では方針もないので記録しない (卵の有無自体は battle_melee の
@@ -820,6 +1330,7 @@ def battle_step(screen: Screen, mem):
     if (b.enemy, b.ally) != (cur['enemy'], cur['ally']):
         return []            # faded/partial panel: keep the last clear reading
     cur['away'] = 0
+    _end_allied_egg_on_melee(mem, cur)
     # Keep the display projection on the same arithmetic as this observation:
     # consumed cards and the enemy-egg state must not stay at the opening
     # snapshot (#2364). This only rewrites cur['egg_plan']; it records nothing
@@ -830,6 +1341,8 @@ def battle_step(screen: Screen, mem):
     from . import okunote
     okunote.combat_return(screen, mem, cur)
     cur.pop('okunote_flow', None)  # the command finished; a later use is a new attempt
+    if isinstance(cur.get('survival'), dict):
+        cur['survival'].pop('egg_wait_timed_out', None)
     preempt_guard = cur.get('okunote_egg_preempt') or {}
     if preempt_guard.get('selected'):
         # A complete human-battle panel ends the menu episode. Keep the
@@ -839,6 +1352,30 @@ def battle_step(screen: Screen, mem):
         preempt_guard.pop('unread_ticks', None)
     _observe_unlocated_zero(mem, cur, b)
     _card_battle_reading(screen, cur, mem)
+    flow = cur.get('card_flow')
+    if isinstance(flow, dict):
+        card = flow.get('card')
+        selected = (flow.get('stage') == 'list'
+                    and (flow.get('selection_planned') is True
+                         or (isinstance(card, str) and card in (cur.get('cards_spend_retry') or []))))
+        opening_hp = flow.get('enemy_hp_at_open')
+        opening_soldiers = flow.get('enemy_soldiers_at_open')
+        if selected and type(opening_hp) is int and type(b.enemy_hp) is int and b.enemy_hp < opening_hp:
+            _confirm_card_effect(
+                mem, cur, flow,
+                observed={'evidence': 'enemy_hp_drop', 'enemy_hp_at_open': opening_hp,
+                          'enemy_hp': b.enemy_hp},
+                expected='敵HPの低下',
+                reason='選択済み切り札の一覧待ち中に敵HP低下を実測したため、使用を確定して戦闘判断へ戻る')
+        elif (selected and type(opening_soldiers) is int and type(cur.get('enemy_soldiers')) is int
+              and cur.get('enemy_soldiers') < opening_soldiers):
+            _confirm_card_effect(
+                mem, cur, flow,
+                observed={'evidence': 'enemy_soldiers_drop',
+                          'enemy_soldiers_at_open': opening_soldiers,
+                          'enemy_soldiers': cur.get('enemy_soldiers')},
+                expected='敵の兵士数の減少',
+                reason='選択済み切り札の一覧待ち中に敵兵士の減少を実測したため、使用を確定して戦闘判断へ戻る')
     cur['own_egg_zero_observed'] = _own_egg_empty(mem, cur)
     cur['own_egg_positive_observed'] = _own_egg_positive(mem, cur)
     from ..os_layer.roster import dirty_status
@@ -851,12 +1388,13 @@ def battle_step(screen: Screen, mem):
         # unchanged while hero 66->55). Do not wait for an enemy HP drop
         # before starting the carried post-clash boss sequence.
         cur['clashed'] = True
-    if b.enemy_hp == 0 or b.ally_hp == 0:
+    if b.enemy_hp == 0 or (b.ally_hp == 0 and not _ally_zero_unverified(cur)):
         if (cur.get('card_flow') or {}).get('stage') == 'menu':
             # A panel at zero is the end of the fight: drop the opening card
             # that has not reached the command menu yet instead of pushing B
             # after a resolution the chart cannot follow up on.
-            cur['card_flow'] = None
+            _release_interrupted_card_flow(
+                mem, cur, '選択済み・消費未確認のまま戦闘終了パネルへ進んだため中断')
         return []
     # The opening taunt can coexist with a complete HP panel. B is ignored
     # while it is visible, so do not spend any opening budget or pending wait.
@@ -881,6 +1419,22 @@ def battle_step(screen: Screen, mem):
                     reason='開始台詞の保留が上限に達したため、既存の戦闘判断へ戻す')
     else:
         cur.pop('opening_dialogue_waits', None)
+    if cur.get('event_duel') is True:
+        # A monthly event duel has no command menu.  Cards/eggs/retreat all
+        # begin with B, and the card planner can otherwise reuse a stale
+        # sortie kit snapshot: in the g1342 Cassis duel the opening plan sent
+        # B for eight seconds while どうし fell 90 -> 25, then he lost 0 -> 3.
+        # Drop only an unopened menu flow and keep any already-announced use
+        # unclassified; the duel itself must spend every controllable frame
+        # on the clash A burst.
+        flow = cur.get('card_flow')
+        if flow:
+            if flow.get('stage') == 'announce':
+                _card_use_unclassified(mem, cur, '一騎打ちにコマンドメニューはなく、未確認の切り札使用を待てない')
+            else:
+                _release_interrupted_card_flow(
+                    mem, cur, '選択済み・消費未確認のまま一騎打ちへ置き換わったため中断')
+        return _melee_step(mem, cur)
     # Card selection and subsequent damage do not prove that the card hit:
     # the A input may not have reached the game, and melee also lowers HP.
     _observe_egg_drop_candidate(mem, cur)
@@ -889,11 +1443,28 @@ def battle_step(screen: Screen, mem):
     melee_followup = _card_melee_ready(mem, cur)
     # An eligible carried egg-drop card opens before an easy melee finish:
     # the owner's rule is unconditional once the enemy egg and max-HP
-    # remainder are known. A prior selection is not a new opening.
-    if _one_hit_lethal(cur) and not _egg_plan(mem, cur).get('dropper'):
+    # remainder are known. A prior selection is not a new opening. At enemy
+    # HP1 outside a boss battle the 2026-11-25 conservation rule always wins:
+    # no card, okunote or egg is spent, even when soldiers still stand.
+    hold = _hp1_resource_hold(cur)
+    if _one_hit_lethal(cur) and (hold or not _egg_plan(mem, cur).get('dropper')):
         return _one_hit_finish_step(mem, cur)
-    opening_wait = _command_open_wait(mem, cur)
+    if hold:
+        return _hp1_hold_step(mem, cur)
+    opening_wait = _command_open_wait(mem, cur, screen.kind)
     if opening_wait is not None:
+        if opening_wait == COMMAND_OPEN_RETRY:
+            return [pad('b')]
+        if opening_wait == COMMAND_OPEN_CRITICAL_MELEE:
+            _record(mem, 'battle_melee', **_battle_labels(cur),
+                    enemy=cur.get('enemy'), enemy_hp=cur.get('enemy_hp'),
+                    ally_hp=cur.get('ally_hp'),
+                    observed_metric={'melee_balance': _melee_balance(cur),
+                                     'screen': screen.kind},
+                    melee_control_mode='critical_command_open_power_mash',
+                    a_frames_sent=POWER_TAPS * 3,
+                    reason='卵優先メニュー未確認のまま致死ペースの被弾が続くため、このフレームはBを再送せず白兵A連打で耐える')
+            return _power_mash(mem, cur)
         return opening_wait
     if _egg_rescue_pending(cur):
         return [{'type': 'wait', 'ms': 50}]
@@ -905,7 +1476,8 @@ def battle_step(screen: Screen, mem):
         if (cur.get('card_flow') or {}).get('stage') == 'announce':
             _card_use_unclassified(mem, cur, '危険HPで本人の卵を確認するため、未確認の切り札使用は未分類として保持')
         else:
-            cur['card_flow'] = None
+            _release_interrupted_card_flow(
+                mem, cur, '選択済み・消費未確認のまま本人卵の救済確認へ置き換わったため中断')
         rescue = _survival_state(mem, cur)
         rescue.update(egg_priority=True, opens=rescue['opens'] + 1,
                       pending_opens=rescue.get('pending_opens', 0) + 1, menu_ticks=0)
@@ -914,6 +1486,25 @@ def battle_step(screen: Screen, mem):
                 observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
                                  'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally'))},
                 reason='本人の卵残数が正数で未試行のため、退却より先に実メニューの召喚可否を確認')
+        return _human_menu_open(cur, 'survival', mem)
+    # #5157: do not wait for the old 40%-of-opening-HP/critical gate when a
+    # measured losing trade has already consumed 30% and a real resource remains.
+    if not dropper_due and not melee_followup and _early_resource_rescue_needed(mem, cur):
+        rescue = _survival_state(mem, cur)
+        rescue['early_resource_triggered'] = True
+        rescue['opens'] = int(rescue.get('opens') or 0) + 1
+        rescue['pending_opens'] = int(rescue.get('pending_opens') or 0) + 1
+        rescue['menu_ticks'] = 0
+        hp, start = cur.get('ally_hp'), cur.get('start_ally_hp')
+        _record(mem, 'battle_survival_early_resource', **_battle_labels(cur),
+                general=cur.get('ally'), enemy=cur.get('enemy'),
+                observed_metric={'ally_hp': hp, 'start_ally_hp': start,
+                                 'hp_lost': start - hp,
+                                 'remaining_tenths': hp * 10 // start,
+                                 'threshold_remaining_tenths': 7,
+                                 'melee_balance': _melee_balance(cur)},
+                expected_metric='damage gateを通る実携行札または本人の正数卵',
+                reason='白兵劣勢かつ開始HPから30%以上減少し、即死帯より前に実資源の救済メニューを確認')
         return _human_menu_open(cur, 'survival', mem)
     retreat = None if melee_followup or dropper_due else _hero_retreat_open(mem, cur)
     if retreat is not None:
@@ -927,10 +1518,18 @@ def battle_step(screen: Screen, mem):
     if cur.get('card_flow'):
         flow = cur['card_flow']
         if flow.get('read_kit'):
-            # Open the command menu with the existing bounded B retries; no
-            # selection is ever made from a read-only kit flow.
+            # Open the command menu with bounded, spaced B retries; no
+            # selection is ever made from a read-only kit flow.  B toggles the
+            # menu, so consecutive presses cancel the open they wait for.
             flow['battle_frames_without_receipt'] = int(flow.get('battle_frames_without_receipt') or 0) + 1
-            if flow['battle_frames_without_receipt'] <= CARD_MENU_OPEN_RETRIES:
+            waited = flow['battle_frames_without_receipt']
+            since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
+            retries = int(flow.get('menu_open_retries') or 0)
+            if since_b < CARD_MENU_OPEN_DRAW_WAITS:
+                return []
+            if retries < CARD_MENU_OPEN_RETRIES:
+                flow['menu_open_last_b_frame'] = waited
+                flow['menu_open_retries'] = retries + 1
                 return [pad('b')]
             _defense_kit_read_unread(mem, cur, 'コマンドメニューが開かないため上限')
             return [pad('b')]
@@ -954,11 +1553,11 @@ def battle_step(screen: Screen, mem):
                                              '選択後の敵HP低下と白兵復帰を実測したため、使用告知は未確認のまま後続札へ進む'))
         else:
             stage = flow.get('stage')
-            if stage != 'menu' and _card_picker_rows(screen):
+            from . import battle_menus
+            if (battle_menus._is_empty_card_list_text(screen)
+                    or (stage != 'menu' and _card_picker_rows(screen))):
                 # 実切り札一覧がHPパネルと併存して battle 分類のまま残る実画面
-                # がある。一覧の選択手順へそのまま渡す ('menu'/'down' の帳簿
-                # ずれは card_list_step 側で現段へ揃える)。
-                from . import battle_menus
+                # がある。空表示は札行を持たないので、行検出だけでは取りこぼす。
                 return battle_menus.card_list_step(screen, mem)
             if stage in ('down', 'list'):
                 # きりふだ行への確定から一覧の描画までは数観測掛かる。間の実
@@ -973,9 +1572,44 @@ def battle_step(screen: Screen, mem):
             flow['battle_frames_without_receipt'] = flow.get('battle_frames_without_receipt', 0) + 1
             waited = flow['battle_frames_without_receipt']
             opening = stage == 'menu'
-            if opening and waited <= CARD_MENU_OPEN_RETRIES:
-                return [pad('b')]
-            if waited >= (CARD_MENU_OPEN_RETRIES + 1 if opening else 2):
+            if opening:
+                # docich#6202: B toggles the command menu.  Firing the retry
+                # on consecutive battle frames cancels the open that is still
+                # drawing (measured B-to-menu latency up to ~5 s, #6213), so
+                # the menu never appears and the confirmation wait burns the
+                # rescue window of a fast lethal battle (g1502 2026-12-05
+                # 01:42: B,B in the first two seconds, melee frame at the
+                # selection press, death 15 s later with the card unused).
+                # Wait out the draw window after each B before concluding the
+                # press was not received.  A losing low-HP/burst-danger opening
+                # gets one shorter timed retry first; otherwise the full window
+                # itself consumes the rescue window (#6806).
+                evidence, open_elapsed = _card_menu_open_retry_due(mem, cur, flow)
+                if evidence is None:
+                    return []
+                retries = int(flow.get('menu_open_retries') or 0)
+                if retries < CARD_MENU_OPEN_RETRIES:
+                    flow['menu_open_last_b_frame'] = waited
+                    flow['menu_open_retries'] = retries + 1
+                    flow['menu_open_issued_at'] = time.monotonic()
+                    if evidence == 'critical_open_unconfirmed':
+                        flow['critical_open_retry_used'] = True
+                    metric = {'retry': retries + 1,
+                              'battle_frames_without_receipt': waited,
+                              'evidence': evidence}
+                    if open_elapsed is not None:
+                        metric['open_elapsed_s'] = round(open_elapsed, 3)
+                    _record(mem, 'battle_card_menu_open_retry', **_battle_labels(cur),
+                            card=flow.get('card'),
+                            observed_metric=metric,
+                            resulting_event='menu_open_retry_not_yet_confirmed',
+                            reason=('開放Bの確認が致死圏の早期窓まで取れないため、1回だけ再送する'
+                                    if evidence == 'critical_open_unconfirmed' else
+                                    '開放Bから描画待ちを空けてもメニューが開かないため、開き途中の取消しを避け間隔を置いて再送する'))
+                    return [pad('b')]
+                _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
+                return []
+            if waited >= 2:
                 _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
             return []
     if melee_followup:
@@ -995,10 +1629,22 @@ def battle_step(screen: Screen, mem):
     # 元の並びはtactic ID用に保ち、実行順は成立する開幕卵落→
     # 再攻撃extra→チャート/強敵札（2026-11-06オーナー指定）。
     egg_plan = _egg_plan(mem, cur)
-    tactics = [*extra, *_tactics(mem, cur.get('step')),
-               *_egg_drop_tactics(mem, cur, b.enemy, egg_plan),
-               *_strong_card_tactics(mem, cur, b.enemy)]
-    tactics.extend(_carried_opening_tactics(mem, cur, tactics))
+    # Owner 2026-11-25: 卵なし・敵卵あり、または戦闘力×残HP×残兵士の総合
+    # スコアで劣勢なら、ピンチでなくても切り札で押し切る。卵落が成立する札は
+    # 従来どおり最優先（この圧力より前）。
+    if _egg_race_pressure(mem, cur):
+        pressure_reason = '卵なし・敵に卵あり'
+    elif _score_pressure(mem, cur):
+        pressure_reason = '総合戦力で劣勢'
+    else:
+        pressure_reason = None
+    pressure = pressure_reason is not None
+    tactics = [] if cur.get('cards_empty_observed') else [
+        *extra, *_tactics(mem, cur.get('step')),
+        *_egg_drop_tactics(mem, cur, b.enemy, egg_plan),
+        *_strong_card_tactics(mem, cur, b.enemy)]
+    tactics.extend(_carried_opening_tactics(mem, cur, tactics, pressure=pressure,
+                                            pressure_reason=pressure_reason))
     # Even old chart/override tactics cannot spend a boss-only card on an ordinary foe.
     if not _boss_tactics_allowed(mem, cur):
         tactics = [t for t in tactics if t['card'] not in reference.BOSS_ONLY_CARDS]
@@ -1015,12 +1661,17 @@ def battle_step(screen: Screen, mem):
             return 0                   # any measured carried egg drop opens first
         if index < len(extra):
             return 1                   # retry/override opener only after egg drop
+        if tactic.get('egg_race'):
+            return 1                   # 卵なし・敵卵ありの押し込みも卵落の次
         if str(tactic.get('tactic_id') or '').startswith('d:'):
             return 3                   # unverified default: only when nothing else is due
         return 2                       # verified chart tactic / strong card
 
     ordered = sorted(enumerate(tactics), key=_tactic_rank)
+    egg_opening_preempt = _egg_opening_preempt(mem, cur)
     for index, tactic in ordered:
+        if egg_opening_preempt:
+            break
         tid = tactic.get('tactic_id') or f"{'x' if index < len(extra) else 'c'}{index}:{tactic['card']}"
         if not _tactic_enemy_ok(tactic, b.enemy, cur) or tid in done:
             continue
@@ -1030,8 +1681,9 @@ def battle_step(screen: Screen, mem):
         # later chart; another carried copy remains eligible.
         inventory = next((row for row in egg_plan.get('cards', [])
                           if row['name'] == tactic['card']), None)
+        ledger_step = tactic.get('kit_step') or cur.get('step')
         consumed = [*(cur.get('cards_selected') or []),
-                    *((mem.get('kit_spent') or {}).get(cur.get('step')) or [])]
+                    *((mem.get('kit_spent') or {}).get(ledger_step) or [])]
         if (tactic['card'] in consumed and egg_plan.get('kit_known')
                 and (inventory is None or inventory.get('available') == 0)):
             continue
@@ -1055,6 +1707,15 @@ def battle_step(screen: Screen, mem):
                    and b.enemy_hp <= tactic['when_hp_at_most'])
                or (tactic.get('after_clash') and cur.get('clashed'))
                or (tactic.get('after_card') and tactic['after_card'] in attempted))
+        # Owner 2026-11-25: 卵なし・敵卵あり、または総合スコアで劣勢なら、
+        # チャートのHP/激突の時期を待たずに携行札を開く。連鎖の後続
+        # (after_card) は前札の実行を待つ。
+        forced = bool(pressure and not due and not tactic.get('after_card')
+                      and egg_plan.get('kit_known') and inventory is not None
+                      and type(inventory.get('available')) is int
+                      and inventory['available'] > 0)
+        if forced:
+            due = True
         if due:
             # A prior rejection may be retried only after the measured HP or
             # soldier counts change.  A planned card is not proof that it can
@@ -1071,16 +1732,20 @@ def battle_step(screen: Screen, mem):
                                    and tactic['after_card'] not in cur['cards_used']
                                    and tactic['after_card'] in (cur.get('cards_unclassified') or []))
             note = tactic['note']
+            if forced:
+                note = f"{note}（{pressure_reason}のため、チャートの時期を待たず使用）"
             if chained_unconfirmed:
                 note = f"{note}（前札の実使用告知は未校正のため選択記録で連続使用）"
                 if not cur.get('deviation_reason'):
                     cur['strategy_variant'] = 'after_card_unconfirmed'
                     cur['deviation_reason'] = '前の切り札の実使用告知が未校正のため、選択記録を根拠に連続使用を継続'
-            cur['card_flow'] = {'card': tactic['card'], 'stage': 'menu', 'note': note,
-                                'enemy_hp_at_open': b.enemy_hp, 'tactic_id': tid,
-                                'enemy_soldiers_at_open': cur.get('enemy_soldiers'),
-                                'egg_drop_only': bool(tactic.get('egg_drop_only')),
-                                'kit_source': egg_plan.get('kit_source')}
+            _begin_card_flow(mem, cur, {'card': tactic['card'], 'stage': 'menu', 'note': note,
+                                        'enemy_hp_at_open': b.enemy_hp, 'tactic_id': tid,
+                                        'enemy_soldiers_at_open': cur.get('enemy_soldiers'),
+                                        'egg_drop_only': bool(tactic.get('egg_drop_only')),
+                                        'kit_source': egg_plan.get('kit_source'),
+                                        **({'kit_step': tactic['kit_step']} if tactic.get('kit_step') else {})},
+                             source='chart_tactic')
             # 卵落が最大HP合計の余りを超える札は、命中すれば敵の卵を落とす。
             # どの札が落ちさせても同じなので、チャート札も同じ根拠で監視する。
             drop_evidence = _egg_drop_evidence(cur, tactic['card'])
@@ -1092,6 +1757,9 @@ def battle_step(screen: Screen, mem):
                     observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
                                      'card_damage_gate': damage_gate},
                     **({'strong_enemy': strong_evidence} if strong_evidence is not None else {}),
+                    **({'egg_race_pressure': True}
+                       if (forced or tactic.get('egg_race')) and pressure_reason == '卵なし・敵に卵あり' else {}),
+                    **({'card_pressure': pressure_reason} if pressure else {}),
                     **({'egg_drop': drop_evidence,
                         'egg_plan': {key: egg_plan.get(key) for key in
                                      ('threat', 'deny_opening_egg', 'id_sum', 'droppers',
@@ -1120,10 +1788,28 @@ def battle_step(screen: Screen, mem):
                 observed_metric={'ally_hp': cur['ally_hp'], 'enemy_hp': cur['enemy_hp']},
                 reason='先の使用不能メニューを確認後、押し負けが実測されたため一度だけ再確認')
         return [pad('b')]
-    if _survival_needed(cur):
+    chain = _card_chain_needed(mem, cur)
+    post_summon = _post_summon_rescue_rearm(mem, cur)
+    if _survival_needed(cur) or chain or post_summon:
         rescue = _survival_state(mem, cur)
+        chain_attempts = _card_chain_attempt_count(cur)
+        if (chain and not cur.get('cards_empty_observed') and rescue.get('exhausted')
+                and rescue.get('chain_rearmed_for') != chain_attempts):
+            # docich#5998/#5987: 確定使用または選択済み・告知未確認の決着1件
+            # ごとに一度だけ、使い切り判定を戻して次の携行札へ進める。
+            # 決着数が増えない空振りでは戻らないため有限。
+            rescue.update(exhausted=False, menu_ticks=0, pending_opens=0,
+                          cards_exhausted=False)
+            rescue['chain_rearmed_for'] = chain_attempts
+            _record(mem, 'battle_card_chain_rearm', **_battle_labels(cur),
+                    observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
+                                     'cards_used': len(cur.get('cards_used') or []),
+                                     'cards_unclassified': len(cur.get('cards_unclassified') or []),
+                                     'card_chain_attempts': chain_attempts,
+                                     'cards_left': _carried_cards_left(mem, cur)[:6]},
+                    reason='切り札の使用または選択済みの未確認決着が1件進んだため、残りの携行札へ有限の追加枠で連続使用を再開する')
         if (_critical_survival_needed(cur) and not rescue.get('critical_open_recheck')
-                and not rescue.get('egg_attempted')
+                and not _egg_attempt_spent(rescue, cur.get('ally_hp'))
                 and (rescue.get('exhausted') or rescue['opens'] >= 12
                      or rescue.get('pending_opens', 0) >= 3)):
             # g749 hero/Athena: three unacknowledged B requests exhausted
@@ -1159,7 +1845,38 @@ def battle_step(screen: Screen, mem):
     kit_read = _defense_kit_read_open(mem, cur)
     if kit_read is not None:
         return kit_read
+    opening_menu = _opening_resource_menu_open(mem, cur)
+    if opening_menu is not None:
+        return opening_menu
     return _melee_step(mem, cur)
+
+
+def _hp1_hold_step(mem, cur):
+    """Melee a non-boss HP1 enemy without spending a card, okunote or egg.
+
+    Owner 2026-11-25: ボス戦以外では、相手のHPが1なら切り札や奥の手や卵を
+    使わない. Enemy soldiers may still stand, so this deliberately has its own
+    record instead of claiming ``battle_one_hit_finish``: the next push is
+    not guaranteed to be the last one. The card flow is dropped before any
+    list selection; an already-announced use stays unclassified.
+    """
+    flow = cur.get('card_flow')
+    if flow:
+        if flow.get('stage') == 'announce':
+            _card_use_unclassified(
+                mem, cur, '相手HP1で資源を使わないため、未確認の切り札使用告知は未分類のまま白兵へ戻る')
+        else:
+            _release_interrupted_card_flow(
+                mem, cur, '選択済み・消費未確認のまま相手HP1の資源温存へ切り替わったため中断')
+    cur['melee_holds'] = 0
+    if not cur.get('hp1_hold'):
+        cur['hp1_hold'] = True
+        _record(mem, 'battle_hp1_resource_hold', **_battle_labels(cur),
+                enemy=cur.get('enemy'), enemy_hp=cur.get('enemy_hp'), ally_hp=cur.get('ally_hp'),
+                observed_metric={'enemy_hp': cur.get('enemy_hp'), 'ally_hp': cur.get('ally_hp'),
+                                 'enemy_soldiers': cur.get('enemy_soldiers'), 'boss': False},
+                reason='ボス戦以外で相手HPが1のため、切り札・奥の手・卵を使わず白兵で押し切る')
+    return _power_mash(mem, cur)
 
 
 def _one_hit_finish_step(mem, cur):
@@ -1169,7 +1886,8 @@ def _one_hit_finish_step(mem, cur):
         if flow.get('stage') == 'announce':
             _card_use_unclassified(mem, cur, '敵が一撃で倒れるため、未確認の切り札使用告知は未分類のまま白兵へ戻る')
         else:
-            cur['card_flow'] = None
+            _release_interrupted_card_flow(
+                mem, cur, '選択済み・消費未確認のまま一撃撃破の白兵へ切り替わったため中断')
     cur['melee_holds'] = 0
     if not cur.get('one_hit_finish'):
         cur['one_hit_finish'] = True
@@ -1221,14 +1939,18 @@ def _melee_step(mem, cur):
     cur['melee_holds'] = 0 if safe else holds + 1
     if probe:
         cur['card_damage_probe_ticks'] = probe_ticks + 1
-    if safe and not probe and _hero_losing_melee(cur):
+    if safe and not probe and not duel and _hero_losing_melee(cur):
         # Mashing a hero trade we are measurably losing ends the run: after
         # the hold budget the melee would push to HP 0 (g749 hero/Athena).
         # The command menu is the only way out of a defense, so reopen it
-        # while its result is still unobserved, bounded per fight.
+        # while its result is still unobserved, bounded per fight.  A monthly
+        # event duel has no B menu at all, so this recheck must not displace
+        # its A input there.
         rescue = _survival_state(mem, cur)
         reopens = int(rescue.get('hero_reopens') or 0)
         if (rescue.get('menu_ticks', 0) == 0 and not rescue.get('egg_attempted')
+                and not rescue.get('critical_open_recheck')
+                and not cur.get('command_open_pending')
                 and reopens < HERO_SURVIVAL_REOPEN_LIMIT):
             rescue.update(hero_reopens=reopens + 1, exhausted=False,
                           pending_opens=0, menu_ticks=0)
@@ -1322,6 +2044,53 @@ def note_duel_event(screen, mem):
         mem['duel_event'] = {'tick': int(mem.get('tick') or 0), 'text': flat[-40:]}
 
 
+def _card_flow_has_selection(cur, card_flow):
+    card = card_flow.get('card')
+    return bool(card_flow.get('selection_planned')) or (
+        isinstance(card, str) and card in (cur.get('cards_selected') or []))
+
+
+def _retreat_waits_for_card_path(cur):
+    """Let an already bounded card path finish before opening the retreat row.
+
+    The card flow itself has the menu/list/announce bounds, a failed opening
+    retry uses CARD_OPEN_ATTEMPTS, and a damage-gate recheck uses the survival
+    menu's existing opens/cards_checked bounds.  The immediate-loss floor is
+    the only exception: waiting there reproduces g460.
+    """
+    if _retreat_immediate_loss(cur):
+        return False
+    card_flow = cur.get('card_flow') or {}
+    if card_flow:
+        selected = _card_flow_has_selection(cur, card_flow)
+        if not selected:
+            return True
+        # docich#5799: an announce retry resets selection_planned and returns
+        # the flow to list/menu/down, but the card is still a bounded
+        # selection whose consumption receipt is unresolved.  Above the
+        # critical retreat HP (or while HP is unread) let that existing,
+        # bounded card path finish instead of superseding it with retreat.
+        hp = cur.get('ally_hp')
+        if type(hp) is not int or hp > GENERAL_CRITICAL_RETREAT_HP:
+            return True
+    retry = cur.get('card_open_retry_pending')
+    if isinstance(retry, dict):
+        waits = int(retry.get('waits') or 0)
+        if waits < CARD_OPEN_ATTEMPTS:
+            retry['waits'] = waits + 1
+            return True
+        cur.pop('card_open_retry_pending', None)
+    if (cur.get('card_damage_rescue_needed') is not True
+            or not isinstance(cur.get('card_damage_list_blocked'), dict)):
+        return False
+    rescue = cur.get('survival') or {}
+    if rescue.get('exhausted') or rescue.get('cards_exhausted'):
+        return False
+    return (int(rescue.get('opens') or 0) < 12
+            and int(rescue.get('pending_opens') or 0) < 3
+            and int(rescue.get('cards_checked') or 0) < CARD_SPEND_ATTEMPT_LIMIT)
+
+
 def _hero_retreat_open(mem, cur):
     if cur.get('event_duel'):
         return None
@@ -1347,19 +2116,15 @@ def _hero_retreat_open(mem, cur):
                                  'egg_attempts': rescue.get('egg_attempts')},
                 reason='防衛戦は退却できないため、危険時に卵の救済メニューを先に開く')
         return _human_menu_open(cur, 'survival', mem)
-    ally = cur.get('ally')
-    if (mem.get('chapter') == 9 and isinstance(ally, str)
-            and ally not in ('', NAME, 'しゅじんこう', 'しじんこう')):
-        # Owner 2026-11-09: in chapter 9 only the hero retreats, so the menu
-        # opened "to check the retreat" is refused at once
-        # (battle_retreat_forbidden) and, with the rescue already spent, it
-        # stayed open (the game paused) for 101 observations per cycle
-        # (g1190 2026-11-16 シェーブル vs ジェラート). Eggs and cards are
-        # still offered by the survival menu.
+    if not retreat_allowed_general(cur.get('ally')):
+        # Ordinary or weak generals must not open a retreat menu they cannot
+        # use; eggs, cards and おくのて stay with the survival path.
         return None
     if _critical_safe_card(mem, cur, cur.get('survival') or {}, for_retreat=True):
         return None
     if _egg_before_retreat(mem, cur):
+        return None
+    if _retreat_waits_for_card_path(cur):
         return None
     flow = cur.get('hero_retreat') or {}
     if flow.get('unavailable') or flow.get('exhausted') or flow.get('opens', 0) >= 3:
@@ -1395,9 +2160,33 @@ def _hero_retreat_open(mem, cur):
         _record(mem, 'battle_retreat_preempted_card', **_battle_labels(cur),
                 general=cur.get('ally'), enemy=cur.get('enemy'), card=pending_card,
                 observed_metric={'ally_hp': hp, 'enemy_hp': cur.get('enemy_hp'),
-                                 'card_confirmation': 'unclassified'},
+                                 'card_confirmation': 'unclassified',
+                                 'cards_selected': cur.get('cards_selected', []),
+                                 'cards_used': cur.get('cards_used', []),
+                                 # docich#5192/#5194: export the unclassified
+                                 # selection so the audit's cards_unconfirmed_only
+                                 # downgrade fires on the retreat path too. #5158/
+                                 # #5181 covered only the loss (battle_result) path.
+                                 'cards_unclassified': cur.get('cards_unclassified', [])},
                 resulting_event='retreat_preempted_card_use',
                 reason='切り札の使用確認を待つ間に将軍を失わず、主人公の敗北も避けるため退却を優先')
+    elif (_card_flow_has_selection(cur, card_flow)
+            and not _retreat_immediate_loss(cur)
+            and int(cur.get('retreat_card_grace') or 0) < RETREAT_CARD_GRACE_LIMIT):
+        # docich#5799: an announce retry resets the stage/selection flag, but
+        # it is still the same bounded selection.  Give that non-announce
+        # flow the same critical-HP grace instead of preempting it at once.
+        cur['retreat_card_grace'] = int(cur.get('retreat_card_grace') or 0) + 1
+        if cur['retreat_card_grace'] == 1:
+            _record(mem, 'battle_retreat_card_wait', **_battle_labels(cur),
+                    general=cur.get('ally'), enemy=cur.get('enemy'),
+                    card=card_flow.get('card'),
+                    observed_metric={'ally_hp': cur.get('ally_hp'),
+                                     'enemy_hp': cur.get('enemy_hp'),
+                                     'grace_limit': RETREAT_CARD_GRACE_LIMIT,
+                                     'stage': card_flow.get('stage')},
+                    reason='選択済み切り札の有界な再試行・使用確認を待ってから退却する (#5799)')
+        return None
     elif (not _retreat_immediate_loss(cur) and _retreat_cards_to_spend(cur)):
         # docich#4999: selected-but-unconfirmed cards get one bounded spend
         # retry through the survival menu before the retreat menu opens.
@@ -1416,9 +2205,32 @@ def _hero_retreat_open(mem, cur):
                                      'cards_unclassified': cur.get('cards_unclassified', [])},
                     reason='使用未確認の切り札が残るため、退却より先に救済メニューで1回だけ使用を試行 (#4999)')
             return _human_menu_open(cur, 'survival', mem)
+    if (cur.get('retreat_banned_noted')
+            and (cur.get('survival') or {}).get('exhausted')
+            and int((cur.get('hero_retreat') or {}).get('opens') or 0) > 0):
+        return None
     flow = cur.setdefault('hero_retreat', {})
     flow['opens'] = flow.get('opens', 0) + 1
-    cur['card_flow'] = None  # supersede an unselected chart card intention
+    interrupted_card_flow = cur.get('card_flow') or {}
+    selected_interrupted = (isinstance(interrupted_card_flow.get('card'), str)
+                            and interrupted_card_flow.get('card') in (cur.get('cards_selected') or []))
+    pending_card = interrupted_card_flow.get('card') if selected_interrupted else None
+    if selected_interrupted:
+        _release_interrupted_card_flow(
+            mem, cur, '選択済み・消費未確認のまま退却確認へ置き換わったため中断')
+        _record(mem, 'battle_retreat_preempted_card', **_battle_labels(cur),
+                general=cur.get('ally'), enemy=cur.get('enemy'), card=pending_card,
+                observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
+                                 'card_confirmation': 'unclassified',
+                                 'selected_interrupted': True,
+                                 'cards_selected': cur.get('cards_selected', []),
+                                 'cards_used': cur.get('cards_used', []),
+                                 'cards_unclassified': cur.get('cards_unclassified', [])},
+                resulting_event='retreat_preempted_card_use',
+                reason='選択済み・消費未確認の切り札 flow を抱えたまま退却を優先')
+    else:
+        _release_interrupted_card_flow(
+            mem, cur, '選択済み・消費未確認のまま退却確認へ置き換わったため中断')
     _record(mem, 'battle_hero_retreat_open', **_battle_labels(cur),
             general=cur.get('ally'), enemy=cur.get('enemy'),
             castle=cur.get('castle'), side=cur.get('side'),
@@ -1427,11 +2239,12 @@ def _hero_retreat_open(mem, cur):
                              'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally')),
                              'cards_selected': cur.get('cards_selected', []),
                              'cards_used': cur.get('cards_used', []),
+                             'cards_unclassified': cur.get('cards_unclassified', []),
                              'card_pending': (cur.get('card_flow') or {}).get('card')
                              if isinstance(cur.get('card_flow'), dict) else None,
                              'melee_balance': _melee_balance(cur),
                              'retreat_assessment': dict(cur.get('retreat_assessment') or {})},
-            reason='主人公の敗北によるゲームオーバーまたは一般将軍の喪失を避けるため退却の可否を確認')
+            reason='主人公または強い将軍の敗北を避けるため退却の可否を確認')
     return _human_menu_open(cur, 'retreat', mem)
 
 
@@ -1496,8 +2309,9 @@ def _defense_kit_read_open(mem, cur):
     guard['opens'] += 1
     # A read-only flow: card is None, so no tactic/list selection can consume a
     # card. The existing card_flow branch sends the bounded B to open the menu.
-    cur['card_flow'] = {'card': None, 'stage': 'menu', 'read_kit': True,
-                        'enemy_hp_at_open': cur.get('enemy_hp')}
+    _begin_card_flow(mem, cur, {'card': None, 'stage': 'menu', 'read_kit': True,
+                                'enemy_hp_at_open': cur.get('enemy_hp')},
+                     source='defense_kit_read')
     _record(mem, 'battle_defense_kit_read_open', **_battle_labels(cur),
             observed_metric={**window, 'open_attempt': guard['opens'],
                              'limit': DEFENDER_EGG_OPEN_LIMIT},
@@ -1506,36 +2320,360 @@ def _defense_kit_read_open(mem, cur):
     return [pad('b')]
 
 
+def _opening_resource_menu_open(mem, cur):
+    """#5959: bounded opening menu inspection for a wounded resource holder.
+
+    The judgment window only opens while the enemy still shows its opening
+    HP, so the B lands before our first melee damage. The survival dict is
+    created here so battle_menu_step's existing ``cur.get('survival')`` route
+    owns the observed menu (egg/cards/conserve) instead of the plain attack
+    box; resource selection and its bounds stay with that existing path.
+    """
+    window = _opening_resource_menu(mem, cur)
+    if window is None:
+        return None
+    guard = cur.setdefault('opening_resource_menu', {'opens': 0})
+    opens = guard.get('opens')
+    if (guard.get('exhausted') or type(opens) is not int
+            or opens < 0 or opens >= OPENING_RESOURCE_MENU_LIMIT):
+        return None
+    guard['opens'] = opens + 1
+    if guard['opens'] >= OPENING_RESOURCE_MENU_LIMIT:
+        guard['exhausted'] = True
+    rescue = _survival_state(mem, cur)
+    if not isinstance(rescue, dict):
+        return None
+    rescue['opens'] = int(rescue.get('opens') or 0) + 1
+    rescue['pending_opens'] = int(rescue.get('pending_opens') or 0) + 1
+    rescue['menu_ticks'] = 0
+    _record(mem, 'battle_opening_resource_menu', **_battle_labels(cur),
+            general=cur.get('ally'), enemy=cur.get('enemy'),
+            castle=cur.get('castle'), side=cur.get('side'),
+            observed_metric={**window, 'open_attempt': guard['opens'],
+                             'limit': OPENING_RESOURCE_MENU_LIMIT},
+            expected_metric='実メニューで卵・切り札の使用可否を確認',
+            reason='戦闘開始時に低HPの将軍が卵・切り札を所持するため、敵へダメージを与える前に救済メニューを開く')
+    return _human_menu_open(cur, 'survival', mem)
+
+
+def _defense_summon_without_okunote(mem, cur):
+    """owner 2026-11-26: 自城の防御戦・敵召喚獣あり・卵なし・おくのて未使用か。
+
+    自城では切り札が使えないため、この状況で おくのて を選ばないと
+    資源なしで押し切られる。issue 側（fault_issue）がこの証拠を拾う。
+    """
+    if not isinstance(cur, dict) or cur.get('side') != 'defense':
+        return False
+    if not (cur.get('enemy_summon_observed') or cur.get('card_summon_observed')):
+        return False
+    uses = ((mem or {}).get('egg_uses') or {}).get(cur.get('ally'))
+    egg_empty = bool(cur.get('summon_egg_unavailable')) or uses == 0
+    if not egg_empty:
+        return False
+    guard = cur.get('okunote_summon_preempt') or cur.get('okunote_egg_preempt') or {}
+    return not (guard.get('selected') or cur.get('okunote_draws'))
+
+
+def _egg_available_unused(mem, cur):
+    """owner 2026-11-26: 実測で「使える卵」があったのに卵戦に入らず終わったか。
+
+    The white-row latch is the measured availability, and ``egg_selected`` is
+    the measured use. A selection makes the remaining egg evidence irrelevant
+    even when the summon panel later resets ``egg_battle``; a melee-only
+    summon is a deliberate no-egg battle. ``own_egg_positive_observed`` comes
+    from the count ledger, so in a summon battle it only counts when the same
+    battle also observed a white row. ``mem['_records']`` is not read: the
+    orchestrator clears it every frame, so scanning it was unreliable.
+    """
+    if not isinstance(cur, dict):
+        return False
+    ally = cur.get('ally')
+    if ally and observed_uses((mem.get('egg_uses') or {}).get(ally)) == 0:
+        return False
+    if cur.get('egg_melee_only'):
+        return False
+    unavailable = (cur.get('egg_menu_unavailable_seen') is True
+                   or cur.get('summon_egg_unavailable') is True)
+    white_available = bool(cur.get('egg_white_seen')) and not unavailable
+    selected = cur.get('egg_selected')
+    if type(selected) is int and selected > 0:
+        return white_available
+    if white_available:
+        return True
+    if unavailable:
+        return False
+    # ``own_egg_positive_observed`` is derived from the per-general count
+    # ledger, not from a white row. In a summon battle the command menu is the
+    # place that measures availability; without a white-row observation the
+    # ledger alone must not turn the battle into a measured leftover. Match the
+    # summon evidence the battle_result metric records (the flag can be reset
+    # by a panel re-read, so egg_summon_seen and mem's latch also count).
+    if (cur.get('egg_summon_seen') or cur.get('egg_battle')
+            or (isinstance(mem, dict) and mem.get('egg_battle'))):
+        return False
+    return bool(cur.get('own_egg_positive_observed'))
+
+
+def _launched_kit_cards(mem, step):
+    """The card list carried by this launch record, or None when unrecorded."""
+    if not step:
+        return None
+    snapshot = (_world(mem).get('launched_orders') or {}).get(step)
+    if isinstance(snapshot, dict) and isinstance(snapshot.get('cards'), list):
+        return snapshot['cards']
+    sortie = _sorties(mem).get(step)
+    if not isinstance(sortie, dict):
+        return None
+    evidence = sortie.get('evidence') if isinstance(sortie.get('evidence'), dict) else {}
+    metric = evidence.get('observed_metric') if isinstance(evidence.get('observed_metric'), dict) else {}
+    for source in (sortie.get('cards'), evidence.get('cards'), metric.get('cards')):
+        if isinstance(source, list):
+            return source
+    return None
+
+
+def _launch_spent_counts(mem, cur, step):
+    """Per-sortie consumption without double-counting this battle's copy episodes."""
+    sortie = _sorties(mem).get(step)
+    own = sortie.get('kit_spent') if isinstance(sortie, dict) else None
+    ledger_rows = own if isinstance(own, list) else ((mem.get('kit_spent') or {}).get(step) or ())
+    ledger = Counter(card for card in ledger_rows if isinstance(card, str))
+    selected = Counter(card for card in _card_selection_copy_entries(cur)
+                       if isinstance(card, str))
+    used = Counter(card for card in (cur.get('cards_used') or ())
+                   if isinstance(card, str))
+    unclassified = Counter(card for card in (cur.get('cards_unclassified') or ())
+                           if isinstance(card, str))
+    unbooked = Counter(card for card in (cur.get('cards_unbooked_unclassified') or ())
+                       if isinstance(card, str))
+    booked_here = used + (unclassified - unbooked)
+    before_this_battle = ledger - booked_here
+    settled = used + unclassified
+    counts = Counter(before_this_battle)
+    for card in set(selected) | set(settled):
+        # A collapsed selection entry is the distinct physical copy episode.
+        # Confirmed/unconfirmed rows describe that same episode; only a
+        # selection-less legacy row adds consumption of its own.
+        counts[card] += selected[card] or settled[card]
+    return counts
+
+
+def _launched_leftover_cards(mem, cur):
+    cards = _launched_kit_cards(mem, cur.get('step'))
+    if cards is None:
+        return None
+    from .battle_menus import _card_usable_in_battle
+    missing = {card for card in (cur.get('cards_missing') or ()) if isinstance(card, str)}
+    spent = _launch_spent_counts(mem, cur, cur.get('step'))
+    remaining = []
+    for card in cards:
+        if not isinstance(card, str) or card in missing:
+            continue
+        if spent.get(card, 0) > 0:
+            spent[card] -= 1
+            continue
+        if _card_usable_in_battle(mem, cur, card):
+            remaining.append(card)
+    return remaining
+
+
+def _sortie_return_binding(mem, cur, step):
+    """The departure receipt owned by this exact sortie attempt, if consistent.
+
+    A step can be re-launched while an earlier unit is still marching.  The
+    step's ``launched_orders`` snapshot then belongs to the newer unit, while
+    the arriving battle may belong to the older one.  New sortie records carry
+    their own receipt so retirement/promotion keeps the correct kit; legacy
+    records may fall back to the step snapshot only when its actor, source and
+    confirmation serial still match the sortie being closed.
+    """
+    sortie = _sorties(mem).get(step)
+    if not isinstance(sortie, dict):
+        return None
+    binding = sortie.get('departure_binding')
+    if not isinstance(binding, dict):
+        snapshot = (_world(mem).get('launched_orders') or {}).get(step)
+        binding = snapshot.get('departure_binding') if isinstance(snapshot, dict) else None
+    if not isinstance(binding, dict):
+        return None
+    confirm = sortie.get('confirmation_tick')
+    if (binding.get('step') != step or binding.get('general') != cur.get('ally')
+            or binding.get('general') != sortie.get('general')
+            or binding.get('source') != sortie.get('source')
+            or type(binding.get('confirm_tick')) is not int
+            or type(confirm) is not int or binding['confirm_tick'] != confirm):
+        return None
+    return binding
+
+
+def _launched_returning_cards(mem, cur, step):
+    """The physical unused card multiset a finished launch can return.
+
+    Unlike ``_launched_leftover_cards`` this is not battle-tactic evidence, so
+    a card unusable in this battle still counts. Only the receipt-backed
+    departure binding owned by this exact sortie attempt is authoritative
+    enough to credit back; a planned card list can include copies that were
+    never taken. Uncertain selected or unclassified copies stay spent: failing
+    to credit a copy is safe, while crediting a used copy makes the merchant
+    ask past the per-kind cap again.
+    """
+    binding = _sortie_return_binding(mem, cur, step)
+    cards = binding.get('cards') if isinstance(binding, dict) else None
+    if not isinstance(cards, list):
+        return []
+    missing = {card for card in (cur.get('cards_missing') or ()) if isinstance(card, str)}
+    spent = _launch_spent_counts(mem, cur, step)
+    remaining = []
+    for card in cards:
+        if not isinstance(card, str) or card in missing:
+            continue
+        if spent.get(card, 0) > 0:
+            spent[card] -= 1
+            continue
+        remaining.append(card)
+    return remaining
+
+
+def _leftover_cards(mem, cur):
+    """owner 2026-11-26: 携行していて未使用の切り札（実測の携行元から）。
+
+    A battle that never opened the card list has no selection history, so the
+    audit saw no remaining card. Reuse battle_menus' carried union (plan,
+    confirmed kit, kit ledgers) and keep the still-unused names.
+    """
+    if not isinstance(cur, dict) or cur.get('cards_used') or cur.get('cards_empty_observed'):
+        return []
+    from .battle_menus import _remaining_carried_cards
+    left = list(dict.fromkeys(_remaining_carried_cards(mem, cur)))[:6]
+    if left:
+        return left
+    launched = _launched_leftover_cards(mem, cur)
+    if launched is not None:
+        return launched[:6]
+    # owner 2026-11-26 (クランベリー): 出撃確定の binding が読めない戦闘は
+    # 確定キットが無いため上の経路が空になる。計画札（_deploy_cards）を
+    # 代替の実測元として使い、未選択・未使用の札だけを残す。
+    order = _plan_region(mem).get('active')
+    order = order if isinstance(order, dict) else None
+    if order is None:
+        chart_plan = _plan_region(mem).get('chart_plan') or {}
+        for row in chart_plan.get('orders') or ():
+            if isinstance(row, dict) and row.get('step') == cur.get('step'):
+                order = row
+                break
+    if not isinstance(order, dict):
+        return []
+    from ..strategy.kit import _deploy_cards
+    try:
+        planned = [card for card in _deploy_cards(order, mem) if isinstance(card, str)]
+    except Exception:
+        return []
+    used = set(cur.get('cards_used') or ()) | set(cur.get('cards_selected') or ())
+    return [card for card in planned if card not in used][:6]
+
+
+def _boss_card_left_unused(mem, cur):
+    """owner 2026-11-26: ボス戦で携行切り札を使わずに戦闘が終わったか。
+
+    The summon-battle menu files its own ``battle_boss_card_missed``; a boss
+    fight that never opened that menu (normal melee) had no such evidence,
+    so a carried card was silently unused. This is the same signal, filed
+    once per battle.
+    """
+    if not isinstance(cur, dict) or cur.get('boss_card_missed_noted'):
+        return None
+    if cur.get('cards_used'):
+        return None
+    # The boss identity can be lost in the final frame (OCR reads 不明), so the
+    # boss castle and the battle's own boss latch also count. Live ノブナーガ:
+    # the fight ended with the enemy unread and the carried card never used,
+    # which stayed invisible while only cur['enemy'] was trusted.
+    enemy = cur.get('enemy')
+    boss = (enemy in chart.BOSSES.values() or enemy in reference.BOSS_GENERALS
+            or bool(cur.get('boss_battle')) or bool(cur.get('boss'))
+            or chart.is_boss_castle(cur.get('castle')))
+    if not boss:
+        return None
+    # The carried kit can come from the sortie plan, a confirmed panel kit or
+    # the rare/strong/dropper ledgers; battle_menus owns that union, so reuse
+    # it instead of looking only at planned_cards.
+    from .battle_menus import _boss_egg_priority_pending, _carried_card_left
+    if _boss_egg_priority_pending(mem, cur):
+        return None
+    leftover = _carried_card_left(mem, cur)
+    if leftover:
+        return leftover
+    attempted = {*(cur.get('cards_selected') or ()), *(cur.get('cards_used') or ()),
+                 *(cur.get('cards_unclassified') or ()), *(cur.get('cards_missing') or ())}
+    carried = [card for card in (cur.get('planned_cards') or ())
+               if isinstance(card, str) and card not in attempted]
+    return carried[0] if carried else None
+
+
+def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=False):
+    mem['battle_seen'] = None
+    mem.pop('melee_opening_candidate', None)
+    mem.pop('boss_seed_handoff', None)
+    mem.pop('battle', None)
+    if screen_kind in ENTRY_RETURN_KINDS:
+        _forget_boss_entry(mem, cur.get('ally'))
+    if not preserve_attack:
+        _plan_region(mem)['attack'] = None
+    _record(mem, 'boss_battle_seed_closed', **_battle_labels(cur),
+            ally=cur.get('ally'), castle=cur.get('castle'), side=cur.get('side'),
+            screen_kind=screen_kind,
+            observed_metric={'panel': cur.get('panel'), 'precombat': True,
+                             'enemy': cur.get('enemy'), 'enemy_expected': cur.get('enemy_expected'),
+                             'start_ally_hp': cur.get('start_ally_hp'),
+                             'start_enemy_hp': cur.get('start_enemy_hp')},
+            reason=reason)
+
+
 def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False,
                attack_continues=False, panel_changed=False):
     _hold_general_loss_metric(mem)
     _migrate_card_evidence(mem)
     cur = mem.get('battle')
     if not cur:
+        mem.pop('boss_seed_handoff', None)
         return
     # A panel can blink during the melee; end only on the second
     # consecutive observation without it.
     cur['away'] = cur.get('away', 0) + 1
     if cur['away'] < 2 and not (defense_continues or actor_continues or attack_continues or panel_changed):
         return
+    if _is_boss_entry_seed(cur):
+        _close_boss_entry_seed(mem, cur, next_kind,
+                               '実測戦闘パネルへ移行しないままボス突入の戦闘前記録が終わったため、勝敗と切り札未使用は記録しない')
+        return
     from ..os_layer.roster import dirty_status
     dirty_status(mem, [cur.get('ally')])
-    if (cur.get('card_flow') or {}).get('stage') == 'announce':
-        _card_use_unclassified(mem, cur, '実使用告知がないまま戦闘が終了')
+    flow = cur.get('card_flow') or {}
+    selected_interrupted = (isinstance(flow.get('card'), str)
+                            and flow.get('card') in (cur.get('cards_selected') or []))
+    if flow.get('stage') == 'announce' or selected_interrupted:
+        _card_use_unclassified(mem, cur, '実使用告知がないまま戦闘が終了',
+                               selected_interrupted=selected_interrupted)
     mem['battle_seen'] = None
     mem.pop('battle', None)
+    if not attack_continues:
+        _forget_boss_entry(mem, cur.get('ally'))
     _plan_region(mem)['attack'] = None
     enemy_hp, ally_hp = cur.get('enemy_hp'), cur.get('ally_hp')
-    if ally_hp == 0:
+    # docich#6220: a 0 that was never verified by a positive ally HP reading
+    # (the battle opened on the #5983 unread-zero) is not a defeat receipt.
+    ally_zero_unverified = _ally_zero_unverified(cur)
+    if ally_hp == 0 and not ally_zero_unverified:
         from ..os_layer.roster import defeated
         defeated(mem, cur.get('ally'))  # uncertain for this general; not proof of death
     if enemy_hp == 0 and ally_hp not in (None, 0):
         outcome = 'win'
-    elif ally_hp == 0 and enemy_hp not in (None, 0):
+    elif ally_hp == 0 and enemy_hp not in (None, 0) and not ally_zero_unverified:
         outcome = 'loss'
     else:
         outcome = 'unclassified'
-    castle = cur.get('castle')
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, cur.get('castle'))
     from ...hanjuku_map_sources import SEASON_KINGS
     seasonal_boss = (mem.get('chapter') == 4 and
                      (cur.get('enemy') in SEASON_KINGS or chart.is_boss_castle(castle)))
@@ -1626,8 +2764,13 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         _record(mem, 'general_location_unclassified', general=general, castle=castle,
                 reason='敗北した将軍の所在は未確認のため古い駐留情報を破棄し、一覧での再確認を待つ')
     stats = mem.setdefault('stats', {'wins': 0, 'losses': 0, 'unclassified': 0, 'cards_used': 0,
-                                     'generals_lost': None, 'cards_confirmed': 0, 'card_evidence_version': 1})
+                                     'generals_lost': None, 'cards_confirmed': 0, 'card_evidence_version': 1,
+                                     'attack_wins': 0})
     stats[{'win': 'wins', 'loss': 'losses'}.get(outcome, 'unclassified')] += 1
+    if outcome == 'win' and (cur.get('side') == 'attack'
+                             or cur.get('march_purpose') in ('attack', 'retake')):
+        attack_wins = stats.get('attack_wins')
+        stats['attack_wins'] = (attack_wins if type(attack_wins) is int and attack_wins >= 0 else 0) + 1
     confirmed = len(cur.get('cards_used', []))
     stats['cards_confirmed'] = stats.get('cards_confirmed', 0) + confirmed
     # A card spent in battle does not move the field inventory: the carried
@@ -1731,7 +2874,17 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
             # the off-chart planner kept waiting on a sortie that had ended.
             _plan_region(mem).setdefault('orders', {})[step] = 'failed'
             drop_retired_step_context(mem)
+            order = boss_order if isinstance(boss_order, dict) else {}
+            identity = {
+                'general': order.get('general') or cur.get('ally'),
+                'source': order.get('source'),
+                'target': order.get('target') or castle,
+                'purpose': order.get('purpose'),
+            }
+            identity = {key: value for key, value in identity.items()
+                        if isinstance(value, str) and value}
             _record(mem, 'situation_held', chart_step=step, strategy_variant='attack_retry_exhausted',
+                    **identity,
                     observed_metric={'retries': retries[step], 'outcome': outcome,
                                      'enemy_hp': enemy_hp, 'ally_hp': ally_hp},
                     reason='攻撃の再試行上限に到達したため、この手順を打ち切って計画外の判断へ渡す')
@@ -1770,17 +2923,97 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         resulting = f'attack_continues:{castle}'
     elif defense_retained:
         resulting = f'defense_retained:{castle}'
+    predecessor_egg = cur.get('predecessor_egg_evidence')
+    predecessor_egg = predecessor_egg if isinstance(predecessor_egg, dict) else {}
+    # owner 2026-11-26: ボス戦で携行切り札を使わずに終わった戦闘は issue にする
+    # （召喚獣戦メニューを通らない白兵のボス戦でも同じ証拠を残す）。
+    _boss_card = _boss_card_left_unused(mem, cur)
+    if _boss_card:
+        cur['boss_card_missed_noted'] = True
+        _record(mem, 'battle_boss_card_missed', **_battle_labels(cur), card=_boss_card,
+                ally=cur.get('ally'), enemy=cur.get('enemy'), castle=castle,
+                side=cur.get('side'), screen_kind='battle_end',
+                observed_metric={'cards_left': [card for card in (cur.get('planned_cards') or ())
+                                               if isinstance(card, str)],
+                                 'screen': 'battle_end',
+                                 **_card_miss_evidence(mem, cur, _boss_card, outcome=outcome)},
+                reason='ボス戦で携行切り札を使わないまま戦闘が終了した')
     _record(mem, 'battle_result', **_battle_labels(cur), enemy=cur.get('enemy'),
             expected_metric=cur.get('strategy_expected'),
             ally=cur.get('ally'), castle=castle, side=cur.get('side'), outcome=outcome,
             observed_metric={'enemy_hp': enemy_hp, 'ally_hp': ally_hp,
+                             'march_purpose': cur.get('march_purpose'),
                              'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally')),
+                             # docich#5542/#5551: this is the last observed
+                             # ledger value, not a battle-time remaining count.
+                             # Mark the provenance so the audit does not read a
+                             # stale positive as a spendable egg (repeated
+                             # false "eggs left" incidents).
+                             'egg_uses_source': 'ledger',
+                             # owner 2026-11-26: 台帳値を無効にした結果「卵を
+                             # 使わずに負けた」まで消えていた。実画面で卵が
+                             # 使えると観測できていた（own_egg_positive_observed）
+                             # のに卵戦に入っていない場合だけ、実測の証拠として
+                             # 「使える卵を残した」を立てる。
+                             'egg_available_unused': _egg_available_unused(mem, cur),
+                             # owner 2026-11-26 (B): 卵メニューを観測できなくても、
+                             # 卵戦に入っていないことを証拠として残す（監査は
+                             # 台帳と合わせて「未使用の可能性」を判定する）。
+                             # egg_summon_seen はパネル再読で egg_battle が
+                             # False に戻っても、この戦闘が召喚戦に入った証拠。
+                             'egg_battle': bool(cur.get('egg_summon_seen')
+                                                or cur.get('egg_battle')
+                                                or mem.get('egg_battle')
+                                                or predecessor_egg.get('egg_battle')),
+                             'egg_selected': max(int(cur.get('egg_selected') or 0),
+                                                 int(predecessor_egg.get('egg_selected') or 0)),
+                             'egg_summon_seen': bool(cur.get('egg_summon_seen')
+                                                     or predecessor_egg.get('egg_summon_seen')),
+                             # owner (F2): 白行の実測。台帳由来の
+                             # own_egg_positive_observed だけでは「使える卵を
+                             # 見た」証拠にならないため、監査が両者を区別
+                             # できるよう実測フラグを残す。
+                             'egg_white_seen': bool(cur.get('egg_white_seen')),
+                             'egg_menu_unavailable_seen': bool(cur.get('egg_menu_unavailable_seen')
+                                                               or predecessor_egg.get('egg_menu_unavailable_seen')),
+                             'egg_menu_unread_seen': bool(cur.get('egg_menu_unread_seen')),
+                             'command_open_pending': isinstance(cur.get('command_open_pending'), dict),
+                             'command_open_owner': ((cur.get('command_open_pending') or {})
+                                                    .get('owner')),
+                             'resource_menu_observed': bool(cur.get('resource_menu_observed')),
+                             'resource_menu_after_egg': bool(cur.get('resource_menu_after_egg')),
+                             'egg_broken_known': bool(
+                                 (egg_memory.record(mem, cur.get('ally')) or {}).get('broken') is True),
+                             'egg_absent_known': bool(
+                                 (egg_memory.record(mem, cur.get('ally')) or {}).get('present') is False),
+                             # owner 2026-11-26: 携行した切り札を一度も開かずに
+                             # 負けた戦闘は、選択履歴が空なので監査の残存札
+                             # 判定に掛からなかった。携行の実測（計画・確定キット）
+                             # から未使用の1枚を証拠として残す。
+                             'cards_left_unused': _leftover_cards(mem, cur),
                              'cards_used': cur.get('cards_used', []),
                              'cards_selected': cur.get('cards_selected', []),
                              'cards_missing': cur.get('cards_missing', []),
                              'cards_unclassified': cur.get('cards_unclassified', []),
+                             # docich#5198: survival-list attempts and bounded
+                             # re-selections are the same "tried, unconfirmed"
+                             # receipts the old retreat records carried; a
+                             # defeat must expose them so the audit can tell a
+                             # detection-limit remnant from a card that was
+                             # never given a chance.
+                             'cards_attempted': list((cur.get('survival') or {})
+                                                     .get('cards_attempted') or []),
+                             'cards_spend_retry': list(cur.get('cards_spend_retry') or ()),
+                             'cards_retry_selected': list(cur.get('cards_retry_selected') or ()),
+                             'cards_spend_attempts': dict(cur.get('cards_spend_attempts') or {}),
+                             'cards_uncertain': bool((cur.get('survival') or {})
+                                                     .get('cards_uncertain')),
                              'card_consumption_complete': cur.get('card_consumption_complete', False),
                              'hero_retreat_selected': bool((cur.get('hero_retreat') or {}).get('selected')),
+                             # owner 2026-11-26: 自城の防御戦で敵の召喚獣が出て、
+                             # 卵も無いのに おくのて を一度も使わなかった戦闘は
+                             # issue にする（fault_issue.note_decision_faults が拾う）。
+                             'defense_summon_no_okunote': _defense_summon_without_okunote(mem, cur),
                              'general_loss': 'unclassified',
                              **({'castle_owner_after_defeat': observed_owner} if observed_owner else {})},
             resulting_event=resulting or outcome, resulting_stage=None, next_screen=next_kind,
@@ -1797,19 +3030,32 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         retreat = bool((cur.get('hero_retreat') or {}).get('selected'))
         lost_battle = outcome == 'loss' or retreat
         won_battle = outcome == 'win' and (enemy_hp == 0)
-        if castle and target and castle == target and (won_battle or lost_battle):
+        if (castle and target and castle == target and (won_battle or lost_battle)
+                and not attack_continues and cur.get('ally') == sortie.get('general')):
             result = 'won' if won_battle else ('retreated' if retreat else 'lost')
+            returned = []
+            credited = {}
+            if result == 'won':
+                returned = _launched_returning_cards(mem, cur, step)
+                credited = note_cards_returned(mem, returned)
             _sorties(mem).pop(step, None)
+            clear_sortie_launch_priority(mem, step)
             history = mem.setdefault('sortie_history', [])
             history.append({'step': step, 'general': sortie.get('general'),
                             'source': sortie.get('source'), 'target': target,
                             'outcome': result, 'tick': int(mem.get('tick') or 0),
                             'castle': castle, 'ally_hp': ally_hp, 'enemy_hp': enemy_hp})
             del history[:-40]
+            stock = mem.get('card_stock') if isinstance(mem.get('card_stock'), dict) else {}
             _record(mem, 'sortie_outcome', chart_step=step, general=sortie.get('general'),
                     castle=castle,
                     observed_metric={'outcome': result, 'ally_hp': ally_hp,
-                                     'enemy_hp': enemy_hp},
+                                     'enemy_hp': enemy_hp,
+                                     **({'cards_returned': list(returned),
+                                         'card_stock_credit': dict(credited),
+                                         'card_stock_after': {name: stock.get(name)
+                                                              for name in sorted(set(returned))}}
+                                        if returned else {})},
                     reason='戦闘結果で出撃の終了を差分記録し、行軍中の表示から外す')
     # g1163 2026-11-10 23:24: キール fell to 0 HP in a field encounter on the
     # way to おかざき (side None, castle None: a road battle bound to his
@@ -1829,6 +3075,7 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                 and sortie.get('status') in ('en_route', 'launched_unconfirmed')
                 and type(sortie.get('road_defeat')) is not int):
             sortie['road_defeat'] = int(mem.get('tick') or 0)
+            clear_sortie_launch_priority(mem, step)
             # The outcome ledger is what the march and the attack rules read
             # (``sortie_history`` consumers). A road defeat
             # that only lived on the sortie record was invisible to them:
@@ -1894,13 +3141,21 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
     for key in ('anchor', 'near_goal', 'goal_anchor_lock', 'select_used',
                 'nav_search', 'nav_search_leg', 'nav_last', 'nav_pressed', 'nav_still'):
         mem.pop(key, None)
+    # A battle can also take the destination picker: the marker comes back
+    # wherever the game left it, while the cursor and the Y-jump receipt still
+    # name the pre-battle cell. Keep those and target_step confirms the
+    # restored marker at the old cell, so the sortie goes somewhere offset
+    # from the plan. Forget the placement; the next picker re-finds its cell
+    # with a fresh Y jump.
+    forget_target_placement(mem)
     mem['uncertain'] = True
     _maybe_recall_weak_hero(mem, cur, outcome, ally_hp)
     # A battle result may return straight to the map while the post-month
     # status owner is still expecting its pre-battle roster or SELECT menu.
     # Restore that owner before the next observation can select a sortie.
     from . import post_month_status
-    post_month_status.resume_after_battle(mem, cur)
+    if not (defense_continues or actor_continues or attack_continues or panel_changed):
+        post_month_status.resume_after_battle(mem, cur)
 
 
 def _maybe_recall_weak_hero(mem, cur, outcome, ally_hp):
@@ -1920,7 +3175,7 @@ def _maybe_recall_weak_hero(mem, cur, outcome, ally_hp):
     marching = _hero_marching(mem)
     if ally_hp > limit or not marching:
         return
-    _flow(mem)['recall'] = {'stage': 'hero_focus', 'hero': True, 'steps': 0, 'sorties': marching}
+    _flow(mem)['recall'] = {'stage': RecallStage.HERO_FOCUS, 'hero': True, 'steps': 0, 'sorties': marching}
     (mem.get('y_jumps') or {}).pop('RECALL:target', None)
     (mem.get('y_jumped') or {}).pop('RECALL', None)
     _record(mem, 'hero_recall_start', observed_metric={'ally_hp': ally_hp, 'full_hp': full,
@@ -2006,6 +3261,121 @@ def _friendly_general(mem, general):
     return isinstance(receipt, dict) and general in (receipt.get('names') or ())
 
 
+def _boss_entry_seed(mem, general, castle, step):
+    """Open the pre-combat record measured by a boss-entry message.
+
+    The message proves the actor, castle, side and entry evidence only.  HP
+    and the opponent stay unknown until a measured combat panel explicitly
+    hands the seed off; never backfill them from reference maxima.
+    """
+    current = mem.get('battle')
+    if isinstance(current, dict) and current.get('panel') != 'boss_entry_seed':
+        return current
+    if (isinstance(current, dict) and current.get('panel') == 'boss_entry_seed'
+            and current.get('ally') == general and current.get('castle') == castle):
+        return current
+    if isinstance(current, dict) and current.get('panel') == 'boss_entry_seed':
+        _close_boss_entry_seed(
+            mem, current, 'boss_attack_started',
+            '連続したボス突入文で戦闘前記録を置き換えるため、旧seedを未実測のまま閉じる',
+            preserve_attack=True)
+    enemy_expected = chart.BOSSES.get(mem.get('chapter') or 0)
+    cur = mem['battle'] = {
+        'enemy': None, 'enemy_expected': enemy_expected, 'ally': general,
+        'start_enemy_hp': None, 'start_ally_hp': None,
+        'enemy_hp': None, 'ally_hp': None,
+        'cards_used': [], 'plan': None, 'cards_selected': [], 'cards_missing': [],
+        'cards_unclassified': [], 'card_consumption_complete': True,
+        'card_evidence_version': 1, 'card_hp_unread': True,
+        'panel': 'boss_entry_seed', 'precombat': True, 'summon_scene': True,
+        'castle': castle, 'side': 'attack', 'step': step,
+        'entry_evidence': 'measured_boss_entry',
+    }
+    _bind_battle_strategy(mem, cur)
+    cur['planned_cards'] = list(_planned_battle_cards(mem, cur, enemy_expected))
+    _record(mem, 'boss_battle_seeded', **_battle_labels(cur), ally=general,
+            enemy_expected=enemy_expected, castle=castle, side='attack',
+            planned_cards=list(cur.get('planned_cards') or []),
+            observed_metric={'general': general, 'castle': castle,
+                             'enemy_expected': enemy_expected,
+                             'start_ally_hp': None, 'start_enemy_hp': None},
+            reason='実測ボス突入文から戦闘前記録を作り、HPと敵名は実測パネルまで空のまま保持')
+    return cur
+
+
+def _is_boss_entry_seed(cur):
+    return (isinstance(cur, dict) and cur.get('panel') == 'boss_entry_seed'
+            and cur.get('precombat') is True)
+
+
+def _prepare_boss_seed_handoff(mem, cur, b):
+    """Explicitly carry seed context through the standard two-reading opening.
+
+    The first complete panel is only the first reading: never pre-approve
+    ``battle_seen`` or ``melee_opening_candidate``.  The seed stays in
+    ``mem['battle']`` until the second identical measured reading, so its
+    summon pacing and card context remain live while only the standard latch
+    advances; that second reading is what lets the normal opening builder own
+    HP bookkeeping and battle_start.
+    """
+    reading = [b.enemy, b.ally]
+    if _is_boss_entry_seed(cur):
+        if b.ally != cur.get('ally'):
+            _close_boss_entry_seed(
+                mem, cur, 'battle',
+                'ボス突入の戦闘前記録と別将軍の完全パネルが観測されたため、seedを吸収せず閉じて標準の2回同一読みへ戻す')
+            return None
+        pending = mem.get('boss_seed_handoff')
+        if isinstance(pending, dict) and mem.get('battle_seen') == reading:
+            mem.pop('boss_seed_handoff', None)
+            seed = dict(cur)
+            mem.pop('battle', None)
+            return seed
+        if not isinstance(pending, dict):
+            mem['boss_seed_handoff'] = {'seed': dict(cur)}
+        mem['battle_seen'] = None
+        mem.pop('melee_opening_candidate', None)
+        return None
+    pending = mem.get('boss_seed_handoff')
+    if cur is None and isinstance(pending, dict):
+        seed = pending.get('seed')
+        if not isinstance(seed, dict) or b.ally != seed.get('ally'):
+            mem.pop('boss_seed_handoff', None)
+            return None
+        if mem.get('battle_seen') == reading:
+            mem.pop('boss_seed_handoff', None)
+            return dict(seed)
+    return None
+
+
+def _confirm_boss_probe(mem, step, boss_cell, general):
+    """Fix the chapter's boss candidate on the one a measured entry used.
+
+    Read after ``_bind_sortie``: it may have promoted a retired attempt, whose
+    candidate is the one this general actually marched on.
+    """
+    if chart.confirmed_boss_probe(mem) is not None:
+        return
+    sortie = _sorties(mem).get(step)
+    if not isinstance(sortie, dict) or sortie.get('general') != general:
+        return
+    index = sortie.get('aimed_probe')
+    if not isinstance(index, int) or isinstance(index, bool):
+        return
+    aimed = sortie.get('aimed_probe_cell')
+    if (isinstance(aimed, (list, tuple)) and len(aimed) == 2
+            and all(type(item) is int for item in aimed)):
+        cell = (aimed[0], aimed[1])
+    else:
+        cell = chart.boss_probe_cell(mem.get('chapter') or 0, boss_cell, index)
+    mem['boss_probe_confirmed'] = index
+    if cell is not None:
+        mem['boss_probe_confirmed_cell'] = list(cell)
+    _record(mem, 'boss_probe_confirmed', chart_step=step, general=general,
+            observed_metric={'probe_index': index, 'cell': list(cell or ())},
+            reason='実測の突入文と一致した出撃の候補セルを、この章のボス行き先に固定する')
+
+
 def message_step(screen: Screen, mem):
     text = screen.text
     encounter = re.fullmatch(r'([^\ufffd\s]+)しょうぐんがてきとそうぐうしました!!', text)
@@ -2016,13 +3386,16 @@ def message_step(screen: Screen, mem):
         _record(mem, 'field_encounter_observed', general=general, castle=None,
                 observed_metric={'message': text, 'location': 'field'},
                 reason='実測の敵との遭遇告知を確認したため会話を進める')
+        from .map import confirm_sortie_launch_from_field
+        confirm_sortie_launch_from_field(mem, general=general,
+                                         evidence='field_encounter_observed')
         return [pad('a')]
     boss_entry = re.fullmatch(r'([^\ufffd\s]+)しょうぐんがボスじょうにせめこんだ!!', text)
     if boss_entry:
         general = boss_entry.group(1)
         boss_cell = _boss_entry_cell(mem, general)
         current = _plan_region(mem).get('attack') or {}
-        step, match = _match_sortie(mem, boss_cell, general)
+        step, match, matched_sortie = _match_sortie_record(mem, boss_cell, general)
         if (match != 'matched' and current.get('castle') == boss_cell
                 and current.get('general') == general
                 and current.get('entry_evidence') == 'measured_boss_entry'):
@@ -2035,6 +3408,7 @@ def message_step(screen: Screen, mem):
                 # castle (g460 17:10: the base order and its adjusted wave), so
                 # the order id is unknown. Never bind either of them - but the
                 # message is measured and the screen must keep moving.
+                _boss_entry_seed(mem, general, boss_cell, None)
                 _record(mem, 'attack_observed', chart_step=None, general=general, castle=boss_cell,
                         expected_metric=None,
                         observed_metric={'general': general, 'message': text, 'sortie_match': match},
@@ -2042,6 +3416,7 @@ def message_step(screen: Screen, mem):
                         reason='ボス城への出撃が複数在途のため注文は特定せず、実測文のみで進行')
                 _plan_region(mem)['attack'] = {'general': general, 'castle': boss_cell, 'side': 'attack',
                                  'step': None, 'entry_evidence': 'measured_boss_entry'}
+                _remember_boss_entry(mem, general, boss_cell, None)
                 return [pad('a')]
             held = mem.get('boss_entry_hold') or {}
             misses = held.get('n') + 1 if held.get('text') == text else 1
@@ -2056,6 +3431,7 @@ def message_step(screen: Screen, mem):
             # attack, so holding the message freezes the screen forever
             # (g460 16:43-). Close it and let the battle be measured.
             mem.pop('boss_entry_hold', None)
+            _boss_entry_seed(mem, general, boss_cell, step)
             _record(mem, 'attack_observed', chart_step=step, general=general, castle=boss_cell,
                     expected_metric=None,
                     observed_metric={'general': general, 'message': text, 'sortie_match': match},
@@ -2063,10 +3439,17 @@ def message_step(screen: Screen, mem):
                     reason=f'出撃注文と一致しない突入文を{BOSS_ENTRY_HOLD_LIMIT}回保留したため表示を閉じる')
             _plan_region(mem)['attack'] = {'general': general, 'castle': boss_cell, 'side': 'attack',
                              'step': step, 'entry_evidence': 'measured_boss_entry'}
+            _remember_boss_entry(mem, general, boss_cell, step)
             return [pad('a')]
-        _bind_sortie(mem, step, boss_cell, general)
+        _bind_sortie(mem, step, boss_cell, general, preferred=matched_sortie)
+        if match == 'matched':
+            _confirm_boss_probe(mem, step, boss_cell, general)
+        from .camp_recheck import observe_bound_departure
+        observe_bound_departure(mem, step, general)
         _plan_region(mem)['attack'] = {'general': general, 'castle': boss_cell, 'side': 'attack', 'step': step,
                          'entry_evidence': 'measured_boss_entry'}
+        _remember_boss_entry(mem, general, boss_cell, step)
+        _boss_entry_seed(mem, general, boss_cell, step)
         _record(mem, 'attack_observed', chart_step=step, general=general, castle=boss_cell,
                 expected_metric={'general': general}, observed_metric={'general': general, 'message': text},
                 reason='実測済みのボス城突入文と出撃将軍が一致')
@@ -2078,7 +3461,7 @@ def message_step(screen: Screen, mem):
         castle = _castle_label(mem, castle)
         launched = (_world(mem).get('launched') or {}).get(castle) or {}
         current = _plan_region(mem).get('attack') or {}
-        step, match = _match_sortie(mem, castle, general)
+        step, match, matched_sortie = _match_sortie_record(mem, castle, general)
         if match != 'matched' and current.get('castle') == castle and current.get('general') == general:
             return [pad('a')]              # same entry text still on screen
         # 'legacy' is our own launched record for this general and castle; it
@@ -2091,7 +3474,9 @@ def message_step(screen: Screen, mem):
                 or general in (NAME, 'ヴィーナス', 'ココット', 'ゼウス')
                 or _friendly_general(mem, general))
         side = 'attack' if ours else 'enemy'
-        _bind_sortie(mem, step, castle, general)
+        _bind_sortie(mem, step, castle, general, preferred=matched_sortie)
+        from .camp_recheck import observe_bound_departure
+        observe_bound_departure(mem, step, general)
         _record(mem, 'attack_observed', chart_step=step, general=general, castle=castle,
                 expected_metric=launched.get('general'), observed_metric=general,
                 deviation_reason=(None if step or not ours

@@ -12,10 +12,17 @@ from unittest.mock import Mock
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
+from docich.llm import images as llm_images
 from docich.llm.contracts import AgentSpec, DispatchRequest, DispatchResult, ProviderResult
 from docich.llm.images import ImageAttachment, image_capable, user_content, validate_images
 from docich.comment.screen_context import CaptureConfig, ScreenContextProvider, ScreenFrame, bounded_capture, read_scene
 from docich.comment.screen_reply import generate_screen_reply, required_indices
+
+
+@pytest.fixture(autouse=True)
+def synthetic_image_provider(monkeypatch):
+    """No shipped provider takes images; exercise the pipeline with a fake one."""
+    monkeypatch.setattr(llm_images, 'IMAGE_PROVIDERS', frozenset({'fixture-vision'}))
 
 
 @pytest.fixture
@@ -74,12 +81,12 @@ def test_mime_and_dimensions_must_match(image):
 
 
 def test_capability_does_not_add_or_guess_models():
-    local = AgentSpec('local:vision', 'local', 'vision')
+    vision = AgentSpec('fixture-vision:vision', 'fixture-vision', 'vision')
     amd = AgentSpec('amd:vision', 'amd', 'vision')
-    assert not image_capable(local, {})
-    assert image_capable(local, {'DOCICH_LLM_IMAGE_AGENTS':'local:vision'})
+    assert not image_capable(vision, {})
+    assert image_capable(vision, {'DOCICH_LLM_IMAGE_AGENTS':'fixture-vision:vision'})
     assert not image_capable(amd, {'DOCICH_LLM_IMAGE_AGENTS':'amd:vision'})
-    assert not image_capable(local, {'DOCICH_LLM_IMAGE_AGENTS':'local:other'})
+    assert not image_capable(vision, {'DOCICH_LLM_IMAGE_AGENTS':'fixture-vision:other'})
 
 
 def test_scene_projection(tmp_path):
@@ -168,9 +175,9 @@ def test_process_timeout_and_large_output_are_bounded():
     assert bounded_capture([sys.executable,'-I','-S','-c','import sys; sys.stdout.buffer.write(b"abc")'],3,.5)==b'abc'
 
 
-LOCAL=AgentSpec('local:vision','local','vision')
+VISION=AgentSpec('fixture-vision:vision','fixture-vision','vision')
 TEXT=AgentSpec('amd:text','amd','text')
-ENV={'COMMENT_SCREEN_CONTEXT_ENABLED':'1','DOCICH_LLM_IMAGE_AGENTS':'local:vision'}
+ENV={'COMMENT_SCREEN_CONTEXT_ENABLED':'1','DOCICH_LLM_IMAGE_AGENTS':'fixture-vision:vision'}
 
 
 class RecordingDispatcher:
@@ -192,7 +199,7 @@ def factory(image):
 
 
 def request():
-    return DispatchRequest('COMMENT','original prompt',(TEXT,LOCAL))
+    return DispatchRequest('COMMENT','original prompt',(TEXT,VISION))
 
 
 def test_off_is_byte_for_byte_old_request(image):
@@ -222,7 +229,7 @@ def test_required_batch_shares_one_frame_and_only_capable_chain(image):
     result=generate_screen_reply(request(),rows,env=ENV,dispatcher=dispatch,provider_factory=lambda:p)
     p.take.assert_called_once()
     sent=dispatch.requests[0]
-    assert sent.agents==(LOCAL,) and sent.images==(image,) and sent.image_guard()
+    assert sent.agents==(VISION,) and sent.images==(image,) and sent.image_guard()
     assert 'コメント番号=1,2' in sent.prompt
     assert 'original prompt' in sent.prompt
     assert result.result.images_sent==1 and result.required_count==2
@@ -293,9 +300,9 @@ def test_invalid_total_budget(timeout):
                               overall_timeout_sec=timeout)
 
 
-def test_mutable_bare_local_alias_is_not_a_verified_capability():
-    spec = AgentSpec('local', 'local', 'vision')
-    assert not image_capable(spec, {'DOCICH_LLM_IMAGE_AGENTS': 'local'})
+def test_mutable_bare_alias_is_not_a_verified_capability():
+    spec = AgentSpec('fixture-vision', 'fixture-vision', 'vision')
+    assert not image_capable(spec, {'DOCICH_LLM_IMAGE_AGENTS': 'fixture-vision'})
 
 
 @pytest.mark.parametrize('key', ['candidate', 'previous', 'operation', 'request_id'])

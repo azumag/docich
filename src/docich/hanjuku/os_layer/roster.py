@@ -4,9 +4,13 @@ from __future__ import annotations
 from copy import deepcopy
 import os
 import re
+import unicodedata
 
+from ... import hanjuku_chart as chart
+from .readers import STATUS_NAMES
 from ..identity import run_identity
 from ..state.regions import world as _world
+from ..state.house_phases import HousePhase, house_state, is_roster_scan
 
 MAX_GENERALS = 32
 # hanjuku_house._names_at reads the name column at y=39..151 in steps of 16,
@@ -344,8 +348,9 @@ def invalidate(mem):
     # last complete list plus confirmed joins until a new complete list.
     mem.pop('house_status_recheck', None)
     mem['recruit_roster_recheck'] = True
-    if mem.get('house'):
-        mem['house']['roster_invalidated'] = True
+    state = house_state(mem)
+    if state is not None:
+        state['roster_invalidated'] = True
 
 
 def defeated(mem, name):
@@ -762,7 +767,7 @@ def recheck_targets(mem):
 
 def fresh(mem, *, include_completed=True):
     survey = completed_survey(mem) if include_completed else None
-    if survey is not None and 'roster_started' not in (mem.get('house') or {}):
+    if survey is not None and 'roster_started' not in (house_state(mem) or {}):
         return survey['receipt']  # names/fixed wages, never cached HP/soldiers
     receipt = mem.get('recruit_roster')
     if not isinstance(receipt, dict):
@@ -789,8 +794,8 @@ def page(mem, names):
     survey = reusable_survey(mem)
     if survey is not None and not set(names) <= set(survey['receipt']['names']):
         invalidate(mem)  # a new actual name needs a new complete membership walk
-    state = mem.get('house') or {}
-    scanning = state.get('phase') in {'roster', 'roster_next', 'roster_advance', 'status'}
+    state = house_state(mem) or {}
+    scanning = is_roster_scan(mem)
     receipt = mem.get('recruit_roster')
     if scanning:
         if (state.get('roster_invalidated') or 'roster_started' not in state
@@ -865,9 +870,9 @@ def complete(mem, state):
 
 def wage(mem, info):
     receipt = fresh(mem, include_completed=False)
-    state = mem.get('house') or {}
+    state = house_state(mem) or {}
     value = info.get('wage')
-    if (receipt and state.get('phase') == 'status' and not state.get('roster_invalidated')
+    if (receipt and state.get('phase') == HousePhase.STATUS and not state.get('roster_invalidated')
             and state.get('roster_started') == receipt['tick']
             and info.get('general') == state.get('selected')
             and type(value) is int and 0 <= value <= MAX_RECRUIT_WAGE):
@@ -918,13 +923,44 @@ def economics(mem, owned, *, lower_bound=False):
     return result
 
 
+def _width_key(name):
+    """Width-folded comparison key for a castle name (NFKC + space/dash strip)."""
+    if not isinstance(name, str):
+        return ''
+    return (unicodedata.normalize('NFKC', name)
+            .replace(' ', '').replace('　', '').replace('ー', ''))
+
+
+def canonical_castle_name(mem, name):
+    """The chapter chart's canonical spelling for a castle name variant."""
+    if not isinstance(name, str) or not name:
+        return name
+    chapter = mem.get('chapter') or 0
+    cells = chart.castles(chapter)
+    if name in cells:
+        return name
+    alias = next((label for label, real in STATUS_NAMES.items()
+                  if real == name and label in cells), None)
+    if alias is not None:
+        return alias
+    key = _width_key(name)
+    hit = next((c for c in cells if _width_key(c) == key), None)
+    if hit is not None:
+        return hit
+    return next((c for c in (chart.CASTLE_NAMES.get(chapter) or ()) if _width_key(c) == key), name)
+
+
 def owner(mem, castle, kind):
     if kind in ('own', 'enemy'):
+        if isinstance(castle, str) and mem.get('chapter'):
+            castle = canonical_castle_name(mem, castle)
         mem.setdefault('castle_ownership', {})[castle] = {
             'chapter': mem.get('chapter'), 'tick': mem.get('tick'), 'owner': kind}
 
 
 def owned_fresh(mem, castle):
+    if isinstance(castle, str) and mem.get('chapter'):
+        castle = canonical_castle_name(mem, castle)
     proof = (mem.get('castle_ownership') or {}).get(castle) or {}
     return (proof.get('chapter') == mem.get('chapter') and proof.get('owner') == 'own'
             and type(proof.get('tick')) is int

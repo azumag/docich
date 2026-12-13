@@ -10,8 +10,10 @@ from decimal import Decimal, InvalidOperation
 import math
 from pathlib import Path
 import sqlite3
+import stat
 from typing import Mapping
 
+from .cell_metrics import _CellMetricsError, buy_fee_correction_rate
 from .market_cache import load_cache
 from .paper import DEFAULT_SLIPPAGE_BPS, DEFAULT_TAKER_FEE_RATE
 
@@ -35,35 +37,75 @@ def _dec(value: object) -> Decimal | None:
     return result if result.is_finite() else None
 
 
-def _rows(db_path: Path) -> list[tuple[str, str, str, Decimal, Decimal, float]]:
+class _PerformanceLedgerError(RuntimeError):
+    """A PAPER fill ledger that cannot support a complete accounting result."""
+
+    def __init__(self, reason_code: str):
+        super().__init__(reason_code)
+        self.reason_code = reason_code
+
+
+def _rows(db_path: Path) -> list[tuple[int, str, str, str, Decimal, Decimal, float, object]]:
     target = Path(db_path)
-    if not target.is_file():
-        return []
+    try:
+        metadata = target.stat()
+    except FileNotFoundError as exc:
+        raise _PerformanceLedgerError("ledger_missing") from exc
+    except OSError as exc:
+        # Path.is_file() can collapse some access failures into False on newer
+        # Python versions.  stat() keeps a denied/unreadable ledger distinct
+        # from a genuinely absent file.
+        raise _PerformanceLedgerError("ledger_read_error") from exc
+    if not stat.S_ISREG(metadata.st_mode):
+        raise _PerformanceLedgerError("ledger_read_error")
+
+    conn = None
     try:
         uri = f"file:{target.resolve()}?mode=ro"
         conn = sqlite3.connect(uri, uri=True)
-    except (OSError, sqlite3.Error):
-        return []
-    try:
+        columns = {
+            str(row[1]) for row in conn.execute("PRAGMA table_info(paper_fills)").fetchall()
+        }
+        required = {"fill_id", "symbol", "side", "amount", "price", "filled_at"}
+        if not required.issubset(columns):
+            raise _PerformanceLedgerError("ledger_schema_invalid")
         raw = conn.execute(
-            """SELECT fill_id, symbol, side, amount, price, filled_at
-                 FROM paper_fills ORDER BY filled_at, fill_id"""
+            f"""SELECT rowid, fill_id, symbol, side, amount, price, filled_at,
+                      {"cost_context" if "cost_context" in columns else "NULL"}
+                 FROM paper_fills ORDER BY filled_at, rowid"""
         ).fetchall()
-    except sqlite3.Error:
-        return []
+    except _PerformanceLedgerError:
+        raise
+    except (OSError, sqlite3.Error) as exc:
+        raise _PerformanceLedgerError("ledger_read_error") from exc
     finally:
-        conn.close()
-    result: list[tuple[str, str, str, Decimal, Decimal, float]] = []
-    for fill_id, symbol, side, amount_text, price_text, filled_at in raw:
+        if conn is not None:
+            conn.close()
+
+    result: list[tuple[int, str, str, str, Decimal, Decimal, float, object]] = []
+    for rowid, fill_id, symbol, side, amount_text, price_text, filled_at, cost_context in raw:
         amount = _dec(amount_text)
         price = _dec(price_text)
         try:
             stamp = float(filled_at)
-        except (TypeError, ValueError):
-            continue
-        if amount is None or price is None or amount <= 0 or price <= 0:
-            continue
-        result.append((str(fill_id), str(symbol), str(side), amount, price, stamp))
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise _PerformanceLedgerError("ledger_invalid_row") from exc
+        if (
+            not isinstance(fill_id, str) or not fill_id.strip()
+            or not isinstance(symbol, str) or not symbol.strip()
+            or side not in {"buy", "sell"}
+            or amount is None or price is None or amount <= 0 or price <= 0
+            or not math.isfinite(stamp) or stamp < 0
+        ):
+            raise _PerformanceLedgerError("ledger_invalid_row")
+        if side == "buy":
+            try:
+                correction = buy_fee_correction_rate(symbol, cost_context)
+            except _CellMetricsError as exc:
+                raise _PerformanceLedgerError(exc.reason_code) from exc
+            if correction is not None:
+                price *= D("1") + correction
+        result.append((int(rowid), fill_id, symbol, side, amount, price, stamp, cost_context))
     return result
 
 
@@ -296,6 +338,138 @@ def build_theoretical_benchmark(
     }
 
 
+def _unavailable_performance(
+    *,
+    reason_code: str,
+    capital_reference: object,
+    positions: Mapping[str, object],
+    prices: Mapping[str, object],
+    now: float,
+    market_cache_path: Path | None,
+    interval_start: float | tuple[float, str] | None,
+) -> dict[str, object]:
+    """Keep an unreadable/invalid ledger from becoming a successful zero result."""
+    position_rows: list[dict[str, object]] = []
+    priced = 0
+    for symbol, raw_amount in positions.items():
+        amount = _dec(raw_amount)
+        if amount is None or amount == 0:
+            continue
+        price = _dec(prices.get(str(symbol)))
+        market_value = None
+        if price is not None and price > 0:
+            priced += 1
+            market_value = amount * price
+        position_rows.append({
+            "symbol": str(symbol),
+            "amount": str(amount),
+            "avg_cost": None,
+            "last_price": None if price is None else str(price),
+            "market_value_jpy": None if market_value is None else str(market_value),
+            "unrealized_pnl_jpy": None,
+        })
+    position_rows.sort(
+        key=lambda item: _dec(item.get("market_value_jpy")) or ZERO,
+        reverse=True,
+    )
+    interval_start_ts = (
+        float(interval_start[0])
+        if isinstance(interval_start, tuple) and len(interval_start) == 2
+        else float(interval_start) if interval_start is not None else None
+    )
+    benchmark = build_theoretical_benchmark(
+        market_cache_path,
+        capital_reference=capital_reference,
+        actual_today_realized=None,
+        now=now,
+        interval_start=interval_start_ts,
+    )
+    invalid = reason_code in {"ledger_invalid_row", "ledger_schema_invalid"}
+    return {
+        "as_of": float(now),
+        "complete": False,
+        "position_count": len(position_rows),
+        "priced_positions": priced,
+        "valued_positions": 0,
+        "realized_total_jpy": None,
+        "interval_realized_pnl_jpy": None,
+        "today_realized_pnl_jpy": None,
+        "unrealized_pnl_jpy": None,
+        "cumulative_pnl_jpy": None,
+        "equity_jpy": None,
+        "ledger_status": "invalid" if invalid else "unavailable",
+        "ledger_reason_code": reason_code,
+        "unpaired_sell_count": None,
+        "theoretical_benchmark": benchmark,
+        "positions": position_rows,
+    }
+
+
+def _quote_conversion_rate(
+    quote: str,
+    prices: Mapping[str, object],
+    conversion_rates: Mapping[str, object] | None,
+    conversion_asof: Mapping[str, object] | None,
+    now: float,
+    max_age_s: float,
+    seen: set[str] | None = None,
+) -> Decimal | None:
+    """Return quote-currency units per one JPY inverse as a fail-closed rate."""
+    currency = str(quote).upper()
+    if currency == "JPY":
+        return D("1")
+    seen = set() if seen is None else set(seen)
+    if currency in seen:
+        return None
+    seen.add(currency)
+    if conversion_rates is not None and currency in conversion_rates:
+        rate = _dec(conversion_rates.get(currency))
+        if conversion_asof is not None:
+            try:
+                age = float(now) - float(conversion_asof.get(currency, "nan"))
+            except (TypeError, ValueError, OverflowError):
+                return None
+            if not math.isfinite(age) or age < -5 or age > max_age_s:
+                return None
+        return rate if rate is not None and rate > 0 else None
+    direct = _dec(prices.get(f"{currency}/JPY"))
+    if direct is not None and direct > 0:
+        return direct
+    # One controlled recursive hop covers BTC-quoted alts through BTC/JPY.
+    for symbol, value in prices.items():
+        text = str(symbol).upper()
+        if not text.endswith("/" + currency):
+            continue
+        base = text.split("/", 1)[0]
+        base_rate = _quote_conversion_rate(base, prices, conversion_rates, conversion_asof,
+                                           now, max_age_s, seen)
+        leg = _dec(value)
+        if base_rate is not None and leg is not None and leg > 0:
+            return leg * base_rate
+    return None
+
+
+def _cashflow_effect(db_path: Path, *, currency: str = "JPY") -> Decimal:
+    conn = None
+    try:
+        conn = sqlite3.connect(f"file:{Path(db_path).resolve()}?mode=ro", uri=True)
+        rows = conn.execute(
+            "SELECT kind, amount FROM paper_cashflows WHERE currency = ?", (currency.upper(),)
+        ).fetchall()
+    except (OSError, sqlite3.Error):
+        return ZERO
+    finally:
+        if conn is not None:
+            conn.close()
+    total = ZERO
+    for kind, amount_text in rows:
+        amount = _dec(amount_text)
+        if amount is None:
+            continue
+        total += -amount if kind == "withdrawal" else amount
+    return total
+
+
 def build_performance(
     db_path: Path,
     *,
@@ -305,6 +479,9 @@ def build_performance(
     now: float,
     market_cache_path: Path | None = None,
     interval_start: float | tuple[float, str] | None = None,
+    conversion_rates: Mapping[str, object] | None = None,
+    conversion_asof: Mapping[str, object] | None = None,
+    max_conversion_age_s: float = 300.0,
 ) -> dict[str, object]:
     """Return bounded JPY P/L facts using average-cost accounting.
 
@@ -312,9 +489,23 @@ def build_performance(
     when every open position has both a usable public price and ledger cost
     basis. ``interval_realized`` is the realized P/L for fills since
     ``interval_start`` (epoch seconds) or a strict (timestamp, fill_id)
-    cursor. When ``interval_start`` is None the previous JST-midnight
+    cursor resolved to ledger (filled_at, rowid) order. When
+    ``interval_start`` is None the previous JST-midnight
     ``today_realized`` semantics apply.
     """
+    try:
+        fills = _rows(db_path)
+    except _PerformanceLedgerError as exc:
+        return _unavailable_performance(
+            reason_code=exc.reason_code,
+            capital_reference=capital_reference,
+            positions=positions,
+            prices=prices,
+            now=now,
+            market_cache_path=market_cache_path,
+            interval_start=interval_start,
+        )
+
     capital = _dec(capital_reference)
     interval_cursor = None
     if isinstance(interval_start, tuple) and len(interval_start) == 2:
@@ -323,24 +514,53 @@ def build_performance(
     else:
         interval_start_ts = float(interval_start) if interval_start is not None else None
     day_start = interval_start_ts if interval_start_ts is not None else _day_start_epoch(now)
+    # Resolve the cursor to its ledger rowid so same-second fills compare in
+    # (filled_at, rowid) order, matching corner_interval's population contract.
+    # A cursor fill absent from the ledger keeps the legacy fill_id fallback.
+    cursor_rowid = None
+    if interval_cursor is not None:
+        cursor_rowid = next(
+            (
+                rowid for rowid, fill_id, _symbol, _side, _amount, _price,
+                filled_at, _cost_context in fills
+                if (filled_at, fill_id) == interval_cursor
+            ),
+            None,
+        )
     lots: dict[str, list[Decimal]] = {}
     realized_total = ZERO
     realized_interval = ZERO
 
-    for fill_id, symbol, side, amount, price, filled_at in _rows(db_path):
+    unpaired_sells = 0
+    trade_cash = ZERO
+    for rowid, fill_id, symbol, side, amount, price, filled_at, _cost_context in fills:
         held, cost = lots.setdefault(symbol, [ZERO, ZERO])
         if side == "buy":
             lots[symbol][0] = held + amount
             lots[symbol][1] = cost + amount * price
+            if str(symbol).endswith("/JPY"):
+                trade_cash -= amount * price
             continue
-        if side != "sell" or held <= 0:
+        if side != "sell":
             continue
+        if held <= 0:
+            unpaired_sells += 1
+            continue
+        if amount > held:
+            unpaired_sells += 1
         sold = min(amount, held)
+        if str(symbol).endswith("/JPY"):
+            trade_cash += sold * price
         average = cost / held
         pnl = sold * (price - average)
         realized_total += pnl
         if interval_cursor is not None:
-            in_interval = (filled_at, fill_id) > interval_cursor
+            if filled_at != interval_cursor[0]:
+                in_interval = filled_at > interval_cursor[0]
+            elif cursor_rowid is not None:
+                in_interval = rowid > cursor_rowid
+            else:
+                in_interval = (filled_at, fill_id) > interval_cursor
         else:
             in_interval = filled_at >= day_start
         if in_interval:
@@ -348,11 +568,32 @@ def build_performance(
         lots[symbol][0] = held - sold
         lots[symbol][1] = max(ZERO, cost - average * sold)
 
+    # The public position snapshot must reconcile exactly with the fill-ledger
+    # lots. Otherwise an omitted or stale holding could make realized-only P/L
+    # look like complete equity.
+    position_snapshot_matches = True
+    supplied_positions: dict[str, Decimal] = {}
+    for raw_symbol, raw_amount in positions.items():
+        symbol = str(raw_symbol)
+        amount = _dec(raw_amount)
+        if amount is None:
+            position_snapshot_matches = False
+            continue
+        supplied_positions[symbol] = amount
+    for symbol, (held, _cost) in lots.items():
+        if held != supplied_positions.get(symbol, ZERO):
+            position_snapshot_matches = False
+    for symbol, amount in supplied_positions.items():
+        if amount != lots.get(symbol, [ZERO, ZERO])[0]:
+            position_snapshot_matches = False
+
     position_rows: list[dict[str, object]] = []
     unrealized = ZERO
     priced = 0
     valued = 0
     total_positions = 0
+    positions_value = ZERO
+    conversion_missing = 0
     for symbol, raw_amount in positions.items():
         amount = _dec(raw_amount)
         if amount is None or amount == 0:
@@ -366,12 +607,19 @@ def build_performance(
         price = _dec(prices.get(str(symbol)))
         market_value = None
         position_pnl = None
-        if price is not None and price > 0:
+        quote = str(symbol).split("/", 1)[1].upper() if "/" in str(symbol) else "JPY"
+        conversion = _quote_conversion_rate(
+            quote, prices, conversion_rates, conversion_asof, float(now), float(max_conversion_age_s)
+        )
+        if conversion is None:
+            conversion_missing += 1
+        if price is not None and price > 0 and conversion is not None:
             priced += 1
-            market_value = amount * price
+            market_value = amount * price * conversion
+            positions_value += market_value
             if average is not None:
                 valued += 1
-                position_pnl = amount * (price - average)
+                position_pnl = amount * (price - average) * conversion
                 unrealized += position_pnl
         position_rows.append(
             {
@@ -381,6 +629,8 @@ def build_performance(
                 "last_price": None if price is None else str(price),
                 "market_value_jpy": None if market_value is None else str(market_value),
                 "unrealized_pnl_jpy": None if position_pnl is None else str(position_pnl),
+                "quote_currency": quote,
+                "conversion_rate_to_jpy": None if conversion is None else str(conversion),
             }
         )
 
@@ -388,13 +638,20 @@ def build_performance(
         key=lambda item: _dec(item.get("market_value_jpy")) or ZERO,
         reverse=True,
     )
-    complete = total_positions == valued
+    ledger_complete = unpaired_sells == 0
+    conversion_complete = conversion_missing == 0
+    complete = (total_positions == valued and ledger_complete and position_snapshot_matches
+                and conversion_complete)
     cumulative = realized_total + unrealized if complete else None
+    benchmark_actual = realized_interval if ledger_complete else None
+    external_cashflow = _cashflow_effect(db_path, currency="JPY")
+    cash = None if capital is None else capital + trade_cash + external_cashflow
+    nav = None if cash is None or not conversion_complete else cash + positions_value
     equity = None if capital is None or cumulative is None else capital + cumulative
     benchmark = build_theoretical_benchmark(
         market_cache_path,
         capital_reference=capital,
-        actual_today_realized=realized_interval,
+        actual_today_realized=benchmark_actual,
         now=now,
         interval_start=day_start,
     )
@@ -404,13 +661,27 @@ def build_performance(
         "position_count": total_positions,
         "priced_positions": priced,
         "valued_positions": valued,
-        "realized_total_jpy": str(realized_total),
-        "interval_realized_pnl_jpy": str(realized_interval),
+        "realized_total_jpy": str(realized_total) if ledger_complete else None,
+        "interval_realized_pnl_jpy": str(realized_interval) if ledger_complete else None,
         # Deprecated compatibility alias; remove after all consumers migrate.
-        "today_realized_pnl_jpy": str(realized_interval),
+        "today_realized_pnl_jpy": str(realized_interval) if ledger_complete else None,
+        "ledger_status": "partial" if not (ledger_complete and position_snapshot_matches) else "ok",
+        "ledger_reason_code": (
+            "unpaired_sell" if not ledger_complete
+            else "position_snapshot_mismatch" if not position_snapshot_matches
+            else "conversion_rate_missing" if not conversion_complete
+            else "ok"
+        ),
+        "unpaired_sell_count": unpaired_sells,
         "unrealized_pnl_jpy": str(unrealized) if complete else None,
         "cumulative_pnl_jpy": None if cumulative is None else str(cumulative),
         "equity_jpy": None if equity is None else str(equity),
+        "cash_jpy": None if cash is None else str(cash),
+        "positions_value_jpy": str(positions_value) if conversion_complete else None,
+        "nav_jpy": None if nav is None else str(nav),
+        "external_cashflow_jpy": str(external_cashflow),
+        "conversion_status": "ok" if conversion_complete else "conversion_rate_missing",
+        "conversion_missing_count": conversion_missing,
         "theoretical_benchmark": benchmark,
         "positions": position_rows,
     }
@@ -420,7 +691,11 @@ def realized_pnl_for_fill(db_path: Path, fill_id: str) -> Decimal | None:
     """Return realized P/L for one sell fill, or None for buys/unknown rows."""
     target = str(fill_id)
     lots: dict[str, list[Decimal]] = {}
-    for current_id, symbol, side, amount, price, _filled_at in _rows(db_path):
+    try:
+        fills = _rows(db_path)
+    except _PerformanceLedgerError:
+        return None
+    for _rowid, current_id, symbol, side, amount, price, _filled_at, _cost_context in fills:
         held, cost = lots.setdefault(symbol, [ZERO, ZERO])
         if side == "buy":
             lots[symbol][0] = held + amount
@@ -432,7 +707,15 @@ def realized_pnl_for_fill(db_path: Path, fill_id: str) -> Decimal | None:
             if current_id == target:
                 return None
             continue
-        sold = min(amount, held)
+        if amount > held:
+            # The unpaired excess invalidates this inventory lot. Retire the
+            # matched remainder so later buys start a fresh, correctly based
+            # lot instead of inheriting stale pre-oversell cost.
+            lots[symbol] = [ZERO, ZERO]
+            if current_id == target:
+                return None
+            continue
+        sold = amount
         average = cost / held
         pnl = sold * (price - average)
         lots[symbol][0] = held - sold
@@ -440,6 +723,43 @@ def realized_pnl_for_fill(db_path: Path, fill_id: str) -> Decimal | None:
         if current_id == target:
             return pnl
     return None
+
+
+def realized_pnl_map(db_path: Path) -> dict[str, Decimal]:
+    """Realized P/L for every sell fill, computed in a single ledger pass.
+
+    Same average-cost matching as :func:`realized_pnl_for_fill`, but returns a
+    ``fill_id -> pnl`` map for the whole ledger at once. Callers that score
+    many fills (corner pick selection over a large interval) must use this
+    instead of one :func:`realized_pnl_for_fill` call per fill, which rescans
+    and re-parses the entire table each time (O(n^2) on ~10k+ fills).
+    """
+    result: dict[str, Decimal] = {}
+    lots: dict[str, list[Decimal]] = {}
+    try:
+        fills = _rows(db_path)
+    except _PerformanceLedgerError:
+        return result
+    for _rowid, current_id, symbol, side, amount, price, _filled_at, _cost_context in fills:
+        held, cost = lots.setdefault(symbol, [ZERO, ZERO])
+        if side == "buy":
+            lots[symbol][0] = held + amount
+            lots[symbol][1] = cost + amount * price
+            continue
+        if side != "sell" or held <= 0:
+            continue
+        if amount > held:
+            # Same oversell handling as realized_pnl_for_fill: retire the lot
+            # so a later buy starts a fresh, correctly based lot.
+            lots[symbol] = [ZERO, ZERO]
+            continue
+        sold = amount
+        average = cost / held
+        pnl = sold * (price - average)
+        lots[symbol][0] = held - sold
+        lots[symbol][1] = max(ZERO, cost - average * sold)
+        result[current_id] = pnl
+    return result
 
 
 def _signal_context(value: object) -> dict[str, object] | None:
@@ -504,7 +824,13 @@ def build_round_trips(db_path: Path, *, limit: int = 8) -> list[dict[str, object
             continue
         if side != "sell" or held <= 0:
             continue
-        sold = min(amount, held)
+        if amount > held:
+            # Match the aggregate performance contract: an oversell is an
+            # unpaired ledger event, not a valid partial round trip. Retire
+            # the tainted lot so later buys start with a fresh cost basis.
+            lots[symbol] = [ZERO, ZERO, None, None, None]
+            continue
+        sold = amount
         average = cost / held
         realized = sold * (price - average)
         trips.append(

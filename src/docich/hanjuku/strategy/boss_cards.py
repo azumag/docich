@@ -63,13 +63,6 @@ def _unseen(mem):
     return ledger if isinstance(ledger, dict) else {}
 
 
-def _chart_purchase_ahead(mem, header):
-    """A later base-chart purchase this chapter keeps its budget (as bargains do)."""
-    here = (header['year'], header['month'])
-    return any(tuple(p.get('month') or ()) > here
-               for p in chart.purchases(mem.get('chapter') or 0))
-
-
 def _shortage(mem, kit, items):
     """Copies to buy per card: the field ledger + this month's plan.
 
@@ -127,13 +120,13 @@ def plan_boss_card_rebuy(mem, shop):
                 'card_stock': {c: (mem.get('card_stock') or {}).get(c) for c in need},
                 'bought_unseen': {c: _unseen(mem)[c] for c in need if c in _unseen(mem)},
                 'card_drop': list((mem.get('card_drop') or {}).get(step) or ())}
-    if _chart_purchase_ahead(mem, header):
-        shop['boss_card_rebuy'] = {'step': step, 'cards': [], 'deferred': 'chart_purchase_ahead'}
-        _record(mem, 'boss_card_rebuy_deferred', month=shop['key'], chart_step=step,
-                observed_metric=evidence, deviation_reason='chart_purchase_ahead',
-                reason='ボス札の実在庫が不足しているが、この章の後の月にチャートの購入があるため予算を残す')
-        return
     budget = _merchant_spendable(mem, shop, header)
+    if budget is None or budget <= 0:
+        shop['boss_card_rebuy'] = {'step': step, 'cards': [], 'deferred': 'insufficient_funds'}
+        _record(mem, 'boss_card_rebuy_deferred', month=shop['key'], chart_step=step,
+                observed_metric=evidence, deviation_reason='insufficient_funds',
+                reason='ボス札の実在庫が不足しているが、賃金予備・卵回復・修理費を残すと買えないため翌月に再判定する')
+        return
     rows = []
     for card in need:  # charted kit order: the first card is used first in the boss battle
         price = KNOWN_PRICES.get(card)

@@ -105,6 +105,34 @@ def test_feline_is_not_a_fountain():
     assert act(brain(), frame({"h": "{"}, hp="4(16)")) == ["."]
 
 
+def test_a_floor_item_blocking_the_only_route_is_a_bounded_unblock_step():
+    # Live 2026-12-02: the hero was boxed in by a boulder (west) and a potion
+    # (east) with the corridor beyond the potion. No passable neighbor existed,
+    # so the old fallback rested at full HP for the rest of the session.
+    agent = brain()
+    assert act(agent, frame({"h": "`", "l": "!"})) == ["l"]
+    assert agent.last_progress_decision.intent == "unblock_step"
+
+
+def test_unblock_step_is_not_used_beside_a_visible_creature():
+    agent = brain()
+    assert act(agent, frame({"h": "`", "l": "!", "k": "d"})) == ["k"]
+    assert agent.last_progress_decision.intent == "bump_creature"
+
+
+def test_unblock_step_assertion_requires_a_visible_item_target():
+    observation = normalize_tty(frame({"h": "`", "l": "!"}))
+    assert_production_safe(
+        PolicyDecision("tactical", "unblock_step", "x", (Action(type="text", text="l"),)),
+        observation,
+    )
+    with pytest.raises(RuntimeError):
+        assert_production_safe(
+            PolicyDecision("tactical", "unblock_step", "x", (Action(type="text", text="k"),)),
+            observation,
+        )
+
+
 @pytest.mark.parametrize("glyph", ["+", "^", "!", "$", "}", "{", " ", "I", "0", "é"])
 def test_terrain_planner_and_bump_never_target_unreviewed_glyphs(glyph):
     text = frame({"n": glyph, "k": "d"})

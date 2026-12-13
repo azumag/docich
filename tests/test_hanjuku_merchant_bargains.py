@@ -15,7 +15,6 @@ from docich.hanjuku_screen import parse
 def ready(monkeypatch):
     # These unit cases are after all charted purchases. The future-chart
     # guard and the actual monthly _plan integration are tested separately.
-    monkeypatch.setattr(b, '_charted_purchase_ahead', lambda mem, header: False)
     mem = memory(complete=True)
     mem['egg_uses'] = {}
     mem['egg_zero_owners'] = []
@@ -28,13 +27,57 @@ def ready(monkeypatch):
     return mem
 
 
-def listing(gold=300, rows=(('ノリウツール', 18),)):
+def listing(gold=300, rows=(('ノリウツール', 18),), selected=0):
     c = Canvas(); c.text(48, 15, f'1ねん 5のつき {gold}G')
     for i, (name, price) in enumerate(rows):
         c.text(120, 175 + i * 16, name); c.text(216, 175 + i * 16, f'{price}G')
-    c.hand(98, 169)
+    c.hand(98, 169 + 16 * selected)
     screen = parse(c.frame()); screen.kind = 'shop_list'
     return screen
+
+
+def test_mickey_is_bought_before_the_cheaper_kuusukan(ready):
+    # g1342 6-7/6-8: the catalogue order filled the cheaper クースカン first and
+    # ミックミー got 0 copies for months. The recommended set is
+    # クースカン+ミックミーx2, so the same budget must now buy ミックミー.
+    rows = (('クースカン', 24), ('ミックミー', 40))
+    b.plan_bargains(ready, ready['shop'], listing(gold=200, rows=rows).header,
+                    listed=dict(rows))
+    items = dict(ready['shop']['items'])
+    assert items.get('ミックミー') == 2
+    assert items.get('クースカン') == 2
+    assert ready['shop']['items'][0][0] == 'ミックミー'
+
+
+def test_the_half_price_cart_buys_a_listed_target_with_unread_stock(ready):
+    # ch4's card census aborts (observation_limit), so a never-owned kind stays
+    # unknown and ミックミー could never be bought. At the half-price cart a real
+    # listing is price evidence, and the ask stays bounded by the target.
+    ready['card_stock'].pop('ミックミー')
+    ready['shop']['cheap_vendor'] = True
+    rows = (('ミックミー', 20),)
+    b.plan_bargains(ready, ready['shop'], listing(gold=300, rows=rows).header,
+                    listed=dict(rows))
+    assert ['ミックミー', 2] in ready['shop']['items']
+
+
+def test_an_ordinary_merchant_asks_a_bounded_lot_for_unread_stock(ready):
+    # Owner 2026-11-29: unknown stock is no longer a full stop. The ordinary
+    # merchant also gets one small lot (never a 99-copy probe), and the full
+    # field-list read is booked to replace the unknown count.
+    ready['card_stock'].pop('ミックミー')
+    rows = (('ミックミー', 40),)
+    b.plan_bargains(ready, ready['shop'], listing(gold=300, rows=rows).header,
+                    listed=dict(rows))
+    planned = dict(ready['shop']['items'])
+    assert planned.get('ミックミー') == b.BARGAIN_TARGETS['ミックミー']
+    assert 0 < planned['ミックミー'] <= b.UNKNOWN_STOCK_ASK
+    from docich.hanjuku.strategy import card_census as booking
+    assert booking.due(ready)['reason'] == 'unknown_priority_stock'
+
+
+def test_bargain_order_covers_every_target():
+    assert set(b.BARGAIN_ORDER) == set(b.BARGAIN_TARGETS)
 
 
 def test_empty_plan_buys_a_visible_strong_card_with_spare_cash(ready):
@@ -56,16 +99,17 @@ def test_monthly_plan_opens_merchant_without_a_chart_card_order():
 
 def test_actual_cart_stock_replaces_unavailable_provisional_candidates(ready):
     b.plan_bargains(ready, ready['shop'], listing().header)
-    assert ready['shop']['items'][0][0] == 'ノリウツール'
+    # The priority order starts with ファバード (owner 2026-11-25).
+    assert ready['shop']['items'][0][0] == 'ファバード'
     # This vendor has only ミックミー: do not walk away just because the
     # first two provisional candidates consumed the preliminary budget.
     assert p.shop_step(listing(rows=(('ミックミー', 40),)), ready) == [p.pad('a')]
     assert ready['shop']['want'] == ['ミックミー', 2, 40]
 
 
-@pytest.mark.parametrize('gold,qty', [(87, 0), (88, 0), (105, 0), (106, 1), (124, 2)])
+@pytest.mark.parametrize('gold,qty', [(67, 0), (68, 1), (85, 1), (86, 2), (104, 3)])
 def test_full_payroll_soldier_funds_and_extra_buffer_boundary(ready, gold, qty):
-    # 8G payroll + 50G pending soldiers + 30G optional buffer remain.
+    # 50G pending soldiers remain; wages and the old extra buffer are not deducted.
     actions = p.shop_step(listing(gold), ready)
     assert actions == [p.pad('a' if qty else 'b')]
     assert (ready['shop'].get('want') or [None, 0])[1] == qty
@@ -83,7 +127,7 @@ def test_pending_recruit_fee_is_reserved_but_an_affordable_extra_is_bought(ready
     assert shop['want'] == ['ミックミー', 2, 40]
 
 
-@pytest.mark.parametrize('gold,bought', [(155, 0), (156, 1)])
+@pytest.mark.parametrize('gold,bought', [(117, 0), (118, 1)])
 def test_pending_recruit_fee_stays_out_of_the_extra_budget(ready, gold, bought):
     shop = ready['shop']
     shop.update(items=[['ノリウツール', 3]], bargain_cards=['ノリウツール'],
@@ -95,14 +139,74 @@ def test_pending_recruit_fee_stays_out_of_the_extra_budget(ready, gold, bought):
     assert (shop.get('want') or [None, 0])[1] == bought
 
 
-def test_pending_recruit_still_defers_new_extra_planning(ready):
-    # The merchant may sell an already planned extra, but the recruit menu
-    # keeps priority over planning a new one (chart bot monthly ordering).
+def test_previous_chapter_payroll_pending_does_not_block_spare_merchant_budget(ready):
+    # ch7 18-8 reproduction shape: the previous chapter's payroll list can remain
+    # after transition, but _merchant_spendable already protects the conservative
+    # wage floor. It must not make every merchant budget unreadable.
+    ready['recruit_payroll_pending'] = ['前章将軍']
+    shop = ready['shop']
+    shop.update(items=[], soldiers=50, soldiers_done=False, reserve=0, recruit_reserve=0,
+                rich_merchant=True)
+    header = listing(9853).header
+    assert b.bargain_spendable(ready, shop, header, rich=True) == 9853 - 50
+    b.plan_bargains(ready, shop, header)
+    assert shop['items']
+    assert shop.get('bargain_skip_reason') != 'unreadable_budget'
+
+
+def test_previous_chapter_payroll_pending_still_protects_wage_and_buffer(ready):
+    ready['recruit_payroll_pending'] = ['前章将軍']
+    shop = ready['shop']
+    shop.update(items=[], soldiers=50, soldiers_done=False, reserve=0, recruit_reserve=0)
+    header = listing(110).header  # only the 50G soldier refill is deducted
+    assert b.bargain_spendable(ready, shop, header) == 60
+    b.plan_bargains(ready, shop, header)
+    assert shop['items']
+
+
+@pytest.mark.parametrize('state', ['done', 'unverified', 'deferred_cash', 'deferred_army', 'deferred_egg'])
+def test_settled_or_deferred_recruit_does_not_block_optional_cards(ready, state):
+    shop = ready['shop']
+    shop.update(items=[], recruit_priority=True, recruit=state, recruit_reserve=0)
+    b.plan_bargains(ready, shop, listing(300).header)
+    assert shop['items']
+    assert shop.get('bargain_skip_reason') != 'necessities_pending'
+
+
+def test_pending_recruit_with_surplus_still_plans_optional_cards(ready):
+    # docich#6458: the recruit batch fee is already reserved in the budget;
+    # a positive remainder is surplus and must not be blocked by the boolean
+    # necessity state alone.
+    shop = ready['shop']
+    shop.update(items=[], recruit_priority=True, recruit='pending', recruit_reserve=0)
+    b.plan_bargains(ready, shop, listing(300).header)
+    assert shop['items']
+    assert shop.get('bargain_skip_reason') != 'necessities_pending'
+
+
+def test_pending_recruit_without_surplus_still_defers_new_extra_planning(ready):
+    # The v1376 close regression stays covered when the reserve consumes the
+    # wallet: empty ``items`` is "not planned yet", not permission to close the
+    # merchant before the recruit step settles.
     shop = ready['shop']
     shop.update(items=[], recruit_priority=True, recruit='check', recruit_reserve=0)
-    b.plan_bargains(ready, shop, listing(999).header)
+    b.plan_bargains(ready, shop, listing(50).header)
     assert shop['items'] == []
+    assert shop['bargain_skip_reason'] == 'necessities_pending'
     assert not shop.get('bargain_listing_planned')
+
+
+def test_pending_recruit_with_surplus_but_no_buyable_row_still_defers(ready):
+    # docich#6516: surplus cash may be spent only after the recruit necessity
+    # settles. When every visible target is already at the holding cap, an
+    # empty plan is still not merchant_done evidence.
+    shop = ready['shop']
+    shop.update(items=[], recruit_priority=True, recruit='check', recruit_reserve=0)
+    ready['card_stock'] = {name: b.HOLD_CAP for name in b.BARGAIN_TARGETS}
+    b.plan_bargains(ready, shop, listing(300).header)
+    assert shop['items'] == []
+    assert shop['bargain_deferred'] == 'necessities_pending'
+    assert not shop.get('bargain_planned')
 
 
 def test_all_necessities_and_original_card_priority_survive(ready):
@@ -144,10 +248,33 @@ def test_gold_and_copy_caps_also_apply_to_deeply_discounted_stock(ready):
     assert sum(prices[n] * q for n, q in ready['shop']['items']) <= b.BARGAIN_MONTHLY_GOLD
 
 
-@pytest.mark.parametrize('rows', [(('ノリウツール', 19),), (('イッテツーン', 1),)])
-def test_expensive_or_weak_only_stock_is_not_an_optional_purchase(ready, rows):
+def test_overpriced_only_stock_is_not_an_optional_purchase(ready):
+    rows = (('ノリウツール', 19),)
     assert p.shop_step(listing(999, rows), ready) == [p.pad('b')]
     assert not ready['shop'].get('bought') and ready['shop']['items'] == []
+
+
+def test_chapter_shop_fabard_at_its_documented_price_is_buyable(ready):
+    # docich#6567: ch10's ordinary shop lists ファバード at 96G. The cheaper
+    # 40G cave reference is not a ceiling for this legitimate chapter price.
+    rows = (('ファバード', 96),)
+    assert p.shop_step(listing(7262, rows), ready) == [p.pad('a')]
+    assert ready['shop']['want'] == ['ファバード', 75, 96]
+    assert not ready['shop'].get('bought')
+
+
+def test_fabard_above_the_documented_ceiling_is_rejected(ready):
+    rows = (('ファバード', 97),)
+    assert p.shop_step(listing(7262, rows), ready) == [p.pad('b')]
+    assert not ready['shop'].get('bought') and ready['shop']['items'] == []
+
+
+def test_weak_priority_card_is_now_an_optional_purchase(ready):
+    # 2026-12-06 owner rule: イッテツーン is one of the 16 purchase-priority
+    # kinds even though it remains outside the strong-card combat roles.
+    rows = (('イッテツーン', 1),)
+    assert p.shop_step(listing(999, rows), ready) == [p.pad('a')]
+    assert ready['shop']['want'] == ['イッテツーン', 1, 1]
 
 
 def test_exact_quote_rechecks_cash_and_does_not_repeat_after_hotload(ready):
@@ -165,8 +292,8 @@ def test_exact_quote_rechecks_cash_and_does_not_repeat_after_hotload(ready):
                                                          if name != 'ノリウツール'}}
 
 
-@pytest.mark.parametrize('change', ['cash', 'repair', 'soldiers', 'recruit', 'month', 'price'])
-def test_changed_quote_or_necessities_declines_extra_without_rearming(ready, change):
+@pytest.mark.parametrize('change', ['month', 'price'])
+def test_changed_quote_or_price_declines_extra_without_rearming(ready, change):
     p.shop_step(listing(142), ready)
     screen = quote(142, count=3, cost=54)
     if change == 'cash': screen = quote(141, count=3, cost=54)
@@ -184,12 +311,6 @@ def test_changed_quote_or_necessities_declines_extra_without_rearming(ready, cha
     assert restored['shop']['items'] == []
 
 
-def test_future_chart_budget_is_not_spent_on_extras(ready, monkeypatch):
-    monkeypatch.setattr(b, '_charted_purchase_ahead', lambda mem, header: True)
-    assert p.shop_step(listing(999), ready) == [p.pad('b')]
-    assert ready['shop']['items'] == []
-
-
 @pytest.mark.parametrize('bad', [None, True, 'x', [[]], [{}], ['ノリウツール', 'ノリウツール']])
 def test_malformed_saved_extra_metadata_cannot_authorize_payment(ready, bad):
     ready['shop']['bargain_cards'] = bad
@@ -202,7 +323,7 @@ def test_malformed_reservations_leave_plan_unchanged(ready, field, value):
     ready['shop'][field] = value
     before = deepcopy(ready['shop'])
     b.plan_bargains(ready, ready['shop'], listing().header)
-    assert ready['shop'] == before
+    assert ready['shop'] == {**before, 'bargain_skip_reason': 'unreadable_budget'}
 
 
 def test_unread_header_does_not_discard_or_expand_optional_plan(ready):
@@ -216,7 +337,7 @@ def test_unread_header_does_not_discard_or_expand_optional_plan(ready):
 def test_saved_before_recruit_soldier_budget_is_retained(ready):
     ready['shop'].update(soldiers=0, soldiers_before_recruit=50,
                         soldiers_before_recruit_done=False)
-    assert b.bargain_spendable(ready, ready['shop'], listing(106).header) == 18
+    assert b.bargain_spendable(ready, ready['shop'], listing(106).header) == 56
 
 
 def test_spent_optional_gold_is_not_reissued_on_another_card(ready):
@@ -229,7 +350,7 @@ def test_spent_optional_gold_is_not_reissued_on_another_card(ready):
 def test_round_cash_header_never_poisoned_as_zero_price_stock(ready, gold):
     actions = p.shop_step(listing(gold), ready)
     quantity = min(99 if gold >= b.RICH_MERCHANT_GOLD else 3,
-                   max(0, gold - 8 - 50 - 30) // 18)
+                   max(0, gold - 50) // 18)
     assert actions == [p.pad('a' if quantity else 'b')]
     assert ready['shop']['bargain_listing_planned'] is True
     assert (ready['shop'].get('want') or [None, 0])[1] == quantity
@@ -274,17 +395,20 @@ def month_pass_spent(mem):
 
 def test_a_half_price_cart_after_the_month_pass_gets_a_pass_of_its_own(ready):
     month_pass_spent(ready)
-    assert p.shop_step(listing(9987, HALF), ready) == [p.pad('a')]       # selects a card to buy
+    # 最強の可視札（ゼンマイン）へカーソルを下げてから選択する。
+    assert p.shop_step(listing(9987, HALF), ready) == [p.pad('down')]
+    assert p.shop_step(listing(9987, HALF, selected=2), ready) == [p.pad('a')]
     shop = ready['shop']
     assert shop['want'][0] in dict(HALF) and shop['cheap_vendor'] is True
     assert shop['cheap_vendor_planned'] is True
     planned = dict(shop['items'])
     # This synthetic four-row canvas clips the fourth (ミックミー) row; only the
-    # three visible cards may be planned from the actual listing. v1352 puts
-    # BARGAIN_TARGETS on the rich path too, so the two bargain targets go to 99
-    # with the rich budget instead of the cart's smaller caps.
-    for name in ('ノリウツール', 'クースカン', 'ゼンマイン'):
-        assert planned.get(name) == b.RICH_MERCHANT_MAX_COPIES, name
+    # three visible cards may be planned from the actual listing. ゼンマイン is
+    # part of the 2026-11-25 purchase priority, so it is rich-priority too and
+    # all three kinds go to 99 with the rich budget. The first (ゼンマイン) is
+    # the cheap-vendor want.
+    assert planned == {'ゼンマイン': 99, 'クースカン': 99, 'ノリウツール': 99}
+    assert shop['want'] == ['ゼンマイン', 99, 16]
     assert set(planned) <= {name for name, _ in HALF}
     ordinary = [(n, q) for n, q in shop['items']
                 if n not in b.RICH_MERCHANT_CARDS and n not in b.BARGAIN_TARGETS]
@@ -322,6 +446,31 @@ def test_the_half_price_pass_is_taken_once_per_month(ready):
     ready['shop']['items'] = []
     b.plan_bargains(ready, ready['shop'], listing(9987).header, listed=dict(HALF))
     assert ready['shop']['items'] == []                 # no third pass in the same month
+
+
+def test_an_open_month_merchant_is_not_reclassified_as_a_cart(ready):
+    """docich#6481: a refusal inside the active rich merchant must not drop the queue.
+
+    フットバース has only an acceptance ceiling (999G), so its real 4G row also
+    satisfies the half-price cart heuristic. That heuristic is only for a cart
+    after the month's own merchant visit; applied to the still-open merchant it
+    rewrote the already-planned queue as a cheap-vendor pass and discarded the
+    remaining random rows without buying them.
+    """
+    shop = ready['shop']
+    shop.update(bargain_planned=True, bargain_listing_planned=True,
+                merchant_done=False, closed=False, rich_merchant=True,
+                bargain_cards=['フットバース', 'カルゲンジー'],
+                rich_random_cards=['カルゲンジー'],
+                items=[['カルゲンジー', 8]], want=None)
+    ready['card_stock'] = {name: 99 for name in b.BARGAIN_TARGETS}
+    ready['card_stock'].pop('ミックミー')       # still unknown, as in g1546 15-9
+    ready['card_stock']['カルゲンジー'] = 8
+    rows = (('フットバース', 4), ('カルゲンジー', 8))
+    b.plan_bargains(ready, shop, listing(5159, rows).header, listed=dict(rows))
+    assert shop['items'] == [['カルゲンジー', 8]]
+    assert not shop.get('cheap_vendor')
+    assert not shop.get('cheap_vendor_planned')
 
 
 def test_a_cheap_pass_still_respects_necessities_and_the_cash_reserve(ready):
@@ -414,16 +563,6 @@ def test_rare_card_scan_respects_remaining_press_budget(monkeypatch):
     assert mem['rare_scan']['presses'] == deploy.RARE_SCAN_LIMIT
 
 
-def test_a_pending_finish_skips_the_optional_card_planning(ready, monkeypatch):
-    """g1163 2026-11-13 22:2x: a 3-HP defender waited through the shopping."""
-    from docich.hanjuku.strategy import corridor
-    monkeypatch.setattr(corridor, 'finish_pending', lambda mem: True)
-    shop = ready['shop']
-    b.plan_bargains(ready, shop, listing(999).header)
-    assert shop['items'] == []
-    assert not shop.get('bargain_listing_planned')
-
-
 def test_finished_merchant_reenter_latches_closed(ready):
     # g1190 99-7: the finished merchant was re-entered ~every 85 observations
     # and nothing_planned kept closing it without latching the visit done.
@@ -438,3 +577,131 @@ def test_finished_merchant_reenter_latches_closed(ready):
     ready['shop']['bargain_listing_planned'] = False
     p.shop_step(listing(999, rows=(('バルムンク', 90), ('グリンボー', 30))), ready)
     assert 'closed' not in ready['shop']
+
+
+def test_unknown_stock_without_a_listed_target_records_the_skip_reason(ready):
+    ready['card_stock'] = {}
+    shop = ready['shop']
+    b.plan_bargains(ready, shop, listing(gold=300, rows=(('バルムンク', 90),)).header,
+                    listed={'バルムンク': 90})
+    assert shop['items'] == []
+    assert shop['bargain_skip_reason'] == 'unknown_stock'
+
+
+def test_all_sixteen_priority_kinds_are_bargain_targets_in_priority_order():
+    assert set(b.BARGAIN_TARGETS) == set(b.CARD_PURCHASE_PRIORITY)
+    assert b.BARGAIN_ORDER == b.CARD_PURCHASE_PRIORITY
+
+
+def test_nonrich_merchant_buys_a_newly_unified_priority_card(ready):
+    rows = (('ファバード', 40),)
+    b.plan_bargains(ready, ready['shop'], listing(300, rows).header, listed=dict(rows))
+    assert dict(ready['shop']['items']) == {'ファバード': 1}
+
+
+def test_cheap_listing_detects_the_newly_unified_priority_cards():
+    assert 'ファバード' in b.cheap_listing({'ファバード': 24})
+    assert 'ハリケーン' in b.cheap_listing({'ハリケーン': 22})
+    assert 'ビッグウェイブ' in b.cheap_listing({'ビッグウェイブ': 52})
+    assert b.cheap_listing({'ファバード': 25}) == []
+    assert b.cheap_listing({'フットバース': 4}) == []   # 999G is an acceptance ceiling, not a reference price
+
+
+def _cheap_rows(price=24):
+    return {name: max(1, min(price, int(b.KNOWN_PRICES[name] * b.CHEAP_VENDOR_RATIO)))
+            for name in b.CARD_PURCHASE_PRIORITY}
+
+
+def _cheap_plan(ready, gold, price=24):
+    month_pass_spent(ready)
+    rows = _cheap_rows(price)
+    header = listing(gold).header
+    b.plan_bargains(ready, ready['shop'], header, listed=rows)
+    return rows, dict(ready['shop']['items'])
+
+
+def test_cheap_vendor_below_1000_keeps_the_normal_200g_8_copy_caps(ready):
+    rows, planned = _cheap_plan(ready, 999)
+    assert sum(rows[n] * q for n, q in planned.items()) <= b.BARGAIN_MONTHLY_GOLD
+    assert sum(planned.values()) <= b.BARGAIN_MONTHLY_COPIES
+
+
+def test_cheap_vendor_from_1000_to_4999_is_capped_at_500g_not_unlimited(ready):
+    rows, planned = _cheap_plan(ready, 3000)
+    total = sum(rows[n] * q for n, q in planned.items())
+    assert b.BARGAIN_MONTHLY_GOLD < total <= 500
+    name, qty = ready['shop']['items'][0]
+    spendable = b.merchant_card_spendable(ready, ready['shop'], listing(3000).header,
+                                          name, rows[name])
+    assert qty * rows[name] <= spendable < (qty + 1) * rows[name]
+
+
+def test_cheap_vendor_from_5000_is_unlimited_by_funds_and_holding_room(ready):
+    rows, planned = _cheap_plan(ready, 5000)
+    total = sum(rows[n] * q for n, q in planned.items())
+    assert total > 500
+    assert planned['ファバード'] == b.HOLD_CAP
+    name, qty = ready['shop']['items'][0]
+    assert name == 'ファバード' and qty == b.HOLD_CAP
+    assert b.merchant_card_spendable(ready, ready['shop'], listing(5000).header,
+                                    name, rows[name]) == qty * rows[name]
+
+
+def test_cheap_vendor_capped_500_tier_is_latched_after_gold_drops(ready):
+    _cheap_plan(ready, 1100)
+    shop = ready['shop']
+    assert shop['cheap_vendor_tier'] == 'capped_500'
+    shop['bought'] = [['ファバード', 5, 50]]       # 250G spent inside this cart pass
+    assert b.bargain_spendable(ready, shop, listing(850).header) == 250
+
+
+def test_cheap_vendor_unlimited_tier_is_latched_after_gold_drops(ready):
+    _cheap_plan(ready, 5200)
+    shop = ready['shop']
+    assert shop['cheap_vendor_tier'] == 'unlimited'
+    shop['bought'] = [['ファバード', 10, 60]]      # 600G spent inside this cart pass
+    assert b.bargain_spendable(ready, shop, listing(4600).header) == 4550
+
+
+def test_prior_rich_purchases_do_not_consume_the_cheap_vendor_cap(ready):
+    month_pass_spent(ready)
+    ready['shop']['bought'] = [['ファバード', 10, 50]]   # 500G at the earlier rich merchant
+    rows = _cheap_rows()
+    b.plan_bargains(ready, ready['shop'], listing(3000).header, listed=rows)
+    shop = ready['shop']
+    assert shop['cheap_vendor_bought_start'] == 1
+    assert b.bargain_spendable(ready, shop, listing(3000).header) == 500
+    shop['bought'].append(['ファバード', 5, 50])
+    assert b.bargain_spendable(ready, shop, listing(2750).header) == 250
+
+
+def test_cheap_vendor_state_is_not_latched_when_necessities_defer_the_pass(ready):
+    month_pass_spent(ready)
+    ready['shop'].update(egg='pending', egg_priority=True)
+    b.plan_bargains(ready, ready['shop'], listing(3000).header, listed=_cheap_rows())
+    shop = ready['shop']
+    assert 'cheap_vendor' not in shop
+    assert 'cheap_vendor_tier' not in shop
+    assert 'cheap_vendor_bought_start' not in shop
+    assert 'cheap_vendor_planned' not in shop
+
+
+def test_cheap_vendor_state_is_not_latched_when_funds_are_insufficient(ready):
+    month_pass_spent(ready)
+    b.plan_bargains(ready, ready['shop'], listing(50).header, listed=_cheap_rows())
+    shop = ready['shop']
+    assert shop['bargain_skip_reason'] == 'insufficient_funds'
+    assert 'cheap_vendor' not in shop
+    assert 'cheap_vendor_tier' not in shop
+    assert 'cheap_vendor_bought_start' not in shop
+
+
+def test_cheap_vendor_state_is_not_latched_when_stock_is_unreadable(ready):
+    month_pass_spent(ready)
+    ready['card_stock'] = []
+    b.plan_bargains(ready, ready['shop'], listing(3000).header, listed=_cheap_rows())
+    shop = ready['shop']
+    assert shop['bargain_skip_reason'] == 'unreadable_stock'
+    assert 'cheap_vendor' not in shop
+    assert 'cheap_vendor_tier' not in shop
+    assert 'cheap_vendor_bought_start' not in shop

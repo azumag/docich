@@ -1,6 +1,7 @@
 """Operator CLI for the isolated free-strategy PAPER lab.
 
-This module intentionally has no live mode or promotion command. It can be
+This module has no live mode: it never sends an order.  ``improve`` judges promotion and
+starts the PAPER mirror of a promoted candidate, whose weights LIVE follows.  It can be
 invoked directly with ``python -m docich.trading.free_strategy.cli``; routing
 through the main ``docich trading`` CLI can remain a thin follow-up change.
 """
@@ -15,7 +16,7 @@ from typing import Callable
 from ..exchanges.bitbank_ccxt import BitbankPublicGateway
 from .contract import Artifact, StrategyError, decode, read_source
 from .evaluation import evaluate, public_summary
-from .generation import generate, request_text
+from .improve import run_improve
 from .service import run_cycle
 from .store import LabStore
 
@@ -24,6 +25,24 @@ def _symbols(raw: str) -> list[str]:
     values = [item.strip() for item in raw.split(",") if item.strip()]
     if not values:
         raise StrategyError("invalid_symbols")
+    return values
+
+
+def _discovered_symbols(gateway) -> list[str]:
+    """Use the current exchange-wide JPY spot universe when no fixed list is given."""
+    try:
+        markets = gateway.discover_markets()
+        values = sorted(
+            symbol for symbol, market in markets.items()
+            if getattr(market, "quote", None) == "JPY"
+            and getattr(market, "active", False) is True
+            and getattr(market, "spot", False) is True
+            and getattr(market, "market_order_enabled", False) is True
+        )
+    except Exception as exc:
+        raise StrategyError("symbols_unavailable") from exc
+    if not values:
+        raise StrategyError("symbols_unavailable")
     return values
 
 
@@ -48,19 +67,13 @@ def configure_parser(parser: argparse.ArgumentParser) -> None:
     register.add_argument("--name", required=True)
     register.add_argument("--family", required=True)
     register.add_argument("--thesis", required=True)
-    register.add_argument("--symbols", required=True, metavar="CSV")
+    register.add_argument("--symbols", metavar="CSV")
     register.add_argument("--parameters-json", default="{}", metavar="JSON")
     register.add_argument("--initial-state-json", default="{}", metavar="JSON")
     register.add_argument("--capital", default="10000")
-    register.add_argument("--days", type=int, default=30)
+    register.add_argument("--days", type=int, default=7)
 
-    generated = sub.add_parser("generate", help="text-only providerからPAPER候補を1件生成する")
-    generated.add_argument("--image", required=True, metavar="SHA256")
-    generated.add_argument("--symbols", required=True, metavar="CSV")
-    generated.add_argument("--brief", required=True)
-    generated.add_argument("--capital", default="10000")
-    generated.add_argument("--days", type=int, default=30)
-
+    sub.add_parser("improve", help="退役整理・昇格判定・LIVEミラー更新を実行する")
     cycle = sub.add_parser("cycle", help="隔離PAPER cycleを1回実行する")
     cycle.add_argument("--image", required=True, metavar="SHA256")
 
@@ -86,7 +99,6 @@ def run_args(
     args,
     *,
     now_fn: Callable[[], float] = time.time,
-    text_fn=request_text,
     gateway_factory=lambda: BitbankPublicGateway(timeout_ms=10_000),
     cycle_fn=run_cycle,
 ) -> dict:
@@ -97,17 +109,8 @@ def run_args(
     if action == "status":
         return public_summary(lab_path, now=float(now_fn()))
 
-    if action == "generate":
-        return generate(
-            trading_dir,
-            image=args.image,
-            symbols=_symbols(args.symbols),
-            brief=args.brief,
-            capital=args.capital,
-            days=args.days,
-            now_fn=now_fn,
-            text_fn=text_fn,
-        )
+    if action == "improve":
+        return run_improve(trading_dir, now_fn=now_fn)
 
     if action == "cycle":
         return cycle_fn(
@@ -120,13 +123,14 @@ def run_args(
     store = LabStore(lab_path)
     try:
         if action == "register":
+            symbols = _symbols(args.symbols) if args.symbols is not None else _discovered_symbols(gateway_factory())
             artifact = Artifact.create(
                 source=read_source(Path(args.source).expanduser()),
                 image=args.image,
                 name=args.name,
                 family=args.family,
                 thesis=args.thesis,
-                symbols=_symbols(args.symbols),
+                symbols=symbols,
                 parameters=_object(args.parameters_json),
                 initial_state=_object(args.initial_state_json),
             )
@@ -159,7 +163,6 @@ def main(
     argv: list[str] | None = None,
     *,
     now_fn: Callable[[], float] = time.time,
-    text_fn=request_text,
     gateway_factory=lambda: BitbankPublicGateway(timeout_ms=10_000),
     cycle_fn=run_cycle,
 ) -> int:
@@ -169,7 +172,6 @@ def main(
         payload = run_args(
             args,
             now_fn=now_fn,
-            text_fn=text_fn,
             gateway_factory=gateway_factory,
             cycle_fn=cycle_fn,
         )

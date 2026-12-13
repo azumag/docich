@@ -25,11 +25,11 @@ def memory():
                        'move_visible': {'cell': [508, 264], 'relay': True}}}
 
 
-def test_the_delta_is_walked_left_then_up_and_confirmed():
+def test_the_delta_is_walked_diagonally_then_by_the_residual_axis_and_confirmed():
     mem = memory()
     state = _flow(mem)['recall']
     first = r._relay_road(mem, state, [508, 264])
-    assert first == [pad('left', 16)]          # dx = -130 first
+    assert len(first) == 1 and first[0]['buttons'] == ['left', 'up']
     presses = 0
     actions = first
     while actions != [pad('a')] and presses < 40:
@@ -37,6 +37,14 @@ def test_the_delta_is_walked_left_then_up_and_confirmed():
         presses += 1
     assert actions == [pad('a')]
     assert any(rec['decision'] == 'camp_recall_relay_road' for rec in mem['_records'])
+
+
+def test_a_single_axis_delta_stays_single_axis():
+    mem = memory()
+    state = _flow(mem)['recall']
+    state['camp_world'] = [638, 264]
+    first = r._relay_road(mem, state, [508, 264])
+    assert first == [pad('left', 16)]
 
 
 def test_a_camp_without_a_measured_world_cell_cannot_reckon():

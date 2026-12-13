@@ -141,7 +141,9 @@ def test_the_open_boss_jump_over_the_cave_is_steered_not_dropped():
     actions, state = decide(read_png(OVER_CAVE), jump_state(moves=2))
     assert 'y_jump_failed' not in decisions(state)
     assert pad('y') not in actions
-    assert {a['buttons'][0] for a in actions} == {'left', 'up'}
+    # v1664: both axes may share one diagonal press.
+    pressed = {button for action in actions for button in action.get('buttons') or ()}
+    assert pressed == {'left', 'up'}
     assert state['policy']['y_jump']['moves'] == 3
 
 

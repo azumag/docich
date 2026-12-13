@@ -284,10 +284,19 @@ def main(core, config_path):
             raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
             payload = export(core, config_path, command, raw)
         signal.alarm(0)
+    except evidence.EvidenceError as exc:
+        # EvidenceError values are fixed machine-readable codes by contract.
+        # Publish only the finite code shape so a mismatch is diagnosable
+        # without exposing request bytes, paths, or source evidence.
+        code = str(exc)
+        if not re.fullmatch(r"[a-z0-9_]{1,64}\Z", code):
+            code = "operation_rejected"
+        print(f"Hanjuku evidence operation rejected: {code}", file=sys.stderr)
+        return 1
     except Exception:
         # Do not write exception details, request bytes, or source evidence to
         # the legacy gateway's private exec/error log either.
-        print("Hanjuku evidence export rejected", file=sys.stderr)
+        print("Hanjuku evidence operation rejected", file=sys.stderr)
         return 1
     sys.stdout.buffer.write(payload)
     sys.stdout.buffer.flush()

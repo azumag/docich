@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 import json
 import io
 import os
@@ -539,7 +540,7 @@ class HanjukuStatusTest(unittest.TestCase):
         # Long but bounded flow descriptions must survive snapshot -> status feed
         # unchanged; the news panel wraps them instead of appending an ellipsis.
         long_detail = '所在地を確認してから出撃準備を進める' * 12
-        policy['house']['general'] = long_detail
+        _state_flow(policy)['house']['general'] = long_detail
         _write_json(self.runtime / 'hanjuku_bot.json', bot)
         long_snapshot = self.snapshot()['hanjuku']
         self.assertEqual(long_snapshot['gap']['flows'][2]['detail'], long_detail)
@@ -550,9 +551,9 @@ class HanjukuStatusTest(unittest.TestCase):
 
         # A chart step alone never proves a departure.  A matching persisted
         # attempt proves only a procedure, not a successful sortie.
-        policy.pop('month_sub')
-        policy.pop('post_month_status')
-        policy.pop('house')
+        _state_flow(policy).pop('month_sub')
+        _state_flow(policy).pop('post_month_status')
+        _state_flow(policy).pop('house')
         policy['flow'] = {'sortie_attempt': {'step': 'J3', 'target_seen': True}}
         policy['battle'] = {'hp_observed_at': now - 2, 'castle': 'ナキューメラ',
                             'card_flow': {'stage': 'menu', 'card': 'ゼンマイン'}}
@@ -1133,6 +1134,50 @@ class HanjukuStatusTest(unittest.TestCase):
         self.assertIsNone(result['generals'])
         self.assertIn('将軍数: 不明', '\n'.join(sd.render_hanjuku_status(result)))
 
+    def _country_count(self, **extra):
+        row = dict(scope=[2, '5-3'], identity=dict(self.identity), tick=100,
+                   count=12, joined=[])
+        row.update(extra)
+        self._policy(tick=200, month='5-3', country_general_count=row)
+        return row
+
+    def test_country_status_count_is_the_fallback_when_no_roster_completed(self):
+        # A roster walk can stall for months (roster_end_unconfirmed); the
+        # country-status page still prints しょうぐん Nにん, and without this
+        # source the card stayed 不明 forever.
+        self._country_count()
+        result = self.snapshot()['hanjuku']
+        self.assertEqual((result['generals'], result['generals_previous'],
+                          result['generals_source']), (12, False, 'country'))
+        self.assertIn('将軍数: 12人（国ステータス）',
+                      '\n'.join(sd.render_hanjuku_status(result)))
+        # A previous-month observation stays visible, labelled 前月.
+        self._country_count(scope=[2, '5-2'])
+        result = self.snapshot()['hanjuku']
+        self.assertEqual((result['generals'], result['generals_previous']),
+                         (12, True))
+        self.assertIn('将軍数: 12人（前月の国ステータス）',
+                      '\n'.join(sd.render_hanjuku_status(result)))
+        # A complete roster always wins over the page count.
+        self._roster()
+        result = self.snapshot()['hanjuku']
+        self.assertEqual((result['generals'], result['generals_source']),
+                         (3, 'receipt'))
+
+    def test_stale_or_foreign_country_status_count_stays_unknown(self):
+        for extra in [dict(scope=[1, '5-3']), dict(scope=[2, '5-1']),
+                      dict(scope=[2, '5-3', 0]), dict(scope='5-3'),
+                      dict(identity={**self.identity, 'lease_id': 'other'}),
+                      dict(identity=None), dict(count=-1), dict(count=33),
+                      dict(count='12'), dict(tick=201), dict(tick=True)]:
+            with self.subTest(extra=extra):
+                self._country_count(**extra)
+                result = self.snapshot()['hanjuku']
+                self.assertIsNone(result['generals'])
+                self.assertIsNone(result['generals_source'])
+                self.assertIn('将軍数: 不明',
+                              '\n'.join(sd.render_hanjuku_status(result)))
+
     def test_gap_moves_keep_stale_as_unconfirmed_and_skip_settled_sorties(self):
         import time
         now = time.time()
@@ -1185,6 +1230,25 @@ class HanjukuStatusTest(unittest.TestCase):
         self.assertIn('カルーン→あたしの家', text)
         self.assertIn('種別 house', text)
         self.assertIn('卵修理', text)
+
+    def test_gap_castle_cells_follow_the_active_hanjuku_family(self):
+        self._ready_gap()
+        self._policy(chapter=6)
+        result = self.snapshot()['hanjuku']
+        self.assertEqual(result['gap']['castle_cells']['ボス'], [882, 184])
+        self.assertEqual(result['gap']['castle_cells']['あたしの家'], [370, 748])
+        text = '\n'.join(sd.fit_dashboard_lines(sd.render_hanjuku_status(result), width=20))
+        self.assertIn('余白城座標: ', text)
+        self.assertIn('"ボス":[882,184]', text)
+
+        identity = dict(self.identity, game='hanjuku-speedrun')
+        self.identity = identity
+        self.state = dict(self.state, game='hanjuku-speedrun', bot_identity=identity)
+        self.write()
+        self._ready_gap()
+        self._policy(chapter=6)
+        result = self.snapshot()['hanjuku']
+        self.assertEqual(result['gap']['castle_cells']['ボス'], [818, 176])
 
     def test_roof_grounded_recall_route_is_displayed_but_unverified_origin_is_not(self):
         self._ready_gap()

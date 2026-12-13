@@ -47,7 +47,10 @@ issue化の既定は `high` のみ。
 通常城をすべて確保し、ボスの城（第4話は四季王サイト）だけが残った状態を
 **ボスフェーズ**とする。第9話の移動ボスは街道の全城が自軍になった時点。
 ボスフェーズが600秒以上連続して観測され、その間にボス戦闘の証拠が一度も
-出なかった場合に `boss_phase_no_battle` を1回記録する。
+出なかった場合に `boss_phase_no_battle` を1回記録する。ただし、ボスサイトを対象とする
+`en_route` / `launched` / `launched_unconfirmed` の出撃が残っている間は判定を延期する。
+年齢が不明な出撃も保守的に延期し、3000 tickを超えた行軍は既存のstuck-march境界に
+従って再評価する。出撃が到着・終了した後、次の観測で判定を再開する。
 
 ボス戦闘の証拠（いずれか1つ）:
 
@@ -55,13 +58,21 @@ issue化の既定は `high` のみ。
 - `boss_hp_seen` または `boss_hp_history`（ボスHPパネルを読めた）
 - `boss_victories` または `boss_defeated`
 
+ボスサイトを対象にした `attack_observed`（または
+`plan.attack.entry_evidence=measured_boss_entry`）は、戦闘成立の証拠には数えない。
+ただし突入メッセージから戦闘パネルが描画されるまでの遷移を考慮し、実測時刻から
+120秒だけ無戦闘Issueの判定を延期する。120秒後も `battle_start` / ボスHPの証拠が
+なければ記録し、突入将軍・サイト・step・経過秒をincidentへ残す。
+これにより、突入直後の誤報を避けながら、戦闘パネルが出ないまま停止したケースは
+引き続き検出する。
+
 600秒はボス城への行軍・突入を待つ猶予。phaseが途切れた場合（通常城を失った、
 章が変わった、ボスを撃破した）はリセットし、同じphaseで一度だけ記録する。
 記録は `world` / `plan` / `flow` とフェーズ中の決定を含み、既定でissue対象
 （confidence high）。issue題名は
 `[半熟英雄] ボスフェーズでボス戦闘ゼロ: ch<章> <ボス名>`。
 
-## キャンプ帰還の失敗・キャンセル（v1410）
+## キャンプ帰還の失敗・キャンセル（v1410 / v1434）
 
 キャンプ（野営）からの帰還が terminal に失敗/取消/未確認になった観測で、
 `camp_*` のrecordを1件保存する。対象decision:
@@ -72,10 +83,20 @@ issue化の既定は `high` のみ。
 | `camp_boss_redirect_aborted` | `camp_recall_failed` | ボス再出撃の帰還失敗 |
 | `camp_recall_skipped` | `camp_recall_cancelled` | 自軍城の屋根が見えず帰還先を選べず取消 |
 | `camp_group_screen`（`unclassified_screen_closed`） | `camp_recall_cancelled` | 未分類画面で帰還を閉じる |
-| `camp_recall_unconfirmed` | `camp_recall_unconfirmed` | A送信後の本人・到着を確認できない |
+| `camp_recall_unconfirmed` | `camp_recall_unconfirmed` | `dispatch_unconfirmed`（A送信receipt未確認）と `arrival_unconfirmed`（A送信済み・受理/到着未確認）を区別 |
+| `camp_escape_move_requested` / `camp_escape_move_dispatched` | camp recall incident対象外 | 崖離脱のフィールドカーソル移動の要求/受理。帰還先の到着証拠には使わない |
+| `camp_escape_move_unconfirmed` | `camp_escape_move_unconfirmed` | 崖離脱のフィールド移動を確認できない専用incident。キャンプ帰還とは分けて記録 |
 
-- 将軍・野営位置・帰還先・stage/steps・input_sent/interrupted・理由・
-  直前120秒の決定・計画/在城/flowを1件に保存する。
+- 将軍・野営位置・帰還先・崖離脱target_cell・stage/steps・status・
+  input_receipt_confirmed/picker_closed/escape_move/interrupted・理由・直前120秒の決定・計画/在城/flowを1件に保存する。
+- 旧 `input_sent` はreceipt確認フラグとして後方互換で保持するが、Issue本文では
+  物理入力の送信有無と断定せず `input_receipt_confirmed` として表示する。
+- `resulting_event` を理由文より優先して分類する。`dispatch_unconfirmed` は
+  送信段階、`arrival_unconfirmed` は送信後の受理/到着段階であり、共通の
+  日本語理由文に「到着」が含まれるかどうかでは分類しない。
+- `escape_move=true` は帰還Aではなく崖離脱のフィールド移動A。`camp_escape_move_requested/dispatched`
+  は通常記録、`camp_escape_move_unconfirmed` は専用incidentとし、帰還先の拒否回数・
+  到着確認・camp recall issueへ混入させない。
 - 同じ `(chapter, kind, reason_code, camp, general, castle)` は900秒cooldown。
   連続する同一事象でissueを乱発しない。
 - issue題名は `[半熟英雄] キャンプ帰還失敗/キャンセル/未確認: ch<章> <将軍または城>`。
@@ -97,6 +118,9 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 
 - 将軍・出撃元・対象・目的・step・misses・理由・直前120秒の決定・
   計画/在城/flow/statsを1件32KB以内で保存する。
+- `order_failed` の終端recordには、実行stepから解決した `purpose`・`general`・`source`・`target` を補完する。
+  暫定注文（`chart_adjust.interim_order`）も対象に含め、`chart_plan` に注文が無くても
+  `move` / `house` / `repair` / `recall` / `defend` の失敗を出撃失敗Issueから除外できる。
 - 同じ `(chapter, kind, reason_code, step_local, general, target)` は900秒cooldown。
 - issue題名は `[半熟英雄] 出撃失敗/キャンセル: ch<章> <将軍またはstep>`。
 - `sortie_launch_unverified`（再試行中）、`target_not_under_marker`（位置再測定）、
@@ -104,25 +128,123 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 - issue発行はbotのseal時callback（v1257以降）と同じ。
 - **v1402**: `order_failed` のうち、理由文が明示的に「出撃要求が送信・受理されない」を示すものだけ `sortie_order_unaccepted` と分類する。`month_sorties.scope` が現在の章・月と一致し、同月の確定発射が1件以上ある場合は confidence を `medium` にして台帳へ残し、既定の high-confidence filer では起票しない。scope不明・不一致は `high` のまま。発射後の未確認、戦闘retry上限、出撃元メニュー不成立、未知理由は従来どおり `high`。
 
-## 卵・切り札を残した退却/敗北（v1410）
+## 卵・切り札を残した退却/敗北（v1410 / v1625 / v1627）
 
-戦闘結果が退却または敗北なのに、本人の卵残数が正数、または切り札が未使用で
-残っている場合に `battle_retreat_with_resources` / `battle_loss_with_resources`
+戦闘結果が退却または敗北なのに、本人の卵を使える証拠があり未使用のまま
+終わった、または切り札が未使用で残っている場合に
+`battle_retreat_with_resources` / `battle_loss_with_resources`
 を保存する。
 
 | decision | 条件 | 意味 |
 | --- | --- | --- |
-| `battle_hero_retreat_select`（choice=たいきゃく） | `egg_uses>0` または切り札が未使用 | 卵/切り札を残して退却 |
+| `battle_hero_retreat_select`（choice=たいきゃく） | 卵の実測残存または切り札が未使用 | 卵/切り札を残して退却 |
 | `battle_retreat_preempted_card` | 切替待ちの切り札が未確認 | 切り札を残して退却 |
-| `battle_result`（outcome=loss） | `egg_uses>0` または `cards_selected` に未使用札 | 卵/切り札を残して敗北 |
+| `battle_result`（outcome=loss） | 卵の実測残存または `cards_selected` に未使用札 | 卵/切り札を残して敗北 |
+| `battle_result`（outcome=unclassified、ally_hp=0、enemy_hp 欠落） | 上と同じ資源条件 | 敵HPを読めない敗北 |
 
 - 将軍・敵・城・side・HP・卵残数・切り札の選択/使用/残り/pending・
   退却選択・理由・直前120秒の決定・計画/在城/flow/statsを1件32KB以内で保存する。
+- 卵は「この戦闘で使える白行を見た」（`egg_white_seen`）を実測として扱う。
+  台帳から立つ `egg_available_unused` だけでは戦闘時点の残数の実測にならない。
+  選択（`egg_selected`）は
+  使用の実測として扱い、選択後は再度白行を見た場合だけ残存とする。1回の
+  選択が実使用とは限らず、その場合は残存なし＝抑止側に倒れる。`melee_only`
+  の召喚戦（ゾンビ・ウゴカザル）は対象外。卵戦に入った戦闘では台帳の正数
+  だけを残存の証拠にしない。
+- 台帳値しかなく、この戦闘で卵戦にも選択にも入っていない場合は
+  `egg_ledger_only=true` として「使わなかった可能性」を残す。台帳値は
+  `egg_uses_ledger`、選択回数は `egg_selected` に分けて保存する。
+- `battle_result` が `unclassified` でも、味方HPだけが int の 0 で敵HPが
+  未読なら敗北として扱い、`outcome_source=ally_zero_enemy_unread` を残す。
+  通常の敗北は `outcome_source=battle_end`。両方0・味方HP未読は従来どおり
+  記録しない。
+- 卵を含む敗北/退却の fingerprint は種別＋`_with_egg` で作り、札だけの
+  記録とは分ける。卵同士は同じ fingerprint、札だけは従来の fingerprint のまま。
+- 残り札が卵落とし型または使用告知未校正の札だけの場合、札だけの記録は
+  `medium`（`cards_unconfirmed_signature`）に留め、既定の high では起票しない。
+  同じ記録に白行の実測（`egg_white_seen`）が含まれる場合は `high` のまま
+  `cards_unconfirmed_signature_card_only` を confidence_reasons に残す。
+  台帳由来の `egg_available_unused` だけの場合は `medium` に留める。
+- 自動起票の対象は既存の high-confidence filer に従う。`high` の卵/切り札
+  インシデントは起票し、`medium` の札だけ記録は保存に留める。
 - `battle_egg_before_retreat` は「退却より先に卵を確認する」 proactiveな記録なので
   単独ではissue化しない。実際の退却選択または敗北だけを対象にする。
+- `battle_result` の `egg_uses` は本人の最終観測台帳値であり、召喚選択だけでは減算されない。卵だけが残る敗北は当該戦闘で使用可能だった証拠ではないため、イベントは保存するが `confidence=medium` (`egg_count_not_current_battle_proof`) とする。独立して確認できる通常切り札が残る場合は、従来どおりカード証拠を優先する。
 - 同じ `(chapter, kind, resources, general, step)` は900秒cooldown。
 - 題名は `[半熟英雄] 卵/切り札を残して退却/敗北: ch<章> <将軍またはstep>`。
+- 既存issueへのコメントcooldownは、本文に
+  `hanjuku-month-audit occurrence=` を含むbot自身のコメントだけを基準にする。
+  人のコメントではcooldownを開始しない。同じ occurrence の重複判定は従来どおり。
 - 卵・切り札の残数はbattle結果/退却metricへ追加し、実測値だけを使う。
+- 切り札の残数は出撃時の確定携行キットと戦闘内の使用記録から評価する。卵は最終観測台帳値のため、卵のみの敗北を high-confidence の「資源を残した敗北」とは扱わない（この戦闘で卵の白行・選択を実測できた場合は、上記の実測条件に従う）。
+
+## ボス突入で卵を使わず終了（v1615）
+
+ボス戦は `mem['battle']` が作られず、`battle_start` / `battle_result` が一件も出ないまま
+終わることがある（g1373 第5話・完熟大魔王戦のアテナ: スーパーエッグ4個を持って突入したが、
+戦闘パネルも卵メニューも読めず、events は `battle_started=False` →
+`battle_ended=True, outcome=unclassified`）。上の `battle_*_with_resources` はこの戦闘を
+見ない。そこで **ボス城の `attack_observed` を起点**に `boss_entry_eggs_unused` を保存する。
+
+- 起点: `attack_observed` の城がボス城（`chart.is_boss_castle`）で、突入将軍の卵残数が正。
+  卵残数は突入時に `mem['egg_uses']` 台帳→`general_statuses`→`post_month_status_last` の順で
+  読み、どれを使ったかを `egg_source` に残す（台帳は不安定なため。台帳のみは
+  `egg_ledger_only=true`）。測れない将軍・卵なし/灰色行の将軍（ピスタチオ・マンゴスチン）は
+  起点にしない。
+- 終了: `egg_choice_select` / `monster_menu_choice` / `monster_menu_wait` /
+  `summon_dialogue_paced`（召喚の決定）が出たら卵を使ったとみなして終わり。
+  記録された将軍・stepが矛盾しない `battle_result` が出たら、戦闘自体は終わった証拠として
+  blind-A 用の boss window は終わる。ただし資源使用の観測窓は閉じず、使用決定がないまま
+  600秒へ達した場合は従来どおり `boss_entry_eggs_unused` を保存する。
+  `victory_menu_advance` / `chapter_end_save_accept` / `password_entry_seen` /
+  `chapter_scope_cleared`、章の変化、が出たらボス撃破として終わり（起票しない）。
+- 切り札: 出撃確定の `departure_binding` だけを使い、同じstepの `kit_spent` にある
+  確定使用済みカードは残り札へ数えない。ボス突入前の通常戦闘で使い切った札を
+  「ボス戦で未使用」と扱わない。
+- 起票: 召喚の決定が出ないまま 600 秒（`BOSS_ENTRY_EGG_WINDOW_SECONDS`）経つか、次のボス
+  突入が来たとき。同じ `(chapter, kind, general, step)` は900秒cooldown。
+- **勝敗は測れない**ので題名に「敗北」を使わない。HP0は観測していないと本文に書く。
+  題名は `[半熟英雄] ボス戦で卵を使わず終了: ch<章> <将軍>`。
+
+## 読めない画面でAを連打（v1615）
+
+`screen_kind` が `unknown` / `text`（文字・カーソルを読めない）の観測に、既定のAだけを
+送り続ける状態を `blind_a_streak` として保存する。`brains/hanjuku/bot.py` が
+`month_audit.observe(..., actions=actions)` でその観測の入力を渡す（`actions=None` の
+呼び出しは評価しない）。
+
+- **会話・イベント系 phase は対象外**: `dialogue` / `event` / `concert` / `title_or_intro` /
+  `title` / `transition` / `shop` / `month_menu`。g1373 の約2.5時間では、unknown/text で
+  Aを送った約1,060件のほぼ全てがこれらの phase の文字送りで、それ以外の phase で3回以上
+  続いたのは field_menu の3件だけだった。
+- 連続回数: 通常 phase は **6回**（`BLIND_A_THRESHOLD`）、戦闘 phase
+  （`battle` / `battle_intro`）はコマンド欄の「こうげき」を盲目に確定しうるので **3回**
+  （`BLIND_A_BATTLE_THRESHOLD`）。画面が読める種類に変わる、A以外のボタン、phase 変化、
+  30秒の空白で連続は切れる。入力なしの保留（`actions=[]`）は連続を保つが数えない。
+- 1回の連続につき1件。同じ `(chapter, phase, screen_kind)` は900秒cooldown。
+- 記録: phase・画面種別・A回数・継続秒数・直前120秒の決定。**画面の種類は特定しない**。
+  題名は `[半熟英雄] 読めない画面でAを連打: ch<章> <phase>`。
+- **ボス窓は別扱い**: 卵保有の将軍がボスへ突入して卵の決定がまだ無い間（`boss_entry_eggs`
+  が有効）は、phase に関わらず `unknown`/`text` へのA連続を数え、連続は phase ではなく窓
+  （`phase=boss_window`）で数える。g1373 ブカティーニでは戦闘メッセージ（「…のこうげき」）が
+  `dialogue` と分類され、phase が dialogue / field / transition を行き来したため、phase 単位の
+  連続は積み上がらない。突入の会話だけでAが6回ほど要るので閾値は **20回**
+  （`BLIND_A_BOSS_THRESHOLD`）。卵の決定が出て窓が閉じれば通常の判定に戻る。
+- **Aは止めない**: unknown/text は会話・文字送りでも出るため、判定中にAを止めると
+  読めない場面で進行が止まる。検出と診断だけを入れ、入力は変えない。
+
+### 診断フレーム（画面の種類を後から特定するため）
+
+g1373 2026-11-29 のブカティーニでは、ボス戦のコマンド欄が配信に出ている時刻に記録は
+`text`/A だった。コマンド欄が完全に出たフレームが保存されておらず、判定の再現ができなかった。
+
+- ボス突入（`boss_entry_eggs`）か `blind_a` 連続の間、`text` / `unknown` /
+  `boss_attack_started` の観測のフレームを `hanjuku_frames/diag/<epoch_ms>-<画面種別>-<ボタン>.png`
+  に残す（新しい800枚に有界。読める画面は既存の `decision-NNN.png` が担当）。
+- 起票時に、ボスは突入以降の先頭60枚、A連打は直近30枚を
+  `hanjuku_month_audit_frames/<incident_id>/` へコピーし（新しい5件分に有界）、issue 本文には
+  VM上の場所と枚数だけを書く。**画像は issue に載せない**。
+- フレームが残っていない場合は本文に「保存なし」と書く。
 
 ## 野営放置（3ヶ月以上連続）（v1410）
 
@@ -157,8 +279,15 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
   `general_statuses.location=castle` で確認する。将軍不明ならissue化しない。
 - `month_done` / `month_confirm(うむッ!)` は「月一終了」、
   terminal declined/leftover は「キャンセル」として1回だけ保存。
+- docich#6242: `month_confirm` は退出確認専用になり、armed exit
+  （`observed_metric.exit_armed`）または同月 `month_done` の証拠がある
+  場合だけ月一終了として扱う。商人入口・月一取引の支払い確認・未所有の
+  確認など他の yes/no は `month_yes_no_confirm` として記録され、
+  この監査の対象決定には含まれない。
 - 同じ章・月は1回だけ。所持金・必要残し・候補・試行済み・増築済み・
   flow/計画/在城/統計を1件32KB以内で残す。
+- 所持金または必要予約が未読なら、`CHIKUJOU_AFFORDABILITY_WAIT` 回だけ入力せず再観測する。読み直せた場合は通常判定へ戻り、上限後は支出せず `chikujou='unverified'` で月を閉じる。
+- 終端の `chikujou_affordability_unverified` がある月は、築城可能条件を後から満たして見えても confidence を `medium` にし、資金確認未完了として表示する。途中の wait 記録だけでは降格しない。
 - 題名は `[半熟英雄] 築城可能なまま月一終了: ch<章> <月>` または
   `築城可能なのにキャンセル: ...`。
 
@@ -176,6 +305,13 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 - ボス向け出撃が1回でもあればこのissueは出さない。
 - ボス名・残りボス城・月内ボス出撃数・フェーズ開始tick・観測回数・
   計画/在城/flow/統計・決定を1件32KB以内で保存。
+- **遅いフェーズ開始のトリアージ:** `confidence=high` は月全体の観測完全性を示し、
+  ボスフェーズに十分な出撃時間があったことまでは示さない。
+  `boss_month.started_at` と `month_summary.closed_at` の差、および
+  `boss_month.observations` でフェーズの実時間・観測数を確認する。
+  月末直前に始まったフェーズは、月内ボス出撃ゼロという事実の記録として扱い、
+  出撃失敗の証拠とは断定しない。最低継続時間を設ける場合は、実測した出撃所要時間に
+  基づく別の受入条件を決めてから変更する。
 - 題名は `[半熟英雄] ボスフェーズで月内ボス出撃ゼロ: ch<章> <ボス名>`。
 - 既存の「ボスフェーズでボス戦闘ゼロ（600秒）」とは別シグネチャ。
 
@@ -205,6 +341,54 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 - 目的（#5125）: `order_start=0` の月で「pending 注文が dispatch ブロックに
   届かなかった」のか「全注文が開始不能で弾かれ続けた」のかを、次回以降の
   監査レコードで切り分けるための観測点。
+
+### pending 命令の阻止ゲート記録（docich#6038）
+
+`next_order` が開始可能な命令を1件も返せなかった観測では、残っていた
+pending 命令ごとに `order_start_blocker` の最初の阻止条件を
+`order_start_blocked` として記録する（ボス経路の `boss_order_no_start`
+と同じ署名 dedup・時間窓 `ORDER_DISPATCH_STARVE_TICKS` の有界方式）。
+ボス城対象の命令はボスフェーズ中は `boss_order_no_start` が担うため
+こちらでは重複記録しない。
+
+- 読み方: 月の `decisions.counts.order_start_blocked` が正なら、dispatch
+  が空振りした観測があったことを意味する。`decisions.counts` の
+  `order_start_blocked:<ゲート名>` キーがゲート別の件数、監査行の
+  `blocked` フィールドが命令ごとの step・blocker・status を保持する。
+  `order_dispatch_starved` と併せて読むと「届かなかった」のか
+  「届いたが全て弾かれた」のか、その弾かれたゲートが分かる。
+
+### フェーズの月内カバレッジが短い月は出さない（v1551・docich#5120）
+
+ボスフェーズが月の終わり際に始まっただけの月は、ボットにボス出撃を起こす
+猶予が無かったので「出撃ゼロ」を停滞の証拠にできない。月を閉じる時点で
+`_boss_month_coverage` がフェーズの月内カバレッジを計算し、
+`MIN_BOSS_PHASE_SECONDS`（90秒）と `MIN_BOSS_PHASE_OBSERVATIONS`（20観測）の
+両方を満たさない月は `boss_month_zero_sortie` を発行せず、
+`boss_month_zero_unverified`（confidence `low`・理由 `short_boss_phase`）へ
+格下げする。
+
+- カバレッジは `_close_month` の時点の `state['boss']` トラッカー（月内の
+  最終観測までの状態。境界観測は月を閉じた後に `_track_boss` で更新される）
+  から計算する。
+- フェーズが月の途中で始まった場合の月内秒数は `close_at − started_at`、
+  月内観測数はトラッカーの `observations`。前月から継続するフェーズは
+  月全体を覆うので、月内秒数は `close_at − first_at`、観測数は月の全観測数。
+- 月内トラッカーが無い（境界で初めてフェーズを観測）・別エピソードの
+  トラッカーしか残っていない月はカバレッジを証明できないため、同じく
+  unverified に格下げする。
+- 90秒は出撃ディスパッチの飢餓猶予（`ORDER_DISPATCH_STARVE_TICKS` 相当）
+  であり、これより短い窓では pending 注文が `order_start` にすら届かない
+  可能性がある。20観測は月監査の `MIN_OBSERVATIONS` と同じ証拠密度の下限。
+  観測数だけの下限（例: 60観測）だと観測周期に依存し、密観測で数秒だけの
+  フェーズを「十分」と誤認するため、時間と観測数の両方を要求する。
+- このガードは月クローズ時の分類だけに効く。`boss_phase_no_battle` など
+  フェーズ継続中に発行されるシグネチャ（#5077/#5082 系）は対象外で、
+  トラッカーは翌月へ持ち越される。ボス出撃が1件でもある月は従来どおり。
+- カバレッジは record の `boss_month.in_month_s` / `in_month_observations`
+  / `phase_sufficient` に残り、render の「ボスフェーズ月次」節にも
+  `月内フェーズ: <秒>秒 / 観測 <n>回` として出る（不足時は
+  `（出撃猶予不足・docich#5120）` 付き）。格下げでも証拠は消えない。
 
 ## 帰還で「きかん」を選択（v1410）
 
@@ -263,10 +447,23 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 - `order_launched` / `sortie_departed_observed` / `sortie_launch_confirmed` /
   `sortie_launch_unconfirmed_kept` を対象。
 - move / house / repair / defend / recall は対象外。
-- 携行ありは `rare_card_kit` / `strong_card_kit` / `dropper_card_kit`、
-  recordの `cards` / `card` / `cards_selected` で判定。
+- 携行ありは実測kitで判定する。証拠は `rare_card_kit` / `strong_card_kit` /
+  `dropper_card_kit` の補助キット、発射recordの `cards` / `card` /
+  `cards_selected` に加え、出撃確認が保存した `order_context[step]` の
+  `observed_metric.cards`、確定出撃スナップショット
+  `world.launched_orders[step]` の `departure_binding.cards`
+  （binding付きsnapshotの `cards` も同じ実測値）、および同一stepの
+  `sortie_confirm` decision の `cards`（#5118/#5249）。
 - 在庫は `card_stock` の正数。計画 `chart_plan.orders[].cards` は
-  「計画」であり、実携行の証拠にはしない（計画だけあってkitが無ければissue）。
+  「計画」であり、実携行の証拠にはしない。`departure_binding` を持たない
+  `launched_orders` snapshot の `cards` も計画値の可能性があるため証拠にしない。
+  実測kitが空または未読（blind approve等）の出撃を分類する。
+- 明示的な実測レシート（`order_context.observed_metric.cards`、
+  `departure_binding.cards`、同一stepの `sortie_confirm.cards` 等）が空なら
+  `sortie_without_cards` として high confidence / auto-file する。
+- レシート自体がない（blind approve、legacy snapshot等）場合は
+  `sortie_kit_unconfirmed` として low confidence / auto-file=false で保存し、
+  携行を「なし」と断定しない。後続の実測空レシートは別cooldownで検出する。
 - 将軍・step・purpose・出撃元/対象・在庫・計画cards・flow/計画/在城/統計を
   1件32KB以内で保存。同じ章・step・将軍は900秒cooldown。
 - 題名は `[半熟英雄] 切り札在庫があるのに非携行で出撃: ch<章> <将軍>`。
@@ -295,8 +492,11 @@ terminal な出撃失敗/取消のdecisionを、`sortie_*` のrecordとして保
 `hanjuku_bot.json` には監査状態を追加しない（256KB制限とstate budgetに影響させない）。
 incident は runtime_id / generation / bot_version / chapter / month / tick /
 観測数 / max gap / 出撃内訳 / 計画 / 在城 / 行軍 / flow / stats / 決定内訳 /
-前後30件 / signals / 証拠ファイル名を持つ。リストは20件、文字列は160字、
+前後30件 / signals / 証拠ファイル名を持つ。`decisions.counts` は観測窓内の全 decision 種を件数順で保持し、
+`decisions.before` と `after.rows` は直近の行だけを別途制限する。リストは20件、文字列は160字、
 1件は32KBで打ち切る。生ログ・例外文・環境変数・tokenは保存しない。
+
+旧 top-30 集計で保存済み incident の counts は自動再集計しない。決定内訳の欠落を具体的に確認した記録は [VERIFY-5206](../../VERIFY-5206.md)、[VERIFY-5276](../../VERIFY-5276.md)、[VERIFY-5507](../../VERIFY-5507.md)。同じ欠落の可能性が記録されたものは [VERIFY-5444](../../VERIFY-5444.md)、[VERIFY-5339](../../VERIFY-5339.md)、[VERIFY-5399](../../VERIFY-5399.md)、[VERIFY-5307](../../VERIFY-5307.md)。元の decisions JSONL が残っていない過去分は、この要約だけから正確な件数を復元できない。
 
 月を閉じた直後から300秒を after window として集計し、その間に出撃・奪取・
 防衛が起きたかを `after` に残す。次の月境界が先に来た場合は early seal する。
@@ -340,6 +540,9 @@ PYTHONPATH=src python3 -m docich.hanjuku.month_audit watch \
   plan_starved / departure_failure / monthly_scan / camp_recall / battle / unread /
   no_source / stuck_march / ledger_unknown の優先順で1つ選ぶ（全signalsは本文に残す）
   （同じ incident の重複コメントはしない。コメントは1時間に1回まで）。
+- `stuck_march` は `world.sorties` の status が `en_route` / `launched_unconfirmed` で、
+  `age_ticks > 3000` の場合だけ付与する。`arrived` / `overdue` / `cancelled` / `closed` は
+  行軍中として扱わない。
 - 既知の追跡issueへ寄せたい場合は、本文の `fingerprint` を確認して手動で
   コメントする。自動closeはしない。回復は次の完全な月の `confirmed > 0` で
   確認する。

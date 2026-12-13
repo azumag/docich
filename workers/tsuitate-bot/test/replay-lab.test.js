@@ -54,6 +54,12 @@ test("attack geometry follows the mover's forward direction and blockers", () =>
   assert.equal(attacks(position.squares, index("9i"), index("9h")), true, "lance step");
   assert.equal(attacks(position.squares, index("9i"), index("9e")), false, "own pawn blocks the lance");
   assert.equal(attacks(position.squares, index("2h"), index("2b")), false, "own pawn blocks the rook");
+  // A knight jumps two ranks diagonally, never straight ahead: a straight-line
+  // "attack" here was a false into_check in the replay judge.
+  const knight = parseSfen("4k4/9/9/9/4N4/9/9/9/4K4 b - 1");
+  assert.equal(attacks(knight.squares, index("5e"), index("5c")), false);
+  assert.equal(attacks(knight.squares, index("5e"), index("4c")), true);
+  assert.equal(attacks(knight.squares, index("5e"), index("6c")), true);
   assert.equal(blockerBetween(position.squares, index("2h"), index("2b")).square, "2g");
 });
 
@@ -117,6 +123,19 @@ test("buildTurns discovers a captured own piece as known-enemy evidence", () => 
   assert.deepEqual(turns.find((turn) => turn.moveNumber === 11).knownEnemies, [{ square: "3g", age: 1 }]);
 });
 
+test("buildTurns discovers terminal capture evidence before a foul-limit turn", () => {
+  const rawMoves = MOVES_B.slice(0, 8);
+  const finalSfen = toSfen(positionFrom(rawMoves));
+  const moves = rawMoves.map(([usi, by]) => ({ usi, by }));
+  const positions = replay(moves, finalSfen);
+  const foulAttempts = [{ moveNumber: 9, byColor: "sente", usi: "5i5h" }];
+  const turns = buildTurns(positions, moves, foulAttempts, "sente");
+  assert.deepEqual(turns.map((turn) => turn.moveNumber), [1, 3, 5, 7, 9]);
+  // 3f3g+ on move 8 captured the sente pawn on 3g. The terminal own-turn view
+  // must carry the same fresh evidence as a nonterminal view.
+  assert.deepEqual(turns.at(-1).knownEnemies, [{ square: "3g", age: 0 }]);
+});
+
 test("buildTurns counts prior fouls and carries a rejected drop square", () => {
   const moves = MOVES_B.map(([usi, by]) => ({ usi, by }));
   const positions = replay(moves, FINAL_B);
@@ -155,7 +174,7 @@ test("evaluateReplay excludes a foul and retries within the same turn", () => {
   assert.equal(report.details[0].attempts, 2, "foul then accepted");
 });
 
-function publicPayload(moves, finalSfen, gameId = "fixture-game") {
+function publicPayload(moves, finalSfen, gameId = "fixture-game", senteName = "DoCiAI", goteName = "opponent") {
   // Minimal devalue table: every object/value is a table index.
   const table = [{}];
   const push = (value) => { table.push(value); return table.length - 1; };
@@ -163,8 +182,55 @@ function publicPayload(moves, finalSfen, gameId = "fixture-game") {
   const game = push({ id: push(gameId), result: push("sente_win"), reason: push("checkmate"),
     moves: push(moveRefs), foulAttempts: push([]), finalSfen: push(finalSfen) });
   table[0].game = game;
+  table[0].senteName = push(senteName);
+  table[0].goteName = push(goteName);
   return { type: "data", nodes: [{ type: "data", data: table }] };
 }
+
+test("evaluateReplay passes only confirmed fouls from earlier turns as cross-turn memory", () => {
+  const payload = {
+    gameId: "fixture",
+    color: "sente",
+    moves: MOVES_A.map(([usi, by]) => ({ usi, by })),
+    foulAttempts: [],
+    finalSfen: FINAL_A,
+  };
+  const replayData = normalizeReplay(payload);
+  const positions = replay(replayData.moves, replayData.finalSfen);
+  const calls = [];
+  const brain = {
+    BRAIN_VERSION: "stub",
+    chooseMove(observation, options) {
+      calls.push({ moveNumber: observation.moveNumber, pastFoulMoves: [...options.pastFoulMoves] });
+      const probe = observation.moveNumber === 1 && !options.forbiddenMoves.includes("2h2b");
+      return { usi: probe ? "2h2b" : "5g5f" };
+    },
+  };
+  evaluateReplay({ ...replayData, positions, color: "sente", brain,
+    profile: {}, gameId: "fixture" });
+  const firstTurn = calls.filter((call) => call.moveNumber === 1);
+  assert.deepEqual(firstTurn.map((call) => call.pastFoulMoves), [[], []]);
+  assert.deepEqual(calls.find((call) => call.moveNumber === 3).pastFoulMoves, ["2h2b"]);
+});
+
+test("archiveGame backfills a historical run from the public replay alone", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "replay-lab-backfill-"));
+  const first = await archiveGame({
+    publicPayload: publicPayload(MOVES_A, FINAL_A, "backfill-game"),
+    outDir: directory,
+    brainVersion: "tsuitate-brain-v12",
+  });
+  const saved = JSON.parse(await readFile(first.path, "utf8"));
+  assert.equal(saved.color, "sente", "the bot side is inferred from the public names");
+  assert.equal(saved.brainVersion, "tsuitate-brain-v12");
+  assert.equal(saved.result, null, "a historical run has no local terminal state");
+  assert.equal(saved.moves.length, MOVES_A.length);
+  // An unknown bot name must not be guessed.
+  await assert.rejects(() => archiveGame({
+    publicPayload: publicPayload(MOVES_A, FINAL_A, "unknown-game", "someone", "another"),
+    outDir: directory,
+  }), /color_unknown/);
+});
 
 test("archiveGame writes one verified record and refuses a conflicting game", async () => {
   const directory = await mkdtemp(join(tmpdir(), "replay-lab-"));

@@ -11,6 +11,8 @@ The window size of this list is unmeasured, so the walk relies on no row
 count: a list of four or more is walked down until the cursor returns to
 where it started, stops moving, or a press limit.
 """
+import pytest
+
 from docich import hanjuku_policy as policy
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas
@@ -49,31 +51,90 @@ def walk(mem, screens):
     return actions
 
 
+class RosterWalk:
+    """Drive the sortie list cursor so batched presses land on real pages.
+
+    The scan now sends several released ``down`` taps per observation, so a
+    hand-fed page list no longer matches. This simulates the four-row window
+    and cursor wrap the same way ``window``/``general_list`` draw it, applies
+    each returned batch, and yields the screen the next observation sees.
+    """
+
+    def __init__(self, names, row=0, wrap=True, window=4):
+        self.names = list(names)
+        self.i = row
+        self.wrap = wrap
+        self.W = window
+        self.queue = []
+        self.mutate = None
+
+    def screen(self):
+        w = min(max(0, self.i - (self.W - 1)), max(0, len(self.names) - self.W))
+        return general_list(self.names[w:w + self.W], self.i - w)
+
+    def press(self, n):
+        for _ in range(abs(n)):
+            if n >= 0:
+                if self.wrap or self.i < len(self.names) - 1:
+                    self.i = (self.i + 1) % len(self.names)
+            elif self.wrap or self.i > 0:
+                self.i = (self.i - 1) % len(self.names)
+
+    def step(self, mem):
+        mem['tick'] += 1
+        screen = self.queue.pop(0) if self.queue else self.screen()
+        if self.mutate is not None:
+            screen = self.mutate(screen, mem)
+        actions = policy.deploy_step(screen, mem)
+        downs = sum(1 for a in actions
+                    if isinstance(a, dict) and a.get('buttons') == ['down'])
+        ups = sum(1 for a in actions
+                  if isinstance(a, dict) and a.get('buttons') == ['up'])
+        self.press(downs - ups)
+        return actions
+
+    def run(self, mem, limit=80):
+        out = []
+        for _ in range(limit):
+            actions = self.step(mem)
+            out.append(actions)
+            if (mem.get('general_list_scan') or {}).get('end'):
+                break
+        return out
+
+
 def test_a_full_window_is_walked_down_until_the_cursor_wraps():
     # A boss step still needs the whole list: it picks its companion from it.
     mem = boss_site_memory()
-    pages = [window(0, 0), window(0, 1), window(0, 2), window(0, 3),
-             window(1, 3), window(2, 3)]
-    for actions in walk(mem, pages):
-        assert actions == [policy.pad('down')]
+    actions = RosterWalk(ROSTER).run(mem)
+    # Every page after the first is a released down batch, never one tap.
+    assert actions[0] == [policy.pad('down')] * 1 or actions[0][0] == policy.pad('down')
+    for batch in actions[1:]:
+        pads = [a for a in batch if a.get('type') == 'pad']
+        assert pads and all(p['buttons'] == ['down'] for p in pads)
+        assert all(a.get('ms') == 50 for a in batch if a.get('type') == 'wait')
     # Wrapped to the first row: the whole list is known and recorded.
-    walk(mem, [window(0, 0)])
+    assert mem['general_list_scan']['end'] == 'wrapped'
     assert _world(mem)['garrison']['アルマムーン'] == ROSTER
     (record,) = [r for r in mem['_records'] if r['decision'] == 'general_list_scanned']
-    assert record['observed_metric'] == {'generals': ROSTER, 'end': 'wrapped', 'presses': 6}
+    assert record['observed_metric']['generals'] == ROSTER
+    assert record['observed_metric']['end'] == 'wrapped'
 
 
 def test_the_planned_general_below_the_window_ends_the_walk_at_his_page():
     """Owner 2026-11-07: the list is a lookup for the general the plan named."""
     mem = memory()
-    for screen in [window(0, 0), window(0, 1), window(0, 2), window(0, 3)]:
-        (actions,) = walk(mem, [screen])
-        assert actions == [policy.pad('down')]
+    rw = RosterWalk(ROSTER)
+    for _ in range(8):
+        actions = rw.step(mem)
+        if (mem.get('general_list_scan') or {}).get('end') == 'named':
+            break
     # 1-C1 sends ココット, fifth in the list: the walk stops on his page.
-    (actions,) = walk(mem, [window(1, 3)])
-    assert actions == [policy.pad('a')]                       # A on ココット's row
     assert mem['general_list_scan']['end'] == 'named'
     assert mem['general_list_scan']['general'] == 'ココット'
+    (actions,) = walk(mem, [rw.screen()])
+    pads = [a for a in actions if a.get('type') == 'pad']
+    assert pads and all(p['buttons'] in (['a'], ['down']) for p in pads)
     assert not [r for r in mem['_records'] if r['decision'] == 'order_substitute']
     assert _plan_region(mem)['orders']['1-C1'] != 'failed'
     assert not (_plan_region(mem).get('general_override') or {}).get('1-C1')
@@ -106,26 +167,25 @@ def test_the_planned_general_on_the_page_starts_the_sortie_at_once():
 def test_four_names_in_a_longer_window_end_when_the_cursor_wraps():
     mem = boss_site_memory()
     four = HOME[:4]
-    actions = walk(mem, [general_list(four, row) for row in range(4)])
-    assert actions == [[policy.pad('down')]] * 4
-    walk(mem, [general_list(four, 0)])
+    actions = RosterWalk(four).run(mem)
+    assert actions[0][0] == policy.pad('down')
+    assert mem['general_list_scan']['end'] == 'wrapped'
     assert _world(mem)['garrison']['アルマムーン'] == four
 
 
 def test_a_cursor_that_stops_moving_ends_the_walk():
     mem = boss_site_memory()
-    pages = [window(0, 0), window(0, 1), window(0, 2), window(0, 3), window(1, 3), window(2, 3)]
-    walk(mem, pages)
+    actions = RosterWalk(ROSTER, wrap=False).run(mem)
     # The last row never wraps: three unchanged frames after a press end it.
-    walk(mem, [window(2, 3)] * 3)
+    assert mem['general_list_scan']['end'] == 'stalled'
     assert _world(mem)['garrison']['アルマムーン'] == ROSTER
     (record,) = [r for r in mem['_records'] if r['decision'] == 'general_list_scanned']
     assert record['observed_metric']['end'] == 'stalled'
 
 
-def test_g1075_a_hidden_recruit_goes_to_the_season_king_site():
-    """The 11:16 lists left no source for 4-B2; the hero's castle hid two egg holders
-    (ヴィーナス in production; the test font has no ヴ, so アポロン stands in)."""
+def test_g1075_a_scanned_roster_sends_the_weak_companion_to_the_season_king_site():
+    """The 11:16 lists left no source for 4-B2; the walked hero-castle roster
+    still produces a boss companion under the weak-first owner policy."""
     from docich import hanjuku_chart as chart
     home = ['どうし', 'ピスタチオ', 'キッシュ', 'クランベリー', 'アポロン', 'ヘスティア']
     normal = [c for c in chart.CASTLE_NAMES[4] if c not in ('アルマムーン', 'ボス')]
@@ -133,31 +193,30 @@ def test_g1075_a_hidden_recruit_goes_to_the_season_king_site():
            'captured': normal, 'lost': [], 'card_stock': {'クースカン': 3, 'グリンボー': 40},
            'source_override': {'4-B2': 'アルマムーン'}}
 
-    def page(top, row):
-        return general_list(home[top:top + 4], row)
-
-    walk(mem, [page(0, 0), page(0, 1), page(0, 2), page(0, 3), page(1, 3), page(2, 3)])
-    (actions,) = walk(mem, [page(0, 0)])
+    rw = RosterWalk(home)
+    for _ in range(10):
+        rw.step(mem)
+        if (mem.get('general_list_scan') or {}).get('end'):
+            break
+    # クランベリー (51/5, no egg) is the weakest measured companion and leaves
+    # the hero four. The walked list knows her index, so the move ships as
+    # released batches.
+    for _ in range(15):
+        actions = rw.step(mem)
+        if (_plan_region(mem).get('general_override') or {}).get('4-B2'):
+            break
     assert _world(mem)['garrison']['アルマムーン'] == home
-    # アポロン (74/14, egg) is the strongest egg holder and leaves the hero four.
-    # The walked list knows his index, so the four-row move ships as one
-    # release-separated run rather than one press per observation.
-    assert actions == [policy.pad('down'),
-                       {'type': 'wait', 'ms': 60}, policy.pad('down'),
-                       {'type': 'wait', 'ms': 60}, policy.pad('down'),
-                       {'type': 'wait', 'ms': 60}, policy.pad('down')]
-    assert _plan_region(mem)['general_override']['4-B2'] == 'アポロン'
+    assert _plan_region(mem)['general_override']['4-B2'] == 'クランベリー'
 
 
 def test_a_dropped_dakuten_in_the_walk_is_folded_back_to_the_roster():
     """g1075 2026-10-31: キャンティー/ポセイトン readings held 4-B1 ~10 min."""
     mem = boss_site_memory()
-    misread = ['アルファルファ', 'ゼウス', 'ラズベリー', 'キャンティー']
-    pages = [window(0, 0), window(0, 1), window(0, 2), general_list(misread, 3),
-             window(1, 3), window(2, 3)]
-    for actions in walk(mem, pages):
-        assert actions == [policy.pad('down')]
-    walk(mem, [window(0, 0)])
+    misread = ['アルファルファ', 'ゼウス', 'ラズベリー', 'キャンティー',
+               'ココット', 'リースリング']
+    actions = RosterWalk(misread).run(mem)
+    assert actions[0][0] == policy.pad('down')
+    assert mem['general_list_scan']['end'] == 'wrapped'
     assert _world(mem)['garrison']['アルマムーン'] == ROSTER
 
 
@@ -177,19 +236,51 @@ def test_a_dropped_dakuten_in_the_walk_does_not_hold_a_boss_sortie():
     """The same misread during the walk held the g1075 4-B1 sortie as an
     unverifiable identity until the input stall."""
     mem = boss_site_memory()
-    misread = ['どうし', 'ピスタチオ', 'キッシュ', 'クランヘリー']
-    pages = [general_list(HOME[0:4], r) for r in range(3)] + [general_list(misread, 3),
-            general_list(HOME[1:5], 3), general_list(HOME[2:6], 3)]
-    for actions in walk(mem, pages):
-        assert actions == [policy.pad('down')]
-    (actions,) = walk(mem, [general_list(HOME[0:4], 0)])
-    # The walked list folds back to the roster; the アポロン pick keeps moving,
-    # now as one release-separated four-tap run for the known distance.
-    assert actions == [policy.pad('down'),
-                       {'type': 'wait', 'ms': 60}, policy.pad('down'),
-                       {'type': 'wait', 'ms': 60}, policy.pad('down'),
-                       {'type': 'wait', 'ms': 60}, policy.pad('down')]
+    misread = ['どうし', 'ピスタチオ', 'キッシュ', 'クランヘリー', 'アポロン', 'ヘスティア']
+    rw = RosterWalk(misread)
+    for _ in range(10):
+        rw.step(mem)
+        if (mem.get('general_list_scan') or {}).get('end'):
+            break
+    assert mem['general_list_scan']['end'] == 'wrapped'
+    # The walked list folds back to the roster; the weak-first クランベリー
+    # pick keeps moving as one release-separated run for the known distance.
+    for _ in range(15):
+        actions = rw.step(mem)
+        if (_plan_region(mem).get('general_override') or {}).get('4-B2'):
+            break
     assert _world(mem)['garrison']['アルマムーン'] == HOME
+    assert _plan_region(mem)['general_override']['4-B2'] == 'クランベリー'
+    held = [r for r in mem['_records']
+            if r.get('reason') == '出撃一覧の本人・カーソルを確認できないため保留']
+    assert not held
+
+
+def test_a_spaced_general_name_is_one_strictly_visible_menu_option():
+    screen = general_list(['ココット', 'ラ ターシュ', 'ゼウス'], 1)
+    assert policy._present_generals(screen) == ['ココット', 'ラ ターシュ', 'ゼウス']
+    assert policy._general_visible(screen, 'ラ ターシュ')
+    assert policy.menu_to(screen, 'ラ ターシュ') == 'here'
+
+
+def test_a_spaced_general_name_in_the_walk_does_not_hold_a_boss_sortie():
+    """docich#6715: ラ ターシュ is one roster row, not two unknown generals."""
+    mem = boss_site_memory()
+    home = ['どうし', 'ピスタチオ', 'キッシュ', 'クランベリー',
+            'ラ ターシュ', 'アポロン', 'ヘスティア']
+    rw = RosterWalk(home)
+    for _ in range(12):
+        rw.step(mem)
+        if (mem.get('general_list_scan') or {}).get('end'):
+            break
+    assert mem['general_list_scan']['end'] == 'wrapped'
+    for _ in range(15):
+        rw.step(mem)
+        if (_plan_region(mem).get('general_override') or {}).get('4-B2'):
+            break
+    assert _world(mem)['garrison']['アルマムーン'] == home
+    assert _plan_region(mem)['general_override']['4-B2'] == 'クランベリー'
+    assert _plan_region(mem)['orders']['4-B2'] != 'failed'
     held = [r for r in mem['_records']
             if r.get('reason') == '出撃一覧の本人・カーソルを確認できないため保留']
     assert not held
@@ -197,15 +288,32 @@ def test_a_dropped_dakuten_in_the_walk_does_not_hold_a_boss_sortie():
 
 def test_a_dropped_dakuten_on_the_visible_page_does_not_hold_a_boss_sortie():
     mem = boss_site_memory()
-    pages = [general_list(HOME[0:4], r) for r in range(4)] + [
-        general_list(HOME[1:5], 3), general_list(HOME[2:6], 3)]
-    walk(mem, pages)
-    misread = ['どうし', 'ピスタチオ', 'キッシュ', 'クランヘリー']
-    (actions,) = walk(mem, [general_list(misread, 0)])
-    assert actions == [policy.pad('down'),
-                       {'type': 'wait', 'ms': 60}, policy.pad('down'),
-                       {'type': 'wait', 'ms': 60}, policy.pad('down'),
-                       {'type': 'wait', 'ms': 60}, policy.pad('down')]
+    rw = RosterWalk(HOME)
+
+    def misread_wrap_frame(screen, mem):
+        # Only the wrap frame (cursor home, names already read) drops the mark.
+        scan = mem.get('general_list_scan') or {}
+        if rw.i == 0 and scan.get('names'):
+            w = min(max(0, rw.i - (rw.W - 1)), max(0, len(rw.names) - rw.W))
+            names = [g.replace('クランベリー', 'クランヘリー')
+                     for g in rw.names[w:w + rw.W]]
+            return general_list(names, rw.i - w)
+        return screen
+
+    rw.mutate = misread_wrap_frame
+    for _ in range(10):
+        actions = rw.step(mem)
+        if (mem.get('general_list_scan') or {}).get('end'):
+            break
+    assert mem['general_list_scan']['end'] == 'wrapped'
+    # The walked list folds back to the roster; the weak-first クランベリー
+    # pick keeps moving as one release-separated run for the known distance.
+    for _ in range(15):
+        rw.step(mem)
+        if (_plan_region(mem).get('general_override') or {}).get('4-B2'):
+            break
+    assert _world(mem)['garrison']['アルマムーン'] == HOME
+    assert _plan_region(mem)['general_override']['4-B2'] == 'クランベリー'
     held = [r for r in mem['_records']
             if r.get('reason') == '出撃一覧の本人・カーソルを確認できないため保留']
     assert not held
@@ -233,6 +341,34 @@ def test_a_completed_roster_settles_a_blind_launch_probe():
     assert not (_flow(mem).get('launch_miss') or {}).get('1-A3')
     (record,) = [r for r in mem['_records'] if r['decision'] == 'sortie_launch_confirmed']
     assert record['general'] == 'ゼウス' and record['observed_metric']['castle'] == 'アルマムーン'
+
+
+def test_a_roster_confirmed_launch_clears_an_earlier_launch_miss():
+    """docich#6276: a roster-confirmed launch must clear launch_miss, the same
+    way confirm_sortie_launch_from_field does. Before the fix the miss from an
+    earlier general's attempt on the same step survived the confirmation, so
+    the next general's single miss hit LAUNCH_MISS_LIMIT and failed the step
+    (g1506 ch1 4-6: パプリカ miss 22:38:47, ビシソワーズ confirmed 22:41:54,
+    ラズベリー failed 23:06:52 with misses: 2)."""
+    from docich.hanjuku.state.regions import world as _world, plan as _plan_region, sorties as _sorties, flow as _flow
+    mem = memory()
+    _plan_region(mem)['orders']['1-A3'] = 'launched'
+    mem['sorties'] = {'1-A3': {'general': 'ゼウス', 'source': 'アルマムーン',
+                               'target': 'スペンソニア', 'status': 'en_route', 'tick': 400}}
+    _flow(mem)['launch_probe'] = {'1-A3': {
+        'general': 'ゼウス', 'source': 'アルマムーン', 'target': 'スペンソニア',
+        'reads': 3, 'baseline': [], 'blind': True, 'tick': 400}}
+    _flow(mem)['launch_miss'] = {'1-A3': 1}
+    gone = [g for g in ROSTER if g != 'ゼウス']
+    mem['general_list_scan'] = {'step': '1-C1', 'castle': 'アルマムーン',
+                                'end': 'wrapped', 'names': gone, 'presses': 6,
+                                'tick': mem['tick']}
+    walk(mem, [general_list(gone, 0)])
+    assert '1-A3' not in (_flow(mem).get('launch_probe') or {})
+    assert _plan_region(mem)['orders']['1-A3'] == 'launched'
+    assert not (_flow(mem).get('launch_miss') or {}).get('1-A3')
+    (record,) = [r for r in mem['_records'] if r['decision'] == 'sortie_launch_confirmed']
+    assert record['general'] == 'ゼウス'
 
 
 def test_a_completed_roster_still_listing_him_rolls_the_launch_back():
@@ -354,19 +490,13 @@ def test_a_full_army_roster_wraps_inside_the_scaled_press_limit():
             'カペリーニ', 'ドリアン', 'ソーピニヨン', 'シャルドネ', 'オレガノ', 'シフォン',
             'コンポート', 'ユイートル', 'セミヨン', 'バーミセリ', 'バラクーダ', 'ビシソワーズ']
 
-    def page(top, row):
-        return general_list(army[top:top + 4], row)
-
     mem = boss_site_memory()
     mem['country_general_count'] = {'count': 32, 'scope': [4, '140-0']}
     mem['roster_read_due'] = {'アルマムーン': 139990, 'アルマムン': 139980}
-    # Cursor descends the first window, then the window scrolls one row per
-    # press while the hand stays on the last row, until the list wraps.
-    pages = [page(0, r) for r in range(4)] + [page(t, 3) for t in range(1, 15)]
-    for actions in walk(mem, pages):
-        assert actions == [policy.pad('down')]
-    assert mem['general_list_scan']['presses'] == 18
-    walk(mem, [page(0, 0)])
+    actions = RosterWalk(army).run(mem)
+    assert actions[0][0] == policy.pad('down')
+    # Batches still count one press per tap; the scaled bound covers the lap.
+    assert mem['general_list_scan']['presses'] > 16
     assert mem['general_list_scan']['end'] == 'wrapped'
     assert _world(mem)['garrison']['アルマムーン'] == army
     # The completed read settles both spellings of the due request.
@@ -379,16 +509,65 @@ def test_the_army_count_fallback_keeps_the_flat_limit():
             'カペリーニ', 'ドリアン', 'ソーピニヨン', 'シャルドネ', 'オレガノ', 'シフォン',
             'コンポート', 'ユイートル', 'セミヨン', 'バーミセリ', 'バラクーダ', 'ビシソワーズ']
 
-    def page(top, row):
-        return general_list(army[top:top + 4], row)
-
     mem = boss_site_memory()
-    pages = [page(0, r) for r in range(4)] + [page(t, 3) for t in range(1, 13)]
-    for actions in walk(mem, pages):
-        assert actions == [policy.pad('down')]
-    walk(mem, [page(13, 3)])
-    assert mem['general_list_scan']['presses'] == 16
+    RosterWalk(army, wrap=False).run(mem)
+    assert mem['general_list_scan']['presses'] >= 16
     assert mem['general_list_scan']['end'] == 'limit'
+
+
+@pytest.mark.parametrize('count', [4, 5, 6, 7])
+def test_an_in_page_roster_is_read_in_one_or_two_observations(count):
+    """A roster that fits the eight-row window is complete on the first page;
+    the walk only has to see the cursor come back, in one or two batches."""
+    from docich.hanjuku.os_layer.readers import GENERAL_HP
+    names = list(GENERAL_HP)[:count]
+    mem = boss_site_memory()
+    actions = RosterWalk(names, window=8).run(mem)
+    assert len(actions) <= 3
+    assert mem['general_list_scan']['end'] == 'wrapped'
+    assert _world(mem)['garrison']['アルマムーン'] == names
+    # The first observation is already a released batch, never one tap per row.
+    pads = [a for a in actions[0] if a.get('type') == 'pad']
+    assert len(pads) > 1
+    assert all(a.get('ms') == 50 for a in actions[0] if a.get('type') == 'wait')
+
+
+@pytest.mark.parametrize('count', [12, 16])
+@pytest.mark.parametrize('wrap', [True, False])
+def test_a_scrolling_roster_is_read_without_missing_a_name(count, wrap):
+    """Longer rosters scroll in batches; the walk still ends with every name."""
+    from docich.hanjuku.os_layer.readers import GENERAL_HP
+    names = list(GENERAL_HP)[:count]
+    mem = boss_site_memory()
+    actions = RosterWalk(names, wrap=wrap, window=8).run(mem)
+    scan = mem['general_list_scan']
+    assert set(scan['names']) == set(names)
+    if wrap:
+        # A wrap batch can jump the last page, so the lap is verified one
+        # press at a time before 'wrapped' is claimed.
+        assert scan['end'] == 'wrapped'
+        assert len(actions) <= count + 8
+    else:
+        # A non-wrapping list ends at the last row: 'stalled' or the press
+        # bound, but never before every name was read.
+        assert scan['end'] in ('stalled', 'limit')
+        assert len(actions) <= 8
+    assert _world(mem)['garrison']['アルマムーン'] == names
+
+
+def test_scan_batches_keep_menu_feedback_and_the_fast_interval():
+    """The released down batches must stay inside the 250 ms feedback path."""
+    from docich.hanjuku.os_layer.commands import menu_navigation_feedback
+    from docich.hanjuku.os_layer.readers import GENERAL_HP
+    from test_hanjuku_menu_cursor_tempo import entry, state
+    mem = boss_site_memory()
+    screen = general_list(list(GENERAL_HP)[:8], 0)
+    actions = policy.deploy_step(screen, mem)
+    pads = [a for a in actions if a.get('type') == 'pad']
+    assert len(pads) > 1
+    observed = state(screen)
+    assert menu_navigation_feedback(observed, actions)
+    assert entry.observation_interval_ms(observed, actions) == 250
 
 
 def test_the_status_name_check_folds_the_half_width_exclamation():

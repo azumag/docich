@@ -80,15 +80,17 @@ def test_install_steps_swap_the_slow_azure_mirror(job_name):
 @pytest.mark.parametrize('job_name', INSTALL_JOBS)
 def test_every_apt_call_is_bounded_and_retried_then_fails_fast(job_name):
     step = _install_step(job_name)
-    assert step.count('for i in 1 2 3; do') == 2
-    assert 'timeout 120 sudo apt-get update' in step
-    install = re.search(r'timeout (\d+) sudo apt-get install -y (.*)', step)
+    # docich#6055: five attempts with a growing backoff and apt-level retries
+    # keep a transient mirror outage from failing the job.
+    assert step.count('for i in 1 2 3 4 5; do') == 2
+    assert 'timeout 120 sudo apt-get -o Acquire::Retries=2 update' in step
+    install = re.search(r'timeout (\d+) sudo apt-get -o Acquire::Retries=2 install -y (.*)', step)
     assert install, 'unbounded apt-get install'
     # 600 s once outgrew the job budget (#4625); 300 s abandons a stalled
     # mirror early and apt resumes the partial download on the next attempt.
     assert install.group(1) == '300'
-    assert "apt-get update failed 3 times; giving up" in step
-    assert "apt-get install failed 3 times; giving up" in step
+    assert "apt-get update failed 5 times; giving up" in step
+    assert "apt-get install failed 5 times; giving up" in step
 
 
 @pytest.mark.parametrize('job_name', INSTALL_JOBS)

@@ -7,7 +7,7 @@
 # profile for. The live chat worker calls it from the Soren root, so neither the
 # caller's cwd (-P: never prepend it to sys.path) nor its PYTHONPATH may shadow
 # the package. Callers must treat any failure or empty output as "no profile".
-# Usage: docich-comment-profile <game>
+# Usage: docich-comment-profile <game> [--comments-file <path>]
 set -euo pipefail
 
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." >/dev/null 2>&1 && pwd)"

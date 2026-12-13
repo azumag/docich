@@ -13,6 +13,7 @@ holding-limit refusal was learned against the wrong state (prod v1374 93-9:
 """
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -22,20 +23,12 @@ from docich import hanjuku_policy as policy
 from docich.hanjuku_bot import decide
 from docich.hanjuku_screen import parse
 from docich.hanjuku.strategy import bargains
-from test_hanjuku_chart_bot import Canvas, month_canvas
+from test_hanjuku_chart_bot import Canvas, MONTH_GRID, month_canvas
 from test_hanjuku_merchant_reserve import memory
 
 
 IDENTITY = {'game': 'hanjuku-hero', 'generation': 7,
             'runtime_id': 'g7-synthetic', 'lease_id': 'synthetic-lease'}
-
-
-@pytest.fixture(autouse=True)
-def no_later_chart_purchase(monkeypatch):
-    # A later charted purchase reserves its cash and would stop the spare-cash
-    # plan for reasons unrelated to this bug; the plan itself is covered by
-    # test_hanjuku_merchant_bargains.
-    monkeypatch.setattr(bargains, '_charted_purchase_ahead', lambda mem, header: False)
 
 
 def month_memory(*, egg='pending', recruit=False, gold=9999, stock_count=0):
@@ -94,30 +87,55 @@ def test_a_pending_egg_does_not_close_the_merchant():
     mem = month_memory(egg='pending')
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     assert 'month_merchant_skipped' not in decisions(state)
-    assert state['policy']['shop']['bargain_deferred'] == 'necessities'
+    assert state['policy']['shop']['bargain_deferred'] == 'necessities_pending'
+    deferred = next(r for r in state['_records'] if r['decision'] == 'bargain_deferred')
+    assert deferred['deviation_reason'] == 'necessities_pending'
+    assert deferred['observed_metric']['reason'] == 'necessities_pending'
 
     # The recovery is settled: the same month menu must now plan the known
-    # shortage and open the merchant.
-    state['policy'].pop('month_sub', None)
+    # shortage and opens the merchant.
+    _flow(state['policy']).pop('month_sub', None)
     finish_egg(state['policy']['shop'])
     actions, state = decide(frame, state, run_identity=dict(IDENTITY))
     shop = state['policy']['shop']
     assert shop['items'], 'the settled month must plan the known shortage'
     assert not shop.get('bargain_deferred')
-    assert 'bargain_plan' in decisions(state)
     assert 'month_merchant_skipped' not in decisions(state)
     assert actions == [policy.pad('a')]
     assert state['policy'].get('month_merchant_confirm') is True
 
 
-def test_a_pending_recruit_does_not_close_the_merchant():
+def test_a_transient_unread_recovery_row_keeps_the_month_available_for_retry():
+    c = Canvas()
+    c.text(48, 15, '1ねん 7のつき 9999G')
+    for label, (x, y) in MONTH_GRID.items():
+        if label != 'たまごのかいふく':
+            c.text(x, y, label)
+    x, y = MONTH_GRID['たまごのかいふく']
+    c.hand(x - 22, y - 6)
+    missing = c.frame()
+    mem = month_memory(egg='pending')
+    actions, state = decide(missing, {'policy': mem}, run_identity=dict(IDENTITY))
+    assert actions == []
+    assert state['policy']['shop']['egg'] == 'pending'
+    assert 'egg_recover_menu_wait' in decisions(state)
+
+    actions, state = decide(month_canvas(9999, on='たまごのかいふく', month=7), state,
+                            run_identity=dict(IDENTITY))
+    assert actions == [policy.pad('a')]
+    assert (_flow(state['policy']).get('month_sub') or {}).get('kind') == 'egg'
+    assert state['policy']['shop']['egg'] == 'opened'
+
+
+def test_a_pending_recruit_with_surplus_still_plans_the_merchant():
     frame = month_canvas(9999, on='しょうにん', month=7)
     mem = month_memory(egg='done', recruit=True)
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     assert 'month_merchant_skipped' not in decisions(state)
-    assert state['policy']['shop']['bargain_deferred'] == 'necessities'
+    assert 'bargain_deferred' not in state['policy']['shop']
+    assert state['policy']['shop']['items']
 
-    state['policy'].pop('month_sub', None)
+    _flow(state['policy']).pop('month_sub', None)
     shop = state['policy']['shop']
     shop.update(recruit='done', recruit_priority=False, recruit_reserve=0)
     actions, state = decide(frame, state, run_identity=dict(IDENTITY))
@@ -137,7 +155,7 @@ def test_a_fully_stocked_month_still_closes_the_merchant_once():
     actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
     assert 'month_merchant_skipped' not in decisions(state)
 
-    state['policy'].pop('month_sub', None)
+    _flow(state['policy']).pop('month_sub', None)
     finish_egg(state['policy']['shop'])
     actions, state = decide(frame, state, run_identity=dict(IDENTITY))
     names = decisions(state)
@@ -157,6 +175,64 @@ def shop_listing(gold=9999):
         c.text(120, y, name); c.text(216, y, f'{price}G')
     c.hand(98, 169)
     return c.frame()
+
+
+def random_shop_listing(gold=1036, month=7):
+    """The ch9 merchant's non-priority rows from docich#6798."""
+    c = Canvas()
+    c.text(48, 15, f'1ねん {month}のつき {gold}G')
+    for y, name, price in ((143, 'ダンスライン', 5), (175, 'カルゲンジー', 8),
+                           (191, 'ダイチスイム', 2)):
+        c.text(120, y, name); c.text(216, y, f'{price}G')
+    c.hand(98, 169)
+    return c.frame()
+
+
+def test_a_deferred_listing_pass_is_replanned_after_the_necessity_settles():
+    """docich#6798: a rich month must return to the merchant after egg recovery.
+
+    Production 9-5 planned the rich merchant pass, entered the shop while egg
+    recovery still owned the menu, and dropped every provisional row as
+    not-listed.  The game then reported egg recovery unnecessary, but the
+    listing pass stayed deferred behind ``bargain_planned`` and the month closed
+    with 1019G and no purchase.  A deferred transient plan is not final: once
+    the necessity settles, the month menu must re-evaluate it and reopen the
+    merchant.
+    """
+    frame = month_canvas(1036, on='しょうにん', month=7)
+    mem = month_memory(egg='done', gold=1036)
+    actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert actions == [policy.pad('a')]
+    assert shop['items'] and shop['bargain_planned'] is True
+
+    # The actual listing is observed while egg recovery is pending.  None of
+    # the provisional priority rows is sold here, so the first visit exits
+    # empty; the deferred listing pass must remain re-plannable.
+    shop.update(egg='pending', egg_priority=True, reserve=50)
+    actions, state = decide(random_shop_listing(), state, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert actions == [policy.pad('b')]
+    assert shop['items'] == []
+    assert shop['bargain_deferred'] == 'necessities_pending'
+    assert shop['bargain_planned'] is True
+
+    finish_egg(shop)
+    actions, state = decide(frame, state, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert shop['items'], 'the settled month must replan the deferred merchant pass'
+    assert not shop.get('bargain_deferred')
+    assert actions == [policy.pad('a')]
+    assert state['policy'].get('month_merchant_confirm') is True
+
+    # Re-entering the same observed listing replaces the provisional priority
+    # rows with the rows the rich merchant actually sells, so the month can buy
+    # instead of closing with cash in hand.
+    actions, state = decide(random_shop_listing(), state, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert shop['items'] == [['ダンスライン', 8], ['カルゲンジー', 8], ['ダイチスイム', 8]]
+    assert shop['want'] == ['ダンスライン', 8, 5]
+    assert not shop.get('bargain_deferred')
 
 
 def merchant_confirm(gold=9999, qty=99, price=18):
@@ -360,3 +436,53 @@ def test_a_quote_classified_as_the_quantity_prompt_is_recorded_by_the_shop_flow(
                             run_identity=dict(IDENTITY))
     assert actions == [policy.pad('a')]
     assert_buy_recorded(state)
+
+
+def test_month_sub_completion_replans_before_closing_the_merchant():
+    frame = month_canvas(9999, on='しょうにん', month=7)
+    mem = month_memory(egg='done')
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 10049, 'presses': 0,
+                        'key': '1-7', 'left_menu': True}
+    mem['shop']['recruit'] = 'opened'
+    actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert 'month_sub' not in _flow(state['policy'])
+    assert shop['items'], 'the same frame must run plan_bargains after the sub closes'
+    assert shop['merchant_done'] is False
+    assert 'month_merchant_skipped' not in decisions(state)
+    assert actions == [policy.pad('a')]
+
+
+@pytest.mark.parametrize('terminal', ['paid', 'unverified', 'unconfirmed', 'attempt_limit'])
+def test_settled_soldier_receipt_allows_the_merchant_plan(terminal):
+    frame = month_canvas(9999, on='しょうにん', month=7)
+    mem = month_memory(egg='done')
+    mem['shop']['soldier_receipt'] = {
+        'status': terminal, 'key': '1-7', 'qty': 5, 'gold_before': 9999}
+    actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert shop['items']
+    assert shop['merchant_done'] is False
+    assert not shop.get('bargain_deferred')
+    assert 'month_merchant_skipped' not in decisions(state)
+
+
+def test_pending_soldier_receipt_defers_without_closing_the_merchant():
+    frame = month_canvas(9999, on='しょうにん', month=7)
+    mem = month_memory(egg='done')
+    mem['shop']['soldier_receipt'] = {
+        'status': 'pending', 'key': '1-7', 'qty': 5, 'gold_before': 9999}
+    actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert shop['merchant_done'] is False
+    assert shop['bargain_deferred'] == 'soldier_receipt_pending'
+    assert 'month_merchant_skipped' not in decisions(state)
+    assert actions == []
+
+    shop['soldier_receipt']['status'] = 'paid'
+    actions, state = decide(frame, state, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert shop['items']
+    assert shop['merchant_done'] is False
+    assert not shop.get('bargain_deferred')
+    assert 'month_merchant_skipped' not in decisions(state)

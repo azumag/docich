@@ -1,4 +1,5 @@
 import importlib.util
+import json
 import unittest
 from pathlib import Path
 
@@ -93,6 +94,77 @@ class SeverityTriggerTests(unittest.TestCase):
         report = self.report(corners={"corner_rotation": {"waiting_overdue": False}})
         self.assertFalse(report["triggers"]["corner_rotation_overdue"])
 
+    def test_expired_waiting_game_switch_names_trigger(self):
+        # docich#5708: a NetHack drain held ``draining`` ~3.5 h past its
+        # deadline with every other trigger quiet, so nothing alerted.
+        wedged = {
+            "present": True,
+            "readable": True,
+            "phase": "draining",
+            "deadline_expired": True,
+            "deadline_overdue_sec": 12_600,
+        }
+        report = self.report(corners={"game_switch": wedged})
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(report["triggers"]["game_switch_in_flight_expired"])
+        self.assertEqual(sum(report["triggers"].values()), 1)
+        for phase in ("quiescing", "stopping"):
+            report = self.report(corners={"game_switch": {**wedged, "phase": phase}})
+            self.assertTrue(report["triggers"]["game_switch_in_flight_expired"], phase)
+
+    def test_game_switch_trigger_ignores_settled_fresh_or_unproven_states(self):
+        wedged = {
+            "present": True,
+            "readable": True,
+            "phase": "draining",
+            "deadline_expired": True,
+            "deadline_overdue_sec": 12_600,
+        }
+        quiet = {
+            "settled ready": {**wedged, "phase": "ready"},
+            "settled idle": {**wedged, "phase": "idle"},
+            "rollback has its own budget": {**wedged, "phase": "rolling_back"},
+            "deadline still ahead": {
+                **wedged, "deadline_expired": False, "deadline_overdue_sec": None,
+            },
+            "within grace": {**wedged, "deadline_overdue_sec": 30},
+            "unparseable deadline": {
+                **wedged, "deadline_expired": None, "deadline_overdue_sec": None,
+            },
+            "bool overdue": {**wedged, "deadline_overdue_sec": True},
+            "unreadable": {"present": True, "readable": False},
+        }
+        for name, game_switch in quiet.items():
+            with self.subTest(name):
+                report = self.report(corners={"game_switch": game_switch})
+                self.assertFalse(report["triggers"]["game_switch_in_flight_expired"])
+                self.assertEqual(report["status"], "ok")
+
+    def test_game_switch_projection_ages_the_expired_deadline(self):
+        import json
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp)
+            (state_dir / "game_switch.json").write_text(
+                json.dumps(
+                    {
+                        "phase": "draining",
+                        "active": {"game": "nethack", "generation": 1352},
+                        "deadline_at": "2026-11-26T14:48:56Z",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            payload = {}
+            now = 1795717736  # 2026-11-26T18:28:56Z, 3h40m past the deadline
+            self.collector._collect_corner_files(state_dir, payload, now)
+        entry = payload["game_switch"]
+        self.assertIs(entry["deadline_expired"], True)
+        self.assertEqual(entry["deadline_overdue_sec"], 13_200)
+        report = self.report(corners={"game_switch": entry})
+        self.assertTrue(report["triggers"]["game_switch_in_flight_expired"])
+
     def test_persist_fail_names_trigger(self):
         _, _, _, i = self.quiet_inputs()
         i["persist"] = {"result": "fail"}
@@ -139,6 +211,60 @@ class SeverityTriggerTests(unittest.TestCase):
         report = self.report(ai=a)
         self.assertEqual(report["status"], "warn")
         self.assertTrue(report["triggers"]["ai_all_failed"])
+
+    def test_opencode_retention_warn_names_the_failing_branch(self):
+        base_attempt = {
+            "present": True,
+            "readable": True,
+            "stale": False,
+            "status": "completed",
+        }
+        base = {"attempt": base_attempt, "timer": {"active": True}}
+        report = self.report(opencode_retention=base)
+        self.assertEqual(report["status"], "ok")
+        self.assertFalse(any(report["triggers"].values()))
+
+        cases = [
+            ({"readable": False}, "opencode_retention_attempt_unreadable"),
+            ({"stale": True}, "opencode_retention_attempt_stale"),
+            ({"status": "failed"}, "opencode_retention_attempt_unhealthy_status"),
+            ({"status": "deferred"}, "opencode_retention_attempt_unhealthy_status"),
+            ({"status": "gate_timeout"}, "opencode_retention_attempt_unhealthy_status"),
+            ({"status": "unknown"}, "opencode_retention_attempt_unhealthy_status"),
+        ]
+        for update, expected in cases:
+            with self.subTest(expected=expected, update=update):
+                report = self.report(opencode_retention={
+                    "attempt": {**base_attempt, **update},
+                    "timer": {"active": True},
+                })
+                self.assertEqual(report["status"], "warn")
+                self.assertTrue(report["triggers"][expected])
+                self.assertEqual(sum(report["triggers"].values()), 1)
+
+        report = self.report(opencode_retention={
+            "attempt": dict(base_attempt),
+            "timer": {"active": False},
+        })
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(report["triggers"]["opencode_retention_timer_inactive"])
+        self.assertEqual(sum(report["triggers"].values()), 1)
+
+    def test_opencode_retention_absent_attempt_preserves_existing_gate(self):
+        report = self.report(opencode_retention={
+            "attempt": {"present": False, "readable": False},
+            "timer": {"active": False},
+        })
+        self.assertEqual(report["status"], "ok")
+        self.assertFalse(any(report["triggers"].values()))
+
+    def test_opencode_retention_trigger_reaches_public_summary(self):
+        triggers = {name: False for name in self.collector.SEVERITY_TRIGGERS}
+        triggers["opencode_retention_timer_inactive"] = True
+        severity, summary = self.summarizer.summarize(self.diagnostics(triggers))
+        self.assertEqual(severity, "warn")
+        self.assertIn("severity_trigger_opencode_retention_timer_inactive=1", summary)
+        self.assertIn("severity_trigger_opencode_retention_attempt_stale=0", summary)
 
     def test_severity_wrapper_matches(self):
         w, q, a, i = self.quiet_inputs()
@@ -212,6 +338,59 @@ class SeverityTriggerTests(unittest.TestCase):
         )
         self.assertEqual(report["status"], "warn")
         self.assertTrue(report["triggers"]["required_worker_down"])
+
+
+    def test_unattributed_warn_is_named_in_collector_and_summary(self):
+        report = self.report()
+        self.assertEqual(report["status"], "ok")
+        self.assertIn("severity_unattributed", report["triggers"])
+        triggers = {name: False for name in self.collector.SEVERITY_TRIGGERS}
+        severity, summary = self.summarizer.summarize(self.diagnostics(triggers))
+        self.assertEqual(severity, "warn")
+        self.assertIn("severity_trigger_severity_unattributed=1", summary)
+
+    def test_ops_brief_trigger_names_reach_public_summary(self):
+        triggers = {name: False for name in self.collector.SEVERITY_TRIGGERS}
+        triggers["ops_brief_projection_drift"] = True
+        severity, summary = self.summarizer.summarize(self.diagnostics(triggers))
+        self.assertEqual(severity, "warn")
+        self.assertIn("severity_trigger_ops_brief_projection_drift=1", summary)
+        self.assertIn("severity_trigger_ops_brief_projection_unknown=0", summary)
+        self.assertIn("severity_trigger_severity_unattributed=0", summary)
+
+    def test_summarizer_detached_claim_promotion_names_its_trigger(self):
+        data = self.diagnostics({name: False for name in self.collector.SEVERITY_TRIGGERS})
+        data["status"] = "ok"
+        data["hanjuku_resume"] = {"status": "detached_claim"}
+        severity, summary = self.summarizer.summarize(data)
+        self.assertEqual(severity, "warn")
+        self.assertIn("severity_trigger_hanjuku_resume_detached_claim=1", summary)
+        self.assertIn("severity_trigger_severity_unattributed=0", summary)
+
+    def test_stream_profile_triggers_reach_public_summary(self):
+        for name in ("stream_profile_drift", "stream_profile_comparison_unavailable"):
+            with self.subTest(name):
+                triggers = {trigger: False for trigger in self.collector.SEVERITY_TRIGGERS}
+                triggers[name] = True
+                severity, summary = self.summarizer.summarize(self.diagnostics(triggers))
+                self.assertEqual(severity, "warn")
+                self.assertIn(f"severity_trigger_{name}=1", summary)
+                self.assertIn("severity_trigger_severity_unattributed=0", summary)
+
+    def test_collector_output_boundary_names_unattributed_warn(self):
+        triggers = {name: False for name in self.collector.SEVERITY_TRIGGERS}
+        payload = {"status": "warn", "severity_triggers": triggers}
+        out = json.loads(self.collector._diagnostics_budget(payload))
+        self.assertTrue(out["severity_triggers"]["severity_unattributed"])
+        self.assertTrue(payload["severity_triggers"]["severity_unattributed"])
+
+        payload = {"status": "warn"}
+        out = json.loads(self.collector._diagnostics_budget(payload))
+        self.assertTrue(out["severity_triggers"]["severity_unattributed"])
+
+        payload = {"status": "ok"}
+        out = json.loads(self.collector._diagnostics_budget(payload))
+        self.assertNotIn("severity_triggers", out)
 
 if __name__ == "__main__":
     unittest.main()

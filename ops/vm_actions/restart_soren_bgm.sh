@@ -5,8 +5,30 @@ set -euo pipefail
 # Do not touch the game process, RetroArch, PulseAudio, OBS/ffmpeg or shared stream units.
 [[ $# -eq 0 ]] || { echo "no arguments accepted" >&2; exit 2; }
 
-unit="soren-bgm.service"
-expected_exec="/home/ubuntu/soren/bgm_worker.sh"
+if [[ -n "${DOCICH_ROOT:-}" ]]; then
+  docich_root="$DOCICH_ROOT"
+elif [[ -n "${BASH_SOURCE[0]:-}" ]]; then
+  docich_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+elif [[ -f "$PWD/src/docich/bgm_owner.py" ]]; then
+  docich_root="$PWD"
+elif [[ -f "/home/ubuntu/docich/src/docich/bgm_owner.py" ]]; then
+  docich_root="/home/ubuntu/docich"
+else
+  echo "cannot resolve the docich checkout for BGM owner detection" >&2
+  exit 2
+fi
+if ! unit="$(PYTHONPATH="$docich_root/src${PYTHONPATH:+:$PYTHONPATH}" python3 -m docich.bgm_owner --env-file "${SOREN_ENV_FILE:-/home/ubuntu/soren/.env}" 2>/dev/null)"; then
+  echo "cannot resolve DOCICH_BGM_OWNER; refusing to restart an ambiguous BGM unit" >&2
+  exit 2
+fi
+case "$unit" in
+  soren-bgm.service) expected_exec="/home/ubuntu/soren/bgm_worker.sh" ;;
+  docich-bgm.service) expected_exec="/home/ubuntu/docich/bin/docich-bgm-run" ;;
+  *)
+    echo "unexpected resolved BGM unit" >&2
+    exit 2
+    ;;
+esac
 # Read-only procfs root. Overridable so the offline contract test can model a
 # stray server without a live systemd cgroup; production always reads /proc.
 proc_root="${SOREN_BGM_PROC_ROOT:-/proc}"
@@ -161,4 +183,4 @@ if (( tagged > 1 )); then
   exit 14
 fi
 
-printf 'soren-bgm restarted: pid=%s tagged_players=%s\n' "$after_pid" "$tagged"
+printf '%s restarted: pid=%s tagged_players=%s\n' "$unit" "$after_pid" "$tagged"

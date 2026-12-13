@@ -56,5 +56,6 @@ def test_a_roster_from_another_month_says_nothing():
     assert p._unplaced_castle_generals(mem) == []
     # The unplaced list is empty, but a measured spare at the hero's castle
     # may still sortie (Owner 2026-11-17: hero alone satisfies the guard).
+    # The hero himself remains excluded except for the explicit hub move.
     cands = list(p.interim_candidates(mem).values())
-    assert all(o['general'] != 'どうし' for o in cands)
+    assert all(o['general'] != 'どうし' or o.get('hero_hub_move') is True for o in cands)

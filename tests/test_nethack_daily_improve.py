@@ -162,14 +162,14 @@ class DailyImproveTests(unittest.TestCase):
             'daily_improvement_timezone = "Asia/Tokyo"\n',
             'daily_improvement_timezone = "Asia/Tokyo"\n'
             'daily_improvement_direct_enabled = true\n'
-            'daily_improvement_direct_agents = "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8"\n',
+            'daily_improvement_direct_agents = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"\n',
         )
         path.write_text(text, encoding="utf-8")
         g = config.load_global(self.root)
         resolved = _load_config(g)
         self.assertEqual(
             resolved.agents,
-            "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8",
+            "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast",
         )
 
     def test_direct_daily_improve_rejects_non_direct_chain(self) -> None:
@@ -179,6 +179,19 @@ class DailyImproveTests(unittest.TestCase):
             'daily_improvement_timezone = "Asia/Tokyo"\n'
             'daily_improvement_direct_enabled = true\n'
             'daily_improvement_direct_agents = "opencode:legacy"\n',
+        )
+        path.write_text(text, encoding="utf-8")
+        g = config.load_global(self.root)
+        with self.assertRaises(NethackDailyImproveError):
+            _load_config(g)
+
+    def test_direct_daily_improve_rejects_model_outside_allowlist(self) -> None:
+        path = self.root / "config" / "docich.toml"
+        text = path.read_text(encoding="utf-8").replace(
+            'daily_improvement_timezone = "Asia/Tokyo"\n',
+            'daily_improvement_timezone = "Asia/Tokyo"\n'
+            'daily_improvement_direct_enabled = true\n'
+            'daily_improvement_direct_agents = "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8"\n',
         )
         path.write_text(text, encoding="utf-8")
         g = config.load_global(self.root)

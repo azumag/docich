@@ -1,9 +1,8 @@
 """Contract regression tests for the docich#2578 host metrics ring sampler.
 
-These run under ``unittest discover -s ops/vm_actions/tests`` (the VM operations
-CI step) and through pytest. Every source is a synthetic ``proc_root`` fixture
-and unit probing is injected, so no assertion depends on the host's real
-``/proc``, ``/sys`` or ``systemctl``.
+These run under the parallel pytest step in ``vm-operations-ci``. Every source
+is a synthetic ``proc_root`` fixture and unit probing is injected, so no
+assertion depends on the host's real ``/proc``, ``/sys`` or ``systemctl``.
 """
 
 import importlib.util

@@ -24,6 +24,7 @@ import time
 import tomllib
 from pathlib import Path
 
+from .comment_queue import comment_queue_dir
 from .overlay_queue import OVERLAY_BODY_LIMIT, OVERLAY_TITLE_LIMIT, append_event
 from .trading.soren_output import enqueue_audio_text, resolve_soren_root
 
@@ -41,6 +42,9 @@ CONTEXTS = {
     "reveal": "mystery:reveal",
 }
 VOICE_CONTEXTS = tuple(CONTEXTS.values())
+#: The audio worker consumes ``comment_*_<context>.txt`` and renames it to
+#: ``.playing`` while it plays; both suffixes count as in-flight.
+VOICE_MARKER_SUFFIXES = (".txt", ".playing")
 
 _UNSAFE = re.compile(
     r"(?i)thinking|reasoning|as an ai|assistant|<[^>]+>|```|https?://|\$\{|\bprompt\b")
@@ -48,20 +52,39 @@ _KANA_KANJI = re.compile(r"[぀-ヿ㐀-鿿]")
 _SENTENCE = re.compile(r"[。！？!?]")
 
 _INTRO_TEXT = (
-    "ここからはAI探偵ミステリーのコーナーです。今夜の舞台は{place}。"
-    "{victim}が{time}に殺されました。容疑者は{count}人です。"
-    "みんなでアンケートに答えて手がかりを集め、最後に犯人をチャンネルポイント予想で当ててください。"
+    "舞台は{theme}、{place}。{time}、{victim}が殺されました。"
+    "容疑者は{count}人です。みんなで推理して、最後に犯人を"
+    "チャンネルポイント予想で当ててください。"
     "事件の答えは配信のハッシュですでに確定しています。公正な事件です。"
 )
 
 _INVESTIGATE_TEXT = "現場調査です。「{room}」を調べました。見つかったのは{clue}。"
-_INTERROGATE_TEXT = "{suspect}を尋問しました。アリバイは「{alibi}」。"
+_INTERROGATE_TEXT = "{suspect}を尋問しました。{relation}アリバイは「{alibi}」。"
 _DEDUCTION_TEXT = "そろそろ推理の時間です。手がかりを整理して、犯人だと思う容疑者を予想で選んでください。"
 _DEDUCTION_SUMMARY_TEXT = (
-    "推理タイムです。{rooms}室の手がかりと、容疑者{count}人ぶんのアリバイがそろいました。"
-    "時刻のついた手がかりが残された場所と、それぞれの証言の場所を突き合わせてください。"
-    "食い違うのは、ただ一人だけのはずです。"
+    "推理タイムです。{theme}の事件。{rooms}室の手がかりと、容疑者{count}人ぶんのアリバイがそろいました。"
+    "決め手は{pattern}です。{rule}"
 )
+_DEDUCTION_RULE_TEXTS = {
+    "time_shift": (
+        "一見アリバイが成立しているように見えても、時刻の記録にズレは"
+        "ありませんか。どの時計や記録を信じられるかを確かめてください。"),
+    "slip_of_tongue": (
+        "現場でしか知り得ない細部に触れた証言はありませんか。"
+        "誰が、知っているはずのないことを口にしたか注目してください。"),
+    "frame_swap": (
+        "現場の持ち物は本当に持ち主を示していますか。持ち主本人のアリバイと、"
+        "その持ち物がいつ誰の手に渡ったかを見比べてください。"),
+    "two_factor": (
+        "仕掛けには二つの条件が必要です。権限や道具と、時間帯の居場所を"
+        "別々に整理してみてください。"),
+}
+_REVEAL_TRICK_BRIDGE = {
+    "time_shift": "冒頭の時計の異変は、犯行時刻そのものを偽装する仕掛けでした。",
+    "slip_of_tongue": "冒頭の細部は、現場へ入った者だけが知る手がかりでした。",
+    "frame_swap": "冒頭の持ち物は、濡れ衣を作るための偽装でした。",
+    "two_factor": "冒頭の異変は、実行に二つの条件がいる仕掛けを示していました。",
+}
 _REVEAL_TEXT = (
     "答えの開示です。犯人は{culprit}。手法は{method}、動機は{motive}でした。"
     "開示した種で誰でも事件を再計算できます。みなさんの推理は当たったでしょうか。"
@@ -69,8 +92,8 @@ _REVEAL_TEXT = (
 _REVEAL_STORY_LEAD = "事件の全容です。"
 _REVEAL_REASONING_LEAD = "決め手はここです。"
 _REVEAL_EXCLUSION_TAIL = (
-    "残る{n}人は、いずれも申告した部屋にいたことを、時刻つきの手がかりと証言の"
-    "両方で裏づけられていて、事件の現場とは重なりません。"
+    "残る{n}人は、それぞれ決め手の条件を欠いています。"
+    "トリックを崩したうえで条件を重ねると、犯人は一人に絞られます。"
 )
 _NO_CONTEST_TEXT = "予想は対立投票がなく成立しなかったため、返金処理になりました。"
 _RESULT_HIT_TEXT = "視聴者の指名は的中しました。犯人は{culprit}でした。"
@@ -92,9 +115,12 @@ def narration_agents(g) -> str:
 
 
 def intro_text(case) -> str:
-    return _INTRO_TEXT.format(
-        place=case.place, victim=case.victim, time=case.time_label,
-        count=len(case.suspects))[:MAX_SPEECH]
+    body = _INTRO_TEXT.format(
+        theme=case.theme_label, place=case.place, victim=case.victim,
+        time=case.time_label, count=len(case.suspects))
+    for line in case.intro:
+        body += line + "。"
+    return _fit(body)
 
 
 def investigate_text(room_name: str, clue_text: str | None) -> str:
@@ -102,18 +128,36 @@ def investigate_text(room_name: str, clue_text: str | None) -> str:
     return _INVESTIGATE_TEXT.format(room=room_name, clue=clue)[:MAX_SPEECH]
 
 
-def interrogate_text(suspect_name: str, alibi: str) -> str:
-    return _INTERROGATE_TEXT.format(suspect=suspect_name, alibi=alibi)[:MAX_SPEECH]
+def interrogate_text(suspect_name: str, alibi: str, *,
+                     relation: str = "", sighting: str | None = None) -> str:
+    rel = f"{relation}とのことです。" if relation else ""
+    body = _INTERROGATE_TEXT.format(suspect=suspect_name, relation=rel,
+                                    alibi=alibi)
+    if sighting:
+        body += f"追加証言では、「{sighting}」とのことです。"
+    return _fit(body)
 
 
 def deduction_text() -> str:
     return _DEDUCTION_TEXT[:MAX_SPEECH]
 
 
+def deduction_rule_text(case) -> str:
+    """The archetype-specific reading of the completed public dossier."""
+    return _DEDUCTION_RULE_TEXTS.get(
+        case.pattern,
+        "手がかりとアリバイを重ね、唯一残る容疑者を探してください。")
+
+
 def deduction_summary_text(case) -> str:
     """The organised review: what is now on the board and how to read it."""
+    from .mystery_case import PATTERN_LABELS
+
     return _fit(_DEDUCTION_SUMMARY_TEXT.format(
-        rooms=len(case.rooms), count=len(case.suspects)))
+        theme=case.theme_label, rooms=len(case.rooms),
+        count=len(case.suspects),
+        pattern=PATTERN_LABELS.get(case.pattern, case.pattern),
+        rule=deduction_rule_text(case)))
 
 
 def reveal_text(culprit_name: str, method: str, motive: str) -> str:
@@ -121,19 +165,52 @@ def reveal_text(culprit_name: str, method: str, motive: str) -> str:
 
 
 def reveal_story_text(case) -> str:
-    """Reveal part 2: the timeline and how the method was executed."""
+    """Reveal part 2: the timeline and how the method was executed.
+
+    #6073: the spoken story must keep its ending — the method's execution
+    and the victim's discovery with the scene evidence. The full timeline
+    overflows ``MAX_SPEECH`` for most seeds, so ``_fit`` used to cut the
+    final sentence in ~60% of cases. Instead of raising the utterance cap
+    (which would also loosen ``sanitize``'s bound and lengthen the part),
+    the text is assembled from candidate line sets, richest first: the
+    whole timeline, then without the two prologue recaps (already narrated
+    in the intro), then without the summon/alibi-move connective lines.
+    The deduction beat and the discovery ending are kept whenever they
+    fit; the board overlay still shows the complete timeline.
+    """
     from .mystery_case import timeline
 
-    body = _REVEAL_STORY_LEAD + "".join(timeline(case))
-    body += f"手法は{case.method}。証拠は{case.method_evidence}です。"
-    return _fit(body)
+    lines = timeline(case)
+    head = (f"{case.theme_label}の事件です。冒頭の「{case.intro[2]}」は"
+            f"{case.method}への手がかりでした。証拠は{case.method_evidence}です。"
+            + _REVEAL_STORY_LEAD)
+    # timeline() always ends: …, deduction beat, alibi move, discovery —
+    # and always opens with the two prologue recaps intro[1]/intro[2].
+    murder = next(line for line in lines if case.method_how in line)
+    deduction = lines[-3]
+    alibi_move = lines[-2]
+    discovery = lines[-1]
+    candidates = (
+        # ``head`` already quotes the opening anomaly as the trick link, so
+        # keep the spark recap but do not repeat that anomaly verbatim.
+        "".join((lines[0], *lines[2:])),
+        "".join(lines[2:]),
+        "".join((murder, deduction, alibi_move, discovery)),
+        "".join((murder, deduction, discovery)),
+        "".join((murder, discovery)),
+    )
+    for tail in candidates:
+        body = head + tail
+        if len(body) <= MAX_SPEECH:
+            return body
+    return _fit(head + discovery)
 
 
 def reveal_motive_text(case) -> str:
     """Reveal part 3: why the culprit did it, and what proves the link."""
     body = (f"動機は{case.motive}。{case.motive_reason}ためです。"
             f"その証拠は{case.motive_room}で見つかった"
-            f"「{case.motive_evidence}」で、{case.culprit.name}の名が残っていました。")
+            f"「{case.motive_evidence}」でした。")
     return _fit(body)
 
 
@@ -141,8 +218,12 @@ def reveal_reasoning_text(case) -> str:
     """Reveal part 4: the decisive contradiction and why the rest are cleared."""
     from .mystery_case import contradiction_text
 
-    body = (_REVEAL_REASONING_LEAD + contradiction_text(case)
+    bridge = _REVEAL_TRICK_BRIDGE.get(case.pattern, "")
+    body = (_REVEAL_REASONING_LEAD + bridge + contradiction_text(case)
             + _REVEAL_EXCLUSION_TAIL.format(n=len(case.suspects) - 1))
+    if any(suspect.sub_motive for suspect in case.suspects):
+        body += ("被害者と確執めいた利害を持つ容疑者もいましたが、"
+                 "利害の有無だけでは犯人は決まりませんでした。")
     return _fit(body)
 
 
@@ -212,8 +293,9 @@ def generate_text(g, agents: str, facts_text: str, fallback: str) -> tuple[str, 
         )
     except Exception:
         return fallback, "fallback"
-    text = getattr(result, "text", None)
-    spoken = sanitize(text)
+    if not getattr(result, "ok", False):
+        return fallback, "fallback"
+    spoken = sanitize(result.output)
     if spoken is None:
         return fallback, "fallback"
     return spoken, "ai"
@@ -258,3 +340,28 @@ def publish(g, *, kind: str, title: str, overlay_body: str, speech_text: str,
         except Exception:
             result["speech"]["failed"] += 1
     return result
+
+
+def voice_queue_dir(g) -> Path:
+    """Directory of the shared comment queue this corner speaks through."""
+    return comment_queue_dir(resolve_soren_root(g))
+
+
+def voice_items_in_flight(g) -> int:
+    """Count this corner's speech items still queued or being played.
+
+    Same contract as ``yoso_narration.voice_items_in_flight``: only this
+    corner's own ``mystery:*`` contexts are counted, so a viewer comment or
+    another corner's audio never extends the drain wait. Zero means nothing
+    is left to read — playback finished, the worker removed the marker, or
+    the sink dropped a duplicate before writing a file.
+    """
+    queue = voice_queue_dir(g)
+    count = 0
+    for context in VOICE_CONTEXTS:
+        for suffix in VOICE_MARKER_SUFFIXES:
+            try:
+                count += sum(1 for _ in queue.glob(f"*_{context}{suffix}"))
+            except OSError:
+                continue
+    return count

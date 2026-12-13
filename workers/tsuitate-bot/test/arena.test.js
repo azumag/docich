@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { BRAIN_VERSION, LINEAR_PROFILE } from "../src/brain/index.js";
-import { BetaSession } from "../src/arena/beta-session.js";
+import { BetaSession, confirmedPastFoulMoves } from "../src/arena/beta-session.js";
 import { ArenaStore } from "../src/arena/store.js";
 import { parsePublicResult, fetchPublicResult } from "../src/adapters/beta-results.js";
 import { report } from "../src/training/index.js";
@@ -78,6 +78,20 @@ function advancedView(socket, number = 3) {
   moved.moveNumber = number;
   return moved;
 }
+
+test("cross-turn foul memory uses only confirmed fouls from earlier turns", () => {
+  const decision = (moveNumber, usi, feedback) => ({ moveNumber, usi, feedback });
+  const record = { decisions: [
+    decision(1, "5d8g+", "foul"),
+    decision(3, "5d8g+", "foul"),
+    decision(3, "P*5e", "unknown"),
+    decision(3, "7a6b", "accepted"),
+    decision(5, "5d8g+", "foul"),
+  ] };
+  assert.deepEqual(confirmedPastFoulMoves(record, 5), ["5d8g+", "5d8g+"]);
+  assert.deepEqual(confirmedPastFoulMoves(record, 3), ["5d8g+"]);
+  assert.deepEqual(confirmedPastFoulMoves(null, 3), []);
+});
 
 test("capture evidence comes only from our own view and our own accepted moves", (t) => {
   const session = new BetaSession({ socket: new Socket(), store: new Store(), profile: LINEAR_PROFILE });

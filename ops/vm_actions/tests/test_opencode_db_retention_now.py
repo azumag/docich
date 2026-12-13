@@ -51,6 +51,8 @@ class OpenCodeRetentionNowContractTest(unittest.TestCase):
         self.assertLess(reclaim, retention)
         self.assertIn('cat control/ops/vm_actions/opencode_db_retention_now.sh |', text)
         self.assertIn('"exec docich production $SHA"', text)
+        self.assertIn('reclaim_rc=$?', text)
+        self.assertIn('this reclaim is best-effort', text)
 
     def test_ci_shell_parses_helper(self):
         text = CI_WORKFLOW.read_text(encoding="utf-8")

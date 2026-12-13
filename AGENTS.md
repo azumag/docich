@@ -24,8 +24,8 @@
 - 半熟英雄はオーナー指示（2026-10-06）に従い、配信側のcontain投影だけ右寄せし、測定した左余白に拡張観測カードを表示してよい。元ゲームの窓・映像比率・表示サイズ・入力座標と共通枠は維持する。他ゲームへ広げない。詳細は `docs/operations/hanjuku-gap-layout.md`。
 - その他のゲームの余白は黒で埋め中央配置する。正方形なら540×540＋左右210px、4:3なら720×540＋左右120px。
 - 配信のゲーム領域はSorenと同じ `(x=0, y=90, width=960, height=540)`。上・右・下のステータス枠と通知枠の位置・サイズを変えない。
-- 例外（配信ネイティブの情報画面: 天気予報・予想王・AI探偵ミステリー・共産主義法律シミュレーター・ドウシカードのみ）: この5つはゲームではなく配信向けの情報画面であり、`display.width/height`（本番 1280×720）が既知なら映像を全画面 `(0, 0, width, height)` に提示して、その間だけステータス枠・通知枠を覆ってよい。根拠は weather の全画面化（PR #1874、2026-10-07 オーナー承認）と予想王（Issue #2237、2026-10-15 オーナー判断）、AI探偵ミステリー（2026-10-21 オーナー依頼）。枠の位置・サイズは変更せず、コーナー終了時は既存 GameSwitch の復帰経路で元画面へ戻す（枠を隠す/戻す専用経路を追加しない）。ビューHTMLは960×540を基準に縦横比維持で拡大する。`display.width/height` が無い環境では従来の `viewport` へ fallback する。他のゲーム・コーナーへ広げない。詳細は `docs/features/yosou-oh-corner.md`、`docs/features/weather-corner.md`、`docs/features/mystery-corner.md`。
-- 例外（ステータスオーバーレイの一時非表示: マーダーミステリーコーナーのみ）: mysteryコーナーの実行中だけ OBS のステータスオーバーレイ（statsOverlay/opsOverlay）を非表示にし、終了・退避時の正規復元経路で必ず表示へ戻す（2026-10-20 オーナー承認、#2494）。通知オーバーレイと他コーナーの表示動作は対象外・不変。復帰時の再表示は best-effort で、失敗時は durable フラグにより次の復帰経路で再試行する。
+- 例外（配信ネイティブの情報画面: 天気予報・予想王・AI探偵ミステリー・共産主義法律シミュレーター・ドウシカードのみ）: この5つはゲームではなく配信向けの情報画面であり、`display.width/height`（本番 1280×720）が既知なら映像を全画面 `(0, 0, width, height)` に提示して、その間だけステータス枠・通知枠を覆ってよい。根拠は weather の全画面化（PR #1874、2026-10-07 オーナー承認）と予想王（Issue #2237、2026-10-15 オーナー判断）、AI探偵ミステリー（2026-10-21 オーナー依頼）、共産主義法律シミュレーター（2026-12-09 オーナー依頼）。枠の位置・サイズは変更せず、コーナー終了時は既存 GameSwitch の復帰経路で元画面へ戻す（枠を隠す/戻す専用経路を追加しない）。ビューHTMLは960×540を基準に縦横比維持で拡大する。`display.width/height` が無い環境では従来の `viewport` へ fallback する。他のゲーム・コーナーへ広げない。詳細は `docs/features/yosou-oh-corner.md`、`docs/features/weather-corner.md`、`docs/features/mystery-corner.md`、`docs/features/communist-law-simulator.md`。
+- 例外（ステータスオーバーレイの一時非表示: マーダーミステリーコーナーと共産主義法律シミュレーターのみ）: mysteryコーナー（2026-10-20 オーナー承認、#2494）と共産主義法律シミュレーター（2026-12-09 オーナー依頼）の実行中だけ OBS のステータスオーバーレイ（statsOverlay/opsOverlay）を非表示にし、終了・退避時の正規復元経路で必ず表示へ戻す。通知オーバーレイと他コーナーの表示動作は対象外・不変。復帰時の再表示は best-effort で、失敗時は durable フラグにより次の復帰経路で再試行する。
 - ゲーム切替時に配信エンコーダを再起動しない。入力座標とAI観測は元ゲームの座標系を使う。
 - 検証ではゲームUIの四辺・スコア・操作案内の欠けがないことと、周囲の枠・配信PIDの維持を確認する。ウィンドウ外寸が合うだけでは完了にしない。
 
@@ -118,6 +118,7 @@ VMとリポジトリが乖離した場合は履歴・内容・実際の動作か
 - 配備前に対象ファイル一覧と旧SHAを確認し、バックアップを取る。配備後はリモートmainの最終コミットとVM現物のSHA-256を対象ファイルごとに比較する。配布したテストも含む。`prompts/ops_brief.md` はSorenのtracked copyではなく、対象docichコミットの公開用生成物から再生成したバイト列と比較する。秘密情報・実行時stateはGitへ追加しない。
 - Sorenのmainが確定したら、docichの`games/soviet_now`参照もそのコミットへ更新し、最新HEADの必須CI成功後にdocichのmainへ統合する。最後にリモートmainの実際の参照先を確認する。
 - 並行更新があれば直前にfetchし、他の修正を含む後続コミットへ統合する。古い参照やVMファイルで上書きしない。共有`soren-integration`でcheckout・commitせず、他の作業が使っていない同目的の既存ディレクトリ、または専用の軽量worktreeを使う。
+- PR作成前に `origin/main` をバックマージ（またはリベース）し、コンフリクトを解消した状態でCIを開始する。PR作成後にmainが進んだ場合も、pushしてCIを回す前に再度取り込む。コンフリクトをPRのCI結果で見つける運用にしない。
 - ファイル一致と実行中プロセスへの反映は別に確認する。再起動が必要な変更は対象workerだけを入れ替え、旧子プロセスの終了、新PID・起動時刻・実効設定を検証する。配信・共通基盤のPID維持も確認する。文書だけの変更では再起動しない。
 - 最終報告・handoffにはSoren/docichのmainコミット、照合範囲と結果、CI、実機確認、残件を残す。部分照合だけでVM全体の一致を主張しない。親handoff由来の生成物だけを更新する場合、Sorenコミット/gitlink更新は不要で、docichのレビュー・CI・main・canonical VM配布の範囲で同期する。
 
@@ -161,13 +162,13 @@ worker（radio/chat/improve_daemon）は起動時に `core/config.sh` の `VAR="
 
 - production VM 上の tracked file の直接編集。
 - ad-hoc な `git pull` / `reset` / `checkout` や手動コピーを正式 deployment として使う。
-- `/home/ubuntu/docich` の production checkout 上での `gh pr merge`、branch switch、開発・merge 作業。PR merge は checkout を変えない GitHub API/UI または別 worktree から行い、merge 後に必要なら承認手順で production checkout を `main` へ正規化する。
+- `/home/ubuntu/docich` の production checkout 上での `gh pr merge`、branch switch、開発・merge 作業。commit / branch の作成を含む一切の Git 作業を production checkout で行わず、VM 上の作業は `/home/ubuntu/worktrees/` 配下の worktree で行う（docich#6010/#6014: pre-squash commit が HEAD に残り deploy 全経路が fail-closed になった再発防止）。PR merge は checkout を変えない GitHub API/UI または別 worktree から行い、merge 後に必要なら承認手順で production checkout を `main` へ正規化する。
 - gateway の deploy / rebaseline / reconcile 実行中に、production checkout の HEAD を動かす操作（branch switch・`git checkout`・`git reset`・手動 merge/fetch）。deploy transaction は checkout HEAD を baseline 採用の判定材料に使うため、実行中に HEAD が動くと途中 HEAD が baseline として記録され rollback_incomplete になる（docich#3709）。checkout を正規化する必要がある場合は、進行中の deploy または recovery の完了を gateway status で確認してから行う。
 - PR / protected main を迂回する通常変更。
 - unknown drift の無条件上書き。drift は fail-closed とし、原因診断から修復する。
 - secret・token・Authorization header・prompt 本文・生成本文・環境変数の Actions 出力。
 
-production deployment は owner-only control plane（`ops/vm_actions/` + `.github/workflows/vm-operations.yml`）を維持する。soviet_now の開発・merge は soviet_now 側で行い、VM 反映は docich 経路を正本とする。
+production deployment は owner-only control plane（`ops/vm_actions/` + `.github/workflows/vm-operations.yml`）を維持する。ただし protected main への push による固定 production deploy に限り、owner の Devin GitHub App（`devin-ai-integration[bot]`）が merge した commit も owner の push と同じく自動 deploy する（2026-12-05 owner 決定: bot merge で本番反映が止まる事案の解消）。手動の workflow_dispatch operation は従来どおり owner-only で、bot identity では実行できない。soviet_now の開発・merge は soviet_now 側で行い、VM 反映は docich 経路を正本とする。
 
 ## 10. Runtime diagnostics contract
 
@@ -208,6 +209,7 @@ worker / queue / model / provider / fallback / runtime component を変更した
 
 - テストは PR ごとに CI が実行する。ローカルでは変更に関係するテストファイルだけを実行する（例: `python3 -m pytest -q tests/test_hanjuku_chart_bot.py`）。
 - 半熟だけを変更する PR は、CI がフルスイートの代わりに半熟スイート（`tests/test_hanjuku*.py` と、`hanjuku` に言及する他のテストファイル）を実行する。半熟以外のコードが直接 import する半熟モジュールを変更した場合と、判定できない場合はフルスイートになる。判定は `.github/scripts/ci_test_scope.py`。フルスイートは main で毎晩も実行する。夜間の失敗は半熟 PR が他の領域を壊した可能性があるので、優先して調べる。
+- `hanjuku-speedrun` も半熟と同じ規則で扱う。`src/docich/hanjuku_speedrun/`・`brains/hanjuku_speedrun/` は `tools/hanjuku_speedrun_fork.py` の生成物なので、凍結までは手で編集しない（凍結後は通常のソース）。`tools/hanjuku_speedrun_fork.py check` が CI の門で、元コーナーの `src/docich/hanjuku_*.py`（`hanjuku_corner.py` を除く）・`src/docich/hanjuku/`・`brains/hanjuku/` は変更しない。速度改善はスピードラン側だけに入れる。なお、`hanjuku-speedrun` への同期・フォーク再生成（`tools/hanjuku_speedrun_fork.py generate`）はオーナーが明示的に指示したときのみ行い、通常版（`hanjuku-hero`）の修正 PR ごとに自動同期しない（2026-12-06 オーナー指示）。
 - CI のテストジョブ（`full-suite` / `hanjuku-suite`）は、収集されたテストをファイル単位で 2 つのシャードに分けて別 runner で並列に実行する（`.github/scripts/ci_shard.py`、環境変数 `CI_SHARD=1/2`）。シャードは収集結果から機械的に切るので、テストファイルの追加に CI の編集は要らない。`ci-required` はマトリクス全体の結果を見る。ローカルの実行は `CI_SHARD` を設定しない限り変わらない。
 - main へのマージには `ci-required` チェックの成功が必要である（2026-11-02 オーナー決定）。赤または実行中の PR を `--admin` で通さない。通常のマージに `--admin` は使わない。例外は本番障害の復旧に必要な場合だけで、理由を PR に書く。main が赤のときは他の作業より先に main を直す。
 - ローカルで全体を流すのは CI では確認できない理由があるときに限り、1 つの変更につき 1 回までにする。失敗したら、失敗したテストのファイルだけを再実行する。

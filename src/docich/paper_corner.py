@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PAPER program: confirmed boundary, eight ordered narrations, restore."""
+"""PAPER program: confirmed boundary, nine ordered narrations, restore."""
 import argparse
 import datetime as dt
 import fcntl
@@ -21,14 +21,13 @@ from .game_switch import (GameSwitchError, GameSwitchStore,
                           TERMINAL_RECEIPT_STATUSES, atomic_write_json,
                           new_request_id, validate_request_id)
 from .overlay_queue import OVERLAY_BODY_LIMIT
-from .procs import user_bus_env
 from .tmux import Tmux
 from .trading.presentation import write_presentation
 from .trading.soren_output import send_overlay, enqueue_paper_corner_speech
 
 # Each fixed slot gets a bounded generation attempt before its own fallback.
 NARRATION_AI_RETRIES = 2
-NARRATION_SCHEMA = 2
+NARRATION_SCHEMA = 3
 # A prefetched generation is bounded by its own retry budget (retries × the
 # per-call overall timeout of script_timeout_s + transport grace) plus this
 # slack. Only a provider that ignores its own timeout can hit it.
@@ -95,7 +94,7 @@ def _safe_detail(value: BaseException | str) -> str:
 
 class PaperCornerManager:
     def __init__(self, g, *, clock=time.time, sleep=time.sleep, overlay=send_overlay, speech=enqueue_paper_corner_speech,
-                 coordinator=None, spawn=None, stream_game=None, stream_paper=None):
+                 coordinator=None, stream_game=None, stream_paper=None):
         self.g, self.clock, self.sleep = g, clock, sleep
         self.overlay, self.speech = overlay, speech
         import tomllib
@@ -115,7 +114,6 @@ class PaperCornerManager:
         if type(script_timeout) is not int or not 1 <= script_timeout <= 1800:
             raise ValueError('invalid paper corner script timeout')
         self.script_timeout = script_timeout
-        self._spawn = spawn or self._default_spawn_improve_proc
         self._stream_game = stream_game or self._default_stream_game
         self._stream_paper = stream_paper or self._default_stream_paper
         self.path = g.state_dir / 'paper_corner.json'
@@ -196,8 +194,41 @@ class PaperCornerManager:
         if state.get('status') == 'active':
             from .corner_ownership import bind_runtime
             bind_runtime(self.store, state, PAPER_VIEW_NAME)
+            if state.get('display_mode') not in ('paper', 'live'):
+                state['display_mode'] = 'paper'
+        elif 'display_mode' in state:
+            # The dashboard must never keep the LIVE theme after the corner
+            # ended, failed, or restored the game view.
+            state['display_mode'] = 'paper'
         self.path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_json(self.path, state)
+
+    def _advance_interval_cursor(self, state, corner_key, boundary):
+        """Advance a narration cursor only for a successfully completed corner."""
+        if boundary is None or state.get('ai_failure_reason'):
+            return False
+        try:
+            from .trading.corner_interval import _upsert_cursor_exclusive, _ensure_cursor_table
+            import sqlite3 as _sqlite3
+
+            db_path = self.trading_dir / "paper.sqlite3"
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+            filled_at, fill_id = float(boundary[0]), str(boundary[1])
+            key_fn = None
+            if corner_key == 'live':
+                from .trading.dashboard_live_snapshot import _live_fill_order
+                key_fn = _live_fill_order
+            _ensure_cursor_table(db_path)
+            conn = _sqlite3.connect(f"file:{str(db_path.resolve())}?mode=rw", uri=True)
+            try:
+                conn.row_factory = _sqlite3.Row
+                _upsert_cursor_exclusive(conn, corner_key, filled_at, fill_id, self.clock(), key_fn=key_fn)
+                conn.commit()
+            finally:
+                conn.close()
+            return True
+        except Exception:
+            return False
 
     def reconcile_terminal_failure(self):
         """Persist proven recovery before a later corner changes the display.
@@ -310,7 +341,7 @@ class PaperCornerManager:
                 text += '集計が古いため、最新状況は確認待ちです。'
             return text
         except (OSError, ValueError, TypeError, KeyError, ArithmeticError):
-            return '現在の模擬売買集計は確認待ちです。'
+            return '現在の集計は確認待ちです。'
 
     def _event_id(self, state, key) -> str:
         """Delivery/dedupe key for one announcement (never expires)."""
@@ -327,13 +358,18 @@ class PaperCornerManager:
         report = reports[key]
         event_id = self._event_id(state, key)
         if not report['overlay']:
-            # The overlay queue rejects bodies over OVERLAY_BODY_LIMIT, while
-            # narration segments (enriched in #424, up to 600-700 chars) are
-            # legitimately longer for speech. Truncate only the overlay copy;
-            # state and speech keep the full text.
-            overlay_body = report['text'][:OVERLAY_BODY_LIMIT]
-            self.overlay(self.g, {'ts': int(self.clock()), 'category': 'system', 'level': 'info',
-                                 'title': 'PAPER 暗号資産コーナー', 'body': overlay_body, 'source_id': event_id})
+            # The fullscreen dashboard owns the whole frame while the corner is
+            # on air, so only the pre-switch notice uses the shared event
+            # overlay. Marking the durable report as handled keeps restarts
+            # idempotent without making a hidden overlay delivery later.
+            if key == 'switch-notice':
+                # The overlay queue rejects bodies over OVERLAY_BODY_LIMIT,
+                # while narration segments are legitimately longer for speech.
+                # Truncate only the overlay copy; state and speech keep the
+                # full text.
+                overlay_body = report['text'][:OVERLAY_BODY_LIMIT]
+                self.overlay(self.g, {'ts': int(self.clock()), 'category': 'system', 'level': 'info',
+                                     'title': '暗号通貨コーナー', 'body': overlay_body, 'source_id': event_id})
             report['overlay'] = True
             self.save(state)
         if not report['speech']:
@@ -342,7 +378,7 @@ class PaperCornerManager:
             self.save(state)
 
     def opening_text(self) -> str:
-        return ('PAPER・暗号資産の模擬売買コーナーです。ゲーム画面を取引ダッシュボードに'
+        return ('PAPER・暗号資産コーナーです。ゲーム画面を取引ダッシュボードに'
                 '切り替えました。相場・BOTの判断・保有の順で、話すネタが尽きるまでお送りします。'
                 + self.summary())
 
@@ -498,15 +534,17 @@ class PaperCornerManager:
 
         Every slot has its own offline text if AI is unavailable or fails.
         """
-        existing = state.get('fallback_segments')
-        if isinstance(existing, dict) and all(str(i) in existing for i in range(1, 9)):
-            return
         from .trading.corner_script import (
             MAX_SEGMENT_CHARS,
             SEGMENT_KEYS,
             build_facts,
             render_fallback,
         )
+
+        existing = state.get('fallback_segments')
+        if (isinstance(existing, dict)
+                and all(str(i) in existing for i in range(1, len(SEGMENT_KEYS) + 1))):
+            return
 
         try:
             segments = render_fallback(build_facts(self.trading_dir, now=self.clock()))
@@ -522,21 +560,45 @@ class PaperCornerManager:
         state['fallback_segments'] = prepared
         self.save(state)
 
+    def _record_live_session_and_refresh_fallback(self, state) -> None:
+        if state.get('status') != 'active' or state.get('started_at') is None:
+            return
+        try:
+            from .trading.corner_script import MAX_SEGMENT_CHARS, SEGMENT_KEYS, build_facts, render_fallback
+            from .trading.dashboard_live_snapshot import build_live_dashboard_snapshot
+            from .trading.session_comparison import update_live_session_history
+
+            snapshot = build_live_dashboard_snapshot(self.trading_dir, now=self.clock())
+            if snapshot.get('available'):
+                update_live_session_history(
+                    self.trading_dir, state, snapshot.get('performance') or {},
+                    now=self.clock(),
+                )
+            segments = render_fallback(build_facts(self.trading_dir, now=self.clock()))
+            text = str(segments.get('live', '')).strip()
+            if not text:
+                text = str(render_fallback({}).get('live', '')).strip()
+            if text:
+                prepared = dict(state.get('fallback_segments') or {})
+                prepared[str(SEGMENT_KEYS.index('live') + 1)] = text[:MAX_SEGMENT_CHARS]
+                state['fallback_segments'] = prepared
+            state['live_fallback_started_at'] = float(state.get('started_at'))
+            self.save(state)
+        except Exception:
+            pass
+
     def _script_agents_for_dispatch(self, env: Mapping[str, str] | None = None) -> str:
         effective = os.environ if env is None else env
         flag = effective.get('DOCICH_PAPER_SCRIPT_DIRECT_ENABLED', '0')
         if flag == '1':
-            from .llm.contracts import LlmError
-            from .llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
+            from .llm.policy import direct_chain
 
             agents = self.direct_script_agents
             if not agents:
                 return ''
             try:
-                specs = parse_agents(agents)
-            except (LlmError, TypeError, ValueError):
-                return ''
-            if not specs or any(spec.provider not in DIRECT_CHAT_PROVIDERS for spec in specs):
+                direct_chain(agents, effective, max_agents=8)
+            except (TypeError, ValueError):
                 return ''
             return agents
         if flag == '0':
@@ -736,100 +798,6 @@ class PaperCornerManager:
         item = prefetch['box'].get('item')
         return item if isinstance(item, dict) else None
 
-    def _default_spawn_improve_proc(self, argv, log_path) -> None:
-        import subprocess
-
-        Path(log_path).parent.mkdir(parents=True, exist_ok=True)
-        # The parent only spawns when improve_agents is configured; the child
-        # needs the explicit real-AI gate (the tick service env lacks it).
-        env = dict(os.environ)
-        env['DOCICH_ALLOW_REAL_AI'] = '1'
-        if sys.platform == 'linux' and os.environ.get('INVOCATION_ID'):
-            # setsid does not escape a systemd cgroup: the corner's default
-            # KillMode=control-group kills detached children when tick exits.
-            # Give improvement its own bounded service, including AI children.
-            import uuid
-
-            command = [
-                'systemd-run', '--user', '--quiet', '--collect',
-                f'--unit=docich-paper-improve-{uuid.uuid4().hex}',
-                # Bounded wait on the cross-corner improve lane (1800s) plus
-                # the job's own work budget.
-                '--property=Type=exec', '--property=RuntimeMaxSec=3600',
-                '--property=TimeoutStopSec=30', '--property=UMask=0077',
-                f'--working-directory={self.g.repo_root}',
-                f'--property=StandardOutput=append:{Path(log_path).resolve()}',
-                '--property=StandardError=inherit',
-                '--setenv=DOCICH_ALLOW_REAL_AI=1',
-                f'--setenv=PYTHONPATH={self.g.repo_root / "src"}',
-            ]
-            if env.get('PATH'):
-                command.append(f'--setenv=PATH={env["PATH"]}')
-            # Do not fall back to the parent's cgroup on submission failure.
-            # Do not pass arbitrary inherited credentials on the command line.
-            # systemd-run --user resolves the user manager bus from
-            # XDG_RUNTIME_DIR; a timer-launched tick unit does not reliably
-            # inherit it, so default it here and keep systemd's own stderr in
-            # the durable failure record (#947).
-            try:
-                wrapper = self.g.repo_root / "ops" / "vm_actions" / "run_paper_improve_with_ai_env.sh"
-                if not wrapper.is_file():
-                    raise PaperCornerError("PAPER AI改善wrapperが見つかりません")
-                submitted = subprocess.run(
-                    [*command, '--', '/usr/bin/bash', str(wrapper), '--', *argv],
-                    check=False, timeout=30,
-                    stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                    env=user_bus_env(),
-                )
-            except subprocess.TimeoutExpired as exc:
-                raw = exc.stderr
-                if isinstance(raw, bytes):
-                    raw = raw.decode('utf-8', 'replace')
-                detail = _safe_detail((raw or '').strip())
-                raise PaperCornerError(
-                    '改善ジョブの起動がタイムアウトしました (systemd-run 30s)'
-                    + (f': {detail}' if detail else '')
-                ) from exc
-            if submitted.returncode != 0:
-                detail = _safe_detail((submitted.stderr or '').strip())
-                raise PaperCornerError(
-                    f'改善ジョブの起動に失敗しました (rc={submitted.returncode})'
-                    + (f': {detail}' if detail else '')
-                )
-            return
-        with open(log_path, 'ab') as log_fh:
-            subprocess.Popen(
-                argv,
-                stdin=subprocess.DEVNULL,
-                stdout=log_fh,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-                cwd=str(self.g.repo_root),
-                env=env,
-            )
-
-    def _spawn_improve_once(self, state) -> None:
-        """Detach the end-of-corner improvement job. Never fails the corner."""
-        agents = (self.improve_agents or '').strip()
-        date_str = state.get('date')
-        if not agents or not isinstance(date_str, str) or not date_str:
-            return
-        try:
-            dt.date.fromisoformat(date_str)
-        except ValueError:
-            state['improve_job'] = {'spawned': False, 'error': f'日付が不正です: {date_str}'}
-            return
-        log_path = self.g.state_dir / 'logs' / f'paper-corner-improve-{date_str}.log'
-        argv = [
-            sys.executable, '-m', 'docich', '--config', str(self.g.config_path),
-            'trading', 'paper-improve', '--date', date_str, '--agents', agents,
-        ]
-        try:
-            self._spawn(argv, log_path)
-            state['improve_job'] = {'spawned': True, 'date': date_str, 'log': str(log_path)}
-        except Exception as exc:
-            state['improve_job'] = {'spawned': False, 'error': _safe_detail(exc)}
-
     def tick(self):
         from .corner_catalog import rotation_enabled
         if rotation_enabled(self.g):
@@ -987,7 +955,7 @@ class PaperCornerManager:
             requested_at = self.clock()
             state = {'status': 'waiting', 'date': now.date().isoformat(),
                      'requested_at': requested_at, 'narration_schema': NARRATION_SCHEMA,
-                     'delivery_scope': self.delivery_scope}
+                     'delivery_scope': self.delivery_scope, 'display_mode': 'paper'}
             self.save(state)
             wait_boundary = True
         if wait_boundary and state.get('status') == 'waiting':
@@ -1069,7 +1037,6 @@ class PaperCornerManager:
             state.update(status='completed', completed_at=self.clock(),
                          last_error=None,
                          detail='operator switched during corner; restore skipped')
-            self._spawn_improve_once(state)
             self._clear_paper_flag()
             self.save(state)
             return 'completed'
@@ -1078,7 +1045,6 @@ class PaperCornerManager:
             write_presentation(self.presentation, 'compact', now=self.clock())
             self._announce_stream_restore(previous)
             state.update(status='completed', completed_at=self.clock(), last_error=None)
-            self._spawn_improve_once(state)
             self._clear_paper_flag()
             self.save(state)
             return 'completed'
@@ -1131,7 +1097,6 @@ class PaperCornerManager:
         state.pop('switch_request_id', None)
         state.pop('switch_status', None)
         state.update(status='completed', completed_at=self.clock(), last_error=None)
-        self._spawn_improve_once(state)
         self._clear_paper_flag()
         self.save(state)
         return 'completed'
@@ -1150,7 +1115,7 @@ class PaperCornerManager:
                 return 'not-due'
             state = {'status': 'waiting', 'date': now.date().isoformat(),
                      'requested_at': self.clock(), 'narration_schema': NARRATION_SCHEMA,
-                     'delivery_scope': self.delivery_scope}
+                     'delivery_scope': self.delivery_scope, 'display_mode': 'paper'}
             self.save(state)
         if state['status'] == 'waiting':
             # A legacy waiting request has emitted no narration yet; it can
@@ -1169,7 +1134,7 @@ class PaperCornerManager:
     def _run_locked(self, state):
         if state.get('narration_schema') != NARRATION_SCHEMA:
             # Legacy active/starting runs may already have spoken arbitrary AI
-            # topics. They cannot be mapped to the eight fixed slots without
+            # topics. They cannot be mapped to the fixed slots without
             # duplicate audio. Drain what they queued, then restore safely.
             state['legacy_narration_migration'] = 'restore-after-drain'
             state['end_reason'] = 'legacy-state'
@@ -1202,7 +1167,7 @@ class PaperCornerManager:
                 # kill a match mid-game). Tell viewers the switch is
                 # pending so the continuing game is not confusing.
                 self.announce(state, 'switch-notice',
-                              'まもなくPAPER・暗号資産の模擬売買コーナーのため、試合終了後に画面を切り替えます。')
+                              'まもなくPAPER・暗号資産コーナーのため、試合終了後に画面を切り替えます。')
                 result = self._invoke_transition(
                     self.coordinator.switch, PAPER_VIEW_NAME, request_id=request_id
                 )
@@ -1225,8 +1190,10 @@ class PaperCornerManager:
             self.announce(state, 'opening', self.opening_text())
             write_presentation(self.presentation, 'detailed', now=self.clock())
             started = self.clock()
-            state.update(status='active', started_at=started, last_progress_at=started)
+            state.update(status='active', started_at=started, last_progress_at=started,
+                     display_mode='paper')
             self.save(state)
+            self._record_live_session_and_refresh_fallback(state)
             try:
                 # Narration is an add-on; a fallback-generation failure must not
                 # abort the switch. An empty fallback set still ends cleanly.
@@ -1239,6 +1206,8 @@ class PaperCornerManager:
             from .corner_ownership import verify_runtime
             verify_runtime(self.store, state, PAPER_VIEW_NAME)
             write_presentation(self.presentation, 'detailed', now=self.clock())
+            if state.get('live_fallback_started_at') != state.get('started_at'):
+                self._record_live_session_and_refresh_fallback(state)
         if state.get('status') == 'active':
             # Tell the Soren radio a program view is showing (also heals a
             # flag lost to a crash mid-corner).
@@ -1250,6 +1219,35 @@ class PaperCornerManager:
         # M2 (Issue #2454): capture the generation-time boundary (last fill in
         # the interval) once per corner run so the cursor advances to exactly
         # the population that was explained (no silent skip of late arrivals).
+        if "live_interval_last_fill" not in state:
+            try:
+                from .trading.live.ledger import LiveLedger
+                from .trading.live.paths import live_layout
+                from .trading.live import views as _live_views
+
+                _layout = live_layout(self.trading_dir.parent)
+                if _layout.ledger_path.is_file():
+                    _live_ledger = LiveLedger.open_readonly(_layout)
+                    try:
+                        _live_fills = _live_views.all_fills(_live_ledger)
+                    finally:
+                        _live_ledger.close()
+                    if _live_fills:
+                        _last_live = max(
+                            _live_fills,
+                            key=lambda fill: _live_views._fill_order(fill.fill_id, float(fill.executed_at)),
+                        )
+                        state["live_interval_last_fill"] = [
+                            float(_last_live.executed_at), str(_last_live.fill_id)
+                        ]
+                    else:
+                        state["live_interval_last_fill"] = None
+                else:
+                    state["live_interval_last_fill"] = None
+                self.save(state)
+            except Exception:
+                state["live_interval_last_fill"] = None
+                self.save(state)
         if "interval_last_fill" not in state:
             try:
                 from .trading.corner_interval import (
@@ -1313,6 +1311,21 @@ class PaperCornerManager:
                           'overlay': False, 'speech': False, 'drained': False}
                 state.setdefault('reports', {})[key] = report
                 self.save(state)
+            state['display_mode'] = 'live' if slot == 'live' else 'paper'
+            if slot == 'live':
+                try:
+                    from .trading.dashboard_live_snapshot import build_live_dashboard_snapshot
+                    from .trading.session_comparison import update_live_session_history
+
+                    _live_snapshot = build_live_dashboard_snapshot(self.trading_dir, now=self.clock())
+                    if _live_snapshot.get('available'):
+                        update_live_session_history(
+                            self.trading_dir, state, _live_snapshot.get('performance') or {},
+                            now=self.clock(),
+                        )
+                except Exception:
+                    pass
+            self.save(state)
             self.announce(state, key, item['text'])
             # Generate the next slot while this segment plays so generation
             # and speech overlap instead of serialising. The worker only
@@ -1325,6 +1338,8 @@ class PaperCornerManager:
                 pending = None
                 return 'pending'
             report['drained'] = True
+            if not (slot == 'live' and index == len(SEGMENT_KEYS)):
+                state['display_mode'] = 'paper'
             topic = report.get('topic')
             if topic:
                 covered = self._covered_topics(state)
@@ -1333,7 +1348,7 @@ class PaperCornerManager:
             state['last_progress_at'] = self.clock()
             self._refresh_paper_flag(state)
             self.save(state)
-        state['end_reason'] = 'eight-slots-drained'
+        state['end_reason'] = 'all-slots-drained'
         if state.get('ai_failure_reason'):
             state['end_detail'] = str(state['ai_failure_reason'])[:240]
         self.save(state)
@@ -1342,31 +1357,32 @@ class PaperCornerManager:
         # (fail-closed: a failed explanation never advances the cursor).
         # Use the generation-time boundary stored in state, not a recompute.
         _boundary = state.get("interval_last_fill")
-        if _boundary is not None and not state.get("ai_failure_reason"):
-            try:
-                from .trading.corner_interval import _upsert_cursor_exclusive, _ensure_cursor_table
-                import sqlite3 as _sqlite3
+        self._advance_interval_cursor(state, "paper", _boundary)
+        _live_boundary = state.get("live_interval_last_fill")
+        self._advance_interval_cursor(state, "live", _live_boundary)
+        try:
+            from .trading.dashboard_live_snapshot import build_live_dashboard_snapshot
+            from .trading.session_comparison import update_live_session_history
 
-                _db_path = self.trading_dir / "paper.sqlite3"
-                _filled_at, _fill_id = float(_boundary[0]), str(_boundary[1])
-                _ensure_cursor_table(_db_path)
-                _conn = _sqlite3.connect(
-                    f"file:{str(_db_path.resolve())}?mode=rw", uri=True
+            _live_snapshot = build_live_dashboard_snapshot(self.trading_dir, now=self.clock())
+            if _live_snapshot.get("available"):
+                update_live_session_history(
+                    self.trading_dir, state, _live_snapshot.get("performance") or {},
+                    now=self.clock(),
                 )
-                try:
-                    _conn.row_factory = _sqlite3.Row
-                    _upsert_cursor_exclusive(_conn, "paper", _filled_at, _fill_id, self.clock())
-                    _conn.commit()
-                finally:
-                    _conn.close()
-            except Exception:
-                pass
+        except Exception:
+            pass
         # Clean up the stored boundary.
         state.pop("interval_last_fill", None)
+        state.pop("live_interval_last_fill", None)
         self.save(state)
         # Preserve the existing final queue monitor as the last restore gate.
         if not self._wait_for_speech(state):
             return 'pending'
+        # The final LIVE narration is drained here. Return the dashboard to
+        # PAPER before the restore path switches the broadcast view back.
+        state['display_mode'] = 'paper'
+        self.save(state)
         return self._restore_locked(state)
 
 

@@ -467,6 +467,8 @@ def test_forecast_is_not_embedded_in_script_or_assigned_as_html():
     assert "fetch('/api/weather-cue'" in v.HTML
     assert "startBroadcastTour" not in v.HTML
     assert "startBroadcastSync" in v.HTML
+    assert "無音フォールバック表示中" in v.HTML
+    assert "音声を再生できないため無音で表示中" in v.HTML
 
 
 def test_weather_map_is_natural_earth_and_covers_all_forecast_points():

@@ -927,7 +927,8 @@ def _review_fixture():
 # --- narration: the corner introduction and the 感想戦 ----------------------
 
 _COUNTS = {"overlay": {"sent": 1, "failed": 0, "skipped": 0},
-           "speech": {"sent": 1, "failed": 0, "skipped": 0}}
+           "speech": {"sent": 1, "failed": 0, "skipped": 0},
+           "chat": {"sent": 1, "failed": 0, "skipped": 0}}
 
 
 def test_corner_introduction_is_announced_once_at_activation(tmp_path):
@@ -949,6 +950,7 @@ def test_corner_introduction_is_announced_once_at_activation(tmp_path):
     assert saved["intro_request_id"] == REQ
     assert saved["overlay_announcements"] == {"sent": 1, "failed": 0, "skipped": 0}
     assert saved["narration"] == {"enqueued": 1, "delivery_failed": 0, "skipped": 0}
+    assert saved["chat_announcements"] == {"sent": 1, "failed": 0, "skipped": 0}
 
 
 def test_corner_introduction_is_silent_when_audio_is_off(tmp_path):
@@ -1002,7 +1004,7 @@ def test_review_is_announced_once_from_the_verified_public_replay(tmp_path):
     assert generated == [(True, 76410)]
     assert len(published) == 1 and published[0][0] == REQ
     assert published[0][1].startswith("AIは反則を重ねて")
-    assert published[0][2].startswith("AIの負け / 反則負け / 50手")
+    assert published[0][2].startswith("同志AIの負け / 反則回数上限負け / 50手")
     saved = json.loads(manager.path.read_text())
     assert saved["review"] == {"source": "replay", "kind": "ai", "failure": "ok",
                                "boundary": "quiet", "model_failure": "none",
@@ -1028,7 +1030,7 @@ def test_review_falls_back_to_the_settled_result_without_a_replay(tmp_path):
         g, coordinator=object(), control=lambda *_: _status(),
         read_review=broken_reader,
         review_text=lambda g, summary, terminal, *, agents: (
-            "感想戦です。今回の対局は9手、AIの勝ち、終局理由は詰みでした。"
+            "感想戦です。今回の対局は9手、同志AIの勝ち、終局理由は詰みでした。"
             "公開棋譜を確認できなかったため、結果だけをお伝えします。", "fallback"),
         announce_review=lambda g, text, *, request_id, body, audio_enabled: (
             published.append(text) or dict(_COUNTS)),
@@ -1086,7 +1088,7 @@ def test_announcement_counters_accumulate_over_the_run(tmp_path):
         announce_intro=lambda g, *, request_id, audio_enabled: dict(_COUNTS),
         read_review=lambda *a, **k: None,
         review_text=lambda g, summary, terminal, *, agents: (
-            "感想戦です。今回の対局は9手、AIの勝ち、終局理由は詰みでした。"
+            "感想戦です。今回の対局は9手、同志AIの勝ち、終局理由は詰みでした。"
             "持ち時間の使い方も落ち着いていました。次もお付き合いください。", "fallback"),
         announce_review=lambda g, text, *, request_id, body, audio_enabled: dict(_COUNTS),
     )
@@ -1115,6 +1117,7 @@ def test_announcement_counters_survive_a_failed_sink(tmp_path):
     saved = json.loads(manager.path.read_text())
     assert saved["overlay_announcements"] == {"sent": 0, "failed": 1, "skipped": 0}
     assert saved["narration"] == {"enqueued": 0, "delivery_failed": 1, "skipped": 0}
+    assert saved["chat_announcements"] == {"sent": 0, "failed": 1, "skipped": 0}
 
 
 def test_review_reads_the_public_replay_end_to_end(tmp_path, monkeypatch):
@@ -1140,7 +1143,7 @@ def test_review_reads_the_public_replay_end_to_end(tmp_path, monkeypatch):
     manager = TsuitateCornerManager(
         g, coordinator=object(), control=lambda *_: _status(),
         review_text=lambda g, summary, terminal, *, agents: (
-            "感想戦です。今回は50手、反則10回で反則負けでした。"
+            "感想戦です。今回は50手、反則10回で反則回数上限負けでした。"
             "持ち時間の使い方を見直して次につなげます。", "fallback"),
         announce_review=lambda g, text, *, request_id, body, audio_enabled: (
             published.append((text, body)) or dict(_COUNTS)),
@@ -1153,7 +1156,7 @@ def test_review_reads_the_public_replay_end_to_end(tmp_path, monkeypatch):
     assert saved["review"] == {"source": "replay", "kind": "fallback",
                                "failure": "ok", "boundary": "skipped",
                                "model_failure": "none", "show": None, "moves": 50}
-    assert published and published[0][1].startswith("AIの負け / 反則負け / 50手")
+    assert published and published[0][1].startswith("同志AIの負け / 反則回数上限負け / 50手")
 
 
 def test_review_records_why_the_public_replay_was_unusable(tmp_path, monkeypatch):
@@ -1199,7 +1202,7 @@ def _boundary_manager(tmp_path, *, audio_enabled, wait_boundary):
         wait_boundary=wait_boundary,
         read_review=lambda *a, **k: None,
         review_text=lambda g, summary, terminal, *, agents: (
-            "感想戦です。今回の対局は9手、AIの勝ち、終局理由は詰みでした。"
+            "感想戦です。今回の対局は9手、同志AIの勝ち、終局理由は詰みでした。"
             "持ち時間の使い方も落ち着いていました。次もお付き合いください。", "fallback"),
         announce_review=lambda g, text, *, request_id, body, audio_enabled: (
             published.append(request_id) or dict(_COUNTS)),
@@ -1271,7 +1274,7 @@ def test_review_records_why_the_model_prose_was_not_used(tmp_path):
         g, coordinator=object(), control=lambda *_: _status(), audio_enabled=False,
         read_review=lambda *a, **k: None,
         review_text=lambda g, summary, terminal, *, agents: (
-            "定型の感想戦です。今回の対局は9手、AIの勝ち、終局理由は詰みでした。"
+            "定型の感想戦です。今回の対局は9手、同志AIの勝ち、終局理由は詰みでした。"
             "次もお付き合いください。", "fallback", "gate"),
         announce_review=lambda *a, **k: dict(_COUNTS),
     )
@@ -1332,7 +1335,7 @@ def test_review_show_steps_the_kifu_and_speaks_each_stretch(tmp_path):
     assert payload["done"] is True
     assert payload["index"] == payload["move_count"] == 5
     assert payload["commentary"] == {"1": "1手目から5手目の解説です。"}
-    assert spoken == ["1手目から5手目の解説です。"]
+    assert spoken == ["1手目から5手目の解説です。", payload["ending"]["text"]]
 
     saved = json.loads(manager.path.read_text())
     assert saved["review"]["show"] == {"moves": 5, "board": True, "commentary_ai": 0,
@@ -1400,7 +1403,7 @@ def test_review_show_publishes_and_speaks_analysis_without_a_model(tmp_path):
     payload = show.read_show(g.state_dir)
     assert result["commentary_fallback"] == 1 and result["commentary_ai"] == 0
     assert payload["done"] and payload["index"] == 5
-    assert spoken == [payload["commentary"]["1"]]
+    assert spoken == [payload["commentary"]["1"], payload["ending"]["text"]]
     assert "交換の代償" in spoken[0] and "比較候補" in spoken[0]
     assert "最善手は判定していません" in spoken[0]
 
@@ -1463,7 +1466,141 @@ def test_review_show_aggregates_stretch_text_into_one_flow(tmp_path):
     assert payload["commentary"]["1"] == ("1手目から6手目の解説です。"
                                           "公開後の盤面での比較で、当時の見え方や最善手は判定していません。")
     assert payload["commentary"]["7"] == "7手目から12手目の解説です。"
-    assert spoken == [payload["commentary"]["1"], payload["commentary"]["7"]]
+    assert spoken == [payload["commentary"]["1"], payload["commentary"]["7"], payload["ending"]["text"]]
     # The verified public facts ride along as the review screen's status strip.
-    assert payload["status"] == {"rating": "1005→1003", "clock": "AI計9秒 / 相手計66秒",
-                                 "fouls": "AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
+    assert payload["status"] == {"rating": "1005→1003", "clock": "同志AI計9秒 / 相手計66秒",
+                                 "fouls": "同志AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
+
+
+def test_review_show_stops_for_a_foul_and_holds_the_ending(tmp_path, monkeypatch):
+    from docich import tsuitate_show as show
+
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(beta_game_id="fixtureGame01", beta_color="sente")
+    detail = _show_kifu()
+    detail["review"] = {"foulAttemptList": [
+        {"moveNumber": 4, "by": "sente", "usi": "B*5c"},
+    ]}
+    writes = []
+    real_write = show.write_show
+
+    def record_write(state_dir, payload, **kwargs):
+        writes.append({
+            "index": kwargs.get("index"),
+            "active_foul": dict(kwargs["active_foul"]) if kwargs.get("active_foul") else None,
+            "ending": dict(kwargs["ending"]) if kwargs.get("ending") else None,
+            "done": kwargs.get("done"),
+        })
+        return real_write(state_dir, payload, **kwargs)
+
+    monkeypatch.setattr(show, "write_show", record_write)
+    spoken, boundaries = [], []
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), audio_enabled=True, clock=lambda: 1000.0,
+        sleep=lambda *_: None, read_kifu=lambda *a, **k: detail,
+        chunk_text=lambda g, moves, start, end: ("区間の解説です。", "fallback"),
+        speak_chunk=lambda g, text, request_id: spoken.append(text),
+        wait_boundary=lambda g: boundaries.append("wait") or "quiet",
+    )
+
+    result = manager._run_review_show(state, _settled_result(), None, "req-foul")
+
+    assert result is not None
+    foul_write = next(item for item in writes if item["active_foul"])
+    assert foul_write["index"] == 3  # the board before the 4th accepted move
+    assert foul_write["active_foul"]["reason"] == "occupied_drop"
+    assert "5三に相手の歩がいた" in foul_write["active_foul"]["commentary"]
+    clear_index = writes.index(foul_write) + 1
+    assert writes[clear_index]["active_foul"] is None
+
+    foul_text = foul_write["active_foul"]["commentary"]
+    assert foul_text in spoken
+    assert spoken[-1] == show.read_show(g.state_dir)["ending"]["text"]
+    assert spoken.index(foul_text) < len(spoken) - 1
+    assert boundaries  # foul speech, stretch speech and ending speech all align to the queue
+    final = writes[-1]
+    assert final["done"] is True and final["ending"]["active"] is True
+    assert final["ending"]["label"] == "詰み"
+
+
+def test_review_show_uses_fixed_display_holds_when_speech_is_off(tmp_path):
+    from docich import tsuitate_show as show
+
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(beta_game_id="fixtureGame01", beta_color="sente")
+    detail = _show_kifu()
+    detail["review"] = {"foulAttemptList": [
+        {"moveNumber": 4, "by": "sente", "usi": "B*5c"},
+    ]}
+    clock = {"now": 1000.0}
+
+    def sleep(seconds):
+        clock["now"] += seconds
+
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), audio_enabled=False, sleep=sleep,
+        clock=lambda: clock["now"], read_kifu=lambda *a, **k: detail,
+        chunk_text=lambda g, moves, start, end: ("区間の解説です。", "fallback"),
+    )
+
+    manager._run_review_show(state, _settled_result(), None, "req-silent")
+
+    assert clock["now"] - 1000.0 >= show.FOUL_HOLD_SECONDS + show.ENDING_HOLD_SECONDS
+    assert clock["now"] - 1000.0 <= show.MAX_SHOW_SECONDS + show.STEP_SECONDS * 10
+
+
+def test_review_show_passes_bot_color_to_chunk_commentary(tmp_path, monkeypatch):
+    from docich import tsuitate_narration as narration
+
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(beta_game_id="fixtureGame01", beta_color="sente")
+    seen = []
+
+    def fake_chunk(_g, agents, moves, start, end, *, bot_color=None):
+        seen.append(bot_color)
+        return "区間の解説です。", "fallback"
+
+    monkeypatch.setattr(narration, "chunk_commentary", fake_chunk)
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), audio_enabled=False, clock=lambda: 1000.0,
+        sleep=lambda *_: None, read_kifu=lambda *a, **k: _show_kifu(),
+    )
+
+    result = manager._run_review_show(state, _settled_result(), None, "req-color")
+
+    assert result is not None
+    assert seen == ["sente"]
+
+
+def test_review_show_speaks_each_foul_reason_only_once(tmp_path):
+    from docich import tsuitate_show as show
+
+    g = _global(tmp_path)
+    state, _identity = _active_state()
+    state.update(beta_game_id="fixtureGame01", beta_color="sente")
+    detail = _show_kifu()
+    attempt = {"moveNumber": 4, "by": "sente", "usi": "B*5c"}
+    detail["review"] = {"foulAttemptList": [dict(attempt), dict(attempt)]}
+    spoken, sleeps, boundaries = [], [], []
+    manager = TsuitateCornerManager(
+        g, coordinator=object(), audio_enabled=True, clock=lambda: 1000.0,
+        sleep=lambda seconds: sleeps.append(seconds),
+        read_kifu=lambda *a, **k: detail,
+        chunk_text=lambda g, moves, start, end: ("区間の解説です。", "fallback"),
+        speak_chunk=lambda g, text, request_id: spoken.append(text),
+        wait_boundary=lambda g: boundaries.append("wait") or "quiet",
+    )
+
+    result = manager._run_review_show(state, _settled_result(), None, "req-repeat-foul")
+
+    assert result is not None
+    payload = show.read_show(g.state_dir)
+    assert len(payload["fouls"]) == 2
+    foul_text = payload["fouls"][0]["commentary"]
+    assert spoken.count(foul_text) == 1
+    assert payload["fouls"][0]["note"].startswith("同志AI ")
+    assert min(show.FOUL_HOLD_SECONDS, 1.8) in sleeps
+    assert len([text for text in spoken if text == "区間の解説です。"]) == 1

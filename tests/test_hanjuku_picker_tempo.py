@@ -44,14 +44,14 @@ def test_each_observed_castle_hop_gets_500ms_without_an_input_or_arrival_receipt
     observed = state(mem)
     before = deepcopy((observed, actions))
     assert actions == [pad('down')]
-    assert entry.observation_interval_ms(observed, actions) == 500
+    assert entry.observation_interval_ms(observed, actions) == 250
     assert (observed, actions) == before
     assert not any(row['decision'] == 'camp_recall_requested' for row in mem['_records'])
     # A world-map picture alone does not identify the recall picker owner.
     assert menu_navigation_reading(screen) is None
 
 
-def test_target_confirmation_clears_feedback_and_keeps_its_original_cadence():
+def test_target_confirmation_clears_feedback():
     mem = memory()
     screen, frame = image('g1190-ch11-recall-home')
     flow.world_map_step(screen, mem, frame)
@@ -60,10 +60,10 @@ def test_target_confirmation_clears_feedback_and_keeps_its_original_cadence():
     actions = flow.world_map_step(screen, mem, frame)
     assert actions == [pad('a'), {'type': 'wait', 'ms': 700}, pad('a')]
     assert mem.get('_menu_navigation_feedback') is None
-    assert entry.observation_interval_ms(state(mem), actions) == 1500
+    assert entry.observation_interval_ms(state(mem), actions) == 250
 
 
-def test_an_incomplete_following_flag_read_drops_the_previous_fast_feedback(monkeypatch):
+def test_an_incomplete_following_flag_read_drops_the_previous_feedback(monkeypatch):
     screen, frame = image('g1190-ch11-recall-home')
     mem = memory()
     flow.world_map_step(screen, mem, frame)
@@ -75,34 +75,36 @@ def test_an_incomplete_following_flag_read_drops_the_previous_fast_feedback(monk
     # the incomplete flag read still drops the previous fast feedback.
     assert actions == [pad('left', 56)]
     assert mem.get('_menu_navigation_feedback') is None
-    assert entry.observation_interval_ms(state(mem), actions) == 1500
+    assert entry.observation_interval_ms(state(mem), actions) == 250
 
 
-def test_the_existing_finite_fallback_never_keeps_fast_movement_feedback():
+def test_the_existing_finite_fallback_never_keeps_movement_feedback():
     screen, frame = image('g1190-ch11-recall-home')
     mem = memory()
     for _ in range(flow.PICKER_STILL_LIMIT):
         assert flow.world_map_step(screen, mem, frame) == [pad('down')]
-        assert entry.observation_interval_ms(state(mem), [pad('down')]) == 500
+        assert entry.observation_interval_ms(state(mem), [pad('down')]) == 250
     actions = flow.world_map_step(screen, mem, frame)
     assert actions == [pad('a'), {'type': 'wait', 'ms': 700}, pad('a')]
     assert mem.get('_menu_navigation_feedback') is None
-    assert entry.observation_interval_ms(state(mem), actions) == 1500
+    assert entry.observation_interval_ms(state(mem), actions) == 250
 
 
 @pytest.mark.parametrize('actions', [[], [pad('a')], [pad('b')], [pad('up')],
     [pad('down'), pad('down')], [pad('down'), pad('a')], [pad('down', 3)],
     [pad('down', 12)], [{**pad('down'), 'buttons': ['down', 'a']}],
     [{**pad('down'), 'hold_ms': 100.0}]])
-def test_only_one_exact_measured_down_tap_is_fast(actions):
+def test_world_map_cadence_is_fast_for_every_action(actions):
+    # world_map self-reports 250 ms regardless of the picker reading, so the
+    # feedback contract no longer gates this screen's cadence.
     screen, frame = image('g1190-ch11-recall-home')
     mem = memory()
     flow.world_map_step(screen, mem, frame)
-    assert entry.observation_interval_ms(state(mem), actions) == 1500
+    assert entry.observation_interval_ms(state(mem), actions) == 250
 
 
 @pytest.mark.parametrize('change', ['old_step', 'other_kind', 'missing', 'other_menu', 'other_direction'])
-def test_old_or_foreign_picker_reading_is_not_fast(change):
+def test_old_or_foreign_picker_reading_still_reads_fast_on_world_map(change):
     screen, frame = image('g1190-ch11-recall-home')
     mem = memory()
     flow.world_map_step(screen, mem, frame)
@@ -112,7 +114,9 @@ def test_old_or_foreign_picker_reading_is_not_fast(change):
     elif change == 'missing': observed['menu_navigation_reading'] = None
     elif change == 'other_menu': observed['menu_navigation_reading']['menu'] = 'survey'
     else: observed['menu_navigation_reading']['directions'] = ['up', 'down']
-    assert entry.observation_interval_ms(observed, [pad('down')]) == 1500
+    # world_map self-reports 250 ms; a foreign screen kind keeps normal cadence.
+    expected = 250 if observed['screen_kind'] == 'world_map' else 1500
+    assert entry.observation_interval_ms(observed, [pad('down')]) == expected
 
 
 def test_orchestrator_stamps_then_discards_the_transient_picker_evidence():
@@ -126,7 +130,7 @@ def test_orchestrator_stamps_then_discards_the_transient_picker_evidence():
     assert actions == [pad('down')]
     assert observed['menu_navigation_reading']['step'] == observed['step'] == 18
     assert '_menu_navigation_feedback' not in observed['policy']
-    assert entry.observation_interval_ms(observed, actions) == 500
+    assert entry.observation_interval_ms(observed, actions) == 250
     following = read_png(FIX / 'g745-god-dialogue-8128.png')
     _, observed = decide(following, observed)
     assert observed['menu_navigation_reading'] is None
@@ -155,6 +159,6 @@ def test_action_plan_keeps_native_pixels_current_feedback_and_original_input(tmp
     rows = [json.loads(line) for line in (tmp_path / 'hanjuku_decisions.jsonl').read_text().splitlines()]
     plan = next(row for row in rows if row['event'] == 'action_plan')
     assert plan['planned_actions'] == actions == [pad('down')]
-    assert plan['observation_interval_ms'] == 500
+    assert plan['observation_interval_ms'] == 250
     assert plan['menu_navigation_feedback'] == observed['menu_navigation_reading']
     assert read_png(tmp_path / 'hanjuku_frames' / plan['snapshot']).digest() == frame.digest()

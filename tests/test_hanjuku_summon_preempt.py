@@ -64,14 +64,20 @@ def test_menu_observed_okunote_only_also_preempts_without_egg_flag():
 
 def test_bounded_opens_exhaust_and_return_to_melee():
     mem = memory(egg_empty=True)
-    opens = 0
+    b_presses = 0
     for _ in range(40):
         if p.battle_step(panel(mem), mem) == [p.pad('b')]:
-            opens += 1
+            b_presses += 1
+        pending = mem['battle'].get('command_open_pending')
+        if isinstance(pending, dict) and type(pending.get('issued_at')) in (int, float):
+            pending['issued_at'] -= 6.0
         if mem['battle']['okunote_summon_preempt'].get('exhausted'):
             break
-    assert opens == p.DEFENDER_SUMMON_OPEN_LIMIT
+    assert b_presses > p.DEFENDER_SUMMON_OPEN_LIMIT
+    assert mem['battle']['okunote_summon_preempt']['opens'] == p.DEFENDER_SUMMON_OPEN_LIMIT
     assert mem['battle']['okunote_summon_preempt']['exhausted']
+    assert sum(r['decision'] == 'battle_command_open_retry' for r in mem['_records']) == (
+        p.DEFENDER_SUMMON_OPEN_LIMIT * p.COMMAND_OPEN_RETRIES)
     assert any(r['decision'] == 'battle_okunote_summon_open_failed' for r in mem['_records'])
     assert p.battle_step(panel(mem), mem) != [p.pad('b')]
 
@@ -115,7 +121,7 @@ def test_attack_side_preempts_once_own_egg_is_observed_empty():
 # v362: B は卵戦メニューでは効かない (v361 実測)。おくのては灰色の
 # たまごをつかうの下の4行目で、カーソルを下げて箱をスクロールさせて選ぶ。
 def egg_menu_screen(mem, *, egg_row=False, labels=None, cursor=176, ally_hp=40,
-                    ys=None):
+                    ys=None, enemy_summon_hp=308):
     from dataclasses import replace
     from test_hanjuku_naruto_damage import native
     s = native(8549)
@@ -135,7 +141,7 @@ def egg_menu_screen(mem, *, egg_row=False, labels=None, cursor=176, ally_hp=40,
     s.lines = rows
     s.menu_rows = rows
     s.egg_rows = [replace(r, name=mem['battle']['ally'], hp=ally_hp) if r.side == 'ally'
-                  else replace(r, name='ローラーキラー', hp=308) for r in s.egg_rows]
+                  else replace(r, name='ローラーキラー', hp=enemy_summon_hp) for r in s.egg_rows]
     return s
 
 
@@ -229,8 +235,13 @@ def test_an_unread_scroll_rearms_after_the_wait_and_stays_bounded():
     g1288 ch10 2026-11-22 08:2x: okunote_summon_preempt stayed exhausted for the
     rest of a fight with a 187 HP summon alive and the ally at 22 HP, so 奥の手
     was never offered again.
+
+    Owner 2026-11-24: while a castle-defense summon is alive the route keeps
+    re-arming at a short gap (bounded), because the last live fight ended the
+    route after one unread redraw and lost the castle.
     """
     mem = egg_fight_memory(ally_hp=50)
+    mem['battle']['summon_enemy_hp'] = 263
     mem['tick'] = 1000
     for _ in range(8):
         p.egg_battle_step(egg_menu_screen(mem, ally_hp=50), mem)
@@ -239,20 +250,71 @@ def test_an_unread_scroll_rearms_after_the_wait_and_stays_bounded():
             break
     guard = mem['battle']['okunote_summon_preempt']
     assert guard['exhausted'] and guard['exhausted_reason'] == 'scroll_unread'
-    # Before the wait elapses the old attack path still runs.
+    # Before the short wait elapses the old attack path still runs.
     assert p.egg_battle_step(egg_menu_screen(mem, ally_hp=50), mem) == [p.pad('a')]
-    mem['tick'] = int(mem.get('tick') or 0) + p.SUMMON_SCROLL_REARM_TICKS
+    mem['tick'] = int(mem.get('tick') or 0) + p.SUMMON_SCROLL_LIVE_REARM_TICKS
     actions = p.egg_battle_step(egg_menu_screen(mem, ally_hp=50), mem)
     assert actions == [p.pad('down')] * p.SUMMON_SCROLL_BATCH
-    assert any(r['decision'] == 'battle_okunote_summon_rearm' for r in mem['_records'])
+    rearm = [r for r in mem['_records'] if r['decision'] == 'battle_okunote_summon_rearm'][-1]
+    assert rearm['observed_metric']['summon_live'] is True
     assert not guard.get('exhausted')
-    # Re-arm budget is finite: after the second look the latch is final.
-    for _ in range(2 * p.SUMMON_SCROLL_REARM_LIMIT + 6):
+    # The live-summon re-arm budget is finite.
+    for _ in range(3 * p.SUMMON_SCROLL_LIVE_REARM_LIMIT + 6):
         p.egg_battle_step(egg_menu_screen(mem, ally_hp=50), mem)
         if guard.get('exhausted'):
-            mem['tick'] = int(mem.get('tick') or 0) + p.SUMMON_SCROLL_REARM_TICKS
+            mem['tick'] = int(mem.get('tick') or 0) + p.SUMMON_SCROLL_LIVE_REARM_TICKS
     assert guard['exhausted']
-    assert int(guard.get('rearms') or 0) == p.SUMMON_SCROLL_REARM_LIMIT
+    assert int(guard.get('rearms') or 0) == p.SUMMON_SCROLL_LIVE_REARM_LIMIT
+    assert any(r['decision'] == 'battle_okunote_summon_rearm_limit'
+               for r in mem['_records'])
+    # Once the summon is one edge hit away the lottery stops (owner 2026-11-04).
+    rearms_before = sum(r['decision'] == 'battle_okunote_summon_rearm'
+                        for r in mem['_records'])
+    mem['battle']['summon_enemy_hp'] = p.EGG_WALL_DAMAGE
+    mem['tick'] = int(mem.get('tick') or 0) + p.SUMMON_SCROLL_REARM_TICKS
+    assert p.egg_battle_step(egg_menu_screen(mem, ally_hp=50), mem) == [p.pad('a')]
+    assert sum(r['decision'] == 'battle_okunote_summon_rearm'
+               for r in mem['_records']) == rearms_before
+
+
+def test_an_unread_okunote_box_is_reread_before_the_attack():
+    """g1342 2026-11-24 02:59 フーリック: the last scroll pair landed on a
+    redrawing box (unread cursor / a single visible row), the old code declared
+    the row absent and attacked with the 263 HP summon still alive."""
+    mem = egg_fight_memory(ally_hp=60)
+    mem['battle']['summon_enemy_hp'] = 263
+    mem['battle']['okunote_summon_preempt'] = {'opens': 1, 'downs': p.DEFENDER_SUMMON_SCROLL_LIMIT}
+    s = egg_menu_screen(mem, labels=('もうこうげき',), cursor=None)
+    actions = p.egg_battle_step(s, mem)
+    assert actions == [{'type': 'wait', 'ms': 50}]
+    guard = mem['battle']['okunote_summon_preempt']
+    assert not guard.get('exhausted')
+    assert any(r['decision'] == 'battle_okunote_summon_unread_box'
+               for r in mem['_records'])
+    assert not any(r['decision'] == 'battle_okunote_summon_open_failed'
+                   for r in mem['_records'])
+    # The next readable frame still selects the row instead of attacking.
+    readable = egg_menu_screen(mem, labels=('もうこうげき', 'おくのて'),
+                               ys=(176, 208), cursor=208)
+    assert p.egg_battle_step(readable, mem) == [p.pad('a')]
+    assert mem['battle']['okunote_summon_preempt']['selected']
+
+
+def test_a_zombie_summon_does_not_rearm_the_okunote():
+    # Owner 2026-11-24: ゾンビ召喚には卵も奥の手も使わず白兵で対処する。
+    mem = egg_fight_memory(ally_hp=50)
+    battle = mem['battle']
+    battle.update(summon_enemy_hp=263, melee_only_summon=True,
+                  okunote_summon_preempt={
+                      'opens': 1, 'downs': p.DEFENDER_SUMMON_SCROLL_LIMIT,
+                      'exhausted': True, 'exhausted_reason': 'scroll_unread',
+                      'exhausted_tick': 0})
+    mem['tick'] = 100
+    assert p._defender_summon_egg_menu(
+        egg_menu_screen(mem, ally_hp=50), mem, battle) is None
+    assert not any(r['decision'] == 'battle_okunote_summon_rearm'
+                   for r in (mem.get('_records') or []))
+    assert battle['okunote_summon_preempt']['exhausted']
 
 
 def test_a_repeated_frame_after_selection_never_resends_a():
@@ -293,7 +355,7 @@ def summon_egg_screen(mem):
 
 def candidate_menu():
     from test_hanjuku_defender_egg_preempt import menu as choice_menu
-    s = choice_menu(('ヤケクソ', 'あやまる', 'しんだフリ'))
+    s = choice_menu(('ヤケクソ', 'あやまる', 'しんだフリ'), cursor=192)
     s.kind = 'okunote_menu'
     return s
 
@@ -391,16 +453,21 @@ def unbindable_summon_memory(**battle):
 
 
 def test_unconfirmed_summon_menu_scrolls_down_bounded_then_falls_back():
+    # owner 2026-11-29: 数えるのは「おくのて行の探索スクロール」だけ。上限に達した後は
+    # 救済メニューの移動などで down が出ることがあり、それは別の操作。
     mem = unbindable_summon_memory()
     s = summon_menu_screen(mem)
-    downs = 0
     for _ in range(8):
         actions = p.battle_menu_step(s, mem)
-        if actions == [p.pad('down')]:
-            downs += 1
-        else:
+        if actions != [p.pad('down')]:
             break
-    assert downs == p.OKUNOTE_SUMMON_UNCONFIRMED_LIMIT
+    scrolls = [r for r in mem['_records']
+               if r['decision'] == 'battle_okunote_summon_unconfirmed']
+    # down を送った回数は上限と同じ。上限を超えた観測が1件だけ exhausted を記録する。
+    sent = [r for r in scrolls
+            if r['observed_metric']['attempts'] <= p.OKUNOTE_SUMMON_UNCONFIRMED_LIMIT]
+    assert len(sent) == p.OKUNOTE_SUMMON_UNCONFIRMED_LIMIT
+    assert len(scrolls) == p.OKUNOTE_SUMMON_UNCONFIRMED_LIMIT + 1
     # 尽きた後は B の打ち続けではなく通常のコマンド判定が走る
     assert any(r['decision'] == 'battle_okunote_summon_unconfirmed_exhausted'
                for r in mem['_records'])
@@ -492,10 +559,27 @@ def test_enemy_summon_at_one_hit_hp_does_not_open_okunote():
         mem = memory()
         mem['battle'].update(okunote_only_observed=True, summon_enemy_hp=hp)
         assert p._defender_summon_preempt(mem, mem['battle']) is None, hp
-    for hp in (5, 30):
+    for hp in (10, 30):
         mem = memory()
         mem['battle'].update(okunote_only_observed=True, summon_enemy_hp=hp)
         assert p._defender_summon_preempt(mem, mem['battle'])['due'], hp
+
+
+@pytest.mark.parametrize('hp', range(5, 10))
+def test_healthy_general_skips_okunote_against_low_hp_enemy_summon(hp):
+    mem = memory()
+    mem['battle'].update(okunote_only_observed=True, summon_enemy_hp=hp)
+    assert p._defender_summon_preempt(mem, mem['battle']) is None
+
+
+def test_low_hp_enemy_summon_returns_to_normal_attack_in_egg_menu():
+    mem = egg_fight_memory(ally_hp=50)
+    mem['battle']['summon_enemy_hp'] = 7
+    screen = egg_menu_screen(mem, ally_hp=50, enemy_summon_hp=7)
+    assert p.egg_battle_step(screen, mem) == [p.pad('a')]
+    assert not (mem['battle'].get('okunote_summon_preempt') or {}).get('selected')
+
+
 
 
 # ---- g1139 17:38: 敵召喚獣ちきゅうちゃんのHP9999が照合の上限(999)を超え停止 ----

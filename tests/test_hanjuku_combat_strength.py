@@ -4,7 +4,7 @@ from copy import deepcopy
 import pytest
 
 from docich import hanjuku_policy as p
-from test_hanjuku_survival import menu
+from test_hanjuku_survival import grey_menu_label, menu
 
 
 def duel(ally='カシュー', enemy='チコリ', hp=28, enemy_hp=18, soldiers=(0, 0)):
@@ -225,7 +225,10 @@ def test_conservation_stops_menu_tours_but_new_critical_hp_reopens_rescue(later_
 def test_observed_zero_is_not_a_conserved_rescue_resource(uses):
     cur = duel(ally='チコリ', enemy='カシュー', hp=18, enemy_hp=24)
     mem = {'chapter': 1, 'battle': cur, 'egg_uses': {'チコリ': uses}}
-    assert p.battle_menu_step(menu(('たまごをつかう', 'たいきゃく')), mem) == [p.pad('b')]
+    screen = menu(('たまごをつかう', 'たいきゃく'))
+    if uses == 0:
+        grey_menu_label(screen, 'たまごをつかう')
+    assert p.battle_menu_step(screen, mem) == [p.pad('b')]
     if uses == 0:
         assert cur['survival']['exhausted'] is True
         assert not cur['survival'].get('conserving_melee')
@@ -247,7 +250,8 @@ def test_hotloaded_conservation_rechecks_a_new_named_zero_before_continuing():
     mem['egg_uses']['チコリ'] = 0
     assert not p._hold_melee_egg(mem, cur, {'たまごをつかう'})
     assert p.battle_step(panel(mem, soldiers=(0, 0)), mem) == [p.pad('b')]
-    p.battle_menu_step(menu(('たまごをつかう', 'たいきゃく')), mem)
+    greyed = grey_menu_label(menu(('たまごをつかう', 'たいきゃく')), 'たまごをつかう')
+    p.battle_menu_step(greyed, mem)
     assert cur['survival']['exhausted'] is True and not p._hero_retreat_needed(cur)
     assert cur['retreat_assessment']['reason'] == 'accept_risk_after_resources_exhausted'
     assert mem['egg_uses']['チコリ'] == 0
@@ -300,3 +304,56 @@ def test_a_failed_egg_selection_retries_after_the_general_loses_more_hp():
     assert p._egg_before_retreat(mem, cur) is True, 'HP 減少後は再試行する'
     cur['survival']['egg_attempts'] = rules.EGG_ATTEMPT_HARD_LIMIT
     assert p._egg_before_retreat(mem, cur) is False, '上限で止まる'
+
+
+def test_the_hp_drop_retry_can_reselect_the_visible_egg_in_the_menu():
+    # docich#5536 follow-up: the outer retry gate is meaningless unless the
+    # open survival menu uses the same counted budget instead of the binary
+    # egg_attempted flag.
+    cur = duel()
+    mem = {'chapter': 1, 'battle': cur, 'egg_uses': {'カシュー': 4}}
+    cur['survival'] = {'egg_attempted': True, 'egg_attempts': 2,
+                       'egg_attempt_hp': 28, 'opens': 0, 'pending_opens': 0,
+                       'menu_ticks': 0, 'cards_checked': 0, 'cards_attempted': []}
+    cur['ally_hp'] = 20
+    assert p._egg_before_retreat(mem, cur) is True
+    assert p.battle_menu_step(menu(('たまごをつかう',)), mem) == [p.pad('a')]
+    assert cur['survival']['egg_attempts'] == 3
+    assert cur['survival']['egg_attempt_hp'] == 20
+    assert cur['survival']['egg_wait'] == 0
+
+def test_muscat_low_max_hp_egg_is_not_hidden_by_high_combat_score():
+    """マスカット(最大27/戦闘15/初期卵あり)はhp*戦闘の見かけ有利で卵を温存しない。"""
+    cur = duel(ally='マスカット', enemy='バジル', hp=21, enemy_hp=24)
+    cur.update(start_ally_hp=27, start_enemy_hp=24)
+    assert p._behind(cur) is False  # 21*9 > 24*3: 従来ヒューリスティックは有利側
+    assert p._survival_needed(cur) is True
+    needed, evidence = p._own_egg_needed({'battle': cur}, cur, (21, 27))
+    assert needed is True
+    assert evidence['rule'] == 'fragile_low_max_hp'
+    assert evidence['fragile_low_max_hp'] is True
+
+
+def test_muscat_fragile_window_requires_losing_hp_and_a_real_margin_gap():
+    cur = duel(ally='マスカット', enemy='バジル', hp=22, enemy_hp=24)
+    cur.update(start_ally_hp=27, start_enemy_hp=24)
+    assert p._survival_needed(cur) is False  # まだ最大HPの8割超
+    cur['ally_hp'] = 21
+    cur['enemy_hp'] = 20
+    assert p._survival_needed(cur) is False  # HPで後れていない
+
+def test_muscat_fragile_menu_does_not_conserve_available_white_egg():
+    from test_hanjuku_survival import menu
+    cur = duel(ally='マスカット', enemy='バジル', hp=21, enemy_hp=24)
+    cur.update(start_ally_hp=27, start_enemy_hp=24)
+    mem = {'chapter': 1, 'battle': cur}
+    assert p._hold_melee_egg(mem, cur, {'きりふだ', 'たまごをつかう'}) is False
+    assert p.battle_menu_step(menu(('たまごをつかう', 'たいきゃく')), mem) == [p.pad('a')]
+    assert cur['survival']['egg_attempted'] is True
+
+
+def test_fragile_survival_with_unread_start_hp_does_not_crash_retreat_judgment():
+    cur = duel(ally='マスカット', enemy='バジル', hp=21, enemy_hp=24)
+    cur.update(start_ally_hp=None, start_enemy_hp=24)
+    assert p._survival_needed(cur) is True
+    assert p._default_retreat_needed(cur) is False

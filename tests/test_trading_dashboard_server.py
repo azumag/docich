@@ -57,6 +57,13 @@ def test_server_serves_page_snapshot_live_feed_and_is_read_only(tmp_path):
         # Chrome must not offer to translate the Japanese page (the tip would
         # render over the streamed viewport).
         assert 'name="google" content="notranslate"' in html
+        assert 'name="viewport" content="width=device-width,initial-scale=1"' in html
+        assert 'width=960,height=540' not in html
+
+        css = urllib.request.urlopen(base + "/dashboard.css", timeout=5).read().decode("utf-8")
+        assert "width: 100vw; height: 100vh" in css
+        assert "grid-template-columns: minmax(430px, 56.8fr)" in css
+        assert "#chart { width: 100%; height: 100%" in css
 
         snapshot = json.loads(urllib.request.urlopen(base + "/api/trading/dashboard", timeout=5).read())
         assert snapshot["schema_version"] == 1
@@ -76,10 +83,14 @@ def test_server_serves_page_snapshot_live_feed_and_is_read_only(tmp_path):
         assert "api/trading/live" in js
         assert "pollLive" in js
         assert "LIVE" in js
+        assert "clientWidth" in js and "clientHeight" in js
         candles = urllib.request.urlopen(base + "/dashboard_candles.js", timeout=5).read().decode("utf-8")
         assert "BUCKET_SECONDS = 10" in candles
         assert "open" in candles and "high" in candles and "low" in candles and "close" in candles
         assert "売買判断は従来の5分足" in candles
+        assert "clientWidth" in candles and "clientHeight" in candles
+        timeframes = urllib.request.urlopen(base + "/dashboard_timeframes.js", timeout=5).read().decode("utf-8")
+        assert "clientWidth" in timeframes and "clientHeight" in timeframes
 
         for method in ("POST", "PUT", "DELETE"):
             for endpoint in ("/api/trading/dashboard", "/api/trading/live"):
@@ -95,6 +106,80 @@ def test_server_serves_page_snapshot_live_feed_and_is_read_only(tmp_path):
             raise AssertionError("unknown path must be 404")
         except urllib.error.HTTPError as exc:
             assert exc.code == 404
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_dashboard_mode_defaults_to_corner_state_and_query_override(tmp_path):
+    trading_dir = tmp_path / "trading"
+    trading_dir.mkdir(parents=True)
+    (tmp_path / "paper_corner.json").write_text(json.dumps({
+        "status": "active", "started_at": 100.0, "display_mode": "live"
+    }), encoding="utf-8")
+    handler = dashboard_server.make_handler(trading_dir, live_sampler=FakeLiveSampler())
+    httpd = dashboard_server._ReusableServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{port}"
+    try:
+        auto = json.loads(urllib.request.urlopen(base + "/api/trading/dashboard", timeout=5).read())
+        assert auto["mode"] == "live"
+        assert auto["header"]["title"] == "暗号通貨コーナー実取引結果"
+        assert auto["disclaimer"] == "LIVE / 実取引（bitbank本番口座・約定記録ベース）"
+        forced = json.loads(urllib.request.urlopen(base + "/api/trading/dashboard?mode=paper", timeout=5).read())
+        assert forced["mode"] == "paper"
+        assert forced["disclaimer"].startswith("PAPER /")
+        live = json.loads(urllib.request.urlopen(base + "/api/trading/dashboard?mode=live", timeout=5).read())
+        assert live["mode"] == "live"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_manual_corner_state_controls_mode_and_falls_back_safely(tmp_path):
+    trading_dir = tmp_path / "trading"
+    trading_dir.mkdir(parents=True)
+    handler = dashboard_server.make_handler(trading_dir, live_sampler=FakeLiveSampler())
+    httpd = dashboard_server._ReusableServer(("127.0.0.1", 0), handler)
+    port = httpd.server_address[1]
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{port}"
+    regular = tmp_path / "paper_corner.json"
+    manual = tmp_path / "paper_corner_manual.json"
+
+    def mode():
+        return json.loads(urllib.request.urlopen(base + "/api/trading/dashboard", timeout=5).read())["mode"]
+
+    try:
+        regular.write_text(json.dumps({
+            "status": "completed", "started_at": 10.0, "display_mode": "paper"
+        }), encoding="utf-8")
+        manual.write_text(json.dumps({
+            "status": "active", "started_at": 100.0, "last_progress_at": 120.0,
+            "display_mode": "live"
+        }), encoding="utf-8")
+        assert mode() == "live"
+
+        manual.write_text(json.dumps({
+            "status": "completed", "started_at": 100.0, "last_progress_at": 130.0,
+            "display_mode": "live"
+        }), encoding="utf-8")
+        assert mode() == "paper"
+
+        manual.write_text("{broken", encoding="utf-8")
+        regular.write_text(json.dumps({
+            "status": "active", "started_at": 100.0, "display_mode": "live"
+        }), encoding="utf-8")
+        assert mode() == "live"
+
+        regular.write_text("{broken", encoding="utf-8")
+        manual.write_text(json.dumps({
+            "status": "active", "started_at": 100.0, "display_mode": "live"
+        }), encoding="utf-8")
+        assert mode() == "live"
     finally:
         httpd.shutdown()
         httpd.server_close()

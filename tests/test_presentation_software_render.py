@@ -107,6 +107,15 @@ class SdlSoftwareRenderEnv(unittest.TestCase):
                 for key, value in SDL_SOFTWARE_RENDER_ENV.items():
                     self.assertEqual(sdl.get(key), value)
 
+    def test_projection_flag_sets_cpu_renderer_for_projection_only(self):
+        # 'ffplay' is the x11grab projection; 'viewer' is the wrapped process
+        # (RetroArch in production), which must keep its own renderer.
+        records = self._run('--projection-sdl-software-render')
+        self.assertEqual(set(records), {'ffplay', 'viewer'}, records)
+        for key, value in SDL_SOFTWARE_RENDER_ENV.items():
+            self.assertEqual(records['ffplay'].get(key), value)
+            self.assertNotIn(key, records['viewer'])
+
     def test_default_leaves_sdl_untouched(self):
         for name, sdl in self._run().items():
             with self.subTest(process=name):
@@ -126,6 +135,7 @@ class SettingsAreBothNeeded(unittest.TestCase):
             '--display', ':97', '--title', 't', '--x', '0', '--y', '90',
             '--width', '960', '--height', '540', '--', 'true'])
         self.assertFalse(args.sdl_software_render)
+        self.assertFalse(args.projection_sdl_software_render)
 
 
 class ExternalVideoUsesIt(unittest.TestCase):

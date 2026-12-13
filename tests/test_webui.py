@@ -1820,6 +1820,19 @@ class TestHttpHandlers(unittest.TestCase):
             encoding="utf-8",
         )
 
+    def _write_text_game_catalog_config(self):
+        path = Path(self.g.config_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            '[corner_rotation]\n'
+            'enabled = true\n'
+            'schedule_mode = "queue"\n'
+            'corners = [{id = "text-game", adapter = "text_game", game = "text-game", '
+            'games = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"], '
+            'target_matches_by_game = { nsnake = 1 }}]\n',
+            encoding="utf-8",
+        )
+
     def _write_weather_catalog_config(self, *, enabled=True, paused=False, rotation=True):
         path = Path(self.g.config_path)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -2820,6 +2833,113 @@ class TestHttpHandlers(unittest.TestCase):
         self.assertEqual(row["manual_mode"], "queue")
         # private request id は投影に出さない
         self.assertNotIn(inbox["request_id"], json.dumps(view))
+
+    def test_post_corners_start_queues_text_game_parent_and_projects_subgames(self):
+        self._write_text_game_catalog_config()
+        self._write_rotation_state(status="ready", pending=None)
+        playable = ["ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"]
+        with mock.patch("docich.retro_corner.RetroCornerManager._playable_games",
+                        return_value=playable), \
+                mock.patch("docich.webui.subprocess.Popen") as popen:
+            status, data = self._request(
+                "POST", "/api/corners",
+                {"action": "start", "corner": "text-game", "confirm": True},
+            )
+        self.assertEqual(status, 200, data)
+        self.assertEqual(data["status"], "queued")
+        self.assertEqual(data["corner"], {
+            "id": "text-game", "adapter": "text_game", "game": "text-game",
+            "target": "rotation",
+        })
+        popen.assert_not_called()
+        inbox = json.loads((Path(self.g.state_dir) / "corner_manual_queue.json").read_text())
+        self.assertEqual(inbox["corner"], "text-game")
+        self.assertNotIn("game", inbox)
+
+        status, view = self._request("GET", "/api/corners")
+        self.assertEqual(status, 200, view)
+        row = view["catalog"][0]
+        self.assertEqual(row["manual_mode"], "queue")
+        self.assertEqual(row["state_file"], "retro_corner")
+        self.assertEqual(row["games"], playable)
+        self.assertEqual(view["rotation"]["queued_manual"]["corner"], "text-game")
+
+    def test_text_game_state_present_matches_only_catalog_subgames(self):
+        self._write_text_game_catalog_config()
+        run = self.repo_root / "run"
+        run.mkdir(parents=True, exist_ok=True)
+        from docich.webui import _corner_catalog_row, _corner_state_present
+        row = _corner_catalog_row(self.g, "text-game")
+        (run / "retro_corner.json").write_text(json.dumps({
+            "status": "active", "game": "nsnake",
+        }), encoding="utf-8")
+        self.assertIsNotNone(_corner_state_present(self.g, "retro_corner", row))
+        (run / "retro_corner.json").write_text(json.dumps({
+            "status": "active", "game": "hanjuku-hero",
+        }), encoding="utf-8")
+        self.assertIsNone(_corner_state_present(self.g, "retro_corner", row))
+
+    def test_post_corners_stop_text_game_prefers_concrete_manual_runner(self):
+        self._write_text_game_catalog_config()
+        run = self.repo_root / "run"
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "retro_corner_manual.json").write_text(json.dumps({
+            "status": "active", "game": "nsnake",
+        }), encoding="utf-8")
+        (run / "retro_corner.json").write_text(json.dumps({
+            "status": "active", "game": "bastet",
+        }), encoding="utf-8")
+        with mock.patch("docich.webui.subprocess.Popen") as popen:
+            popen.return_value.pid = 4248
+            status, data = self._request(
+                "POST", "/api/corners",
+                {"action": "stop", "corner": "text-game", "confirm": True},
+            )
+        self.assertEqual(status, 200, data)
+        argv = popen.call_args.args[0]
+        self.assertTrue(argv[0].endswith("bin/docich-retro-corner-manual"), argv)
+        self.assertEqual(argv[argv.index("--game") + 1], "nsnake")
+        self.assertEqual(data["corner"]["target"], "manual")
+        self.assertEqual(data["corner"]["game"], "nsnake")
+
+    def test_post_corners_stop_text_game_routes_base_rotation_to_base_cli(self):
+        self._write_text_game_catalog_config()
+        run = self.repo_root / "run"
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "retro_corner_manual.json").write_text(json.dumps({
+            "status": "completed", "game": "nsnake",
+        }), encoding="utf-8")
+        (run / "retro_corner.json").write_text(json.dumps({
+            "status": "restoring", "game": "bastet",
+        }), encoding="utf-8")
+        with mock.patch("docich.webui.subprocess.Popen") as popen:
+            popen.return_value.pid = 4249
+            status, data = self._request(
+                "POST", "/api/corners",
+                {"action": "stop", "corner": "text-game", "confirm": True},
+            )
+        self.assertEqual(status, 200, data)
+        argv = popen.call_args.args[0]
+        self.assertTrue(argv[0].endswith("bin/docich"), argv)
+        self.assertIn("retro-corner", argv)
+        self.assertEqual(argv[-1], "stop")
+        self.assertEqual(data["corner"]["target"], "base")
+
+    def test_post_corners_stop_text_game_rejects_foreign_retro_state(self):
+        self._write_text_game_catalog_config()
+        run = self.repo_root / "run"
+        run.mkdir(parents=True, exist_ok=True)
+        (run / "retro_corner.json").write_text(json.dumps({
+            "status": "active", "game": "hanjuku-hero",
+        }), encoding="utf-8")
+        with mock.patch("docich.webui.subprocess.Popen") as popen:
+            status, data = self._request(
+                "POST", "/api/corners",
+                {"action": "stop", "corner": "text-game", "confirm": True},
+            )
+        self.assertEqual(status, 409, data)
+        self.assertEqual(data["error"], "text_game_not_active")
+        popen.assert_not_called()
 
     def test_post_corners_new_game_requires_confirmation_and_preserves_other_modes(self):
         self._write_hanjuku_catalog_config()
@@ -4022,6 +4142,51 @@ class TestCornerManualCapabilities(unittest.TestCase):
                     mock.Mock(), mock.Mock(adapter=adapter, game="test"))
                 self.assertEqual(result, {"manual_start": True, "manual_stop": True,
                                           "manual_start_reason": None})
+
+
+class TestSaveDropsUntouchedDefaults(unittest.TestCase):
+    """Saving a panel must not pin unchanged config.sh defaults into .env."""
+
+    def _drop(self, payload, entries):
+        if shutil.which("node") is None:
+            self.skipTest("JS 検証には node が必要 (CI runner には同梱)")
+        source = "function dropUntouchedDefaults" + webui.INDEX_HTML.split(
+            "function dropUntouchedDefaults", 1)[1].split("// end dropUntouchedDefaults", 1)[0]
+        script = source + "\nprocess.stdout.write(JSON.stringify(dropUntouchedDefaults(" + \
+            json.dumps(payload) + "," + json.dumps(entries) + ")));\n"
+        result = subprocess.run(["node", "-e", script], capture_output=True, text=True,
+                                timeout=_NODE_TEST_TIMEOUT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_unchanged_default_keys_are_not_written(self):
+        entries = {
+            "PEAK_HOURS_AGENT_PREFERENCE": {"in_env": False, "value": "", "effective": "a:x,b:y", "default": "a:x,b:y"},
+            "PEAK_HOURS_TZ": {"in_env": False, "value": "", "effective": "Asia/Tokyo", "default": "Asia/Tokyo"},
+            "MODEL_IMPROVE_PEAK_LIST": {"in_env": False, "value": "", "effective": "", "default": ""},
+        }
+        out = self._drop({"PEAK_HOURS_AGENT_PREFERENCE": "a:x, b:y", "PEAK_HOURS_TZ": "Asia/Tokyo",
+                          "MODEL_IMPROVE_PEAK_LIST": ""}, entries)
+        self.assertEqual(out, {})
+
+    def test_changed_values_and_env_keys_are_still_sent(self):
+        entries = {
+            "PEAK_HOURS_AGENT_PREFERENCE": {"in_env": False, "value": "", "effective": "a:x,b:y", "default": "a:x,b:y"},
+            "PEAK_HOURS_TZ": {"in_env": True, "value": "UTC", "effective": "UTC", "default": "Asia/Tokyo"},
+            "AI_COMMON_AGENTS": {"in_env": True, "value": "a:x", "effective": "a:x", "default": "a:x,b:y"},
+        }
+        payload = {"PEAK_HOURS_AGENT_PREFERENCE": "b:y,a:x",  # reordered: a real edit
+                   "PEAK_HOURS_TZ": "UTC",                     # in .env: always sent
+                   "AI_COMMON_AGENTS": "",                     # in .env: empty deletes the line
+                   "UNKNOWN_KEY": "1"}                         # no entry: sent as before
+        self.assertEqual(self._drop(payload, entries), payload)
+
+    def test_every_config_put_goes_through_the_filter(self):
+        html = webui.INDEX_HTML
+        self.assertEqual(html.count("body:JSON.stringify({values:payload,expected_mtime"), 0)
+        for name in ("saveChains", "saveBackoff", "savePeak", "saveStreamSettings"):
+            body = html.split("async function " + name + "(", 1)[1].split("\nasync function ", 1)[0]
+            self.assertIn("putChangedConfig(payload)", body, name)
 
 
 class TestCornerReservationDisplay(unittest.TestCase):

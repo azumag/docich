@@ -62,6 +62,21 @@ def test_min_jp_ratio_is_still_tunable():
     assert guard.strip_nonjapanese_head(text, {}) == "同志ボブ、こんにちは。"
 
 
+def test_literal_escape_sequences_normalize_to_real_line_breaks():
+    """リテラルの \\n / \\r\\n / \\\\n / \\t が実改行・空白へ正規化される。"""
+    assert sanitize_onair_text("こんにちは\\nよろしくお願いします。") == \
+        "こんにちは\nよろしくお願いします。"
+    assert sanitize_onair_text("一行目\\r\\n二行目です。") == "一行目\n二行目です。"
+    assert sanitize_onair_text("二重\\\\nテストです。") == "二重\nテストです。"
+    assert sanitize_onair_text("タブ\\t区切りです。") == "タブ 区切りです。"
+    assert "\\n" not in sanitize_onair_text("前\\n後\\tです。")
+
+    assert guard.clean_comment_talk("こんにちは\\nよろしくお願いします。") == \
+        "こんにちは\nよろしくお願いします。"
+    assert guard.clean_comment_talk("一行目\\r\\n二行目です。") == "一行目\n二行目です。"
+    assert "\\n" not in guard.clean_comment_talk("前\\n後")
+
+
 def test_golden_regenerates_identically_on_this_linux_host():
     """CI (Ubuntu, submodule checked out): a fresh run of the legacy at the
     checked-out gitlink must equal the committed golden (provenance commit aside)."""

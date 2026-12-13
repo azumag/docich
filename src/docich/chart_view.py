@@ -15,9 +15,11 @@ from __future__ import annotations
 
 import argparse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import os
 import json
 from pathlib import Path
 import re
+import statistics
 import uuid
 
 from .corner_659 import (
@@ -99,8 +101,27 @@ function draw(){
  for(let i=1;i<5;i++){const gy=12+i*(h-30)/5;CTX.beginPath();CTX.moveTo(0,gy);CTX.lineTo(w,gy);CTX.stroke();}
  const candles=data.candles||[];
  if(candles.length){
-  const step=w/candles.length;CTX.strokeStyle='#5f92bd';CTX.lineWidth=1.4;CTX.beginPath();
-  candles.forEach((c,i)=>{const x=i*step+step/2;i?CTX.lineTo(x,y(c.close)):CTX.moveTo(x,y(c.close));});CTX.stroke();
+  const step=w/candles.length;
+  if(data.render==='candles'){
+   // docich#5228: real OHLC. The newest bar is still forming, so it is drawn
+   // hollow; a gap_before bar leaves a hole instead of bridging missing data.
+   const bw=Math.max(1.5,Math.min(9,step*0.62));
+   candles.forEach((c,i)=>{
+    const x=i*step+step/2;
+    const o=(typeof c.open==='number')?c.open:c.close;
+    const up=c.close>=o;const col=up?'#4fd1a5':'#e8735f';
+    CTX.strokeStyle=col;CTX.fillStyle=col;CTX.lineWidth=1;
+    if(c.gap_before){CTX.save();CTX.globalAlpha=0.35;CTX.beginPath();CTX.moveTo(x-bw/2,h-14);CTX.lineTo(x-bw/2,10);CTX.stroke();CTX.restore();}
+    CTX.beginPath();CTX.moveTo(x,y(c.high));CTX.lineTo(x,y(c.low));CTX.stroke();
+    const top=y(Math.max(o,c.close)),bot=y(Math.min(o,c.close));
+    const hgt=Math.max(1,bot-top);
+    CTX.beginPath();CTX.rect(x-bw/2,top,bw,hgt);
+    if(c.closed===false){CTX.stroke();}else{CTX.fill();}
+   });
+  }else{
+   CTX.strokeStyle='#5f92bd';CTX.lineWidth=1.4;CTX.beginPath();
+   candles.forEach((c,i)=>{const x=i*step+step/2;(i&&!c.gap_before)?CTX.lineTo(x,y(c.close)):CTX.moveTo(x,y(c.close));});CTX.stroke();
+  }
  }
  // Future-signal filter: only signals that have appeared by the current frame.
  const shownSignalTs=new Set();
@@ -177,6 +198,38 @@ def _text(value, label, limit=200):
     return value
 
 
+def _mark_candle_phases(rows: list[dict]) -> None:
+    """Mark the still-forming bar and where an interval is missing.
+
+    docich#5228: the view must never imply continuous data. The newest bar is
+    forming because its interval has not finished when the chart is drawn, and
+    a step larger than 1.5x the observed interval is flagged as a gap so the
+    renderer leaves a visible hole instead of bridging it.
+    """
+    if not rows:
+        return
+    steps = [
+        right["timestamp"] - left["timestamp"]
+        for left, right in zip(rows, rows[1:])
+        if right["timestamp"] > left["timestamp"]
+    ]
+    interval = statistics.median_low(steps) if steps else 0.0
+    for index, row in enumerate(rows):
+        row["closed"] = index < len(rows) - 1
+        row["gap_before"] = bool(
+            index and interval
+            and row["timestamp"] - rows[index - 1]["timestamp"] > interval * 1.5
+        )
+
+
+def candles_enabled() -> bool:
+    """Whether the view draws OHLC candles instead of the close line.
+
+    The line stays the default; candles are an opt-in presentation change for
+    docich#5228 that is flipped per deployment and soak-tested before use.
+    """
+    return os.environ.get("DOCICH_CHART_CANDLES", "").strip().lower() in {"1", "true", "yes"}
+
 def build_view_payload(stored: dict) -> dict:
     """Validate already-generated content and shape it for the view.
 
@@ -251,12 +304,23 @@ def build_view_payload(stored: dict) -> dict:
     for item in candles:
         if not isinstance(item, dict):
             raise ChartViewError("chart candle invalid")
+        # docich#6128: an explicit JSON null means "no value", not a type error;
+        # fall back to the close / zero like a missing key does.
+        open_value = item.get("open")
+        if open_value is None:
+            open_value = item.get("close")
+        volume = item.get("volume")
+        if volume is None:
+            volume = 0.0
         candle_rows.append({
             "timestamp": _finite_float(item.get("timestamp"), "candle timestamp"),
+            "open": _finite_float(open_value, "candle open"),
             "low": _finite_float(item.get("low"), "candle low"),
             "high": _finite_float(item.get("high"), "candle high"),
             "close": _finite_float(item.get("close"), "candle close"),
+            "volume": _finite_float(volume, "candle volume"),
         })
+    _mark_candle_phases(candle_rows)
 
     # Derive the playback interval from the generated schedule (1/fps), bounded
     # to the same 1..60 fps window corner_659 enforces.
@@ -279,6 +343,10 @@ def build_view_payload(stored: dict) -> dict:
         "signals": signal_rows,
         "frames": frame_rows,
         "candles": candle_rows,
+        # docich#5228: the flag only switches the presentation; a payload with
+        # no candles stays on the line so an empty candle list can never
+        # blank the chart during the soak.
+        "render": "candles" if candles_enabled() and candle_rows else "line",
         "fps": fps,
         "frameMs": max(16, round(1000.0 / fps)),
         "caveatFooter": CAVEAT_FOOTER,

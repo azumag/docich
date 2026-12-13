@@ -185,7 +185,7 @@ stdoutにはretrospective JSONを1件出す。
 bin/docich --config config/docich.soren-live.toml nethack-daily-improve
 ```
 
-canonical user timer `docich-nethack-daily-improve.timer` は毎日05:10 JSTに実行する。完了済みの未処理runがない日はproviderを呼ばない。最大8 runを1日あたり処理し、結果は `state_dir/nethack/daily-improvements/YYYY-MM-DD.json`、変更catalogは同じディレクトリの `candidates/` に保存する。候補statusは `pending_canary_evaluation` で、productionへ反映するには既存の隔離評価と明示的な昇格が別途必要。
+canonical user timer は廃止し、外部エージェントのオートメーションから評価・昇格を実行する。完了済みの未処理runがない日はproviderを呼ばない。最大8 runを1日あたり処理し、結果は `state_dir/nethack/daily-improvements/YYYY-MM-DD.json`、変更catalogは同じディレクトリの `candidates/` に保存する。候補statusは `pending_canary_evaluation` で、productionへ反映するには既存の隔離評価と明示的な昇格が別途必要。
 
 ## P5aで行わないこと
 

@@ -22,6 +22,9 @@ import stat
 from pathlib import Path
 from typing import Mapping
 
+from .hanjuku_family import is_hanjuku, module as hanjuku_family_module
+from .hanjuku.state.regions import peek_owned_value
+
 
 DEFAULT_DOCICH_STATE_DIR = Path("/home/ubuntu/docich/run-soren-live")
 CONSOLE_GAMES = frozenset({"ninvaders", "nsnake", "bastet", "moon-buggy", "pacman4console"})
@@ -795,6 +798,17 @@ def _hanjuku_garrison(policy: Mapping[str, object], limit=3, each=8):
     return rows
 
 
+def _policy_active_step(policy: Mapping[str, object]):
+    """Active chart step from either the legacy flat key or the plan region."""
+    step = policy.get("active")
+    if isinstance(step, str):
+        return step
+    plan = policy.get("plan")
+    if isinstance(plan, Mapping) and isinstance(plan.get("active"), str):
+        return plan.get("active")
+    return None
+
+
 def _hanjuku_active_order(policy: Mapping[str, object]) -> dict[str, str] | None:
     """Expose an actual active order, not a guessed action from its stage ID.
 
@@ -802,7 +816,7 @@ def _hanjuku_active_order(policy: Mapping[str, object]) -> dict[str, str] | None
     must have a persisted launch snapshot. Never relabel an orphan active
     step, failed order or stale completed order as a planned sortie.
     """
-    step = policy.get("active")
+    step = _policy_active_step(policy)
     if not isinstance(step, str) or not step:
         return None
     statuses = policy.get("orders")
@@ -978,12 +992,21 @@ def _hanjuku_generals(policy: Mapping[str, object], identity):
     that recruits still shows 名簿人数＋加入人数 instead of 不明; a confirmed
     departure is already removed from those lists by the brain. Anything
     older, another run/chapter or an invalid shape stays unknown.
+
+    When no complete list exists at all, the country-status page's own
+    headcount (``country_general_count``, the しょうぐん Nにん row the brain
+    reads each month in ``flows/house``) is the fallback. A roster walk can
+    stall for months (``roster_end_unconfirmed``), and without this source
+    the card stayed 不明 forever even though the game prints the count.
+
+    Returns (count, month, base, joins, source); source is 'receipt',
+    'record' or 'country', None when the count stays unknown.
     """
     chapter, current_month = policy.get("chapter"), policy.get("month")
     current_tick = policy.get("tick")
     if (type(chapter) is not int or chapter <= 0
             or not isinstance(current_month, str) or type(current_tick) is not int):
-        return None, None, None, None
+        return None, None, None, None, None
     previous_month = _hanjuku_previous_month(current_month)
     survey = policy.get("roster_survey")
     candidates = ([("receipt", survey.get("receipt"))]
@@ -1003,8 +1026,21 @@ def _hanjuku_generals(policy: Mapping[str, object], identity):
         joins = 0
         if kind == "record" or roster_month == previous_month:
             joins = _hanjuku_pending_joins(policy, names)
-        return base + joins, roster_month, base, joins
-    return None, None, None, None
+        return base + joins, roster_month, base, joins, kind
+    # 加入 announcements are not added on top of the page count: the number
+    # the game prints already includes this month's recruits, and without the
+    # roster's name list pending joins cannot be deduplicated against it.
+    country = policy.get("country_general_count")
+    if isinstance(country, dict):
+        scope = country.get("scope")
+        count, tick = country.get("count"), country.get("tick")
+        if (country.get("identity") == identity
+                and isinstance(scope, list) and len(scope) == 2
+                and scope[0] == chapter and scope[1] in (current_month, previous_month)
+                and type(count) is int and 0 <= count <= HANJUKU_MAX_GENERALS
+                and type(tick) is int and 0 <= tick <= current_tick):
+            return count, scope[1], count, 0, "country"
+    return None, None, None, None, None
 
 
 def _policy_region(policy, key):
@@ -1087,23 +1123,25 @@ def _hanjuku_progress_flows(policy, now, screen=None):
             flows.append({'key': key, 'title': title, 'stage': stage,
                           'detail': _hanjuku_text(detail, 512) or ''})
 
-    sub = policy.get('month_sub')
+    sub = peek_owned_value(policy, 'month_sub')
     if isinstance(sub, Mapping) and sub:
         kind = sub.get('kind')
         title = {'recruit': '将軍募集', 'chikujou': '築城',
                  'egg': '卵の補充', 'soldiers': '兵士補充'}.get(kind, '月次コマンド')
         add('month_sub', title, sub.get('stage') or 'processing', kind)
 
-    post = policy.get('post_month_status')
+    post = peek_owned_value(policy, 'post_month_status')
     if isinstance(post, Mapping) and post:
         add('post_month', '月越し後の確認', post.get('stage') or 'processing')
 
-    house = policy.get('house')
+    session = policy.get('flow')
+    session = session if isinstance(session, Mapping) else {}
+    house = session.get('house')
+    if not isinstance(house, Mapping):
+        house = policy.get('house')
     if isinstance(house, Mapping) and house:
         add('house', '城・将軍の確認', house.get('phase'), house.get('general'))
 
-    session = policy.get('flow')
-    session = session if isinstance(session, Mapping) else {}
     recall = session.get('recall')
     if isinstance(recall, Mapping) and recall:
         add('recall', '帰還', recall.get('stage'), recall.get('general'))
@@ -1111,20 +1149,20 @@ def _hanjuku_progress_flows(policy, now, screen=None):
     attempt = session.get('sortie_attempt')
     if (isinstance(attempt, Mapping) and attempt and not attempt.get('interrupted')
             and isinstance(attempt.get('step'), str)
-            and attempt['step'] == policy.get('active')):
+            and attempt['step'] == _policy_active_step(policy)):
         stage = ('confirming' if type(attempt.get('confirmation_tick')) is int
                  else 'target_seen' if attempt.get('target_seen') is True else 'preparing')
         add('sortie', '出撃操作', stage, attempt['step'])
 
     jump = policy.get('castle_jump')
-    if (isinstance(jump, Mapping) and jump and jump.get('step') == policy.get('active')):
+    if (isinstance(jump, Mapping) and jump and jump.get('step') == _policy_active_step(policy)):
         add('castle_jump', '城への移動', jump.get('phase'), jump.get('source'))
 
     yjump = policy.get('y_jump')
     if isinstance(yjump, Mapping) and yjump:
         add('y_jump', '地図の位置合わせ', 'repositioning', yjump.get('step'))
 
-    check = policy.get('army_count_check')
+    check = peek_owned_value(policy, 'army_count_check')
     if (isinstance(check, Mapping) and check
             and check.get('stage') not in ('measured', 'unverified')):
         add('army_count', '兵士数の確認', check.get('stage'))
@@ -1236,6 +1274,48 @@ def _hanjuku_decision_history(runtime, identity, limit=48):
 
 
 
+def _hanjuku_gap_castle_cells(policy, identity):
+    """The active Hanjuku flavour's current chapter cells for the gap minimap.
+
+    The overlay's static table is also read by the pinned speedrun fork tests,
+    so it cannot move whenever only the original corner's chart is corrected.
+    The dashboard bridge therefore sends the small current-chapter table from
+    the module family that owns the active runtime.  This is display data only;
+    navigation remains in the bot.
+    """
+    if not isinstance(identity, Mapping):
+        return None
+    game = identity.get('game')
+    chapter = policy.get('chapter')
+    if type(chapter) is not int or not 1 <= chapter <= 12:
+        return None
+    try:
+        chart = hanjuku_family_module(game, 'hanjuku_chart')
+    except (KeyError, ModuleNotFoundError):
+        return None
+    try:
+        raw_cells = chart.castles(chapter)
+    except (AttributeError, KeyError, TypeError):
+        return None
+    cells = {}
+    if isinstance(raw_cells, Mapping):
+        for raw_name, raw_cell in list(raw_cells.items())[:16]:
+            name = _hanjuku_name(raw_name, each=24)
+            if (not name or not isinstance(raw_cell, (list, tuple)) or len(raw_cell) != 2
+                    or not all(type(n) is int and abs(n) <= 4096 for n in raw_cell)):
+                continue
+            cells[name] = [raw_cell[0], raw_cell[1]]
+    try:
+        vx, vy = chart.HOUSE_VIEW[chapter]
+        ox, oy = chart.WORLD_MAP_OFFSET[chapter]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return cells or None
+    house = [round(8 * (vx - ox)), round(8 * (vy - oy))]
+    if all(type(n) is int and abs(n) <= 4096 for n in house):
+        cells['あたしの家'] = house
+    return cells or None
+
+
 def _hanjuku_gap(runtime, policy, now, screen=None, identity=None):
     """Only a measured edge projection of this fenced runtime may expose cards."""
     try:
@@ -1324,8 +1404,10 @@ def _hanjuku_gap(runtime, policy, now, screen=None, identity=None):
         recall_route = {'origin': list(origin), 'target': goal,
                         'stage': _hanjuku_text(recall.get('stage'), 24) or ''}
 
+    castle_cells = _hanjuku_gap_castle_cells(policy, identity)
     gap_left = w if align == 'left' else 0
     return {'width': 960-w, 'left': gap_left, 'side': 'right' if align == 'left' else 'left',
+            'castle_cells': castle_cells,
             'captured_names': _hanjuku_names(policy.get('captured'), limit=24, each=24),
             'garrison': garrison, 'marching': _hanjuku_marching(policy, policy.get('tick'), limit=24, each=24),
             'moves': moves[:8], 'march_count': march_count, 'recall_route': recall_route,
@@ -1349,7 +1431,7 @@ def _hanjuku_snapshot(root: Path, state: Mapping[str, object]):
         identity = {key: active.get(key) for key in keys}
         runtime_id = identity["runtime_id"]
         match = re.fullmatch(r"g([1-9][0-9]*)-([a-f0-9]{6,32})", runtime_id or "")
-        if (identity["game"] != "hanjuku-hero" or not match
+        if (identity["game"] != state.get("game") or not match
                 or type(identity["generation"]) is not int
                 or int(match[1]) != identity["generation"]
                 or not isinstance(identity["lease_id"], str) or not identity["lease_id"]
@@ -1388,7 +1470,7 @@ def _hanjuku_snapshot(root: Path, state: Mapping[str, object]):
         month_match = re.fullmatch(r"([1-9][0-9]{0,3})-([1-9]|1[0-2])", month) if isinstance(month, str) else None
         pending = next((label for key, label in (("month_sub", "monthly"), ("recall", "recall"),
                         ("house", "repair")) if isinstance(policy.get(key), dict) and policy[key]), None)
-        if pending is None and isinstance(policy.get("active"), str) and policy["active"]:
+        if pending is None and isinstance(_policy_active_step(policy), str) and _policy_active_step(policy):
             pending = "sortie"
         battle = policy.get("battle") if isinstance(policy.get("battle"), dict) else None
         # The new general/card/卵落 block is a live battle observation, so it
@@ -1401,7 +1483,7 @@ def _hanjuku_snapshot(root: Path, state: Mapping[str, object]):
         orders = policy.get("orders") if isinstance(policy.get("orders"), dict) else None
         egg_uses = policy.get("egg_uses") if isinstance(policy.get("egg_uses"), dict) else {}
         # Chapter and currency are last observations, not predictions or orders.
-        generals, generals_month, generals_base, generals_joins = _hanjuku_generals(policy, identity)
+        generals, generals_month, generals_base, generals_joins, generals_source = _hanjuku_generals(policy, identity)
         # Country-status facts: 半熟レベル/半熟値/現在収入 are last observations.
         # Owner 2026-11-04: keep the previous values on the card until a
         # successful page read rewrites them; a month rollover or an unreadable
@@ -1433,6 +1515,7 @@ def _hanjuku_snapshot(root: Path, state: Mapping[str, object]):
                   "generals_previous": generals is not None and generals_month != policy.get("month"),
                   "generals_roster": generals_base,
                   "generals_joins": generals_joins,
+                  "generals_source": generals_source,
                   "hanjuku_level": hanjuku_level,
                   "hanjuku_value": hanjuku_value,
                   "income": income,
@@ -1475,7 +1558,7 @@ def _hanjuku_snapshot(root: Path, state: Mapping[str, object]):
                   # Bounded like every other cached string: a control character or
                   # an unbounded blob in policy memory must not reach the card.
                   "variant": _hanjuku_name(policy.get("variant"), each=24),
-                  "chart_step": _hanjuku_name(policy.get("active"), each=24)}
+                  "chart_step": _hanjuku_name(_policy_active_step(policy), each=24)}
         # Recheck generation after reads; never carry the previous game into a switch.
         if result.get('gap'):
             result['gap']['until'] = observed + 30
@@ -1547,7 +1630,7 @@ def _console_progress(root, state, history, history_status, now):
         next_step = "collect-results"
     # Fixed categories only; do not publish exception text, paths or arbitrary
     # fields from corner state. Unknown reasons stay unknown.
-    reasons = {"game_over", "screen_stalled", "manual_saved_stop", "manual_forced_stop",
+    reasons = {"game_over", "game_clear", "screen_stalled", "manual_saved_stop", "manual_forced_stop",
                "switch-terminal-before-corner-active"}
     errors = {"recovery_required", "quiesce_failed", "readiness_timeout", "deadline_exceeded"}
     reason = state.get("end_reason")
@@ -1603,7 +1686,7 @@ def load_active_corner(state_dir: str | os.PathLike[str] | None = None, *,
             snapshot["console"] = _console_progress(root, state, snapshot["scores"], history_status,
                                                      observed_now)
             snapshot["session_matches"] = snapshot["console"]["session_count"]
-        if snapshot["game"] == "hanjuku-hero":
+        if is_hanjuku(snapshot["game"]):
             snapshot["hanjuku"] = _hanjuku_snapshot(root, state)
     elif kind == "paper":
         observed_now = time.time() if now is None else float(now)

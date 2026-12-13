@@ -8,6 +8,7 @@ probe still waited in `pick`. `house.roster` returned None, the probe answered
 from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def screen(kind):
@@ -34,12 +35,12 @@ def test_a_world_map_during_the_pick_is_closed_with_y(monkeypatch):
     monkeypatch.setattr(bp.house, 'roster', lambda screen: None)
     mem = memory()
     assert bp.step(screen('world_map'), mem, None) == [bp.pad('y')]
-    assert mem['boss_pursuit']['phase'] == 'close'
-    assert mem['boss_pursuit']['outcome'] == 'world_map_returned'
+    assert _flow(mem)['boss_pursuit']['phase'] == 'close'
+    assert _flow(mem)['boss_pursuit']['outcome'] == 'world_map_returned'
 
 
 def test_an_unrelated_menu_still_waits_without_input(monkeypatch):
     monkeypatch.setattr(bp.house, 'roster', lambda screen: None)
     mem = memory()
     assert bp.step(screen('castle_menu'), mem, None) == []
-    assert mem['boss_pursuit']['phase'] == 'pick'
+    assert _flow(mem)['boss_pursuit']['phase'] == 'pick'

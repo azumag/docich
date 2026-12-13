@@ -19,9 +19,15 @@ def test_native_empty_starter_reads_names_without_panel_scroll_arrow():
                                     (48, 79, 'ヴィーナス'), (48, 95, 'マカデミア')]
     assert starter.rows(screen, selected=True) == []
     actions, got = decide(frame, state())
+    assert keys(actions) == ['down']
+    assert got['_records'][-1]['decision'] == 'starter_scan'
+    actions, got = decide(frame, got)
+    assert keys(actions) == ['down']
+    actions, got = decide(frame, got)
     assert keys(actions) == ['a']
     assert got['_records'][-1]['decision'] == 'starter_select'
     assert got['_records'][-1]['general'] == 'ゼウス'
+    assert got['policy']['starter_party']['scan_done'] is True
     assert got['policy']['starter_party']['selected'] == []
     assert not got['policy'].get('garrison') and not got['policy'].get('sorties')
 

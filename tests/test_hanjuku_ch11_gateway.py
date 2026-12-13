@@ -531,13 +531,11 @@ def test_the_hero_hub_move_keeps_its_permission_through_the_plan_build():
     assert "'hero_hub_move': True" in src
 
 
-def test_the_hero_may_leave_the_home_castle_alone():
-    """Owner 2026-11-18 04:1x: 構わず主人公だけ移す (the home castle empties)."""
-    from docich import hanjuku_chart_adjust as chart_adjust
-    from docich.hanjuku.strategy import replan
+def test_the_hero_hub_move_keeps_a_defender_at_home():
+    """The hub move is held while moving the hero would empty his source castle."""
     from docich.hanjuku.strategy.replan import interim_candidates
     from docich.hanjuku.state.regions import world as _world
-    mem = {'chapter': 11, 'month': '85-7', 'tick': 100,
+    mem = {'chapter': 11, 'month': '85-7', 'tick': 100, '_records': [],
            'captured': ['マランマ', 'ゴンダル', 'チリベット', 'タプロベイン', 'ジャンセニア',
                         'タタール', 'ネペンテ', 'トリフェ'],
            'lost': ['アエンタール', 'クラボニア'], 'egg_types': {}, 'egg_uses': {}, 'house_eggs': {}}
@@ -546,10 +544,11 @@ def test_the_hero_may_leave_the_home_castle_alone():
                                'タプロベイン': ['t1'], 'ジャンセニア': ['j1'],
                                'ネペンテ': ['n1'], 'トリフェ': ['r1']}
     orders = [o for o in interim_candidates(mem).values() if isinstance(o, dict)]
-    hero = [o for o in orders if o.get('general') == 'どうし']
-    assert hero and hero[0].get('target') == 'タタール', orders
-    sit = replan._adjust_situation(mem)
-    assert chart_adjust.startable(hero[0], sit) is None
+    assert not [o for o in orders if o.get('hero_hub_move') is True]
+    skipped = [r for r in mem['_records'] if r['decision'] == 'hero_hub_move_skipped']
+    assert skipped and skipped[-1]['skip_reason'] == '守備不足'
+
+
 def test_the_recall_picker_holds_proportionally_to_the_distance():
     """Owner 2026-11-18: 帰還のカーソル移動が遅すぎて進行を阻害している.
 
@@ -570,8 +569,7 @@ def _thin_hub_mem(hub_defenders=1):
            'captured': ['タタール', 'マランマ', 'タプロベイン'],
            'lost': ['ネペンテ', 'ジャンセニア'],
            'egg_types': {}, 'egg_uses': {}, 'house_eggs': {}}
-    # No hero in the fixture: his own once-a-month hub move would take the
-    # promoted slot and mask the gather-ordering behaviour under test.
+    # No hero in the base fixture: tests that need him add どうし explicitly.
     _world(mem)['garrison'] = {
         'アルマムーン': ['アテナ', 'レモン', 'ピオーネ', 'バゲット', 'バター', 'ミュスカデ2'],
         'マランマ': ['ヘスティア', 'カイン'],
@@ -643,3 +641,111 @@ def test_a_stored_plan_with_a_lost_source_is_dropped_at_dispatch():
     next_order(mem)
     assert _plan(mem).get('chart_plan') is None
     assert any(r.get('decision') == 'chart_plan_dropped_foreign_source' for r in mem['_records'])
+
+
+def _boss_phase_mem(garrison):
+    """Every ordinary ch11 castle is ours; only エッグママ's castle remains."""
+    return memory(['アルマムーン', *FRONT, 'タタール', *BACK], garrison)
+
+
+def _boss_phase_garrison(hub_roster):
+    return {
+        'アルマムーン': ['どうし', 'アテナ', 'セルリアク', 'レモン'],
+        'チリベット': ['チリ甲', 'チリ乙'],
+        'マランマ': ['マラ甲', 'マラ乙'],
+        'ゴンダル': ['ゴン甲', 'ゴン乙'],
+        'ジャンセニア': ['ジャ甲', 'ジャ乙'],
+        'タプロベイン': ['タプ甲', 'タプ乙'],
+        'タタール': list(hub_roster),
+        'クラボニア': ['ク守'],
+        'トリフェ': ['ト守'],
+        'アエンタール': ['ア守'],
+        'ネペンテ': ['ネ守'],
+    }
+
+
+def test_boss_waves_never_mint_from_the_front_half_when_hub_and_back_are_thin():
+    """#5342: a front-castle wave cannot cross ch11's central divide."""
+    mem = _boss_phase_mem(_boss_phase_garrison(['ミュスカデ']))
+    orders = [o for o in interim_candidates(mem).values()
+              if isinstance(o, dict) and o.get('target') == 'ボス']
+    assert not [o for o in orders if o.get('source') in {'アルマムーン', *FRONT}], orders
+
+
+def test_boss_phase_gathers_front_spares_at_the_hub_when_hub_and_back_are_thin():
+    """The reachable side is reinforced instead of sending unreachable waves."""
+    mem = _boss_phase_mem(_boss_phase_garrison(['ミュスカデ']))
+    orders = [o for o in interim_candidates(mem).values() if isinstance(o, dict)]
+    gathers = [o for o in orders if o.get('purpose') == 'move' and o.get('target') == 'タタール']
+    assert gathers, orders
+    assert any(o.get('source') in {'アルマムーン', *FRONT} and o.get('general') != 'どうし'
+               for o in gathers)
+
+
+def test_staffed_gateway_sources_send_boss_waves_but_front_castles_never_do():
+    mem = _boss_phase_mem(_boss_phase_garrison(['ミュスカデ', 'リースリング', 'ココット']))
+    orders = [o for o in interim_candidates(mem).values()
+              if isinstance(o, dict) and o.get('target') == 'ボス'
+              and not o.get('source_probe')]
+    assert orders, 'a staffed hub must still send boss waves'
+    assert any(o.get('source') == 'タタール' for o in orders), orders
+    assert all(o.get('source') in {'タタール', *BACK} for o in orders), orders
+
+
+def test_an_unread_front_castle_is_not_probed_as_a_boss_wave_source():
+    """A probe is still a departure source here, so it obeys the gateway too."""
+    garrison = _boss_phase_garrison(['ミュスカデ'])
+    for castle in FRONT:
+        garrison[castle] = None
+    mem = _boss_phase_mem(garrison)
+    orders = [o for o in interim_candidates(mem).values()
+              if isinstance(o, dict) and o.get('target') == 'ボス']
+    assert not [o for o in orders if o.get('source') in {'アルマムーン', *FRONT}], orders
+
+
+def test_a_staffed_back_castle_is_a_valid_boss_wave_source():
+    garrison = _boss_phase_garrison(['ミュスカデ'])
+    garrison['ネペンテ'] = ['ネペ甲', 'ネペ乙']
+    mem = _boss_phase_mem(garrison)
+    orders = [o for o in interim_candidates(mem).values()
+              if isinstance(o, dict) and o.get('target') == 'ボス'
+              and not o.get('source_probe')]
+    assert any(o.get('source') == 'ネペンテ' for o in orders), orders
+    assert all(o.get('source') in {'タタール', *BACK} for o in orders), orders
+
+
+def test_hub_first_move_owns_the_launch_priority_window_until_launch():
+    """#4547: a promoted hub reinforcement is not interrupted by housekeeping."""
+    from docich.hanjuku.strategy.orders import (active_sortie_launch_priority,
+                                                arm_sortie_launch_priority)
+    from docich.hanjuku.state.regions import plan as _plan_region
+    step = '11-85-7:M1'
+    order = {'step': step, 'purpose': 'move', 'hub_first': True,
+             'general': 'ミュスカデ', 'source': 'タプロベイン', 'target': 'タタール',
+             'cards': [], 'note': '増援'}
+    mem = {'chapter': 11, 'month': '85-7'}
+    _plan_region(mem)['chart_plan'] = {'orders': [order]}
+    _plan_region(mem)['orders'] = {step: 'pending'}
+    arm_sortie_launch_priority(mem, order)
+    _plan_region(mem)['active'] = step
+    assert active_sortie_launch_priority(mem) == step
+
+    _plan_region(mem)['orders'][step] = 'launched'
+    assert active_sortie_launch_priority(mem) is None
+    assert 'sortie_launch_pending' not in mem
+
+
+def test_hero_hub_move_does_not_take_the_near_reinforcement_promotion():
+    """#4547: the hero's own monthly move is separate from hub_first."""
+    from docich.hanjuku.strategy import replan
+    mem = _thin_hub_mem()
+    mem['world']['garrison']['アルマムーン'].insert(0, 'どうし')
+    orders = [o for o in replan.interim_candidates(mem).values() if isinstance(o, dict)]
+    first = orders[0]
+    assert first.get('purpose') == 'move' and first.get('target') == 'タタール', first
+    assert first.get('source') == 'タプロベイン', first
+    assert first.get('general') != 'どうし', first
+    assert first.get('hub_first') is True, first
+    assert any(o.get('hero_hub_move') is True for o in orders), orders[:4]
+    replan._note_hero_hub_move(mem)
+    assert replan._hub_reinforce_available(mem) is True

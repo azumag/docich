@@ -13,7 +13,7 @@ on:
         required: true
         default: status
         type: choice
-        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, browser_profile_reclaim]
+        options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, probe_projection_blob_state, cpu_profile, audio_gap_measure, reclaim, rebaseline, market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, browser_profile_reclaim, restart_hanjuku_agent]
       target:
         description: VM target
         required: true
@@ -72,7 +72,11 @@ concurrency:
 
 jobs:
   operate:
-    if: ${{ github.actor_id == 9018513 && github.triggering_actor == 'azumag' && github.ref == 'refs/heads/main' && github.ref_protected == true }}
+    # Owner pushes and owner dispatches deploy/operate as before. Merges by
+    # the owner's Devin GitHub App also auto-deploy on the fixed push path
+    # (owner decision 2026-12-05); authorize.py independently re-checks both
+    # identities and keeps workflow_dispatch owner-only.
+    if: ${{ github.ref == 'refs/heads/main' && github.ref_protected == true && ((github.actor_id == 9018513 && github.triggering_actor == 'azumag') || (github.event_name == 'push' && github.actor_id == 158243242 && github.triggering_actor == 'devin-ai-integration[bot]')) }}
     environment: vm-operations
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -188,13 +192,17 @@ jobs:
 
       - name: Create deployment bundle (thin when base known)
         # #3344 Phase 4: runner-side thin bundle generation (base = A案).
-        # base is production's recorded sha, read via the status op (same
-        # SSH path as the capability check above). One extra status call
-        # costs ~1-2s plus one SSH round-trip (+2-4s total against a
-        # multi-minute deploy). A failed status, an unknown/invalid base,
-        # or base == HEAD (empty increment) falls back to a full bundle,
-        # so the deploy never stops here. The verify gate lives in the
-        # gateway staging import (and upload_bundle on receipt).
+        # base is production's live checkout HEAD, read via the status op
+        # (same SSH path as the capability check above); status_result
+        # returns ``rev-parse HEAD``, not the recorded baseline in
+        # current/docich.json. One extra status call costs ~1-2s plus one
+        # SSH round-trip (+2-4s total against a multi-minute deploy). A
+        # failed status, an unknown/invalid base, or base == HEAD (empty
+        # increment) falls back to a full bundle, so the deploy never
+        # stops there — except the #6014 preflight below, which refuses a
+        # base that is not an ancestor of the requested SHA before any
+        # bundle is created. The verify gate lives in the gateway staging
+        # import (and upload_bundle on receipt).
         if: ${{ steps.auth.outputs.operation == 'deploy' || steps.auth.outputs.operation == 'bootstrap' }}
         shell: bash
         env:
@@ -206,18 +214,50 @@ jobs:
         run: |
           set -euo pipefail
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
-          # A案 base: production の current/docich.json に記録された sha。
-          # status op で取得する。bootstrap や status 失敗時は空＝full bundle。
+          # A案 base: production checkout の live HEAD（status op の sha。
+          # current/docich.json の記録 baseline ではない）。status 失敗・
+          # bootstrap・preview では空＝full bundle。
           base=""
+          head_ref=""
           if [[ "$OPERATION" == deploy && "$TARGET" == production ]]; then
-            base="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "status docich production $SHA" 2>/dev/null \
-                    | python3 -c 'import json,sys; print(json.load(sys.stdin).get("sha") or "")' || true)"
+            status_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "status docich production $SHA" 2>/dev/null || true)"
+            base="$(printf '%s' "$status_json" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("sha") or "")' 2>/dev/null || true)"
+            head_ref="$(printf '%s' "$status_json" | python3 -c 'import json,sys; print(json.loads(sys.stdin.read() or "{}").get("head_ref") or "")' 2>/dev/null || true)"
           fi
+          # #6014 preflight: status.sha（= production checkout の live HEAD）が
+          # 要求 SHA の祖先でなければ、bundle を作る前にここで中断する。
+          # docich#6010 では本番 checkout 上の直接ブランチ作業で HEAD が
+          # pre-squash commit に置き去りになり、#6009 の full-bundle
+          # フォールバック経由で deploy 段の reject まで遅れて表面化した。
+          # 判断材料が無い経路（status 失敗・base 空/不正・base==SHA の空増分）
+          # は従来どおり full bundle で deploy 段の判定に委ねる。
           if [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != "$SHA" ]]; then
+            if ! git -C candidate cat-file -e "$base^{commit}" 2>/dev/null; then
+              preflight_reason="base commit is not reachable from the requested ref (unreachable/pre-squash commit left on the production checkout)"
+            elif ! git -C candidate merge-base --is-ancestor "$base" "$SHA" 2>/dev/null; then
+              preflight_reason="base commit is not an ancestor of the requested commit (diverged out-of-band HEAD)"
+            else
+              preflight_reason=""
+            fi
+            if [[ -n "$preflight_reason" ]]; then
+              {
+                echo "deploy preflight refused: ${preflight_reason}."
+                echo "  production HEAD: ${base} (ref: ${head_ref:-unknown})"
+                echo "  requested SHA:   ${SHA}"
+                echo "  Commit/branch work on /home/ubuntu/docich is forbidden; use a worktree under /home/ubuntu/worktrees/ (#6010/#6014)."
+                echo "  Normalize the checkout via the reviewed rebaseline/deploy path, then re-run."
+              } >&2
+              exit 1
+            fi
+          fi
+          if [[ "$base" =~ ^[0-9a-f]{40}$ && "$base" != "$SHA" ]] \
+             && git -C candidate cat-file -e "$base^{commit}" 2>/dev/null; then
             # thin bundle: base 以降のみ。verify ゲートは VM 側 (gateway)。
+            # preflight 通過後は base が要求 SHA の祖先であることが保証される。
             git -C candidate bundle create "$RUNNER_TEMP/vm-payload" HEAD "^$base"
           else
             # base 不明・不正・base==HEAD（空増分）は full を upload。
+            # 非祖先 base は上の preflight で既に中断済み。
             git -C candidate bundle create "$RUNNER_TEMP/vm-payload" HEAD
           fi
           git bundle list-heads "$RUNNER_TEMP/vm-payload" | awk -v sha="$SHA" '$1 == sha && $2 == "HEAD" { ok=1 } END { exit !ok }'
@@ -248,7 +288,31 @@ jobs:
         run: |
           set -euo pipefail
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
-          ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "deploy docich $TARGET $SHA"
+          out="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "deploy docich $TARGET $SHA")"
+          printf '%s\n' "$out"
+          # docich#6588: expose the applied live-projection range; a deferral is
+          # surfaced as a warning instead of a silent skip.
+          python3 - "$out" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, re, sys
+          try:
+              proj = json.loads(sys.argv[1]).get('projection') or {}
+          except (ValueError, AttributeError):
+              proj = {}
+          if not isinstance(proj, dict):
+              proj = {}
+          status = proj.get('status') if proj.get('status') in ('applied', 'deferred') else ''
+          base = proj.get('from') if re.fullmatch(r'[0-9a-f]{40}', str(proj.get('from') or '')) else ''
+          print(f'projection_status={status}')
+          print(f'projection_from={base}')
+          reason = re.sub(r'[^a-z0-9_:]', '', str(proj.get('reason') or ''))[:64] if status == 'deferred' else ''
+          print(f'projection_reason={reason}')
+          PY
+          if grep -qx 'projection_status=deferred' "$GITHUB_OUTPUT"; then
+            reason="$(sed -n 's/^projection_reason=//p' "$GITHUB_OUTPUT" | tail -n1)"
+            echo "::warning::Soren projection deferred (${reason}); docich deployed, /home/ubuntu/soren unchanged until the A/B gate clears and the next main deploy applies it"
+            echo "### Soren projection deferred (${reason})" >> "$GITHUB_STEP_SUMMARY"
+            echo "docich was deployed; live /home/ubuntu/soren bytes and Soren restarts wait for the next main deploy after the A/B ends." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Reconcile reviewed pre-synced Soren checkout
         id: reconcile_presynced
@@ -263,14 +327,21 @@ jobs:
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
 
           status_json="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "status docich production $SHA")"
-          read -r vm_status old_root pending_count last_reject < <(
+          read -r vm_status old_root pending_count last_reject projection_deferred < <(
             python3 - "$status_json" <<'PY'
           import json, sys
           data = json.loads(sys.argv[1])
           print(data.get("status", ""), data.get("sha", ""), len(data.get("pending_repairs") or []),
-                data.get("last_deploy_reject") or "unknown")
+                data.get("last_deploy_reject") or "unknown", "deferred" if data.get("projection_deferred") else "none")
           PY
           )
+          # docich#6588: after an A/B deferral the live projection baseline is
+          # projection_base, not status.sha, so the pre-synced reconcile cannot
+          # reason about it. Fail loudly for an owner instead of guessing.
+          if [[ "$projection_deferred" == deferred ]]; then
+            echo "::error::Live Soren projection is deferred (A/B gate); the pre-synced reconcile cannot run against status.sha. Resolve the live drift against projection_base and redeploy."
+            exit 1
+          fi
           # "drift": root advanced but the submodule was pre-synced ahead of it.
           # "configured": deploy_git()'s own projection check refused a mismatched
           # live file and rolled back cleanly, leaving the VM unchanged at the old
@@ -389,7 +460,43 @@ jobs:
         run: |
           set -euo pipefail
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
-          ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "deploy docich production $SHA"
+          out="$(ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "deploy docich production $SHA")"
+          printf '%s\n' "$out"
+          # docich#6588: expose the applied live-projection range; a deferral is
+          # surfaced as a warning instead of a silent skip.
+          python3 - "$out" >> "$GITHUB_OUTPUT" <<'PY'
+          import json, re, sys
+          try:
+              proj = json.loads(sys.argv[1]).get('projection') or {}
+          except (ValueError, AttributeError):
+              proj = {}
+          if not isinstance(proj, dict):
+              proj = {}
+          status = proj.get('status') if proj.get('status') in ('applied', 'deferred') else ''
+          base = proj.get('from') if re.fullmatch(r'[0-9a-f]{40}', str(proj.get('from') or '')) else ''
+          print(f'projection_status={status}')
+          print(f'projection_from={base}')
+          reason = re.sub(r'[^a-z0-9_:]', '', str(proj.get('reason') or ''))[:64] if status == 'deferred' else ''
+          print(f'projection_reason={reason}')
+          PY
+          if grep -qx 'projection_status=deferred' "$GITHUB_OUTPUT"; then
+            reason="$(sed -n 's/^projection_reason=//p' "$GITHUB_OUTPUT" | tail -n1)"
+            echo "::warning::Soren projection deferred (${reason}); docich deployed, /home/ubuntu/soren unchanged until the A/B gate clears and the next main deploy applies it"
+            echo "### Soren projection deferred (${reason})" >> "$GITHUB_STEP_SUMMARY"
+            echo "docich was deployed; live /home/ubuntu/soren bytes and Soren restarts wait for the next main deploy after the A/B ends." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Fail on Soren projection deferral not caused by an active A/B
+        # docich#6588: active_ab is an expected, self-ending deferral. Any other
+        # refusal (paused improve daemon, REGRESSION_DISABLED, missing/unknown
+        # gate) can last indefinitely, so the run turns red after deploying docich.
+        if: ${{ !cancelled() && (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'deferred' && (steps.deploy_retry.outputs.projection_reason || steps.deploy_initial.outputs.projection_reason) != 'active:active_ab' }}
+        shell: bash
+        env:
+          REASON: ${{ steps.deploy_retry.outputs.projection_reason || steps.deploy_initial.outputs.projection_reason }}
+        run: |
+          echo "::error::Soren projection deferred for a non-A/B reason (${REASON}); docich was deployed but /home/ubuntu/soren will not update until this is resolved"
+          exit 1
 
       - name: Fail unresolved deployment
         if: ${{ always() && steps.auth.outputs.operation == 'deploy' && steps.deploy_initial.outcome == 'failure' && steps.deploy_retry.outcome != 'success' }}
@@ -416,6 +523,19 @@ jobs:
           cat control/ops/vm_actions/ensure_opencode_retention_timer.sh |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
+      - name: Ensure Soren deadline audit timer
+        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          cat control/ops/vm_actions/ensure_soren_deadline_audit_timer.sh |
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+
       - name: Ensure Twitch OAuth refresh timer
         if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
@@ -440,6 +560,19 @@ jobs:
           set -euo pipefail
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
           cat control/ops/vm_actions/ensure_kick_oauth_refresh_timer.sh |
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+
+      - name: Ensure shared overlay memory guard timer
+        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          cat control/ops/vm_actions/ensure_shared_overlay_memory_guard_timer.sh |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Detect one-time critical storage reclaim epoch
@@ -470,8 +603,14 @@ jobs:
           set -euo pipefail
           bash -n control/ops/vm_actions/storage_reclaim.sh
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          set +e
           { printf 'APPLY=1\nVOICEVOX_ARCHIVE=0\nAIVIS_ENGINE=0\n'; cat control/ops/vm_actions/storage_reclaim.sh; } |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+          reclaim_rc=$?
+          set -e
+          if (( reclaim_rc != 0 )); then
+            echo "::warning::bounded storage reclaim exited ${reclaim_rc}; deployment continues because this reclaim is best-effort"
+          fi
 
       - name: Retry gated OpenCode retention after bounded reclaim
         if: ${{ !cancelled() && (steps.opencode_reclaim_epoch.outputs.run == '1') }}
@@ -487,8 +626,8 @@ jobs:
           cat control/ops/vm_actions/opencode_db_retention_now.sh |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
-      - name: Ensure PAPER scheduled improvement timer
-        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+      - name: Compress strategy permanent archive batch
+        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success') && (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) != 'deferred') }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
@@ -496,9 +635,16 @@ jobs:
           SHA: ${{ steps.candidate.outputs.sha }}
         run: |
           set -euo pipefail
+          bash -n control/ops/vm_actions/strategy_archive_compress.sh
           ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
-          cat control/ops/vm_actions/ensure_paper_improve_timer.sh |
+          set +e
+          { printf 'APPLY=1\n'; cat control/ops/vm_actions/strategy_archive_compress.sh; } |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+          compress_rc=$?
+          set -e
+          if (( compress_rc != 0 )); then
+            echo "::warning::strategy archive compression exited ${compress_rc}; deployment continues because this maintenance is best-effort"
+          fi
 
       # Canonical deploy hook for the common corner rotation timer. Stage 1
       # keeps the legacy unit names active; the reviewed rename is gated by
@@ -517,19 +663,6 @@ jobs:
           cat control/ops/vm_actions/ensure_corner_rotation_timer.sh |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
-      - name: Ensure NetHack daily improvement timer
-        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
-        shell: bash
-        env:
-          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
-          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
-          SHA: ${{ steps.candidate.outputs.sha }}
-        run: |
-          set -euo pipefail
-          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
-          cat control/ops/vm_actions/ensure_nethack_daily_improve_timer.sh |
-            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
-
       - name: Ensure host metrics timer
         if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
@@ -545,7 +678,7 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart radio worker after reviewed Soren runtime update
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -553,8 +686,21 @@ jobs:
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -590,16 +736,57 @@ jobs:
           cat control/ops/vm_actions/disable_hanjuku_month_audit_timer.sh |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
+      - name: Remove retired PAPER improvement timer
+        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          bash -n control/ops/vm_actions/disable_paper_improve_timer.sh
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          cat control/ops/vm_actions/disable_paper_improve_timer.sh |
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+
+      - name: Remove retired NetHack daily improvement timer
+        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          bash -n control/ops/vm_actions/disable_nethack_daily_improve_timer.sh
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          cat control/ops/vm_actions/disable_nethack_daily_improve_timer.sh |
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+
       - name: Restart Soren fallback BGM after reviewed runtime update
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -618,15 +805,28 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart resident poll workers after reviewed runtime epoch
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -644,16 +844,67 @@ jobs:
           cat control/ops/vm_actions/restart_poll_workers.sh |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
-      - name: Restart resident soviet_watchdog after reviewed runtime epoch
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+      - name: Restart resident deadline monitor after reviewed runtime epoch
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
+          # deadline_misplacement_monitor.py is a resident Python process. A
+          # projected runtime update is not active until the supervised worker
+          # is replaced; changing the reviewed epoch is the explicit restart decision.
+          if git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- ops/vm_actions/deadline_monitor_restart_epoch; then
+            exit 0
+          fi
+
+          bash -n control/ops/vm_actions/restart_deadline_monitor.sh
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          cat control/ops/vm_actions/restart_deadline_monitor.sh |
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+
+      - name: Restart resident soviet_watchdog after reviewed runtime epoch
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
+        run: |
+          set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -673,15 +924,28 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart active Soren91 agent for reviewed runtime epoch
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -695,16 +959,60 @@ jobs:
           cat control/ops/vm_actions/restart_active_soren91_agent.sh |
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
+      - name: Restart active Hanjuku agent for reviewed runtime epoch
+        if: ${{ !cancelled() && (steps.auth.outputs.operation == 'restart_hanjuku_agent' || (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success'))) }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # Push deploys restart only the agent window when the reviewed epoch
+          # or the parent/adapter code it hot-loads changed. A workflow_dispatch
+          # restart_hanjuku_agent always runs (owner-confirmed, production/main).
+          if [[ "$EVENT_NAME" == "push" ]]; then
+            [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+            [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
+            git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
+            if git -C candidate diff --quiet "$BEFORE_SHA" "$SHA" -- \
+                 ops/vm_actions/hanjuku_agent_restart_epoch \
+                 src/docich/agent src/docich/adapters/retroarch.py; then
+              exit 0
+            fi
+          fi
+
+          bash -n control/ops/vm_actions/restart_active_hanjuku_agent.sh
+          python3 -m py_compile control/ops/vm_actions/restart_active_hanjuku_agent.py
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          cat control/ops/vm_actions/restart_active_hanjuku_agent.sh |
+            ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
+
       - name: Start one reviewed Soren91 manual probe
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -845,15 +1153,28 @@ jobs:
           exit "$rc"
 
       - name: Refresh active Soren91 GAME OPS rails after reviewed Soren update
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           git -C candidate cat-file -e "$BEFORE_SHA^{commit}"
@@ -880,15 +1201,28 @@ jobs:
             ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA"
 
       - name: Restart reviewed Soren status overlay watchers after Soren update
-        if: ${{ !cancelled() && (github.event_name == 'push' && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
+        if: ${{ !cancelled() && ((github.event_name == 'push' || (steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status) == 'applied') && steps.auth.outputs.operation == 'deploy' && steps.auth.outputs.target == 'production' && (steps.deploy_initial.outcome == 'success' || steps.deploy_retry.outcome == 'success')) }}
         shell: bash
         env:
           VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
           VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
           SHA: ${{ steps.candidate.outputs.sha }}
           BEFORE_SHA: ${{ github.event.before }}
+          # docich#6588: the live Soren projection range this deploy actually applied.
+          SOREN_PROJECTION: ${{ steps.deploy_retry.outputs.projection_status || steps.deploy_initial.outputs.projection_status }}
+          SOREN_FROM: ${{ steps.deploy_retry.outputs.projection_from || steps.deploy_initial.outputs.projection_from }}
         run: |
           set -euo pipefail
+          # docich#6588: Soren processes run the projected /home/ubuntu/soren bytes.
+          # While the A/B gate defers the projection nothing changed there, so skip;
+          # the deploy that later applies it reports the full deferred range.
+          if [[ "${SOREN_PROJECTION:-}" == deferred ]]; then
+            echo "Soren projection deferred by the A/B gate; restart postponed"
+            exit 0
+          fi
+          if [[ "${SOREN_PROJECTION:-}" == applied && "${SOREN_FROM:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            BEFORE_SHA="$SOREN_FROM"
+          fi
           [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
           [[ "$BEFORE_SHA" =~ ^[0-9a-f]{40}$ ]]
           if [[ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]] \
@@ -1238,6 +1572,52 @@ jobs:
             exit 1
           fi
           printf '%s\n' "$diagnostics_json"
+
+      - name: Probe reviewed projection blob states
+        if: ${{ steps.auth.outputs.operation == 'probe_projection_blob_state' }}
+        shell: bash
+        env:
+          VM_SSH_HOST: ${{ secrets.VM_SSH_HOST }}
+          VM_SSH_USER: ${{ secrets.VM_SSH_USER }}
+          SHA: ${{ steps.candidate.outputs.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
+          bash -n control/ops/vm_actions/probe_projection_blob_state.sh
+          ssh_args=(-F /dev/null -T -p "$port" -i "$RUNNER_TEMP/vm-ssh/key" -o BatchMode=yes -o IdentitiesOnly=yes -o IdentityAgent=none -o ForwardAgent=no -o ClearAllForwardings=yes -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$RUNNER_TEMP/vm-ssh/known_hosts" -o GlobalKnownHostsFile=/dev/null -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o ConnectTimeout=20)
+          error_file="$RUNNER_TEMP/projection-probe.err"
+          set +e
+          probe_json="$(cat control/ops/vm_actions/probe_projection_blob_state.sh | ssh "${ssh_args[@]}" "$VM_SSH_USER@$VM_SSH_HOST" "exec docich production $SHA" 2>"$error_file")"
+          ssh_rc=$?
+          set -e
+          probe_rc="$(python3 - "$probe_json" <<'PY'
+          import json, sys
+          try:
+              data = json.loads(sys.argv[1])
+              if data.get("status") != "executed" or not isinstance(data.get("exit_code"), int):
+                  raise ValueError
+              print(data["exit_code"])
+          except Exception:
+              raise SystemExit(1)
+          PY
+          )" || { cat "$error_file" >&2; exit 1; }
+          [[ "$probe_rc" == "$ssh_rc" ]] || { cat "$error_file" >&2; exit 1; }
+          (( probe_rc >= 0 && probe_rc <= 35 )) || { echo "projection probe transport/status unavailable (code=$probe_rc)" >&2; exit 1; }
+          class_name() {
+            case "$1" in
+              0) printf '%s' 'matches_reviewed_blob_mode_100644' ;;
+              1) printf '%s' 'matches_reviewed_blob_mode_100755' ;;
+              2) printf '%s' 'different_bytes_mode_100644' ;;
+              3) printf '%s' 'different_bytes_mode_100755' ;;
+              4) printf '%s' 'absent' ;;
+              5) printf '%s' 'unsupported_or_unreadable' ;;
+              *) return 1 ;;
+            esac
+          }
+          docs_class=$(( probe_rc % 6 ))
+          fake_class=$(( probe_rc / 6 ))
+          echo "docs_corner_statistics=$(class_name "$docs_class")"
+          echo "fake_obs_websocket=$(class_name "$fake_class")"
 
       - name: Execute owner command on VM
         if: ${{ steps.auth.outputs.operation == 'exec' }}

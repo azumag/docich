@@ -24,8 +24,10 @@ from pathlib import Path
 from typing import Callable, Iterator
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from . import game_switch as _game_switch
 from .adapters import make_coordinator_adapter
 from .config import ConfigError, GlobalConfig, load_game, load_global
+from .hanjuku_family import ORIGINAL, SPEEDRUN, is_hanjuku, is_original, module, name_of
 from .game_switch import (
     DEFAULT_REQUEST_TIMEOUT_S,
     ERROR_QUIESCE_FAILED,
@@ -50,7 +52,6 @@ from .naming import (
     validate_game_name,
     validate_runtime_id,
 )
-from .procs import user_bus_env
 from .trading.soren_output import enqueue_chat
 
 STATE_SCHEMA_VERSION = 1
@@ -58,6 +59,20 @@ STATE_FILE = "retro_corner.json"
 LOCK_FILE = "locks/retro-corner.lock"
 TICK_GUARD_FILE = "locks/retro-corner-tick.lock"
 TERMINAL_STATUSES = {"completed", "interrupted", "failed"}
+# Every fixed switch error code game_switch can record. ``start_failure_code``
+# only ever stores one of these, never a free-form receipt string.
+SWITCH_ERROR_CODES = frozenset(
+    value for name, value in vars(_game_switch).items()
+    if name.startswith("ERROR_") and isinstance(value, str)
+)
+
+
+def _start_failure_code(receipt: object) -> str | None:
+    """Why a terminal start never made the corner active, from its receipt."""
+    result = receipt.get("result") if isinstance(receipt, dict) else None
+    code = result.get("error_code") if isinstance(result, dict) else None
+    return code if isinstance(code, str) and code in SWITCH_ERROR_CODES else None
+
 # 抽選モード: 各時の抽選は lottery_minute から この分数の間に届いた最初の tick だけが行う
 # (毎分 tick の取りこぼしに耐えつつ、遅すぎる抽選で次の正時に食い込ませない)。
 LOTTERY_DRAW_WINDOW_MINUTES = 10
@@ -81,6 +96,10 @@ RECOVER_RUNTIME_DEADLINE_S = 180.0
 # workflow の job timeout (10分) 内に step2/3 を残すため、自然restoreの
 # 600sより短くする。時間切れは rollback して failed のまま残り、再実行できる。
 RESTORE_RECOVERY_TIMEOUT_S = 420.0
+# released owner の記録済み restore request を終端へ運ぶ再送の上限 (#6029)。
+# auto_restore と同じ 3 回・5/15/45 分 backoff。request ごとに durable。
+RELEASED_RESTORE_RESUME_ATTEMPT_LIMIT = 3
+RELEASED_RESTORE_RESUME_BACKOFF_SECONDS = (300.0, 900.0, 2700.0)
 
 
 class RetroCornerError(RuntimeError):
@@ -164,7 +183,18 @@ def load_retro_corner_config(g: GlobalConfig) -> RetroCornerConfig:
     rotation_has_nethack = False
     if rotation_enabled(g):
         raw = dict(raw)
-        raw["games"] = [c.game for c in load_catalog(g) if c.adapter == "game"] or ["gnurobots"]
+        # manual_only rows (hanjuku-speedrun) are started per corner by GameCornerAdapter,
+        # which narrows ``games`` to the corner's own game; they must not join the
+        # shared lottery list or change its slot interval.
+        rotation_games = []
+        for corner in load_catalog(g):
+            if corner.manual_only:
+                continue
+            if corner.adapter == "game":
+                rotation_games.append(corner.game)
+            elif corner.adapter == "text_game":
+                rotation_games.extend(corner.games)
+        raw["games"] = rotation_games or ["gnurobots"]
         rotation_has_nethack = any(c.game == "nethack" for c in load_catalog(g))
 
     cfg = RetroCornerConfig(
@@ -326,10 +356,8 @@ def corner_intro(g: GlobalConfig, game_name: str) -> str:
 
 def describe_strategy_change(state_dir, game_name: str) -> str:
     """ゲーム固有の前回履歴を今回の開始案内向けに短く説明する。"""
-    if game_name == "hanjuku-hero":
-        from .hanjuku_history import describe_latest_run
-
-        return describe_latest_run(Path(state_dir))
+    if is_hanjuku(game_name):
+        return module(game_name, "hanjuku_history").describe_latest_run(Path(state_dir))
 
     if game_name == "ninvaders":
         from .ninvaders.store import PolicyStore
@@ -469,10 +497,10 @@ class RetroCornerManager:
 
     # Catalog adapters whose durable rotation records ``settle_released_failure``
     # may retire for this manager family (#2352). The retro ``game`` manager
-    # settles only ``game`` records; ``NethackCornerManager`` widens the set to
+    # settles ``game``/``text_game`` records; ``NethackCornerManager`` widens the set to
     # its own ``nethack`` records. A record naming any other adapter never
     # becomes permission here.
-    _released_owner_adapters = frozenset({"game"})
+    _released_owner_adapters = frozenset({"game", "text_game"})
 
     def __init__(
         self,
@@ -485,7 +513,6 @@ class RetroCornerManager:
         active_game_reader: Callable[[], str | None] | None = None,
         ensure_runtime: Callable[[], None] | None = None,
         chat: Callable[[str], None] | None = None,
-        spawn=None,
         rng: random.Random | None = None,
         stream_game: Callable[[str], None] | None = None,
         agent_repair: Callable[[str], bool | None] | None = None,
@@ -515,7 +542,6 @@ class RetroCornerManager:
         self._ensure_runtime = ensure_runtime or self._default_ensure_runtime
         self._default_chat = lambda text: enqueue_chat(self.g, text, source="retro-corner")
         self._chat = chat or self._default_chat
-        self._spawn = spawn or self._default_spawn_improve_proc
         self._rng = rng or random.Random()
         self._stream_game = stream_game or self._default_stream_game
         self._agent_repair = agent_repair or self._default_repair_active_agent
@@ -618,8 +644,9 @@ class RetroCornerManager:
         if not isinstance(game, str) or not game:
             return
         lead = "今回は" if getattr(self.config, "mode", "daily") == "lottery" else "本日は"
+        heading = "半熟英雄コーナーです。" if is_hanjuku(game) else "テキストベースゲームコーナーです。"
         text = (
-            "レトロゲームコーナーです。" + lead
+            heading + lead
             + corner_intro(self.g, game)
             + describe_strategy_change(self.g.state_dir, game)
         )
@@ -665,17 +692,18 @@ class RetroCornerManager:
             identity.get("runtime_id"), str
         ):
             return None
+        game = state.get("game")
+        if not is_hanjuku(game):
+            return None
         try:
-            from .hanjuku_commentary import recap_body
-            from .hanjuku_hotload import load as load_hanjuku_run
             from .naming import runtime_directory
 
             runtime_dir = runtime_directory(self.g.state_dir, identity["runtime_id"])
-            run_state = load_hanjuku_run(runtime_dir, identity)
+            run_state = module(game, "hanjuku_hotload").load(runtime_dir, identity)
             if isinstance(run_state, dict):
                 run_state = dict(run_state)
                 run_state["terminal_reason"] = self._end_reason_key(state)
-            return recap_body(runtime_dir, run_state)
+            return module(game, "hanjuku_commentary").recap_body(runtime_dir, run_state)
         except Exception:
             return None
 
@@ -688,7 +716,7 @@ class RetroCornerManager:
         同内容)。他のゲームは ゲーム名＋終了理由＋プレイ時間。
         """
         reason = self._end_reason_key(state)
-        if state.get("game") == "hanjuku-hero":
+        if is_hanjuku(state.get("game")):
             body = self._hanjuku_end_body(state)
             if body is not None:
                 closing = _END_HANJUKU_CLOSING.get(
@@ -701,7 +729,7 @@ class RetroCornerManager:
             title = load_game(self.g, title).title
         except Exception:
             pass
-        if game == "hanjuku-hero" and reason == "game_over":
+        if is_hanjuku(game) and reason == "game_over":
             clause = "タイトル画面への復帰を確認しました"
         else:
             clause = _END_CLAUSE.get(reason, _END_CLAUSE_DEFAULT)
@@ -724,7 +752,7 @@ class RetroCornerManager:
             for number, part in enumerate(
                 _end_result_chat_parts(self._end_result_text(state, completed_at)), 1
             ):
-                if state.get("game") == "hanjuku-hero" and self._chat is self._default_chat:
+                if is_hanjuku(state.get("game")) and self._chat is self._default_chat:
                     # Keep transport identity out of the visible story. The shared
                     # queue keeps source-based mirror exclusions intact while an
                     # optional run/part dedup key distinguishes equal passages.
@@ -922,6 +950,9 @@ class RetroCornerManager:
                     updates = dict(
                         status="interrupted",
                         end_reason="switch-terminal-before-corner-active",
+                        # The live error fields are cleared (they mean "still
+                        # failed"); the cause survives here for the monitor.
+                        start_failure_code=_start_failure_code(receipt),
                         last_error=None,
                         last_error_code=None,
                     )
@@ -1119,9 +1150,16 @@ class RetroCornerManager:
                         "queued", game=target, previous_game=previous,
                         detail="released stop request removal failed",
                     )
+                # The proof above already accepted this receipt, and the store
+                # lock is still held, so it cannot have changed since.
+                try:
+                    receipt = self.store.receipts.load(request_id)
+                except StateCorruptError:
+                    receipt = None
                 state.update(
                     status="interrupted",
                     end_reason="switch-terminal-before-corner-active",
+                    start_failure_code=_start_failure_code(receipt),
                     last_error=None,
                     last_error_code=None,
                 )
@@ -1283,6 +1321,150 @@ class RetroCornerManager:
             game=target,
             previous_game=previous,
             detail="終了後に失敗したreleased ownerをinterruptedとして確定",
+        )
+
+    def resume_released_restore_request(self) -> CornerResult | None:
+        """Re-drive the recorded post-finish restore request to terminal (#6029).
+
+        A corner that finished its run and then failed its restore switch
+        keeps that restore request id in ``switch_request_id``. Once the
+        rotation has released the owner, ``_terminalize_released_finish_failure``
+        correctly refuses to retire while that request can still land -- but
+        the request's original driver is gone (``_finish_locked`` already
+        returned), the bounded restore replay only accepts *terminal*
+        originals (``restore-failure-unproven``), and the plane recovery only
+        runs while a reservation is still latched. An orphaned non-terminal
+        receipt or in-flight canonical element then defers the settle with no
+        owner left to finish it (2026-11-26 NetHack: ``auto_restore`` noop x3
+        -> ``restore-recovery-exhausted`` -> ``released-unverified``, the
+        owner stayed ``failed`` until an unrelated event terminalized the
+        request hours later).
+
+        This is the missing driver, not a looser proof: it resends the exact
+        recorded request (same id, operation, target and payload identity),
+        which the coordinator's receipt contract converges -- an accepted
+        replay is resolved through ``_recover_locked``, a queued head stays
+        queued for the FIFO watchdog, and a missing receipt performs the
+        restore the corner still owes the base game. Retirement itself still
+        requires the terminal receipt and clean canonical proofs inside
+        ``settle_released_failure``; this method never writes corner status.
+
+        The attempt budget is durable per recorded request (3 attempts,
+        5/15/45 minute backoff) so a permanently failing drive cannot loop
+        forever, and the last outcome is recorded in the state file so the
+        next recurrence is diagnosable without logs. The coordinator call
+        runs outside the corner lock; callers must not hold the store lock.
+        """
+
+        with self._locked():
+            state = self._read_state()
+            if state.get("status") != "failed":
+                return None
+            switch_id = state.get("switch_request_id")
+            owner = state.get("rotation_request_id")
+            if (not isinstance(switch_id, str) or not switch_id
+                    or switch_id == owner):
+                # The prelaunch shape keeps its own reviewed engines; only
+                # the post-finish restore request is resumed here.
+                return None
+            game = state.get("game")
+            previous = state.get("previous_game")
+            if (not isinstance(game, str) or not game
+                    or not isinstance(previous, str) or not previous
+                    or previous == game):
+                return None
+            record = state.get("released_restore_resume")
+            if (not isinstance(record, dict)
+                    or record.get("request_id") != switch_id):
+                record = {"request_id": switch_id,
+                          "attempts": 0,
+                          "next_attempt_at": 0.0,
+                          "last_status": None}
+                state["released_restore_resume"] = record
+            attempts = record.get("attempts")
+            if type(attempts) is not int or attempts < 0:
+                attempts = 0
+                record["attempts"] = 0
+            now = self._local_now().timestamp()
+            if attempts >= RELEASED_RESTORE_RESUME_ATTEMPT_LIMIT:
+                return None
+            next_at = record.get("next_attempt_at")
+            if (isinstance(next_at, (int, float))
+                    and not isinstance(next_at, bool) and now < next_at):
+                return None
+            try:
+                receipt = self.store.receipts.load(switch_id)
+            except (NameValidationError, StateCorruptError,
+                    TypeError, ValueError):
+                # An unreadable receipt cannot prove the request is dead or
+                # alive; the settle engine owns that refusal, so do not add
+                # a second driver on top of unproven evidence.
+                return None
+            if (isinstance(receipt, dict)
+                    and receipt.get("status") in TERMINAL_RECEIPT_STATUSES):
+                # Already terminal: whatever still defers the settle is
+                # canonical-side evidence with its own drivers (plane
+                # recovery, FIFO watchdog, retiring cleanup).
+                return None
+            expected_source = (
+                state.get("bot_identity") if is_hanjuku(game) else None
+            )
+            backoff_index = min(attempts + 1,
+                                len(RELEASED_RESTORE_RESUME_BACKOFF_SECONDS)) - 1
+            # Persist the budget before the coordinator call so a crash
+            # mid-drive cannot re-arm an uncounted attempt: count this
+            # attempt and arm its backoff deadline up front. The post-call
+            # write below only records the outcome and never re-counts.
+            record.update(
+                attempts=attempts + 1,
+                last_status="in_progress",
+                next_attempt_at=(
+                    now + RELEASED_RESTORE_RESUME_BACKOFF_SECONDS[backoff_index]
+                ),
+            )
+            self._write_state(state)
+        try:
+            result = self._invoke_coordinator(
+                self.coordinator.switch, previous,
+                request_id=switch_id, expected_source=expected_source,
+                timeout_s=RESTORE_RECOVERY_TIMEOUT_S,
+            )
+        except Exception as exc:
+            result = CornerResult("failed", game=game, previous_game=previous,
+                                  detail=_safe_detail(exc))
+        status = getattr(result, "status", None)
+        if not isinstance(status, str) or not status:
+            status = "unknown"
+        error_code = getattr(result, "error_code", None)
+        try:
+            with self._locked():
+                latest = self._read_state()
+                resume_record = latest.get("released_restore_resume")
+                if (isinstance(resume_record, dict)
+                        and resume_record.get("request_id") == switch_id):
+                    resume_record.update(
+                        last_status=status,
+                        last_error_code=(
+                            error_code if isinstance(error_code, str) else None
+                        ),
+                        next_attempt_at=(
+                            self._local_now().timestamp()
+                            + RELEASED_RESTORE_RESUME_BACKOFF_SECONDS[
+                                backoff_index]
+                        ),
+                    )
+                    self._write_state(latest)
+        except (RetroCornerError, OSError):
+            pass
+        if status in {"queued", "in_progress", "busy"}:
+            status = "queued"
+        elif status not in {"succeeded", "failed"}:
+            status = "unknown"
+        return CornerResult(
+            status,
+            game=game,
+            previous_game=previous,
+            detail=getattr(result, "detail", None),
         )
 
     def settle_released_failure(self, request_id: str, *, corner_id: str) -> bool | None:
@@ -1467,8 +1649,17 @@ class RetroCornerManager:
         known = ledger.get("known_corners")
         record = known.get(corner_id) if isinstance(known, dict) else None
         if (not isinstance(record, dict)
-                or record.get("adapter") not in self._released_owner_adapters
-                or record.get("game") != game):
+                or record.get("adapter") not in self._released_owner_adapters):
+            return False
+        if record.get("adapter") == "text_game":
+            # The catalog row names the parent, while the durable execution
+            # state names the concrete subgame selected inside that parent.
+            # The manager's scoped games are the only proof that the concrete
+            # owner belongs to this text-game row.
+            if (record.get("game") != corner_id
+                    or game not in set(getattr(self.config, "games", ()) or ())):
+                return False
+        elif record.get("game") != game:
             return False
         released = ledger.get("released_requests")
         pointer = released.get(corner_id) if isinstance(released, dict) else None
@@ -1806,139 +1997,6 @@ class RetroCornerManager:
             detail=detail if isinstance(detail, str) else None,
         )
 
-    def _default_spawn_improve_proc(self, argv: list[str], log_path: Path) -> None:
-        import subprocess
-
-        Path(log_path).parent.mkdir(parents=True, exist_ok=True)
-        # 終了時改善の LLM 実実行は live 設定の improve_agents 非空が合意の記録。
-        # 子プロセスへ明示許可を引き継ぐ (tick の service 環境には無いため)。
-        env = dict(os.environ)
-        env["DOCICH_ALLOW_REAL_AI"] = "1"
-        if sys.platform == "linux" and os.environ.get("INVOCATION_ID"):
-            # setsid/start_new_session は systemd の cgroup を抜けない。
-            # retro-corner.service は KillMode=control-group の oneshot なので、
-            # 子を同じ cgroup で起動すると tick 終了時に改善も殺される。
-            # 改善とそのAI子プロセスを独立した bounded user service に投入し、
-            # 投入失敗時は親cgroupへ安全にフォールバックしない。
-            # systemd-run --user は user manager の bus を XDG_RUNTIME_DIR から
-            # 解決するため、timer 起動の unit 環境に依存せず spawn 側で既定化する
-            # (#947: Failed to connect to bus: No medium found)。
-            import uuid
-
-            repo_root = getattr(self.g, "repo_root", _repo_root())
-            command = [
-                "systemd-run", "--user", "--quiet", "--collect",
-                f"--unit=docich-retro-improve-{uuid.uuid4().hex}",
-                "--property=Type=exec",
-                # Bounded wait on the cross-corner improve lane (1800s) plus
-                # the job's own work budget.
-                "--property=RuntimeMaxSec=3600",
-                "--property=TimeoutStopSec=30",
-                "--property=UMask=0077",
-                f"--working-directory={repo_root}",
-                f"--property=StandardOutput=append:{Path(log_path).resolve()}",
-                f"--property=StandardError=append:{Path(log_path).resolve()}",
-                "--setenv=DOCICH_ALLOW_REAL_AI=1",
-                f"--setenv=PYTHONPATH={repo_root / 'src'}",
-            ]
-            if env.get("PATH"):
-                command.append(f"--setenv=PATH={env['PATH']}")
-            try:
-                submitted = subprocess.run(
-                    [*command, "--", *argv],
-                    check=False,
-                    capture_output=True,
-                    text=True,
-                    timeout=30,
-                    stdin=subprocess.DEVNULL,
-                    env=user_bus_env(),
-                )
-            except subprocess.TimeoutExpired as exc:
-                raw = exc.stderr
-                if isinstance(raw, bytes):
-                    raw = raw.decode("utf-8", "replace")
-                detail = _safe_detail((raw or "").strip())
-                raise RetroCornerError(
-                    "改善ジョブの起動がタイムアウトしました (systemd-run 30s)"
-                    + (f": {detail}" if detail else "")
-                ) from exc
-            if submitted.returncode != 0:
-                # The operator needs the exit status and systemd's own message;
-                # the full argv only pushed them past the 240-char durable limit.
-                detail = _safe_detail((submitted.stderr or "").strip())
-                raise RetroCornerError(
-                    f"改善ジョブの起動に失敗しました (rc={submitted.returncode})"
-                    + (f": {detail}" if detail else "")
-                )
-            return
-        with open(log_path, "ab") as log_fh:
-            subprocess.Popen(
-                argv,
-                stdin=subprocess.DEVNULL,
-                stdout=log_fh,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-                cwd=str(getattr(self.g, "repo_root", _repo_root())),
-                env=env,
-            )
-
-    @staticmethod
-    def _spawn_window_args(state: dict[str, object]) -> list[str]:
-        """確定したコーナー期間のepoch秒引数 (不正なら空でstate読みへ戻す)。"""
-        values = []
-        for key in ("started_at", "ends_at"):
-            raw = state.get(key)
-            if not isinstance(raw, str) or not raw:
-                return []
-            try:
-                values.append(dt.datetime.fromisoformat(raw).timestamp())
-            except (ValueError, TypeError, OverflowError, OSError):
-                return []
-        return ["--started-at", f"{values[0]:.6f}", "--ends-at", f"{values[1]:.6f}"]
-
-    def _spawn_improve_once(self, state: dict[str, object]) -> None:
-        """終了時改善ジョブを切り離して起動する。失敗しても finish を壊さない。"""
-        if state.get('game') == 'hanjuku-hero':
-            state['improve_job'] = {'spawned': False, 'reason': 'hanjuku-improvement-deferred'}
-            return
-        if state.get("game") == "nethack":
-            state["improve_job"] = {
-                "spawned": False,
-                "reason": "nethack-improvement-not-supported",
-            }
-            return
-        agents = (self.config.improve_agents or "").strip()
-        date_str = state.get("date")
-        if not agents or not isinstance(date_str, str) or not date_str:
-            return
-        try:
-            dt.date.fromisoformat(date_str)
-        except ValueError:
-            state["improve_job"] = {"spawned": False, "error": f"日付が不正です: {date_str}"}
-            return
-        log_path = Path(self.g.state_dir) / "logs" / f"retro-corner-improve-{date_str}.log"
-        argv = [
-            sys.executable, "-m", "docich", "--config", str(self.g.config_path),
-            "retro-corner", "improve-once", "--date", date_str,
-        ]
-        # 日次複数ゲームでは select_game(日付) が実走ゲームと一致しないため、
-        # 終了したゲームを argv で明示する (state は次コーナーで上書きされる)。
-        game = state.get("game")
-        if isinstance(game, str) and game:
-            argv += ["--game", game]
-        # queue dispatchでは次コーナーが共有stateを上書きし得るため、確定済みの
-        # コーナー期間も明示して競合させる (job側のstate読みを不要にする)。
-        argv += self._spawn_window_args(state)
-        request_id = state.get("rotation_request_id")
-        if (state.get("game") == "moon-buggy"
-                and isinstance(request_id, str) and request_id):
-            argv += ["--request-id", request_id]
-        try:
-            self._spawn(argv, log_path)
-            state["improve_job"] = {"spawned": True, "date": date_str, "log": str(log_path)}
-        except Exception as exc:
-            state["improve_job"] = {"spawned": False, "error": _safe_detail(exc)}
-
     def improve_once(
         self,
         date_str: str,
@@ -2016,7 +2074,7 @@ class RetroCornerManager:
             return self._state_result(state)
 
         expected_source = None
-        if game == 'hanjuku-hero':
+        if is_hanjuku(game):
             expected_source = state.get('bot_identity')
             if not isinstance(expected_source, dict):
                 raise RetroCornerError('Hanjuku runtime identity missing before restore')
@@ -2026,6 +2084,11 @@ class RetroCornerManager:
             state["switch_request_id"] = request_id
         state["status"] = "restoring"
         self._write_state(state)
+        if expected_source is not None:
+            # docich#4250 (a): a round_boundary timeout keeps this source active,
+            # so the next switch must carry the manual save request the adapter
+            # consumes; otherwise it waits for terminal evidence and times out again.
+            self._prepare_resume_manual_save(state, request_id, expected_source)
         try:
             if previous is None:
                 result = self._invoke_coordinator(
@@ -2085,7 +2148,6 @@ class RetroCornerManager:
             # 投稿する。improve 起動の成否に結果まとめは依存させない。
             if self.announce_end_result:
                 self._announce_end_result_locked(state, completed_at)
-            self._spawn_improve_once(state)
             self._write_state(state)
             return self._state_result(state)
         except Exception as exc:
@@ -2150,13 +2212,13 @@ class RetroCornerManager:
         poisons later rotations.  A request budget of None means the slot is
         already over, which is also insufficient.
 
-        Only hanjuku-hero targets are gated: both constants were measured on
+        Only Hanjuku-family targets are gated: both constants were measured on
         the hanjuku resume path (materialize->restore) and the residual claim
-        that poisons later rotations is specific to hanjuku_resume.claim().
+        that poisons later rotations is specific to the resume claim step.
         Other adapters were not measured and stay ungated for now.
         """
 
-        if target != "hanjuku-hero":
+        if not is_hanjuku(target):
             return True
         return timeout_s is not None and timeout_s >= SWITCH_MIN_START_BUDGET_S
 
@@ -2297,6 +2359,7 @@ class RetroCornerManager:
                     self._bind_hanjuku_start(state, receipt)
                     state.pop("switch_request_id", None)
                     state.pop("switch_status", None)
+                    state.pop("start_failure_code", None)
                     state.update(
                         status="active",
                         started_at=now.isoformat(),
@@ -2328,6 +2391,7 @@ class RetroCornerManager:
                         status="interrupted",
                         completed_at=now.isoformat(),
                         end_reason="switch-terminal-before-corner-active",
+                        start_failure_code=_start_failure_code(receipt),
                         last_error=None,
                         last_error_code=None,
                     )
@@ -2399,7 +2463,8 @@ class RetroCornerManager:
 
     @staticmethod
     def _bind_hanjuku_start(state, transition):
-        if state.get('game') != 'hanjuku-hero':
+        game = state.get('game')
+        if not is_hanjuku(game):
             return
         # Bind the identity committed by THIS start, never whichever runtime
         # happens to be active at the monitor's first observation.
@@ -2412,13 +2477,13 @@ class RetroCornerManager:
         identity = result.get('active_runtime') if isinstance(result, dict) else None
         keys = ('game', 'runtime_id', 'generation', 'lease_id')
         if (not isinstance(identity, dict) or set(identity) != set(keys)
-                or identity.get('game') != 'hanjuku-hero'
+                or identity.get('game') != game
                 or type(identity.get('generation')) is not int or identity['generation'] < 1
                 or not all(isinstance(identity.get(k), str) and identity[k]
                            for k in ('runtime_id', 'lease_id'))
                 or receipt.get('status') != 'succeeded'
                 or receipt.get('request_id') != state.get('switch_request_id')
-                or receipt.get('target') != 'hanjuku-hero'
+                or receipt.get('target') != game
                 or identity.get('runtime_id') != receipt.get('runtime_id')
                 or identity.get('generation') != receipt.get('generation')
                 or result.get('status') != 'succeeded'):
@@ -2590,6 +2655,7 @@ class RetroCornerManager:
             started = self._local_now()
             state.pop("switch_request_id", None)
             state.pop("switch_status", None)
+            state.pop("start_failure_code", None)
             state.update(status="active", started_at=started.isoformat(),
                          ends_at=(started + dt.timedelta(minutes=self.config.duration_minutes)).isoformat())
             self._announce_start_locked(state)
@@ -2679,6 +2745,7 @@ class RetroCornerManager:
         started = self._local_now()
         state.pop("switch_request_id", None)
         state.pop("switch_status", None)
+        state.pop("start_failure_code", None)
         state.update(
             status="active",
             started_at=started.isoformat(),
@@ -2753,7 +2820,7 @@ class RetroCornerManager:
             # DISABLED: no file and no behaviour change.
             from .agent import telemetry as telemetry_mod
             tel = telemetry_mod.AgentTelemetry.from_env(
-                self.g.state_dir, 'hanjuku-hero', 'corner', role='corner')
+                self.g.state_dir, state.get('game') or ORIGINAL, 'corner', role='corner')
             telemetry_mod.set_active(tel)
             try:
                 return self._wait_hanjuku(state)
@@ -2821,10 +2888,10 @@ class RetroCornerManager:
                         return self._finish_locked(latest, self._local_now())
 
     def _scripted_hanjuku(self, state):
-        if state.get('game') != 'hanjuku-hero':
+        game = state.get('game')
+        if not is_hanjuku(game):
             return False
-        from .hanjuku_run import enabled
-        return enabled(load_game(self.g, 'hanjuku-hero'))
+        return module(game, 'hanjuku_run').enabled(load_game(self.g, game))
 
     def _wait_hanjuku(self, state):
         """No fixed session deadline: observe until game-over or 300s stasis."""
@@ -2832,9 +2899,17 @@ class RetroCornerManager:
         from .agent import telemetry as telemetry_mod
         from .agent.fence import AgentFence, shared_section
         from .game_switch import DeadlineExceededError, GameSwitchBusyError
-        from .hanjuku_run import event
-        from . import hanjuku_hotload
         from .naming import runtime_directory
+        # The corner state of a running hanjuku corner carries ``game``; an older
+        # state only has the owned identity, whose game is authoritative.
+        owned = state.get('bot_identity')
+        game = state.get('game') or (owned.get('game') if isinstance(owned, dict) else None)
+        if not is_hanjuku(game):
+            if not isinstance(owned, dict):
+                raise RetroCornerError('Hanjuku runtime identity missing before observation')
+            game = ORIGINAL
+        event = module(game, 'hanjuku_run').event
+        hotload = module(game, 'hanjuku_hotload')
         from .adapters.base import AdapterError
         next_repair = 0.
         not_ready = 0
@@ -2849,7 +2924,7 @@ class RetroCornerManager:
                 return stopped
             canonical, _missing = self.store.canonical.load()
             active = canonical.get('active') or {}
-            if active.get('game') != 'hanjuku-hero':
+            if active.get('game') != game:
                 with self._locked():
                     return self._finish_locked(self._read_state(), self._local_now())
             if owned_runtime is not None and active.get('runtime_id') != owned_runtime:
@@ -2861,7 +2936,7 @@ class RetroCornerManager:
             owned_runtime = active.get('runtime_id')
             fence = AgentFence(game=active['game'], runtime_id=active['runtime_id'],
                                generation=active['generation'], lease_id=active['lease_id'])
-            hanjuku_game = load_game(self.g, 'hanjuku-hero')
+            hanjuku_game = load_game(self.g, game)
             adapter = make_adapter(self.g, hanjuku_game, fence=fence)
             try:
                 observation = shared_section(self.g.state_dir, adapter.observe)
@@ -2899,9 +2974,9 @@ class RetroCornerManager:
             # #1469: durably publish the Hanjuku logic generation this corner is
             # executing, and read back the agent's.  The agent publishes through
             # the same trampoline; a mixed pair fails the teardown gate closed.
-            hanjuku_hotload.publish(runtime_dir, owned_identity, 'corner')
+            hotload.publish(runtime_dir, owned_identity, 'corner')
             terminal_reason = run.get('terminal_reason')
-            teardown_allowed, hotload_status = hanjuku_hotload.generation_gate(
+            teardown_allowed, hotload_status = hotload.generation_gate(
                 runtime_dir, owned_identity, terminal_reason)
             if teardown_allowed:
                 mixed_since = None
@@ -2928,29 +3003,51 @@ class RetroCornerManager:
                 event(runtime_dir, {'event': 'hotload_generation_timeout', 'at': time.time(),
                                     'terminal_reason': terminal_reason, **hotload_status})
             try:
-                from . import hanjuku_narration
+                narration = module(game, 'hanjuku_narration')
                 # Terminal narration is published after observe releases the
                 # shared switch lock and before _finish_locked can start the
                 # next corner. Ordinary narration keeps its asynchronous path.
-                hanjuku_narration.consider(
+                narration.consider(
                     self.g, hanjuku_game, runtime_dir,
                     terminal=bool(run.get('terminal_reason') or run.get('terminal_candidate')))
             except Exception:
                 print('[hanjuku-narration] status=consider_failed', file=sys.stderr)
+            try:
+                from . import hanjuku_periodic
+                # The corner owns the 15-minute progress recap. The input bot
+                # never generates or waits for it; this only publishes a
+                # request and starts one detached, bounded worker.
+                hanjuku_periodic.tick(
+                    self.g, hanjuku_game, runtime_dir, run, owned_identity)
+            except Exception:
+                print('[hanjuku-periodic] status=tick_failed', file=sys.stderr)
             # Network side channel runs only AFTER shared_section has released
             # the input gate. It re-verifies durable terminal evidence itself.
-            from .record_clips import consider_hanjuku
-            consider_hanjuku(self.g, owned_identity)
+            # The new-record clip and this prediction round are original-corner
+            # only; speedrun has its own RTA wager below, on a separate ledger.
+            if is_original(game):
+                from .record_clips import consider_hanjuku  # family: original-only
+                consider_hanjuku(self.g, owned_identity)
             # Resolved through the hot-load trampoline (#3838): the long-lived
             # corner worker must pick up a deployed predictions change without
-            # a process restart.
-            prediction = hanjuku_hotload.module('hanjuku_predictions').tick(
-                self.g, owned_identity)
+            # a process restart. Original corner only (see above).
+            prediction = (hotload.module('hanjuku_predictions').tick(
+                self.g, owned_identity) if is_original(game) else None)
+            if name_of(game) == SPEEDRUN:
+                # Speedrun RTA wager. Never lets a prediction failure reach
+                # the corner loop.
+                try:
+                    from .hanjuku_speedrun.rta import predictions as rta_predictions
+                    rta_prediction = rta_predictions.tick(self.g)
+                except Exception:
+                    rta_prediction = {'mode': 'error', 'error': 'unexpected'}
             with self._locked():
                 latest = self._read_state()
                 if latest.get('status') != 'active':
                     return self._state_result(latest)
                 latest['prediction'] = prediction
+                if name_of(game) == SPEEDRUN:
+                    latest['rta_prediction'] = rta_prediction
                 latest['ends_at'] = None
                 latest['end_reason'] = run.get('terminal_reason')
                 latest['bot_phase'] = run.get('phase')
@@ -2961,18 +3058,18 @@ class RetroCornerManager:
                 latest['bot_runtime_id'] = active['runtime_id']
                 latest['bot_identity'] = dict(owned_identity)
                 try:
-                    from .hanjuku_policy import summary
                     from .retroarch_boundary import read_record
                     bot = read_record(runtime_directory(self.g.state_dir, active['runtime_id'])
                                       / 'hanjuku_bot.json', limit=256 * 1024)
-                    latest['bot_chart'] = summary(bot.get('policy'))
+                    latest['bot_chart'] = module(game, 'hanjuku_policy').summary(
+                        bot.get('policy'))
                     latest['bot_version'] = bot.get('bot_version')
                 except Exception:
                     latest['bot_chart'] = None
                 try:
-                    from .hanjuku_narration import delivery_summary
                     from .retroarch_boundary import read_record
-                    latest['narration'] = delivery_summary(runtime_dir)
+                    latest['narration'] = module(
+                        game, 'hanjuku_narration').delivery_summary(runtime_dir)
                     audio = read_record(runtime_dir / 'audio_volume.json')
                     streams = audio.get('streams') if isinstance(audio.get('streams'), list) else []
                     latest['game_audio'] = {
@@ -2983,13 +3080,13 @@ class RetroCornerManager:
                     latest['game_audio'] = None
                 latest['hotload'] = hotload_status
                 self._write_state(latest)
-                if run.get('terminal_reason') in {'game_over', 'screen_stalled', 'input_stalled'}:
+                if run.get('terminal_reason') in {'game_over', 'screen_stalled', 'input_stalled', 'game_clear'}:
                     # Re-verify durable evidence bound to this runtime,
                     # generation and lease before any teardown; a mismatch
                     # or invalid record raises and fails closed.
-                    from .hanjuku_hotload import runtime_identity, terminal
-                    evidence = terminal(runtime_directory(self.g.state_dir, active['runtime_id']),
-                                        runtime_identity(fence))
+                    evidence = hotload.terminal(
+                        runtime_directory(self.g.state_dir, active['runtime_id']),
+                        hotload.runtime_identity(fence))
                     if evidence is None:
                         raise RetroCornerError('Hanjuku terminal evidence is not durable')
                     latest['terminal_evidence'] = evidence.get('terminal_evidence')
@@ -2998,26 +3095,42 @@ class RetroCornerManager:
                         # #1085 L4: collate base/adjusted charts with outcomes
                         # once; a failure must never block the teardown.
                         try:
-                            from .hanjuku_chart_review import review
-                            latest['chart_review'] = review(
-                                runtime_directory(self.g.state_dir, active['runtime_id']),
-                                runtime_identity(fence))
+                            latest['chart_review'] = module(
+                                game, 'hanjuku_chart_review').review(
+                                    runtime_directory(self.g.state_dir, active['runtime_id']),
+                                    hotload.runtime_identity(fence))
                         except Exception as exc:
                             latest['chart_review'] = {'error': type(exc).__name__}
+                        # owner 2026-11-26: ゲームオーバーごとに改善用 issue を
+                        # 起票する。起票は detached filer に任せ、失敗しても
+                        # 終端処理と corner 解放を止めない。
+                        try:
+                            from .hanjuku import month_audit
+                            month_audit.record_game_over(
+                                runtime_dir,
+                                run=run,
+                                identity=owned_identity,
+                                rotation_request_id=latest.get('rotation_request_id'),
+                                terminal_evidence=evidence,
+                                chart_review=latest.get('chart_review'))
+                        except Exception as exc:
+                            print(
+                                f"[hanjuku-game-over-audit] status=failed error={type(exc).__name__}",
+                                file=sys.stderr)
                     if run.get('terminal_reason') in {'screen_stalled', 'input_stalled'}:
                         # A screen/input stall ends this corner and releases the
                         # slot to rotation. Record the stop before teardown so
                         # the fix issue carries the measured terminal evidence;
                         # never let filing failure block the teardown.
                         try:
-                            from . import month_audit
+                            from .hanjuku import month_audit
                             month_audit.record_corner_stall(
                                 runtime_dir,
                                 reason=run.get('terminal_reason'),
                                 run=run,
                                 identity=owned_identity,
                                 rotation_request_id=latest.get('rotation_request_id'),
-                                terminal_evidence=latest.get('terminal_evidence'))
+                                terminal_evidence=evidence)
                         except Exception as exc:
                             print(
                                 f"[hanjuku-stall-audit] status=failed error={type(exc).__name__}",
@@ -3048,10 +3161,11 @@ class RetroCornerManager:
         if not self._scripted_hanjuku(state):
             return
 
+        game = state.get("game")
         identity = state.get("bot_identity")
         identity_keys = {"game", "runtime_id", "generation", "lease_id"}
         if (not isinstance(identity, dict) or set(identity) != identity_keys
-                or identity.get("game") != "hanjuku-hero"
+                or identity.get("game") != game
                 or type(identity.get("generation")) is not int
                 or identity["generation"] < 1
                 or not isinstance(identity.get("runtime_id"), str)
@@ -3062,7 +3176,7 @@ class RetroCornerManager:
             raise RetroCornerError("Hanjuku runtime identity is unverified before restore")
 
         reason = state.get("end_reason")
-        if reason not in {"game_over", "screen_stalled", "input_stalled"}:
+        if reason not in {"game_over", "screen_stalled", "input_stalled", "game_clear"}:
             # Explicit stop paths can enter restoring without a terminal frame.
             # Their source runtime is still fenced by verify_runtime and the
             # coordinator's expected_source check in _finish_locked.
@@ -3072,10 +3186,9 @@ class RetroCornerManager:
                 or terminal_generation != identity["generation"]):
             raise RetroCornerError("Hanjuku terminal generation does not match runtime")
 
-        from .hanjuku_hotload import terminal
         from .naming import runtime_directory
 
-        evidence = terminal(
+        evidence = module(game, "hanjuku_hotload").terminal(
             runtime_directory(self.g.state_dir, identity["runtime_id"]), identity
         )
         if (evidence is None
@@ -3653,7 +3766,7 @@ class RetroCornerManager:
         Never relaunch the finished Hanjuku, rewrite its failed receipt, or
         replace another active game. The new capped start has a durable ID.
         """
-        if state.get("game") != "hanjuku-hero" or state.get("previous_game") != "sorengame":
+        if not is_original(state.get("game")) or state.get("previous_game") != "sorengame":
             return None
         evidence = self._restore_failed_receipt(
             state, late_cleanup_proved=True, allow_unrecorded_source=True)
@@ -3975,7 +4088,7 @@ class RetroCornerManager:
         runtime, completed manual save request, newer complete checkpoint — is
         re-proved here; the caller only names the runtime.
         """
-        from . import hanjuku_resume, hanjuku_run
+        from . import hanjuku_resume, hanjuku_run  # family: original-only
         from .retroarch_boundary import read_record
         state_dir = Path(self.g.state_dir)
         runtime = state_dir / 'runtimes' / validate_runtime_id(runtime_id)
@@ -3986,7 +4099,7 @@ class RetroCornerManager:
         adapter = make_coordinator_adapter(self.g, spec)
         sealed = hanjuku_resume.seal_dead_manual_save(
             self.g, spec.runtime_id, adapter=adapter)
-        return CornerResult('completed', game='hanjuku-hero',
+        return CornerResult('completed', game='hanjuku-hero',  # family: original-only
                             detail=f"sealed {sealed['checkpoint']} ({sealed['bytes']} bytes)")
 
     def recover_runtime(self) -> CornerResult:
@@ -4020,6 +4133,7 @@ class RetroCornerManager:
                 if state.get("status") not in {"active", "failed"}:
                     return CornerResult("noop", detail="not-recoverable")
                 identity = state.get("bot_identity")
+                game = state.get("game")
                 identity_keys = {"game", "runtime_id", "generation", "lease_id"}
                 canonical, _missing = self.store.canonical.load()
                 active = canonical.get("active")
@@ -4029,7 +4143,7 @@ class RetroCornerManager:
                     or not isinstance(identity, dict)
                     or set(identity) != identity_keys
                     or any(active.get(key) != identity.get(key) for key in identity_keys)
-                    or identity.get("game") != "hanjuku-hero"
+                    or identity.get("game") != game
                 ):
                     raise RetroCornerError("復旧対象runtimeのidentityを確認できません")
             # Adapter calls can take seconds; the tick guard keeps a live
@@ -4106,6 +4220,54 @@ class RetroCornerManager:
             return stop_manual(self.g, self, self._stop_direct, busy_callback=self._stop_direct)
         return self._stop_direct()
 
+    def _prepare_resume_manual_save(self, state, request_id, expected_source):
+        """Re-arm the manual save the RetroArch adapter consumes (docich#4250 (a)).
+
+        A round_boundary timeout leaves the corner game active. The next switch
+        would wait for terminal evidence again and time out the same way, so the
+        boundary record never reaches reached and the corner stays unconfirmed.
+        When canonical still retains exactly this source after such a cancelled
+        boundary, write the manual save request for this switch request id: the
+        adapter then performs the reviewed manual save instead of waiting.
+
+        Returns True when the record was written. Any identity doubt leaves it
+        absent (fail-closed): a wrong record would authorize the wrong stop.
+        """
+        if not self._scripted_hanjuku(state) or not isinstance(expected_source, dict):
+            return False
+        canonical, _missing = self.store.canonical.load()
+        if canonical.get("phase") != "ready":
+            return False
+        active = canonical.get("active")
+        keys = ("game", "runtime_id", "generation", "lease_id")
+        if not isinstance(active, dict) or any(
+                active.get(key) != expected_source.get(key) for key in keys):
+            return False
+        last = canonical.get("last_result")
+        if (not isinstance(last, dict) or last.get("status") != "failed"
+                or last.get("failure_phase") != "round_boundary"
+                or last.get("boundary_cancelled") is not True):
+            return False
+        retained = last.get("retained_active")
+        if (not isinstance(retained, dict)
+                or any(retained.get(key) != active.get(key) for key in keys)):
+            return False
+        from .agent.fence import shared_section
+        from .naming import runtime_directory
+        from .retroarch_boundary import MANUAL_SAVE_FILE
+        written = []
+
+        def write():
+            atomic_write_json(
+                runtime_directory(self.g.state_dir, active["runtime_id"]) / MANUAL_SAVE_FILE,
+                {**expected_source, "schema": 1, "request_id": request_id,
+                 "allow_unsaved_stop": True})
+            written.append(True)
+
+        shared_section(self.g.state_dir, write)
+        return bool(written)
+
+
     def _request_hanjuku_save(self, state: dict[str, object]) -> None:
         """Write the manual-save request that authorizes a Hanjuku stop.
 
@@ -4129,7 +4291,7 @@ class RetroCornerManager:
             active = canonical.get("active") or {}
             expected = state.get("bot_identity")
             if (canonical.get("phase") != "ready" or not isinstance(expected, dict)
-                    or active.get("game") != "hanjuku-hero"
+                    or active.get("game") != state.get("game")
                     or any(active.get(k) is None or active.get(k) != expected.get(k) for k in
                            ("game", "runtime_id", "generation", "lease_id"))):
                 raise RetroCornerError("Hanjuku stop runtime identity is unverified")
@@ -4160,7 +4322,7 @@ class RetroCornerManager:
         # Through the trampoline (#3838) so a deploy reaches this worker live.
         # tick_active also lets a legacy/no-rotation timer adopt a live run
         # whose corner observe loop never created the round (#4228).
-        from . import hanjuku_hotload
+        from . import hanjuku_hotload  # family: original-only
         prediction_module = hanjuku_hotload.module('hanjuku_predictions')
         prediction_tick = getattr(prediction_module, 'tick_active', None)
         if callable(prediction_tick):
@@ -4292,6 +4454,7 @@ class RetroCornerManager:
                 started = self._local_now()
                 state.pop("switch_request_id", None)
                 state.pop("switch_status", None)
+                state.pop("start_failure_code", None)
                 state.update(status="active", started_at=started.isoformat(),
                              ends_at=(started + dt.timedelta(minutes=self.config.duration_minutes)).isoformat())
                 self._announce_start_locked(state)

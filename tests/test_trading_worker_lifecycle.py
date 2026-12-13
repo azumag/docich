@@ -91,7 +91,7 @@ class TestTradingWorkerLifecycle(unittest.TestCase):
             commands = (
                 [str(launcher), "--config", "live.toml", "run", "trading"],
                 [str(launcher), "--config=live.toml", "run", "trading"],
-                [str(launcher), "--config", "live.toml", "trading", "paper-improve", "--dry-run"],
+                [str(launcher), "--config", "live.toml", "trading", "dashboard-watch", "--once"],
                 [str(launcher), "--config", "live.toml", "paper-corner", "status"],
             )
             for command in commands:

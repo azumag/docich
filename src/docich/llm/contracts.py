@@ -41,8 +41,6 @@ class AgentSpec:
             return f"vercel/{self.model or ''}"
         if self.provider == "amd":
             return f"amd-token-factory/{self.model or ''}"
-        if self.provider == "local":
-            return self.model or "gemma4:12b"
         return self.raw
 
 

@@ -34,6 +34,14 @@ class StagedTests(unittest.TestCase):
             if s != 'journal_vacuum':
                 self.assertNotIn('stage=' + s, r.stdout)
 
+    def test_journal_stage_rotates_before_vacuum(self):
+        r = self.run_helper(stage='journal_vacuum')
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn('CMD sudo -n journalctl --rotate --vacuum-size=200M', r.stdout)
+        text = HELPER.read_text(encoding='utf-8')
+        self.assertIn('sudo -n journalctl --rotate --vacuum-size=200M', text)
+        self.assertNotIn('sudo -n journalctl --vacuum-size=200M', text)
+
     def test_snap_cache_age_gate(self):
         d = tempfile.mkdtemp()
         p = Path(d)

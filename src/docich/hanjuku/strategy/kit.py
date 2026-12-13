@@ -16,18 +16,29 @@ def _is_boss_order(order, mem) -> bool:
     return bool(order) and order.get('target') in (chart.boss_castle(chapter), *chart.boss_sites(chapter))
 
 
+def _order_general(order, mem):
+    """Best confirmed/planned actor for carry rules; unknown stays fail-closed."""
+    from .orders import _sortie_general
+    return _sortie_general(order, mem)
+
+
+def _carry_allowed_cards(cards, order, mem):
+    general = _order_general(order, mem)
+    return [card for card in cards if reference.card_carry_allowed(card, general)]
+
+
 # Owner (2026-09-29): 敵にエッグを使わせない. gcgx ai.html: an enemy general
 # uses its egg when the battle's card IDs total 48 or more (patterns 1-3).
 CARD_IDS = reference.ALL_CARD_IDS
 ENEMY_EGG_CARD_ID_SUM = reference.ENEMY_EGG_CARD_ID_SUM
 
 
-def _cap_card_ids(cards):
-    """Keep cards in plan order while their ID total stays under the enemy egg threshold."""
+def _cap_card_ids(cards, *, enforce_limit=True):
+    """Keep known cards in plan order, optionally under the enemy egg threshold."""
     kept, total = [], 0
     for card in cards:
         card_id = CARD_IDS.get(card)
-        if card_id is None or total + card_id >= ENEMY_EGG_CARD_ID_SUM:
+        if card_id is None or (enforce_limit and total + card_id >= ENEMY_EGG_CARD_ID_SUM):
             continue
         kept.append(card)
         total += card_id
@@ -50,6 +61,7 @@ def _strict_boss_cards(order, mem) -> bool:
 
 def _deploy_cards(order, mem):
     from .execution import bound_fields
+    boss = _is_boss_order(order, mem)
     bound = bound_fields(order, mem)
     if order.get('_execution_bound') is True and bound is None:
         return []
@@ -61,16 +73,27 @@ def _deploy_cards(order, mem):
         return cards
     rare_kit = (mem.get('rare_card_kit') or {}).get(order['step'])
     strong = (mem.get('strong_card_kit') or {}).get(order['step']) if rare_kit is None else None
+    general = _order_general(order, mem)
+    if strong and not reference.card_carry_allowed(strong, general):
+        strong = None
     if _strict_boss_cards(order, mem) and rare_kit is None:
-        cards = list(order['cards'])
+        cards = _carry_allowed_cards(list(order.get('cards') or ()), order, mem)
         # Only a card the measured panel proved out of stock leaves the boss
         # kit (flows.deploy._card_proven_absent); one copy per drop entry.
         for card in (mem.get('card_drop') or {}).get(order['step']) or ():
             if card in cards:
                 cards.remove(card)
-        return _with_strong_card(cards, strong, mem, order['step'])
-    cards = list(rare_kit if rare_kit is not None else
-                 _plan_region(mem).get('card_override', {}).get(order['step'], order['cards']))
+        return _with_strong_card(cards, strong, mem, order['step'], enforce_id_limit=not boss)
+    cards = _carry_allowed_cards(
+        list(rare_kit if rare_kit is not None else
+             _plan_region(mem).get('card_override', {}).get(order['step'],
+                                                        order.get('cards') or ())),
+        order, mem)
+    if (not _is_boss_order(order, mem)
+            and (_plan_region(mem).get('orders') or {}).get(order['step']) not in ('launched', 'launched_unconfirmed')):
+        # Launched orders keep the measured kit for battle evidence; pending
+        # orders must not plan a boss-only card into an ordinary sortie.
+        cards = [card for card in cards if card not in reference.BOSS_ONLY_CARDS]
     # One planned copy leaves the kit per drop entry. g454 12:22: a planned
     # イッテツーン x2 had one copy already picked and the second recorded as
     # dropped; removing every copy of the card shrank the plan below what the
@@ -94,8 +117,8 @@ def _deploy_cards(order, mem):
         zero_cards = {c for c in (zero.get('cards') or ())
                       if int(live_stock.get(c) or 0) <= 0}
         cards = [card for card in cards if card not in zero_cards]
-    capped = _cap_card_ids(cards)
-    if capped != cards and (mem.get('cards_capped') or {}).get(order['step']) != capped:
+    capped = _cap_card_ids(cards, enforce_limit=not boss)
+    if not boss and capped != cards and (mem.get('cards_capped') or {}).get(order['step']) != capped:
         mem.setdefault('cards_capped', {})[order['step']] = capped
         _record(mem, 'cards_capped', chart_step=order['step'],
                 observed_metric={'planned': cards, 'carried': capped,
@@ -104,8 +127,64 @@ def _deploy_cards(order, mem):
     # 出撃時の卵落札 (#1553): 対戦相手が実測記録で判明している出撃は、卵落札を
     # 1枠に加える。追加後もID合計48未満を守る (``_with_extra_card``)。
     dropper = (mem.get('dropper_card_kit') or {}).get(order['step'])
-    carried = _with_extra_card(capped, dropper, mem, order['step'])
-    return _with_strong_card(carried, strong, mem, order['step'])
+    carried = _with_extra_card(capped, dropper, mem, order['step'], enforce_id_limit=not boss)
+    if not carried:
+        # owner 2026-11-24 / docich#5914 (owner 2026-12-01): 計画の札が確定
+        # しない出撃でも取り消さず、在庫の安全な札（egg_drop 0）を携行枠まで
+        # 携行する。追加予定の強い札の枠は1つ残す。
+        # 枠・ID合計の安全弁は _with_extra_card をそのまま通す。
+        room = CARRY_SLOTS - (1 if strong else 0)
+        for card in _auto_carry_safe_cards(mem, order, limit=max(room, 0)):
+            carried = _with_extra_card(carried, card, mem, order['step'], enforce_id_limit=not boss)
+    return _with_strong_card(carried, strong, mem, order['step'], enforce_id_limit=not boss)
+
+
+def _auto_carry_safe_cards(mem, order, limit=None):
+    """The safe cards to carry when the plan names none.
+
+    docich#5914 (owner 2026-12-01): 出撃時点で所持している札があれば適当に
+    最大 ``limit`` 枚選んで出撃を続行し、無ければ札なしで出撃する。計画の札が
+    確定しないことを理由に出撃を取り消さない。owner 2026-11-24 の安全条件
+    （egg_drop がちょうど 0 の札だけを自動携行し、敵へ卵を渡さない）は維持しつつ、
+    通常戦で使えない札は ``reference.AUTO_CARRY_EXCLUDED_CARDS`` で外す
+    (docich#6369)。枚数を1枚から携行枠まで広げる。在庫・消費・破棄済みを尊重し、
+    選択は名前順で決定的。chapter 9 の自城間移動は明示的に札を携行しない。
+    """
+    if order.get('corridor') is True and order.get('purpose') == 'move':
+        return []
+    if limit is None:
+        limit = CARRY_SLOTS
+    stock = mem.get('card_stock')
+    if not isinstance(stock, dict):
+        return []
+    step = order.get('step')
+    spent = set((mem.get('kit_spent') or {}).get(step) or ())
+    dropped = set((mem.get('card_drop') or {}).get(step) or ())
+    chosen = []
+    general = _order_general(order, mem)
+    for name in sorted(stock):
+        if len(chosen) >= limit:
+            break
+        if (not isinstance(name, str) or name in spent or name in dropped
+                or name in reference.BOSS_ONLY_CARDS
+                or name in reference.AUTO_CARRY_EXCLUDED_CARDS
+                or not reference.card_carry_allowed(name, general)):
+            continue
+        try:
+            count = int(stock.get(name) or 0)
+        except (TypeError, ValueError):
+            continue
+        if count <= 0:
+            continue
+        card = reference.CARDS.get(name)
+        if not isinstance(card, dict) or card.get('egg_drop') != 0:
+            continue
+        chosen.append(name)
+    if chosen:
+        _record(mem, 'cards_autocarried', chart_step=step,
+                observed_metric={'cards': chosen},
+                reason='計画にカードが無いが通常戦で使える安全な札（egg_drop 0）が在庫にあるため最大3枚まで携行する')
+    return chosen
 
 
 def _extra_card_name(extra):
@@ -113,7 +192,7 @@ def _extra_card_name(extra):
     return extra if isinstance(extra, str) else (extra or {}).get('card')
 
 
-def _with_extra_card(cards, extra, mem, step):
+def _with_extra_card(cards, extra, mem, step, *, enforce_id_limit=True):
     """A carried add-on card only when a slot, a budget and the kit allow it.
 
     予定札(チャート/調整/レア札)は外さない。追加後も携行ID合計が48未満の時
@@ -126,7 +205,8 @@ def _with_extra_card(cards, extra, mem, step):
         return cards
     if card in ((mem.get('kit_spent') or {}).get(step) or ()) or card in ((mem.get('card_drop') or {}).get(step) or ()):
         return cards
-    if sum(CARD_IDS[c] for c in cards) + CARD_IDS.get(card, ENEMY_EGG_CARD_ID_SUM) >= ENEMY_EGG_CARD_ID_SUM:
+    if (enforce_id_limit
+            and sum(CARD_IDS[c] for c in cards) + CARD_IDS.get(card, ENEMY_EGG_CARD_ID_SUM) >= ENEMY_EGG_CARD_ID_SUM):
         return cards
     return [*cards, card]
 
@@ -150,7 +230,7 @@ def _sortie_defender(mem, order):
     return enemy
 
 
-def _with_strong_card(cards, strong, mem, step):
+def _with_strong_card(cards, strong, mem, step, *, enforce_id_limit=True):
     """A carried strong card only when a slot, a budget and the kit allow it.
 
     予定札(チャート/調整/レア札)は外さない。gcgx: 携行札のID合計が48以上だと敵が
@@ -158,7 +238,7 @@ def _with_strong_card(cards, strong, mem, step):
     携行済みなら足さない(在庫を無駄にしない)。この出撃で消費・破棄した札は
     再び足さない: 一覧に無い札を開くと空の一覧で止まる(g438 04:18)。
     """
-    return _with_extra_card(cards, strong, mem, step)
+    return _with_extra_card(cards, strong, mem, step, enforce_id_limit=enforce_id_limit)
 
 
 RARE_SCAN_LIMIT = 32          # the entire 32-card catalogue, once per observed month
@@ -178,7 +258,15 @@ CARD_UNREADABLE_LIMIT = 6     # unreadable card_select readings before cancellin
 NORMAL_CARD_UNREADABLE_LIMIT = 3  # an ordinary sortie escapes the list sooner (owner: depart anyway)
 SORTIE_CONFIRM_UNREADABLE_LIMIT = 3  # an ordinary unreadable confirmation departs after this many
 SORTIE_CONFIRM_LIMIT = 8      # readings before a readable but mismatched kit is approved
-CARD_STOCK_LIMIT = 24         # observed card names kept for the adjusted-chart request
+# Owner 2026-11-26: keep every catalogue kind. The old 24-kind cap popped the
+# oldest inserted entry whenever a panel read added a kind, so a proven 0 of a
+# purchase target could leave the ledger: S2 never buys an unknown kind, and
+# the dropped target stayed unbuyable. The catalogue is only 32 names, so the
+# adjusted-chart request can carry them all. (The cap's eviction is verified by
+# `test_a_zero_buy_target_survives_a_binding_stock_limit`; live g1342 14-2
+# showed `forget_picked` after an unconfirmed launch instead, which is why its
+# card_stock lost kinds twice at 01:18/01:39.)
+CARD_STOCK_LIMIT = len(reference.ALL_CARD_IDS)  # every catalogue kind stays in the ledger
 
 
 def _card_panel_complete(inventory) -> bool:
@@ -272,6 +360,12 @@ def _observe_card_stock(mem, inventory):
     return revived
 
 
+def _purchase_priority_index():
+    """Owner purchase priority as ``{card: rank}`` (local import: bargains reads kit)."""
+    from .bargains import CARD_PURCHASE_PRIORITY
+    return {name: rank for rank, name in enumerate(CARD_PURCHASE_PRIORITY)}
+
+
 def _buy_targets(mem):
     """Card kinds some current plan can still ask a merchant to sell.
 
@@ -286,12 +380,6 @@ def _buy_targets(mem):
     kit = boss_kit(mem)
     if kit is not None:
         targets.update(kit[1])
-    chapter = mem.get('chapter')
-    if type(chapter) is int:
-        for plan in chart.purchases(chapter):
-            for row in plan.get('cards') or ():
-                if row:
-                    targets.add(row[0])
     return targets
 
 
@@ -305,18 +393,22 @@ def observe_full_card_inventory(mem, rows):
     merchant refused, a card returned or spent outside the bot's ledger).
 
     Returns ``(read_cards, dropped)``: the cards written, and the entries the
-    unchanged ``CARD_STOCK_LIMIT`` (24) dropped -- the read is still the proof,
-    the dropped names are only reported so a truncated ledger stays visible.
+    ``CARD_STOCK_LIMIT`` dropped -- with the 2026-11-26 limit (every catalogue
+    kind) nothing is dropped, and the list stays as a guard should the
+    catalogue ever outgrow the bound.
 
     The limit keeps the cards the bot can actually use first: positive stock
     (in count order), then the proven zeros some plan can still buy
-    (``_buy_targets``), then the other zeros; card ID inside each rank.
-    S2's window reads only inserted the rows they saw, but a full read always
-    rebuilds all 32 catalogue kinds. Dropping the lowest IDs threw away the
-    common 99s (イッテツーン at ID 0) that sorties carry; dropping a usable
-    0 loses it for good, because S2 never buys an unknown kind (ファバード
-    and エンジェリン are high-ID rich-merchant cards). Ties stay in card-ID
-    order, the list's own order, so the choice is deterministic.
+    (``_buy_targets``), in the owner's purchase-priority order, then the other
+    zeros; card ID inside each rank.
+    A full read always rebuilds all 32 catalogue kinds. Dropping the lowest IDs
+    threw away the common 99s (イッテツーン at ID 0) that sorties carry;
+    dropping a usable 0 loses it for good, because S2 never buys an unknown
+    kind (ファバード and エンジェリン are high-ID rich-merchant cards). With
+    the 2026-11-25 purchase priority the 16 target kinds compete for those
+    slots, so if the limit ever binds the zeros kept are the ones the merchant
+    plan buys first. Ties stay in card-ID order, the list's own order, so the
+    choice is deterministic.
     """
     shown = {row['card']: row['stock'] for row in rows}
     stock = mem.setdefault('card_stock', {})
@@ -327,18 +419,22 @@ def observe_full_card_inventory(mem, rows):
         if card not in shown:
             _note_ledger_drift(mem, card, 0, 'full')
     targets = _buy_targets(mem)
+    priority = _purchase_priority_index()
 
     def rank(name):
         count = shown.get(name, 0)
         if count > 0:
             return (0, -count, CARD_IDS[name])
         if name in targets:
-            return (1, 0, CARD_IDS[name])
+            return (1, priority.get(name, len(priority)), CARD_IDS[name])
         return (2, 0, CARD_IDS[name])
 
     keep = set(sorted(ordered, key=rank)[:CARD_STOCK_LIMIT])
     dropped = {card: shown.get(card, 0) for card in ordered if card not in keep}
     stock.clear()
+    inferred = mem.get('card_stock_inferred_full')
+    if isinstance(inferred, dict):
+        inferred.clear()
     for card in ordered:
         if card in keep:
             stock[card] = shown.get(card, 0)

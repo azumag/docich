@@ -15,30 +15,41 @@ from ..os_layer.font import UNKNOWN
 from ... import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust, hanjuku_reference as reference
 from ...hanjuku_egg_reference import enemy_egg_triggers, general_max_hp
 from ..decision_log import _record
-from ..os_layer.commands import (MENU_NAV_BATCH_MAX, MENU_NAV_RELEASE_MS, general_list_batch,
-                                 menu_to, pad)
-from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _empty_sortie_inventory, _general_visible,
-                                _measured_card_select, _options, _present_generals,
-                                _sortie_inventory, _current, month_menu_ready)
+from ..os_layer.commands import (VISIBLE_LIST_BATCH_MAX, VISIBLE_LIST_RELEASE_MS,
+                                 general_list_batch, menu_to, pad)
+from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _empty_card_select, _empty_sortie_inventory,
+                                _general_strict_spans, _general_visible, _measured_card_select, _partial_card_select,
+                                _options, _present_generals, _sortie_inventory, _current, _canonical_general,
+                                month_menu_ready)
 from ..os_layer.world import NAME, _en_route, _owned
 from ..state import egg_memory
+from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..strategy.bargains import forget_picked, note_card_carried
 from ..strategy.boss_cards import UNSEEN, boss_card_reserved, boss_kit
+from ..strategy import card_census as card_census_booking
+from ..strategy import unreadable_card_block
 from ..strategy.kit import (CARD_IDS, CARD_MISS_LIMIT, CARD_SCROLL_LIMIT, CARD_UNREADABLE_LIMIT, CARRY_SLOTS,
                            NORMAL_CARD_UNREADABLE_LIMIT, SORTIE_CONFIRM_UNREADABLE_LIMIT,
                             ENEMY_EGG_CARD_ID_SUM, RARE_SCAN_LIMIT, SORTIE_CONFIRM_LIMIT, _cap_card_ids,
                             _card_panel_complete, _deploy_cards, _extra_card_name, _is_boss_order,
-                            _observe_card_stock,
+                            _observe_card_stock, observe_full_card_inventory,
                             _sortie_defender, _strict_boss_cards)
 from ..strategy.orders import (SOURCE_LOCATION_RECHECK_LIMIT, SORTIE_CANCELLED_OBSERVED_LIMIT,
                                SOURCE_DEFENDER_CANCEL_LIMIT, HERO_BROKEN_SORTIE_CANCEL_LIMIT,
+                               _boss_companion_wait_expired,
+                               _boss_egg_depleted, _boss_sole_consolidation_permitted,
+                               _boss_target_unlocked, _broken_hero_order,
                                _boss_egg_depleted, _boss_target_unlocked, _broken_hero_order,
+                               clear_sortie_launch_priority,
                                _continue_transit_sorties, _defense_move_pick, _few_castles,
                                _finish_order, _garrison_move, _hero_source_alternative, _order,
-                               drop_retired_step_context,
+                               _site_king_down, drop_retired_step_context,
                                _order_hero_alternatives, _record_source_defender_cancel,
+                               _sortie_ordered, hero_attack_sortie_allowed,
                                _record_sortie_cancelled_observed, _reserve_source_guard, _retake_reserved,
-                               _sortie_general, _source, _source_location_recheck, _source_spare_missing,
+                               _sortie_general, _sortie_resume_due, _sortie_resume_owe,
+                               _sortie_resume_outcome,
+                               _source, _source_location_recheck, _source_spare_missing,
                                _staffed_elsewhere, _unplaced_castle_generals)
 
 
@@ -72,6 +83,57 @@ def _cancel_broken_hero_sortie(mem, order):
     return [pad('b')]
 
 
+SITE_UNCONFIRMED_REARM_LIMIT = 2   # site steps reopened from an unreadable launch per month
+VERIFY_LIST_OPEN_LIMIT = 6         # presses that may open the sortie list from the castle menu
+
+
+def _rearm_unconfirmed_site_step(mem, order, sortie):
+    """Reopen a site step whose interrupted launch cannot be verified.
+
+    The destination was never confirmed (the sortie has no target), so the
+    army cannot be marching to this site: keeping the step ``launched_
+    unconfirmed`` only blocks it until the next Y-view reconciliation. Live
+    g1342 2026-11-25 02:11:27-02:11:30 read the castle menu as the sortie
+    list, gave up after three reads and left 4-B1 untouched for 20 minutes.
+    Bounded per step per month; the site's closed marker still wins.
+    """
+    step, target = order['step'], order.get('target')
+    if (mem.get('chapter') or 0) != 4 or target not in chart.boss_sites(4):
+        return False
+    if _site_king_down(mem, target) or sortie.get('target') is not None:
+        return False
+    month = mem.get('month')
+    book = mem.setdefault('site_unconfirmed_rearm', {})
+    entry = book.get(step)
+    if not isinstance(entry, dict) or entry.get('month') != month:
+        entry = {'month': month, 'count': 0}
+    if entry['count'] >= SITE_UNCONFIRMED_REARM_LIMIT:
+        return False
+    entry['count'] += 1
+    book[step] = entry
+    _sorties(mem).pop(step, None)
+    (_world(mem).get('launched_orders') or {}).pop(step, None)
+    for name, launch in list((_world(mem).get('launched') or {}).items()):
+        if isinstance(launch, dict) and launch.get('step') == step:
+            _world(mem)['launched'].pop(name, None)
+    for key in ('rare_card_kit', 'strong_card_kit', 'dropper_card_kit', 'sortie_actor_miss'):
+        (mem.get(key) or {}).pop(step, None)
+    for key in ('general_override', 'source_override', 'card_override'):
+        (_plan_region(mem).get(key) or {}).pop(step, None)
+    (_plan_region(mem).get('order_context') or {}).pop(step, None)
+    (_plan_region(mem).get('sortie_general') or {}).pop(step, None)
+    clear_sortie_launch_priority(mem, step)
+    (_plan_region(mem).setdefault('orders', {}))[step] = 'pending'
+    (mem.get('sortie_verify_open') or {}).pop(step, None)
+    forget_picked(mem)
+    _record(mem, 'site_unconfirmed_rearmed', chart_step=step,
+            general=sortie.get('general'),
+            observed_metric={'target': target, 'count': entry['count'], 'month': month},
+            resulting_event=f'rearm:{step}',
+            reason='出撃先の決定前に割り込まれ、在城確認が上限まで読めないため指示待ちへ戻す')
+    return True
+
+
 def _verify_sortie_source(screen, mem, order):
     """Never select a replacement while checking an interrupted departure.
 
@@ -86,6 +148,22 @@ def _verify_sortie_source(screen, mem, order):
                 reason='出撃記録または将軍名が欠損しているため在城・不在を推定せず検証を保留する')
         _plan_region(mem)['active'] = None
         return [pad('b'), pad('b')]
+    listed = menu_to(screen, 'しゅつげき')
+    if listed is not None:
+        # The castle menu's left column plus the resident rows read as a
+        # general list (live g1342 2026-11-25 02:11:27: candidates しゅつげき/
+        # ステータス + どうし…). Its four rows are not the sortie roster, so a
+        # missing name here proves nothing and must not spend the reads.
+        # Opening the list is bounded: if the press never lands, the ordinary
+        # read budget below still gives up and re-arms the site step.
+        opens = mem.setdefault('sortie_verify_open', {})
+        opens[step] = int(opens.get(step) or 0) + 1
+        if opens[step] <= VERIFY_LIST_OPEN_LIMIT:
+            return _deploy_input(screen, mem, order,
+                                 [pad('a')] if listed == 'here' else [listed],
+                                 '出撃メニューのしゅつげきを開いて出撃元の将軍一覧を確認する')
+        # Past the bound the counter stays over the limit: the ordinary read
+        # budget below resolves the launch instead of restarting this route.
     present = _present_generals(screen)
     if present and sortie['general'] in present and not _general_visible(screen, sortie['general']):
         present = None
@@ -96,33 +174,75 @@ def _verify_sortie_source(screen, mem, order):
             _plan_region(mem)['active'] = None
             _record(mem, 'sortie_verification_held', chart_step=step,
                     reason='一覧で在城・不在を確定できないため出撃未確定を維持して別の指示へ進む')
+            _rearm_unconfirmed_site_step(mem, order, sortie)
             return [pad('b'), pad('b')]
         return _hold_deploy(screen, mem, order, '出撃未確定の将軍の在城・不在を一覧で確定できないため保留')
     cancelled = sortie['general'] in present
-    sortie['status'] = 'cancelled' if cancelled else 'en_route'
+    transition_sortie_status(sortie, SortieStatus.CANCELLED if cancelled else SortieStatus.EN_ROUTE,
+                             reason='source_verification', strict=True)
+    (mem.get('sortie_verify_open') or {}).pop(step, None)
+    resume_owed = False
     if cancelled:
-        from .house import _sortie_state_sig, _tally_sortie_attempt
-        # Issue #3326 (34): roster presence proves the unit stayed behind.
-        _tally_sortie_attempt(mem, sortie.get('target') or sortie.get('planned_target'),
-                              sortie.get('purpose'), 'cancelled_observed',
-                              _sortie_state_sig(mem, sortie.get('source'), sortie['general']))
-        _record_sortie_cancelled_observed(mem, order, sortie)
         status = (_plan_region(mem).get('orders') or {}).get(step)
-        if status not in ('failed',):
+        # docich#5020: a battle-resume source check is not an ordinary failed
+        # launch. Do not increment the generic attempt/cancel suppression
+        # before the same-month re-open is driven (Devin review on #5150).
+        resume_owed = status != 'failed' and _sortie_resume_due(mem, step)
+        if resume_owed:
+            _sortie_resume_owe(mem, step)
+            _record(mem, 'sortie_resume_source_confirmed', chart_step=step,
+                    general=sortie['general'], source=sortie['source'],
+                    observed_metric=present,
+                    reason='再開対象の将軍が出撃元に残っていることを確認したため、通常取消抑止を使わず同じ指示のピッカー再開へ進む')
+        else:
+            from .house import _sortie_state_sig, _tally_sortie_attempt
+            # Issue #3326 (34): roster presence proves cancellation.
+            _tally_sortie_attempt(mem, sortie.get('target') or sortie.get('planned_target'),
+                                  sortie.get('purpose'), 'cancelled_observed',
+                                  _sortie_state_sig(mem, sortie.get('source'), sortie['general']))
+            _record_sortie_cancelled_observed(mem, order, sortie)
+        # _record_sortie_cancelled_observed may have just reached its
+        # retry limit and marked the order failed. Re-read after that mutation;
+        # the pre-record status above is stale and must not resurrect the step.
+        current_status = (_plan_region(mem).get('orders') or {}).get(step)
+        if current_status != 'failed':
             _plan_region(mem).setdefault('orders', {})[step] = 'pending'
     else:
         _plan_region(mem).setdefault('orders', {})[step] = 'launched'
+        # The departure is proven: this logical sortie's selection strikes end.
+        _clear_general_select_strikes(mem, order)
+        _sortie_resume_outcome(mem, step, 'established',
+                reason='出撃元の一覧に出撃将軍がいないため、割り込まれた出撃は成立していたと確定')
     if not cancelled:
         _garrison_move(mem, sortie['general'], source=sortie['source'])
         from .camp_recheck import observe_departure
         observe_departure(mem, sortie['general'], sortie.get('tick'))
+    # owner 2026-11-26: 9話で出撃キャンセルが続く事象を issue から読めるよう、
+    # 「なぜ出発しなかったか」の材料（確認要求・拒否・計画状態・在城観測）を残す。
+    cancel_state = {
+        'step': step,
+        'plan_status': (_plan_region(mem).get('orders') or {}).get(step),
+        'departure_requested': bool((_flow(mem).get('departure_request') or {}).get('step') == step),
+        'decline_sent': bool(mem['sortie_decline'].get('decline_sent'))
+        if isinstance(mem.get('sortie_decline'), dict) else False,
+        'attempt_open': bool(_flow(mem).get('sortie_attempt')),
+        'general': sortie['general'],
+        'target': sortie.get('target') or sortie.get('planned_target'),
+    }
+    launch_metric = dict(present) if isinstance(present, dict) else {'present': present}
+    launch_metric.update({'target': sortie.get('target') or sortie.get('planned_target'),
+                          'purpose': sortie.get('purpose')})
+    if cancelled:
+        launch_metric['cancel_state'] = cancel_state
     _record(mem, 'sortie_cancelled_observed' if cancelled else 'sortie_departed_observed',
             chart_step=step, general=sortie['general'], source=sortie['source'], target=None,
-            observed_metric=present,
+            observed_metric=launch_metric,
             reason='将軍一覧で本人の在城を確認したため再試行可能' if cancelled
             else '出撃元が無人と確認できたため出撃を確定、行先は未確認')
     _flow(mem).pop('sortie_attempt', None)
-    _plan_region(mem)['active'] = None
+    # docich#5020: keep the resumed order driving — ordinary settlements
+    # release to None so next_order picks the best order fresh.
+    _plan_region(mem)['active'] = step if resume_owed else None
     if cancelled:
         # The general is still home, so the carried cards may never have left
         # the field: forget them rather than keep a count that may be ahead.
@@ -184,48 +304,88 @@ def _boss_balmung_generic(mem, order) -> bool:
                 and order.get('target') == chart.boss_castle(2))
 
 
-def _boss_balmung_kit(mem, order, inventory):
-    """Freeze ``バルムンク x min(stock, 2)`` first, then the planned boss cards.
+def _boss_priority_stock(mem, inventory):
+    """Measured boss-candidate stock visible now or proven by this month's sweep."""
+    month = mem.get('month') or f"chapter-{mem.get('chapter')}:unknown"
+    avail = {}
+    if mem.get('rare_scan_month') == month and isinstance(mem.get('card_stock'), dict):
+        for card, count in mem['card_stock'].items():
+            if isinstance(card, str) and type(count) is int and count > 0:
+                avail[card] = count
+    # The unselected live panel is fresher than the ledger; a visible zero is a
+    # measured zero, while rows outside the four-row window keep their sweep/ledger state.
+    for row in inventory.get('rows') or ():
+        card = row.get('card')
+        count = row.get('stock')
+        if isinstance(card, str) and type(count) is int:
+            avail[card] = count
+    held = mem.get(BALMUNG_HELD)
+    if (isinstance(held, dict) and held.get('month') == month
+            and type(held.get('stock')) is int and held['stock'] > 0
+            and 'バルムンク' not in avail):
+        avail['バルムンク'] = held['stock']
+    return avail
 
-    Only the unselected live panel counts (never an old cache), and an already
-    started / spent / dropped / rare-kitted attempt is left alone. The kit keeps
-    the planned cards in order while the carry slots and the 47 card-ID budget
-    allow (``_cap_card_ids``), so バルムンク x2 (32) leaves room for one cheap
-    planned card. The measured copies carried decide the battle tactics.
+
+def _boss_balmung_kit(mem, order, inventory):
+    """Freeze the boss carry kit in the unified 15-card priority order.
+
+    The kit is built only from measured stock.  Before the monthly rare sweep
+    finishes, hidden rows are not invented from the persistent ledger; visible
+    rows and the month's measured バルムンク receipt still count.  Planned cards
+    keep slots the stocked priority cards cannot use.  Unlike an ordinary
+    sortie, this boss kit is not capped by the enemy-egg card-ID budget.
     """
     step = order['step']
-    if ((_plan_region(mem).get('orders') or {}).get(step) not in (None, 'pending')
+    if (not _is_boss_order(order, mem)
+            or (_plan_region(mem).get('orders') or {}).get(step) not in (None, 'pending')
             or (mem.get('rare_card_kit') or {}).get(step) is not None
             or (mem.get('kit_spent') or {}).get(step)
             or (mem.get('card_drop') or {}).get(step)
             or mem.get('picked') or inventory['remaining'] != CARRY_SLOTS):
         return None
-    stock = next((r['stock'] for r in inventory['rows'] if r['card'] == 'バルムンク'), None)
-    if stock is None:
-        # Not in this four-row window: a copy the month's sweep measured counts
-        # (the rare-kit selection scrolls to it and a proven absence drops it).
-        held = mem.get(BALMUNG_HELD)
-        month = mem.get('month') or f"chapter-{mem.get('chapter')}:unknown"
-        stock = held.get('stock') if isinstance(held, dict) and held.get('month') == month else 0
-    if type(stock) is not int or stock < 1:
+    avail = _boss_priority_stock(mem, inventory)
+    general = _sortie_general(order, mem)
+    priority = reference.boss_carry_priority_cards(avail, general, slots=CARRY_SLOTS)
+    if not priority:
         return None
-    count = min(stock, 2)
+    month = mem.get('month') or f"chapter-{mem.get('chapter')}:unknown"
+    panel_complete = inventory.get('more_above') is False and inventory.get('more_below') is False
+    if (priority[0] != 'バルムンク' and mem.get('rare_scan_month') != month
+            and not panel_complete):
+        return None  # finish the bounded sweep before committing below-rank stock
     original = _deploy_cards(order, mem)
-    kit = _cap_card_ids(['バルムンク'] * count + [c for c in original if c != 'バルムンク'])[:CARRY_SLOTS]
-    if kit.count('バルムンク') != count:
+    accounted = list(priority)
+    planned_rest = []
+    for card in original:
+        if card in accounted:
+            accounted.remove(card)
+        else:
+            planned_rest.append(card)
+    if (mem.get('chapter') == 2 and step == '2-B1'
+            and order.get('target') == chart.boss_castle(2)
+            and 'イッテツーン' in planned_rest and int(avail.get('イッテツーン') or 0) > 0):
+        # Preserve the isolated-tested chapter-two kit's cheap road-protection
+        # filler; the priority cards still occupy every earlier slot they can use.
+        planned_rest.sort(key=lambda card: card != 'イッテツーン')
+    kit = [*priority, *planned_rest][:CARRY_SLOTS]
+    if not kit or sorted(kit) == sorted(original):
         return None
     mem.setdefault('rare_card_kit', {})[step] = kit
     mem.pop('rare_scan', None)
     mem.setdefault('strong_card_kit', {}).pop(step, None)
+    first = priority[0]
     _record(mem, 'rare_card_kit', **_deploy_context(order, mem), chart_step=step,
-            observed_metric={'card': 'バルムンク', 'stock': stock, 'cards': kit,
+            observed_metric={'card': first, 'stock': avail.get(first), 'cards': kit,
+                             'priority_cards': priority,
                              'original_cards': original, 'boss': chart.BOSSES.get(mem.get('chapter')),
-                             'boss_damage': reference.boss_damage_card('バルムンク'),
+                             'boss_damage': reference.boss_damage_card(first),
                              'id_sum': sum(CARD_IDS[c] for c in kit),
+                             'stocks': {card: avail.get(card) for card in set(kit)},
                              'inventory_evidence': inventory.get('inventory_evidence'),
                              'observed_rows': inventory.get('observed_rows'),
                              **_card_arrow_metric(inventory)},
-            reason='未選択の実在庫にバルムンク(ボス250)を確認したため、ボス注文の先頭に携行して積極的に使う')
+            reason='未選択の実在庫を統一優先度順に確認したため、ボス注文の携行切り札を優先度順へ揃える')
     return []
 
 
@@ -238,8 +398,11 @@ def _chapter_two_balmung_inventory(mem, order, inventory):
     Never infer stock from an old global cache or alter a selected sortie.
     """
     step = order['step']
+    priority_actions = _boss_balmung_kit(mem, order, inventory)
+    if priority_actions is not None:
+        return priority_actions
     if _boss_balmung_generic(mem, order):
-        return _boss_balmung_kit(mem, order, inventory)
+        return None
     if (mem.get('chapter') != 2 or step != '2-B1'
             or order.get('target') != chart.boss_castle(2)
             or (_plan_region(mem).get('orders') or {}).get(step) not in (None, 'pending')
@@ -327,7 +490,8 @@ def _rare_card_inventory(screen, mem, order, inventory):
         and not _strict_boss_cards(order, mem)
         and not _card_proven_absent('キャトルミュー', inventory)
     )
-    if ((row and row['stock'] > 0) or use_cached_cattle) and inventory['remaining'] > 0:
+    if (not _is_boss_order(order, mem)
+            and ((row and row['stock'] > 0) or use_cached_cattle) and inventory['remaining'] > 0):
         original = _deploy_cards(order, mem)
         kit = _cap_card_ids(['キャトルミュー', *[c for c in original if c != 'キャトルミュー']])[:3]
         mem.setdefault('rare_card_kit', {})[order['step']] = kit
@@ -477,26 +641,18 @@ def _dropper_card_inventory(mem, order, inventory, wanted) -> bool:
 
 
 def _strong_card_names(mem, order):
-    """The cards a sortie may carry as its strong-card supplement, in use order.
+    """The cards a sortie may carry as its strong-card supplement, in carry order.
 
-    Ordinary generals: ``reference.STRONG_CARDS`` (HP halving / big general damage).
-    A monster boss (chapter 5 onward) takes the boss damage column, where
-    クースカン(20) / ノリウツール(8) do almost nothing and the halving effects do
-    not apply (owner 2026-11-04), so its sortie carries the cards that hurt a
-    boss (``reference.BOSS_DAMAGE_CARDS``). A weak general (max HP <=
-    ``SACRIFICE_GENERAL_MAX_HP``) may also spend バグストーム: 50 to the boss at
-    the cost of halving both armies, which a disposable general can afford.
+    Boss and ordinary sorties share ``reference.CARRY_PRIORITY_CARDS``; the
+    ordinary side only removes boss-only cards, and static ownership rules keep
+    monster-only eggless cards such as バグストーム off generals who cannot
+    carry them.
     """
-    chapter = mem.get('chapter')
-    boss = chart.BOSSES.get(chapter) if type(chapter) is int else None
-    if (not _is_boss_order(order, mem) or chapter == 4 or not boss
-            or boss in reference.BOSS_GENERALS):
-        return reference.STRONG_CARDS
-    names = list(reference.BOSS_DAMAGE_CARDS)
-    actor = _sortie_general(order, mem)
-    if reference.sacrifice_general('しゅじんこう' if actor == NAME else actor):
-        names += reference.BOSS_SACRIFICE_CARDS
-    return tuple(names)
+    cards = tuple(reference.CARRY_PRIORITY_CARDS)
+    general = _sortie_general(order, mem)
+    if not _is_boss_order(order, mem):
+        cards = tuple(card for card in cards if card not in reference.BOSS_ONLY_CARDS)
+    return tuple(card for card in cards if reference.card_carry_allowed(card, general))
 
 
 def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
@@ -523,9 +679,10 @@ def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
         return False                     # 残り枠は予定札で埋まる
     stock = mem.get('card_stock') or {}
     used = sum(CARD_IDS[c] for c in wanted)
+    boss = _is_boss_order(order, mem)
     held = [name for name in _strong_card_names(mem, order)
             if name not in wanted and int(stock.get(name, 0) or 0) > 0
-            and used + CARD_IDS.get(name, ENEMY_EGG_CARD_ID_SUM) < ENEMY_EGG_CARD_ID_SUM
+            and (boss or used + CARD_IDS.get(name, ENEMY_EGG_CARD_ID_SUM) < ENEMY_EGG_CARD_ID_SUM)
             and len(wanted) + 1 <= CARRY_SLOTS]
     # Copies the pending base boss kit still needs are not spare (g825).
     card = next((name for name in held if not boss_card_reserved(mem, order, name)), None)
@@ -536,7 +693,7 @@ def _strong_card_inventory(mem, order, inventory, wanted) -> bool:
         _record(mem, 'strong_card_reserved_for_boss', **_deploy_context(order, mem), chart_step=step,
                 observed_metric={'reserved': reserved,
                                  'stock': {name: stock.get(name) for name in reserved},
-                                 'boss_kit': dict(boss_kit(mem)[1]), 'chosen': card},
+                                 'boss_kit': dict((boss_kit(mem) or (None, {}))[1]), 'chosen': card},
                 reason='ボス注文に必要な枚数しかない切り札は、非ボスの出撃へ強い切り札として足さない')
     if card is None:
         return False
@@ -745,16 +902,27 @@ def _selected_actor_guard(screen, mem, order):
         return _hold_guarded_sortie(mem, order, 'sortie_actor_unconfirmed',
             '実一覧で選んだ将軍の証拠がないため配置確認の出撃を取り消す',
             {'selected': selected, 'observed': None, 'screen': screen.kind})
-    if not scoped and (order['general'] != NAME and order.get('source_probe') is not True and not _is_boss_order(order, mem)
-            or not selected or selected == NAME):
-        return None
     row = next((line for line in screen.lines if line.y == 31), None)
     name = row.span(16, 80).strip() if row else None
+    hero_panel_forbidden = (name == NAME and order.get('purpose') != 'move'
+                            and not _is_boss_order(order, mem)
+                            and not hero_attack_sortie_allowed(order, mem))
+    if (not scoped and not hero_panel_forbidden
+            and (order['general'] != NAME and order.get('source_probe') is not True and not _is_boss_order(order, mem)
+                 or not selected or selected == NAME)):
+        return None
     # The name itself is the strong evidence. A readable name that equals the
     # intended actor is accepted even when the しょうぐん menu label is not at
     # its measured columns: the label drifts with the frame's layout while the
     # name stays the actor (g1163 2026-11-10 01:0x: 7 sorties an hour were
     # cancelled after three label misses).
+    if hero_panel_forbidden:
+        (_plan_region(mem).get('general_override') or {}).pop(order['step'], None)
+        (mem.get('sortie_actor_miss') or {}).pop(order['step'], None)
+        return _hold_guarded_sortie(mem, order, 'hero_sortie_forbidden',
+            'この章では主人公の攻撃出撃が禁止されているため実画面の主人公を取り消す',
+            {'selected': selected, 'observed': name, 'screen': screen.kind,
+             'hero_forbidden': True, 'chapter': mem.get('chapter')})
     if not row or not name:
         misses = mem.setdefault('sortie_actor_miss', {})
         misses[order['step']] = misses.get(order['step'], 0) + 1
@@ -839,7 +1007,21 @@ def _deploy_input(screen, mem, order, actions, reason):
 DEPLOY_HOLD_LIMIT = 12   # consecutive unclassified sortie screens before cancelling
 
 
-def _hold_deploy(screen, mem, order, reason, *, card=None, carried=None, hold_variant=None):
+def _empty_kit_blocks_departure(want, carried):
+    """Whether a readable confirm shows no cards while the plan names some.
+
+    docich#5353: the plan names cards but the measured panel shows none.
+    docich#5914 (owner 2026-12-01): only the strict base-chart boss kit still
+    cancels on this (its cards are bought back by the month plan); every other
+    order departs with the measured kit — empty included — instead of
+    cancelling for an unconfirmed plan. A partial mismatch (some cards
+    carried) keeps the existing approve path either way.
+    """
+    return bool(want) and carried == []
+
+
+def _hold_deploy(screen, mem, order, reason, *, card=None, carried=None, hold_variant=None,
+                 extra_metric=None):
     context = _deploy_context(order, mem, expected_metric={'cards': _deploy_cards(order, mem)})
     # docich#4715: an unclassified sortie screen held forever — the live run sat
     # on `field hold` (map_target) for many minutes with months passing and no
@@ -851,48 +1033,650 @@ def _hold_deploy(screen, mem, order, reason, *, card=None, carried=None, hold_va
     if count > DEPLOY_HOLD_LIMIT:
         holds.pop(order['step'], None)
         context.update(observed_metric={'hold_count': count, 'screen': screen.kind})
+        _note_general_select_strike(mem, order)
         return _hold_guarded_sortie(mem, order, 'sortie_hold_abandoned',
                                     '出撃画面を分類できないまま保留上限に達したため取り消す',
                                     {'hold_count': count, 'screen': screen.kind})
     if not (mem.get('retry_context') or {}).get(order['step']):
         context.update(strategy_variant='sortie_cards_unclassified' if screen.kind == 'sortie_confirm'
                        else 'sortie_menu_unclassified', deviation_reason=reason)
+    observed = {'hand': screen.hand,
+                # OCR yield: live frames can render with no
+                # readable text at all (g1163 2026-11-10 04:39:
+                # 299x224 frames parsed to ''), so the held screen
+                # records how much text it actually produced.
+                'text_len': len(getattr(screen, 'text', '') or ''),
+                'candidates': [{'x': x, 'y': y, 'text': w[:80]} for x, y, w in _options(screen)[:32]],
+                'carried_cards_read': carried, 'confirmation': 'unclassified',
+                'hold_variant': hold_variant}
+    if extra_metric:
+        observed.update(extra_metric)
+    if screen.kind == 'general_list':
+        _mark_general_select_hold(mem, order)
     _record(mem, 'situation_held', **context, screen=screen.kind, card=card,
-            observed_metric={'hand': screen.hand,
-                             # OCR yield: live frames can render with no
-                             # readable text at all (g1163 2026-11-10 04:39:
-                             # 299x224 frames parsed to ''), so the held screen
-                             # records how much text it actually produced.
-                             'text_len': len(getattr(screen, 'text', '') or ''),
-                             'candidates': [{'x': x, 'y': y, 'text': w[:80]} for x, y, w in _options(screen)[:32]],
-                             'carried_cards_read': carried, 'confirmation': 'unclassified',
-                             'hold_variant': hold_variant},
+            observed_metric=observed,
             reason=reason)
     return []
 
 
 
 GENERAL_LIST_HOLD_LIMIT = 8
+GENERAL_LIST_SCAN_RECOVERY_AFTER = 3   # strict failures before scan-backed narrowing
+STRICT_FAILURE_RECORD_LIMIT = 6
+# Selection-loop guard (owner 2026-11-29): a general-list selection had no counter that
+# noticed "A was pressed and the same list/name came back" or "the cursor
+# ping-pongs between two rows". The roster walk, the hold budget and the
+# absence counter all stayed quiet, so the flow could keep pressing forever.
+# One logical order gets 4 simultaneous watches (oldest evicted), and a watch
+# dies with its order or after this many quiet ticks.
+GENERAL_SELECT_WATCH_LIMIT = 4
+GENERAL_SELECT_STALE_TICKS = 600
+GENERAL_SELECT_CONFIRM_MISS_LIMIT = 3
+GENERAL_SELECT_TARGET_SWITCH_LIMIT = 4
+GENERAL_SELECT_DIRECTION_FLIP_LIMIT = 4
+# A normal walk is at most _scan_press_limit() down presses + the 8-press list
+# hold budget + 16 rows moved one press at a time, so this margin never cuts a
+# legitimate read.
+GENERAL_SELECT_OBSERVATION_MARGIN = 16
+# The watch survives a cancelled sortie's window, so a different finite wait
+# (boss companion, hold budget) can end one visit and start the next minutes
+# later. Counters describe one continuous stay on the list: observations more
+# than this many ticks apart begin a new visit.
+GENERAL_SELECT_VISIT_GAP_TICKS = 2
+# If a visit ends with an unmatched A and the same logical sortie comes back
+# as another visit, that A did not move the list. Other finite waits (a
+# companion hold, an unreadable frame) are not counted here. The A receipt is
+# kept on the watch (``visit_sent_a``) so a hold that arrives *after* the A
+# still counts: overwriting ``last_action`` with the hold no longer hides it.
+GENERAL_SELECT_UNCONFIRMED_VISIT_LIMIT = 4
+# Selection-loop strikes (owner 2026-12-01). Each budget above is finite per
+# attempt, but a rebuilt plan re-issues the same logical sortie with fresh
+# counters, so a full counter could revive again and again inside one chapter.
+# One logical selection keeps a strike count across those re-issues; two or
+# more strikes arm a bounded backoff before that selection may run again. The
+# count is cleared by a proven selection (cards/confirm), a confirmed launch or
+# the chapter change -- it never stops the sortie permanently.
+GENERAL_SELECT_STRIKE_LIMIT = 16
+GENERAL_SELECT_BACKOFF_TICKS = {2: 600, 3: 1200}
+GENERAL_SELECT_BACKOFF_MAX_TICKS = 2400
 
 
-def _hold_general_list_bounded(screen, mem, order, reason, variant):
+def _general_select_logical(order, mem):
+    """The retry guard's cross-step identity, or None when it has none."""
+    from . import sortie_retry_guard
+    return sortie_retry_guard._logical_key(order, mem)
+
+
+def _general_select_key(order, mem):
+    """Logical sortie key for a selection, or the step as its fallback key.
+
+    An A:/I: order whose source/target cannot be read has no cross-step
+    identity; keyed by its step it is still bounded (and, because there is no
+    equivalent re-issue identity, treated like an on-chart step on the second
+    exhausted visit).
+    """
+    key = _general_select_logical(order, mem)
+    if key is None:
+        key = str(order.get('step') or '')
+    return key or None
+
+
+def _new_general_select_entry(step, chapter, tick):
+    return {'step': step, 'chapter': chapter, 'obs': 0, 'confirm_miss': 0,
+            'target_switches': 0, 'direction_flips': 0, 'unconfirmed_visits': 0,
+            'a_streak': 0, 'last_action': None, 'visit_sent_a': False,
+            'cards_seen': False,
+            'last_target': None, 'last_cursor': None, 'last_cursor_y': None,
+            'last_dir': None, 'roster_size': None, 'target_slot': None,
+            'first_tick': tick, 'last_tick': tick, 'state': 'watching',
+            'visit_closed': False, 'limit': None}
+
+
+def _general_select_int(value, default=0):
+    """A stored counter as an int; a corrupted legacy row must not raise."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _general_select_backoff_ticks(strikes):
+    """The bounded wait a strike count earns; one strike still tries at once."""
+    count = _general_select_int(strikes)
+    if count < 2:
+        return 0
+    if count >= 4:
+        return GENERAL_SELECT_BACKOFF_MAX_TICKS
+    return GENERAL_SELECT_BACKOFF_TICKS[count]
+
+
+def _general_select_strike_table(mem):
+    """The chapter-scoped strike table, with stale-chapter rows dropped."""
+    table = mem.get('general_select_strikes')
+    if not isinstance(table, dict):
+        mem['general_select_strikes'] = table = {}
+        return table
+    chapter = mem.get('chapter')
+    for key, entry in list(table.items()):
+        if not isinstance(entry, dict) or entry.get('chapter') != chapter:
+            table.pop(key, None)
+    return table
+
+
+def _prune_general_select_strikes(table):
+    """Cap the table; the oldest failed selection loses its row first."""
+    if len(table) > GENERAL_SELECT_STRIKE_LIMIT:
+        oldest = sorted(table, key=lambda k: _general_select_int(
+            table[k].get('tick') if isinstance(table.get(k), dict) else 0))
+        for key in oldest[:len(table) - GENERAL_SELECT_STRIKE_LIMIT]:
+            table.pop(key, None)
+
+
+def _note_general_select_strike(mem, order):
+    """Count one failed selection attempt for this logical sortie.
+
+    Called from the bounded evidence sites only (budget exhausted, hold limit,
+    abandoned sortie screen, absent boss), so a normal walk that fails once
+    earns a strike but is not gated (one strike waits zero ticks).
+    """
+    key = _general_select_key(order, mem)
+    if key is None:
+        return 0
+    table = _general_select_strike_table(mem)
+    entry = table.get(key)
+    if not isinstance(entry, dict):
+        entry = {'count': 0, 'tick': 0, 'chapter': mem.get('chapter')}
+    entry['count'] = max(0, _general_select_int(entry.get('count'))) + 1
+    entry['tick'] = _general_select_int(mem.get('tick'))
+    entry['chapter'] = mem.get('chapter')
+    table[key] = entry
+    _prune_general_select_strikes(table)
+    wait = _general_select_backoff_ticks(entry['count'])
+    if wait:
+        # Once per (key, count): the row is rewritten only when the strike
+        # count moves, so this is the arming of the next wait, not a per-tick
+        # "still waiting" log.
+        _record(mem, 'sortie_select_backoff', chart_step=order.get('step'),
+                source=_source(order, mem), target=order.get('target'),
+                observed_metric={'key': key, 'strikes': entry['count'],
+                                 'wait_ticks': wait},
+                reason='同じ論理出撃の将軍選択が繰り返し失敗したため、上限付きの待機後にだけ再試行する')
+    return entry['count']
+
+
+def _clear_general_select_strikes_by_key(mem, key):
+    table = mem.get('general_select_strikes')
+    if isinstance(table, dict) and key is not None:
+        table.pop(key, None)
+
+
+def _clear_general_select_strikes(mem, order):
+    """A proven selection/launch ends the strike episode for its sortie."""
+    _clear_general_select_strikes_by_key(mem, _general_select_key(order, mem))
+
+
+def _general_select_backoff(order, mem):
+    """(strikes, wait_ticks, remaining_ticks) for this logical sortie.
+
+    ``remaining_ticks`` is > 0 while the selection must not be retried. It is
+    measured from the last strike and the wait is capped, so an order never
+    stops forever. A clock that went backwards (a restore or a lost tick) is
+    treated as the wait being over instead of restarting it, so the wait can
+    never exceed the schedule.
+    """
+    key = _general_select_key(order, mem)
+    table = mem.get('general_select_strikes')
+    entry = table.get(key) if key is not None and isinstance(table, dict) else None
+    if not isinstance(entry, dict) or entry.get('chapter') != mem.get('chapter'):
+        return 0, 0, 0
+    count = max(0, _general_select_int(entry.get('count')))
+    wait = _general_select_backoff_ticks(count)
+    if not wait:
+        return count, 0, 0
+    last = entry.get('tick')
+    elapsed = (_general_select_int(mem.get('tick')) - last
+               if type(last) is int else wait)
+    if elapsed < 0:
+        # A restored/regressed clock (or a lost tick) is read as "the wait is
+        # over" instead of restarting it: the wait can never grow past the
+        # capped schedule and a backward clock does not hold the order longer
+        # than a forward one would.
+        return count, wait, 0
+    return count, wait, min(wait, max(0, wait - elapsed))
+
+
+def _general_select_backoff_active(order, mem):
+    return _general_select_backoff(order, mem)[2] > 0
+
+
+def _selection_cursor(screen):
+    """The cursor, or None for a screen whose hand box is not a 4-tuple.
+
+    Deploy's own readers never produce a malformed hand, but the selection
+    budget runs before the last-castle hold and must not turn an unreadable
+    synthetic frame into an exception.
+    """
+    hand = screen.hand
+    if not hand or not isinstance(hand, (tuple, list)) or len(hand) != 4:
+        return None
+    return _current(screen)
+
+
+def _selection_direction(value):
+    """The pad direction in a menu_to/press-run action, if any."""
+    if isinstance(value, str) and value in ('up', 'down', 'left', 'right'):
+        return value
+    actions = value if isinstance(value, list) else [value]
+    for action in actions:
+        if not isinstance(action, dict) or action.get('type') != 'pad':
+            continue
+        for name in action.get('buttons') or ():
+            if name in ('up', 'down', 'left', 'right'):
+                return name
+    return None
+
+
+def _prune_general_select_watch(mem):
+    """Drop finished/stale/chapter-changed watches and cap the table at four."""
+    watch = mem.get('general_select_watch')
+    if not isinstance(watch, dict):
+        mem['general_select_watch'] = watch = {}
+        return watch
+    orders = _plan_region(mem).get('orders') or {}
+    tick = int(mem.get('tick') or 0)
+    chapter = mem.get('chapter')
+    for key, entry in list(watch.items()):
+        if not isinstance(entry, dict) or not entry.get('step'):
+            watch.pop(key, None)
+            continue
+        status = orders.get(entry['step'])
+        if status in ('launched', 'launched_unconfirmed', 'done'):
+            watch.pop(key, None)
+            # A confirmed launch (or a settled order) ends the selection
+            # episode; an unconfirmed one keeps its strikes until the launch
+            # is proven either way.
+            if status in ('launched', 'done'):
+                _clear_general_select_strikes_by_key(mem, key)
+            continue
+        last = entry.get('last_tick')
+        if (entry.get('chapter') != chapter or type(last) is not int
+                or tick - last >= GENERAL_SELECT_STALE_TICKS):
+            watch.pop(key, None)
+    if len(watch) > GENERAL_SELECT_WATCH_LIMIT:
+        oldest = sorted(watch, key=lambda k: int(watch[k].get('last_tick') or 0))
+        for key in oldest[:len(watch) - GENERAL_SELECT_WATCH_LIMIT]:
+            watch.pop(key, None)
+    return watch
+
+
+def _general_select_budget(screen, mem, order):
+    """Bounded evidence that this general-list selection is not progressing.
+
+    Returns backout actions once the same logical order has spent its
+    observation/confirm/switch/flip budget, else None. The watch (not this
+    function) carries the counters across steps re-issued under another A:
+    prefix, because the key is the sortie's logical identity.
+    """
+    step = order.get('step')
+    watch = _prune_general_select_watch(mem)
+    status = (_plan_region(mem).get('orders') or {}).get(step)
+    if status in ('launched', 'launched_unconfirmed', 'done'):
+        return None
+    if order.get('roster_probe') is True:
+        return None
+    key = _general_select_key(order, mem)
+    if key is None:
+        return None
+    tick = int(mem.get('tick') or 0)
+    chapter = mem.get('chapter')
+    logical = _general_select_logical(order, mem)
+    entry = watch.get(key)
+    if not isinstance(entry, dict) or entry.get('chapter') != chapter:
+        entry = _new_general_select_entry(step, chapter, tick)
+        watch[key] = entry
+        if len(watch) > GENERAL_SELECT_WATCH_LIMIT:
+            _prune_general_select_watch(mem)
+    else:
+        # A rebuilt plan re-issues the same logical sortie under a new A:/I:
+        # step; the counters must survive that (only the cleanup key moves).
+        entry['step'] = step
+        if entry.get('state') == 'exhausted':
+            if logical is None:
+                # No cross-step identity (an on-chart step, or an A:/I: step
+                # whose source/target is unreadable): the same list came back
+                # after the backout, so finish it instead of looping again.
+                _finish_order(mem, 'failed',
+                              deviation_reason='将軍選択の打ち切り後も同じ出撃一覧へ戻った',
+                              observed_metric={'obs': int(entry.get('obs') or 0),
+                                               'confirm_miss': int(entry.get('confirm_miss') or 0),
+                                               'target_switches': int(entry.get('target_switches') or 0),
+                                               'direction_flips': int(entry.get('direction_flips') or 0)},
+                              source=_source(order, mem),
+                              reason='将軍一覧の選択を打ち切った後も同じ注文で一覧に戻ったため出撃を取り消す')
+                watch.pop(key, None)
+                return [pad('b'), pad('b')]
+            # An A:/I: step only reaches deploy again after _ready passed, i.e.
+            # the world fingerprint that caused the backout changed (the retry
+            # guard released it). Reusing the exhausted counters would back the
+            # fresh attempt out on its first observation, so start it clean.
+            entry = _new_general_select_entry(step, chapter, tick)
+            watch[key] = entry
+        else:
+            last_tick = entry.get('last_tick')
+            gap = tick - last_tick if type(last_tick) is int else None
+            # Our own B,B closed the list. The next observation is a new visit
+            # even when it lands two ticks later (one B lost, castle_menu ->
+            # list immediately): otherwise the per-visit counters keep adding
+            # up and the selection budget fires before the finite companion
+            # wait it is supposed to leave alone can time out.
+            closed = entry.get('visit_closed') is True
+            entry['visit_closed'] = False
+            if closed or gap is None or gap > GENERAL_SELECT_VISIT_GAP_TICKS:
+                # A different wait ended the previous stay on this list (a
+                # companion hold, an unreadable frame, a battle detour). The
+                # per-visit counters start over; only an A that never moved
+                # the list is carried as a separate, bounded visit count. A
+                # card/confirm screen clears that too (see the transition
+                # note in deploy_step). The A receipt survives a later hold
+                # (``visit_sent_a``), so a hold that overwrote last_action
+                # cannot hide an A that never moved the list.
+                if entry.get('last_action') == 'a' or entry.get('visit_sent_a'):
+                    entry['unconfirmed_visits'] = int(entry.get('unconfirmed_visits') or 0) + 1
+                entry.update(obs=0, confirm_miss=0, target_switches=0,
+                             direction_flips=0, a_streak=0, first_tick=tick,
+                             last_action=None, visit_sent_a=False,
+                             last_target=None, last_cursor=None,
+                             last_cursor_y=None, last_dir=None)
+    # A list observation is a fresh look at the list: the next card/confirm
+    # screen really is the transition off it. Card/confirm holds that repeat
+    # without coming back through the list must not re-arm the clear (see
+    # ``_note_general_select_transition``).
+    entry['cards_seen'] = False
+    cur = _selection_cursor(screen)
+    cur_name = cur[2] if cur and cur[2] else None
+    # The walked roster keeps names the window no longer shows; comparing its
+    # order is what tells a scroll (the cursor stays on the same row while the
+    # names move) from a reversal. Visible rows are the fallback.
+    roster = _listed_generals(screen, mem, order)
+    roster_size = len(roster) if isinstance(roster, list) else None
+    target_slot = (roster.index(cur_name)
+                   if roster_size is not None and cur_name in roster else None)
+    obs = int(entry.get('obs') or 0) + 1
+    confirm_miss = int(entry.get('confirm_miss') or 0)
+    switches = int(entry.get('target_switches') or 0)
+    flips = int(entry.get('direction_flips') or 0)
+    a_streak = int(entry.get('a_streak') or 0)
+    previous = entry.get('last_action')
+    previous_target = entry.get('last_target')
+    previous_dir = entry.get('last_dir')
+    previous_name = entry.get('last_cursor')
+    if previous == 'a' and cur_name:
+        a_streak += 1
+        if previous_target and cur_name == previous_target:
+            # The first observation after A is the list's transition fade; the
+            # list only counts as stuck from the second unchanged observation.
+            if a_streak >= 2:
+                confirm_miss += 1
+        elif previous_target and cur_name != previous_target:
+            # A landed on one name and the cursor is now on another: the
+            # confirm did not stick.
+            switches += 1
+            flips = 0
+            a_streak = 0
+    else:
+        a_streak = 0
+        if previous == 'move' and cur_name and previous_dir:
+            reverted = False
+            if (isinstance(roster, list) and previous_name in roster
+                    and cur_name in roster):
+                delta = roster.index(cur_name) - roster.index(previous_name)
+                reverted = ((previous_dir == 'down' and delta < 0)
+                            or (previous_dir == 'up' and delta > 0))
+            # A lost input leaves the cursor where it was (delta 0) and is not
+            # a reversal; the observation limit covers a truly stuck list.
+            if reverted:
+                switches += 1
+                flips = 0
+    limit = (_scan_press_limit(mem) + GENERAL_LIST_HOLD_LIMIT
+             + GENERAL_SELECT_OBSERVATION_MARGIN)
+    entry.update(obs=obs, limit=limit, roster_size=roster_size,
+                 target_slot=target_slot, target_switches=switches,
+                 direction_flips=flips, confirm_miss=confirm_miss,
+                 a_streak=a_streak, last_tick=tick)
+    unconfirmed_visits = int(entry.get('unconfirmed_visits') or 0)
+    reason = None
+    if obs > limit:
+        reason = '同じ将軍一覧で観測上限に達した'
+    elif unconfirmed_visits >= GENERAL_SELECT_UNCONFIRMED_VISIT_LIMIT:
+        reason = 'Aを送った来訪が一覧の遷移に至らないまま繰り返されている'
+    elif confirm_miss >= GENERAL_SELECT_CONFIRM_MISS_LIMIT:
+        reason = '同じ将軍へAを送っても一覧が遷移しない'
+    elif switches >= GENERAL_SELECT_TARGET_SWITCH_LIMIT:
+        reason = '将軍一覧のカーソルが選択対象の間で切り替わり続ける'
+    elif flips >= GENERAL_SELECT_DIRECTION_FLIP_LIMIT:
+        reason = '同じ選択対象のままカーソル方向が反転し続ける'
+    if reason is None:
+        return None
+    entry['state'] = 'exhausted'
+    _note_general_select_strike(mem, order)
+    return _hold_guarded_sortie(
+        mem, order, 'general_select_exhausted', reason,
+        {'obs': min(obs, 10_000), 'limit': limit,
+         'confirm_miss': min(confirm_miss, 1_000),
+         'target_switches': min(switches, 1_000),
+         'direction_flips': min(flips, 1_000),
+         'unconfirmed_visits': min(unconfirmed_visits, 1_000),
+         'roster_size': roster_size})
+
+
+def _note_general_select(screen, mem, order, action, *, target=None, move=None):
+    """Record one planned A/move/scan so the next observation can judge it."""
+    watch = mem.get('general_select_watch')
+    if not isinstance(watch, dict):
+        return
+    key = _general_select_key(order, mem)
+    entry = watch.get(key) if key is not None else None
+    if not isinstance(entry, dict):
+        return
+    cur = _selection_cursor(screen)
+    cur_name = cur[2] if cur and cur[2] else None
+    cur_y = cur[1] if cur else None
+    tick = int(mem.get('tick') or 0)
+    if action in ('a', 'move'):
+        if target and entry.get('last_target') and target != entry.get('last_target'):
+            entry['target_switches'] = int(entry.get('target_switches') or 0) + 1
+            entry['direction_flips'] = 0
+        if target:
+            entry['last_target'] = target
+        entry['last_cursor'] = cur_name
+        entry['last_cursor_y'] = cur_y
+    if action == 'move':
+        direction = _selection_direction(move)
+        if (direction and entry.get('last_dir') and direction != entry['last_dir']
+                and entry.get('last_target') == (target or entry.get('last_target'))):
+            entry['direction_flips'] = int(entry.get('direction_flips') or 0) + 1
+        entry['last_dir'] = direction
+        entry['a_streak'] = 0
+    else:
+        entry['last_dir'] = None
+        if action == 'a':
+            # The A receipt outlives a later hold: the cross-visit counter
+            # must still know that this stay sent an A at the list.
+            entry['visit_sent_a'] = True
+        if action in ('scan', 'hold'):
+            entry['a_streak'] = 0
+        if action == 'scan':
+            # A scan is the roster walk, not a selection of the cursor's name.
+            # Writing it to last_target made the first planned move after the
+            # walk count as a target switch (M2, v1624 review). The cursor is
+            # still remembered so the next move can be judged by list order.
+            entry['last_cursor'] = cur_name
+            entry['last_cursor_y'] = cur_y
+    entry['last_action'] = action
+    entry['last_tick'] = tick
+    entry['cards_seen'] = False
+
+
+def _close_general_select_visit(mem, order):
+    """We ourselves left the list with B,B: the next stay is a new visit.
+
+    A dropped/ignored backout can re-enter the same general list from the
+    castle menu two ticks later, which the tick-gap test alone read as the same
+    continuous stay. Mark the boundary so per-visit counters restart and a
+    finite hold (the boss companion wait) is not cut short by the selection
+    budget.
+    """
+    watch = mem.get('general_select_watch')
+    if not isinstance(watch, dict):
+        return
+    key = _general_select_key(order, mem)
+    entry = watch.get(key) if key is not None else None
+    if isinstance(entry, dict):
+        entry['visit_closed'] = True
+
+
+def _mark_general_select_hold(mem, order):
+    """A hold is not an A that failed to move the list.
+
+    The cross-visit counter only counts stays that ended on an unmatched A.
+    Recording the hold keeps a finite wait (a companion hold, an unreadable
+    frame) counted as a hold rather than as an A miss. ``visit_sent_a`` is
+    deliberately left set: an A sent before the hold still means the next
+    visit counts against ``unconfirmed_visits`` if the list never moved.
+    """
+    watch = mem.get('general_select_watch')
+    if not isinstance(watch, dict):
+        return
+    key = _general_select_key(order, mem)
+    entry = watch.get(key) if key is not None else None
+    if isinstance(entry, dict) and entry.get('state') != 'exhausted':
+        entry.update(last_action='hold', a_streak=0)
+
+
+def _note_general_select_transition(mem, order):
+    """A card/confirm screen proves the last A moved off the list.
+
+    Without this, a normal selection that reaches the cards and later returns
+    to the same order's list (a battle detour, a re-entered menu) made the next
+    observation count as a confirm miss or target switch, so two normal returns
+    alone could exhaust the selection budget (M3, v1624 review).
+
+    Only the list -> cards crossing is a selection success, so only that
+    crossing clears the strike count. A card/confirm screen that stays on
+    screen (an unreadable confirmation holding for many ticks) keeps its
+    strikes; clearing on every observation made the abandoned-hold strike
+    reset to one every tick and the backoff unreachable.
+    """
+    watch = mem.get('general_select_watch')
+    key = _general_select_key(order, mem)
+    entry = watch.get(key) if isinstance(watch, dict) and key is not None else None
+    if isinstance(entry, dict) and entry.get('cards_seen') is not True:
+        # Reaching the cards is the proven end of the selection episode: the
+        # logical sortie's strike count starts over too.
+        _clear_general_select_strikes(mem, order)
+    if not isinstance(entry, dict):
+        return
+    entry.update(confirm_miss=0, target_switches=0, direction_flips=0,
+                 unconfirmed_visits=0, a_streak=0, last_action=None,
+                 visit_sent_a=False, cards_seen=True,
+                 last_target=None, last_cursor=None, last_cursor_y=None,
+                 last_dir=None, visit_closed=False)
+
+
+def _strict_roster_failure_metric(screen, present, visible, *, scan_completed=False):
+    """Bounded per-general reasons a strict roster confirmation failed."""
+    failures = []
+    if present is None:
+        failures.append({'general': None, 'condition': 'list_unreadable'})
+    else:
+        counts = {g: present.count(g) for g in set(present)}
+        for general in dict.fromkeys(present):
+            if counts[general] > 1:
+                failures.append({'general': general, 'condition': 'duplicate'})
+            if general in visible and not _general_visible(screen, general):
+                failures.append({'general': general, 'condition': 'not_strictly_visible'})
+            if general_max_hp('しゅじんこう' if general == NAME else general) is None:
+                failures.append({'general': general, 'condition': 'max_hp_unknown'})
+    return {'strict_failures': failures[:STRICT_FAILURE_RECORD_LIMIT],
+            'strict_failure_count': len(failures),
+            'strict_failure_omitted': max(0, len(failures) - STRICT_FAILURE_RECORD_LIMIT),
+            'present_count': None if present is None else len(present),
+            'visible_count': len(visible),
+            'scan_completed': scan_completed}
+
+
+def _scan_backed_roster(screen, mem, order, visible):
+    """A complete walked roster usable as evidence for narrowed confirmation.
+
+    ``limit`` is not completion evidence: it only says the walk was stopped.
+    The current page and cursor must still belong to the walked roster, and
+    selecting anyone still requires the strict row+cursor check later.
+    """
+    scan = mem.get('general_list_scan')
+    if (not isinstance(scan, dict) or scan.get('step') != order['step']
+            or scan.get('castle') != _source(order, mem)
+            or scan.get('end') not in {'wrapped', 'stalled'}):
+        return None
+    names = scan.get('names')
+    if (not isinstance(names, list) or not names or len(names) != len(set(names))
+            or any(general_max_hp('しゅじんこう' if g == NAME else g) is None for g in names)):
+        return None
+    if not visible or not set(visible) <= set(names):
+        return None
+    cur = _current(screen)
+    if not cur or cur[2] not in names:
+        return None
+    return list(names), scan
+
+
+def _cursor_strictly_confirmed(screen, general):
+    """The hand is on the one strictly readable row for ``general``."""
+    cur = _current(screen)
+    strict = _general_strict_spans(screen, general)
+    total = [(x, y) for x, y, w in _options(screen) if x > 100 and w == general]
+    return bool(cur and cur[2] == general and len(strict) == 1 and len(total) == 1
+                and (cur[0], cur[1]) == strict[0])
+
+
+def _note_scan_backed_recovery(screen, mem, order, scan, failure_metric):
+    """Record the first use of a completed scan as narrowed evidence."""
+    step = order['step']
+    notes = mem.setdefault('general_list_scan_recovery', {})
+    if step in notes:
+        return
+    notes[step] = {'castle': _source(order, mem), 'tick': int(mem.get('tick') or 0)}
+    names = list(scan.get('names') or [])
+    _record(mem, 'general_list_scan_recovery', **_deploy_context(order, mem), screen=screen.kind,
+            observed_metric={**failure_metric,
+                             'scan_end': scan.get('end'), 'scan_presses': scan.get('presses'),
+                             'scan_general_count': len(names), 'scan_generals': names[:12]},
+            reason='走査完了済みの名簿を証拠に、厳密確認を選択本人の行とカーソルへ絞って出撃を回復する')
+
+
+def _hold_general_list_bounded(screen, mem, order, reason, variant, extra_metric=None):
     """Fail a stuck general-list selection before the 60-tick menu watchdog."""
     step = order['step']
     holds = mem.setdefault('general_list_hold', {})
     holds[step] = holds.get(step, 0) + 1
+    metric = {'hold_variant': variant}
+    if extra_metric:
+        metric.update(extra_metric)
     if holds[step] >= GENERAL_LIST_HOLD_LIMIT:
         count = holds.pop(step)
         (mem.get('target_cancel') or {}).pop(step, None)
+        metric['hold_count'] = count
+        _note_general_select_strike(mem, order)
         _record(mem, 'general_list_hold_exhausted',
                 **_deploy_context(order, mem), screen=screen.kind,
-                observed_metric={'hold_variant': variant, 'hold_count': count},
+                observed_metric=metric,
                 reason=reason)
         _finish_order(mem, 'failed', deviation_reason=reason,
-                      observed_metric={'hold_variant': variant, 'hold_count': count},
+                      observed_metric=dict(metric),
                       source=_source(order, mem),
                       reason='将軍一覧の停滞上限に達したため出撃指示を取り消す')
+        _close_general_select_visit(mem, order)
         return [pad('b'), pad('b')]
-    return _hold_deploy(screen, mem, order, reason, hold_variant=variant)
+    return _hold_deploy(screen, mem, order, reason, hold_variant=variant, extra_metric=extra_metric)
 
 
 def _hold_boss_card_selection(screen, mem, order, reason, *, card=None):
@@ -935,12 +1719,33 @@ def _move_general_pick(screen, mem, order):
     present = _listed_generals(screen, mem, order)
     if present is None:
         return _hold_deploy(screen, mem, order, '移動元の将軍一覧を読めないため保留')
-    busy = _en_route(mem)[0]
-    spare = sorted((g for g in present if g not in busy), key=lambda g: g == NAME)
     # Chapter 9 may empty a rear castle and walks the hero forward too
-    # (owner 2026-11-09 / 2026-11-11).
+    # (owner 2026-11-09 / 2026-11-11). The boss-only consolidation is the
+    # separate bounded exception minted by the mechanical plan (#5769).
     road_walk = chart.guard_free(mem.get('chapter'))
-    if (len(present) < 2 and not road_walk) or not spare:
+    busy = _en_route(mem)[0]
+    if road_walk:
+        # A chapter-9 leg takes about 200 ticks but counts as marching for
+        # 800: a name standing in the live list has arrived.
+        arrived = [g for g in present if g in busy]
+        if arrived:
+            from ..strategy import routes
+            routes.settle_listed_arrivals(mem, _source(order, mem), arrived)
+            busy = busy - set(arrived)
+    spare = sorted((g for g in present if g not in busy), key=lambda g: g == NAME)
+    sole_consolidation = _boss_sole_consolidation_permitted(order, mem)
+    if (len(present) < 2 and not road_walk and not sole_consolidation) or not spare:
+        # owner 2026-11-27: 同じ移動（例: アルマムーン>スペンソニア）が毎回
+        # 新しい step 名で再計画され、月内に何度も失敗していた。失敗した leg を
+        # 月単位で覚え、次回の計画から外す。
+        # An empty chapter-9 donor is no broken leg: its recorded [] already
+        # stops the plan, and a probe reopens it when somebody is due there.
+        if present or not road_walk:
+            leg = f"{_source(order, mem)}>{order.get('target')}"
+            legs = mem.get('move_leg_failed')
+            legs = legs if isinstance(legs, dict) else {}
+            legs[leg] = {'month': mem.get('month'), 'tick': int(mem.get('tick') or 0)}
+            mem['move_leg_failed'] = legs
         _finish_order(mem, 'failed', deviation_reason='移動元に残す将軍がいない',
                       observed_metric=present[:8], source=_source(order, mem),
                       reason='移動元の将軍が1人以下のため移動を取り消す（一覧は駐留として記録）')
@@ -954,7 +1759,8 @@ def _move_general_pick(screen, mem, order):
         # to another general and the hero never arrived (g1190 2026-11-18
         # 15:12: the order named どうし and ラビオリ departed instead — #4546).
         if planned in spare and (planned != NAME or road_walk
-                                 or order.get('hero_hub_move') is True):
+                                 or order.get('hero_hub_move') is True
+                                 or sole_consolidation):
             general = planned
             reason = '計画が名指しした将軍をそのまま移動させる'
         else:
@@ -976,6 +1782,7 @@ def _move_general_pick(screen, mem, order):
 # names while recruits joined there; the window size of this list is
 # unmeasured, so a list of four or more is walked down to its end.
 GENERAL_LIST_FULL = 4
+GENERAL_LIST_ROWS = 8          # name rows the list screen can draw (y 39..151)
 GENERAL_LIST_SCAN_PRESSES = 16
 GENERAL_LIST_SCAN_STALLS = 3
 GENERAL_LIST_SCAN_TICKS = 60
@@ -1018,14 +1825,18 @@ def _planned_general_on_page(screen, mem, order, present):
 
 
 def _general_list_scan(screen, mem, order):
-    """Down presses that walk this general list once, or None once it is read.
+    """Released down-press batches that walk this general list once, or None once read.
 
-    The walk ends when the cursor returns to the row it started on (a wrapped
-    list), stops moving for GENERAL_LIST_SCAN_STALLS frames after a press, or
-    after GENERAL_LIST_SCAN_PRESSES presses. A step that names its general
-    ends the walk on the page where he appears: the rest of the list cannot
-    change who sorties. An unreadable frame leaves the walk where it was and
-    lets the callers hold as before.
+    Each observation sends up to VISIBLE_LIST_BATCH_MAX taps with
+    VISIBLE_LIST_RELEASE_MS releases, capped so consecutive pages keep one
+    overlapping row and never skip a name. The walk ends when the cursor
+    returns to the row it started on (a wrapped list — verified by a clean-lap
+    or complete-page signature, else one careful press per observation),
+    stops moving for GENERAL_LIST_SCAN_STALLS frames after a press, or after
+    the press bound. A step that names its general ends the walk on the page
+    where he appears: the rest of the list cannot change who sorties. An
+    unreadable frame leaves the walk where it was and lets the callers hold
+    as before.
     """
     if (_plan_region(mem).get('orders') or {}).get(order['step']) == 'launched_unconfirmed':
         return None
@@ -1045,22 +1856,89 @@ def _general_list_scan(screen, mem, order):
     if not fresh:
         scan = mem['general_list_scan'] = {'step': order['step'], 'castle': castle, 'anchor': cur[2],
                                            'last': cur[2], 'names': [], 'presses': 0, 'stalls': 0,
-                                           'end': None}
+                                           'end': None, 'prev_present': None, 'pending': 0,
+                                           'travels': 0, 'first_present': list(present),
+                                           'prev_y': None, 'careful': False}
     scan['tick'] = now
     if scan['end']:
         return None
     scan['names'] += [g for g in present if g not in scan['names']]
-    if cur[2] != scan['last']:
-        scan['last'], scan['stalls'] = cur[2], 0
-        if cur[2] == scan['anchor']:
+    # A scroll batch must keep one visible row of overlap with the page it
+    # left, or names between the two pages are never read. Consecutive pages
+    # share a row exactly while the window advances less than a full page.
+    prev_present = scan.get('prev_present')
+    contiguous = (prev_present is None
+                  or bool(set(present) & set(prev_present)))
+    scan['prev_present'] = list(present)
+    # A batch can carry the cursor past the anchor row, so the name check alone
+    # would start a second lap. The hand dropping back to the top of the page
+    # while every visible name was already read is the other wrap signature.
+    moved = cur[2] != scan['last']
+    if moved:
+        # Only presses that actually moved the cursor count toward the walk
+        # bound: a batch fired at the last row of a non-wrapping list is all
+        # no-ops, and counting those taps would end the walk as 'limit' before
+        # the stall signature can.
+        scan['travels'] = scan.get('travels', 0) + scan.get('pending', 0)
+    scan['pending'] = 0
+    # Fewer names than the eight-row window means the whole roster is on
+    # screen in every frame, so names == present proves the read complete —
+    # provided the page never scrolled (present still matches the first
+    # frame). A full eight-name page can still hide rows past the scroll
+    # point, so it never qualifies.
+    static_page = (len(present) < GENERAL_LIST_ROWS
+                   and list(present) == scan.get('first_present')
+                   and len(scan['names']) == len(present))
+    wrapped = False
+    if moved and cur[2] == scan['anchor']:
+        wrapped = True
+    elif not moved and scan['presses'] and cur[2] == scan['anchor']:
+        # A batch sized as a multiple of the roster lands the cursor back on
+        # the anchor row in one jump, leaving identical frames. On a page
+        # that provably shows every name that frame is the wrap; otherwise it
+        # is indistinguishable from a stall, so verify one press at a time.
+        if static_page:
+            wrapped = True
+        else:
+            scan['careful'] = True
+    elif (scan['presses'] and scan.get('prev_y') is not None
+          and cur[1] < scan['prev_y'] - 4
+          and all(g in scan['names'] for g in present)):
+        wrapped = True
+    if wrapped:
+        # A wrap only proves the lap when every roster row was read. Two
+        # signatures suffice: travels >= names (one confirmed move per roster
+        # row — a clean lap), or the static complete page above. Anything
+        # else verifies once at one press.
+        if (len(scan['names']) >= scan.get('travels', 0)
+                or static_page or scan.get('careful')):
             scan['end'] = 'wrapped'
+        else:
+            scan['careful'] = True
+    if moved:
+        scan['last'], scan['stalls'] = cur[2], 0
     elif scan['presses']:
         scan['stalls'] += 1
-        if scan['stalls'] >= GENERAL_LIST_SCAN_STALLS:
+        if scan['stalls'] >= GENERAL_LIST_SCAN_STALLS and not scan['end']:
             scan['end'] = 'stalled'
-    if not scan['end'] and scan['presses'] >= _scan_press_limit(mem):
+    # docich#6072: careful mode verifies one press at a time, so it must not
+    # switch the safety bound off. A roster whose anchor never matches (OCR
+    # jitter) would otherwise keep pressing down forever. The bound counts
+    # confirmed travels, and careful mode still records them.
+    limit = _scan_press_limit(mem)
+    travels = scan.get('travels', 0)
+    if (not scan['end']
+            and ((travels >= limit and not scan.get('careful'))
+                 # docich#6072: careful mode needs extra travels to verify a
+                 # lap, so it keeps its exemption from the travel bound, but
+                 # the raw press count still has a hard ceiling: an anchor
+                 # that never matches (OCR jitter) would otherwise press
+                 # down forever.
+                 or scan.get('presses', 0) >= 4 * limit)):
         scan['end'] = 'limit'
-    if not scan['end']:
+    if not scan['end'] and order.get('front_roster_recheck') is not True:
+        # A pair-wait recheck is the exception to the named-general shortcut:
+        # the hidden rows below him are exactly what decides the sortie.
         found = _planned_general_on_page(screen, mem, order, present)
         if found:
             scan['end'], scan['general'] = 'named', found
@@ -1076,8 +1954,30 @@ def _general_list_scan(screen, mem, order):
                                  'presses': scan['presses']},
                 reason='出撃元の将軍一覧を下へ送り、画面外の将軍も含めて全員を読んだ')
         return None
-    scan['presses'] += 1
-    return [pad('down')]
+    scan['prev_y'] = cur[1]
+    cur_idx = present.index(cur[2])
+    if scan.get('careful'):
+        steps = 1
+    else:
+        # Presses past the bottom row scroll the window one row each, so one
+        # batch covers the trip to the bottom plus the scroll. The batch may
+        # not exceed the visible page: on a list that fits the window a larger
+        # batch wraps the cursor a full lap in one jump and the next frame is
+        # indistinguishable from a stall. The cap keeps the window advance at
+        # len(present)-1 rows or fewer, leaving one overlapping row so no name
+        # is skipped; fall back to a single press after a stall or a broken
+        # overlap.
+        steps = min(VISIBLE_LIST_BATCH_MAX, len(present),
+                    2 * (len(present) - 1) - cur_idx)
+        if scan['stalls'] or not contiguous:
+            steps = 1
+    steps = max(1, steps)
+    scan['presses'] += steps
+    scan['pending'] = steps
+    actions = [pad('down')]
+    for _ in range(steps - 1):
+        actions.extend(({'type': 'wait', 'ms': VISIBLE_LIST_RELEASE_MS}, pad('down')))
+    return actions
 
 
 def _corridor_list_end(screen, mem, order):
@@ -1107,43 +2007,120 @@ def _corridor_list_end(screen, mem, order):
     return [pad('b'), pad('b')]
 
 
+def _restore_roster_scan_cursor(screen, mem, order, scan):
+    """Return a finished recheck walk to the row where the sortie list opened.
+
+    The walk's down batches leave the cursor deep in a non-wrapping list. A
+    chapter-9 cursor-order sortie would otherwise confirm that deep row and
+    skip the generals above it. ``True`` means the anchor row is already back
+    under the cursor; an action list/hold means the caller must wait before
+    the normal pick.
+    """
+    cur = _current(screen)
+    anchor = scan.get('anchor') if isinstance(scan, dict) else None
+    present = _present_generals(screen)
+    if scan.get('cursor_restored') is True:
+        return True
+    if not anchor or not cur or not present or cur[2] not in present:
+        return True                         # the normal bounded reader owns this frame
+    if cur[2] == anchor:
+        scan['cursor_restored'] = True
+        return True
+    move = _list_menu_to(screen, mem, order, anchor)
+    if move == 'here':
+        return True
+    if move is None:
+        return _hold_general_list_bounded(screen, mem, order,
+            '一覧走査前の行へカーソルを戻せないため保留', 'scan_cursor_restore')
+    actions = move if isinstance(move, list) else [move]
+    _note_general_select(screen, mem, order, 'scan')
+    return _deploy_input(screen, mem, order, actions,
+                         '出撃順を崩さないため、一覧走査前の行へカーソルを戻す')
+
+
 def _corridor_roster_recheck(screen, mem, order):
-    """A stale-roster attack re-judges the pair wait on the fresh list.
+    """A roster-uncertain attack re-judges the pair wait on the walked list.
 
     ``corridor.orders`` lifts the repelled-front pair wait when the front's
-    resident read is too old to trust, purely so the sortie opens the list
-    and reads it again (``front_roster_recheck``). Sending the cursor's
-    general anyway is what emptied the front and serialised the march in #4498
-    (g1270: ``front_roster_stale`` 290x while ``order_start`` gaps grew to
-    261 obs). When the fresh list still shows fewer than ``_keep + 2``
-    residents and the wait itself has not run out, the read is the answer
-    the plan asked for: record it, close the menu, and let the refill moves
-    run. The bounds mirror the planner's, so a nearly dead defender or an
-    expired wait still marches the lone general.
+    resident evidence is too old or only a full-page lower bound, purely so
+    the sortie opens the list and reads it again (``front_roster_recheck``).
+    A full first page can hide the rows that make the pair possible; counting
+    it as the whole roster cancelled the sortie before departure (g1502 ch9:
+    カラ listed どうし/ミュスカデ/ヴィーナス/コンポート plus a scroll arrow,
+    while ゼウス and other residents were below the window). Walk the list
+    before deciding. When the complete list still shows fewer than
+    ``_keep + 2`` non-hero residents and the wait itself has not run out,
+    the read is the answer the plan asked for: record it, close the menu,
+    and let the refill moves run. The bounds mirror the planner's, so a
+    nearly dead defender or an expired wait still marches the lone general.
     """
-    if (order.get('front_roster_recheck') is not True or order.get('corridor') is not True
+    source = _source(order, mem)
+    scan = mem.get('general_list_scan')
+    same_scan = (isinstance(scan, dict) and scan.get('step') == order['step']
+                 and scan.get('castle') == source)
+    if (((order.get('front_roster_recheck') is not True and not same_scan)
+            or order.get('corridor') is not True
             or order.get('roster_probe') is True
-            or (_plan_region(mem).get('orders') or {}).get(order['step']) == 'launched_unconfirmed'):
+            or (_plan_region(mem).get('orders') or {}).get(order['step']) == 'launched_unconfirmed')):
         return None
     present = _present_generals(screen)
     if present is None:
         return None                         # the normal path bounds the hold
     from ..strategy import corridor
-    source, target = _source(order, mem), order['target']
+    target = order['target']
     keep = 2 if ((corridor._flip_prone(mem, target)
                   or corridor._defended_recently(mem, source))
                  and order.get('purpose') != 'retake') else 1
     mass = keep + 2
-    if not (0 < len(present) < mass):
-        return None
-    if (not corridor._repelled_alone(mem, target)
-            or corridor._defender_nearly_dead(mem, target)
-            or corridor._front_mass_expired(mem, source, len(present))):
-        return None                         # the pair wait ran out: march alone
+    visible_count = len([g for g in present if g != NAME])
+    if visible_count >= mass and not same_scan:
+        return None                         # even the untouched lower bound already allows the pair
+
+    if len(present) >= GENERAL_LIST_FULL or (same_scan and not scan.get('end')):
+        walk = _general_list_scan(screen, mem, order)
+        if walk is not None:
+            _note_general_select(screen, mem, order, 'scan')
+            return _deploy_input(screen, mem, order, walk,
+                                 '2人待ちの判定のため、出撃元の将軍一覧を下へ送って画面外の将軍を読む')
+        scan = mem.get('general_list_scan')
+        same_scan = (isinstance(scan, dict) and scan.get('step') == order['step']
+                     and scan.get('castle') == source)
+
+    scan_end = scan.get('end') if same_scan else None
+    scan_complete = scan_end in ('wrapped', 'stalled')
+    short_complete = len(present) < GENERAL_LIST_FULL and not same_scan
+    if scan_complete:
+        roster = list(scan.get('names') or [])
+        # The walk is useful beyond this one decision: store the complete
+        # roster so the planner does not reopen and rescan the same page for
+        # every successive corridor step.
+        _observe_garrison(screen, mem, order, complete=True)
+    elif short_complete:
+        roster = list(present)
+    else:
+        roster = None
+
+    count = len([g for g in roster if g != NAME]) if roster is not None else None
+    wait_applies = (count is not None and 0 < count < mass
+                    and corridor._repelled_alone(mem, target))
+    released = False
+    if wait_applies:
+        released = corridor._front_mass_release_valid(mem, source, count, step=order['step'])
+        if not released and corridor._front_mass_expired(mem, source, count):
+            corridor._note_front_mass_release(mem, source, order['step'], count)
+            released = True
+    thin = wait_applies and not released
+    if not thin:
+        if scan_end:
+            restored = _restore_roster_scan_cursor(screen, mem, order, scan)
+            if restored is not True:
+                return restored
+        return None                         # march, or keep an inconclusive walk unproven
     _observe_garrison(screen, mem, order, complete=True)
     _record(mem, 'front_mass_confirmed', **_deploy_context(order, mem), castle=source,
-            observed_metric={'present': present[:8], 'need': mass},
-            reason='出撃一覧で前線の在城を読み直したところ2人同時に出せる人数に足りないため、出さずに増援を待つ')
+            observed_metric={'present': roster[:8], 'need': mass,
+                             'scan_end': scan.get('end') if scan_complete else None},
+            reason='出撃一覧を最後まで読んで前線の在城を確認したところ、2人同時に出せる人数に足りないため出さずに増援を待つ')
     _finish_order(mem, 'done', source=source,
                   reason='前線の在城一覧を読み直した結果2人待ちの条件が続いているため、この出撃を閉じて増援を優先する')
     return [pad('b'), pad('b')]
@@ -1233,6 +2210,17 @@ def _cursor_order_pick(screen, mem, order):
                     observed_metric={'present': present[:8]},
                     deviation_reason='主人公を前線へ出す代わりに、移動の指示を閉じる',
                     reason='主人公は前線の一つ後ろの自城に常駐させるため、行軍の代役にしない')
+            # The same move was re-minted with a new interim id every
+            # observation and reopened the sortie window (ch9 1-1: hero alone
+            # after the whole army sortied).  Remember the refusal so the
+            # cross-step guard suppresses equivalent reissues until the
+            # garrison actually changes, and retire this step.
+            from . import sortie_retry_guard as _sortie_guard
+            _sortie_guard.note_cancel(mem, order, 'hero_move_refused')
+            plan_orders = _plan_region(mem).setdefault('orders', {})
+            if plan_orders.get(step) != 'failed':
+                plan_orders[step] = 'failed' if step.startswith('I:') else 'pending'
+            _plan_region(mem)['active'] = None
             return None
     downs.pop(step, None)
     return _cursor_take(screen, mem, order, name, present)
@@ -1390,6 +2378,10 @@ def _cursor_take(screen, mem, order, name, present):
     _record(mem, 'cursor_order_pick', **_deploy_context(order, mem), castle=_source(order, mem),
             observed_metric={'general': name, 'planned': order.get('general'), 'visible': present[:8]},
             reason='第9話は出撃将軍を選ばず、一覧のカーソル位置の将軍をそのまま出す（主人公は最後）')
+    # The cursor path is still a list confirmation: note the A like every
+    # other selection path so an A that never moves the list is counted as an
+    # unconfirmed visit (and a hold after it cannot hide that receipt).
+    _note_general_select(screen, mem, order, 'a', target=name)
     return _deploy_input(screen, mem, order, [pad('a')], '一覧のカーソル位置の将軍を出撃させる')
 
 
@@ -1401,7 +2393,15 @@ def _cursor_order_cards(order, mem) -> bool:
     """Chapter 9 picks cards from the top of the list (owner 2026-11-11)."""
     return (chart.guard_free(mem.get('chapter')) and not _is_boss_order(order, mem)
             and not _strict_boss_cards(order, mem)
+            and order.get('purpose') != 'move'
+            and order.get('corridor_strong_kit') is not True
             and (_plan_region(mem).get('orders') or {}).get(order['step']) != 'launched_unconfirmed')
+
+
+def _corridor_nonboss_attack(order, mem) -> bool:
+    """Chapter 9 road attack/retake whose kit must never lock the sortie."""
+    return (order.get('corridor') is True and order.get('purpose') in ('attack', 'retake')
+            and not _is_boss_order(order, mem) and not _strict_boss_cards(order, mem))
 
 
 def _cursor_card_step(screen, mem, order, inventory, picked):
@@ -1423,6 +2423,7 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
     downs = mem.setdefault('cursor_card_downs', {})
     row = next((r for r in inventory['rows'] if r['y'] == inventory['selected_y']), None)
     total = sum(CARD_IDS.get(card, 0) for card in picked)
+    general = _sortie_general(order, mem)
     if inventory['remaining'] > 0 and row is not None:
         card_id = CARD_IDS.get(row['card'])
         need = inventory['remaining']
@@ -1431,6 +2432,9 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
         # under the egg-ID cap is taken with one batched A run. The previous
         # one-pick-per-observation loop spent a full cycle confirming each A.
         if (row['stock'] >= need and card_id is not None
+                and row['card'] not in reference.BOSS_ONLY_CARDS
+                and row['card'] not in reference.AUTO_CARRY_EXCLUDED_CARDS
+                and reference.card_carry_allowed(row['card'], general)
                 and total + need * card_id < ENEMY_EGG_CARD_ID_SUM):
             picked.extend([row['card']] * need)
             _plan_region(mem)['card_override'][step] = list(picked)
@@ -1447,7 +2451,11 @@ def _cursor_card_step(screen, mem, order, inventory, picked):
             for _ in range(need - 1):
                 actions.extend([{'type': 'wait', 'ms': CARD_PICK_RELEASE_MS}, pad('a')])
             return actions
-        if row['stock'] > 0 and card_id is not None and total + card_id < ENEMY_EGG_CARD_ID_SUM:
+        if (row['stock'] > 0 and card_id is not None
+                and row['card'] not in reference.BOSS_ONLY_CARDS
+                and row['card'] not in reference.AUTO_CARRY_EXCLUDED_CARDS
+                and reference.card_carry_allowed(row['card'], general)
+                and total + card_id < ENEMY_EGG_CARD_ID_SUM):
             picked.append(row['card'])
             _plan_region(mem)['card_override'][step] = list(picked)
             note_card_carried(mem, row['card'], row['stock'], 1)
@@ -1493,8 +2501,8 @@ def _list_menu_to(screen, mem, order, general):
     distance = names.index(general) - names.index(cur[2])
     direction = 'down' if distance > 0 else 'up'
     actions = [pad(direction)]
-    for _ in range(min(abs(distance), MENU_NAV_BATCH_MAX) - 1):
-        actions.extend([{'type': 'wait', 'ms': MENU_NAV_RELEASE_MS}, pad(direction)])
+    for _ in range(min(abs(distance), VISIBLE_LIST_BATCH_MAX) - 1):
+        actions.extend([{'type': 'wait', 'ms': VISIBLE_LIST_RELEASE_MS}, pad(direction)])
     return actions
 
 
@@ -1514,6 +2522,31 @@ def _general_selection_actions(screen, general, move):
 GARRISON_EMPTY_READINGS = 2      # equal empty list frames before "no generals"
 
 
+def _clear_absent_jump_targets(mem, names):
+    """Pop a roster-jump skip row when the general is observed in a castle.
+
+    ``world.garrison`` keeps only complete rosters and a first page is stored
+    separately as a lower bound, so the jump's unlock check on the complete
+    roster alone missed a general who came back onto the first page.
+    The observation itself is the evidence: clear either kind of listing now,
+    not when the next jump candidate happens to look. A row with a strike
+    count is cleared too even when ``absent`` is false, because an early walk
+    failure keeps the streak for the next absence; the general was just seen,
+    so that streak is stale.
+    """
+    skips = mem.get('general_jump_skip')
+    if not isinstance(skips, dict) or 'general' in skips:
+        return
+    for name in names or ():
+        key = _canonical_general(str(name or ''))
+        row = skips.get(key)
+        if not isinstance(row, dict):
+            continue
+        strikes = row.get('strikes')
+        if row.get('absent') or (type(strikes) is int and strikes >= 1):
+            skips.pop(key, None)
+
+
 def _observe_garrison(screen, mem, order, *, complete=True):
     """Remember who a castle's general list showed (``interim_candidates``).
 
@@ -1522,8 +2555,12 @@ def _observe_garrison(screen, mem, order, *, complete=True):
     the location evidence but is never recorded as the garrison roster.
     """
     present = _listed_generals(screen, mem, order)
-    castle = _source(order, mem)
-    if present is None or not castle:
+    if present is None:
+        return
+    _clear_absent_jump_targets(mem, present)
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, _source(order, mem))
+    if not castle:
         return
     if NAME in present:
         # A live list that shows the hero names his castle; keep the corridor's
@@ -1578,6 +2615,9 @@ def _observe_garrison(screen, mem, order, *, complete=True):
         # carried 13-15 launch misses. A page still proves presence (rollback),
         # and, once the marker survey is blind, its absence confirms.
         from .map import settle_launch_probes_from_roster
+        if order.get('corridor') is True and present:
+            from ..strategy import routes
+            routes.observed_roster(mem, castle, present)
         settle_launch_probes_from_roster(mem, castle, present, complete=False)
         return
     # Display-only evidence: decisions never consult this wall-clock field.
@@ -1695,6 +2735,7 @@ def _observe_status_garrison(screen, mem, name):
     names = _general_names(_names_at(screen, 144, 95, 159))
     if not count or len(names) != int(count[1]) or any(UNKNOWN in g for g in names):
         return
+    _clear_absent_jump_targets(mem, names)
     world = _world(mem)
     world.setdefault('garrison_tick', {})[name] = int(mem.get('tick') or 0)
     if world.setdefault('garrison', {}).get(name) != names:
@@ -1768,8 +2809,32 @@ def _hold_guarded_sortie(mem, order, decision, reason, observed):
     # A step retired here ('failed') loses the rest of its plan context too;
     # a step put back to 'pending' is live and keeps it (docich#4054).
     drop_retired_step_context(mem)
+    _mark_general_select_hold(mem, order)
+    _close_general_select_visit(mem, order)
     _record(mem, decision, chart_step=order['step'], source=_source(order, mem),
             target=order['target'], observed_metric=observed, reason=reason)
+    return [pad('b'), pad('b')]
+
+
+def _settle_owned_target(mem, order):
+    """Close a conquest order whose target is already ours as done.
+
+    'pending' hands the stale attack back to every activation path and the
+    deploy gate cancelled it again every observation (docich#5623: ch5 wave
+    attacks on an already-taken バスカビル kept the month at zero launches);
+    'failed' would feed the failure books and re-arm windows a conquest that
+    simply happened without this march.
+    """
+    (_plan_region(mem).setdefault('orders', {}))[order['step']] = 'done'
+    _plan_region(mem)['active'] = None
+    forget_picked(mem)
+    _plan_region(mem).setdefault('sortie_general', {}).pop(order['step'], None)
+    _plan_region(mem).setdefault('order_context', {}).pop(order['step'], None)
+    drop_retired_step_context(mem)
+    _record(mem, 'sortie_settled_owned_target', chart_step=order['step'],
+            source=_source(order, mem), target=order.get('target'),
+            observed_metric={'source': _source(order, mem), 'target': order.get('target')},
+            reason='攻撃目標の城は既に自軍のため出撃せず、征服済みの指示として閉じる')
     return [pad('b'), pad('b')]
 
 
@@ -1787,13 +2852,23 @@ def _hold_locked_boss(mem, order):
 
 def _hold_unrouted_sortie(mem, order):
     from ..strategy import routes
+    if order.get('source_probe') or order.get('roster_probe'):
+        # A source/roster probe only opens the castle's general list; it does
+        # not march.  The route gate cancelled it every time in chapter 3 and
+        # the list was never read (owner 2026-11-23: normal sortie cancelled
+        # with the general present).
+        return None
     if ((_plan_region(mem).get('orders') or {}).get(order['step']) in ('launched', 'launched_unconfirmed')
             or routes.order_allowed(mem, order, _source(order, mem))):
         return None
     mem.pop('y_jump', None)
     _flow(mem).pop('sortie_attempt', None)
+    if order.get('purpose') == 'attack' and order.get('target') in _owned(mem):
+        # An attack on a castle already ours can never launch; handing it
+        # back to 'pending' just re-arms the same stale step (docich#5623).
+        return _settle_owned_target(mem, order)
     return _hold_guarded_sortie(mem, order, 'sortie_route_unverified',
-            '第3話の既存城間ルートにない直行を取り消し、中継城経由で選び直す',
+            f"第{mem.get('chapter') or 0}話の既存城間ルートにない直行を取り消し、中継城経由で選び直す",
             {'source': _source(order, mem), 'target': order.get('target')})
 
 
@@ -1833,6 +2908,13 @@ def _keep_sortie_defender(screen, mem, order):
             {'present': present[:8], 'available': sorted(available),
              'location_recheck_attempts': recheck['attempts']})
     (mem.get('source_location_rechecks') or {}).pop(source, None)
+    # owner 2026-11-27: 守備を残せない城は、その月の出撃元として使えない。
+    # 記録して次の計画で別の城（将軍2人以上）を選ばせる。同じ城で毎回
+    # キャンセルを繰り返すと、月の予算を捨てて出撃0のまま終わる。
+    depleted = mem.get('sortie_source_depleted')
+    depleted = depleted if isinstance(depleted, dict) else {}
+    depleted[source] = mem.get('month')
+    mem['sortie_source_depleted'] = depleted
     _refute_unplaced(mem, order)
     _record_source_defender_cancel(mem, order, present=present, available=sorted(available))
     return _hold_guarded_sortie(mem, order, 'sortie_held_source_defender',
@@ -1953,7 +3035,7 @@ def chapterless_status_step(screen: Screen, mem):
         # a monthly/repair session is the only way the field is already owned.
         # One bounded A opens the interior menu for the two-stage route below.
         if (_plan_region(mem).get('active') or mem.get('battle')
-                or mem.get('month_sub') or mem.get('house')):
+                or _flow(mem).get('month_sub') or _flow(mem).get('house')):
             return []
         presses = int(probe.get('map_presses') or 0)
         if presses >= CHAPTER_PROBE_MAP_OPEN_LIMIT:
@@ -2184,6 +3266,54 @@ def boss_stock_restart_step(screen: Screen, mem):
     return [] if fade else [pad('b')]
 
 
+def _empty_card_select_step(screen, mem, order):
+    """Use the empty picker as a structured zero-stock read.
+
+    docich#5903/#5904/#5907: chapter 7's picker was not a malformed inventory
+    window at all. It explicitly said 「きりふだはありません……」. Treating that
+    receipt as unreadable kept the ledger unknown, so the replanner demanded
+    the same opening cards forever and every departure was cancelled empty.
+    A proven empty picker is a complete field-inventory read: write zero stock,
+    satisfy the census reservation, and drop only the copies that cannot be
+    picked before continuing to the confirmation panel.
+    """
+    if not _empty_card_select(screen):
+        return None
+    step = order['step']
+    census_was_due = card_census_booking.due(mem) is not None
+    # This panel is readable positive evidence about the inventory, so the
+    # source is not an unreadable-card source any more.
+    unreadable_card_block.clear(mem, source=_source(order, mem))
+    observe_full_card_inventory(mem, [])
+    mem.pop(BALMUNG_HELD, None)
+    # Drift records inside the full read may themselves book a census. This
+    # receipt is already that complete inventory proof, so every such
+    # reservation is satisfied rather than re-armed into another abort.
+    card_census_booking.clear(mem)
+    picked = mem.setdefault('picked', [])
+    planned = list(_deploy_cards(order, mem))
+    unpicked = list(planned)
+    for card in picked:
+        if card in unpicked:
+            unpicked.remove(card)
+    if unpicked:
+        mem.setdefault('card_drop', {}).setdefault(step, []).extend(unpicked)
+    for key in ('card_unreadable', 'card_skip_departure'):
+        (mem.get(key) or {}).pop(step, None)
+    misses = mem.get('card_miss') or {}
+    for key in [key for key in misses if key == step or key.startswith(step + ':')]:
+        misses.pop(key, None)
+    _record(mem, 'card_select_empty',
+            **_deploy_context(order, mem, expected_metric={'cards': planned}),
+            cards=unpicked,
+            observed_metric={'planned': planned, 'dropped': unpicked, 'picked': list(picked),
+                             'census_due_cleared': census_was_due,
+                             'evidence': 'measured_empty_card_select'},
+            resulting_event='empty_inventory_departure',
+            reason='切り札選択画面が「きりふだはありません」を示すため、全所持を0として確定し、選べない計画札を外して携行確認へ進む')
+    return [pad('b')]
+
+
 def deploy_step(screen: Screen, mem, *, frame=None):
     restart = boss_stock_restart_step(screen, mem)
     if restart is not None:
@@ -2196,6 +3326,23 @@ def deploy_step(screen: Screen, mem, *, frame=None):
     if order is None:
         # Menus we did not open (e.g. confirm pressed by an earlier fallback).
         return [pad('b')]
+    if kind in {'card_select', 'sortie_confirm'}:
+        # Reaching the cards/confirmation is the evidence that the list's last
+        # A moved the flow. It also separates a normal re-entry from a stuck
+        # confirm (M3, v1624 review).
+        _note_general_select_transition(mem, order)
+    if (kind != 'sortie_confirm'
+            and (_plan_region(mem).get('orders') or {}).get(order['step']) != 'launched_unconfirmed'):
+        # docich#5146: the blind-approve allowance and its miss budget belong
+        # to one uninterrupted confirmation round. Any other observed screen
+        # means the panel was left (a battle can swallow the blind A and drop
+        # the flow back through the menus), so the re-entered confirmation
+        # gets its own single blind approval instead of inheriting the spent
+        # flag and cancelling on its third unreadable observation. An
+        # unconfirmed launch keeps the flag: its menu reads reconcile the
+        # previous departure, they do not rearm it (map.py order_start).
+        for key in ('sortie_confirm_miss', 'sortie_confirm_blind'):
+            (mem.get(key) or {}).pop(order['step'], None)
     if ('_run_identity' in mem
             and (_plan_region(mem).get('orders') or {}).get(order['step']) != 'launched_unconfirmed'):
         # The deploy continuation (castle menu, general list, card select,
@@ -2283,6 +3430,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             return [pad('b'), pad('b')]
         return _check_source_castle(screen, mem, order)
     if kind == 'general_list':
+        guarded = _general_select_budget(screen, mem, order)
+        if guarded is not None:
+            return guarded
         rechecked = _corridor_roster_recheck(screen, mem, order)
         if rechecked is not None:
             return rechecked
@@ -2293,6 +3443,7 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             return _corridor_list_end(screen, mem, order)
         walk = _general_list_scan(screen, mem, order)
         if walk is not None:
+            _note_general_select(screen, mem, order, 'scan')
             return _deploy_input(screen, mem, order, walk, '出撃元の将軍一覧を下へ送って画面外の将軍を読む')
         scan = mem.get('general_list_scan') or {}
         named_stop = (scan.get('end') == 'named' and scan.get('step') == order['step']
@@ -2311,6 +3462,12 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 # to hold are refuted when the list does not show them, so a
                 # one-general castle is not probed again for the same set.
                 _refute_unplaced(mem, order)
+            # Owner 2026-11-23: a completed confirmation read must arm the
+            # source-probe cooldown.  Without it the rebuilt plan minted a new
+            # roster_probe step every observation and reopened the same list
+            # (ch6 8-8: アルマムーン→オケアナ, 40 reads in ~20 s).
+            mem.setdefault('arrival_probe_tick', {})[source] = int(mem.get('tick') or 0)
+            (mem.get('roster_read_due') or {}).pop(source, None)
             _record(mem, 'roster_probe_complete' if verified else 'roster_probe_incomplete',
                     **_deploy_context(order, mem), castle=source,
                     observed_metric={'generals': list(present or [])[:12], 'roster_read': verified},
@@ -2330,7 +3487,16 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         if guard is not None:
             return guard
         if order.get('purpose') == 'move':
-            return _move_general_pick(screen, mem, order)
+            actions = _move_general_pick(screen, mem, order)
+            # deploy_step has no local ``step`` (M1, v1624 review): the move
+            # order's own step names its general_override row.
+            target = ((_plan_region(mem).get('general_override') or {}).get(order['step'])
+                      or order.get('general'))
+            _note_general_select(screen, mem, order,
+                                 ('a' if actions == [pad('a')]
+                                  else ('move' if _selection_direction(actions) else 'hold')),
+                                 target=target, move=actions)
+            return actions
         # A readable list is the selection evidence. Boss orders used to
         # force the chart hero and discard the actual substitute identity.
         # Prefer an idle companion when the planned attacker is the hero;
@@ -2341,30 +3507,70 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             (mem.get('sortie_actor_miss') or {}).pop(order['step'], None)
             present = _listed_generals(screen, mem, order)
             visible = set(_present_generals(screen) or ())
-            if (present is None or len(present) != len(set(present))
-                    or any((g in visible and not _general_visible(screen, g)) or general_max_hp(
-                        'しゅじんこう' if g == NAME else g) is None for g in present)):
-                return _hold_general_list_bounded(screen, mem, order,
-                    '出撃一覧の本人・カーソルを確認できないため保留', 'roster_unreadable')
+            scan = mem.get('general_list_scan')
+            scan_completed = (isinstance(scan, dict) and scan.get('step') == order['step']
+                              and scan.get('castle') == _source(order, mem) and bool(scan.get('end')))
+            failure_metric = _strict_roster_failure_metric(
+                screen, present, visible, scan_completed=scan_completed)
+            narrowed = False
+            if failure_metric['strict_failure_count']:
+                hold_count = int((mem.get('general_list_hold') or {}).get(order['step']) or 0) + 1
+                scan_backed = (_scan_backed_roster(screen, mem, order, visible)
+                               if hold_count >= GENERAL_LIST_SCAN_RECOVERY_AFTER else None)
+                if scan_backed is None:
+                    return _hold_general_list_bounded(screen, mem, order,
+                        '出撃一覧の本人・カーソルを確認できないため保留', 'roster_unreadable',
+                        extra_metric=failure_metric)
+                present, scan = scan_backed
+                narrowed = True
+                _note_scan_backed_recovery(screen, mem, order, scan,
+                                           {**failure_metric, 'hold_count': hold_count})
             candidates = (_order_hero_alternatives(order, mem, present)
                           if order['general'] == NAME or _is_boss_order(order, mem)
                           or order.get('source_probe') is True else [])
+            fallback_hero = False
             if _is_boss_order(order, mem) and not candidates:
+                # Owner 2026-12-12: the hero never sorties alone against a
+                # boss, whatever the wait. A defeat is game over and a restart
+                # from chapter 1 (g1635 ch12 クーモン). The bounded wait still
+                # records its timeout receipt, but the order keeps waiting for
+                # an eligible companion instead of falling back to the hero.
+                expired = _boss_companion_wait_expired(mem, order)
                 return _hold_guarded_sortie(mem, order, 'boss_companion_required',
-                    '十分な能力の代役を実一覧で確認できないため主人公を出撃させず準備を待つ',
-                    {'present': present[:8], 'hero_forbidden': True})
-            general = candidates[0] if candidates else order['general']
+                    '十分な能力の代役を実一覧で確認できないため、主人公を出さずに待つ',
+                    {'present': present[:8], 'hero_forbidden': True,
+                     'wait_expired': expired})
+            if (not candidates and order['general'] == NAME
+                    and order.get('purpose') != 'move'
+                    and not hero_attack_sortie_allowed(order, mem)):
+                return _hold_guarded_sortie(mem, order, 'hero_sortie_forbidden',
+                    'この章では主人公の攻撃出撃が禁止されているため、代役のいる城を待つ',
+                    {'present': present[:8], 'hero_forbidden': True,
+                     'chapter': mem.get('chapter')})
+            general = candidates[0] if candidates else (NAME if fallback_hero else order['general'])
             # A stale override is not a receipt, and a companion selected in
             # this list must not inherit the hero's depleted-egg guard.
             _plan_region(mem).setdefault('general_override', {}).pop(order['step'], None)
             if general != order['general']:
                 _plan_region(mem)['general_override'][order['step']] = general
+            bound_general = _sortie_general(order, mem)
+            if fallback_hero and ((order.get('_execution_bound') is True and bound_general != NAME)
+                                  or _broken_hero_order(order, mem) or _boss_egg_depleted(order, mem)):
+                _finish_order(mem, 'failed',
+                              deviation_reason='代役待ち上限後も主人公の卵・修復状態が出撃条件を満たさない',
+                              observed_metric={'general': NAME, 'bound_general': bound_general,
+                                               'egg_uses': egg_memory.current_uses(mem, NAME),
+                                               'broken': (mem.get('house_eggs') or {}).get(NAME, {}).get('broken') is True},
+                              source=_source(order, mem),
+                              reason='主人公単独出撃の安全条件を満たさないため、代役不在のボス注文を終了する')
+                return [pad('b'), pad('b')]
             if general not in present or general in _en_route(mem)[0]:
                 holds = mem.setdefault('boss_absent', {})
                 holds[order['step']] = holds.get(order['step'], 0) + 1
                 if holds[order['step']] >= BOSS_ABSENT_LIMIT:
                     holds.pop(order['step'], None)
                     (mem.get('target_cancel') or {}).pop(order['step'], None)
+                    _note_general_select_strike(mem, order)
                     _finish_order(mem, 'failed', deviation_reason=f"{general}が出撃元で待機していない",
                                   observed_metric=present[:8], source=_source(order, mem),
                                   reason='出撃できる本人を有限回の一覧読取で確認できず指示を取り消す')
@@ -2380,15 +3586,26 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             move = _list_menu_to(screen, mem, order, general)
             if move is None:
                 return _hold_general_list_bounded(screen, mem, order,
-                    '選択本人へカーソルを合わせられないため保留', 'cursor_unreachable')
+                    '選択本人へカーソルを合わせられないため保留', 'cursor_unreachable',
+                    extra_metric=failure_metric if narrowed else None)
+            if narrowed and move == 'here' and not _cursor_strictly_confirmed(screen, general):
+                return _hold_general_list_bounded(screen, mem, order,
+                    '選択本人の行とカーソルを厳密に確認できないため保留', 'cursor_unconfirmed',
+                    extra_metric={**failure_metric, 'selected_general': general})
             (mem.get('general_list_hold') or {}).pop(order['step'], None)
             if move == 'here':
                 _plan_region(mem).setdefault('sortie_general', {})[order['step']] = general
-                if general != order['general']:
+                if general != order['general'] and general != NAME:
                     _record(mem, 'hero_priority_selected', **_deploy_context(order, mem),
                             observed_metric={'present': present[:8], 'selected': general},
                             reason='主人公の敗北でゲームオーバーになる危険を避け、実在する待機将軍を先発にする')
+                elif fallback_hero:
+                    _record(mem, 'boss_companion_hero_fallback', **_deploy_context(order, mem),
+                            observed_metric={'present': present[:8], 'selected': general},
+                            reason='代役待ち上限後、出撃元の実一覧で主人公を確認したため単独でボスへ出撃する')
+                _note_general_select(screen, mem, order, 'a', target=general)
                 return _deploy_input(screen, mem, order, [pad('a')], '実一覧の出撃本人を選択')
+            _note_general_select(screen, mem, order, 'move', target=general, move=move)
             return _deploy_input(screen, mem, order, _general_selection_actions(screen, general, move),
                                  '主人公以外の待機将軍を優先して選択カーソルを移動')
         empty_list = 'おりません' in screen.text
@@ -2418,7 +3635,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         reason='計画の将軍がいないため、主人公を代役にせず他の将軍か出撃元の変更を待つ')
             if present and not _plan_region(mem).get('general_override', {}).get(order['step']):
                 droppers = _egg_drop_substitutes(mem, order, present)
-                chosen = droppers[0] if droppers else present[0]
+                ordered = _sortie_ordered(mem, present,
+                                          weakest_first=_is_boss_order(order, mem))
+                chosen = next((g for g in ordered if g in droppers), ordered[0])
                 _plan_region(mem).setdefault('general_override', {})[order['step']] = chosen
                 _record(mem, 'order_substitute', strategy_variant='substitute_general',
                         deviation_reason=f"{order['general']}が出撃元にいないため{chosen}が代わりに出撃",
@@ -2426,11 +3645,14 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         reason=('守備将軍の卵を落とせる最大HPの将軍を代役にする' if droppers
                                 else '後続手順とボス条件を満たすため'))
                 move = menu_to(screen, chosen)
+                _note_general_select(screen, mem, order, 'move', target=chosen, move=move)
                 return _general_selection_actions(screen, chosen, move) if move else []
+            from ..strategy import routes
+            home = chart.home_castle(mem.get('chapter') or 1)
             if (not _plan_region(mem).get('source_override', {}).get(order['step'])
-                    and chart.home_castle(mem.get('chapter') or 1) in _owned(mem)):
-                _plan_region(mem).setdefault('source_override', {})[order['step']] = chart.home_castle(
-                    mem.get('chapter') or 1)
+                    and home in _owned(mem)
+                    and routes.order_allowed(mem, order, home)):
+                _plan_region(mem).setdefault('source_override', {})[order['step']] = home
                 _plan_region(mem).setdefault('general_override', {}).pop(order['step'], None)
                 _plan_region(mem)['orders'][order['step']] = 'pending'
                 _record(mem, 'order_source_changed', strategy_variant='source_fallback',
@@ -2443,6 +3665,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                           observed_metric=[w for _, _, w in _options(screen)][:12],
                           reason='チャートの将軍が出撃元の城にいない')
             return [pad('b')]
+        _note_general_select(screen, mem, order,
+                             'a' if move == 'here' else 'move',
+                             target=general, move=move)
         return _deploy_input(screen, mem, order, _general_selection_actions(screen, general, move),
                              '出撃将軍を選択')
     if kind in {'card_select', 'sortie_confirm'}:
@@ -2451,6 +3676,13 @@ def deploy_step(screen: Screen, mem, *, frame=None):
             return _hold_guarded_sortie(mem, order, 'boss_companion_required',
                 '主人公のボス出撃を取り消し、十分な戦力の代役を待つ',
                 {'general': NAME, 'screen': kind, 'hero_forbidden': True})
+        if ((_plan_region(mem).get('orders') or {}).get(order['step']) != 'launched_unconfirmed'
+                and order.get('purpose') != 'move' and _sortie_general(order, mem) == NAME
+                and not hero_attack_sortie_allowed(order, mem)):
+            return _hold_guarded_sortie(mem, order, 'hero_sortie_forbidden',
+                'この章では主人公の攻撃出撃が禁止されているため携行確認を取り消す',
+                {'general': NAME, 'screen': kind, 'hero_forbidden': True,
+                 'chapter': mem.get('chapter')})
         guard = _selected_actor_guard(screen, mem, order)
         if guard is not None:
             return guard
@@ -2466,6 +3698,10 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                                  'screen': kind}, expected_metric={'egg_uses': 4},
                 reason='出撃画面で主人公の卵の消耗を確認したため、ボス出撃を取り消して回復を待つ')
         return [pad('b'), pad('b')]
+    if kind == 'card_select':
+        empty_card_select = _empty_card_select_step(screen, mem, order)
+        if empty_card_select is not None:
+            return empty_card_select
     if kind in {'card_select', 'sortie_confirm'} and _is_boss_order(order, mem):
         _plan_region(mem).setdefault('order_context', {}).pop(order['step'], None)
         if not (_plan_region(mem).get('sortie_general') or {}).get(order['step']):
@@ -2487,6 +3723,9 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         inventory = (_measured_card_select(screen, frame) if frame is not None
                      else _measured_card_select(screen))
         if inventory is None:
+            if order.get('corridor') is True and order.get('purpose') == 'move':
+                return _deploy_input(screen, mem, order, [pad('b')],
+                                     '第9話の自城間移動は切り札を携行しないため一覧を閉じる')
             if _strict_boss_cards(order, mem):
                 return _hold_boss_card_selection(screen, mem, order,
                     '必須切り札一覧の名前・数量・配置またはカーソルを読めないため承認せず保留', card=card)
@@ -2494,14 +3733,20 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 # An unreadable panel must not hold the sortie forever (g454
                 # 10:02: an unknown card name stalled シェーブル's sortie). The
                 # base boss kit has its own cancellation budget above.
+                # docich#6102: a hold is not a departure. Record it under
+                # its own event so audits that count
+                # card_list_unreadable_depart see only real limit-reached
+                # departures; the same sample is reused by that record.
                 misses = mem.setdefault('card_unreadable', {})
                 misses[order['step']] = misses.get(order['step'], 0) + 1
+                partial = _partial_card_select(screen)
+                # Owner 2026-11-10: depart without the planned cards rather
+                # than cancelling the sortie (シュゼット/バーミセリ lost their
+                # sorties to six unreadable readings each). Closing the list
+                # once reaches the departure confirmation, whose readable
+                # kit is the truth (sortie_kit_mismatch approves it).
                 if misses[order['step']] >= NORMAL_CARD_UNREADABLE_LIMIT:
-                    # Owner 2026-11-10: depart without the planned cards rather
-                    # than cancelling the sortie (シュゼット/バーミセリ lost their
-                    # sorties to six unreadable readings each). Closing the list
-                    # once reaches the departure confirmation, whose readable
-                    # kit is the truth (sortie_kit_mismatch approves it).
+                    misses_before = misses[order['step']]
                     misses.pop(order['step'], None)
                     skips = mem.setdefault('card_skip_departure', {})
                     attempts = int(skips.get(order['step']) or 0)
@@ -2509,9 +3754,15 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                     _record(mem, 'card_list_unreadable_depart',
                             **_deploy_context(order, mem),
                             observed_metric={'screen': screen.kind,
-                                             'readings': CARD_UNREADABLE_LIMIT,
-                                             'attempt': attempts + 1},
-                            reason='切り札一覧を読み取れないため、計画の切り札無しで出撃を続行する')
+                                             'readings': NORMAL_CARD_UNREADABLE_LIMIT,
+                                             'attempt': attempts + 1,
+                                             'wanted': list(wanted),
+                                             'picked': list(picked),
+                                             'misses': misses_before,
+                                             'screen_text': getattr(screen, 'text', '')[:200],
+                                             'partial_cards': (partial or {}).get('visible_cards', []),
+                                             'partial_stock': (partial or {}).get('visible_stock', {})},
+                            reason='切り札一覧を読み取れないため選択を打ち切り、実携行を確認画面で判定する')
                     if attempts == 0:
                         # One B closes the card list and reaches the departure
                         # confirmation.
@@ -2522,20 +3773,43 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         # looped here). Take the highlighted card so the flow
                         # can move on; the kit is settled at the confirmation.
                         return [pad('a')]
+                    if _corridor_nonboss_attack(order, mem):
+                        # A road attack must not be cancelled over its card panel:
+                        # restart the same B/A escape cycle and let the
+                        # departure confirmation settle the kit actually carried.
+                        skips[order['step']] = 0
+                        return [pad('b')]
                     skips.pop(order['step'], None)
                     _finish_order(mem, 'failed', deviation_reason='切り札一覧から抜けられない',
                                   observed_metric={'attempts': attempts},
                                   reason='切り札一覧を閉じても進めないため出撃を取り消して次の指示へ進む')
                     return [pad('b'), pad('b')]
+                _record(mem, 'card_list_unreadable_hold',
+                        **_deploy_context(order, mem),
+                        observed_metric={'wanted': list(wanted),
+                                         'picked': list(picked),
+                                         'card': card,
+                                         'misses': misses[order['step']],
+                                         'screen': screen.kind,
+                                         'screen_text': getattr(screen, 'text', '')[:200],
+                                         'partial_cards': (partial or {}).get('visible_cards', []),
+                                         'partial_stock': (partial or {}).get('visible_stock', {})},
+                        reason='切り札一覧を実測構造として読めないため携行札の選択を保留')
             return _hold_deploy(screen, mem, order,
                                 '切り札一覧の名前・数量・配置またはカーソルが実測構造と一致しないため保留', card=card)
         mem.get('card_unreadable', {}).pop(order['step'], None)
+        # A measured card panel is positive evidence that this source is not
+        # trapped in the unreadable-list state.
+        unreadable_card_block.clear(mem, source=_source(order, mem))
         if _observe_card_stock(mem, inventory):
             wanted = _deploy_cards(order, mem)
             for card in picked:
                 if card in wanted:
                     wanted.remove(card)
         _note_balmung_stock(mem, mem.get('month') or f"chapter-{mem.get('chapter')}:unknown", inventory)
+        if order.get('corridor') is True and order.get('purpose') == 'move':
+            return _deploy_input(screen, mem, order, [pad('b')],
+                                 '第9話の自城間移動は切り札を選ばず携行確認へ進む')
         if _cursor_order_cards(order, mem):
             return _cursor_card_step(screen, mem, order, inventory, picked)
         boss_actions = _chapter_two_balmung_inventory(mem, order, inventory)
@@ -2611,6 +3885,14 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                 # buys a short boss card back (strategy.boss_cards).
                 mem.setdefault('card_stock', {})[card] = 0
                 (mem.get(UNSEEN) or {}).pop(card, None)
+            if (_corridor_nonboss_attack(order, mem)
+                    and (inventory['remaining'] == 0 or (row is not None and row['stock'] == 0) or proven)):
+                _record(mem, 'corridor_strong_kit_fallback', **_deploy_context(order, mem), card=card,
+                        observed_metric={'rows': [[r['card'], r['stock']] for r in inventory['rows']],
+                                         'remaining': inventory['remaining'], 'proven_absent': proven,
+                                         **_card_arrow_metric(inventory)},
+                        reason='第9話の敵城攻撃で指定の強い切り札を選べないため、上から選べる札へ切り替える')
+                return _cursor_card_step(screen, mem, order, inventory, picked)
             # A strict boss card that cannot be selected is dropped like any
             # other unselectable card — the assault must not be deferred or
             # cancelled for stock that cannot be bought anyway (owner
@@ -2652,8 +3934,12 @@ def deploy_step(screen: Screen, mem, *, frame=None):
         return [move]
     if kind == 'sortie_confirm':
         _plan_region(mem).setdefault('order_context', {}).pop(order['step'], None)
-        empty_receipt = _empty_sortie_inventory(screen)
-        slot_receipt = _sortie_inventory(screen)
+        from .house import SORTIE_PANEL_OCCLUDED
+        # docich#5146: the same castle-sprite occlusion the repair dispatch
+        # already tolerates (house.py SORTIE_PANEL_OCCLUDED, #3920/v655) hid
+        # the departure panel at ながはま every frame and cancelled sorties.
+        empty_receipt = _empty_sortie_inventory(screen, occluded=SORTIE_PANEL_OCCLUDED)
+        slot_receipt = _sortie_inventory(screen, occluded=SORTIE_PANEL_OCCLUDED)
         carried = [] if empty_receipt else slot_receipt
         inventory_evidence = ('measured_empty_sortie' if empty_receipt else
                               'measured_single_card_sortie' if slot_receipt and len(slot_receipt) == 1 else
@@ -2708,16 +3994,51 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         return [pad('a'), {'type': 'wait', 'ms': 150}, pad('a')]
                     misses.pop(order['step'], None)
                     _finish_order(mem, 'failed', deviation_reason='出撃確認の携行札を読めない',
-                                  observed_metric={'carried': None},
+                                  observed_metric={'carried': None, 'blind_approved': bool(
+                                      (mem.get('sortie_confirm_blind') or {}).get(order['step']))},
                                   reason='出撃確認を読み取れないため出撃を取り消して次の指示へ進む')
                     return [pad('b'), pad('b')]
                 if misses[order['step']] == limit:
-                    # A readable panel is the truth: approve the shown kit.
-                    _record(mem, 'sortie_kit_mismatch',
-                            **_deploy_context(order, mem, expected_metric=want),
-                            carried=carried,
-                            observed_metric={'carried': carried, 'planned': want},
-                            reason='読み取れた携行札を実際の携行として出撃を承認（計画と不一致）')
+                    # docich#6789: a readable empty confirmation must never
+                    # become a cardless launch while the order still expects
+                    # cards. The unreadable-list escape cannot prove either
+                    # the inventory or the kit, so cancel the attempt, block
+                    # that source for the month and let the bounded full-card
+                    # census rebuild the ledger before the retry.
+                    if (_empty_kit_blocks_departure(want, carried)
+                            and not _corridor_nonboss_attack(order, mem)):
+                        misses.pop(order['step'], None)
+                        unreadable_attempt = int((mem.get('card_skip_departure') or {}).get(order['step']) or 0)
+                        if unreadable_attempt:
+                            row, created = unreadable_card_block.mark(
+                                mem, order, source=_source(order, mem), cards=want,
+                                step=order['step'], attempt=unreadable_attempt)
+                            if created:
+                                _record(mem, 'unreadable_card_loop_blocked',
+                                        **_deploy_context(order, mem),
+                                        observed_metric={'source': row['source'], 'cards': row['cards'],
+                                                         'month': row.get('month'), 'screen': screen.kind,
+                                                         'attempt': row.get('attempt'), 'strikes': row.get('strikes')},
+                                        reason='不可読の切り札一覧から空携行確認へ進んだため、この出撃元の札付き出撃を同じ月内で停止する')
+                            card_census_booking.book(mem, 'unreadable_card_loop')
+                            card_census_booking.demand(mem, 'unreadable_card_loop')
+                        _record(mem, 'sortie_kit_empty_cancel',
+                                **_deploy_context(order, mem, expected_metric=want),
+                                carried=carried,
+                                observed_metric={'carried': carried, 'planned': want,
+                                                 'unreadable_attempt': unreadable_attempt},
+                                reason='計画の切り札が携行されていないため出撃を取り消し、在庫読み直し後の再出撃に持ち越す')
+                        _finish_order(mem, 'failed', deviation_reason='carried_kit_empty',
+                                      observed_metric={'carried': [], 'planned': want},
+                                      reason='携行札なしの出撃を避けるため取り消して次の指示へ進む')
+                        return [pad('b'), pad('b')]
+                    else:
+                        # A readable panel is the truth: approve the shown kit.
+                        _record(mem, 'sortie_kit_mismatch',
+                                **_deploy_context(order, mem, expected_metric=want),
+                                carried=carried,
+                                observed_metric={'carried': carried, 'planned': want},
+                                reason='読み取れた携行札を実際の携行として出撃を承認（計画と不一致）')
             else:
                 if (_strict_boss_cards(order, mem) and misses[order['step']] >= SORTIE_CONFIRM_LIMIT
                         and (_plan_region(mem).get('orders') or {}).get(order['step']) not in {'launched', 'launched_unconfirmed'}):

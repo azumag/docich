@@ -341,6 +341,7 @@ class Soren91CornerManager(RetroCornerManager):
                     status="interrupted",
                     completed_at=self._local_now().isoformat(),
                     end_reason="switch-terminal-before-corner-active",
+                    start_failure_code=ERROR_READINESS_TIMEOUT,
                     last_error=None,
                     last_error_code=None,
                     next_retry_at=None,
@@ -511,6 +512,7 @@ class Soren91CornerManager(RetroCornerManager):
         result = super()._finish_locked(state, completed_at)
         # 終了のひとことを Meriken の声で (best-effort)。state は書き直して残す。
         self._announce_end_locked(state)
+        self._spawn_improve_once(state)
         try:
             self._write_state(state)
         except Exception:

@@ -85,13 +85,17 @@ def scan_slot_entries(frames, steps: Mapping[str, ExperimentStep], *, now: float
     return tuple(opportunities)
 
 
-def scan_slot_exits(frames, cost_basis, steps: Mapping[str, ExperimentStep], *, now: float) -> tuple:
+def scan_slot_exits(frames, cost_basis, steps: Mapping[str, ExperimentStep], *, now: float,
+                    books=None, markets=None) -> tuple:
     opportunities: list = []
     for symbol in sorted(steps):
         step = steps[symbol]
         if step.active is None or symbol not in cost_basis:
             continue
-        result = scan_experiment_exits(frames, {symbol: cost_basis[symbol]}, step.active, now=now)
+        result = scan_experiment_exits(
+            frames, {symbol: cost_basis[symbol]}, step.active, now=now,
+            books=books, markets=markets,
+        )
         register_reason_contexts(result.reason_contexts)
         opportunities.extend(result.opportunities)
     return tuple(opportunities)

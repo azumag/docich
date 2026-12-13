@@ -5,13 +5,17 @@ march can cross the cliffs. Keep the chart's legs, stop inside owned castles,
 and read the actual roster before forwarding a reinforcement. A chart leg may
 be retraced to an owned castle to bring a rear garrison back toward the front.
 """
+from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..state.regions import world as _world, sorties as _sorties
 from collections import deque
 
-from ... import hanjuku_chart as chart
+from ... import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust
 from ..os_layer.world import SORTIE_BUSY_TICKS, _owned
 
-PROBE_INTERVAL = 40
+# Owner 2026-11-23: confirmation-only sortie-window probes were opening too
+# often and blocking progress.  Back off to ~5 minutes between probes of the
+# same castle (200 observations at 1.5 s).
+PROBE_INTERVAL = 200
 ROAD_ARRIVAL_PROBE_DELAY = 200   # ch9 road hop arrives well before SORTIE_BUSY_TICKS (800)
 
 
@@ -22,23 +26,152 @@ def is_road(chapter) -> bool:
     return chapter in ROAD_CHAPTERS
 
 
+# owner 2026-11-27: 第1話で間に城があるため直接行軍できない組。
+CHAPTER1_BLOCKED_LEGS = frozenset({
+    ('アルマムーン', 'スペンソニア'),
+})
+# owner 2026-11-30: 第8話では、あるまむーん から えど・しまばら・ひめじ へは
+# 間に城があるため直接行軍できない（攻撃・奪还・移動のいずれも）。
+CHAPTER8_BLOCKED_LEGS = frozenset({
+    ('あるまむーん', 'えど'),
+    ('あるまむーん', 'しまばら'),
+    ('あるまむーん', 'ひめじ'),
+})
+# owner 2026-12-11: 第12話では、アルマムーン から バラタリア・ラグナグ・
+# ファンゴル・ディランダ へは直接行けない（攻撃・奪還・移動のいずれも）。
+# 実測でも 本城→ディランダ の行軍は間のヘリオポリスで止まった（2026-11-24）。
+CHAPTER12_BLOCKED_LEGS = frozenset({
+    ('アルマムーン', 'バラタリア'),
+    ('アルマムーン', 'ラグナグ'),
+    ('アルマムーン', 'ファンゴル'),
+    ('アルマムーン', 'ディランダ'),
+})
+# 第12話のチャートにはファンゴルへの注文が無く、中継経路（path）が引けない
+# （#5981 と同じ停滞になる）。城配置は左右対称（x≈63 を軸に 48↔78, 42↔84,
+# 32↔94, 12↔114）で、主人公の実測 leg ヘリオポリス→ディランダ（12-A3）の鏡像に
+# あたる アファニア→ファンゴル を推定 leg として足す。実測ではない。
+CHAPTER12_INFERRED_LEGS = frozenset({
+    ('アファニア', 'ファンゴル'),
+})
+# 本城からの直行だけを塞ぎ、他の leg は自由な章。各 leg は個別に判定し、
+# 経由城からのリレーは今までどおり許す。
+DIRECT_BLOCKED_LEGS = {
+    8: CHAPTER8_BLOCKED_LEGS,
+    12: CHAPTER12_BLOCKED_LEGS,
+}
+
+# ボスへ一直線に行けない城（間にジョンリギ/スペンソニアがある）。
+CHAPTER1_BOSS_BLOCKED_SOURCES = frozenset({'アルマムーン', 'ナキューメラ', 'ジョンリギ'})
+
+# owner 2026-11-28: 第4話もアルマムーンから各ボス（四季王城 x4）へは直接つながらず、
+# 必ず他の城を経由する。
+# owner 2026-12-09: 第10話のボスへ直接出撃できる城は限られる。
+# owner 2026-12-10: ファルゲも直接は行けないので除外し、
+# アルマムーン・トルストリアの2城だけ。
+CHAPTER10_BOSS_SOURCES = ('トルストリア', 'アルマムーン')
+CHAPTER10_BOSS_BLOCKED_SOURCES = frozenset(
+    castle for castle in chart.CASTLE_NAMES[10]
+    if castle not in CHAPTER10_BOSS_SOURCES and not chart.is_boss_castle(castle)
+)
+BOSS_BLOCKED_SOURCES = {
+    1: CHAPTER1_BOSS_BLOCKED_SOURCES,
+    # 第2話でグロンからボス城へ直接行けない。
+    2: frozenset({'グロン'}),
+    4: frozenset({'アルマムーン'}),
+    10: CHAPTER10_BOSS_BLOCKED_SOURCES,
+}
+
+
 def legs(chapter):
     if chapter == 9:
         # One winding road: a march goes to the adjacent castle, both ways
         # (a lost castle is retaken from either neighbour).
         road = chart.corridor(9)
         return {pair for a, b in zip(road, road[1:]) for pair in ((a, b), (b, a))}
+    if chapter == 1:
+        # owner 2026-11-27: 第1話は城同士が一直線でつながっていない。チャートの実測
+        # leg だけが攻撃可能（アルマムーン→スペンソニア は不可、ジョンリギ経由）。
+        # ボスも スペンソニア→けっかい のみ（アルマムーン/ジョンリギからは不可）。
+        # ボス leg（スペンソニア→けっかい）も含める: 行軍経路の探索（path）が
+        # ボス到達を必要とする。ボスの可否は allowed() 側で判定する。
+        return {(o['source'], o['target']) for o in chart.measured_orders(1)}
+    if chapter == 8:
+        # owner 2026-12-01 (#5981): the measured castle-to-castle legs give the
+        # relay staging a graph — あるまむーん's spares walk to しらかわ /
+        # いちじょうだに / ながはま and the next hop attacks えど / しまばら /
+        # ひめじ. The three direct legs stay refused in allowed()/order_allowed().
+        return {(o['source'], o['target']) for o in chart.measured_orders(8)
+                if not chart.is_boss_castle(o['target'])}
+    if chapter == 12:
+        # owner 2026-12-11: same as chapter 8 — the relay staging needs a graph
+        # so the spares at アルマムーン walk to ワフェルダ / ブラックランド (and on
+        # through アファニア / ヘリオポリス) before attacking バラタリア / ラグナグ /
+        # ファンゴル / ディランダ. The four direct legs stay refused in
+        # allowed()/order_allowed().
+        cells = chart.castles(12)
+        return ({(o['source'], o['target']) for o in chart.measured_orders(12)
+                 if not chart.is_boss_castle(o['target'])}
+                | {(a, b) for a, b in CHAPTER12_INFERRED_LEGS if a in cells and b in cells})
     return {(o['source'], o['target']) for o in chart.measured_orders(chapter)
             if not chart.is_boss_castle(o['target'])} if chapter == 3 else set()
 
 
+def legs_constrained(chapter):
+    """Whether this chapter castle-to-castle legs are constrained."""
+    return is_road(chapter) or chapter == 1 or chapter in DIRECT_BLOCKED_LEGS
+
+
 def allowed(mem, source, target):
     chapter = mem.get('chapter')
+    if chapter in DIRECT_BLOCKED_LEGS:
+        # owner 2026-11-30: あるまむーん から えど/しまばら/ひめじ は直行できない。
+        # owner 2026-12-11: 第12話も アルマムーン から バラタリア/ラグナグ/
+        # ファンゴル/ディランダ は直行できない。
+        # 経由城（しらかわ・いちじょうだに・おだわら 等）へは今までどおり行ける。
+        return (source, target) not in DIRECT_BLOCKED_LEGS[chapter]
     if chapter == 9:
         return (chart.is_boss_castle(target) or (source, target) in legs(9))
+    if chapter in BOSS_BLOCKED_SOURCES:
+        # owner 2026-11-27: 第1話で「間に城があるため直接行けない」leg だけを塞ぐ。
+        # owner 2026-12-06: ボス城への到達不可は章ごとの BOSS_BLOCKED_SOURCES で
+        # 一元判定し、第2話グロン・第4話アルマムーンも同じ gate を通す。
+        if chapter == 1 and (source, target) in CHAPTER1_BLOCKED_LEGS:
+            return False
+        if chart.is_boss_castle(target):
+            return source not in BOSS_BLOCKED_SOURCES[chapter]
+        return True
     return (chapter != 3 or chart.is_boss_castle(target)
             or (source, target) in legs(3)
             or (target in _owned(mem) and (target, source) in legs(3)))
+
+
+def transfer_allowed(mem, source, target):
+    """Whether a transfer (move) may march from source to target.
+
+    owner 2026-11-27: 攻撃と移動で第1話の扱いを分ける。攻撃・奪還は実測 leg のみ
+    （allowed）だが、自城への将軍移動は所有城を経由する relay を許す。
+    """
+    if mem.get('chapter') in DIRECT_BLOCKED_LEGS:
+        # owner 2026-11-30: 直行の移動は禁止するが、しらかわ→えど のような
+        # 経由城からのリレーはそのまま許す（各 leg は個別に判定される）。
+        # 第12話（owner 2026-12-11）も同じ扱い。
+        return (source, target) not in DIRECT_BLOCKED_LEGS[mem.get('chapter')]
+    if mem.get('chapter') == 1:
+        # owner 2026-12-06: 第1話の移動も攻撃と同じ直接 leg だけを使う。
+        # アルマムーン→スペンソニア のような直行は経路があっても禁止し、
+        # 中継は route の各1ホップを個別の移動として計画する。
+        return allowed(mem, source, target)
+    return True
+
+
+def transfer_hop(mem, source, target, owned):
+    """The transfer destination for one order: direct, or the first relay hop."""
+    if transfer_allowed(mem, source, target):
+        return target
+    route = path(mem, source, target, owned)
+    if route and len(route) > 1 and transfer_allowed(mem, source, route[1]):
+        return route[1]
+    return None
 
 
 def move_leg(mem, source, target, owned=None):
@@ -65,20 +198,54 @@ def move_leg(mem, source, target, owned=None):
 
 
 def order_allowed(mem, order, source):
-    if not is_road(mem.get('chapter')) or chart.is_boss_castle(order.get('target')):
-        return True
     owned = _owned(mem)
+    target = order.get('target')
+    # An adopted attack must still target an enemy castle at the moment it
+    # commits, even in chapters without a measured road graph. A stale plan
+    # cannot turn a newly captured castle into an attack.
+    if order.get('purpose') == 'attack' and (
+            source not in owned
+            or (target in owned and not chart.is_boss_castle(target))):
+        # owner 2026-12-06: the boss castle exempts the owned-target guard —
+        # the unbeaten boss is attacked by design even while its cell sits in
+        # the captured list (speedrun chart fixtures capture every castle),
+        # and boss_open/boss_victories already gate those waves.
+        return False
+    if mem.get('chapter') in DIRECT_BLOCKED_LEGS:
+        # owner 2026-11-30: 攻撃・奪還は allowed、移動は transfer_allowed で判定する。
+        # 第12話（owner 2026-12-11）も同じ。
+        if order.get('purpose') == 'move':
+            return transfer_allowed(mem, source, target) or allowed(mem, source, target)
+        return allowed(mem, source, target)
+    if mem.get('chapter') in BOSS_BLOCKED_SOURCES:
+        # roster probe は一覧を開くだけで行軍しないため常に許す。ボス城への
+        # 注文だけ章ごとの blocked source を適用し、他城への移動・攻撃は変えない。
+        if order.get('roster_probe') is True:
+            return True
+        if chart.is_boss_castle(target):
+            # 第4話は従来どおり home fallback を残し、deploy gate では塞がない。
+            # 第2話（および第1話）だけ採用済み注文でも blocked source を拒否する。
+            if mem.get('chapter') == 4:
+                return True
+            return allowed(mem, source, target)
+        if mem.get('chapter') == 1:
+            if order.get('purpose') == 'move':
+                return transfer_allowed(mem, source, target)
+            return allowed(mem, source, target)
+    if not is_road(mem.get('chapter')):
+        return True
     if source not in owned:
         return False
+    if chart.is_boss_castle(target):
+        return True
     if order.get('purpose') == 'move':
         # Owner 2026-11-16: chapter 9's road only carries a march to the
         # castle before it — a transfer aimed past a neighbour is absorbed by
         # the castle between and never arrives (タオ→オシロガ over サヌト
         # settled as move_overdue after 1400+ ticks). A move's leg is the
         # adjacent hop only; the N-2→N-1→N relay rides successive orders.
-        return (order.get('target') in owned
-                and allowed(mem, source, order['target']))
-    return allowed(mem, source, order.get('target'))
+        return (target in owned and allowed(mem, source, target))
+    return allowed(mem, source, target)
 
 
 def path(mem, source, target, owned):
@@ -103,6 +270,21 @@ def path(mem, source, target, owned):
     return None
 
 
+def _move_general_matches(order, sortie) -> bool:
+    """True when ``sortie`` carried out ``order`` despite cursor/substitute picks."""
+    planned = order.get('general')
+    actual = sortie.get('general')
+    if planned == actual or planned in (None, chart_adjust.PROBE_GENERAL):
+        return True
+    binding = order.get('departure_binding')
+    if isinstance(binding, dict) and binding.get('general') == actual:
+        return True
+    evidence = sortie.get('evidence')
+    return (isinstance(evidence, dict)
+            and evidence.get('actual_general') == actual
+            and evidence.get('planned_general') == planned)
+
+
 def _moves_into(mem, castle):
     """Unconfirmed transfers sent into ``castle`` along a chart leg.
 
@@ -123,8 +305,9 @@ def _moves_into(mem, castle):
         tick = sortie.get('tick')
         if (purpose == 'move' and sortie.get('status') in ('en_route', 'overdue')
                 and (not order
-                     or all(order.get(k) == sortie.get(k)
-                            for k in ('source', 'target', 'general')))
+                     or (order.get('source') == sortie.get('source')
+                         and order.get('target') == sortie.get('target')
+                         and _move_general_matches(order, sortie)))
                 and sortie.get('target') == castle and sortie.get('source') != castle
                 and move_leg(mem, sortie.get('source'), castle)
                 and type(tick) is int and 0 <= now - tick):
@@ -198,6 +381,29 @@ def probe_due(mem, castle):
             and (last is None or now - int(last) >= PROBE_INTERVAL))
 
 
+# A recall's destination read is due only this long; an old entry must not
+# keep minting an unbudgeted probe (the read pops only a complete roster).
+ROSTER_READ_DUE_TTL = 900
+
+
+def roster_read_due(mem):
+    """Castles whose roster read has come due, keyed by their due tick.
+
+    ``roster_read_due[castle]`` stores the read's *due time* — a recall lands
+    after its walking delay — not the request tick, so an entry counts only
+    once ``tick <= now``. An entry past ``ROSTER_READ_DUE_TTL`` is stale: the
+    read pops a due only on a complete roster, so an old one would keep an
+    unbudgeted probe in front of every plan. It is dropped here for every
+    chapter, not just chapter 9's corridor (docich#5127).
+    """
+    now = int(mem.get('tick') or 0)
+    raw = mem.get('roster_read_due') or {}
+    for castle, tick in list(raw.items()):
+        if type(tick) is not int or now - tick > ROSTER_READ_DUE_TTL:
+            raw.pop(castle, None)          # stale past due: drop, never re-read
+    return {castle: tick for castle, tick in raw.items() if tick <= now}
+
+
 def _remember_residents(mem, castle, names):
     """Mark the generals standing in a read roster as resident in that castle.
 
@@ -232,15 +438,210 @@ def observed_roster(mem, castle, names):
     # Every chapter: chapter 4 recorded ビクトリア empty, never read it, and
     # sent five moves there (g1075 2026-10-29, #3037).
     mem.setdefault('route_probe_read_tick', {})[castle] = int(mem.get('tick') or 0)
+    settle_listed_arrivals(mem, castle, names)
+    _remember_residents(mem, castle, names)
+
+
+def settle_listed_arrivals(mem, castle, names):
+    """End the transfers into ``castle`` whose general its live list shows."""
     # The busy window bounds "still marching", not arrival evidence: an
     # overdue move's general standing in this list is arrival observed.
     overdue = [(step, sortie) for step, sortie in _moves_into(mem, castle)
                if sortie.get('status') == 'overdue']
     for step, sortie in [*incoming(mem, castle), *overdue]:
         if sortie.get('general') in names:
-            sortie['status'] = 'arrived'
+            transition_sortie_status(sortie, SortieStatus.ARRIVED,
+                                             reason='roster_arrival_observed', strict=True)
             from ..decision_log import _record
             _record(mem, 'sortie_move_arrival_observed', chart_step=step,
                     general=sortie['general'], castle=castle,
                     reason='中継城の実一覧で移動した本人を確認し、次の出撃の前提を更新')
-    _remember_residents(mem, castle, names)
+
+
+# ---------------------------------------------------------------------------
+# Chapter 12 boss staging (owner 2026-11-24).
+#
+# A boss march straight from the home castle is absorbed by the castle on the
+# line (measured: the hero sent home -> ディランダ stopped inside ヘリオポリス)
+# or camps on the way, and every wave from home ended ``boss_sortie_overdue``.
+# The chart's own boss source (12-B1; owner 2026-12-11: ヘリオポリス, no longer
+# ディランダ) is where the assault starts: the hero walks the chart's relay first
+# (a castle never sends its last general, so each hop needs a companion), the
+# other generals follow, and only then do boss waves leave from that castle.
+# Every phase is bounded: a staging that makes no progress for
+# ``STAGING_MAX_TICKS`` is abandoned and the old behaviour returns.
+# ---------------------------------------------------------------------------
+STAGING_MAX_TICKS = 6000             # one relay hop measured 560..5000 ticks launch->roster (battles on the road)
+STAGING_MAX_TOTAL = 24000            # hard cap from the start, whatever progress is claimed
+STAGING_FOLLOWERS = 3          # generals besides the hero to gather at the staging castle
+STAGING_MAX_REVERTS = 3
+STAGING_PHASES = ('gathering', 'ready')
+
+
+def _staging_book(mem, chapter):
+    book = mem.get('boss_staging')
+    if not isinstance(book, dict) or book.get('chapter') != chapter:
+        book = mem['boss_staging'] = {'chapter': chapter, 'phase': 'idle', 'since': None,
+                                      'reverts': 0}
+    return book
+
+
+def staging_phase(mem):
+    """'gathering' | 'ready' while a chapter's boss staging governs boss sorties."""
+    chapter = mem.get('chapter') or 0
+    if chart.boss_staging(chapter) is None:
+        return None
+    book = mem.get('boss_staging')
+    if not isinstance(book, dict) or book.get('chapter') != chapter:
+        return None
+    return book.get('phase') if book.get('phase') in STAGING_PHASES else None
+
+
+def _staging_note(mem, kind, reason, **observed):
+    from ..decision_log import _record
+    _record(mem, kind, chart_step=None, strategy_variant='boss_staging',
+            observed_metric=observed or None, reason=reason)
+
+
+def staging_arm(mem):
+    """Start the staging once the boss is open and the relay castles are ours."""
+    chapter = mem.get('chapter') or 0
+    spec = chart.boss_staging(chapter)
+    if spec is None:
+        return None
+    book = _staging_book(mem, chapter)
+    if book['phase'] != 'idle':
+        return book['phase']
+    owned = _owned(mem)
+    if any(c not in owned for c in spec['path']):
+        return 'idle'
+    now = int(mem.get('tick') or 0)
+    book.update(phase='gathering', since=now, started=now)
+    _staging_note(mem, 'boss_staging_started',
+                  'ボス出撃を拠点へ集結してから出す（主人公が先に中継城を進み、他の将軍が追従する）',
+                  castle=spec['castle'], path=list(spec['path']))
+    return 'gathering'
+
+
+def _staging_abandon(mem, book, reason, **observed):
+    book['phase'] = 'abandoned'
+    _staging_note(mem, 'boss_staging_abandoned',
+                  f'{reason}。従来のボス出撃に戻す', **observed)
+    return 'abandoned'
+
+
+def staging_update(mem):
+    """Advance gathering -> ready, revert, or abandon; returns the phase."""
+    chapter = mem.get('chapter') or 0
+    spec = chart.boss_staging(chapter)
+    if spec is None or staging_phase(mem) is None:
+        return staging_phase(mem)
+    book = _staging_book(mem, chapter)
+    now = int(mem.get('tick') or 0)
+    owned = _owned(mem)
+    stage = spec['castle']
+    lost = [c for c in spec['path'] if c not in owned]
+    if lost:
+        return _staging_abandon(mem, book, '拠点または中継城を失った', lost=lost)
+    roster = (_world(mem).get('garrison') or {}).get(stage)
+    from ..os_layer.world import NAME
+    ready = isinstance(roster, list) and NAME in roster
+    if ready and book['phase'] == 'gathering':
+        book.update(phase='ready', since=now)
+        _staging_note(mem, 'boss_staging_ready',
+                      '拠点の将軍一覧に主人公を確認したため、拠点からボス出撃を始める（追従の将軍は拠点へ集め続ける）',
+                      castle=stage, roster=list(roster)[:10])
+    elif not ready and book['phase'] == 'ready':
+        book['reverts'] = int(book.get('reverts') or 0) + 1
+        if book['reverts'] > STAGING_MAX_REVERTS:
+            return _staging_abandon(mem, book, '拠点の将軍一覧に主人公が繰り返し確認できない',
+                                    reverts=book['reverts'])
+        book.update(phase='gathering', since=now)
+    progress = int(book.get('since') or now)
+    # Each hop of the hero along the relay is progress (a march takes ~1000
+    # ticks and its arrival is only read from the destination's list).
+    here = hero_castle(mem, spec['path'])
+    if here is not None and here != book.get('hero_at'):
+        book.update(hero_at=here, hero_tick=now)
+    progress = max(progress, int(book.get('hero_tick') or 0))
+    # A march along the relay that left after the last progress counts too:
+    # the hero's (or a follower's) launch is the staging working, even while
+    # its arrival is still unread.
+    for sortie in (_sorties(mem) or {}).values():
+        if (isinstance(sortie, dict) and sortie.get('source') in spec['path']
+                and sortie.get('target') in spec['path'][1:]
+                and type(sortie.get('tick')) is int and sortie['tick'] <= now):
+            progress = max(progress, sortie['tick'])
+    if now - int(book.get('started') or now) > STAGING_MAX_TOTAL:
+        return _staging_abandon(mem, book, f'開始から{STAGING_MAX_TOTAL}tick以内に拠点へ集結できない',
+                                phase=book['phase'], waited=now - int(book.get('started') or now))
+    if book['phase'] == 'ready':
+        for sortie in (_sorties(mem) or {}).values():
+            if (isinstance(sortie, dict) and sortie.get('source') == stage
+                    and chart.is_boss_castle(sortie.get('target') or sortie.get('planned_target'))
+                    and type(sortie.get('tick')) is int):
+                progress = max(progress, sortie['tick'])
+    if now - progress > STAGING_MAX_TICKS:
+        return _staging_abandon(mem, book, f'{book["phase"]}のまま{STAGING_MAX_TICKS}tick進まない',
+                                phase=book['phase'], waited=now - progress)
+    return book['phase']
+
+
+def staging_blocks(mem, order, source):
+    """True when the staging forbids this boss sortie from ``source``.
+
+    While gathering no boss wave leaves anywhere; once ready only the staging
+    castle sends. A read-only roster probe never marches, so it is not blocked.
+    """
+    if not chart.is_boss_castle(order.get('target')) or order.get('purpose') == 'move':
+        return False
+    phase = staging_phase(mem)
+    if phase is None or order.get('roster_probe') is True:
+        return False
+    if phase == 'gathering':
+        return True
+    return source != chart.boss_staging(mem.get('chapter') or 0)['castle']
+
+
+def hero_castle(mem, path):
+    """The relay castle the newest evidence puts the hero in, else None.
+
+    A launched move's target counts as his castle once it is no longer
+    marching (arrival is confirmed by the next list read, which replaces this
+    estimate); a roster or the monthly status that is newer wins.
+    """
+    from ..os_layer.world import NAME
+    world = _world(mem)
+    evidence = []
+    garrison = world.get('garrison') or {}
+    post = mem.get('hero_post')
+    if isinstance(post, dict) and post.get('castle') in path and type(post.get('tick')) is int:
+        # The monthly status names his castle as of its own tick; a roster
+        # that no longer lists him there supersedes it (e2e 2026-11-25: the
+        # arrival was booked in the destination's list while the post still
+        # said アルマムーン, so the next hop was never planned).
+        listed = garrison.get(post['castle'])
+        if not (isinstance(listed, list) and NAME not in listed):
+            evidence.append((post['tick'], 1, post['castle']))
+    ticks = world.get('garrison_tick') or {}
+    for castle in path:
+        names = garrison.get(castle)
+        if isinstance(names, list) and NAME in names:
+            # A list booked without a read has no tick of its own; rank it by
+            # the current tick so it competes with the other evidence.
+            evidence.append((ticks[castle] if type(ticks.get(castle)) is int
+                             else int(mem.get('tick') or 0), 2, castle))
+    for sortie in (_sorties(mem) or {}).values():
+        if (isinstance(sortie, dict) and sortie.get('general') == NAME
+                and sortie.get('target') in path and type(sortie.get('tick')) is int
+                and sortie.get('status') in ('arrived', 'overdue')):
+            evidence.append((sortie['tick'], 0, sortie['target']))
+    best = max(evidence)[2] if evidence else None
+    # The staging only ever walks him forward: a partial roster that does not
+    # list him, or a stale status post, must not send the plan back (e2e
+    # 2026-11-25: hero_at fell from ブラックランド to アルマムーン mid-march).
+    book = mem.get('boss_staging')
+    prior = book.get('hero_at') if isinstance(book, dict) and book.get('chapter') == mem.get('chapter') else None
+    if prior in path and (best is None or path.index(prior) > path.index(best)):
+        return prior
+    return best

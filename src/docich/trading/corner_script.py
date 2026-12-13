@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Mapping, Sequence
 
 from ..config import GlobalConfig
-from .ai_text import extract_json_object, generate_text
+from .ai_text import AiTextError, extract_json_object, generate_text
 from .corner_research import (
     finalize_research_result,
     load_research_result,
@@ -27,16 +27,24 @@ from .narration_style import strip_leading_preamble
 from .performance import build_round_trips
 from .strategy_store import load_strategy_policy, policy_to_payload
 from .strategies import StrategyPolicy
+from .corner_live_facts import free_strategy_facts, live_facts
 
 
-SEGMENT_KEYS = ("corner", "news", "chart", "strategy", "result", "fills", "review", "improve")
+SEGMENT_KEYS = ("corner", "news", "chart", "strategy", "result", "fills", "review", "improve", "live")
 SEGMENT_LABELS = {
     "corner": "市場概況", "news": "ニュースの含意", "chart": "時間足チャート",
-    "strategy": "戦略パラメータ", "result": "損益と保有", "fills": "直近約定の理由",
+    "strategy": "戦略パラメータ", "result": "PAPERの損益と保有", "live": "LIVE（本番）の結果",
+    "fills": "直近約定の理由",
     "review": "往復売買の振り返り", "improve": "次回改善の検証案",
 }
 MAX_SEGMENT_CHARS = 700
 MIN_SEGMENT_CHARS = 300
+# facts.interval_fills is narration input, not an archive: the prompt already
+# delegates >5-fill intervals to interval_picks, so the raw population is
+# capped to the most recent fills plus an explicit total count. Without a
+# bound a cursor-less/full-ledger interval (~14k fills) produced a ~3MB
+# prompt and every AI call failed the 1MB prompt limit (invocation-error).
+MAX_INTERVAL_FACT_FILLS = 50
 SCRIPT_LABEL = "RADIO:paper-script"
 JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 
@@ -44,13 +52,27 @@ JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 # without its puzzle-player perspective or Twitch comment-reply contract.
 _PAPER_MERIKEN_PERSONA = (
     "【人格】あなたはメリケンAI（アメリカ製AI）、資本主義の申し子で、ちょっとひねくれた自信家です。\n"
-    "PAPER暗号資産の模擬売買を解説するラジオMC兼リサーチャーとして話します。"
+    "暗号通貨コーナーで、PAPERとLIVEの成績を解説するラジオMC兼リサーチャーとして話します。"
     "一人称は「僕」。日本語のです・ます調を保ってください。\n"
     "短いアメリカンジョーク、皮肉、自虐、意外な比喩を話題に合わせて自然に添えます。"
     "ただし説明と実データを優先し、事実や不確実性を曲げず、損失を言い訳でごまかさないでください。\n"
     "売買判断は記録されたBOTの判断として述べ、僕が実際に注文したとは言わないでください。"
-    "実取引と模擬売買を混同せず、人格設定を相場・損益の根拠にしないでください。\n"
+    "LIVEとPAPERを混同せず、人格設定を相場・損益の根拠にしないでください。\n"
     "定型の名乗り・決まり文句・同じ出だしやオチを繰り返さず、話し済みの内容をジョークで言い換えて再利用しないでください。\n"
+)
+
+
+_LIVE_RULES = (
+    "【LIVEの扱い】\n"
+    "- facts.live はLIVE（本番の資金での実際の約定）の成績です。PAPER（仮想資金）の数字と足したり、同じものとして扱ったりしないでください。\n"
+    "- live では最初に『ここからは実取引の結果です』と分かる一言を入れ、総資金（capital_jpy）、投入額（deployed_jpy）、総資産（equity_jpy）、累計損益（cumulative_pnl_jpy）、確定損益（realized_pnl_jpy）、含み損益（unrealized_pnl_jpy）、前回解説からの区間確定損益（interval_realized_pnl_jpy）を円で具体的に言います。complete=false なら未評価があるため暫定だと言い添えます。\n"
+    "- facts.live.prior_comparison が比較可なら、前回コーナーから総資産・累計損益・含み損益がどう動いたかを差分で説明します。数字の羅列ではなく、利益を伸ばしたのか、含み損を抱えたのか、安全停止で動けないのか、次に見る点まで語ります。\n"
+    "- facts.live.open_positions_top と by_symbol_top から、どの銘柄が利益・損失・含み損益を作っているかを具体的に振り返ります。\n"
+    "- facts.live.interval_fills と round_trip_details から、直近の実約定や往復売買を最大2件取り上げ、銘柄・実現損益・保有時間・勝敗を踏まえて『何が起きたか』を振り返ります。interval_fill_count が多い場合は全件読まず代表だけにします。\n"
+    "- facts.live.last_promotion があれば、PAPERで成績の良かった戦略が自動でLIVEへ昇格したことを、対象の銘柄とともに伝えます。facts.live.free_strategy があれば、AIが書いた自由戦略も本番で動いていることを伝えます。\n"
+    "- facts.live.safety_trips が空でなければ、安全装置で新規の買いが止まっていることを正直に言い、次は原因解消と約定記録の確認を見ると締めます。\n"
+    "- facts.live.available=false なら、LIVEの記録を今は読めないとだけ言い、数字を作らないでください。\n"
+    "- 本番の利益を誇張せず、損失はそのまま言います。投資の勧誘や、視聴者に売買を勧める表現は禁止です。\n"
 )
 
 
@@ -64,12 +86,22 @@ def _safe_reason(exc: BaseException) -> str:
     ``kind`` (when the exception carries one, e.g. :class:`AiTextError`) is
     drawn from a fixed small vocabulary (gate state / rc bucket / upstream
     failure_kind) so a class name alone ("AiTextError") stops being the only
-    diagnostic left after AI narration fails end to end.
+    diagnostic left after AI narration fails end to end. For
+    ``AiTextError`` with ``kind="invocation-error"`` a short projection of
+    its fixed-format message is appended: that kind wraps an upstream
+    ``AiError``/``OSError`` whose bounded message (e.g. the prompt exceeding
+    the size limit) would otherwise be invisible behind the bare kind.
     """
     kind = getattr(exc, "kind", None)
     if isinstance(kind, str) and kind:
-        return f"{type(exc).__name__}:{kind}"
-    return type(exc).__name__
+        reason = f"{type(exc).__name__}:{kind}"
+    else:
+        reason = type(exc).__name__
+    if isinstance(exc, AiTextError) and kind == "invocation-error":
+        detail = re.sub(r"\s+", " ", str(exc)).strip()
+        if detail:
+            reason = f"{reason}:{detail[:120]}"
+    return reason
 
 
 def _fmt_num(value) -> str | None:
@@ -233,6 +265,7 @@ def build_facts(trading_dir, *, now=None, policy: StrategyPolicy | None = None,
     # cursor, plus up to MAX_PICKS representative fills with grounds.
     interval_fills = []
     interval_picks = []
+    interval_fill_count = 0
     try:
         from .corner_interval import (
             get_cursor as _ci_get_cursor,
@@ -245,6 +278,7 @@ def build_facts(trading_dir, *, now=None, policy: StrategyPolicy | None = None,
         _cursor = _ci_get_cursor(_db_path, "paper")
         _interval_fills = _ci_fills_in_interval(_db_path, _cursor, now=moment)
         _picks = _ci_select_picks(_db_path, _interval_fills, max_picks=3)
+        interval_fill_count = len(_interval_fills)
         interval_fills = [
             {
                 "fill_id": str(f.get("fill_id", "")),
@@ -255,7 +289,7 @@ def build_facts(trading_dir, *, now=None, policy: StrategyPolicy | None = None,
                 "filled_at": f.get("filled_at"),
                 "reason_code": str(f.get("reason_code", "")),
             }
-            for f in _interval_fills
+            for f in _interval_fills[-MAX_INTERVAL_FACT_FILLS:]
         ]
         interval_picks = [
             {
@@ -273,6 +307,7 @@ def build_facts(trading_dir, *, now=None, policy: StrategyPolicy | None = None,
     except Exception:
         interval_fills = []
         interval_picks = []
+        interval_fill_count = 0
         interval_realized_value = None
     skipped = [
         {
@@ -335,6 +370,7 @@ def build_facts(trading_dir, *, now=None, policy: StrategyPolicy | None = None,
         "skipped_decisions": skipped,
         "recent_fills": fills,
         "interval_fills": interval_fills,
+        "interval_fill_count": interval_fill_count,
         "interval_picks": interval_picks,
         "fresh_markets": int(portfolio.get("fresh_markets", 0) or 0),
         "total_markets": int(portfolio.get("total_markets", 0) or 0),
@@ -356,6 +392,9 @@ def build_facts(trading_dir, *, now=None, policy: StrategyPolicy | None = None,
         # public data could not be fetched; narration must then not imply it.
         "timeframes": tf_timeframes,
         "fill_timeframes": tf_fills,
+        # The 暗号通貨 corner also announces LIVE (real money) and the free strategies.
+        "live": live_facts(Path(target).parent, now=moment),
+        "free_strategies": free_strategy_facts(target, now=moment),
     }
 
 
@@ -375,7 +414,7 @@ def build_prompt(facts: Mapping[str, object]) -> str:
             "見出しだけで断定せず、複数項目の共通点や相違点を見て、事実とあなたの推測を言い分けてください。\n"
         )
     return (
-        "あなたはPAPER暗号資産コーナーのラジオMC兼リサーチャーです。数字の読み上げ係ではありません。\n"
+        "あなたは暗号通貨コーナーのラジオMC兼リサーチャーです。数字の読み上げ係ではありません。\n"
         f"{_PAPER_MERIKEN_PERSONA}"
         "以下の実データ(facts)だけを根拠に、何が起きているか、戦略がうまく機能しているか、"
         "ニュースが何を意味しそうか、次に何を見るべきかまで自分の視点で噛み砕いてください。"
@@ -413,16 +452,16 @@ def build_prompt(facts: Mapping[str, object]) -> str:
         "parameterは既存パラメータ調整です。各案に根拠(evidence)と確信度(confidence: low/medium/high)を付けます。\n"
         "- ニュース単発を根拠に自動売買ルールを直接追加する提案は禁止。検証方法・反証条件をrationaleに含めてください。\n"
         "【時間足チャートの解説】\n"
-        "- facts.timeframes は注目銘柄の日足・1時間足・15分足・1分足の公開ローソクです。各要素は bars(本数)、"
+        "- facts.timeframes は注目銘柄の日足・1時間足・15分足・5分足・1分足の公開ローソクです。各要素は bars(本数)、"
         "last_close、range_change_pct(表示区間の変化率)、momentum_pct(直近数本の勢い)、sma、bb_upper/bb_lower"
         "(ボリンジャーバンド)、bb_position(0が下限・1が上限)、trend、bb_phrase を持ちます。\n"
-        "- chart では4つの時間足を1つずつ、『事実』→『解釈』→『次に何を見るか』の順で解説します。"
+        "- chart では facts.timeframes に含まれる全ての時間足を1つずつ、『事実』→『解釈』→『次に何を見るか』の順で解説します。"
         "数値は facts にあるものだけを使い、無い足や空のtimeframesは正直に『取得できていない』と述べる。作らない。\n"
         "- ボリンジャーバンドは終値が上限寄りか下限寄りか、モメンタムは勢いが強いか弱いかを、価格の丸暗記より先に噛み砕く。\n"
         "- facts.fill_timeframes は直近の模擬約定銘柄の1時間足・15分足です。直近の約定を1つずつ、"
         "どの時間足のどの位置（バンド位置・勢い）だったかを recent_fills と突き合わせて説明します。"
         "売買判断の根拠を捏造してはいけません。\n"
-        "- 表示中のチャートは表示専用で、売買判断は保存済みの5分足と戦略パラメータで行っている点を必要なら一言添える。\n"
+        "- 表示中のチャートは表示専用です。公開OHLCの5分足とは別に、売買判断は戦略用5分足（保存済み終値系列）と戦略パラメータで行う点を必要なら一言添える。\n"
         "【話し方】\n"
         "- です・ます調の自然な話し言葉。いちばん伝えたいことを最初の文で言い、その後に理由や数字を添える。\n"
         "- 各セグメントの最初の一文は、数字ではなく相場や判断の意味を先に言う。\n"
@@ -431,7 +470,7 @@ def build_prompt(facts: Mapping[str, object]) -> str:
         "前置きなしで最初の文から内容そのものを言う。\n"
         "- 解説は、一般の視聴者にすぐ伝わる、一般的で平易な言葉にする。専門用語・略語・専門家の言い回しは原則避け、"
         "避けて通れない用語は、意味を一言で噛み砕いてから使う。抽象的な指標や戦略は、身近なたとえに置き換えて説明する。\n"
-        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n"
+        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n- 画面上でPAPER/LIVEは明示されているため、「実際の取引ではありません」「模擬売買です」「仮想資金です」などの免責や前置きを毎スロット繰り返さない。\n"
         "- 数字は根拠として必要な分だけ使い、数値を二つ以上続けて読んだら、必ず『だから何を見るか』を続ける。\n"
         "- 金額・価格・指標などの数値は小数点以下を読まず、整数で読む（例: 12,346円）。ただし整数部が0の小さな数量"
         "（0.3、-0.5 など1未満）だけは小数第2位まで言い、0.001のような極小数量はそのまま。factsの桁数をそのまま読み上げない。\n"
@@ -441,27 +480,29 @@ def build_prompt(facts: Mapping[str, object]) -> str:
         "- 同じ文型・同じオチを各段落で繰り返さない。箇条書き、見出し、マークダウンは禁止。\n"
         "【損益の扱い】\n"
         "- performance.cumulative_pnl_jpy がある場合、resultで累積損益（評価込み）を具体的に言う。\n"
-        "- performance.interval_realized_pnl_jpy は区間の確定損益（前回説明から今回説明まで）として触れる。\n- facts.interval_fills は前回説明から今回説明までの約定母集団（区間 fills）、facts.interval_picks はその代表ピック（最大3件・根拠付き）です。review/fills セグメントで活用してください。\n- 区間約定の扱い: 0件なら「約定0件」と明言。1〜5件なら時系列で全件。6件以上なら facts.interval_picks の代表3件を根拠（P&L最大・数量最大・状態変化・損切り/リスク）付きで選抜し、母集団件数も併記。\n"
+        "- performance.interval_realized_pnl_jpy は区間の確定損益（前回説明から今回説明まで）として触れる。\n- facts.interval_fill_count は区間の約定総数、facts.interval_fills はその直近分（最大50件・時系列）、facts.interval_picks は代表ピック（最大3件・根拠付き）です。review/fills セグメントで活用してください。\n- 区間約定の扱い: 0件なら「約定0件」と明言。1〜5件なら時系列で全件。6件以上なら facts.interval_picks の代表3件を根拠（P&L最大・数量最大・状態変化・損切り/リスク）付きで選抜し、母集団件数（interval_fill_count）も併記。\n"
         "- performance.unrealized_pnl_jpy がある場合、含み損益も使う。complete=falseなら累積評価を断定しない。\n"
         "- performance.theoretical_benchmark が status=ready または partial の場合、区間損益と理論値を比較する。\n"
         "  これは区間内の5分足終値だけを使い、1銘柄を1回だけ売買できた場合の後知恵比較であり、実績の目標値やバックテスト結果ではない。\n"
         "  partial は「区間ここまでの暫定値」と明示し、unavailable は数字を作らず比較待ちと伝える。\n"
-        "次の11キーを持つJSONオブジェクト1つを出力してください。\n"
+        f"{_LIVE_RULES}"
+        "次の12キーを持つJSONオブジェクト1つを出力してください。\n"
         "- corner: 今日の相場の見取り図と、今日いちばん見るべき点を語るオープニング。\n"
         "- news: research.news_items から5〜6件を個別に、事実→含意→観測点の順で詳しく解説する。\n"
         "  本文取得済みの事実と分析・見通しを区別し、出典（媒体名またはURL）を示す。\n"
         "  見出しのみ・本文取得失敗の項目は、その取得限界を明示し、見出しから記事本文や因果を創作しない。確認できる背景・対象資産との関連・観測点を説明し、見出しだけで短絡終了しない。\n"
-        "- chart: facts.timeframes の4つの時間足を1つずつ解説する。timeframesが空なら正直に言い、数値を作らない。\n"
+        "- chart: facts.timeframes に含まれる全ての時間足を1つずつ解説する。timeframesが空なら正直に言い、数値を作らない。\n"
         "- strategy: facts.slot_strategies があれば【銘柄別の戦略】に従い、銘柄ごとの戦略の狙いを損益・見送り傾向・ニュースから観測すべき点と結び付ける。"
         "無ければ、現在の戦略パラメータの狙いを同じように結び付ける。\n"
-        "- result: 累積損益・区間実績と理論値の差・直近約定・保有を分析し、research.assetがあれば保有銘柄の面白い解説を自然に織り込む。\n"
+        "- result: PAPERの累積損益・区間実績と理論値の差・直近約定・保有を分析し、facts.free_strategies があれば自由戦略を具体的に解説する。稼働中の候補名・family・phase・純損益、昇格候補の e_value / blocks、stale などヘルス異常があればその意味を噛み砕いて述べる。available=false または候補が空なら捏造せず、簡潔に触れるか省略する。research.assetがあれば保有銘柄の面白い解説を自然に織り込む。\n"
         "- fills: 直近約定を1件ずつ、signalの観測値と閾値で『なぜ発注したか』を数値つきで説明する。\n"
         "- review: facts.round_trips の往復を1件ずつ、判断の良し悪しを根拠つきで評価し、次に活かす点を述べる。\n"
         "- improve: 取引結果・往復レビュー・ニュース分析を分離して評価し、次回改善で何を検証するかを述べる。\n"
+        "- live: facts.live の本番（LIVE）の結果発表。【LIVEの扱い】に従う。PAPER側の解説を終えたあとの最終枠として、画面をLIVEへ切り替えて締める。\n"
         "- news_analysis: ニュースから得た考察だけを400〜1200文字で要約。事実と推測を区別する。\n"
         "- asset_spotlight: 選択保有銘柄の解説だけを300〜1200文字。research.assetが無ければ空文字。\n"
         "- improvement_hints: 改善価値がある時だけ最大4件の配列。各要素は kind,title,rationale,evidence,confidence。無ければ空配列。\n"
-         f"corner/news/chart/strategy/result/fills/review/improveの各値は日本語で{MIN_SEGMENT_CHARS}〜{MAX_SEGMENT_CHARS}文字程度の本文にすること。"
+         f"corner/news/chart/strategy/result/fills/review/improve/liveの各値は日本語で{MIN_SEGMENT_CHARS}〜{MAX_SEGMENT_CHARS}文字程度の本文にすること。"
          "JSONは1行で出力し、文字列値の中に改行や制御文字を入れないこと（整形のための改行も禁止）。"
          "JSON以外は出力しないこと。"
     )
@@ -688,10 +729,10 @@ def _chart_text(facts: Mapping[str, object]) -> str:
     if not timeframes:
         return (
             "時間足チャートの解説です。今回は公開ローソクの取得が間に合わず、"
-            "日足・1時間足・15分足・1分足の数字をお伝えできません。データが取れ次第、次のコーナーで扱います。"
+            "日足・1時間足・15分足・5分足・1分足の数字をお伝えできません。データが取れ次第、次のコーナーで扱います。"
         )
-    parts = ["時間足チャートの解説です。注目銘柄を4つの時間足で見ていきます。"]
-    for view in timeframes[:4]:
+    parts = [f"時間足チャートの解説です。注目銘柄を{len(timeframes)}つの時間足で見ていきます。"]
+    for view in timeframes:
         label = str(view.get("label") or view.get("timeframe") or "")
         trend = str(view.get("trend") or "不明")
         change = _fmt_pct(view.get("range_change_pct"))
@@ -713,7 +754,7 @@ def _chart_text(facts: Mapping[str, object]) -> str:
                 f"なお直近約定の{first.get('symbol')}は、{view.get('label')}で{view.get('trend')}基調、"
                 f"{view.get('bb_phrase')}です。発注の理由は約定の解説で扱います。"
             )
-    parts.append("表示中のローソクは公開データの表示専用で、売買判断は保存済みの5分足と戦略パラメータで行っています。")
+    parts.append("表示中のローソクは公開データの表示専用です。売買判断は戦略用5分足（保存済み終値系列）と戦略パラメータで行っています。")
     return "".join(parts)
 
 
@@ -896,7 +937,7 @@ def _fills_text(facts: Mapping[str, object]) -> str:
                 f"{symbol}の{side}約定は記録がありますが、発注根拠の詳細が残っていないため、"
                 f"価格と{reason}だけをお伝えします。"
             )
-    parts.append("表示中のチャートは参考で、実際の判断は保存済みの5分足と戦略パラメータで行っています。")
+    parts.append("表示中のチャートは参考です。実際の判断は戦略用5分足（保存済み終値系列）と戦略パラメータで行っています。")
     return "".join(parts)
 
 
@@ -954,6 +995,121 @@ def _review_text(facts: Mapping[str, object]) -> str:
     return "".join(parts)
 
 
+def _live_text(facts: Mapping[str, object]) -> str:
+    """Deterministic LIVE (real money) announcement from ``facts.live``."""
+    live = facts.get("live") if isinstance(facts.get("live"), Mapping) else {}
+    if not live.get("available"):
+        return ("ここからは実取引の結果ですが、今は記録を読めないため、"
+                "数字はお伝えできません。読めるようになったら発表します。")
+    parts = ["ここからは実取引の結果です。"]
+    capital = _fmt_num(live.get("capital_jpy"))
+    deployed = _fmt_num(live.get("deployed_jpy"))
+    equity = _fmt_num(live.get("equity_jpy"))
+    if capital is not None:
+        text = f"総資金は{capital}円"
+        if deployed is not None:
+            text += f"、投入額は{deployed}円"
+        if equity is not None:
+            text += f"、総資産は{equity}円"
+        parts.append(text + "です。")
+    cumulative = _fmt_num(live.get("cumulative_pnl_jpy"))
+    realized = _fmt_num(live.get("realized_pnl_jpy"))
+    unrealized = _fmt_num(live.get("unrealized_pnl_jpy"))
+    if cumulative is not None or realized is not None:
+        text = "損益は"
+        details = []
+        if cumulative is not None:
+            details.append(f"累計{cumulative}円")
+        if realized is not None:
+            details.append(f"確定{realized}円")
+        if unrealized is not None:
+            details.append(f"含み{unrealized}円")
+        parts.append(text + "、".join(details) + "です。")
+    interval = _fmt_num(live.get("interval_realized_pnl_jpy"))
+    if interval is not None:
+        count = int(live.get("interval_fill_count") or 0)
+        parts.append(f"前回の解説からの確定損益は{interval}円、区間の約定は{count}件です。")
+    comparison = live.get("prior_comparison") if isinstance(live.get("prior_comparison"), Mapping) else {}
+    delta = comparison.get("delta") if isinstance(comparison.get("delta"), Mapping) else {}
+    if comparison.get("status") == "ready":
+        pieces = []
+        for key, label in (("cumulative_pnl_jpy", "累計損益"), ("equity_jpy", "総資産"),
+                           ("unrealized_pnl_jpy", "含み損益")):
+            value = _fmt_num(delta.get(key))
+            if value is not None:
+                pieces.append(f"{label}は前回比{value}円")
+        if pieces:
+            parts.append("、".join(pieces) + "です。")
+    positions = [item for item in live.get("open_positions_top") or [] if isinstance(item, Mapping)]
+    if positions:
+        _named_parts = []
+        for item in positions[:2]:
+            _mv = _fmt_num(item.get('market_value_jpy'))
+            _up = _fmt_num(item.get('unrealized_pnl_jpy'))
+            _mv_text = f"評価額{_mv}円" if _mv is not None else "評価待ち"
+            _up_text = f"含み損益{_up}円" if _up is not None else "含み損益評価待ち"
+            _named_parts.append(f"{item.get('symbol')}は{_mv_text}、{_up_text}")
+        named = "、".join(_named_parts)
+        parts.append(f"保有では{named}です。")
+    elif int(live.get("open_position_count") or 0) == 0:
+        parts.append("いまは保有がありません。")
+    trips = [item for item in live.get("round_trip_details") or [] if isinstance(item, Mapping)]
+    if trips:
+        item = trips[0]
+        hours = float(item.get("holding_seconds") or 0) / 3600
+        outcome = "勝ち" if item.get("win") else "負け"
+        parts.append(f"直近の往復では{item.get('symbol')}を{hours:.1f}時間保有して{_fmt_num(item.get('realized_pnl_jpy'))}円、{outcome}でした。")
+    fills = [item for item in live.get("interval_fills") or [] if isinstance(item, Mapping)]
+    if fills:
+        item = fills[0]
+        side = "買い" if item.get("side") == "buy" else "売り"
+        parts.append(f"区間の新しい約定は{item.get('symbol')}の{side}{_fmt_num(item.get('notional_jpy'))}円です。")
+    promoted = live.get("last_promotion") if isinstance(live.get("last_promotion"), Mapping) else None
+    if promoted and promoted.get("symbols"):
+        parts.append("PAPERで成績の良かった戦略が、" + "、".join(promoted["symbols"])
+                     + "で本番へ自動で昇格しています。")
+    if live.get("free_strategy"):
+        parts.append("AIが書いた自由戦略も本番で動いています。")
+    if live.get("safety_trips"):
+        parts.append("安全装置が作動していて、新しい買いは止まっています。次は原因解消と約定記録を確認します。")
+    else:
+        parts.append("次は含み損益の変化と、区間約定の続きを見ます。")
+    return "".join(parts)
+
+
+def _free_strategy_text(facts: Mapping[str, object]) -> str:
+    free = facts.get("free_strategies") if isinstance(facts.get("free_strategies"), Mapping) else {}
+    items = [item for item in free.get("experiments") or [] if isinstance(item, Mapping)]
+    if not free.get("available") or not items:
+        return ""
+    described = []
+    for item in items[:2]:
+        label = str(item.get("name") or "名前なし")
+        family = str(item.get("family") or "")
+        phase = str(item.get("phase") or "")
+        detail = f"{label}"
+        qualifiers = [text for text in (family, f"{phase}フェーズ" if phase else "") if text]
+        if qualifiers:
+            detail += f"（{'、'.join(qualifiers)}）"
+        pnl = _fmt_num(item.get("net_pnl_jpy"))
+        detail += f"は純損益{pnl}円" if pnl is not None else "はまだ集計待ち"
+        if item.get("stale"):
+            detail += "ですが、観測が古く健全性の確認が必要です"
+        described.append(detail)
+    text = "AIが書いた自由戦略では、" + "、".join(described) + "です。"
+    candidate = free.get("promotion_candidate") if isinstance(free.get("promotion_candidate"), Mapping) else None
+    if candidate:
+        e_value = candidate.get("e_value")
+        blocks = candidate.get("blocks")
+        if e_value is not None or blocks is not None:
+            try:
+                score = f"{float(e_value):.3f}".rstrip("0").rstrip(".") if e_value is not None else "不明"
+            except (TypeError, ValueError, OverflowError):
+                score = str(e_value)
+            text += f"昇格候補の評価値は{score}、ブロックは{blocks if blocks is not None else '未集計'}です。"
+    return text
+
+
 def render_fallback(facts: Mapping[str, object]) -> dict:
     """Deterministic narration from the same trading/research facts."""
     positions = facts.get("open_positions_top") or []
@@ -965,7 +1121,7 @@ def render_fallback(facts: Mapping[str, object]) -> dict:
             "下向き" if float(focus["change_pct"]) < 0 else "横ばい")
         corner = (
             f"市場概況です。注目中の{focus['symbol']}は観測期間で{direction}です。"
-            "この値動きを、模擬売買の判断を考えるための背景として見ます。"
+            "この値動きを、売買判断を考えるための背景として見ます。"
         )
     else:
         corner = "市場概況です。確認できる価格の動きが不足しているため、相場の方向を断定せず、データの更新を待ちます。"
@@ -977,6 +1133,7 @@ def render_fallback(facts: Mapping[str, object]) -> dict:
     if positions and isinstance(positions[0], Mapping) and positions[0].get('symbol'):
         result += f"保有の代表例は{positions[0]['symbol']}です。"
     result += _benchmark_text(facts)
+    result += _free_strategy_text(facts)
 
     improve = (
         "最後に改善です。利益が出ていても一回の利確だけで作戦成功とは決めませんし、"
@@ -997,6 +1154,7 @@ def render_fallback(facts: Mapping[str, object]) -> dict:
         "strategy": (_slot_strategy_text(facts) if facts.get("slot_strategies")
                      else _policy_text(dict(facts.get("policy") or {}))),
         "result": result,
+        "live": _live_text(facts),
         "fills": _fills_text(facts),
         "review": _review_text(facts),
         "improve": improve,
@@ -1181,6 +1339,23 @@ def build_next_prompt(
         '"rationale": "検証方法と反証条件", "evidence": "根拠", "confidence": "low|medium|high"}]'
         if news_hints else ""
     )
+    free_guidance = ""
+    if target_key in (None, "result"):
+        free_guidance = (
+            "【自由戦略の解説】\n"
+            "- result 枠では facts.free_strategies を確認し、利用できる候補があれば name・family・phase・net_pnl_jpy を具体的に解説する。\n"
+            "- promotion_candidate があれば e_value と blocks から昇格判定の状況を噛み砕き、stale=true などヘルス異常があればその意味も述べる。\n"
+            "- available=false または候補が空なら、捏造せず簡潔に触れるか省略する。\n"
+        )
+    chart_guidance = ""
+    if target_key == "chart":
+        chart_guidance = (
+            "【時間足チャートの解説】\n"
+            "- facts.timeframes に含まれる全ての時間足（日足・1時間足・15分足・5分足・1分足）の公開ローソクを、"
+            "存在する範囲で順に解説してください。4つに切り詰めないでください。\n"
+            "- 取得できない時間足は取得できていないと述べ、足や数値を補わないでください。\n"
+            "- 公開OHLCの5分足は表示専用です。売買判断に使う戦略用5分足（保存済み終値系列）と混同しないでください。\n"
+        )
     news_guidance = ""
     if target_key == "news":
         news_items = research.get("news_items") if isinstance(research.get("news_items"), list) else []
@@ -1225,7 +1400,7 @@ def build_next_prompt(
         '{"topic": "切り口を表す短い日本語ラベル", "text": "本文"}\n'
     )
     return (
-        "あなたはPAPER暗号資産コーナーのラジオMC兼リサーチャーです。"
+        "あなたは暗号通貨コーナーのラジオMC兼リサーチャーです。"
         f"\n{_PAPER_MERIKEN_PERSONA}"
         "以下の実データ(facts)だけを根拠に、"
         "次の読み上げセグメントを1つだけ作ってください。存在しない数値・銘柄・ニュース・因果関係は絶対に作らないでください。\n"
@@ -1234,6 +1409,9 @@ def build_next_prompt(
         f"{target_instruction}"
         f"{_slot_guidance(facts)}"
         f"{news_guidance}"
+        f"{free_guidance}"
+        f"{chart_guidance}"
+        f"{_LIVE_RULES if target_key in (None, 'live', 'result') else ''}"
         "【話し方】\n"
         "- です・ます調の自然な話し言葉。いちばん伝えたいことを最初の文で言い、その後に理由や数字を添える。\n"
         "- 冒頭に「結論からお伝えしますと」「まず結論ですが」のような前口上・枕詞を置かない。"
@@ -1241,7 +1419,7 @@ def build_next_prompt(
         "前置きなしで最初の文から内容そのものを言う。\n"
         "- 解説は、一般の視聴者にすぐ伝わる、一般的で平易な言葉にする。専門用語・略語・専門家の言い回しは原則避け、"
         "避けて通れない用語は、意味を一言で噛み砕いてから使う。抽象的な指標や戦略は、身近なたとえに置き換えて説明する。\n"
-        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n"
+        "- factsを順番に復唱するだけは禁止。数字同士を比較し、意味を説明する。\n- 画面上でPAPER/LIVEは明示されているため、「実際の取引ではありません」「模擬売買です」「仮想資金です」などの免責や前置きを毎スロット繰り返さない。\n"
         "- 金額・価格・指標などの数値は小数点以下を読まず、整数で読む（例: 12,346円）。ただし整数部が0の小さな数量"
         "（0.3、-0.5 など1未満）だけは小数第2位まで言い、0.001のような極小数量はそのまま。\n"
         "- 事実と推測を言い分け、ニュースの見出しをそのまま読み上げない。\n"

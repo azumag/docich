@@ -30,6 +30,8 @@ ChatGPT → GitHub Actions → owner-only VM gateway → sanitized read-only dia
 - production exec の stdout 秘匿境界は不変。diagnostics 以外の経路で
   production の任意コマンド結果を Actions へ公開してはならない。
 - `stream_title_sync` は Soren の owner-only journal 1ファイルだけを読む。最大32KiB、最新行だけを許可schemaで検証し、現在の Soren gitlink SHA と一致し15分以内の記録に限って platform enum / skip reason を表示する。
+- `severity_triggers` は固定 enum の boolean だけを持つ帰属表。collector は budget 適用後、gateway は sanitize/projection 後の最終出力で、`status` が `warn` / `critical` なら少なくとも1つの trigger が boolean `true` であることを再検査する。既知 trigger が全て false の warn/critical だけを `severity_unattributed=true` にし、正常系や既に帰属済みの trigger を上書きしない。
+- `stream` は gateway_entry が直接配信の `size` / `fps` / `video_kbps` だけを secret なしで投影する。旧 soviet_now owner 専用の `configure_linux_stream_profile.sh` は direct-stream  ownership 移行で退役したため、その reference 側だけが欠ける `stream_profile_comparison_unavailable` は観測不能の情報として扱い、runtime severity を上げない。effective 値の欠落、または完全な reference に対する drift は従来どおり warn で、`stream_profile_comparison_unavailable` / `stream_profile_drift` trigger に帰属する。
 
 ## ゲスト OS 無応答時は diagnostics を使えない
 
@@ -193,6 +195,59 @@ cleanup の成功・対象の不存在・すべての読み取りの成功を保
   候補であり、戦闘中・月次処理中・単なる到着待ちを区別しないため、`active` と
   `screen_kind` / `phase` を併読します。`bot_version` は観測時点のbot記録が名乗る
   版で、deploy済みコードとの一致を単独では保証しません。自由文・理由・identityは出しません。
+- `hanjuku_tactical.policy.selection_loop` は城の将軍一覧での選択エピソードのうち
+  最新の1件を示す固定要約です。`state` は `watching` / `exhausted` / `other`、
+  `last_action` は `a` / `move` / `scan` / `hold` / `other` だけを返します。
+  `obs`（同一キーで観測した回数）、`limit`（打ち切り観測上限）、`roster_size`、
+  `target_slot`（一覧内の序数。0〜64）、`target_switches`、`direction_flips`、
+  `confirm_without_transition`（A送信後も同じ将軍にカーソルが残った回数。遷移フェードとして
+  直後の1観測は含めない）、
+  `unconfirmed_visits`（Aを送った来訪が一覧の遷移に至らないまま繰り返された回数。
+  0〜8にクリップ。付き添い待ちなど有限の待ちで終わった来訪は数えない）、
+  `strikes_max`（論理選択キーごとの strike 数の最大値。0〜64にクリップ）、
+  `backoff_active`（strike 後のバックオフ待機中にあるキー数。最大16）、
+  `visit_sent_a`（直近の来訪でAを送ったか。Aを送らない hold は false）、
+  `age_ticks` は上限付きの整数です。キー（城名を含む）・step・将軍名・カーソル名は
+  出しません。watch が無い、または `last_tick` が不正なら null です。
+  `general_select_strikes` が無い旧botでは `strikes_max` / `backoff_active` は0、
+  `visit_sent_a` は false です。
+  この値は `general_select_watch` が同時4キーに有界で、注文が
+  launched / launched_unconfirmed / done になった時、600 tick 観測が無い時、
+  章替わりで消えるため、null は「選択ループが無い」ではなく「いま記録が無い」
+  を意味します。
+  「一覧→カード→取り消し（`sortie_actor_unconfirmed` 等）→一覧」の繰り返しは、
+  一覧へ戻るたびに来訪を区切ってカウンタを戻すため、この選択予算では捕まえません。
+  その種のループは取り消し・再試行側の予算（`sortie_retry_guard` 等）に任せる設計です。
+- `hanjuku_tactical.policy.general_jump` は X→しょうぐん名簿ジャンプの匿名要約です。
+  `active` / `phase`（`menu` / `list` / `confirm`、それ以外は null）、`age` / `total` /
+  `scrolls`、`skips_active`（将軍ごとのskip窓が有効な件数）、`absent_active`
+  （不在skip窓が有効な件数）、`absent_locked`（不在が再確認されてロックされた
+  将軍数。期限なしskip。最大64）、`budget_spent_sorties`（3回上限に達した行軍数）、
+  `last_why`（`limit` / `menu_not_open` / `unexpected_menu` / `hand_hidden` /
+  `roster_missing` / `list_not_open` / `unexpected_list` / `general_missing` /
+  `select_opens_status` / `month_menu` / `confirm` / `other` のみ）、
+  `last_age_ticks` を返します。将軍名・名簿の行・自由文は出しません。
+- `hanjuku_tactical.policy.orders_duplicates` は `policy.orders` の step を
+  `step.rsplit(':',1)[-1]` のローカルstepで集計し、`orders_total` / `local_steps` /
+  `duplicated_local_steps` / `max_prefixes_per_local_step` を返します。同じ論理注文が
+  別の `A:` / `I:` prefix で再発行されているかを、step文字列を追加で出さずに示します。
+- `hanjuku_tactical.policy.plan_repeats` は `retro_corner.decision_plans` の
+  `top_signature` と `trailing_repeat` だけを再掲したものです。1KiB未満で、
+  `corners` が hard ceiling で `output_omitted` になっても `policy` と一緒に残ります。
+  `trailing_repeat.period` は1〜4（末尾で繰り返していなければ null）、`repeats` は
+  末尾の反復数、`signatures` は最大4件です。screen kindは固定語彙、buttonsは
+  許可リスト（未知は `other`）に閉じ、最大8 tokenです。release用の `wait` を含む
+  計画は `with_wait: true` を付けて、同じボタン列の wait 無し計画と別シグネチャに
+  します（`wait` 自体は buttons に含めません）。decision理由・step・将軍/城名・
+  frame/decision hash・runtime名・hold_ms・log本文は出しません。`decision_plans` は
+  同じ gate と窓の全量版ですが、headroom compaction または `corners` の hard ceiling
+  縮退では `status=output_omitted, reason=headroom_compact` / hard-ceiling skeleton へ
+  置き換わるため、メニューの反復だけを見るときは `policy.plan_repeats` を使ってください。
+- `recent_decisions` の各行には、`action_plan` の `planned_actions` から
+  許可リストのpadボタン名だけを最大8 tokenで `buttons` として付けます
+  （release用の `wait` は読み飛ばし、未知のボタンは `other`）。生の行動列は
+  16件まで、pad行動は4件までを受け付け、それを超える形は null です。decision行や
+  読めない行動形では null です。将軍名・cursor座標・step・理由は出しません。
 - `hanjuku_tactical.last_card_assessment` はv132以降の最後の札判断を、一件の固定形式で示す。
   `prediction_only=true`、判断からの `age_ticks`、固定32札の名前、対象種別、敵HP・双方の兵数、
   総威力下限・敵兵士HP上限・将軍へ届く下限・残HP上限、`lethal` / `egg_drop_fit` / `allowed`
@@ -380,12 +435,37 @@ cmdlineの生バイト・URL・パス・PIDは出さず、argv/生バイトは�
 - `total` / `cpu_pct_total` / `rss_mb_total` / `oldest_age_sec`
 - `by_type`: `browser` / `gpu` / `renderer` / `utility` / `other` の件数
 - `by_owner`: `soren-shared-overlay` / `soren-game` / `twica` /
-  `nethack-tiles` / `obs` / `webui` / `other` ごとの `count` / `cpu_pct`。
+  `nethack-tiles` / `obs` / `webui` / `other` ごとの `count` / `cpu_pct` /
+  `rss_mb` / `renderer_rss_mb`。RSS は各プロセスの VmRSS をowner別に合算し、renderer_rss_mb はrendererだけの内訳を示す。
   `gpu_cpu_pct` / `renderer_cpu_pct` は0でない場合だけ出す。
 - `type_sources`: `type_arg` / `no_type_arg` の件数。`cmdline_bytes_max` と
   `max_type_arg_offset` は型判定の切り分け用（見つからない場合は後者を出さない）。
 - CPUは0.5秒の2サンプル差分（100 = 1コア）。`/proc` を列挙できない場合は
   `status=unknown` / `scan_complete=0`。
+
+### shared overlay renderer memory alert（#5112 follow-up）
+
+`browser_processes.by_owner.soren-shared-overlay.renderer_rss_mb` は、固定ownerに分類された
+Chromium rendererだけの VmRSS 合計（MiB）。`.github/workflows/vm-storage-monitor.yml` は
+既存の owner-only read-only diagnostics を使い、毎時2回この値を評価する。
+
+- 4096 MiB 以上: WARN
+- 8192 MiB 以上: CRITICAL
+- 完全な `/proc` scan と固定owner値が得られない場合: unknown。既存alertを閉じない。
+- しきい値未満へ戻った場合だけ既存alertを閉じる。severity変更時は旧alertを閉じて新しいseverityを作る。
+- 公開Issueにはrenderer RSS・固定しきい値・workflow URLだけを載せる。PID・argv・URL・path・生diagnosticsは載せない。
+
+この alert は検知・通知のみで、service restart は実行しない。restart は #5113 の
+cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担う。
+
+- user unit `docich-shared-overlay-memory-guard.{service,timer}`（`scripts/systemd/`）を、
+  production deploy の hook `ops/vm_actions/ensure_shared_overlay_memory_guard_timer.sh` が
+  配置して timer を enable する。hook は service を直接 start しない（deploy 中の
+  即時再起動を避ける）。
+- 初回判定は timer 有効化の15分後、以後は10分ごと。
+- overlay unit の cgroup memory が 4 GiB 以上の場合だけ reload する。cooldown は6時間で、
+  reload の直前に `attempted_at` を記録するため、失敗した試行も cooldown に数える
+  （ゲーム切替中などで再起動前に中止した場合も同じ）。
 
 ## 収集元（すべて read-only）
 
@@ -492,6 +572,11 @@ cmdlineの生バイト・URL・パス・PIDは出さず、argv/生バイトは�
   `corners.corner_rotation_timer` は支配的なtimer unit名（移行後は
   `docich-corner-rotation.timer`）、active/enabled、旧名が正しいaliasかを示す
   bounded boolean `legacy_alias` のみを出す。unit path・alias target・state pathは出さない。
+  さらに system scope の手置き legacy owner（`docich-soren91-corner.service` /
+  `docich-soren91-corner.timer`）の active/enabled を `system_legacy` として投影し、
+  canonical timer と legacy が同時に active な場合だけ `duplicate_owner` を true にする。
+  unit path・unit 本文・command line は出さない。corner health は同じ条件を
+  `rotation_owner_duplicate` 行として報告する。
   alias pair投影も支配timer選択と同じ`PROD_ROOT.parent`のuser unit rootを使う。
   gatewayのscrubbed `HOME=/tmp` をunit欠損の判定元にしない。
   時刻指定manual予約がある場合は、UUIDや任意payloadを出さずに
@@ -678,8 +763,14 @@ cmdlineの生バイト・URL・パス・PIDは出さず、argv/生バイトは�
   予算超過時は `ai.recent_events`・`workers.details`・`ai.anomalous_components`・
   `cpu_profile`の行・Soren91のgroup・`scene_narration`・`hanjuku_tactical`・
   `pulse_sink_inputs`（`streams`のみ。`attribution` は残す）の順に削る。
-  `encoder` はこの予算では削らない。`decision_plans` はこの soft 予算では削らず、
-  gatewayのhard上限時のみ削る。残る最大要素が `cpu_profile` なので、
+  `encoder` はこの予算では削らない。`decision_plans` はこの soft 予算では削らない。
+  さらに #5754 の headroom 帯（compact envelope が 43 KiB を超え、hard ceiling 手前）では、
+  whole-section drop の前に軽量 compaction を行う: storage の既定値（欠損時に 0/false と
+  同義な count/bytes/present 等）、null/empty の固定欄、重複する `decision_plans`、
+  tactical の古い配列末尾、host metrics の古い点だけを落とす。`scan_complete`・最新点・
+  boot 境界点・boss/active order は落とさない。`decision_plans` を hard ceiling より前に
+  畳むのはこの headroom compaction だけで、通常 envelope では全量を保持する。
+  残る最大要素が `cpu_profile` なので、
   ゲーム証拠より**前**に `components`/`spawns` を先頭10行へ縮める
   （producerはbusiest順に並べるので先頭が重い行）。さらに5行へ縮める
   floor（`CPU_PROFILE_FLOOR_COMPONENTS`/`CPU_PROFILE_FLOOR_SPAWNS` = 5）を
@@ -1143,6 +1234,13 @@ queue lane は lock dir スキャンで自動検出されるため登録不要�
 診断key・既存radio laneを登録する。確認済みfactがある時だけ最大1件を処理するゲーム所属の
 短命processなので `start_all.sh` の常駐worker表へは追加しない。待機中にPIDが無いことは正常。
 healthは同じruntime/世代の `scene_narration` の鮮度と `generate_*` / `deliver_*` の進行で判断する。
+半熟の15分定期実況は `HANJUKU_PERIODIC_ONESHOT` に request/state/result/lock/log と
+既存radio laneを登録する。cornerが起動するゲーム所属の短命workerであり、待機中に
+PIDが無いことは正常。同じruntime identityの `hanjuku_periodic.json` の
+`next_at` / `pending_seq` / `last_result_seq` / `recent_texts` 件数と、
+`hanjuku_periodic_result.json` のstatusを読む。本文・prompt・provider出力は出さない。
+詳細は [hanjuku-periodic-commentary.md](hanjuku-periodic-commentary.md)。
+
 初回のlauncher receiptだけでworker journalが未完成の間は、workerのstatusは `unavailable` になる。
 
 CI は以下を検査する（`ops/vm_actions/tests/test_runtime_registry.py`）：
@@ -1336,6 +1434,7 @@ hard ceilingを維持し、極端な過大envelopeでは既存のoutput_omitted�
 `opencode_retention` は固定stateの `attempt` / `default` / `worker` と専用timerのactive/enabledを返す。
 statusは `running/completed/gate_timeout/disabled/deferred/failed`、reason/stageは固定enum、前後bytes・page数・削除件数・日時だけを許可する。
 最新attemptが失敗/延期/ロック待機切れ、3時間超stale、timer停止ならWARN。古いDB単位のcompletedを最新attemptの成功とみなさない。
+WARNは `severity_trigger_opencode_retention_attempt_unreadable` / `severity_trigger_opencode_retention_attempt_stale` / `severity_trigger_opencode_retention_attempt_unhealthy_status` / `severity_trigger_opencode_retention_timer_inactive` のbooleanとして公開summaryへ投影し、top-levelだけの無属名WARNを残さない。
 秘密・prompt・DB行の内容・例外本文は出力しない。DBファイルサイズと実際のroot空き容量は別に実測する。
 
 `docich-opencode-retention.timer` はゲームから独立した1時間毎のoneshot maintenanceで、supervisor worker / AI queueは追加しない。
@@ -1362,6 +1461,123 @@ SHA・request/lease/runtime識別子・自由文を出力しない。worker/queu
 
 
 半熟の投影採用は `HANJUKU_PROJECTION_RECOVERY` に登録する既存game windowに属するguard paneです。共有19worker表やAI queueを増やしません。`hanjuku_projection_recovery` は同active identityのreceiptとguard/playerのkernel起動時刻を照合し、固定status・presence・identity一致・生存booleanだけを返します。PID・argv・native source・runtime/lease識別子・自由文は出力しません。`healthy` はready receiptとlive process birth/投影stateの一致であり、公開映像・音声の視聴証明ではありません。別epoch・欠落・symlink・PID再利用・state不同はunavailable/unverifiedです。
+
+### 半熟英雄スピードラン RTA 記録（hanjuku_speedrun）
+
+`hanjuku_speedrun` は `run-soren-live/speedrun/hanjuku-speedrun/` にある
+speedrun RTA の保存記録を、読み取り専用で固定語彙へ投影する。collector は
+`docich.hanjuku_speedrun.rta.*` を import せず、timer / records / attempts.jsonl /
+attempts 配下の manifest と archive_state、直近2試走の segments.json だけを bounded に読む。repair、
+quarantine、書き込み、mkdir、lock 取得、archive.lock / attempts.jsonl.lock の probe は
+行わない。runtime_id・attempt_id・ファイル名・パス・`reason`・`bot_version`・
+`chart_edition`・その他の自由文は出力しない。
+
+トップレベルの `status` は `ok` / `absent` / `unavailable`。`absent` はデータ
+ディレクトリ未作成、`unavailable` は symlink・非ディレクトリ・読み取り不能・
+想定外例外である。`active` は `game_switch.json` が `phase=ready` かつ
+`active.game=hanjuku-speedrun` のときだけ true で、読めなければ false である。
+`active=false` では縮約形になり、`timer.status` / `timer.attempt_no` /
+`archive.{pending,failed,r2_env}` / `storage.apparent_bytes` /
+`quarantined_files` / `recent_segments` だけを返す。storage の走査が incomplete のときだけ
+`storage.scan_incomplete=true` を出し、完走時の `scan_complete` は出さない。
+どちらの形でも、null・false・0・空 dict のキーは省略し、空になった入れ子
+dict 自体も省略する。ただしトップレベルの `status` と `active` だけは常に出し、
+入れ子の `status` はこの例外に含めない。読む側は、欠けたキーを
+null / false / 0 と解釈する（`recent_segments[].segments` の行配列は例外で、
+下記のとおり null と 0 を位置ごとに保つ）。compact JSON の上限は、データディレクトリ無しで
+64B、`recent_segments` を除く本体が active=falseの最悪構成で256B、active=trueの最悪構成で
+1088B、`recent_segments` を含めて active=false で3200B、active=true で4000Bである。
+節が4000Bを超える場合は最初に `recent_segments` を落とし、
+`recent_segments_omitted=true` を出す。
+
+`timer` の `state` は timer.json の `ok` / `absent` / `invalid` で、symlink、
+64KiB超過、JSON破損、schema/game/status/runtime_id の不一致を `invalid` とする。
+有効なときだけ `status`（`pending` / `running` / `finished` / `dnf`）、`env`
+（`soren` / `local`）、`attempt_no`、`generation`、現在セグメントの
+`current_index`（0〜12）、`splits_count`、`start_source`（`name_screen` か
+その他を示す `other`）、`dnf_reason`（`game_over` / `stalled` / `stopped` か
+その他を示す `other`）、`pb_eligible`、終了済みだけの `total_ms` を返す。
+`runtime_matches_active` は active な runtime と timer の runtime が一致するかだけ、
+`attempt_id_consistent` は attempt_id が `aNNNN-runtime_id` 形と一致するかだけを示し、
+識別子そのものは出さない。
+
+`heartbeat_age_sec` は heartbeat の経過秒（上限7日）、`heartbeat_future` は
+heartbeat が60秒より先の未来にあること、`file_age_sec` は timer.json の mtime の
+経過秒（負値を0にクランプし、上限7日）である。`stale` は次の3条件をすべて満たすときだけ boolean になる:
+`env=soren`、`status` が `pending` / `running`、`active=true`。このとき
+`heartbeat_age_sec > 30` なら true である。heartbeat が未来なら fresh/stale を
+判定せず null（省略）とする。`heartbeat_age_sec` だけ古く `file_age_sec` が新しい
+場合は screenshot 観測が更新されていない可能性、両方古い場合は bot の観測ループが
+止まっている可能性として読み分ける。
+
+`records` は records.json の `state`（`ok` / `absent` / `invalid`）、
+`next_attempt_no`、`pb_total_ms`、`sum_of_best_ms`、復旧再構築フラグ `rebuilt`
+だけを返す。`history` は attempts.jsonl の `state`（`ok` / `absent` / `damaged` /
+`oversize` / `invalid`）、読めた dict 行数 `rows`（上限2000）、ファイルサイズ
+`bytes` を返す。store と同じく最新2000行を保持し、改行を含めて16KiBを超える行や
+壊れた行があれば `damaged` とするが、collector は修復せず、読めた行だけを archive
+集計に使う。4MiB超過では `oversize` で内容を読まない。
+
+`archive.pending` / `archived` / `failed` は
+`python3 -m docich.hanjuku_speedrun.rta.archive status` と同じ定義である。
+finished/dnf のうち archived かつ spool にファイルが無いものを `archived`、それ以外を
+`pending`、archive_state に `last_error` があるものを `failed` と数える。
+`backoff_active` は `next_retry_at_ms` が未来の件数、`dropped_for_cap` は cap で
+落とされた件数の合計（上限10^9）である。`last_errors` は固定エラーコードと
+`http_[1-5][0-9][0-9]` だけを件数の多い順に最大4種出し、残りと未知・自由文は
+`other` に合算する。現行 `archive.py` は多くの SigV4 エラーを
+`put_failed` / `head_failed` に包むため、`last_errors` に直接現れるのは主に
+`put_failed` / `head_failed` や endpoint 系コードである。`attempt_dirs` は走査した
+有効な attempt ディレクトリ数（上限256）、`attempt_dirs_truncated` は上限に達したことである。lock 状態は出さない。
+この CLI は r2.env を読み、archive.lock を取得しうるため、診断の代わりに本番で
+実行してはいけない。collector は manifest を 4MiB ではなく 256KiB で打ち切るため、
+履歴行も無い孤児 attempt が巨大な manifest を持つ場合だけ、CLIでは archived と
+読めるものを pending 側に数える差がありうる。また `attempts/` や `attempts/<id>` が
+symlink の場合も collector はリンク先を辿らないため、symlink を含む異常配置では CLI と
+件数が異なりうる。
+
+`r2_env` は `<home>/.config/docich/r2.env` の `lstat` だけから、
+`absent` / `present` / `insecure_mode` / `not_regular` / `unreadable` を返す。
+collector はこのファイルを open しない。存在と権限が正しくても認証情報や endpoint の
+正しさは保証しない。設定不正は最初の upload 失敗後に `last_errors` の固定コードとして
+現れる。
+
+`storage` はデータディレクトリ全体（attempt spool を含む）について、走査完了の
+`scan_complete`、エントリ数 `files`、見掛けバイト `apparent_bytes`、割当バイト
+`allocated_bytes`、symlink エントリ数 `symlink_entries` を返す。symlink は辿らず、
+走査は有界である。`quarantined_files` はデータディレクトリ直下の regular fileで、
+名前に `.corrupt-` を含むものの件数だけを返し、名前は出さない。
+
+`recent_segments` は、attempts.jsonl で `finished` / `dnf` の試走を新しい順に最大2件
+並べる（該当が無ければキー自体を省略する）。各要素は次の値だけを持つ。
+
+- `state`: `ok` / `absent`（segments.json が無い。未生成かローカル保持の対象外）/
+  `invalid`（symlink・非通常ファイル・空・256KiB超過・JSON破損・schema/game/
+  attempt_id の不一致・`segments` が配列でない）。`ok` 以外は `attempt_no` と
+  `result` だけを併せて返す。
+- `attempt_no` / `result`（`finished` / `dnf`）: attempts.jsonl の行から。
+- `total_ms`: segments.json から。
+- `measurement`: ログ実測の可否 `ok` / `absent` / `dropped` / `local_clock` /
+  `read_error` / `budget`。`llm`: `ok` / `rotated` / `absent` / `deferred`。
+  どちらも未知の文字列は `other` とし、フィールドが無い（実測追加前の
+  segments.json）ときは省略する。
+- `segments`: 区間ごとの配列の配列。列は順に
+  `[index, end_index, segment_ms, battles, sorties, sortie_failures, hold_ms,
+  stall_ms, llm_wait_ms, observations]`。`index` / `end_index` は0〜11、他は
+  0〜10^10の整数で、欠損・型違い・範囲外は null。null は未計測、0 は実測値0である
+  （`observations` だけは trace が無くても writer が0を書くため、0 は観測なしも含む）。
+  区間が無ければ省略する。最大12区間で、超過分を捨てた場合は `truncated=true`。
+  確定した split の区間だけが並ぶ。
+
+segments.json はパスの全階層を nofollow で開いて256KiBまで読む。attempt_id は
+ファイルの特定と照合にだけ使う。`phase_ms`・`months`・`verdict`・`source`・
+`bot_versions` などの自由文を含みうる値は出さない。
+
+この節は severity の計算を変えない。`hanjuku_tactical.reason=record_not_ready` は
+speedrun active 時にも従来どおり返るが、これは壊れではなく tactical 節が
+`hanjuku-hero` 専用のためである。`game_switch.active_game` と併せて読み、
+speedrun の記録はこの `hanjuku_speedrun` 節で見る。
+
 
 ### 半熟英雄の予想が所有する round の停滞分類
 
@@ -1465,7 +1681,12 @@ path・ファイル名・内容・権限情報は出力しません。
   `alt_checkout_tmp_sync`（/tmp/opencode/docich-sync）、`alt_checkout_soren_src`（~/soren-src）、
   `system_journal`（/var/log/journal）、`system_log`（/var/log。journal を内包し重複を許容）、
   `swapfile`、`sys_tmp`（/tmp）、`docich_git_objects` と `docich_git_objects_pack`
-  （production .git の repack churn と保持履歴を区別する subcategory）。
+  （production .git の repack churn と保持履歴を区別する subcategory）、
+  `docich_run_soren_live_profiles`（#6092: `run-soren-live/runtimes/g*/`
+  の `browser-profile` / `*-browser-profile` cache だけを数える。証拠の
+  `hanjuku_frames` や他 artifact は含めない。optional key だが top-level
+  category なので、collector が出した場合は `scan_complete=false` を共通の
+  incomplete に反映する）。
 - version 1 の payload（旧 collector）では version 2 の key を生成しないため、
   deploy 過渡期に breakdown が不完全扱いになることはありません。未知の version は unavailable です。
 - `/var/lib/docker` は意図的に対象外です: collector の uid が traverse できず、恒久的に
@@ -1481,6 +1702,11 @@ incomplete フラグにも影響しません。
 - `opencode_default_snapshot`（`snapshot/`）、`opencode_default_storage`（`storage/`）、
   `opencode_default_tool_output`（`tool-output/`）、`opencode_default_log`（`log/`）:
   `present` / `scan_complete` / `count` / `allocated_bytes`。
+  headroom compaction 適用時だけ、欠損と 0/false が同義な既定欄（`present=false`、
+  `count=0`、`allocated_bytes=0`、symlink/hardlink 異常ゼロなど）は省略されることがある。
+  `scan_complete` は省略しないため、完全 scan の欠損カテゴリは bytes/count 0 として
+  従来どおり描画できる。`/tmp` extension histogram は上位 6 件 + `other_extensions` 集計へ
+  畳まれる。
 - `opencode_default_other`: `opencode_default_total` から上記 4 サブパスと db family を引いた残差。
   未知サブパスの検知用ですが、**減算指標のため truncate 時は数値が意味を持ちません**。
   `scan_complete=false` のときは `_complete=0` だけを描画し、`_bytes` / `_count` 行は出しません

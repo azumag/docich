@@ -32,7 +32,7 @@ def memory(**extra):
 def test_the_ambush_is_the_farthest_tracked_cell():
     # Farthest from (900,420): (820,640) distance 300, (800,180) 340 -> far
     # in Manhattan terms: (800,180)=340, (820,640)=300, (700,500)=280.
-    assert bp._ambush(memory()) == (800, 180)
+    assert bp._ambush(memory()) == (800 + bp.CH9_AMBUSH_X_OFFSET, 180)
 
 
 def test_a_short_or_thin_track_does_not_ambush():
@@ -65,7 +65,7 @@ def test_the_dest_phase_prefers_the_track_over_the_lead(monkeypatch):
                              text='', hand=None, selected=None)
     assert bp.step(picker, mem, object()) == ['jump']
     # ミント is the only wave general -> index 0 -> the first sorted track cell
-    assert mem['pursuit_aim'] == [700, 500]
+    assert mem['pursuit_aim'] == [700 + bp.CH9_AMBUSH_X_OFFSET, 500]
     assert 'pursuit_lead' not in mem
 
 
@@ -91,7 +91,7 @@ def test_a_placement_no_longer_parks_the_general(monkeypatch):
 
 def test_a_boss_reading_on_the_ambush_cell_is_recorded_once():
     mem = memory()
-    mem[bp.LIST_KEY]['ミント']['ambush_cell'] = [900, 420]
+    mem[bp.LIST_KEY]['ミント']['ambush_cell'] = [900 + bp.CH9_AMBUSH_X_OFFSET, 420]
     mem['boss_cell'] = {'cell': [908, 420], 'tick': 10000}
     bp.ambush_contact(mem)
     hits = [r for r in mem.get('_records', []) if r['decision'] == 'boss_ambush_contact']
@@ -104,7 +104,7 @@ def test_a_boss_reading_on_the_ambush_cell_is_recorded_once():
 
 def test_a_far_reading_is_not_a_contact():
     mem = memory()
-    mem[bp.LIST_KEY]['ミント']['ambush_cell'] = [900, 420]
+    mem[bp.LIST_KEY]['ミント']['ambush_cell'] = [900 + bp.CH9_AMBUSH_X_OFFSET, 420]
     mem['boss_cell'] = {'cell': [700, 300], 'tick': 10000}
     bp.ambush_contact(mem)
     assert not [r for r in mem.get('_records', [])
@@ -132,7 +132,7 @@ def test_the_redirect_keeps_the_ambush_cell_and_logs_the_aim(monkeypatch):
 def test_a_contact_records_where_the_general_actually_is():
     mem = memory()
     entry = mem[bp.LIST_KEY]['ミント']
-    entry['ambush_cell'] = [900, 420]
+    entry['ambush_cell'] = [900 + bp.CH9_AMBUSH_X_OFFSET, 420]
     entry['unit_world'] = [880, 400]
     mem['boss_cell'] = {'cell': [908, 420], 'tick': 10000}
     bp.ambush_contact(mem)
@@ -140,12 +140,13 @@ def test_a_contact_records_where_the_general_actually_is():
            if r['decision'] == 'boss_ambush_contact'][-1]
     assert rec['observed_metric']['unit_world'] == [880, 400]
     assert rec['observed_metric']['unit_dist'] == [28, 20]
+    assert rec['observed_metric']['aim_base'] == [900, 420]
 
 
 def test_a_true_touch_requires_the_general_and_boss_on_the_same_cell():
     # Boss on the aim but the general far away: aim-reached only.
     mem = memory()
-    mem[bp.LIST_KEY]['ミント']['ambush_cell'] = [900, 420]
+    mem[bp.LIST_KEY]['ミント']['ambush_cell'] = [900 + bp.CH9_AMBUSH_X_OFFSET, 420]
     mem[bp.LIST_KEY]['ミント']['unit_world'] = [700, 300]
     mem['boss_cell'] = {'cell': [902, 421], 'tick': 10000}
     bp.ambush_contact(mem)

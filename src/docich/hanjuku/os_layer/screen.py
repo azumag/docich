@@ -37,11 +37,26 @@ def resume_bijin_gift_panel(screen) -> bool:
 KNIGHT_COLORS = ((230, 105, 74), (230, 149, 74), (148, 80, 230), (123, 56, 222),
                  (255, 165, 139), (255, 189, 180), (172, 113, 230), (230, 198, 74),
                  (160, 132, 88), (160, 80, 64), (176, 104, 112))
+# せきか (petrified) redraws the same knight cursor in monochrome, so none of
+# KNIGHT_COLORS match. It is read only inside the red-status summon box, where
+# the area left of the options is the plain blackboard.
+BLACKBOARD = (16, 72, 57)
+MONO_KNIGHT_BOARD_TOLERANCE = 25
+MONO_KNIGHT_ROW_X = 176            # right command column only
+MONO_KNIGHT_ROWS = (192, 208)
+# x151-174: keeps the board frame and its checkered surround out of the scan.
+MONO_KNIGHT_SCAN_LEFT = 25
+MONO_KNIGHT_SCAN_RIGHT = 1
+MONO_KNIGHT_MAX_CHROMA = 16
+MONO_KNIGHT_LIGHT_MIN = 150
+MONO_KNIGHT_LIGHT_PIXELS = 12
+MONO_KNIGHT_SPRITE_PIXELS = 32
+MONO_KNIGHT_LEAD_RATIO = 3
 ALLY_MARK = (222, 72, 65)
 ENEMY_MARK = (57, 121, 189)
 MENU_ROW_Y = 148          # option rows live in the bottom command box band
 # Increasing effect order; choose the strongest of the three offered moves.
-OKUNOTE_SELF_DAMAGE_CHOICES = frozenset({'ヤケクソ'})
+OKUNOTE_SELF_DAMAGE_CHOICES = frozenset({'ヤケクソ', 'しんだフリ'})
 OKUNOTE_CHOICES = ('ヤケクソ', 'おどす', 'よたる', 'あやまる', 'うそなき',
                    'しんだフリ', 'てぶくろ', 'ハダカでぶつかる', 'せっとく',
                    'くすぐってみる', 'せいしゅん', 'いあつする', 'ブンシーンもどき',
@@ -162,6 +177,22 @@ def _slate_near(p, target, tol):
     return all(abs(a - b) <= tol for a, b in zip(p, target))
 
 
+# Chapters 10-12 (theme 3) draw the enemy castle in gold with a near-black
+# outline. The sprite matcher abstains once a cursor, an army or the screen
+# edge hides part of it, so the two gold tones are read as a colour fallback.
+# Gold ground and effects exist too: a candidate needs both tones, an outline
+# around most of its gold pixels and a castle-sized box.
+GOLD_LIT = (248, 180, 56)
+GOLD_HI = (248, 236, 80)
+GOLD_TOLERANCE = 8
+GOLD_OUTLINE = (16, 16, 24)
+GOLD_MERGE_GAP = 8         # one castle's towers and walls are separate gold pieces
+GOLD_MIN_LIT = 40
+GOLD_MIN_HI = 10
+GOLD_OUTLINE_SHARE = 50    # percent of gold pixels touching the outline colour
+GOLD_BASE_BELOW = 14       # selecting cell's top above the gold's bottom edge, px
+
+
 def _roof_kind(r, g, b):
     if r <= 50 and 80 <= g <= 120 and 120 <= b <= 160:
         return 'enemy'
@@ -170,6 +201,9 @@ def _roof_kind(r, g, b):
         return 'enemy_slate'
     if r >= 190 and g <= 70 and 30 <= b <= 85:
         return 'own'
+    if (_slate_near((r, g, b), GOLD_LIT, GOLD_TOLERANCE)
+            or _slate_near((r, g, b), GOLD_HI, GOLD_TOLERANCE)):
+        return 'enemy_gold'
     return None
 
 
@@ -192,7 +226,7 @@ def _colour_roofs(frame: Frame, exclude=None) -> list[dict]:
             kind = _roof_kind(*frame.pixel(x, y))
             if kind and not (exclude and exclude[0] <= x <= exclude[2] and exclude[1] <= y <= exclude[3]):
                 labels[(x, y)] = kind
-    seen, out, slate = set(), [], []
+    seen, out, slate, gold = set(), [], [], []
     for start, kind in labels.items():
         if start in seen:
             continue
@@ -207,6 +241,9 @@ def _colour_roofs(frame: Frame, exclude=None) -> list[dict]:
                     if labels.get(n) == kind and n not in seen:
                         seen.add(n)
                         stack.append(n)
+        if kind == 'enemy_gold':
+            gold.append(_gold_piece(frame, pts))
+            continue                # judged only after the pieces are joined
         if len(pts) < 25:
             continue
         slate_roof = kind == 'enemy_slate'
@@ -234,7 +271,54 @@ def _colour_roofs(frame: Frame, exclude=None) -> list[dict]:
         # bottom + 1 on オケアナ 2026-11-04 23:40).
         out.append({'kind': 'enemy', 'box': (x0, y0, x1, y1), 'clipped': clipped,
                     'target': ((x0 + x1) // 2, y1 + SLATE_BODY_BELOW - 8)})
+    for (x0, y0, x1, y1), lit, hi, outline, total in _merge_gold(gold, GOLD_MERGE_GAP):
+        width, height = x1 - x0 + 1, y1 - y0 + 1
+        if not (lit >= GOLD_MIN_LIT and hi >= GOLD_MIN_HI
+                and outline * 100 >= total * GOLD_OUTLINE_SHARE
+                and 20 <= width <= 48 and 20 <= height <= 56):
+            continue
+        clipped = x0 <= 1 or y0 <= 1 or x1 >= frame.width - 2 or y1 >= frame.height - 2
+        # The wide (Lv5) castle's gold starts 8 px further left than the others.
+        out.append({'kind': 'enemy', 'box': (x0, y0, x1, y1), 'clipped': clipped,
+                    'palette': 'gold',
+                    'target': (x0 + (23 if width >= 43 else 15), y1 - GOLD_BASE_BELOW)})
     return out
+
+
+def _gold_piece(frame: Frame, pts):
+    """(box, lit, hi, outline, total) of one connected gold component."""
+    lit = hi = outline = 0
+    for x, y in pts:
+        pixel = frame.pixel(x, y)
+        lit += _slate_near(pixel, GOLD_LIT, GOLD_TOLERANCE)
+        hi += _slate_near(pixel, GOLD_HI, GOLD_TOLERANCE)
+        outline += any(
+            0 <= nx < frame.width and 0 <= ny < frame.height
+            and _slate_near(frame.pixel(nx, ny), GOLD_OUTLINE, GOLD_TOLERANCE)
+            for nx, ny in ((x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)))
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return (min(xs), min(ys), max(xs), max(ys)), lit, hi, outline, len(pts)
+
+
+def _merge_gold(pieces, gap):
+    """Join gold pieces within ``gap`` px, adding up their pixel counts."""
+    pieces = list(pieces)
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(pieces)):
+            for j in range(i + 1, len(pieces)):
+                a, b = pieces[i][0], pieces[j][0]
+                if (a[0] - gap <= b[2] and b[0] - gap <= a[2]
+                        and a[1] - gap <= b[3] and b[1] - gap <= a[3]):
+                    box = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+                    pieces[i] = (box, *(m + n for m, n in zip(pieces[i][1:], pieces[j][1:])))
+                    del pieces[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return pieces
 
 
 SLATE_MERGE_GAP = 6        # the tower and the body of one castle are separate roof pieces
@@ -540,6 +624,8 @@ class Battle:
     enemy_hp: int | None
     ally: str | None
     ally_hp: int | None
+    enemy_egg: bool = False
+    ally_egg: bool = False
 
 
 # ぶつかり合いの連打ゲージ (青ゲージ)。gcgx battle.html: ぶつかった際にバーが
@@ -633,6 +719,11 @@ class Screen:
     options: list = field(default_factory=list)
     menu_rows: list[TextLine] = field(default_factory=list)
     menu_cursor: int | None = None
+    # True when menu_cursor came from the monochrome (petrified) knight.
+    menu_cursor_mono: bool = False
+    # Chapter-clear password screen: the scrollable right-hand word list as
+    # (y, word) rows (grey text the light mask does not read).
+    password_list: list = field(default_factory=list)
     egg_rows: list[EggRow] = field(default_factory=list)
     # (味方, 敵) の兵士数。読めない側は None、フィールド計測なしは全体で None。
     field_soldiers: tuple[int | None, int | None] | None = None
@@ -647,6 +738,7 @@ class Screen:
     okunote_only_box: bool = False
     mixed_item_box: bool = False
     monster_menu_drawing: bool = False
+    egg_battle_menu_drawing: bool = False
     priest_ritual_scene: bool = False
     priest_ritual_dialogue: bool = False
     # Positive pixel evidence only; raw lines retain all unknown message cells.
@@ -660,6 +752,15 @@ class Screen:
     # arrow evidence and is never treated as "nothing is scrolled off".
     card_more_above: bool | None = None
     card_more_below: bool | None = None
+    # Disabled grey command rows measured separately from the selectable
+    # light rows.  They are evidence for a locked menu, never options.
+    grey_menu_rows: list[TextLine] = field(default_factory=list)
+    # Red status text read from the top row of a measured command box.
+    red_status_message: str = ''
+    # Pixel evidence that the right-column y208 row holds no text at all (no
+    # white or grey glyph): a castle defence box has no たいきゃく row.  None
+    # means unmeasured and never counts as blank (#6656).
+    retreat_row_blank: bool | None = None
 
     def has(self, needle: str) -> bool:
         return needle.replace(' ', '') in self.text
@@ -829,6 +930,26 @@ def _human_hp(frame: Frame, line: TextLine, x0: int) -> int | None:
     return int(text) if re.fullmatch(r' *[0-9]{1,3}', text) else None
 
 
+# 通常戦闘パネル下端の卵アイコン。使用可能な卵は種別ごとの色付きで、
+# 使用済み・破損の卵は灰色のシルエットになる。灰色シルエットを使用可能と
+# 誤認しないよう、紙色との差ではなく彩度のある内部画素だけを数える。
+# 外側の茶色い枠線を除く x 範囲に限る。
+PANEL_EGG_X = {'enemy': (98, 111), 'ally': (228, 241)}
+PANEL_EGG_MIN_PIXELS = 40
+PANEL_EGG_MIN_SATURATION = 20
+
+
+def _panel_egg(frame: Frame, side: str) -> bool:
+    x0, x1 = PANEL_EGG_X[side]
+    colored = 0
+    for y in range(192, 207):
+        for x in range(x0, x1):
+            pixel = frame.pixel(x, y)
+            if max(pixel) - min(pixel) >= PANEL_EGG_MIN_SATURATION:
+                colored += 1
+    return colored >= PANEL_EGG_MIN_PIXELS
+
+
 def _battle(frame: Frame) -> Battle | None:
     lines = read_lines(frame, predicate=dark, rect=(0, 160, 256, 200))
     for line in lines:
@@ -837,7 +958,9 @@ def _battle(frame: Frame) -> Battle | None:
             enemy_hp, ally_hp = _human_hp(frame, line, 88), _human_hp(frame, line, 216)
             if (enemy_hp is not None and ally_hp is not None
                     and str(enemy_hp) == left[-1] and str(ally_hp) == right[-1]):
-                return Battle(left[0], enemy_hp, right[0], ally_hp)
+                return Battle(left[0], enemy_hp, right[0], ally_hp,
+                              enemy_egg=_panel_egg(frame, 'enemy'),
+                              ally_egg=_panel_egg(frame, 'ally'))
     return None
 
 
@@ -860,6 +983,21 @@ SOLDIER_TEAM_COLORS = (
 
 
 def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
+    """Strict both-army soldier count used by normal battle frames."""
+    return _field_soldier_scan(frame)
+
+
+def _enemy_field_soldiers(frame: Frame) -> int | None:
+    """Enemy-only soldier count for summon menus.
+
+    Unknown independent sprites (notably our summon) are ignored, while
+    clipped, fragmented, mixed or overlapping enemy-palette components still
+    fail closed as ``None``.
+    """
+    return _field_soldier_scan(frame, enemy_only=True)
+
+
+def _field_soldier_scan(frame: Frame, *, enemy_only=False):
     """フィールドに並ぶ兵士スプライトを数える。返り値は (味方, 敵)。
 
     黄・赤の味方と緑・紫の敵を実測パレットで割り当てる。実測:
@@ -913,6 +1051,8 @@ def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
         colors = {rgb[y * stride + x * 3:y * stride + x * 3 + 3] for x, y in cells}
         teams = [side for side, palette in enumerate(palettes)
                  if len(colors & palette) >= 2]
+        if enemy_only and not colors & palettes[1]:
+            continue  # an independent unknown/ally sprite must not poison the enemy count
         width, height = max(xs) - min(xs) + 1, max(ys) - min(ys) + 1
         if len(cells) < SOLDIER_AREA[0]:
             # g747/2751: walking enemy bodies split from their feet into
@@ -926,7 +1066,7 @@ def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
                 # Even one known army ink can be the last visible column of
                 # a clipped body. It cannot prove a body count, or zero.
                 for side, palette in enumerate(palettes):
-                    if not colors & palette:
+                    if not colors & palette or (enemy_only and side != 1):
                         continue
                     merged[side] += 1
             continue
@@ -947,17 +1087,22 @@ def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
                 # A thin sprite may join a large edge-connected background.
                 # Army ink in that component still prevents a zero reading.
                 for side in clipped_teams:
-                    merged[side] += 1
+                    if not enemy_only or side == 1:
+                        merged[side] += 1
             elif width <= SOLDIER_BOX[0] and height <= SOLDIER_BOX[1]:
-                for side in (0, 1):
-                    merged[side] += 1
+                if enemy_only:
+                    merged[1] += 1
+                else:
+                    for side in (0, 1):
+                        merged[side] += 1
             continue
         if len(teams) != 1:
             # A mixed collision cannot establish either army's count. Unknown
             # silhouettes cannot identify either army.
             uncertain = teams or (0, 1)
             for side in uncertain:
-                merged[side] += 1
+                if not enemy_only or side == 1:
+                    merged[side] += 1
             continue
         side = teams[0]
         if (len(cells) > SOLDIER_AREA[1] or width > SOLDIER_BOX[0]
@@ -971,6 +1116,9 @@ def _field_soldiers(frame: Frame) -> tuple[int | None, int | None] | None:
     # Six complete bodies already reach the game's per-army limit. Extra
     # small animation/general fragments cannot change that total; below the
     # limit they prevent certifying that the observed army is complete.
+    if enemy_only:
+        return (None if (merged[1] or sides[1] > 6 or (fragments[1] and sides[1] < 6))
+                else sides[1])
     return tuple(None if (merged[side] or sides[side] > 6
                           or (fragments[side] and sides[side] < 6))
                  else sides[side] for side in (0, 1))
@@ -1012,6 +1160,29 @@ def _menu_cursor(frame: Frame, rows: list[TextLine]) -> int | None:
         elif n == best_n and n >= 8 and line.y != best_y:
             tied = True
     return best_y if best_n >= 8 and not tied else None
+
+
+def _mono_knight_count(frame: Frame, line: TextLine) -> int:
+    """Achromatic sprite pixels left of a right-column row (petrified knight).
+
+    Returns 0 unless enough of them are light: a dark smudge or an outline
+    alone is not the sprite.
+    """
+    spans = line.spans()
+    if not spans or spans[0][0] != MONO_KNIGHT_ROW_X:
+        return 0
+    x = spans[0][0]
+    sprite = light_pixels = 0
+    for y in range(max(0, line.y - 8), min(frame.height, line.y + 9)):
+        for px in range(max(0, x - MONO_KNIGHT_SCAN_LEFT), max(0, x - MONO_KNIGHT_SCAN_RIGHT)):
+            pixel = frame.pixel(px, y)
+            if (_near(pixel, BLACKBOARD, MONO_KNIGHT_BOARD_TOLERANCE)
+                    or max(pixel) - min(pixel) > MONO_KNIGHT_MAX_CHROMA):
+                continue
+            sprite += 1
+            if min(pixel) >= MONO_KNIGHT_LIGHT_MIN:
+                light_pixels += 1
+    return sprite if light_pixels >= MONO_KNIGHT_LIGHT_PIXELS else 0
 
 
 def _egg_rows(frame: Frame) -> list[EggRow]:
@@ -1122,6 +1293,268 @@ def _partial_human_commands(screen):
 EGG_BATTLE_COMMANDS = ('こうげき', 'もうこうげき', 'たまごをつかう')
 
 
+def _stacked_hp_rows(frame, screen):
+    return screen.egg_rows or _egg_rows(frame)
+
+
+def _confused_egg_battle_menu_rows(screen, hp_rows):
+    """The settled confusion command box in a summon battle.
+
+    During めをまわしてる the game leaves only the right-column self command
+    こうげき selectable (たいきゃく is grey and no egg/fierce-attack rows are
+    offered). That complete y192 row otherwise matches the sliding-box shape:
+    it starts below y176 and sits beside the stacked HP rows.
+    """
+    if screen.battle is not None or not hp_rows:
+        return False
+    if 'めをまわしてる' not in (screen.text or ''):
+        return False
+    attack = any(line.y == 192 and line.spans() == [(176, 'こうげき')]
+                 for line in screen.menu_rows)
+    if not attack:
+        return False
+    labels = {word for line in screen.menu_rows for _, word in line.spans()}
+    return not labels.intersection({'もうこうげき', 'たまごをつかう'})
+
+
+def _disabled_grey_rows(frame):
+    """Measured disabled-grey (106,105,106) rows of the right command column."""
+    return read_lines(frame, predicate=lambda r, g, b: 95 <= min(r, g, b)
+                      and max(r, g, b) <= 120 and max(r, g, b) - min(r, g, b) <= 5,
+                      rect=(176, 176, 256, 216))
+
+
+def _right_row_blank(frame, y0=200, y1=216):
+    """No text pixel in the right command column text area (x176-239).
+
+    The summon box background is dark (16,72,57); white (248,252,248) and
+    disabled grey (106,105,106) glyphs both reach 95 on their brightest
+    channel.  x>=240 is the box's patterned border, not text.
+    """
+    if frame is None:
+        return None
+    for y in range(y0, y1):
+        for x in range(176, 240):
+            if max(frame.pixel(x, y)) >= 95:
+                return False
+    return True
+
+
+def _lone_white_attack_row(screen):
+    """The right-column y192 こうげき is the only white command row."""
+    attack = any(line.y == 192 and line.spans() == [(176, 'こうげき')]
+                 for line in screen.menu_rows)
+    if not attack:
+        return False
+    labels = {word for line in screen.menu_rows for _, word in line.spans()}
+    return not labels.intersection({'もうこうげき', 'たまごをつかう', 'たいきゃく'})
+
+
+def _grey_retreat_row(screen):
+    return any(line.y == 208 and line.spans() == [(176, 'たいきゃく')]
+               for line in screen.grey_menu_rows)
+
+
+def _retreat_row_grey_or_absent(screen):
+    """y208 holds the disabled たいきゃく or nothing (a castle defence box).
+
+    A castle defence has no たいきゃく row at all, so the same status box is
+    one row shorter there.  Any other row at y208 (white or grey) is a
+    different box and keeps its own owner.  Grey text never reaches
+    ``screen.lines``, so a right-column y208 word there is not disabled.
+    "Nothing" needs the pixel measurement ``retreat_row_blank``.
+    """
+    if any(line.y == 208 and line.spans() for line in screen.menu_rows):
+        return False
+    if any(line.y == 208 and any(x >= 168 for x, _ in line.spans())
+           for line in screen.lines or ()):
+        return False
+    grey = [line.spans() for line in screen.grey_menu_rows
+            if line.y == 208 and line.spans()]
+    if grey == [[(176, 'たいきゃく')]]:
+        return True
+    # Absent must be measured blank: an unread white たいきゃく would
+    # otherwise look the same as a defence box (A there is a retreat).
+    return not grey and screen.retreat_row_blank is True
+
+
+def _status_attack_only_egg_battle_menu_rows(screen, hp_rows):
+    """A red-status summon box that leaves only the white こうげき selectable.
+
+    g1613 (2026-12-11 00:49) ビビッてる!! has the confusion shape: a complete
+    red y176 status row, white y192 こうげき, measured-grey y208 たいきゃく and
+    no egg/fierce rows.  Only めをまわしてる was promoted, so this box read as
+    a sliding partial menu; the pending kind wiped the knight cursor (192)
+    and six ups ended in an indefinite hold.  The shape, not the status
+    string, decides (the same ネバネバ drew white/white in g1190 and
+    grey/grey in g1546/g1590): a white たいきゃく is the plain combat menu
+    (battle_menu_plain_command); a grey or absent (castle defence) たいきゃく
+    under the lone white こうげき is this box.  The exact x176 red row and
+    こうげき are the settled-box evidence: a sliding box sits further right.
+    """
+    if screen.battle is not None or not hp_rows:
+        return False
+    status = screen.red_status_message or ''
+    if not status.endswith(('!', '！')):
+        return False
+    if screen.menu_cursor not in (192, 208):
+        return False
+    return _lone_white_attack_row(screen) and _retreat_row_grey_or_absent(screen)
+
+
+def _status_locked_grey_command_rows(screen):
+    """The grey こうげき/たいきゃく rows of a status-locked right-column box.
+
+    A castle defence box has no たいきゃく row, so a lone grey y192 こうげき
+    with nothing at y208 is the same lock one row shorter.
+    """
+    attack = next((line for line in screen.grey_menu_rows
+                   if line.y == 192 and line.spans() == [(176, 'こうげき')]), None)
+    if attack is None:
+        return []
+    retreat = next((line for line in screen.grey_menu_rows
+                    if line.y == 208 and line.spans() == [(176, 'たいきゃく')]), None)
+    if retreat is not None:
+        return [attack, retreat]
+    return [attack] if _retreat_row_grey_or_absent(screen) else []
+
+
+def _red_status_row(red):
+    """The complete red y176 status row, without border/colour noise."""
+    for line in red:
+        for x, word in line.spans():
+            if line.y == 176 and x == 176 and len(word) >= 2 and word.endswith(('!', '！')):
+                return word
+    return ''
+
+
+def _red_status_message(frame, screen):
+    """Read the red status row of a measured right-column command box.
+
+    Two settled shapes share the same red top row: confusion leaves こうげき
+    white, while sticky/crying-style status effects leave both こうげき and
+    たいきゃく grey.  Reading any complete red y176 row keeps the second
+    family general without whitelisting every status string.  The x/geometry
+    checks below, not the red text alone, decide whether it is our menu.
+    """
+    if frame is None or screen.battle is not None:
+        return ''
+    white_confusion_attack = any(line.y == 192 and line.spans() == [(176, 'こうげき')]
+                                 for line in screen.menu_rows)
+    grey_locked = bool(_status_locked_grey_command_rows(screen))
+    if not (white_confusion_attack or grey_locked):
+        return ''
+    red = read_lines(frame, predicate=lambda r, g, b: r >= 200 and g <= 120 and b <= 120,
+                     rect=(168, 168, 256, 192))
+    text = _red_status_row(red)
+    if white_confusion_attack:
+        # A white こうげき/たいきゃく box with another red label is the plain
+        # combat menu already owned by battle_menu_plain_command.  Only the
+        # confusion message, or a grey/absent たいきゃく under a lone white
+        # こうげき (g1613 ビビッてる!!, castle defence), changes that ownership.
+        if 'めをまわしてる' in text:
+            return text
+        return (text if _lone_white_attack_row(screen) and _retreat_row_grey_or_absent(screen)
+                else '')
+    return text
+
+
+def _confusion_red_message(frame, screen):
+    text = _red_status_message(frame, screen)
+    return text if 'めをまわしてる' in text else ''
+
+
+def _red_status_menu_evidence(screen, status):
+    """Positive evidence that the red row belongs to our right-column menu."""
+    if screen.menu_cursor not in (192, 208) or not screen.egg_rows:
+        return False
+    if 'めをまわしてる' in status:
+        return any(line.y == 192 and line.spans() == [(176, 'こうげき')]
+                   for line in screen.menu_rows)
+    if _lone_white_attack_row(screen) and _retreat_row_grey_or_absent(screen):
+        return True
+    return bool(_status_locked_grey_command_rows(screen))
+
+
+def _mono_knight_cursor(frame: Frame, screen: Screen) -> int | None:
+    """Row y of the monochrome knight in a red-status summon box, else None.
+
+    せきかしてる!! turns the knight cursor grey, so the colour reader finds
+    nothing and the box never settles. Only that box shape is searched, and
+    one row must clearly win.
+    """
+    if screen.menu_cursor is not None or screen.battle is not None or not screen.egg_rows:
+        return None
+    status = screen.red_status_message or ''
+    if not status.endswith(('!', '！')):
+        return None
+    if not ((_lone_white_attack_row(screen) and _retreat_row_grey_or_absent(screen))
+            or _status_locked_grey_command_rows(screen)):
+        return None
+    scores: dict[int, int] = {}
+    for line in (*screen.menu_rows, *screen.grey_menu_rows):
+        if line.y in MONO_KNIGHT_ROWS:
+            scores[line.y] = max(scores.get(line.y, 0), _mono_knight_count(frame, line))
+    ranked = sorted(scores.items(), key=lambda item: item[1], reverse=True)
+    if not ranked:
+        return None
+    best_y, best = ranked[0]
+    second = ranked[1][1] if len(ranked) > 1 else 0
+    if best >= MONO_KNIGHT_SPRITE_PIXELS and best >= second * MONO_KNIGHT_LEAD_RATIO:
+        return best_y
+    return None
+
+
+def _status_locked_egg_battle_menu_rows(screen, hp_rows):
+    """The greyed-out self command box locked by a red status effect.
+
+    Unlike めをまわしてる (whose こうげき stays white), ネバネバ and the
+    same-shape status rows disable both command rows.  The rows remain
+    non-selectable evidence in ``grey_menu_rows``; the right-column knight
+    and the stacked summon HP panel keep enemy boxes and ordinary battle
+    panels out of this classification.
+    """
+    if screen.battle is not None or not hp_rows:
+        return False
+    status_text = screen.red_status_message or (screen.text or '')
+    if '!' not in status_text and '！' not in status_text:
+        return False
+    if screen.menu_cursor not in (192, 208):
+        return False
+    return bool(_status_locked_grey_command_rows(screen))
+
+
+def _confused_egg_battle_menu(frame, screen):
+    if screen.battle is not None or 'めをまわしてる' not in (screen.text or ''):
+        return False
+    return _confused_egg_battle_menu_rows(screen, _stacked_hp_rows(frame, screen))
+
+
+def _partial_egg_battle_menu(frame, screen):
+    """A sliding human command box beside the stacked HP column.
+
+    Both shape families are required: the vertical summon-battle HP rows and
+    at least one command fragment.  HP rows alone are dialogue/panel evidence,
+    and command fragments alone can be the ordinary side-by-side battle box.
+    """
+    if screen.battle is not None or _confused_egg_battle_menu(frame, screen):
+        return False
+    rows = screen.menu_rows
+    hp_rows = _stacked_hp_rows(frame, screen)
+    if _status_attack_only_egg_battle_menu_rows(screen, hp_rows):
+        return False
+    first = rows[0].spans() if rows else []
+    if (rows and rows[0].y > 176 and len(first) == 1 and first[0][0] == 176
+            and any(label.startswith(first[0][1]) or first[0][1].startswith(label)
+                    for label in EGG_BATTLE_COMMANDS)):
+        return bool(hp_rows)
+    fragments = [word for line in screen.lines if line.y in (176, 192, 208)
+                 for x, word in line.spans() if x > 176 and (len(word) >= 2 or x >= 240)]
+    matches = sum(any(label.startswith(word) for label in EGG_BATTLE_COMMANDS)
+                  for word in fragments)
+    return matches >= 2 and bool(hp_rows)
+
+
 def _partial_monster_menu(frame, screen):
     if screen.battle is not None:
         return False
@@ -1139,7 +1572,6 @@ def _partial_monster_menu(frame, screen):
     # Only a box's first letter shows at the right edge when it starts to pan.
     fragments = [_fold_skill(word) for line in screen.lines if line.y in (176, 192, 208)
                  for x, word in line.spans() if x > 176 and (len(word) >= 2 or x >= 240)]
-    boxes.append([_fold_skill(label) for label in EGG_BATTLE_COMMANDS])
     return any(sum(any(label.startswith(word) for label in labels) for word in fragments) >= 2
                for labels in boxes) and bool(screen.egg_rows or _egg_rows(frame))
 
@@ -1150,15 +1582,17 @@ def egg_choice_names(screen):
     A slot reel can show ハズレ. A single frame does not establish that these
     three rows are selectable; the flow uses the actor's egg type or this
     slot-only label to distinguish stopping a reel from choosing a summon.
+    Labels match MONSTER_SKILLS with digits folded (v99) or one of the
+    on-screen spellings in EGG_MONSTER_SCREEN_ALIASES (フリージボーイ,
+    タマゴキャリー); before that, one such row hid the whole picker.
     """
-    from ...hanjuku_reference import MONSTER_SKILLS
-    digit_fold = str.maketrans('０１２３４５６７８９', '0123456789')
-    known = {name.translate(digit_fold) for name in MONSTER_SKILLS} | {'ハズレ'}
+    from ...hanjuku_reference import egg_monster_key
     rows = {line.y: line.spans() for line in screen.menu_rows}
     choices = []
     for y in (176, 192, 208):
         spans = rows.get(y, [])
-        if len(spans) != 1 or spans[0][0] != 176 or spans[0][1].translate(digit_fold) not in known:
+        if (len(spans) != 1 or spans[0][0] != 176
+                or (spans[0][1] != 'ハズレ' and egg_monster_key(spans[0][1]) is None)):
             return []
         choices.append(spans[0][1])
     return choices if screen.battle is None and not screen.egg_rows else []
@@ -1177,8 +1611,13 @@ def month_confirmation_positions(screen):
     return [(x, y) for x, y, _ in choices]
 
 
-_HUD_HEADER = re.compile(r'(?:(\d+)わ *)?(\d+)ねん *(\d+)のつき *(\d+)G')
+_HUD_HEADER = re.compile(r'(?:(\d+)わ *)?(\d+)ねん *(\d+)のつき *[+＋]?(\d+)G')
+# egg_battle_menu_pending keeps its measured knight cursor like the other
+# pending kinds: the static-box accept path (#6575) hands the screen to the
+# normal summon owner, which needs that cursor (#6656: without it every
+# unknown static box ended in battle_egg_attack_unread_cursor_held).
 _KNIGHT_MENU_KINDS = frozenset({'battle_menu', 'battle_menu_pending', 'monster_menu', 'monster_menu_pending',
+                              'egg_battle_menu_pending',
                               'egg_battle_menu', 'okunote_menu', 'egg_choice_menu', 'card_select'})
 
 
@@ -1252,6 +1691,9 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         grey = read_lines(frame, predicate=lambda r,g,b: 95 <= min(r,g,b)
                           and max(r,g,b) <= 120 and max(r,g,b)-min(r,g,b) <= 5,
                           rect=(176,176,256,216))
+        screen.grey_menu_rows = grey
+        if any(line.y == 192 and line.spans() == [(176, 'こうげき')] for line in grey):
+            screen.retreat_row_blank = _right_row_blank(frame)
         screen.hidden_battle_commands = all(
             any(line.y == y and line.spans() == [(176,label)] for line in grey)
             for y,label in _BATTLE_COMMANDS)
@@ -1265,14 +1707,34 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         # 40 -> 22 and the enemy only 57 -> 49.
         box_rows = _box_rows(grey)
         screen.disabled_item_box = bool(box_rows)
-    if screen.menu_rows or screen.hidden_battle_commands or screen.disabled_item_box:
-        cursor_rows = (box_rows or
+    status_rows = _status_locked_grey_command_rows(screen)
+    if screen.menu_rows or screen.hidden_battle_commands or screen.disabled_item_box or status_rows:
+        cursor_rows = (box_rows or status_rows or
                        ([TextLine(y, ((176, label),)) for y, label in _BATTLE_COMMANDS]
                         if _human_commands(screen) or screen.hidden_battle_commands else screen.menu_rows))
         screen.menu_cursor = _menu_cursor(frame, cursor_rows)
         screen.hidden_battle_commands &= screen.menu_cursor is not None
         screen.disabled_item_box &= screen.menu_cursor is not None
         screen.egg_rows = _egg_rows(frame)
+    if not screen.grey_menu_rows and _lone_white_attack_row(screen):
+        # A status-limited summon box (めをまわしてる/ビビッてる) keeps こうげき
+        # white and greys たいきゃく; that grey row is the only evidence that
+        # separates it from the plain white combat menu (g1613).
+        screen.grey_menu_rows = _disabled_grey_rows(frame)
+        screen.retreat_row_blank = _right_row_blank(frame)
+    red_status = _red_status_message(frame, screen)
+    if red_status:
+        screen.red_status_message = red_status
+        if screen.menu_cursor is None:
+            mono = _mono_knight_cursor(frame, screen)
+            if mono is not None:
+                screen.menu_cursor = mono
+                screen.menu_cursor_mono = True
+        if _red_status_menu_evidence(screen, red_status):
+            screen.text = red_status + (screen.text or '')
+    screen.egg_battle_menu_drawing = _partial_egg_battle_menu(frame, screen)
+    if screen.egg_battle_menu_drawing and not screen.egg_rows:
+        screen.egg_rows = _egg_rows(frame)   # the panel names whose box is moving
     screen.monster_menu_drawing = _partial_monster_menu(frame, screen)
     if screen.monster_menu_drawing and not screen.egg_rows:
         screen.egg_rows = _egg_rows(frame)   # the panel names whose box is moving
@@ -1284,6 +1746,25 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         screen.marker = _target_marker(frame)
         screen.cursor = _free_cursor(row_masks(frame, white), frame)
     screen.kind = classify_text(screen)
+    if screen.kind == 'password_entry':
+        # The right-hand list sits on the green panel: available words are
+        # white (248,252,248) and already-used ones grey (120,120,120); the
+        # normal light mask misses the grey rows entirely. Read both so the
+        # entry order comes from the actual collected order (#5325).
+        rows = {}
+        grey = set()
+        for predicate, is_grey in (
+                (lambda r, g, b: min(r, g, b) >= 170, False),
+                (lambda r, g, b: 95 <= min(r, g, b) <= 165
+                 and max(r, g, b) - min(r, g, b) <= 12, True)):
+            for ln in read_lines(frame, predicate=predicate, rect=(160, 15, 252, 145)):
+                text = ''.join(w for _, w in ln.spans())
+                if text:
+                    rows.setdefault(ln.y, text)
+                    if is_grey:
+                        grey.add(ln.y)
+        screen.password_list = sorted(rows.items())
+        screen.password_list_grey = grey
     screen.okunote_only_box = _okunote_only_box(frame, screen)
     if screen.kind == 'text':
         screen.prose_attached_marks = attached_mark_cells(
@@ -1292,6 +1773,7 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         # Palette pixels beside dialogue words are not a command cursor
         # (g745: the God's dialogue contributed nine knight-colour pixels).
         screen.menu_cursor = None
+        screen.menu_cursor_mono = False
     if phase in (None, 'concert') and _priest_sprite(frame):
         from .font import without_attached_marks
         screen.priest_ritual_scene = True
@@ -1316,6 +1798,14 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         if positions:
             # Re-evaluate even when the global reader found the upper hand:
             # it is not evidence that a lower confirmation has been selected.
+            screen.hand = find_hand(frame, option_positions=positions)
+            screen.selected = _selected(lines, screen.hand)
+    if screen.kind == 'yes_no' and screen.hand is None:
+        # 月イチイベントの中央スプライトは手と同じ橙色系で、全体探索では
+        # 手サイズの候補が2つになってしまう。読めた うむッ!/いかんッ! の
+        # 位置に揃う唯一の手だけを再探索する（month_menu/summer_bonusと同じ）。
+        positions = month_confirmation_positions(screen)
+        if positions:
             screen.hand = find_hand(frame, option_positions=positions)
             screen.selected = _selected(lines, screen.hand)
     if screen.kind == 'summer_bonus' and screen.hand is None:
@@ -1343,6 +1833,11 @@ def parse(frame: Frame, *, phase: str | None = None) -> Screen:
         # 返すのも実測で確認済み)。メニュー箱に半分隠れた兵士は fragment/
         # edge 規則でその側が None になり、誤読は採用しない契約を維持する。
         screen.field_soldiers = _field_soldiers(frame)
+    if screen.field_soldiers is None and screen.kind == 'monster_menu':
+        # 召喚獣メニューでは味方スプライトが兵士パレット外の未知色になりうる。
+        # 厳格な両軍計測は通常戦闘専用のままにし、敵将軍側の兵士だけを
+        # 独立した未知色で潰れない敵パレット計測から読む。
+        screen.field_soldiers = (None, _enemy_field_soldiers(frame))
     return screen
 
 
@@ -1421,6 +1916,30 @@ def resume_battle_menu_panel(s: Screen) -> bool:
             and (s.hidden_battle_commands or s.disabled_item_box))
 
 
+def card_select_header(lines) -> bool:
+    """Structured きりふだセレクト header, tolerating unknown static glyphs.
+
+    The header is a fixed label at y=31/x=136. Live OCR can lose the middle
+    glyphs (measured 2026-12-11: セレクト read as セ��ト ); those are unknown
+    tiles in a static label, not evidence that the panel is something else.
+    Positions, the surrounding glyphs and the remaining-pick digit stay exact.
+    """
+    cells = tuple(sorted((x, ch) for line in lines if line.y == 31
+                         for x, ch in line.cells if 136 <= x < 256))
+    if not cells:
+        return False
+    expected = tuple((136 + 8*i, ch) for i, ch in enumerate('きりふだセレクト'))
+    static = tuple(c for c in cells if c[0] < 208)
+    if len(static) != len(expected) or any(
+            x != expected_x or (ch != expected_ch and ch != UNKNOWN)
+            for (x, ch), (expected_x, expected_ch) in zip(static, expected)):
+        return False
+    suffix = tuple(c for c in cells if c[0] >= 208)
+    return (len(suffix) == 4 and suffix[0] == (208, 'あ') and suffix[1] == (216, 'と')
+            and suffix[2][0] == 224 and suffix[2][1] in '0123'
+            and suffix[3] == (232, 'こ'))
+
+
 def resume_sortie_panel(s: Screen) -> bool:
     """A measured HUD-less sortie menu can be cancelled without knowing chapter."""
     rows = {line.y: line for line in s.lines}
@@ -1453,7 +1972,7 @@ def classify_text(s: Screen) -> str:
         # Chapter clear: the word list on the right is entered in the story's
         # order (g1190 2026-11-18 62-2: the bot pressed B there for 20 minutes).
         return 'password_entry'
-    if 'きりふだセレクト' in t:
+    if 'きりふだセレクト' in t or card_select_header(s.lines):
         return 'card_select'
     if 'しょうぐん' in t and 'かいこに' in t:
         # Debt forces「どのしょうぐんをかいこに?」on a green list panel
@@ -1513,6 +2032,12 @@ def classify_text(s: Screen) -> str:
         # no monster (the #4456 defense box keeps its battle_menu owner). Route
         # it to the egg battle owner, which already nudges an unread cursor up.
         return 'egg_battle_menu'
+    if _confused_egg_battle_menu_rows(s, s.egg_rows):
+        return 'egg_battle_menu'
+    if _status_attack_only_egg_battle_menu_rows(s, s.egg_rows):
+        return 'egg_battle_menu'
+    if _status_locked_egg_battle_menu_rows(s, s.egg_rows):
+        return 'egg_battle_menu'
     if _human_commands(s) or s.hidden_battle_commands or s.disabled_item_box or s.mixed_item_box:
         return 'battle_menu'
     if _partial_human_commands(s):
@@ -1536,6 +2061,8 @@ def classify_text(s: Screen) -> str:
     if 'たまごに' in t and 'もどれ' in t and any('もどれ' in r.known.replace(' ', '') for r in s.menu_rows):
         # Our summoned monster's own turn: the option box with たまごに もどれ.
         return 'monster_menu'
+    if s.egg_battle_menu_drawing:
+        return 'egg_battle_menu_pending'
     if s.monster_menu_drawing:
         return 'monster_menu_pending'
     if 'しゅつげき' in t and 'ステータス' in t:

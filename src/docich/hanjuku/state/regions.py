@@ -41,12 +41,27 @@ KEY_OWNERSHIP = {
     'chikujou_refused': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 築城一覧の拒否候補セット (v1293)
     # 召喚戦（通常battle記録なし）でのおめでとり1回押し receipt (v856)
     'omedetori_cycle_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    # 召喚戦（通常battle記録なし）でのバルーンフィンチ生存状態
+    'balloon_finch_survival_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    # 召喚戦（通常battle記録なし）でのモンスターメニュー選択回数上限カウンタ
+    'monster_menu_choices_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    # 召喚戦（通常battle記録なし）での再召喚抑止と停滞帰還後の再召喚回数
+    'egg_resummon_blocked_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    'monster_stall_resummons_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     'camp_battle_tick': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 戦闘中断の記録間隔(v815)
     'departure_miss':    {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
+    # Released sent-request cycles before a departure failure may settle the order.
+    'departure_sent_miss': {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
     # --- 出撃 ExecutionJournal (段階1: migrated) ---
     '_departure_input':  {'region': JOURNAL, 'lifetime': 'run', 'migrated': True},
     # --- 出撃 FlowSession (段階2へ宣言) ---
     'sortie_attempt':    {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
+    # docich#5020: 戦闘割り込みで閉じた出撃先ピッカーの同月再オープン台帳。
+    # 中断・検証・再駆動をまたぐため chapter 寿命（月フィールドで同一月に限定）。
+    'sortie_resume':     {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},
+    # docich#5965: steps whose picker resume budget closed this month without
+    # a confirmed target; arm() refuses them so the cycle cannot restart.
+    'sortie_resume_exhausted': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},
     # Chapter lifetime: the departure survey that proves the unit left runs
     # after the deploy transaction ends (g1190 2026-11-19 run 5: three
     # phantom launches sat for five months because the probe had been
@@ -56,6 +71,8 @@ KEY_OWNERSHIP = {
     # --- 帰還 FlowSession (段階2へ宣言) ---
     'recall':               {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
     'recall_verification':  {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
+    'camp_recheck':         {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
+    'recall_deferral':      {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
     'recall_retry':         {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
     'recall_skip':          {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
     'recall_skip_target':   {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},
@@ -75,7 +92,14 @@ KEY_OWNERSHIP = {
     'plan_step_rearm':  {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'source_override':  {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'card_override':    {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
+    # docich#6789: the unreadable-card source block is wired again so a
+    # card-expecting sortie cancelled for an empty kit cannot be re-issued
+    # unchanged inside the same month/window.
+    'unreadable_card_block': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 切り札一覧を読めない出撃元の停止 (v1592)
+    'unreadable_card_strikes': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 不可読カード窓の連続回数 (docich#6044)
+    'sortie_launch_screen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # launch 不可画面の連続観測 (docich#6058)
     'attack':           {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
+    'boss_entry_last':  {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},  # 将軍別に保持した実測ボス突入文 (並行突入の上書き対策)
     # --- 出撃/帰還が観測する WorldState ---
     'garrison':        {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
     'garrison_observed_at': {'region': WORLD, 'lifetime': 'chapter', 'migrated': True},
@@ -94,11 +118,12 @@ KEY_OWNERSHIP = {
     # --- WORLD: 観測事実 ---
     '_world_units_prev': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 前回観測したマップ部隊リストの差分用保持
     'anchor': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 測定済みアンカー位置
-    'army_count_check': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 軍数確認観測
+    'army_count_check': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 軍数確認観測
     'arrival_general_observations': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 到着ステータス画面から観測した将軍情報
     'balmung_held': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ショップで観測したバルムング在庫ホールド(月単位の購入管理)
     'battle': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 現在戦闘の観測事実
     'battle_seen': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 戦闘観測フラグ
+    'boss_seed_handoff': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ボスseedから実測2読み手渡しへ一時保留した文脈
     'boss_absent': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス不在観測
     'boss_cancel_cell': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボスキャンセル観測セル
     'boss_cell': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス観測セル
@@ -109,17 +134,27 @@ KEY_OWNERSHIP = {
     'boss_hp_seen': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 観測ボスHP
     'boss_no_damage': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス無ダメージ観測
     'boss_victories': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス勝利観測
-    'boss_pursuit': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ボス追撃probe手順状態
-    'boss_pursuit_start_tick': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 追撃開始の間隔制御 (v1251)
+    'boss_pursuit': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # ボス追撃probe手順状態
+    'boss_pursuit_start_tick': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 追撃開始の間隔制御 (v1251)
     'boss_wave_stale_noted': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ボス波の停滞記録 (v1257)
-    'boss_pursuit_fail_streak': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 追撃名簿失敗の連続数 (v1265)
-    'boss_pursuit_suspended': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 追撃を一時休止する期限 (v1265)
+    'boss_order_no_start_seen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # boss注文がstartへ進まない理由記録の重複抑止 (v1594)
+    'order_start_blocked_seen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # pending命令の阻止ゲート記録の重複抑止 (docich#6038)
+    'boss_no_start_replan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # boss-onlyで候補生成をやり直す有界契機 (v1594)
+    'boss_candidate_gap_seen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # boss候補なし理由記録の重複抑止 (v1594)
+    'mechanical_order_dropped_seen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 機械計画の注文除外・切り詰め記録の重複抑止 (v1824)
+    'boss_pursuit_fail_streak': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 追撃名簿失敗の連続数 (v1265)
+    'boss_pursuit_suspended': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 追撃を一時休止する期限 (v1265)
     'pursuit_lead': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 移動ボスへの先行オフセット (v1268)
     'pursuit_aim': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 軌道上の固定待ち伏せセル (v1270)
+    'recall_orbit_aim': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 野営のボス再指示が向かう最寄り軌道セル
     'boss_cell_track': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # ボス実測の軌道履歴 (v1270)
-    'boss_pursuit_misses': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ボス追撃のメニュー未出現回数
+    'boss_spawned': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 出現済みボス城の章内ラッチ (docich#6698)
+    'boss_pursuit_misses': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # ボス追撃のメニュー未出現回数
     'password_sweep': {'region': FLOW, 'lifetime': 'run', 'migrated': False},  # パスワード掃引の有界カウンタ (v1268)
     'boss_wave_generals': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ボス行軍将軍の追撃対象リスト
+    'boss_wave_evicted': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    'boss_wave_evicted_retired': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 追放済み将軍のボス注文を失敗にした記録  # 崖の向こう側で帰還させ追撃対象から外した将軍
+    'ch12_home_keep_three': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 第12話で主人公の城に3人残すための保留記録  # 崖の向こう側で帰還させ追撃対象から外した将軍
     'generals_lost': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 名簿一巡で不在と確認した将軍 (v985)
     'generals_lost_garrison': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 喪失確定時にその将軍を載せていた守備隊の城 (v994)
     'generals_lost_at': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 喪失確定時刻 (garrison_observed_at と同じ時計, v998/#4415)
@@ -130,20 +165,29 @@ KEY_OWNERSHIP = {
     'card_bought_unseen': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 未確認購入カード台帳
     'card_held_floor': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 廃止(v1352)。読まない・書かない(同上)
     'card_stock': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # フィールド在庫の台帳(未知=キー無し)
+    'card_stock_inferred_full': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 商人拒否から仮に99へ置いた札種(実測で消える)
     # v1353/S3: フィールドの「きりふだ」一覧で全所持を読む手順と、その予約・中止。
     # 予約は章の始めに作り直すので章寿命、手順状態は中断で消える procedure 寿命。
-    'card_census': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 全所持読みの手順状態 (v1353)
-    'card_census_due': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 全所持読みの予約 (v1353)
-    'card_census_abort': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 中止した月 (v1353)
-    'card_census_abort_prev': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 連続中止の章 (v1353)
-    'card_census_disabled': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 章で無効化 (v1353)
+    'card_census': {'region': FLOW, 'lifetime': 'procedure', 'migrated': True},  # 全所持読みの手順状態 (v1353)
+    'card_census_due': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 全所持読みの予約 (v1353)
+    'card_census_abort': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 中止した月 (v1353)
+    'card_census_abort_prev': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 連続中止の章 (v1353)
+    'card_census_disabled': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 章で無効化 (v1353)
+    # 未観測の優先札が残るとき、章無効の全量読みを同じ月に一度だけ再武装する印
+    # (v1626)。月内リトライ禁止 (card_census_abort) はそのまま。
+    'card_census_rearm': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},
+    # 再武装した月は読みを開始しない印 (v1631, #5908 review): 同じ月に開始すると
+    # 行軍や戦闘のフレームを奪うため、開始は翌月以降に回す。
+    'card_census_rearm_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},
     # 台帳の意味の版 (v1356/S3b)。旧規則の card_stock を持つ policy に最初の観測で
     # 印を立て、ledger_migration の全量読みを1回だけ予約する。ラン寿命。
     'card_ledger_v': {'region': JOURNAL, 'lifetime': 'run', 'migrated': False},
     'castle_defenders': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城防衛者観測
     'castle_income': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城収入観測
+    'castle_level': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城ステータスのレベル観測
     'castle_ownership': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城所有観測
     'castle_verified': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 城確認済み観測
+    'chikujou_unseen': {'region': WORLD, 'lifetime': 'chapter', 'migrated': False},  # 築城一覧未出現候補の再観測台帳
     'chapter': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 現在章番号(観測事実・章跨ぎで保持)
     'country_general_count': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 国ステータス観測値・ラン同一性リセットで管理
     'country_income': {'region': WORLD, 'lifetime': 'run', 'migrated': False},  # 「keep until next read」コメント明示の最終観測
@@ -206,12 +250,22 @@ KEY_OWNERSHIP = {
     'attack_defeat_hold': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # chapter9 corridorの連続敗北クールダウン(v717)
     'attack_underpowered': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # chapter9 corridorの攻撃見送り記録(v725)
     'boss_cell_probe': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # ボスセルプローブ割当(リセット登録のみ・兄弟のboss_step_probeに同じ)
+    'boss_companion_source_wait': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # #5276 出撃元のボス同行待ち時計(step別)
+    'boss_companion_source_wait_expired': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # #5276 出撃元待ちの満了証票(step別)
+    'boss_sole_starved': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # #5769 ボス単独残りで全城1将軍以下になった連続時計
+    'boss_sole_consolidation': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # #5769 単独将軍集約の章内発行簿記(上限2回)
     'boss_egg_wait': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # replan戦略層のボス卵待ち計画
+    'boss_last_general_since': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # #5082 ボスフェーズ「最後の1将軍」枯渇エピソード開始tick
+    'boss_last_general_used': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # #5082 同上: 発行済み例外注文(エピソードあたり1件)
+    'boss_probe_confirmed': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 実測入城で固定したボス候補index
+    'boss_probe_confirmed_cell': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 実測入城で固定したボス候補の絶対セル
     'boss_probe_rotation': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # ボスプローブ割当の戦略管理
     'boss_relaunch': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # ボス再出撃の戦略管理
     'boss_stale_wait': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # #4561 枯渇後のYビュー測定待ち
     'boss_step_probe': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上
     'boss_step_rearm': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上
+    'campaign_step_rearm': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 行軍記録を失った通常出撃stepの再武装管理
+    'campaign_step_phantom_seen': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # phantom出撃を現versionで観測し始めたtick
     'cards_capped': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # カード上限の戦略記録
     'chapter_transition_pending': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # finish_chapterで立ち次章突入で消費される遷移フラグ
     'chart_adjust': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # チャート補正計画
@@ -220,6 +274,7 @@ KEY_OWNERSHIP = {
     'chart_plan_tick': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # チャート計画の策定tick
     'corridor_drained': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # chapter9 corridorの枯渇管理(定数DRAINED経由)
     'hero_hub_move_eval': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 主人公ハブ移動の月次評価簿記(#4546)
+    'boss_staging': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # chapter12 ボス出撃の拠点集結の段階・期限簿記
     'hub_reinforce_eval': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # ハブ増援優先の月次簿記(#4495/#4547)
     'hero_locate': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # chapter9 主人公の所在確認の予算・発行済み指示(v843)
     'corridor_probe': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # chapter9 corridorの城一覧確認予算(v707)
@@ -228,6 +283,7 @@ KEY_OWNERSHIP = {
     'front_mass_hold': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # chapter9 2人同時出撃の待ち時計(v757)
     'front_mass_expired_tick': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同tick内の期限切れ固定(v769)
     'front_mass_count': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 前線の人数変化で待ち時計をリセット(v776)
+    'front_mass_release': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 確認済み人数に紐付く2人待ち期限切れ許可(v1728)
     'defense_seen': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 直近にせめこまれた城(v765)
     'corridor_wave': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # chapter9 corridorのwave管理(定数WAVE経由)
     'defense_break_blocked': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 防衛突破阻止の戦略ガード
@@ -238,12 +294,15 @@ KEY_OWNERSHIP = {
     'goals_overflow': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上オーバーフロー
     'hero_repair_deferral': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 主人公修復延期(リセット登録のみ)
     'home_alias_repaired': {'region': PLAN, 'lifetime': 'run', 'migrated': False},  # 本城名エイリアス一回限り修復フラグ
+    'transit_residue_rescued_v1822': {'region': PLAN, 'lifetime': 'run', 'migrated': False},  # 経由自城到着残骸でfailed化されたボス注文の一回限り修復フラグ
     'kit_spent': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # キット消費の戦略記録
     'last_card_assessment': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 判定層のカード評価キャッシュ
     'map_idle_tick': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # マップアイドルtick(goals計画管理)
     'order_dispatch_since': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # ボスフェーズ出撃待ちの開始tick(#5077)
     'order_dispatch_starved_at': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上: 記録済みの待ち開始tick(#5077)
     'order_dispatch_noted_at': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上: 通常月の記録済み待ち開始tick(#5125)
+    'order_dispatch_hold': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 意図的な開始クールダウンの期限(#6034)
+    'order_dispatch_yield': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 通常フェーズの譲り枠カウンタ(#6034)
     'order_start_tick': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 指示開始tickの計画簿記
     'plan': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 領域dict自体の防御的pop
     'recruit_hold': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 採用保留(経済戦略も書く計画ホールド)
@@ -253,6 +312,20 @@ KEY_OWNERSHIP = {
     'retries_retired': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 退役リトライの戦略記録
     'route_probe_read_tick': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 経路プローブ読み取りtick
     'shop': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 購入計画(戦略economyが書く)
+    'shop_exit_counts': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 商人の空退出回数(flows.shop が書く)
+    'egg_menu_escape': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 卵メニュー脱出の試行記録(flows.battle_menus が書く)
+    'sortie_launch_pending': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 出撃開始〜発射確認の間だけ立つ(flows.map が書く)
+    'chikujou_defer': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月内で築城探索を出撃へ譲った回数(flows.month が書く)
+    'move_leg_failed': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月内に失敗した移動 leg
+    'sortie_source_depleted': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月内に守備を残せず出撃を取り消した城
+    'month_sub_opens': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 月内に開いた月一サブメニュー数
+    'sortie_started_month': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 出撃開始を記録した月
+    'month_sub_deferred_noted': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 打ち切り記録の重複防止
+    'victory_menu_holds': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 勝利メニューの連続保持回数(orchestrator が書く)
+    'chapter_end_save_holds': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 章末セーブ確認の連続保持回数(flows が書く)
+    'site_failed_rearm': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 失敗サイトstep再武装の戦略管理
+    'site_end_rearm': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 目標外の城へ戻ったサイトstepの再武装回数(月内上限)
+    'site_unconfirmed_rearm': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 検証不能なサイト出撃を戻した回数(月内上限)
     'site_step_rearm': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # サイトstep再武装の戦略管理
     'sortie_cancelled_observed_counts': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 出撃キャンセル観測カウント(orders調整用)
     'sortie_cancelled_observed_gates': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上ゲート
@@ -260,6 +333,7 @@ KEY_OWNERSHIP = {
     'sortie_held_source_defender_counts': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 出撃保留元防衛者カウント(orders戦略)
     'sortie_held_source_defender_gates': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上ゲート
     'sortie_relaunch': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 出撃再発進の戦略管理
+    'sortie_verify_open': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 出撃未確定の在城確認で城メニューから一覧を開いた回数
     'sortie_source_defender_cancel_counts': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上
     'sortie_source_defender_cancel_gates': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上
     'source_defender_cancel_counts': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 同上
@@ -272,25 +346,37 @@ KEY_OWNERSHIP = {
     # --- FLOW: 手順セッション状態 ---
     '_map_registration_hold': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # decide冒頭で毎回popされる一時ホールド
     '_map_cursor_feedback': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 現観測の屋根補正証拠。decide冒頭で破棄し末尾で取り出す
+    '_align_observation': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 現観測の屋根合わせ診断値。decide冒頭で破棄
     '_nav_hold_feedback': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 現観測の方向ホールド証拠。decide冒頭で破棄し末尾で取り出す
     '_menu_navigation_feedback': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 実測Rピッカーの現観測だけに束縛する周期用証拠
+    '_world_map_no_input': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 全体マップ無入力エピソードの自己消去型カウンタ。画面kindが変わればpopされる
     'align_offset': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ナビゲーションのアライン補正セッション状態
     'align_stall': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ナビゲーション停滞検出
     'align_steps': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # アラインstep数(ナビセッション)
     'approx_fallback': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 近似マップフォールバック
     'approx_localize_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 近似ローカライズミス
     'arrival_probe_tick': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 到着確認プローブの時刻管理
-    'arrival_status_probe': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 到着ステータス確認手順のプローブ状態
-    'arrival_status_probe_history': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # プローブ履歴(手順セッション付随)
+    'arrival_status_probe': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 到着ステータス確認手順のプローブ状態
+    'arrival_status_probe_history': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # プローブ履歴(手順セッション付随)
     'battle_draw_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 描画途中ホールドの自己消去型カウンタ
     'battle_menu_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    # docich#6220: 守備将軍の連戦引き継ぎで「前の戦闘で正の味方HPを実測済み」を次の戦闘レコードへ一度だけ渡す receipt (flows.battle.py が書き、次レコード作成時に pop で消費)。章寿命は連戦をまたぐため。
+    'battle_ally_hp_verified': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    # docich#6757: 攻撃側の連続守備戦で前戦の卵選択/使用不可証拠を次の戦闘の終了レシートへ一度だけ渡す handoff (flows.battle.py が書き、次レコード作成時に pop で消費)。章寿命は連戦をまたぐため。
+    'attack_successor_egg_evidence': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    'attack_successor_cards_empty': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     'phase_a_escape': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 既定Aが効かない同一文面の有限エスケープ  # 戦闘メニュー停滞監視の自己消去型カウンタ
     'battle_menu_pending_ticks': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 戦闘メニューpending手順の待機tick
+    'egg_battle_menu_pending_ticks': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 卵戦コマンドpending手順の待機tick
+    'egg_battle_menu_pending_accepted': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 静止した卵戦コマンド不完全表示を通常経路へ委ねたスコープ
+    'egg_status_attack_ups': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # docich#6652: 赤字状態異常の召喚戦箱で灰色たいきゃく上のカーソルを戻す有界up回数 (egg_battle_menu 以外で pop)
     'bijin_gift_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 美女贈物プロンプト手順のホールド
+    'gift_selection_pending': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 通常贈物の未読カーソル選択所有権
     'bijin_gift_waits': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上の待機カウンタ
     'bijin_guard': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 美女イベントのプロンプトガード
     'boss_camp_exempt': {'region': FLOW, 'lifetime': 'run', 'migrated': False},  # ラン同一性リセットリスト(orchestrator:586)で管理される月次免除
     'boss_camp_exempt_scope': {'region': FLOW, 'lifetime': 'run', 'migrated': False},  # 同上のスコープ
+    'boss_camp_counted': {'region': FLOW, 'lifetime': 'run', 'migrated': False},  # 免除月数の数え済み(将軍→月)
     'boss_card_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 出撃手順のボス用カードホールド
     'boss_card_hold_scope': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上スコープ
     'boss_entry_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ボス突入ホールド手順状態
@@ -317,14 +403,19 @@ KEY_OWNERSHIP = {
     'castle_jump_skip': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上スキップ
     'castle_jump_y': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上 Y 経路退避
     'castle_jump_menu_failures': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # Xメニュー失敗回数(step別)
+    'castle_jump_stall_failures': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # #5275/#5276 城ジャンプ再開ループの停滞回数(step別)
     'general_jump': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # しょうぐん一覧SELECTジャンプ状態
     'general_jump_skip': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上スキップ
+    'general_jump_budget': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍横断ジャンプ総予算
+    # 月替わりで行の作り直しをしても消さない、step別の最終開始tick (開始順の公平化)
+    'general_jump_last_starts': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    'general_jump_last': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上直近の失敗分類とtick
     'castle_status_as_list': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城ステータスをリストとして読む手順状態
     'chapter_end_save': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 章末セーブ手順状態
     'chapter_probe': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 章確認プローブ手順状態
     'chikujou_leftover': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 築城残りテキスト処理の手順状態
     'concert_picker_watch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # コンサートpicker停滞監視の自己消去型
-    'password_entry': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # パスワード語リスト掃引の手順状態
+    'password_entry': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # パスワード入力（入力済み欄と右リスト）の手順状態
     'password_entry_seen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 章クリアのパスワード画面を検出した記録
     'chikujou_prompt_key': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 築城プロンプトの記録キー
     'reanchor_failures': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 再アンカー連続失敗の抑制カウンタ
@@ -350,17 +441,27 @@ KEY_OWNERSHIP = {
     'egg_row_unavailable_logged': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 行不可ログ重複防止フラグ
     'equivalent_launch_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同等発進ミス手順状態
     'equivalent_sortie_cancels': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同等出撃キャンセルガード手順状態
+    'event_merchant_visit': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月イチ行商人の当月訪問マーカー
+    'event_merchant_done': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月イチ行商人の当月退出済みマーカー
     'event_text_watch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # イベント文面停滞監視の自己消去型
     'event_text_last': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # タイプライター文字送り検出の直前文面キー
     'expect_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # メニュー期待のナビ状態
+    'expect_menu_reads': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城メニュー表示待ちの観測数
+    'expect_menu_count_tick': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城メニュー表示待ちを数えた観測tick
     'flow': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 領域dict自体の防御的pop
     'general_list_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト画面ホールド
     'general_list_scan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト走査手順状態
+    'general_list_scan_recovery': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 将軍リスト走査証拠による確認回復の記録状態
+    'general_select_watch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城将軍一覧の選択予算(論理注文キー別・最大4)
+    # 同じ論理出撃の将軍選択が章内で何度も復活しないための打撃数(最大16キー)。
+    # 選択成功・出撃確定・章替わりで消える。
+    'general_select_strikes': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     'held_phase': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 保留フェーズ記録の自己消去型
+    'status_panel_holds': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 城メニューのステータスパネル連続保留数
     'hero_broken_sortie_cancel': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 主人公破損出撃キャンセル手順状態
     'hero_broken_sortie_gates': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上ゲート
     'hero_select_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 主人公選択ミス
-    'house': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ハウス手順セッション
+    'house': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # ハウス手順セッション
     'house_entry_failed': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ハウス入口微調整失敗カウンタ(#4737)
     'house_entry_failures': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ハウス侵入失敗カウンタ
     'house_entry_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上ミス
@@ -382,6 +483,7 @@ KEY_OWNERSHIP = {
     'menu_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # メニューミス
     'monster_menu_choice': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # モンスターメニュー選択手順
     'monster_menu_choice_hp': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # モンスターメニュー選択HP記録
+    'monster_menu_choice_enemy_soldiers': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # モンスターメニュー選択時の敵兵士数
     'monster_no_damage': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 実効なしの技カウント
     'monster_menu_choice_key': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上キー
     'monster_menu_choice_policy_epoch': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上ポリシーepoch
@@ -398,14 +500,18 @@ KEY_OWNERSHIP = {
     'month_exit': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月退出手順状態
     'month_exit_refusals': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月メニュー退出拒否カウンタ
     'month_nav': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月ナビ(リセット登録のみ)
+    'month_menu_unowned_escape': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 無所有月メニュー退避の押下予算(docich#6100)
     'month_roster_scan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月roster走査手順状態
     'month_status_complete': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月ステータス完了フラグ
     'month_sorties': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 当月の敵城向け出撃成立数(#4642の月一出撃床)
-    'month_sub': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月サブ状態
+    'sortie_floor_dispatch': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 月次床で譲られた現観測だけの出撃優先ラッチ(#5812)
+    'month_sub': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 月サブ状態
+    'month_sub_popped': {'region': FLOW, 'lifetime': 'chapter', 'migrated': True},  # 月サブをpopした観測tick(docich#6242)
     'month_text_advance': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月テキスト送り手順状態
     'month_blind_nav': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 月メニュー盲操作の試行回数
     'month_blind_nav_exhausted': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 盲操作の試行を使い切った月の記録(v1329)
     'month_blind_opened': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 盲操作で確定した月メニュー項目(1tickマーカー)
+    'month_select_opened': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 可視パス batchで確定した月メニュー項目(1tickマーカー)
     'month_merchant_confirm': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 商人入口のうむッ確認意図
     'month_amount_back': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 金額設定オーバーレイからの復帰回数
     'name': {'region': FLOW, 'lifetime': 'run', 'migrated': False},  # 名付け手順のdoneが新規ゲーム検出に使われラン跨ぎ
@@ -420,8 +526,8 @@ KEY_OWNERSHIP = {
     'orphan_battle_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 孤児戦闘メニュー管理
     'payroll_membership_hold': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # roster手順の給与メンバーシップホールド
     'picked': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 選択済み手順状態
-    'post_month_status': {'region': FLOW, 'lifetime': 'run', 'migrated': False},  # 月次ステータス手順・ラン同一性リセット管理
-    'post_month_status_last': {'region': FLOW, 'lifetime': 'run', 'migrated': False},  # 同上の最終値
+    'post_month_status': {'region': FLOW, 'lifetime': 'run', 'migrated': True},  # 月次ステータス手順・ラン同一性リセット管理
+    'post_month_status_last': {'region': FLOW, 'lifetime': 'run', 'migrated': True},  # 同上の最終値
     'post_month_open_failures': {'region': FLOW, 'lifetime': 'run', 'migrated': False},  # docich#4677 メニュー未開封の連続回数
     'post_month_skip_arms': {'region': FLOW, 'lifetime': 'run', 'migrated': False},  # 同上の休止回数
     'rare_card_kit': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # レアカードキット手順状態
@@ -459,6 +565,8 @@ KEY_OWNERSHIP = {
     'summer_bonus_choice': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 夏ボーナス選択手順状態
     'summer_bonus_plan': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上計画
     'summon_dialogue': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 召喚ダイアログペース管理
+    'summon_scene': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 召喚シーンの未確定ラッチ
+    'summon_dialogue_paced_pending': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 召喚会話pace済み証拠
     'target_cancel': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 目標キャンセルナビ
     'target_miss': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 目標ミス
     'trade_guard': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 交易ガード(phase!=dialogueで毎回解放)
@@ -486,6 +594,7 @@ KEY_OWNERSHIP = {
     'boss_stock_cancelled_identity': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # ボス在庫キャンセル同一性マーカー
     'enemy_general_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 敵将軍メニュー手順の保留状態
     'enemy_general_menu_pending': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 同上pending待機
+    'enemy_status_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 敵側状態異常コマンド表示の保留状態
     # --- JOURNAL: 注入入力・ラン同一性・集計 ---
     '_adjusted': {'region': JOURNAL, 'lifetime': 'run', 'migrated': False},  # 決定ごとに注入される入力バッファで宣言済み _departure_input/_recall_inputs と同列
     '_card_scroll_input': {'region': JOURNAL, 'lifetime': 'run', 'migrated': False},  # 同上・注入入力バッファ
@@ -528,11 +637,15 @@ class _LazyRegion(dict):
     def _attach(self):
         self._mem[_REGION_KEY[self._name]] = self
 
+    def _detach_if_empty(self):
+        if not self and self._mem.get(_REGION_KEY[self._name]) is self:
+            self._mem.pop(_REGION_KEY[self._name], None)
+
     def __setitem__(self, key, value):
         self._attach(); super().__setitem__(key, value)
 
     def __delitem__(self, key):
-        self._attach(); super().__delitem__(key)
+        self._attach(); super().__delitem__(key); self._detach_if_empty()
 
     def setdefault(self, key, default=None):
         if key in self:
@@ -546,7 +659,9 @@ class _LazyRegion(dict):
                 return default[0]
             raise KeyError(key)
         self._attach()
-        return super().pop(key, *default)
+        value = super().pop(key, *default)
+        self._detach_if_empty()
+        return value
 
     def update(self, *args, **kwargs):
         if args or kwargs:
@@ -557,6 +672,7 @@ class _LazyRegion(dict):
         if self:
             self._attach()
         super().clear()
+        self._detach_if_empty()
 
 
 def region(mem, name):
@@ -601,6 +717,78 @@ def flow(mem):
     return region(mem, FLOW)
 
 
+def owned_value(mem, key, default=None):
+    """宣言された所有領域からキーを読む汎用アクセサ。
+
+    複数キーを同じループで調べる経路向け。未移行キーは従来どおり
+    フラットな ``mem`` を読み、移行済みキーは宣言領域だけを読む。
+    """
+    spec = KEY_OWNERSHIP.get(key) or {}
+    if spec.get('migrated') is True:
+        region_name = spec.get('region')
+        if region_name == FLOW:
+            return flow(mem).get(key, default)
+        if region_name == PLAN:
+            return plan(mem).get(key, default)
+        if region_name == WORLD:
+            return world(mem).get(key, default)
+        if region_name == JOURNAL:
+            return journal(mem).get(key, default)
+    return mem.get(key, default)
+
+
+def peek_owned_value(mem, key, default=None):
+    """移行済みキーを ``mem`` を変更せずに読む。
+
+    診断・名簿の読み取り専用経路向け。旧フラット値は移行と同じく
+    領域値より新しい入力として優先するが、領域への物理移行は行わない。
+    """
+    spec = KEY_OWNERSHIP.get(key) or {}
+    if spec.get('migrated') is True:
+        if key in mem:
+            return mem.get(key, default)
+        region_key = _REGION_KEY.get(spec.get('region'))
+        store = mem.get(region_key)
+        if isinstance(store, dict):
+            return store.get(key, default)
+        return default
+    return mem.get(key, default)
+
+
+def clear_procedure_session(mem, owner):
+    """``owner`` が所有する procedure 寿命のセッションキーを解放する。
+
+    ``owner`` はセッションの代表キー（例: ``'card_census'``）。完全一致に
+    加えて ``owner + '_'`` で始まる付随キーを対象にし、戻り値は除去した
+    key/value の dict。未移行キーは旧フラット領域、移行済みキーは宣言領域
+    から外す。他フローのキーには触れない。
+    """
+    if not isinstance(owner, str) or not owner:
+        raise ValueError('procedure owner must be a non-empty string')
+    removed = {}
+    for key, spec in KEY_OWNERSHIP.items():
+        if spec.get('lifetime') != 'procedure':
+            continue
+        if key != owner and not key.startswith(owner + '_'):
+            continue
+        if spec.get('migrated') is True:
+            if spec.get('region') == FLOW:
+                store = flow(mem)
+            elif spec.get('region') == PLAN:
+                store = plan(mem)
+            elif spec.get('region') == WORLD:
+                store = world(mem)
+            elif spec.get('region') == JOURNAL:
+                store = journal(mem)
+            else:
+                continue
+        else:
+            store = mem
+        if key in store:
+            removed[key] = store.pop(key)
+    return removed
+
+
 def journal(mem):
     """ExecutionJournal: 送信receipt・ラン同一性。"""
     migrate_legacy_state(mem)
@@ -618,9 +806,7 @@ def migrate_legacy_state(mem):
     for key, region_name in _MIGRATED.items():
         if key not in mem:
             continue
-        store = mem.get(_REGION_KEY[region_name])
-        if not isinstance(store, dict):
-            store = mem[_REGION_KEY[region_name]] = {}
+        store = region(mem, region_name)
         # フラットに残っている値は未移行プロデューサ (旧形式テスト注入・
         # orchestrator の毎判断注入) の最新出力とみなし、領域へ上書きする。
         # この置換意味論は src 側にフラットアクセスが残らないことが前提:

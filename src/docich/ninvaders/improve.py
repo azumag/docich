@@ -49,8 +49,11 @@ GAME FACTS (measured on the real nInvaders in an 80x24 tmux pane; you decide 10 
   top 200, UFO ('< oo>' in obs["ufo"], top rows) 500.
 - The trusted parser gives you: kind, tick, score, level, lives, player, player_hit (cannon exploding),
   bombs, missiles, aliens, barriers, ufo, text (the raw 80x24 pane). Coordinates are [x, y] with y = row from the top.
-- Measured baseline behaviour: it almost never dies to bombs (dodging works) but NEVER clears level 1: every
-  match ends by invasion after ~90 s at ~6000 points. The weakness is killing speed / target choice, not survival.
+- Measured current behaviour (2026-12): the promoted policy usually clears level 1 and reaches level 2,
+  scoring roughly 12k-14k, but outcomes remain bimodal. Weak matches often end after bomb deaths; strong
+  matches end by invasion or late bombs with only a few level-2 aliens left. The bottleneck is surviving while
+  keeping the single missile slot productive. Do not assume bombs are already solved: bomb glyphs sometimes
+  disappear for a capture during ncurses redraws, so robust short-lived state can matter.
 """
 
 CONTRACT = """\

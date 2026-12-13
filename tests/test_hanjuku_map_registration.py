@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Map registration boundaries; planted coordinates below are synthetic only."""
 import pytest
 
@@ -67,8 +68,8 @@ def test_monthly_roster_reading_does_not_require_a_house_coordinate(chapter, mon
     mem = monthly_memory(chapter)
     frame = month_canvas(250, on='メインメニュー', month=7)
     assert house.step(parse(frame), mem, frame) == [policy.pad('a')]
-    assert mem['house']['month_scan'] is True
-    assert mem['house']['chapter'] == chapter
+    assert _state_flow(mem)['house']['month_scan'] is True
+    assert _state_flow(mem)['house']['chapter'] == chapter
     assert not mem.get('sorties') and not mem.get('y_jump')
 
 
@@ -77,7 +78,7 @@ def test_field_house_scan_stays_closed_without_a_house_coordinate(chapter, monke
     monkeypatch.delitem(house.HOUSE_VIEW, chapter, raising=False)
     mem = monthly_memory(chapter)
     assert house.step(Screen([], None, '', kind='map'), mem, None) is None
-    assert not mem.get('house') and not mem.get('sorties')
+    assert not _state_flow(mem).get('house') and not mem.get('sorties')
 
 
 def test_native_month_country_status_finishes_without_a_general_panel_or_trip(monkeypatch):
@@ -95,7 +96,7 @@ def test_native_month_country_status_finishes_without_a_general_panel_or_trip(mo
     assert feed(mem, _main_on('ステータス')) == []
     assert feed(mem, _main_on('ステータス')) == [policy.pad('b')]
     assert feed(mem, month_canvas(250, on='メインメニュー', month=7)) == []
-    assert not mem.get('house')
+    assert not _state_flow(mem).get('house')
     assert mem['country_general_count']['count'] == 10
     assert receipts.fresh(mem) is None  # no named roster manufactured
     assert not mem.get('house_eggs')
@@ -112,14 +113,16 @@ def test_partial_chapter_three_registration_only_releases_three_initial_orders(m
     assert not policy._all_normal_captured({'chapter': 3, 'captured': names})
 
 
-def test_measured_juaam_remains_an_interim_target_without_a_chart_order(monkeypatch):
+def test_measured_juaam_has_a_chart_order_and_needs_an_allowed_approach(monkeypatch):
+    # Owner 2026-11-25: ジュアム is reachable only from ケントルム/カロナック,
+    # so the chart now carries the missing 10-A3 (ケントルム→ジュアム).
+    assert any(o['target'] == 'ジュアム' for o in chart.all_orders(10))
     home = chart.home_castle(10)
     monkeypatch.setitem(chart.CASTLES, 10, {home: (0, 0), 'ジュアム': (64, 0)})
-    # Owner 2026-11-06: the hero's castle keeps two others beside him.
-    mem = {'chapter': 10, 'orders': {}, 'garrison': {home: ['どうし', 'ゼウス', 'アルテミス', 'クミン']}}
-    assert not any(o['target'] == 'ジュアム' for o in chart.orders(10))
-    assert any(o['target'] == 'ジュアム' for o in policy.interim_candidates(mem).values())
-    monkeypatch.setitem(chart.CASTLES, 10, {home: (0, 0)})
+    mem = {'chapter': 10, 'orders': {},
+           'garrison': {home: ['どうし', 'ゼウス', 'アルテミス', 'クミン']}}
+    # Without an allowed approach (no ケントルム/カロナック) no interim ジュアム
+    # sortie is planned: the cliffs would stop it.
     assert not any(o['target'] == 'ジュアム' for o in policy.interim_candidates(mem).values())
 
 

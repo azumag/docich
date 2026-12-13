@@ -72,6 +72,13 @@ CORPUS = [
     JA + "\n\n" + "I can use the WebFetch tool to check.",
     "  " + JA + "   \n\n  \n" + JA2 + "  ",
     JA + "\r\n\r\n" + JA2 + "\r",
+    # リテラルのエスケープ表記(\\n はバックスラッシュ+n の2文字)が
+    # 実改行・空白へ正規化されることを固定する。
+    "こんにちは\\nよろしくお願いします。",
+    "一行目\\r\\n二行目です。",
+    "二重\\\\nテストです。",
+    "タブ\\t区切りです。",
+    "前\\n" + JA + "\\n後",
 ]
 TEXT_FUNCTIONS = ["_comment_strip_worknote_head", "_comment_strip_reasoning_tags",
                   "_comment_strip_nonjapanese_head", "_sanitize_onair_text"]

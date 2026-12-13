@@ -13,6 +13,7 @@ from docich.hanjuku.flows import month as month_flow
 from docich.hanjuku_screen import Screen
 from tests import test_hanjuku_multi_chikujou as multi
 from tests.test_hanjuku_chart_bot import decide, month_canvas
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def test_orchestrator_chikujou_prompt_records_refused_and_skips_next_months(monkeypatch):
@@ -63,7 +64,7 @@ def test_a_live_chikujou_sub_owns_the_prompt_and_picks_the_next_castle(monkeypat
     actions, state = decide(month_canvas(9999), {'policy': mem})
     assert actions == [policy.pad('a')]
     pol = state['policy']
-    assert pol['month_sub']['chosen'] == multi.HOME
+    assert _flow(pol)['month_sub']['chosen'] == multi.HOME
     assert 'chikujou_refused' not in pol
     assert not any(r['decision'] == 'chikujou_leftover' for r in state['_records'])
 

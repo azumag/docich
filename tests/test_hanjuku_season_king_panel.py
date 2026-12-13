@@ -12,12 +12,14 @@ from pathlib import Path
 
 import pytest
 
+from docich import hanjuku_policy as policy
 from docich.hanjuku import orchestrator
 from docich.hanjuku.flows import battle as battle_flow
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku.os_layer.pixels import read_png
-from docich.hanjuku.os_layer.screen import parse
+from docich.hanjuku.os_layer.screen import Screen, classify_text, parse
 from docich.hanjuku_map_sources import SEASON_KINGS
+from docich.hanjuku.state.regions import plan as _plan_region, world as _world
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'tests' / 'fixtures' / 'hanjuku'
 NW = ('g1075-season-king-nw-82-425.png', 'g1075-season-king-nw-82-400.png',
@@ -140,6 +142,50 @@ def test_no_measured_entry_of_this_general_opens_nothing(change):
     st = feed(st, NW[0], NW[0], NW[1])
     assert not st['policy'].get('battle')
     assert not decisions(st, 'battle_start')
+
+
+def boss_entry_message(general):
+    screen = Screen(lines=[], hand=None, text=f'{general}しょうぐんがボスじょうにせめこんだ!!')
+    screen.kind = classify_text(screen)
+    return screen
+
+
+def test_parallel_measured_entries_keep_their_own_king_fight_context():
+    """#6767: a later parallel boss entry must not hide an earlier king fight.
+
+    Chapter 4 sends several site waves at once.  When ヴィーナス's measured
+    entry is followed by アルテミス's entry, ``attack`` points at the newest
+    one; the 四季王 panel that then appears for ヴィーナス is still her
+    measured boss fight and must bind 4-B4, not be ignored as contextless.
+    """
+    mem = {'chapter': 4, 'tick': 100, 'orders': {'4-B4': 'launched', '4-B1': 'launched'},
+           'world': {'sorties': {
+               '4-B4': {'general': 'ヴィーナス', 'source': 'アルカ', 'status': 'en_route',
+                        'target': '四季王城(北西)', 'tick': 90},
+               '4-B1': {'general': 'アルテミス', 'source': 'ネクスドリア', 'status': 'en_route',
+                        'target': '四季王城(南西)', 'tick': 91}}}}
+    assert policy.message_step(boss_entry_message('ヴィーナス'), mem) == [policy.pad('a')]
+    assert policy.message_step(boss_entry_message('アルテミス'), mem) == [policy.pad('a')]
+    assert _plan_region(mem)['attack']['general'] == 'アルテミス'
+    _plan_region(mem)['attack'] = None
+
+    screen = native(NW[0])
+    battle_flow.observe_season_king_panel(screen, mem)
+    assert mem['battle']['ally'] == 'アルテミス'
+    battle_flow.observe_season_king_panel(screen, mem)
+
+    cur = mem['battle']
+    assert (cur['ally'], cur['enemy'], cur['step'], cur['castle']) == (
+        'ヴィーナス', 'スプリミョーネ', '4-B4', '四季王城(北西)')
+    assert cur['panel'] == 'season_king_stack'
+    assert cur['entry_evidence'] == 'measured_boss_entry'
+
+    cur['ally_hp'], cur['enemy_hp'] = 1, 0
+    battle_flow.battle_end(mem, 'map')
+    battle_flow.battle_end(mem, 'map')
+    entries = _world(mem).get('boss_entry_last') or {}
+    assert 'ヴィーナス' not in entries
+    assert entries['アルテミス']['step'] == '4-B1'
 
 
 def test_an_open_two_panel_fight_is_left_alone():

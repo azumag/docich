@@ -10,6 +10,11 @@ There is no LLM brain yet: the session comes from the fixed bank in
 ``lawsim_sessions`` (rotated one step per switch generation). Model calls and
 billing stay behind a separate owner-approved step, exactly like the design
 doc's follow-up cards.
+
+Like the weather, 予想王 and mystery information screens, this is a
+broadcast-native view: known full display dimensions make it own the complete
+frame ``(0, 0, width, height)``; otherwise it falls back to the shared game
+viewport (2026-12-09 owner request).
 """
 from __future__ import annotations
 
@@ -82,26 +87,41 @@ class LawSimProgramViewAdapter(ProgramViewAdapter):
         return broadcast_view_session_env()
 
     def _viewer_command(self) -> list[str]:
+        display = self.g.display
+        # 共産主義法律シミュレーターはゲームではなく配信ネイティブの情報画面。
+        # 天気予報・予想王・AI探偵ミステリーと同じく、全画面寸法がわかる環境では
+        # ステータス枠ごと完全な配信フレームをこのコーナーだけ占有し、寸法が
+        # 無い環境では従来のゲーム viewport へ fallback する。
+        full_width = int(getattr(display, "width", 0) or 0)
+        full_height = int(getattr(display, "height", 0) or 0)
+        if full_width > 0 and full_height > 0:
+            present_x, present_y = 0, 0
+            present_width, present_height = full_width, full_height
+        else:
+            present_x, present_y = display.viewport_x, display.viewport_y
+            present_width, present_height = display.viewport_width, display.viewport_height
+
+        browser_width = present_width if present_width > 0 else 960
+        browser_height = present_height if present_height > 0 else 540
         # 翻訳UI抑止・日本語UIの固定は共通の broadcast_browser_command に一本化する
         # （docs/broadcast-html-view-standard.md）。
         command = broadcast_browser_command(
             f"http://127.0.0.1:{self.dashboard_port}/broadcast",
-            window_size=(960, 540),
+            window_size=(browser_width, browser_height),
             window_position=(0, 0),
             profile_dir=self.spec.runtime_dir / "lawsim-browser-profile",
             label="lawsim HTML view",
         )
-        display = self.g.display
-        if display.viewport_width > 0 and display.viewport_height > 0:
+        if present_width > 0 and present_height > 0:
             return [
                 sys.executable,
                 str(Path(__file__).resolve().parents[1] / "presentation.py"),
                 "--display", display.name,
                 "--title", f"docich-present-{self.spec.runtime_id}",
-                "--x", str(display.viewport_x),
-                "--y", str(display.viewport_y),
-                "--width", str(display.viewport_width),
-                "--height", str(display.viewport_height),
+                "--x", str(present_x),
+                "--y", str(present_y),
+                "--width", str(present_width),
+                "--height", str(present_height),
                 "--", *command,
             ]
         return command

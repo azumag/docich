@@ -78,7 +78,61 @@ class RunGuardTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'protected process'):
                 guard.run_guard(limit=1, memory=lambda: 10, reload=fail,
                                 now=lambda: 5.0, state_path=self._state(directory))
-            assert not self._state(directory).exists()
+            assert json.loads(self._state(directory).read_text()) == {'attempted_at': 5.0}
+
+    def test_failed_reload_still_starts_the_cooldown(self):
+        with tempfile.TemporaryDirectory() as directory:
+            calls = []
+
+            def fail():
+                calls.append(1)
+                raise RuntimeError('shared overlay not ready')
+
+            clock = [1000.0]
+            kwargs = dict(limit=1000, cooldown=600, memory=lambda: 5000, reload=fail,
+                          now=lambda: clock[0], state_path=self._state(directory))
+            with self.assertRaisesRegex(RuntimeError, 'not ready'):
+                guard.run_guard(**kwargs)
+
+            clock[0] += 599
+            result = guard.run_guard(**kwargs)
+            assert result['decision'] == 'cooldown'
+            assert result['cooldown_remaining'] == 1
+            assert calls == [1]
+
+            clock[0] += 2
+            with self.assertRaisesRegex(RuntimeError, 'not ready'):
+                guard.run_guard(**kwargs)
+            assert calls == [1, 1]
+
+    def test_attempt_is_persisted_before_reload_and_keeps_the_previous_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = self._state(directory)
+            path.write_text(json.dumps({'reloaded_at': 100.0}))
+            seen = []
+            guard.run_guard(limit=1, cooldown=600, memory=lambda: 10,
+                            reload=lambda: seen.append(json.loads(path.read_text())),
+                            now=lambda: 1000.0, state_path=path)
+            assert seen == [{'reloaded_at': 100.0, 'attempted_at': 1000.0}]
+            stored = json.loads(path.read_text())
+            assert stored['reloaded_at'] == 1000.0
+            assert stored['attempted_at'] == 1000.0
+
+    def test_cooldown_uses_the_newest_timestamp(self):
+        for state in ({'reloaded_at': 1000.0},  # state written by the old guard
+                      {'attempted_at': 1000.0},
+                      {'reloaded_at': 1000.0, 'attempted_at': 10.0},
+                      {'reloaded_at': 10.0, 'attempted_at': 1000.0}):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                path = self._state(directory)
+                path.write_text(json.dumps(state))
+                reloaded = []
+                result = guard.run_guard(limit=1, cooldown=600, memory=lambda: 10,
+                                         reload=lambda: reloaded.append(1),
+                                         now=lambda: 1100.0, state_path=path)
+                assert result['decision'] == 'cooldown'
+                assert result['cooldown_remaining'] == 500
+                assert reloaded == []
 
     def test_unmeasured_memory_never_reloads(self):
         with tempfile.TemporaryDirectory() as directory:

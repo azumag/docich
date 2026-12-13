@@ -165,6 +165,23 @@ class DiagnosticsGatewayTests(unittest.TestCase):
                 )
                 self.assertTrue((ROOT / matches[0]).is_file())
 
+
+    def test_ops_brief_health_projects_gateway_only_warn_trigger(self):
+        gateway = load_gateway()
+        for health, key in (
+            ("drift", "ops_brief_projection_drift"),
+            ("unknown", "ops_brief_projection_unknown"),
+        ):
+            with self.subTest(health=health):
+                clean = {"status": "ok", "severity_triggers": {}}
+                result = gateway._apply_ops_brief_health(clean, health)
+                self.assertIs(result, clean)
+                self.assertEqual(clean["status"], "warn")
+                self.assertTrue(clean["severity_triggers"][key])
+        clean = {"status": "ok"}
+        gateway._apply_ops_brief_health(clean, "matched")
+        self.assertEqual(clean, {"status": "ok"})
+
     def test_preview_diagnostics_is_rejected(self):
         proc = self.call(f"diagnostics docich preview {'b' * 40}")
         self.assertNotEqual(proc.returncode, 0)
@@ -199,6 +216,17 @@ class DiagnosticsGatewayTests(unittest.TestCase):
         evil_data = json.loads(evil.stdout.decode())
         for data in (clean_data, evil_data):
             data["diagnostics"]["meta"].pop("generated_at", None)
+            # Browser CPU/RSS/counts are live host measurements, not something a
+            # rejected stdin payload is expected to control. They can change between
+            # the two independent read-only calls even without any payload effect.
+            data["diagnostics"].pop("browser_processes", None)
+            # The sys_tmp inventory scans host-wide temporary files. Other pytest
+            # workers legitimately create and remove those entries while the two
+            # read-only calls run, so compare the fixture-owned storage sections
+            # but not that host-global noise.
+            storage_breakdown = data["diagnostics"].get("storage_breakdown")
+            if isinstance(storage_breakdown, dict):
+                storage_breakdown.pop("sys_tmp", None)
             # `allocated_bytes` is derived from `st_blocks * 512`
             # (collect_diagnostics._storage_allocated_bytes): the filesystem
             # can legitimately allocate or release one 512B block between two
@@ -492,8 +520,8 @@ class DiagnosticsWorkflowTests(unittest.TestCase):
         text = WF.read_text(encoding="utf-8")
         self.assertIn(
             "options: [status, deploy, exec, configure_jev, disable_jev, configure_jev_route_direct, "
-            "configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, cpu_profile, audio_gap_measure, reclaim, rebaseline, "
-            "market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, browser_profile_reclaim]", text
+            "configure_jev_route_vercel, configure_jev_route_clef, configure_jev_route_clef_reuse, disable_jev_route, bootstrap, diagnostics, probe_projection_blob_state, cpu_profile, audio_gap_measure, reclaim, rebaseline, "
+            "market_paper, paper_ai_canary, paper_ai_enable, paper_ai_disable, restart_chat_kick_workers, restart_webui, recover_soren_game, recover_soren_round, recover_bgm_mute, recover_hanjuku_projection, release_soren_loop_pause, browser_profile_reclaim, restart_hanjuku_agent]", text
         )
         self.assertIn("Query read-only runtime diagnostics", text)
         self.assertIn('"diagnostics docich production $SHA"', text)
@@ -515,10 +543,12 @@ class DiagnosticsWorkflowTests(unittest.TestCase):
 
     def test_workflow_explains_stale_installed_gateway_without_relaxing_exec_boundary(self):
         text = WF.read_text(encoding="utf-8")
+        step = text.split("Query read-only runtime diagnostics", 1)[1]
+        step = step.split("- name:", 1)[0]
         self.assertIn("diagnostics-gateway.err", text)
         self.assertIn("Installed VM gateway does not accept diagnostics", text)
         self.assertIn("trusted owner-only privileged install path", text)
-        self.assertNotIn("exec docich production $SHA\" 2>", text)
+        self.assertNotIn("exec docich production $SHA\" 2>", step)
 
 
     def test_workflow_distinguishes_cap_overflow_from_stale_gateway(self):
@@ -537,8 +567,10 @@ class DiagnosticsWorkflowTests(unittest.TestCase):
         self.assertGreaterEqual(generic_idx, 0)
         self.assertLess(specific_idx, generic_idx)
         # General rejection still stops the run (no exec bypass).
+        step = text.split("Query read-only runtime diagnostics", 1)[1]
+        step = step.split("- name:", 1)[0]
         self.assertIn("diagnostics-gateway.err", text)
-        self.assertNotIn("exec docich production $SHA\" 2>", text)
+        self.assertNotIn("exec docich production $SHA\" 2>", step)
 
 if __name__ == "__main__":
     unittest.main()

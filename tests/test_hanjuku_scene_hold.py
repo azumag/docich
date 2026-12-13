@@ -99,7 +99,7 @@ def test_a_move_already_sent_marks_the_cursor_off_default():
     then blinks out, the forced answer confirms without walking down again
     (a second down could wrap back to the accept row)."""
     screen = Screen([_line(167, 24, 'しょうぐんどうしのトレードだ!'),
-                     _line(183, 184, 'うむッ!'), _line(199, 184, 'いかんッ!')],
+                     _line(183, 184, 'うむッ!'), _line(201, 184, 'いかんッ!')],
                     (162, 177, 180, 190), TRADE, kind='yes_no')
     mem = {}
     assert P.yes_no_step(screen, mem) == [P.pad('down')]
@@ -262,6 +262,34 @@ def test_a_changed_text_starts_a_new_episode():
         assert O.scene_hold_forced_step(_scene('text', 'さようなら'), mem, 'event',
                                       'text', [], guarded=False,
                                       blocked=False) is None
+
+
+def test_a_live_summon_battle_does_not_inherit_the_sortie_or_house_block():
+    mem = {'battle': {'summon_scene': True},
+           'sortie_attempt': {'step': 'launched'}, 'house': {'step': 'probe'}}
+    assert O.scene_forced_blocked(mem, 'unknown') is False
+    assert O.scene_forced_blocked(mem, 'text') is False
+    assert O.scene_forced_blocked(mem, 'yes_no') is True
+    mem['_map_registration_hold'] = True
+    assert O.scene_forced_blocked(mem, 'unknown') is True
+    mem.pop('_map_registration_hold')
+    mem['recall'] = {'step': 'probe'}
+    assert O.scene_forced_blocked(mem, 'unknown') is True
+    assert O.scene_forced_blocked({'battle': {}, 'house': {'step': 'probe'}},
+                                  'unknown') is True
+    assert O.scene_forced_blocked({}, 'unknown') is False
+
+
+def test_a_live_summon_battle_scene_gets_the_long_forced_answer():
+    mem = {'battle': {'summon_scene': True},
+           'sortie_attempt': {'step': 'launched'}, 'house': {'step': 'probe'}}
+    blocked = O.scene_forced_blocked(mem, 'unknown')
+    for _ in range(O.SCENE_HOLD_FORCE_MAX - 1):
+        assert O.scene_hold_forced_step(_scene(), mem, 'event', 'unknown', [],
+                                        guarded=False, blocked=blocked) is None
+    assert O.scene_hold_forced_step(_scene(), mem, 'event', 'unknown', [],
+                                    guarded=False, blocked=blocked) == [O.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'scene_hold_forced'
 
 def test_a_field_event_map_gets_a_bounded_a():
     # Owner 2026-11-22: the field map was visible but a held event message

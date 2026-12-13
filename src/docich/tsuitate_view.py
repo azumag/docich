@@ -25,8 +25,8 @@ HTML = """<!doctype html><html lang="ja" translate="no"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="google" content="notranslate">
 <title>AI衝立将棋</title>
 <style>
-html,body{margin:0;background:#101317;color:#f4f5f7;font-family:system-ui,-apple-system,sans-serif}
-main{width:960px;height:540px;box-sizing:border-box;padding:28px 38px;display:grid;grid-template-columns:430px 1fr;gap:42px;background:linear-gradient(135deg,#151a20,#0d1014)}
+html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#101317;color:#f4f5f7;font-family:system-ui,-apple-system,sans-serif}
+main{position:absolute;width:960px;height:540px;transform-origin:top left;overflow:hidden;box-sizing:border-box;padding:28px 38px;display:grid;grid-template-columns:430px 1fr;gap:42px;background:linear-gradient(135deg,#151a20,#0d1014)}
 h1{font-size:38px;line-height:1.05;margin:0 0 7px}.sub{color:#aeb7c2;font-size:16px;margin-bottom:18px}
 .fog{width:400px;height:400px;box-sizing:border-box;border:2px solid #64583f;background:repeating-linear-gradient(0deg,rgba(215,190,137,.07) 0,rgba(215,190,137,.07) 43px,rgba(215,190,137,.18) 44px),repeating-linear-gradient(90deg,rgba(215,190,137,.07) 0,rgba(215,190,137,.07) 43px,rgba(215,190,137,.18) 44px);display:flex;align-items:center;justify-content:center;text-align:center;padding:42px;color:#d6c7a8;font-size:24px;font-weight:750;line-height:1.5}
 .state{font-size:38px;font-weight:800;line-height:1.15;margin:8px 0 24px}.bad{color:#ffb1b1}.wait{color:#c5cbd3}
@@ -38,21 +38,43 @@ h1{font-size:38px;line-height:1.05;margin:0 0 7px}.sub{color:#aeb7c2;font-size:1
 .kifu{display:none}
 body.reviewing main{display:block;padding:20px 24px}
 body.reviewing main>section{display:none}
-body.reviewing .kifu{height:500px;display:grid;grid-template-columns:414px minmax(0,1fr);grid-template-rows:50px 414px;gap:16px 24px}
-.kifu .head{grid-column:1/-1;display:flex;align-items:baseline;justify-content:space-between;gap:20px;border-bottom:1px solid #343c46;padding-bottom:10px}
-.kifu .head b{font-size:28px}.kifu .head span{color:#aeb7c2;font-size:15px;text-align:right}
-.board{grid-column:1;grid-row:2;width:414px;height:414px;box-sizing:border-box;display:grid;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(9,1fr);border:2px solid #64583f;background:#d8bb82}
-.sq{box-sizing:border-box;border-right:1px solid #8b744d;border-bottom:1px solid #8b744d;display:flex;align-items:center;justify-content:center;background:#dfc38b;color:#2c2418;font-size:23px;font-weight:800;line-height:1}
+body.reviewing .kifu{height:500px;display:grid;grid-template-columns:351px minmax(0,1fr);grid-template-rows:42px 34px 351px 34px;gap:8px 20px}
+.kifu .head{grid-column:1/-1;display:flex;align-items:baseline;justify-content:space-between;gap:20px;border-bottom:1px solid #343c46;padding-bottom:6px}
+.kifu .head b{font-size:24px}.kifu .head span{color:#aeb7c2;font-size:13px;text-align:right}
+.board{grid-column:1;grid-row:3;width:351px;height:351px;box-sizing:border-box;display:grid;grid-template-columns:repeat(9,1fr);grid-template-rows:repeat(9,1fr);border:2px solid #64583f;background:#d8bb82}
+.sq{box-sizing:border-box;border-right:1px solid #8b744d;border-bottom:1px solid #8b744d;display:flex;align-items:center;justify-content:center;background:#dfc38b;color:#2c2418;font-size:20px;font-weight:800;line-height:1}
 .sq.gote{transform:rotate(180deg)}
-.side{grid-column:2;grid-row:2;min-width:0;height:414px;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:10px 14px}
-.stat{display:flex;flex-wrap:wrap;gap:2px 16px;min-width:0;font-size:14px;color:#aeb7c2;line-height:1.5}
+.sq.own{color:#18336f;text-shadow:0 0 1px rgba(255,255,255,.75)}
+.sq.opp{color:#711f18}
+.sq.hl-own-to{background:#c9d9a8;box-shadow:inset 0 0 0 3px #5d9a54}
+.sq.hl-own-from{background:#dfd19c;box-shadow:inset 0 0 0 2px #85aa72}
+.sq.hl-opp-to{background:#e5b39f;box-shadow:inset 0 0 0 3px #c75e45}
+.sq.hl-opp-from{background:#dfc49a;box-shadow:inset 0 0 0 2px #c58a67}
+.sq.hl-foul-to{background:#ebc46f;box-shadow:inset 0 0 0 3px #d97722}
+.sq.hl-foul-from{background:#dfc38b;box-shadow:inset 0 0 0 2px dashed #d97722}
+.sq.end-king{outline:3px solid #e6473d;outline-offset:-4px}
+.sq.end-attacker{outline:3px solid #ffd35c;outline-offset:-6px}
+.sq.promoted{outline:2px solid #7b5bd6;outline-offset:-4px}
+.sq.dropped{outline:2px dashed #3e8fa8;outline-offset:-4px}
+@keyframes capturePulse{0%{box-shadow:inset 0 0 0 4px #ffd35c,0 0 0 rgba(255,211,92,.8)}55%{box-shadow:inset 0 0 0 4px #ff784f,0 0 12px rgba(255,120,79,.65)}100%{box-shadow:inset 0 0 0 2px #b84732,0 0 0 rgba(255,120,79,0)}}
+.sq.cap{animation:capturePulse 1.1s ease-out 1}
+.ph{grid-column:1;height:34px;box-sizing:border-box;border:1px solid #343c46;border-radius:8px;padding:5px 8px;background:rgba(255,255,255,.045);display:flex;align-items:center;gap:7px;min-width:0;font-size:12px;color:#d5dce4}
+.ph.top{grid-row:2}.ph.bottom{grid-row:4;border-color:#526b9e}
+.ph b{white-space:nowrap;font-size:13px;max-width:210px;overflow:hidden;text-overflow:ellipsis}.ph.own b{color:#9ebaff}.ph.opp b{color:#e7a39b}
+.ph .hand{display:flex;flex-wrap:wrap;gap:3px;min-width:0;overflow:hidden;white-space:nowrap}
+.ph .hand span{border-radius:4px;padding:1px 4px;background:rgba(216,187,130,.16);color:#f0dfb6}
+.ph .event{margin-left:auto;flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-align:right;text-overflow:ellipsis;font-weight:800;color:#ffd782}
+.side{grid-column:2;grid-row:2/5;min-width:0;display:flex;flex-direction:column;gap:8px}
+.stat{display:flex;flex-wrap:wrap;gap:2px 16px;min-width:0;font-size:13px;color:#aeb7c2;line-height:1.45}
 .stat span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .stat i{font-style:normal;color:#98a3af;margin-right:4px;font-size:12px}
-.moves{min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:center;gap:3px;font-size:16px}
-.mv{padding:3px 8px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.mv.cur{background:rgba(216,187,130,.18);font-weight:800}
-.cmt{min-height:82px;max-height:128px;overflow:hidden;box-sizing:border-box;border:1px solid #343c46;border-radius:10px;padding:12px 14px;background:rgba(255,255,255,.035);font-size:17px;line-height:1.45}
+.notice{flex:0 0 auto;box-sizing:border-box;border-radius:7px;padding:2px 8px;background:rgba(255,255,255,.045);font-size:12px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid transparent;color:#e7edf3}.notice b{font-weight:800;margin-right:4px}.notice.foul{border-left-color:#c96b5d;background:rgba(184,95,45,.16);color:#ffe1b5}.notice.end{border-left-color:#d8bb82;background:rgba(216,187,130,.14);color:#ffe7b8}
+.moves{flex:1 1 auto;min-height:0;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-start;gap:3px;font-size:14px}
+.mv{flex:0 0 auto;font-size:14px;line-height:1.35;padding:3px 8px;border-radius:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:3px solid transparent}.mv.cur{background:rgba(216,187,130,.18);font-weight:800}.mv.own{border-left-color:#6f91dd}.mv.opp{border-left-color:#c96b5d}.mv .who{display:inline-block;width:2.2em;color:#98a3af;font-size:11px}.mv.own .who{color:#9ebaff}.mv.opp .who{color:#e7a39b}
+.cmt{min-height:76px;max-height:118px;overflow:hidden;box-sizing:border-box;border:1px solid #343c46;border-radius:10px;padding:8px 12px;background:rgba(255,255,255,.035)}
+.cmt-text{max-height:100px;overflow:hidden;font-size:14px;line-height:20px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5}
 </style>
-<main>
+<main id="stage">
 <section><h1>AI衝立将棋</h1><div class="sub">公開配信向け spectator view</div><div class="fog">対局中の駒配置・持ち駒は<br>公平性のため配信しません</div></section>
 <section>
 <div id="state" class="state wait">接続確認中…</div>
@@ -63,7 +85,7 @@ body.reviewing .kifu{height:500px;display:grid;grid-template-columns:414px minma
 <div class="grid">
 <div><span class="k">Brain</span><br><span id="brain" class="v">-</span></div>
 <div><span class="k">手数</span><br><span id="move" class="v">-</span></div>
-<div><span class="k">AIの先後</span><br><span id="color" class="v">-</span></div>
+<div><span class="k">同志AIの先後</span><br><span id="color" class="v">-</span></div>
 <div><span class="k">手番</span><br><span id="turn" class="v">-</span></div>
 <div class="wide"><span class="k">時計（取得時点）</span><br><span id="clocks" class="v">-</span></div>
 </div>
@@ -73,10 +95,12 @@ body.reviewing .kifu{height:500px;display:grid;grid-template-columns:414px minma
 <div id="kifu" class="kifu"></div>
 </main>
 <script>
+function fit(){const s=Math.min(innerWidth/960,innerHeight/540),stage=document.getElementById("stage");stage.style.transform="scale("+s+")";stage.style.left=Math.max(0,(innerWidth-960*s)/2)+"px";stage.style.top=Math.max(0,(innerHeight-540*s)/2)+"px";}
+fit();addEventListener("resize",fit);
 const labels={stopped:"待機中",queued:"対戦相手を待っています",playing:"対局中",draining:"終局後に停止します",finished:"対局終了",queue_timeout:"対戦相手が見つかりませんでした",paused:"結果確認待ち"};
 const colorLabel={sente:"先手",gote:"後手"};
-const outcomeLabel={win:"AIの勝ち",loss:"AIの負け",draw:"引き分け",unknown:"結果未確定"};
-const reasonLabel={normal:"通常終了",checkmate:"詰み",stalemate:"stalemate",resign:"投了",timeout:"時間切れ",foul_limit:"反則上限",repetition:"千日手",draw:"引き分け",aborted:"中止",disconnect:"通信断",transport_error:"通信エラー",protocol_error:"通信エラー",storage_error:"保存エラー",interrupted:"中断",no_move:"指し手なし",unknown:"理由未確定"};
+const outcomeLabel={win:"同志AIの勝ち",loss:"同志AIの負け",draw:"引き分け",unknown:"結果未確定"};
+const reasonLabel={normal:"通常終了",checkmate:"詰み",stalemate:"stalemate",resign:"投了",timeout:"時間切れ",foul_limit:"反則回数上限負け",repetition:"千日手",draw:"引き分け",aborted:"中止",disconnect:"通信断",transport_error:"通信エラー",protocol_error:"通信エラー",storage_error:"保存エラー",interrupted:"中断",no_move:"指し手なし",unknown:"理由未確定"};
 function clock(ms){if(typeof ms!=="number")return "-";const sec=Math.max(0,Math.floor(ms/1000)),m=Math.floor(sec/60),s=sec%60;return m+":"+String(s).padStart(2,"0");}
 function apply(d){
  const state=document.getElementById("state");state.textContent=d.ok?(labels[d.state]||"状態確認中"):"制御接続を確認できません";state.className="state "+(d.ok?"":"bad");
@@ -100,41 +124,128 @@ const PIECE={P:"歩",L:"香",N:"桂",S:"銀",G:"金",B:"角",R:"飛",K:"玉"};
 const PROM={P:"と",L:"成香",N:"成桂",S:"成銀",B:"馬",R:"龍",K:"玉"};
 // 感想戦のステータス strip: 公開済みの検証済み事実だけを表示する。
 const statLabel={rating:"レート",clock:"考慮時間",fouls:"反則",shapes:"成打"};
-const WINDOW=12;
-let kifu=null,kifuLease=null;
-function square(code){
- if(code===".."||code.length<2)return '<div class="sq"></div>';
- const ch=code[1],role=ch.toUpperCase(),gote=ch!==role;
+const MAX_VISIBLE_MOVES=9;
+let kifu=null,kifuLease=null,lastKifuKey="";
+function esc(value){
+ return String(value==null?"":value).replace(/[&<>"']/g,ch=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[ch]));
+}
+function square(code,viewer,extra){
+ const cls=extra?" "+extra:"";
+ if(code===".."||code.length<2)return '<div class="sq'+cls+'"></div>';
+ const ch=code[1],role=ch.toUpperCase(),side=ch===role?"sente":"gote";
+ const away=side!==viewer,owner=side===viewer?"own":"opp";
  const name=code[0]==="+"?(PROM[role]||"?"):(PIECE[role]||"?");
- return '<div class="sq'+(gote?" gote":"")+'">'+name+'</div>';
+ return '<div class="sq '+owner+(away?" gote":"")+cls+'">'+name+'</div>';
+}
+function sqIndex(sq){return (sq.charCodeAt(1)-97)*9+(9-Number(sq[0]));}
+function sqOk(sq){return typeof sq==="string"&&/^[1-9][a-i]$/.test(sq);}
+function moveSquares(usi){
+ if(typeof usi!=="string")return {};
+ if(usi.indexOf("*")>=0)return {to:sqIndex(usi.slice(-2))};
+ const body=usi.endsWith("+")?usi.slice(0,-1):usi;
+ if(body.length<4)return {};
+ return {from:sqIndex(body.slice(0,2)),to:sqIndex(body.slice(2,4))};
+}
+function pieceBaseAt(board,index){
+ if(!board||typeof index!=="number")return "駒";
+ const code=board.slice(2*index,2*index+2);
+ if(code.length<2||code==="..")return "駒";
+ return PIECE[code[1].toUpperCase()]||"駒";
+}
+function handHtml(hand){
+ const order=["R","B","G","S","N","L","P"],parts=[];
+ for(const role of order){const count=hand&&hand[role];if(typeof count==="number"&&count>0)parts.push('<span>'+PIECE[role]+(count>1?count:"")+'</span>');}
+ return parts.length?parts.join(""):'<span>なし</span>';
 }
 function currentComment(index){
  if(!kifu||!kifu.commentary)return "";
  const keys=Object.keys(kifu.commentary).map(Number).filter(n=>n<=index).sort((a,b)=>a-b);
  return keys.length?kifu.commentary[String(keys[keys.length-1])]:"";
 }
+function eventText(move,viewer,board){
+ if(!move)return "";
+ const own=move.side===viewer,actor=own?"同志AI":"相手";
+ let text="";
+ if(move.captured)text=own?"同志AIが相手の"+move.captured+"を取った！":"同志AIの"+move.captured+"を取られた！";
+ else{
+  const squares=moveSquares(move.usi),piece=pieceBaseAt(board,squares.to);
+  if(move.promote)text=actor+"が"+piece+"を成った";
+  else if(move.drop)text=actor+"が"+piece+"を打った";
+ }
+ if(move.check)return text?text+" 王手！":(own?"同志AIが相手玉に王手をかけた！":"相手が同志AI玉に王手をかけた！");
+ return text;
+}
+function visibleMoveWindow(index,total){
+ if(!total)return [1,0];
+ if(index===0)return [1,Math.min(total,MAX_VISIBLE_MOVES)];
+ const from=Math.max(1,Math.min(index-Math.floor(MAX_VISIBLE_MOVES/2),total-MAX_VISIBLE_MOVES+1));
+ return [from,Math.min(total,from+MAX_VISIBLE_MOVES-1)];
+}
 function renderKifu(show){
  if(!kifu){document.getElementById("kifu").innerHTML="";return;}
  const index=show.index|0,moves=kifu.moves||[];
- const board=index>0&&moves[index-1]&&moves[index-1].board?moves[index-1].board:null;
+ const move=index>0?moves[index-1]:null;
+ const viewer=show.color==="gote"?"gote":"sente";
+ const board=move&&move.board?move.board:(index===0&&kifu.initial_board?kifu.initial_board:null);
+ const comment=currentComment(index),r=show.result||{};
+ const foul=show.active_foul&&typeof show.active_foul==="object"?show.active_foul:null;
+ const ending=show.ending&&show.ending.active?show.ending:null;
+ const key=JSON.stringify([kifuLease,index,moves.length,viewer,show.done,comment,show.opponent,r.outcome,r.reason,r.moveNumber,move&&move.usi,foul&&[foul.moveNumber,foul.usi,foul.side],ending&&[ending.active,ending.reason]]);
+ if(key===lastKifuKey)return;
+ lastKifuKey=key;
+ const squares=foul?{
+  from:sqOk(foul.from_sq)?sqIndex(foul.from_sq):undefined,
+  to:sqOk(foul.to_sq)?sqIndex(foul.to_sq):undefined,
+ }:(move?moveSquares(move.usi):{});
+ const ownerPrefix=foul?"hl-foul":(move&&move.side===viewer?"hl-own":"hl-opp");
+ const kingIndex=ending&&sqOk(ending.king_sq)?sqIndex(ending.king_sq):undefined;
+ const attackerIndex=ending&&sqOk(ending.attacker_sq)?sqIndex(ending.attacker_sq):undefined;
  let cells="";
- if(board){for(let i=0;i<81;i++)cells+=square(board.slice(2*i,2*i+2));}
- const from=Math.max(1,index-WINDOW),to=Math.min(moves.length,index+WINDOW);
+ if(board){
+  for(let pos=0;pos<81;pos++){
+   const i=viewer==="gote"?80-pos:pos;
+   let cls="";
+   if(i===squares.to)cls=ownerPrefix+"-to";
+   else if(i===squares.from)cls=ownerPrefix+"-from";
+   if(!foul&&i===squares.to){
+    if(move.captured)cls+=(cls?" ":"")+"cap";
+    if(move.promote)cls+=(cls?" ":"")+"promoted";
+    if(move.drop)cls+=(cls?" ":"")+"dropped";
+   }
+   if(i===kingIndex)cls+=(cls?" ":"")+"end-king";
+   if(i===attackerIndex)cls+=(cls?" ":"")+"end-attacker";
+   cells+=square(board.slice(2*i,2*i+2),viewer,cls);
+  }
+ }
+ const moveWindow=visibleMoveWindow(index,moves.length),from=moveWindow[0],to=moveWindow[1];
  let list="";
- for(const m of moves){if(m.n<from||m.n>to)continue;list+='<div class="mv'+(m.n===index?" cur":"")+'">'+m.n+"."+m.notation+"</div>";}
- const r=show.result||{};
+ for(const m of moves){
+  if(m.n<from||m.n>to)continue;
+  const own=m.side===viewer;
+  list+='<div class="mv '+(own?"own":"opp")+(!foul&&m.n===index?" cur":"")+'"><span class="who">'+(own?"同志":"相手")+'</span>'+m.n+"."+esc(m.notation)+"</div>";
+ }
  const head='<div class="head"><b>AI衝立将棋 感想戦</b><span>'+
-  (show.opponent?("相手 "+show.opponent+" / "):"")+
+  (show.opponent?("相手 "+esc(show.opponent)+" / "):"")+
   (outcomeLabel[r.outcome]||"結果未確定")+" / "+(reasonLabel[r.reason]||"理由未確定")+" / "+
   (r.moveNumber||0)+'手</span></div>';
  const st=show.status||null;
  const stat=st?Object.keys(statLabel).filter(k=>st[k])
-  .map(k=>'<span><i>'+statLabel[k]+'</i>'+st[k]+'</span>').join(""):"";
- document.getElementById("kifu").innerHTML=head+
-  (cells?'<div class="board">'+cells+'</div>':'<div class="board"></div>')+
-  '<div class="side">'+(stat?'<div class="stat">'+stat+'</div>':'')+
+  .map(k=>'<span><i>'+statLabel[k]+'</i>'+esc(st[k])+'</span>').join(""):"";
+ const hands=move&&move.hands?move.hands:{sente:{},gote:{}};
+ const opponentSide=viewer==="sente"?"gote":"sente";
+ const opponentLabel=show.opponent?("相手 "+esc(show.opponent)):"相手";
+ const event=foul?esc("反則: "+(foul.reason_label||"反則")):ending?esc(ending.label||"終局"):esc(eventText(move,viewer,board));
+ const foulText=foul?(foul.note||((foul.reason_label?foul.reason_label+" — ":"")+(foul.commentary||""))):"";
+ const notices=(foul?'<div class="notice foul"><b>反則</b>'+esc(foulText)+'</div>':"")+
+  (ending?'<div class="notice end"><b>'+esc(ending.label||"終局")+'</b>'+esc(ending.text||"")+'</div>':"");
+ const commentText=foul?foulText:(ending?(ending.text||""):comment);
+ const top='<div class="ph top opp"><b>'+opponentLabel+'（'+(colorLabel[opponentSide]||"")+'）</b><div class="hand">'+handHtml(hands[opponentSide])+'</div></div>';
+ const bottom='<div class="ph bottom own"><b>同志AI（'+(colorLabel[viewer]||"")+'）</b><div class="hand">'+handHtml(hands[viewer])+'</div><span class="event">'+event+'</span></div>';
+ document.getElementById("kifu").innerHTML=head+top+
+  (cells?'<div class="board">'+cells+'</div>':'<div class="board"></div>')+bottom+
+  '<div class="side">'+(stat?'<div class="stat">'+stat+'</div>':'')+notices+
   '<div class="moves">'+list+'</div>'+
-  '<div class="cmt">'+currentComment(index)+'</div></div>';
+  '<div class="cmt"><div class="cmt-text">'+esc(commentText)+'</div></div></div>';
 }
 async function loadKifu(){
  if(kifuLease===null)return;
@@ -146,11 +257,11 @@ function applyReview(d){
  const show=d.review;
  if(show&&show.active){
   document.body.classList.add("reviewing");
-  if(kifuLease!==d.lease_id){kifu=null;kifuLease=d.lease_id;}
+  if(kifuLease!==d.lease_id){kifu=null;kifuLease=d.lease_id;lastKifuKey="";}
   loadKifu().then(()=>renderKifu(show));
  }else{
   document.body.classList.remove("reviewing");
-  kifu=null;kifuLease=null;
+  kifu=null;kifuLease=null;lastKifuKey="";
  }
 }
 async function refresh(){try{const r=await fetch("/api/tsuitate",{cache:"no-store"});const d=await r.json();apply(d);applyReview(d);}catch(e){apply({ok:false});}}
@@ -237,6 +348,7 @@ def handler_for(runtime_id: str, generation: int, lease_id: str, *, state_dir=No
                     return
                 body = json.dumps(
                     {"moves": payload.get("moves"), "move_count": payload.get("move_count"),
+                     "initial_board": payload.get("initial_board"),
                      "commentary": payload.get("commentary")},
                     ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                 kind = "application/json"

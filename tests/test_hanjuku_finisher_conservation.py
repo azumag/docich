@@ -99,10 +99,15 @@ def test_above_existing_critical_threshold_does_not_conserve_finishers():
     assert choose(mem, ['キャトルミュー', 'ゼンマイン']) == 'キャトルミュー'
 
 
-@pytest.mark.parametrize('hp', [1, 12, 89])
-def test_needed_healing_still_precedes_all_finishers(hp):
+@pytest.mark.parametrize('hp', [1, 12])
+def test_critical_healing_still_precedes_all_finishers(hp):
     mem = memory(ally_hp=hp)
     assert choose(mem, ['キャトルミュー', 'エンジェリン', 'ゼンマイン']) == 'エンジェリン'
+
+
+def test_light_damage_conserves_healing_before_a_sufficient_finisher():
+    mem = memory(ally_hp=84)   # 主人公最大HP90の93%: 軽傷では温存する
+    assert choose(mem, ['キャトルミュー', 'エンジェリン', 'ゼンマイン']) == 'キャトルミュー'
 
 
 def test_full_health_does_not_waste_healing_before_a_sufficient_finisher():
@@ -164,7 +169,7 @@ def test_equal_damage_keeps_existing_tiebreaker_and_is_order_independent():
     # With no ally soldiers these are both 32 damage. Keep existing egg-drop
     # and survival-priority ties rather than letting arbitrary list order win.
     names = ['グリンボー', 'ゼンマイン']
-    expected = p._rescue_card(names, mem['battle'])
+    expected = p._rescue_card(mem, names, mem['battle'])
     assert choose(mem, names) == expected
     assert choose(mem, list(reversed(names))) == expected
 
@@ -173,9 +178,16 @@ def test_decision_does_not_invent_stock_consumption_or_change_health():
     mem = memory()
     before = deepcopy(mem)
     assert choose(mem, ['キャトルミュー', 'ゼンマイン']) == 'キャトルミュー'
-    # Existing assessment fields are the only side effect of evaluating gates.
+    # Existing assessment fields are the only side effect of evaluating gates,
+    # plus the bounded evidence records from docich#5749 (gate history, flow
+    # history and its sequence). Those are audit-only: nothing reads them
+    # back into stock or health decisions, so they do not invent consumption.
     mem.pop('last_card_assessment', None)
     mem['battle'].pop('card_assessment', None)
+    for key in ('card_gate_history', 'card_flow_history', 'card_flow_seq'):
+        mem['battle'].pop(key, None)
     before.pop('last_card_assessment', None)
     before['battle'].pop('card_assessment', None)
+    for key in ('card_gate_history', 'card_flow_history', 'card_flow_seq'):
+        before['battle'].pop(key, None)
     assert mem == before

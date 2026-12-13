@@ -133,6 +133,25 @@ class TestBitbankMarketFrames(unittest.TestCase):
         self.assertEqual([call[0] for call in exchange.calls], ["BTC/JPY", "BTC/JPY"])
         day_starts = {call[1] // 86_400_000 for call in exchange.calls}
         self.assertEqual(len(day_starts), 2)
+    def test_merges_current_day_even_when_previous_day_alone_fills_limit(self):
+        # At the UTC boundary the previous-day response can contain ``limit``
+        # rows while still ending before 00:00 UTC. That full-but-stale page
+        # must not suppress the current-day fetch.
+        day_start_ms = (1_800_000_000 // 86_400) * 86_400 * 1000
+        now = day_start_ms / 1000.0 + 1_800
+        rows = []
+        timestamp = day_start_ms - 24 * 300_000
+        while timestamp <= day_start_ms + 1_800_000:
+            rows.append([timestamp, 1, 1, 1, len(rows) + 1, 1])
+            timestamp += 300_000
+        exchange = DateScopedExchange(rows)
+        frames = BitbankPublicGateway(exchange=exchange).fetch_market_frames(
+            ["BTC/JPY"], timeframe="5m", limit=24, now=now
+        )
+        self.assertEqual(len(frames["BTC/JPY"].closes), 24)
+        self.assertGreaterEqual(frames["BTC/JPY"].timestamps[-1] * 1000, day_start_ms)
+        self.assertEqual(len(exchange.calls), 2)
+        self.assertEqual(exchange.calls[1][1], day_start_ms)
 
 
 if __name__ == "__main__":

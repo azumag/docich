@@ -7,6 +7,7 @@ from pathlib import Path
 
 from . import brains
 from . import telemetry as telemetry_mod
+from ..hanjuku_family import ORIGINAL, is_hanjuku, is_original
 from ..adapters import make_adapter
 from ..config import GlobalConfig, load_game
 from .fence import (
@@ -123,10 +124,13 @@ def _run_iteration(adapter, brain, interval_ms: int, *, fence=None, state_dir=No
     # corner reads that missing record as absent *evidence* ('partial', #2180),
     # not as a legacy runtime, and holds the new-policy stall teardown until the
     # publication lands.
-    from .. import hanjuku_hotload
+    # Non-Hanjuku observations carry no published runtime (the trampoline is a
+    # no-op), but the call site stays for every game, as before.
+    from ..hanjuku_family import hotload
     publish_start = tel.now()
     try:
-        hanjuku_hotload.publish_observation(obs, 'agent')
+        hotload(game_name if is_hanjuku(game_name) else ORIGINAL).publish_observation(
+            obs, 'agent')
     except Exception as exc:
         tel.count("hotload_publish_failures")
         print(f"[agent] 警告: Hanjuku logic generation を公開できませんでした: {exc}", flush=True)
@@ -259,10 +263,11 @@ def run_agent(
     # corner observe loop that never starts (or stops before its first tick)
     # cannot leave the viewers without a wager. The common timer still adopts
     # the canonical runtime as a fallback.
-    if (fence is not None and game.name == 'hanjuku-hero'
+    if (fence is not None and is_original(game.name)
             and isinstance(fence.lease_id, str) and fence.lease_id):
         try:
-            from ..hanjuku_predictions import start_owner_ticker
+            # Original corner only: speedrun has no owner prediction ticker.
+            from ..hanjuku_predictions import start_owner_ticker  # family: original-only
             start_owner_ticker(g, {
                 'game': fence.game,
                 'runtime_id': fence.runtime_id,
@@ -273,31 +278,40 @@ def run_agent(
             print(f"[agent] 警告: Hanjuku 予想 ticker を開始できませんでした: {exc}", flush=True)
 
     save_clock = {'last': 0.0}
-    while True:
-        t0 = time.monotonic()
-        effective_interval = interval_ms
-        try:
-            n = _run_iteration(adapter, brain, interval_ms, fence=fence, state_dir=g.state_dir,
-                               telemetry=tel, game_name=name)
-            next_interval = getattr(brain, "observation_interval_ms", None)
-            if type(next_interval) is int and next_interval in (500, 1500):
-                effective_interval = next_interval
-            print(
-                f"[agent] {game.name}: {n} 件のアクションを実行しました (brain={game.agent.brain})",
-                flush=True,
-            )
-        except FenceLost as exc:
-            # Terminal: this worker's activation is gone.  Exit with the
-            # distinct code instead of re-entering the supervise restart loop.
-            print(f"[agent] fence を失いました。終了します: {exc.detail}", flush=True)
-            _flush_telemetry(tel, force=True)
-            raise
-        except Exception as exc:
-            # observe/act/brain のいずれの例外もここで一括して握りつぶし、次のイテレーションへ進む。
-            print(f"[agent] 警告: {game.name} のループでエラーが発生しました: {exc}", flush=True)
+    try:
+        while True:
+            t0 = time.monotonic()
+            effective_interval = interval_ms
+            try:
+                n = _run_iteration(adapter, brain, interval_ms, fence=fence, state_dir=g.state_dir,
+                                   telemetry=tel, game_name=name)
+                next_interval = getattr(brain, "observation_interval_ms", None)
+                if type(next_interval) is int and 200 <= next_interval <= 1500:
+                    effective_interval = next_interval
+                print(
+                    f"[agent] {game.name}: {n} 件のアクションを実行しました (brain={game.agent.brain})",
+                    flush=True,
+                )
+            except FenceLost as exc:
+                # Terminal: this worker's activation is gone.  Exit with the
+                # distinct code instead of re-entering the supervise restart loop.
+                print(f"[agent] fence を失いました。終了します: {exc.detail}", flush=True)
+                _flush_telemetry(tel, force=True)
+                raise
+            except Exception as exc:
+                # observe/act/brain のいずれの例外もここで一括して握りつぶし、次のイテレーションへ進む。
+                print(f"[agent] 警告: {game.name} のループでエラーが発生しました: {exc}", flush=True)
 
-        _maybe_periodic_savestate(game, adapter, save_clock)
-        _flush_telemetry(tel)
-        elapsed_s = time.monotonic() - t0
-        remaining_s = max(effective_interval / 1000 - elapsed_s, 0)
-        time.sleep(remaining_s)
+            _maybe_periodic_savestate(game, adapter, save_clock)
+            _flush_telemetry(tel)
+            elapsed_s = time.monotonic() - t0
+            remaining_s = max(effective_interval / 1000 - elapsed_s, 0)
+            time.sleep(remaining_s)
+
+    finally:
+        close = getattr(brain, "close", None)
+        if callable(close):
+            try:
+                close()
+            except Exception:
+                pass

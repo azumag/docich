@@ -215,6 +215,7 @@ def test_unconfirmed_boss_sortie_keeps_measured_kit_without_claiming_arrival():
     assert cur['step'] == '1-B1'
     assert cur['planned_cards'] == ['クースカン', 'ノリウツール']
     assert cur['castle'] is None and cur['side'] is None
+    assert cur['march_purpose'] == 'attack'
     assert cur['context'] == 'unclassified_location'
     assert _sorties(mem)['1-B1']['status'] == 'launched_unconfirmed'
     assert _sorties(mem)['1-B1']['target'] is None

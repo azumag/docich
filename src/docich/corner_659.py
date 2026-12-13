@@ -184,6 +184,9 @@ class CornerContent:
     commentary: tuple[CommentaryItem, ...]
     signals: tuple[JudgmentSignal, ...]
     animation_frames: tuple[AnimationFrame, ...]
+    # docich#5228: the view draws real OHLC bars, so the snapshot candles
+    # travel with the content. Empty for fetchers that serve no candles.
+    candles: tuple[ChartCandle, ...] = ()
 
 
 # ---------------------------------------------------------------------------
@@ -796,6 +799,7 @@ class ChartCornerManager:
             commentary=commentary,
             signals=signals,
             animation_frames=frames,
+            candles=tuple(snapshot.candles),
         )
         self._save(content, request_id)
         return content
@@ -832,6 +836,20 @@ class ChartCornerManager:
                     "execution_id": s.execution_id,
                 }
                 for s in content.signals
+            ],
+            # docich#5228: keep the OHLC the fetcher measured. The view
+            # decides how to draw it (line by default, candles behind a flag)
+            # and never invents a bar it did not receive.
+            "candles": [
+                {
+                    "timestamp": c.timestamp,
+                    "open": c.open,
+                    "high": c.high,
+                    "low": c.low,
+                    "close": c.close,
+                    "volume": c.volume,
+                }
+                for c in content.candles
             ],
             "animation_frames": [
                 {

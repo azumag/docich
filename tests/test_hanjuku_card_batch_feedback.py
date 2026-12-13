@@ -23,7 +23,7 @@ def test_measured_sortie_card_taps_get_fast_feedback_without_mutating_the_plan(c
     actions = [policy.pad(direction) for _ in range(count)]
     before = deepcopy((observed, actions))
     assert observed['menu_navigation_reading']['menu'] == 'sortie_cards'
-    assert entry.observation_interval_ms(observed, actions) == 500
+    assert entry.observation_interval_ms(observed, actions) == 250
     assert (observed, actions) == before
 
 
@@ -97,7 +97,7 @@ def test_existing_discovery_and_rewind_keep_their_inputs_and_selection_state():
     inventory = policy._measured_card_select(screen)
     discovery = policy._rare_card_inventory(screen, mem, order, inventory)
     assert discovery == [policy.pad('down')] * 4
-    assert entry.observation_interval_ms(state(screen), discovery) == 500
+    assert entry.observation_interval_ms(state(screen), discovery) == 250
     assert mem['picked'] == [] and not mem.get('rare_card_kit')
     # The existing flow decides when to rewind. Timing cannot change its
     # remaining movement budget, or declare any card selected/delivered.
@@ -105,7 +105,7 @@ def test_existing_discovery_and_rewind_keep_their_inputs_and_selection_state():
     rewind = policy._rare_card_inventory(screen, mem, order, inventory)
     assert rewind == [policy.pad('up')] * 4
     assert mem['rare_scan']['rewind'] == 3
-    assert entry.observation_interval_ms(state(screen), rewind) == 500
+    assert entry.observation_interval_ms(state(screen), rewind) == 250
     assert mem['picked'] == [] and not mem.get('rare_card_kit')
     assert entry.observation_interval_ms(state(screen), []) == 1500
     assert entry.observation_interval_ms(state(screen), [policy.pad('a')]) == 1500
@@ -126,7 +126,7 @@ def test_batch_action_plan_keeps_original_pixels_and_all_taps(tmp_path):
                       frame_sha256=frame.digest(), frame=frame)
     rows = [json.loads(row) for row in (tmp_path / 'hanjuku_decisions.jsonl').read_text().splitlines()]
     plan = next(row for row in rows if row['event'] == 'action_plan')
-    assert plan['observation_interval_ms'] == 500
+    assert plan['observation_interval_ms'] == 250
     assert plan['planned_actions'] == actions
     assert plan['menu_navigation_feedback'] == observed['menu_navigation_reading']
     assert plan['dispatch_status'] == 'planned_not_yet_sent'

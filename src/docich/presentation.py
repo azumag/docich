@@ -80,6 +80,8 @@ def _groups_stopped(children):
 # 抑止できず(llvmpipe スレッドが居残る)、SDL_FRAMEBUFFER_ACCELERATION=0 も
 # 要る。VM(4 vCPU / Xvfb)での FlyHome 実測では、表示 ffplay 2 本の CPU のほぼ
 # 全て(約 1 コア)が llvmpipe だった。--sdl-software-render で両方を設定する。
+# --projection-sdl-software-render は投影 ffplay だけに設定し、包んでいる側の
+# プロセス(RetroArch 本体の SDL 描画)は変えない。
 SDL_SOFTWARE_RENDER_ENV = {
     'SDL_RENDER_DRIVER': 'software',
     'SDL_FRAMEBUFFER_ACCELERATION': '0',
@@ -400,6 +402,7 @@ def _parser() -> argparse.ArgumentParser:
     # ~1 core on a 4 vCPU VM for 960x540). Off by default so other games keep
     # their current rendering path until each is measured.
     parser.add_argument('--sdl-software-render', action='store_true')
+    parser.add_argument('--projection-sdl-software-render', action='store_true')
     parser.add_argument('command', nargs=argparse.REMAINDER)
     return parser
 
@@ -546,7 +549,7 @@ def main(argv=None) -> int:
             )
             raise RuntimeError('native game viewer did not appear')
         output_env = dict(os.environ, DISPLAY=args.display)
-        if args.sdl_software_render:
+        if args.sdl_software_render or args.projection_sdl_software_render:
             output_env.update(SDL_SOFTWARE_RENDER_ENV)
 
         projection = {}
@@ -561,7 +564,7 @@ def main(argv=None) -> int:
             if width > 4096 or height > 2160:
                 raise RuntimeError('native viewer exceeds private display capacity')
             cell_note = '' if args.cell_stretch is None else f' cell-stretch={args.cell_stretch:g}'
-            if args.sdl_software_render:
+            if args.sdl_software_render or args.projection_sdl_software_render:
                 cell_note += ' sdl=software'
             print(f'native={width}x{height} output={args.width}x{args.height} fit={args.fit}'
                   f' fps={args.framerate}{cell_note}', flush=True)

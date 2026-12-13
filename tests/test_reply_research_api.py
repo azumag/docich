@@ -2,6 +2,7 @@
 from contextlib import nullcontext
 import asyncio
 import hashlib
+import io
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -18,6 +19,7 @@ from docich import discord_chat as chat, reply_research as r
 from docich import reply_research_api as api, reply_research_bridge as bridge
 from docich import reply_research_web as web, reply_routing as routing
 from docich.discord_memory import MemoryStore
+from docich.llm import direct_http
 from docich.semantic_decision import transport as jev_transport
 from docich import reply_research_egress as egress
 
@@ -77,7 +79,7 @@ def native_response(monkeypatch, proposal, *, finish="stop", tokens=20, proxy=Tr
         else:
             assert len(handlers) == 2
         return Opener()
-    monkeypatch.setattr(chat, "build_opener", build)
+    monkeypatch.setattr(direct_http, "build_opener", build)
     monkeypatch.setenv("OPENCODE_GO_API_KEY", "SYNTHETIC_RESEARCH")
     monkeypatch.setenv("DOCICH_RESEARCH_PROXY", "http://127.0.0.1:45678")
     return requests
@@ -147,8 +149,14 @@ def test_api_mounts_exact_public_modules_and_no_checkout(tmp_path):
     assert "--unshare-net" in args and "--unshare-pid" in args and "--share-net" not in args
     mounts = [(args[i+1], args[i+2]) for i, value in enumerate(args) if value == "--ro-bind"]
     native = [(source, target) for source, target in mounts if target.startswith("/tmp/native/")]
-    assert {Path(target).name for _, target in native} == set(api.PUBLIC_MODULES)
+    package = Path(api.__file__).parent
+    assert sorted((target, Path(source)) for source, target in native) == sorted(
+        ("/tmp/native/docich/" + name, package / name) for name in api.PUBLIC_MODULES)
     assert all(Path(source).is_file() for source, _ in native)
+    # Every mount directory exists before the first bind that needs it.
+    first_bind = args.index("/tmp/native/docich/" + api.PUBLIC_MODULES[0])
+    assert args[args.index("/tmp/native/docich/llm") - 1] == "--dir"
+    assert args.index("/tmp/native/docich/llm") < first_bind
     assert not any(target in {"/workspace", "/workspace/source", "/home", "/etc"} for _, target in mounts)
     assert args[-5:] == ["/usr/bin/python3", "-I", "-B", "/tmp/native/docich/reply_research_api.py", "proposal"]
 
@@ -170,15 +178,6 @@ def test_production_native_research_path_mints_receipt_from_broker(monkeypatch, 
     fetched = []
     proposals, posts, final_posts, evidence, jev_workers = [], [], [], [], []
     def run(argv, incoming, env, remaining, **kw):
-        if argv[-1] == "answer":
-            assert set(env) == {"PATH", "LANG", "DOCICH_ANSWER_API_KEY"}
-            payload = json.loads(incoming)
-            assert payload["messages"][0] == {"role": "system", "content": "canonical synthetic persona\n\n" + chat.DISCORD_CONTEXT}
-            assert "429 Too Many Requests" in payload["messages"][-2]["content"]
-            requests = native_response(monkeypatch, "synthetic persona answer", proxy=False)
-            final_posts.append(requests)
-            monkeypatch.setenv("DOCICH_ANSWER_API_KEY", env["DOCICH_ANSWER_API_KEY"])
-            return api.worker("answer", payload)
         assert "--unshare-net" in argv and argv[-1] == "proposal"
         assert set(env) == {"PATH", "LANG", "OPENCODE_GO_API_KEY"}
         payload = json.loads(incoming); observed = json.loads(payload["prompt"].split("\n", 1)[1])
@@ -198,9 +197,20 @@ def test_production_native_research_path_mints_receipt_from_broker(monkeypatch, 
         requests = native_response(monkeypatch, json.dumps(proposal))
         posts.append(requests)
         return api.worker("proposal", payload)
+    def run_answer(argv, incoming, env, remaining):
+        assert argv[-1] == direct_http.WORKER_MODE
+        assert env == {direct_http.API_KEY_ENV: ""}
+        payload = json.loads(incoming)
+        assert payload["messages"][0] == {"role": "system", "content": "canonical synthetic persona\n\n" + chat.DISCORD_CONTEXT}
+        assert "429 Too Many Requests" in payload["messages"][-2]["content"]
+        final_posts.append(native_response(monkeypatch, "synthetic persona answer", proxy=False))
+        output = io.BytesIO()
+        assert direct_http._worker_main(argv[-1:], io.BytesIO(incoming), output, env) == 0
+        return output.getvalue()
     # WebBroker's fetch transport starts one fixed private worker. Its body/hash
     # validation and parent receipt allocation remain production code.
     monkeypatch.setattr(r, "_run", run)
+    monkeypatch.setattr(direct_http, "_run_isolated", run_answer)
     monkeypatch.setattr(r, "search_public", lambda query, timeout, env=None: [url])
     original_popen = web.subprocess.Popen
     def spawn(argv, **kwargs):
@@ -277,7 +287,7 @@ def test_final_api_native_child_preserves_persona_and_posts_once(monkeypatch, sl
     original_popen = r.subprocess.Popen
     workers = []
     def spawn(argv, **kwargs):
-        assert set(kwargs["env"]) == {"PATH", "LANG", "DOCICH_ANSWER_API_KEY"}
+        assert kwargs["env"] == {direct_http.API_KEY_ENV: ""}
         assert kwargs["start_new_session"]
         worker = original_popen(argv, **kwargs); workers.append(worker); return worker
     monkeypatch.setattr(r.subprocess, "Popen", spawn)
@@ -421,18 +431,25 @@ def test_answer_worker_carries_profile_not_ambient_credentials(monkeypatch):
     def runner(argv, raw, env, timeout):
         payload = json.loads(raw)
         calls.append(payload)
-        assert set(env) == {"PATH", "LANG", "DOCICH_ANSWER_API_KEY"}
-        assert env["DOCICH_ANSWER_API_KEY"] == "SYNTHETIC_KEY"
+        assert env == {direct_http.API_KEY_ENV: "SYNTHETIC_KEY"}
         assert b"PRIVATE_BOT" not in raw and b"SYNTHETIC_KEY" not in raw
         assert payload["provider"] == "openrouter" and payload["upstream"] == "openai"
         assert payload["billing_mode"] == "credits_only" and payload["raw_reply"] is False
-        assert argv[-1] == "answer" and 0 < timeout <= 3
+        assert payload["max_tokens"] == 500
+        assert argv[1:] == ["-I", "-B", str(Path(direct_http.__file__).resolve()), "complete"]
+        assert 0 < timeout <= 3
         return b'{"reply":"synthetic"}'
-    monkeypatch.setattr(r, "_run", runner)
+    monkeypatch.setattr(direct_http, "_run_isolated", runner)
     assert api.answer_once(settings, [{"role": "system", "content": "persona"}], 3) == "synthetic"
     assert len(calls) == 1
-    monkeypatch.setattr(r, "_run", lambda *a, **k: b'{"error":"rate_limit"}')
-    with pytest.raises(chat.ChatRateLimit): api.answer_once(settings, [], 3)
+    monkeypatch.setattr(direct_http, "_run_isolated", lambda *a, **k: b'{"error":"rate_limit"}')
+    with pytest.raises(chat.ChatRateLimit):
+        api.answer_once(settings, [{"role": "user", "content": "hello"}], 3)
+
+
+def test_answer_mode_is_gone_from_the_research_worker():
+    with pytest.raises(ValueError, match="invalid_mode"):
+        api.worker("answer", {"timeout": 3})
 
 
 def test_api_only_exhausted_classifier_budget_does_not_post():
@@ -452,8 +469,8 @@ def test_real_named_answer_worker_only_http_is_synthetic(monkeypatch, slow):
 import json,os,runpy,sys,time,urllib.request
 # __CF_USER_TEXT_ENCODING は macOS が全プロセスへ注入する locale cookie
 # (credential ではない)。Linux CI では現れない。
-assert set(os.environ) <= {'PATH','LANG','DOCICH_ANSWER_API_KEY','LC_CTYPE','__CF_USER_TEXT_ENCODING'}
-assert os.environ['DOCICH_ANSWER_API_KEY']=='SYNTHETIC_KEY'
+assert set(os.environ) <= {'DOCICH_DIRECT_API_KEY','LC_CTYPE','__CF_USER_TEXT_ENCODING'}
+assert os.environ['DOCICH_DIRECT_API_KEY']=='SYNTHETIC_KEY'
 class Response:
     def __enter__(self): return self
     def __exit__(self,*a): pass
@@ -472,13 +489,13 @@ class Opener:
                        'allow_fallbacks':False,'require_parameters':True}}
         return Response()
 urllib.request.build_opener=lambda *a: Opener()
-sys.argv=[WORKER,'answer']
+sys.argv=[WORKER,'complete']
 runpy.run_path(WORKER,run_name='__main__')
-'''.replace('SLOW', repr(slow)).replace('WORKER', repr(str(Path(api.__file__).resolve())))
+'''.replace('SLOW', repr(slow)).replace('WORKER', repr(str(Path(direct_http.__file__).resolve())))
     popen = r.subprocess.Popen
     workers = []
     def spawn(argv, **kwargs):
-        assert argv[-1] == "answer" and set(kwargs["env"]) == {"PATH", "LANG", "DOCICH_ANSWER_API_KEY"}
+        assert argv[-1] == "complete" and kwargs["env"] == {direct_http.API_KEY_ENV: "SYNTHETIC_KEY"}
         process = popen([sys.executable, "-I", "-B", "-c", script], **kwargs)
         workers.append(process); return process
     monkeypatch.setattr(r.subprocess, "Popen", spawn)

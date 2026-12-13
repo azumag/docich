@@ -14,12 +14,14 @@ from .shop import _observe_soldier_receipt
 from ..judgment.battle import _hold_general_loss_metric, _migrate_card_evidence
 from ..judgment.events import trade_accept_weak
 from ..os_layer.font import UNKNOWN
-from ..os_layer.commands import menu_to, pad
+from ..os_layer.commands import menu_confirm_batch, menu_to, pad
 from ..os_layer.readers import (CASTLE_STATUS, STATUS_NAMES, _current, _egg_row, _is_bijin_request,
-                                _is_general_trade_prompt, _is_goninja_prompt, _options,
-                                _summer_bonus_rows, _trade_named_general)
+                                _is_event_merchant_prompt, _is_general_trade_prompt, _is_goninja_prompt,
+                                _options, _summer_bonus_rows, _trade_named_general)
 from ..os_layer.world import _owned
 from ..state import egg_memory
+from ..state.lifecycle import SortieStatus, transition_sortie_status
+from ..state.regions import flow as _flow
 from ..strategy.campaign import (_enter_chapter, _repair_home_alias_failures, _repair_home_name_chapter,
                                  observe_chapter_castle)
 from ..strategy.economy import GONINJA_MIN_GOLD, _goninja_budget, _month_key
@@ -37,6 +39,10 @@ TRADE_COMPLETED_TOKENS = ('しゅうりょう',)
 # never armed (g1139 2026-11-07 00:47: ゼウス was traded for カシス while every
 # frame got the generic A). Only the marks are stripped, never other glyphs.
 TRADE_MATCH_TILDES = ('〜', '~')
+# The song's follow-up lines (「ビーツちゃんが ほ〜しいッ♪) carry no trade token, so
+# the armed guard held them forever. Fully readable prose advances before any
+# choice is seen, unless it carries one of these question/offer markers.
+TRADE_PROSE_HOLD_TOKENS = ('?', '？', 'しょうぐん', 'どーだ', 'どうだ', 'こうかん')
 
 
 def _trade_flat(text: str) -> str:
@@ -84,6 +90,8 @@ YES_NO_UNREAD_BOUND = 12       # ~18 s: well inside the 120-obs input stall
 # lets a mid-transition frame resolve before the press.
 YES_NO_ACCEPT_SETTLE = 3
 YES_NO_FORCED_MAX = 4          # forced presses per unchanged prompt episode
+DUEL_DECLINE_GOLD = 500        # owner 2026-11-25: funded 果し合い is declined (いかんッ!)
+DUEL_DECLINE_GENERALS = 20     # owner 2026-11-25: an ample army also declines the duel
 # 実機の断り行は標準の いかんッ! とは限らない（倒転王国 monthlyevent.html の
 # うんデヘヘ！/けえんな！）。かな書きの揺れ（けーんな）も候補に含める。
 BIJIN_DECLINE_TOKENS = ('いかんッ', 'けえんな', 'けーんな')
@@ -161,8 +169,9 @@ def trade_guard_step(screen: Screen, mem, *, phase=None):
 
     Only an explicit, complete label pair in the bottom choice band permits
     selecting. Its hand must match one of those exact rows. Readable trade
-    dialogue advances with A before any choice is seen; incomplete labels,
-    missing hands and unknown wording hold for measurement.
+    dialogue, and fully readable prose without a question/offer marker,
+    advance with A before any choice is seen; incomplete labels, missing hands
+    and partly read or question wording hold for measurement.
     """
     guard = mem.get('trade_guard')
     if isinstance(guard, dict):
@@ -195,8 +204,8 @@ def trade_guard_step(screen: Screen, mem, *, phase=None):
     # in the monthly scene whenever the trade wording is on screen; combat and
     # menu phases keep the old boundary. This mirrors the 美女 fix (#2632).
     monthly_scene = phase in ('concert', 'event')
-    if mem.get('month_sub') or (phase not in (None, 'dialogue')
-                                and not (monthly_scene and trade_seen)):
+    if _flow(mem).get('month_sub') or (phase not in (None, 'dialogue')
+                                and not (monthly_scene and (trade_seen or isinstance(guard, dict)))):
         mem.pop('trade_guard', None)
         return None   # a monthly owner keeps its dialogue (measured yes/no still declines)
     if trade_seen and screen.kind in ('text', 'unknown'):
@@ -245,13 +254,27 @@ def trade_guard_step(screen: Screen, mem, *, phase=None):
                              for _, y, word in options))
     if suspect_choice:
         guard['choice_seen'] = True
+    offer_question = (_trade_named_general(flat) is not None
+                      or 'どーだ' in flat or 'どうだ' in flat)
     if (not guard.get('choice_seen') and screen.hand is None and screen.kind == 'text'
-            and flat and UNKNOWN not in flat and any(tok in flat for tok in TRADE_GUARD_TOKENS)):
+            and flat and UNKNOWN not in flat and any(tok in flat for tok in TRADE_GUARD_TOKENS)
+            and not offer_question):
         return None   # positively readable trade prose, before a choice
+    if (not guard.get('choice_seen') and screen.hand is None and screen.kind == 'text'
+            and not offer_question
+            and not any(tok in flat for tok in TRADE_PROSE_HOLD_TOKENS)
+            and readable_prose_screen(screen)):
+        guard['tick'] = tick   # the choice still follows: keep the guard alive
+        if not guard.get('prose_advanced_recorded'):
+            guard['prose_advanced_recorded'] = True
+            _record(mem, 'trade_prose_advanced', screen=screen.kind, phase=phase,
+                    observed_metric={'text': screen.text[-80:]},
+                    reason='トレードの申し出中の完全に読める途中セリフは送り、選択肢まで保護を続ける')
+        return None
     cur = _current(screen)
     if pair is None or cur not in pair or not 0 <= cur[0] - screen.hand[2] <= 8:
         guard['held'] = True
-        if not guard.get('unread_choice_recorded'):
+        if suspect_choice and not guard.get('unread_choice_recorded'):
             guard['unread_choice_recorded'] = True
             _record(mem, 'situation_held', screen=screen.kind,
                     observed_metric={'trade_guard': True, 'text': screen.text[-80:]},
@@ -363,7 +386,7 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None):
     依頼文か固有の選択行が見えている間は phase 境界より先に所有する。
     """
     if mem.get('bijin_gift_hold') is True:
-        if (mem.get('month_sub') or screen.kind in (
+        if (_flow(mem).get('month_sub') or screen.kind in (
                 'map', 'map_target', 'world_map', 'month_menu', 'battle',
                 'battle_menu', 'egg_battle_menu', 'monster_menu')
                 or readable_prose_screen(screen)):
@@ -386,7 +409,7 @@ def bijin_guard_step(screen: Screen, mem, *, phase=None):
     # monthly command, so the two never share a frame in the measured flow).
     native = _bijin_native_choice(screen)
     request_seen = native or _is_bijin_request(screen.text)
-    if mem.get('month_sub') or (phase not in (None, 'dialogue') and not request_seen):
+    if _flow(mem).get('month_sub') or (phase not in (None, 'dialogue') and not request_seen):
         mem.pop('bijin_guard', None)
         return None   # 月イチの購入額確定などの所有者を邪魔しない
     tick = int(mem.get('tick') or 0)
@@ -523,6 +546,18 @@ def yes_no_step(screen: Screen, mem):
         else:
             choice, reason, variant = ('いかんッ!', f'所持金が{GONINJA_MIN_GOLD}G未満のためゴニンジャーへの依頼を断る',
                                        'decline_goninja_below_floor')
+    elif _is_event_merchant_prompt(text):
+        # 月イチ行商人は月メニューより先に開く。一度当月の店へ入って出た後は、
+        # 既定の うむッ! へ戻すと同じ店を往復するだけなので明示的に断る。
+        month = _month_key(screen.header) or mem.get('month')
+        metric = {'month': month, 'visit': mem.get('event_merchant_visit'),
+                  'done': mem.get('event_merchant_done')}
+        if month is not None and mem.get('event_merchant_done') == month:
+            choice, reason, variant = ('いかんッ!', '当月の行商人訪問は済んでいるため再入せず断る',
+                                       'decline_event_merchant_done')
+        else:
+            choice, reason, variant = ('うむッ!', '月イチ行商人の店で当月の購入計画を確認する',
+                                       'accept_event_merchant')
     elif _is_bijin_request(text):
         # Owner rule (2026-10-15, 2026-10-21): the monthly 美女 request is
         # declined unless the 1000G floor is proven. Its measured frame is
@@ -550,15 +585,56 @@ def yes_no_step(screen: Screen, mem):
         # (2026-11-15): this is the castle-attack duel that recruits the
         # enemy general for free, so it must always be taken -- never
         # declined for a lower HP panel.
-        choice, reason = 'うむッ!', '一騎打ちは青ゲージを消費する前提で受ける'
-        variant = 'accept_duel'
-    elif _is_general_trade_prompt(text):
+        #
+        # Owner correction (2026-11-25): however, when the treasury is ample
+        # (500G+), decline the 果し合い with いかんッ! instead of うむッ! so the
+        # dangerous one-on-one is avoided. A betrayal event has no such
+        # choice and is simply accepted as unavoidable.
+        gold = (screen.header or {}).get('gold')
+        if type(gold) is not int:
+            gold = mem.get('gold') if type(mem.get('gold')) is int else None
+        generals = None
+        counted = mem.get('country_general_count')
+        if isinstance(counted, dict) and type(counted.get('count')) is int:
+            generals = counted['count']
+        command_owned = mem.get('army_count_owned')
+        if generals is None and type(command_owned) is int:
+            generals = command_owned
+        if gold is not None and gold >= DUEL_DECLINE_GOLD:
+            choice, reason, variant = (
+                'いかんッ!', f'所持金が{DUEL_DECLINE_GOLD}G以上あるため果し合いを断り危険度を下げる',
+                'decline_duel_funded')
+            metric = {'gold': gold, 'minimum_gold': DUEL_DECLINE_GOLD}
+        elif generals is not None and generals >= DUEL_DECLINE_GENERALS:
+            choice, reason, variant = (
+                'いかんッ!', f'将軍が{generals}人（{DUEL_DECLINE_GENERALS}人以上）いるため果し合いを避ける',
+                'decline_duel_army')
+            metric = {'generals': generals, 'minimum_generals': DUEL_DECLINE_GENERALS}
+        else:
+            choice, reason = 'うむッ!', '一騎打ちは青ゲージを消費する前提で受ける'
+            variant = 'accept_duel'
+            # owner 2026-11-26 (#5694): 「なぜ断らなかったか」を後から説明できる
+            # よう、判定に使った実測値（読めた/読めないを含む）を残す。
+            metric = {'gold': gold, 'gold_read': type(gold) is int,
+                      'generals': generals, 'generals_read': type(generals) is int,
+                      'gold_floor': DUEL_DECLINE_GOLD,
+                      'generals_floor': DUEL_DECLINE_GENERALS}
+    elif mem.get('trade_guard') or _is_general_trade_prompt(text):
         # Owner rule (2026-09-28): the general trade (花いちもんめ) almost
         # always offers an unfair deal (odoru7094: ろくでもないのしか手に
         # 入らないのでやってはいけない), so decline it. Measured question
         # (倒転王国 月イチイベント): 「ここで将軍同士のトレードをしようじゃ
         # ないか。そちらの◯◯将軍と我が軍のイキのいいのとではどーだ?」
-        accept, metric = trade_accept_weak(mem, _trade_named_general(text))
+        guard = mem.get('trade_guard')
+        named = _trade_named_general(text)
+        if named is None and isinstance(guard, dict):
+            # The named offer frame may be gone; the armed guard kept the
+            # general it was offered (trade_guard_step stores guard['named']).
+            named = guard.get('named')
+        accept, metric = trade_accept_weak(mem, named)
+        if not _is_general_trade_prompt(text):
+            metric = dict(metric or {})
+            metric['basis'] = 'armed_trade_guard'
         if accept:
             choice, reason = 'うむッ!', '指定された将軍が弱い（最大HP50未満・戦闘10未満、チャート外）ため花いちもんめを受ける'
             variant = 'accept_weak_general_trade'
@@ -578,13 +654,23 @@ def yes_no_step(screen: Screen, mem):
     if not isinstance(hold, dict):
         hold = None
     key = f'{choice}:{text[-40:]}'
-    if move == 'here':
+    confirm_batch = menu_confirm_batch(screen, choice, move, mem)
+    if move == 'here' or confirm_batch is not None:
         mem.pop('yes_no_unread', None)
         if variant == 'chapter_end_save':
             _arm_chapter_end_save(mem)
+        if variant in ('accept_weak_general_trade', 'decline_general_trade'):
+            # The trade answer is sent: release the armed guard so a later
+            # yes/no in the same scene (e.g. a chapter-end save) is not
+            # hijacked into another trade refusal.
+            mem.pop('trade_guard', None)
+        if variant == 'accept_event_merchant' and month is not None:
+            mem['event_merchant_visit'] = month
+        if variant == 'decline_event_merchant_done':
+            mem.pop('event_merchant_visit', None)
         _record(mem, 'prompt', choice=choice, prompt=text[-40:], reason=reason,
                 strategy_variant=variant, observed_metric=metric)
-        return [pad('a')]
+        return [pad('a')] if move == 'here' else confirm_batch
     if move is not None:
         # The cursor moved off the game's default (upper) row toward the
         # computed choice, so a later forced answer may confirm that row
@@ -622,6 +708,15 @@ def yes_no_step(screen: Screen, mem):
                             'forced': forced + 1}
     if variant == 'chapter_end_save':
         _arm_chapter_end_save(mem)
+    if variant in ('accept_weak_general_trade', 'decline_general_trade'):
+        # Same consumption as the measured-cursor path above: the forced
+        # answer still resolves the armed trade, so the guard must not
+        # survive into the next prompt of this scene.
+        mem.pop('trade_guard', None)
+    if variant == 'accept_event_merchant' and month is not None:
+        mem['event_merchant_visit'] = month
+    if variant == 'decline_event_merchant_done':
+        mem.pop('event_merchant_visit', None)
     _record(mem, 'yes_no_forced_answer', screen=screen.kind, choice=choice,
             strategy_variant=variant, prompt=text[-40:],
             observed_metric={'held_observations': held,
@@ -797,7 +892,8 @@ def _settle_road_defeats(mem):
     for step, sortie in list(sorties.items()):
         if (isinstance(sortie, dict) and type(sortie.get('road_defeat')) is int
                 and sortie.get('status') in ('en_route', 'launched_unconfirmed')):
-            sortie['status'] = 'overdue'
+            transition_sortie_status(sortie, SortieStatus.OVERDUE,
+                                     reason='road_defeat_settled', strict=True)
             _record(mem, 'sortie_road_defeat_settled', chart_step=step,
                     observed_metric={'general': sortie.get('general'),
                                      'target': sortie.get('target')},
@@ -1024,6 +1120,7 @@ def _bijin_gift_bound(screen: Screen, mem, gold, items):
 
 def gift_step(screen: Screen, mem):
     """美女は1000G以上で家を選ぶ。それ以外の贈り物は従来の方針。"""
+    pending_selection = mem.get('gift_selection_pending')
     mem.pop('bijin_gift_hold', None)
     items = []
     for line in screen.lines:
@@ -1036,6 +1133,7 @@ def gift_step(screen: Screen, mem):
     bijin = ('どれかほしい' in screen.text.replace(' ', '')
              or any(name in ('こうすい', 'くるま', 'いえ') for _, name in items))
     if bijin:
+        mem.pop('gift_selection_pending', None)
         mem['bijin_gift_hold'] = True
         gold = _bijin_gold(screen)
         if gold is None or gold < BIJIN_MIN_GOLD:
@@ -1082,6 +1180,17 @@ def gift_step(screen: Screen, mem):
         return []
     price, name = min(items)
     move = menu_to(screen, name, exact=False)    # the price can abut the name
+    if move is None:
+        if not (isinstance(pending_selection, dict)
+                and pending_selection.get('item') == name):
+            _record(mem, 'situation_held', screen=screen.kind,
+                    strategy_variant='gift_selection_unread', item=name, price=price,
+                    observed_metric={'items_seen': len(items),
+                                     'hand_visible': screen.hand is not None},
+                    reason='最安品は読めたがカーソル位置が未読のため購入を確定せず贈り物メニューの所有を保持')
+        mem['gift_selection_pending'] = {'item': name, 'price': price}
+        return []
+    mem.pop('gift_selection_pending', None)
     if move == 'here':
         _record(mem, 'gift', strategy_variant='cheapest_gift', item=name, price=price,
                 gold=(screen.header or {}).get('gold'), deviation_reason='reset_forbidden',
@@ -1090,24 +1199,3 @@ def gift_step(screen: Screen, mem):
                 reason='リセットできないため最安の品を選ぶ')
         return [pad('a')]
     return [move] if move else []
-
-
-PASSWORD_UP_FIRST = 15          # proven: up×15 reaches the list top
-PASSWORD_SWEEP_MAX = 40         # bounded A/down pairs; ten words is typical
-
-
-def password_step(screen: Screen, mem):
-    """#4564: オヴァリウム入城パスワード。実測の成功列は「upでリスト先頭へ
-    → (A, down) で上から順に全語選択」。失敗は先頭へ戻るだけなので、
-    掃引上限まで回し、画面が消えた時点で解除する。"""
-    sweep = mem.setdefault('password_sweep', {'ups': 0, 'picks': 0})
-    if sweep['ups'] < PASSWORD_UP_FIRST:
-        sweep['ups'] += 1
-        return [pad('up')]
-    if sweep['picks'] >= PASSWORD_SWEEP_MAX:
-        _record(mem, 'password_sweep_bound', observed_metric=dict(sweep),
-                reason='パスワード掃引が上限に達したため解除して通常フローへ戻す')
-        mem.pop('password_sweep', None)
-        return None
-    sweep['picks'] += 1
-    return [pad('a'), pad('down', 300)]

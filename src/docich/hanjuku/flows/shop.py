@@ -1,6 +1,8 @@
 """手順層: merchant lists, quantity input and soldier discharge."""
 from __future__ import annotations
 
+from ..state.session_phases import ArmyCheckStage
+from ..state.regions import flow as _flow
 import re
 
 from ..os_layer.screen import Screen
@@ -13,9 +15,9 @@ from ..os_layer.font import UNKNOWN
 from ..os_layer.readers import month_menu_ready
 from ..os_layer.roster import fixed_wage, run_identity
 from ..strategy.bargains import (HOLD_CAP, held, hold_room, merchant_card_spendable,
-                                 note_card_bought, plan_bargains)
+                                 note_card_bought, plan_bargains, unknown_stock_ask)
 from ..strategy.boss_cards import UNSEEN, note_card_purchase
-from ..strategy.economy import (month_chart_step, MONTH_SUB_MENU_WAIT, SOLDIER_ENOUGH, _army_count_increment, _egg_before_soldiers, _limit_soldier_refill,
+from ..strategy.economy import (month_chart_step, MONTH_SUB_MENU_WAIT, SOLDIER_ENOUGH, SOLDIER_RECEIPT_PENDING_LIMIT, _army_count_increment, _egg_before_soldiers, _limit_soldier_refill,
                                 _merchant_spendable, _month_key, _refresh_egg_priority, _reserve_general_repair,
                                 _soldier_count_current, _soldier_count_scope, _soldiers_enough, refill_outcome)
 
@@ -125,9 +127,41 @@ def _quote_stall_decline(screen, mem, shop, want, reason):
     return [pad('b')]
 
 
+SHOP_EXIT_LIMIT = 4    # owner 2026-11-26: 買わずに開閉を繰り返す商人は閉じる
+SHOP_LOOP_ALERT_LIMIT = 2   # 買わずに2回開閉したらループとして issue を出す
+SHOP_UNREADABLE_LIMIT = 8   # unreadable list/quantity frames before cancelling the visit
+
+
 def _record_shop_exit(mem, shop, screen, reason, *, listed=None):
     """Record a merchant-list exit that spends nothing (diagnostic, no behavior change)."""
     items = (shop or {}).get('items') or []
+    # owner 2026-11-26: 「商人のメニューを開いては閉じる」ループを止める。購入が
+    # 一度も成立しないまま同じ月で退出が上限に達したら、その商人は当月
+    # 閉じる（次の再入で何も買えないまま開閉を繰り返さない）。
+    if isinstance(shop, dict):
+        counts = mem.setdefault('shop_exit_counts', {})
+        key = shop.get('key')
+        exits = int(counts.get(key) or 0) + 1
+        counts[key] = exits
+        # owner 2026-11-26: ループが実際に起きたら issue を発行する
+        # （fault_issue.note_decision_faults がこの決定を拾う）。閉じるより
+        # 早い段階（2回）で知らせ、閉じるのは従来どおり4回。
+        if (exits >= SHOP_LOOP_ALERT_LIMIT and not shop.get('bought')
+                and not shop.get('loop_alerted')):
+            shop['loop_alerted'] = True
+            _record(mem, 'shop_reenter_loop', month=shop.get('key'),
+                    observed_metric={'exits': exits, 'limit': SHOP_LOOP_ALERT_LIMIT,
+                                     'reason': reason,
+                                     'plan_month': mem.get('month')},
+                    reason='購入なしの開閉が繰り返されたため、ループとして記録する')
+        if exits >= SHOP_EXIT_LIMIT and not shop.get('bought') and not shop.get('closed'):
+            shop['closed'] = True
+            shop['merchant_closed'] = True
+            _record(mem, 'shop_reenter_limit', month=shop.get('key'),
+                    observed_metric={'exits': exits, 'limit': SHOP_EXIT_LIMIT,
+                                     'reason': reason,
+                                     'plan_month': mem.get('month')},
+                    reason='購入なしの開閉が上限に達したため、当月この商人を閉じる')
     _record(mem, 'shop_list_exit', month=(shop or {}).get('key'),
             observed_metric={'reason': reason, 'planned': [list(row) for row in items[:4]],
                              'listed': dict(listed or {}),
@@ -182,15 +216,20 @@ def _learn_holding_limit(screen: Screen, mem, shop):
     management: a refusal means the count is not known, so the kind's ledger
     key is removed and this visit stops asking for it. Other kinds are
     separate 99-copy limits (measured) and continue. A refusal that cannot be
-    tied to one request still stops every card this visit.
+    tied to one request still stops every card this visit. A ``last_buy`` whose
+    gold was seen to leave the hand is settled, so the refusal belongs to the
+    pending ``want``; with unreadable gold neither can be told apart.
     """
     last = shop.get('last_buy')
     row = last.get('row') if isinstance(last, dict) else None
     bought = shop.get('bought')
     gold = (screen.header or {}).get('gold')
-    paid_nothing = (type(gold) is int and isinstance(last, dict)
-                    and type(last.get('gold')) is int and gold >= last['gold'])
+    gold_known = type(gold) is int and isinstance(last, dict) and type(last.get('gold')) is int
+    paid_nothing = gold_known and gold >= last['gold']
+    last_paid = gold_known and gold < last['gold']
     want = shop.get('want')
+    want_ok = (isinstance(want, list) and len(want) == 3 and isinstance(want[0], str)
+               and type(want[1]) is int and want[1] > 0)
     # Snapshot the pre-refusal shop state before mutating shop.pop/shop['want'] below.
     last_buy_snapshot = ({**last, 'row': list(last['row']) if isinstance(last.get('row'), list) else last.get('row')}\
                      if isinstance(last, dict) else last)
@@ -198,10 +237,13 @@ def _learn_holding_limit(screen: Screen, mem, shop):
     if paid_nothing and isinstance(row, list) and isinstance(bought, list) and bought and bought[-1] == row:
         bought.pop()                      # refused, not bought: do not count it
         attempt = row
-    elif isinstance(want, list) and len(want) == 3 and not isinstance(last, dict):
+        attribution = 'last_buy'
+    elif want_ok and (not isinstance(last, dict) or last_paid):
         attempt = want                    # refused before any quantity was confirmed
+        attribution = 'want'
     else:
         attempt = None                    # cannot tie the message to one request
+        attribution = None
     shop.pop('last_buy', None)
     shop['want'] = None
     shop['hold_limit'] = int(shop.get('hold_limit') or 0) + 1
@@ -214,16 +256,23 @@ def _learn_holding_limit(screen: Screen, mem, shop):
     if name is None:
         dropped, items = items, []        # unattributable: stop buying cards this visit
     else:
-        # The exact count is unknown until a panel or the field list is read:
-        # a refused card must not keep a ledger value the merchant just
-        # contradicted. UNSEEN is untouched (this is not a purchase).
-        stock = mem.get('card_stock')
+        # Owner 2026-11-29: the refusal proves field + ask > 99, so the kind is
+        # treated as full until a read says otherwise. Keeping the old count
+        # (or dropping it to unknown) made the next visit ask again: with an
+        # unknown kind the small-lot fallback would repeat the same refusal.
+        # A full field-list read is booked and overwrites this 99 with the
+        # measured value (ledger_drift) instead of halving/re-asking.
+        # UNSEEN is untouched (this is not a purchase).
+        stock = mem.setdefault('card_stock', {})
         if isinstance(stock, dict):
-            stock.pop(name, None)
+            stock[name] = HOLD_CAP
+            inferred = mem.setdefault('card_stock_inferred_full', {})
+            if isinstance(inferred, dict):
+                inferred[name] = True
         # S3: the refusal proved the ledger wrong for this kind; re-read the
         # whole field list instead of trusting the remaining entries.
         from ..strategy import card_census as _card_census
-        _card_census.book(mem, 'holding_limit_refusal')
+        _card_census.demand(mem, 'holding_limit_refusal')
         dropped = [r for r in items if r[0] == name]
         items = [r for r in items if r[0] != name]
     # Full holdings snapshot so a later refusal can be split between a
@@ -233,7 +282,10 @@ def _learn_holding_limit(screen: Screen, mem, shop):
     stock = {k: v for k, v in stock.items() if type(v) is int} if isinstance(stock, dict) else {}
     _record(mem, 'buy_skip', card=name, qty=qty, deviation_reason='holding_limit',
             observed_metric={'message': screen.text, 'dropped': dropped,
+                             'attribution': attribution,
                              'held_before': held_before,
+                             'ledger_after': (mem.get('card_stock') or {}).get(name),
+                             'cap': HOLD_CAP,
                              'card_stock': dict(stock), 'card_stock_total': sum(stock.values()),
                              'card_bought_unseen': dict(mem.get(UNSEEN) or {}),
                              'bought': ([list(r) if isinstance(r, (list, tuple)) else r for r in bought]
@@ -251,6 +303,40 @@ def _learn_holding_limit(screen: Screen, mem, shop):
     shop['items'] = items
 
 
+def _event_merchant_month(mem, shop, header):
+    """当月の月イチ行商人として開いた店の月キー。通常の商人は None。"""
+    shop_key = shop.get('key') if isinstance(shop, dict) else None
+    month = _month_key(header) or shop_key
+    if month is None:
+        return None
+    if mem.get('event_merchant_visit') == month:
+        return month
+    if shop_key == month and isinstance(shop, dict) and shop.get('event_merchant') is True:
+        return month
+    return None
+
+
+def _finish_event_merchant_exit(mem, shop, header):
+    """行商人の店を出た当月だけ記録し、通常商人の再入判定を変えない。"""
+    month = _event_merchant_month(mem, shop, header)
+    if month is not None:
+        mem['event_merchant_done'] = month
+        if isinstance(shop, dict):
+            # The event merchant shares the month's shop row so payments and
+            # reserves survive, but its listing/plan must not close or reuse
+            # the ordinary month_menu merchant. Bought rows/card_stock remain
+            # as payment facts; the next ordinary plan re-reads the lineup.
+            shop.pop('event_merchant', None)
+            for key in ('bargain_planned', 'bargain_listing_planned',
+                        'listed', 'bargain_skip_reason'):
+                shop.pop(key, None)
+
+
+def _shop_list_exit(mem, shop, screen):
+    _finish_event_merchant_exit(mem, shop, screen.header)
+    return [pad('b')]
+
+
 def shop_step(screen: Screen, mem):
     shop = mem.get('shop')
     kind = screen.kind
@@ -261,7 +347,9 @@ def shop_step(screen: Screen, mem):
     if kind == 'shop_exit_confirm':
         move = menu_to(screen, 'うむッ!')
         if shop:
-            shop['merchant_done'] = True
+            if _event_merchant_month(mem, shop, screen.header) is None:
+                shop['merchant_done'] = True
+            _finish_event_merchant_exit(mem, shop, screen.header)
             # Leaving the shop abandons any unconfirmed selection: a want left
             # here kept the generic A away from another owner's quote for the
             # rest of the month (g1190 63-5 shape).
@@ -279,30 +367,52 @@ def shop_step(screen: Screen, mem):
         return quantity_step(screen, mem)
     # shop_list
     gold = (screen.header or {}).get('gold')
-    if not shop or shop.get('key') != _month_key(screen.header):
+    month = _month_key(screen.header)
+    if ((not shop or shop.get('key') != month) and month is not None
+            and mem.get('event_merchant_visit') == month
+            and mem.get('event_merchant_done') != month):
+        # 月イチ行商人は month_menu のしょうにん選択より先に開く。前月の
+        # 購入計画が残っているだけで当月計画を作っていないため、ここで通常の
+        # 月初計画と同じ資金・予約・上限ガード付きプランを初期化する。
+        from ..strategy.economy import _plan
+        shop = _plan(mem, screen.header)
+        if isinstance(shop, dict):
+            shop['event_merchant'] = True
+    if not shop or shop.get('key') != month:
         if isinstance(shop, dict):
             shop['want'] = None   # the list is from another month; no quote is pending
         _record_shop_exit(mem, shop, screen, 'month_key_mismatch')
-        return [pad('b')]
+        return _shop_list_exit(mem, shop, screen)
     spendable = _merchant_spendable(mem, shop, screen.header)
     if spendable is None:
         # A faded header is not permission or evidence of missing stock. Log
         # the silent exit: a quiet 'b' here once left a planned purchase unbought.
         shop['want'] = None       # B abandons the unconfirmed selection
         _record_shop_exit(mem, shop, screen, 'spendable_unreadable')
-        return [pad('b')]
+        return _shop_list_exit(mem, shop, screen)
     listed = {}
     for line in screen.lines:
+        if line.y < 32:
+            continue   # the dated gold header can otherwise parse as a fake "のつき" card
         joined = ''.join(line.words(120, 256))
         # Numeric cash headers (for example 300G) are not product names.
         m = re.match(r'^([^\d\s]+)(\d+)G$', joined)
         if m:
             listed[m.group(1)] = int(m.group(2))
+    if listed:
+        # Month-end issue detection needs the merchant's actual lineup after
+        # the list has closed. A later faded/empty frame must not erase it.
+        shop['listed'] = dict(listed)
     plan_bargains(mem, shop, screen.header, listed=listed)
     had_items = bool(shop['items'])
     while shop['items']:
         name, qty = shop['items'][0]
         room = hold_room(mem, name)
+        if room is None and name in (shop.get('bargain_cards') or []):
+            # Unknown surplus kind: the bounded small lot is the most one
+            # visit may ask (owner 2026-11-29). A chart/necessity row keeps
+            # its old unknown-count ask.
+            room = unknown_stock_ask(name)
         if room == 0:
             # The ledger already says the field holds the per-kind cap, so no
             # quantity can be sold. Asking anyway costs a full refusal
@@ -337,8 +447,29 @@ def shop_step(screen: Screen, mem):
         shop['want'] = [name, n, price]
         move = menu_to(screen, name)
         if move == 'here':
+            shop.pop('unread_selection', None)
             return [pad('a')]
-        return (merchant_list_batch(screen, name) or [move]) if move else []
+        if move is None:
+            if shop.get('unread_selection') != name:
+                shop['unread_selection_count'] = 0
+                _record(mem, 'situation_held', screen=kind,
+                        strategy_variant='shop_selection_unread', item=name,
+                        observed_metric={'remaining_items': len(shop['items']),
+                                         'hand_visible': screen.hand is not None},
+                        reason='購入予定品は残っているがカーソルを読めないため商店一覧の所有を保持して再観測')
+            shop['unread_selection'] = name
+            count = int(shop.get('unread_selection_count') or 0) + 1
+            shop['unread_selection_count'] = count
+            if count >= SHOP_UNREADABLE_LIMIT:
+                shop.pop('unread_selection', None)
+                shop.pop('unread_selection_count', None)
+                shop['want'] = None
+                _record_shop_exit(mem, shop, screen, 'selection_unreadable', listed=listed)
+                return _shop_list_exit(mem, shop, screen)
+            return []
+        shop.pop('unread_selection', None)
+        shop.pop('unread_selection_count', None)
+        return merchant_list_batch(screen, name) or [move]
     if had_items is False:
         _record_shop_exit(mem, shop, screen, 'nothing_planned', listed=listed)
         if shop.get('merchant_done'):
@@ -351,12 +482,14 @@ def shop_step(screen: Screen, mem):
                                          'listed': dict(listed or {})},
                         reason='購入完了済みの商人へ予定品なしで再入したため、当月起こさないよう閉じる')
             shop['closed'] = True
+            shop['merchant_closed'] = True
     # B leaves the list: no planned row was chosen, so an older want (from a
     # row the previous observation selected) is not a live quote any more.
     # Keeping it would block the generic A on another owner's purchase
     # confirmation for the rest of the month (g1190 63-5 shape).
+    shop.pop('unread_selection', None)
     shop['want'] = None
-    return [pad('b')]
+    return _shop_list_exit(mem, shop, screen)
 
 
 def _observe_soldier_receipt(screen, mem, directly_seen=None):
@@ -365,6 +498,13 @@ def _observe_soldier_receipt(screen, mem, directly_seen=None):
     receipt = shop.get('soldier_receipt') or {}
     if receipt.get('status') != 'pending':
         return
+    # docich#6053: the menu-wait bound below only counts frames where the
+    # month menu reads ready. A payment confirmation parked over the menu
+    # keeps month_menu_ready false on every observation, so 'pending' never
+    # settled and month_step returned [] until the run hit screen_stalled
+    # (g1373). Bound the pending state itself on any frame; a receipt that
+    # still cannot be verified is 'unverified', never 'paid'.
+    receipt['pending_observations'] = int(receipt.get('pending_observations') or 0) + 1
     header = screen.header
     month = _month_key(header) if header else None
     gold = (header or {}).get('gold')
@@ -379,8 +519,19 @@ def _observe_soldier_receipt(screen, mem, directly_seen=None):
         if directly_seen is not None:
             receipt['direct_total_after_payment'] = directly_seen
     if not left and not month_menu_ready(screen):
-        return
-    if not left and not paid and (gold is None or gold == before):
+        # docich#6072: a paid refill whose confirmation dialog never becomes a
+        # ready month menu used to return forever (``paid`` short-circuited the
+        # bound), leaving the receipt 'pending' and month_step emitting no
+        # input until the corner stalled. The pending window is a bound, not a
+        # paid exception: once it is spent the receipt settles either way and
+        # the caller can proceed.
+        if receipt['pending_observations'] < SOLDIER_RECEIPT_PENDING_LIMIT:
+            return
+        receipt['status'] = 'unverified'
+        if paid:
+            receipt['status'] = 'paid'
+    if (receipt.get('status') == 'pending' and not left and not paid
+            and (gold is None or gold == before)):
         receipt['menu_wait'] = int(receipt.get('menu_wait') or 0) + 1
         if receipt['menu_wait'] < MONTH_SUB_MENU_WAIT:
             return
@@ -422,7 +573,7 @@ def quantity_step(screen: Screen, mem, soldiers=False):
         _reserve_general_repair(mem, shop, (screen.header or {}).get('gold'))
         _refresh_egg_priority(mem, shop, screen.header)
         _limit_soldier_refill(mem, shop, screen.header, payment=True)
-        state = mem.get('army_count_check')
+        state = _flow(mem).get('army_count_check')
         scope = _soldier_count_scope(mem, screen.header)
         if mem.get('_run_identity') is not None and scope is None:
             # A save can resume inside the month menu before the chapter is
@@ -436,7 +587,7 @@ def quantity_step(screen: Screen, mem, soldiers=False):
                     and type(header.get('year')) is int and header['year'] > 0
                     and type(header.get('month')) is int and 1 <= header['month'] <= 12
                     and key == mem.get('month') == shop.get('key')
-                    and not shop.get('soldier_receipt') and not mem.get('month_sub')
+                    and not shop.get('soldier_receipt') and not _flow(mem).get('month_sub')
                     and screen.has('じゅうじキー') and screen.has('かわりますぞ')):
                 cancel = shop.get('chapterless_refill_cancel')
                 if cancel is None:
@@ -463,12 +614,12 @@ def quantity_step(screen: Screen, mem, soldiers=False):
                 return [pad('b')]
             return []  # a faded month/header cannot authorize a runtime purchase
         if (scope is not None and isinstance(state, dict) and state.get('scope') == scope
-                and state.get('stage') == 'measured'
+                and state.get('stage') == ArmyCheckStage.MEASURED
                 and not _soldier_count_current(mem, screen.header)
                 and not shop.get('soldier_receipt')):
             # A prior inspection is not authority to pay after its actual
             # total becomes unreadable. Preserve the exhausted read budget.
-            state.update(stage='closing', result='unverified')
+            state.update(stage=ArmyCheckStage.CLOSING, result='unverified')
             refill_outcome(mem, shop, 'unverified', reason='確認後の実兵数が未読になったため補充を確定せず中止')
             shop['soldiers_done'] = True
             _record(mem, 'army_count_unverified', month=scope[-1],
@@ -476,26 +627,26 @@ def quantity_step(screen: Screen, mem, soldiers=False):
         if (scope is not None and not _soldier_count_current(mem, screen.header)
                 and not shop.get('soldier_receipt')
                 and (not isinstance(state, dict) or state.get('scope') != scope)):
-            state = mem['army_count_check'] = {'scope': scope, 'stage': 'requested', 'observations': 0}
+            state = _flow(mem)['army_count_check'] = {'scope': scope, 'stage': ArmyCheckStage.REQUESTED, 'observations': 0}
             mem.pop('soldiers_seen_key', None)
         if (scope is not None and isinstance(state, dict) and state.get('scope') == scope
-                and state.get('stage') == 'unverified'
+                and state.get('stage') == ArmyCheckStage.UNVERIFIED
                 and not _soldier_count_current(mem, screen.header)):
             refill_outcome(mem, shop, 'unverified', reason='実兵数を確認できない補充画面では数量を確定せず中止')
             shop['soldiers_done'] = True
-            state.update(stage='closing', result='unverified')
+            state.update(stage=ArmyCheckStage.CLOSING, result='unverified')
             return [pad('b')]  # a reopened unread editor still cannot authorize payment
         if (scope is not None and isinstance(state, dict) and state.get('scope') == scope
-                and state.get('stage') != 'measured'):
-            if state.get('stage') not in ('opening', 'requested', 'quantity_requested', 'closing'):
-                state.update(stage='closing', result='unverified')
-            if state.get('stage') == 'closing':
+                and state.get('stage') != ArmyCheckStage.MEASURED):
+            if state.get('stage') not in (ArmyCheckStage.OPENING, ArmyCheckStage.REQUESTED, ArmyCheckStage.QUANTITY_REQUESTED, ArmyCheckStage.CLOSING):
+                state.update(stage=ArmyCheckStage.CLOSING, result='unverified')
+            if state.get('stage') == ArmyCheckStage.CLOSING:
                 return [pad('b')] if _army_count_increment(state, 'exit_presses', 4) <= 3 else []
             if _soldier_count_current(mem, screen.header):
-                state.update(stage='closing', result='measured')
+                state.update(stage=ArmyCheckStage.CLOSING, result='measured')
                 return [pad('b')]
             if _army_count_increment(state, 'quantity_reads', 4) >= 4:
-                state.update(stage='closing', result='unverified')
+                state.update(stage=ArmyCheckStage.CLOSING, result='unverified')
                 refill_outcome(mem, shop, 'unverified', reads=state['quantity_reads'],
                                reason='補充画面で実人数を有限回読めないため数量を確定せず中止')
                 _record(mem, 'army_count_unverified', month=scope[-1],
@@ -589,11 +740,28 @@ def quantity_step(screen: Screen, mem, soldiers=False):
                 return _quote_stall_decline(screen, mem, shop, want, 'quote_stall')
             return [pad('b')]
     if value is None or not screen.hand:
-        return []
+        if soldiers:
+            return []
+        count = int(shop.get('quantity_unreadable_count') or 0) + 1
+        shop['quantity_unreadable_count'] = count
+        if count < SHOP_UNREADABLE_LIMIT:
+            return []
+        shop.pop('quantity_unreadable_count', None)
+        name, qty, price = want
+        if shop.get('items') and shop['items'][0][0] == name:
+            shop['items'].pop(0)
+        shop['want'] = None
+        _record(mem, 'buy_skip', card=name, qty=qty, price=price,
+                gold=(screen.header or {}).get('gold'),
+                deviation_reason='quantity_unreadable',
+                observed_metric={'reads': count, 'hand_visible': screen.hand is not None},
+                reason='行商人の数量入力を有限回読めないため、この購入を中止して一覧へ戻る')
+        return [pad('b')]
     if not target:
         if _quote_stall_watch(shop, screen):
             return _quote_stall_decline(screen, mem, shop, want, 'quote_stall_no_target')
         return [pad('b')]
+    shop.pop('quantity_unreadable_count', None)
     # Digit editor: hand x>=200 is the ones digit, a smaller x the tens digit.
     ones_selected = screen.hand[0] >= 200
     tens, ones = divmod(value % 100, 10)
@@ -622,7 +790,7 @@ def quantity_step(screen: Screen, mem, soldiers=False):
                 'gold_before': (header or {}).get('gold'),
                 'soldiers_before': count if fresh else None}
             year, month = (int(p) for p in shop.get('key', '0-0').split('-'))
-            expected = (chart.purchase_for(mem.get('chapter') or 0, year, month) or {}).get('soldiers')
+            expected = shop.get('soldiers')
             _record(mem, 'soldier_refill', qty=value, chart_step=month_chart_step(mem),
                     strategy_variant=shop.get('variant', 'chart'),
                     expected_metric=expected,
@@ -637,6 +805,56 @@ DISCHARGE_UNVERIFIED_LIMIT = 8   # unreadable list/cursor reads before confirmin
 DISCHARGE_SCAN_LIMIT = 20        # preserve the existing bounded cursor walk
 DISCHARGE_EXIT_LIMIT = 4         # B presses per month once the balance is paid up
 UNSCOPED_REFILL_LIMIT = 32       # holds before cancelling an unscoped refill editor
+
+
+_NEGATIVE_DISCHARGE_GOLD = re.compile(r'(?:(\d+)わ)?(\d+)ねん(\d+)のつきー(\d+)G')
+
+
+def _negative_discharge_gold(screen):
+    """The signed negative header balance on a forced-discharge screen.
+
+    The normal header parser intentionally accepts only non-negative digits.
+    In this menu the debt itself is visible as ``ー24G``; keeping that exact
+    first value lets the flow stop after the verified wages cover it even
+    when the positive balance's plus sign is not readable.
+    """
+    matches = list(_NEGATIVE_DISCHARGE_GOLD.finditer(screen.text or ''))
+    if len(matches) != 1:
+        return None
+    amount = int(matches[0].group(4))
+    return -amount if amount > 0 else None
+
+
+def _estimated_discharge_balance(state):
+    initial = state.get('initial_negative_gold')
+    recovered = state.get('recovered_wages')
+    if (type(initial) is not int or initial >= 0
+            or type(recovered) is not int or recovered < 0):
+        return None
+    return initial + recovered
+
+
+def _estimated_paid_up_exit(screen, mem, state, key):
+    """Leave once verified wages arithmetically cover the measured debt."""
+    estimate = _estimated_discharge_balance(state)
+    if estimate is None or estimate < 0 or state.get('estimate_rejected'):
+        return None
+    attempts = int(state.get('estimated_exits') or 0)
+    metric = {'month': key, 'initial_negative_gold': state.get('initial_negative_gold'),
+              'recovered_wages': state.get('recovered_wages'),
+              'estimated_balance': estimate, 'estimated_exits': attempts,
+              'selected': screen.selected}
+    if attempts >= DISCHARGE_EXIT_LIMIT:
+        state['estimate_rejected'] = True
+        _record(mem, 'discharge_estimate_rejected', observed_metric=metric,
+                reason='賃金加算では残高が非負のはずだがBで抜けないため、今月は推定退出を止め解雇を続ける')
+        return None
+    state['estimated_exits'] = attempts + 1
+    metric['estimated_exits'] = state['estimated_exits']
+    _record(mem, 'discharge_exit', strategy_variant='wage_arithmetic_leave_with_b',
+            observed_metric=metric,
+            reason='初期の負債額と解雇確認済み賃金の合計で残高が0以上になるため、これ以上解雇せずBで画面を出る')
+    return [pad('b')]
 
 
 def discharge_candidates(screen):
@@ -731,6 +949,10 @@ def discharge_step(screen: Screen, mem, frame=None):
     if state.get('key') != key or type(state.get('presses')) is not int:
         state = {'key': key, 'presses': 0, 'exits': 0}
     mem['discharge'] = state
+    negative_gold = _negative_discharge_gold(screen)
+    if negative_gold is not None and type(state.get('initial_negative_gold')) is not int:
+        state['initial_negative_gold'] = negative_gold
+        state['recovered_wages'] = 0
     if paid_up:
         pending = state.pop('pending_target', None)
         if pending is not None:
@@ -752,6 +974,21 @@ def discharge_step(screen: Screen, mem, frame=None):
                 reason='所持金が0以上になったため解雇を続けずBで画面を出る')
         return [pad('b')]
 
+    # Never dismiss the last known general: the army would be left with one
+    # (or none) and stall (measured local chapter 1/2: the balance turned
+    # positive but the header stayed unreadable, so the bot kept firing).
+    roster = (mem.get('recruit_roster') or {}).get('names')
+    if isinstance(roster, list) and len(set(roster)) <= 1:
+        if not state.get('last_general_held'):
+            state['last_general_held'] = True
+            _record(mem, 'discharge_last_general', observed_metric={
+                'month': key, 'gold': gold, 'roster': list(roster)[:4]},
+                reason='将軍が1人だけになるため、これ以上解雇せずBで画面を出る')
+        return [pad('b')]
+    if negative_gold is None:
+        estimated_exit = _estimated_paid_up_exit(screen, mem, state, key)
+        if estimated_exit is not None:
+            return estimated_exit
     names = discharge_candidates(screen)
     if names is None or screen.selected not in names:
         # An unread name/cursor is not proof that this is the weakest entry.
@@ -867,11 +1104,22 @@ def discharge_step(screen: Screen, mem, frame=None):
                     state.pop(field, None)
                 state['phase'] = 'scan'
                 return []
+            wage = fixed_wage(pending)
+            if type(wage) is int:
+                recovered = state.get('recovered_wages')
+                state['recovered_wages'] = (recovered if type(recovered) is int and recovered >= 0 else 0) + wage
             _record(mem, 'discharge_verified', general=pending,
-                    observed_metric={'month': key, 'basis': 'complete_list_removal'},
+                    observed_metric={'month': key, 'basis': 'complete_list_removal',
+                                     'wage': wage,
+                                     'recovered_wages': state.get('recovered_wages'),
+                                     'estimated_balance': _estimated_discharge_balance(state)},
                     reason='完全な解雇候補一覧から前の対象が消えたことを確認')
             state.pop('pending_target', None)
             state.pop('removal_held', None)
+            if negative_gold is None:
+                estimated_exit = _estimated_paid_up_exit(screen, mem, state, key)
+                if estimated_exit is not None:
+                    return estimated_exit
         if state['presses'] >= DISCHARGE_LIMIT:
             if not state.get('held'):
                 state['held'] = True

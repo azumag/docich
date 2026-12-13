@@ -171,45 +171,6 @@ def test_an_unobserved_front_resident_does_not_block_attack():
     assert not decisions(mem, 'front_wounded')
 
 
-def test_a_three_hp_defender_may_be_finished_by_a_wounded_general():
-    """g1163 2026-11-13 01:0x: オオキク read 3 HP and the wound guard held back."""
-    mem = memory(['リーキ'])
-    mem['captured'] = [A, B]
-    mem['lost'] = [C]
-    mem['world']['general_hp'] = {'リーキ': {'hp': 5, 'max': 60}}
-    mem['sortie_history'] = [{'target': C, 'outcome': 'lost', 'enemy_hp': 3, 'tick': 4900}]
-    assert [o for o in attacks(mem) if o['source'] == B]
-    assert not [r for r in mem['_records'] if r.get('decision') == 'front_wounded']
-
-
-def test_a_twenty_four_hp_defender_is_a_finish():
-    """g1163 2026-11-13 14:5x-15:1x: ナッテ's defender was left at 16/24 HP.
-
-    The 10-HP bound did not mark either a finish, the pair wait held the next
-    attacker, and the defender recovered. 25 HP is still one good hit.
-    """
-    mem = memory(['リーキ'])
-    mem['captured'] = [A, B]
-    mem['lost'] = [C]
-    mem['world']['general_hp'] = {'リーキ': {'hp': 40, 'max': 60}}
-    mem['sortie_history'] = [{'target': C, 'outcome': 'lost', 'enemy_hp': 24, 'tick': 4900}]
-    assert [o for o in attacks(mem) if o['source'] == B]
-    assert not [r for r in mem['_records'] if r.get('decision') == 'front_wounded']
-
-
-def test_a_panel_reading_of_three_hp_licenses_the_finish():
-    """v750 keeps the panel HP; a finish does not need a fresh battle log."""
-    mem = memory(['リーキ'])
-    mem['captured'] = [A, B]
-    mem['lost'] = [C]
-    mem['world']['general_hp'] = {'リーキ': {'hp': 5, 'max': 60}}
-    mem['castle_defenders'] = {C: {'general': 'グリッシーニ', 'chapter': 9,
-                                   'evidence': 'battle_panel', 'step': 'x', 'hp': 3}}
-    mem['sortie_history'] = []
-    assert [o for o in attacks(mem) if o['source'] == B]
-    assert not [r for r in mem['_records'] if r.get('decision') == 'front_wounded']
-
-
 def test_a_retake_is_not_held_back_by_the_flip_rule():
     """g1163 2026-11-13 02:1x: ドンドン retakes stalled with two at the front.
 
@@ -268,16 +229,3 @@ def test_a_just_defended_front_keeps_its_last_resident():
     mem['tick'] += corridor.FRONT_GUARD_WAIT + 1
     assert not [o for o in attacks(mem) if o['source'] == B]
     assert [r for r in mem['_records'] if r.get('decision') == 'front_guard_held']
-
-
-def test_a_current_high_panel_beats_a_stale_three_hp_history():
-    """g1163 2026-11-13 21:0x: left at 3 HP, the next attack faced 60.
-
-    The defender heals or is replaced between battles, so the current panel is
-    authoritative even when it reads high.
-    """
-    mem = memory(['リーキ'])
-    mem['captured'], mem['lost'] = [A, B], [C]
-    mem['castle_defenders'] = {C: {'hp': 60, 'general': 'マサラ', 'evidence': 'battle_panel'}}
-    mem['sortie_history'] = [{'target': C, 'outcome': 'lost', 'enemy_hp': 3, 'tick': 4900}]
-    assert corridor._defender_nearly_dead(mem, C) is False

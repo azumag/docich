@@ -42,6 +42,15 @@ MIN_CHUNK_MOVES = 6
 MAX_CHUNK_SPEECH = 240
 #: How long a stretch waits for the shared audio queue to drain before moving on.
 CHUNK_AUDIO_WAIT_S = 45.0
+#: Real games end at ten fouls by one side; 32 leaves headroom while keeping the
+#: bounded show small enough beside the per-move boards.
+MAX_SHOW_FOULS = 32
+MAX_FOUL_SPEECH = 240
+MAX_FOUL_NOTE = 120
+MAX_ENDING_SPEECH = 240
+FOUL_HOLD_SECONDS = 3.0
+ENDING_HOLD_SECONDS = 4.0
+_UNSET = object()
 
 
 class ShowError(RuntimeError):
@@ -70,13 +79,105 @@ def _ms(move) -> int:
     return value if type(value) is int and 0 <= value <= 3_600_000 else 0
 
 
-def fallback_chunk_text(moves, start: int, end: int) -> str:
+def _square_text(value):
+    return (isinstance(value, str) and len(value) == 2
+            and value[0] in "123456789" and value[1] in "abcdefghi")
+
+
+def _short(value, limit):
+    return value if isinstance(value, str) and 0 < len(value) <= limit else None
+
+
+def _foul_card(raw):
+    """One bounded foul overlay/speech card, or ``None`` when shape drifted."""
+    if not isinstance(raw, dict):
+        return None
+    number = raw.get("moveNumber")
+    side = raw.get("side")
+    usi = raw.get("usi")
+    notation = _short(raw.get("notation"), 48)
+    label = _short(raw.get("reason_label"), 48)
+    commentary = _short(raw.get("commentary"), MAX_FOUL_SPEECH)
+    if (type(number) is not int or not 1 <= number <= MAX_SHOW_MOVES + 1
+            or side not in {"sente", "gote"}
+            or not _short(usi, 6) or notation is None or label is None or commentary is None):
+        return None
+    from_sq = raw.get("from_sq")
+    to_sq = raw.get("to_sq")
+    out = {
+        "moveNumber": number,
+        "side": side,
+        "usi": usi,
+        "from_sq": from_sq if _square_text(from_sq) else None,
+        "to_sq": to_sq if _square_text(to_sq) else None,
+        "notation": notation,
+        "actor": raw.get("actor") if raw.get("actor") in {"同志AI", "相手"} else None,
+        "reason": _short(raw.get("reason"), 32),
+        "reason_label": label,
+        "commentary": commentary,
+    }
+    note = _short(raw.get("note"), MAX_FOUL_NOTE)
+    if note is not None:
+        out["note"] = note
+    return out
+
+
+def _fouls(raw):
+    if not isinstance(raw, list):
+        return []
+    out = []
+    for item in raw[:MAX_SHOW_FOULS]:
+        card = _foul_card(item)
+        if card is not None:
+            out.append(card)
+    return out
+
+
+def _ending(raw):
+    """The bounded final-board highlight template/state."""
+    if not isinstance(raw, dict):
+        return None
+    reason = _short(raw.get("reason"), 32)
+    label = _short(raw.get("label"), 24)
+    text = _short(raw.get("text"), MAX_ENDING_SPEECH)
+    if reason is None or label is None or text is None:
+        return None
+    out = {
+        "active": bool(raw.get("active")),
+        "reason": reason,
+        "label": label,
+        "text": text,
+    }
+    for key in ("king_sq", "attacker_sq"):
+        value = raw.get(key)
+        out[key] = value if _square_text(value) else None
+    return out
+
+
+def _hands(move) -> dict:
+    """Bounded per-move hand snapshot: known roles and small counts only."""
+    raw = move.get("hands")
+    out = {"sente": {}, "gote": {}}
+    if not isinstance(raw, dict):
+        return out
+    for side in ("sente", "gote"):
+        held = raw.get(side)
+        if not isinstance(held, dict):
+            continue
+        for role in "RBGSNLP":
+            count = held.get(role)
+            if type(count) is int and 0 < count <= 18:
+                out[side][role] = count
+    return out
+
+
+def fallback_chunk_text(moves, start: int, end: int, *, bot_color=None) -> str:
     """Use the same grounded analysis even when the language model is unavailable."""
     from .tsuitate_analysis import UNAVAILABLE, analysis_cards
 
     if not any(start <= move["n"] <= end for move in moves):
         return ""
-    cards = analysis_cards(moves, start, end)
+    cards = analysis_cards(moves, start, end, bot_color=bot_color)
     return cards[0]["text"] if cards else UNAVAILABLE
 
 
@@ -106,11 +207,29 @@ def validated_status(status) -> dict | None:
     return out or None
 
 
+def initial_board():
+    """The public standard starting position used before move 1, when available."""
+    try:
+        from . import shogi_board as sb
+
+        board, _turn, _hands = sb.parse_sfen(sb.STANDARD_START)
+        return sb.snapshot(board)
+    except Exception:
+        return None
+
+
 def build_show(moves, *, color: str, opponent=None, result=None, status=None,
-               request_id=None, runtime_id=None, generation=None) -> dict:
+               fouls=None, ending=None, request_id=None, runtime_id=None,
+               generation=None) -> dict:
     """The bounded payload the view renders and the corner steps through."""
     if not isinstance(moves, list) or not 1 <= len(moves) <= MAX_SHOW_MOVES:
         raise ShowError("invalid kifu")
+    try:
+        from .tsuitate_analysis import move_check_flags
+
+        check_flags = move_check_flags(moves)
+    except Exception:
+        check_flags = {}
     compact = []
     for move in moves:
         compact.append({
@@ -121,7 +240,9 @@ def build_show(moves, *, color: str, opponent=None, result=None, status=None,
             "captured": move.get("captured"),
             "promote": bool(move.get("promote")),
             "drop": bool(move.get("drop")),
+            "check": bool(move.get("check")) or check_flags.get(move["n"], False) is True,
             "ms": _ms(move),
+            "hands": _hands(move),
             "board": move.get("board"),
         })
     payload = {
@@ -135,7 +256,11 @@ def build_show(moves, *, color: str, opponent=None, result=None, status=None,
         "opponent": opponent if isinstance(opponent, str) else None,
         "result": result if isinstance(result, dict) else None,
         "status": validated_status(status),
+        "fouls": _fouls(fouls),
+        "active_foul": None,
+        "ending": _ending(ending),
         "move_count": len(compact),
+        "initial_board": initial_board(),
         "index": 0,
         "done": False,
         "moves": compact,
@@ -151,8 +276,9 @@ def encode_show(payload) -> bytes:
     return raw
 
 
-def write_show(state_dir, payload, *, index=None, done=None) -> dict:
-    """Atomically publish the payload (and optionally its current index)."""
+def write_show(state_dir, payload, *, index=None, done=None,
+               active_foul=_UNSET, ending=_UNSET) -> dict:
+    """Atomically publish the payload (and optionally transient overlays)."""
     directory = Path(state_dir)
     if not directory.is_dir():
         raise ShowError("state directory is missing")
@@ -160,6 +286,10 @@ def write_show(state_dir, payload, *, index=None, done=None) -> dict:
         payload["index"] = max(0, min(int(index), int(payload.get("move_count", 0))))
     if done is not None:
         payload["done"] = bool(done)
+    if active_foul is not _UNSET:
+        payload["active_foul"] = _foul_card(active_foul) if active_foul is not None else None
+    if ending is not _UNSET:
+        payload["ending"] = _ending(ending)
     raw = encode_show(payload)
     path = directory / SHOW_FILENAME
     temp = directory / (SHOW_FILENAME + f".tmp.{os.getpid()}")
@@ -223,6 +353,9 @@ def show_view(payload) -> dict | None:
         "opponent": payload.get("opponent") if isinstance(payload.get("opponent"), str) else None,
         "result": payload.get("result") if isinstance(payload.get("result"), dict) else None,
         "status": validated_status(payload.get("status")),
+        "fouls": _fouls(payload.get("fouls")),
+        "active_foul": _foul_card(payload.get("active_foul")),
+        "ending": _ending(payload.get("ending")),
         "commentary": payload.get("commentary") if isinstance(payload.get("commentary"), dict) else {},
     }
 
@@ -245,7 +378,7 @@ def step_plan(payload, *, step_seconds: float = STEP_SECONDS,
     for start, end in chunk_ranges(len(moves)):
         text = commentary.get(str(start))
         if not isinstance(text, str) or not text:
-            text = fallback_chunk_text(moves, start, end)
+            text = fallback_chunk_text(moves, start, end, bot_color=payload.get("color"))
         plan.append({"start": start, "end": end, "text": text, "at": at})
         at += (end - start + 1) * float(step_seconds)
     return plan

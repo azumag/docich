@@ -78,7 +78,7 @@ def test_manual_start_narrates_and_restores(tmp_path):
     mgr._active_game = _active
     assert mgr.start() == 'completed'
     state = json.loads(mgr.path.read_text())
-    assert state['end_reason'] == 'eight-slots-drained'
+    assert state['end_reason'] == 'all-slots-drained'
     assert state['previous_game'] == 'sorengame'
     assert ('switch', PAPER_VIEW_NAME) in coord.calls
     assert ('switch', 'sorengame') in coord.calls
@@ -175,8 +175,9 @@ def test_manual_run_advertises_paper_flag_during_active_window(tmp_path):
 
     ``_run_locked`` refreshes the flag right after the switch commits and again
     on every narrated segment, then clears it on restore. This test observes the
-    flag from inside the manager's own overlay callback, the same vantage point
-    a concurrently-polling shell script would have during a real run.
+    flag from inside the manager's own speech callback, the same vantage point
+    a concurrently-polling shell script would have during a real run. Corner
+    narration intentionally skips hidden event overlays in fullscreen mode.
     """
     from docich.adapters.program import PAPER_VIEW_NAME
 
@@ -186,12 +187,12 @@ def test_manual_run_advertises_paper_flag_during_active_window(tmp_path):
     flag = tmp_path / 'soren' / 'tmp' / '.paper_corner_active'
     seen_active = []
 
-    def _overlay(g, payload):
+    def _speech(g, text, **kwargs):
         seen_active.append(flag.exists())
 
     mgr = ManualPaperCornerManager(
         g, clock=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s),
-        overlay=_overlay, speech=lambda g, t, **k: None, coordinator=coord)
+        overlay=lambda g, p: None, speech=_speech, coordinator=coord)
     seen = {'n': 0}
 
     def _active():
@@ -201,14 +202,14 @@ def test_manual_run_advertises_paper_flag_during_active_window(tmp_path):
     mgr._active_game = _active
     assert mgr.start() == 'completed'
     assert ('switch', PAPER_VIEW_NAME) in coord.calls
-    # The first two overlays (switch notice, opening) precede the active flag;
-    # every narration-loop overlay must see the flag present.
+    # The first two spoken announcements (switch notice, opening) precede the
+    # active flag; every narration-loop speech must see the flag present.
     assert len(seen_active) >= 3, 'the corner must have narrated at least once'
     assert all(seen_active[2:]), 'flag must be present while the corner narrates'
     assert not flag.exists(), 'flag must be cleared once the corner restores'
 
 
-def test_manual_run_delivers_opening_and_all_eight_fallback_segments(tmp_path):
+def test_manual_run_delivers_opening_and_all_nine_fallback_segments(tmp_path):
     """A no-AI manual run still reads every finite deterministic segment."""
     g = setup(tmp_path)
     now = [datetime(2026, 9, 11, 3, 0, tzinfo=ZoneInfo('Asia/Tokyo')).timestamp()]
@@ -229,7 +230,7 @@ def test_manual_run_delivers_opening_and_all_eight_fallback_segments(tmp_path):
     mgr._active_game = _active
     assert mgr.start() == 'completed'
     delivered = {str(e).split(':')[-1] for e in voice if ':script:' in str(e)}
-    assert delivered == {str(index) for index in range(1, 9)}
+    assert delivered == {str(index) for index in range(1, 10)}
     assert any(str(e).endswith(':opening') for e in voice)
 
 

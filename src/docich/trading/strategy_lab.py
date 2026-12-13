@@ -19,7 +19,7 @@ from typing import Mapping, Sequence
 
 from .market_data import MarketFrame
 from .models import Opportunity, TradingValidationError, as_decimal
-from .paper import paper_execution_price
+from .paper import paper_book_execution_price, paper_execution_price
 
 D = Decimal
 EXPERIMENT_FILENAME = "paper_strategy_experiment.json"
@@ -56,6 +56,41 @@ MAX_RULES = 8
 MAX_CONDITIONS = 4
 MAX_LOOKBACK = 24
 MAX_NOTIONAL = D("0.30")
+
+# Design 2026-12-03 M2: a NEW AI candidate must aim for moves well beyond the
+# round-trip cost (taker ~0.24%; v3 PAPER on BTC/ETH lost ~0.26% per sell,
+# i.e. the fees).  Applied only when a candidate is accepted, never when an
+# existing experiment or a LIVE policy is loaded.
+MIN_TAKE_PROFIT_BPS = D("100")
+MIN_STOP_LOSS_BPS = D("80")
+MIN_HOLD_MINUTES = D("60")
+EDGE_RULES_TEXT = (
+    "【費用に勝つ値幅（必須）】往復の費用はテイカーで約0.24%、メイカーの買いでも出口がテイカーなら約0.10%。"
+    "直近の実測では、短い値幅の売買は手数料の分だけ負けている。"
+    "exit_rules の利確（pnl_bps の >= / >）は全て 100 以上、損切り（pnl_bps の <= / <）を置くなら -80 以下、"
+    "保有時間での手じまい（hold_minutes の >= / >）は 60 以上にし、利確の条件を最低1つ入れること。"
+    "満たさない案はサーバ側で不採用になる。\n"
+)
+
+
+def exit_sell_execution_price(
+    symbol: str,
+    quantity: object,
+    reference_price: Decimal,
+    *,
+    books: Mapping[str, object] | None = None,
+    markets: Mapping[str, object] | None = None,
+) -> Decimal:
+    """Sell-side exit valuation matching paper-cost-v3 when a book is available."""
+    book = books.get(symbol) if isinstance(books, Mapping) else None
+    market = markets.get(symbol) if isinstance(markets, Mapping) else None
+    try:
+        price = paper_book_execution_price(quantity, "sell", book=book, market=market)
+    except (TradingValidationError, TypeError, ValueError):
+        price = None
+    if price is not None:
+        return price
+    return paper_execution_price(reference_price, "sell")
 
 
 class StrategyLabError(ValueError):
@@ -498,6 +533,8 @@ def scan_experiment_exits(
     spec: StrategyExperiment,
     *,
     now: float,
+    books: Mapping[str, object] | None = None,
+    markets: Mapping[str, object] | None = None,
 ) -> ScanResult:
     opportunities: list[Opportunity] = []
     contexts: dict[str, dict[str, object]] = {}
@@ -511,7 +548,9 @@ def scan_experiment_exits(
             continue
         # Cost basis already includes the buy fee/slippage; include the sell
         # leg here so a small apparent gain cannot become a loss on execution.
-        exit_price = paper_execution_price(frame.last_price, "sell")
+        exit_price = exit_sell_execution_price(
+            str(symbol), entry[0], frame.last_price, books=books, markets=markets
+        )
         pnl_bps = (exit_price / average - D("1")) * D("10000")
         hold_minutes = D(str(max(0.0, float(now) - float(entry[2])) / 60.0))
         for rule in spec.exit_rules:
@@ -561,6 +600,8 @@ def built_in_reason_context(
     take_profit: Decimal,
     stop_loss: Decimal,
     max_hold_s: float,
+    books: Mapping[str, object] | None = None,
+    markets: Mapping[str, object] | None = None,
 ) -> dict[str, object] | None:
     frame = frames.get(opportunity.symbol)
     if frame is None:
@@ -588,7 +629,9 @@ def built_in_reason_context(
         if not isinstance(entry, (tuple, list)) or len(entry) < 3:
             return None
         average = as_decimal(entry[1], "average_price")
-        exit_price = paper_execution_price(frame.last_price, "sell")
+        exit_price = exit_sell_execution_price(
+            opportunity.symbol, entry[0], frame.last_price, books=books, markets=markets
+        )
         pnl_bps = (exit_price / average - D("1")) * D("10000")
         hold_minutes = D(str(max(0.0, float(now) - float(entry[2])) / 60.0))
         if code == "take_profit":
@@ -711,3 +754,23 @@ def persist_evaluation(trading_dir, evaluation: Mapping[str, object], spec: Stra
                 "note": "PAPER評価を満たした昇格候補。実運用への自動反映は行わない。",
             },
         )
+
+
+def edge_constraint_violation(spec: StrategyExperiment) -> str | None:
+    """Why a NEW candidate aims below its trading cost, or None (design 2026-12-03 M2)."""
+    take_profits = 0
+    for rule in spec.exit_rules:
+        for cond in rule.conditions:
+            if cond.feature == "pnl_bps" and cond.op in (">=", ">"):
+                take_profits += 1
+                if cond.threshold < MIN_TAKE_PROFIT_BPS:
+                    return "edge_below_cost:take_profit"
+            elif cond.feature == "pnl_bps" and cond.op in ("<=", "<"):
+                if cond.threshold > -MIN_STOP_LOSS_BPS:
+                    return "edge_below_cost:stop_loss"
+            elif cond.feature == "hold_minutes" and cond.op in (">=", ">"):
+                if cond.threshold < MIN_HOLD_MINUTES:
+                    return "edge_below_cost:hold_minutes"
+    if take_profits == 0:
+        return "edge_below_cost:no_take_profit"
+    return None

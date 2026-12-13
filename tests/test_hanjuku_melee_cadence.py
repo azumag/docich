@@ -26,7 +26,7 @@ def melee_state():
 
 def test_short_feedback_only_for_living_human_melee():
     state = melee_state()
-    assert entry.observation_interval_ms(state) == 500
+    assert entry.observation_interval_ms(state) == 250
     for kind in ('unknown', 'text', 'battle_menu', 'egg_battle_menu', 'monster_menu', 'name_entry', 'map'):
         assert entry.observation_interval_ms({**state, 'screen_kind': kind}) == 1500
     for flag, value in [('egg_battle', True), ('battle', {'ally_hp': 0, 'enemy_hp': 15}),
@@ -46,7 +46,20 @@ def test_general_rescue_and_retreat_keep_short_feedback_across_opening_frames(fl
     state = melee_state()
     state['screen_kind'] = kind
     state['policy']['battle'].update(flow)
-    assert entry.observation_interval_ms(state) == 500
+    assert entry.observation_interval_ms(state) == 250
+    state['policy']['battle']['ally_hp'] = 0
+    assert entry.observation_interval_ms(state) == 1500
+
+
+@pytest.mark.parametrize('kind', ['unknown', 'text'])
+def test_unreadable_established_melee_keeps_short_feedback(kind):
+    state = melee_state()
+    state['screen_kind'] = kind
+    state['policy']['battle'].update({
+        'ally': 'ミルフィーユ', 'enemy': 'ミモザ',
+        'survival': {'opens': 1, 'pending_opens': 0, 'menu_ticks': 0, 'exhausted': True},
+    })
+    assert entry.observation_interval_ms(state) == 250
     state['policy']['battle']['ally_hp'] = 0
     assert entry.observation_interval_ms(state) == 1500
 
@@ -69,7 +82,7 @@ def test_card_chain_keeps_short_feedback_across_command_fades(stage, kind):
     state = melee_state()
     state['screen_kind'] = kind
     state['policy']['battle']['card_flow'] = {'stage': stage, 'card': 'クースカン'}
-    assert entry.observation_interval_ms(state) == 500
+    assert entry.observation_interval_ms(state) == 250
     state['policy']['egg_battle'] = True
     assert entry.observation_interval_ms(state) == 1500
 
@@ -88,7 +101,7 @@ def test_defender_egg_preemption_keeps_short_feedback_through_its_actual_menus(s
     state = melee_state()
     state['screen_kind'] = kind
     state['policy']['battle']['okunote_egg_preempt'] = {'stage': stage}
-    assert entry.observation_interval_ms(state) == 500
+    assert entry.observation_interval_ms(state) == 250
     state['policy']['battle']['okunote_egg_preempt']['exhausted'] = True
     assert entry.observation_interval_ms(state) == 1500
 
@@ -106,7 +119,7 @@ def test_an_unacknowledged_menu_close_keeps_short_feedback_only_while_alive():
     state['screen_kind'] = 'unknown'
     state['policy']['battle']['okunote_egg_preempt'] = {
         'stage': 'unavailable', 'exhausted': True, 'close_pending': True}
-    assert entry.observation_interval_ms(state) == 500
+    assert entry.observation_interval_ms(state) == 250
     state['policy']['battle']['ally_hp'] = 0
     assert entry.observation_interval_ms(state) == 1500
 
@@ -121,7 +134,8 @@ def test_completed_preemption_does_not_keep_later_text_on_fast_feedback():
 @pytest.mark.parametrize('name,scripted,interval,expected', [
     ('hanjuku-hero', True, 500, 500), ('hanjuku-hero', True, 1500, 1500),
     ('hanjuku-hero', True, 0, None), ('hanjuku-hero', True, True, None),
-    ('hanjuku-hero', True, 501, None), ('hanjuku-hero', False, 500, None),
+    ('hanjuku-hero', True, 501, 501), ('hanjuku-hero', True, 199, None),
+    ('hanjuku-hero', True, 1501, None), ('hanjuku-hero', False, 500, None),
     ('other-game', True, 500, None)])
 def test_command_protocol_limits_cadence_and_resets_after_error(name, scripted, interval, expected):
     game = SimpleNamespace(name=name, raw={'hanjuku': {'script_bot': scripted}},
@@ -132,12 +146,15 @@ def test_command_protocol_limits_cadence_and_resets_after_error(name, scripted, 
     result = SimpleNamespace(returncode=0, stdout=json.dumps({
         'actions': [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 50}, {'type': 'wait', 'ms': 50}],
         'observation_interval_ms': interval}), stderr='')
-    with patch.object(brains.procs, 'run', return_value=result):
-        actions = brain.decide(obs)
-    assert [a.type for a in actions] == ['pad', 'wait']
-    assert brain.observation_interval_ms == expected
-    with patch.object(brains.procs, 'run', side_effect=OSError('unavailable')):
-        assert brain.decide(obs) == []
+    # The single-shot protocol still serves every non-hanjuku game; hanjuku
+    # uses the persistent --serve worker (tests/test_hanjuku_serve_worker.py).
+    with patch.object(brains.CommandBrain, '_serve_capable', return_value=False):
+        with patch.object(brains.procs, 'run', return_value=result):
+            actions = brain.decide(obs)
+        assert [a.type for a in actions] == ['pad', 'wait']
+        assert brain.observation_interval_ms == expected
+        with patch.object(brains.procs, 'run', side_effect=OSError('unavailable')):
+            assert brain.decide(obs) == []
     assert brain.observation_interval_ms is None
 
 

@@ -1,4 +1,3 @@
-import json
 from pathlib import Path
 import stat
 import sys
@@ -7,8 +6,11 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich.llm.contracts import DispatchRequest  # noqa: E402
+from docich.llm.direct_http import DirectChatRateLimit, DirectChatSettings  # noqa: E402
 from docich.llm.policy import parse_agents  # noqa: E402
 from docich.llm.providers import call_agent  # noqa: E402
+
+TRANSPORT = "docich.llm.direct_http.complete_chat_once"
 
 
 def _request(spec):
@@ -124,48 +126,7 @@ raise SystemExit(7)
     assert result.detail == "rate_limit"
 
 
-def test_local_adapter_posts_fixed_openai_compatible_schema_without_proxy():
-    spec = parse_agents("local:fixture")[0]
-
-    class Response:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc, tb):
-            return False
-
-        def read(self, limit):
-            return b'{"choices":[{"message":{"content":"local answer"}}]}'
-
-    class Opener:
-        def __init__(self):
-            self.request = None
-
-        def open(self, request, timeout):
-            self.request = request
-            assert timeout == 5
-            return Response()
-
-    opener = Opener()
-    with mock.patch("docich.llm.providers.build_opener", return_value=opener):
-        result = call_agent(
-            spec,
-            _request(spec),
-            timeout=5,
-            env={"LOCAL_LLM_BASE_URL": "http://127.0.0.1:11434"},
-        )
-
-    assert result.returncode == 0
-    assert result.output == "local answer"
-    payload = json.loads(opener.request.data.decode("utf-8"))
-    assert payload["model"] == "fixture"
-    assert payload["messages"] == [{"role": "user", "content": "safe prompt"}]
-    assert payload["stream"] is False
-    assert opener.request.full_url == "http://127.0.0.1:11434/v1/chat/completions"
-
-
 def test_direct_chat_specs_preserve_legacy_cli_and_use_explicit_profiles():
-    from docich import discord_chat as chat
     for provider, model, key, extra in [
         ("openrouter", "openai/gpt-4.1-nano", "OPENROUTER_API_KEY", {
             "DOCICH_CHAT_OPENROUTER_UPSTREAM": "openai", "DOCICH_CHAT_OPENROUTER_BILLING_MODE": "credits_only"}),
@@ -173,28 +134,30 @@ def test_direct_chat_specs_preserve_legacy_cli_and_use_explicit_profiles():
             "DOCICH_CHAT_VERCEL_UPSTREAM": "openai", "DOCICH_CHAT_VERCEL_BILLING_MODE": "credits_only"}),
         ("cloudflare", "cf/meta/llama-3.1-8b-instruct-fp8-fast", "CLOUDFLARE_API_TOKEN", {
             "DOCICH_CHAT_CLOUDFLARE_ACCOUNT_ID": "a" * 32}),
+        ("amd", "DeepSeek-V4-Flash", "AMD_API_KEY", {
+            "DOCICH_CHAT_AMD_UPSTREAM": "https://amd.example.test/v1"}),
     ]:
         spec = parse_agents(provider + "-api:" + model)[0]
         long_json = '{"reply": "' + "長文" * 600 + '"}'
-        with mock.patch("docich.reply_research_api.answer_once", return_value=long_json) as answer, \
+        with mock.patch(TRANSPORT, return_value=long_json) as answer, \
                 mock.patch("docich.llm.providers._process") as cli:
             result = call_agent(spec, _request(spec), timeout=90, env={key: "SYNTHETIC_KEY", **extra})
             assert result.returncode == 0 and result.output == long_json
             args = answer.call_args.args
-            assert args[0].provider == provider
-            assert args[0].token == "" and args[0].memory_dir is None
+            assert type(args[0]) is DirectChatSettings and args[0].provider == provider
+            assert args[0].api_key == "SYNTHETIC_KEY"
             assert args[0].model == ("@" + model if provider == "cloudflare" else model)
             assert args[1] == [{"role": "user", "content": "safe prompt"}]
             assert args[2] == 45 and answer.call_args.kwargs == {"raw_reply": True}
             assert answer.call_count == 1
             cli.assert_not_called()
-        with mock.patch("docich.reply_research_api.answer_once", return_value="radio direct") as answer:
+        with mock.patch(TRANSPORT, return_value="radio direct") as answer:
             request = DispatchRequest(label="RADIO:paper-script", prompt="safe", agents=(spec,))
             result = call_agent(spec, request, timeout=5, env={key: "SYNTHETIC_KEY", **extra})
             assert result.returncode == 0 and result.output == "radio direct"
             assert answer.call_count == 1
         for label in ("COMMENT:RESEARCH", "COMMENT:PREPASS", "RADIO:RESEARCH", "RADIO:PREPASS"):
-            with mock.patch("docich.reply_research_api.answer_once") as answer:
+            with mock.patch(TRANSPORT) as answer:
                 request = DispatchRequest(label=label, prompt="safe", agents=(spec,))
                 assert call_agent(spec, request, timeout=5, env={key: "SYNTHETIC_KEY", **extra}).returncode != 0
                 answer.assert_not_called()
@@ -205,16 +168,15 @@ def test_direct_chat_specs_preserve_legacy_cli_and_use_explicit_profiles():
 
 
 def test_direct_chat_configuration_failure_and_rate_limit_never_start_cli():
-    from docich.discord_chat import ChatRateLimit
     spec = parse_agents("openrouter-api:openai/gpt-4.1-nano")[0]
     env = {"OPENROUTER_API_KEY": "SYNTHETIC_KEY", "DOCICH_CHAT_OPENROUTER_UPSTREAM": "openai",
            "DOCICH_CHAT_OPENROUTER_BILLING_MODE": "credits_only"}
-    with mock.patch("docich.reply_research_api.answer_once") as answer, mock.patch("docich.llm.providers._process") as cli:
-        for extra in ({"OPENROUTER_API_KEY": ""}, {"DOCICH_CHAT_OPENROUTER_UPSTREAM": ""},
+    with mock.patch(TRANSPORT) as answer, mock.patch("docich.llm.providers._process") as cli:
+        for extra in ({"OPENROUTER_API_KEY": ""}, {"DOCICH_CHAT_OPENROUTER_UPSTREAM": "a,b"},
                       {"DOCICH_CHAT_OPENROUTER_BILLING_MODE": ""}):
             assert call_agent(spec, _request(spec), timeout=5, env={**env, **extra}).returncode != 0
         answer.assert_not_called(); cli.assert_not_called()
-    with mock.patch("docich.reply_research_api.answer_once", side_effect=ChatRateLimit("LLM rate limited")) as answer, \
+    with mock.patch(TRANSPORT, side_effect=DirectChatRateLimit("LLM rate limited")) as answer, \
             mock.patch("docich.llm.providers._process") as cli:
         result = call_agent(spec, _request(spec), timeout=5, env=env)
         assert result.returncode == 79 and result.failure_kind == "rate_limit"
@@ -233,7 +195,7 @@ def test_direct_chat_valid_reply_about_429_is_not_a_rate_limit():
     env = {"OPENROUTER_API_KEY": "SYNTHETIC_KEY", "DOCICH_CHAT_OPENROUTER_UPSTREAM": "openai",
            "DOCICH_CHAT_OPENROUTER_BILLING_MODE": "credits_only"}
     text = "HTTP 429 means too many requests; unauthorized means the API key is invalid."
-    with mock.patch("docich.reply_research_api.answer_once", return_value=text):
+    with mock.patch(TRANSPORT, return_value=text):
         result = call_agent(spec, _request(spec), timeout=5, env=env)
     assert result.returncode == 0 and result.output == text
 
@@ -245,7 +207,7 @@ def test_direct_model_variants_and_virtual_models_fail_before_worker():
                  "DOCICH_CHAT_VERCEL_UPSTREAM": "openai", "DOCICH_CHAT_VERCEL_BILLING_MODE": "credits_only"})]
     for raw, key, extra in cases:
         spec = parse_agents(raw)[0]
-        with mock.patch("docich.reply_research_api.answer_once") as answer, mock.patch("docich.llm.providers._process") as cli:
+        with mock.patch(TRANSPORT) as answer, mock.patch("docich.llm.providers._process") as cli:
             assert call_agent(spec, _request(spec), timeout=5, env={key: "SYNTHETIC_KEY", **extra}).returncode != 0
             answer.assert_not_called(); cli.assert_not_called()
 
@@ -253,26 +215,26 @@ def test_direct_model_variants_and_virtual_models_fail_before_worker():
 def test_direct_adapter_model_must_match_agent_before_key_or_worker():
     from docich.llm.contracts import AgentSpec
     spec = AgentSpec("openrouter-api:openai/gpt-4.1-nano", "openrouter-api", "openai/gpt-6-luna")
-    with mock.patch("docich.discord_chat.read_secret") as key, mock.patch("docich.reply_research_api.answer_once") as answer:
+    with mock.patch("docich.llm.direct_http.read_secret") as key, mock.patch(TRANSPORT) as answer:
         assert call_agent(spec, _request(spec), timeout=5, env={}).returncode != 0
         key.assert_not_called(); answer.assert_not_called()
 
 
 def test_cc_translation_label_reaches_transport_and_only_exact_prefix_is_admitted():
-    # Real _direct_chat gate; only the transport (answer_once) is replaced.
+    # Real _direct_chat gate; only the transport (complete_chat_once) is replaced.
     spec = parse_agents("vercel-api:openai/gpt-4.1-nano")[0]
     env = {"AI_GATEWAY_API_KEY": "SYNTHETIC_KEY", "DOCICH_CHAT_VERCEL_UPSTREAM": "openai",
            "DOCICH_CHAT_VERCEL_BILLING_MODE": "credits_only"}
     from docich.llm.contracts import DispatchRequest
     def request(label):
         return DispatchRequest(label=label, prompt="synthetic chunk", agents=(spec,))
-    with mock.patch("docich.reply_research_api.answer_once", return_value="translated") as answer:
+    with mock.patch(TRANSPORT, return_value="translated") as answer:
         result = call_agent(spec, request("CC_TRANSLATION"), timeout=5, env=env)
         assert result.returncode == 0 and result.output == "translated"
         assert answer.call_count == 1
     for label in ("cc-translation", "CC_TRANSLATION_FOO", "CC_TRANSLATION2", "CC_TRANSLATION_RESEARCH",
                   "CC_TRANSLATION-PREPASS", "cc_translation", "CC_TRANSLATION "):
-        with mock.patch("docich.reply_research_api.answer_once") as answer:
+        with mock.patch(TRANSPORT) as answer:
             result = call_agent(spec, request(label), timeout=5, env=env)
             assert (result.returncode, result.failure_kind) == (2, "invalid_provider"), label
             answer.assert_not_called()
@@ -284,7 +246,7 @@ def test_sarashina_profile_routes_only_to_fixed_endpoint_and_fails_fast_otherwis
     good = {"SARASHINA_RELAY_TOKEN": "SYNTHETIC_KEY",
             "DOCICH_CHAT_SARASHINA_UPSTREAM": "https://sarashina.example.test/"}
     request = DispatchRequest(label="CC_TRANSLATION", prompt="synthetic chunk", agents=(spec,))
-    with mock.patch("docich.reply_research_api.answer_once", return_value="translated") as answer:
+    with mock.patch(TRANSPORT, return_value="translated") as answer:
         result = call_agent(spec, request, timeout=5, env=good)
         assert result.returncode == 0 and result.output == "translated"
         settings = answer.call_args.args[0]
@@ -299,11 +261,11 @@ def test_sarashina_profile_routes_only_to_fixed_endpoint_and_fails_fast_otherwis
         {**good, "DOCICH_CHAT_SARASHINA_UPSTREAM": "https://sarashina.example.test/?x=1"},
     )
     for env in bad_envs:
-        with mock.patch("docich.reply_research_api.answer_once") as answer, mock.patch("docich.llm.providers._process") as cli:
+        with mock.patch(TRANSPORT) as answer, mock.patch("docich.llm.providers._process") as cli:
             assert call_agent(spec, request, timeout=5, env=env).returncode != 0
             answer.assert_not_called(); cli.assert_not_called()
     retired = parse_agents("sarashina-api:sarashina3-translate")[0]
-    with mock.patch("docich.reply_research_api.answer_once") as answer:
+    with mock.patch(TRANSPORT) as answer:
         assert call_agent(retired, DispatchRequest(label="CC_TRANSLATION", prompt="x", agents=(retired,)),
                           timeout=5, env=good).returncode != 0
         answer.assert_not_called()

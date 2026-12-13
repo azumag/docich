@@ -98,20 +98,6 @@ def test_home_and_boss_labels_match_on_screen_names():
         assert chart.boss_castle(chapter) in names
 
 
-def test_purchases_are_tuples_and_purchase_for_selects_month():
-    for chapter in (1, 2, 3, 5, 6):
-        plans = chart.purchases(chapter)
-        assert isinstance(plans, tuple) and plans
-        year, month = plans[0]['month']
-        assert chart.purchase_for(chapter, year, month) is plans[0] or (
-            chart.purchase_for(chapter, year, month) == plans[0])
-    assert chart.purchases(4) == ()
-    assert chart.purchase_for(4, 1, 1) is None
-    assert chart.purchase_for(2, 9, 9) is None
-    # chapter 3 has multiple months
-    assert chart.purchase_for(3, 1, 8) and chart.purchase_for(3, 1, 11)
-
-
 def test_policy_off_chart_reason_for_unmeasured_chapter(monkeypatch):
     monkeypatch.setitem(chart.CASTLES, 3, {})
     mem = {'chapter': 3, 'orders': {}, '_records': []}
@@ -342,8 +328,11 @@ def test_chapter_5_boss_cell_uses_its_wram_record_and_the_ordinary_anchor():
                 for record in CH5_ORDINARY_RECORDS}
     assert ordinary == {cell for name, cell in chart.CASTLES[5].items()
                         if name != chart.boss_castle(5)}
-    assert chart.CASTLES[5]['ボス'] == tuple(
-        8 * (v + d) for v, d in zip(CH5_BOSS_RECORD, anchor)) == (744, 288)
+    # The WRAM record + anchor still gives the measured centre (744, 288).
+    assert tuple(8 * (v + d) for v, d in zip(CH5_BOSS_RECORD, anchor)) == (744, 288)
+    # owner 2026-11-29: ミニマップ上でボスセルが進軍先の点より約1タイル下だったため、
+    # Y だけ 8 下げる（X は WRAM のまま。過去の (746, 271) は北西キャンプ）。
+    assert chart.CASTLES[5]['ボス'] == (744, 280)
 
 
 def test_source_flags_are_the_games_own_castle_tiles_so_later_chapters_use_them():

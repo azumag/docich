@@ -37,6 +37,9 @@ WORLD_VIEWS = {
     'g1075-ch4-y-view-season-skulls.png',
     'g1133-ch6-y-view-grey-sea.png',
     'g1163-ch4-y-view-cleared-sites.png',
+    # g1342 production Y views (21:20 after the 北東 fight, 23:50 survey).
+    'g1342-ch4-y-view-northeast-defeated-camp.png', 'g1342-ch4-y-view-2350-live.png',
+    'g1342-ch4-y-view-0024-cursor-on-northwest.png',
     'g1163-ch9-y-view-g-at-west-edge-lake-icon.png', 'g1163-ch9-y-view-g-near-hayaku.png',
     # A production-state Y view captured through the 16-bit RGB565 path: the
     # gold frame's (57,40,16) reads as (56,40,16).
@@ -119,7 +122,9 @@ def test_border_and_sea_alone_below_the_old_bound_are_not_enough():
 def test_an_open_jump_on_the_sea_cursor_view_steers_instead_of_confirming():
     actions, state = decide(read_png(SEA), jump_state())
     assert pad('a') not in actions
-    assert actions and actions[0]['buttons'] == ['left']
+    # v1664: both axes may share one diagonal press; the first action carries
+    # the axis pair and the residual follows.
+    assert actions and actions[0]['buttons'][0] == 'left'
     assert state['policy']['y_jump']['moves'] == 1
     assert 'y_jump_failed' not in decisions(state)
 

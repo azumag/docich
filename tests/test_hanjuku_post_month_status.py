@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Post-month roster-first policy: sequence ordering and conservative evidence."""
 import json
 from unittest.mock import patch
@@ -10,7 +11,8 @@ from docich.hanjuku.os_layer.commands import pad
 from docich.hanjuku.os_layer.screen import Screen, parse
 
 from test_hanjuku_house import Canvas, roster, status
-from docich.hanjuku.state.regions import flow as _flow, world as _world, plan as _plan_region
+from docich.hanjuku.state.regions import (flow as _flow, world as _world,
+                                          plan as _plan_region, journal as _journal)
 
 
 @pytest.fixture(autouse=True)
@@ -34,19 +36,19 @@ def memory(**fields):
 def test_month_exit_arms_one_scoped_roster_first_owner():
     mem = memory()
     post.arm(mem)
-    assert mem['post_month_status']['stage'] == 'await_map'
+    assert _flow(mem)['post_month_status']['stage'] == 'await_map'
     assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
-    assert mem['post_month_status']['stage'] == 'open_menu'
-    previous = mem['post_month_status']
+    assert _flow(mem)['post_month_status']['stage'] == 'open_menu'
+    previous = _flow(mem)['post_month_status']
     post.arm(mem)
-    assert mem['post_month_status'] is previous
+    assert _flow(mem)['post_month_status'] is previous
 
 
 def test_map_yields_to_a_startable_order_until_the_month_has_a_launch():
     """docich#4642: a month with no sortie hands the field to the sortie plan."""
     mem = memory(month_sorties={'scope': [1, '2-6'], 'launches': 0})
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     field = Screen([], None, '', kind='map')
     assert post.step(field, mem, None) is None
     assert state['stage'] == 'await_map'
@@ -56,6 +58,182 @@ def test_map_yields_to_a_startable_order_until_the_month_has_a_launch():
     state['floor_yields'] = post.SORTIE_FLOOR_YIELDS
     assert post.step(field, mem, None) == [pad('x')]
     assert state['stage'] == 'open_menu'
+
+
+def test_broken_camp_recall_precedes_a_dirty_scan_and_keeps_the_floor(monkeypatch):
+    from docich.hanjuku.strategy import orders as _orders
+    mem = _persistent_memory('ヘパイストス', 'ゼウス',
+                             month_sorties={'scope': [1, '1-7'], 'launches': 0})
+    mem['general_statuses']['statuses']['ヘパイストス'].update(
+        location='camp', castle=None, broken=True, hp=12, max_hp=49)
+    receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
+    monkeypatch.setattr(_orders, 'next_order', lambda _mem: {'step': 'A:test'})
+
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    assert state['stage'] == 'process'
+    assert state['tasks'] == [
+        {'kind': 'recall', 'name': 'ヘパイストス', 'pre_scan': True}]
+    assert state['scan_after_tasks'] is True
+
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
+    assert state['stage'] == 'task_menu'
+    assert state['job']['name'] == 'ヘパイストス'
+    assert 'floor_yields' not in state
+    assert post.step(Screen([], (120, 112), 'しゅつげき ステータス', kind='castle_menu'),
+                     mem, None) == [pad('b')]
+    assert state['stage'] == 'task_menu'
+
+
+def test_pre_scan_recall_completion_resumes_the_deferred_scan():
+    mem = _persistent_memory('ヘパイストス', 'ゼウス',
+                             month_sorties={'scope': [1, '1-7'], 'launches': 1})
+    mem['general_statuses']['statuses']['ヘパイストス'].update(
+        location='camp', castle=None, broken=True, hp=12, max_hp=49)
+    receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['tasks'] = []
+
+    receipts.dirty_status(mem, ['ヘパイストス'], fields=('hp', 'location'))
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['stage'] == 'await_map'
+    assert 'scan_after_tasks' not in state
+    assert state['dirty'] == ['ゼウス', 'ヘパイストス']
+    assert any(r['decision'] == 'post_month_scan_resumed_after_recall'
+               for r in mem['_records'])
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
+    assert state['stage'] == 'open_menu'
+
+
+def test_pre_scan_recall_completion_leaves_a_startable_order_its_floor(monkeypatch):
+    from docich.hanjuku.strategy import orders as _orders
+    mem = _persistent_memory('ヘパイストス', 'ゼウス',
+                             month_sorties={'scope': [1, '1-7'], 'launches': 0})
+    mem['general_statuses']['statuses']['ヘパイストス'].update(
+        location='camp', castle=None, broken=True, hp=12, max_hp=49)
+    receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
+    monkeypatch.setattr(_orders, 'next_order', lambda _mem: {'step': 'A:test'})
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['tasks'] = []
+
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['stage'] == 'await_map'
+    assert post.step(Screen([], None, '', kind='map'), mem, None) is None
+    assert state['floor_yields'] == 1
+
+
+def test_dirty_marked_during_post_recall_floor_is_merged_when_roster_opens():
+    mem = _persistent_memory('ヘパイストス', 'ゼウス',
+                             month_sorties={'scope': [1, '1-7'], 'launches': 1})
+    mem['general_statuses']['statuses']['ヘパイストス'].update(
+        location='camp', castle=None, broken=True, hp=12, max_hp=49)
+    receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state['tasks'] = []
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
+    receipts.dirty_status(mem, ['ヘパイストス'], fields=('hp', 'location'))
+    first = parse(roster(names=('ヘパイストス', 'ゼウス'), selected=0))
+    post.step(first, mem, first)
+    assert 'ヘパイストス' in state['dirty']
+
+
+def test_intact_camp_waits_for_the_scan_instead_of_pre_scan_recall():
+    mem = _persistent_memory('ヘパイストス', 'ゼウス')
+    mem['general_statuses']['statuses']['ヘパイストス'].update(
+        location='camp', castle=None, broken=False, hp=49, max_hp=49)
+    receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    assert state['stage'] == 'await_map'
+    assert state['tasks'] == []
+    assert state['scan_after_tasks'] is False
+
+
+def test_floor_yield_arms_only_the_current_dispatch_frame():
+    """docich#5812: the yielded frame carries a scoped dispatch latch."""
+    from docich.hanjuku.strategy.orders import (active_sortie_floor_dispatch,
+                                                clear_sortie_floor_dispatch)
+    mem = memory(month_sorties={'scope': [1, '2-6'], 'launches': 0})
+    post.arm(mem)
+    field = Screen([], None, '', kind='map')
+    assert post.step(field, mem, None) is None
+    assert active_sortie_floor_dispatch(mem) is True
+    # The orchestrator clears the latch before the next observation; a stale
+    # persisted value cannot make housekeeping defer forever.
+    clear_sortie_floor_dispatch(mem)
+    assert active_sortie_floor_dispatch(mem) is False
+    mem['sortie_floor_dispatch'] = {'chapter': 1, 'month': '2-6'}
+    mem['month'] = '2-7'
+    assert active_sortie_floor_dispatch(mem) is False
+    assert 'sortie_floor_dispatch' not in mem
+
+
+def test_floor_yielded_map_frame_reaches_dispatch_before_housekeeping(monkeypatch):
+    """docich#5812: house_scan must not consume the frame the floor yielded."""
+    from docich import hanjuku_chart as chart
+    from docich.hanjuku import orchestrator as orchestrator_module
+    import docich.hanjuku.os_layer.screen as screen_module
+    from docich.hanjuku.os_layer.pixels import Frame
+
+    chapter = 1
+    castles = chart.castles(chapter)
+    home = chart.home_castle(chapter)
+    normal = [c for c in castles if not chart.is_boss_castle(c)]
+    target = normal[-1]
+    step = 'A:5812:M1'
+    order = {'step': step, 'general': 'ゼウス', 'source': home, 'target': target,
+             'cards': [], 'after': None, 'purpose': 'attack', 'note': 'regression'}
+    mem = {'chapter': chapter, 'month': '19-7', 'tick': 10_000,
+           '_records': [], 'captured': [c for c in normal if c != target],
+           'lost': [target],
+           'chart_plan': {'request_id': '5812', 'orders': [order]},
+           'garrison': {home: ['どうし', 'ゼウス', 'ココット']},
+           'world': {'sorties': {}},
+           'month_sorties': {'scope': [chapter, '19-7'], 'launches': 0}}
+    post.arm(mem)
+    field = Screen([], None, '', kind='map', cursor=(80, 90),
+                   header={'chapter': chapter, 'year': 19, 'month': 7, 'gold': 100})
+    monkeypatch.setattr(orchestrator_module, 'classify', lambda _frame: 'field')
+    monkeypatch.setattr(screen_module, 'parse', lambda _frame, phase=None: field)
+
+    frame = Frame(256, 224, bytes(256 * 224 * 3))
+    actions, updated = orchestrator_module.decide(frame, {'policy': mem})
+    decisions = [r['decision'] for r in updated['_records']]
+
+    assert 'post_month_sortie_floor' in decisions
+    assert 'order_start' in decisions
+    assert decisions.index('post_month_sortie_floor') < decisions.index('order_start')
+    assert 'house_scan_started' not in decisions
+    assert 'world_map_open' not in decisions
+    assert 'select_focus' not in decisions
+    assert _state_flow(updated['policy']).get('house') is None
+    assert updated['policy']['sortie_launch_pending'] == step
+    assert actions == [pad('select')]
+
+    # The dispatch that starts on the yielded frame still completes a launch.
+    # Skip the bounded castle-menu walk synthetically, then use the same roof
+    # confirmation and receipt-backed return the production target flow uses.
+    from docich import hanjuku_policy as policy
+    launched_mem = updated['policy']
+    launched_mem.pop('castle_jump', None)
+    monkeypatch.setattr(policy, 'nav_step', lambda *_a, **_k: 'arrived')
+    monkeypatch.setattr(policy, 'Y_JUMP_OFFSET', {})
+    monkeypatch.setattr(policy, 'castle_roofs',
+                        lambda *_a, **_k: [{'kind': 'enemy', 'target': (10, 57),
+                                            'clipped': False}])
+    marker = Screen([], None, '', kind='map_target', marker=(8, 55))
+    assert policy.target_step(marker, launched_mem, frame) == [policy.pad('a')]
+    assert any(r['decision'] == 'sortie_departure_requested' for r in launched_mem['_records'])
+    trace = {'decision_id': '5812-test', 'frame_sha256': 'e' * 64, 'planned_at': 1.0}
+    _flow(launched_mem)['departure_request']['request_trace'] = trace
+    _journal(launched_mem)['_departure_input'] = {'request_trace': trace, 'a_inputs': 1}
+    policy.observe_sortie_transition(Screen([], None, '', kind='map'), launched_mem,
+                                     'map_target')
+    assert any(r['decision'] == 'order_launched' for r in launched_mem['_records'])
 
 
 def test_idle_floor_yields_stop_so_the_scan_can_recall_the_camped_source():
@@ -68,7 +246,7 @@ def test_idle_floor_yields_stop_so_the_scan_can_recall_the_camped_source():
     """
     mem = memory(month_sorties={'scope': [1, '2-6'], 'launches': 0})
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     field = Screen([], None, '', kind='map')
     for i in range(post.SORTIE_FLOOR_IDLE_YIELDS):
         assert post.step(field, mem, None) is None, i
@@ -84,7 +262,7 @@ def test_an_in_flight_sortie_attempt_keeps_the_floor_yield_open():
     """docich#5000: a real attempt still gets the map past the idle cap."""
     mem = memory(month_sorties={'scope': [1, '2-6'], 'launches': 0})
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     field = Screen([], None, '', kind='map')
     # First observation: the planner gets the map, one idle yield counted.
     assert post.step(field, mem, None) is None
@@ -99,6 +277,55 @@ def test_an_in_flight_sortie_attempt_keeps_the_floor_yield_open():
     assert state['stage'] == 'await_map'
 
 
+def test_an_active_sortie_walk_keeps_the_floor_yield_open():
+    """docich#6034: moving toward the castle is in-flight, not idle.
+
+    g1373-b4c4126f ch8 21-12..24-5: the scan reclaimed the map after three
+    yields while the sortie plan was still walking the cursor to the
+    castle, so ``order_launched`` stayed 0 for 12.5h. ``plan.active`` plus
+    live movement evidence must freeze the idle counter exactly like a
+    committed ``sortie_attempt`` does.
+    """
+    mem = memory(month_sorties={'scope': [1, '2-6'], 'launches': 0})
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    field = Screen([], None, '', kind='map')
+    # The scan hands the map to the sortie plan; the walk to the castle
+    # begins under the plan's active step with a fresh nav observation.
+    assert post.step(field, mem, None) is None
+    assert state['floor_idle_yields'] == 1
+    from docich.hanjuku.strategy import orders as _orders
+    _plan_region(mem)['active'] = _orders.next_order(mem)['step']
+    mem['nav_last'] = {'kind': 'map', 'tick': mem['tick']}
+    for i in range(post.SORTIE_FLOOR_IDLE_YIELDS + 3):
+        assert post.step(field, mem, None) is None, i
+        assert state['floor_idle_yields'] == 1, i
+    assert state['floor_yields'] == post.SORTIE_FLOOR_IDLE_YIELDS + 4
+    assert state['stage'] == 'await_map'
+
+
+def test_a_stale_active_step_still_reclaims_the_map():
+    """docich#6034: plan.active alone is not proof of motion.
+
+    A step whose cursor stopped moving produces no launches; once the nav
+    step goes stale the idle cap must still hand the map back to the scan
+    so recall/repair tasks can unblock the source (#5000 guard retained).
+    """
+    mem = memory(month_sorties={'scope': [1, '2-6'], 'launches': 0})
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    field = Screen([], None, '', kind='map')
+    from docich.hanjuku.strategy import orders as _orders
+    _plan_region(mem)['active'] = _orders.next_order(mem)['step']
+    mem['nav_last'] = {'kind': 'map', 'tick': mem['tick'] - 60}
+    for i in range(post.SORTIE_FLOOR_IDLE_YIELDS):
+        assert post.step(field, mem, None) is None, i
+    assert post.step(field, mem, None) == [pad('x')]
+    assert state['stage'] == 'open_menu'
+    assert any(r['decision'] == 'post_month_sortie_floor_reclaimed'
+               for r in mem['_records'])
+
+
 def test_task_stages_yield_the_map_to_a_startable_order():
     """docich#4888: the per-general task loop defers between tasks too.
 
@@ -110,7 +337,7 @@ def test_task_stages_yield_the_map_to_a_startable_order():
     """
     mem = memory(month_sorties={'scope': [1, '2-6'], 'launches': 0})
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     field = Screen([], None, '', kind='map')
     for stage in ('process', 'manifest', 'locate_reset'):
         state['stage'] = stage
@@ -130,11 +357,11 @@ def test_process_with_no_tasks_finishes_instead_of_deferring():
     """docich#4888: an empty queue releases the owner, not the sortie window."""
     mem = memory(month_sorties={'scope': [1, '2-6'], 'launches': 0})
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'process'
     state['tasks'] = []
     assert post.step(Screen([], None, '', kind='map'), mem, None) == []
-    assert 'post_month_status' not in mem
+    assert 'post_month_status' not in _flow(mem)
 
 
 def test_an_armed_scan_yields_after_the_boss_wave_cap():
@@ -142,13 +369,13 @@ def test_an_armed_scan_yields_after_the_boss_wave_cap():
     mem = memory(chapter=9, captured=list(chart.corridor(9)),
                  month_sorties={'scope': [9, '2-6'], 'launches': 1})
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     mem['boss_wave_generals'] = {'カシス': {'step': 'A', 'launched': 1}}
     mem.setdefault('world', {})['garrison'] = {'イデ！': ['どうし', 'ゼウス']}
     mem['boss_cell'] = {'chapter': 9, 'cell': [770, 629], 'tick': 100}
     state['steps'] = post.BOSS_WAVE_SCAN_STEPS
     assert post.step(Screen([], None, '', kind='text'), mem, None) is None
-    assert 'post_month_status' not in mem
+    assert 'post_month_status' not in _flow(mem)
     assert any(r['decision'] == 'post_month_boss_scan_abandoned' for r in mem['_records'])
 
 
@@ -160,10 +387,10 @@ def test_arm_defers_the_whole_scan_while_boss_waves_are_in_flight():
                  world={'garrison': {'イデ！': ['どうし', 'ゼウス']}},
                  boss_cell={'chapter': 9, 'cell': [770, 629], 'tick': 100})
     post.arm(mem)
-    assert 'post_month_status' not in mem
+    assert 'post_month_status' not in _flow(mem)
     mem['boss_wave_generals'] = {}
     post.arm(mem)
-    assert mem['post_month_status']['stage'] == 'await_map'
+    assert _flow(mem)['post_month_status']['stage'] == 'await_map'
 
 
 def test_map_yields_to_boss_waves_in_flight():
@@ -173,7 +400,7 @@ def test_map_yields_to_boss_waves_in_flight():
     mem = memory(chapter=9, captured=list(chart.corridor(9)),
                  month_sorties={'scope': [9, '2-6'], 'launches': 1})
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     mem['boss_wave_generals'] = {'カシス': {'step': 'A', 'launched': 1}}
     mem['boss_cell'] = {'chapter': 9, 'cell': [770, 629], 'tick': 100}
     field = Screen([], None, '', kind='map')
@@ -189,7 +416,7 @@ def test_map_yields_to_boss_waves_in_flight():
 def test_individual_statuses_are_read_before_any_repair_or_recall():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'roster'
     first = parse(roster(names=('どうし', 'ゼウス'), selected=0))
     second = parse(roster(names=('どうし', 'ゼウス'), selected=1))
@@ -254,14 +481,14 @@ def test_roster_triangle_uses_sequence_anchor_when_nav_last_is_stale():
         # nav_last is 40 ticks stale: the snapshot still maps the castle.
         assert post._marker(mem, object())['castle_candidate'] == castle
         # Without the snapshot the same stale read gives no candidate.
-        del mem['post_month_status']['map_anchor']
+        del _flow(mem)['post_month_status']['map_anchor']
         assert 'castle_candidate' not in post._marker(mem, object())
 
 
 def test_known_garrison_does_not_need_redundant_select():
     mem = memory(garrison={'アルマムーン': ['ゼウス']})
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='status', selected='ゼウス')
     assert post.step(parse(status('ゼウス', egg='こわれている')), mem, None) == [pad('b')]
     assert state['statuses']['ゼウス']['castle'] == 'アルマムーン'
@@ -271,7 +498,7 @@ def test_known_garrison_does_not_need_redundant_select():
 def test_castle_location_is_confirmed_by_native_status_name():
     mem = memory(garrison={'グリン': ['ゼウス']})
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='locate_info', job={'kind': 'locate', 'name': 'ゼウス'},
                  statuses={'ゼウス': {'location': 'castle'}})
     with patch.object(post.map_registration, '_label', return_value='アルマムーン'):
@@ -287,7 +514,7 @@ def test_repair_opens_castle_status_even_when_cursor_hides_roof():
     # repair_source_unconfirmed without ever opening the castle status.
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_jump', job={'kind': 'repair', 'name': 'ゼウス'},
                  statuses={'ゼウス': {'location': 'castle', 'broken': True,
                                      'castle': 'アルマムーン'}})
@@ -295,15 +522,15 @@ def test_repair_opens_castle_status_even_when_cursor_hides_roof():
     # the castle by opening ステータス itself.
     assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('a')]
     assert state['stage'] == 'wait_repair'
-    assert mem['house']['phase'] == 'castle_verify'
-    assert mem['house']['general'] == 'ゼウス'
-    assert mem['house']['source'] == 'アルマムーン'
+    assert _state_flow(mem)['house']['phase'] == 'castle_verify'
+    assert _state_flow(mem)['house']['general'] == 'ゼウス'
+    assert _state_flow(mem)['house']['source'] == 'アルマムーン'
 
 
 def test_repair_with_unknown_source_does_not_open_a_castle():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_jump', job={'kind': 'repair', 'name': 'ゼウス'},
                  statuses={'ゼウス': {'location': 'castle', 'broken': True}})
     assert post.step(Screen([], None, '', kind='map'), mem, None) == []
@@ -314,7 +541,7 @@ def test_repair_with_unknown_source_does_not_open_a_castle():
 def test_repair_select_lost_in_roster_resends_select_before_opening():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_jump', job={'kind': 'repair', 'name': 'ゼウス'},
                  statuses={'ゼウス': {'location': 'castle', 'broken': True,
                                      'castle': 'アルマムーン'}},
@@ -328,15 +555,15 @@ def test_repair_select_lost_in_roster_resends_select_before_opening():
 def test_unknown_status_never_allows_planning_and_releases_the_field():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='status', selected='ゼウス', phase_reads=post.STATUS_RETRIES)
     assert post.step(Screen([], None, '', kind='unknown'), mem, None) == [pad('b')]
     assert state['stage'] == 'blocked'
     # The failed read must not hold the map: record it and hand control back.
     assert post.step(Screen([], None, '', kind='map'), mem, None) is None
-    assert 'post_month_status' not in mem
-    assert mem['post_month_status_last']['failed'] == 'status_unreadable'
-    assert mem['post_month_status_last']['complete'] is False
+    assert 'post_month_status' not in _flow(mem)
+    assert _flow(mem)['post_month_status_last']['failed'] == 'status_unreadable'
+    assert _flow(mem)['post_month_status_last']['complete'] is False
     assert 'general_statuses' not in mem
 
 
@@ -346,7 +573,7 @@ def test_scripted_dialogue_releases_the_monthly_owner():
     # handler and every later observation still read 'task_menu'.
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_menu', job={'kind': 'locate', 'name': 'ゼウス'}, tasks=[])
     dialogue = Screen([], None, 'それでは あたらしい あいぼう を よんでみましょう。',
                       kind='text')
@@ -359,7 +586,7 @@ def test_select_locate_opens_castle_even_when_roof_is_hidden_by_cursor():
     """SELECT's named position is evidence; roof recognition can be occluded."""
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_jump', job={'kind': 'locate', 'name': 'ゼウス'},
                  statuses={'ゼウス': {'location': 'castle'}})
     assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('a')]
@@ -402,7 +629,7 @@ def test_native_status_panel_classified_as_menu_still_confirms_location():
     # and every locate task failed until the retry budget ran out.
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='locate_info', job={'kind': 'locate', 'name': 'ゼウス'},
                  statuses={'ゼウス': {'location': 'castle'}})
     panel = native_castle_panel()
@@ -423,7 +650,7 @@ def test_named_castle_whose_ownership_is_stale_is_remembered_once():
     # castle_status_not_read (the name had in fact been read each time).
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='locate_info', job={'kind': 'locate', 'name': 'ゼウス'},
                  statuses={'ゼウス': {'location': 'castle'}})
     panel = native_castle_panel('スペンソニア')
@@ -466,7 +693,7 @@ def test_roster_triangle_for_a_just_captured_castle_waits_for_ownership():
     mem = memory()
     post.arm(mem)
     _world(mem)['garrison'] = {'アルマムーン': ['どうし']}
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='roster', top_confirmed=True)
     first = parse(roster(names=('どうし',), selected=0))
     mapped = {'source': 'selection_marker', 'castle_candidate': 'スペンソニア',
@@ -487,7 +714,7 @@ def test_roster_triangle_for_a_just_captured_castle_waits_for_ownership():
 def test_unread_castle_panel_records_the_screen_for_the_next_diagnosis():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='locate_info', job={'kind': 'locate', 'name': 'ゼウス'},
                  statuses={'ゼウス': {'location': 'castle'}},
                  phase_reads=post.STATUS_RETRIES - 1)
@@ -502,7 +729,7 @@ def test_unread_castle_panel_records_the_screen_for_the_next_diagnosis():
 def test_castle_menu_header_cannot_be_mistaken_for_verified_status():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='locate_info', job={'kind': 'locate', 'name': 'ゼウス'},
                  statuses={'ゼウス': {'location': 'castle'}})
     header = Screen([], None, 'しゅつげきステータス', kind='castle_menu')
@@ -514,7 +741,7 @@ def test_castle_menu_header_cannot_be_mistaken_for_verified_status():
 def test_missing_castle_status_retries_same_general_before_advancing():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='locate_info', job={'kind': 'locate', 'name': 'ゼウス'},
                  statuses={'ゼウス': {'location': 'castle'}},
                  phase_reads=post.STATUS_RETRIES - 1, locate_retries=0)
@@ -539,7 +766,7 @@ def test_missing_castle_status_retries_same_general_before_advancing():
 def test_select_lost_in_roster_resends_select_before_location_failure():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_jump', job={'kind': 'locate', 'name': 'ゼウス'},
                  statuses={'ゼウス': {'location': 'castle'}}, phase_reads=3)
     still_roster = parse(roster(names=('どうし', 'ゼウス'), selected=1))
@@ -585,7 +812,7 @@ def _roster_map(target="キカンドン", *, flags=True):
 def test_roster_waits_for_transient_marker_then_records_castle_without_select():
     mem = memory(captured=['キカンドン'])
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'roster'
     first = parse(roster(names=('どうし',), selected=0))
     frame, _ = _roster_map()
@@ -604,10 +831,29 @@ def test_roster_waits_for_transient_marker_then_records_castle_without_select():
     assert state['tasks'] == []
 
 
+def test_roster_triangle_assignment_continues_a_move_stopped_in_transit():
+    mem = memory(captured=['アルマムーン', 'ナキューメラ', 'カストーラ'], tick=5000)
+    step = 'A:move:M1'
+    _world(mem)['sorties'] = {step: {'general': 'マカデミア', 'target': 'カストーラ',
+                                     'status': 'en_route', 'source': 'アルマムーン',
+                                     'tick': 4900, 'purpose': 'move'}}
+    _plan_region(mem)['orders'] = {step: 'launched'}
+
+    assert post._assign(mem, 'マカデミア', 'ナキューメラ', evidence='roster_triangle') is True
+
+    sortie = _world(mem)['sorties'][step]
+    assert sortie['status'] == 'arrived'
+    assert sortie['target'] == 'ナキューメラ'
+    assert sortie['transit_to'] == 'カストーラ'
+    assert _plan_region(mem)['source_override'][step] == 'ナキューメラ'
+    assert _plan_region(mem)['orders'][step] == 'pending'
+    assert any(r['decision'] == 'sortie_transit_continue' for r in mem['_records'])
+
+
 def test_roster_marker_missing_is_bounded_and_never_guesses_a_castle():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'roster'
     first = parse(roster(names=('どうし',), selected=0))
     frame, _ = _roster_map(flags=False)
@@ -625,7 +871,7 @@ def test_roster_marker_missing_is_bounded_and_never_guesses_a_castle():
 def test_roster_marker_without_flag_gets_another_observation():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'roster'
     first = parse(roster(names=('どうし',), selected=0))
     frame, _ = _roster_map(flags=False)
@@ -695,9 +941,9 @@ def test_unchanged_general_status_survives_many_months_without_opening_menu():
     mem['country_general_count'] = {'scope': [1, '7-9'], 'identity': None,
                                     'count': 2}
     post.arm(mem)
-    assert 'post_month_status' not in mem
-    assert mem['post_month_status_last']['result'] == 'unchanged_cached'
-    assert mem['post_month_status_last']['scope'] == [1, '7-9']
+    assert 'post_month_status' not in _flow(mem)
+    assert _flow(mem)['post_month_status_last']['result'] == 'unchanged_cached'
+    assert _flow(mem)['post_month_status_last']['scope'] == [1, '7-9']
     assert mem['general_statuses']['statuses']['ゼウス']['castle'] == 'アルマムーン'
 
 
@@ -706,7 +952,7 @@ def test_only_event_dirty_general_opens_status_on_roster():
     receipts.dirty_status(mem, ['ゼウス'], fields=('location',))
     assert mem['general_statuses']['dirty'] == {'ゼウス': ['location']}
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'roster'
     first = parse(roster(names=('どうし', 'ゼウス'), selected=0))
     second = parse(roster(names=('どうし', 'ゼウス'), selected=1))
@@ -728,7 +974,7 @@ def test_joined_general_gets_only_new_individual_status_read():
     assert receipts.record_join(mem, 'ゼウス') is False  # no historical roster receipt
     assert mem['general_statuses']['pending_joins'] == ['ゼウス']
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'roster'
     first = parse(roster(names=('どうし', 'ゼウス'), selected=0))
     second = parse(roster(names=('どうし', 'ゼウス'), selected=1))
@@ -756,7 +1002,7 @@ def event_dialogue_frame():
 def test_task_menu_releases_month_event_dialogue_instead_of_holding_input():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_menu', job={'kind': 'locate', 'name': 'ゼウス'},
                  steps=0)
     screen = parse(event_dialogue_frame())
@@ -764,7 +1010,7 @@ def test_task_menu_releases_month_event_dialogue_instead_of_holding_input():
     assert post.step(screen, mem, None) is None
     # A scene this owner never claimed must not consume its observation budget.
     assert state['steps'] == 0
-    assert mem['post_month_status'] is state
+    assert _flow(mem)['post_month_status'] is state
     # The same flow resumes the task menu on the map after the scene ends.
     field = Screen([], None, '', kind='map')
     assert post.step(field, mem, None) == []
@@ -775,12 +1021,32 @@ def test_task_menu_releases_month_event_dialogue_instead_of_holding_input():
 def test_task_menu_still_owns_the_roster_text_panel():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_menu', job={'kind': 'locate', 'name': 'ゼウス'})
     roster_screen = parse(roster(names=('どうし', 'ゼウス'), selected=0))
     assert roster_screen.kind == 'text'
     assert post.step(roster_screen, mem, None) == [pad('down')]
     assert state['stage'] == 'task_select'
+
+
+def test_task_menu_open_failure_releases_the_field():
+    # docich#6340: the task menu used the same bounded X retries as open_menu,
+    # but had no terminal branch after they were spent. A map whose menu never
+    # opened therefore held the month with [] forever.
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='task_menu', job={'kind': 'locate', 'name': 'ゼウス'},
+                 tasks=[], steps=0, open_tries=post.OPEN_MENU_TRIES,
+                 phase_reads=post.OPEN_MENU_GIVEUP_READS)
+    field = Screen([], None, '', kind='map')
+    assert post.step(field, mem, None) is None
+    assert 'post_month_status' not in _flow(mem)
+    assert _flow(mem)['post_month_status_last']['failed'] == 'menu_never_opened'
+    assert mem['post_month_open_failures'] == 1
+    giveups = [r for r in mem['_records'] if r['decision'] == 'post_month_open_giveup']
+    assert len(giveups) == 1
+    assert giveups[0]['observed_metric']['stage'] == 'task_menu'
 
 
 def test_blocked_status_releases_the_field_instead_of_holding_it():
@@ -789,10 +1055,10 @@ def test_blocked_status_releases_the_field_instead_of_holding_it():
     for frame in (scene, field):
         mem = memory()
         post.arm(mem)
-        mem['post_month_status'].update(stage='blocked', failure='observation_budget')
+        _flow(mem)['post_month_status'].update(stage='blocked', failure='observation_budget')
         assert post.step(frame, mem, None) is None
-        assert 'post_month_status' not in mem
-        last = mem['post_month_status_last']
+        assert 'post_month_status' not in _flow(mem)
+        last = _flow(mem)['post_month_status_last']
         assert last['failed'] == 'observation_budget'
         assert last['complete'] is False
 
@@ -800,15 +1066,15 @@ def test_blocked_status_releases_the_field_instead_of_holding_it():
 def test_observation_budget_failure_releases_the_map_on_the_next_observation():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='process', steps=post.MAX_STEPS + 1, tasks=[])
     field = Screen([], None, '', kind='map')
     assert post.step(field, mem, None) == []
     assert state['stage'] == 'blocked'
     assert state['failure'] == 'observation_budget'
     assert post.step(field, mem, None) is None
-    assert 'post_month_status' not in mem
-    assert mem['post_month_status_last']['failed'] == 'observation_budget'
+    assert 'post_month_status' not in _flow(mem)
+    assert _flow(mem)['post_month_status_last']['failed'] == 'observation_budget'
 
 
 def test_month_event_dialogue_is_advanced_while_post_month_tasks_wait():
@@ -817,12 +1083,12 @@ def test_month_event_dialogue_is_advanced_while_post_month_tasks_wait():
     assert classify(frame) == 'dialogue'
     mem = memory()
     post.arm(mem)
-    mem['post_month_status'].update(stage='task_menu',
+    _flow(mem)['post_month_status'].update(stage='task_menu',
                                     job={'kind': 'locate', 'name': 'ゼウス'},
                                     steps=0)
     actions, updated = decide(frame, {'policy': mem})
     assert actions == [pad('a')]
-    assert updated['policy']['post_month_status']['stage'] == 'task_menu'
+    assert _flow(updated['policy'])['post_month_status']['stage'] == 'task_menu'
 
 
 def test_defeated_missing_general_pruned_only_after_full_roster_walk():
@@ -831,7 +1097,7 @@ def test_defeated_missing_general_pruned_only_after_full_roster_walk():
     assert 'ゼウス' in mem['general_statuses']['statuses']
     assert mem['general_statuses']['suspected_departures'] == ['ゼウス']
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'roster'
     only = parse(roster(names=('どうし',), selected=0))
     assert post.step(only, mem, None) == [pad('down')]
@@ -846,15 +1112,15 @@ def test_old_run_identity_never_reuses_cached_status():
     mem['_run_identity'] = {'game': 'hanjuku-hero', 'runtime_id': 'new-run',
                             'generation': 2, 'lease_id': 'new-lease'}
     post.arm(mem)
-    assert mem['post_month_status']['statuses'] == {}
-    assert mem['post_month_status']['stage'] == 'await_map'
+    assert _flow(mem)['post_month_status']['statuses'] == {}
+    assert _flow(mem)['post_month_status']['stage'] == 'await_map'
 
 
 def test_scrolled_roster_cannot_discard_unseen_cached_general():
     mem = _persistent_memory('どうし', 'ゼウス')
     receipts.defeated(mem, 'どうし')
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'roster'
     # The selector starts on the list's tail, so failure to see どうし
     # has not established departure. Rewind before comparing membership.
@@ -947,7 +1213,7 @@ def test_arm_recalls_a_broken_boss_camp_without_exempting_it():
             'location': 'camp', 'broken': True, 'hp': 3, 'max_hp': 82,
             'marker': {'castle_candidate': 'けっかい'}}}}
     post.arm(mem)
-    assert mem['post_month_status']['tasks'] == [
+    assert _flow(mem)['post_month_status']['tasks'] == [
         {'kind': 'recall', 'name': 'ヴィーナス'}]
     assert 'boss_camp_exempt' not in mem
 
@@ -957,7 +1223,7 @@ def test_recall_task_starts_the_named_return_on_the_selected_camp(monkeypatch):
     from docich.hanjuku.state.regions import flow as _flow
     mem = memory(month='2-12')
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_jump',
                  job={'kind': 'recall', 'name': 'ヴィーナス'},
                  statuses={'ヴィーナス': {'location': 'camp', 'broken': True}})
@@ -968,6 +1234,7 @@ def test_recall_task_starts_the_named_return_on_the_selected_camp(monkeypatch):
                         lambda _screen, _mem, _frame: [pad('a')])
     assert post.step(screen, mem, object()) == [pad('a')]
     assert _flow(mem)['recall']['general'] == 'ヴィーナス'
+    assert _flow(mem)['recall']['fort_actor'] == 'ヴィーナス'
     assert _flow(mem)['recall']['stage'] == 'to_camp'
     assert state['stage'] == 'wait_recall'
 
@@ -979,7 +1246,7 @@ def test_recall_task_seeds_the_tent_body_cell_for_the_flag_retry(monkeypatch):
     from docich.hanjuku.state.regions import flow as _flow
     mem = memory(month='2-12')
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_jump',
                  job={'kind': 'recall', 'name': 'ヴィーナス'},
                  statuses={'ヴィーナス': {'location': 'camp', 'broken': True}})
@@ -992,6 +1259,25 @@ def test_recall_task_seeds_the_tent_body_cell_for_the_flag_retry(monkeypatch):
                         lambda _screen, _mem, _frame: [pad('a')])
     assert post.step(screen, mem, object()) == [pad('a')]
     assert _flow(mem)['recall']['camp_body'] == [160, 110]
+
+
+def test_wait_recall_releases_a_scene_covered_yes_no():
+    """docich#6643: 帰還待ちが月イチ確認画面を無入力で占有しない。
+
+    ch11 23-4 のボスフェーズでは、送信済み帰還を月初場面が覆った後の
+    yes_no を WAIT_RECALL が [] で握り続け、no_input_fallback まで約2.5分
+    止まった。recall 側は場面を「normal owner」へ返すため None を返す。
+    月次側もその None を透過し、prompts.yes_no_step へ渡す。
+    """
+    mem = memory(month='2-12')
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='wait_recall',
+                 job={'kind': 'recall', 'name': 'シェーブル'})
+    _flow(mem)['recall'] = {'stage': 'await_dispatch', 'scene_covered': True,
+                            'general': 'シェーブル', 'steps': 0}
+    prompt = Screen([], None, 'うむッ! いかんッ!', kind='yes_no')
+    assert post.step(prompt, mem, object()) is None
 
 
 def test_boss_adjacent_camp_exemption_expires_into_a_recall():
@@ -1008,16 +1294,16 @@ def test_boss_adjacent_camp_exemption_expires_into_a_recall():
     # 除外上限までの各月では帰還タスクを積まず、除外月数だけを進める。
     for month in range(2, post.BOSS_CAMP_EXEMPT_MONTHS + 2):
         mem['month'] = f'{month}-1'
-        mem.pop('post_month_status', None)
+        _flow(mem).pop('post_month_status', None)
         post.arm(mem)
         # タスク無しの月は cached の早期復帰で owner が残らない。
-        assert 'post_month_status' not in mem, mem['post_month_status']
+        assert 'post_month_status' not in _flow(mem), _flow(mem)['post_month_status']
         assert mem['boss_camp_exempt'] == {'ゼウス': month - 1}
     # 上限を超えた月では帰還タスクへ戻る（複数月を跨ぐ到達性）。
     mem['month'] = f'{post.BOSS_CAMP_EXEMPT_MONTHS + 2}-1'
-    mem.pop('post_month_status', None)
+    _flow(mem).pop('post_month_status', None)
     post.arm(mem)
-    assert mem['post_month_status']['tasks'] == [
+    assert _flow(mem)['post_month_status']['tasks'] == [
         {'kind': 'recall', 'name': 'ゼウス'}]
     assert mem['boss_camp_exempt'] == {
         'ゼウス': post.BOSS_CAMP_EXEMPT_MONTHS + 1}
@@ -1035,13 +1321,13 @@ def test_boss_adjacent_camp_exemption_resets_when_the_camp_resolves():
     mem['month'] = '2-1'
     post.arm(mem)
     assert mem['boss_camp_exempt'] == {'ゼウス': 1}
-    mem.pop('post_month_status', None)
+    _flow(mem).pop('post_month_status', None)
     mem['general_statuses']['statuses'] = {
         'ゼウス': {'location': 'castle', 'castle': 'アルマムーン'}}
     mem['month'] = '3-1'
     post.arm(mem)
     assert 'boss_camp_exempt' not in mem
-    mem.pop('post_month_status', None)
+    _flow(mem).pop('post_month_status', None)
     mem['general_statuses']['statuses'] = {
         'ゼウス': {'location': 'camp',
                   'marker': {'castle_candidate': 'けっかい'}}}
@@ -1060,7 +1346,7 @@ def _castle_menu_with_hand():
 def test_task_menu_backs_out_of_a_stray_castle_menu():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_menu', job={'kind': 'locate', 'name': 'ゼウス'}, steps=0)
     assert post.step(_castle_menu_with_hand(), mem, None) == [pad('b')]
     # The owner keeps the stage: the map after the B resumes the X menu.
@@ -1070,7 +1356,7 @@ def test_task_menu_backs_out_of_a_stray_castle_menu():
 def test_open_menu_backs_out_of_a_stray_castle_menu():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', steps=0)
     assert post.step(_castle_menu_with_hand(), mem, None) == [pad('b')]
 
@@ -1078,18 +1364,30 @@ def test_open_menu_backs_out_of_a_stray_castle_menu():
 def test_blocked_status_closes_a_stray_castle_menu_before_releasing():
     mem = memory()
     post.arm(mem)
-    mem['post_month_status'].update(stage='blocked', failure='roster_end_unconfirmed')
+    _flow(mem)['post_month_status'].update(stage='blocked', failure='roster_end_unconfirmed')
     assert post.step(_castle_menu_with_hand(), mem, None) == [pad('b')]
-    assert 'post_month_status' not in mem
-    assert mem['post_month_status_last']['failed'] == 'roster_end_unconfirmed'
+    assert 'post_month_status' not in _flow(mem)
+    assert _flow(mem)['post_month_status_last']['failed'] == 'roster_end_unconfirmed'
     # The next field observation belongs to the ordinary planner.
     assert post.step(Screen([], None, '', kind='map'), mem, None) is None
+
+
+def test_stray_menu_backout_yields_to_an_active_sortie_order():
+    # docich#6386: order_start後、target pickerで sortie_attempt が立つ前の
+    # castle/list menu を月次処理がBで閉じると出撃が中断する。
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='task_menu', job={'kind': 'locate', 'name': 'ゼウス'}, steps=0)
+    _plan_region(mem)['active'] = '4-B1'
+    assert post.step(_castle_menu_with_hand(), mem, None) is None
+    assert state['stage'] == 'task_menu'
 
 
 def test_stray_menu_back_out_is_bounded():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_menu', job={'kind': 'locate', 'name': 'ゼウス'}, steps=0)
     outs = [post.step(_castle_menu_with_hand(), mem, None) for _ in range(post.STRAY_MENU_BACKOUTS + 4)]
     assert outs[0] == [pad('b')]
@@ -1110,7 +1408,7 @@ def _battle_result_interrupt(mem, ally='ゼウス', *, away=1):
 def test_battle_result_reopens_interrupted_monthly_roster_instead_of_planning():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='status', selected='ゼウス', names=['どうし'],
                  top_confirmed=True, list_moves=2, phase_reads=5,
                  statuses={'ゼウス': _known_status('ゼウス')},
@@ -1124,7 +1422,7 @@ def test_battle_result_reopens_interrupted_monthly_roster_instead_of_planning():
     assert not state.get('markers')
     assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
     assert state['stage'] == 'open_menu'
-    assert 'post_month_status' in mem
+    assert 'post_month_status' in _flow(mem)
     assert not _plan_region(mem).get('chart_plan')
     assert any(r['decision'] == 'post_month_battle_resume'
                and r['observed_metric']['previous_stage'] == 'status'
@@ -1134,7 +1432,7 @@ def test_battle_result_reopens_interrupted_monthly_roster_instead_of_planning():
 def test_battle_result_reopens_same_monthly_named_task_without_losing_queue():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     job = {'kind': 'locate', 'name': 'ゼウス'}
     remaining = [{'kind': 'repair', 'name': 'どうし'}]
     state.update(stage='task_jump', job=job, tasks=remaining, steps=19,
@@ -1145,13 +1443,13 @@ def test_battle_result_reopens_same_monthly_named_task_without_losing_queue():
     assert state['tasks'] == remaining
     assert state['steps'] == 0
     assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
-    assert 'post_month_status' in mem
+    assert 'post_month_status' in _flow(mem)
 
 
 def test_battle_result_retries_a_blocked_monthly_status_read_instead_of_idle_hold():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='blocked', failure='status_unreadable', steps=post.MAX_STEPS + 1,
                  names=['どうし'], top_confirmed=True)
     _battle_result_interrupt(mem)
@@ -1164,7 +1462,7 @@ def test_battle_result_retries_a_blocked_monthly_status_read_instead_of_idle_hol
 def test_unfinished_battle_does_not_rewind_monthly_status():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='roster', names=['どうし'], top_confirmed=True)
     _battle_result_interrupt(mem, away=0)
     assert 'battle' in mem
@@ -1174,10 +1472,29 @@ def test_unfinished_battle_does_not_rewind_monthly_status():
                    for r in mem['_records'])
 
 
+def test_replacement_battle_panel_does_not_rewind_monthly_status():
+    from docich.hanjuku.flows import battle as battle_flow
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster', names=['どうし'], top_confirmed=True)
+    mem['battle'] = {
+        'ally': 'ゼウス', 'enemy': 'ミント', 'ally_hp': 40, 'enemy_hp': 0,
+        'away': 1, 'cards_used': [], 'card_consumption_complete': True,
+        'step': None, 'castle': None, 'side': None,
+    }
+    battle_flow.battle_end(mem, 'battle', panel_changed=True)
+    assert 'battle' not in mem
+    assert state['stage'] == 'roster'
+    assert state['names'] == ['どうし']
+    assert not any(r['decision'] == 'post_month_battle_resume'
+                   for r in mem['_records'])
+
+
 def test_battle_result_preserves_live_monthly_repair_owner():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='wait_repair', job={'kind': 'repair', 'name': 'ゼウス'},
                  tasks=[{'kind': 'locate', 'name': 'どうし'}])
     _battle_result_interrupt(mem, ally='アテナ')
@@ -1189,7 +1506,7 @@ def test_battle_result_preserves_live_monthly_repair_owner():
 def test_battle_resume_is_scoped_to_active_month_and_chapter():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'status'
     mem['month'] = '2-7'
     post.resume_after_battle(mem, {'ally': 'ゼウス'})
@@ -1201,7 +1518,7 @@ def test_battle_resume_is_scoped_to_active_month_and_chapter():
 def test_battle_result_closes_old_roster_before_reopening_monthly_scan():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='roster', names=['どうし'], top_confirmed=True)
     _battle_result_interrupt(mem, ally='ゼウス')
     assert state['stage'] == 'await_map'
@@ -1216,7 +1533,7 @@ EIGHT_GENERALS = ('どうし', 'ゼウス', 'ヴィーナス', 'ココット', '
 
 
 def _full_walk_state(mem, visited):
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='roster', names=list(visited),
                  statuses={name: _known_status(name) for name in EIGHT_GENERALS},
                  dirty=[], markers={}, top_confirmed=True,
@@ -1283,8 +1600,8 @@ def test_end_stall_never_completes_a_partial_walk():
     # The blocked owner then releases the field (v505): the failure is kept
     # in post_month_status_last without writing anything verified.
     assert post.step(last, mem, None) is None
-    assert 'post_month_status' not in mem
-    assert mem['post_month_status_last']['failed'] == 'roster_end_unconfirmed'
+    assert 'post_month_status' not in _flow(mem)
+    assert _flow(mem)['post_month_status_last']['failed'] == 'roster_end_unconfirmed'
     assert 'general_statuses' not in mem
     assert not any(r['decision'] == 'post_month_general_departed'
                    for r in mem['_records'])
@@ -1305,10 +1622,10 @@ def test_lost_march_general_is_rechecked_by_the_next_status_pass():
     _world(mem)['general_location_unknown'] = ['ゼウス']
     assert mem['general_statuses']['dirty'] == {}
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     assert state['stage'] == 'await_map'
     assert state['dirty'] == ['ゼウス']
-    assert mem['post_month_status'] is state
+    assert _flow(mem)['post_month_status'] is state
     state['stage'] = 'roster'
     first = parse(roster(names=('どうし', 'ゼウス'), selected=0))
     second = parse(roster(names=('どうし', 'ゼウス'), selected=1))
@@ -1332,7 +1649,7 @@ def test_unknown_location_outside_the_verified_roster_is_pruned():
     _world(mem)['general_location_unknown'] = ['セルリアク']
     post.arm(mem)
     assert _world(mem)['general_location_unknown'] == []
-    assert 'post_month_status' not in mem
+    assert 'post_month_status' not in _flow(mem)
     pruned = [r for r in mem['_records']
               if r['decision'] == 'post_month_unknown_location_pruned']
     assert len(pruned) == 1
@@ -1345,7 +1662,7 @@ def test_unknown_joined_general_is_kept_until_the_roster_reads_him():
     _world(mem)['general_location_unknown'] = ['ゼウス']
     post.arm(mem)
     assert _world(mem)['general_location_unknown'] == ['ゼウス']
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     assert state['stage'] == 'await_map'  # the pending join forces the walk
     assert 'ゼウス' not in state['dirty']  # read as a new name, not as cached
 
@@ -1368,7 +1685,7 @@ def test_departed_general_leaves_the_unknown_location_queue():
     # general proven absent from the roster stayed queued for a recheck.
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='roster', names=[EIGHT_GENERALS[0]], dirty=[],
                  markers={}, top_confirmed=True, list_moves=1,
                  statuses={EIGHT_GENERALS[0]: _known_status(EIGHT_GENERALS[0]),
@@ -1392,7 +1709,7 @@ def test_a_recheck_queued_during_the_pass_still_reaches_the_next_month():
     mem['country_general_count'] = {'scope': [1, '1-7'], 'identity': None,
                                     'count': 3}
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     assert state['dirty'] == []
     mem.pop('country_general_count')  # only needed to open the walk
     state.update(stage='roster', names=['どうし', 'ゼウス'], top_confirmed=True,
@@ -1408,14 +1725,14 @@ def test_a_recheck_queued_during_the_pass_still_reaches_the_next_month():
     assert _world(mem)['general_location_unknown'] == ['ゼウス']
     mem['month'] = '1-8'
     post.arm(mem)
-    assert mem['post_month_status']['dirty'] == ['ゼウス']
+    assert _flow(mem)['post_month_status']['dirty'] == ['ゼウス']
 
 
 
 def test_visible_roster_hop_uses_first_frame_for_highlight_gate():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'open_menu'
     first = parse(roster(names=('どうし', 'ゼウス'), selected=0))
     assert post.step(first, mem, None) == []  # first distinct highlight reading
@@ -1431,7 +1748,7 @@ def test_visible_roster_hop_uses_first_frame_for_highlight_gate():
 def test_visible_roster_hop_moves_cached_member_without_idle_observation():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', statuses={'どうし': {'location': 'castle'}})
     first = parse(roster(names=('どうし', 'ゼウス'), selected=0))
     assert post.step(first, mem, None) == [pad('down')]
@@ -1442,7 +1759,7 @@ def test_visible_roster_hop_moves_cached_member_without_idle_observation():
 def test_task_menu_hop_selects_visible_named_actor_once():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='task_menu', job={'kind': 'locate', 'name': 'ゼウス'})
     frame = parse(roster(names=('どうし', 'ゼウス'), selected=1))
     assert post.step(frame, mem, None) == [pad('select')]
@@ -1487,7 +1804,7 @@ def test_carry_queue_arms_the_hero_castle_manifest_without_a_status_walk():
         mem['general_statuses']['statuses'][name].update(location='carry', castle=None)
     mem['garrison'] = {'アルマムーン': ['どうし']}
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     assert state['stage'] == 'manifest'
     assert state['dirty'] == []
     assert state['manifest']['castle'] == 'アルマムーン'
@@ -1500,9 +1817,9 @@ def test_carry_queue_without_a_hero_castle_reuses_the_cache_without_input():
     mem['general_statuses']['statuses']['ゼウス'].update(location='carry', castle=None)
     mem['garrison'] = {}
     post.arm(mem)
-    assert 'post_month_status' not in mem
-    assert mem['post_month_status_last']['result'] == 'unchanged_cached'
-    assert mem['post_month_status_last']['carry'] == ['ゼウス']
+    assert 'post_month_status' not in _flow(mem)
+    assert _flow(mem)['post_month_status_last']['result'] == 'unchanged_cached'
+    assert _flow(mem)['post_month_status_last']['carry'] == ['ゼウス']
 
 
 def test_complete_scan_accepts_carry_and_starts_queue_tracking():
@@ -1528,7 +1845,7 @@ def test_manifest_binds_residents_and_leaves_unlisted_carry_waiters():
         mem['general_statuses']['statuses'][name].update(location='carry', castle=None)
     mem['garrison'] = {'アルマムーン': ['どうし']}
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     post._apply_manifest(mem, state, ['どうし', 'ゼウス'],
                          complete=True, evidence='wrapped')
     assert state['statuses']['ゼウス']['location'] == 'castle'
@@ -1539,7 +1856,7 @@ def test_manifest_binds_residents_and_leaves_unlisted_carry_waiters():
     assert _world(mem)['garrison']['アルマムーン'] == ['どうし', 'ゼウス']
     assert mem['general_statuses']['statuses']['ゼウス']['location'] == 'castle'
     assert mem['carry_manifest_scope'] == [1, '1-7']
-    assert mem['post_month_status_last'] if 'post_month_status_last' in mem else True
+    assert _flow(mem)['post_month_status_last'] if 'post_month_status_last' in _flow(mem) else True
 
 
 def test_manifest_navigation_reaches_the_hero_castle_and_finishes():
@@ -1547,8 +1864,9 @@ def test_manifest_navigation_reaches_the_hero_castle_and_finishes():
     mem['general_statuses']['statuses']['ゼウス'].update(location='carry', castle=None)
     mem['garrison'] = {'アルマムーン': ['どうし']}
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     with patch.object(post, 'menu_to', return_value='here'), \
+         patch.object(post, 'menu_move', return_value='here'), \
          patch.object(post.map_registration, '_label', return_value='アルマムーン'):
         assert post.step(Screen([], None, '', kind='map'), mem, None) == [pad('x')]
         assert state['stage'] == 'task_menu'
@@ -1569,8 +1887,8 @@ def test_manifest_navigation_reaches_the_hero_castle_and_finishes():
     assert state['stage'] == 'manifest_close'
     assert post.step(Screen([], (40, 184), '', kind='castle_menu'), mem, None) == [pad('b')]
     assert post.step(Screen([], None, '', kind='map'), mem, None) == []
-    assert 'post_month_status' not in mem
-    assert mem['post_month_status_last']['manifest_done'] is True
+    assert 'post_month_status' not in _flow(mem)
+    assert _flow(mem)['post_month_status_last']['manifest_done'] is True
 
 
 def test_manifest_walks_the_sortie_list_and_finishes_without_individual_status():
@@ -1579,7 +1897,7 @@ def test_manifest_walks_the_sortie_list_and_finishes_without_individual_status()
         mem['general_statuses']['statuses'][name].update(location='carry', castle=None)
     mem['garrison'] = {'アルマムーン': ['どうし']}
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state['stage'] = 'manifest_list'
     for index in (0, 1, 2, 0):
         assert post.step(_general_list(('どうし', 'ゼウス', 'ヴィーナス'), index),
@@ -1589,8 +1907,8 @@ def test_manifest_walks_the_sortie_list_and_finishes_without_individual_status()
     assert state['statuses']['ヴィーナス']['location'] == 'castle'
     assert state['stage'] == 'manifest_close'
     assert post.step(Screen([], None, '', kind='map'), mem, None) == []
-    assert 'post_month_status' not in mem
-    assert mem['post_month_status_last']['manifest_done'] is True
+    assert 'post_month_status' not in _flow(mem)
+    assert _flow(mem)['post_month_status_last']['manifest_done'] is True
     assert not any(r['decision'] == 'post_month_status_complete'
                    for r in mem['_records'])
 
@@ -1600,7 +1918,7 @@ def test_manifest_satisfied_resident_with_hp_dirty_skips_the_triangle():
     mem['general_statuses']['statuses']['ゼウス'].update(location='carry', castle=None)
     mem['garrison'] = {'アルマムーン': ['どうし']}
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     post._apply_manifest(mem, state, ['どうし', 'ゼウス'],
                          complete=True, evidence='wrapped')
     state.update(stage='roster', names=[], dirty=['ゼウス'],
@@ -1623,7 +1941,7 @@ def test_manifest_state_survives_the_bot_json_write():
     mem['general_statuses']['statuses']['ゼウス'].update(location='carry', castle=None)
     mem['garrison'] = {'アルマムーン': ['どうし']}
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     post._apply_manifest(mem, state, ['どうし', 'ゼウス'],
                          complete=True, evidence='wrapped')
     assert isinstance(state['manifest_satisfied'], list)
@@ -1639,11 +1957,11 @@ def test_waiting_carry_row_can_cross_the_month_boundary():
     assert receipts._carry_eligible(row, ('location',)) is False
 
 
-def _wait_recall_state(mem, name='ヴィーナス'):
+def _wait_recall_state(mem, name='ヴィーナス', kind='recall'):
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='wait_recall', started_tick=100,
-                 job={'kind': 'recall', 'name': name}, tasks=[])
+                 job={'kind': kind, 'name': name}, tasks=[])
     return state
 
 
@@ -1665,16 +1983,139 @@ def test_interrupted_recall_task_is_requeued_in_the_same_month():
 
 def test_dispatched_recall_task_is_not_requeued():
     # 帰還Aの送信記録がある場合は再送しない（同じ帰還の二重指示を避ける）。
+    # 証跡不足で camp_recheck が roster read を開始できない map は、
+    # 到着確認待ちが占有せず通常の所有者へ返す（docich#6391）。
     from docich.hanjuku.state.regions import flow as _flow
     mem = memory(month='2-12')
     state = _wait_recall_state(mem)
     _flow(mem)['recall_verification'] = {
         'general': 'ヴィーナス', 'input_sent': True,
         'status': 'arrival_unconfirmed', 'requested_tick': 120}
-    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert post.step(Screen([], None, '', kind='map'), mem, None) is None
     assert state['tasks'] == []
     assert not any(r['decision'] == 'post_month_recall_requeued'
                    for r in mem['_records'])
+
+
+_ARRIVAL_IDENTITY = {'game': 'hanjuku-hero', 'runtime_id': 'rt-6022',
+                     'generation': 3, 'lease_id': 'lease-6022'}
+
+
+def _arrival_verification(name='ヴィーナス', status='arrival_unconfirmed',
+                          requested_tick=120):
+    return {'general': name, 'input_sent': True, 'status': status,
+            'requested_tick': requested_tick,
+            'identity': dict(_ARRIVAL_IDENTITY), 'chapter': 1,
+            'request_trace': {**_ARRIVAL_IDENTITY,
+                              'decision_id': 'rt-6022:3:77',
+                              'frame_sha256': 'a' * 64}}
+
+
+def test_dispatched_unconfirmed_recall_waits_for_the_roster_read():
+    # docich#6022: dispatch accepted but arrival never proven used to close
+    # the task silently while the general stayed camped for months. The task
+    # now stays in wait_recall and a retreat_rechecks row lets camp_recheck's
+    # bounded arrival_check_only roster read own the confirmation.
+    from docich.hanjuku.flows import camp_recheck as camp_recheck_flow
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12', _run_identity=dict(_ARRIVAL_IDENTITY), tick=200)
+    state = _wait_recall_state(mem)
+    _flow(mem)['recall_verification'] = _arrival_verification()
+    post.step(Screen([], None, '', kind='map'), mem, None)
+    assert state['stage'] == 'wait_recall'
+    assert state['job'] == {'kind': 'recall', 'name': 'ヴィーナス'}
+    assert state['tasks'] == []
+    row = _flow(mem)['retreat_rechecks']['ヴィーナス']
+    assert row['status'] == 'arrival_unconfirmed'
+    assert row['trigger'] == 'task_recall_arrival'
+    # The row's borrowed proof is complete enough to arm the read itself.
+    assert camp_recheck_flow._arrival_request(mem, 'ヴィーナス', row) is not None
+    assert not any(r['decision'] == 'post_month_task_result'
+                   for r in mem['_records'])
+
+
+def test_arrival_wait_releases_an_active_sortie_menu():
+    # docich#6382: a dispatched recall's arrival proof is bookkeeping. While
+    # that proof is still pending, the castle menu opened by the active sortie
+    # belongs to deploy_step; holding it in wait_recall left
+    # しゅつげき/ステータス untouched until the semantic-stall cap.
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12', _run_identity=dict(_ARRIVAL_IDENTITY), tick=200)
+    state = _wait_recall_state(mem)
+    _flow(mem)['recall_verification'] = _arrival_verification()
+    _plan_region(mem)['active'] = '4-B1'
+    screen = Screen([], None, 'しゅつげきステータス', kind='castle_menu')
+    assert post.step(screen, mem, None) is None
+    assert state['stage'] == 'wait_recall'
+    assert state['job'] == {'kind': 'recall', 'name': 'ヴィーナス'}
+
+
+def test_arrival_wait_releases_an_unowned_menu_frame():
+    # docich#6391: once the return A has been dispatched, the wait is only
+    # bookkeeping. camp_recheck returns None when it has no active roster-read
+    # opinion on a leftover main_menu; swallowing that frame here kept the
+    # shop-phase menu frozen until no_input_fallback.
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12', _run_identity=dict(_ARRIVAL_IDENTITY), tick=200)
+    state = _wait_recall_state(mem)
+    _flow(mem)['recall_verification'] = _arrival_verification()
+    screen = Screen([], None, '', kind='main_menu')
+    assert post.step(screen, mem, None) is None
+    assert state['stage'] == 'wait_recall'
+    assert state['job'] == {'kind': 'recall', 'name': 'ヴィーナス'}
+
+
+def test_arrival_wait_expires_into_a_named_unconfirmed_result():
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12', _run_identity=dict(_ARRIVAL_IDENTITY))
+    state = _wait_recall_state(mem)
+    state['recall_arrival_since'] = {'general': 'ヴィーナス', 'tick': 100}
+    mem['tick'] = 100 + post.RECALL_ARRIVAL_WAIT_TICKS + 1
+    _flow(mem)['recall_verification'] = _arrival_verification()
+    post.step(Screen([], None, '', kind='map'), mem, None)
+    assert state['stage'] == 'process'
+    assert 'recall_arrival_since' not in state
+    assert any(r['decision'] == 'post_month_task_result'
+               and r.get('resulting_event') == 'recall_arrival_unconfirmed'
+               for r in mem['_records'])
+    assert any(r['decision'] == 'post_month_recall_arrival_unconfirmed'
+               for r in mem['_records'])
+
+
+def test_observed_castle_arrival_completes_the_recall_task():
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12', _run_identity=dict(_ARRIVAL_IDENTITY))
+    state = _wait_recall_state(mem)
+    _flow(mem)['recall_verification'] = _arrival_verification(
+        status='in_castle_observed')
+    post.step(Screen([], None, '', kind='map'), mem, None)
+    assert state['stage'] == 'process'
+    assert any(r['decision'] == 'post_month_task_result'
+               and r.get('resulting_event') == 'recall_arrival_observed'
+               for r in mem['_records'])
+
+
+def test_move_mode_lost_marks_a_free_monthly_retry():
+    # docich#6022: いどうモード喪失は帰還A未送信の中断なので、月次タスクの
+    # 再試行予算を消費しない (recall.py が recall_interrupted を刻む)。
+    from docich.hanjuku.flows import recall as recall_flow
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12')
+    recall_state = {'stage': 'dest', 'target': [10, 20], 'goal': 'オケアナ'}
+    _flow(mem)['recall'] = recall_state
+    recall_flow._recall_move_mode_lost(
+        mem, recall_state, Screen([], None, '', kind='map'))
+    assert 'recall' not in _flow(mem)
+    assert _flow(mem)['recall_interrupted'] == mem['tick']
+
+    state = _wait_recall_state(mem)
+    state['recall_task_retries'] = {'ヴィーナス': post.RECALL_TASK_RETRIES}
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['tasks'] == [{'kind': 'recall', 'name': 'ヴィーナス'}]
+    assert state['recall_task_retries'] == {'ヴィーナス': post.RECALL_TASK_RETRIES}
+    record = [r for r in mem['_records']
+              if r['decision'] == 'post_month_recall_requeued'][-1]
+    assert record['observed_metric']['battle_interrupt'] is True
 
 
 def test_stale_dispatch_receipt_does_not_suppress_the_retry():
@@ -1695,6 +2136,106 @@ def test_recall_task_retry_is_bounded():
     state = _wait_recall_state(mem)
     state['recall_task_retries'] = {'ヴィーナス': post.RECALL_TASK_RETRIES}
     _flow(mem).pop('recall', None)
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['tasks'] == []
+    assert state['stage'] == 'process'
+
+
+def test_boss_move_task_is_requeued_within_the_bounded_budget():
+    # docich#5789: a ch10 White House camper is intentionally not sent home;
+    # boss_move is the only monthly resolution path, so losing its recall flow
+    # must requeue the same boss_move job instead of ending the month.
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12')
+    state = _wait_recall_state(mem, kind='boss_move')
+    state['job']['goal'] = 'ボス'
+    _flow(mem).pop('recall', None)
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['tasks'] == [
+        {'kind': 'boss_move', 'name': 'ヴィーナス', 'goal': 'ボス'}]
+    assert state['recall_task_retries'] == {'ヴィーナス': 1}
+    assert state['stage'] == 'process'
+
+
+def test_boss_move_task_retry_is_bounded():
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12')
+    state = _wait_recall_state(mem, kind='boss_move')
+    state['recall_task_retries'] = {'ヴィーナス': post.RECALL_TASK_RETRIES}
+    _flow(mem).pop('recall', None)
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['tasks'] == []
+    assert state['stage'] == 'process'
+
+
+def test_month_end_fort_deferral_is_not_requeued():
+    # docich#5846: the deliberate month-end fort deferral pops the recall flow
+    # before dispatch, but it is not an interrupted send to retry in the same
+    # month — even when the monthly job is boss_move.
+    from docich.hanjuku.flows import recall as recall_flow
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12')
+    state = _wait_recall_state(mem, kind='boss_move')
+    state['job']['goal'] = 'ボス'
+    recall_state = {'target': [139, 119], 'stage': 'fort_menu',
+                    'fort_actor': 'ヴィーナス'}
+    recall_flow._leave_fort(mem, recall_state,
+                            '月末場面までの猶予が短いため、砦しゅつげきを次月へ延期',
+                            [], month_end_deferred=True)
+    assert _flow(mem)['recall_deferral']['general'] == 'ヴィーナス'
+
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['tasks'] == []
+    assert 'recall_task_retries' not in state
+    assert 'recall_deferral' not in _flow(mem)
+    assert not any(r['decision'] == 'post_month_recall_requeued'
+                   for r in mem['_records'])
+    assert any(r['decision'] == 'post_month_task_result'
+               and r.get('resulting_event') == 'recall_deferred_month_end'
+               for r in mem['_records'])
+
+
+def test_a_prior_month_fort_deferral_does_not_suppress_the_retry():
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12')
+    state = _wait_recall_state(mem, kind='boss_move')
+    _flow(mem)['recall_deferral'] = {
+        'kind': 'month_end_fort_sortie', 'general': 'ヴィーナス',
+        'chapter': 1, 'month': '2-11', 'camp': [139, 119],
+    }
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['tasks'] == [{'kind': 'boss_move', 'name': 'ヴィーナス'}]
+    assert 'recall_deferral' not in _flow(mem)
+
+
+def test_interrupted_boss_move_retry_does_not_spend_the_bounded_budget():
+    # A battle/scene interruption is not the boss_move flow's own failed
+    # attempt: even at the ordinary retry cap it receives the same free retry
+    # as an interrupted home recall, bounded by RECALL_INTERRUPT_GRACE.
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12')
+    state = _wait_recall_state(mem, kind='boss_move')
+    state['job']['goal'] = 'ボス'
+    state['recall_task_retries'] = {'ヴィーナス': post.RECALL_TASK_RETRIES}
+    _flow(mem).pop('recall', None)
+    _flow(mem)['recall_interrupted'] = mem['tick']
+    assert post.step(Screen([], None, '', kind='map'), mem, None) == []
+    assert state['tasks'] == [
+        {'kind': 'boss_move', 'name': 'ヴィーナス', 'goal': 'ボス'}]
+    assert state['recall_task_retries'] == {'ヴィーナス': post.RECALL_TASK_RETRIES}
+    record = [r for r in mem['_records']
+              if r['decision'] == 'post_month_recall_requeued'][-1]
+    assert record['observed_metric']['battle_interrupt'] is True
+
+
+def test_expired_boss_move_interruption_does_not_bypass_the_retry_budget():
+    from docich.hanjuku.state.regions import flow as _flow
+    mem = memory(month='2-12')
+    state = _wait_recall_state(mem, kind='boss_move')
+    state['recall_task_retries'] = {'ヴィーナス': post.RECALL_TASK_RETRIES}
+    mem['tick'] = 100 + post.RECALL_INTERRUPT_GRACE + 1
+    _flow(mem).pop('recall', None)
+    _flow(mem)['recall_interrupted'] = 100
     assert post.step(Screen([], None, '', kind='map'), mem, None) == []
     assert state['tasks'] == []
     assert state['stage'] == 'process'
@@ -1746,6 +2287,10 @@ def test_dispatch_terminal_preserves_interrupt_for_monthly_retry_budget():
     _flow(mem)['recall_interrupted'] = 150
 
     recall_flow._recall_dispatch_step(Screen([], None, '', kind='map'), mem, dispatch)
+    # docich#5665: the six-observation window demotes to a stale wait instead
+    # of terminating; drive through its 12-step bound to reach the terminal.
+    for _ in range(12):
+        recall_flow._recall_dispatch_step(Screen([], None, '', kind='map'), mem, dispatch)
 
     verification = _flow(mem)['recall_verification']
     assert verification['status'] == 'dispatch_unconfirmed'
@@ -1868,7 +2413,7 @@ def test_a_long_unread_camp_row_is_measured_again():
                       'location_observed': True, 'hp': 30, 'max_hp': 30},
         }}
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     assert 'マフィン' in state['dirty']
     assert 'ブリー' not in state['dirty']
 
@@ -1877,7 +2422,7 @@ def test_open_menu_retries_x_past_the_old_read_gate():
     # docich#4653: reads 3/6 are not the only chance to open the menu.
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     # step() advances phase_reads before the stage code reads it.
     state.update(stage='open_menu', phase_reads=8)
     field = Screen([], None, '', kind='map')
@@ -1889,7 +2434,7 @@ def test_open_menu_retries_x_past_the_old_read_gate():
 def test_open_menu_retries_are_bounded_per_stage():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=0)
     field = Screen([], None, '', kind='map')
     pressed = 0
@@ -1902,7 +2447,7 @@ def test_open_menu_retries_are_bounded_per_stage():
 def test_a_new_stage_restores_the_open_budget():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=3, open_tries=post.OPEN_MENU_TRIES)
     field = Screen([], None, '', kind='map')
     assert post.step(field, mem, None) == []
@@ -1917,21 +2462,128 @@ def test_a_handless_main_menu_walks_to_shougun_deterministically():
     # docich#4655: a missed hand on the menu must not leave the scan idle.
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu')
     menu = Screen([], None, 'ステータス', kind='main_menu')
-    got = [post.step(menu, mem, None) for _ in range(9)]
+    got = [post.step(menu, mem, None) for _ in range(post.MAIN_MENU_BLIND_UPS + 2)]
     assert got[:post.MAIN_MENU_BLIND_UPS] == [[pad('up')]] * post.MAIN_MENU_BLIND_UPS
     assert got[post.MAIN_MENU_BLIND_UPS] == [pad('down')]
     assert got[post.MAIN_MENU_BLIND_UPS + 1] == [pad('a')]
     assert state['stage'] == 'roster'
 
 
+def test_a_main_menu_roster_fade_gets_a_short_grace():
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster')
+    menu = Screen([], None, 'ステータス', kind='main_menu')
+    assert post.step(menu, mem, None) == []
+    assert state['stage'] == 'roster'
+    assert 'roster_reopens' not in state
+
+
+def test_an_overclosed_roster_reopens_from_the_main_menu():
+    # docich#6570: closing one general's status could close the roster as well,
+    # leaving stage='roster' on the parent main_menu. The old branch required a
+    # visible roster row and returned [] until no_input_fallback. Re-enter the
+    # bounded menu walk instead; already collected statuses survive the rewind.
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster', names=['どうし'], top_confirmed=True,
+                 statuses={'どうし': {'location': 'castle'}},
+                 phase_reads=post.ROSTER_OPEN_GRACE + 1)
+    menu = Screen([], None, 'ステータス', kind='main_menu')
+    assert post.step(menu, mem, None) == [pad('up')]
+    assert state['stage'] == 'open_menu'
+    assert state['statuses'] == {'どうし': {'location': 'castle'}}
+    assert state['roster_reopens'] == 1
+    assert any(r['decision'] == 'post_month_roster_reopen' for r in mem['_records'])
+
+
+def test_an_overclosed_roster_next_reopens_from_the_main_menu():
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster_next', names=['どうし'],
+                 statuses={'どうし': {'location': 'castle'}},
+                 phase_reads=post.ROSTER_OPEN_GRACE + 1)
+    menu = Screen([], None, 'ステータス', kind='main_menu')
+    assert post.step(menu, mem, None) == [pad('up')]
+    assert state['stage'] == 'open_menu'
+    assert state['roster_reopens'] == 1
+
+
+def test_roster_next_releases_a_leftover_castle_menu():
+    # docich#6641: a swallowed second B left the sortie source castle menu
+    # open while the monthly scan was in roster_next. The scan cannot read
+    # that menu; claiming it with [] reached no_input_fallback after 101
+    # observations. Release it so the ordinary orderless castle-menu owner
+    # closes it on the same observation.
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster_next', names=['どうし'],
+                 statuses={'どうし': {'location': 'castle'}})
+    assert post.step(_castle_menu_with_hand(), mem, None) is None
+    assert state['stage'] == 'roster_next'
+
+
+def test_roster_next_leftover_castle_menu_is_closed_before_the_fallback(monkeypatch):
+    from docich.hanjuku import orchestrator as orchestrator_module
+    import docich.hanjuku.os_layer.screen as screen_module
+    from docich.hanjuku.os_layer.pixels import Frame
+
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster_next', names=['どうし'],
+                 statuses={'どうし': {'location': 'castle'}})
+    menu = Screen([], (120, 112, 136, 128), 'しゅつげき ステータス', kind='castle_menu')
+    monkeypatch.setattr(orchestrator_module, 'classify', lambda _frame: 'field_menu')
+    monkeypatch.setattr(screen_module, 'parse', lambda _frame, phase=None: menu)
+    frame = Frame(256, 224, bytes(256 * 224 * 3))
+
+    actions, updated = orchestrator_module.decide(frame, {'policy': mem})
+
+    assert actions == [pad('b')]
+    assert not any(row['decision'] == 'no_input_fallback' for row in updated['_records'])
+
+
+def test_an_overclosed_roster_recovers_from_the_field_map():
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster', names=['どうし'],
+                 statuses={'どうし': {'location': 'castle'}})
+    field = Screen([], None, '', kind='map')
+    assert post.step(field, mem, None) == []
+    assert state['stage'] == 'open_menu'
+    assert state['roster_reopens'] == 1
+    assert post.step(field, mem, None) == []
+    assert post.step(field, mem, None) == []
+    assert post.step(field, mem, None) == [pad('x')]
+
+
+def test_an_overclosed_roster_reopen_is_bounded():
+    mem = memory()
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='roster', roster_reopens=post.MENU_RETRIES,
+                 phase_reads=post.ROSTER_OPEN_GRACE + 1)
+    menu = Screen([], None, 'ステータス', kind='main_menu')
+    assert post.step(menu, mem, None) == [pad('b')]
+    assert state['stage'] == 'blocked'
+    assert state['failure'] == 'roster_reopen_failed'
+    assert any(r['decision'] == 'post_month_status_unverified' for r in mem['_records'])
+
+
 def test_the_scan_stands_down_while_a_castle_jump_runs():
     # docich#4658: the sortie trip owns the field and its menus.
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=2)
     mem['castle_jump'] = {
         'mode': 'menu', 'phase': 'menu',
@@ -1944,7 +2596,7 @@ def test_the_scan_stands_down_while_a_castle_jump_runs():
 def test_the_scan_keeps_its_own_reanchor_jump():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=2)
     mem['castle_jump'] = {
         'mode':'reanchor', 'phase': 'menu',
@@ -1958,7 +2610,7 @@ def test_a_menu_without_a_locatable_row_walks_instead_of_idling():
     # scan on the menu; it must walk to しょうぐん deterministically.
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu')
     menu = Screen([], (146, 33, 166, 46), 'メニュー', kind='main_menu')
     assert post.step(menu, mem, None) == [pad('up')]
@@ -1980,8 +2632,8 @@ def test_the_menu_stage_keeps_its_frame_while_month_sub_is_active():
     # open_menu never reached roster in the live runs.
     mem = memory()
     post.arm(mem)
-    mem['month_sub'] = {'key': '1-2'}
-    state = mem['post_month_status']
+    _flow(mem)['month_sub'] = {'key': '1-2'}
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu')
     menu = Screen([], (146, 33, 166, 46), 'ステータス しょうぐん しろ', kind='main_menu')
     # No row lines in this synthetic frame: the deterministic walk (up first)
@@ -1997,7 +2649,7 @@ def test_a_new_visit_restores_the_open_retry_budget():
     # the scan for the rest of the month.
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=2, open_tries=post.OPEN_MENU_TRIES)
     assert post._open_retry_due(state, 'map') is False
     assert post._open_retry_due(state, 'main_menu') is False
@@ -2010,7 +2662,7 @@ def test_a_new_visit_restores_the_open_retry_budget():
 def test_the_visit_resets_are_bounded():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=3)
     for _ in range(post.OPEN_MENU_RESETS + 3):
         post._open_retry_due(state, 'map')
@@ -2023,24 +2675,24 @@ def test_the_scan_releases_the_field_when_the_menu_never_opens():
     # with no input, 10-12 s idles per observation).
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=post.OPEN_MENU_GIVEUP_READS + 1,
                  open_tries=post.OPEN_MENU_TRIES)
     field = Screen([], None, '', kind='map')
     assert post.step(field, mem, None) is None
-    assert 'post_month_status' not in mem
-    assert mem['post_month_status_last']['failed'] == 'menu_never_opened'
+    assert 'post_month_status' not in _flow(mem)
+    assert _flow(mem)['post_month_status_last']['failed'] == 'menu_never_opened'
 
 
 def test_the_scan_keeps_trying_before_the_giveup_bound():
     mem = memory()
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=post.OPEN_MENU_GIVEUP_READS - 2,
                  open_tries=post.OPEN_MENU_TRIES)
     field = Screen([], None, '', kind='map')
     assert post.step(field, mem, None) == []
-    assert 'post_month_status' in mem
+    assert 'post_month_status' in _flow(mem)
 
 
 def test_three_open_failures_skip_the_next_arm():
@@ -2049,7 +2701,7 @@ def test_three_open_failures_skip_the_next_arm():
     mem = memory()
     mem['post_month_open_failures'] = post.POST_MONTH_FAILURE_SKIP_AFTER - 1
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage='open_menu', phase_reads=post.OPEN_MENU_GIVEUP_READS + 1,
                  open_tries=post.OPEN_MENU_TRIES)
     field = Screen([], None, '', kind='map')
@@ -2060,14 +2712,35 @@ def test_three_open_failures_skip_the_next_arm():
     for index in range(post.POST_MONTH_SKIP_ARMS):
         mem['month'] = f'1-{3 + index}'
         post.arm(mem)
-        assert 'post_month_status' not in mem
+        assert 'post_month_status' not in _flow(mem)
     assert mem['post_month_skip_arms'] == 0
     mem['month'] = '1-9'
     post.arm(mem)
-    assert 'post_month_status' in mem
+    assert 'post_month_status' in _flow(mem)
 
 def test_repair_tasks_are_skipped_while_temporarily_disabled(monkeypatch):
     monkeypatch.setattr(post, 'EGG_REPAIR_DISABLED', True)
     statuses = {'ゼウス': {'location': 'castle', 'broken': True, 'castle': 'アルマムーン'}}
     assert post._tasks(statuses, ['ゼウス']) == []
     assert post._tasks(statuses, ['ゼウス'], road=True) == []
+
+
+
+def test_month_end_defers_a_named_recall_task_until_the_next_roster_scan(monkeypatch):
+    mem = memory(month_start_tick=0, month_durations=[300], tick=150)
+    post.arm(mem)
+    state = _flow(mem)['post_month_status']
+    state.update(stage='task_jump', job={'kind': 'recall', 'name': 'ヴィーナス'},
+                 tasks=[])
+    _flow(mem)['retreat_rechecks'] = {'ヴィーナス': {'status': 'needs_observation'}}
+    monkeypatch.setattr(post, 'own_camps', lambda _frame: [
+        {'target': (131, 110), 'clipped': False, 'kind': 'dome'}])
+    screen = Screen([], None, '', kind='map', cursor=(131, 110))
+
+    assert post.step(screen, mem, object()) == []
+    assert state['stage'] == 'process'
+    assert state.get('job') is None
+    assert 'recall' not in _flow(mem)
+    assert 'retreat_rechecks' not in _flow(mem)
+    assert any(row.get('resulting_event') == 'recall_deferred_month_end'
+               for row in mem['_records'])

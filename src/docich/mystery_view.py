@@ -89,37 +89,42 @@ HTML = '''<html lang="ja" translate="no"><meta charset="utf-8"><meta name="viewp
 <title>AI探偵ミステリー</title>
 <style>
 *{box-sizing:border-box}html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#0d0b12;color:#f2f0f8;font-family:"Noto Sans CJK JP","Yu Gothic",sans-serif}
-#stage{position:absolute;width:960px;height:540px;transform-origin:top left;padding:12px 22px;background:radial-gradient(ellipse at 70% 10%,#241a33 0,#141020 58%,#0a080f 100%);overflow:hidden}
+#stage{position:absolute;width:960px;height:540px;transform-origin:top left;padding:12px 22px;background:radial-gradient(ellipse at 70% 10%,#241a33 0,#141020 58%,#0a080f 100%);overflow:hidden;display:flex;flex-direction:column}
 header{height:54px;display:flex;align-items:flex-end;justify-content:space-between;border-bottom:1px solid #3a2c50;padding-bottom:4px}
 h1{font-size:26px;line-height:1.05;letter-spacing:.06em;margin:0;font-weight:800}.eyebrow{font-size:8px;letter-spacing:.3em;color:#c9a7ff;display:block;margin-bottom:1px}
 .sub{font-size:11px;color:#b3a8c6;margin-top:1px}.tag{border:1px solid #55406e;background:#1c1430;color:#d9c2ff;padding:4px 8px;border-radius:99px;font-size:10px;white-space:nowrap}
 #status-line{height:20px;display:flex;align-items:center;justify-content:space-between;color:#a99fc0;font-size:11px;white-space:nowrap;overflow:hidden}.dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:#8f7bd9;margin-right:6px}
 #case-line{margin:6px 0 4px;font-size:15px;line-height:1.4;color:#efe9ff}
 #case-line b{color:#ffd67a}
-#board{display:flex;gap:10px;height:330px}
+#board{display:flex;gap:10px;flex:1;min-height:0}
 #board[hidden],#matrix[hidden],#revealboard[hidden]{display:none}
 .column{flex:1;border:1px solid #332748;border-radius:10px;background:linear-gradient(150deg,#1a132999,#120d1bcc);padding:8px;overflow:hidden;display:flex;flex-direction:column}
 .column h2{font-size:11px;letter-spacing:.12em;color:#a08cc9;margin:0 0 6px;font-weight:700}
 .card{border:1px solid #2c2242;border-radius:8px;background:#171126;padding:6px 8px;margin-bottom:6px;font-size:13px;line-height:1.35}
 .card .name{font-weight:800;color:#e8e2ff}.card .role{color:#9d8fc0;font-size:11px;margin-left:6px}
 .card .clue{color:#ffe6a8;font-size:12px;margin-top:2px}.card .alibi{color:#a8ffd0;font-size:12px;margin-top:2px}
-.card,.card .name,.card .role,.card .clue,.card .alibi{overflow-wrap:anywhere;word-break:break-word}
+.card .meta{color:#9d8fc0;font-size:10.5px;margin-top:1px}
+.card,.card .name,.card .role,.card .clue,.card .alibi,.card .meta{overflow-wrap:anywhere;word-break:break-word}
 .card.dim{opacity:.45}.card.hit{border-color:#7b5fd0;background:#1d1533}
 .poll{font-size:13px;line-height:1.5;color:#dcd4f2;white-space:pre-wrap}
 .poll .q{font-weight:800;color:#ffd67a}
 .predict{font-size:13px;line-height:1.5;color:#dcd4f2}
-#matrix{display:flex;gap:10px;height:330px}
-#matrix .mrooms{flex:0 0 38%}#matrix .msusp{flex:1}
+#matrix{display:grid;grid-template-columns:minmax(0,38%) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);gap:10px;flex:1;min-height:0}
+#matrix-intro{grid-column:1/-1;border:1px solid #3a2c50;border-radius:8px;background:#171126cc;color:#e4dcf6;font-size:10.5px;line-height:1.35;padding:5px 8px;max-height:62px;overflow:hidden;overflow-wrap:anywhere;word-break:break-word}
+#matrix .mrooms,#matrix .msusp{min-height:0}
 /* 長い容疑者名・アリバイ・手がかりで欄がはみ出してUIが隠れないよう、
    各列は縦スクロールさせ、折り返しを許可する（owner 2026-11-23）。 */
 #suspects,#mrooms,#msusp{flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding-right:4px;scrollbar-width:thin}
+/* 容疑者が多い事件では照合欄を2列にして1画面に収めやすくする。 */
+#msusp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;align-content:start}
+#msusp .mrow{margin-bottom:0}
 #suspects::-webkit-scrollbar,#mrooms::-webkit-scrollbar,#msusp::-webkit-scrollbar{width:6px}
 #suspects::-webkit-scrollbar-thumb,#mrooms::-webkit-scrollbar-thumb,#msusp::-webkit-scrollbar-thumb{background:#4a3768;border-radius:3px}
 .mrow{border:1px solid #2c2242;border-radius:8px;background:#171126;padding:5px 7px;margin-bottom:5px;font-size:11.5px;line-height:1.35;overflow-wrap:anywhere;word-break:break-word}
 .mrow .who{font-weight:800;color:#e8e2ff}.mrow .role{color:#9d8fc0;font-size:10px;margin-left:5px}
 .mrow .line{color:#cdc4e4;margin-top:1px}.mrow .say{color:#a8ffd0}.mrow .trace{color:#ffe6a8}
 .mrow .cl{font-size:11px;color:#ffe6a8;margin-top:2px}
-#revealboard{display:flex;gap:9px;height:330px}
+#revealboard{display:flex;gap:9px;flex:1;min-height:0}
 #revealboard .rcol{flex:1;border:1px solid #4a3768;border-radius:10px;background:linear-gradient(160deg,#221736cc,#140f21cc);padding:7px 9px;overflow:hidden}
 #revealboard .rcol:nth-child(1){flex:.8}#revealboard .rcol:nth-child(2){flex:1.3}#revealboard .rcol:nth-child(3){flex:1.1}
 #revealboard h3{font-size:10px;letter-spacing:.14em;color:#c9a7ff;margin:0 0 5px;font-weight:800}
@@ -131,7 +136,14 @@ h1{font-size:26px;line-height:1.05;letter-spacing:.06em;margin:0;font-weight:800
 .hint{font-size:10px;color:#9d8fc0;margin:-2px 0 5px}
 .hit-line{font-size:12px;color:#a8ffd0;margin-top:4px}
 .commit{font-size:10px;color:#8f84ad;margin-top:5px;word-break:break-all}
-#footer{position:absolute;left:22px;right:22px;bottom:4px;color:#6d6488;font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 人数に応じた段階的コンパクト化（render() が .dense/.ultra-dense を付与）。 */
+.dense .card{padding:4px 6px;margin-bottom:4px;font-size:12px;line-height:1.3}
+.dense .mrow{padding:4px 6px;margin-bottom:4px;font-size:10.5px;line-height:1.3}
+.dense .column h2{margin-bottom:4px}
+.ultra-dense .card{padding:3px 5px;margin-bottom:3px;font-size:11px;line-height:1.25}
+.ultra-dense .mrow{padding:3px 5px;margin-bottom:3px;font-size:10px;line-height:1.2}
+.ultra-dense .column h2{margin-bottom:3px;font-size:10px}
+#footer{flex:none;color:#6d6488;font-size:9px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
 #unavailable{position:absolute;inset:0;z-index:5;display:flex;align-items:center;justify-content:center;background:#0d0b12ee;color:#e8d9ad;font-size:20px}
 #unavailable[hidden]{display:none}
 </style>
@@ -148,8 +160,9 @@ h1{font-size:26px;line-height:1.05;letter-spacing:.06em;margin:0;font-weight:800
  <div class="column" id="action-col"><h2>参加状況</h2><div id="action"></div></div>
 </section>
 <section id="matrix" hidden>
+ <div id="matrix-intro"></div>
  <div class="column mrooms"><h2>手がかり（全室）</h2><div id="mrooms"></div></div>
- <div class="column msusp"><h2>容疑者とアリバイ（照合）</h2><div class="hint">時刻つきの手がかりの部屋と、証言の部屋をくらべてください</div><div id="msusp"></div></div>
+ <div class="column msusp"><h2>容疑者とアリバイ（照合）</h2><div class="hint" id="deduction-hint"></div><div id="msusp"></div></div>
 </section>
 <section id="revealboard" hidden>
  <div class="rcol">
@@ -179,7 +192,21 @@ function el(id){return document.getElementById(id);}
 function div(cls,text){const d=document.createElement('div');if(cls)d.className=cls;if(text!=null)d.textContent=text;return d;}
 function allSearched(c){const rooms=c.rooms||[];return rooms.length>0&&rooms.every(r=>r.searched);}
 function allAlibis(c){const s=c.suspects||[];return s.length>0&&s.every(x=>x.alibi);}
-function traceRooms(c,name){const out=[];for(const r of (c.rooms||[])){if(r.clue&&r.clue.indexOf(name)>=0)out.push(r.name);}return out;}
+function deductionHint(c){
+ return {
+  time_shift:'一見アリバイが成立していても、時刻の記録にズレはありませんか。どの時計や記録を信じられるかを確かめます',
+  slip_of_tongue:'現場でしか知り得ない公開前の細部に触れた証言はありませんか。証言補足を見比べます',
+  frame_swap:'現場の持ち物は本当に持ち主を示しますか。持ち主のアリバイと、持ち物がいつ誰の手に渡ったかを見比べます',
+  two_factor:'仕掛けには二つの条件があります。権限や道具と、時間帯の居場所を別々に整理します'
+ }[c.pattern_id]||'手がかりとアリバイを重ね、唯一残る容疑者を探します';
+}
+function suspectMeta(s){
+ const parts=[];
+ if(s.trait)parts.push('持ち物：'+s.trait);
+ if(s.relation)parts.push(s.relation);
+ if(s.sub_motive)parts.push('確執：'+s.sub_motive);
+ return parts.join('／');
+}
 function renderBoard(c,data){
  const rooms=el('rooms');rooms.replaceChildren();
  for(const room of (c.rooms||[])){
@@ -195,7 +222,9 @@ function renderBoard(c,data){
   const nm=document.createElement('span');nm.className='name';nm.textContent=s.name;
   const ro=document.createElement('span');ro.className='role';ro.textContent=s.role;
   n.append(nm);n.append(ro);d.append(n);
+  const meta=suspectMeta(s);if(meta)d.append(div('meta',meta));
   if(s.alibi)d.append(div('alibi',s.alibi));
+  if(s.sighting)d.append(div('meta','追加証言：'+s.sighting));
   suspects.append(d);
  }
  const action=el('action');action.replaceChildren();
@@ -216,6 +245,9 @@ function renderBoard(c,data){
  }
 }
 function renderMatrix(c){
+ el('deduction-hint').textContent=deductionHint(c);
+ const intro=(c.intro||[]).map(x=>'・'+x).join('　');
+ el('matrix-intro').textContent='冒頭の異変と状況：'+intro;
  const mr=el('mrooms');mr.replaceChildren();
  for(const room of (c.rooms||[])){
   const d=div('mrow');
@@ -230,9 +262,9 @@ function renderMatrix(c){
   const nm=document.createElement('span');nm.className='who';nm.textContent=s.name;
   const ro=document.createElement('span');ro.className='role';ro.textContent=s.role;
   n.append(nm);n.append(ro);d.append(n);
+  const meta=suspectMeta(s);if(meta)d.append(div('line',meta));
   d.append(div('line say','証言：'+(s.alibi||'未聴取')));
-  const traces=traceRooms(c,s.name);
-  d.append(div('line trace','時刻つきの手がかり：'+(traces.length?traces.join('・'):'なし')));
+  if(s.sighting)d.append(div('line say','追加証言：'+s.sighting));
   ms.append(d);
  }
 }
@@ -243,6 +275,7 @@ function renderReveal(c,data){
  const mk=(k,val)=>{const d=document.createElement('div');const b=document.createElement('b');b.textContent=k;d.append(b);d.append(document.createTextNode(val));return d;};
  kv.append(mk('手法：',r.method||''));
  kv.append(mk('動機：',r.motive||''));
+ kv.append(mk('舞台：',(r.theme||'')+'　種：'+(r.pattern||'')));
  v.append(kv);
  const st=el('rv-story');st.replaceChildren();
  for(const line of (r.timeline||[]))st.append(div('li',line));
@@ -250,7 +283,7 @@ function renderReveal(c,data){
  st.append(div('kv','現場に残った証拠：'+(r.method_evidence||'')));
  const mo=el('rv-motive');mo.replaceChildren();
  mo.append(div('kv',(r.motive_reason||'')+'。'));
- mo.append(div('kv','証拠：'+(r.motive_room||'')+'の「'+(r.motive_evidence||'')+'」（'+(r.culprit?r.culprit.name:'')+'の名あり）'));
+ mo.append(div('kv','証拠：'+(r.motive_room||'')+'の「'+(r.motive_evidence||'')+'」'));
  const rs=el('rv-reason');rs.replaceChildren();
  rs.append(div('kv','決定打：'+(r.contradiction||'')));
  for(const line of (r.exclusions||[]))rs.append(div('li',line));
@@ -268,24 +301,57 @@ function render(data){
  el('case-line').replaceChildren();
  const line=document.createElement('div');
  const b=document.createElement('b');b.textContent=c.headline||'';
- line.append(b);line.append(document.createTextNode(`（${c.time||''}）`));
+ line.append(b);line.append(document.createTextNode(`（${c.time||''}・${c.theme||''}）`));
  el('case-line').append(line);
  const revealing=!!c.reveal;
  const matrix=!revealing&&allSearched(c)&&allAlibis(c);
  el('board').hidden=revealing||matrix;
  el('matrix').hidden=!matrix;
  el('revealboard').hidden=!revealing;
+ // 人数に応じて段階的にコンパクト化する（5人以上 .dense、7人以上 .ultra-dense）。
+ const suspectCount=(c.suspects||[]).length;
+ const density=suspectCount>=7?'ultra-dense':(suspectCount>=5?'dense':'');
+ el('board').className=density;
+ el('matrix').className=density;
  if(revealing)renderReveal(c,data);
  else if(matrix)renderMatrix(c);
  else renderBoard(c,data);
  el('unavailable').hidden=true;
+ syncAutoScroll();
 }
+/* 配信画面は手動スクロールできないため、はみ出した列だけをゆっくり
+   自動スクロールするフォールバック。内容が変わらない poll では DOM を
+   再構築しないのでスクロール位置は保持される。 */
+const autoScroll=new Map();
+function syncAutoScroll(){
+ autoScroll.clear();
+ for(const id of ['suspects','mrooms','msusp']){
+  const n=el(id);
+  if(n&&n.scrollHeight>n.clientHeight+2)autoScroll.set(n,{dir:1,pauseUntil:0});
+ }
+}
+setInterval(()=>{
+ const now=Date.now();
+ for(const [n,st] of autoScroll){
+  if(!n.isConnected){autoScroll.delete(n);continue;}
+  const max=n.scrollHeight-n.clientHeight;
+  if(max<=2){autoScroll.delete(n);continue;}
+  if(now<st.pauseUntil)continue;
+  n.scrollTop+=st.dir*2;
+  if(n.scrollTop<=0){n.scrollTop=0;st.dir=1;st.pauseUntil=now+1500;}
+  else if(n.scrollTop>=max){n.scrollTop=max;st.dir=-1;st.pauseUntil=now+1500;}
+ }
+},80);
+let lastSignature='';
 async function poll(){
  try{
   const response=await fetch('/api/mystery',{cache:'no-store',signal:AbortSignal.timeout(2500)});
   if(!response.ok)throw new Error('unavailable');
   const data=await response.json();
   if(data.ok!==true||!data.case)throw new Error('invalid');
+  const signature=JSON.stringify(data);
+  if(signature===lastSignature)return;
+  lastSignature=signature;
   render(data);
  }catch(_){el('unavailable').hidden=false;}
 }

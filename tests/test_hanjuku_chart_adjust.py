@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Off-chart detection and runtime-adjusted chart adoption (issue #1085)."""
 from pathlib import Path
 import copy
@@ -136,10 +137,10 @@ def test_matching_adjusted_chart_is_adopted_as_an_independent_order_list():
     policy._finish_order(mem, 'launched')
     for _ in range(3):
         assert policy.map_step(map_screen(), mem, FRAME) == []
-    # A new request may be issued, but the adopted plan and purchases survive it.
+    # A new request may be issued, but the adopted order plan survives it.
     assert len(decisions(mem, 'chart_adjust_request')) == 1
     assert [o['step'] for o in _plan_region(mem)['chart_plan']['orders']] == [j1, j2]
-    assert _plan_region(mem)['chart_plan']['purchases']['month'] == [1, 8]
+    assert 'purchases' not in _plan_region(mem)['chart_plan']
     assert 'interim_order' not in mem['chart_adjust']         # plan still waiting: no interim
     mem['captured'].append('スペンソニア')
     policy.map_step(map_screen(), mem, FRAME)
@@ -233,8 +234,6 @@ def test_chapter_change_drops_adjusted_chart():
     {'orders': [{'step': '1-A1', 'general': 'x', 'source': 'ゴーメン', 'target': 'けっかい'}]},
     {'orders': [{'step': 'J1', 'general': 'x', 'source': 'ゴーメン', 'target': 'どこか'}]},
     {'orders': [{'step': 'J1', 'general': 'x', 'source': 'ゴーメン', 'target': 'けっかい',
-                 'cards': ['up', 'a']}]},
-    {'orders': [{'step': 'J1', 'general': 'x', 'source': 'ゴーメン', 'target': 'けっかい',
                  'after': ['whenever']}]},
     {'orders': [{'step': 'J1', 'general': 'x', 'source': 'ゴーメン', 'target': 'けっかい'}] * 2},
     {'request_digest': 'nothex'},
@@ -242,6 +241,14 @@ def test_chapter_change_drops_adjusted_chart():
 def test_invalid_adjusted_charts_are_rejected(patch):
     with pytest.raises(ValueError):
         adjust.validate(adjusted_doc('a' * 16, **patch))
+
+
+def test_unknown_card_names_are_left_out_and_keep_the_order():
+    """Owner 2026-12-09: cards are a preference, never a reason to refuse a plan."""
+    validated = adjust.validate(adjusted_doc('a' * 16, orders=[
+        {'step': 'J1', 'general': 'x', 'source': 'ゴーメン', 'target': 'けっかい',
+         'cards': ['up', 'a']}]))
+    assert validated['orders'][0]['cards'] == ()
 
 
 @pytest.mark.parametrize('patch', [
@@ -314,7 +321,11 @@ def test_decide_offers_adjusted_chart_without_persisting_it(monkeypatch):
     del memory['_records']
     actions, state = hanjuku_bot.decide(FRAME, {'policy': memory})
     rid = state['policy']['chart_adjust']['request_id']
-    assert [r['decision'] for r in state['_records']][:2] == ['chart_adjust_request', 'chart_adjust_applied']
+    # docich#6038: next_order may legitimately record order_start_blocked
+    # before the chart-adjust offer when no order can start; the offer
+    # sequence itself is unchanged, so filter to the chart_adjust records.
+    assert [r['decision'] for r in state['_records']
+            if r['decision'].startswith('chart_adjust')][:2] == ['chart_adjust_request', 'chart_adjust_applied']
     finish_interim(state['policy'])
     actions, state = hanjuku_bot.decide(FRAME, state, adjusted=adjust.validate(adjusted_doc(rid)))
     assert _plan_region(state['policy']).get('active') == adjust.execution_step(rid, 'J1')
@@ -332,9 +343,11 @@ def test_interim_candidates_exclude_boss_and_captured_castles():
     mem = stuck_memory()
     candidates = policy.interim_candidates(mem)
     targets = {c['target'] for c in candidates.values()}
-    # Only one unidentified source can be probed per plan; a second named
-    # sortie must wait until the source list identifies actual members.
-    assert targets == {'ジョンリギ'}
+    # Only unidentified sources are probed; a named sortie must wait until the
+    # source list identifies actual members.  Chapter 1 now refuses the direct
+    # アルマムーン→スペンソニア leg, so スペンソニア's probe leaves from another
+    # castle and no longer collapses into the same dedupe slot as ジョンリギ's.
+    assert targets == {'ジョンリギ', 'スペンソニア'}
     assert all(c['general'] == policy.MOVE_ANY_GENERAL and c['source_probe'] is True
                for c in candidates.values())
     assert all(c['after'] is None for c in candidates.values())
@@ -621,14 +634,18 @@ def test_chart_adjust_direct_chain_is_explicit_opt_in():
         'enabled': True,
         'agents': 'opencode:legacy',
         'direct_enabled': True,
-        'direct_agents': 'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8',
+        'direct_agents': 'cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast',
     })
     assert cfg['enabled'] is True
     assert cfg['direct_enabled'] is True
-    assert cfg['agents'] == 'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8'
+    assert cfg['agents'] == 'cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast'
 
 
-@pytest.mark.parametrize('direct_agents', ['', 'opencode:legacy', 'local:fixture'])
+@pytest.mark.parametrize('direct_agents', [
+    '', 'opencode:legacy', 'local:fixture',
+    # well-formed *-api but outside DIRECT_CHAT_MODELS, and over the 8-agent cap
+    'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8', ','.join(['cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast'] * 9),
+])
 def test_chart_adjust_direct_chain_rejects_missing_or_non_direct(direct_agents):
     with pytest.raises(ValueError):
         adjust.settings({
@@ -644,7 +661,7 @@ def test_chart_adjust_direct_off_keeps_legacy_chain():
         'enabled': True,
         'agents': 'opencode:legacy',
         'direct_enabled': False,
-        'direct_agents': 'cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8',
+        'direct_agents': 'cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast',
     })
     assert cfg['enabled'] is True
     assert cfg['direct_enabled'] is False
@@ -673,33 +690,6 @@ def test_worker_discards_answer_for_superseded_request(tmp_path):
 
 
 # ---------------------------------------------------------------- step 5: month purchases
-def test_adjusted_month_purchases_replace_the_plan_and_record_recruit_gap():
-    from docich.hanjuku_screen import Screen as S
-    mem = stuck_memory()
-    policy.map_step(map_screen(), mem, FRAME)
-    doc = adjusted_doc(mem['chart_adjust']['request_id'])
-    doc['purchases'] = {'month': [1, 8], 'cards': [['クースカン', 2]], 'soldiers': 50, 'generals': 1}
-    mem['_adjusted'] = adjust.validate(doc)
-    policy.map_step(map_screen(), mem, FRAME)
-    mem = json.loads(json.dumps({k: v for k, v in mem.items() if k != '_adjusted'}))
-    mem['_records'] = []
-    header = {'chapter': 1, 'year': 1, 'month': 8, 'gold': 60}
-    shop = policy._plan(mem, header)
-    # 60 - 2*24 leaves 12, which now goes to soldiers (no wage hold).
-    assert shop['items'] == [['クースカン', 2]] and shop['soldiers'] == 12
-    [plan] = decisions(mem, 'month_plan')
-    assert plan['strategy_variant'] == 'chart_adjusted'
-    assert plan['deviation_reason'] == 'recruit_owner_rule'   # chart count replaced by the owner rule
-    # An uncovered month refills soldiers with the gold left minus the wage reserve.
-    refill = policy._plan(mem, {**header, 'month': 9})
-    assert refill['items'] == [] and refill['soldiers'] == 50
-    assert refill['variant'] == 'soldier_refill_only'
-    # The base chart month still uses the base plan.
-    mem['shop'] = None
-    assert policy._plan(mem, {**header, 'month': 5, 'gold': 300})['variant'] == 'chart'
-
-
-# ---------------------------------------------------------------- step 6: post-GO review
 def test_review_collates_base_adjusted_and_outcomes(tmp_path):
     from docich import hanjuku_chart_review as review
     from docich.hanjuku_run import append_log
@@ -1125,49 +1115,7 @@ def test_interim_runs_after_an_exhausted_plan_but_not_while_a_plan_waits(monkeyp
     _plan_region(mem)['orders'][adjust.execution_step(rid, 'J2')] = 'failed'
     policy.map_step(map_screen(), mem, FRAME)
     assert _plan_region(mem)['active'].startswith(adjust.INTERIM_PREFIX)
-    assert _plan_region(mem)['chart_plan']['purchases'] is not None          # plan evidence kept
-
-
-def test_unpriced_adjusted_cards_resize_soldiers_from_gold_after_merchant():
-    mem = stuck_memory()
-    policy.map_step(map_screen(), mem, FRAME)
-    doc = adjusted_doc(mem['chart_adjust']['request_id'])
-    # ダイチスイム is a valid purchase whose price was never measured.
-    doc['purchases'] = {'month': [1, 8], 'cards': [['ダイチスイム', 5]], 'soldiers': 80}
-    mem['_adjusted'] = adjust.validate(doc)
-    policy.map_step(map_screen(), mem, FRAME)
-    mem['_adjusted'] = None
-    mem['_records'] = []
-    header = {'chapter': 1, 'year': 1, 'month': 8, 'gold': 60}
-    shop = policy._plan(mem, header)
-    [plan] = decisions(mem, 'month_plan')
-    assert plan['plan']['unpriced_cards'] == ['ダイチスイム']
-    assert shop['soldiers'] == 50 and shop['soldiers_from_gold']  # provisional only
-    # The merchant really charged for the cards: 80G remain on screen.
-    shop['merchant_done'] = True
-    month = _text_screen('', 'month_menu')
-    month.header = {**header, 'gold': 80}
-    policy.month_step(month, mem)
-    [recalc] = decisions(mem, 'soldier_plan_recalc')
-    assert shop['soldiers'] == 50 and recalc['observed_metric']['gold_after_merchant'] == 80
-    # Recomputed once; a later frame does not resize again.
-    month.header = {**header, 'gold': 5}
-    policy.month_step(month, mem)
-    assert shop['soldiers'] == 5 and len(decisions(mem, 'soldier_plan_recalc')) == 1
-
-
-def test_soldier_recalc_holds_on_unreadable_gold_and_skips_when_broke():
-    mem = {'chapter': 1, '_records': [], 'chart_plan': {'purchases': {
-        'month': [1, 8], 'cards': [['ダイチスイム', 5]], 'soldiers': 30, 'generals': 0, 'note': ''}}}
-    header = {'chapter': 1, 'year': 1, 'month': 8, 'gold': 40}
-    shop = policy._plan(mem, header)
-    shop['merchant_done'] = True
-    month = _text_screen('', 'month_menu')
-    month.header = None
-    assert policy.month_step(month, mem) == [] and not shop.get('soldiers_recalculated')
-    month.header = {**header, 'gold': 0}
-    policy.month_step(month, mem)
-    assert shop['soldiers'] == 0 and shop['soldiers_done'] is True
+    assert 'purchases' not in _plan_region(mem)['chart_plan']                    # purchases are no longer adopted
 
 
 def test_worker_prompts_with_garrisons_and_drops_orders_whose_general_is_elsewhere(tmp_path):
@@ -1236,9 +1184,8 @@ def test_adjust_prompt_grounds_cards_in_observed_stock_and_chapter_purchases(tmp
     prompt = worker.build_prompt(request, [])
     assert '"card_stock"' in prompt and '"クースカン": 2' in prompt
     assert 'card_stock に無い札・在庫0の札' in prompt
-    # The chapter's charted month purchases tell the model which cards its
-    # shops sell (chapter 1 lists no ミックミー/エンジェリン).
-    assert '"purchases"' in prompt and '"chart_gold"' in prompt
+    # Fixed chart purchases are gone; only measured stock grounds card choices.
+    assert '"purchases"' not in prompt and '"chart_gold"' not in prompt
     # The 卵落 rule grounds which cards can actually drop an egg, on max HP.
     assert '卵落値: ' in prompt and 'イッテツーン=8' in prompt and 'クースカン=0' in prompt
     assert 'mod 16' in prompt and 'ally_max_hp / enemy_max_hp' in prompt
@@ -1432,7 +1379,7 @@ def test_g514_adopted_self_locked_plan_reopens_existing_retake_candidates(monkey
     for castle in ('カストーラ', 'キカンドン', 'ジョンリギ'):
         assert _world(mem)['garrison'][castle] == []
     assert {'ココット', 'ビーツ', 'チコリ'} <= set(_world(mem)['general_location_unknown'])
-    assert mem.get('house') == before.get('house')  # an in-progress scan remains owned by house
+    assert _state_flow(mem).get('house') == _state_flow(before).get('house')  # an in-progress scan remains owned by house
     assert not decisions(mem, 'chart_adjust_applied')  # no duplicate adoption
 
 
@@ -1496,3 +1443,15 @@ def test_save_records_a_dropped_optional_part_and_keeps_the_plan(tmp_path):
     assert history[0]['event'] == 'adjusted_parts_dropped'
     assert history[0]['parts'] == ['purchases']
     assert history[-1]['event'] == 'adjusted_chart_saved'
+
+
+def test_acceptable_orders_keeps_valid_rows_and_names_each_refused_one():
+    """Owner 2026-12-09: one bad generated row never refuses the whole plan."""
+    good = {'step': 'J1', 'general': 'ココット', 'source': 'ゴーメン',
+            'target': 'スペンソニア', 'cards': [], 'after': None, 'note': ''}
+    bad_castle = dict(good, step='J2', target='どこか')
+    repeated = dict(good)
+    accepted, dropped = adjust.acceptable_orders(1, [good, bad_castle, repeated])
+    assert accepted == [good]
+    assert dropped == [{'step': 'J2', 'reason': 'invalid source/target castle'},
+                       {'step': 'J1', 'reason': 'duplicate step'}]

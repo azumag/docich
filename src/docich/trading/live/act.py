@@ -218,6 +218,13 @@ def decide_and_act(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext") 
         from . import shadow
         shadow.decide_and_act(deps, state, ctx)
         return None
+    if ctx.mode == "trade":
+        # The account-wide loss limit (daily cap, drawdown latch) blocks NEW buys only:
+        # the causes join this cycle's block reasons, so sells still go out.
+        from .loss_limit import judge_cycle
+        guard = judge_cycle(deps, ctx)
+        if guard is not None:
+            ctx.block_reasons.update(guard.causes)
     decisions = build_decisions(deps, state, ctx)
     state.record_failures = decisions.record_failures
     if ctx.mode != "trade":
@@ -238,5 +245,12 @@ def decide_and_act(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext") 
         }, pinned=True):
             state.record_failures += 1
         return None
-    place_orders(deps, state, ctx, decisions)
+    report = place_orders(deps, state, ctx, decisions)
+    if report.stopped is not None:
+        return None   # an unknown/blocked submit, the budget or a stop: no free orders now
+    # A promoted free strategy follows its PAPER mirror with what the funds have left.
+    from .free_mirror import build_free_decisions
+    free_decisions = build_free_decisions(deps, state, ctx, decisions)
+    if free_decisions is not None:
+        place_orders(deps, state, ctx, free_decisions)
     return None

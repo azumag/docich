@@ -12,12 +12,6 @@ def test_native_stop_reaps_child_and_closes_progress(tmp_path, stop_mode):
     # An isolated Linux subreaper lets the fixture clean up even the pre-fix
     # orphan. It does not change pytest's child adoption or signal handlers.
     repo = Path(__file__).resolve().parents[1]
-    module = repo / 'games/soviet_now/lib/direct_stream.py'
-    if not module.is_file():
-        pytest.skip(
-            f"native stop helper が不在のため読み飛ばし: {module} "
-            "(git submodule 未取得の hermetic checkout では正常)"
-        )
     scenario = tmp_path / 'scenario.py'
     scenario.write_text(r'''
 import ctypes, importlib.util, json, os, select, signal, subprocess, sys, time
@@ -87,12 +81,8 @@ try:
     assert select.select([wrapper.stdout], [], [], 5)[0], 'fixture did not publish progress'
     assert wrapper.stdout.readline() == 'progress=continue\n'
     if mode in ('fallback', 'sigint'):
-        path = Path(os.environ['SOREN_STOP_MODULE'])
-        spec = importlib.util.spec_from_file_location('fixture_direct_stream', path)
-        runner = importlib.util.module_from_spec(spec)
-        sys.modules[spec.name] = runner
-        spec.loader.exec_module(runner)
-        runner._graceful_stop_ffmpeg(wrapper, q_timeout_sec=.3, sigint_timeout_sec=.3)
+        from docich.stream_runner import graceful_stop_ffmpeg
+        graceful_stop_ffmpeg(wrapper, q_timeout_sec=.3, sigint_timeout_sec=.3)
     else:
         wrapper.kill()
     assert wrapper.wait(timeout=5) == (255 if mode == 'sigint' else -signal.SIGKILL)
@@ -123,7 +113,7 @@ finally:
 ''')
     # 子プロセスは親の sys.path を継承しないため src を明示する
     # (CI の PYTHONPATH=src 依存をテスト内に閉じる)。
-    scenario_env = dict(os.environ, SOREN_STOP_MODULE=str(module),
+    scenario_env = dict(os.environ,
                         PYTHONPATH=str(repo / 'src') + (os.pathsep + os.environ['PYTHONPATH']
                                                        if os.environ.get('PYTHONPATH') else ''))
     result = subprocess.run([sys.executable, str(scenario), str(tmp_path), stop_mode],

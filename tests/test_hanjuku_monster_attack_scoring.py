@@ -26,8 +26,8 @@ def test_single_general_counts_attack_hits():
     multi = ('multi', 6, 6, 4, False, False)
     single = ('single', 8, 11, 1, False, False)
 
-    assert _score_monster_attack(multi, 'general', False) == 24
-    assert _score_monster_attack(single, 'general', False) == 11
+    assert _score_monster_attack(multi, 'general', False) == 104024
+    assert _score_monster_attack(single, 'general', False) == 101011
     assert _score_monster_attack(multi, 'general', False) > _score_monster_attack(
         single, 'general', False
     )
@@ -37,7 +37,7 @@ def test_monster_target_ranks_power_times_hits():
     multi = ('multi', 7, 2, 4, False, False)
     single = ('single', 14, 20, 1, False, False)
 
-    assert _score_monster_attack(multi, 'monster', False) == 28
+    assert _score_monster_attack(multi, 'monster', False) == 100028
     assert _score_monster_attack(multi, 'monster', False) > _score_monster_attack(
         single, 'monster', False
     )
@@ -61,20 +61,52 @@ def test_instant_death_is_guaranteed_only_against_a_lone_general():
     )
 
 
-def test_a_monster_opponent_prefers_the_all_target_attack():
-    """Owner 2026-11-09: 相手もモンスターなら「全体攻撃」を選ぶ。
-
-    An ALL row clears the enemy monster's escort as well as the monster, so it
-    outranks a bigger single-target number in a summon battle.
-    """
+def test_a_monster_opponent_prefers_the_single_target_damage_attack():
+    """Owner 2026-12-12: 兵士のいない相手では通常攻撃を選ぶ。"""
     single = ('single', 20, 40, 1, False, False)
     all_target = ('all', 5, 5, 1, True, False)
 
-    assert _score_monster_attack(all_target, 'monster', False) > _score_monster_attack(
-        single, 'monster', False
+    assert _score_monster_attack(single, 'monster', False) > _score_monster_attack(
+        all_target, 'monster', False
     )
     # Among ALL rows the damage columns still order them.
     stronger_all = ('all2', 9, 9, 1, True, False)
     assert _score_monster_attack(stronger_all, 'monster', False) > _score_monster_attack(
         all_target, 'monster', False
     )
+
+
+def test_zero_damage_single_attack_does_not_beat_a_damaging_all_attack():
+    effect = ('effect', 0, 0, 1, False, False)
+    all_target = ('all', 5, 5, 1, True, False)
+
+    assert _score_monster_attack(effect, 'monster', False) == 0
+    assert _score_monster_attack(all_target, 'monster', False) > 0
+    assert _score_monster_attack(all_target, 'general', False) > 0
+
+
+def test_scoring_uses_the_owner_specified_general_formula():
+    normal_one = ('one', 7, 11, 1, False, False)
+    normal_four = ('four', 7, 6, 4, False, False)
+    all_target = ('all', 7, 5, 1, True, False)
+
+    assert _score_monster_attack(normal_one, 'general', False) == 101011
+    assert _score_monster_attack(normal_four, 'general', False) == 104024
+    assert _score_monster_attack(all_target, 'general', True) == 200005
+    assert _score_monster_attack(all_target, 'general', False) == 5
+    assert _score_monster_attack(normal_one, 'monster', False) == 100007
+    assert _score_monster_attack(all_target, 'monster', False) == 7
+
+
+def test_general_hit_count_wins_before_total_damage_for_tied_rows():
+    # Table rows the owner cited: each pair has equal vs-general total damage,
+    # so the extra hit bonus is the deciding term regardless of soldier state.
+    ties = (
+        (('バタバタアタック', 3, 2, 2, False, False), ('フラフラアタック', 5, 4, 1, False, False)),
+        (('しっぽをふる', 4, 3, 6, False, False), ('けんかをする', 8, 6, 3, False, False)),
+        (('てぬきこうじ', 4, 3, 3, False, False), ('ドリルでほる', 11, 9, 1, False, False)),
+    )
+    for many, few in ties:
+        for multiple in (False, True):
+            assert _score_monster_attack(many, 'general', multiple) > _score_monster_attack(
+                few, 'general', multiple)

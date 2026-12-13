@@ -64,6 +64,37 @@ def test_picker_closed_without_a_send_is_an_unconfirmed_departure():
     assert _world(mem)['garrison']['カストーラ'] == ['ゼウス', 'ヴィーナス']
 
 
+def test_sent_picker_closed_by_an_event_keeps_the_input_evidence():
+    mem = memory(); confirm(mem); req = request(mem)
+    req['request_trace'] = dict(TRACE)
+    sent(mem, 1)
+    p.observe_sortie_transition(Screen([], None, '', kind='text'), mem, 'map_target')
+    assert _plan_region(mem)['orders']['1-A3'] == 'launched_unconfirmed'
+    row = [r for r in mem['_records'] if r['decision'] == 'order_launched_unconfirmed'][0]
+    assert row['observed_metric']['departure_input_sent'] is True
+    assert mem['obs_cost']['sortie_retry']['by_key']['スペンソニア|None']['interrupted_after_send'] == 1
+
+
+
+def test_interrupted_after_send_is_not_a_blind_cancel_retry():
+    from docich.hanjuku.flows import house
+    mem = {'tick': 20, 'world': {'garrison': {'カストーラ': ['ゼウス']}}}
+    sig = [100, 'カストーラ', 1000, 1]
+    house._tally_sortie_attempt(mem, 'スペンソニア', None, 'interrupted_after_send', sig)
+    row = mem['obs_cost']['sortie_retry']['by_key']['スペンソニア|None']
+    assert row['interrupted_after_send'] == 1
+    assert 'cancel_pending' not in row
+    assert house._sortie_retry_hold(mem, 'スペンソニア', None, sig) is None
+
+
+def test_unsent_picker_close_records_no_input_evidence():
+    mem = memory(); confirm(mem); request(mem)
+    p.observe_sortie_transition(FIELD, mem, 'map_target')
+    row = [r for r in mem['_records'] if r['decision'] == 'order_launched_unconfirmed'][0]
+    assert row['observed_metric']['departure_input_sent'] is False
+    assert mem['obs_cost']['sortie_retry']['by_key']['スペンソニア|None']['cancelled_unsent'] == 1
+
+
 def test_orchestrator_entry_forgets_the_carried_kinds_when_the_picker_closes_unsent():
     """The production entry (orchestrator.decide), not just the flow hook.
 
@@ -205,7 +236,8 @@ def test_new_marker_near_source_confirms_launch(monkeypatch):
     assert _plan_region(mem)['orders']['1-A3'] == 'launched'
     assert _sorties(mem)['1-A3']['status'] == 'en_route'
     assert _world(mem)['garrison']['カストーラ'] == ['ヴィーナス']
-    assert any(r['decision'] == 'sortie_launch_confirmed' for r in mem['_records'])
+    (confirmed,) = [r for r in mem['_records'] if r['decision'] == 'sortie_launch_confirmed']
+    assert confirmed['observed_metric']['target'] == 'スペンソニア'
 
 
 def test_unseen_unit_waits_for_the_source_roster(monkeypatch):
@@ -228,7 +260,8 @@ def test_unseen_unit_waits_for_the_source_roster(monkeypatch):
     assert _plan_region(mem)['orders']['1-A3'] == 'launched'
     assert _world(mem)['garrison']['カストーラ'] == ['ヴィーナス']
     assert not _flow(mem).get('launch_miss')
-    assert any(r['decision'] == 'sortie_launch_confirmed' for r in mem['_records'])
+    confirmed = [r for r in mem['_records'] if r['decision'] == 'sortie_launch_confirmed']
+    assert confirmed and confirmed[-1]['observed_metric']['target'] == 'スペンソニア'
 
 
 def test_roster_still_listing_the_general_rolls_the_launch_back(monkeypatch):
@@ -288,6 +321,7 @@ def test_a_boss_launch_is_kept_when_the_marker_survey_and_roster_wait_expire(mon
     # settles the phantom; popping it left a phantom en_route forever.
     mem = memory(); confirm(mem); commit(mem)
     _flow(mem)['launch_probe']['1-A3']['target'] = 'ボス'
+    _sorties(mem)['1-A3']['target'] = 'ボス'
     for _ in range(p.LAUNCH_PROBE_READS):
         survey(monkeypatch, mem, [])
     mem['tick'] += p.LAUNCH_PROBE_ROSTER_TICKS
@@ -312,6 +346,7 @@ def test_a_kept_boss_launch_settles_on_still_listed_roster(monkeypatch):
     # must roll the kept launch back within the same month.
     mem = memory(); confirm(mem); commit(mem)
     _flow(mem)['launch_probe']['1-A3']['target'] = 'ボス'
+    _sorties(mem)['1-A3']['target'] = 'ボス'
     for _ in range(p.LAUNCH_PROBE_READS):
         survey(monkeypatch, mem, [])
     mem['tick'] += p.LAUNCH_PROBE_ROSTER_TICKS
@@ -329,6 +364,7 @@ def test_a_kept_boss_launch_confirms_on_gone_roster(monkeypatch):
     # and the launch is marked confirmed for the observed-end path.
     mem = memory(); confirm(mem); commit(mem)
     _flow(mem)['launch_probe']['1-A3']['target'] = 'ボス'
+    _sorties(mem)['1-A3']['target'] = 'ボス'
     for _ in range(p.LAUNCH_PROBE_READS):
         survey(monkeypatch, mem, [])
     mem['tick'] += p.LAUNCH_PROBE_ROSTER_TICKS

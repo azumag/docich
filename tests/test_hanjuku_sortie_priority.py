@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """v353: a deferred repair waits for idle map time and can never hold sorties.
 
 g1097 2026-11-02: no sortie left for tick 33014-47460 (about 4.6 hours) with
@@ -89,7 +90,7 @@ def test_each_castle_jump_gets_its_own_alignment_budget(monkeypatch, next_phase,
            'align_steps': {key: 838, 'other': 2}}
     actions = house._view_move(Screen([], None, '', kind='world_map'), mem, object(),
                                (10.0, 20.0), next_phase)
-    assert actions and mem['house']['phase'] == next_phase
+    assert actions and _state_flow(mem)['house']['phase'] == next_phase
     assert mem['align_steps'] == {'other': 2}
 
 
@@ -103,7 +104,7 @@ def test_repair_goal_waits_until_map_step_found_no_order():
     goals.note_map_idle(mem)
     mem['tick'] += 1
     assert house.step(map_screen(), mem, None) is not None
-    assert mem['house']['phase'] == 'open_roster'
+    assert _state_flow(mem)['house']['phase'] == 'open_roster'
     assert records(mem, 'house_goal_dispatch')
 
 

@@ -205,6 +205,7 @@ class ProjectionReviewTests(unittest.TestCase):
             "src/docich/stream_identity.py",
             "src/docich/pulse_volume.py",
             "src/docich/corner_rotation.py",
+            "src/docich/naming.py",
             "src/docich/__init__.py",
             "src/docich/semantic_decision/__init__.py",
             "src/docich/semantic_decision/diagnostics.py",

@@ -69,7 +69,7 @@ def test_direct_script_flag_selects_separate_direct_only_chain(tmp_path, monkeyp
     mgr, _coord = _manager(
         tmp_path,
         script_agents="opencode:legacy",
-        direct_script_agents="cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8",
+        direct_script_agents="cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast",
     )
     calls = []
     monkeypatch.setenv("DOCICH_PAPER_SCRIPT_DIRECT_ENABLED", "1")
@@ -82,7 +82,7 @@ def test_direct_script_flag_selects_separate_direct_only_chain(tmp_path, monkeyp
     item = mgr._generate_narration_text(1, [], "fallback")
     assert item["source"] == "ai"
     assert len(calls) == 1
-    assert calls[0]["agents"] == "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8"
+    assert calls[0]["agents"] == "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
     assert calls[0]["env"]["DOCICH_ALLOW_REAL_AI"] == "1"
 
     monkeypatch.setenv("DOCICH_PAPER_SCRIPT_DIRECT_ENABLED", "0")
@@ -98,7 +98,7 @@ def test_invalid_direct_script_flag_falls_back_without_ai(tmp_path, monkeypatch)
     mgr, _coord = _manager(
         tmp_path,
         script_agents="opencode:legacy",
-        direct_script_agents="cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8",
+        direct_script_agents="cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast",
     )
     monkeypatch.setenv("DOCICH_PAPER_SCRIPT_DIRECT_ENABLED", "invalid")
     monkeypatch.setattr(
@@ -123,6 +123,8 @@ def test_direct_script_rejects_non_direct_or_invalid_chains_without_ai(tmp_path,
         "", "opencode:legacy", "opencode:one,opencode-go:two", "local", "vercel:legacy",
         "cloudflare-api:model,opencode:legacy", "cloudflare-api:",
         "cloudflare-api:model,", "unknown:model", "cloudflare-api:unsafe model",
+        # well-formed *-api but not in DIRECT_CHAT_MODELS, and over the 8-agent cap
+        "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8", ",".join(["cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"] * 9),
     ):
         mgr.direct_script_agents = agents
         item = mgr._generate_narration_text(1, [], "fallback")
@@ -136,10 +138,10 @@ def test_prewarm_installs_the_finite_fallback_once(tmp_path):
 
     mgr._prewarm_script(state)
 
-    assert set(state["fallback_segments"]) == {str(index) for index in range(1, 9)}
+    assert set(state["fallback_segments"]) == {str(index) for index in range(1, 10)}
     assert state["fallback_segments"]["1"]
     saved = json.loads(mgr.path.read_text())
-    assert set(saved["fallback_segments"]) == {str(index) for index in range(1, 9)}
+    assert set(saved["fallback_segments"]) == {str(index) for index in range(1, 10)}
 
     # Idempotent: a second prewarm must not overwrite the installed set.
     state["fallback_segments"]["1"] = "sentinel"
@@ -171,12 +173,12 @@ def test_fast_manager_runs_fixed_narration_slots(tmp_path, monkeypatch):
         "status": "starting",
         "date": "2026-09-17",
         "previous_game": "sorengame",
-        "narration_schema": 2,
+        "narration_schema": 3,
         "reports": {},
     }) == "completed"
 
     saved = json.loads(mgr.path.read_text())
-    assert saved["end_reason"] == "eight-slots-drained"
+    assert saved["end_reason"] == "all-slots-drained"
     assert saved["reports"]["script:1"]["text"] == "最初のネタです。"
     assert all(saved["reports"][f"script:{index}"]["source"] == "fallback"
                for index in range(2, 9))

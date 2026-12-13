@@ -22,6 +22,7 @@ OPS={'upload','deploy','bootstrap','status','exec','configure_jev','disable_jev'
 TARGETS={'preview','production'}
 DIAGNOSTICS_FILES=('ops/vm_actions/collect_diagnostics.py','ops/vm_actions/recover_soren_game.py','ops/vm_actions/runtime_registry.py','src/docich/runtime_backend.py',
                    'src/docich/pulse_volume.py','src/docich/corner_rotation.py','src/docich/stream_identity.py',
+                   'src/docich/shared_overlay_owner.py',
                    'src/docich/game_switch.py','src/docich/hanjuku_manual_cancel.py',
                    'src/docich/hanjuku_manual_evidence.py',
                    'src/docich/naming.py','src/docich/tmux.py','src/docich/procs.py',
@@ -225,6 +226,7 @@ def git_clean(root:Path)->bool:
 def load_config(path:Path):
     config_ok(path)
     cfg=json.loads(path.read_text())
+    _validate_reconcile_timeout(cfg)
     state=Path(cfg['state'])
     if not state.is_absolute(): raise ValueError('state must be absolute')
     state.mkdir(parents=True,exist_ok=True,mode=0o700)
@@ -390,6 +392,99 @@ def _enforce_ab_gate(cfg, repo, operation, log=None):
         return ab_gate.check(root, marker=marker, log=log, operation=operation)
     except ab_gate.GateRefused as exc:
         raise ValueError('ab gate refused') from exc
+
+
+def _ab_gate_deferral(cfg, repo, operation):
+    """Deploy-side A/B check: None when live projection writes may proceed.
+
+    Unlike reconcile, a production deploy does not fail on a refusal. The
+    docich checkout still advances and only the live projection write is
+    deferred (#4412 protects the projection bytes, not docich itself). Every
+    non-clear verdict -- active, unknown, unreadable -- defers.
+    """
+    root = _ab_gate_projection_root(cfg, repo)
+    if root is None:
+        return None
+    marker = state_root(cfg)/AB_GATE_MARKER_DIR/f'{operation}.json'
+    try:
+        ab_gate.check(root, marker=marker, operation=operation)
+    except ab_gate.GateRefused as exc:
+        return f'{exc.outcome}:{exc.reason}'
+    return None
+
+
+AB_INDEPENDENT_EXACT_PATHS = frozenset({
+    'kick_chat_daemon.mjs',
+    'lib/kick_daemon_state.py',
+    'kick_chat.sh',
+    'show_status.sh',
+    'README.md',
+})
+AB_INDEPENDENT_PATH_PREFIXES = (
+    'soren91/',
+    'tests/',
+    'docs/',
+    '.github/',
+)
+
+
+def _is_ab_protected_path(rel: str) -> bool:
+    """Fail-closed: True unless a Soren relative path is explicitly A/B-independent."""
+    normalized = rel.lstrip('./')
+    if normalized in AB_INDEPENDENT_EXACT_PATHS:
+        return False
+    if any(normalized.startswith(prefix) for prefix in AB_INDEPENDENT_PATH_PREFIXES):
+        return False
+    return True
+
+
+def _projection_touches_ab_protected_paths(cfg, repo, root, old_parent, new_parent, pending) -> bool:
+    """Fail-closed check: True if Soren projection may touch A/B-protected paths."""
+    projections = cfg['repos'][repo].get('projections', {})
+    if AB_GATE_PROJECTION not in projections:
+        return False
+    if any(r.get('projection') == AB_GATE_PROJECTION for r in (pending or ())):
+        return True
+    old_sub = submodule_gitlink_at(root, old_parent, AB_GATE_PROJECTION)
+    new_sub = submodule_gitlink_at(root, new_parent, AB_GATE_PROJECTION)
+    if old_sub == new_sub:
+        return False
+    if not old_sub or not new_sub:
+        return True
+    subrepo = root / AB_GATE_PROJECTION
+    try:
+        changed = _changed_paths(subrepo, old_sub, new_sub)
+    except Exception:
+        return True
+    return any(_is_ab_protected_path(rel) for rel in changed)
+
+
+def _projection_work_pending(cfg, repo, root, old_parent, new_parent, pending):
+    """Whether old_parent->new_parent can write any live projection byte."""
+    if pending:
+        return True
+    for sub_path in cfg['repos'][repo].get('projections', {}):
+        if submodule_gitlink_at(root, old_parent, sub_path) != submodule_gitlink_at(root, new_parent, sub_path):
+            return True
+    return _ops_brief_at(root, old_parent) != _ops_brief_at(root, new_parent)
+
+
+def _projection_deferred_status(state):
+    """Bounded, fixed-vocabulary view of a deferred live projection."""
+    deferred = state.get('projection_deferred')
+    if not isinstance(deferred, dict):
+        return None
+    reason = deferred.get('reason')
+    return {'reason': reason[:64] if isinstance(reason, str) else None,
+            'from': deferred.get('from') if SHA_RE.fullmatch(str(deferred.get('from') or '')) else None,
+            'to': deferred.get('to') if SHA_RE.fullmatch(str(deferred.get('to') or '')) else None}
+
+
+def _projection_live_commit(state, fallback):
+    """Commit whose projection bytes are live (the deferred base, if any)."""
+    if state.get('projection_deferred') and state.get('projection_base'):
+        return state['projection_base']
+    return fallback
 
 
 def _bundle_storage_review(cfg,repo,now=None,max_entries=BUNDLE_DIAGNOSTICS_MAX_ENTRIES):
@@ -970,14 +1065,16 @@ def deploy_git(cfg,repo,sha):
     head=git(root,'rev-parse','HEAD')
     if not SHA_RE.fullmatch(head): raise ValueError('tracked VM drift detected')
     if not bundle.is_file(): raise ValueError('bundle missing')
-    # #4412: check the A/B gate against the currently live projection before
-    # starting the transaction that will write /home/ubuntu/soren. A refusal
-    # here leaves no deployment_intent and touches no live bytes.
-    _enforce_ab_gate(cfg, repo, 'deploy-'+sha[:12])
+    # #4412 / docich#6588: the A/B gate guards live projection bytes
+    # (/home/ubuntu/soren), not the docich checkout. A refusal no longer fails
+    # the deploy: docich advances to ``sha`` while every live projection write
+    # is deferred and ``projection_base`` keeps the live baseline, so the next
+    # deploy after the A/B ends applies projection_base->sha unchanged.
     projection_plans=[]
     applied=[]
     intent_written=False
     rebaselined_from=None
+    deferred=None
     try:
         # #3344 Phase 4: the bundle verify gate moved into
         # _stage_bundle_objects (staging-side verify doubles as the gate and
@@ -1012,7 +1109,7 @@ def deploy_git(cfg,repo,sha):
             forward=subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','merge-base','--is-ancestor',old,head],
                                    stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             if forward.returncode!=0: raise ValueError('tracked VM drift detected')
-            _verify_ops_brief(cfg,repo,head)
+            _verify_ops_brief(cfg,repo,_projection_live_commit(state,head))
             ancestor=subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','merge-base','--is-ancestor',head,sha],
                                     stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             if ancestor.returncode!=0: raise ValueError('tracked VM drift detected')
@@ -1033,25 +1130,41 @@ def deploy_git(cfg,repo,sha):
         subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','reset','--hard',sha],
                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=120)
         sync_owned_submodules(root)
-        projection_plans,remaining=_plan_projections(
-            cfg,repo,root,projection_base,sha,state.get("pending_repairs", []))
-        # #4412: re-check right before the first live byte write. An A/B may
-        # have started while the bundle import/checkout/plan was in progress.
-        _enforce_ab_gate(cfg, repo, 'deploy-'+sha[:12]+'-apply')
-        for changes in projection_plans:
-            applied.append(changes)
-            _apply_projection(changes)
+        pending_repairs=state.get('pending_repairs',[])
+        # Check before planning: a deferred deploy must not even inspect the
+        # live preimage, so unrelated live drift cannot fail the docich update.
+        ab_gate_needed=_projection_touches_ab_protected_paths(
+            cfg,repo,root,projection_base,sha,pending_repairs)
+        if _projection_work_pending(cfg,repo,root,projection_base,sha,pending_repairs) and ab_gate_needed:
+            deferred=_ab_gate_deferral(cfg,repo,'deploy-'+sha[:12])
+        remaining=pending_repairs
+        if deferred is None:
+            projection_plans,remaining=_plan_projections(
+                cfg,repo,root,projection_base,sha,pending_repairs)
+            # #4412: re-check right before the first live byte write. An A/B may
+            # have started while the bundle import/checkout/plan was in progress.
+            if projection_plans and ab_gate_needed:
+                deferred=_ab_gate_deferral(cfg,repo,'deploy-'+sha[:12]+'-apply')
+            if deferred is not None:
+                _close_projection_plans(projection_plans)
+                projection_plans=[]
+                remaining=pending_repairs
+        if deferred is None:
+            for changes in projection_plans:
+                applied.append(changes)
+                _apply_projection(changes)
         if git(root,'rev-parse','HEAD')!=sha or not git_clean(root): raise ValueError('git deployment verification failed')
-        # Preserve the existing pending-repair reason before the broader
-        # convergence check sees the same intentionally preserved drift.
-        _verify_pending_live(cfg,repo,state.get('pending_repairs',[]))
-        _verify_projection_convergence(cfg,repo,root,projection_base,sha)
-        _verify_pending_health(cfg,state.get('pending_repairs',[]))
-        for changes in applied: _assert_projection_current(changes,'new')
-        _verify_pending_live(cfg,repo,state.get('pending_repairs',[]))
         managed=json.loads(json.dumps(state.get('managed_projection_files',{})))
+        if deferred is None:
+            # Preserve the existing pending-repair reason before the broader
+            # convergence check sees the same intentionally preserved drift.
+            _verify_pending_live(cfg,repo,pending_repairs)
+            _verify_projection_convergence(cfg,repo,root,projection_base,sha)
+            _verify_pending_health(cfg,pending_repairs)
+            for changes in applied: _assert_projection_current(changes,'new')
+            _verify_pending_live(cfg,repo,pending_repairs)
         remaining_paths={(repair['projection'],rel) for repair in remaining for rel in repair['files']}
-        for projection,destination in cfg['repos'][repo].get('projections',{}).items():
+        for projection,destination in (cfg['repos'][repo].get('projections',{}).items() if deferred is None else ()):
             entries=managed.setdefault(projection,{})
             for changes in applied:
                 for change in changes:
@@ -1066,10 +1179,15 @@ def deploy_git(cfg,repo,sha):
                 if repair['projection']==projection:
                     entries.update({rel:meta['after'] for rel,meta in repair['files'].items()
                                     if (projection,rel) not in remaining_paths})
-        final_state={k:v for k,v in state.items() if k!='projection_base'}
+        final_state={k:v for k,v in state.items() if k not in ('projection_base','projection_deferred')}
         final_state.update({'mode':'git','sha':sha,'previous_head':old,
                             'pending_repairs':remaining,'managed_projection_files':managed})
-        brief=_ops_brief_at(root,sha)
+        if deferred is not None:
+            # Live projections (and the rendered ops brief) stay at
+            # projection_base; managed metadata is left untouched.
+            final_state['projection_base']=projection_base
+            final_state['projection_deferred']={'reason':deferred,'from':projection_base,'to':sha}
+        brief=_ops_brief_at(root,sha) if deferred is None else None
         if brief is not None:
             entries=managed.setdefault(ops_brief.PROJECTION,{})
             entries[ops_brief.DESTINATION]={'sha256':ops_brief.digest(ops_brief.render(brief)),'mode':0o644}
@@ -1103,6 +1221,15 @@ def deploy_git(cfg,repo,sha):
     finally:
         _close_projection_plans(projection_plans)
     result={'status':'deployed','sha':sha}
+    # docich#6588: the projection range this deploy actually applied. When
+    # deferred, from==to==projection_base so runner-side Soren restarts that
+    # diff this range see nothing; the later applying deploy reports the full
+    # deferred range so those restarts happen after the bytes change.
+    if deferred is None:
+        result['projection']={'status':'applied','from':projection_base,'to':sha}
+    else:
+        result['projection']={'status':'deferred','reason':deferred,
+                              'from':projection_base,'to':projection_base,'pending_to':sha}
     if rebaselined_from is not None: result['rebaselined_from']=rebaselined_from
     # #3344 Phase 4: which payload shape was imported (thin/full, or the
     # (alpha) full_fallback when the bundle failed verification).
@@ -1133,7 +1260,7 @@ def rebaseline_git(cfg,repo,sha):
     if not git_clean(root): raise ValueError('tracked VM drift detected')
     head=git(root,'rev-parse','HEAD')
     if not SHA_RE.fullmatch(head): raise ValueError('invalid current HEAD')
-    _verify_ops_brief(cfg,repo,head)
+    _verify_ops_brief(cfg,repo,_projection_live_commit(state,head))
     bundle=bundle_file(cfg,repo,sha)
     if not bundle.is_file(): raise ValueError('bundle missing')
     # #3344 Phase 4: same delta-only import as deploy_git (verify gate moved
@@ -1213,6 +1340,32 @@ RECONCILE_ROOT_HELPER = 'ops/vm_actions/reconcile_presynced_root.py'
 RECONCILE_SUBMODULE_HELPER = 'ops/vm_actions/reconcile_presynced_submodule.py'
 RECONCILE_ENV = {'PATH':'/usr/local/bin:/usr/bin:/bin','HOME':'/tmp','LANG':'C.UTF-8'}
 RECONCILE_TIMEOUT = 600
+# docich#6175: the helper budget is a validated config knob so the owner can
+# raise it with evidence on a slow/loaded VM instead of editing the installed
+# gateway. Values outside the bound are rejected at config load (fail-closed);
+# the constant remains the default when the key is absent.
+RECONCILE_TIMEOUT_MIN = 60
+RECONCILE_TIMEOUT_MAX = 3600
+
+
+def _validate_reconcile_timeout(cfg) -> None:
+    if 'reconcile_timeout_seconds' not in cfg:
+        return
+    value = cfg['reconcile_timeout_seconds']
+    if (isinstance(value, bool) or not isinstance(value, int)
+            or not RECONCILE_TIMEOUT_MIN <= value <= RECONCILE_TIMEOUT_MAX):
+        raise ValueError('invalid reconcile timeout')
+
+
+def _reconcile_timeout(cfg) -> int:
+    # Validated in load_config; the defensive fallback keeps manually built
+    # configs (tests) on the documented default.
+    value = cfg.get('reconcile_timeout_seconds')
+    if isinstance(value, bool) or not isinstance(value, int):
+        return RECONCILE_TIMEOUT
+    if not RECONCILE_TIMEOUT_MIN <= value <= RECONCILE_TIMEOUT_MAX:
+        return RECONCILE_TIMEOUT
+    return value
 
 def _reconcile_payload():
     raw = sys.stdin.buffer.read(RECONCILE_PAYLOAD_MAX + 1)
@@ -1270,12 +1423,12 @@ def _reviewed_helper(root: Path, sha: str, relpath: str) -> bytes:
         raise ValueError('reviewed reconcile helper missing')
     return script
 
-def _run_reviewed_helper(script: bytes, argv: list[str], log) -> int:
+def _run_reviewed_helper(script: bytes, argv: list[str], log, timeout: int = RECONCILE_TIMEOUT) -> int:
     try:
         p = subprocess.run(
             [sys.executable, '-', *argv], input=script,
             stdout=subprocess.DEVNULL, stderr=log,
-            env=RECONCILE_ENV, timeout=RECONCILE_TIMEOUT,
+            env=RECONCILE_ENV, timeout=timeout,
         )
     except (FileNotFoundError, subprocess.TimeoutExpired):
         raise ValueError('presynced reconcile refused')
@@ -1288,7 +1441,7 @@ GIT_GC_MAX_OUTPUT = 8192
 
 def git_gc_state_file(cfg,repo): return state_root(cfg)/'git-gc'/f'{repo}.json'
 
-def _post_op_git_gc(cfg, repo, root: Path, sha: str, prune_mode: str, log=None):
+def _post_op_git_gc(cfg, repo, root: Path, sha: str, prune_mode: str, log=None, timeout: int = RECONCILE_TIMEOUT):
     """Best-effort post-fetch gc through the reviewed helper (#3344).
 
     The helper is read from the exact reviewed ``sha`` like the reconcile
@@ -1312,7 +1465,7 @@ def _post_op_git_gc(cfg, repo, root: Path, sha: str, prune_mode: str, log=None):
              str(GIT_GC_INTERVAL_SECONDS), str(GIT_GC_WARN_SIZE_KIB), prune_mode],
             input=script, stdout=subprocess.PIPE,
             stderr=log if log is not None else subprocess.DEVNULL,
-            env=RECONCILE_ENV, timeout=RECONCILE_TIMEOUT)
+            env=RECONCILE_ENV, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired):
         return {'status': 'error', 'reason': 'helper_failed'}
     lines = (proc.stdout or b'')[-GIT_GC_MAX_OUTPUT:].decode('utf-8', 'replace').splitlines()
@@ -1475,27 +1628,29 @@ def reconcile_presynced(cfg, repo, target, sha):
             raise ValueError('reviewed candidate object missing')
         root_helper = _reviewed_helper(root, sha, RECONCILE_ROOT_HELPER)
         sub_helper = _reviewed_helper(root, sha, RECONCILE_SUBMODULE_HELPER)
-        rc = _run_reviewed_helper(root_helper, [str(root), old_root, sha], out)
+        helper_timeout = _reconcile_timeout(cfg)
+        rc = _run_reviewed_helper(root_helper, [str(root), old_root, sha], out, timeout=helper_timeout)
         if rc != 0:
             raise ValueError('presynced reconcile refused')
         rc = _run_reviewed_helper(
             sub_helper,
             [str(root), old_root, old_sub, new_sub, RECONCILE_SUBMODULE, *attest],
             out,
+            timeout=helper_timeout,
         )
         if rc == AB_GATE_HELPER_RC:
             # The helper re-checks the gate immediately before its first live
             # write. Record an A/B that started after our pre-check as a
             # durable refusal too; the operation log already has its verdict.
-            try:
-                _enforce_ab_gate(cfg, repo, f'reconcile-{opid}-helper', log=out)
-            except ValueError:
-                pass
+            # A refused re-check is the fixed ab_gate_refused reason, while a
+            # clear re-check falls through to the generic helper failure below
+            # (the helper may have raced a gate that cleared in between).
+            _enforce_ab_gate(cfg, repo, f'reconcile-{opid}-helper', log=out)
         if rc != 0:
             raise ValueError('presynced reconcile refused')
         # #3344: the protected-main fetch above also grows production .git;
         # same bounded gc hook, grace mode, diagnostics to the op log.
-        gc_verdict = _post_op_git_gc(cfg,repo,root,sha,'grace',out)
+        gc_verdict = _post_op_git_gc(cfg,repo,root,sha,'grace',out,timeout=helper_timeout)
     return {'status':'reconciled','sha':sha,'output':'withheld','operation_id':opid,'git_gc':gc_verdict}
 
 
@@ -1721,13 +1876,16 @@ def _projection_review(cfg,repo,root:Path,sha:str):
         cur=read_json(current_file(cfg,repo))
         if cur is None or not SHA_RE.fullmatch(cur.get('sha') or ''):
             return {'_notes':{'*':'no_current_state'}}
-        parent_brief=_ops_brief_at(root,cur['sha']) is not None or _ops_brief_at(root,sha) is not None
+        # docich#6588: while a projection is deferred the live bytes belong to
+        # projection_base, not the advanced docich checkout.
+        live_base=_projection_live_commit(cur,cur['sha'])
+        parent_brief=_ops_brief_at(root,live_base) is not None or _ops_brief_at(root,sha) is not None
         mappings=cfg['repos'][repo].get('projections',{})
         if not mappings:
             return {'_notes':{'*':'no_projections_configured'}}
         for sub_path,destination in mappings.items():
             try:
-                old_sub=submodule_gitlink_at(root,cur['sha'],sub_path)
+                old_sub=submodule_gitlink_at(root,live_base,sub_path)
                 new_sub=submodule_gitlink_at(root,sha,sub_path)
             except Exception:
                 notes[sub_path]='gitlink_lookup_failed'; continue
@@ -1774,6 +1932,22 @@ def _projection_review(cfg,repo,root:Path,sha:str):
     return review
 
 
+def _apply_ops_brief_health(clean, brief_health):
+    if not isinstance(clean, dict) or brief_health not in {'drift','unknown'}:
+        return clean
+    triggers = clean.get('severity_triggers')
+    if not isinstance(triggers, dict):
+        triggers = {}
+        clean['severity_triggers'] = triggers
+    if brief_health == 'drift':
+        triggers['ops_brief_projection_drift'] = True
+    else:
+        triggers['ops_brief_projection_unknown'] = True
+    if clean.get('status') == 'ok':
+        clean['status'] = 'warn'
+    return clean
+
+
 def diagnostics_result(cfg,repo,target,sha):
     if target!='production': raise ValueError('diagnostics is production-only')
     root=Path(cfg['repos'][repo]['production'])
@@ -1814,9 +1988,11 @@ def diagnostics_result(cfg,repo,target,sha):
     if review: clean={**clean,'projection_paths_needing_review':review}
     clean={**clean,'bundle_storage':bundle_storage}
     current=read_json(current_file(cfg,repo)) or {}
-    brief_health=_ops_brief_health(cfg,repo,current.get('sha'))
+    brief_health=_ops_brief_health(cfg,repo,_projection_live_commit(current,current.get('sha')))
     clean['ops_brief_projection']={'status':brief_health}
-    if brief_health in {'drift','unknown'} and clean['status']=='ok': clean['status']='warn'
+    deferred_status=_projection_deferred_status(current)
+    if deferred_status is not None: clean['projection_deferred']=deferred_status
+    clean=_apply_ops_brief_health(clean,brief_health)
     if len(json.dumps(clean,separators=(',',':')).encode())>DIAGNOSTICS_JSON_MAX:
         raise ValueError('diagnostics output too large')
     return {'status':'diagnosed','sha':sha,'diagnostics':clean}
@@ -2050,6 +2226,13 @@ def status_result(cfg,repo,target,sha):
     if cur is None: return {'status':'bootstrap_required','sha':None,'capabilities':_brief_capabilities()}
     root=Path(cfg['repos'][repo]['production']); head=git(root,'rev-parse','HEAD')
     clean=git_clean(root); expected=cur.get('sha')
+    # docich#6014: the runner-side deploy preflight names the checkout's
+    # current ref when it refuses an out-of-band HEAD. ``--abbrev-ref``
+    # prints ``HEAD`` for a detached checkout; bound the value so a
+    # pathological ref name cannot bloat the status payload.
+    head_ref=git(root,'rev-parse','--abbrev-ref','HEAD')
+    if head_ref=='HEAD': head_ref='(detached)'
+    head_ref=head_ref[:200]
     health_status='configured' if clean and head==expected else 'drift'
     if cur.get('deployment_intent') or any(r.get('status')!='active' for r in cur.get('pending_repairs',[])):
         health_status='recovery_required'
@@ -2059,14 +2242,16 @@ def status_result(cfg,repo,target,sha):
             _verify_managed_projections(cfg,repo,cur)
         except Exception: health_status='drift'
     soren_root=cfg['repos'][repo].get('projections',{}).get('games/soviet_now')
-    return {'status':health_status,'sha':head,'storage':_filesystem_status(root),'capabilities':_brief_capabilities(),
+    return {'status':health_status,'sha':head,'head_ref':head_ref,'storage':_filesystem_status(root),'capabilities':_brief_capabilities(),
             # docich#3666: the fixed reason code of the deploy rejection
             # recorded for THIS requested sha (or null), so the workflow's
             # reconcile step can tell a terminal-state reject apart from the
             # gitlink-drift mode it exists to heal without misattributing an
             # older push's reason.
             'last_deploy_reject':_last_deploy_reject(cfg,sha),
-            'ops_brief_projection':{'status':_ops_brief_health(cfg,repo,expected)},
+            'ops_brief_projection':{'status':_ops_brief_health(cfg,repo,_projection_live_commit(cur,expected))},
+            # docich#6588: live projection writes held back by the A/B gate.
+            'projection_deferred':_projection_deferred_status(cur),
             'projection_guard_last_event':_projection_guard_event(soren_root),
             'pending_repairs':[{k:r.get(k) for k in ('id','status','candidate_sha','pr_url')} for r in cur.get('pending_repairs',[])]}
 

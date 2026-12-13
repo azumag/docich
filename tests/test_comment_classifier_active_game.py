@@ -96,6 +96,83 @@ def test_body_only_without_hint_is_unchanged():
     assert heuristic.classify("viewer", "そこ違う") == "chitchat"
 
 
+HANJUKU_HINT = {"game_active": True, "active_game_kind": "hanjuku-hero",
+                "interaction_kind": "menu"}
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("今何話？", "game_question"),
+    ("どの城攻めてるの？", "game_question"),
+    ("将軍だれ残ってる？", "game_question"),
+    ("たまご使わないの？", "game_question"),
+    ("シャウト撃ったほうがいい", "strategy_advice"),
+    ("切り札使おう", "strategy_advice"),
+    ("バルーンフィンチずっとふくらむ選んでない", "game_status"),
+    ("バルーンフィンチずっと膨らんでない？", "game_question"),
+    ("試合終わらない", "game_status"),
+    ("ループしてない", "game_status"),
+])
+def test_hanjuku_vocabulary_resolves_only_with_a_hanjuku_hint(text, expected):
+    assert heuristic.classify("viewer", text, game_hint=HANJUKU_HINT) == expected
+    non_hanjuku = heuristic.classify("viewer", text, game_hint=HINT)
+    if text == "どの城攻めてるの？":
+        # Existing generic placement wording (攻め + ?) is unchanged.
+        assert non_hanjuku == "strategy_advice"
+    else:
+        assert non_hanjuku in {"general_question", "chitchat", "comment_advice"}
+    assert heuristic.classify("viewer", text) in {
+        "general_question", "chitchat", "comment_advice"}
+
+
+def test_hanjuku_hint_does_not_pull_comment_feedback_or_stream_bugs_into_gameplay():
+    for feedback in (
+        "コメント直して",
+        "コメントの返答をもっと短くしたほうがいい",
+        "コメント拾うの遅いから改善して",
+        "コメント返答がループしてるから改善して",
+        "返答それダメ、改善して",
+        "ボス戦中もコメント返答したほうがいい",
+        "城の話ばかりじゃなくコメント返答したほうがいい",
+        "コメントの返答で将軍の名前を言ったほうがいい",
+    ):
+        assert heuristic.classify("viewer", feedback, game_hint=HANJUKU_HINT) == "comment_advice", feedback
+    assert heuristic.classify("viewer", "配信がフリーズしてる", game_hint=HANJUKU_HINT) == "stream_bug_report"
+
+
+@pytest.mark.parametrize("casual", [
+    "うちのボスがずっと怒ってる",
+    "今日大阪城に行ってきたの",
+    "たまごかけごはん食べたの",
+])
+def test_hanjuku_hint_does_not_hijack_everyday_chitchat(casual):
+    assert heuristic.classify("viewer", casual, game_hint=HANJUKU_HINT) == "chitchat"
+
+
+def test_hanjuku_speedrun_hint_uses_the_same_hanjuku_vocabulary():
+    hint = {"game_active": True, "active_game_kind": "hanjuku-speedrun",
+            "interaction_kind": "menu"}
+    assert heuristic.classify("viewer", "今何話？", game_hint=hint) == "game_question"
+    assert heuristic.classify("viewer", "切り札使おう", game_hint=hint) == "strategy_advice"
+
+
+@pytest.mark.parametrize("text", ["ウゴカザルって何？", "ウゴカザルは強い？"])
+def test_hanjuku_reference_monster_names_resolve_as_game_questions(text):
+    assert active_game.suggest_category(text, "hanjuku-hero") == "game_question"
+    assert heuristic.classify("viewer", text, game_hint=HANJUKU_HINT) == "game_question"
+    assert active_game.suggest_category(text, "sorengame") is None
+    assert heuristic.classify("viewer", text, game_hint=HINT) in {"general_question", "chitchat"}
+
+
+def test_hanjuku_reference_card_name_resolves_only_for_hanjuku():
+    assert active_game.suggest_category("バルムンクって何？", "hanjuku-speedrun") == "game_question"
+    assert active_game.suggest_category("バルムンクって何？", "sorengame") is None
+
+
+def test_hanjuku_reference_expansion_keeps_everyday_words_out():
+    assert active_game.suggest_category("今日のご飯はボルシチ？", "hanjuku-hero") is None
+    assert active_game.suggest_category("ハリケーン怖い？", "hanjuku-hero") is None
+
+
 def test_stale_or_unknown_kind_degrades_to_body_only():
     assert active_game.settings({"COMMENT_ACTIVE_GAME_ENABLED": "1",
                                  "COMMENT_ACTIVE_GAME_KIND": "mystery-game"})[0] is False

@@ -11,6 +11,7 @@ bisection (learn a holding floor, halve the ask, retry) is gone; the retired
 import pytest
 
 from docich import hanjuku_policy as p
+from docich.hanjuku.state.regions import flow as _flow
 from docich.hanjuku.strategy import bargains as b
 from test_hanjuku_merchant_reserve import memory
 from test_hanjuku_chart_bot import Canvas
@@ -21,7 +22,6 @@ MESSAGE = 'う〜んそれいじょうもてないようですな!'
 
 @pytest.fixture
 def ready(monkeypatch):
-    monkeypatch.setattr(b, '_charted_purchase_ahead', lambda mem, header: False)
     mem = memory(complete=True)
     mem['egg_uses'] = {}
     mem['egg_zero_owners'] = []
@@ -119,18 +119,25 @@ def test_message_press_is_bounded(ready):
     assert outs[-1] == [p.pad('b')]   # give up on the message and leave the shop
 
 
-def test_refusal_makes_the_kind_unknown_and_drops_it_for_this_visit(ready):
+def test_refusal_marks_the_kind_full_and_drops_it_for_this_visit(ready):
     actions, _ = _refused_after(ready, 'ノリウツール', 39, stock={'ノリウツール': 60},
                                 rest=[['ミックミー', 2]])
     assert actions == [p.pad('a')]     # the message is closed; no second quote
     shop = ready['shop']
     assert shop['bought'] == []                      # refused copies were not paid
-    assert 'ノリウツール' not in ready['card_stock']  # unknown again, not 60 or 61
+    # Owner 2026-11-29: the refusal proves 60 + 39 > 99, so the kind is full
+    # until a field-list read says otherwise. It is not asked again this visit
+    # (an unknown would let the next small-lot pass repeat the refusal).
+    assert ready['card_stock']['ノリウツール'] == b.HOLD_CAP
+    assert b.hold_room(ready, 'ノリウツール') == 0
     assert shop['items'] == [['ミックミー', 2]]       # another kind is unaffected
     # The retired refusal/bisection state is not written any more.
     assert 'card_held_floor' not in ready
     assert 'card_bought_since_read' not in ready
     assert 'hold_limit_retry' not in shop
+    record = next(r for r in reversed(ready['_records'])
+                  if r.get('deviation_reason') == 'holding_limit')
+    assert record['observed_metric']['ledger_after'] == b.HOLD_CAP
 
 
 def test_a_second_refusal_in_the_same_visit_is_handled_again(ready):
@@ -144,7 +151,7 @@ def test_a_second_refusal_in_the_same_visit_is_handled_again(ready):
                 last_buy={'row': ['ミックミー', 2, 40], 'gold': 300})
     screen = refused_list(); screen.kind = 'shop_list'
     assert p.shop_step(screen, ready) == [p.pad('a')]
-    assert 'ミックミー' not in ready['card_stock']
+    assert ready['card_stock']['ミックミー'] == b.HOLD_CAP
     assert shop['items'] == []
 
 
@@ -167,8 +174,9 @@ def test_refusal_records_the_queue_and_the_pre_refusal_ledger(ready):
                   if r.get('deviation_reason') == 'holding_limit')
     metric = record['observed_metric']
     assert metric['held_before'] == 3
-    assert metric['card_stock'] == {'ミックミー': 8}
-    assert metric['card_stock_total'] == 8
+    assert metric['ledger_after'] == b.HOLD_CAP
+    assert metric['card_stock'] == {'ノリウツール': b.HOLD_CAP, 'ミックミー': 8}
+    assert metric['card_stock_total'] == b.HOLD_CAP + 8
     assert metric['items'] == [['ミックミー', 2], ['クースカン', 3]]
     for retired in ('retry', 'held_floor', 'held_estimate', 'card_bought_since_read'):
         assert retired not in metric
@@ -221,3 +229,84 @@ def test_a_known_kind_purchase_never_goes_past_99(ready):
     ready['card_stock'] = {'ノリウツール': 95}
     b.note_card_bought(ready, 'ノリウツール', 12)
     assert ready['card_stock']['ノリウツール'] == 99
+
+
+def test_an_unknown_small_lot_refusal_is_not_retried_or_halved(ready):
+    """An unknown kind's 1-3 copy ask can be refused once, never bisected."""
+    from copy import deepcopy
+    mem = deepcopy(ready)
+    shop = mem['shop']
+    qty = b.unknown_stock_ask('ミックミー')
+    mem['card_stock'] = {}                       # the kind was never observed
+    shop.update(items=[['ミックミー', qty]], want=None,
+                bought=[['ミックミー', qty, 40]],
+                last_buy={'row': ['ミックミー', qty, 40], 'gold': 300},
+                bargain_cards=['ミックミー'],
+                bargain_listing_planned=True, bargain_planned=True)
+    screen = refused_list(gold=300)              # gold unchanged: nothing paid
+    screen.kind = 'shop_list'
+    assert p.shop_step(screen, mem) == [p.pad('a')]
+    assert shop['bought'] == []
+    assert shop['items'] == []
+    assert mem['card_stock']['ミックミー'] == b.HOLD_CAP
+    assert b.hold_room(mem, 'ミックミー') == 0
+    assert 'hold_limit_retry' not in shop
+    # The same visit cannot re-write a smaller ask: the kind is known full.
+    assert b.merchant_card_spendable(mem, shop, {'year': 1, 'month': 5, 'gold': 300},
+                                     'ミックミー', 40) == 0
+
+
+def _paid_then_wanted(mem):
+    """ファバード was bought and paid; エンジェリン is the pending, unconfirmed ask."""
+    mem['card_stock'] = {'ファバード': 40, 'エンジェリン': 90}
+    shop = mem['shop']
+    shop.update(items=[['エンジェリン', 20], ['ビッグウェイブ', 3]],
+                want=['エンジェリン', 20, 30], bought=[['ファバード', 10, 18]],
+                bargain_listing_planned=True, bargain_planned=True,
+                last_buy={'row': ['ファバード', 10, 18], 'gold': 7777})
+    return shop
+
+
+def _holding_limit_record(mem):
+    return next(r for r in reversed(mem['_records'])
+                if r.get('deviation_reason') == 'holding_limit')
+
+
+def test_refusal_after_a_paid_buy_belongs_to_the_wanted_card(ready):
+    shop = _paid_then_wanted(ready)
+    screen = refused_list(gold=7777 - 10 * 18)   # ファバード was paid for
+    screen.kind = 'shop_list'
+    assert p.shop_step(screen, ready) == [p.pad('a')]
+    assert ready['card_stock']['エンジェリン'] == b.HOLD_CAP
+    assert ready['card_stock']['ファバード'] == 40
+    assert shop['items'] == [['ビッグウェイブ', 3]]
+    assert shop['bought'] == [['ファバード', 10, 18]]
+    assert _flow(ready)['card_census_due']['reason'] == 'holding_limit_refusal'
+    record = _holding_limit_record(ready)
+    assert record['decision'] == 'buy_skip'
+    assert record['card'] == 'エンジェリン'
+    assert record['observed_metric']['attribution'] == 'want'
+
+
+def test_refusal_with_unreadable_gold_is_not_attributed(ready):
+    shop = _paid_then_wanted(ready)
+    screen = refused_list()
+    screen.header = {k: v for k, v in (screen.header or {}).items() if k != 'gold'}
+    screen.kind = 'shop_list'
+    assert p.shop_step(screen, ready) == [p.pad('a')]
+    assert shop['items'] == []
+    assert ready['card_stock'] == {'ファバード': 40, 'エンジェリン': 90}
+    assert shop['bought'] == [['ファバード', 10, 18]]
+    assert _holding_limit_record(ready)['observed_metric']['attribution'] is None
+
+
+def test_refused_last_buy_wins_over_a_leftover_want(ready):
+    shop = _paid_then_wanted(ready)
+    screen = refused_list(gold=7777)             # gold unchanged: nothing was paid
+    screen.kind = 'shop_list'
+    assert p.shop_step(screen, ready) == [p.pad('a')]
+    assert ready['card_stock']['ファバード'] == b.HOLD_CAP
+    assert ready['card_stock']['エンジェリン'] == 90
+    assert shop['bought'] == []
+    assert shop['items'] == [['エンジェリン', 20], ['ビッグウェイブ', 3]]
+    assert _holding_limit_record(ready)['observed_metric']['attribution'] == 'last_buy'

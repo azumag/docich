@@ -216,6 +216,42 @@ class TestFailedRotationStartReconciliation(RetroCornerTestBase):
         self.assertIsNone(result["last_error_code"])
         self.assertEqual(coordinator.calls, [])
 
+    def test_start_failure_code_keeps_the_cause_after_the_live_error_is_cleared(self):
+        # The rotation settles a rolled-back start within about a minute, so
+        # the health monitor can only see the cause if it survives that.
+        for corner_status, code in (("failed", "readiness_timeout"),
+                                    ("starting", "start_failed")):
+            with self.subTest(corner_status=corner_status):
+                mgr, _, request_id = self._setup_failed_start(
+                    corner_status=corner_status, error_code=code)
+
+                self.assertTrue(mgr.reconcile_failed_rotation_start(request_id))
+
+                result = mgr._read_state()
+                self.assertEqual(result["status"], "interrupted")
+                self.assertEqual(result["start_failure_code"], code)
+                self.assertIsNone(result["last_error_code"])
+                # Re-entry writes nothing, so the cause is not lost.
+                self.assertTrue(mgr.reconcile_failed_rotation_start(request_id))
+                self.assertEqual(mgr._read_state(), result)
+
+    def test_start_failure_code_never_stores_an_unknown_receipt_string(self):
+        mgr, _, request_id = self._setup_failed_start(error_code="token=DO-NOT-STORE")
+
+        self.assertTrue(mgr.reconcile_failed_rotation_start(request_id))
+
+        self.assertIsNone(mgr._read_state()["start_failure_code"])
+
+    def test_next_start_drops_the_previous_start_failure_code(self):
+        mgr, _, request_id = self._setup_failed_start(
+            corner_status="failed", error_code="readiness_timeout")
+        self.assertTrue(mgr.reconcile_failed_rotation_start(request_id))
+        self.assertIn("start_failure_code", mgr._read_state())
+
+        self.assertEqual(mgr.start().status, "completed")
+
+        self.assertNotIn("start_failure_code", mgr._read_state())
+
     def test_switch_deadline_timeout_terminalizes_the_rolled_back_failed_corner(self):
         # #2187: the request-wide deadline expiring during the start switch
         # reports ERROR_TIMEOUT (`game_switch._failure_code`), and its own
@@ -1190,6 +1226,7 @@ class TestPrelaunchQuiesceFailureTerminalization(RetroCornerTestBase):
         state = mgr._read_state()
         self.assertEqual(state["status"], "interrupted")
         self.assertEqual(state["end_reason"], "switch-terminal-before-corner-active")
+        self.assertEqual(state["start_failure_code"], "quiesce_failed")
         self.assertIsNone(state["last_error"])
         self.assertIsNone(state["last_error_code"])
         self.assertNotIn("switch_status", state)
@@ -1212,6 +1249,7 @@ class TestPrelaunchQuiesceFailureTerminalization(RetroCornerTestBase):
         self.assertEqual(
             state["end_reason"], "switch-terminal-before-corner-active"
         )
+        self.assertEqual(state["start_failure_code"], "timeout")
         self.assertIsNone(state["last_error"])
         self.assertIsNone(state["last_error_code"])
         self.assertEqual(coordinator.calls, [])
@@ -1485,6 +1523,31 @@ class TestPrelaunchQuiesceFailureTerminalization(RetroCornerTestBase):
         self.assertIsNone(state["last_error"])
         self.assertIsNone(state["last_error_code"])
         self.assertNotIn("switch_status", state)
+        self.assertEqual(coordinator.calls, [])
+
+    def test_settle_released_failure_accepts_a_text_parent_for_its_concrete_subgame(self):
+        mgr, coordinator, request_id = self._setup_quiesce_failed()
+        mgr.config = replace(mgr.config, games=["robots", "nsnake"])
+        self._released_ledger(
+            mgr, request_id, corner="text-game", adapter="text_game", game="text-game",
+        )
+
+        self.assertIs(mgr.settle_released_failure(request_id, corner_id="text-game"), True)
+
+        self.assertEqual(mgr._read_state()["status"], "interrupted")
+        self.assertEqual(coordinator.calls, [])
+
+    def test_settle_released_failure_refuses_a_text_parent_record_for_a_foreign_subgame(self):
+        mgr, coordinator, request_id = self._setup_quiesce_failed()
+        before = mgr._read_state()
+        mgr.config = replace(mgr.config, games=["nsnake"])
+        self._released_ledger(
+            mgr, request_id, corner="text-game", adapter="text_game", game="text-game",
+        )
+
+        self.assertIs(mgr.settle_released_failure(request_id, corner_id="text-game"), False)
+
+        self.assertEqual(mgr._read_state(), before)
         self.assertEqual(coordinator.calls, [])
 
     def test_settle_released_failure_accepts_the_timeout_shape_the_switch_reports(self):
@@ -2503,6 +2566,13 @@ class TestRestoreRecoveryBoundaries(RetroCornerTestBase):
 
         mgr, _original = self._setup_restore_failed()
         real, factory = self._real(mgr)
+        names = runtime_names(2)
+        live_tmux = SimpleNamespace(
+            window_target_exists=lambda target, strict=False: target in {
+                names.game_window, names.agent_window},
+            session_target_exists=lambda target, strict=False: target == names.adapter_session,
+        )
+        real._probe_tmux = lambda: live_tmux
         factory.behaviors["robots"]["cleanup_error"] = FailAfter(RuntimeError("cleanup pending"))
         replies = []
 
@@ -3232,6 +3302,7 @@ class TestRetroCornerLifecycle(RetroCornerTestBase):
                     final["end_reason"],
                     "switch-terminal-before-corner-active",
                 )
+                self.assertEqual(mgr._read_state()["start_failure_code"], "timeout")
                 self.assertEqual(
                     mgr.store.receipts.load(request_id), terminal_receipt
                 )
@@ -3604,7 +3675,7 @@ class TestRetroCornerAnnounce(RetroCornerTestBase):
         mgr, _ = self._manager_with_chat([None], chats.append)
         self.assertEqual(mgr.start().status, "completed")
         self.assertEqual(len(chats), 2)
-        self.assertIn("レトロゲームコーナー", chats[0])
+        self.assertIn("テキストベースゲームコーナー", chats[0])
         self.assertIn("Robotsをお送りします", chats[0])
         self.assertIn("比較に使える同じゲームの過去戦略記録が見つからない", chats[0])
         self.assertTrue(mgr.status().get("announced"))
@@ -3613,6 +3684,18 @@ class TestRetroCornerAnnounce(RetroCornerTestBase):
         self.assertIn("予定時間になりましたので終了しました", chats[1])
         self.assertIn("約1分間お楽しみいただきました", chats[1])
         self.assertTrue(mgr.status().get("end_announced"))
+
+    def test_hanjuku_announcement_is_not_text_based_game_corner(self):
+        chats = []
+        mgr, _ = self._manager_with_chat([None], chats.append)
+        with (
+            patch.object(mgr, "_scripted_hanjuku", lambda _state: False),
+            patch("docich.retro_corner.corner_intro", return_value="半熟英雄をお送りします。"),
+            patch("docich.retro_corner.describe_strategy_change", return_value=""),
+        ):
+            mgr._announce_start_locked({"game": "hanjuku-hero"})
+        self.assertTrue(chats[0].startswith("半熟英雄コーナーです。"), chats)
+        self.assertNotIn("テキストベースゲームコーナー", chats[0])
 
     def test_strategy_announcement_uses_game_scoped_history_and_all_value_types(self):
         from docich.resolver import strategy_history_dir, strategy_path
@@ -4069,11 +4152,11 @@ class TestRetroCornerTickGuard(RetroCornerTestBase):
 
 
 class TestRetroCornerImproveSpawn(RetroCornerTestBase):
-    def _manager_with_spawn(self, current, spawned, agents):
+    def _manager_with_improve_agents(self, current, agents):
         from dataclasses import replace
         cfg = replace(self.cfg, improve_agents=agents)
         coordinator = FakeCoordinator(current)
-        mgr = RetroCornerManager(
+        return RetroCornerManager(
             self.g,
             config=cfg,
             coordinator=coordinator,
@@ -4082,197 +4165,11 @@ class TestRetroCornerImproveSpawn(RetroCornerTestBase):
             active_game_reader=lambda: current[0],
             ensure_runtime=lambda: None,
             chat=lambda text: None,
-            spawn=lambda argv, log_path: spawned.append((argv, log_path)),
         )
-        return mgr
 
-    def test_finish_spawns_improve_once(self):
-        spawned = []
-        mgr = self._manager_with_spawn([None], spawned, 'agent-a,agent-b')
+    def test_finish_does_not_spawn_improve_or_record_improve_job(self):
+        mgr = self._manager_with_improve_agents([None], 'agent-a,agent-b')
         self.assertEqual(mgr.start().status, 'completed')
-        self.assertEqual(len(spawned), 1)
-        argv, log_path = spawned[0]
-        self.assertIn('improve-once', argv)
-        self.assertIn('2026-09-06', argv)
         state = mgr.status()
-        self.assertEqual(state.get('improve_job', {}).get('spawned'), True)
-
-    def test_finish_persists_completed_before_spawning_improve(self):
-        spawned = []
-        mgr = self._manager_with_spawn([None], spawned, 'agent-a')
-        observed = []
-
-        def observe_state(argv, log_path):
-            observed.append(mgr._read_state())
-
-        mgr._spawn = observe_state
-        self.assertEqual(mgr.start().status, 'completed')
-        self.assertEqual(observed[0].get('status'), 'completed')
-
-    def test_no_spawn_without_agents(self):
-        spawned = []
-        mgr = self._manager_with_spawn([None], spawned, '')
-        self.assertEqual(mgr.start().status, 'completed')
-        self.assertEqual(spawned, [])
-
-    def test_nethack_records_unsupported_improvement_without_spawning(self):
-        spawned = []
-        mgr = self._manager_with_spawn([None], spawned, 'agent-a')
-        state = {"date": "2026-09-06", "game": "nethack"}
-        mgr._spawn_improve_once(state)
-        self.assertEqual(spawned, [])
-        self.assertEqual(
-            state["improve_job"],
-            {"spawned": False, "reason": "nethack-improvement-not-supported"},
-        )
-
-
-class TestRetroCornerImproveSpawnEnv(RetroCornerTestBase):
-    def test_systemd_spawn_is_independent_and_bounded(self):
-        from unittest.mock import patch
-
-        calls = []
-
-        def fake_run(argv, **kwargs):
-            calls.append((argv, kwargs))
-            return SimpleNamespace(returncode=0, stderr="")
-
-        mgr, _ = self.manager(["sorengame"])
-        # Reproduce the tick service environment that caused the production
-        # failures: no user-bus variables at all (#947).
-        with patch.object(sys, "platform", "linux"), \
-             patch.dict(os.environ, {"INVOCATION_ID": "parent-corner"}, clear=True), \
-             patch("subprocess.run", side_effect=fake_run), \
-             patch("subprocess.Popen", side_effect=AssertionError("unsafe parent cgroup")):
-            mgr._default_spawn_improve_proc(
-                ["python3", "-m", "docich", "retro-corner", "improve-once"],
-                self.root / "run" / "x.log",
-            )
-
-        assert len(calls) == 1
-        argv, kwargs = calls[0]
-        assert argv[:4] == ["systemd-run", "--user", "--quiet", "--collect"]
-        assert any(item.startswith("--unit=docich-retro-improve-") for item in argv)
-        assert "--property=Type=exec" in argv
-        assert "--property=RuntimeMaxSec=3600" in argv
-        assert "--property=TimeoutStopSec=30" in argv
-        assert "--setenv=DOCICH_ALLOW_REAL_AI=1" in argv
-        assert f"--setenv=PYTHONPATH={self.g.repo_root / 'src'}" in argv
-        assert f"--property=StandardOutput=append:{(self.root / 'run' / 'x.log').resolve()}" in argv
-        assert f"--property=StandardError=append:{(self.root / 'run' / 'x.log').resolve()}" in argv
-        assert kwargs["check"] is False
-        assert kwargs["capture_output"] is True
-        assert kwargs["text"] is True
-        assert kwargs["timeout"] == 30
-        # A timer-launched tick unit does not reliably carry the user-bus
-        # environment; the submission must supply it itself (#947).
-        assert kwargs["env"]["XDG_RUNTIME_DIR"] == f"/run/user/{os.getuid()}"
-
-    def test_failed_systemd_submission_is_recorded_without_fallback(self):
-        from dataclasses import replace
-        from unittest.mock import patch
-
-        mgr, _ = self.manager(["sorengame"])
-        mgr.config = replace(mgr.config, improve_agents="test-agent")
-        state = {"date": "2026-09-06"}
-
-        def failed_run(argv, **kwargs):
-            return SimpleNamespace(
-                returncode=1,
-                stderr="Failed to start transient service unit: Unit is masked\n",
-            )
-
-        with patch.object(sys, "platform", "linux"), \
-             patch.dict(os.environ, {"INVOCATION_ID": "parent-corner"}, clear=False), \
-             patch("subprocess.run", side_effect=failed_run), \
-             patch("subprocess.Popen", side_effect=AssertionError("unsafe parent cgroup")):
-            mgr._spawn_improve_once(state)
-
-        assert state["improve_job"]["spawned"] is False
-        error = state["improve_job"]["error"]
-        # The durable record must carry the exit status and systemd's message,
-        # not the argv that previously filled the 240-char limit.
-        assert "rc=1" in error
-        assert "Unit is masked" in error
-        assert "systemd-run" not in error
-
-    def test_systemd_submission_timeout_is_recorded(self):
-        from dataclasses import replace
-        from unittest.mock import patch
-
-        mgr, _ = self.manager(["sorengame"])
-        mgr.config = replace(mgr.config, improve_agents="test-agent")
-        state = {"date": "2026-09-06"}
-
-        def timed_out(argv, **kwargs):
-            raise subprocess.TimeoutExpired(cmd="systemd-run", timeout=30)
-
-        with patch.object(sys, "platform", "linux"), \
-             patch.dict(os.environ, {"INVOCATION_ID": "parent-corner"}, clear=False), \
-             patch("subprocess.run", side_effect=timed_out), \
-             patch("subprocess.Popen", side_effect=AssertionError("unsafe parent cgroup")):
-            mgr._spawn_improve_once(state)
-
-        assert state["improve_job"]["spawned"] is False
-        assert "タイムアウト" in state["improve_job"]["error"]
-
-    def test_non_systemd_spawn_passes_real_ai_consent_to_child(self):
-        import subprocess
-        from unittest.mock import patch
-
-        calls = []
-        real_popen = subprocess.Popen
-
-        def fake_popen(*args, **kwargs):
-            calls.append((args, kwargs))
-            return real_popen(['true'], stdout=subprocess.DEVNULL)
-
-        import subprocess as sp_module
-        mgr, _ = self.manager(["sorengame"])
-        old = sp_module.Popen
-        sp_module.Popen = fake_popen
-        try:
-            with patch.object(sys, "platform", "darwin"), \
-                 patch.dict(os.environ, {"INVOCATION_ID": ""}, clear=False):
-                mgr._default_spawn_improve_proc(['echo', 'hi'], self.root / 'run' / 'x.log')
-        finally:
-            sp_module.Popen = old
-        assert len(calls) == 1
-        _, kwargs = calls[0]
-        assert kwargs['env']['DOCICH_ALLOW_REAL_AI'] == '1'
-        assert kwargs['start_new_session'] is True
-
-
-class TestRetroCornerImproveWindow(RetroCornerTestBase):
-    def test_spawn_passes_the_confirmed_corner_window(self):
-        from dataclasses import replace
-        from unittest.mock import patch
-
-        mgr, _ = self.manager(["sorengame"])
-        mgr.config = replace(mgr.config, improve_agents="test-agent")
-        state = {
-            "date": "2026-09-06",
-            "game": "moon-buggy",
-            "started_at": "2026-09-06T12:00:00+09:00",
-            "ends_at": "2026-09-06T12:20:00+09:00",
-            "rotation_request_id": "12345678-1234-5678-1234-567812345678",
-        }
-        captured = []
-
-        def fake_run(argv, **kwargs):
-            captured.append(argv)
-            return SimpleNamespace(returncode=0, stderr="")
-
-        with patch.object(sys, "platform", "linux"), \
-             patch.dict(os.environ, {"INVOCATION_ID": "parent-corner"}, clear=True), \
-             patch("subprocess.run", side_effect=fake_run), \
-             patch("subprocess.Popen", side_effect=AssertionError("unsafe parent cgroup")):
-            mgr._spawn_improve_once(state)
-
-        assert state["improve_job"]["spawned"] is True
-        argv = captured[0]
-        start = datetime.fromisoformat(state["started_at"]).timestamp()
-        end = datetime.fromisoformat(state["ends_at"]).timestamp()
-        assert argv[argv.index("--started-at") + 1] == f"{start:.6f}"
-        assert argv[argv.index("--ends-at") + 1] == f"{end:.6f}"
-        assert argv[argv.index("--request-id") + 1] == state["rotation_request_id"]
+        self.assertNotIn('improve_job', state)
+        self.assertEqual(state.get('status'), 'completed')

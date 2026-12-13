@@ -56,7 +56,7 @@ notification_speech_enabled = false
 [rotation]
 games = []            # `docich rotate` が巡回するゲーム名の順序 (例: ["nethack", "hanjuku-hero"])。空だとエラー
 
-# --- メリケンAI レトロゲームコーナー ---
+# --- メリケンAI テキストベースゲームコーナー ---
 # 通常profileでは無効。本番は config/docich.soren-live.toml で明示的に有効化する。
 [retro_corner]
 enabled = false

@@ -39,8 +39,6 @@ WORKERS = (
     ("status_overlay_watch", False, "overlay", None, "pid"),
     ("show_status_overlay_watch", False, "overlay", None, "pid"),
     ("soren_overlay_watch", False, "overlay", None, "pid"),
-    ("obs_capture_watchdog", False, "stream", None, "pid"),
-    ("direct_stream", False, "stream", None, "pid"),
     ("stream_noon_audit", False, "stream", None, "pid"),
     ("youtube_broadcast_guard", False, "stream", None, "pid"),
 )
@@ -165,6 +163,19 @@ HANJUKU_SCENE_ONESHOT = {
     "lock_file": "hanjuku_scene_worker.lock",
     "log_file": "hanjuku_scene_commentary.jsonl",
     "diagnostics_key": "corners.retro_corner.scene_narration",
+    "queue_lane": "radio",
+}
+
+# Corner-owned, bounded periodic recap. It is not part of the input bot and is
+# absent between requests; its own state/result/log files are the evidence.
+HANJUKU_PERIODIC_ONESHOT = {
+    "game": "hanjuku-hero",
+    "module": "docich.hanjuku_periodic_worker",
+    "request_file": "hanjuku_periodic_request.json",
+    "state_file": "hanjuku_periodic.json",
+    "result_file": "hanjuku_periodic_result.json",
+    "lock_file": "hanjuku_periodic.lock",
+    "log_file": "hanjuku_periodic_commentary.jsonl",
     "queue_lane": "radio",
 }
 

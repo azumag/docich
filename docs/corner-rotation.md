@@ -3,8 +3,12 @@
 ## 構造とcatalog
 
 `config/docich.soren-live.toml` の `[corner_rotation].corners` がproduction登録の正本。
-各レトロゲーム・PAPER・メリケンを同列の項目として登録する。レトロという親枠はない。
-既存設定から移した9件には半熟英雄も有効登録する。ただし半熟英雄はVM限定ROMのため、
+CLI/端末ゲーム5本（NInvaders・nsnake・Bastet・Moon Buggy・pacman4console）は
+`adapter="text_game"` の1つの親枠 `text-game` に登録し、枠の実行時に実行可能な
+サブゲーム1本を `request_id` から決定論的に抽選する。PAPER・メリケン・NetHack・
+半熟英雄は独立した項目のままである。視聴者向け名称は「テキストベースゲームコーナー」。
+カタログ移行前の個別CLI枠で記録された予約・履歴・解放監査は、対象ゲーム名をpinとして保持したまま
+`text-game` のidentityへ引き継ぐ。ただし半熟英雄はVM限定ROMのため、
 ROM/core/adapter適格性を通った項目だけを有効数Nに数える。ゲーム設定の無効化、実行ファイル不足、catalogの
 `paused=true`、`state_dir/corners/<id>.paused` を反映し、Nを固定しない。
 
@@ -19,9 +23,10 @@ ROM/core/adapter適格性を通った項目だけを有効数Nに数える。ゲ
 一意な生存、検査前後のcanonical一致を要求し、現在のSorenを停止しない。
 証拠不足なら旧世代の停止も拒否する。収束後に固定`recover-failed`で予約を解決する。
 
-`adapter="game"`の項目には`target_matches`（整数1〜100）を任意指定できる。
+`adapter="game"`の項目には`target_matches`（整数1〜100）、
+`adapter="text_game"`の項目には`target_matches`または`target_matches_by_game`を任意指定できる。
 省略時は従来の`retro_corner.target_matches`（既定3）を継承する。
-productionの`nsnake`は1試合とし、開始以降のscorelog保存を確認して既存の終了・復帰へ進む。
+productionの`text-game`では`nsnake`だけを1試合とし、開始以降のscorelog保存を確認して既存の終了・復帰へ進む。
 時間上限、試合境界待ち、次slotの間隔とcooldownは維持する。試合数はNに加算しない。
 Moon Buggyに未評価の改善候補がある場合は、次の枠をABBAの4試合（途中終了なら残り試合）にし、
 各試合の開始時にbaseline/candidateの重みを固定する。scorelogには腕と重みSHA-256を残す。
@@ -51,7 +56,7 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
 - `interval`: 目標間隔は `interval_minutes`（分）秒。未設定なら 86400/N秒で、毎tickに実効Nを
   再評価する（N=0なら待機）。次の発火は「直近の発火 + 目標間隔」。遅延やcornerの長さによって
   本数/日を保証しない。取りこぼしは1回にまとめ、過去slotを連発しない。
-  例: N=11・`interval_minutes=60` なら1時間ごとに1本。N件を消化して全eligible cornerが
+  例: `interval_minutes=30` なら30分ごとに1本。N件を消化して全eligible cornerが
   24h cooldown中でも次のinterval枠は空けず、残りクールダウンが最短のcornerを開始する
   （2026-11-22 オーナー決定）。
 - `queue`: 間隔アンカーを使わず、共有スロットが空き次第、rolling cooldown外の候補から
@@ -82,15 +87,15 @@ JEVは自動有効化されていない手動のplayer-policy試験であり、�
 
 ## 時間と重複排除（interval mode）
 
-- 目標間隔は常に86400/N秒。毎tickに実効Nを再評価する。N=0なら待機する。
+- 目標間隔は `interval_minutes` 設定時はその値、未設定なら86400/N秒。毎tickに実効Nを再評価する。N=0なら待機する。
 - 選択候補は有効cornerのうち、予約・実開始・終了・手動使用が直近24時間にないもの。
   終了時刻も使用に数える保守的な契約とし、長時間枠・遅延開始でcooldownが短くならない。
-  24時間ちょうどで再び候補になる。したがって24/Nは目標であり、遅延やcornerの長さによって
-  N回/日を保証しない。候補空は待機せず、最後の使用が最も古いcorner（残りクールダウン最短）を
+  24時間ちょうどで再び候補になる。したがって `interval_minutes`（未設定なら24/N）は目標であり、
+  遅延やcornerの長さによって本数/日を保証しない。候補空は待機せず、最後の使用が最も古いcorner（残りクールダウン最短）を
   次の枠で開始する。次の枠はinterval modeではinterval anchor、queue modeでは共有slotが
   空いた時点。予約済みmanualのcornerと休止・無効のcornerはこのfallbackから除外する。
 - 初回はdue。既存retro履歴があれば引き継ぐ。取りこぼしは1回にまとめ、過去slotを連発しない。
-  次回は実際に受理/開始したslotから24/N。queuedの遅延開始が分かればanchorを更新する。
+  次回は実際に受理/開始したslotから `interval_minutes`（未設定なら24/N）。queuedの遅延開始が分かればanchorを更新する。
 - 永続seed、slot番号、corner IDのSHA-256順位で候補を選ぶ。登録順に依存せず、同じseedと
   clockで再現可能。seedは初回だけ生成し、再起動による再抽選をしない。全cornerがcooldown中の
   fallbackだけは、最後の使用が最も古いcornerを選ぶ（同時刻ならcorner ID順で安定）。
@@ -684,6 +689,47 @@ read-only diagnostics に投影される。
 - 実機rollbackは未実施。受入は固定operationのreview/CIと、配線後のdeployでcanonical維持が
   継続することまで。
 
+### 2026-11-25 正規経路への一本化（canonical user timer を唯一の rotation owner に）
+
+本番で rotation の実行主体が二重化していた。system scope の
+`docich-soren91-corner.timer`（2026-09-15 に root で手置き、enabled）が
+`corner-rotation.lock` と `retro-corner-tick.lock` を保持し、`docich-soren91-corner.service`
+（`soren91-corner tick`）が 2026-11-23 から rotation を所有していた。正規の user
+`docich-corner-rotation.timer` は enabled+active のまま、毎分の tick が
+`{"reason":"already-running"}` で終了していた。deploy hook
+`ensure_corner_rotation_timer.sh` は user scope だけを管理するため、この system scope の
+手置き unit は検知も停止もされない。
+
+- rotation owner は常に **user の `docich-corner-rotation.timer` ただ1つ**。
+  system scope への手置きは行わない。`docich-soren91-corner.*` は rotation 無効の
+  legacy 構成専用で、canonical timer と同時に enable しない。
+- 一本化は owner-only の固定 operation `check-rotation-owner` / `consolidate-rotation-owner`
+  が `ops/vm_actions/consolidate_corner_rotation_owner.sh` を実行する。任意の unit 名・
+  コマンドは受け付けない。
+  - `check`: 変更せず、canonical unit、legacy unit、rotation ledger、heartbeat、lock 所有者を
+    固定 boolean / enum / age だけで返す。
+  - `apply`: 前提（canonical timer enabled+active、legacy ExecStart がレビュー済み、
+    rotation が running/waiting/ready、clock hold なし、heartbeat が同一 request で 120 秒以内、
+    passwordless sudo 可）を確認してから、legacy timer を `disable --now` → service を
+    `stop` → service を `disable`。その後 canonical user service を起動し、heartbeat の
+    pid と age で引き継ぎを確認する。`systemctl mask` は /etc に置かれた unit を
+    shadow できず EEXIST で失敗するため使わない（2026-11-25 実測）。
+  - 実行中コーナーは `corner_rotation_heartbeat.json` の park 判定（fresh 180 秒）で
+    quarantine されず継続する。停止から canonical の tick まで最大60秒の空白が生じるが、
+    ゲーム・エンコーダ・音声・表示・state・lock・game-switch receipt は変更しない。
+  - 引き継ぎに失敗した場合は legacy timer/service の `enable` + 再開で旧 owner に戻す。
+    unit ファイルは変更・削除しない。
+  - 引き継ぎ後に state / game_switch / 共有 PID が変わった場合は、二重 owner を作らないため
+    legacy を戻さず `invariant_mismatch` として非0で報告する。
+- 再発検知: diagnostics の `corners.corner_rotation_timer.system_legacy`（system scope の
+  legacy service/timer の active/enabled）と `duplicate_owner`、および corner health の
+  `rotation_owner_duplicate` 行。deploy hook は user scope 専用のまま（system へ触れない）。
+- 受入: legacy service/timer が inactive・disabled、canonical timer が enabled+active、
+  heartbeat の request/corner 不変で pid が canonical、`clock_hold_until` なし、
+  `game_switch` と announce marker 不変、共有配信 PID 不変。
+- 以後の rotation worker のコード更新は `restart-service` operation を使う
+  （system scope の unit を直接 restart しない）。
+
 ### 2026-10-06 本番運用メモ: 「待機中なのに始まらない」とweather復帰後のSoren
 
 #### 1. 半熟の残留 `manual_pending` が全rotationを塞いだケース
@@ -793,6 +839,8 @@ queued_manualをpendingへ移す。現在の枠・試合を中断せず、progra
 無効化・利用者のpause・recovery latchは維持する。待機中にpauseされた予約は保持して待機する。
 追加workerはなく、既存timerが消費する1件の運用queueである。diagnosticsは予約有無のみを
 固定booleanで出し、UUIDや任意payloadは公開しない。配備でtimerを強制再起動しない。
+
+半熟英雄スピードラン（`hanjuku-speedrun`）は、同じ `hanjuku_corner` に `--game hanjuku-speedrun` を渡す固定operator `start-hanjuku-speedrun` で手動予約する。catalog は `manual_only = true` なので自動抽選には入らず、WebUI の開始予約も共通 coordinator の同じ queue を使う。最新セーブからの再開（`--resume-latest`）と第1話からの新規開始は元コーナー専用で、スピードランでは `invalid_value`（終了コード85）として拒否する。
 
 WebUI の半熟英雄には3つの起動方法がある。
 

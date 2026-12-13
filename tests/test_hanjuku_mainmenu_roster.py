@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """The all-generals roster panel must not hold the shop phase.
 
 g1190 2026-11-19 67-4: the panel (「わがくにのすべてのしょうぐんをみることが
@@ -56,7 +57,26 @@ def test_castle_jump_menu_is_not_closed(monkeypatch):
 
 def test_house_open_roster_menu_is_not_closed(monkeypatch):
     mem = memory()
-    mem['house'] = {'phase': 'open_roster', 'age': 4}
+    _state_flow(mem)['house'] = {'phase': 'open_roster', 'age': 4}
     actions, updated = _decide(mem, monkeypatch)
     recs = [r for r in updated['_records'] if r.get('decision') == 'close_panel']
     assert not recs, recs
+
+
+def test_active_source_probe_alone_does_not_own_the_x_menu(monkeypatch):
+    """docich#6749: an active read-only source probe is a plan intent, not
+    evidence that any flow is walking the global X menu. In g1639 the monthly
+    scan yielded to boss dispatch while that probe had not even reached
+    order_start; treating the probe as the menu owner suppressed close_panel
+    until no_input_fallback."""
+    from docich.hanjuku.state.regions import plan as _plan
+    mem = memory()
+    step = 'A:add9c9b9:M830650'
+    _plan(mem)['active'] = step
+    _plan(mem)['chart_plan'] = {'orders': [{
+        'step': step, 'purpose': 'attack', 'source': 'パタゴーヌ', 'target': 'ボス',
+        'general': '—', 'source_probe': True, 'roster_probe': True,
+    }]}
+    actions, updated = _decide(mem, monkeypatch)
+    assert actions == [O.pad('b')]
+    assert any(r.get('decision') == 'close_panel' for r in updated['_records'])

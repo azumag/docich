@@ -186,7 +186,10 @@ CASTLES[4].update(SEASON_SITE_CELLS)
 # drawn about (4.5, 5.5) view px below-right of its record, which is why the
 # skull centre overshoots; the older (746, 271) sat above the building and
 # camped north-west.
-DEMON_CASTLE_CELLS = {5: {'ボス': (744, 288)}}
+# owner 2026-11-29: the minimap shows the chapter 5 boss cell about one tile
+# (8 units) below the march dot, while the ordinary castles sit on their dots,
+# so Y moves 288 -> 280. X stays 744: (746, 271) camped north-west before.
+DEMON_CASTLE_CELLS = {5: {'ボス': (744, 280)}}
 for _chapter, _cells in DEMON_CASTLE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells
@@ -196,12 +199,14 @@ del _chapter, _cells
 # it at the centre of the upper-right forest). Without a cell the mechanical
 # planner has no boss target at chapter end and next_order() returns None
 # forever (g1133 simulation 2026-11-05: all twelve castles ours -> {}).
-# The 22:23 g1133 Y view measures that forest centre at (166.5, 68.0) with
-# the chapter offset (64.3, 45.0), so the cell is (818, 184). v556 moved it one
-# tile up (818, 120) on a viewer report, but the armies then stopped short and
-# camped beside the base instead of entering (owner 2026-11-09 15:00), so the
-# measured centre is back. This is an approximate position: the roof checks and
-# the inland search guard the entry, and a live measurement replaces it.
+# The 22:23 g1133 Y view measures that forest centre at (166.5, 68.0) with the
+# chapter offset (64.3, 45.0), which is the chart cell (818, 184). The cell is
+# not the forest centre any more: the only march measured to enter (v449,
+# 2026-11-05, ブリオッシュ) aimed one tile east of it, at the (+64, 0)
+# candidate, so the cell is (882, 184). That is a single measurement, not yet
+# confirmed. The 2026-11-29 change to Y=176 came from eyeballing the minimap.
+# This is an approximate position: the roof checks and the inland search guard
+# the entry, and a live measurement replaces it.
 # A boss cell that never accepts an army is probed one tile at a time (v403).
 # 1 tile = 8 px = 64 chart units. The first candidate is the chart cell itself.
 # Chapter 6's cell is a Y-view estimate; chapters 7, 8, 10, 11 and 12 use the
@@ -231,7 +236,30 @@ def boss_probe_cell(chapter, name, index=0):
     return (cell[0] + dx, cell[1] + dy)
 
 
-SECRET_BASE_CELLS = {6: {'ボス': (818, 184)}}
+def confirmed_boss_probe(mem):
+    """The probe index a measured boss entry fixed for this chapter, or None.
+
+    Index 0 is a valid confirmation, so callers must compare with ``None``.
+    """
+    value = mem.get('boss_probe_confirmed')
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def confirmed_boss_probe_cell(mem):
+    """The absolute entry cell fixed with ``boss_probe_confirmed``, or None.
+
+    The boss's Y-view base cell can be measured again after a sortie starts.
+    The confirmed entry therefore carries its own absolute cell instead of
+    reinterpreting the probe index against whichever base is current later.
+    """
+    value = mem.get('boss_probe_confirmed_cell')
+    if (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(type(item) is int for item in value)):
+        return (value[0], value[1])
+    return None
+
+
+SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}
 for _chapter, _cells in SECRET_BASE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells
@@ -265,90 +293,270 @@ del _chapter
 # Its west edge is a black cliff line; the x=122 column south of the heart is
 # pinched by the dark forest band (x~125-137, y~76-84), so aim the open grass
 # row north-east of it instead. View (134.0, 74.0) -> cell.
+# Owner 2026-11-24 (chapter 9): the サヌト→オシロガ sortie cell sits against
+# the cliff; aiming at the bare castle cell camps there.  Aim one measured
+# step north (up) of the cell for that corridor only.
+CH9_SANUTO_OSHIROGA_AIM_OFFSET = (0, -8)
+MARCH_AIM_OFFSETS = {(9, 'サヌト', 'オシロガ'): CH9_SANUTO_OSHIROGA_AIM_OFFSET}
+
+
+def aim_cell(chapter, source, target, cell=None):
+    """The sortie cell for one route, with its measured per-route offset."""
+    if cell is None:
+        cell = (castles(chapter) or {}).get(target)
+    if not cell:
+        return cell
+    dx, dy = MARCH_AIM_OFFSETS.get((chapter, source, target), (0, 0))
+    return (cell[0] + dx, cell[1] + dy) if (dx or dy) else cell
+
+
 CH9_BOSS_WAYPOINT = (568, 212)
 # Issue #4861 / #4937: a black impassable cliff line splits chapter 9's イデ！
 # pocket (x < 640, y > 260) and north corridor (x < 640, y <= 260) from the
 # east boss-orbit area (x >= 640); the corridor mouth is the only join.
+# Measured on live g1190 frame-006.png (2026-11-26): south of wy >= 476 the
+# cliff wall curves west to world_x <= 612, so a unit at [620, 484] already
+# stands east of the cliff.
 CH9_CLIFF_EAST_X = 640
+CH9_CLIFF_SOUTH_Y = 476
+CH9_CLIFF_SOUTH_EAST_X = 612
 CH9_CLIFF_POCKET_Y = 260
 CH9_EAST_MOUTH = (674, 212)
+# Owner 2026-12-09: the Y view rounds a target within 1 view px (8 world px),
+# so +16 world px could land only +8 px right when approached from the west.
+# +24 is +3 view px and leaves at least +16 world px of effective right shift.
+CH9_AMBUSH_X_OFFSET = 24
+
+
+def ch9_boss_x_shifted(chapter, cell):
+    """Boss cell with chapter 9's right-side ambush correction applied."""
+    if chapter != 9 or not (isinstance(cell, (list, tuple)) and len(cell) == 2):
+        return cell
+    return (cell[0] + CH9_AMBUSH_X_OFFSET, cell[1])
+
+
+def ch9_boss_track_cells(mem):
+    """The distinct measured chapter-9 boss cells of the track."""
+    track = mem.get('boss_cell_track') if isinstance(mem, dict) else None
+    if not isinstance(track, list):
+        return []
+    return sorted({tuple(e['cell']) for e in track
+                   if isinstance(e, dict) and isinstance(e.get('cell'), (list, tuple))
+                   and len(e['cell']) == 2
+                   and all(type(v) is int for v in e['cell'])})
+
+
+def ch9_orbit_aims(mem):
+    """The tracked boss cells as aims (the ambush x shift applied)."""
+    return [ch9_boss_x_shifted(mem.get('chapter') or 0, c)
+            for c in ch9_boss_track_cells(mem)]
+
+
+def ch9_nearest_orbit_cell(mem, world):
+    """The aim on the orbit nearest to ``world``; None while the track is thin."""
+    aims = ch9_orbit_aims(mem)
+    if len(aims) < 3 or not (isinstance(world, (list, tuple)) and len(world) == 2):
+        return None
+    return min(aims, key=lambda c: (ch9_wall_crossed(world, c),
+                                    abs(c[0] - world[0]) + abs(c[1] - world[1]),
+                                    tuple(c)))
+
+
+# Measured on g1190-ch9-y-view-flags.png: an unbroken black cliff wall
+# separates the west/central intermediate corridor castles (オシロガ/
+# ドンドン/タオ/オオキク/...) from the イデ！ pocket + north corridor.
+# South of y >= 560 (west of the east cliff wall), イソ/カラ sit south of
+# イデ！ and cannot bypass イデ！ directly to the moving boss.
+CH9_CLIFF_SOUTH_POCKET_Y = 560
+CH9_CLIFF_WEST_BANDS = (
+    (200, 400),  # north edge..wy=199: wall <= 384 (east of オシロガ/オレガノ)
+    (370, 448),  # wy=200..369: wall <= 432 (east of アルファルファ)
+    (560, 504),  # wy=370..559: wall <= 496 (east of ドンドン/アテナ/タオ, west of イデ！ 536)
+)
+
+
+def ch9_boss_approachable(unit_world) -> bool:
+    """True when a ch9 unit stands in the east boss area, north corridor, or イデ！ pocket."""
+    if not (isinstance(unit_world, (list, tuple)) and len(unit_world) == 2):
+        return True
+    ux, uy = unit_world
+    east_x = CH9_CLIFF_SOUTH_EAST_X if uy >= CH9_CLIFF_SOUTH_Y else CH9_CLIFF_EAST_X
+    if ux >= east_x:
+        return True
+    if uy >= CH9_CLIFF_SOUTH_POCKET_Y:
+        return False
+    for max_y, min_x in CH9_CLIFF_WEST_BANDS:
+        if uy < max_y:
+            return ux >= min_x
+    return False
+
+
+def ch9_unreachable_recall_castle(unit_world, owned, leg=None):
+    """Nearest owned non-イデ！ corridor castle for a cliff-isolated ch9 unit.
+
+    ``leg`` is the unit's last recorded march (source, target): a camp forms on
+    that road leg, so an owned end of it is preferred over a castle that only
+    looks near across the cliff band.
+    """
+    if not (isinstance(unit_world, (list, tuple)) and len(unit_world) == 2):
+        return None
+    road = corridor(9) or ()
+    cells = castles(9) or {}
+    last = road[-1] if road else None
+    pool = [c for c in owned if c in cells and c != last and not is_boss_castle(c)]
+    if not pool:
+        pool = [c for c in owned if c in cells and not is_boss_castle(c)]
+    if not pool:
+        return None
+    pool = [c for c in pool if c in (leg or ())] or pool
+    ux, uy = unit_world
+    return min(pool, key=lambda c: ((cells[c][0] - ux) ** 2 + (cells[c][1] - uy) ** 2, c))
+
+
+# The two legs a ch9 detour may name; neither is shifted nor landed one-sided.
+CH9_DETOUR_POINTS = (CH9_BOSS_WAYPOINT, CH9_EAST_MOUTH)
+CH9_NEAR_PX = 8                  # one Y-view pixel per axis: "standing on it"
+CH9_SIDE_EAST_MARGIN = 16        # this far past the wall is measured east
+CH9_SIDE_WEST_MARGIN = 24        # this far short of it (twice) is west again
+
+
+def _ch9_pair(value) -> bool:
+    return isinstance(value, (list, tuple)) and len(value) == 2
+
+
+def ch9_wall_x(world_y):
+    """The cliff wall's x at ``world_y``; a cell on the wall counts as east."""
+    return CH9_CLIFF_SOUTH_EAST_X if world_y >= CH9_CLIFF_SOUTH_Y else CH9_CLIFF_EAST_X
+
+
+def ch9_wall_crossed(a, b) -> bool:
+    """True when the straight march a -> b cuts the cliff wall polyline.
+
+    The wall is x=640 from the north corridor's edge down to y=476, the step
+    at y=476 (x 612..640) and x=612 south of it. North of it is open.
+    """
+    if not (_ch9_pair(a) and _ch9_pair(b)):
+        return False
+    (ax, ay), (bx, by) = a, b
+    for x, top, bottom in ((CH9_CLIFF_EAST_X, CH9_CLIFF_POCKET_Y, CH9_CLIFF_SOUTH_Y),
+                           (CH9_CLIFF_SOUTH_EAST_X, CH9_CLIFF_SOUTH_Y, float('inf'))):
+        if (ax < x) != (bx < x):
+            y = ay + (x - ax) * (by - ay) / (bx - ax)
+            if top <= y <= bottom:
+                return True
+    if (ay < CH9_CLIFF_SOUTH_Y) != (by < CH9_CLIFF_SOUTH_Y):
+        x = ax + (CH9_CLIFF_SOUTH_Y - ay) * (bx - ax) / (by - ay)
+        if CH9_CLIFF_SOUTH_EAST_X <= x < CH9_CLIFF_EAST_X:
+            return True
+    return False
+
+
+def ch9_near(a, b, px=CH9_NEAR_PX) -> bool:
+    """Same place: within ``px`` on each axis and no wall in between."""
+    return (_ch9_pair(a) and _ch9_pair(b) and abs(a[0] - b[0]) <= px
+            and abs(a[1] - b[1]) <= px and not ch9_wall_crossed(a, b))
+
+
+def ch9_note_cliff_side(entry, unit_world) -> None:
+    """Remember which side of the wall a general stands on, with hysteresis.
+
+    A reading near the wall can be off by a tile, and one such reading must not
+    march an east general back to the waypoint: east is left only after two
+    consecutive readings clearly west of it.
+    """
+    if not (isinstance(entry, dict) and _ch9_pair(unit_world)):
+        return
+    ux, uy = unit_world
+    wall = ch9_wall_x(uy)
+    if ux >= wall + CH9_SIDE_EAST_MARGIN:
+        entry['cliff_side'] = 'east'
+        entry.pop('cliff_west_reads', None)
+    elif ux < wall - CH9_SIDE_WEST_MARGIN:
+        if entry.get('cliff_side') == 'east':
+            reads = int(entry.get('cliff_west_reads') or 0) + 1
+            if reads < 2:
+                entry['cliff_west_reads'] = reads
+                return
+        entry['cliff_side'] = 'west'
+        entry.pop('cliff_west_reads', None)
+    else:
+        entry.pop('cliff_west_reads', None)
+
+
+def ch9_latched_position(entry, unit_world):
+    """``unit_world``, held on the east side while the entry is latched east."""
+    if (_ch9_pair(unit_world) and isinstance(entry, dict)
+            and entry.get('cliff_side') == 'east'):
+        wall = ch9_wall_x(unit_world[1])
+        if unit_world[0] < wall:
+            return (wall, unit_world[1])
+    return unit_world
 
 
 def ch9_cliff_detour(unit_world, aim):
-    """First corridor/mouth leg for a cliff-blocked ch9 unit, or None."""
-    if not (isinstance(unit_world, (list, tuple)) and len(unit_world) == 2
-            and isinstance(aim, (list, tuple)) and len(aim) == 2):
+    """The first leg of a march that would cut the cliff wall, or None.
+
+    From the west: the pocket climbs out through the north waypoint and the
+    corridor steps east to the mouth. From the east towards the west: the
+    mouth, then the waypoint. Between two east cells only the y=476 step can be
+    in the way, and it is rounded by walking due east of it first.
+    """
+    if not (_ch9_pair(unit_world) and _ch9_pair(aim)):
+        return None
+    if not ch9_boss_approachable(unit_world):
+        return None
+    if not ch9_wall_crossed(unit_world, aim):
         return None
     ux, uy = unit_world
-    ax, ay = aim
-    if ux >= CH9_CLIFF_EAST_X or ax < CH9_CLIFF_EAST_X:
-        return None
-    if uy > CH9_CLIFF_POCKET_Y:
+    if ux < ch9_wall_x(uy):
+        return CH9_BOSS_WAYPOINT if uy > CH9_CLIFF_POCKET_Y else CH9_EAST_MOUTH
+    step = (CH9_CLIFF_EAST_X + CH9_SIDE_EAST_MARGIN,
+            max(uy, aim[1], CH9_CLIFF_SOUTH_Y + CH9_SIDE_EAST_MARGIN))
+    if aim[0] >= ch9_wall_x(aim[1]) or ch9_wall_crossed(unit_world, CH9_EAST_MOUTH):
+        return step
+    if ch9_near(unit_world, CH9_EAST_MOUTH, CH9_SIDE_EAST_MARGIN):
         return CH9_BOSS_WAYPOINT
-    if ay > CH9_CLIFF_POCKET_Y:
-        return CH9_EAST_MOUTH
-    return None
+    return CH9_EAST_MOUTH
 
-# Issue #4922 (chapter 10): the White House (boss ホワイトハウス/だいとうりょう,
-# measured boss_cell ≈ (482,365), its roof centre) is ringed by an impassable
-# blue-white wall on the north, west, east and both southern flanks; the only
-# entrance is the southern central red carpet to the front door. A march aimed
-# straight at the boss cell camps against the wall forever; one routed to the
-# south gate first walks up the carpet into 「ボスじょうに せめこんだ！！」 every
-# time (offline verified, g1190-ch1v4). The west outer road reaches the gate
-# through the measured south-west corner (386,436); the remaining ring
-# corners mirror it about the gate axis and the roof centre.
-CH10_BOSS_WAYPOINT = (492, 436)    # 南門前: below the red carpet's south foot
+
+def ch9_aim_failed(entry, cell) -> bool:
+    """True when ``cell`` sits within 16 px of an aim that produced no move."""
+    if not (isinstance(entry, dict) and _ch9_pair(cell)):
+        return False
+    for failed in entry.get('failed_aims') or ():
+        if (_ch9_pair(failed)
+                and abs(failed[0] - cell[0]) + abs(failed[1] - cell[1]) <= 16):
+            return True
+    return False
+
+
+def ch9_route_leg(entry, unit_world, aim):
+    """(leg, exhausted) for marching a ch9 unit to ``aim``.
+
+    ``leg`` is None when the unit may march straight. ``exhausted`` means a
+    west unit needs a detour but every leg of it was rejected; an east unit in
+    that case just marches (walking it home would cross the same wall).
+    """
+    spot = ch9_latched_position(entry, unit_world)
+    leg = ch9_cliff_detour(spot, aim)
+    if leg is None or not ch9_aim_failed(entry, leg):
+        return leg, False
+    if leg == CH9_BOSS_WAYPOINT and spot[0] < ch9_wall_x(spot[1]) \
+            and not ch9_aim_failed(entry, CH9_EAST_MOUTH):
+        return CH9_EAST_MOUTH, False
+    return None, spot[0] < ch9_wall_x(spot[1])
+
+
+# Chapter 10's White House ring still blocks ordinary cross-ring recall
+# routes. Boss sorties themselves aim directly at the boss cell: owner rule
+# 2026-12-10 permits direct entry only from アルマムーン/トルストリア.
+# The measured wall corners below exist for those non-boss recall detours.
+CH10_BOSS_WAYPOINT = (492, 436)    # 南門前のx軸（通常帰還の壁回避判定に使用）
 CH10_WALL_SW = (386, 452)          # west outer road meets the south road below bastion (measured)
 CH10_WALL_SE = (598, 452)          # mirrored about the gate axis x=492
 CH10_WALL_NW = (386, 294)          # mirrored about the roof centre y=365
 CH10_WALL_NE = (598, 294)
 CH10_GATE_STRIP_PX = 24            # on the carpet/gate axis: enter straight
-# A camp cell inside this box belongs to the White House's approach, not an
-# ordinary castle's field: the wall ring plus the outer road and enough
-# margin to catch roster-triangle quantization (e.g. west road measured at
-# field [328, 384]) while staying disjoint from every normal castle.
-CH10_WH_AREA = (280, 220, 680, 520)
-
-
-def ch10_whitehouse_leg(origin, boss_cell):
-    """The next hop a chapter-10 march can reach without crossing the wall.
-
-    ``origin`` is the general's measured field cell and ``boss_cell`` the
-    White House cell. The return is one leg the field march can walk:
-
-    - on the red carpet / at the south gate (gate axis, below the roof):
-      straight in to the boss cell;
-    - strictly south of the southern bastion wall (``y >= 444``): the south gate;
-    - pinned behind the north wall: the nearer northern corner;
-    - west / east outer roads: the corresponding southern corner (``y = 452``)
-      below the bastion wall before turning toward the south gate;
-    - inside the SW/SE alcove (``420 < ox < 468`` or ``516 < ox < 564``,
-      ``by <= oy < 444``): straight south to ``y = 452`` outside the bastion;
-    - behind the inner north wall: the nearer northern corner.
-
-    Repeated calls from each new position therefore relay the general
-    corner -> outer south road -> gate -> front door. ``None`` for an
-    unmeasured origin/cell.
-    """
-    if (not isinstance(origin, (list, tuple)) or len(origin) != 2
-            or not isinstance(boss_cell, (list, tuple)) or len(boss_cell) != 2):
-        return None
-    ox, oy = int(origin[0]), int(origin[1])
-    bx, by = int(boss_cell[0]), int(boss_cell[1])
-    if abs(ox - CH10_BOSS_WAYPOINT[0]) <= CH10_GATE_STRIP_PX and by < oy <= 468:
-        return (bx, by)                    # red carpet / south gate: enter
-    if oy >= CH10_WALL_SW[1] - 8:
-        return CH10_BOSS_WAYPOINT          # south of the bastion wall (y >= 444): open to gate
-    if oy < CH10_WALL_NW[1] - 16:
-        return CH10_WALL_NW if ox < CH10_BOSS_WAYPOINT[0] else CH10_WALL_NE
-    if ox <= 420:
-        return CH10_WALL_SW                # clear south past the bastion wall to y=452 first
-    if ox >= 564:
-        return CH10_WALL_SE
-    if oy >= by:
-        return (ox, CH10_WALL_SW[1])       # straight south out of SW/SE alcove before turning
-    return CH10_WALL_NW if ox < CH10_BOSS_WAYPOINT[0] else CH10_WALL_NE
 
 
 def ch10_whitehouse_recall_leg(origin, goal_cell):
@@ -972,10 +1180,17 @@ CHAPTER_10_ORDERS = (
      'cards': ('グリンボー', 'クースカン', 'エンジェリン'),
      'target': 'ケントルム', 'after': ('captured', 'ファルゲ'),
      'note': '主人公 右上方面へ 対敵将軍迎撃'},
-    # #4922: ケントルム sits behind the White House's north-east wall, so a
-    # boss march from it camps against the ring forever; トルストリア is the
-    # southern castle with a straight field to the south gate
-    # (CH10_BOSS_WAYPOINT), which the order's first hop now targets.
+    # Owner 2026-11-25: ジュアム is reachable only from ケントルム or カロナック
+    # (the north-west cliffs stop every other march). The chart had no order
+    # for it, so the mechanical planner invented アルマムーン→ジュアム and
+    # walked into the obstacles every month.
+    {'step': '10-A3', 'general': HERO, 'source': 'ケントルム',
+     'cards': (),
+     'target': 'ジュアム', 'after': ('captured', 'ケントルム'),
+     'note': '主人公 ジュアム城へ（ケントルムからのみ到達可能）'},
+    # owner 2026-12-10: ボスへ直接出撃できるのは
+    # アルマムーン・トルストリアの2城だけ。基本チャートは
+    # トルストリアを出撃元にし、他城の将軍はこの2城へ中継して集めてから送る。
     {'step': '10-B1', 'general': HERO, 'source': 'トルストリア',
      'cards': ('エンジェリン', 'マグネガキン', 'ファバード'),
      'target': 'ボス', 'after': ('all_captured',),
@@ -1053,7 +1268,10 @@ CHAPTER_12_ORDERS = (
     {'step': '12-A3', 'general': HERO, 'source': 'ヘリオポリス', 'cards': (),
      'target': 'ディランダ', 'after': ('captured', 'ヘリオポリス'),
      'note': '主人公 ディランダ城を拠点に'},
-    {'step': '12-B1', 'general': '騎馬A', 'source': 'ディランダ',
+    # owner 2026-12-11: 全城獲得後のボス出撃の拠点は ディランダ ではなく
+    # ヘリオポリス にする (原典チャートは ディランダ)。12-A3 は ディランダ への
+    # 唯一の中継 leg (legs(12)) なので残す。
+    {'step': '12-B1', 'general': '騎馬A', 'source': 'ヘリオポリス',
      'cards': ('マグネガキン', 'ハリケーン', 'ファバード'),
      'target': 'ボス', 'after': ('all_captured',),
      'note': 'クーモン→スーモン→ボイルド ボス城攻略'},
@@ -1116,67 +1334,6 @@ CHAPTER_6_TACTICS = (
      'note': '開幕グリンボー2発で速攻（2発目）'},
 )
 
-# 月一 purchases. Chapter 1 keeps the original dict shape; later chapters are
-# tuples of month plans selected by the on-screen header in ``_plan``.
-CHAPTER_1_PURCHASES = {
-    'month': (1, 5),
-    'chart_gold': 214,
-    'cards': (('イッテツーン', 9), ('ノリウツール', 2), ('クースカン', 4), ('ゼンマイン', 1)),
-    'soldiers': 41,
-    # Under-budget order: the boss kit first, then the chart minimum of 6
-    # イッテツーン, then the remainder in chart order.
-    'priority': (('クースカン', 1), ('ノリウツール', 1), ('イッテツーン', 6),
-                 ('ノリウツール', 1), ('クースカン', 3), ('イッテツーン', 3), ('ゼンマイン', 1)),
-    'note': 'イッテツーンは最低でも６個は購入 足りない場合は兵士補充を減らす',
-}
-
-CHAPTER_2_PURCHASES = (
-    {'month': (1, 6), 'chart_gold': 294,
-     'cards': (('グリンボー', 11), ('ミックミー', 2)),
-     'soldiers': 71,
-     'priority': (('グリンボー', 11), ('ミックミー', 2)),
-     'note': 'グリンボー11 ミックミー2 兵士71 残り77G 凶作はリセット(bot外)'},
-)
-
-CHAPTER_3_PURCHASES = (
-    {'month': (1, 7), 'chart_gold': 475,
-     'cards': (('グリンボー', 11),),
-     'soldiers': 0,
-     'priority': (('グリンボー', 11),),
-     'note': 'グリンボー11 月イチ中華商人でクースカン21が買えるなら買う'},
-    {'month': (1, 8), 'chart_gold': 807,
-     'cards': (),
-     'soldiers': 11,
-     'priority': (),
-     'note': '兵士11補充 夏バテ→バカンス'},
-    {'month': (1, 11), 'chart_gold': 1738,
-     'cards': (('ブラッキー', 21), ('グリンボー', 11)),
-     'soldiers': 99,
-     'priority': (('ブラッキー', 21), ('グリンボー', 11)),
-     'note': 'ブラッキー21 グリンボー11 兵士99 洞窟商人は別途'},
-)
-
-CHAPTER_5_PURCHASES = (
-    {'month': (1, 1), 'chart_gold': 200,
-     'cards': (),
-     'soldiers': 41,
-     'priority': (),
-     'note': '12月→1月 サンタはbot対象外 兵士41補充'},
-)
-
-CHAPTER_6_PURCHASES = (
-    {'month': (2, 3), 'chart_gold': 500,
-     'cards': (('クースカン', 31), ('グリンボー', 21)),
-     'soldiers': 0,
-     'priority': (('クースカン', 31), ('グリンボー', 21)),
-     'note': '屋台クースカン31 グリンボー21'},
-    {'month': (2, 4), 'chart_gold': 400,
-     'cards': (),
-     'soldiers': 21,
-     'priority': (),
-     'note': '兵士21補充'},
-)
-
 BOSSES = {
     1: 'クイーン', 2: 'にせヒーロー', 3: 'プリンス', 4: '四季王',
     5: 'だいまおう', 6: 'ハードマン', 7: 'ランパイア', 8: 'ノブナーガ',
@@ -1195,10 +1352,6 @@ _TACTICS = {
     5: CHAPTER_5_TACTICS, 6: CHAPTER_6_TACTICS,
 }
 
-_PURCHASES = {
-    2: CHAPTER_2_PURCHASES, 3: CHAPTER_3_PURCHASES,
-    5: CHAPTER_5_PURCHASES, 6: CHAPTER_6_PURCHASES,
-}
 
 
 def home_castle(chapter: int) -> str:
@@ -1280,6 +1433,60 @@ def gateway(chapter):
     return GATEWAYS.get(chapter)
 
 
+# Castles the hero moves to once they are ours: recruits join the hero's
+# castle, so these chapter-specific recruiting bases must not be encoded in
+# GATEWAYS (which carries chapter 11's front/back movement restrictions).
+HERO_HUB_CASTLES = {
+    1: 'ジョンリギ',
+    2: 'ドミノーラ',
+    4: 'ビクトリア',
+    5: 'カルーン',
+    8: 'おかざき',
+}
+
+
+def hero_hub(chapter):
+    """The castle the hero uses as this chapter's recruiting hub, else None."""
+    hub = HERO_HUB_CASTLES.get(chapter)
+    if hub is not None:
+        return hub
+    return (GATEWAYS.get(chapter) or {}).get('hub')
+
+
+# Chapter 12 (owner 2026-11-24): a boss march straight from the home castle is
+# absorbed or camped by the terrain between, so the boss assault is staged at
+# the chart's own boss source (12-B1). Owner 2026-12-11 moved that source from
+# ディランダ (the original chart's 12-A3 target) to ヘリオポリス, so the staging
+# and the mechanical boss plan, which both read 12-B1, stay on one castle.
+# The speedrun chart is abolished (``orders`` is empty), so the interim planner
+# never ran either; ``boss_staging`` reads the encoded orders.
+# owner 2026-12-11: 主人公は本城から直行。拠点までの経路は アルマムーン →
+# ヘリオポリス の1区間で、ブラックランドを経由しない。原典チャートの主人公の
+# 中継 (12-A1, 12-A2) とは一致しないため、経路は注文から逆算せずここで決める。
+STAGING_PATHS = {12: ('アルマムーン', 'ヘリオポリス')}
+STAGING_CHAPTERS = frozenset(STAGING_PATHS)
+
+
+def boss_staging(chapter):
+    """``{'castle', 'path'}`` of a chapter's boss staging castle, else None.
+
+    ``castle`` is the source of the boss order (12-B1); ``path`` is the
+    chapter's ``STAGING_PATHS`` entry, the hero's march from home to it. A
+    chapter without a boss order, or whose path does not run from its home
+    castle to that source, has no staging.
+    """
+    path = STAGING_PATHS.get(chapter)
+    if path is None:
+        return None
+    boss = next((o for o in measured_orders(chapter) if is_boss_castle(o['target'])), None)
+    if boss is None:
+        return None
+    stage = boss['source']
+    if len(path) < 2 or path[0] != home_castle(chapter) or path[-1] != stage:
+        return None
+    return {'castle': stage, 'path': tuple(path)}
+
+
 GUARD_FREE_CHAPTERS = frozenset({9})
 
 
@@ -1347,6 +1554,18 @@ def boss_sites(chapter: int) -> tuple[str, ...]:
 
 def is_boss_castle(name) -> bool:
     return name in BOSS_CASTLES.values() or name in boss_sites(4)
+
+
+def boss_bridge_sources(chapter: int) -> tuple[str, ...]:
+    """Castles that can march straight to a boss (measured boss legs' sources).
+
+    owner 2026-11-28: 第4話は最初からボス城が出現しており、アルマムーンからは
+    直接行けない。ボスへ行くための経由城（アルカ/ネクスドリア/フヌイヌム/
+    ミヒラギアン）を確保すればよく、他の敵城を攻める必要はない。
+    """
+    return tuple(dict.fromkeys(
+        order['source'] for order in measured_orders(chapter)
+        if is_boss_castle(order.get('target'))))
 
 
 def all_orders(chapter: int):
@@ -1500,19 +1719,3 @@ def march_blocker(chapter, source, target, owned):
 
 def march_blocked(chapter, source, target, owned):
     return march_blocker(chapter, source, target, owned) is not None
-
-
-def purchases(chapter: int):
-    """Month purchase plans as a tuple of dicts (chapter 1 is one plan)."""
-    if chapter == 1:
-        return (CHAPTER_1_PURCHASES,)
-    return _PURCHASES.get(chapter, ())
-
-
-def purchase_for(chapter: int, year: int, month: int):
-    """The plan matching an on-screen (year, month), or None."""
-    key = (year, month)
-    for plan in purchases(chapter):
-        if tuple(plan.get('month') or ()) == key:
-            return plan
-    return None

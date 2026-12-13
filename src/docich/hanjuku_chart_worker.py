@@ -84,17 +84,11 @@ def build_prompt(request: dict, results: list[dict]) -> str:
     chapter = request.get('chapter') or 1
     base = [{k: (list(v) if isinstance(v, tuple) else v) for k, v in o.items()}
             for o in chart.all_orders(chapter)]
-    purchases = [{**plan, 'month': list(plan['month']),
-                  'cards': [list(card) for card in plan['cards']],
-                  'priority': [list(card) for card in plan.get('priority') or ()]}
-                 for plan in chart.purchases(chapter)]
     measured = sorted(chart.castles(chapter))
     allowed_castles = measured or sorted(chart.CASTLE_NAMES.get(chapter, ()))
     example = {'orders': [{'step': 'J1', 'general': 'ココット', 'source': 'アルマムーン',
                            'target': 'スペンソニア', 'cards': ['ダイチスイム'], 'after': None,
                            'note': '理由を短く'}],
-               'purchases': {'month': [1, 8], 'cards': [['イッテツーン', 3]], 'soldiers': 20,
-                             'generals': 0, 'note': ''},
                'reason': '全体方針を短く'}
     return '\n'.join([
         'あなたはSFC「半熟英雄」を決定的botに遊ばせるためのチャート作成者です。',
@@ -108,7 +102,7 @@ def build_prompt(request: dict, results: list[dict]) -> str:
         '基準チャートのstep名は禁止。',
         f'- cards は1指示あたり最大{adjust.MAX_CARDS_PER_ORDER}枚。在庫は保証されないので必要な時だけ。',
         '- 携行する cards は「現在の状況」の card_stock で在庫が1以上と実測された札だけにすること。'
-        'card_stock に無い札・在庫0の札は、そのプランの purchases で買う札を除いて cards に含めない'
+        'card_stock に無い札・在庫0の札は cards に含めない'
         '（card_stock が空または無い場合は携行在庫が不明なので cards は空にする）。'
         '章に存在しない切り札を計画すると、出撃時に選べず保留と破棄になる。',
         '- キャトルミューは火星人イベント限定で店では買えない。実在庫があれば1枚を優先活用する。'
@@ -139,12 +133,10 @@ def build_prompt(request: dict, results: list[dict]) -> str:
         '- 主人公（どうし）は出撃させない。general に どうし を選ばず、'
         '主人公の城から出す場合も他の駐留将軍を general にすること。'
         '代役の名前を推測せず、その城に記録された将軍がいなければその指示自体を出さない。',
-        '- purchases は任意。month は [年, 月]（これから来る月初）。generals は新規登用人数（現状は記録のみ）。'
-        'cards は基準チャートの購入予定にある札か、card_stock で在庫を見たことのある札だけにすること。',
         '- 出力はJSONオブジェクト1つだけ。説明文やコードフェンスは不要。',
         '',
         '## 基準チャート（参考。書き換え不可）',
-        json.dumps({'orders': base, 'purchases': purchases}, ensure_ascii=False),
+        json.dumps({'orders': base}, ensure_ascii=False),
         '',
         '## 現在の状況',
         json.dumps({k: request.get(k) for k in adjust.REQUEST_FIELDS if k != 'request_id'},
@@ -173,8 +165,6 @@ def parse_output(text: str, request: dict, agent: str) -> dict:
     for order in doc.get('orders') or ():
         if isinstance(order, dict) and isinstance(order.get('note'), str):
             order['note'] = order['note'][:adjust.MAX_NOTE]
-    if isinstance(doc.get('purchases'), dict) and isinstance(doc['purchases'].get('note'), str):
-        doc['purchases']['note'] = doc['purchases']['note'][:adjust.MAX_NOTE]
     return doc
 
 

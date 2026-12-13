@@ -133,6 +133,10 @@ def test_a_spare_dropper_opens_the_battle_to_force_the_egg_drop():
     # 1-C2 はダイチスイム/ブラッキーを携行するが、キッシュへの戦術はチャートに無い。
     state = mem('1-C2', ally='ココット')
     view = opening(state, 'キッシュ', 26, 'ココット', 24)
+    # 間隔を置いた開放リトライ設計 (docich#6202): 初回Bは opening() 内で計画済み。
+    # 描画待ちの間は入力せず、窓の境界でだけ再送する（旧: 直後の観測で即座にB）。
+    for _ in range(policy.CARD_MENU_OPEN_DRAW_WAITS - 1):
+        assert policy.battle_step(view, state) == []
     assert policy.battle_step(view, state) == [policy.pad('b')]
     assert state['battle']['card_flow']['card'] == 'ブラッキー'
     assert state['battle']['card_flow']['tactic_id'].startswith('eggdrop:')
@@ -174,16 +178,38 @@ def test_egg_drop_opener_precedes_an_override_that_would_spend_the_first_turn():
     state = mem('1-C2', ally='ココット', cards=['ダイチスイム', 'ブラッキー'])
     view = opening(state, 'キッシュ', 26, 'ココット', 24)
     assert state['battle']['egg_plan']['dropper'] == 'ブラッキー'
+    # 間隔を置いた開放リトライ設計 (docich#6202): 初回Bは opening() 内で計画済み。
+    # 描画待ちの間は入力せず、窓の境界でだけ再送する（旧: 直後の観測で即座にB）。
+    for _ in range(policy.CARD_MENU_OPEN_DRAW_WAITS - 1):
+        assert policy.battle_step(view, state) == []
     assert policy.battle_step(view, state) == [policy.pad('b')]
     assert state['battle']['card_flow']['card'] == 'ブラッキー'
     assert state['battle']['card_flow']['tactic_id'].startswith('eggdrop:')
 
 
-def test_egg_drop_opener_precedes_a_one_hit_melee_finish():
-    # A one-hit general still has a usable egg: the egg-drop card wins.
+def test_egg_drop_opener_does_not_spend_at_one_hp_outside_boss():
+    # Owner 2026-11-25: ボス戦以外では、相手のHPが1なら切り札も卵も使わない。
+    # The earlier unconditional egg-drop opener is overridden at HP1: melee.
     state = mem('1-C2', ally='ココット')
     view = opening(state, 'キッシュ', 1, 'ココット', 24)
     assert state['battle']['egg_plan']['dropper'] == 'ブラッキー'
+    actions = policy.battle_step(view, state)
+    assert actions and actions[0]['buttons'] == ['a']
+    assert state['battle'].get('card_flow') is None
+    assert any(r['decision'] == 'battle_hp1_resource_hold' for r in state['_records'])
+    assert not state['battle'].get('cards_selected')
+
+
+def test_egg_drop_opener_still_precedes_a_one_hit_melee_above_one_hp():
+    # HP2..4 keeps the existing egg-drop opener; only HP1 takes the 2026-11-25
+    # conservation rule.
+    state = mem('1-C2', ally='ココット')
+    view = opening(state, 'キッシュ', 2, 'ココット', 24)
+    assert state['battle']['egg_plan']['dropper'] == 'ブラッキー'
+    # 間隔を置いた開放リトライ設計 (docich#6202): 初回Bは opening() 内で計画済み。
+    # 描画待ちの間は入力せず、窓の境界でだけ再送する（旧: 直後の観測で即座にB）。
+    for _ in range(policy.CARD_MENU_OPEN_DRAW_WAITS - 1):
+        assert policy.battle_step(view, state) == []
     assert policy.battle_step(view, state) == [policy.pad('b')]
     assert state['battle']['card_flow']['tactic_id'].startswith('eggdrop:')
     assert not state['battle'].get('one_hit_finish')
@@ -197,6 +223,10 @@ def test_egg_drop_opener_is_independent_of_enemy_ai_egg_threat():
     plan = state['battle']['egg_plan']
     assert plan['has_egg'] is True and plan['threat'] is False
     assert plan['max_hp_sum'] == 148 and plan['dropper'] == 'フットバース'
+    # 間隔を置いた開放リトライ設計 (docich#6202): 初回Bは opening() 内で計画済み。
+    # 描画待ちの間は入力せず、窓の境界でだけ再送する（旧: 直後の観測で即座にB）。
+    for _ in range(policy.CARD_MENU_OPEN_DRAW_WAITS - 1):
+        assert policy.battle_step(view, state) == []
     assert policy.battle_step(view, state) == [policy.pad('b')]
     assert state['battle']['card_flow']['tactic_id'].startswith('eggdrop:')
 
@@ -406,7 +436,7 @@ def test_the_survival_rescue_picks_the_dropper_and_watches_it():
     # 救済 (HP低下) の選択も、卵落札なら同じ根拠 (最大HP合計→選択後HP低下) で監視する。
     cur = {'enemy': 'クミン', 'ally': 'しゅじんこう', 'ref_ally_hp': 90,
            'enemy_hp': 30, 'ally_hp': 11, 'step': '1-A1'}
-    assert policy._rescue_card(['マグネガキン', 'イッテツーン'], cur) == 'マグネガキン'
+    assert policy._rescue_card({}, ['マグネガキン', 'イッテツーン'], cur) == 'マグネガキン'
     policy._watch_egg_drop(cur, 'マグネガキン', cur['enemy_hp'],
                            policy._egg_drop_evidence(cur, 'マグネガキン'))
     assert cur['egg_drop_watch'] == {'card': 'マグネガキン', 'hp': 30, 'value': 8,

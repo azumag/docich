@@ -27,7 +27,8 @@ Observed sources (all read-only):
     same-user /proc maps/fd references; only bounded counts/bytes/booleans are
     emitted, never filenames, PIDs, mappings or file contents
   - fixed-category storage attribution for OpenCode DB/WAL/SHM, Soren
-    logs/tmp/runtime caches, the strategy archive (total plus a fixed
+    logs/tmp/runtime caches, run-soren-live browser profiles, the strategy
+    archive (total plus a fixed
     plaintext/compressed format split: counts and bytes only, never
     filenames), Git metadata, and VOICEVOX;
     scans are bounded, never follow symlinks, and emit no paths or filenames
@@ -66,6 +67,12 @@ Observed sources (all read-only):
     trailing identical-signature run, so a corner that keeps repeating one
     operation stays diagnosable. Reasons, chart steps, names, hashes, runtime
     identifiers and log bodies are never read out.
+  - run-soren-live/speedrun/hanjuku-speedrun/ timer, records, attempts.jsonl
+    and attempts/*/{manifest,archive_state}.json, projected to fixed enums,
+    counts, elapsed times and byte counts only. r2.env contributes lstat
+    metadata only and is never opened. Runtime/attempt identifiers, paths,
+    filenames and non-code strings are never emitted, and archive locks are
+    never probed.
   - the owned channel-point prediction round (state_dir/hanjuku_predictions.json
     plus at most three bounded records under runtimes/<runtime_id>/): a fixed
     enum naming which external record is decisive when the round stops
@@ -135,6 +142,7 @@ Exit 0 with JSON on stdout on success; nonzero (no usable stdout) on crash,
 in which case the gateway refuses fail-closed.
 """
 import base64
+import collections
 import configparser
 import datetime as dt
 import fcntl
@@ -158,7 +166,8 @@ sys.path.insert(0, str(PROD_ROOT / "src"))
 from docich.runtime_backend import _pid_is_active, _process_is_zombie  # noqa: E402
 from docich.stream_identity import is_docich_runner_args as _is_docich_stream_runner  # noqa: E402
 from docich.semantic_decision.diagnostics import describe as _describe_semantic_decision  # noqa: E402
-from docich.hanjuku.state.regions import plan as _plan_region  # noqa: E402
+from docich.hanjuku.state.regions import plan as _plan_region, owned_value, peek_owned_value  # noqa: E402
+from docich.naming import RUNTIME_ID_PATTERN  # noqa: E402
 
 import importlib.util as _importlib_util  # noqa: E402
 
@@ -298,6 +307,9 @@ TMP_SO_MAX_CANDIDATES = 4096
 TMP_SO_MAX_PROC_FDS = 50000
 
 STORAGE_MAX_ENTRIES = 100000
+# run-soren-live keeps one directory per generation; bound the generation
+# enumeration separately from the per-profile entry budget (docich#6092).
+STORAGE_MAX_GENERATIONS = 4096
 # File-stage retention status projection (azumag/docich#3140). The helper
 # writes only these fixed fields; anything else is dropped, so a compromised
 # or future status file can never widen the diagnostics payload.
@@ -454,6 +466,37 @@ def _collect_twitch_oauth(now):
 
 def _collect_kick_oauth(now):
     return _collect_oauth_status(now, "kick_oauth", KICK_OAUTH_STATUSES, KICK_OAUTH_SCOPES)
+
+
+def _collect_soren_deadline_audit(soren, now):
+    """Tiny liveness projection for the #5725 scanner; no paths or event text."""
+    path = (Path(soren) / "tmp" / "state" / "soren_deadline_audit"
+            / "soren_deadline_audit.json")
+    present, readable, data = _load_state_file(path)
+    result = {"present": present, "readable": readable}
+    if not readable:
+        return result
+    seen = data.get("seen")
+    if isinstance(seen, list):
+        result["tracked_events"] = min(len(seen), 500)
+    last = data.get("last_scan")
+    if not isinstance(last, dict):
+        return result
+    scan = {}
+    at = _finite_number(last.get("at"))
+    if at is not None and 0 <= at <= now + 60:
+        scan["at"] = int(at)
+        scan["age_sec"] = max(0, int(now - at))
+    status = last.get("status")
+    if status in {"ok", "missing_log", "unreadable_log", "scan_error"}:
+        scan["status"] = status
+    for key in ("confirmed", "recorded", "reported", "duplicates", "ignored", "errors"):
+        value = last.get(key)
+        if type(value) is int and 0 < value <= 100000:
+            scan[key] = value
+    if scan:
+        result["last_scan"] = scan
+    return result
 
 
 def _collect_opencode_retention(soren, now):
@@ -739,6 +782,136 @@ def _storage_suffix_usage(path, formats, *, max_entries=STORAGE_MAX_ENTRIES):
                             bucket = result["formats"][name]
                             bucket["count"] += 1
                             bucket["allocated_bytes"] += _storage_allocated_bytes(st)
+        except OSError:
+            result["scan_complete"] = False
+    return result
+
+
+def _storage_run_soren_live_profiles_usage(runtimes, *, max_entries=STORAGE_MAX_ENTRIES):
+    """Bounded accounting for ``runtimes/g*/ *-browser-profile`` cache dirs.
+
+    This is the docich#6092 growth category: per-generation Chromium
+    user-data dirs under the run-soren-live state root. Only directories whose
+    name is exactly ``browser-profile`` or ends in ``-browser-profile`` are
+    measured; ``hanjuku_frames`` evidence and every other runtime artifact
+    stay out of the count. Symlinks are never followed (a descendant symlink
+    is counted as an entry but not traversed, matching ``_storage_tree_usage``),
+    hardlinked inodes are charged once, and any doubt marks the scan
+    incomplete instead of reporting a partial total as complete.
+    """
+    runtimes = Path(runtimes)
+    result = _storage_base_result()
+    try:
+        root_st = os.lstat(runtimes)
+    except FileNotFoundError:
+        return result
+    except OSError:
+        result["scan_complete"] = False
+        return result
+
+    result["present"] = True
+    if stat.S_ISLNK(root_st.st_mode):
+        result["symlink_entries"] += 1
+        result["scan_complete"] = False
+        return result
+    if not stat.S_ISDIR(root_st.st_mode):
+        result["scan_complete"] = False
+        return result
+
+    seen = set()
+
+    def account(st):
+        key = (int(st.st_dev), int(st.st_ino))
+        result["count"] += 1
+        if key in seen:
+            result["hardlink_duplicates"] += 1
+            return
+        seen.add(key)
+        result["allocated_bytes"] += _storage_allocated_bytes(st)
+
+    stack = []
+    scanned_children = 0
+    generations = 0
+    try:
+        with os.scandir(runtimes) as generation_entries:
+            for generation in generation_entries:
+                if generations >= STORAGE_MAX_GENERATIONS:
+                    result["scan_complete"] = False
+                    break
+                generations += 1
+                if RUNTIME_ID_PATTERN.fullmatch(generation.name) is None:
+                    continue
+                try:
+                    generation_st = generation.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                except OSError:
+                    result["scan_complete"] = False
+                    continue
+                if stat.S_ISLNK(generation_st.st_mode):
+                    result["symlink_entries"] += 1
+                    result["scan_complete"] = False
+                    continue
+                if not stat.S_ISDIR(generation_st.st_mode):
+                    result["scan_complete"] = False
+                    continue
+                try:
+                    with os.scandir(generation.path) as children:
+                        for child in children:
+                            if scanned_children >= max_entries:
+                                result["scan_complete"] = False
+                                return result
+                            scanned_children += 1
+                            name = child.name
+                            if not (name == "browser-profile" or name.endswith("-browser-profile")):
+                                continue
+                            try:
+                                child_st = child.stat(follow_symlinks=False)
+                            except FileNotFoundError:
+                                continue
+                            except OSError:
+                                result["scan_complete"] = False
+                                continue
+                            if stat.S_ISLNK(child_st.st_mode):
+                                # A profile root that is itself a link cannot be
+                                # enumerated safely; count it and mark partial.
+                                account(child_st)
+                                result["symlink_entries"] += 1
+                                result["scan_complete"] = False
+                                continue
+                            if not stat.S_ISDIR(child_st.st_mode):
+                                result["scan_complete"] = False
+                                continue
+                            account(child_st)
+                            stack.append(Path(child.path))
+                except OSError:
+                    result["scan_complete"] = False
+                    continue
+    except OSError:
+        result["scan_complete"] = False
+        return result
+
+    while stack:
+        current = stack.pop()
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    if result["count"] >= max_entries:
+                        result["scan_complete"] = False
+                        return result
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        result["scan_complete"] = False
+                        continue
+                    account(st)
+                    if stat.S_ISLNK(st.st_mode):
+                        result["symlink_entries"] += 1
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        stack.append(Path(entry.path))
         except OSError:
             result["scan_complete"] = False
     return result
@@ -1173,6 +1346,7 @@ def _collect_storage_breakdown(
     sys_tmp=Path("/tmp"),
     var_log=Path("/var/log"),
     swap_file=Path("/swapfile"),
+    run_soren_live=None,
     max_entries=STORAGE_MAX_ENTRIES,
 ):
     """Fixed, bounded, identity-free storage attribution.
@@ -1184,7 +1358,8 @@ def _collect_storage_breakdown(
     see, so the unattributed share of a decline window becomes attributable:
     the gateway's own state tree (bundles and preview releases), the known
     alternative checkouts, the system fixed areas (journal, /var/log, the
-    swapfile), /tmp, and fixed subcategories of the production .git that
+    swapfile), /tmp, the run-soren-live per-generation browser-profile cache
+    (docich#6092), and fixed subcategories of the production .git that
     separate repack churn from retained history. The container layers
     (/var/lib/docker) stay out on purpose: the collector uid cannot traverse
     them, and a permanently unreadable root would flip the shared incomplete
@@ -1197,6 +1372,9 @@ def _collect_storage_breakdown(
     sys_tmp = Path(sys_tmp)
     var_log = Path(var_log)
     swap_file = Path(swap_file)
+    run_soren_live = (
+        Path(run_soren_live) if run_soren_live is not None else prod_root / "run-soren-live"
+    )
     default_db = home / ".local" / "share" / "opencode" / "opencode.db"
     worker_db = soren / "tmp" / "state" / "xdg_data" / "opencode" / "opencode.db"
     default_total = _storage_tree_usage(default_db.parent, max_entries=max_entries)
@@ -1245,6 +1423,12 @@ def _collect_storage_breakdown(
         "say_queue": _storage_tree_usage(soren / "tmp" / ".say_queue", max_entries=max_entries),
         "browser_profile": _storage_tree_usage(
             soren / "tmp" / "soviet_local_chromium_profile", max_entries=max_entries
+        ),
+        # docich#6092: per-generation run-soren-live Chromium user-data dirs.
+        # Optional version-2 key: an older summarizer ignores it, and an older
+        # collector simply does not emit it.
+        "docich_run_soren_live_profiles": _storage_run_soren_live_profiles_usage(
+            run_soren_live / "runtimes", max_entries=max_entries
         ),
         "strategy_archive": _storage_tree_usage(
             soren / "strategy_versions_archive" / "by_hash", max_entries=max_entries
@@ -2756,8 +2940,14 @@ def _browser_owner_label(argv):
     if ("shared_overlay.mjs" in joined
             or "start_shared_overlay_service.sh" in joined
             or "soren-shared-overlay" in joined
+            or "docich-shared-overlay" in joined
             or "shared_overlay" in normalized
-            or "soren_shared_overlay" in normalized):
+            or "soren_shared_overlay" in normalized
+            or "docich_shared_overlay" in normalized):
+        # One owner role covers both migration units (ADR 0006 stage 3):
+        # soren-shared-overlay.service and docich-shared-overlay.service are
+        # the same shared overlay, so diagnostics and the memory alert keep
+        # working unchanged after the owner flag flips.
         return "soren-shared-overlay"
     if ("soviet_local" in joined
             or "soviet_local" in normalized
@@ -2927,19 +3117,26 @@ def _collect_browser_processes(proc_root=Path("/proc"), *,
         else:
             type_sources["type_arg"] += 1
         by_type[row["type"]] = by_type.get(row["type"], 0) + 1
-        owner = by_owner.setdefault(row["owner"], {"count": 0, "cpu_pct": 0.0})
+        owner = by_owner.setdefault(
+            row["owner"],
+            {"count": 0, "cpu_pct": 0.0, "rss_mb": 0.0, "renderer_rss_mb": 0.0},
+        )
         owner["count"] += 1
         owner["cpu_pct"] += row["cpu_pct"]
+        owner["rss_mb"] += row["rss_kb"] / 1024.0
         if row["type"] == "gpu":
             owner["gpu_cpu_pct"] = owner.get("gpu_cpu_pct", 0.0) + row["cpu_pct"]
         elif row["type"] == "renderer":
             owner["renderer_cpu_pct"] = owner.get("renderer_cpu_pct", 0.0) + row["cpu_pct"]
+            owner["renderer_rss_mb"] += row["rss_kb"] / 1024.0
 
     for owner in by_owner.values():
         owner["cpu_pct"] = round(owner["cpu_pct"], 1)
         for key in ("gpu_cpu_pct", "renderer_cpu_pct"):
             if key in owner:
                 owner[key] = round(owner[key], 1)
+        for key in ("rss_mb", "renderer_rss_mb"):
+            owner[key] = round(owner[key], 1)
 
     result = {
         "schema_version": 1,
@@ -3543,6 +3740,14 @@ def _pause_owner(state_dir, name, now):
     raw = _read_text_capped(marker, 512)
     if raw is None:
         return "unknown"
+    owner_raw = _read_text_capped(state_dir / f"{name}.paused.owner.json", 512)
+    if owner_raw is not None:
+        try:
+            owner_data = json.loads(owner_raw.strip())
+        except (TypeError, ValueError):
+            owner_data = None
+        if isinstance(owner_data, dict) and owner_data.get("owner") == "operator":
+            return "operator_owned"
     value = raw.strip()
     if value.startswith("lifecycle:"):
         request_id = _pause_record_owner(state_dir, name)
@@ -3728,11 +3933,16 @@ def _collect_workers(soren, now):
     stale_pid_files = []
     unregistered = []
     pause_ownership = {key: 0 for key in PAUSE_OWNERS}
+    paused_categories = {}
+    stale_categories = {}
     unregistered_health = {key: 0 for key in UNREGISTERED_HEALTH}
     unregistered_flags = {"alive": 0, "stale": 0, "paused": 0}
     details = {}
     seen_pids = {}
-    for name, is_required, _category, pid_rel, _kind in WORKERS:
+    for name, is_required, category, pid_rel, _kind in WORKERS:
+        paused_categories[category] = 0
+        stale_categories[category] = 0
+    for name, is_required, category, pid_rel, _kind in WORKERS:
         rel = pid_rel or default_pid_relpath(name)
         pid, stale = _parse_pid_file(soren / rel)
         is_paused = (state_dir / f"{name}.paused").is_file()
@@ -3745,9 +3955,11 @@ def _collect_workers(soren, now):
             zombies.append(name)
         if stale:
             stale_pid_files.append(name)
+            stale_categories[category] += 1
         if is_paused:
             paused.append(name)
             pause_ownership[pause_owner] += 1
+            paused_categories[category] += 1
         elif not alive:
             stopped.append(name)
         if alive:
@@ -3822,6 +4034,8 @@ def _collect_workers(soren, now):
         "stopped": sorted(stopped),
         "paused": sorted(paused),
         "pause_ownership": pause_ownership,
+        "paused_categories": paused_categories,
+        "stale_categories": stale_categories,
         "duplicates": sorted(duplicates),
         "zombies": sorted(zombies),
         "stale_pid_files": sorted(stale_pid_files),
@@ -4073,6 +4287,7 @@ def _collect_ai(soren, now):
     attempts = successes = failures = rate_limits = winners = 0
     all_failed = queue_giveups = gate_giveups = 0
     all_failed_components = {component: 0 for component in AI_COMPONENTS}
+    queue_giveup_components = {component: 0 for component in AI_COMPONENTS}
     budget_exhausted = 0
     budget_exhausted_components = {component: 0 for component in AI_COMPONENTS}
     budget_exhausted_detail_sampled = 0
@@ -4201,6 +4416,7 @@ def _collect_ai(soren, now):
             all_failed_components[_ai_component_bucket(label)] += 1
         elif kind == "queue_giveup":
             queue_giveups += 1
+            queue_giveup_components[_ai_component_bucket(label)] += 1
         elif kind == "gate_giveup":
             gate_giveups += 1
         else:
@@ -4246,6 +4462,7 @@ def _collect_ai(soren, now):
         "all_failed_components": all_failed_components,
         "recent_events_omitted": False,
         "queue_giveups": queue_giveups,
+        "queue_giveup_components": queue_giveup_components,
         "gate_giveups": gate_giveups,
         "budget_exhausted": budget_exhausted,
         "budget_exhausted_components": budget_exhausted_components,
@@ -5768,11 +5985,25 @@ CORNER_STATE_FILES = {
     "nethack_corner": "nethack_corner.json",
     "nethack_corner_manual": "nethack_corner_manual.json",
     "soren91_corner": "soren91_corner.json",
+    "soren91_corner_manual": "soren91_corner_manual.json",
+    "retro_corner_manual": "retro_corner_manual.json",
     "chart": "chart_corner_659_runtime.json",
+    "new_corner": "new_corner.json",
 }
 
 # Fixed enum of the switch result a corner recorded in its own state file.
 SWITCH_STATUSES = frozenset({"queued", "succeeded", "failed", "rolled_back"})
+
+# Fixed docich.game_switch ERROR_* values. Keep in sync (a test compares them);
+# corner_health.SWITCH_ERROR_CODES mirrors this set.
+SWITCH_ERROR_CODES = frozenset({
+    "busy", "queued", "request_conflict", "invalid_game", "already_active",
+    "no_active_game", "invalid_rotation", "prepare_failed", "quiesce_failed",
+    "round_boundary_unsupported", "start_failed", "readiness_timeout",
+    "agent_start_failed", "rollback_failed", "state_corrupt",
+    "recovery_required", "probe_failed", "timeout", "internal",
+    "source_fence_lost",
+})
 
 # These are the remaining sources consulted by rotation's live and retired
 # adapters. Do not derive filenames from state, catalog rows or request IDs.
@@ -5785,7 +6016,7 @@ ROTATION_CORNER_FILES = (
 # intentionally narrower and is not inferred from catalog input.
 ROTATION_PENDING_OWNER_FILES = (
     *ROTATION_CORNER_FILES, "weather_corner", "tsuitate_corner", "yoso_corner",
-    "doushi_corner", "mystery_corner", "lawsim_corner",
+    "doushi_corner", "mystery_corner", "lawsim_corner", "new_corner",
 )
 ROTATION_IMPROVE_GAMES = (
     "gnurobots", "ninvaders", "nsnake", "bastet", "moon-buggy",
@@ -5861,7 +6092,7 @@ ROTATION_EXCLUDED_LIMIT = 32
 # means the scheduler settled the failed corner and kept rotating; the other
 # value means the shared slot could not be proven free, so the fail-closed
 # latch stayed.
-ROTATION_FAILED_CORNER_RESOLUTIONS = frozenset({"released-unverified", "recovery-required"})
+ROTATION_FAILED_CORNER_RESOLUTIONS = frozenset({"released", "released-unverified", "recovery-required"})
 # Fixed reason codes of those rows, plus the bounded timer restore replay's
 # own statuses (#2187). Keep in sync with docich.corner_rotation.
 ROTATION_FAILED_CORNER_REASONS = frozenset({
@@ -5904,6 +6135,12 @@ ROTATION_AUTO_RESTORE_DETAILS = frozenset({
     "restore終端とcleanupを確認してinterruptedとして確定しました",
     "期限切れ後もgame switchが処理中のため終端を待ちます",
 })
+# Fixed reasons a bounded restore replay was skipped without spending an
+# attempt (#6029, PR #6032). Keep in sync with
+# docich.corner_rotation.AUTO_RESTORE_SKIP_REASONS. The durable
+# ``auto_restore_skip`` record carries the reason; a parked plane must not
+# burn or reset the replay budget (#2479).
+ROTATION_AUTO_RESTORE_SKIP_REASONS = frozenset({"plane_phase_parked"})
 # Fixed per-corner outcomes of the released-owner settle (#2479). Keep in
 # sync with docich.corner_rotation.RELEASED_SETTLE_OUTCOMES.
 ROTATION_RELEASED_SETTLE_OUTCOMES = frozenset({
@@ -5948,6 +6185,16 @@ WEATHER_OPERATIONS = frozenset({"start", "switch", "stop"})
 WEATHER_AUDIO_DELIVERY_STATUSES = frozenset({
     "running", "stopping", "completed", "stopped", "failed",
 })
+WEATHER_AUDIO_STOP_REASONS = frozenset({
+    "request-invalid", "audio-disabled", "forecast-expired", "runtime-transition",
+    "operator-moved", "corner-ended", "resume-stop",
+})
+WEATHER_AUDIO_REJECTED_REASONS = frozenset({
+    "expired", "runtime_mismatch", "queue_rejected", "player_rejected",
+})
+WEATHER_AUDIO_INTERRUPTED_REASONS = frozenset({
+    "runtime_fence_lost", "worker_interrupted", "playback_interrupted",
+})
 _WEATHER_UUID_RE = re.compile(
     r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
 )
@@ -5970,6 +6217,20 @@ def _weather_selection_kind(request_id):
 
 def _weather_game(value):
     return value if isinstance(value, str) and _WEATHER_GAME_RE.fullmatch(value) else None
+
+
+def _weather_audio_delivery_reason(value):
+    """Project one fixed audio stop/rejection vocabulary, never free text."""
+    if not isinstance(value, str):
+        return "unknown"
+    if value in WEATHER_AUDIO_STOP_REASONS:
+        return value
+    prefix, separator, reason = value.partition(":")
+    if separator and prefix == "rejected" and reason in WEATHER_AUDIO_REJECTED_REASONS:
+        return value
+    if separator and prefix == "interrupted" and reason in WEATHER_AUDIO_INTERRUPTED_REASONS:
+        return value
+    return "unknown"
 
 
 def _weather_identity(value):
@@ -6114,6 +6375,7 @@ def _weather_corner_projection(state_dir, rotation, rotation_readable):
         "restored_runtime_matches_current": None,
         "audio_delivery_present": False,
         "audio_delivery_status": "unknown",
+        "audio_delivery_reason": "unknown",
         "audio_next_index": None,
     }
     if not readable:
@@ -6157,6 +6419,11 @@ def _weather_corner_projection(state_dir, rotation, rotation_readable):
         _rotation_enum(delivery.get("status"), WEATHER_AUDIO_DELIVERY_STATUSES)
         if audio_delivery_present else "unknown"
     )
+    audio_delivery_reason = "unknown"
+    if audio_delivery_present:
+        audio_delivery_reason = _weather_audio_delivery_reason(delivery.get("reason"))
+        if audio_delivery_reason == "unknown":
+            audio_delivery_reason = _weather_audio_delivery_reason(delivery.get("stop_reason"))
     audio_next_index = delivery.get("next_index") if audio_delivery_present else None
     if type(audio_next_index) is not int or not 0 <= audio_next_index <= 13:
         audio_next_index = None
@@ -6195,6 +6462,7 @@ def _weather_corner_projection(state_dir, rotation, rotation_readable):
         ),
         audio_delivery_present=audio_delivery_present,
         audio_delivery_status=audio_delivery_status,
+        audio_delivery_reason=audio_delivery_reason,
         audio_next_index=audio_next_index,
         start_request_matches_rotation=(
             start_id == owner_id if start_id is not None and owner_id is not None else None
@@ -6414,6 +6682,11 @@ def _collect_rotation_evidence(state_dir):
 # the legacy name currently is that alias.
 CANONICAL_ROTATION_TIMER = "docich-corner-rotation.timer"
 LEGACY_ROTATION_TIMER = "docich-retro-corner.timer"
+# Hand-installed system-scope legacy rotation owner. The canonical user timer
+# and this unit take the same corner-rotation lock, so at most one can own the
+# rolling rotation. Diagnostics reports both without paths or unit bodies.
+SYSTEM_LEGACY_ROTATION_SERVICE = "docich-soren91-corner.service"
+SYSTEM_LEGACY_ROTATION_TIMER = "docich-soren91-corner.timer"
 
 
 def _rotation_timer_selection(unit_dir=None):
@@ -6956,6 +7229,7 @@ def _project_corner_state(data):
         and (error_code == "recovery_required" or legacy_recovery_error)
     )
     finish_reason = data.get("finish_reason")
+    start_failure_code = data.get("start_failure_code")
     unchanged_seconds = _finite_number(data.get("screen_unchanged_seconds"))
     screen_readable = data.get("screen_readable")
     return {
@@ -6980,18 +7254,24 @@ def _project_corner_state(data):
             "recovery_required" if error_code == "recovery_required" else None
         ),
         "recovery_required": recovery_required,
+        "start_failure_code": (
+            start_failure_code if isinstance(start_failure_code, str)
+            and start_failure_code in SWITCH_ERROR_CODES else None
+        ),
         "announcements": announcements,
         "improve_job": improve_job,
         "end_reason": (data.get("end_reason") if data.get("end_reason")
                        in {"game_over", "screen_stalled", "input_stalled", "manual_saved_stop",
                            "manual_forced_stop",
-                           "switch-terminal-before-corner-active", "game-completed",
+                           "switch-terminal-before-corner-active", "game-completed", "game_clear",
                            "queue-timeout", "beta-stopped", "manual", "match-timeout",
                            "operator-moved-during-tsuitate",
                            "operator-moved-during-yosou",
                            "operator-moved-during-doushi",
                            "operator-moved-during-mystery",
                            "operator-moved-during-lawsim",
+                           "operator-moved-during-new-corner",
+                           "released-failure-before-retry",
                            "case-completed", "case-error",
                            "duration",
                            "audio-complete",
@@ -8099,9 +8379,600 @@ def _project_corner_state(data):
             "hanjuku-chart-v1388-crying-egg-battle-menu",
             "hanjuku-chart-v1389-idou-y-route-recall-hold",
             "hanjuku-chart-v1392-dispatch-starve-measure",
+            "hanjuku-chart-v1572-sortie-picker-resume",
+            "hanjuku-chart-v1574-audit-reissue-dedupe",
+            "hanjuku-chart-v1393-roster-due-consume",
             "hanjuku-chart-v1397-recall-map-hold",
             "hanjuku-chart-v1398-egg-retry-on-hp-loss",
             "hanjuku-chart-v1399-recall-map-hold",
+            "hanjuku-chart-v1445-early-resource-rescue",
+            "hanjuku-chart-v1446-password-measured-order",
+            "hanjuku-chart-v1446-boss-companion-wait-bound",
+            "hanjuku-chart-v1447-password-measured-order",
+            "hanjuku-chart-v1448-auto-carry-safe-card",
+            "hanjuku-chart-v1449-chikujou-hold-note",
+            "hanjuku-chart-v1450-attack-route-revalidation",
+            "hanjuku-chart-v1450-password-dispatch",
+            "hanjuku-chart-v1451-defense-wait-probe",
+            "hanjuku-chart-v1452-battle-card-row-evidence",
+            "hanjuku-chart-v1453-attack-route-revalidation",
+            "hanjuku-chart-v1452-password-hold",
+            "hanjuku-chart-v1453-okunote-unclassified",
+            "hanjuku-chart-v1454-sortie-card-type",
+            "hanjuku-chart-v1455-password-in-game-retry",
+            "hanjuku-chart-v1456-live-boss-sortie-audit",
+            "hanjuku-chart-v1456-password-phrase-ocr",
+            "hanjuku-chart-v1457-empty-kit-cancel",
+            "hanjuku-chart-v1458-merchant-mickey-priority",
+            "hanjuku-chart-v1459-merchant-listed-unknown",
+            "hanjuku-chart-v1461-survival-unconfirmed-ledger",
+            "hanjuku-chart-v1460-retreat-unclassified-export",
+            "hanjuku-chart-v1460-password-entered-field",
+            "hanjuku-chart-v1461-melee-only-ugokazaru",
+            "hanjuku-chart-v1462-status-panel-owner-guard",
+            "hanjuku-chart-v1465-unowned-screen-review-guards",
+            "hanjuku-chart-v1464-verified-month-blind-nav",
+            "hanjuku-chart-v1463-battle-menu-scrolled-bottom",
+            "hanjuku-chart-v1464-status-panel-owner-followups",
+            "hanjuku-chart-v1466-status-panel-owner-name",
+            "hanjuku-chart-v1467-status-panel-owner-unreadable-egg",
+            "hanjuku-chart-v1470-interim-order-purpose",
+            "hanjuku-chart-v1457-interim-order-failure-purpose",
+            "hanjuku-chart-v1468-battle-menu-bounded-episode",
+            "hanjuku-chart-v1469-recall-yjump-goal",
+            "hanjuku-chart-v1470-ch4-site-bounded-wait",
+            "hanjuku-chart-v1471-roster-due-probe",
+            "hanjuku-chart-v1473-hidden-season-site-priority",
+            "hanjuku-chart-v1474-departure-request-ownership",
+            "hanjuku-chart-v1476-site-cursor-shape",
+            "hanjuku-chart-v1480-ch4-boss-dispatch",
+            "hanjuku-chart-v1478-site-nearest-source",
+            "hanjuku-chart-v1472-status-panel-owner-unreadable-skip",
+            "hanjuku-chart-v1477-boss-camp-recall",
+            "hanjuku-chart-v1483-ch12-boss-staging",
+            "hanjuku-chart-v1484-clear-ending-corner-end",
+            "hanjuku-chart-v1485-locked-boss-activation",
+            "hanjuku-chart-v1485-camp-watch-hint-identity",
+            "hanjuku-chart-v1486-locked-boss-activation",
+            "hanjuku-chart-v1486-ch4-southern-kings",
+            "hanjuku-chart-v1484-sortie-kit-evidence-confidence",
+            "hanjuku-chart-v1487-ch4-southern-kings",
+            "hanjuku-chart-v1488-discharge-last-general",
+            "hanjuku-chart-v1488-summon-card-without-egg",
+            "hanjuku-chart-v1489-discharge-last-general",
+            "hanjuku-chart-v1490-fort-recall-picker-owner-bounded",
+            "hanjuku-chart-v1491-card-abandon-retreat-ban",
+            "hanjuku-chart-v1492-boss-only-card-miss-eligibility",
+
+            "hanjuku-chart-v1493-card-open-bounded",
+            "hanjuku-chart-v1494-card-open-bounded-audit",
+            "hanjuku-chart-v1493-recall-scene-covered-dispatch",
+            "hanjuku-chart-v1495-recall-scene-covered-dispatch-audit",
+            "hanjuku-chart-v1496-card-open-limit",
+            "hanjuku-chart-v1497-boss-audit-live-sortie-defer",
+            "hanjuku-chart-v1493-interim-order-purpose",
+            "hanjuku-chart-v1494-boss-audit-live-sortie-defer",
+            "hanjuku-chart-v1498-recall-battle-mode-lost",
+            "hanjuku-chart-v1499-adjusted-stock-fallback",
+            "hanjuku-chart-v1500-retreat-cards-unclassified",
+            "hanjuku-chart-v1500-boss-wave-stock-cards",
+            "hanjuku-chart-v1502-ch10-approach",
+            "hanjuku-chart-v1503-battle-loss-unclassified",
+            "hanjuku-chart-v1504-ch10-approach",
+            "hanjuku-chart-v1505-egg-race-cards",
+            "hanjuku-chart-v1506-hp1-nonboss-resource-hold",
+            "hanjuku-chart-v1507-verified-month-blind-nav",
+            "hanjuku-chart-v1508-score-pressure",
+            "hanjuku-chart-v1509-card-at-hp1-audit",
+            "hanjuku-chart-v1510-status-panel-close",
+            "hanjuku-chart-v1510-live-march-status",
+            "hanjuku-chart-v1511-status-panel-close",
+            "hanjuku-chart-v1512-attack-route-revalidation",
+            "hanjuku-chart-v1513-duel-decline-funded",
+            "hanjuku-chart-v1514-ch4-site-orders-steady",
+            "hanjuku-chart-v1515-monster-menu-total-cap",
+            "hanjuku-chart-v1517-ch4-site-orders-steady",
+            "hanjuku-chart-v1518-card-purchase-priority",
+            "hanjuku-chart-v1519-card-ledger-all-kinds",
+            "hanjuku-chart-v1520-summon-card-flow-hold",
+            "hanjuku-chart-v1521-stall-60s-issue",
+            "hanjuku-chart-v1522-summon-battle-carried-card",
+            "hanjuku-chart-v1523-egg-choice-strongest",
+            "hanjuku-chart-v1524-defense-cards-unusable",
+            "hanjuku-chart-v1525-sortie-cards-eligible",
+            "hanjuku-chart-v1527-audit-card-drop",
+            "hanjuku-chart-v1528-card-list-unconfirmed-evidence",
+            "hanjuku-chart-v1530-boss-card-unused-issue",
+            "hanjuku-chart-v1531-boss-card-detect",
+            "hanjuku-chart-v1532-sortie-cancel-state",
+            "hanjuku-chart-v1534-shop-reenter-limit",
+            "hanjuku-chart-v1535-shop-reenter-limit",
+            "hanjuku-chart-v1537-egg-available-battle",
+            "hanjuku-chart-v1538-cards-left-plan-fallback",
+            "hanjuku-chart-v1539-shop-loop-issue",
+            "hanjuku-chart-v1540-egg-white-latch",
+            "hanjuku-chart-v1541-filer-failure-visible",
+            "hanjuku-chart-v1533-egg-unused-measured",
+            "hanjuku-chart-v1529-owned-target-settle",
+            "hanjuku-chart-v1542-unconfirmed-march-end-reopen",
+            "hanjuku-chart-v1544-egg-ledger-loss-option-b",
+            "hanjuku-chart-v1545-egg-menu-escape",
+            "hanjuku-chart-v1546-cards-left-sortie-fallback",
+            "hanjuku-chart-v1548-victory-menu-hold",
+            "hanjuku-chart-v1549-victory-menu-hold",
+            "hanjuku-chart-v1550-camp-dispatch-receipt",
+            "hanjuku-chart-v1551-boss-month-phase-guard",
+            "hanjuku-chart-v1553-chapter-end-save",
+            "hanjuku-chart-v1554-chapter-end-save",
+            "hanjuku-chart-v1556-boss-dispatch-recovery",
+            "hanjuku-chart-v1557-order-start-proof",
+            "hanjuku-chart-v1560-residual-card-evidence",
+            "hanjuku-chart-v1558-game-over-issue",
+            "hanjuku-chart-v1561-camp-resend-scene-reset",
+            "hanjuku-chart-v1562-duel-accept-evidence",
+            "hanjuku-chart-v1562-ch9-road-and-boss-efficiency",
+            "hanjuku-chart-v1563-speedrun-corner",
+            "hanjuku-chart-v1564-speedrun-corner",
+            "hanjuku-chart-v1565-camp-recall-dome-text-hold",
+            "hanjuku-chart-v1566-egg-attempt-retry",
+            "hanjuku-chart-v1567-sortie-launch-priority",
+            "hanjuku-chart-v1552-chapter-end-save-accept",
+            "hanjuku-chart-v1552-ch9-sortie-speed",
+            "hanjuku-chart-v1559-selected-card-interruption",
+            "hanjuku-chart-v1567-sortie-panel-occluded",
+            "hanjuku-chart-v1568-launch-priority-house",
+            "hanjuku-chart-v1569-chikujou-scan",
+            "hanjuku-chart-v1570-launch-priority-start",
+            "hanjuku-chart-v1571-duel-melee-only",
+            "hanjuku-chart-v1573-recall-preempt",
+            "hanjuku-chart-v1574-clear-ending-scene-scan",
+            "hanjuku-chart-v1575-ch9-ambush-x-offset",
+            "hanjuku-chart-v1576-commentary-desumasu",
+            "hanjuku-chart-v1577-stale-wave-fresh-cell",
+            "hanjuku-chart-v1578-chikujou-defer-bounded",
+            "hanjuku-chart-v1579-move-leg-once",
+            "hanjuku-chart-v1580-depleted-source",
+            "hanjuku-chart-v1581-move-arrival-observed",
+            "hanjuku-chart-v1582-ch1-blocked-legs",
+            "hanjuku-chart-v1583-month-sub-budget",
+            "hanjuku-chart-v1582-mechanical-boss-purpose",
+            "hanjuku-chart-v1583-ch9-cavalry-and-ch12-keep-three",
+            "hanjuku-chart-v1583-card-miss-evidence",
+            "hanjuku-chart-v1584-stepless-card-ledger",
+            
+            "hanjuku-chart-v1585-card-row-unread",
+            "hanjuku-chart-v1587-sortie-launch-latch",
+            "hanjuku-chart-v1586-corridor-probe-count",
+            "hanjuku-chart-v1586-no-card-refusal",
+            "hanjuku-chart-v1587-no-card-refusal",
+            "hanjuku-chart-v1588-corridor-probe-count",
+            "hanjuku-chart-v1589-ch9-no-horse-ch12-three",
+            "hanjuku-chart-v1590-evicted-boss-order-retired",
+            "hanjuku-chart-v1591-clear-sortie-launch-latch",
+            "hanjuku-chart-v1592-unreadable-card-loop",
+            "hanjuku-chart-v1593-unreadable-card-source",
+            "hanjuku-chart-v1594-boss-no-start",
+            "hanjuku-chart-v1595-boss-order-recovery",
+            "hanjuku-chart-v1598-boss-move-retry",
+            "hanjuku-chart-v1599-boss-move-retry",
+            "hanjuku-chart-v1600-ch4-boss-not-direct",
+            "hanjuku-chart-v1601-sortie-identity",
+            "hanjuku-chart-v1602-sortie-fail-identity",
+            "hanjuku-chart-v1605-retreat-card-flow",
+            "hanjuku-chart-v1606-normal-general-card-spend",
+            "hanjuku-chart-v1607-chikujou-scan-inner",
+            "hanjuku-chart-v1609-normal-loss-no-refusal",
+            "hanjuku-chart-v1612-month-floor-dispatch",
+            "hanjuku-chart-v1613-general-loss-card-spend",
+            "hanjuku-chart-v1614-boss-last-general-escape",
+            "hanjuku-chart-v1615-boss-egg-audit",
+            "hanjuku-chart-v1616-fort-deferral-requeue",
+            "hanjuku-chart-v1617-frontline-refill",
+            "hanjuku-chart-v1618-chikujou-defer-resume",
+            "hanjuku-chart-v1619-boss-entry-seed",
+            "hanjuku-chart-v1620-boss-entry-seed-review",
+            "hanjuku-chart-v1628-general-loop-permanent",
+            "hanjuku-chart-v1629-general-jump-confirmed-absence",
+            "hanjuku-chart-v1632-merchant-unbought-issue-body",
+            "hanjuku-chart-v1640-summon-egg-reselect",
+            "hanjuku-chart-v1659-flow-session-enums",
+            "hanjuku-chart-v1648-menu-and-egg-loss-review",
+            "hanjuku-chart-v1653-recall-stage-ownership",
+            "hanjuku-chart-v1651-sortie-lifecycle-enum",
+            "hanjuku-chart-v1646-blind-a-reviewed-decision",
+            "hanjuku-chart-v1639-soldier-wait-plan",
+            "hanjuku-chart-v1650-house-phase-enum",
+            "hanjuku-chart-v1634-broken-egg-not-loss",
+            "hanjuku-chart-v1655-camp-abandon-flow-summary",
+            "hanjuku-chart-v1657-merchant-payroll-budget",
+            "hanjuku-chart-v1658-hub-first-launch-priority",
+            "hanjuku-chart-v1660-recall-stage-ownership",
+            "hanjuku-chart-v1671-cursor-diagonal-feedback",
+            "hanjuku-chart-v1680-stall-battle-counts",
+            "hanjuku-chart-v1690-castle-jump-unlisted",
+            "hanjuku-chart-v1696-cardless-escalation",
+            "hanjuku-chart-v1695-diag-frame-staleness",
+            "hanjuku-chart-v1699-wave-sortie-3way",
+            "hanjuku-chart-v1701-dying-egg-priority",
+            "hanjuku-chart-v1707-general-list-press-ceiling",
+            "hanjuku-chart-v1708-unreadable-block-order-hold",
+            "hanjuku-chart-v1709-month-menu-unowned-exit",
+            "hanjuku-chart-v1710-card-unreadable-hold",
+            "hanjuku-chart-v1711-card-unreadable-depart-record",
+            "hanjuku-chart-v1712-unowned-exit-outranks-house",
+            "hanjuku-chart-v1713-month-dialog-voicing-advance",
+            "hanjuku-chart-v1714-unowned-escape-blink-pair",
+            "hanjuku-chart-v1715-battle-panel-egg-evidence",
+            "hanjuku-chart-v1716-spent-panel-egg-gray",
+            "hanjuku-chart-v1717-conserved-panel-egg-order",
+            "hanjuku-chart-v1718-panel-egg-zero-wins",
+            "hanjuku-chart-v1719-unreadable-melee-power",
+            "hanjuku-chart-v1720-yield-requeue-unpaid-month-sub",
+            "hanjuku-chart-v1721-unreadable-command-open-expiry",
+            "hanjuku-chart-v1722-ally-hp0-unreadable-recheck",
+            "hanjuku-chart-v1723-chikujou-abort-scroll-state",
+            "hanjuku-chart-v1724-chikujou-yield-requeue",
+            "hanjuku-chart-v1725-payment-confirm-yield-guard",
+            "hanjuku-chart-v1726-front-roster-walk",
+            "hanjuku-chart-v1727-scan-cursor-restore",
+            "hanjuku-chart-v1728-front-mass-release",
+            "hanjuku-chart-v1729-scan-continuation",
+            "hanjuku-chart-v1730-mass-release-scope",
+            "hanjuku-chart-v1731-missing-card-egg-rescue",
+            "hanjuku-chart-v1732-front-attack-before-probes",
+            "hanjuku-chart-v1732-speedrun-front-attack-before-probes",
+            "hanjuku-chart-v1733-discharge-wage-arithmetic",
+            "hanjuku-chart-v1733-speedrun-discharge-wage-arithmetic",
+            "hanjuku-chart-v1736-trade-guard-lease",
+            "hanjuku-chart-v1736-speedrun-trade-guard-lease",
+            "hanjuku-chart-v1738-recruit-cash-floor-60",
+            "hanjuku-chart-v1738-speedrun-recruit-cash-floor-60",
+            "hanjuku-chart-v1739-survival-egg-first",
+            "hanjuku-chart-v1739-speedrun-survival-egg-first",
+            "hanjuku-chart-v1740-month-status-refill-replan",
+            "hanjuku-chart-v1740-speedrun-month-status-refill-replan",
+            "hanjuku-chart-v1741-month-scan-notice-owner",
+            "hanjuku-chart-v1741-speedrun-month-scan-notice-owner",
+            "hanjuku-chart-v1742-roster-launch-miss-clear",
+            "hanjuku-chart-v1742-speedrun-roster-launch-miss-clear",
+            "hanjuku-chart-v1743-transit-status-continue",
+            "hanjuku-chart-v1743-speedrun-transit-status-continue",
+            "hanjuku-chart-v1744-recruit-intro-resume",
+            "hanjuku-chart-v1744-speedrun-recruit-intro-resume",
+            "hanjuku-chart-v1745-egg-availability-order",
+            "hanjuku-chart-v1745-speedrun-egg-availability-order",
+            "hanjuku-chart-v1746-low-army-unaffordable-repair",
+            "hanjuku-chart-v1746-speedrun-low-army-unaffordable-repair",
+            "hanjuku-chart-v1747-trade-guard-yesno-consume",
+            "hanjuku-chart-v1747-speedrun-trade-guard-yesno-consume",
+            "hanjuku-chart-v1748-ch1-boss-routing",
+            "hanjuku-chart-v1748-speedrun-ch1-boss-routing",
+            "hanjuku-chart-v1749-nonboss-boss-only-cards",
+            "hanjuku-chart-v1749-speedrun-nonboss-boss-only-cards",
+            "hanjuku-chart-v1753-stale-garrison-probe",
+            "hanjuku-chart-v1753-speedrun-stale-garrison-probe",
+            "hanjuku-chart-v1760-mechanical-boss-order-reuse",
+            "hanjuku-chart-v1760-speedrun-mechanical-boss-order-reuse",
+            "hanjuku-chart-v1757-okunote-melee-conserve",
+            "hanjuku-chart-v1757-speedrun-okunote-melee-conserve",
+            "hanjuku-chart-v1762-unknown-hold-single-a",
+            "hanjuku-chart-v1762-speedrun-unknown-hold-single-a",
+            "hanjuku-chart-v1767-camp-recall-yroute-cursor",
+            "hanjuku-chart-v1767-speedrun-camp-recall-yroute-cursor",
+            "hanjuku-chart-v1773-hero-melee-trade-loss",
+            "hanjuku-chart-v1773-speedrun-hero-melee-trade-loss",
+            "hanjuku-chart-v1774-corridor-move-batch",
+            "hanjuku-chart-v1774-speedrun-corridor-move-batch",
+            "hanjuku-chart-v1775-menu-terminal-review",
+            "hanjuku-chart-v1775-speedrun-menu-terminal-review",
+            "hanjuku-chart-v1763-confirmed-month-sub-yield",
+            "hanjuku-chart-v1763-speedrun-confirmed-month-sub-yield",
+            "hanjuku-chart-v1776-month-sub-exit-row",
+            "hanjuku-chart-v1776-speedrun-month-sub-exit-row",
+            "hanjuku-chart-v1777-chikujou-decline-continue",
+            "hanjuku-chart-v1777-speedrun-chikujou-decline-continue",
+            "hanjuku-chart-v1778-all-priority-bargains",
+            "hanjuku-chart-v1778-speedrun-all-priority-bargains",
+            "hanjuku-chart-v1779-no-enemy-hp-finish",
+            "hanjuku-chart-v1779-speedrun-no-enemy-hp-finish",
+            "hanjuku-chart-v1781-ch2-guron-boss-block",
+            "hanjuku-chart-v1781-speedrun-ch2-guron-boss-block",
+            "hanjuku-chart-v1782-bargain-necessities",
+            "hanjuku-chart-v1782-speedrun-bargain-necessities",
+            "hanjuku-chart-v1783-arrival-wait-release",
+            "hanjuku-chart-v1783-speedrun-arrival-wait-release",
+            "hanjuku-chart-v1784-field-summon-dialogue",
+            "hanjuku-chart-v1784-speedrun-field-summon-dialogue",
+            "hanjuku-chart-v1785-precached-broken-recall",
+            "hanjuku-chart-v1785-speedrun-precached-broken-recall",
+            "hanjuku-chart-v1786-phantom-campaign-rearm",
+            "hanjuku-chart-v1786-speedrun-phantom-campaign-rearm",
+            "hanjuku-chart-v1788-summon-dialogue-receipt",
+            "hanjuku-chart-v1788-speedrun-summon-dialogue-receipt",
+            "hanjuku-chart-v1788-summon-dialogue-receipt",
+            "hanjuku-chart-v1788-speedrun-summon-dialogue-receipt",
+            "hanjuku-chart-v1787-unrevealed-card-audit",
+            "hanjuku-chart-v1787-speedrun-unrevealed-card-audit",
+            "hanjuku-chart-v1789-phantom-observed-age",
+            "hanjuku-chart-v1789-speedrun-phantom-observed-age",
+            "hanjuku-chart-v1790-active-wave-zero-audit",
+            "hanjuku-chart-v1790-speedrun-active-wave-zero-audit",
+            "hanjuku-chart-v1791-stale-sortie-cancel-audit",
+            "hanjuku-chart-v1791-speedrun-stale-sortie-cancel-audit",
+            "hanjuku-chart-v1792-boss-summon-audit",
+            "hanjuku-chart-v1792-speedrun-boss-summon-audit",
+            "hanjuku-chart-v1793-boss-unknown-roster-recovery",
+            "hanjuku-chart-v1793-speedrun-boss-unknown-roster-recovery",
+            "hanjuku-chart-v1794-card-retry-effect-confirm",
+            "hanjuku-chart-v1794-speedrun-card-retry-effect-confirm",
+            "hanjuku-chart-v1795-boss-entry-paced-dialogue",
+            "hanjuku-chart-v1795-speedrun-boss-entry-paced-dialogue",
+            "hanjuku-chart-v1796-boss-entry-egg-ledger-reconcile",
+            "hanjuku-chart-v1797-menu-hidden-card-rescue",
+            "hanjuku-chart-v1797-speedrun-menu-hidden-card-rescue",
+            "hanjuku-chart-v1798-boss-wave-spacing-audit",
+            "hanjuku-chart-v1798-speedrun-boss-wave-spacing-audit",
+            "hanjuku-chart-v1799-boss-no-source-audit",
+            "hanjuku-chart-v1799-speedrun-boss-no-source-audit",
+            "hanjuku-chart-v1800-successor-month-scan-hold",
+            "hanjuku-chart-v1800-speedrun-successor-month-scan-hold",
+            "hanjuku-chart-v1801-boss-entry-resource-labels",
+            "hanjuku-chart-v1801-speedrun-boss-entry-resource-labels",
+            "hanjuku-chart-v1802-balloon-inflate-cap",
+            "hanjuku-chart-v1803-retreat-ban-reopen-guard",
+            "hanjuku-chart-v1803-speedrun-retreat-ban-reopen-guard",
+            "hanjuku-chart-v1804-boss-card-before-egg",
+            "hanjuku-chart-v1804-speedrun-boss-card-before-egg",
+            "hanjuku-chart-v1805-plain-text-owned-advance",
+            "hanjuku-chart-v1805-speedrun-plain-text-owned-advance",
+            "hanjuku-chart-v1806-typewriter-text-advance",
+            "hanjuku-chart-v1807-summon-egg-unavailable-latch",
+            "hanjuku-chart-v1808-summon-scene-forced-answer",
+            "hanjuku-chart-v1809-no-sacrifice-autocarry",
+            "hanjuku-chart-v1809-speedrun-no-sacrifice-autocarry",
+            "hanjuku-chart-v1810-auto-carry-usable-cards",
+            "hanjuku-chart-v1810-speedrun-auto-carry-usable-cards",
+            "hanjuku-chart-v1811-event-merchant-reentry",
+            "hanjuku-chart-v1811-speedrun-event-merchant-reentry",
+            "hanjuku-chart-v1813-bugstorm-eggless-monster",
+            "hanjuku-chart-v1814-boss-egg-bugstorm",
+            "hanjuku-chart-v1814-speedrun-boss-egg-bugstorm",
+            "hanjuku-chart-v1815-boss-carry-priority",
+            "hanjuku-chart-v1816-cards-empty-latch",
+            "hanjuku-chart-v1817-progress-stall-battle-outcome",
+            "hanjuku-chart-v1818-survival-menu-unread",
+            "hanjuku-chart-v1819-merchant-surplus-necessity",
+            "hanjuku-chart-v1819-speedrun-merchant-surplus-necessity",
+            "hanjuku-chart-v1820-attack-win-progress",
+            "hanjuku-chart-v1820-speedrun-attack-win-progress",
+            "hanjuku-chart-v1821-open-merchant-queue",
+            "hanjuku-chart-v1821-speedrun-open-merchant-queue",
+            "hanjuku-chart-v1822-ep9-ide-boss-sortie",
+            "hanjuku-chart-v1822-speedrun-ep9-ide-boss-sortie",
+            "hanjuku-chart-v1823-boss-card-preference",
+            "hanjuku-chart-v1823-speedrun-boss-card-preference",
+            "hanjuku-chart-v1824-mechanical-plan-no-reject",
+            "hanjuku-chart-v1824-speedrun-mechanical-plan-no-reject",
+            "hanjuku-chart-v1825-select-voids-source-check",
+            "hanjuku-chart-v1825-speedrun-select-voids-source-check",
+            "hanjuku-chart-v1826-stale-front-roster-reread",
+            "hanjuku-chart-v1826-speedrun-stale-front-roster-reread",
+            "hanjuku-chart-v1827-reread-stays-on-source",
+            "hanjuku-chart-v1827-speedrun-reread-stays-on-source",
+            "hanjuku-chart-v1829-corridor-boss-stays-at-end",
+            "hanjuku-chart-v1829-speedrun-corridor-boss-stays-at-end",
+            "hanjuku-chart-v1831-ch9-ambush-right",
+            "hanjuku-chart-v1831-speedrun-ch9-ambush-right",
+            "hanjuku-chart-v1832-shop-list-header-filter",
+            "hanjuku-chart-v1832-speedrun-shop-list-header-filter",
+            "hanjuku-chart-v1833-corridor-home-owned-audit",
+            "hanjuku-chart-v1838-boss-launch-audit-evidence",
+            "hanjuku-chart-v1838-speedrun-boss-launch-audit-evidence",
+            "hanjuku-chart-v1839-empty-card-list-audit",
+            "hanjuku-chart-v1839-speedrun-empty-card-list-audit",
+            "hanjuku-chart-v1835-camp-target-shift-lock",
+            "hanjuku-chart-v1837-merchant-review-followup",
+            "hanjuku-chart-v1837-speedrun-merchant-review-followup",
+            "hanjuku-chart-v1840-confirmed-card-kit-spent",
+            "hanjuku-chart-v1840-speedrun-confirmed-card-kit-spent",
+            "hanjuku-chart-v1841-ch9-boss-x-offset",
+            "hanjuku-chart-v1841-speedrun-ch9-boss-x-offset",
+            "hanjuku-chart-v1842-diag-map-movement",
+            "hanjuku-chart-v1842-speedrun-diag-map-movement",
+            "hanjuku-chart-v1843-opening-control-order",
+            "hanjuku-chart-v1843-speedrun-opening-control-order",
+            "hanjuku-chart-v1844-okunote-effect-text",
+            "hanjuku-chart-v1844-speedrun-okunote-effect-text",
+            "hanjuku-chart-v1845-card-refusal-retired",
+            "hanjuku-chart-v1845-speedrun-card-refusal-retired",
+            "hanjuku-chart-v1846-chapter-card-price-ceiling",
+            "hanjuku-chart-v1846-speedrun-chapter-card-price-ceiling",
+            "hanjuku-chart-v1847-ch10-direct-boss-gather",
+            "hanjuku-chart-v1847-speedrun-ch10-direct-boss-gather",
+            "hanjuku-chart-v1848-post-month-roster-reopen",
+            "hanjuku-chart-v1849-egg-pending-settled",
+            "hanjuku-chart-v1849-speedrun-egg-pending-settled",
+            "hanjuku-chart-v1850-confused-egg-menu",
+            "hanjuku-chart-v1851-sortie-interrupt-unsent",
+            "hanjuku-chart-v1851-speedrun-sortie-interrupt-unsent",
+            "hanjuku-chart-v1852-road-attack-win-progress",
+            "hanjuku-chart-v1852-speedrun-road-attack-win-progress",
+            "hanjuku-chart-v1853-confused-red-message",
+            "hanjuku-chart-v1855-ch10-boss-two-sources",
+            "hanjuku-chart-v1856-carry-priority-healing",
+            "hanjuku-chart-v1856-speedrun-carry-priority-healing",
+            "hanjuku-chart-v1857-egg-resummon-block",
+            "hanjuku-chart-v1858-hero-only-retreat",
+            "hanjuku-chart-v1859-nebaneba-grey-egg-menu",
+            "hanjuku-chart-v1860-monster-enemy-cursor-hold",
+            "hanjuku-chart-v1861-target-owner-mismatch",
+            "hanjuku-chart-v1862-arrival-probe-menu-owner",
+            "hanjuku-chart-v1863-roster-next-stray-menu",
+            "hanjuku-chart-v1864-launched-kit-leftover",
+            "hanjuku-chart-v1865-recall-yes-no-release",
+            "hanjuku-chart-v1866-summon-plain-menu",
+            "hanjuku-chart-v1867-summon-card-priority",
+            "hanjuku-chart-v1869-status-attack-only",
+            "hanjuku-chart-v1870-summon-box-generic",
+            "hanjuku-chart-v1871-camp-abandon-receipt",
+            "hanjuku-chart-v1872-gold-enemy-castle",
+            "hanjuku-chart-v1873-card-chain-unconfirmed",
+            "hanjuku-chart-v1874-white-egg-open-hold",
+            "hanjuku-chart-v1875-card-open-per-card",
+            "hanjuku-chart-v1876-progress-live-march-defer",
+            "hanjuku-chart-v1876-speedrun-progress-live-march-defer",
+            "hanjuku-chart-v1877-card-select-torn-header",
+            "hanjuku-chart-v1877-speedrun-card-select-torn-header",
+            "hanjuku-chart-v1878-chapter12-blocked-legs",
+            "hanjuku-chart-v1879-retake-owner-mismatch",
+            "hanjuku-chart-v1880-elabel-fighter-strength",
+            "hanjuku-chart-v1881-ch12-staging-heliopolis",
+            "hanjuku-chart-v1882-progress-launch-prep",
+            "hanjuku-chart-v1883-egg-menu-retry",
+            "hanjuku-chart-v1884-menu-open-grace",
+            "hanjuku-chart-v1885-hero-castle-surplus",
+            "hanjuku-chart-v1886-card-damage-receipt",
+            "hanjuku-chart-v1887-card-census-unblock",
+            "hanjuku-chart-v1888-ch12-staging-direct",
+            "hanjuku-chart-v1889-card-open-transition",
+            "hanjuku-chart-v1890-command-open-retry",
+            "hanjuku-chart-v1891-petrified-mono-knight",
+            "hanjuku-chart-v1892-spawned-boss-parallel",
+            "hanjuku-chart-v1893-merchant-random-prices",
+            "hanjuku-chart-v1894-pending-enemy-command",
+            "hanjuku-chart-v1895-boss-egg-row-evidence",
+            "hanjuku-chart-v1896-enemy-transform-egg",
+            "hanjuku-chart-v1897-holding-limit-attribution",
+            "hanjuku-chart-v1898-general-jump-battle-yield",
+            "hanjuku-chart-v1899-trade-song-prose-advance",
+            "hanjuku-chart-v1900-boss-entry-attribution",
+            "hanjuku-chart-v1901-spaced-general-roster",
+            "hanjuku-chart-v1902-no-hero-final-boss",
+            "hanjuku-chart-v1903-hero-only-boss-no-issue",
+            "hanjuku-chart-v1904-hero-attack-chapter-guard",
+            "hanjuku-chart-v1905-hero-chapter-hubs",
+            "hanjuku-chart-v1906-strong-retreat-permission",
+            "hanjuku-chart-v1907-sortie-strength-order",
+            "hanjuku-chart-v1908-starter-full-scan",
+            "hanjuku-chart-v1909-monster-soldier-damage",
+            "hanjuku-chart-v1910-egg-list-yield-close",
+            "hanjuku-chart-v1911-monster-attack-scoring",
+            "hanjuku-chart-v1912-monster-soldier-clipped-scan",
+            "hanjuku-chart-v1913-resource-menu-opportunity",
+            "hanjuku-chart-v1914-boss-terminal-window-close",
+            "hanjuku-chart-v1915-boss-entry-spent-cards",
+            "hanjuku-chart-v1916-source-probe-menu-ownership",
+            "hanjuku-chart-v1917-successor-egg-evidence",
+            "hanjuku-chart-v1918-boss-card-after-egg-stage",
+            "hanjuku-chart-v1919-progress-live-unowned-target",
+            "hanjuku-chart-v1920-boss-card-egg-priority",
+            "hanjuku-chart-v1921-boss-overdue-relaunch",
+            "hanjuku-chart-v1922-parallel-boss-entry",
+            "hanjuku-chart-v1923-critical-open-melee",
+            "hanjuku-chart-v1924-card-retry-copy",
+            "hanjuku-chart-v1925-chapter-transition-progress",
+            "hanjuku-chart-v1926-dying-egg-preempts-cardflow",
+            "hanjuku-chart-v1927-unreadable-card-flow-melee",
+            "hanjuku-chart-v1927-speedrun-unreadable-card-flow-melee",
+            "hanjuku-chart-v1928-entry-launch-card-open",
+            "hanjuku-chart-v1928-speedrun-entry-launch-card-open",
+            "hanjuku-chart-v1929-unreadable-card-block",
+            "hanjuku-chart-v1929-speedrun-unreadable-card-block",
+            "hanjuku-chart-v1930-successor-empty-cards",
+            "hanjuku-chart-v1931-critical-open-retry",
+            "hanjuku-chart-v1932-merchant-deferred-replan",
+            "hanjuku-chart-v1933-pre-scene-picker-close",
+            "hanjuku-chart-v1934-dying-egg-open-retry",
+            "hanjuku-chart-v1935-critical-card-open-retry",
+            "hanjuku-chart-v1936-card-copy-reconcile",
+            "hanjuku-chart-v1937-corridor-hero-restore",
+            "hanjuku-chart-v1938-summon-card-press",
+            "hanjuku-chart-v1939-ch6-boss-entry-cell",
+            "hanjuku-chart-v1940-card-census-stale-sortie",
+            "hanjuku-chart-v1941-ch9-boss-orbit-wall-relay",
+            "hanjuku-chart-v1942-sortie-card-return-ledger",
+
+            "hanjuku-chart-v1828-corridor-boss-source-audit",
+            "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
+            "hanjuku-chart-v1830-escape-preempted-terminal",
+            "hanjuku-chart-v1830-speedrun-escape-preempted-terminal",
+            "hanjuku-chart-v1706-soldier-receipt-settle",
+            "hanjuku-chart-v1691-card-unclassified-bound",
+            "hanjuku-chart-v1692-sortie-walk-inflight",
+            "hanjuku-chart-v1693-order-blocker-record",
+            "hanjuku-chart-v1694-order-starve-normal-yield",
+            "hanjuku-chart-v1697-general-list-batch-scan",
+            "hanjuku-chart-v1698-chikujou-unverified-hold",
+            "hanjuku-chart-v1700-battle-card-proactive",
+            "hanjuku-chart-v1701-launch-latch-offscreen",
+            "hanjuku-chart-v1702-castle-menu-observe",
+            "hanjuku-chart-v1702-unconfirmed-kit-depart",
+            "hanjuku-chart-v1703-worn-opening-resources",
+            "hanjuku-chart-v1703-unconfirmed-kit-depart",
+            "hanjuku-chart-v1704-unconfirmed-kit-depart",
+            "hanjuku-chart-v1705-dying-egg-priority",
+            "hanjuku-chart-v1688-camp-first-month",
+            "hanjuku-chart-v1689-camp-recall-arrival-track",
+            "hanjuku-chart-v1683-chikujou-scan-evidence",
+            "hanjuku-chart-v1684-chikujou-unseen-ledger",
+            "hanjuku-chart-v1686-diag-frames-newest",
+            "hanjuku-chart-v1681-chikujou-frames",
+            "hanjuku-chart-v1682-chapter8-relay-staging",
+            "hanjuku-chart-v1685-menu-lag-speedup",
+            "hanjuku-chart-v1687-card-census-unblock",
+            "hanjuku-chart-v1679-stall-months-advanced",
+            "hanjuku-chart-v1678-stall-window-progress",
+            "hanjuku-chart-v1677-battle-start-hp-unread",
+            "hanjuku-chart-v1675-resume-close-bound",
+            "hanjuku-chart-v1673-month-yield-dispatch",
+            "hanjuku-chart-v1672-chapter8-blocked-legs",
+            "hanjuku-chart-v1669-burst-pinch-resend",
+            "hanjuku-chart-v1668-battle-opening-menu",
+            "hanjuku-chart-v1662-camp-receipt-loss",
+            "hanjuku-chart-v1664-menu-batch-diag-nav",
+            "hanjuku-chart-v1661-corridor-cardless-wave",
+            "hanjuku-chart-v1663-egg-loss-card-signature",
+            "hanjuku-chart-v1647-egg-unavailable-menu-proof",
+            "hanjuku-chart-v1633-empty-card-select-zero-stock",
+            "hanjuku-chart-v1645-chikujou-sortie-deferred",
+            "hanjuku-chart-v1621-boss-entry-seed-survival",
+            "hanjuku-chart-v1622-recall-dispatch-owner",
+            "hanjuku-chart-v1623-recall-y-jump-no-resend",
+            "hanjuku-chart-v1624-progress-stall-issue",
+            "hanjuku-chart-v1625-bounded-roster-retry",
+            "hanjuku-chart-v1626-card-purchase-path",
+            "hanjuku-chart-v1627-general-loop-diag",
+            "hanjuku-chart-v1628-progress-stall-hardening",
+            "hanjuku-chart-v1555-spend-eggs-and-cards",
+            "hanjuku-chart-v1606-ch4-boss-source-reach",
+            "hanjuku-chart-v1607-chikujou-noncontiguous",
+            "hanjuku-chart-v1608-recall-y-recovery",
+            "hanjuku-chart-v1610-general-list-recovery",
+            "hanjuku-chart-v1611-sortie-floor-priority",
+            "hanjuku-chart-v1611-card-block-month-window",
+            "hanjuku-chart-v1601-comment-strategy",
+            "hanjuku-chart-v1602-sortie-identity",
+            "hanjuku-chart-v1605-boss-egg-unread",
+            "hanjuku-chart-v1597-chikujou-defer-reason",
+            "hanjuku-chart-v1598-egg-row-scroll",
+            "hanjuku-chart-v1596-chikujou-deferral-skip",
+            "hanjuku-chart-v1594-chikujou-hold-receipt",
+            "hanjuku-chart-v1596-boss-card-retreat-residual",
+            "hanjuku-chart-v1592-boss-source-consolidation",
+            "hanjuku-chart-v1586-announce-interrupt-settle",
+            "hanjuku-chart-v1590-boss-sole-starved-break",
+            "hanjuku-chart-v1575-ch9-cliff-camp-recall",
+            "hanjuku-chart-v1576-stale-wave-fresh-cell",
+            "hanjuku-chart-v1577-boss-redirect-y-jump",
+            "hanjuku-chart-v1547-victory-menu-advance",
+            "hanjuku-chart-v1547-ch11-boss-gateway",
+            "hanjuku-chart-v1543-summon-card-rearm-hold",
+            "hanjuku-chart-v1544-egg-menu-escape",
+            "hanjuku-chart-v1546-recall-dispatch-receipt",
+            "hanjuku-chart-v1501-retreat-cards-unclassified",
+            "hanjuku-chart-v1478-departure-request-ownership",
+            "hanjuku-chart-v1481-boss-camp-recall-followup",
+            "hanjuku-chart-v1482-departure-request-ownership",
             "hanjuku-chart-v1402-sortie-audit-confidence",
             "hanjuku-chart-v1403-boss-phase-scan-defer",
             "hanjuku-chart-v1404-defense-egg-rescue",
@@ -8109,7 +8980,44 @@ def _project_corner_state(data):
             "hanjuku-chart-v1408-boss-companion-partial-roster",
             "hanjuku-chart-v1409-audit-hp-floor-numeric",
             "hanjuku-chart-v1410-battle-loss-cooldown",
+            "hanjuku-chart-v1415-merchant-strong-first",
+            "hanjuku-chart-v1416-card-miss-after-use",
+            "hanjuku-chart-v1417-stall-refresh",
+            "hanjuku-chart-v1418-spend-next-card",
+            "hanjuku-chart-v1419-hero-move-backoff",
+            "hanjuku-chart-v1420-chikujou-reserve-check",
+            "hanjuku-chart-v1421-critical-card-spend",
+            "hanjuku-chart-v1422-ch9-oshiroga-aim",
+            "hanjuku-chart-v1423-ch9-hero-front",
+            "hanjuku-chart-v1424-ch9-oshiroga-up",
+            "hanjuku-chart-v1424-sortie-measured-kit",
+            "hanjuku-chart-v1425-zombie-melee",
+            "hanjuku-chart-v1426-ch9-oshiroga-up",
+            "hanjuku-chart-v1427-sortie-cell-placement",
+            "hanjuku-chart-v1428-defense-summon-okunote-retry",
+            "hanjuku-chart-v1429-final-jelly-shout",
+            "hanjuku-chart-v1430-sortie-measured-kit",
+            "hanjuku-chart-v1431-boss-companion-timeout",
+            "hanjuku-chart-v1431-sortie-yjump-after-battle",
+            "hanjuku-chart-v1432-boss-companion-timeout",
+            "hanjuku-chart-v1433-fort-recall-evidence",
+            "hanjuku-chart-v1434-camp-dispatch-evidence",
+            "hanjuku-chart-v1435-recall-dispatch-unattributed",
+            "hanjuku-chart-v1442-adjusted-plan-stock-cards",
+            "hanjuku-chart-v1438-chikujou-castle-width-fold",
+            "hanjuku-chart-v1443-boss-companion-stage-timeout",
+            "hanjuku-chart-v1444-chikujou-skip-note",
+            "hanjuku-chart-v1448-auto-carry-safe-card",
+            "hanjuku-chart-v1449-dome-camp-terminal-evidence",
+            "hanjuku-chart-v1449-chikujou-hold-note",
+            "hanjuku-chart-v1450-attack-route-revalidation",
+            "hanjuku-chart-v1451-dome-camp-terminal-evidence",
+            "hanjuku-chart-v1450-password-dispatch",
+            "hanjuku-chart-v1451-defense-wait-probe",
+            "hanjuku-chart-v1452-battle-card-row-evidence",
+            "hanjuku-chart-v1440-chikujou-event-text-advance",
             "hanjuku-chart-v1407-boss-wave-march-blocker",
+            "hanjuku-chart-v1409-chikujou-affordability-retry",
             "hanjuku-chart-v985-roster-lost",
             "hanjuku-chart-v982-gbox",
             "hanjuku-chart-v984-roster-map-anchor",
@@ -8147,16 +9055,23 @@ def _project_corner_state(data):
                 "hanjuku-chart-v165-resume-starter-readiness",
                 "hanjuku-chart-v166-egg-recovery-receipt",
                 "hanjuku-chart-v167-fake-hero-reveal",
+                "hanjuku-chart-v1674-serve-worker-250ms",
+                "hanjuku-chart-v1676-agent-hot-reload",
+                "hanjuku-chart-v1670-launch-confirm-retry",
+                "hanjuku-chart-v1672-month-yield-dispatch",
                 "hanjuku-chart-v168-general-repair-budget",
                 "hanjuku-chart-v169-repair-interruption",
                 "hanjuku-chart-v170-chapter-two-boss",
                 "hanjuku-chart-v173-resume-sortie-menu", "hanjuku-chart-v174-status-reuse-hero-guard", "hanjuku-chart-v175-combat-aware-force", "hanjuku-chart-v176-individual-egg-recovery", "hanjuku-chart-v177-continuous-chikujou", "hanjuku-chart-v178-native-individual-quote", "hanjuku-chart-v179-soldier-team-reading", "hanjuku-chart-v180-disabled-defense-probe", "hanjuku-chart-v181-merchant-reserve", "hanjuku-chart-v182-recovery-list-return", "hanjuku-chart-v184-ritual-foreground", "hanjuku-chart-v185-layered", "hanjuku-chart-v186-unicorn-layered", "hanjuku-chart-v187-ritual-recitation", "hanjuku-chart-v188-restored-terminal-context", "hanjuku-chart-v189-priest-sprite-dialogue", "hanjuku-chart-v190-bound-sortie-execution", "hanjuku-chart-v191-orphan-battle-menu", "hanjuku-chart-v192-conserved-army-reobserve", "hanjuku-chart-v193-wounded-summoner", "hanjuku-chart-v194-army-count-check", "hanjuku-chart-v195-melee-hp-continuation", "hanjuku-chart-v196-observed-menu-feedback", "hanjuku-chart-v197-unread-battle-force", "hanjuku-chart-v198-retry-exhaust-month-step", "hanjuku-chart-v199-no-hero-substitute", "hanjuku-chart-v200-live-summon-shield", "hanjuku-chart-v201-month-exit-bound", "hanjuku-chart-v202-steady-edition", "hanjuku-chart-v203-current-roster-budget", "hanjuku-chart-v204-observed-monster-alias", "hanjuku-chart-v205-unlocated-successor", "hanjuku-chart-v206-enemy-general-command", "hanjuku-chart-v207-recruit-return-ownership", "hanjuku-chart-v208-control-melee-option", "hanjuku-chart-v209-partial-enemy-command", "hanjuku-chart-v210-zero-army-egg-skip", "hanjuku-chart-v211-naruto-damage-priority", "hanjuku-chart-v212-roster-scroll-end", "hanjuku-chart-v213-unknown-text-boundaries", "hanjuku-chart-v214-trade-choice-safety", "hanjuku-chart-v215-roster-known-members", "hanjuku-chart-v216-roster-selected-name", "hanjuku-chart-v218-egg-before-retreat", "hanjuku-chart-v219-boss-and-army-refill", "hanjuku-chart-v220-finishing-resources",
-            "hanjuku-chart-v221-recall-status-proof"} else None),
+            "hanjuku-chart-v221-recall-status-proof",
+            "hanjuku-chart-v1485-camp-watch-identity-subset"} else None),
         "bot_chart": _project_bot_chart(data.get("bot_chart")),
         "narration": _project_counts(data.get("narration"),
                                      ("enqueued", "delivery_failed", "skipped")),
         "overlay_announcements": _project_counts(data.get("overlay_announcements"),
                                                  ("sent", "failed", "skipped")),
+        "chat_announcements": _project_counts(data.get("chat_announcements"),
+                                              ("sent", "failed", "skipped")),
         "review": _project_review(data.get("review")),
         "game_audio": _project_game_audio(data.get("game_audio")),
         "hotload": _project_hotload(data.get("hotload")),
@@ -8391,6 +9306,203 @@ def _project_lawsim_counters(data):
         "overlay_announcements": _project_counts(data.get("overlay_announcements"),
                                                  ("sent", "failed", "skipped")),
     }
+
+
+def _project_lawsim_status_overlay_hidden_count(data):
+    """Count durable OBS status-rail restore obligations without emitting names."""
+    value = data.get("status_overlay_hidden_sources")
+    if value is None:
+        return 0
+    if not isinstance(value, list):
+        return None
+    return min(2, sum(1 for item in value if isinstance(item, str) and item))
+
+
+# Fixed session-phase vocabulary of the mystery corner case runner
+# (src/docich/mystery_corner.py ``_phase_*``). Anything else projects as null.
+_MYSTERY_PHASES = frozenset({
+    "intro", "investigate", "interrogate", "deduction", "prediction", "reveal",
+})
+# Room ids are engine-generated ``[a-z0-9_]`` tokens bounded to 32 chars
+# (mystery_case ``_short``); suspect indices are small non-negative ints.
+_MYSTERY_ROOM_ID = re.compile(r"[a-z0-9_-]{1,32}\Z")
+_MYSTERY_MAX_REVEALED = 64
+_MYSTERY_LEDGER_FILENAME = "mystery_history.json"
+# mystery_participation.MAX_BYTES: the ledger writer refuses payloads above
+# this, so a larger file is not a ledger this projection should trust.
+_MYSTERY_LEDGER_MAX_BYTES = 256 * 1024
+_MYSTERY_LEDGER_OUTCOMES = frozenset({"completed", "failed", "timeout", "aborted"})
+# Session ``prediction.status`` is the Helix prediction status verbatim
+# (ACTIVE/LOCKED/RESOLVED/CANCELED) or the corner's own "skipped"/"unknown".
+_MYSTERY_PREDICTION_STATUSES = frozenset({
+    "ACTIVE", "LOCKED", "RESOLVED", "CANCELED", "SKIPPED", "UNKNOWN",
+})
+# mystery_case.COMMITMENT_PREFIX. The commitment is public from the intro;
+# the seed is not until the reveal has completed.
+_MYSTERY_COMMITMENT_PREFIX = "docich-mystery-v1"
+
+
+def _bounded_count(value):
+    """Non-negative integer counter; bools, negatives and junk become None."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _bounded_seed(value):
+    """Case seed bound: 0 <= seed < 2**64 (mystery_case generation rule)."""
+    if (isinstance(value, bool) or not isinstance(value, int)
+            or not 0 <= value < 2**64):
+        return None
+    return value
+
+
+def _project_mystery_commitment(case_version, seed):
+    """Public commitment for a valid case identity; otherwise None."""
+    if (_bounded_count(case_version) is None or case_version < 1
+            or _bounded_seed(seed) is None):
+        return None
+    payload = f"{_MYSTERY_COMMITMENT_PREFIX}:{case_version}:{seed}"
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _project_mystery_prediction(value):
+    """Poll/prediction outcome summary: fixed enums and bools only.
+
+    ``reason`` free text and predictor identities never leave the state file
+    through this projection; only the settlement flags the ledger records.
+    """
+    if not isinstance(value, dict):
+        return None
+    status = value.get("status")
+    status = status.upper() if isinstance(status, str) else None
+    return {
+        "status": status if status in _MYSTERY_PREDICTION_STATUSES else None,
+        "resolved": (value.get("resolved")
+                     if type(value.get("resolved")) is bool else None),
+        "hit": value.get("hit") if type(value.get("hit")) is bool else None,
+        "hit_by_users": (value.get("hit_by_users")
+                         if type(value.get("hit_by_users")) is bool else None),
+    }
+
+
+def _project_mystery_revealed(value, *, rooms):
+    """Bounded revealed-room ids or suspect indices; junk items are dropped."""
+    if not isinstance(value, list):
+        return []
+    out = []
+    for item in value[:_MYSTERY_MAX_REVEALED]:
+        if rooms:
+            ok = isinstance(item, str) and _MYSTERY_ROOM_ID.fullmatch(item) is not None
+        else:
+            ok = (type(item) is int and 0 <= item <= 1000)
+        if ok:
+            out.append(item)
+    return out
+
+
+def _project_mystery_session(session):
+    """The ``session`` block of mystery_corner.json, field by field."""
+    if not isinstance(session, dict):
+        session = {}
+    phase = session.get("phase")
+    seed = _bounded_seed(session.get("seed"))
+    case_version = _bounded_count(session.get("case_version"))
+    reveal_done = (session.get("reveal_done")
+                   if type(session.get("reveal_done")) is bool else None)
+    return {
+        "phase": phase if phase in _MYSTERY_PHASES else None,
+        "seed": seed if reveal_done is True else None,
+        "commitment": _project_mystery_commitment(case_version, seed),
+        "case_version": case_version,
+        "polls_held": _bounded_count(session.get("polls_held")),
+        "votes_total": _bounded_count(session.get("votes_total")),
+        "participants": _bounded_count(session.get("participants")),
+        "revealed_rooms": _project_mystery_revealed(
+            session.get("revealed_rooms"), rooms=True),
+        "revealed_suspects": _project_mystery_revealed(
+            session.get("revealed_suspects"), rooms=False),
+        "prediction": _project_mystery_prediction(session.get("prediction")),
+        "dossier_complete": (session.get("dossier_complete")
+                             if type(session.get("dossier_complete")) is bool else None),
+        "reveal_done": reveal_done,
+    }
+
+
+def _read_mystery_ledger(state_dir):
+    """Read ``mystery_history.json`` read-only; None when absent or untrusted."""
+    path = Path(state_dir) / _MYSTERY_LEDGER_FILENAME
+    try:
+        if not path.is_file() or path.is_symlink():
+            return None
+        if path.stat().st_size > _MYSTERY_LEDGER_MAX_BYTES:
+            return None
+    except OSError:
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _project_mystery_ledger_entry(value):
+    """One run-ledger entry (mystery_participation.record_run shape), bounded."""
+    if not isinstance(value, dict):
+        return None
+    outcome = value.get("outcome")
+    end_reason = value.get("end_reason")
+    error_code = value.get("error_code")
+    commitment = value.get("commitment")
+    culprit_index = value.get("culprit_index")
+    return {
+        "seed": _bounded_seed(value.get("seed")),
+        "commitment": (commitment
+                       if isinstance(commitment, str)
+                       and re.fullmatch(r"[0-9a-f]{64}", commitment) else None),
+        "culprit_index": (culprit_index
+                          if type(culprit_index) is int
+                          and not isinstance(culprit_index, bool)
+                          and culprit_index >= 0 else None),
+        "started_at": _bounded_time(value.get("started_at")),
+        "ended_at": _bounded_time(value.get("ended_at")),
+        "outcome": outcome if outcome in _MYSTERY_LEDGER_OUTCOMES else None,
+        "participants": _bounded_count(value.get("participants")),
+        "votes_total": _bounded_count(value.get("votes_total")),
+        "polls": _bounded_count(value.get("polls")),
+        "prediction": _project_mystery_prediction(value.get("prediction")),
+        "end_reason": (_bounded_str(end_reason, 64)
+                       if isinstance(end_reason, str) else None),
+        "error_code": (_bounded_str(error_code, 64)
+                       if isinstance(error_code, str) else None),
+    }
+
+
+def _project_mystery_corner(data, state_dir):
+    """Mystery corner case-session counters plus run-ledger summary (#2494).
+
+    Projects the ``session`` block of ``mystery_corner.json`` — phase, the
+    public commitment, engine version, poll/vote/participant counts, revealed
+    room/suspect ids, the prediction outcome and the dossier/reveal completion
+    flags — and reads ``mystery_history.json`` for ``entry_count`` and a
+    bounded ``latest_entry``. The seed itself is projected only after
+    ``reveal_done``; before that the commitment is enough to correlate the
+    case with the public board without disclosing the answer. This makes poll
+    issuance and participation, prediction settlement/refund and
+    commitment-checked ledger recording verifiable from diagnostics.
+
+    Viewer identities, case text, poll bodies, announcement/script content and
+    narration never leave the state files through this projection, and nothing
+    here mutates any file.
+    """
+    session = data.get("session") if isinstance(data, dict) else None
+    out = _project_mystery_session(session)
+    ledger = _read_mystery_ledger(state_dir)
+    entries = ledger.get("entries") if isinstance(ledger, dict) else None
+    entries = entries if isinstance(entries, list) else []
+    out["entry_count"] = len(entries)
+    out["latest_entry"] = _project_mystery_ledger_entry(entries[-1] if entries else None)
+    return out
 
 
 _GAME_OUTCOMES = frozenset({"win", "loss", "draw", "unknown"})
@@ -8958,7 +10070,18 @@ def _rotation_auto_restore_projection(data):
     out = {"auto_restore_corner": None, "auto_restore_attempts": None,
            "auto_restore_attempt_limit": ROTATION_AUTO_RESTORE_ATTEMPT_LIMIT,
            "auto_restore_next_at": None, "auto_restore_status": None,
-           "auto_restore_detail": None}
+           "auto_restore_detail": None, "auto_restore_skip_reason": None,
+           "auto_restore_skip_at": None}
+    # The skip record is independent of the replay budget (#6029, PR #6032):
+    # a parked plane writes ``auto_restore_skip`` without ever creating an
+    # ``auto_restore`` record, so read it even when the budget is absent.
+    skip = data.get("auto_restore_skip")
+    if isinstance(skip, dict):
+        reason = skip.get("reason")
+        out["auto_restore_skip_reason"] = (
+            reason if reason in ROTATION_AUTO_RESTORE_SKIP_REASONS
+            else ("unknown" if reason is not None else None))
+        out["auto_restore_skip_at"] = _bounded_time(skip.get("at"))
     if not isinstance(record, dict):
         return out
     out["auto_restore_corner"] = _bounded_str(record.get("corner"), 64)
@@ -9048,7 +10171,15 @@ def _retained_corner_reason(rotation_data, game):
         if not isinstance(corner_id, str):
             continue
         record = known.get(corner_id)
-        if isinstance(record, dict) and record.get("game") == game:
+        if not isinstance(record, dict):
+            continue
+        if record.get("adapter") == "text_game":
+            games = record.get("games")
+            row_game = row.get("game")
+            matched = game == row_game or (isinstance(games, list) and game in games)
+        else:
+            matched = record.get("game") == game
+        if matched:
             reason = row.get("reason_code")
     return reason if reason in CORNER_RETAINED_REASONS else None
 
@@ -9198,7 +10329,7 @@ def _rotation_manual_pending_projection(state_dir, data, now):
     if not isinstance(manual, dict):
         return out
     out["manual_pending_corner"] = _rotation_enum(
-        manual.get("corner"), (*ROTATION_IMPROVE_GAMES, "paper", "meriken")
+        manual.get("corner"), (*ROTATION_IMPROVE_GAMES, "text-game", "paper", "meriken")
     )
     selected = _rotation_time(manual.get("selected_at"))
     if selected is not None and selected <= now:
@@ -9374,13 +10505,19 @@ def _collect_corner_files(state_dir, payload, now):
         last = data.get("last_result") if isinstance(data.get("last_result"), dict) else {}
         deadline_at = data.get("deadline_at")
         deadline_expired = None
+        deadline_overdue_sec = None
         if isinstance(deadline_at, str) and deadline_at:
             try:
                 from datetime import datetime, timezone
                 deadline_dt = datetime.fromisoformat(deadline_at.replace('Z', '+00:00'))
                 deadline_expired = deadline_dt.timestamp() < now
-            except (ValueError, TypeError):
+                if deadline_expired:
+                    deadline_overdue_sec = min(
+                        7 * 86400, max(0, int(now - deadline_dt.timestamp()))
+                    )
+            except (ValueError, TypeError, OverflowError):
                 deadline_expired = None
+                deadline_overdue_sec = None
         entry.update(
             {
                 "phase": _bounded_str(data.get("phase"), 32),
@@ -9395,6 +10532,7 @@ def _collect_corner_files(state_dir, payload, now):
                 "updated_at": _bounded_str(data.get("updated_at"), 40),
                 "deadline_at": _bounded_str(deadline_at, 40),
                 "deadline_expired": deadline_expired,
+                "deadline_overdue_sec": deadline_overdue_sec,
             }
         )
     payload["game_switch"] = entry
@@ -9427,6 +10565,7 @@ def _collect_corner_files(state_dir, payload, now):
 
     for name in (
         "retro_corner",
+        "retro_corner_manual",
         "paper_corner",
         "paper_corner_manual",
         "nethack_corner",
@@ -9437,6 +10576,8 @@ def _collect_corner_files(state_dir, payload, now):
         "mystery_corner",
         "lawsim_corner",
         "soren91_corner",
+        "soren91_corner_manual",
+        "new_corner",
     ):
         present, readable, data = _load_state_file(state_dir / CORNER_STATE_FILES[name])
         entry = {"present": present, "readable": readable}
@@ -9449,6 +10590,10 @@ def _collect_corner_files(state_dir, payload, now):
                 entry.update(_project_corner_state(data))
             if name == "lawsim_corner":
                 entry["counters"] = _project_lawsim_counters(data)
+                entry["status_overlay_hidden_count"] = (
+                    _project_lawsim_status_overlay_hidden_count(data))
+            if name == "mystery_corner":
+                entry.update(_project_mystery_corner(data, state_dir))
             if name == "retro_corner":
                 entry["saved_checkpoint"] = _collect_hanjuku_checkpoint(state_dir, data)
                 settle_code = data.get("last_error_code")
@@ -10251,6 +11396,11 @@ def _lawsim_projection(corners, now):
         "age_sec": _bounded_age(corner.get("completed_at"), now),
         "narration": counters.get("narration"),
         "overlay_announcements": counters.get("overlay_announcements"),
+        "status_overlay_hidden_count": (
+            corner.get("status_overlay_hidden_count")
+            if type(corner.get("status_overlay_hidden_count")) is int
+            and 0 <= corner.get("status_overlay_hidden_count") <= 2 else None
+        ),
     }
 
 
@@ -10282,7 +11432,7 @@ def _probe_retro_lock(state_dir):
         os.close(fd)
 
 
-def _collect_programs(state_dir, soren, now):
+def _collect_programs(state_dir, soren, now, *, decision_plans=None):
     """Sanitized corner/program lifecycle plus boundary and A/B wait state.
 
     Combines the docich state_dir corner files with the Soren boundary/A-B
@@ -10292,14 +11442,18 @@ def _collect_programs(state_dir, soren, now):
     """
     state_dir = Path(state_dir)
     timer_unit, legacy_alias = _rotation_timer_selection()
+    canonical_timer_active = _unit_is_active(timer_unit)
+    system_legacy = _collect_system_legacy_rotation_owner(canonical_timer_active)
     payload = {
         "state_dir_found": state_dir.is_dir(),
         "corner_rotation": {"present": False, "readable": False},
         "corner_rotation_timer": {
             "unit": timer_unit,
-            "active": _unit_is_active(timer_unit),
+            "active": canonical_timer_active,
             "enabled": _unit_is_enabled(timer_unit),
             "legacy_alias": legacy_alias,
+            "system_legacy": system_legacy["system_legacy"],
+            "duplicate_owner": system_legacy["duplicate_owner"],
         },
         "game_switch": {"present": False, "readable": False},
         "weather_corner": {"present": False, "readable": False},
@@ -10346,7 +11500,8 @@ def _collect_programs(state_dir, soren, now):
             and game_switch.get("active_game") == "hanjuku-hero"):
         retro["narration_playback"] = _collect_hanjuku_narration_playback(soren)
         retro["scene_narration"] = _collect_hanjuku_scene_narration(state_dir)
-        retro["decision_plans"] = _collect_hanjuku_decision_plans(state_dir)
+        retro["decision_plans"] = (decision_plans if decision_plans is not None
+                                   else _collect_hanjuku_decision_plans(state_dir))
     payload["hanjuku_predictions"] = _collect_hanjuku_predictions(state_dir)
     payload["boundary"] = _collect_boundary(soren / "tmp" / "state", now)
     payload["retro_program_queues"] = _collect_retro_program_queues(soren)
@@ -10771,7 +11926,7 @@ HANJUKU_DECISION_SCREEN_KINDS = frozenset({
     "attack_started", "barrier_removed", "battle", "battle_menu",
     "battle_menu_pending", "boss_attack_started", "field_encounter_started", "card_select", "castle_info",
     "castle_menu", "defense_started", "discharge_menu", "egg_battle_menu",
-    "egg_choice_menu", "field_card_list", "general_list", "gift_request", "main_menu", "map",
+    "egg_battle_menu_pending", "egg_choice_menu", "field_card_list", "general_list", "gift_request", "main_menu", "map",
     "map_target", "monster_menu", "monster_menu_pending", "month_menu", "name_entry", "okunote_menu", "password_entry",
     "password_entry",
     "sealed_castle", "shop_exit_confirm", "shop_list", "shop_quantity",
@@ -10805,6 +11960,36 @@ def _hanjuku_decision_buttons(value):
                 return None
             out.append(name if name in HANJUKU_DECISION_BUTTONS else "other")
     return out
+
+
+def _hanjuku_decision_buttons_skipping_wait(value):
+    """Pad button names from one planned action list, ignoring wait actions.
+
+    ``_hanjuku_decision_buttons`` treats any non-pad action (including the
+    release waits between two presses) as an unreadable plan. Diagnostics need
+    to name the buttons actually planned for a menu loop, so this variant
+    skips ``wait`` entries and keeps only allowlisted pad tokens (at most 8,
+    the same bound the decision rows document). ``None`` still means the shape
+    was not a bounded list of pad/wait actions.
+    """
+    if not isinstance(value, list) or len(value) > HANJUKU_DECISION_MAX_ACTIONS:
+        return None
+    out = []
+    for action in value:
+        if not isinstance(action, dict):
+            return None
+        if action.get("type") == "wait":
+            continue
+        if action.get("type") != "pad":
+            return None
+        names = action.get("buttons")
+        if not isinstance(names, list) or not names or len(names) > HANJUKU_DECISION_MAX_BUTTONS:
+            return None
+        for name in names:
+            if not isinstance(name, str):
+                return None
+            out.append(name if name in HANJUKU_DECISION_BUTTONS else "other")
+    return out[:8]
 
 
 def _hanjuku_decision_signature(kind, buttons):
@@ -11420,6 +12605,32 @@ CORNER_ROTATION_CANONICAL_SERVICE = "docich-corner-rotation.service"
 CORNER_ROTATION_CANONICAL_TIMER = "docich-corner-rotation.timer"
 
 
+def _collect_system_legacy_rotation_owner(canonical_timer_active):
+    """Sanitized projection of the hand-installed system-scope rotation owner.
+
+    The canonical user timer and the system-scope ``docich-soren91-corner``
+    unit compete for the same rotation lock, so a host that has both can show a
+    healthy user timer while the legacy unit owns every tick. Only booleans and
+    the duplicate-owner verdict leave this collector; unit paths, unit bodies
+    and command lines never do.
+    """
+    service_active = _unit_is_active(SYSTEM_LEGACY_ROTATION_SERVICE, scope="system")
+    timer_active = _unit_is_active(SYSTEM_LEGACY_ROTATION_TIMER, scope="system")
+    projected = {
+        "service_active": service_active,
+        "service_enabled": _unit_is_enabled(SYSTEM_LEGACY_ROTATION_SERVICE, scope="system"),
+        "timer_active": timer_active,
+        "timer_enabled": _unit_is_enabled(SYSTEM_LEGACY_ROTATION_TIMER, scope="system"),
+    }
+    duplicate = None
+    if canonical_timer_active is not None:
+        duplicate = bool(
+            canonical_timer_active is True
+            and (service_active is True or timer_active is True)
+        )
+    return {"system_legacy": projected, "duplicate_owner": duplicate}
+
+
 def _collect_corner_rotation_timer_alias():
     """Fixed projection of corner rotation timer alias state (#1092).
 
@@ -11862,6 +13073,7 @@ SEVERITY_TRIGGERS = (
     "retro_corner_recovery_required",
     "corner_rotation_recovery_required",
     "corner_rotation_overdue",
+    "game_switch_in_flight_expired",
     "required_worker_stale",
     "required_worker_down",
     "paused_workers_actionable",
@@ -11878,7 +13090,37 @@ SEVERITY_TRIGGERS = (
     "improvement_persist_unreadable",
     "improvement_persist_failure",
     "improvement_persist_clone_disappeared",
+    "opencode_retention_attempt_unreadable",
+    "opencode_retention_attempt_stale",
+    "opencode_retention_attempt_unhealthy_status",
+    "opencode_retention_timer_inactive",
+    "stream_profile_drift",
+    "stream_profile_comparison_unavailable",
+    "ops_brief_projection_drift",
+    "ops_brief_projection_unknown",
+    "severity_unattributed",
 )
+
+# docich#5708: canonical phases in which a switch waits on the old runtime
+# (round boundary / quiesce / stop).  Holding one past ``deadline_at`` means
+# the driver could not finish *or* cancel it -- the 2026-11-26 NetHack drain
+# sat there ~3.5 h with no alert.  A short grace absorbs the seconds a live
+# driver legitimately needs to notice the deadline and cancel.
+GAME_SWITCH_WAITING_PHASES = frozenset({"draining", "quiescing", "stopping"})
+GAME_SWITCH_EXPIRED_GRACE_SEC = 120
+
+
+def _game_switch_in_flight_expired(game_switch):
+    if not isinstance(game_switch, dict) or game_switch.get("readable") is not True:
+        return False
+    overdue = game_switch.get("deadline_overdue_sec")
+    return (
+        game_switch.get("phase") in GAME_SWITCH_WAITING_PHASES
+        and game_switch.get("deadline_expired") is True
+        and isinstance(overdue, int)
+        and not isinstance(overdue, bool)
+        and overdue >= GAME_SWITCH_EXPIRED_GRACE_SEC
+    )
 
 
 def _positive_count(value):
@@ -11889,7 +13131,31 @@ def _nonnegative_int(value):
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
-def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None):
+def _opencode_retention_health_triggers(opencode_retention):
+    triggers = {
+        "opencode_retention_attempt_unreadable": False,
+        "opencode_retention_attempt_stale": False,
+        "opencode_retention_attempt_unhealthy_status": False,
+        "opencode_retention_timer_inactive": False,
+    }
+    if not isinstance(opencode_retention, dict):
+        return triggers
+    attempt = opencode_retention.get("attempt")
+    if not isinstance(attempt, dict) or attempt.get("present") is not True:
+        return triggers
+    triggers["opencode_retention_attempt_unreadable"] = attempt.get("readable") is not True
+    triggers["opencode_retention_attempt_stale"] = attempt.get("stale") is True
+    triggers["opencode_retention_attempt_unhealthy_status"] = (
+        attempt.get("status") in {"failed", "deferred", "gate_timeout", "unknown"}
+    )
+    timer = opencode_retention.get("timer")
+    triggers["opencode_retention_timer_inactive"] = (
+        not isinstance(timer, dict) or timer.get("active") is not True
+    )
+    return triggers
+
+
+def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None):
     """Evaluate every severity condition and name the branches that fired.
 
     Returns ``{"status": ..., "triggers": {name: bool}}``. Unlike the former
@@ -11927,6 +13193,9 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
     # reason itself is ambiguous, so the projection pre-ages it.
     triggers["corner_rotation_overdue"] = (
         isinstance(rotation, dict) and rotation.get("waiting_overdue") is True
+    )
+    triggers["game_switch_in_flight_expired"] = _game_switch_in_flight_expired(
+        corners.get("game_switch") if isinstance(corners, dict) else None
     )
     triggers["paused_workers_actionable"] = _paused_workers_actionable(workers)
     triggers["unregistered_workers_actionable"] = _unregistered_workers_actionable(workers)
@@ -11977,18 +13246,43 @@ def _severity_report(workers, queues, ai, improvement, corners=None, hanjuku_res
             or persist.get("last_success_at") is not None
         )
     )
+    triggers.update(_opencode_retention_health_triggers(opencode_retention))
     status = (
         "critical" if worker_down_sev == "critical"
         else "warn" if any(triggers.values())
         else "ok"
     )
+    if status in {"warn", "critical"} and not any(triggers.values()):
+        triggers["severity_unattributed"] = True
     return {"status": status, "triggers": triggers}
 
 
-def _severity(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None):
+def _severity(workers, queues, ai, improvement, corners=None, hanjuku_resume=None, lifecycle_pause=None, opencode_retention=None):
     return _severity_report(
-        workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause
+        workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause,
+        opencode_retention=opencode_retention
     )["status"]
+
+
+def _enforce_severity_trigger_invariant(payload):
+    """Name an otherwise-unexplained WARN/CRITICAL at the output boundary.
+
+    Trigger evaluation happens before budget compaction, while gateway-side
+    augmentation can add further severity after the collector has finished.
+    Re-checking the final payload prevents a transformation in either layer
+    from emitting a top-level WARN/CRITICAL with every fixed trigger false.
+    Only boolean True is evidence; malformed truthy values do not satisfy the
+    invariant.
+    """
+    if not isinstance(payload, dict) or payload.get("status") not in {"warn", "critical"}:
+        return payload
+    triggers = payload.get("severity_triggers")
+    if not isinstance(triggers, dict):
+        triggers = {}
+        payload["severity_triggers"] = triggers
+    if not any(value is True for value in triggers.values()):
+        triggers["severity_unattributed"] = True
+    return payload
 
 
 # Fixed v1 Soren91 sent-to-sent metrics, never game acceptance or raw records.
@@ -13188,6 +14482,751 @@ def _read_hanjuku_record(path):
         os.close(fd)
 
 
+# Fixed vocabulary duplicated from the hanjuku-speedrun RTA modules.  The
+# collector deliberately does not import that package: its normal readers may
+# quarantine/rewrite damaged files, take locks, or read r2.env.
+_SPEEDRUN_GAME = "hanjuku-speedrun"
+_SPEEDRUN_SEGMENTS = 12
+_SPEEDRUN_TIMER_STATUSES = frozenset({"pending", "running", "finished", "dnf"})
+_SPEEDRUN_ENVS = frozenset({"soren", "local"})
+_SPEEDRUN_DNF_REASONS = frozenset({"game_over", "stalled", "stopped"})
+_SPEEDRUN_START_SOURCES = frozenset({"name_screen"})
+_SPEEDRUN_STALE_SEC = 30
+_SPEEDRUN_MAX_ATTEMPT_DIRS = 256
+_SPEEDRUN_MAX_ENTRIES = 20000
+_SPEEDRUN_TIMER_LIMIT = 64 * 1024
+_SPEEDRUN_RECORDS_LIMIT = 256 * 1024
+_SPEEDRUN_HISTORY_LIMIT = 4 * 1024 * 1024
+_SPEEDRUN_HISTORY_LINE_LIMIT = 16 * 1024
+_SPEEDRUN_HISTORY_ROWS = 2000
+_SPEEDRUN_SMALL_JSON_LIMIT = 256 * 1024
+_SPEEDRUN_ENDED_STATUSES = frozenset({"finished", "dnf"})
+_SPEEDRUN_RECENT_ATTEMPTS = 2
+_SPEEDRUN_LOG_STATES = frozenset({
+    "ok", "absent", "dropped", "local_clock", "read_error", "budget",
+})
+_SPEEDRUN_LLM_STATES = frozenset({"ok", "rotated", "absent", "deferred"})
+# Column order of one ``recent_segments[].segments`` row, after ``index`` and
+# ``end_index``.  Readers depend on the positions.
+_SPEEDRUN_SEGMENT_VALUES = (
+    "segment_ms", "battles", "sorties", "sortie_failures", "hold_ms",
+    "stall_ms", "llm_wait_ms", "observations",
+)
+# Compact-JSON ceiling of the whole section; ``recent_segments`` goes first.
+_SPEEDRUN_SECTION_BYTES = 4000
+_SPEEDRUN_ARCHIVE_CODES = frozenset({
+    "invalid_attempt_id", "gzip_pending", "frames_tar_failed", "internal_error",
+    "head_failed", "head_missing", "size_mismatch", "missing_attempt",
+    "unsafe_directory", "local_changed", "put_failed", "not_ended", "invalid_attempt",
+    "unconfigured", "invalid_env", "unreadable_env", "insecure_permissions", "invalid_config",
+    "invalid_credentials", "missing_host", "file_unreadable", "invalid_endpoint",
+    "insecure_endpoint", "invalid_object_key", "invalid_bucket", "network",
+    "invalid_content_length",
+    "file_unwritable", "incomplete_body", "invalid_attempt_name", "invalid_listing",
+    "invalid_remote_manifest", "not_found", "output_not_empty", "output_not_writable",
+    "too_large", "too_many_files", "total_too_large", "unsafe_key", "unsafe_output",
+})
+_SPEEDRUN_HTTP_CODE_RE = re.compile(r"http_[1-5][0-9]{2}")
+
+
+def _speedrun_open_no_follow(path):
+    """Open one regular file with every path component pinned nofollow."""
+    directory_fd = os.open('/', os.O_RDONLY | os.O_DIRECTORY)
+    file_fd = None
+    try:
+        parts = Path(path).absolute().parts[1:]
+        for part in parts[:-1]:
+            following = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW,
+                                dir_fd=directory_fd)
+            os.close(directory_fd)
+            directory_fd = following
+        file_fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                          dir_fd=directory_fd)
+        os.close(directory_fd)
+        return file_fd
+    except BaseException:
+        if file_fd is not None:
+            try:
+                os.close(file_fd)
+            except OSError:
+                pass
+        try:
+            os.close(directory_fd)
+        except OSError:
+            pass
+        raise
+
+
+def _speedrun_read_fd(file_fd, limit):
+    chunks = []
+    size = 0
+    while True:
+        remaining = limit + 1 - size
+        if remaining <= 0:
+            raise ValueError('record grew')
+        chunk = os.read(file_fd, min(65536, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        size += len(chunk)
+        if size > limit:
+            raise ValueError('record grew')
+    return b''.join(chunks)
+
+
+def _speedrun_read_json(path, limit):
+    """Bounded nofollow JSON object reader used only by the speedrun section."""
+    file_fd = _speedrun_open_no_follow(path)
+    try:
+        info = os.fstat(file_fd)
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
+            raise ValueError('invalid bounded record')
+        raw = _speedrun_read_fd(file_fd, limit)
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError('not object')
+        return data, info.st_mtime
+    finally:
+        os.close(file_fd)
+
+
+def _speedrun_valid_component(value):
+    if not isinstance(value, str) or not value:
+        return False
+    try:
+        if len(value.encode('utf-8', 'replace')) > 128:
+            return False
+        if value in {'.', '..'} or '\x00' in value or '/' in value or '\\' in value:
+            return False
+        return Path(value).name == value
+    except (TypeError, ValueError):
+        return False
+
+
+def _speedrun_int(value, minimum, maximum):
+    if type(value) is not int or not minimum <= value <= maximum:
+        return None
+    return value
+
+
+def _speedrun_prune(value, depth=0):
+    """Omit schema defaults; top-level ``status``/``active`` are explicit."""
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            item = _speedrun_prune(item, depth + 1)
+            if depth == 0 and key in {'status', 'active'}:
+                out[key] = item
+                continue
+            if item is None or item is False:
+                continue
+            if type(item) in (int, float) and item == 0:
+                continue
+            if isinstance(item, dict) and not item:
+                continue
+            out[key] = item
+        return out
+    if isinstance(value, list):
+        return [_speedrun_prune(item, depth + 1) for item in value]
+    return value
+
+
+def _speedrun_game_active(state_dir):
+    try:
+        switch, _mtime = _speedrun_read_json(
+            Path(state_dir) / 'game_switch.json', _SPEEDRUN_SMALL_JSON_LIMIT)
+    except (OSError, ValueError, UnicodeError, TypeError):
+        return False, {}
+    active = switch.get('active')
+    if (switch.get('phase') == 'ready' and isinstance(active, dict)
+            and active.get('game') == _SPEEDRUN_GAME):
+        return True, active
+    return False, active if isinstance(active, dict) else {}
+
+
+def _speedrun_timer_projection(data_dir, now, active, active_record):
+    empty = {
+        'state': 'absent', 'status': None, 'env': None, 'attempt_no': None,
+        'generation': None, 'runtime_matches_active': None,
+        'attempt_id_consistent': None, 'current_index': None,
+        'splits_count': None, 'start_source': None, 'dnf_reason': None,
+        'pb_eligible': None, 'total_ms': None, 'heartbeat_age_sec': None,
+        'heartbeat_future': False, 'file_age_sec': None, 'stale': None,
+    }
+    path = Path(data_dir) / 'timer.json'
+    try:
+        timer, modified = _speedrun_read_json(path, _SPEEDRUN_TIMER_LIMIT)
+    except FileNotFoundError:
+        return dict(empty), {}
+    except (OSError, ValueError, UnicodeError, TypeError):
+        return {**empty, 'state': 'invalid'}, {}
+    if (timer.get('schema') != 1 or timer.get('game') != _SPEEDRUN_GAME
+            or timer.get('status') not in _SPEEDRUN_TIMER_STATUSES
+            or not isinstance(timer.get('runtime_id'), str)):
+        return {**empty, 'state': 'invalid'}, timer
+
+    now_int = int(now)
+    runtime_id = timer.get('runtime_id')
+    attempt_no = _speedrun_int(timer.get('attempt_no'), 1, 1000000)
+    attempt_id = timer.get('attempt_id')
+    if isinstance(attempt_id, str):
+        expected = (f'a{attempt_no:04d}-{runtime_id}' if attempt_no is not None else None)
+        attempt_id_consistent = expected is not None and attempt_id == expected
+    else:
+        attempt_id_consistent = None
+    heartbeat_ms = timer.get('heartbeat_at_ms')
+    heartbeat_age = None
+    heartbeat_future = False
+    if type(heartbeat_ms) is int and heartbeat_ms >= 0:
+        heartbeat_future = heartbeat_ms > now_int * 1000 + 60000
+        heartbeat_age = min(max(0, now_int - heartbeat_ms // 1000), 7 * 86400)
+    status = timer.get('status')
+    start_source = timer.get('start_source')
+    dnf_reason = timer.get('dnf_reason')
+    total_ms = (_speedrun_int(timer.get('total_ms'), 0, 10**10)
+                if status in {'finished', 'dnf'} else None)
+    stale = None
+    if (active and timer.get('env') == 'soren' and status in {'pending', 'running'}
+            and not heartbeat_future and heartbeat_age is not None):
+        stale = heartbeat_age > _SPEEDRUN_STALE_SEC
+    try:
+        file_age = min(max(0, int(now_int - modified)), 7 * 86400)
+    except (TypeError, ValueError, OverflowError):
+        file_age = None
+    return {
+        'state': 'ok',
+        'status': status,
+        'env': timer.get('env') if timer.get('env') in _SPEEDRUN_ENVS else None,
+        'attempt_no': attempt_no,
+        'generation': _speedrun_int(timer.get('generation'), 1, 10**9),
+        'runtime_matches_active': (runtime_id == active_record.get('runtime_id')) if active else None,
+        'attempt_id_consistent': attempt_id_consistent,
+        'current_index': _speedrun_int(timer.get('current_index'), 0, _SPEEDRUN_SEGMENTS),
+        'splits_count': min(len(timer.get('splits')), 99) if isinstance(timer.get('splits'), list) else None,
+        'start_source': (start_source if start_source in _SPEEDRUN_START_SOURCES
+                         else 'other' if isinstance(start_source, str) else None),
+        'dnf_reason': (dnf_reason if dnf_reason in _SPEEDRUN_DNF_REASONS
+                       else 'other' if isinstance(dnf_reason, str) else None),
+        'pb_eligible': timer.get('pb_eligible') if type(timer.get('pb_eligible')) is bool else None,
+        'total_ms': total_ms,
+        'heartbeat_age_sec': heartbeat_age,
+        'heartbeat_future': heartbeat_future,
+        'file_age_sec': file_age,
+        'stale': stale,
+    }, timer
+
+
+def _speedrun_records_projection(data_dir):
+    result = {'state': 'absent', 'next_attempt_no': None,
+              'pb_total_ms': None, 'sum_of_best_ms': None, 'rebuilt': False}
+    try:
+        records, _mtime = _speedrun_read_json(
+            Path(data_dir) / 'records.json', _SPEEDRUN_RECORDS_LIMIT)
+    except FileNotFoundError:
+        return result
+    except (OSError, ValueError, UnicodeError, TypeError):
+        return {**result, 'state': 'invalid'}
+    pb = records.get('pb') if isinstance(records.get('pb'), dict) else {}
+    return {
+        'state': 'ok',
+        'next_attempt_no': _speedrun_int(records.get('next_attempt_no'), 1, 10**9),
+        'pb_total_ms': _speedrun_int(pb.get('total_ms'), 0, 10**10),
+        'sum_of_best_ms': _speedrun_int(records.get('sum_of_best_ms'), 0, 10**10),
+        'rebuilt': records.get('rebuilt') is True,
+    }
+
+
+def _speedrun_history_projection(data_dir):
+    result = {'state': 'absent', 'rows': 0, 'bytes': 0}
+    rows = collections.deque(maxlen=_SPEEDRUN_HISTORY_ROWS)
+    path = Path(data_dir) / 'attempts.jsonl'
+    try:
+        meta = os.lstat(path)
+    except FileNotFoundError:
+        return result, []
+    except OSError:
+        return {**result, 'state': 'invalid'}, []
+    result['bytes'] = max(0, int(meta.st_size))
+    if stat.S_ISLNK(meta.st_mode) or not stat.S_ISREG(meta.st_mode):
+        return {**result, 'state': 'invalid'}, []
+    if meta.st_size > _SPEEDRUN_HISTORY_LIMIT:
+        return {**result, 'state': 'oversize', 'rows': 0}, []
+    try:
+        file_fd = _speedrun_open_no_follow(path)
+    except FileNotFoundError:
+        return result, []
+    except OSError:
+        return {**result, 'state': 'invalid'}, []
+    try:
+        try:
+            if not stat.S_ISREG(os.fstat(file_fd).st_mode):
+                return {**result, 'state': 'invalid'}, []
+            raw = _speedrun_read_fd(file_fd, _SPEEDRUN_HISTORY_LIMIT)
+        except ValueError:
+            return {**result, 'state': 'oversize', 'rows': 0}, []
+        except OSError:
+            return {**result, 'state': 'invalid', 'rows': 0}, []
+    finally:
+        os.close(file_fd)
+    damaged = False
+    for line in raw.splitlines(keepends=True):
+        if not line.strip():
+            continue
+        if len(line) > _SPEEDRUN_HISTORY_LINE_LIMIT:
+            damaged = True
+            continue
+        try:
+            row = json.loads(line)
+        except (ValueError, UnicodeError):
+            damaged = True
+            continue
+        if not isinstance(row, dict):
+            damaged = True
+            continue
+        rows.append({
+            'attempt_id': row.get('attempt_id'),
+            'attempt_no': _speedrun_int(row.get('attempt_no'), 1, 1000000),
+            'status': row.get('status'),
+            'archived': row.get('archived') is True,
+        })
+    rows = list(rows)
+    result['rows'] = len(rows)
+    result['state'] = 'damaged' if damaged else 'ok'
+    return result, rows
+
+
+def _speedrun_attempt_dirs(data_dir):
+    path = Path(data_dir) / 'attempts'
+    try:
+        meta = os.lstat(path)
+    except (FileNotFoundError, OSError):
+        return [], False
+    if stat.S_ISLNK(meta.st_mode) or not stat.S_ISDIR(meta.st_mode):
+        return [], False
+    names = []
+    truncated = False
+    try:
+        with os.scandir(path) as entries:
+            for entry in entries:
+                try:
+                    if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                        continue
+                except OSError:
+                    continue
+                name = entry.name
+                if name.startswith('.') or not _speedrun_valid_component(name):
+                    continue
+                if len(names) >= _SPEEDRUN_MAX_ATTEMPT_DIRS:
+                    truncated = True
+                    break
+                names.append(name)
+    except OSError:
+        pass
+    return names, truncated
+
+
+def _speedrun_real_dir(path):
+    try:
+        meta = os.lstat(path)
+    except (FileNotFoundError, OSError):
+        return False
+    return not stat.S_ISLNK(meta.st_mode) and stat.S_ISDIR(meta.st_mode)
+
+
+def _speedrun_attempt_layout(data_dir, attempt_id):
+    attempts_dir = Path(data_dir) / 'attempts'
+    attempt_dir = attempts_dir / attempt_id
+    spool_dir = attempt_dir / 'spool'
+    valid = (_speedrun_real_dir(attempts_dir)
+             and _speedrun_real_dir(attempt_dir))
+    return attempts_dir, attempt_dir, spool_dir, valid
+
+
+def _speedrun_spool_has_files(path, budget):
+    """Whether a spool has a regular file; budget exhaustion means True."""
+    path = Path(path)
+    attempt_dir = path.parent
+    attempts_dir = attempt_dir.parent
+    if not (_speedrun_real_dir(attempts_dir)
+            and _speedrun_real_dir(attempt_dir)
+            and _speedrun_real_dir(path)):
+        return False, False
+    stack = [path]
+    while stack:
+        if budget[0] <= 0:
+            return True, True
+        current = stack.pop()
+        try:
+            entries = os.scandir(current)
+        except OSError:
+            continue
+        try:
+            with entries:
+                for entry in entries:
+                    if budget[0] <= 0:
+                        return True, True
+                    budget[0] -= 1
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            return True, False
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return False, False
+
+
+def _speedrun_storage_usage(data_dir):
+    result = {'scan_complete': True, 'files': 0, 'apparent_bytes': 0,
+              'allocated_bytes': 0, 'symlink_entries': 0}
+    try:
+        root_st = os.lstat(data_dir)
+    except OSError:
+        result['scan_complete'] = False
+        return result
+    seen = set()
+
+    def account(st):
+        result['files'] += 1
+        if not stat.S_ISLNK(st.st_mode):
+            result['apparent_bytes'] += max(0, int(st.st_size))
+        key = (int(st.st_dev), int(st.st_ino))
+        if key not in seen:
+            seen.add(key)
+            result['allocated_bytes'] += _storage_allocated_bytes(st)
+
+    account(root_st)
+    if not stat.S_ISDIR(root_st.st_mode) or stat.S_ISLNK(root_st.st_mode):
+        result['scan_complete'] = False
+        return result
+    stack = [Path(data_dir)]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = os.scandir(current)
+        except OSError:
+            result['scan_complete'] = False
+            continue
+        try:
+            with entries:
+                for entry in entries:
+                    if result['files'] >= _SPEEDRUN_MAX_ENTRIES:
+                        result['scan_complete'] = False
+                        return result
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    except OSError:
+                        result['scan_complete'] = False
+                        continue
+                    account(st)
+                    if stat.S_ISLNK(st.st_mode):
+                        result['symlink_entries'] += 1
+                        continue
+                    if stat.S_ISDIR(st.st_mode):
+                        stack.append(Path(entry.path))
+        except OSError:
+            result['scan_complete'] = False
+    return result
+
+
+def _speedrun_r2_env_state(home):
+    try:
+        meta = os.lstat(Path(home) / '.config' / 'docich' / 'r2.env')
+    except FileNotFoundError:
+        return 'absent'
+    except OSError:
+        return 'unreadable'
+    if not stat.S_ISREG(meta.st_mode):
+        return 'not_regular'
+    if meta.st_mode & 0o077:
+        return 'insecure_mode'
+    return 'present'
+
+
+def _speedrun_archive_projection(data_dir, rows, dir_names, dir_truncated, timer, now):
+    attempts_root = Path(data_dir) / 'attempts'
+    try:
+        attempts_meta = os.lstat(attempts_root)
+        attempts_root_bad = (stat.S_ISLNK(attempts_meta.st_mode)
+                             or not stat.S_ISDIR(attempts_meta.st_mode))
+    except FileNotFoundError:
+        attempts_root_bad = False
+    except OSError:
+        attempts_root_bad = True
+    ids = []
+    for row in rows:
+        attempt_id = row.get('attempt_id')
+        if (_speedrun_valid_component(attempt_id) and attempt_id not in ids):
+            ids.append(attempt_id)
+    for name in dir_names:
+        if name not in ids:
+            ids.append(name)
+
+    pending = archived = failed = backoff_active = 0
+    dropped_for_cap = 0
+    error_counts = {}
+    spool_budget = [_SPEEDRUN_MAX_ENTRIES]
+    spool_budget_exhausted = False
+    now_ms = int(now) * 1000
+    for attempt_id in ids:
+        if attempts_root_bad:
+            continue
+        row = {}
+        for candidate in reversed(rows):
+            if candidate.get('attempt_id') == attempt_id:
+                row = candidate
+                break
+        _attempts_dir, attempt_dir, spool_dir, layout_valid = _speedrun_attempt_layout(
+            data_dir, attempt_id)
+        manifest = {}
+        if layout_valid:
+            try:
+                manifest, _mtime = _speedrun_read_json(
+                    attempt_dir / 'manifest.json', _SPEEDRUN_SMALL_JSON_LIMIT)
+            except (OSError, ValueError, UnicodeError, TypeError):
+                manifest = {}
+        status = row.get('status')
+        if not (isinstance(status, str) and status in _SPEEDRUN_TIMER_STATUSES):
+            candidate = manifest.get('status') or manifest.get('result')
+            status = candidate if isinstance(candidate, str) else None
+        if (isinstance(timer, dict) and timer.get('status') == 'running'
+                and timer.get('attempt_id') == attempt_id):
+            status = 'running'
+        is_archived = row.get('archived') is True or manifest.get('archived') is True
+        if not layout_valid:
+            has_files = False
+        elif spool_budget_exhausted:
+            has_files = True
+        else:
+            has_files, spool_budget_exhausted = _speedrun_spool_has_files(
+                spool_dir, spool_budget)
+        if status in {'finished', 'dnf'}:
+            if is_archived and not has_files:
+                archived += 1
+            else:
+                pending += 1
+        archive_state = {}
+        if layout_valid:
+            try:
+                archive_state, _mtime = _speedrun_read_json(
+                    attempt_dir / 'archive_state.json', _SPEEDRUN_SMALL_JSON_LIMIT)
+            except (OSError, ValueError, UnicodeError, TypeError):
+                archive_state = {}
+        last_error = archive_state.get('last_error')
+        if last_error:
+            failed += 1
+            if (isinstance(last_error, str) and len(last_error) <= 64
+                    and (last_error in _SPEEDRUN_ARCHIVE_CODES
+                         or _SPEEDRUN_HTTP_CODE_RE.fullmatch(last_error))):
+                code = last_error
+            else:
+                code = 'other'
+            error_counts[code] = error_counts.get(code, 0) + 1
+        retry_at = archive_state.get('next_retry_at_ms')
+        if type(retry_at) is int and retry_at > now_ms:
+            backoff_active += 1
+        dropped = archive_state.get('dropped_for_cap')
+        if type(dropped) is int and dropped > 0:
+            dropped_for_cap = min(10**9, dropped_for_cap + dropped)
+
+    ranked = sorted(error_counts.items(), key=lambda item: (-item[1], item[0]))
+    last_errors = dict(ranked[:4])
+    remainder = sum(count for _code, count in ranked[4:])
+    if remainder:
+        last_errors['other'] = last_errors.get('other', 0) + remainder
+    return {
+        'pending': pending,
+        'archived': archived,
+        'failed': failed,
+        'backoff_active': backoff_active,
+        'dropped_for_cap': dropped_for_cap,
+        'last_errors': last_errors,
+        'attempt_dirs': len(dir_names),
+        'attempt_dirs_truncated': dir_truncated,
+    }
+
+
+def _speedrun_quarantined_files(data_dir):
+    count = 0
+    try:
+        with os.scandir(data_dir) as entries:
+            for entry in entries:
+                if count >= 1000:
+                    break
+                try:
+                    if ('.corrupt-' in entry.name
+                            and entry.is_file(follow_symlinks=False)):
+                        count += 1
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return count
+
+
+def _speedrun_code(value, allowed):
+    """A fixed code, ``other`` for an unknown string, otherwise ``None``."""
+    if not isinstance(value, str):
+        return None
+    return value if value in allowed else 'other'
+
+
+def _speedrun_segment_row(segment):
+    row = [_speedrun_int(segment.get(key), 0, _SPEEDRUN_SEGMENTS - 1)
+           for key in ('index', 'end_index')]
+    row.extend(_speedrun_int(segment.get(key), 0, 10**10)
+               for key in _SPEEDRUN_SEGMENT_VALUES)
+    return row
+
+
+def _speedrun_segments_entry(data_dir, attempt_id, attempt_no, status):
+    """Integer summary of one attempt's ``segments.json``."""
+    entry = {'state': 'invalid', 'attempt_no': attempt_no, 'result': status}
+    try:
+        document, _mtime = _speedrun_read_json(
+            Path(data_dir) / 'attempts' / attempt_id / 'segments.json',
+            _SPEEDRUN_SMALL_JSON_LIMIT)
+    except FileNotFoundError:
+        return {**entry, 'state': 'absent'}
+    except (OSError, ValueError, UnicodeError, TypeError, RecursionError):
+        return entry
+    segments = document.get('segments')
+    if (document.get('schema') != 1 or document.get('game') != _SPEEDRUN_GAME
+            or document.get('attempt_id') != attempt_id
+            or not isinstance(segments, list)):
+        return entry
+    measurement = document.get('measurement')
+    if not isinstance(measurement, dict):
+        measurement = {}
+    rows = [_speedrun_segment_row(segment)
+            for segment in segments[:_SPEEDRUN_SEGMENTS]
+            if isinstance(segment, dict)]
+    return {
+        **entry,
+        'state': 'ok',
+        'total_ms': _speedrun_int(document.get('total_ms'), 0, 10**10),
+        'measurement': _speedrun_code(measurement.get('logs'), _SPEEDRUN_LOG_STATES),
+        'llm': _speedrun_code(measurement.get('llm'), _SPEEDRUN_LLM_STATES),
+        'segments': rows or None,
+        'truncated': len(segments) > _SPEEDRUN_SEGMENTS,
+    }
+
+
+def _speedrun_recent_segments(data_dir, rows):
+    """The newest ended attempts, newest first; ``None`` when there are none.
+
+    ``attempt_id`` only locates the file and is never part of the output.
+    """
+    entries = []
+    seen = set()
+    for row in reversed(rows):
+        attempt_id = row.get('attempt_id')
+        if not _speedrun_valid_component(attempt_id) or attempt_id in seen:
+            continue
+        seen.add(attempt_id)
+        status = row.get('status')
+        if not (isinstance(status, str) and status in _SPEEDRUN_ENDED_STATUSES):
+            continue
+        entries.append(_speedrun_segments_entry(
+            data_dir, attempt_id, row.get('attempt_no'), status))
+        if len(entries) >= _SPEEDRUN_RECENT_ATTEMPTS:
+            break
+    return entries or None
+
+
+def _speedrun_fit_section(section):
+    """Drop ``recent_segments`` first when the section exceeds its ceiling."""
+    if 'recent_segments' in section:
+        encoded = json.dumps(section, separators=(',', ':'), sort_keys=True,
+                             ensure_ascii=False).encode('utf-8')
+        if len(encoded) > _SPEEDRUN_SECTION_BYTES:
+            del section['recent_segments']
+            section['recent_segments_omitted'] = True
+    return section
+
+
+def _collect_hanjuku_speedrun(state_dir, now, *, home):
+    """Read-only fixed projection of the speedrun RTA records.
+
+    This deliberately reimplements the file reads.  The RTA package's normal
+    readers can repair/quarantine files, create locks, or read credentials;
+    diagnostics must only observe fixed enums, counts, ages and bytes.
+    """
+    active = False
+    active_record = {}
+    try:
+        active, active_record = _speedrun_game_active(state_dir)
+    except Exception:
+        active = False
+        active_record = {}
+    try:
+        speedrun_dir = Path(state_dir) / 'speedrun'
+        for component in (speedrun_dir, speedrun_dir / 'hanjuku-speedrun'):
+            try:
+                comp_st = os.lstat(component)
+            except FileNotFoundError:
+                return {'status': 'absent', 'active': active}
+            except OSError:
+                return {'status': 'unavailable', 'active': active}
+            if stat.S_ISLNK(comp_st.st_mode) or not stat.S_ISDIR(comp_st.st_mode):
+                return {'status': 'unavailable', 'active': active}
+        data_dir = speedrun_dir / 'hanjuku-speedrun'
+
+        timer, timer_raw = _speedrun_timer_projection(data_dir, now, active, active_record)
+        records = _speedrun_records_projection(data_dir)
+        history, rows = _speedrun_history_projection(data_dir)
+        dir_names, dir_truncated = _speedrun_attempt_dirs(data_dir)
+        archive = _speedrun_archive_projection(
+            data_dir, rows, dir_names, dir_truncated, timer_raw, now)
+        archive['r2_env'] = _speedrun_r2_env_state(home)
+        storage = _speedrun_storage_usage(data_dir)
+        try:
+            recent_segments = _speedrun_recent_segments(data_dir, rows)
+        except Exception:
+            # Optional evidence must not blank the rest of the section.
+            recent_segments = None
+        full = {
+            'status': 'ok',
+            'active': active,
+            'timer': timer,
+            'records': records,
+            'history': history,
+            'archive': archive,
+            'storage': storage,
+            'quarantined_files': _speedrun_quarantined_files(data_dir),
+            'recent_segments': recent_segments,
+        }
+        if not active:
+            full = {
+                'status': 'ok',
+                'active': False,
+                'timer': {
+                    'status': timer.get('status'),
+                    'attempt_no': timer.get('attempt_no'),
+                },
+                'archive': {
+                    'pending': archive.get('pending'),
+                    'failed': archive.get('failed'),
+                    'r2_env': archive.get('r2_env'),
+                },
+                'storage': {
+                    'apparent_bytes': storage.get('apparent_bytes'),
+                    'scan_incomplete': storage.get('scan_complete') is False,
+                },
+                'quarantined_files': full['quarantined_files'],
+                'recent_segments': recent_segments,
+            }
+        return _speedrun_fit_section(_speedrun_prune(full))
+    except Exception:
+        return {'status': 'unavailable', 'active': active}
+
+
 HANJUKU_DAMAGE_CARDS = frozenset({
     'イッテツーン', 'ダイチスイム', 'ブラッキー', 'フットバース', 'ダンスライン',
     'グリンボー', 'カルゲンジー', 'ピッグローラー', 'ラピニアール', 'カンケリン',
@@ -13480,7 +15519,7 @@ def _hanjuku_refill_roster(mem, same_identity, chapter, month):
                         (not surveyed or len(n) <= 32 and '\ufffd' not in n) for n in names)
                 and len(set(names)) == len(names))
 
-    house = mem.get('house')
+    house = peek_owned_value(mem, 'house')
     if house is not None and not isinstance(house, dict):
         return None
     survey, house = mem.get('roster_survey'), house or {}
@@ -13677,7 +15716,13 @@ def _hanjuku_decision_rows(runtime, active, clock):
                             "screen_kind": kind, "age_sec": age,
                             "strategy_variant": (
                                 variant if isinstance(variant, str)
-                                and re.fullmatch(r"[a-z_]{1,40}", variant) else None)})
+                                and re.fullmatch(r"[a-z_]{1,40}", variant) else None),
+                            # Only the planned pad buttons (release waits are
+                            # skipped): "which input kept being sent" was the
+                            # missing evidence for a menu livelock. None for a
+                            # decision row or an unreadable action shape.
+                            "buttons": _hanjuku_decision_buttons_skipping_wait(
+                                row.get("planned_actions"))})
             except (ValueError, TypeError, OverflowError, RecursionError):
                 continue
     except (OSError, ValueError, TypeError, OverflowError, RecursionError):
@@ -13714,6 +15759,7 @@ HANJUKU_CAMP_DECISIONS = frozenset({
     'camp_found', 'camp_enter', 'camp_menu_not_opened', 'camp_menu_unread',
     'camp_position_unconfirmed', 'camp_recall_aborted', 'camp_recall_skipped',
     'camp_recall_unconfirmed', 'camp_recall_requested', 'camp_recall_input_sent',
+    'camp_recall_preempted',
     'camp_recall_picker_not_open', 'camp_recall_scene_abandoned',
     'camp_recall_battle_reset',
     'hero_recall_skipped', 'retreat_recheck_pending', 'retreat_recheck_unconfirmed',
@@ -13842,7 +15888,198 @@ def _compact_boss_cell(reading, now):
             'age_ticks': (max(0, now - age) if age is not None else None)}
 
 
-def _compact_hanjuku_policy(mem, state=None):
+HANJUKU_SELECTION_STATES = frozenset({'watching', 'exhausted', 'other'})
+HANJUKU_SELECTION_ACTIONS = frozenset({'a', 'move', 'scan', 'hold', 'other'})
+HANJUKU_GENERAL_JUMP_PHASES = frozenset({'menu', 'list', 'confirm'})
+# Fixed failure classifications written by map._end_general_jump / confirm.
+# Anything else collapses to "other" (never free text).
+HANJUKU_GENERAL_JUMP_WHY = frozenset({
+    'limit', 'menu_not_open', 'unexpected_menu', 'hand_hidden',
+    'roster_missing', 'list_not_open', 'unexpected_list', 'general_missing',
+    'select_opens_status', 'month_menu', 'confirm', 'other',
+})
+HANJUKU_GENERAL_JUMP_SKIP_LIMIT = 200
+HANJUKU_GENERAL_JUMP_ABSENT_LIMIT = 3600
+HANJUKU_GENERAL_JUMP_ABSENT_MAX = 14400
+HANJUKU_JUMP_TRIPS_PER_SORTIE = 3
+
+
+def _hanjuku_absent_skip_window(strikes):
+    """Same bounded backoff as map._absent_skip_window (no bot import)."""
+    n = strikes if type(strikes) is int and strikes >= 1 else 1
+    return min(HANJUKU_GENERAL_JUMP_ABSENT_LIMIT << min(n - 1, 4),
+               HANJUKU_GENERAL_JUMP_ABSENT_MAX)
+
+
+def _hanjuku_policy_int(value, maximum=1_000_000):
+    return value if type(value) is int and 0 <= value <= maximum else None
+
+
+def _compact_hanjuku_selection_loop(mem):
+    """Latest general-select episode, without its castle/step key or names.
+
+    ``mem['general_select_watch']`` is keyed by the logical sortie (which can
+    contain a castle name) and each entry keeps the step and the cursor's
+    general for its own bookkeeping. Only the bounded counters, the fixed
+    state/action tokens, the roster/slot numbers and the age leave here.
+    """
+    watch = mem.get('general_select_watch')
+    if not isinstance(watch, dict):
+        return None
+    latest = None
+    latest_tick = None
+    for entry in watch.values():
+        if not isinstance(entry, dict):
+            continue
+        tick = entry.get('last_tick')
+        if type(tick) is not int:
+            continue
+        if latest is None or tick >= latest_tick:
+            latest, latest_tick = entry, tick
+    if latest is None:
+        return None
+    tick = mem.get('tick')
+    age = (tick - latest_tick if type(tick) is int and 0 <= tick - latest_tick <= 10_000_000
+           else None)
+    state = latest.get('state')
+    action = latest.get('last_action')
+    return {
+        'state': state if state in HANJUKU_SELECTION_STATES else 'other',
+        'obs': _hanjuku_policy_int(latest.get('obs')),
+        'limit': _hanjuku_policy_int(latest.get('limit'), 1_000),
+        'roster_size': _hanjuku_policy_int(latest.get('roster_size'), 64),
+        'target_slot': _hanjuku_policy_int(latest.get('target_slot'), 64),
+        'target_switches': _hanjuku_policy_int(latest.get('target_switches'), 1_000),
+        'direction_flips': _hanjuku_policy_int(latest.get('direction_flips'), 1_000),
+        'confirm_without_transition': _hanjuku_policy_int(latest.get('confirm_miss'), 1_000),
+        'unconfirmed_visits': _hanjuku_policy_int(latest.get('unconfirmed_visits'), 8),
+        'last_action': (action if action in HANJUKU_SELECTION_ACTIONS else 'other'),
+        'age_ticks': age,
+    }
+
+
+def _compact_hanjuku_general_jump(mem):
+    """Anonymous summary of the roster-jump budget and its last failure."""
+    jump = mem.get('general_jump')
+    active = isinstance(jump, dict)
+    tick = mem.get('tick')
+    last = mem.get('general_jump_last')
+    budget = mem.get('general_jump_budget')
+    sorties = budget.get('sorties') if isinstance(budget, dict) else None
+    sorties = sorties if isinstance(sorties, dict) else {}
+    spent = 0
+    for row in sorties.values():
+        if (isinstance(row, dict) and type(row.get('count')) is int
+                and row['count'] >= HANJUKU_JUMP_TRIPS_PER_SORTIE):
+            spent += 1
+    skips = mem.get('general_jump_skip')
+    skips = skips if isinstance(skips, dict) else {}
+    active_skips = 0
+    active_absent = 0
+    for row in skips.values():
+        if not isinstance(row, dict):
+            continue
+        since = row.get('tick')
+        if type(tick) is not int or type(since) is not int:
+            continue
+        if row.get('absent') is True:
+            limit = _hanjuku_absent_skip_window(row.get('strikes'))
+        else:
+            limit = HANJUKU_GENERAL_JUMP_SKIP_LIMIT
+        if 0 <= tick - since < limit:
+            active_skips += 1
+            if row.get('absent') is True:
+                active_absent += 1
+    why = last.get('why') if isinstance(last, dict) else None
+    last_tick = last.get('tick') if isinstance(last, dict) else None
+    last_age = (tick - last_tick if type(tick) is int and type(last_tick) is int
+                and 0 <= tick - last_tick <= 10_000_000 else None)
+    phase = jump.get('phase') if active else None
+    return {
+        'active': active,
+        'phase': phase if phase in HANJUKU_GENERAL_JUMP_PHASES else None,
+        'age': _hanjuku_policy_int(jump.get('age'), 10_000) if active else None,
+        'total': _hanjuku_policy_int(jump.get('total'), 10_000) if active else None,
+        'scrolls': _hanjuku_policy_int(jump.get('scrolls'), 1_000) if active else None,
+        'skips_active': min(active_skips, 64),
+        'absent_active': min(active_absent, 64),
+        'budget_spent_sorties': min(spent, 64),
+        'last_why': (why if why in HANJUKU_GENERAL_JUMP_WHY else 'other') if why is not None else None,
+        'last_age_ticks': last_age,
+    }
+
+
+def _compact_hanjuku_orders_duplicates(orders):
+    """How many local steps were re-issued under several A:/I: prefixes."""
+    if not isinstance(orders, dict):
+        return {'orders_total': 0, 'local_steps': 0,
+                'duplicated_local_steps': 0, 'max_prefixes_per_local_step': 0}
+    groups = {}
+    for step in orders:
+        if not isinstance(step, str):
+            continue
+        local = step.rsplit(':', 1)[-1]
+        groups.setdefault(local, []).append(step)
+    duplicated = sum(1 for steps in groups.values() if len(steps) > 1)
+    return {
+        'orders_total': min(len(orders), 10_000),
+        'local_steps': min(len(groups), 10_000),
+        'duplicated_local_steps': min(duplicated, 10_000),
+        'max_prefixes_per_local_step': min(max((len(steps) for steps in groups.values()),
+                                               default=0), 1_000),
+    }
+
+
+def _hanjuku_plan_signature(value):
+    """Fixed screen-kind/button pair for one decision-plan signature."""
+    if not isinstance(value, dict):
+        return None
+    kind = value.get('screen_kind')
+    kind = kind if kind in HANJUKU_DECISION_SCREEN_KINDS else 'other'
+    buttons = value.get('buttons')
+    if buttons is None:
+        buttons_out = None
+    elif isinstance(buttons, list) and len(buttons) <= 16:
+        buttons_out = [name if isinstance(name, str) and name in HANJUKU_DECISION_BUTTONS
+                       else 'other' for name in buttons][:8]
+    else:
+        buttons_out = None
+    return {'screen_kind': kind, 'buttons': buttons_out}
+
+
+def _compact_hanjuku_plan_repeats(plans):
+    """Only the repeat evidence that must survive when ``corners`` is dropped.
+
+    ``retro_corner.decision_plans`` is the full projection; this keeps just
+    ``top_signature`` and ``trailing_repeat`` inside the always-retained policy
+    so a hard-ceiling ``corners`` omission cannot hide a menu loop. The values
+    are already fixed tokens/counts, re-bounded here.
+    """
+    if not isinstance(plans, dict):
+        return None
+    top = _hanjuku_plan_signature(plans.get('top_signature'))
+    if top is not None:
+        count = plans.get('top_signature', {}).get('count')
+        top = {**top, 'count': _hanjuku_policy_int(count, 1_000_000)}
+    trailing = plans.get('trailing_repeat')
+    trailing_out = None
+    if isinstance(trailing, dict):
+        period = trailing.get('period')
+        period = period if type(period) is int and 1 <= period <= 4 else None
+        repeats = trailing.get('repeats')
+        signatures = trailing.get('signatures')
+        signatures_out = None
+        if isinstance(signatures, list) and len(signatures) <= 4:
+            signatures_out = [_hanjuku_plan_signature(item) for item in signatures]
+            if any(item is None for item in signatures_out):
+                signatures_out = None
+        trailing_out = {'period': period,
+                        'repeats': _hanjuku_policy_int(repeats, 1_000_000),
+                        'signatures': signatures_out}
+    return {'top_signature': top, 'trailing_repeat': trailing_out}
+
+
+def _compact_hanjuku_policy(mem, state=None, *, plan_repeats=None):
     """Small map/route summary that survives the tactical detail drop.
 
     The full tactical section is dropped when the diagnostics envelope is
@@ -13948,7 +16185,7 @@ def _compact_hanjuku_policy(mem, state=None):
         'boss_victories': {'count': len(victories), 'sites': won_sites[:8]},
         'boss_cell': _compact_boss_cell(mem.get('boss_cell'), mem.get('tick')),
         'boss_probes': _compact_boss_probes(mem.get('boss_step_probe')),
-        'post_month': _compact_post_month(mem.get('post_month_status_last')),
+        'post_month': _compact_post_month(owned_value(mem, 'post_month_status_last')),
         'cursor': ([item for item in cursor[:2] if type(item) is int]
                    if isinstance(cursor, (list, tuple)) and len(cursor) == 2 else None),
         'uncertain': mem.get('uncertain') is True,
@@ -13974,6 +16211,16 @@ def _compact_hanjuku_policy(mem, state=None):
         # detection, an armed retry window, a queue budget or a stuck recall)
         # is readable without the private decision log.
         'recall': _compact_hanjuku_recall(mem),
+        # General-selection / roster-jump loop evidence. These live inside
+        # ``policy`` because the soft stub and the hard-ceiling skeleton keep
+        # policy whole while ``corners.retro_corner.decision_plans`` is the
+        # first thing dropped. Only fixed tokens, slot indexes and bounded
+        # counters leave here; keys (castle names), steps, general names and
+        # failure text never do.
+        'selection_loop': _compact_hanjuku_selection_loop(mem),
+        'general_jump': _compact_hanjuku_general_jump(mem),
+        'orders_duplicates': _compact_hanjuku_orders_duplicates(orders),
+        'plan_repeats': _compact_hanjuku_plan_repeats(plan_repeats),
         # A long battle looks like a frozen month/capture count. Project the
         # bounded HP evidence so diagnostics can say whether it is progressing.
         'battle': ({'enemy': text(battle.get('enemy'), 32),
@@ -14100,7 +16347,7 @@ def _project_hanjuku_chart_worker(runtime, now):
     return out
 
 
-def _collect_hanjuku_tactical(state_dir, now):
+def _collect_hanjuku_tactical(state_dir, now, *, decision_plans=None):
     """Fresh fixed castle, card-prediction and monthly-refill records.
 
     These are the bot's recorded beliefs, not independently verified ownership
@@ -14148,7 +16395,8 @@ def _collect_hanjuku_tactical(state_dir, now):
             if (isinstance(last, dict) and type(last.get('chapter')) is int
                     and 1 <= last['chapter'] <= 12):
                 stale['chapter'] = last['chapter']
-                stale['policy'] = _compact_hanjuku_policy(last, bot)
+                stale['policy'] = _compact_hanjuku_policy(
+                    last, bot, plan_repeats=decision_plans)
             return stale
         mem = bot.get('policy')
         if (not isinstance(mem, dict) or type(mem.get('chapter')) is not int
@@ -14163,7 +16411,8 @@ def _collect_hanjuku_tactical(state_dir, now):
                 return {**out, 'status': 'identity_changed'}
             rows = _hanjuku_decision_rows(runtime, active, now)
             return {**out, 'status': 'unsupported_chapter', 'chapter': mem['chapter'],
-                    'age_sec': int(age), 'policy': {**_compact_hanjuku_policy(mem, bot),
+                    'age_sec': int(age), 'policy': {**_compact_hanjuku_policy(
+                                   mem, bot, plan_repeats=decision_plans),
                                'recent_decisions': rows[-8:],
                                'sortie_launch': _hanjuku_sortie_launch(rows),
                                'camp': _hanjuku_camp_tail(rows)},
@@ -14202,7 +16451,8 @@ def _collect_hanjuku_tactical(state_dir, now):
             return {**out, 'status': 'identity_changed'}
         dec_rows = _hanjuku_decision_rows(runtime, active, now)
         out.update(status='ok', age_sec=int(age), chapter=1,
-                   policy={**_compact_hanjuku_policy(mem, bot),
+                   policy={**_compact_hanjuku_policy(
+                       mem, bot, plan_repeats=decision_plans),
                            'recent_decisions': dec_rows[-8:],
                            'sortie_launch': _hanjuku_sortie_launch(dec_rows),
                            'camp': _hanjuku_camp_tail(dec_rows)},
@@ -14323,12 +16573,14 @@ class _NethackEvidenceReader:
 # Keep this mapping fixed: never turn a state-provided corner/path into a read.
 PROGRAM_ADMISSION_OWNERS = {
     **{name: 'retro_corner' for name in (
-        'ninvaders', 'nsnake', 'bastet', 'moon-buggy', 'pacman4console', 'hanjuku-hero')},
+        'ninvaders', 'nsnake', 'bastet', 'moon-buggy', 'pacman4console', 'hanjuku-hero', 'text-game')},
     'nethack': 'nethack_corner', 'paper': 'paper_corner', 'meriken': 'soren91_corner',
     'tsuitate': 'tsuitate_corner', 'weather': 'weather_corner',
     'yosou-oh': 'yoso_corner', 'doushi-card': 'doushi_corner',
     'mystery': 'mystery_corner',
     'communist-law-simulator': 'lawsim_corner',
+    'geography-world': 'new_corner',
+    'international-politics': 'new_corner',
 }
 PROGRAM_ADMISSION_QUEUE_STATUSES = frozenset({
     'waiting', 'waiting_turn', 'waiting_boundary', 'running', 'done', 'error',
@@ -16278,6 +18530,23 @@ def _cpu_profile_detail_drop(payload):
     return payload
 
 
+def _host_metrics_floor_fits_hard_ceiling(payload):
+    """Whether the protected host-metrics floor can fit under the hard ceiling."""
+    section = payload.get("host_metrics")
+    if (not isinstance(section, dict)
+            or not isinstance(section.get("samples"), list)):
+        return True
+    samples = section["samples"]
+    floor = _host_metrics_trim_samples(samples, 1)
+    if len(samples) <= len(floor):
+        return True
+    original_samples = samples
+    section["samples"] = floor
+    floor_text = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+    section["samples"] = original_samples
+    return len(floor_text.encode("utf-8")) <= HARD_JSON_BYTES
+
+
 def _host_metrics_hard_trim(payload, text):
     """Shed the oldest ring samples before any whole section is dropped.
 
@@ -16337,13 +18606,55 @@ def _host_metrics_hard_trim(payload, text):
 # evidence bodies that pushed the envelope over (#2884).
 _CORNER_STUB_KEYS = (
     "present", "readable", "status", "game", "previous_game",
-    "end_reason", "finish_reason", "last_error_code", "completed_at",
-    "updated_at", "phase", "active_game",
+    "end_reason", "finish_reason", "last_error_code", "started_at", "completed_at",
+    "updated_at", "phase", "active_game", "recovery_required",
+    # corner_health reads the weather end/audio evidence and the start-failure
+    # alert from these fields; stubbing them away would silently close or
+    # misclassify the alert on a fat envelope.
+    "audio_delivery_status", "audio_delivery_reason", "audio_next_index",
+    "start_failure_code",
     # Retro-corner wedges are diagnosed from these two evidence fields alone
     # (g1163 2026-11-14: the whole entry was stubbed at the hard ceiling and
     # both the settle code and the lock probe disappeared).
     "restoring_settle_code", "lock_state",
 )
+
+# The monitor's fixed corner state names. Keep in sync with
+# ops/vm_actions/corner_health.py CORNER_STATE_NAMES (regression-tested). These
+# skeletons ride inside the hard-kept rotation ledger only when the whole
+# corners section is dropped; normal envelopes carry the full entries instead.
+CORNER_HEALTH_STATE_NAMES = (
+    "retro_corner",
+    "retro_corner_manual",
+    "paper_corner",
+    "paper_corner_manual",
+    "nethack_corner",
+    "nethack_corner_manual",
+    "tsuitate_corner",
+    "yoso_corner",
+    "doushi_corner",
+    "mystery_corner",
+    "lawsim_corner",
+    "soren91_corner",
+    "soren91_corner_manual",
+    "weather_corner",
+)
+
+_CORNER_MONITOR_KEYS = (
+    "present", "readable", "status", "game", "started_at", "completed_at",
+    "recovery_required", "end_reason", "start_failure_code",
+    "audio_delivery_status", "audio_delivery_reason", "audio_next_index",
+)
+
+
+def _corner_monitor_projection(entry):
+    """Minimum corner-health lifecycle evidence retained at the hard ceiling."""
+    if not isinstance(entry, dict) or entry.get("readable") is not True:
+        return None
+    row = {key: entry[key] for key in _CORNER_MONITOR_KEYS if key in entry}
+    return row or None
+
+
 # Corners entries that never stub individually: ``game_switch`` is the
 # identity of what is actually on screen and ``corner_rotation`` is the
 # ledger an operator opens diagnostics to check when the rotation wedges.
@@ -16371,6 +18682,17 @@ def _section_omission_stub(key, value):
         for keep in _CORNER_HARD_KEEP:
             entry = value.get(keep)
             if isinstance(entry, dict):
+                if keep == "corner_rotation":
+                    # Copy before attaching the monitor fallback: the entry
+                    # itself stays the operator's ledger projection.
+                    entry = dict(entry)
+                    corner_states = {}
+                    for name in CORNER_HEALTH_STATE_NAMES:
+                        row = _corner_monitor_projection(value.get(name))
+                        if row is not None:
+                            corner_states[name] = row
+                    if corner_states:
+                        entry["corner_states"] = corner_states
                 stub[keep] = entry
     elif key == "hanjuku_tactical" and isinstance(value, dict):
         # #4152: keep the same small projections the soft budget keeps, so a
@@ -16459,6 +18781,234 @@ def _corners_hard_trim(payload, text):
 _SECTION_BYTES_TOP_N = 5
 
 
+# Lightweight compaction for the headroom band between the soft detail budget
+# and the hard ceiling (#5754). The gateway envelope alerts at 80% of 64 KiB;
+# compact once the collector payload is close enough to 70% that the injected
+# section accounting and gateway wrapper could cross it, so ordinary runs keep
+# the full fixed-shape projections while a hot run sheds
+# values that are already implied by absence (null/empty/default-zero fields),
+# duplicate corner evidence and the oldest host samples before any incident
+# section reaches the hard-ceiling drop cascade.
+# Tightened 2026-12-01 (#5754 follow-up): the array caps below and in
+# _compact_hanjuku_headroom (orders/retries/sorties 4, recent_decisions 2)
+# were lowered so the trim pass engages before the hard-ceiling band and a
+# hot run lands near 60% instead of ~81%.
+# docich#5754: auxiliary evidence that may be stubbed while the envelope is in
+# the headroom band. These sections are profile/title/attribution summaries;
+# the incidents they describe are also in logs and in the sections kept whole.
+HEADROOM_AUX_SECTIONS = (
+    "soren91_drop_profile",
+    "stream_title_attempts",
+    "opencode_session_attribution",
+    "opencode_retention",
+)
+HEADROOM_COMPACT_BYTES = 43 * 1024
+HEADROOM_HOST_SAMPLES = 3
+SYS_TMP_EXTENSION_KEEP = 4
+_STORAGE_ZERO_DEFAULT_KEYS = frozenset({
+    "allocated_bytes", "count", "hardlink_duplicates", "present_count",
+    "symlink_entries",
+})
+
+
+def _compact_null_empty(value):
+    """Drop object members whose null/empty value is the schema default."""
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            item = _compact_null_empty(item)
+            if item is None or type(item) in (dict, list) and not item:
+                continue
+            out[key] = item
+        return out
+    if isinstance(value, list):
+        return [_compact_null_empty(item) for item in value]
+    return value
+
+
+def _compact_storage_defaults(value):
+    """Drop zero/false defaults inside the fixed storage accounting trees.
+
+    ``scan_complete`` is never dropped: it is the contract bit the storage
+    summarizer charges to its incomplete flag. Every removed field has the
+    same meaning when read back through ``dict.get`` as it had explicitly
+    (absent tree/count, zero bytes, no symlink or hardlink anomaly).
+    """
+    if isinstance(value, dict):
+        out = {}
+        for key, item in value.items():
+            item = _compact_storage_defaults(item)
+            if key == "present" and item is False:
+                continue
+            if key in _STORAGE_ZERO_DEFAULT_KEYS and type(item) is int and item == 0:
+                continue
+            if key == "max_entries" and item == STORAGE_MAX_ENTRIES:
+                continue
+            if item is None or type(item) in (dict, list) and not item:
+                continue
+            out[key] = item
+        return out
+    if isinstance(value, list):
+        return [_compact_storage_defaults(item) for item in value]
+    return value
+
+
+def _compact_storage_headroom(section):
+    """Compact storage defaults and bound the extension histogram."""
+    if not isinstance(section, dict):
+        return section
+    top_level = section.get("sys_tmp_top_level")
+    if isinstance(top_level, dict) and isinstance(top_level.get("by_extension"), dict):
+        buckets = top_level["by_extension"]
+        if len(buckets) > SYS_TMP_EXTENSION_KEEP:
+            ranked = sorted(
+                ((name, bucket) for name, bucket in buckets.items()
+                 if isinstance(bucket, dict)),
+                key=lambda item: (int(item[1].get("allocated_bytes") or 0),
+                                  int(item[1].get("count") or 0), item[0]),
+                reverse=True,
+            )
+            keep = dict(ranked[:SYS_TMP_EXTENSION_KEEP])
+            rest = ranked[SYS_TMP_EXTENSION_KEEP:]
+            keep["other_extensions"] = {
+                "count": sum(int(bucket.get("count") or 0) for _name, bucket in rest),
+                "allocated_bytes": sum(int(bucket.get("allocated_bytes") or 0)
+                                       for _name, bucket in rest),
+                "omitted_extensions": len(rest),
+            }
+            top_level["by_extension"] = keep
+    return _compact_storage_defaults(section)
+
+
+def _compact_host_metrics_headroom(section, *, trim_arrays=True):
+    """Shed redundant host-sample detail before incident sections yield."""
+    if not isinstance(section, dict):
+        return section
+    samples = section.get("samples")
+    if (trim_arrays and isinstance(samples, list)
+            and len(samples) > HEADROOM_HOST_SAMPLES):
+        before = len(samples)
+        samples = _host_metrics_trim_samples(samples, HEADROOM_HOST_SAMPLES)
+        dropped = before - len(samples)
+        if dropped:
+            omitted = section.get("samples_omitted")
+            section["samples_omitted"] = (
+                omitted if type(omitted) is int and omitted > 0 else 0) + dropped
+            section["points"] = len(samples)
+        section["samples"] = samples
+    if isinstance(section.get("samples"), list):
+        section["samples"] = [_compact_null_empty(sample) for sample in section["samples"]]
+    if isinstance(section.get("runtime"), dict):
+        section["runtime"] = _compact_null_empty(section["runtime"])
+    return section
+
+
+def _compact_hanjuku_headroom(section, *, trim_arrays=True):
+    """Drop null/empty tactical detail and trim duplicate decision tails."""
+    if not isinstance(section, dict):
+        return section
+    if trim_arrays:
+        policy = section.get("policy")
+        if isinstance(policy, dict):
+            rows = policy.get("recent_decisions")
+            if isinstance(rows, list) and len(rows) > 2:
+                policy["recent_decisions"] = rows[-2:]
+            chapter = policy.get("chapter")
+            boss_steps = ({f"{chapter}-B{index}" for index in range(1, 5)}
+                          if type(chapter) is int else set())
+            active = policy.get("active")
+            orders = policy.get("orders")
+            if isinstance(orders, dict) and len(orders) > 4:
+                keep = [step for step in orders
+                        if step == active or step in boss_steps]
+                keep += [step for step in orders if step not in keep][:max(0, 4 - len(keep))]
+                policy["orders"] = {step: orders[step] for step in keep[:4]}
+                policy["orders_omitted"] = len(orders) - len(policy["orders"])
+            retries = policy.get("retries")
+            if isinstance(retries, dict) and len(retries) > 4:
+                policy["retries"] = dict(list(retries.items())[:4])
+                policy["retries_omitted"] = len(retries) - 4
+            sorties = policy.get("sorties")
+            if isinstance(sorties, dict) and len(sorties) > 4:
+                policy["sorties"] = dict(list(sorties.items())[:4])
+                policy["sorties_omitted"] = len(sorties) - 4
+        worker = section.get("chart_worker")
+        if isinstance(worker, dict):
+            rows = worker.get("recent")
+            if isinstance(rows, list) and len(rows) > 1:
+                worker["recent"] = rows[-1:]
+    return _compact_null_empty(section)
+
+
+def _compact_corners_headroom(section):
+    """Drop duplicate/default corner detail under envelope pressure."""
+    if not isinstance(section, dict):
+        return section
+    retro = section.get("retro_corner")
+    if isinstance(retro, dict) and "decision_plans" in retro:
+        # ``hanjuku_tactical.policy.plan_repeats`` is the always-retained copy
+        # of the same bounded evidence (see the collection site below).
+        retro["decision_plans"] = {
+            "status": "output_omitted", "reason": "headroom_compact"}
+    return _compact_null_empty(section)
+
+
+def _headroom_compact_budget(payload, text, *, trim_arrays=True, preserve_host_floor=False):
+    """Apply default/duplicate compaction in the collector-side headroom band."""
+    def compact_size():
+        compact = json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":"))
+        return len(compact.encode("utf-8"))
+
+    if compact_size() <= HEADROOM_COMPACT_BYTES:
+        return text
+    storage = payload.get("storage_breakdown")
+    if isinstance(storage, dict):
+        payload["storage_breakdown"] = _compact_storage_headroom(storage)
+    # Null/default compaction is safe even when the hard ceiling will still
+    # drop a section. Array trimming is not: if the host floor itself cannot
+    # fit, the hard-ceiling rule deliberately preserves every boundary point.
+    host = payload.get("host_metrics")
+    if isinstance(host, dict):
+        payload["host_metrics"] = _compact_host_metrics_headroom(
+            host, trim_arrays=False)
+    hanjuku = payload.get("hanjuku_tactical")
+    if isinstance(hanjuku, dict):
+        payload["hanjuku_tactical"] = _compact_hanjuku_headroom(
+            hanjuku, trim_arrays=False)
+    corners = payload.get("corners")
+    if isinstance(corners, dict):
+        payload["corners"] = _compact_corners_headroom(corners)
+    # docich#5754: only after the fixed sections are compacted, and only
+    # while the envelope is still in the band, stub the auxiliary
+    # evidence. The key stays present so readers see why.
+    # docich#5754: only inside the headroom band. Above the hard ceiling the
+    # dedicated cascade decides what to drop (and it preserves retro_scores),
+    # so stubbing auxiliary sections there would change that contract.
+    if HEADROOM_COMPACT_BYTES < compact_size() <= HARD_JSON_BYTES:
+        # A tiny auxiliary section is not worth stubbing: the hard-ceiling
+        # cascade already accounts for it, and changing which section it may
+        # drop would alter that contract (docich#5754 regression).
+        for key in HEADROOM_AUX_SECTIONS:
+            value = payload.get(key)
+            if value is None:
+                continue
+            if len(json.dumps(value, sort_keys=True, ensure_ascii=False,
+                               separators=(",", ":"))) < 1024:
+                continue
+            payload[key] = {"status": "output_omitted", "reason": "headroom_compact"}
+    if trim_arrays and compact_size() <= HARD_JSON_BYTES:
+        host = payload.get("host_metrics")
+        if isinstance(host, dict):
+            payload["host_metrics"] = _compact_host_metrics_headroom(
+                host, trim_arrays=not preserve_host_floor)
+        hanjuku = payload.get("hanjuku_tactical")
+        if isinstance(hanjuku, dict):
+            payload["hanjuku_tactical"] = _compact_hanjuku_headroom(
+                hanjuku, trim_arrays=True)
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False)
+
+
 def _compute_section_bytes(payload):
     """Measure the serialized UTF-8 byte share of each top-level section.
 
@@ -16499,12 +19049,34 @@ def _compute_section_bytes(payload):
 def _diagnostics_budget(payload):
     """Keep latest history through existing detail reductions, then bound it."""
     text = _nethack_history_budget(payload, keep_latest=True)
+    # Default/null compaction is lossless at the JSON reader's ``dict.get``
+    # boundary, so apply it before the older detail reductions: it can keep
+    # optional evidence below the soft target instead of blanking it first.
+    text = _headroom_compact_budget(payload, text, trim_arrays=False)
+    soft_first_detail = None
+    soft_anomalous_detail = None
     if len(text.encode("utf-8")) > MAX_JSON_BYTES:
+        ai = payload.get("ai") if isinstance(payload.get("ai"), dict) else {}
+        workers = payload.get("workers") if isinstance(payload.get("workers"), dict) else {}
+        soft_first_detail = (
+            ai.get("recent_events"), "recent_events" in ai,
+            ai.get("recent_events_omitted"), "recent_events_omitted" in ai,
+            workers.get("details"), "details" in workers)
+        # Restoration is for structured telemetry that still carries forensic
+        # value. Legacy scalar placeholders and an already-empty event list are
+        # indistinguishable from the reduction itself, so keep the established
+        # reduction marker for those instead of treating them as evidence.
+        if not (isinstance(ai.get("recent_events"), list)
+                and any(isinstance(item, dict)
+                        for item in ai.get("recent_events", []))):
+            soft_first_detail = None
         payload["ai"]["recent_events"] = []
         payload["ai"]["recent_events_omitted"] = True
         payload["workers"]["details"] = {}
         text = json.dumps(payload, sort_keys=True, ensure_ascii=False)
         if len(text.encode("utf-8")) > MAX_JSON_BYTES:
+            soft_anomalous_detail = (ai.get("anomalous_components"),
+                                     "anomalous_components" in ai)
             payload["ai"]["anomalous_components"] = {}
             text = json.dumps(payload, sort_keys=True, ensure_ascii=False)
     # The profiler lists are the largest optional section left. Reducing them
@@ -16616,6 +19188,63 @@ def _diagnostics_budget(payload):
     # only against the gateway's hard ceiling, where keeping it would fail the
     # whole diagnostics operation instead of one field.
     text = _nethack_history_budget(payload)
+    # The first soft reduction is speculative: the later reductions can create
+    # enough room that blanking the AI/worker detail was unnecessary.
+    # Restore those details only when the fully reduced envelope still fits the
+    # soft target with them present; otherwise the original priority is unchanged.
+    if soft_anomalous_detail is not None:
+        anomalous, anomalous_present = soft_anomalous_detail
+        current = payload["ai"].get("anomalous_components")
+        current_present = "anomalous_components" in payload["ai"]
+        if anomalous_present:
+            payload["ai"]["anomalous_components"] = anomalous
+        else:
+            payload["ai"].pop("anomalous_components", None)
+        candidate = json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                               separators=(",", ":"))
+        if len(candidate.encode("utf-8")) <= MAX_JSON_BYTES:
+            text = candidate
+            soft_anomalous_detail = None
+        else:
+            if current_present:
+                payload["ai"]["anomalous_components"] = current
+            else:
+                payload["ai"].pop("anomalous_components", None)
+    if soft_first_detail is not None:
+        (events, events_present, events_omitted, omitted_present,
+         worker_details, details_present) = soft_first_detail
+        current_events = payload["ai"].get("recent_events")
+        current_omitted = payload["ai"].get("recent_events_omitted")
+        current_details = payload["workers"].get("details")
+        if events_present:
+            payload["ai"]["recent_events"] = events
+        else:
+            payload["ai"].pop("recent_events", None)
+        if omitted_present:
+            payload["ai"]["recent_events_omitted"] = events_omitted
+        else:
+            payload["ai"].pop("recent_events_omitted", None)
+        if details_present:
+            payload["workers"]["details"] = worker_details
+        else:
+            payload["workers"].pop("details", None)
+        candidate = json.dumps(payload, sort_keys=True, ensure_ascii=False,
+                               separators=(",", ":"))
+        if len(candidate.encode("utf-8")) <= MAX_JSON_BYTES:
+            text = candidate
+        else:
+            payload["ai"]["recent_events"] = current_events
+            payload["ai"]["recent_events_omitted"] = current_omitted
+            payload["workers"]["details"] = current_details
+    # #5754: the production envelope can sit below the hard ceiling yet still
+    # inside the monitor's headroom alert band. Before any hard-ceiling drop,
+    # shed duplicate/default detail from the four largest fixed sections. The
+    # lossless part already ran above; this second pass may also trim arrays.
+    text = _headroom_compact_budget(payload, text, trim_arrays=True)
+    # Compaction rebuilds nested objects; refresh the references the hard
+    # ceiling reductions below are meant to mutate.
+    corners = payload.get("corners")
+    retro = corners.get("retro_corner") if isinstance(corners, dict) else None
     if (len(text.encode("utf-8")) > HARD_JSON_BYTES and isinstance(retro, dict)
             and "decision_plans" in retro):
         retro["decision_plans"] = {"status": "output_omitted"}
@@ -16640,6 +19269,7 @@ def _diagnostics_budget(payload):
     # guest-OS hang and cannot be recreated after the reboot. Trim only against
     # the hard ceiling (and only the oldest samples) before any whole section is
     # dropped, so this section can never evict `corners` for a small overflow.
+    host_floor_fits = _host_metrics_floor_fits_hard_ceiling(payload)
     text = _host_metrics_hard_trim(payload, text)
     # #2884: ``corners`` is still the first whole section the drop order takes,
     # so a single fat entry must not be allowed to cost every other corner its
@@ -16678,10 +19308,19 @@ def _diagnostics_budget(payload):
             text = _nethack_history_budget(payload)
             if len(text.encode("utf-8")) <= HARD_JSON_BYTES:
                 break
+    # #6269: an envelope can enter the headroom band only after the hard
+    # ceiling cascade has dropped a section. Re-run the bounded headroom pass
+    # at the end; the hard ceiling order above is unchanged, and payloads still
+    # over that ceiling remain outside the pass by the helper's own gate.
+    text = _headroom_compact_budget(payload, text, trim_arrays=True,
+                                             preserve_host_floor=not host_floor_fits)
     # JSON whitespace is not evidence. Keep the new bounded summary without
     # pushing previously fitting envelopes over their byte budget; all values
     # and the existing conservative detail-reduction order stay unchanged.
-    return json.dumps(json.loads(text), sort_keys=True, ensure_ascii=False,
+    # The severity invariant is part of this final boundary: enforce it only
+    # after every budget mutation above, then serialize the same payload once.
+    _enforce_severity_trigger_invariant(payload)
+    return json.dumps(payload, sort_keys=True, ensure_ascii=False,
                       separators=(",", ":"))
 
 
@@ -17135,11 +19774,20 @@ def main(argv):
     queues = _collect_queues(soren, now)
     ai = _collect_ai(soren, now)
     improvement = _collect_improvement(soren, now)
-    corners = _collect_programs(_program_state_dir(), soren, now)
+    program_state_dir = _program_state_dir()
+    # Read the decision-plan tail once: ``corners.retro_corner`` and the
+    # always-retained ``hanjuku_tactical.policy.plan_repeats`` present the same
+    # bounded evidence, so a hard-ceiling corner drop can no longer hide it
+    # while a second read doubles the work.
+    decision_plans = _collect_hanjuku_decision_plans(program_state_dir)
+    corners = _collect_programs(program_state_dir, soren, now,
+                                decision_plans=decision_plans)
     hanjuku_resume = _collect_hanjuku_resume(_program_state_dir())
     lifecycle_pause = _collect_lifecycle_pause(soren, now, workers)
+    opencode_retention = _collect_opencode_retention(soren, now)
     severity_report = _severity_report(
-        workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause
+        workers, queues, ai, improvement, corners, hanjuku_resume, lifecycle_pause,
+        opencode_retention=opencode_retention
     )
     title_sync = _collect_stream_title_sync(
         soren, now, meta.get("soren_gitlink_sha"), meta.get("soren_code")
@@ -17179,8 +19827,11 @@ def main(argv):
         "prediction": _prediction_projection(corners, now),
         "lawsim": _lawsim_projection(corners, now),
         "hanjuku_resume": hanjuku_resume,
-        "hanjuku_tactical": _collect_hanjuku_tactical(_program_state_dir(), time.time()),
+        "hanjuku_tactical": _collect_hanjuku_tactical(
+            program_state_dir, time.time(), decision_plans=decision_plans),
         "hanjuku_projection_recovery": _collect_hanjuku_projection_recovery(_program_state_dir()),
+        "hanjuku_speedrun": _collect_hanjuku_speedrun(
+            program_state_dir, now, home=_host_metrics_home()),
         "tmux_servers": _collect_tmux_servers(),
         "pulse_sink_inputs": _collect_pulse_sink_inputs(),
         "pulse_source_outputs": _collect_pulse_source_outputs(),
@@ -17207,25 +19858,20 @@ def main(argv):
         "audio_priority": _collect_audio_priority(),
         "audio_gaps": _collect_audio_gaps(now),
         "shared_runtime_pids": _collect_shared_runtime_pids(soren),
-        "storage_breakdown": _collect_storage_breakdown(soren, PROD_ROOT),
+        "storage_breakdown": _collect_storage_breakdown(
+            soren, PROD_ROOT, run_soren_live=_program_state_dir()
+        ),
         "opencode_session_attribution": _collect_opencode_session_attribution(
             Path(soren).parent / ".local" / "share" / "opencode" / "opencode.db",
             now,
         ),
-        "opencode_retention": _collect_opencode_retention(soren, now),
+        "opencode_retention": opencode_retention,
+        "soren_deadline_audit": _collect_soren_deadline_audit(soren, now),
         "opencode_session_file": _collect_opencode_session_file(soren, now),
         "storage_artifacts": _collect_tmp_shared_objects(now),
         "soren91_drop_profile": _collect_soren91_drop_profile(soren),
         "cc_translation_adapter": _collect_cc_translation_adapter(),
     }
-    retention = payload["opencode_retention"]
-    attempt = retention["attempt"]
-    if payload["status"] == "ok" and attempt.get("present") and (
-        not attempt.get("readable") or attempt.get("stale")
-        or attempt.get("status") in {"failed", "deferred", "gate_timeout", "unknown"}
-        or retention["timer"].get("active") is not True
-    ):
-        payload["status"] = "warn"
     text = _diagnostics_budget(payload)
     # Per-section byte accounting (#3341): measured on the post-budget payload
     # and injected under ``meta`` (a _HARD_KEEP section), so it is excluded

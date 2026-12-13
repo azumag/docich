@@ -268,6 +268,24 @@ def test_an_unconfirmed_site_launch_goes_overdue_by_its_planned_target():
     assert _sorties(mem)['4-B2']['status'] == 'en_route'
 
 
+def test_an_already_overdue_boss_march_relaunches_within_budget():
+    """A road-defeated boss march can be marked overdue outside next_order.
+
+    The overdue marker is only the march settlement, not proof that the boss
+    step already spent a relaunch.  While its bounded budget remains the step
+    must reopen instead of staying launched forever (live g1639 ch4: 4-B4
+    carried road_defeat and stayed launched/overdue for months).
+    """
+    mem = memory(79599)
+    _sorties(mem)['3-B1']['status'] = 'overdue'
+    O._relaunch_overdue_boss(mem)
+    assert _plan_region(mem)['orders']['3-B1'] == 'pending'
+    assert mem['boss_relaunch'] == {'3-B1': 1}
+    (record,) = decisions(mem, 'boss_sortie_overdue')
+    assert record['chart_step'] == '3-B1'
+    assert record['resulting_event'] == 'relaunch:1'
+
+
 def test_an_overdue_relaunch_drops_the_spent_sortie_attempt():
     """g1097 2026-11-02: an interrupted departure attempt with a confirmation
     tick survived the overdue relaunch, so ``execution_claimed`` resolved the

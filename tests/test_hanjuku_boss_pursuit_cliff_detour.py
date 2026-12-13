@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import boss_pursuit as bp
 from docich.hanjuku.os_layer import navigation as nav
+from docich.hanjuku.state.regions import flow as _flow
 
 POCKET = [564, 368]        # キール's pocket, north-east of イデ！
 CORRIDOR = [568, 212]      # on the north corridor itself
@@ -67,6 +68,18 @@ def _orbit_track():
             {'cell': [900, 700]}, {'cell': [750, 850]}]
 
 
+def _y_view(mem, monkeypatch, world_cell):
+    """Run the real Y-view step with its opening cursor on ``world_cell``."""
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    cursor = (world_cell[0] / 8 + ox, world_cell[1] / 8 + oy)
+    monkeypatch.setattr(nav, 'world_cursor', lambda f, ch=None: cursor)
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+    mem['y_jump'] = {'goal': 'ボス', 'mode': 'target', 'step': bp.PURSUIT_STEP,
+                     'moves': 0, 'wait': 0}
+    nav._y_jump_step(mem, object())
+    return mem.pop('y_jump')
+
+
 def _dest_step(mem, monkeypatch):
     monkeypatch.setattr(bp.chart, 'moving_boss_cell', lambda ch: (810, 645))
     import docich.hanjuku.flows.map as m
@@ -81,25 +94,30 @@ def test_the_dest_phase_detours_the_ambush_aim_for_a_pocket_unit(monkeypatch):
     mem = memory(boss_pursuit=_probe(unit_world=list(POCKET)),
                  boss_cell_track=_orbit_track())
     _dest_step(mem, monkeypatch)
+    jump = _y_view(mem, monkeypatch, POCKET)
+    assert jump['goal_cell'] == list(chart.CH9_BOSS_WAYPOINT) and jump['detour']
     assert mem['pursuit_aim'] == list(chart.CH9_BOSS_WAYPOINT)
-    assert mem['boss_pursuit']['aim_cell'] == list(chart.CH9_BOSS_WAYPOINT)
+    assert _flow(mem)['boss_pursuit']['aim_cell'] == list(chart.CH9_BOSS_WAYPOINT)
     assert 'pursuit_lead' not in mem
     assert nav.boss_probe_cell(mem, 'ボス', 'PURSUIT') == chart.CH9_BOSS_WAYPOINT
 
 
 def test_the_dest_phase_detours_a_corridor_unit_to_the_east_mouth(monkeypatch):
     mem = memory(boss_pursuit=_probe(unit_world=list(CORRIDOR)),
-                 boss_cell_track=_orbit_track())
+                 boss_cell_track=[{'cell': [700, 600]}, {'cell': [800, 700]},
+                                  {'cell': [900, 800]}])
     _dest_step(mem, monkeypatch)
+    _y_view(mem, monkeypatch, CORRIDOR)
     assert mem['pursuit_aim'] == list(MOUTH)
     assert 'pursuit_lead' not in mem
+    assert nav.boss_probe_cell(mem, 'ボス', 'PURSUIT') == MOUTH
 
 
 def test_an_east_unit_keeps_the_ambush_aim(monkeypatch):
     mem = memory(boss_pursuit=_probe(unit_world=list(EAST)),
                  boss_cell_track=_orbit_track())
     _dest_step(mem, monkeypatch)
-    assert mem['pursuit_aim'] == [700, 300]
+    assert mem['pursuit_aim'] == [700 + bp.CH9_AMBUSH_X_OFFSET, 300]
 
 
 def test_the_lead_aim_also_detours_for_a_pocket_unit(monkeypatch):
@@ -108,6 +126,11 @@ def test_the_lead_aim_also_detours_for_a_pocket_unit(monkeypatch):
                                      boss_cell0={'cell': [1000, 1000], 'tick': 100}),
                  boss_cell={'cell': [1100, 940], 'tick': 200})
     _dest_step(mem, monkeypatch)
+    chart.set_boss_cell(9, (1100, 940))       # the Y view's skull reading
+    try:
+        _y_view(mem, monkeypatch, POCKET)
+    finally:
+        chart.set_boss_cell(9, None)
     assert mem['pursuit_aim'] == list(chart.CH9_BOSS_WAYPOINT)
     assert 'pursuit_lead' not in mem
 
@@ -122,9 +145,13 @@ def test_an_unmeasured_unit_keeps_the_lead(monkeypatch):
 
 def test_dest_phase_falls_back_to_remembered_entry_unit_world(monkeypatch):
     probe = _probe()
-    mem = memory(boss_pursuit=probe, boss_cell_track=_orbit_track())
+    mem = memory(boss_pursuit=probe,
+                 boss_cell_track=[{'cell': [700, 600]}, {'cell': [800, 700]},
+                                  {'cell': [900, 800]}])
     mem[bp.LIST_KEY][probe['general']]['unit_world'] = list(CORRIDOR)
     _dest_step(mem, monkeypatch)
+    assert probe['unit_world_from_cache'] is True
+    _y_view(mem, monkeypatch, CORRIDOR)
     assert mem['pursuit_aim'] == list(MOUTH)
     assert 'pursuit_lead' not in mem
 
@@ -141,12 +168,13 @@ def test_y_view_opening_cursor_applies_cliff_detour_when_unit_world_was_unmeasur
     )
     monkeypatch.setattr(world, '_apply_skull_boss', lambda m, f: None)
     monkeypatch.setattr(readers, 'world_cursor', lambda f, ch=None: corridor_cursor)
-    monkeypatch.setattr(nav, '_y_jump_step', lambda m, f: ['y_step'])
+    monkeypatch.setattr(nav, 'world_cursor', lambda f, ch=None: corridor_cursor)
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
     screen = SimpleNamespace(kind='world_map', marker=None, cursor=None,
                              text='', hand=None, selected=None)
     frame = SimpleNamespace(pixel=lambda x, y: (0, 0, 0))
-    assert bp.step(screen, mem, frame) == ['y_step']
-    assert mem['boss_pursuit']['unit_world'] == [564, 216]
+    assert bp.step(screen, mem, frame)          # the jump step moves the cursor
+    assert _flow(mem)['boss_pursuit']['unit_world'] == [564, 216]
     assert mem['pursuit_aim'] == list(MOUTH)
     assert mem['y_jump']['goal_cell'] == list(MOUTH)
 
@@ -166,12 +194,13 @@ def test_y_view_opening_cursor_clears_stale_cached_detour_when_unit_is_east(monk
     )
     monkeypatch.setattr(world, '_apply_skull_boss', lambda m, f: None)
     monkeypatch.setattr(readers, 'world_cursor', lambda f, ch=None: east_cursor)
-    monkeypatch.setattr(nav, '_y_jump_step', lambda m, f: ['y_step'])
+    monkeypatch.setattr(nav, 'world_cursor', lambda f, ch=None: east_cursor)
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
     screen = SimpleNamespace(kind='world_map', marker=None, cursor=None,
                              text='', hand=None, selected=None)
     frame = SimpleNamespace(pixel=lambda x, y: (0, 0, 0))
-    assert bp.step(screen, mem, frame) == ['y_step']
-    assert mem['boss_pursuit']['unit_world'] == east_world
-    assert not mem['boss_pursuit'].get('unit_world_from_cache')
+    assert bp.step(screen, mem, frame)
+    assert _flow(mem)['boss_pursuit']['unit_world'] == east_world
+    assert not _flow(mem)['boss_pursuit'].get('unit_world_from_cache')
     assert mem['pursuit_aim'] == [906, 629]
     assert mem['y_jump']['goal_cell'] == [906, 629]

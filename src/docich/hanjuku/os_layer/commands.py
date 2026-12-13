@@ -7,6 +7,8 @@ layers want.
 """
 from __future__ import annotations
 
+import time
+
 from .screen import Screen, month_confirmation_positions
 from . import menu_feedback
 from ..decision_log import _record
@@ -14,7 +16,7 @@ from .readers import _current, _options
 
 
 FPS = 60
-VISIBLE_LIST_BATCH_MAX = 4
+VISIBLE_LIST_BATCH_MAX = 6
 VISIBLE_LIST_RELEASE_MS = 50
 MERCHANT_LIST_BATCH_MAX = 3  # 400 ms of input leaves release time in a 500 ms cycle
 
@@ -154,7 +156,7 @@ def _visible_list_batch(screen, label, *, kind, menu, x, ys=tuple(range(39, 152,
         return None
     sign = 1 if delta > 0 else -1
     # The full path to the requested row must be present, even when the
-    # four-tap cap means this observation only traverses its first part.
+    # tap cap means this observation only traverses its first part.
     if any(sum(y == ys[current + sign * step] for y, _ in rows) != 1
            for step in range(distance + 1)):
         return None
@@ -173,7 +175,18 @@ def menu_navigation_feedback(state, actions):
             or (reading.get('kind') not in _FEEDBACK_MENU_KINDS
                 and not menu_feedback.valid_context(reading.get('kind'), reading.get('menu')))
             or reading.get('kind') != state.get('screen_kind')
-            or not isinstance(actions, list) or not 1 <= len(actions) <= 7):
+            or not isinstance(actions, list) or not actions):
+        return False
+    selection_confirmed = False
+    if reading.get('kind') in ('month_menu', 'yes_no') and len(actions) >= 3:
+        release, confirm = actions[-2:]
+        if (isinstance(release, dict) and set(release) == {'type', 'ms'}
+                and release.get('type') == 'wait' and release.get('ms') == MENU_NAV_RELEASE_MS
+                and isinstance(confirm, dict) and confirm.get('type') == 'pad'
+                and confirm.get('buttons') == ['a'] and confirm.get('hold_ms') == 100):
+            selection_confirmed = True
+            actions = actions[:-2]  # validate the movement prefix below
+    if not 1 <= len(actions) <= MENU_NAV_BATCH_MAX * 2 - 1:
         return False
     directions = reading.get('directions')
     cursor = reading.get('cursor')
@@ -184,10 +197,11 @@ def menu_navigation_feedback(state, actions):
         return False
     quantity = (reading.get('kind'), reading.get('menu')) in (
         ('month_menu', 'soldier_quantity'), ('shop_quantity', 'merchant_quantity'))
-    if quantity and (len(actions) != 1 or cursor not in ([216, 199], [224, 199])):
+    if quantity and (selection_confirmed or len(actions) != 1
+                     or cursor not in ([216, 199], [224, 199])):
         return False
     if ((reading.get('kind'), reading.get('menu')) == ('world_map', 'recall_castles')
-            and (directions != ['down'] or actions != [pad('down')])):
+            and (selection_confirmed or directions != ['down'] or actions != [pad('down')])):
         return False
     released_batch = (len(actions) > 1 and
                       (reading.get('kind'), reading.get('menu')) in
@@ -196,7 +210,7 @@ def menu_navigation_feedback(state, actions):
                        ('text', 'egg_recovery'), ('starter_list', 'starter_upper'),
                        ('shop_list', 'merchant_list')))
     if released_batch:
-        if len(actions) not in (3, 5, 7):
+        if len(actions) % 2 != 1 or not 3 <= len(actions) <= VISIBLE_LIST_BATCH_MAX * 2 - 1:
             return False
         for release in actions[1::2]:
             if (not isinstance(release, dict) or set(release) != {'type', 'ms'}
@@ -204,7 +218,22 @@ def menu_navigation_feedback(state, actions):
                     or release['ms'] != VISIBLE_LIST_RELEASE_MS):
                 return False
         actions = actions[::2]  # local view only; preserve the complete plan
-    if len(actions) > 4:
+    nav_batch = (not released_batch and len(actions) > 1
+                 and isinstance(actions[1], dict) and actions[1].get('type') == 'wait'
+                 and reading.get('kind') in _FEEDBACK_MENU_KINDS)
+    if nav_batch:
+        # ``_menu_to_batch`` runs: pad,wait,pad,... with MENU_NAV_RELEASE_MS
+        # releases and at most MENU_NAV_BATCH_MAX same-direction taps.
+        if len(actions) % 2 != 1 or len(actions) > MENU_NAV_BATCH_MAX * 2 - 1:
+            return False
+        for release in actions[1::2]:
+            if (not isinstance(release, dict) or set(release) != {'type', 'ms'}
+                    or release.get('type') != 'wait' or type(release.get('ms')) is not int
+                    or release['ms'] != MENU_NAV_RELEASE_MS):
+                return False
+        actions = actions[::2]  # local view only; preserve the complete plan
+    if len(actions) > (VISIBLE_LIST_BATCH_MAX if released_batch
+                       else MENU_NAV_BATCH_MAX if nav_batch else 4):
         return False
     if ((reading.get('kind'), reading.get('menu')) == ('shop_list', 'merchant_list')
             and len(actions) > MERCHANT_LIST_BATCH_MAX):
@@ -212,24 +241,38 @@ def menu_navigation_feedback(state, actions):
     batch = len(actions) > 1
     # Card batches retain their existing adjacent taps. Visible-list batches have
     # explicit releases. Neither path authorizes a confirmation or a receipt.
-    if batch and not (released_batch or (reading.get('kind') == 'card_select'
-                                      and reading.get('menu') == 'sortie_cards')):
+    if batch and not (released_batch or nav_batch
+                      or (reading.get('kind') == 'card_select'
+                          and reading.get('menu') == 'sortie_cards')):
         return False
     direction = None
-    for action in actions:
+    horizontal_suffix = False
+    for index, action in enumerate(actions):
         if not isinstance(action, dict):
             return False
         buttons, hold = action.get('buttons'), action.get('hold_ms')
+        measured_grid_side = (selection_confirmed and reading.get('kind') == 'month_menu'
+                              and isinstance(buttons, list) and len(buttons) == 1
+                              and buttons[0] in ('left', 'right'))
         if not (action.get('type') == 'pad' and isinstance(buttons, list) and len(buttons) == 1
-                and buttons[0] in ('up', 'down', 'left', 'right') and buttons[0] in directions
+                and buttons[0] in ('up', 'down', 'left', 'right')
+                and (buttons[0] in directions or measured_grid_side)
                 and type(hold) is int and 16 <= hold <= 100):
             return False
         if quantity and hold != 100:
             return False
-        if batch and (buttons[0] not in ('up', 'down') or hold != 100
-                      or (direction is not None and buttons[0] != direction)):
-            return False
-        direction = buttons[0]
+        if batch:
+            vertical = buttons[0] in ('up', 'down')
+            month_grid_suffix = (selection_confirmed and reading.get('kind') == 'month_menu'
+                                 and buttons[0] in ('left', 'right')
+                                 and index == len(actions) - 1)
+            if vertical:
+                if horizontal_suffix or hold != 100 or (direction is not None and buttons[0] != direction):
+                    return False
+            elif not (month_grid_suffix and hold == 100):
+                return False
+            horizontal_suffix = horizontal_suffix or month_grid_suffix
+        direction = direction or buttons[0]
     return True
 
 
@@ -304,6 +347,91 @@ def _menu_to_batch(screen: Screen, label: str, move, *, exact=True):
     for _ in range(count - 1):
         actions.extend([{'type': 'wait', 'ms': MENU_NAV_RELEASE_MS}, pad(direction)])
     return actions
+
+
+def _vertical_menu_path(screen: Screen, label: str, *, exact=True):
+    """Strict same-column path for a confirm batch, or None.
+
+    Every row on the path must be visible in a regular 16 px column.  The
+    current row must itself be readable; a fallback cursor cell never starts a
+    confirm batch.
+    """
+    cur = _current(screen)
+    if not cur or not cur[2]:
+        return None
+    target = [(x, y, w) for x, y, w in _options(screen)
+              if (w == label if exact else w.startswith(label))]
+    if not target:
+        return None
+    tx, ty, _ = min(target, key=lambda t: abs(t[1] - cur[1]) + abs(t[0] - cur[0]))
+    if abs(tx - cur[0]) > 4:
+        return None
+    rows = sorted({y for x, y, w in _options(screen) if abs(x - tx) <= 4 and w})
+    if cur[1] not in rows or ty not in rows:
+        return None
+    low, high = sorted((cur[1], ty))
+    path_rows = [y for y in rows if low <= y <= high]
+    if path_rows != list(range(low, high + 1, 16)):
+        return None
+    distance = rows.index(ty) - rows.index(cur[1])
+    if not distance:
+        return None
+    return ('down' if distance > 0 else 'up'), abs(distance)
+
+
+def menu_confirm_batch(screen: Screen, label: str, move, mem, *, exact=True):
+    """Append A to a complete strict vertical menu move.
+
+    Returns None unless ``move`` is exactly the directional run needed to reach
+    the visible target.  In particular a capped long walk, horizontal detour,
+    cancel, malformed wait, or incomplete movement never receives a confirm.
+    """
+    path = _vertical_menu_path(screen, label, exact=exact)
+    if path is None:
+        return None
+    direction, needed = path
+    if isinstance(move, dict):
+        actions = [move]
+    elif isinstance(move, list):
+        actions = list(move)
+    else:
+        return None
+    if not actions or len(actions) % 2 != 1 or (len(actions) + 1) // 2 != needed:
+        return None
+    if needed > MENU_NAV_BATCH_MAX:
+        return None
+    presses = actions[::2]
+    releases = actions[1::2]
+    for action in presses:
+        buttons = action.get('buttons') if isinstance(action, dict) else None
+        if (not isinstance(action, dict) or action.get('type') != 'pad'
+                or buttons != [direction] or action.get('hold_ms') != 100):
+            return None
+    for release in releases:
+        if (not isinstance(release, dict) or set(release) != {'type', 'ms'}
+                or release.get('type') != 'wait'
+                or release.get('ms') != MENU_NAV_RELEASE_MS):
+            return None
+    return [*actions, {'type': 'wait', 'ms': MENU_NAV_RELEASE_MS}, pad('a')]
+
+
+def menu_move(screen: Screen, label: str, *, exact=True):
+    """``menu_to`` with vertical multi-row batching.
+
+    Returns 'here'/None unchanged; a single-press dict becomes the
+    ``_menu_to_batch`` plan (a dict when batching does not apply, otherwise a
+    list of pad/wait actions).  Use ``move_actions`` to normalize the result
+    into an action list.
+    """
+    move = menu_to(screen, label, exact=exact)
+    if isinstance(move, dict):
+        return _menu_to_batch(screen, label, move, exact=exact)
+    return move
+
+
+def move_actions(move):
+    """Normalize a ``menu_move``/``_menu_to_batch`` result into an action list."""
+    return move if isinstance(move, list) else [move]
 
 
 def guarded_menu_to(screen: Screen, mem, label: str, *, key: str, limit=MENU_NAV_PRESS_LIMIT):
@@ -383,7 +511,9 @@ def kana_cell(ch):
 def _human_menu_open(cur, owner, mem=None):
     if (not cur.get('egg_battle')
             and all(type(cur.get(k)) is int and cur[k] > 0 for k in ('ally_hp', 'enemy_hp'))):
-        cur['command_open_pending'] = {'owner': owner, 'waits': 0}
+        cur['command_open_pending'] = {'owner': owner, 'waits': 0,
+                                       'issued_at': time.monotonic(),
+                                       'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}
         if mem is not None:
             _record(mem, 'battle_command_open_requested',
                     ally=cur.get('ally'), enemy=cur.get('enemy'),
@@ -396,6 +526,16 @@ def _battle_menu_to(screen, label):
     if screen.hand:
         return menu_to(screen, label)
     target = [y for x, y, word in _options(screen) if word == label]
+    if not target:
+        # Self-review (#5919): a substring match would also accept もうこうげき
+        # for こうげき. Require the compact row text to start with the label.
+        compact = label.replace(' ', '')
+        target = [line.y for line in screen.lines
+                  if compact and line.text.replace(' ', '').startswith(compact)]
+    if not target:
+        compact = label.replace(' ', '')
+        target = [line.y for line in (getattr(screen, 'grey_menu_rows', None) or ())
+                  if compact and line.text.replace(' ', '').startswith(compact)]
     if screen.menu_cursor is None or not target:
         return None
     y = min(target, key=lambda y: abs(y - screen.menu_cursor))

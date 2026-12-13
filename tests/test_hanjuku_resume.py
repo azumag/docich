@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Checkpoint identity and acceptance tests; no emulator/save/ROM export."""
 from dataclasses import replace
 import hashlib
@@ -19,6 +20,7 @@ from docich.config import load_global, load_game
 from docich.retroarch_boundary import BOUNDARY_FILE, MANUAL_SAVE_FILE, identity, read_record
 from docich import hanjuku_run
 from docich.hanjuku.state.regions import world as _world
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def state_bytes(mem=b'serialized core'):
@@ -36,7 +38,9 @@ CENSUS_DUE = {'reason': 'checkpoint_restore', 'reasons': ['checkpoint_restore'],
 
 def checkpoint_policy(policy):
     policy = dict(policy)
-    assert policy.pop('card_census_due') == CENSUS_DUE
+    assert _flow(policy).pop('card_census_due') == CENSUS_DUE
+    if not policy.get('flow'):
+        policy.pop('flow', None)
     return policy
 
 
@@ -1022,7 +1026,7 @@ def test_native_priest_stall_restores_without_inventing_chapter_or_old_payment(s
     actions, state = decide(frame, {'policy': policy})
     assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
     assert state['policy'].get('chapter') is None
-    assert not state['policy'].get('month_sub') and not state['policy'].get('egg_uses')
+    assert not _flow(state['policy']).get('month_sub') and not state['policy'].get('egg_uses')
     assert not state['policy'].get('orders')
 
 
@@ -1116,7 +1120,7 @@ def test_chapterless_restore_reaching_month_menu_still_sends_input():
     actions, state = decide(frame, {'policy': policy})
     assert actions
     assert state['policy'].get('chapter') is None
-    assert not state['policy'].get('house')
+    assert not _state_flow(state['policy']).get('house')
 
 
 def _stalled_source(tmp_path, *, chapter=3, frame='a'*64, owner=None, outcome='screen_stalled'):
@@ -1174,7 +1178,7 @@ def test_native_namaste_stall_can_restore_only_bounded_foreground(setup):
                       'resume_egg_ritual': {'readings': 0, 'month': '1-5'}}
     actions, state = decide(frame, {'policy': policy})
     assert actions == [{'type': 'pad', 'buttons': ['a'], 'hold_ms': 100}]
-    assert not state['policy'].get('egg_uses') and not state['policy'].get('month_sub')
+    assert not state['policy'].get('egg_uses') and not _flow(state['policy']).get('month_sub')
 
 
 def test_verified_native_restore_context_can_detect_subsequent_title_return(setup):
@@ -1207,7 +1211,7 @@ def test_native_priest_result_boundary_restores_bounded_dialogue_without_old_tra
     assert receipt['status']=='verified' and receipt['chapter'] is None
     assert receipt['gameplay_context']=='verified_checkpoint_foreground'
     policy=read_record(setup.spec.runtime_dir / 'hanjuku_bot.json')['policy']
-    assert 'egg_uses' not in policy and 'month_sub' not in policy
+    assert 'egg_uses' not in policy and 'month_sub' not in _flow(policy)
     assert decide(frame,{'policy':policy})[0] == [{'type':'pad','buttons':['a'],'hold_ms':100}]
 
 

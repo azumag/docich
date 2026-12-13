@@ -41,6 +41,10 @@ class Frame:
         # 実質最近傍相当の結果になる。
         x_spans = _resize_axis(self.width, width)
         y_spans = _resize_axis(self.height, height)
+        if self.height == height:
+            plan = _same_height_resize_plan(x_spans)
+            if plan is not None:
+                return _resize_same_height(self, width, *plan)
         data = bytearray(width * height * 3)
         o = 0
         for y_pairs in y_spans:
@@ -157,6 +161,134 @@ def _resize_axis(src_len: int, dst_len: int):
             i += 1
         spans.append(tuple(pairs))
     return tuple(spans)
+
+
+@lru_cache(maxsize=16)
+def _same_height_resize_plan(x_spans):
+    """Row-copy plan for a vertical no-op resize, or None for wider blends.
+
+    Geometry is immutable and therefore cacheable; observation pixels are
+    never cached here.  Most output columns copy one source column.  Columns
+    covering two source columns first copy the heavier sample and are then
+    corrected only in the two cases where the generic rule can differ:
+    equal-luminance samples use their weighted mean, and equal-area samples
+    choose the brighter sample.
+    """
+    default = []
+    blends = []
+    for out_x, pairs in enumerate(x_spans):
+        if len(pairs) == 1:
+            default.append(pairs[0][0])
+            continue
+        if len(pairs) == 2:
+            (s0, w0), (s1, w1) = pairs
+            default.append(s0 if w0 >= w1 else s1)
+            blends.append((out_x, s0, w0, s1, w1))
+            continue
+        if len(pairs) == 3:
+            (s0, w0), (s1, w1), (s2, w2) = pairs
+            if w1 <= w0 + w2:
+                return None
+            default.append(s1)
+            blends.append((out_x, s0, w0, s1, w1, s2, w2))
+            continue
+        return None
+    runs = []
+    out_x = 0
+    while out_x < len(default):
+        src_x = default[out_x]
+        count = 1
+        while (out_x + count < len(default)
+               and default[out_x + count] == src_x + count):
+            count += 1
+        runs.append((src_x, count, out_x))
+        out_x += count
+    return tuple(runs), tuple(blends)
+
+
+@lru_cache(maxsize=32)
+def _mul_table(weight: int):
+    return tuple(value * weight for value in range(256))
+
+
+@lru_cache(maxsize=16)
+def _rounded_div_table(total: int):
+    half = total // 2
+    return bytes((value + half) // total for value in range(255 * total + 1))
+
+
+def _resize_same_height(frame: Frame, width: int, runs, blends):
+    """Byte-exact fast path for the native 299x224 -> 256x224 normalization."""
+    src_row = frame.width * 3
+    dst_row = width * 3
+    data = bytearray(width * frame.height * 3)
+    rgb = frame.rgb
+    for y in range(frame.height):
+        src_base = y * src_row
+        dst_base = y * dst_row
+        for src_x, count, out_x in runs:
+            size = count * 3
+            src_i = src_base + src_x * 3
+            dst_i = dst_base + out_x * 3
+            data[dst_i:dst_i + size] = rgb[src_i:src_i + size]
+        for blend in blends:
+            out_x, s0, w0, s1, w1 = blend[:5]
+            i0 = src_base + s0 * 3
+            i1 = src_base + s1 * 3
+            r0, g0, b0 = rgb[i0], rgb[i0 + 1], rgb[i0 + 2]
+            r1, g1, b1 = rgb[i1], rgb[i1 + 1], rgb[i1 + 2]
+            if len(blend) == 5 and r0 == r1 and g0 == g1 and b0 == b1:
+                continue
+            l0 = r0 + g0 + b0
+            l1 = r1 + g1 + b1
+            dst_i = dst_base + out_x * 3
+            if len(blend) == 5:
+                if l0 == l1:
+                    total = w0 + w1
+                    m0 = _mul_table(w0)
+                    m1 = _mul_table(w1)
+                    divide = _rounded_div_table(total)
+                    data[dst_i] = divide[m0[r0] + m1[r1]]
+                    data[dst_i + 1] = divide[m0[g0] + m1[g1]]
+                    data[dst_i + 2] = divide[m0[b0] + m1[b1]]
+                elif w0 == w1:
+                    chosen = i0 if l0 > l1 else i1
+                    data[dst_i:dst_i + 3] = rgb[chosen:chosen + 3]
+                continue
+            s2, w2 = blend[5:7]
+            i2 = src_base + s2 * 3
+            r2, g2, b2 = rgb[i2], rgb[i2 + 1], rgb[i2 + 2]
+            if r0 == r1 == r2 and g0 == g1 == g2 and b0 == b1 == b2:
+                continue
+            l2 = r2 + g2 + b2
+            total_weight = w0 + w1 + w2
+            mean_lum = l0 * w0 + l1 * w1 + l2 * w2
+            h0 = l0 * total_weight >= mean_lum
+            h1 = l1 * total_weight >= mean_lum
+            h2 = l2 * total_weight >= mean_lum
+            if h0 != h1 and h2 != h1:
+                continue
+            # The centre sample outweighs both edges together, so its side of
+            # the luminance split is always the majority cluster.
+            r = r1 * w1
+            g = g1 * w1
+            b = b1 * w1
+            total = w1
+            if h0 == h1:
+                r += r0 * w0
+                g += g0 * w0
+                b += b0 * w0
+                total += w0
+            if h2 == h1:
+                r += r2 * w2
+                g += g2 * w2
+                b += b2 * w2
+                total += w2
+            half = total // 2
+            data[dst_i] = (r + half) // total
+            data[dst_i + 1] = (g + half) // total
+            data[dst_i + 2] = (b + half) // total
+    return Frame(width, frame.height, bytes(data))
 
 
 @lru_cache(maxsize=128)

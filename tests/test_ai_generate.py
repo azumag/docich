@@ -29,7 +29,7 @@ class TestNativeAiGenerate(unittest.TestCase):
                     None,
                     game_name=None,
                     label="COMMENT:test",
-                    agents="opencode:deepseek-v4-flash,local",
+                    agents="opencode:deepseek-v4-flash,opencode:second",
                     prompt_file=prompt,
                     dry_run=True,
                 )
@@ -73,7 +73,7 @@ class TestNativeAiGenerate(unittest.TestCase):
                 ("NEWS", "codex"),
                 ("COMMENT", "opencode:x;true"),
                 ("COMMENT", "minimax"),
-                ("COMMENT", "opencode:x,,local"),
+                ("COMMENT", "opencode:x,,opencode:y"),
             ):
                 with self.subTest(label=label, agents=agents), self.assertRaises(ai_generate.AiError):
                     ai_generate.run_ai(
@@ -105,7 +105,7 @@ class TestNativeAiGenerate(unittest.TestCase):
             request = DispatchRequest(
                 label="COMMENT:test",
                 prompt="private prompt must not be persisted",
-                agents=parse_agents("opencode:first,local", env),
+                agents=parse_agents("opencode:first,opencode:second", env),
             )
             last_agent = root / "last_agent"
             failure_kind = root / "failure_kind"
@@ -117,9 +117,9 @@ class TestNativeAiGenerate(unittest.TestCase):
 
             self.assertEqual(result.returncode, 0)
             self.assertEqual(result.output, "answer")
-            self.assertEqual(result.last_agent, "local")
-            self.assertEqual([item[0] for item in calls], ["opencode:first", "local"])
-            self.assertEqual(last_agent.read_text(encoding="utf-8").strip(), "local")
+            self.assertEqual(result.last_agent, "opencode:second")
+            self.assertEqual([item[0] for item in calls], ["opencode:first", "opencode:second"])
+            self.assertEqual(last_agent.read_text(encoding="utf-8").strip(), "opencode:second")
             self.assertEqual(failure_kind.read_text(encoding="utf-8"), "")
             telemetry = (root / "stats").glob("*.jsonl")
             rows = "\n".join(path.read_text(encoding="utf-8") for path in telemetry)
@@ -139,7 +139,7 @@ class TestNativeAiGenerate(unittest.TestCase):
             request = DispatchRequest(
                 label="COMMENT:test",
                 prompt="prompt",
-                agents=parse_agents("opencode:first,local", env),
+                agents=parse_agents("opencode:first,opencode:second", env),
             )
             first_calls = []
 
@@ -151,8 +151,8 @@ class TestNativeAiGenerate(unittest.TestCase):
 
             first = Dispatcher(env=env, provider_caller=first_provider).dispatch(request)
             self.assertEqual(first.returncode, 0)
-            self.assertEqual(first.last_agent, "local")
-            self.assertEqual(first_calls, ["opencode:first", "local"])
+            self.assertEqual(first.last_agent, "opencode:second")
+            self.assertEqual(first_calls, ["opencode:first", "opencode:second"])
 
             second_calls = []
 
@@ -162,8 +162,8 @@ class TestNativeAiGenerate(unittest.TestCase):
 
             second = Dispatcher(env=env, provider_caller=second_provider).dispatch(request)
             self.assertEqual(second.returncode, 0)
-            self.assertEqual(second.last_agent, "local")
-            self.assertEqual(second_calls, ["local"])
+            self.assertEqual(second.last_agent, "opencode:second")
+            self.assertEqual(second_calls, ["opencode:second"])
 
     def test_muse_free_backoff_uses_model_suffix_and_utc_reset(self):
         env = {
@@ -199,13 +199,13 @@ class TestNativeAiGenerate(unittest.TestCase):
             request = DispatchRequest(
                 label="RADIO:test",
                 prompt="prompt",
-                agents=parse_agents("opencode:first,local", env),
+                agents=parse_agents("opencode:first,opencode:second", env),
                 validator=lambda output: output == "good",
             )
             result = Dispatcher(env=env, provider_caller=provider).dispatch(request)
             self.assertEqual(result.returncode, 0)
             self.assertEqual(result.output, "good")
-            self.assertEqual(calls, ["opencode:first", "local"])
+            self.assertEqual(calls, ["opencode:first", "opencode:second"])
             self.assertFalse((root / "backoff" / "opencode:first").exists())
 
     def test_dispatch_reclamps_provider_timeout_after_lock_wait(self):

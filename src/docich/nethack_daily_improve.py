@@ -46,7 +46,7 @@ _PROGRESS_INTENTS = frozenset({
     "hold_low_hp", "hold_impaired", "inspect_screen", "assess_contact",
     "explore_step", "exploration_blocked", "progress_blocked", "rest_turn",
     "retreat_step", "bump_creature", "open_door_start", "open_door_direction",
-    "descend_stairs",
+    "descend_stairs", "unblock_step",
 })
 _PROGRESS_KEYS = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ .>")
 _PROGRESS_PROMPTS = frozenset({"none", "more", "yes_no", "direction", "selection", "text", "unknown"})
@@ -83,15 +83,13 @@ def _load_config(g: GlobalConfig) -> DailyImproveConfig:
             raise NethackDailyImproveError(
                 "daily_improvement_direct_agents is required when direct improvement is enabled"
             )
-        from .llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
+        from .llm.policy import direct_chain
         try:
-            specs = parse_agents(agents.strip())
+            direct_chain(agents.strip(), os.environ, max_agents=8)
         except Exception as exc:
-            raise NethackDailyImproveError("daily improvement direct agents are invalid") from exc
-        if any(spec.provider not in DIRECT_CHAT_PROVIDERS for spec in specs):
             raise NethackDailyImproveError(
-                "daily improvement direct agents must use explicit *-api providers"
-            )
+                "daily improvement direct agents must be allowlisted *-api models"
+            ) from exc
         agents = agents.strip()
     else:
         agents = section.get("daily_improvement_agents", section.get("improve_agents", ""))
@@ -337,7 +335,7 @@ def _ai_propose(g: GlobalConfig, *, agents: str, request: Mapping[str, object]) 
     try:
         result = run_prompt(
             g,
-            label="RADIO:nethack-improve",
+            label="IMPROVE:nethack-improve",
             agents=agents,
             prompt_text=_request_prompt(request),
             timeout=300,

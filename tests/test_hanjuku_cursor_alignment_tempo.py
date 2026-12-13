@@ -11,6 +11,20 @@ FRAME = SimpleNamespace(width=256, height=224)
 GOAL = (100, 100)
 
 
+def diag(x_btn, fx, y_btn, fy):
+    """Expected simultaneous diagonal press plus single-axis residual."""
+    shared = min(fx, fy)
+    actions = []
+    if fx and fy:
+        actions.append({'type': 'pad', 'buttons': [x_btn, y_btn],
+                        'hold_ms': max(16, round(shared * 1000 / 60))})
+    if fx > shared:
+        actions.append(pad(x_btn, fx - shared))
+    if fy > shared:
+        actions.append(pad(y_btn, fy - shared))
+    return actions
+
+
 @pytest.fixture
 def roof(monkeypatch):
     monkeypatch.setattr(navigation, 'castle_roofs', lambda _frame: [
@@ -27,8 +41,8 @@ def view(position, *, marker=False, kind=None):
     ((-14, 0), [pad('left', 14)]),
     ((0, 9), [pad('down', 9)]),
     ((0, -9), [pad('up', 9)]),
-    ((9, -7), [pad('right', 9), pad('up', 7)]),
-    ((28, 28), [pad('right', 28), pad('down', 28)]),
+    ((9, -7), diag('right', 9, 'up', 7)),
+    ((28, 28), diag('right', 28, 'down', 28)),
 ])
 def test_normal_map_cursor_uses_one_frame_per_pixel(roof, offset, expected):
     position = (GOAL[0] - offset[0], GOAL[1] - offset[1])
@@ -41,10 +55,12 @@ def test_normal_map_cursor_uses_one_frame_per_pixel(roof, offset, expected):
 @pytest.mark.parametrize('offset', [(14, 0), (-14, 0), (0, 9), (0, -9), (9, -7), (28, 28)])
 def test_target_marker_keeps_half_offset_holds(roof, offset):
     position = (GOAL[0] - offset[0], GOAL[1] - offset[1])
-    expected = []
+    axis_moves = []
     for d, neg, pos in ((offset[0], 'left', 'right'), (offset[1], 'up', 'down')):
-        if abs(d) > navigation.ALIGN_TOL:
-            expected.append(pad(pos if d > 0 else neg, (abs(d) + 1) // 2))
+        frames = (abs(d) + 1) // 2 if abs(d) > navigation.ALIGN_TOL else 0
+        axis_moves.append(((pos if d > 0 else neg) if frames else None, frames))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    expected = diag(x_btn, fx, y_btn, fy) if fx or fy else []
     assert navigation._align_on_roof(view(position, marker=True), {}, FRAME, ('own',), 'k') == expected
 
 
@@ -68,9 +84,10 @@ def test_normal_cursor_reaches_the_strict_tolerance_in_one_existing_model_step(r
     assert isinstance(actions, list)
     for action in actions:
         frames = round(action['hold_ms'] * 60 / 1000)
-        axis, sign = {'left': (0, -1), 'right': (0, 1),
-                      'up': (1, -1), 'down': (1, 1)}[action['buttons'][0]]
-        position[axis] += sign * frames
+        for btn in action['buttons']:
+            axis, sign = {'left': (0, -1), 'right': (0, 1),
+                          'up': (1, -1), 'down': (1, 1)}[btn]
+            position[axis] += sign * frames
     assert tuple(position) == GOAL
     assert navigation._align_on_roof(view(tuple(position)), mem, FRAME, ('own',), 'k') == 'on'
     for key in ('align_steps', 'align_offset', 'align_stall'):

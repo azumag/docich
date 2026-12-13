@@ -57,14 +57,11 @@ class Runtime:
             agents = value.strip() if isinstance(value, str) else ""
             if not agents:
                 return ""
-            from ...llm.contracts import LlmError
-            from ...llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
+            from ...llm.policy import direct_chain
 
             try:
-                specs = parse_agents(agents)
-            except (LlmError, TypeError, ValueError):
-                return ""
-            if not specs or any(spec.provider not in DIRECT_CHAT_PROVIDERS for spec in specs):
+                direct_chain(agents, os.environ, max_agents=8)
+            except (TypeError, ValueError):
                 return ""
             return agents
         if flag != "0":

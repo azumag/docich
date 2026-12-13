@@ -195,9 +195,10 @@ def test_an_exhausted_mechanical_plan_is_rebuilt_with_new_sorties():
     assert plan.get('source') == 'mechanical', plan
     targets = [o['target'] for o in plan.get('orders') or []]
     assert targets, plan
-    # The in-flight target is excluded; a new plan offers the remaining work.
+    # The in-flight target stays offered while fewer than the wave cap are
+    # marching (owner 2026-11-28: 波状出撃), alongside the remaining work.
     assert 'ジョンリギ' in targets, plan
-    assert 'ゴーメン' not in targets or _plan_region(mem)['orders'].get(step) != 'launched'
+    assert 'ゴーメン' in targets, plan
 
 
 def test_a_settled_interim_step_is_skipped_for_the_next_candidate():

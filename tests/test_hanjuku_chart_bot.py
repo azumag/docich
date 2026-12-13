@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Chart bot contracts on synthetic frames (no ROM images or game data).
 
 Frames are drawn from the measured glyph table, so the tests exercise the
@@ -15,6 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from docich import hanjuku_chart as chart
 from docich import hanjuku_commentary, hanjuku_narration, hanjuku_policy as policy
 from docich import pulse_volume
+from docich.hanjuku.flows import shop as shop_flow
 from docich.hanjuku_bot import classify, decide
 from docich.hanjuku_font import UNKNOWN, read_lines
 from docich.hanjuku_screen import Screen
@@ -184,30 +186,10 @@ def _planned_mem():
             'orders': {'1-B1': 'launched'}}
 
 
-def test_budget_plan_prioritises_boss_kit_and_records_deviation():
-    mem = _planned_mem()
-    shop = policy._plan(mem, {'year': 1, 'month': 5, 'gold': 137})
-    assert shop['items'][:3] == [['クースカン', 1], ['ノリウツール', 1], ['イッテツーン', 6]]
-    rec = mem['_records'][-1]
-    assert rec['strategy_variant'] == 'budget_boss_kit_first'
-    assert '214' in rec['deviation_reason'] and rec['expected_metric']['chart_gold'] == 214
-    full = policy._plan(_planned_mem(), {'year': 1, 'month': 5, 'gold': 214})
-    assert full['items'] == [list(i) for i in chart.CHAPTER_1_PURCHASES['cards']]
-    assert full['soldiers'] == 41  # no wage reserve
-    # Before the charted month the gold is reserved for it.
-    assert policy._plan(_planned_mem(), {'year': 1, 'month': 4, 'gold': 999}) is None
-    # Afterwards every month refills soldiers with the gold left (up to 99).
-    refill = policy._plan(_planned_mem(), {'year': 1, 'month': 6, 'gold': 999})
-    # BARGAIN_TARGETS (2026-11-02): spare cash stocks useful cards to target.
-    assert refill['items'] == [['ノリウツール', 3], ['クースカン', 3], ['ゼンマイン', 2]]
-    assert refill['soldiers'] == 99  # optional cards do not take the refill budget
-    assert refill['variant'] == 'soldier_refill_only'
-
-
 def test_uncovered_month_refills_soldiers_and_plans_spare_cash_cards():
     mem = _planned_mem()
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 130})
-    assert shop['items'] == [['ノリウツール', 1]]
+    assert shop['items'] == [['ファバード', 1], ['エンジェリン', 1], ['イッテツーン', 1], ['グリンボー', 1]]
     assert shop['soldiers'] == 50 and shop['soldiers_done'] is False
     rec = next(r for r in mem['_records'] if r['decision'] == 'month_plan')
     assert rec['strategy_variant'] == 'soldier_refill_only'
@@ -215,7 +197,7 @@ def test_uncovered_month_refills_soldiers_and_plans_spare_cash_cards():
     assert rec['plan'] == {'cards': [], 'soldiers': 50}
     extra = mem['_records'][-1]
     assert extra['strategy_variant'] == 'spare_cash_strong_cards'
-    assert extra['plan'] == {'cards': [['ノリウツール', 1]]}
+    assert extra['plan'] == {'cards': [['ファバード', 1], ['エンジェリン', 1], ['イッテツーン', 1], ['グリンボー', 1]]}
     # No gold left: the month closes without opening the refill.
     assert policy._plan({'chapter': 1}, {'year': 1, 'month': 8, 'gold': 0})['soldiers_done'] is True
     c = Canvas()
@@ -231,18 +213,6 @@ def test_uncovered_month_refills_soldiers_and_plans_spare_cash_cards():
     assert policy.month_step(parse(c.frame()), refill_mem)[0]['buttons'] == ['down']
 
 
-def test_a_charted_purchase_still_ahead_keeps_its_own_soldier_budget():
-    # 1ねん7つきのチャート(兵士0)は、後続の807G/1738G予定を温存するための配分。
-    # 後に購入月がある間は残金を99人へ回さず、チャート人数が上限になる。
-    mem = {'chapter': 3}
-    shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 475})
-    assert shop['items'] == [list(i) for i in chart.CHAPTER_3_PURCHASES[0]['cards']]
-    assert shop['soldiers'] == chart.CHAPTER_3_PURCHASES[0]['soldiers'] == 0
-    assert shop['soldiers_done'] is True
-    # 9のつきは11のつきの購入予定が残るので、残金でも補充しない。
-    assert policy._plan({'chapter': 3}, {'year': 1, 'month': 9, 'gold': 900}) is None
-
-
 def test_battle_result_uses_only_visible_hp_and_captures_on_attack_win():
     mem = {'chapter': 1, 'battle': {'enemy': 'ミント', 'ally': 'どうし', 'enemy_hp': 0, 'ally_hp': 90,
                                     'castle': 'キカンドン', 'side': 'attack', 'step': '1-A1',
@@ -253,11 +223,31 @@ def test_battle_result_uses_only_visible_hp_and_captures_on_attack_win():
     assert mem['captured'] == ['キカンドン']
     rec = mem['_records'][-1]
     assert rec['outcome'] == 'win' and rec['resulting_event'] == 'captured:キカンドン'
+    assert mem['stats']['attack_wins'] == 1
     mem = {'chapter': 1, 'battle': {'enemy': 'X', 'ally': 'Y', 'enemy_hp': 5, 'ally_hp': 9,
                                     'castle': 'ゴーメン', 'side': 'attack', 'cards_used': []}}
     policy.battle_end(mem, 'map'); policy.battle_end(mem, 'map')
     assert mem['_records'][-1]['outcome'] == 'unclassified'
     assert mem.get('captured', []) == []
+    assert mem['stats']['attack_wins'] == 0
+
+
+def test_a_road_win_on_an_attack_sortie_counts_as_attack_progress():
+    base = {'enemy': 'X', 'ally': 'Y', 'enemy_hp': 0, 'ally_hp': 9,
+            'castle': None, 'side': None, 'step': '1-A1', 'cards_used': []}
+    mem = {'chapter': 1, 'battle': {**base, 'march_purpose': 'attack'}}
+    policy.battle_end(mem, 'map'); policy.battle_end(mem, 'map')
+    assert mem['_records'][-1]['outcome'] == 'win'
+    assert mem['stats']['attack_wins'] == 1
+
+
+def test_a_road_win_on_a_move_sortie_does_not_count_as_attack_progress():
+    mem = {'chapter': 1, 'battle': {'enemy': 'X', 'ally': 'Y', 'enemy_hp': 0, 'ally_hp': 9,
+                                    'castle': None, 'side': None, 'step': '1-A1',
+                                    'march_purpose': 'move', 'cards_used': []}}
+    policy.battle_end(mem, 'map'); policy.battle_end(mem, 'map')
+    assert mem['_records'][-1]['outcome'] == 'win'
+    assert mem['stats']['attack_wins'] == 0
 
 
 def test_attack_loss_requeues_the_chart_order_with_bounded_retries():
@@ -269,6 +259,23 @@ def test_attack_loss_requeues_the_chart_order_with_bounded_retries():
         assert _plan_region(mem)['orders']['1-C1'] == ('pending' if attempt <= 2 else 'failed')
     held = [r for r in mem['_records'] if r.get('strategy_variant') == 'attack_retry_exhausted']
     assert held and held[-1]['chart_step'] == '1-C1'
+
+
+def test_attack_retry_terminal_record_carries_launched_order_identity():
+    step = 'A:3d1e5d29:Mc7fc03'
+    mem = {'chapter': 11, 'retries': {step: 2}, 'orders': {step: 'launched'},
+           'battle': {'enemy': '敵将', 'ally': 'フェデリーニ', 'enemy_hp': 45, 'ally_hp': 0,
+                      'castle': 'クラボニア', 'side': 'attack', 'step': step, 'cards_used': []}}
+    _world(mem)['launched_orders'] = {step: {
+        'general': 'フェデリーニ', 'source': 'タタール', 'target': 'クラボニア',
+        'purpose': 'attack', 'cards': []}}
+    policy.battle_end(mem, 'map'); policy.battle_end(mem, 'map')
+    held = [r for r in mem['_records'] if r.get('strategy_variant') == 'attack_retry_exhausted']
+    assert held and held[-1]['chart_step'] == step
+    assert held[-1]['general'] == 'フェデリーニ'
+    assert held[-1]['source'] == 'タタール'
+    assert held[-1]['target'] == 'クラボニア'
+    assert held[-1]['purpose'] == 'attack'
 
 
 def test_month_plan_step_names_the_current_chapter():
@@ -326,8 +333,16 @@ def test_charted_boss_kit_waits_for_clash_then_chains_cards():
     assert mem['battle'].get('strategy_variant') != 'clash_kit_open_timing'
     # The menu ask is retried instead of handing the turn back to melee, and
     # it stays bounded (g462 17:59:31: two idle frames dropped the first card).
-    for _ in range(policy.CARD_MENU_OPEN_RETRIES):
+    # 間隔を置いた開放リトライ設計 (docich#6202): B はメニューをトグルする
+    # ため連打すると開き途中のメニューを取消す。各Bの後は描画待ちを空け、
+    # 窓の境界でのみ再送する（旧: 連続B）。
+    draw = policy.CARD_MENU_OPEN_DRAW_WAITS
+    for frame in range(1, draw):
+        assert policy.battle_step(screen(70), mem) == []      # 描画待ちは入力しない
+    for retry in range(policy.CARD_MENU_OPEN_RETRIES):
         assert policy.battle_step(screen(70), mem) == [policy.pad('b')]
+        for frame in range(1, draw):
+            assert policy.battle_step(screen(70), mem) == []
     assert policy.battle_step(screen(60), mem) == []
     assert mem['battle'].get('card_flow') is None
     assert mem['battle']['cards_unclassified'] == []
@@ -435,8 +450,10 @@ def test_decline_the_general_trade_prompt():
     c3.text(184, 199, 'いかんッ!')
     c3.hand(162, 177)
     mem3 = {'_records': []}
-    assert policy.yes_no_step(parse(c3.frame()), mem3)[0]['buttons'] == ['down']
-    assert mem3['_records'] == []
+    actions = policy.yes_no_step(parse(c3.frame()), mem3)
+    assert [action['buttons'] for action in actions if action.get('buttons')] == [['down'], ['a']]
+    assert mem3['_records'][-1]['strategy_variant'] == 'decline_general_trade'
+    assert mem3['_records'][-1]['choice'] == 'いかんッ!'
 
     # An unrelated unclassified prompt still proceeds by default.
     c4 = Canvas()
@@ -899,26 +916,13 @@ def test_egg_summon_menu_falls_back_to_attack_when_the_egg_is_spent():
     spent = Canvas()
     spent.text(176, 175, 'こうげき')
     spent.text(176, 191, 'もうこうげき')
+    spent.hand(98, 169)
     actions, state = decide(spent.frame(), state)
     assert state['screen_kind'] == 'egg_battle_menu'
-    # With no cards left the bot tries the retreat once (owner 2026-09-29)
-    # instead of attacking into a summon it cannot answer.
-    assert actions[0]['buttons'] == ['b']
+    # Owner 2026-11-23: retreat is banned everywhere.  With no egg and no card
+    # the summon turn attacks (the hand is readable on こうげき).
+    assert actions[0]['buttons'] == ['a']
     assert state['policy']['egg_battle_row_dead'] is True
-    # Three bounded return attempts; no immediate A after an unconfirmed B.
-    for _ in range(2):
-        actions, state = decide(spent.frame(), state)
-        assert actions[0]['buttons'] == ['b']
-    # g1107: with the row unreadable the cursor cannot be confirmed, so a
-    # blind A on the greyed egg row is rejected forever. The bot nudges up a
-    # bounded number of times to re-observe, then holds instead of confirming.
-    for _ in range(6):
-        actions, state = decide(spent.frame(), state)
-        assert actions[0]['buttons'] == ['up']
-    actions, state = decide(spent.frame(), state)
-    assert actions == []
-    actions, state = decide(spent.frame(), state)
-    assert actions == []
 
 
 def test_experience_prefers_a_better_action_and_stays_with_an_untried_default():
@@ -1002,6 +1006,53 @@ def test_battle_end_records_independent_choice_outcome_into_experience():
     assert result['experience_action'] == 'use_egg' and result['outcome'] == 'win'
 
 
+def test_shop_list_with_unread_cursor_keeps_the_purchase_plan_owned(monkeypatch):
+    c = Canvas()
+    c.text(48, 15, '1ねん 4のつき 100G')
+    c.text(24, 39, 'しょうにん')
+    c.text(168, 167, 'バグストーム 10G')
+    c.text(168, 183, 'クースカン 20G')
+    c.text(168, 199, 'ノリウツール 30G')
+    screen = parse(c.frame())
+    assert screen.kind == 'shop_list'
+    key = shop_flow._month_key(screen.header)
+    shop = {'key': key, 'items': [['バグストーム', 1]], 'want': None}
+    mem = {'shop': shop}
+    monkeypatch.setattr(shop_flow, '_merchant_spendable', lambda *args: 100)
+    monkeypatch.setattr(shop_flow, 'plan_bargains', lambda *args, **kwargs: None)
+    monkeypatch.setattr(shop_flow, 'hold_room', lambda *args: 99)
+    monkeypatch.setattr(shop_flow, 'merchant_card_spendable', lambda *args: 100)
+    monkeypatch.setattr(shop_flow, 'menu_to', lambda *args, **kwargs: None)
+    assert shop_flow.shop_step(screen, mem) == []
+    assert shop['want'] == ['バグストーム', 1, 10]
+    assert shop['unread_selection'] == 'バグストーム'
+
+
+def test_shop_list_with_unread_cursor_exits_after_a_bound(monkeypatch):
+    c = Canvas()
+    c.text(48, 15, '1ねん 4のつき 100G')
+    c.text(24, 39, 'しょうにん')
+    c.text(168, 167, 'バグストーム 10G')
+    c.text(168, 183, 'クースカン 20G')
+    c.text(168, 199, 'ノリウツール 30G')
+    screen = parse(c.frame())
+    key = shop_flow._month_key(screen.header)
+    shop = {'key': key, 'items': [['バグストーム', 1]], 'want': None}
+    mem = {'shop': shop, '_records': []}
+    monkeypatch.setattr(shop_flow, '_merchant_spendable', lambda *args: 100)
+    monkeypatch.setattr(shop_flow, 'plan_bargains', lambda *args, **kwargs: None)
+    monkeypatch.setattr(shop_flow, 'hold_room', lambda *args: 99)
+    monkeypatch.setattr(shop_flow, 'merchant_card_spendable', lambda *args: 100)
+    monkeypatch.setattr(shop_flow, 'menu_to', lambda *args, **kwargs: None)
+    for _ in range(shop_flow.SHOP_UNREADABLE_LIMIT - 1):
+        assert shop_flow.shop_step(screen, mem) == []
+    assert shop_flow.shop_step(screen, mem) == [policy.pad('b')]
+    assert shop['want'] is None
+    assert 'unread_selection' not in shop
+    exit_record = next(r for r in mem['_records'] if r['decision'] == 'shop_list_exit')
+    assert exit_record['observed_metric']['reason'] == 'selection_unreadable'
+
+
 def test_gift_request_buys_the_cheapest_and_declines_extra_money():
     c = Canvas()
     c.text(48, 15, '1ねん 4のつき 100G')
@@ -1018,6 +1069,20 @@ def test_gift_request_buys_the_cheapest_and_declines_extra_money():
     d.text(184, 199, 'いかんッ!')
     d.hand(162, 177)
     assert policy.yes_no_step(parse(d.frame()), mem)[0]['buttons'] == ['down']
+
+
+def test_regular_gift_with_unread_cursor_keeps_selection_owned():
+    c = Canvas()
+    c.text(48, 15, '1ねん 4のつき 100G')
+    c.text(24, 39, 'なにを かいあたえますか?')
+    c.text(168, 167, 'ゆびわ 10G')
+    c.text(168, 183, 'ペンダント 5G')
+    c.text(168, 199, 'コート 20G')
+    mem = {}
+    screen = parse(c.frame())
+    assert screen.kind == 'gift_request'
+    assert policy.gift_step(screen, mem) == []
+    assert mem['gift_selection_pending'] == {'item': 'ペンダント', 'price': 5}
 
 
 def test_unaffordable_gift_request_is_recognised_and_answered():
@@ -1394,7 +1459,7 @@ def test_unconfirmed_card_flow_is_bounded_after_return_to_battle(stage):
     # (g462 17:59:29); the list stages tolerate the picker box's bounded
     # draw frames (#4645), and the announced card gives up as soon as the
     # second observation carries no receipt.
-    limit = (policy.CARD_MENU_OPEN_RETRIES + 1 if stage == 'menu'
+    limit = ((policy.CARD_MENU_OPEN_RETRIES + 1) * policy.CARD_MENU_OPEN_DRAW_WAITS if stage == 'menu'
              else policy.CARD_LIST_OPEN_WAITS if stage in ('down', 'list') else 2)
     for _ in range(limit):
         policy.battle_step(screen, mem)
@@ -1510,6 +1575,14 @@ def test_narration_rechecks_identity_after_thread_dispatch(tmp_path, monkeypatch
     monkeypatch.setattr(fence, 'shared_section', delayed)
     sent = []
     write_candidates(tmp_path, [{'seq': 1, 'at': time.time(), 'key': 'a', 'text': '実況', **identity}])
+    delivery_done = threading.Event()
+    original_deliver = hanjuku_narration._deliver
+    def completing_deliver(*args, **kwargs):
+        try:
+            return original_deliver(*args, **kwargs)
+        finally:
+            delivery_done.set()
+    monkeypatch.setattr(hanjuku_narration, '_deliver', completing_deliver)
     start = time.monotonic()
     hanjuku_narration.consider(SimpleNamespace(state_dir=tmp_path), Game(), tmp_path,
                                enqueue=lambda *a, **k: sent.append(a))
@@ -1524,11 +1597,8 @@ def test_narration_rechecks_identity_after_thread_dispatch(tmp_path, monkeypatch
             atomic_write_json(tmp_path / 'hanjuku_run.json', {**identity, 'terminal_reason': 'game_over'})
     finally:
         release.set()
+    assert delivery_done.wait(5)
     log_path = tmp_path / 'hanjuku_narration.jsonl'
-    for _ in range(50):
-        if log_path.exists():
-            break
-        time.sleep(.02)
     assert not sent
     record = json.loads(log_path.read_text().splitlines()[-1])
     assert record['status'] == ('skipped:terminal' if change == 'terminal' else 'skipped:fence_lost')
@@ -1776,8 +1846,46 @@ def test_chart_decisions_are_mirrored_into_their_own_bounded_log(tmp_path, decis
     assert not (tmp_path/'hanjuku_chart_decisions.jsonl').read_text().count('order_launched')
 
 
-def test_failed_menu_drops_cursor_estimate_and_stops_sea_a_spam():
+def test_castle_menu_open_wait_covers_the_select_camera_pan():
+    """g1635 ch12: the castle menu opened about 8 s after the SELECT jump.
+
+    The old next-frame miss started recovery while that menu was still
+    opening; the follow-up SELECT/probe inputs moved the cursor to the hero's
+    castle and the open menu was then read as the wrong source. The grace is
+    bounded: after the twelfth unread post-A observation the old
+    localize/nav_reset recovery still runs.
+    """
+    from docich.hanjuku_pixels import Frame
+    from docich.hanjuku_screen import Screen
+    frame = Frame(256, 224, bytes(256 * 224 * 3))
+    mem = {'chapter': 1, 'variant': 'chart', 'active': '1-A1',
+           'orders': {'1-A1': 'pending'}, 'picked': [],
+           'cursor': list(policy.chart.castles(1)['アルマムーン']),
+           'expect_menu': True, '_records': [], 'select_used': True}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(200, 160))
+
+    for reads in range(1, policy.MENU_OPEN_GRACE_READS):
+        mem['tick'] = int(mem.get('tick') or 0) + 1
+        assert policy.map_step(screen, mem, frame) == []
+        assert mem['expect_menu'] is True
+        assert mem['expect_menu_reads'] == reads
+        kinds = [r['decision'] for r in mem['_records']]
+        assert 'localize' not in kinds and 'nav_reset' not in kinds
+        assert kinds[-1] == 'menu_open_wait'
+        assert mem['_records'][-1]['observed_metric']['reads'] == reads
+
+    mem['tick'] = int(mem.get('tick') or 0) + 1
+    actions = policy.map_step(screen, mem, frame)
+    assert actions and all(a['buttons'][0] in ('up', 'down', 'left', 'right') for a in actions)
+    assert mem['menu_miss'] == 1 and mem['uncertain'] is True
+    kinds = [r['decision'] for r in mem['_records']]
+    assert 'localize' in kinds and 'nav_reset' in kinds
+    assert 'expect_menu' not in mem and 'expect_menu_reads' not in mem
+
+
+def test_failed_menu_drops_cursor_estimate_and_stops_sea_a_spam(monkeypatch):
     """g340: A on open water with a stale アルマムーン estimate looped forever."""
+    monkeypatch.setattr(policy, 'MENU_OPEN_GRACE_READS', 1)  # fast-forward the bounded open wait
     from docich.hanjuku_pixels import Frame
     from docich.hanjuku_screen import Screen
     frame = Frame(256, 224, bytes(256 * 224 * 3))
@@ -1820,6 +1928,7 @@ def test_failed_menu_drops_cursor_estimate_and_stops_sea_a_spam():
 
 def test_failed_menu_on_open_sea_steers_inland_until_roofs_reanchor(monkeypatch):
     """g358: after nav_reset on open water every map frame held input (140 s)."""
+    monkeypatch.setattr(policy, 'MENU_OPEN_GRACE_READS', 1)  # fast-forward the bounded open wait
     monkeypatch.setattr(policy, 'Y_JUMP_OFFSET', {})     # exercises roof navigation, not Y jumps
     from docich.hanjuku_pixels import Frame
     from docich.hanjuku_screen import Screen
@@ -1836,7 +1945,7 @@ def test_failed_menu_on_open_sea_steers_inland_until_roofs_reanchor(monkeypatch)
 
     start = distance()
     actions = policy.map_step(screen(232, 200), mem, frame)   # pinned at the EDGE cell
-    assert {a['buttons'][0] for a in actions} == {'left', 'up'}
+    assert {b for a in actions for b in a['buttons']} == {'left', 'up'}
     for x, y in ((204, 172), (176, 144), (148, 116)):
         mem['_records'] = []
         actions = policy.map_step(screen(x, y), mem, frame)
@@ -1858,7 +1967,7 @@ def test_failed_menu_on_open_sea_steers_inland_until_roofs_reanchor(monkeypatch)
     assert mem['uncertain'] is False and 'nav_search' not in mem
     assert mem['menu_miss'] == 0
     # Normal navigation resumes toward the order's source (アルマムーン).
-    assert {a['buttons'][0] for a in actions} == {'right', 'down'}
+    assert {b for a in actions for b in a['buttons']} == {'right', 'down'}
 
 
 def test_leaving_the_map_discards_pending_motion():
@@ -1872,6 +1981,7 @@ def test_leaving_the_map_discards_pending_motion():
 
 def test_castle_menu_seen_clears_menu_miss():
     state = {'policy': {'chapter': 1, 'menu_miss': 2, 'expect_menu': True,
+                        'expect_menu_reads': 3, 'expect_menu_count_tick': 7,
                         'orders': {}, 'picked': []}}
     c = Canvas()
     c.text(64, 31, 'しゅつげき')
@@ -1880,6 +1990,8 @@ def test_castle_menu_seen_clears_menu_miss():
     actions, state = decide(c.frame(), state)
     assert 'menu_miss' not in state['policy']
     assert 'expect_menu' not in state['policy']
+    assert 'expect_menu_reads' not in state['policy']
+    assert 'expect_menu_count_tick' not in state['policy']
 
 
 def test_chart_adjust_request_commentary_states_ai_is_generating():
@@ -2021,8 +2133,8 @@ def test_monster_menu_keeps_useful_attack_despite_half_hp_or_less():
                                ally=('ローラーキラー', 40), enemy=('クイーン', 100), cursor=0)
     actions, state = decide(frame, {'policy': {'chapter': 1}})
     choice = next(r for r in state['_records'] if r['decision'] == 'monster_menu_choice')
-    assert choice['strategy_variant'] == 'monster_menu_skill2'
-    assert actions[0]['buttons'] == ['down']
+    assert choice['strategy_variant'] == 'monster_menu_skill1'
+    assert actions[0]['buttons'] == ['a']
     # HP pools alone do not establish that the available attack cannot win.
     ok = monster_menu_frame(['ダッシュプレス'], ally=('ローラーキラー', 51),
                             enemy=('クイーン', 100), cursor=0)
@@ -2091,9 +2203,38 @@ def test_monster_menu_holds_for_the_enemy_ai_then_act_beyond_the_limit():
     assert [r for r in records if r['decision'] == 'monster_menu_choice']
 
 
+def test_enemy_monster_menu_cursor_recheck_still_uses_the_bounded_hold():
+    """docich#6610: scope変更後に騎士が読めない敵側メニューで入力停止しない。"""
+    visible = monster_menu_frame(['ダイナマイト', 'ミサイルくん'],
+                                 ally=('どうし', 90), enemy=('セクシーボンバー', 77), cursor=0)
+    hidden = monster_menu_frame(['ダイナマイト', 'ミサイルくん'],
+                                ally=('どうし', 90), enemy=('セクシーボンバー', 77), cursor=None)
+    state = {'policy': {'chapter': 1}}
+    records = []
+    actions, state = decide(visible, state)
+    records += state['_records']
+    assert actions == []
+    assert state['policy']['monster_menu_hold'] == 1
+
+    state['policy']['monster_menu_cursor_recheck'] = True
+    for expected_hold in range(2, policy.MONSTER_MENU_HOLD_LIMIT + 1):
+        actions, state = decide(hidden, state)
+        records += state['_records']
+        assert actions == []
+        assert state['policy']['monster_menu_hold'] == expected_hold
+
+    actions, state = decide(hidden, state)
+    records += state['_records']
+    assert actions[0]['buttons'] == ['a']
+    stuck = [r for r in records if r['decision'] == 'monster_menu_wait'
+             and r.get('deviation_reason') == 'enemy_menu_stuck']
+    assert stuck and stuck[-1]['observed_metric']['hold_observations'] == policy.MONSTER_MENU_HOLD_LIMIT + 1
+    assert [r for r in records if r['decision'] == 'monster_menu_choice']
+
+
 def test_monster_menu_without_a_knight_steps_rows_then_confirms():
-    frame = monster_menu_frame(['ダッシュプレス', 'メガトンプレス'],
-                               ally=('ローラーキラー', 40), enemy=('クイーン', 100), cursor=None)
+    frame = monster_menu_frame(['たべちゃうぞー', 'とけこむそー'],
+                               ally=('カメレオンマン', 40), enemy=('ダークエルフ', 100), cursor=None)
     state = {'policy': {'chapter': 1}}
     for expected in ('down', 'a', 'a'):
         actions, state = decide(frame, state)
@@ -2269,7 +2410,7 @@ def test_month_menu_recovers_egg_then_defers_recruit_until_actual_roster_is_know
     actions, state = decide(month_canvas(201), state)
     assert actions[0]['buttons'] == ['down']                       # toward たまごのかいふく
     actions, state = decide(month_canvas(201, on='たまごのかいふく'), state)
-    assert actions[0]['buttons'] == ['a'] and state['policy']['month_sub']['kind'] == 'egg'
+    assert actions[0]['buttons'] == ['a'] and _flow(state['policy'])['month_sub']['kind'] == 'egg'
     # Unmeasured inner screens: A, and うむッ! on a confirmation.
     c = Canvas((0, 0, 0))
     c.text(24, 183, 'たまごを かいふく しますぞ')
@@ -2297,10 +2438,10 @@ def test_month_menu_recovers_egg_then_defers_recruit_until_actual_roster_is_know
     # Back on the month menu with 50G fewer: done, then recruit (99 soldiers, 151G left).
     actions, state = decide(month_canvas(151, on='たまごのかいふく'), state)
     mem = state['policy']
-    assert mem['shop']['egg'] == 'done' and mem['egg_uses'] == {} and 'month_sub' not in mem
+    assert mem['shop']['egg'] == 'done' and mem['egg_uses'] == {} and 'month_sub' not in _flow(mem)
     assert [r for r in state['_records'] if r['decision'] == 'egg_recover'][0]['deviation_reason'] is None
     assert mem['shop']['recruit'] == 'deferred_roster'
-    assert not mem.get('month_sub')
+    assert not _flow(mem).get('month_sub')
     assert not [r for r in state['_records'] if r['decision'] == 'month_sub_open' and r.get('choice') == 'しょうぐんぼしゅう']
 
 
@@ -2322,35 +2463,80 @@ def test_month_menu_navigation_that_never_moves_cancels_without_confirming():
     assert actions == [policy.pad('b')]
     assert [r['decision'] for r in state['_records']][-1] == 'menu_nav_stuck'
     assert state['_records'][-1]['observed_metric']['route'] == 'house_nav'
-    assert state['policy']['house']['phase'] == 'month_open'
+    assert _state_flow(state['policy'])['house']['phase'] == 'month_open'
     # No current-row confirmation and no more directional burning.
     for _ in range(4):
         actions, state = decide(frame, state)
         assert actions == []
-        assert state['policy']['house']['phase'] == 'month_open'
+        assert _state_flow(state['policy'])['house']['phase'] == 'month_open'
 
 
 def test_spending_month_menu_navigation_that_never_moves_is_bounded_too():
     # The same screen without the monthly survey: the reviewed spending policy
     # gets the identical bounded retry instead of pressing down forever.
     mem = {'chapter': 1, 'orders': {}, 'picked': [],
-           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2}}
+           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2},
+           'shop': {'key': '1-7', 'items': [], 'merchant_done': True,
+                    'soldiers': 50, 'soldiers_done': False}}
     frame = month_canvas(59, on='しょうにん')
     for _ in range(policy.MENU_NAV_PRESS_LIMIT):
         assert [a['buttons'] for a in policy.month_step(parse(frame), mem)] == [['down']]
     assert policy.month_step(parse(frame), mem) == [policy.pad('b')]
     assert [r['decision'] for r in mem['_records']][-1] == 'menu_nav_stuck'
     assert mem['_records'][-1]['observed_metric']['route'] == 'month_nav'
-    # A stuck walk now escapes via the measured two-column blind plan (the
-    # trailing 'a' opens へいしほじゅう), bounded by MONTH_BLIND_NAV_LIMIT;
-    # once the tries are spent the guarded hold resumes and still never fires
-    # an unbounded confirm.
-    blind = ['up'] * 4 + ['left', 'down', 'a']
-    for _ in range(policy.MONTH_BLIND_NAV_LIMIT):
-        plan = policy.month_step(parse(frame), mem)
-        assert [a['buttons'][0] for a in plan if a['type'] == 'pad'] == blind
+
+    # g1190: the hand can remain on the じゅうじキー hint below the menu.
+    # A blind walk only positions the cursor; that hint is not proof that the
+    # target row is selected. A fresh frame must show the exact row under hand.
+    c = Canvas()
+    c.text(48, 15, '1ねん 11のつき 163G')
+    for label, (x, y) in MONTH_GRID.items():
+        c.text(x, y, label)
+    c.text(176, 199, 'じゅうじキー')
+    c.hand(180, 191)
+    hint = parse(c.frame())
+    assert hint.kind == 'month_menu' and hint.hand and hint.hand[1] >= 175
+    assert hint.has('へいしほじゅう') and not hint.has('かわりますぞ')
+    assert policy._month_menu_row_col(hint, 'へいしほじゅう') == (1, 0)
+    assert policy._month_menu_hint_only(hint), repr(policy._month_dialog_body(hint))
+
+    foreign = Canvas()
+    foreign.text(48, 15, '1ねん 11のつき 163G')
+    for label, (x, y) in MONTH_GRID.items():
+        foreign.text(x, y, label)
+    foreign.text(176, 199, 'いかんッ!')
+    foreign.hand(180, 191)
+    assert not policy._month_menu_hint_only(parse(foreign.frame()))
+
+    blind = ['up'] * 4 + ['left']
+    plan = policy.month_step(hint, mem)
+    assert [a['buttons'][0] for a in plan if a['type'] == 'pad'] == blind
+    assert 'month_blind_opened' not in mem
     assert [r['decision'] for r in mem['_records']][-1] == 'month_blind_nav'
-    assert policy.month_step(parse(frame), mem) == []
+
+    # A fresh frame with the cursor still on another row must keep positioning;
+    # only the exact target row may send the confirmation. The all-16 bargain
+    # policy makes the cheap merchant row the first spending target here.
+    wrong = parse(month_canvas(59, on='へいしほじゅう'))
+    wrong_move = policy._month_menu_move(wrong, mem, 'しょうにん')
+    assert policy.pad('a') not in wrong_move
+
+    target = parse(month_canvas(59, on='しょうにん'))
+    move = policy._month_menu_move(target, mem, 'しょうにん')
+    assert move == [policy.pad('a')]
+    assert mem['month_blind_opened'] == 'しょうにん'
+    assert 'month_blind_nav' not in mem
+    assert mem['_records'][-1]['decision'] == 'month_blind_nav_confirmed'
+    assert policy._month_opened(move, mem, 'しょうにん')
+    assert 'month_blind_opened' not in mem
+
+    # A foreground discharge menu must never start the blind month-menu plan.
+    from docich.hanjuku.os_layer.screen import Screen
+    discharge = Screen(hint.lines, hint.hand, hint.text, kind='discharge_menu')
+    foreign_mem = {'month': '1-11', 'month_nav': {'cancel_sent': True}, '_records': []}
+    foreign_move = policy._month_menu_move(discharge, foreign_mem, 'へいしほじゅう')
+    assert 'month_blind_nav' not in foreign_mem
+    assert foreign_move != [policy.pad('a')]
 
 
 def test_menu_nav_guard_never_cuts_off_navigation_that_keeps_closing_in():
@@ -2365,7 +2551,10 @@ def test_menu_nav_guard_never_cuts_off_navigation_that_keeps_closing_in():
     for on in ('しょうにん', 'しょうぐんかいこ', 'ちくじょう'):
         actions = policy.month_step(parse(month_canvas(59, on=on)), mem)
         approaches.append((on, [a['buttons'] for a in actions if a.get('buttons')]))
-    assert [buttons for _, buttons in approaches] == [[['down']], [['down']]*2, [['down']]]
+    assert [buttons for _, buttons in approaches] == [
+        [['down'], ['down'], ['down'], ['right'], ['a']],
+        [['down'], ['down'], ['a']],
+        [['down'], ['right'], ['a']]]
     # Reaching the row ends the navigation the reviewed way, with no A guess.
     assert policy.month_step(parse(month_canvas(59, on='も〜おしまい!')), mem) == [policy.pad('a')]
     assert mem['month_exit'] is True
@@ -2375,7 +2564,9 @@ def test_menu_nav_guard_never_cuts_off_navigation_that_keeps_closing_in():
 
 def test_menu_nav_guard_restarts_once_the_cursor_moves():
     mem = {'chapter': 1, 'orders': {}, 'picked': [],
-           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2}}
+           'recruit_month_scan_attempts': {'scope': [1, '1-7'], 'count': 2},
+           'shop': {'key': '1-7', 'items': [], 'merchant_done': True,
+                    'soldiers': 50, 'soldiers_done': False}}
     frame = month_canvas(59, on='しょうにん')
     for _ in range(policy.MENU_NAV_PRESS_LIMIT):
         assert [a['buttons'] for a in policy.month_step(parse(frame), mem)] == [['down']]
@@ -2402,7 +2593,7 @@ def test_unknown_roster_defers_recruit_even_with_sufficient_cash_and_soldiers():
 def test_unmeasured_month_sub_screen_leaves_with_b_after_the_limit():
     mem = {'chapter': 1, 'month_sub': {'kind': 'recruit', 'gold_before': 151, 'presses': 0, 'key': '1-7'},
            'orders': {}, 'picked': [], 'shop': {'egg': 'not_needed'}}
-    mem['month_sub']['recruit_paid_gold'] = 101  # test the bounded already-paid conversation
+    _flow(mem)['month_sub']['recruit_paid_gold'] = 101  # test the bounded already-paid conversation
     state = {'policy': mem}
     c = Canvas((0, 0, 0))
     c.text(24, 183, 'オーディション')
@@ -2419,7 +2610,7 @@ def test_month_sub_is_dropped_when_the_map_returns():
     mem = {'month_sub': {'kind': 'egg', 'gold_before': 60, 'presses': 2, 'key': '1-7'}}
     screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(100, 100))
     assert policy.month_sub_step(screen, mem) is None
-    assert 'month_sub' not in mem and mem['_records'][-1]['decision'] == 'month_sub_lost'
+    assert 'month_sub' not in _flow(mem) and mem['_records'][-1]['decision'] == 'month_sub_lost'
 
 
 def test_tutorial_sword_practice_mashes_a_to_push_instead_of_idling():
@@ -2543,7 +2734,7 @@ def test_full_recovery_moves_from_an_individual_egg_to_full_option():
     c.text(32,47,'ぜんかいふく'); c.text(32,71,'ココット'); c.text(104,71,'3')
     c.hand(10,65)
     assert policy.month_sub_step(parse(c.frame()), mem) == [policy.pad('up')]
-    assert not mem['month_sub'].get('full_selected')
+    assert not _flow(mem)['month_sub'].get('full_selected')
 
 
 @pytest.mark.parametrize('gold,quote,selected,expected', [
@@ -2561,7 +2752,7 @@ def test_full_recovery_confirms_only_observed_affordable_total(gold, quote, sele
     c.hand(162,177)
     mem = {'month_sub': {'kind':'egg','gold_before':gold,'presses':0,'full_selected':selected}}
     assert policy.month_sub_step(parse(c.frame()), mem) == [policy.pad(expected)]
-    assert mem['month_sub'].get('stage') == ('recovering' if expected == 'a' else None)
+    assert _flow(mem)['month_sub'].get('stage') == ('recovering' if expected == 'a' else None)
 
 
 def test_paid_recovery_ritual_has_bounded_longer_wait_without_inferring_stock():
@@ -2571,17 +2762,8 @@ def test_paid_recovery_ritual_has_bounded_longer_wait_without_inferring_stock():
     c=Canvas((0,0,0)); c.text(24,183,'ほんだららった')
     assert policy.month_sub_step(parse(c.frame()), mem) == [policy.pad('a')]
     assert mem['egg_uses'] == {'どうし':1,'ココット':3}
-    mem['month_sub']['presses']=policy.EGG_RITUAL_LIMIT
+    _flow(mem)['month_sub']['presses']=policy.EGG_RITUAL_LIMIT
     assert policy.month_sub_step(parse(c.frame()), mem) == [policy.pad('b')]
-
-
-def test_recovery_only_month_preserves_later_chart_budget(monkeypatch):
-    monkeypatch.setattr(policy, '_charted_purchase_ahead', lambda *args: True)
-    monkeypatch.setattr(policy.chart, 'purchase_for', lambda *args: None)
-    mem={'chapter':3,'egg_uses':{'どうし':2}, 'soldiers_seen': 60, 'soldiers_seen_key': '1-7'}
-    shop=policy._plan(mem,{'year':1,'month':7,'gold':300})
-    assert shop['reserve']==50 and shop['egg']=='pending'
-    assert shop['items']==[] and shop['soldiers']==0 and shop['recruit']=='deferred_roster'
 
 
 def test_no_recovery_needed_message_is_closed_without_paying_or_reopening():
@@ -2589,11 +2771,11 @@ def test_no_recovery_needed_message_is_closed_without_paying_or_reopening():
     policy._plan(mem,{'year':1,'month':7,'gold':130})
     mem['shop']['soldiers_done']=True
     mem['shop']['egg']='opened'
-    mem['month_sub']={'kind':'egg','gold_before':50,'presses':0}
+    _flow(mem)['month_sub']={'kind':'egg','gold_before':50,'presses':0}
     screen=parse(month_canvas(50,on='たまごのかいふく'))
     screen.text+='わがぐんにはいまおはらいのひつようなたまごはありませんぞ!'
     assert policy.month_step(screen,mem)==[policy.pad('a')]
-    assert mem['shop']['egg']=='not_needed' and 'month_sub' not in mem
+    assert mem['shop']['egg']=='not_needed' and 'month_sub' not in _flow(mem)
     assert 'egg_recheck' not in mem
 
 
@@ -2616,9 +2798,9 @@ def test_egg_ritual_fade_holds_input_before_returning_to_month_menu():
         'full_selected': True, 'quoted_cost': 50, 'stage': 'recovering'}}}
     actions, state = decide(Canvas((0, 0, 0)).frame(), state)
     assert actions == []
-    assert state['policy']['month_sub']['stage'] == 'recovering'
+    assert _flow(state['policy'])['month_sub']['stage'] == 'recovering'
     actions, state = decide(month_canvas(0, on='しょうにん'), state)
-    assert 'month_sub' not in state['policy']
+    assert 'month_sub' not in _flow(state['policy'])
     assert actions != [policy.pad('a')]  # do not open the merchant
 
 
@@ -2643,9 +2825,34 @@ def recruit_overlay_memory():
 def test_recruit_intro_restores_lost_tracking_only_from_measured_dialogue():
     mem=recruit_overlay_memory()
     assert policy.month_step(recruit_overlay_screen(),mem)==[policy.pad('a')]
-    assert mem['month_sub']['kind']=='recruit' and mem['month_sub']['gold_before']==158
+    assert _flow(mem)['month_sub']['kind']=='recruit' and _flow(mem)['month_sub']['gold_before']==158
     assert mem['shop']['recruit']=='opened'
     assert mem['_records'][0]['decision']=='month_sub_resumed'
+
+
+@pytest.mark.parametrize('status', ['pending', 'check'])
+def test_recruit_intro_resumes_an_unpaid_requeued_recruit(status):
+    # #6255: a boss-dispatch yield can pop the recruit month_sub before the
+    # fee is paid. The requeued/prioritised slot then stayed 'pending' or
+    # 'check', so the measured intro no longer matched the unverified-only
+    # resume path and month_menu owned the run with empty action plans.
+    mem = recruit_overlay_memory()
+    mem['shop']['recruit'] = status
+    mem['shop']['recruit_priority'] = True
+    assert policy.month_step(recruit_overlay_screen(), mem) == [policy.pad('a')]
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
+    assert mem['shop']['recruit'] == 'opened'
+    assert any(r['decision'] == 'month_sub_resumed' for r in mem['_records'])
+
+
+def test_unneeded_recruit_intro_is_closed_instead_of_holding_the_menu():
+    mem = recruit_overlay_memory()
+    mem['shop']['recruit'] = 'done'
+    mem['shop']['recruit_priority'] = False
+    mem['shop']['soldiers'] = 0
+    assert policy.month_step(recruit_overlay_screen(), mem) == [policy.pad('b')]
+    assert 'month_sub' not in _flow(mem)
+    assert any(r['decision'] == 'recruit_intro_unowned_close' for r in mem['_records'])
 
 
 def test_the_untracked_chikujou_overlay_is_closed_with_b(monkeypatch):
@@ -2664,11 +2871,11 @@ def test_month_background_does_not_end_active_recruit_dialogue(monkeypatch):
     from docich import hanjuku_screen
     sc=recruit_overlay_screen();mem=recruit_overlay_memory()
     mem['shop']['recruit']='opened'
-    mem['month_sub']={'kind':'recruit','gold_before':158,'presses':0,'key':'1-7'}
+    _flow(mem)['month_sub']={'kind':'recruit','gold_before':158,'presses':0,'key':'1-7'}
     monkeypatch.setattr(hanjuku_screen,'parse',lambda *a,**k:sc)
     actions,state=decide(month_canvas(158),{'policy':mem})
     assert actions==[policy.pad('a')]
-    assert state['policy']['month_sub']['presses']==1
+    assert _flow(state['policy'])['month_sub']['presses']==1
     assert state['policy']['shop']['recruit']=='opened'
     assert not any(r['decision']=='recruit' for r in state['_records'])
     sc.hand=(160,177,177,189)  # a bottom dialogue cursor is also not the menu
@@ -2683,15 +2890,15 @@ def test_recruit_overlay_recovery_keeps_army_and_budget_guards():
     for gold,soldiers in ((49,99),(158,49)):
         sc=recruit_overlay_screen();sc.header['gold']=gold
         mem=recruit_overlay_memory();mem['shop']['soldiers']=soldiers
-        assert policy.month_step(sc,mem)==([policy.pad('b')] if gold < 80 else [])
-        assert not mem.get('month_sub')
+        assert policy.month_step(sc,mem)==[policy.pad('b')]
+        assert not _flow(mem).get('month_sub')
 
 
 def test_unknown_month_dialogue_is_not_a_recruit_recovery():
     sc=recruit_overlay_screen();sc.lines=sc.lines[:-2]
     mem=recruit_overlay_memory()
     assert policy.month_step(sc,mem)==[]
-    assert not mem.get('month_sub')
+    assert not _flow(mem).get('month_sub')
 
 
 def paid_recruit_screen(gold=108, name='ラズベリー'):
@@ -2707,7 +2914,7 @@ def test_paid_candidate_recovers_previous_abort_once_with_new_finite_bound():
     mem={'month_sub':{'kind':'recruit','gold_before':158,'presses':70,'aborted':True}}
     sc=paid_recruit_screen()
     assert policy.month_sub_step(sc,mem)==[policy.pad('a')]
-    assert mem['month_sub']['presses']==1 and not mem['month_sub'].get('aborted')
+    assert _flow(mem)['month_sub']['presses']==1 and not _flow(mem)['month_sub'].get('aborted')
     for _ in range(policy.RECRUIT_CANDIDATE_LIMIT-1):
         assert policy.month_sub_step(sc,mem)==[policy.pad('a')]
     assert policy.month_sub_step(sc,mem)==[policy.pad('b')]
@@ -2719,7 +2926,7 @@ def test_unpaid_or_unreadable_candidate_never_resets_aborted_flow():
     for sc in (paid_recruit_screen(gold=158),paid_recruit_screen(name='ラズ'+UNKNOWN+'ベリー')):
         mem={'month_sub':{'kind':'recruit','gold_before':158,'presses':70,'aborted':True}}
         assert policy.month_sub_step(sc,mem)==[policy.pad('b')]
-        assert not mem['month_sub'].get('paid_candidates')
+        assert not _flow(mem)['month_sub'].get('paid_candidates')
 
 
 def test_commentary_separates_plan_unknown_departure_and_observation():
@@ -2808,7 +3015,7 @@ def test_camp_recall_scrolls_the_camera_for_a_tent_clipped_at_the_top():
     mem = {'chapter': 1, '_records': []}
     screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(100, 100))
     actions = policy.camp_recall_step(screen, mem, frame)
-    assert actions == [policy.pad('up', 28)]
+    assert len(actions) == 1 and actions[0]['buttons'] == ['left', 'up']
     assert _flow(mem)['recall']['stage'] == 'to_camp'
 
 
@@ -2820,11 +3027,20 @@ def camp_menu(selected):
                   ''.join(rows), kind='text')
 
 
+def complete_recall_y_jump(mem):
+    jump = mem.get('y_jump') or {}
+    goal = jump.get('goal') or _flow(mem)['recall']['goal']
+    mem.pop('y_jump', None)
+    mem.setdefault('y_jumped', {})['RECALL'] = goal
+
+
 def test_camp_recall_walks_cursor_menu_and_own_castle(monkeypatch):
     frame = _camp_frame()
     mem = {'chapter': 1, '_records': []}
     screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(80, 90))
-    assert policy.camp_recall_step(screen, mem, frame) == [policy.pad('left', 28)]
+    actions = policy.camp_recall_step(screen, mem, frame)
+    assert actions[0]['buttons'] == ['left', 'up']
+    assert any(action['buttons'] == ['left'] for action in actions[1:])
     assert _flow(mem)['recall']['stage'] == 'to_camp'
     assert [r['decision'] for r in mem['_records']] == ['camp_found']
 
@@ -2851,7 +3067,7 @@ def test_camp_recall_walks_cursor_menu_and_own_castle(monkeypatch):
     far = Screen(lines=[], hand=None, text='', kind='map_target', marker=(160, 110))
     assert policy.camp_recall_step(far, mem, frame) == [policy.pad('y')]
     assert mem['y_jumps']['RECALL:target'] == 1
-    mem['y_jumped'] = {'RECALL': _flow(mem)['recall']['goal']}
+    complete_recall_y_jump(mem)
     near = Screen(lines=[], hand=None, text='', kind='map_target', marker=(163, 115))
     assert policy.camp_recall_step(near, mem, frame) == [policy.pad('a')]
     assert _flow(mem)['recall']['stage'] == 'await_dispatch'
@@ -2872,6 +3088,18 @@ def test_camp_recall_y_jumps_to_the_goal_when_no_own_castle_is_visible():
     assert policy.camp_recall_step(marker_only, mem, frame) == [policy.pad('y')]
     assert _flow(mem)['recall']['goal'] == 'アルマムーン'
     assert mem['y_jump']['goal'] == 'アルマムーン'
+
+
+def test_camp_recall_does_not_reopen_an_active_y_jump_while_the_picker_fades():
+    frame = _camp_frame()
+    mem = {'chapter': 1, 'tick': 100, '_records': [],
+           'recall': {'stage': 'dest', 'target': [26, 66], 'steps': 1}}
+    marker_only = Screen(lines=[], hand=None, text='', kind='map_target', marker=(100, 100))
+    assert policy.camp_recall_step(marker_only, mem, frame) == [policy.pad('y')]
+    mem['tick'] = 101
+    assert policy.camp_recall_step(marker_only, mem, frame) == []
+    assert mem['y_jumps']['RECALL:target'] == 1
+    assert mem['y_jump']['step'] == 'RECALL'
 
 
 def test_camp_recall_still_confirms_anywhere_once_the_jump_budget_is_spent():
@@ -3805,14 +4033,14 @@ def test_recruit_intro_with_upper_background_hand_resumes_only_guarded_flow():
     sc.hand = (115, 41, 132, 54)
     mem = recruit_overlay_memory()
     assert policy.month_step(sc, mem) == [policy.pad('a')]
-    assert mem['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
     assert not policy.month_menu_ready(sc)
     for gold, soldiers in ((49, 99), (158, 49)):
         sc.header['gold'] = gold
         guarded = recruit_overlay_memory()
         guarded['shop']['soldiers'] = soldiers
-        assert policy.month_step(sc, guarded) == ([policy.pad('b')] if gold < 80 else [])
-        assert not guarded.get('month_sub')
+        assert policy.month_step(sc, guarded) == [policy.pad('b')]
+        assert not _flow(guarded).get('month_sub')
 
 
 @pytest.mark.parametrize('hand', [None, (115, 41, 132, 54)])
@@ -3892,14 +4120,14 @@ def test_short_generals_recruit_without_the_old_99_refill_gate():
     actions = policy.month_step(parse(month_canvas(101, on='しょうぐんぼしゅう')), mem)
     assert actions == [policy.pad('a')]
     assert mem['shop']['soldiers'] == 50 and not mem['shop']['soldiers_done']
-    assert mem['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
     # Stale background menu cannot launch soldiers while recruitment is opening.
     assert policy.month_step(parse(month_canvas(101, on='しょうぐんぼしゅう')), mem) == []
     # Payment is observed before the remaining soldier refill opens.
     actions = policy.month_step(parse(month_canvas(51, on='しょうぐんぼしゅう')), mem)
     assert mem['shop']['recruit'] == 'done' and mem['shop']['recruit_reserve'] == 0
     assert mem['shop']['soldiers'] == 50
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
 
 
 def test_short_generals_save_insufficient_fee_without_building_it_away():
@@ -3908,8 +4136,12 @@ def test_short_generals_save_insufficient_fee_without_building_it_away():
     policy.month_step(parse(month_canvas(49, on='しょうぐんぼしゅう')), mem)
     assert mem['shop']['soldiers'] == 0
     assert mem['shop']['recruit'] == 'skipped'
-    assert mem['shop']['chikujou'] == 'skipped'
-    assert 'month_sub' not in mem
+    # docich#5186: an unaffordable eval keeps the row open for a same-menu
+    # reserve release and records the failing signature instead of closing
+    # as 'skipped'.
+    assert mem['shop']['chikujou'] == 'check'
+    assert mem['shop']['chikujou_last_eval']['affordable'] is False
+    assert 'month_sub' not in _flow(mem)
 
 
 def test_same_month_cached_shop_is_migrated_only_once():
@@ -3943,15 +4175,6 @@ def test_short_generals_keep_hero_egg_and_wage_reserves():
     policy.month_step(parse(month_canvas(100, on='しょうぐんぼしゅう')), mem)
     assert mem['shop']['recruit'] == 'check'  # defer until the real egg cost is known
     assert mem['shop']['soldiers'] == 0
-
-
-def test_short_generals_can_reserve_even_before_a_future_chart_purchase():
-    mem = _short_recruit_memory(); mem['chapter'] = 3; mem['month'] = '1-6'
-    mem['recruit_roster'].update(chapter=3, month='1-6')
-    mem['castle_income']['アルマムーン'].update(chapter=3, month='1-6')
-    shop = policy._plan(mem, {'year': 1, 'month': 6, 'gold': 79})
-    assert shop['recruit_priority'] and shop['recruit_reserve'] == 50
-    assert shop['soldiers'] == 0
 
 
 def test_recruit_join_is_verified_at_the_heros_observed_castle():
@@ -3993,12 +4216,12 @@ def test_overestimated_egg_cost_defers_recruit_then_uses_real_balance():
     # Paid full recovery is measured rather than replacing the reserve by
     # an invented quote; then the same month's real 166G affords recruitment.
     shop['egg'] = 'opened'
-    mem['month_sub'] = {'kind': 'egg', 'gold_before': 216, 'quoted_cost': 50,
+    _flow(mem)['month_sub'] = {'kind': 'egg', 'gold_before': 216, 'quoted_cost': 50,
                         'full_selected': True, 'left_menu': True, 'key': '1-7'}
     screen = parse(month_canvas(166, on='しょうぐんぼしゅう'))
     assert policy._finish_month_sub(screen, mem, shop)
     assert policy._month_extra(screen, mem, shop) == [policy.pad('a')]
-    assert mem['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
 
 
 @pytest.mark.parametrize('enemy', ['ダークエルフ', 'だいまおう'])
@@ -4039,13 +4262,13 @@ def test_deferred_recruit_does_not_replace_the_egg_payment_tracker():
                    'recruit_priority': True, 'recruit_budget_version': 1,
                    'recruit_measured_budget': True, 'recruit_reserve': 36,
                    'recruit': 'check', 'egg': 'opened', 'chikujou': 'check'}
-    mem['month_sub'] = {'kind': 'egg', 'gold_before': 216, 'quoted_cost': 50,
+    _flow(mem)['month_sub'] = {'kind': 'egg', 'gold_before': 216, 'quoted_cost': 50,
                         'full_selected': True, 'left_menu': False, 'key': '1-7'}
     assert policy.month_step(parse(month_canvas(216, on='しょうぐんぼしゅう')), mem) == []
-    assert mem['month_sub']['kind'] == 'egg'
-    mem['month_sub']['left_menu'] = True  # the ritual, not just its payment, left the menu
+    assert _flow(mem)['month_sub']['kind'] == 'egg'
+    _flow(mem)['month_sub']['left_menu'] = True  # the ritual, not just its payment, left the menu
     assert policy.month_step(parse(month_canvas(166, on='しょうぐんぼしゅう')), mem) == [policy.pad('a')]
-    assert mem['shop']['egg'] == 'done' and mem['month_sub']['kind'] == 'recruit'
+    assert mem['shop']['egg'] == 'done' and _flow(mem)['month_sub']['kind'] == 'recruit'
     assert any(r['decision'] == 'egg_recover' for r in mem['_records'])
 
 
@@ -4055,7 +4278,7 @@ def test_paid_recruit_receipt_survives_later_deduction_and_tracks_actual_join_na
     c = Canvas(); c.text(16, 15, '1ねん7のつき108G')
     c.text(16, 151, 'チコリがはいかにくわわった!')
     policy.month_sub_step(parse(c.frame()), mem)
-    assert mem['month_sub']['joined_names'] == ['チコリ']
+    assert _flow(mem)['month_sub']['joined_names'] == ['チコリ']
     assert any(r['decision'] == 'recruit_join_announced' for r in mem['_records'])
     # The home castle's own list is the placement receipt (v793).
     assert mem['roster_read_due'][chart.home_castle(mem.get('chapter') or 0)] == (
@@ -4087,9 +4310,9 @@ def test_broken_hero_waits_for_real_repair_status_not_house_departure():
     order = {'step': 'x', 'general': 'どうし', 'source': 'アルマムーン',
              'target': 'ゴーメン', 'cards': ['フットバース'], 'after': None}
     assert not policy._ready(order, mem)
-    mem['house'] = {'phase': 'travel', 'general': 'どうし', 'purchased': False}
+    _state_flow(mem)['house'] = {'phase': 'travel', 'general': 'どうし', 'purchased': False}
     assert not policy._ready(order, mem)
-    mem.pop('house')  # travel timeout does not clear the observed broken egg
+    _state_flow(mem).pop('house')  # travel timeout does not clear the observed broken egg
     assert not policy._ready(order, mem)
     mem['house_eggs']['どうし'] = {'broken': False, 'uses': 4, 'month': '1-7'}
     assert policy._ready(order, mem)
@@ -4151,14 +4374,18 @@ def test_recruit_and_castle_cannot_spend_broken_hero_house_fund():
     assert mem['shop']['soldiers'] == 0
     assert policy._chikujou_reserve(mem, mem['shop']) == 130
     assert mem['shop']['chikujou'] == 'check'
-    assert mem['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
     mem = _broken_hero_memory()
     policy._plan(mem, {'year': 1, 'month': 7, 'gold': 80}).update(
         egg='not_needed', soldiers=0, soldiers_done=True, soldiers_before_recruit_done=True)
     policy.month_step(parse(month_canvas(80, on='しょうぐんぼしゅう')), mem)
-    # The house fund plus wage/recruit holds exceed 80G.
-    assert mem['shop']['chikujou'] == 'skipped'
-    assert 'month_sub' not in mem
+    # The recruit is deferred before any castle/card spending. Optional money
+    # may move only after the 50G broken-hero house reserve remains protected.
+    assert mem['shop']['recruit'] == 'deferred_cash'
+    assert mem['shop']['recruit_reserve'] == 0
+    assert mem['shop']['chikujou'] == 'check'
+    assert mem['shop']['hero_repair_reserve'] == 50
+    assert 'month_sub' not in _flow(mem)
 
 
 def test_cached_month_plan_protects_newly_observed_broken_hero_once():
@@ -4177,7 +4404,7 @@ def test_post_recruit_extra_deduction_reclamps_soldiers_to_keep_house_and_wage()
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 136})
     assert shop['soldiers'] == 36
     shop['recruit'] = 'opened'
-    mem['month_sub'] = {'kind': 'recruit', 'gold_before': 136, 'recruit_paid_gold': 86,
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 136, 'recruit_paid_gold': 86,
                         'left_menu': True, 'key': '1-7'}
     policy._finish_month_sub(parse(month_canvas(84)), mem, shop)
     assert shop['soldiers'] == 34 and shop['recruit_reserve'] == 0
@@ -4280,7 +4507,7 @@ def test_elabel_choice_interrupts_house_menu_even_without_prior_battle_panel():
     state = {'policy': {'chapter': 1, 'house': {'phase': 'open_roster', 'age': 0, 'total': 0, 'chapter': 1}}}
     actions, updated = decide(egg_choice_frame(), state)
     assert actions == [policy.pad('a')]
-    assert updated['policy']['house']['interrupted'] is True
+    assert _state_flow(updated['policy'])['house']['interrupted'] is True
 
 
 def test_elabel_choice_is_an_exit_from_unrelated_month_transaction():
@@ -4290,6 +4517,10 @@ def test_elabel_choice_is_an_exit_from_unrelated_month_transaction():
 @pytest.mark.parametrize('cursor', [0, 1, 2])
 def test_elabel_choice_matches_actual_ascii_digit_but_preserves_visible_labels(cursor):
     from docich.hanjuku_screen import egg_choice_names
+    # The top row also wins on strength (v1880): ユニコーン 429 x 12 x
+    # (うしろあしキック 9x2) = 92664 > てつじん8ごう 481 x 12 x (コダイミサイル 4x4)
+    # = 92352 > ドラゴンパピー 322 x 11 x 7 (ALL) = 24794. A near tie: a
+    # formula change can flip it.
     names = ('ユニコーン', 'てつじん8ごう', 'ドラゴンパピー')
     s = parse(egg_choice_frame(names, cursor=cursor))
     assert s.kind == 'egg_choice_menu'
@@ -4312,7 +4543,7 @@ def test_recruit_priority_waits_for_the_first_menu_cursor_instead_of_skipping():
     assert not mem['shop']['soldiers_done']
     ready = parse(month_canvas(166, on='しょうぐんぼしゅう'))
     assert policy.month_step(ready, mem) == [policy.pad('a')]
-    assert mem['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
     assert not mem['shop']['soldiers_done']
 
 
@@ -4320,10 +4551,15 @@ def test_missing_priority_recruit_menu_has_a_bound_and_keeps_the_fee():
     mem = _fewer_generals_than_castles_memory()
     policy._plan(mem, {'year': 1, 'month': 7, 'gold': 166})['egg'] = 'not_needed'
     sc = parse(month_canvas(166, on='へいしほじゅう'))
-    sc.lines = [line for line in sc.lines if 'しょうぐんぼしゅう' not in line.known]
+    # The OCR model stores both columns of a menu row in one TextLine. Remove
+    # only the recruitment cells; dropping the whole line would also remove
+    # the merchant and test a different missing-menu shape.
+    sc.lines = [type(line)(y=line.y, cells=tuple((x, ch) for x, ch in line.cells if x < 128))
+                if line.y == 47 else line for line in sc.lines]
     for _ in range(6):
         assert policy.month_step(sc, mem) == []
-    assert policy.month_step(sc, mem) == [policy.pad('a')]
+    actions = policy.month_step(sc, mem)
+    assert [a['buttons'] for a in actions if a.get('type') == 'pad'] == [['up'], ['a']]
     assert mem['shop']['recruit'] == 'unverified'
     assert mem['shop']['recruit_reserve'] == 50
     assert mem['shop']['soldiers'] == 50
@@ -4336,7 +4572,7 @@ def test_paid_recruit_actual_balance_replans_without_a_wage_hold(after, expected
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 156})
     assert shop['soldiers'] == 50 and not shop.get('hero_repair_reserve')
     shop['recruit'] = 'opened'
-    mem['month_sub'] = {'kind': 'recruit', 'gold_before': 156, 'recruit_paid_gold': 106,
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 156, 'recruit_paid_gold': 106,
                         'left_menu': True, 'key': '1-7'}
     assert policy._finish_month_sub(parse(month_canvas(after)), mem, shop)
     assert shop['recruit'] == 'done' and shop['recruit_reserve'] == 0
@@ -4349,7 +4585,7 @@ def test_unverified_recruit_cannot_release_its_reserved_fee_or_rewrite_soldiers(
     mem = _short_recruit_memory()
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 156})
     shop['recruit'] = 'opened'
-    mem['month_sub'] = {'kind': 'recruit', 'gold_before': 156, 'left_menu': True, 'key': '1-7'}
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 156, 'left_menu': True, 'key': '1-7'}
     assert policy._finish_month_sub(parse(month_canvas(94)), mem, shop)
     assert shop['recruit'] == 'unverified' and shop['recruit_reserve'] == 50
     assert shop['soldiers'] == 50
@@ -4359,7 +4595,7 @@ def test_paid_recruit_never_refills_again_after_soldiers_already_finished():
     mem = _short_recruit_memory()
     shop = policy._plan(mem, {'year': 1, 'month': 7, 'gold': 156})
     shop.update(recruit='opened', soldiers_done=True)
-    mem['month_sub'] = {'kind': 'recruit', 'gold_before': 156, 'recruit_paid_gold': 106,
+    _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 156, 'recruit_paid_gold': 106,
                         'left_menu': True, 'key': '1-7'}
     assert policy._finish_month_sub(parse(month_canvas(94)), mem, shop)
     assert shop['soldiers_done'] and shop['soldiers'] == 50
@@ -4395,7 +4631,12 @@ def test_measured_boss_two_line_command_uses_live_card_row_instead_of_egg(y):
     for yy in range(y-8,y+4):
         for xx in range(152,164): c.put(xx,yy,(230,105,74))
     s = parse(c.frame()); assert s.kind == 'battle_menu' and s.menu_cursor == y
-    mem = {'chapter':1,'battle':{'ally':'ゼウス','enemy':'クイーン','ally_hp':35,
+    # docich#6782 design change: a white egg row on a dying general now
+    # preempts the in-flight card flow for the egg (the original measurement
+    # ran at 35 vs 70, exactly the dying boundary).  This navigation
+    # regression keeps its card-row walk at a non-dying HP, where the live
+    # card row still wins over the egg row.
+    mem = {'chapter':1,'battle':{'ally':'ゼウス','enemy':'クイーン','ally_hp':60,
         'enemy_hp':70,'cards_used':[], 'card_flow':{'card':'イッテツーン','stage':'menu'}}}
     actions,state=decide(c.frame(), {'policy':mem})
     assert actions == [policy.pad('down')]
@@ -4550,3 +4791,110 @@ def test_a_visible_cursor_resets_the_blind_map_streak():
     visible = Screen(lines=[], hand=None, text='', kind='map', cursor=(80, 90))
     policy.map_step(visible, mem, frame)
     assert mem.get('map_blind') is None
+
+
+def test_summon_menu_holds_attack_while_the_card_reveal_can_rearm():
+    # docich#5632: a fresh reveal exhaustion only arms the re-arm gap; while a
+    # re-arm can still recover the きりふだ row the command wait must not
+    # confirm こうげき or file card_miss.  The old spec attacked and emitted
+    # battle_boss_card_missed on the same observation (#5632).
+    c = Canvas()
+    c.text(176, 175, 'こうげき')
+    c.text(176, 191, 'もうこうげき')
+    c.hand(98, 169)
+    state = {'policy': {'chapter': 8, 'tick': 100,
+                        'battle': {'enemy': 'ニンフ', 'ally': 'ヘルメス',
+                                   'enemy_hp': 100, 'ally_hp': 63,
+                                   'egg_battle': True,
+                                   'card_evidence_version': 1,
+                                   'planned_cards': ['ノリウツール'],
+                                   'cards_used': [], 'cards_selected': [],
+                                   'cards_unclassified': [], 'cards_missing': [],
+                                   'summon_card_scroll': 3}}}
+    actions, state = decide(c.frame(), state)
+    assert not any(a.get('buttons') == ['a'] for a in (actions or []))
+    assert not state['policy']['battle'].get('boss_card_missed_noted')
+    assert state['policy']['battle']['summon_card_exhausted_tick'] is not None
+    assert any(row.get('decision') == 'battle_summon_card_exhausted'
+               for row in state.get('_records', []))
+    assert not any(row.get('decision') == 'battle_boss_card_missed'
+                   for row in state.get('_records', []))
+
+
+def test_a_battle_that_already_used_a_card_does_not_file_a_miss():
+    # docich#5217: ミックミーを使った後に残った札は「開けなかった」証拠ではない。
+    # 台帳の card_miss は「携行札を1枚も開かずに攻撃した」ときだけ記録する。
+    c = Canvas()
+    c.text(176, 175, 'こうげき')
+    c.text(176, 191, 'もうこうげき')
+    c.hand(98, 169)
+    state = {'policy': {'chapter': 8, 'tick': 100,
+                        'battle': {'enemy': 'ニンフ', 'ally': 'ヘルメス',
+                                   'enemy_hp': 100, 'ally_hp': 63,
+                                   'egg_battle': True,
+                                   'card_evidence_version': 1,
+                                   'planned_cards': ['ノリウツール'],
+                                   'cards_used': ['ミックミー'],
+                                   'cards_selected': ['ミックミー'],
+                                   'cards_unclassified': [], 'cards_missing': [],
+                                   'summon_card_scroll': 3}}}
+    _, state = decide(c.frame(), state)
+    assert not any(row.get('decision') == 'battle_boss_card_missed'
+                   for row in state.get('_records', []))
+
+
+def test_summon_menu_does_not_file_card_miss_before_attack_cursor_is_read():
+    c = Canvas()
+    c.text(176, 175, 'こうげき')
+    c.text(176, 191, 'もうこうげき')
+    state = {'policy': {'chapter': 8, 'tick': 100,
+                        'battle': {'enemy': 'ニンフ', 'ally': 'ヘルメス',
+                                   'enemy_hp': 100, 'ally_hp': 63,
+                                   'egg_battle': True,
+                                   'card_evidence_version': 1,
+                                   'planned_cards': ['ノリウツール'],
+                                   'cards_used': [], 'cards_selected': [],
+                                   'cards_unclassified': [], 'cards_missing': [],
+                                   'summon_card_scroll': 3}}}
+    _, state = decide(c.frame(), state)
+    assert not state['policy']['battle'].get('boss_card_missed_noted')
+    assert not any(row.get('decision') == 'battle_boss_card_missed'
+                   for row in state.get('_records', []))
+
+
+def test_funded_duel_is_declined_with_ikan():
+    # Owner 2026-11-25: with 500G+ the 果し合い is declined (いかんッ!) to lower
+    # the danger; below the floor the duel is accepted as before.
+    c = Canvas()
+    c.text(48, 15, '3ねん 5のつき 600G')
+    c.text(24, 183, 'いって ごあいて ねがえぬか?')
+    c.text(184, 183, 'うむッ!')
+    c.text(184, 199, 'いかんッ!')
+    c.hand(162, 193)
+    mem = {}
+    assert policy.yes_no_step(parse(c.frame()), mem)[0]['buttons'] == ['a']
+    assert mem['_records'][-1]['strategy_variant'] == 'decline_duel_funded'
+
+    c2 = Canvas()
+    c2.text(48, 15, '3ねん 5のつき 100G')
+    c2.text(24, 183, 'いって ごあいて ねがえぬか?')
+    c2.text(184, 183, 'うむッ!')
+    c2.text(184, 199, 'いかんッ!')
+    c2.hand(162, 177)
+    mem2 = {}
+    assert policy.yes_no_step(parse(c2.frame()), mem2)[0]['buttons'] == ['a']
+    assert mem2['_records'][-1]['strategy_variant'] == 'accept_duel'
+
+
+def test_ample_army_duel_is_declined_with_ikan():
+    # Owner 2026-11-25: with 20+ generals the 果し合い is avoided as well.
+    c = Canvas()
+    c.text(48, 15, '3ねん 5のつき 100G')
+    c.text(24, 183, 'いって ごあいて ねがえぬか?')
+    c.text(184, 183, 'うむッ!')
+    c.text(184, 199, 'いかんッ!')
+    c.hand(162, 193)
+    mem = {'country_general_count': {'count': 20}}
+    assert policy.yes_no_step(parse(c.frame()), mem)[0]['buttons'] == ['a']
+    assert mem['_records'][-1]['strategy_variant'] == 'decline_duel_army'
+

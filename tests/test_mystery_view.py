@@ -175,7 +175,8 @@ def test_board_has_the_deduction_and_reveal_panels():
     html = mystery_view.HTML
     for marker in ('id="matrix"', 'id="revealboard"', 'id="mrooms"', 'id="msusp"',
                    'id="rv-verdict"', 'id="rv-story"', 'id="rv-motive"',
-                   'id="rv-reason"', "reveal_step", "時刻つきの手がかり"):
+                   'id="rv-reason"', "reveal_step", "deductionHint",
+                   "time_shift", "slip_of_tongue", "frame_swap", "two_factor"):
         assert marker in html
     # The view still speaks only Japanese-localised, non-translating markup.
     assert 'lang="ja"' in html and 'translate="no"' in html
@@ -188,6 +189,71 @@ def test_long_suspect_and_alibi_fields_scroll_instead_of_hiding_the_ui():
     assert "#suspects,#mrooms,#msusp{flex:1;min-height:0;overflow-y:auto" in html
     assert "overflow-wrap:anywhere" in html and "word-break:break-word" in html
     assert "#msusp::-webkit-scrollbar" in html
+
+
+def test_matrix_uses_neutral_v6_summary_instead_of_trace_room_matching():
+    """v6: the matrix must not reinterpret clues through the retired one-step
+    room matcher. It re-states the opening anomaly and labels any additional
+    interrogation text neutrally."""
+    html = mystery_view.HTML
+    assert "traceRooms" not in html
+    assert "名前の出る手がかり" not in html
+    assert "時刻つきの手がかり・証言" not in html
+    assert "matrix-intro" in html
+    assert "冒頭の異変と状況" in html
+    assert "追加証言：" in html
+    assert "目撃証言：" not in html
+    for marker in ("time_shift", "slip_of_tongue", "frame_swap", "two_factor",
+                   "公開前の細部", "権限や道具", "持ち物がいつ誰の手に渡ったか"):
+        assert marker in html
+
+
+def test_matrix_intro_has_a_bounded_summary_row_before_the_columns():
+    html = mystery_view.HTML
+    assert "grid-template-rows:auto minmax(0,1fr)" in html
+    assert "#matrix-intro{grid-column:1/-1;" in html
+    assert "max-height:62px" in html and "overflow:hidden" in html
+    assert "#matrix .mrooms,#matrix .msusp{min-height:0}" in html
+
+
+def test_boards_use_the_full_stage_height_instead_of_a_fixed_330px():
+    # 視聴者は手動スクロールできないため、#stage 下部の余白を盤面へ回す。
+    html = mystery_view.HTML
+    assert "display:flex;flex-direction:column" in html
+    for marker in ("#board{display:flex;gap:10px;flex:1;min-height:0}",
+                   "#matrix{display:grid;grid-template-columns:minmax(0,38%)",
+                   "#revealboard{display:flex;gap:9px;flex:1;min-height:0}"):
+        assert marker in html
+    assert "height:330px" not in html
+    # フッターは absolute ではなく flex アイテムとして盤面の下に残る。
+    assert "#footer{flex:none;" in html
+    assert "#board[hidden],#matrix[hidden],#revealboard[hidden]{display:none}" in html
+
+
+def test_msusp_uses_a_two_column_grid_for_many_suspects():
+    html = mystery_view.HTML
+    assert "#msusp{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))" in html
+    assert "align-content:start" in html
+    # グリッド内の .mrow は gap に任せて二重の余白を作らない。
+    assert "#msusp .mrow{margin-bottom:0}" in html
+
+
+def test_density_classes_compact_cards_and_rows_by_suspect_count():
+    html = mystery_view.HTML
+    for marker in (".dense .card{", ".dense .mrow{", ".ultra-dense .card{",
+                   ".ultra-dense .mrow{", "suspectCount>=7?'ultra-dense'",
+                   "suspectCount>=5?'dense'"):
+        assert marker in html
+
+
+def test_overflowing_columns_auto_scroll_and_unchanged_polls_skip_render():
+    html = mystery_view.HTML
+    # はみ出した列だけを対象に、端で一時停止して折り返す自動スクロール。
+    for marker in ("autoScroll", "scrollHeight>n.clientHeight",
+                   "pauseUntil", "scrollTop+=st.dir*2"):
+        assert marker in html
+    # poll は内容シグネチャが同じなら DOM を再構築しない（スクロール保持）。
+    assert "JSON.stringify(data)" in html and "lastSignature" in html
 
 
 def test_revealed_payload_carries_the_explanation_sections(tmp_path):

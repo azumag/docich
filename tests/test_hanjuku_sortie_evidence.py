@@ -53,6 +53,19 @@ def measured_card_select(names=('イッテツーン', 'ダイチスイム', 'ブ
                   card_more_above=more_above, card_more_below=more_below), 'ゼウス')
 
 
+def measured_empty_card_select():
+    # Live g1373 decision-043 (2026-11-29): the empty picker draws the same
+    # 「きりふだはありません……」 message the confirmation panel uses, but in
+    # the card-select panel at x=168/y=55,71 and with no hand cursor.
+    rows = {31: [(136 + 8*i, ch) for i, ch in enumerate('きりふだセレクト')],
+            55: [(168 + 8*i, ch) for i, ch in enumerate('きりふだは')],
+            71: [(168 + 8*i, ch) for i, ch in enumerate('ありません……')]}
+    lines = [TextLine(y, tuple(sorted(cells))) for y, cells in sorted(rows.items())]
+    screen = Screen(lines=lines, text=''.join(line.known for line in lines),
+                    kind='card_select', hand=None)
+    return actor_panel(screen, 'ゼウス')
+
+
 def memory():
     # These kit/actor contracts start after boss unlock and rare discovery.
     return {'rare_scan_month': 'chapter-1:unknown', 'chapter': 1, 'active': '1-B1', 'variant': 'chart',
@@ -118,6 +131,29 @@ def test_card_select_hand_left_edge_jitter_is_accepted():
     assert policy._measured_card_select(screen) is None
 
 
+def test_torn_card_select_header_is_classified_and_inventory_read():
+    # Live g1635 2026-12-11: セレクト was read as セ��ト. The panel was then
+    # treated as an unowned status panel and B cancelled every planned card.
+    from docich.hanjuku_screen import classify_text
+
+    screen = measured_card_select(('クースカン', 'ノリウツール', 'イッテツーン', 'ダイチスイム'))
+    lines = []
+    for line in screen.lines:
+        if line.y != 31:
+            lines.append(line)
+            continue
+        lines.append(TextLine(line.y, tuple(
+            (x, UNKNOWN if x in (176, 184) else ch) for x, ch in line.cells)))
+    screen.lines = lines
+    screen.text = ''.join(line.text for line in lines)
+
+    assert classify_text(screen) == 'card_select'
+    inventory = policy._measured_card_select(screen)
+    assert inventory is not None
+    assert [row['card'] for row in inventory['rows']] == [
+        'クースカン', 'ノリウツール', 'イッテツーン', 'ダイチスイム']
+
+
 def test_unreadable_card_select_departs_without_the_planned_cards():
     """Owner 2026-11-10: a sortie continues without its cards rather than cancelling."""
     mem = {'chapter': 1, 'active': '1-A2', 'variant': 'chart',
@@ -134,6 +170,61 @@ def test_unreadable_card_select_departs_without_the_planned_cards():
         assert policy.deploy_step(screen, mem) == []
     assert policy.deploy_step(screen, mem) == [policy.pad('a')]
     assert any(r['decision'] == 'card_list_unreadable_depart' for r in mem['_records'])
+
+
+def test_empty_card_select_is_a_zero_stock_read_and_departs_cardless():
+    # docich#5903/#5904/#5907: this panel is not unreadable OCR noise. It is
+    # the game's explicit empty-inventory state, so the planner's ledger becomes
+    # zero instead of asking for the same opening cards again every month.
+    mem = {'chapter': 1, 'active': '1-A2', 'variant': 'chart', 'month': '16-4', 'tick': 10,
+           'orders': {'1-A2': 'pending'}, 'picked': [], '_records': [],
+           'card_stock': {'フットバース': 3}, 'balmung_held': {'month': '16-4', 'stock': 2},
+           'card_census_due': {'reason': 'unreadable_card_loop', 'reasons': ['unreadable_card_loop'],
+                               'month': '16-4', 'tick': 1, 'wait_key': None}}
+    screen = measured_empty_card_select()
+    assert policy._empty_card_select(screen)
+    assert not policy._empty_card_select(measured_card_select())
+    assert policy.deploy_step(screen, mem) == [policy.pad('b')]
+    assert mem['card_stock']['フットバース'] == 0
+    assert len(mem['card_stock']) == len(policy.CARD_IDS)
+    assert 'card_census_due' not in _flow(mem)
+    assert mem['card_drop']['1-A2'] == ['フットバース']
+    assert 'balmung_held' not in mem
+    assert policy._stock_cards(mem, None) == []
+    drift = next(r for r in mem['_records'] if r['decision'] == 'ledger_drift')
+    assert drift['card'] == 'フットバース'
+    assert drift['observed_metric'] == {'ledger': 3, 'read': 0, 'basis': 'full'}
+    record = next(r for r in mem['_records'] if r['decision'] == 'card_select_empty')
+    assert record['observed_metric']['evidence'] == 'measured_empty_card_select'
+    assert record['observed_metric']['dropped'] == ['フットバース']
+    assert record['observed_metric']['census_due_cleared'] is True
+    # The confirmation now expects nothing and approves the measured empty kit.
+    assert policy.deploy_step(measured_empty_sortie(), mem) == [policy.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'sortie_confirm'
+
+
+def test_empty_card_select_drops_only_the_unpicked_planned_copies():
+    mem = {'chapter': 1, 'active': '1-C2', 'variant': 'chart', 'month': '16-4', 'tick': 10,
+           'orders': {'1-C2': 'pending'}, 'picked': ['ダイチスイム'], '_records': []}
+    assert policy.deploy_step(measured_empty_card_select(), mem) == [policy.pad('b')]
+    assert mem['picked'] == ['ダイチスイム']
+    assert mem['card_drop']['1-C2'] == ['ダイチスイム', 'ブラッキー']
+    record = next(r for r in mem['_records'] if r['decision'] == 'card_select_empty')
+    assert record['observed_metric']['planned'] == ['ダイチスイム', 'ダイチスイム', 'ブラッキー']
+    assert record['observed_metric']['dropped'] == ['ダイチスイム', 'ブラッキー']
+    assert record['observed_metric']['picked'] == ['ダイチスイム']
+    assert policy.deploy_step(measured_loaded_sortie('ダイチスイム'), mem) == [policy.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'sortie_confirm'
+    assert mem['_records'][-1]['cards'] == ['ダイチスイム']
+
+
+def test_empty_card_select_rejects_shifted_or_cursored_panels():
+    screen = measured_empty_card_select()
+    replace_cell(screen, 55, 168, None)
+    assert not policy._empty_card_select(screen)
+    screen = measured_empty_card_select()
+    screen.hand = (138, 49, 158, 62)
+    assert not policy._empty_card_select(screen)
 
 
 def test_a_base_boss_sortie_cancels_after_bounded_reads_without_dropping_required_cards():
@@ -437,9 +528,23 @@ def test_measured_empty_sortie_ignores_only_background_and_cursor_unknowns():
 
 
 @pytest.mark.parametrize('y,x,value', [(63, 208, None), (79, 224, None),
-    (63, 200, UNKNOWN), (79, 232, UNKNOWN), (47, 136, 'あ'),
-    (95, 192, UNKNOWN), (111, 160, UNKNOWN), (127, 192, None)])
+    (63, 200, UNKNOWN), (79, 232, UNKNOWN), (95, 192, UNKNOWN), (127, 192, None)])
+def test_occluded_empty_receipt_cells_still_approve_a_carriless_sortie(y, x, value):
+    # docich#5146: the deploy flow shares the repair dispatch's sprite
+    # allowance — one hidden or lost expected cell no longer holds a sortie
+    # that carries nothing. The strict receipt still rejects them.
+    screen = measured_empty_sortie()
+    replace_cell(screen, y, x, value)
+    assert not policy._empty_sortie_inventory(screen)
+    mem = empty_order_memory()
+    assert policy.deploy_step(screen, mem) == [policy.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'sortie_confirm'
+
+
+@pytest.mark.parametrize('y,x,value', [(47, 136, 'あ'), (111, 160, UNKNOWN)])
 def test_partial_empty_receipt_and_unknown_body_cells_hold(y, x, value):
+    # A readable wrong character fails even the tolerant receipt; a うむッ!
+    # hidden by the sprite passes the receipt but leaves no item to approve.
     screen = measured_empty_sortie()
     replace_cell(screen, y, x, value)
     assert not policy._empty_sortie_inventory(screen)
@@ -673,8 +778,8 @@ def test_measured_single_card_receipt_ignores_left_stats_and_background(right_ed
 
 
 @pytest.mark.parametrize('y,x,value', [(47, 200, UNKNOWN), (47, 216, None), (47, 224, '2'),
-    (47, 232, UNKNOWN), (63, 176, UNKNOWN), (79, 176, 'あ'), (55, 136, 'あ'),
-    (87, 160, 'あ'), (119, 160, 'あ'), (95, 136, UNKNOWN), (111, 160, UNKNOWN)])
+    (63, 176, UNKNOWN), (79, 176, 'あ'), (55, 136, 'あ'),
+    (87, 160, 'あ'), (119, 160, 'あ'), (111, 160, UNKNOWN)])
 def test_partial_or_extra_single_card_receipt_is_held(y, x, value):
     screen = measured_loaded_sortie()
     replace_cell(screen, y, x, value)
@@ -684,6 +789,19 @@ def test_partial_or_extra_single_card_receipt_is_held(y, x, value):
     assert policy.deploy_step(screen, mem) == []
     assert mem['_records'][-1]['decision'] == 'situation_held'
     assert '1-A2' not in _plan_region(mem).get('order_context', {})
+
+
+@pytest.mark.parametrize('y,x,value', [(47, 232, UNKNOWN), (95, 136, UNKNOWN)])
+def test_sprite_occluded_fixed_cells_still_approve_the_read_kit(y, x, value):
+    # docich#5146: cells the castle sprite hides are not a mismatch on the
+    # deploy flow either. The strict receipt still rejects the panel.
+    screen = measured_loaded_sortie()
+    replace_cell(screen, y, x, value)
+    assert policy._sortie_inventory(screen) is None
+    mem = foot_order_memory()
+    assert policy.deploy_step(screen, mem) == [policy.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'sortie_confirm'
+    assert mem['_records'][-1]['cards'] == ['フットバース']
 
 
 @pytest.mark.parametrize('hand', [None, (130, 105, 150, 118), (138, 121, 156, 134)])
@@ -984,7 +1102,7 @@ def test_boss_kit_is_never_dropped_while_a_card_may_be_hidden():
     # prove them out of stock. Proven absence: test_hanjuku_boss_card_proven_absent.
     mem = memory()
     mem['card_scroll'] = {'1-B1': policy.CARD_SCROLL_LIMIT}
-    screen = measured_card_select(('イッテツーン', 'ブラッキー', 'フットバース', 'グリンボー'),
+    screen = measured_card_select(('イッテツーン', 'ブラッキー', 'ダイチスイム', 'グリンボー'),
                                   stocks=('3', '1', '1', '1'))
     order = policy._order(mem)
     # Owner 2026-11-02 (切り札不足でも延期しない, #3201): unproven stock does
@@ -1004,7 +1122,7 @@ def test_boss_kit_is_never_dropped_while_a_card_may_be_hidden():
 def test_a_boss_card_below_a_full_panel_is_reached_by_scrolling_after_visible_ones():
     """g421 13:27: クースカン (bought x4) was below the 4-row panel; the boss sortie held."""
     mem = memory()                                   # 1-B1: クースカン + ノリウツール
-    panel = measured_card_select(('イッテツーン', 'ブラッキー', 'フットバース', 'ノリウツール'),
+    panel = measured_card_select(('イッテツーン', 'ブラッキー', 'ダイチスイム', 'ノリウツール'),
                                  stocks=('11', '1', '1', '2'), selected=3)
     assert policy.deploy_step(panel, mem) == [policy.pad('a')]          # visible ノリウツール first
     assert mem['picked'] == ['ノリウツール']
@@ -1018,7 +1136,7 @@ def test_a_boss_card_below_a_full_panel_is_reached_by_scrolling_after_visible_on
 def test_picking_visible_card_resets_old_search_before_scrolling_to_required_card():
     mem = memory()
     mem['card_scroll'] = {'1-B1': policy.CARD_SCROLL_LIMIT, 'other': 2}
-    panel = measured_card_select(('イッテツーン', 'ブラッキー', 'フットバース', 'ノリウツール'),
+    panel = measured_card_select(('イッテツーン', 'ブラッキー', 'ダイチスイム', 'ノリウツール'),
                                  stocks=('11', '1', '1', '2'), selected=3)
     assert policy.deploy_step(panel, mem) == [policy.pad('a')]
     assert mem['card_scroll'] == {'other': 2}
@@ -1159,8 +1277,8 @@ def test_chart_source_companion_is_inspected_before_following_a_busy_hero():
     _plan_region(mem)['orders']['1-B1'] = 'pending'
     assert policy.next_order(mem) == boss
     assert not _plan_region(mem).get('source_override')
-    assert policy.deploy_step(selected_list(['ゼウス', 'ココット']), mem) == [policy.pad('a')]
-    assert _plan_region(mem)['sortie_general']['1-B1'] == 'ゼウス'
+    assert policy.deploy_step(selected_list(['ココット', 'ゼウス']), mem) == [policy.pad('a')]
+    assert _plan_region(mem)['sortie_general']['1-B1'] == 'ココット'
 
 
 def test_new_nonhero_selection_does_not_inherit_previous_sortie_actor():

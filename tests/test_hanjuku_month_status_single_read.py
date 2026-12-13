@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """v511: one monthly country-status visit reads both pages and the counts.
 
 The measured page-1 rows are 「しょうぐん Nめい」/「へいし Nめい」; the long
@@ -6,6 +7,7 @@ stayed unknown and a second visit was opened in the same month.
 """
 from pathlib import Path
 import sys
+from docich.hanjuku.state.regions import flow as _flow
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 from docich import hanjuku_policy as p
@@ -150,7 +152,7 @@ def test_settled_egg_deferral_releases_the_held_castle():
     assert shop['recruit'] == 'deferred_egg'
     assert 'cards_held' not in shop
     assert shop['chikujou'] == 'opened'
-    assert mem['month_sub']['kind'] == 'chikujou'
+    assert _flow(mem)['month_sub']['kind'] == 'chikujou'
     assert actions == [p.pad('a')]
     decisions = [r.get('decision') for r in mem['_records']]
     assert 'month_cards_held_for_recruit' in decisions
@@ -181,8 +183,8 @@ def test_chapter_change_keeps_the_monthly_status_visit():
     assert house.step(parse(menu), mem, menu) == [p.pad('a')]
     campaign._enter_chapter(mem, 2, reason='chapter header')
     assert mem['chapter'] == 2
-    assert mem['house']['chapter'] == 2
-    assert mem['house']['level_only'] is True
+    assert _state_flow(mem)['house']['chapter'] == 2
+    assert _state_flow(mem)['house']['level_only'] is True
     main = _main_on('ステータス')
     assert house.step(parse(main), mem, main) == [p.pad('a')]
 
@@ -190,7 +192,7 @@ def test_chapter_change_keeps_the_monthly_status_visit():
 def test_chapter_change_drops_a_field_survey():
     from docich.hanjuku.strategy import campaign
     mem = _month_memory()
-    mem['house'] = {'phase': 'roster', 'chapter': 1, 'month_scan': False,
+    _state_flow(mem)['house'] = {'phase': 'roster', 'chapter': 1, 'month_scan': False,
                     'level_only': False, 'seen': [], 'pending': [], 'age': 0, 'total': 0}
     campaign._enter_chapter(mem, 2, reason='chapter header')
     assert 'house' not in mem

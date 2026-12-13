@@ -341,18 +341,23 @@ def test_yosou_corner_context_names_the_leader_and_round_count(tmp_path):
                        'winning_outcome_id': 'o1', 'ended_at': '2026-11-01T00:00:00Z',
                        'outcomes': [{'id': 'o1', 'title': 'a', 'users': 1, 'channel_points': 100,
                                      'top_predictors': [{'user_id': 'u1', 'user_login': 'alice',
-                                                         'user_name': 'アリス',
+                                                         'user_name': 'Alice429',
                                                          'channel_points_used': 10,
                                                          'channel_points_won': 200}]},
                                     {'id': 'o2', 'title': 'b', 'users': 0, 'channel_points': 0,
                                      'top_predictors': None}]},
               corner='hanjuku')
     lb.save(root / lb.FILE, ledger)
+    from docich.comment import prompt
     text = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
+    final_context = prompt.with_defaults({'game_state_context': text})['game_state_context']
     assert '予想王' in text
     assert '確定した予想は1件' in text
-    assert 'アリス' in text
-    assert len(text) <= 600
+    assert 'Alice429' in text
+    assert 'Alice429' in final_context
+    assert '確定した予想は1件' in final_context
+    assert '\n' in text
+    assert len(final_context) <= 600
 
 
 def test_yosou_corner_falls_back_without_a_ledger(tmp_path):
@@ -361,6 +366,28 @@ def test_yosou_corner_falls_back_without_a_ledger(tmp_path):
         'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'yosou-view'}}))
     text = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
     assert isinstance(text, str) and text
+    assert '確定した予想は' not in text
+
+
+def test_yosou_corner_reports_zero_for_an_existing_empty_ledger(tmp_path):
+    from docich import prediction_leaderboard as lb
+    root = _input_root(tmp_path)
+    (root / 'canonical.json').write_text(json.dumps({
+        'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'yosou-view'}}))
+    lb.save(root / lb.FILE, lb.new_ledger())
+    text = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
+    assert '確定した予想は0件' in text
+    assert '的中率トップは' not in text
+
+
+def test_yosou_corner_falls_back_for_a_corrupt_ledger(tmp_path):
+    from docich import prediction_leaderboard as lb
+    root = _input_root(tmp_path)
+    (root / 'canonical.json').write_text(json.dumps({
+        'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'yosou-view'}}))
+    (root / lb.FILE).write_text('{', encoding='utf-8')
+    text = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
+    assert '確定した予想は' not in text
 
 
 def test_mystery_corner_context_names_the_case_and_phase(tmp_path):
@@ -398,3 +425,66 @@ def test_provider_non_soviet_game_state_comes_from_the_profile_module(tmp_path):
         'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'hanjuku-hero'}}))
     state = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
     assert state == game_profile.build('hanjuku-hero')['game_state']
+
+
+def test_provider_hanjuku_state_uses_the_same_fresh_runtime_measurement(tmp_path):
+    root = _input_root(tmp_path)
+    identity = {'game': 'hanjuku-hero', 'runtime_id': 'g2-abcdef12',
+                'generation': 2, 'lease_id': 'lease-1'}
+    switch = {'phase': 'ready', 'game': 'sorengame', 'active': identity}
+    (root / 'canonical.json').write_text(json.dumps(switch), encoding='utf-8')
+    (root / 'game_switch.json').write_text(json.dumps(switch), encoding='utf-8')
+    runtime = root / 'runtimes' / identity['runtime_id']
+    runtime.mkdir(parents=True)
+    now = time.time()
+    (runtime / 'hanjuku_run.json').write_text(json.dumps({
+        **identity, 'observed_at': now, 'playing': True}), encoding='utf-8')
+    (runtime / 'hanjuku_bot.json').write_text(json.dumps({
+        'decision_trace': identity,
+        'screen_kind': 'monster_menu',
+        'policy': {'chapter': 3,
+                   'monster_panel': {'ally': 'バルーンフィンチ', 'ally_hp': 1800,
+                                     'enemy': 'ヒュドラ', 'enemy_hp': 1000},
+                   'monster_menu_choice': 'skill1',
+                   'monster_menu_key': ['ふくらむ', 'シャウト', 'たまごにもどれ']},
+    }), encoding='utf-8')
+    state = SorenGameContextProvider(root, _provider_env(root)).build(host_mode='main').game_state_context
+    assert '第3話' in state and 'バルーンフィンチ' in state
+    assert '選択中の技: ふくらむ' in state
+
+
+
+def test_jiji_context_names_breaking_news_and_deep_dive_corner(tmp_path):
+    from docich.comment.contexts import past_topics_block
+
+    path = tmp_path / "past_topics.txt"
+    path.write_text(
+        "[12:00] Game#1 [jiji]: payload\n"
+        "[12:30] Game#1 [jiji-news]: payload\n",
+        encoding="utf-8",
+    )
+
+    block = past_topics_block(path)
+
+    assert "[jiji] 時事ニュース速報をお伝えしました" in block
+    assert "[jiji-news] 時事ニュースのまとめと深掘り解説をしました" in block
+
+
+def test_provider_threads_comment_text_to_the_hanjuku_game_profile(tmp_path):
+    root = _input_root(tmp_path)
+    (root / 'canonical.json').write_text(json.dumps({
+        'phase': 'ready', 'game': 'sorengame', 'active': {'game': 'hanjuku-hero'}}))
+    provider = SorenGameContextProvider(root, _provider_env(root))
+    result = provider.build(host_mode='main', comments_text='viewer: ウゴカザルって何？')
+    assert 'ウゴカザル' in result.game_state_context
+    assert 'HP120' in result.game_state_context
+
+
+def test_build_game_context_threads_comment_text_when_supplied(tmp_path):
+    class Provider:
+        def build(self, *, host_mode, comments_text=''):
+            return contexts.GameContext(game_state_context=f'{host_mode}:{comments_text}')
+
+    result = contexts.build_game_context(
+        Provider(), host_mode='other', comments_text='viewer: ウゴカザルって何？')
+    assert result.game_state_context == 'main:viewer: ウゴカザルって何？'

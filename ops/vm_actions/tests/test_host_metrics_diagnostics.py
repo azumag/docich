@@ -4,8 +4,8 @@ Covers the diagnostics side of ``ops/vm_actions/host_metrics_contract.md``:
 fixed shape and bounded size, no path/line/secret leakage, reboot-spanning
 deltas, degraded (null) sources, refusal of symlink/oversize rings, the unit
 state mask, and the budget rules that keep this forensic evidence alive. Runs
-under ``unittest discover -s ops/vm_actions/tests`` (the VM operations CI
-step), so the contract stays exercised on every PR that touches ``ops/**``.
+under the parallel pytest step in ``vm-operations-ci``, so the contract stays
+exercised on every PR that touches ``ops/**``.
 """
 import copy
 import importlib.util

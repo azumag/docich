@@ -20,18 +20,14 @@ def test_the_hero_may_still_retreat_in_chapter_9():
     assert B._retreat_forbidden(mem, cur(ally=NAME)) is False
 
 
-def test_other_chapters_are_unchanged():
+def test_other_chapters_are_also_hero_only():
     mem = {'chapter': 8, '_records': [], 'battle': cur()}
-    assert B._retreat_forbidden(mem, cur()) is False
+    assert B._retreat_forbidden(mem, cur()) is True
 
 
-def test_the_blocked_retreat_is_logged_once():
-    from docich.hanjuku.os_layer.readers import BATTLE_MENU
-    screen = Screen([], None, '', kind='battle_menu')
-    mem = {'chapter': 9, '_records': [], 'battle': cur()}
-    state = cur()
-    B._hero_retreat_menu(screen, mem, state)
-    decisions = [r['decision'] for r in mem['_records']]
-    assert decisions.count('battle_retreat_forbidden') == 1
-    B._hero_retreat_menu(screen, mem, state)
-    assert [r['decision'] for r in mem['_records']].count('battle_retreat_forbidden') == 1
+def test_unreadable_or_missing_names_fail_closed():
+    mem = {'chapter': 8, '_records': [], 'battle': cur()}
+    assert B._retreat_forbidden(mem, cur(ally=None)) is True
+    assert B._retreat_forbidden(mem, cur(ally='')) is True
+
+

@@ -11,23 +11,44 @@ UI memo, operational memo). The prompt templates are not touched here.
 
 Every sentence below is either an existing production sentence moved here
 (radio persona replacement, non-Soviet game state note) or the explanation of
-how the Hanjuku bot works that the owner specified. Nothing about the Hanjuku
-screen layout is stated, because it has not been measured.
+how the Hanjuku bot works that the owner specified, plus bounded facts measured
+from the currently active runtime. Nothing unmeasured about the screen layout
+is stated.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
+import math
 import os
+import re
+import stat
 import sys
+import time
 from pathlib import Path
 
-from . import paper_corner_profile
+from .. import hanjuku_family
+from . import hanjuku_glossary, paper_corner_profile, tsuitate_corner_profile
 
 SCHEMA = 1
 HANJUKU = "hanjuku-hero"
 HANJUKU_BLURB = "半熟英雄(SFCエミュレータ)"
+SPEEDRUN = hanjuku_family.SPEEDRUN
+SPEEDRUN_BLURB = "半熟英雄スピードラン(SFCエミュレータ、BOTがクリアタイムの短縮に挑戦中)"
 PAPER = paper_corner_profile.PAPER_VIEW
+TSUITATE_VIEW = tsuitate_corner_profile.TSUITATE_VIEW
+DOUSHI_VIEW = "doushi-view"
+DOUSHI_BLURB = "同志カード大賞のコーナー（同志カードの成績ランキング）"
+DOUSHI_RULES_EN = (
+    "There is no separate rules memo for this ranking corner. Use only the measured "
+    "ranking facts in the game-state context; never invent card rules or rankings."
+)
+DOUSHI_RULES_JA = (
+    "【同志カード大賞コーナー】\n"
+    "このコーナーのカードルールのメモはありません。ゲーム状態メモにある実測ランキングだけを使い、"
+    "カードのルールや順位を推測で補わないこと。"
+)
 
 # Same replacement lib/radio_game_context.py applies to radio prompts.
 PERSONA_REPLACE = (
@@ -42,18 +63,25 @@ NON_SOVIET_STATE_SUFFIX = (
     "現在の戦闘・勝敗・操作の情報はこのメモにはありません。推測して補わないでください。"
 )
 
-# The prompt templates carry the Soviet game's rules in this slot by default. No Hanjuku rules text has been
-# measured, so the replacement only says that and forbids explaining it with the Soviet rules.
+# The prompt templates carry the Soviet game's rules in this slot by default. Keep this
+# replacement to confirmed basic rules only; unmeasured screen details stay fail-closed.
 HANJUKU_RULES_EN = (
     "【Current Game Rules (半熟英雄)】\n"
-    "There is no rules memo for the current game. Never explain it with the Soviet game's rules "
-    "(countries, merging, score). If a viewer asks about its rules and the memo has none, "
-    "say you do not have that information instead of guessing."
+    "Hanjuku Hero is a Super Famicom realtime simulation RPG with monthly command phases, "
+    "organized into 12 chapters. Send generals out to capture enemy castles and aim to defeat "
+    "each chapter's boss. In battle, generals use normal attacks, eggs to summon egg monsters, "
+    "and trump cards. During the monthly phase, spend funds on internal affairs such as "
+    "reinforcements, purchases, and castle construction. Never explain it with the Soviet game's "
+    "rules (countries, merging, score). Do not guess current screen details, unconfirmed wins "
+    "or losses, or detailed mechanics missing from this memo; say you do not have that information."
 )
 HANJUKU_RULES_JA = (
     "\t【現在のゲームの基本ルール（半熟英雄）】\n"
-    "\t※ 現在のゲームの基本ルールのメモはありません。ソ連ゲームの国・併合・得点のルールで説明しないこと。\n"
-    "\t※ ルールを聞かれても、メモにないことは推測で答えず、分からないと伝えること。"
+    "\t- SFC版のリアルタイム＋月次コマンド制シミュレーションRPGで、全12話構成\n"
+    "\t- 将軍を出撃させて敵城を制圧し、各話のボス撃破を目指す\n"
+    "\t- 戦闘では通常攻撃のほか、たまご（エッグ）によるエッグモンスター召喚や切り札を使って戦う\n"
+    "\t- 毎月の月次フェーズでは資金を使った補充・購入・築城などの内政を行う\n"
+    "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。現在の画面詳細や未確認の勝敗、メモにない細かい仕様は推測せず、分からないと伝えること"
 )
 
 HANJUKU_HOW_IT_WORKS = (
@@ -68,8 +96,61 @@ HANJUKU_HOW_IT_WORKS = (
 HANJUKU_LLM_ON = "  ・いまの状態: LLMの動的判断は有効"
 HANJUKU_LLM_OFF = "  ・いまの状態: LLMの動的判断は一時的に止めていて、ルールだけで動いている"
 
+# The speedrun corner has its own rules memo (design §6).  Every sentence is a
+# measured rule of the timer or the game flow; nothing about the screen layout
+# is claimed.
+SPEEDRUN_RULES_EN = (
+    "【Current Game Rules (半熟英雄スピードラン)】\n"
+    "This is a 12-chapter speedrun of 半熟英雄. Each chapter ends at the chapter-end save "
+    "confirmation, and the run ends when the clear ending 「めでたし」 is read.\n"
+    "PB is the fastest finished run. A segment best is the fastest measured time for one "
+    "chapter (shown in gold), and Sum of Best is the sum of the 12 segment bests, a "
+    "theoretical limit rather than an achieved time.\n"
+    "Timer colors: yellow = segment best (a new PB on the total is also yellow), blue = not "
+    "a segment best but faster than the same chapter in the PB, red = slower than the PB, "
+    "white = equal to the PB or no comparison yet.\n"
+    "A game over or a stalled screen ends the attempt, and the next corner starts a new run "
+    "from the beginning. Timing precision depends on the observation interval (about 1 "
+    "second), so times are not frame-accurate.\n"
+    "Never explain this with the Soviet game's rules (countries, merging, score). If a "
+    "viewer asks something this memo does not cover, say you do not have that information "
+    "instead of guessing."
+)
+SPEEDRUN_RULES_JA = (
+    "\t【現在のゲームの基本ルール（半熟英雄スピードラン）】\n"
+    "\t- 全12話のタイムを競うスピードラン。各話の終わりの章末セーブ確認で区切り、最後は「めでたし」を読んだ時点で計測終了\n"
+    "\t- PBは完走した試走のうち最速の合計タイム。区間ベストは1話ごとの最速タイム。Sum of Bestは12話の区間ベストを合計した理論値で、実際に出たタイムではない\n"
+    "\t- 色の意味: 黄=区間ベスト更新(PB更新も黄)、青=区間ベストではないがPB時の区間より速い、赤=PB時の区間より遅い、白=PB時と同じか比較なし\n"
+    "\t- ゲームオーバーや画面停滞でその試走は終わり、次回は最初から走り直す\n"
+    "\t- 計測精度は観測間隔(約1秒)に依存する\n"
+    "\t- ソ連ゲームの国・併合・得点のルールで説明しないこと。ルールを聞かれても、メモにないことは推測で答えず、分からないと伝えること"
+)
+SPEEDRUN_OPS_LINE = (
+    "- このコーナーは、BOTがクリアタイムを縮めるために改善を重ねていく計測コーナー"
+)
+
+# Same liveness bound as the overlay's ``speedrunTimerState``: a running timer
+# whose heartbeat is older than this is not presented as current.
+SPEEDRUN_STALE_MS = 30_000
+SPEEDRUN_NO_INFO = "いまは半熟英雄スピードランのコーナー中。計測情報なし"
+HANJUKU_GLOSSARY_SUFFIX = "メモにない細かい仕様は推測しないこと。"
+_SPEEDRUN_VERDICTS = {
+    "gold": "区間ベスト更新",
+    "blue": "PB時の区間より速い",
+    "red": "PB時の区間より遅い",
+    "white": "PB時と同タイム",
+}
+_SPEEDRUN_DNF_REASONS = {
+    "game_over": "ゲームオーバー",
+    "stalled": "画面停滞",
+    "stopped": "運用停止",
+}
+
 
 REPO_HANJUKU_CONFIG = Path(__file__).resolve().parents[3] / "config" / "games" / "hanjuku-hero.toml"
+REPO_SPEEDRUN_CONFIG = (
+    Path(__file__).resolve().parents[3] / "config" / "games" / "hanjuku-speedrun.toml"
+)
 
 
 def default_hanjuku_config() -> Path:
@@ -77,6 +158,12 @@ def default_hanjuku_config() -> Path:
     read ``os.environ`` (e.g. a provider with an allowlisted env) pass ``config=`` explicitly."""
     override = os.environ.get("DOCICH_HANJUKU_CONFIG_FILE")
     return Path(override) if override else REPO_HANJUKU_CONFIG
+
+
+def default_speedrun_config() -> Path:
+    """CLI default for the speedrun corner; the original corner keeps its own env key."""
+    override = os.environ.get("DOCICH_HANJUKU_SPEEDRUN_CONFIG_FILE")
+    return Path(override) if override else REPO_SPEEDRUN_CONFIG
 
 
 def hanjuku_llm_enabled(path: Path | None = None) -> bool | None:
@@ -112,27 +199,616 @@ def non_soviet_game_state(game: str, blurb: str) -> str:
     return f"現在のメイン画面: {game} — {blurb}。" + NON_SOVIET_STATE_SUFFIX
 
 
+def doushi_profile_context(state_dir: Path | None) -> tuple[str, str]:
+    """Return the same bounded ranking facts for game-state and chitchat UI memo."""
+    fallback = non_soviet_game_state(DOUSHI_VIEW, DOUSHI_BLURB)
+    if state_dir is None:
+        return fallback, ""
+    try:
+        corner = json.loads((Path(state_dir) / "doushi_corner.json").read_text(encoding="utf-8"))
+        identity = corner.get("doushi_runtime_identity") if isinstance(corner, dict) else None
+        if not isinstance(identity, dict) or identity.get("game") != DOUSHI_VIEW:
+            return fallback, ""
+        runtime_id = identity.get("runtime_id")
+        if not isinstance(runtime_id, str) or not runtime_id:
+            return fallback, ""
+        from ..naming import runtime_directory
+
+        stored = json.loads(
+            (runtime_directory(Path(state_dir), runtime_id) / "doushi_ranking.json").read_text(
+                encoding="utf-8"))
+    except Exception:
+        return fallback, ""
+    payload = stored.get("payload") if isinstance(stored, dict) else None
+    if not isinstance(payload, dict):
+        return fallback, ""
+
+    def first_row(key: str) -> dict:
+        rows = payload.get(key)
+        return rows[0] if isinstance(rows, list) and rows and isinstance(rows[0], dict) else {}
+
+    def bounded(value, limit: int) -> str:
+        return value.strip()[:limit] if isinstance(value, str) else ""
+
+    ranking_lines = []
+    top_count = first_row("by_count")
+    name = bounded(top_count.get("username"), 24)
+    count = top_count.get("redemption_count")
+    if name and type(count) is int and count >= 0:
+        ranking_lines.append(f"排出枚数トップは同志{name}（{count}枚）。")
+    top_points = first_row("by_points")
+    spender = bounded(top_points.get("username"), 24)
+    points = top_points.get("total_points")
+    if spender and type(points) is int and points >= 0:
+        ranking_lines.append(f"使用ポイントトップは同志{spender}（{points}ポイント）。")
+    top_card = first_row("popular_cards")
+    card = bounded(top_card.get("card_name"), 24)
+    drawn = top_card.get("actual_count")
+    if card and type(drawn) is int and drawn >= 0:
+        ranking_lines.append(f"人気カードは{card}（{drawn}枚）。")
+    if not ranking_lines:
+        return fallback, ""
+
+    intro = "- いまは同志カード大賞のコーナー中です。同志カードの成績ランキングを発表しています。"
+    game_state = "".join([intro, *ranking_lines, "画面に無い数字は創作しないこと。"])[:600]
+    ui_memo = ("【同志カード大賞の実測ランキング】" + "".join(ranking_lines)
+               + "このメモにない順位や数値は補わないこと。")[:300]
+    return game_state, ui_memo
+
+
+def doushi_game_state(state_dir: Path | None) -> str:
+    """Return the bounded game-state projection used by the native provider."""
+    return doushi_profile_context(state_dir)[0]
+
+
+def _read_json_bounded(path: Path, limit: int):
+    """Read one bounded regular JSON file; never mutate or quarantine it."""
+    try:
+        meta = os.lstat(path)
+        if not stat.S_ISREG(meta.st_mode) or meta.st_size > limit:
+            return None
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
+
+def _non_negative_int(value) -> int | None:
+    return value if type(value) is int and value >= 0 else None
+
+
+def _hms(milliseconds: int) -> str:
+    total = max(0, int(milliseconds)) // 1000
+    hours, rest = divmod(total, 3600)
+    minutes, seconds = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}"
+
+
+def _signed_short(milliseconds: int) -> str:
+    sign = "+" if milliseconds >= 0 else "−"
+    total = abs(int(milliseconds)) // 1000
+    minutes, seconds = divmod(total, 60)
+    return f"{sign}{minutes}:{seconds:02d}"
+
+
+def _last_speedrun_split(splits, segment_count: int):
+    """The newest fully measured split, or ``None`` (a bad row is never guessed)."""
+    if not isinstance(splits, list):
+        return None
+    for item in reversed(splits):
+        if not isinstance(item, dict):
+            continue
+        index = _non_negative_int(item.get("index"))
+        end_index = _non_negative_int(item.get("end_index"))
+        segment = _non_negative_int(item.get("segment_ms"))
+        cumulative = _non_negative_int(item.get("cumulative_ms"))
+        verdict = item.get("verdict")
+        if index is None or end_index is None or segment is None or cumulative is None:
+            continue
+        if index >= segment_count or end_index >= segment_count or end_index < index:
+            continue
+        if verdict not in _SPEEDRUN_VERDICTS:
+            continue
+        delta = item.get("delta_ms")
+        if type(delta) is not int:
+            delta = None
+        return index, end_index, segment, cumulative, verdict, delta
+    return None
+
+
+def speedrun_state(state_dir: Path | None, now: float | None = None) -> str:
+    """Measured speedrun facts only, bounded to 300 characters.
+
+    The timer is shown only while ``game_switch.json`` names this game and the
+    same runtime.  A missing, corrupt, stale (running heartbeat over 30s), or
+    mismatched timer returns ``計測情報なし`` with no numbers at all.  The RTA
+    package is imported only on this path; the ``hanjuku-hero`` profile never
+    touches it.
+    """
+    if state_dir is None:
+        return SPEEDRUN_NO_INFO
+    state_dir = Path(state_dir)
+    now_ms = int((time.time() if now is None else now) * 1000)
+
+    switch = _read_json_bounded(state_dir / "game_switch.json", 256 * 1024)
+    active = switch.get("active") if isinstance(switch, dict) else None
+    if not isinstance(active, dict) or active.get("game") != SPEEDRUN:
+        return SPEEDRUN_NO_INFO
+    active_runtime = active.get("runtime_id")
+    if not isinstance(active_runtime, str) or not active_runtime:
+        return SPEEDRUN_NO_INFO
+
+    try:
+        from ..hanjuku_speedrun.rta import store, timer as rta_timer
+    except Exception:
+        return SPEEDRUN_NO_INFO
+
+    data_dir = state_dir.joinpath(*store.DATA_PARTS)
+    raw = _read_json_bounded(data_dir / store.TIMER_FILE, store.MAX_TIMER_BYTES)
+    if not isinstance(raw, dict):
+        return SPEEDRUN_NO_INFO
+    if raw.get("schema") != rta_timer.SCHEMA or raw.get("game") != rta_timer.GAME:
+        return SPEEDRUN_NO_INFO
+    status = raw.get("status")
+    if status not in rta_timer.STATUSES:
+        return SPEEDRUN_NO_INFO
+    runtime_id = raw.get("runtime_id")
+    if not isinstance(runtime_id, str) or runtime_id != active_runtime:
+        return SPEEDRUN_NO_INFO
+
+    started = _non_negative_int(raw.get("started_at_ms"))
+    ended = _non_negative_int(raw.get("ended_at_ms"))
+    if status != "pending" and started is None:
+        return SPEEDRUN_NO_INFO
+    if status in ("finished", "dnf") and ended is None:
+        return SPEEDRUN_NO_INFO
+    heartbeat = _non_negative_int(raw.get("heartbeat_at_ms"))
+    if status == "running" and (heartbeat is None
+                                or now_ms - heartbeat > SPEEDRUN_STALE_MS):
+        return SPEEDRUN_NO_INFO
+    current = raw.get("current_index", 0)
+    if type(current) is not int or not 0 <= current <= rta_timer.SEGMENT_COUNT:
+        return SPEEDRUN_NO_INFO
+    if status in ("pending", "running") and current >= rta_timer.SEGMENT_COUNT:
+        return SPEEDRUN_NO_INFO
+
+    comparison = raw.get("comparison") if isinstance(raw.get("comparison"), dict) else {}
+    records = None
+    records_raw = _read_json_bounded(data_dir / store.RECORDS_FILE, store.MAX_RECORDS_BYTES)
+    if isinstance(records_raw, dict) and records_raw.get("game") in (None, rta_timer.GAME):
+        try:
+            records = rta_timer.normalize_records(records_raw)
+        except Exception:
+            records = None
+
+    pb_total = None
+    pb_cumulative = None
+    sum_of_best = None
+    pb_known = False
+    if records is not None:
+        pb_known = True
+        pb = records.get("pb") if isinstance(records.get("pb"), dict) else None
+        if pb is not None:
+            pb_total = _non_negative_int(pb.get("total_ms"))
+            values = pb.get("cumulative_ms")
+            pb_cumulative = values if isinstance(values, list) else None
+        sum_of_best = _non_negative_int(records.get("sum_of_best_ms"))
+    else:
+        if "pb_total_ms" in comparison:
+            pb_known = True
+            pb_total = _non_negative_int(comparison.get("pb_total_ms"))
+        values = comparison.get("pb_cumulative_ms")
+        pb_cumulative = values if isinstance(values, list) else None
+        sum_of_best = _non_negative_int(comparison.get("sum_of_best_ms"))
+
+    parts = ["いまは半熟英雄スピードランのコーナー中。"]
+    attempt_no = _non_negative_int(raw.get("attempt_no"))
+    attempt = f"第{attempt_no}試走" if attempt_no else "試走"
+    if status == "pending":
+        parts.append(f"{attempt}の開始前。")
+    elif status == "running":
+        parts.append(
+            f"{attempt}、第{current + 1}話を走行中、経過 {_hms(now_ms - (started or 0))}。")
+    elif status == "finished":
+        elapsed = (ended or 0) - (started or 0)
+        if raw.get("pb_updated") is True:
+            parts.append(f"{attempt}は完走してPB更新、記録 {_hms(elapsed)}。")
+        elif raw.get("total_verdict") == "red":
+            parts.append(f"{attempt}は完走したがPBより遅い、記録 {_hms(elapsed)}。")
+        else:
+            parts.append(f"{attempt}は完走、記録 {_hms(elapsed)}。")
+    else:
+        reason = _SPEEDRUN_DNF_REASONS.get(raw.get("dnf_reason"))
+        elapsed = _hms((ended or 0) - (started or 0))
+        parts.append(f"{attempt}は{reason}で打ち切り、経過 {elapsed}。" if reason
+                     else f"{attempt}は打ち切り、経過 {elapsed}。")
+
+    if pb_total is not None:
+        parts.append(f"PB {_hms(pb_total)}。")
+    elif pb_known:
+        parts.append("PBはまだ無い。")
+
+    last = _last_speedrun_split(raw.get("splits"), rta_timer.SEGMENT_COUNT)
+    if last is not None:
+        index, end_index, segment, cumulative, verdict, delta = last
+        chapter = (f"第{index + 1}話" if index == end_index
+                   else f"第{index + 1}〜{end_index + 1}話")
+        if pb_cumulative is not None and end_index < len(pb_cumulative):
+            pb_cum = _non_negative_int(pb_cumulative[end_index])
+            if pb_cum is not None:
+                parts.append(f"{chapter}終了時点でPB比 "
+                             f"{_signed_short(cumulative - pb_cum)}。")
+        detail = f"直前の{chapter}は {_hms(segment)}、"
+        if verdict == "white" and delta is None:
+            detail += "比較なし"
+        else:
+            detail += _SPEEDRUN_VERDICTS[verdict]
+        if delta is not None:
+            detail += f"（PB比 {_signed_short(delta)}）"
+        parts.append(detail + "。")
+
+    if sum_of_best is not None:
+        parts.append(f"Sum of Best {_hms(sum_of_best)}。")
+
+    output = ""
+    for part in parts:
+        if len(output) + len(part) > 300:
+            break
+        output += part
+    return output or SPEEDRUN_NO_INFO
+
+
+HANJUKU_STALE_SEC = 30
+_HANJUKU_RUNTIME_RE = re.compile(r"g([1-9][0-9]*)-([a-f0-9]{6,32})")
+_HANJUKU_MONTH_RE = re.compile(r"([1-9][0-9]{0,3})-([1-9]|1[0-2])")
+_HANJUKU_SCREEN_RE = re.compile(r"[A-Za-z0-9_]{1,40}")
+_HANJUKU_UNSAFE_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029$`\\<>]")
+_HANJUKU_BATTLE_SCREENS = frozenset({
+    "battle", "battle_menu", "battle_menu_pending",
+    "egg_battle_menu", "egg_battle_menu_pending",
+    "monster_menu", "monster_menu_pending",
+    "egg_choice_menu", "okunote_menu", "card_select",
+    "attack_started", "defense_started", "boss_attack_started",
+    "field_encounter_started",
+})
+_HANJUKU_SCREEN_PHASES = {
+    "month_menu": "月次コマンド画面。",
+    "month_sub": "月次コマンド画面。",
+    "castle_menu": "出撃・城コマンド準備画面。",
+    "general_list": "出撃・城コマンド準備画面。",
+    "card_select": "出撃・城コマンド準備画面。",
+    "sortie_confirm": "出撃・城コマンド準備画面。",
+    "map_target": "出撃・城コマンド準備画面。",
+    "field": "マップ画面。",
+    "map": "マップ画面。",
+}
+
+
+def _hanjuku_safe_text(value, limit: int) -> str:
+    """One printable bounded string; template/shell metacharacters are removed."""
+    if not isinstance(value, str):
+        return ""
+    return _HANJUKU_UNSAFE_RE.sub("", value).strip()[:limit]
+
+
+def _hanjuku_int(value, lo: int, hi: int) -> int | None:
+    return value if type(value) is int and lo <= value <= hi else None
+
+
+def _join_fact_parts(parts: list[str], limit: int) -> str:
+    """Join whole measured sentences only; never cut one in the middle."""
+    output = ""
+    for part in parts:
+        if len(output) + len(part) > limit:
+            break
+        output += part
+    return output
+
+
+def _facts_with_required_suffix(prefix: str, facts: list[str], suffix: str, limit: int) -> str:
+    """Fit whole facts and the mandatory safety suffix, dropping trailing facts."""
+    for count in range(len(facts), 0, -1):
+        output = _join_fact_parts([prefix, *facts[:count], suffix], limit)
+        if output.endswith(suffix):
+            return output
+    return ""
+
+
+def _hanjuku_battle_fact(battle, screen_kind: str) -> str:
+    if not isinstance(battle, dict) or screen_kind not in _HANJUKU_BATTLE_SCREENS:
+        return ""
+    ally = _hanjuku_safe_text(battle.get("ally"), 16)
+    enemy = _hanjuku_safe_text(battle.get("enemy"), 16)
+    if not (ally and enemy):
+        return ""
+    ally_hp = _hanjuku_int(battle.get("ally_hp"), 0, 9999)
+    enemy_hp = _hanjuku_int(battle.get("enemy_hp"), 0, 9999)
+    left = f"味方「{ally}」" + (f"(HP{ally_hp})" if ally_hp is not None else "")
+    right = f"敵「{enemy}」" + (f"(HP{enemy_hp})" if enemy_hp is not None else "")
+    return f"{left}と{right}が戦闘中。"
+
+
+def _hanjuku_monster_fact(policy: dict, screen_kind: str) -> str:
+    panel = policy.get("monster_panel")
+    if not isinstance(panel, dict) or screen_kind != "monster_menu":
+        return ""
+    ally = _hanjuku_safe_text(panel.get("ally"), 16)
+    enemy = _hanjuku_safe_text(panel.get("enemy"), 16)
+    if not (ally or enemy):
+        return ""
+    ally_hp = _hanjuku_int(panel.get("ally_hp"), 0, 9999)
+    enemy_hp = _hanjuku_int(panel.get("enemy_hp"), 0, 9999)
+    sides = []
+    if ally:
+        sides.append(f"味方「{ally}」" + (f"(HP{ally_hp})" if ally_hp is not None else ""))
+    if enemy:
+        sides.append(f"敵「{enemy}」" + (f"(HP{enemy_hp})" if enemy_hp is not None else ""))
+    fact = "召喚獣戦: " + " 対 ".join(sides) + "。"
+    choice = policy.get("monster_menu_choice")
+    label = ""
+    if choice == "retreat":
+        label = "たまごにもどれ"
+    elif choice in {"skill1", "skill2"}:
+        rows = policy.get("monster_menu_key")
+        skills = []
+        if isinstance(rows, list):
+            for row in rows:
+                name = _hanjuku_safe_text(row, 16)
+                if name and "もどれ" not in name:
+                    skills.append(name)
+        index = 0 if choice == "skill1" else 1
+        if len(skills) > index:
+            label = skills[index]
+    if label:
+        fact += f"選択中の技: {label}。"
+    else:
+        fact += "召喚獣コマンドを表示中。"
+    return fact
+
+
+def _hanjuku_measured_facts(policy: dict, bot: dict) -> tuple[list[str], bool]:
+    """Project measured facts; core facts lead so bounded trimming never drops them first."""
+    facts: list[str] = []
+    core_fact = False
+    raw_screen = bot.get("screen_kind")
+    screen_kind = (raw_screen if isinstance(raw_screen, str)
+                   and _HANJUKU_SCREEN_RE.fullmatch(raw_screen) else "")
+
+    chapter = _hanjuku_int(policy.get("chapter"), 1, 12)
+    if chapter is not None:
+        core_fact = True
+        facts.append(f"第{chapter}話。")
+    month = policy.get("month")
+    month_match = _HANJUKU_MONTH_RE.fullmatch(month) if isinstance(month, str) else None
+    if month_match:
+        facts.append(f"{int(month_match[1])}年{int(month_match[2])}月。")
+
+    monster = _hanjuku_monster_fact(policy, screen_kind)
+    battle = _hanjuku_battle_fact(policy.get("battle"), screen_kind)
+    if monster:
+        core_fact = True
+        facts.append(monster)
+    if battle:
+        core_fact = True
+        facts.append(battle)
+
+    gold = _hanjuku_int(policy.get("gold"), 0, 1000000)
+    if gold is not None:
+        facts.append(f"資金{gold}G。")
+    captured = policy.get("captured")
+    if isinstance(captured, list):
+        names = [_hanjuku_safe_text(item, 12) for item in captured[:3]]
+        names = [name for name in names if name]
+        fact = f"制圧{len(captured)}城"
+        if names:
+            fact += "（" + "、".join(names) + "）"
+        facts.append(fact + "。")
+
+    if screen_kind and not battle and not monster:
+        phase = _HANJUKU_SCREEN_PHASES.get(screen_kind)
+        if phase:
+            facts.append(phase)
+
+    stats = policy.get("stats")
+    if isinstance(stats, dict):
+        wins = _hanjuku_int(stats.get("wins"), 0, 1000000)
+        losses = _hanjuku_int(stats.get("losses"), 0, 1000000)
+        if wins is not None and losses is not None:
+            facts.append(f"判定済み{wins}勝{losses}敗。")
+    return facts, core_fact
+
+
+def _valid_hanjuku_active(active) -> bool:
+    if not isinstance(active, dict) or active.get("game") != HANJUKU:
+        return False
+    runtime_id = active.get("runtime_id")
+    if not isinstance(runtime_id, str):
+        return False
+    match = _HANJUKU_RUNTIME_RE.fullmatch(runtime_id)
+    generation = active.get("generation")
+    return bool(match and type(generation) is int and int(match[1]) == generation
+                and isinstance(active.get("lease_id"), str) and active.get("lease_id"))
+
+
+def _safe_hanjuku_glossary(comments_text: str, *, state_names=()) -> str:
+    """Glossary extraction is prompt enrichment only; never break the profile."""
+    try:
+        return hanjuku_glossary.build_memo(comments_text, state_names=state_names)
+    except Exception:
+        return ""
+
+
+def _inject_hanjuku_state_glossary(text: str, glossary_memo: str) -> str:
+    """Insert a glossary before the mandatory non-Soviet safety suffix."""
+    if not glossary_memo:
+        return text
+    suffix = NON_SOVIET_STATE_SUFFIX
+    base = text[:-len(suffix)] if text.endswith(suffix) else text
+    return _join_fact_parts([base, glossary_memo, suffix], 1200)
+
+
+def _hanjuku_glossary_ui_memo(glossary_memo: str) -> str:
+    """Standalone UI memo for glossary-only/fallback cases, safety suffix last."""
+    if not glossary_memo:
+        return ""
+    return _join_fact_parts([glossary_memo, HANJUKU_GLOSSARY_SUFFIX], 700)
+
+
+def hanjuku_profile_context(state_dir: Path | None, *, now: float | None = None,
+                             comments_text: str = "") -> tuple[str, str]:
+    """Measured original-Hanjuku state for game-state and chitchat UI memo.
+
+    The read path is fail-closed: a missing, stale, cross-game, cross-runtime,
+    terminal, or symlinked state returns the long-standing static fallback,
+    with no runtime number or name carried over.  ``comments_text`` may still
+    add static reference facts for explicitly mentioned monsters/cards.
+    """
+    base_glossary = _safe_hanjuku_glossary(comments_text)
+    fallback = _inject_hanjuku_state_glossary(
+        non_soviet_game_state(HANJUKU, HANJUKU_BLURB), base_glossary)
+    empty = (fallback, _hanjuku_glossary_ui_memo(base_glossary))
+    if state_dir is None:
+        return empty
+    try:
+        root = Path(state_dir)
+        switch_path = root / "game_switch.json"
+        switch = _read_json_bounded(switch_path, 256 * 1024)
+        if not isinstance(switch, dict) or switch.get("phase") != "ready":
+            return empty
+        active = switch.get("active")
+        if not _valid_hanjuku_active(active):
+            return empty
+        runtime_id = active["runtime_id"]
+        runtimes = root / "runtimes"
+        runtime_dir = runtimes / runtime_id
+        try:
+            if (stat.S_ISLNK(os.lstat(runtimes).st_mode)
+                    or stat.S_ISLNK(os.lstat(runtime_dir).st_mode)):
+                return empty
+        except OSError:
+            return empty
+        run = _read_json_bounded(runtime_dir / "hanjuku_run.json", 256 * 1024)
+        bot_path = runtime_dir / "hanjuku_bot.json"
+        bot = _read_json_bounded(bot_path, 256 * 1024)
+        if not isinstance(run, dict) or not isinstance(bot, dict):
+            return empty
+        keys = ("game", "runtime_id", "generation", "lease_id")
+        trace = bot.get("decision_trace")
+        if (any(type(run.get(key)) is not type(active.get(key))
+                or run.get(key) != active.get(key) for key in keys)
+                or not isinstance(trace, dict)
+                or any(type(trace.get(key)) is not type(active.get(key))
+                       or trace.get(key) != active.get(key) for key in keys)
+                or run.get("playing") is not True
+                or bool(run.get("terminal_reason"))
+                or bool(run.get("terminal_candidate"))):
+            return empty
+        now_sec = time.time() if now is None else now
+        observed = run.get("observed_at")
+        if (type(observed) not in (int, float) or isinstance(observed, bool)
+                or not math.isfinite(observed) or not 0 <= now_sec - observed <= HANJUKU_STALE_SEC):
+            return empty
+        try:
+            bot_mtime = os.lstat(bot_path).st_mtime
+        except OSError:
+            return empty
+        if not 0 <= now_sec - bot_mtime <= HANJUKU_STALE_SEC:
+            return empty
+        latest = _read_json_bounded(switch_path, 256 * 1024)
+        if (not isinstance(latest, dict) or latest.get("phase") != "ready"
+                or latest.get("active") != active):
+            return empty
+
+        policy = bot.get("policy")
+        policy = policy if isinstance(policy, dict) else {}
+        facts, core_fact = _hanjuku_measured_facts(policy, bot)
+        if not facts or not core_fact:
+            return empty
+        glossary_memo = _safe_hanjuku_glossary(
+            comments_text, state_names=hanjuku_glossary.state_panel_names(policy))
+        if glossary_memo:
+            facts.append(glossary_memo)
+
+        prefix = f"現在のメイン画面: {HANJUKU} — {HANJUKU_BLURB}。"
+        suffix = ("ソ連ゲームのスコア・盤面・ピース・建国統計はこのゲームの状況ではありません。"
+                  "このメモにない細かい画面表示や未確認の勝敗・理由は推測して補わないでください。")
+        game_state = _facts_with_required_suffix(prefix, facts, suffix, 1200)
+        if not game_state:
+            return empty
+
+        ui_suffix = ("ゲームに関係ない雑談には無理にゲームの話を混ぜず、ゲームの話題・質問・ツッコミのときだけ"
+                     "この実測状況を使って答え、メモにないことは推測しないこと。")
+        ui_memo = _facts_with_required_suffix(
+            "【現在のメイン画面（半熟英雄の実測状況）】", facts, ui_suffix, 700)
+        if not ui_memo:
+            return empty
+        return game_state, ui_memo
+    except Exception:
+        return empty
+
+
 def build(game: str, *, config: Path | None = None, state_dir: Path | None = None,
-          now: float | None = None) -> dict | None:
+          now: float | None = None, comments_text: str = "") -> dict | None:
     """Return the replacement profile for ``game``; ``None`` when docich has none.
 
     ``state_dir`` is the docich state directory (holding ``game_switch.json``
-    and ``trading/status.json``).  Only the PAPER profile reads it; the Hanjuku
-    profile stays config-only.
+    and ``trading/status.json``). PAPER, Doushi and the speedrun profiles read
+    it; the original Hanjuku profile also reads it fail-closed for measured
+    runtime facts.
     """
     if game == PAPER:
         profile = paper_corner_profile.build(state_dir, now=now)
         profile["persona_replace"] = [list(pair) for pair in PERSONA_REPLACE]
         return profile
+    if game == TSUITATE_VIEW:
+        profile = tsuitate_corner_profile.build(state_dir)
+        profile["persona_replace"] = [list(pair) for pair in PERSONA_REPLACE]
+        return profile
+    if game == DOUSHI_VIEW:
+        game_state, ui_memo = doushi_profile_context(state_dir)
+        return {
+            "schema": SCHEMA,
+            "game": game,
+            "persona_replace": [list(pair) for pair in PERSONA_REPLACE],
+            "game_state": game_state,
+            "ui_memo": ui_memo,
+            "game_rules": DOUSHI_RULES_EN,
+            "game_rules_ja": DOUSHI_RULES_JA,
+            "ops_lines": [],
+        }
+    if game == SPEEDRUN:
+        if config is None:
+            config = default_speedrun_config()
+        ops_lines = hanjuku_how_it_works(config)
+        # The shared explanation comes first; this line says what the corner is.
+        ops_lines.insert(1, SPEEDRUN_OPS_LINE)
+        speedrun_game_state = speedrun_state(state_dir, now=now)
+        speedrun_glossary = _safe_hanjuku_glossary(comments_text)
+        speedrun_ui_memo = ""
+        if speedrun_glossary:
+            speedrun_game_state = _join_fact_parts(
+                [speedrun_game_state, speedrun_glossary, HANJUKU_GLOSSARY_SUFFIX], 1200)
+            speedrun_ui_memo = _hanjuku_glossary_ui_memo(speedrun_glossary)
+        return {
+            "schema": SCHEMA,
+            "game": game,
+            "persona_replace": [list(pair) for pair in PERSONA_REPLACE],
+            "game_state": speedrun_game_state,
+            # The Soviet UI memo (graph/status windows, Meriken AI) is not this screen.
+            "ui_memo": speedrun_ui_memo,
+            "game_rules": SPEEDRUN_RULES_EN,
+            "game_rules_ja": SPEEDRUN_RULES_JA,
+            "ops_lines": ops_lines,
+        }
     if game != HANJUKU:
         return None
+    game_state, ui_memo = hanjuku_profile_context(
+        state_dir, now=now, comments_text=comments_text)
     return {
         "schema": SCHEMA,
         "game": game,
         "persona_replace": [list(pair) for pair in PERSONA_REPLACE],
-        "game_state": non_soviet_game_state(game, HANJUKU_BLURB),
-        # The Soviet UI memo (graph/status windows, Meriken AI) is not this screen.
-        "ui_memo": "",
+        "game_state": game_state,
+        "ui_memo": ui_memo,
         "game_rules": HANJUKU_RULES_EN,
         "game_rules_ja": HANJUKU_RULES_JA,
         "ops_lines": hanjuku_how_it_works(config),
@@ -160,12 +836,33 @@ def default_state_dir() -> Path:
     return resolve_state_dir()
 
 
+MAX_COMMENTS_FILE_BYTES = 64 * 1024
+
+
+def read_comments_file(path: str | None) -> str:
+    """Read a bounded UTF-8 comments file fail-open; invalid input is empty."""
+    if not isinstance(path, str) or not path:
+        return ""
+    try:
+        file_path = Path(path).expanduser()
+        meta = os.lstat(file_path)
+        if not stat.S_ISREG(meta.st_mode):
+            return ""
+        with file_path.open("rb") as stream:
+            data = stream.read(MAX_COMMENTS_FILE_BYTES + 1)
+        return data[:MAX_COMMENTS_FILE_BYTES].decode("utf-8", errors="ignore")
+    except Exception:
+        return ""
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = sys.argv[1:] if argv is None else argv
-    if len(args) != 1:
-        print("usage: docich-comment-profile <game>", file=sys.stderr)
-        return 2
-    profile = build(args[0], state_dir=default_state_dir())
+    parser = argparse.ArgumentParser(prog="docich-comment-profile")
+    parser.add_argument("game")
+    parser.add_argument("--comments-file", default=None,
+                        help="optional UTF-8 comment batch used for Hanjuku glossary extraction")
+    args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    profile = build(args.game, state_dir=default_state_dir(),
+                    comments_text=read_comments_file(args.comments_file))
     if profile is not None:  # an unsupported game prints nothing: the shell keeps its own prompt
         sys.stdout.write(json.dumps(profile, ensure_ascii=False, separators=(",", ":")))
     return 0

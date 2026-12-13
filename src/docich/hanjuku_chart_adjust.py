@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 import re
 import json
 from pathlib import Path
 
 from docich.hanjuku.state.regions import plan as _plan_region
 from . import hanjuku_chart as chart
+from . import hanjuku_reference as reference
 
 SCHEMA = 1
 REQUEST_FILE = 'hanjuku_chart_adjust_request.json'
@@ -34,6 +36,13 @@ CARD_NAMES = frozenset({
     'カンケリン', 'ノリウツール', 'クースカン', 'ゼンマイン', 'ミックミー', 'デッドガン',
     'ブレイコウ', 'ブンシーン', 'ファイアーボイス', 'ファバード', 'エンジェリン', 'マグネガキン',
     'ハリケーン', 'キャトルミュー'})
+# docich#6486 follow-up: CARD_NAMES is the list offered to the chart model,
+# but a mechanical plan may carry any real card the kit picker chose from the
+# measured stock. #6464 made boss waves carry CARRY_PRIORITY_CARDS (バルムンク,
+# ビッグウェイブ, ...), which are outside CARD_NAMES; ``validate`` then refused
+# every plan holding a boss wave ('invalid cards') and chapter 9 sent no boss
+# sortie from イデ！. Validation accepts every card of the reference ID table.
+VALID_CARD_NAMES = CARD_NAMES | frozenset(reference.ALL_CARD_IDS)
 # Owner (2026-10-29): 主人公のいる城が手薄になるのはよくない -- the game ends
 # when the hero falls. An off-chart order leaves this many other generals
 # with the hero; the hero leaving is a separate decision. With a single
@@ -86,13 +95,12 @@ def settings(raw) -> dict:
     if direct_enabled:
         if not direct_agents.strip():
             raise ValueError('hanjuku.chart_adjust.direct_agents is required when direct_enabled')
-        from .llm.policy import DIRECT_CHAT_PROVIDERS, parse_agents
+        from .llm.policy import direct_chain
         try:
-            specs = parse_agents(direct_agents.strip())
+            direct_chain(direct_agents.strip(), os.environ, max_agents=8)
         except Exception as exc:
-            raise ValueError('invalid hanjuku.chart_adjust.direct_agents') from exc
-        if any(spec.provider not in DIRECT_CHAT_PROVIDERS for spec in specs):
-            raise ValueError('hanjuku.chart_adjust.direct_agents must use explicit *-api providers')
+            raise ValueError(
+                'hanjuku.chart_adjust.direct_agents must be allowlisted *-api models') from exc
         agents = direct_agents.strip()
     if type(timeout) is not int or not 30 <= timeout <= 600:
         raise ValueError('hanjuku.chart_adjust.timeout_s must be 30..600')
@@ -129,6 +137,7 @@ def request_id(mem) -> str:
     basis = {'chapter': mem.get('chapter'), 'captured': sorted(mem.get('captured') or []),
              'orders': dict(sorted((k, v) for k, v in (_plan_region(mem).get('orders') or {}).items()
                                    if not str(k).startswith(INTERIM_PREFIX)
+                                   and not str(k).startswith('M:')
                                    and ':M' not in str(k)))}
     raw = json.dumps(basis, ensure_ascii=False, sort_keys=True, separators=(',', ':'))
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
@@ -211,7 +220,8 @@ def startable(order, request) -> str | None:
                                       and (chart.guard_free(request.get('chapter'))
                                            # Owner 2026-11-18: the hero moves to
                                            # the chapter-11 hub to recruit there.
-                                           or order.get('hero_hub_move') is True)):
+                                           or order.get('hero_hub_move') is True
+                                           or order.get('boss_sole_consolidation') is True)):
         # Chapter 9 walks the hero toward the front so recruits join there
         # (owner 2026-11-11); he still never attacks.
         return 'hero_not_dispatchable'
@@ -230,8 +240,12 @@ def startable(order, request) -> str | None:
         if order.get('hero_hub_move') is True:
             return None
         # A measured singleton cannot dispatch its last defender (chapter 9
-        # excepted, owner 2026-11-09: ``chart.sender_min`` is 1 there).
-        if len(set(present) - marching) < chart.sender_min(request.get('chapter')):
+        # excepted, owner 2026-11-09: ``chart.sender_min`` is 1 there). The
+        # mechanical boss consolidation carries its own execution-time
+        # revalidation; validation never accepts this flag from external plans.
+        if (len(set(present) - marching) < chart.sender_min(request.get('chapter'))
+                and not (order.get('boss_sole_consolidation') is True
+                         and order.get('purpose') == 'move')):
             return 'source_last_defender'
         if not chart.is_boss_castle(order['target']) and hero_guard_short(
                 present, general, marching, sole_castle=_sole_castle(request)):
@@ -277,9 +291,13 @@ def _order(raw, castles, base_steps):
     if source not in castles or target not in castles or source == target:
         raise ValueError('invalid source/target castle')
     cards = raw.get('cards') or ()
-    if (not isinstance(cards, (list, tuple)) or len(cards) > MAX_CARDS_PER_ORDER
-            or any(card not in CARD_NAMES for card in cards)):
+    if not isinstance(cards, (list, tuple)):
         raise ValueError('invalid cards')
+    # Owner 2026-12-09: 必須な札を要求するのがおかしい -- cards are a preference
+    # (carried when in stock, otherwise the sortie goes with other cards), so
+    # an unknown name or a copy past the carry slots is left out of the order
+    # instead of refusing the whole plan.
+    cards = [card for card in cards if card in VALID_CARD_NAMES][:MAX_CARDS_PER_ORDER]
     after = _after(raw.get('after'), castles)
     # g530 (2026-10-01): the answered recapture orders carried
     # after=["captured", <their own target>]; that condition needs the
@@ -340,6 +358,34 @@ def _purchases(raw):
         raise ValueError('invalid generals')
     return {'month': tuple(month), 'cards': tuple(cards), 'soldiers': soldiers,
             'generals': generals, 'note': _text(raw.get('note'), 'note', required=False)}
+
+
+def acceptable_orders(chapter, raw_orders):
+    """Split ``raw_orders`` into those ``validate`` accepts and the rest.
+
+    A generator-built plan keeps every order that is valid on its own; one
+    bad row (or a repeated step) is left out instead of refusing the whole
+    plan (owner 2026-12-09). Returns ``(accepted, dropped)`` where
+    ``accepted`` holds the original dicts in order and ``dropped`` lists
+    ``{'step', 'reason'}`` for each refused row.
+    """
+    castles = chart.castles(chapter) if type(chapter) is int else {}
+    base_steps = ({o['step'] for o in chart.orders(chapter)}
+                  if type(chapter) is int and chapter >= 1 else set())
+    accepted, dropped, seen = [], [], set()
+    for raw in raw_orders or ():
+        step = raw.get('step') if isinstance(raw, dict) else None
+        try:
+            order = _order(raw, castles, base_steps)
+        except ValueError as exc:
+            dropped.append({'step': step, 'reason': str(exc)})
+            continue
+        if order['step'] in seen:
+            dropped.append({'step': step, 'reason': 'duplicate step'})
+            continue
+        seen.add(order['step'])
+        accepted.append(raw)
+    return accepted, dropped
 
 
 def validate(doc) -> dict:

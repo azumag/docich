@@ -33,6 +33,7 @@ import json
 from pathlib import Path
 
 from .game_switch import atomic_write_json
+from .hanjuku_family import ORIGINAL, SPEEDRUN
 
 FILE = "next_corner.json"
 SCHEMA = 1
@@ -56,14 +57,16 @@ DISPLAY_TZ = dt.timezone(dt.timedelta(hours=9))
 # Public viewer labels. The corner id stays the operational identity (catalog,
 # adapter, state files); only these reviewed labels reach the broadcast.
 CORNER_LABELS = {
+    "text-game": "テキストベースゲーム",
     "ninvaders": "スペースインベーダー",
     "nsnake": "スネーク",
     "bastet": "バステト",
     "moon-buggy": "ムーンバギー",
     "pacman4console": "パックマン",
     "nethack": "NetHack",
-    "hanjuku-hero": "半熟英雄",
-    "paper": "ペーパートレード",
+    ORIGINAL: "半熟英雄",
+    SPEEDRUN: "半熟英雄 スピードラン",
+    "paper": "暗号通貨",
     "meriken": "ソ連ゲーム91",
     "tsuitate": "ついたて将棋",
     "weather": "天気予報",

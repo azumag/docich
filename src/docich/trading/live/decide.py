@@ -32,16 +32,18 @@ decision keys and never marks a real position residual.
 from __future__ import annotations
 
 import dataclasses
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Mapping
 
+from ..liquidity import entry_block
 from ..models import SkipDecision
 from .exchange import OrderBook
 from .inputs import CycleInputs, build_cycle_inputs, sell_attempts_for
 from .lease import LeaseLost
 from .ledger import LiveLedgerError
 from .signals import LiveSignals, scan_live
-from .sizing import SizingResult, SymbolMarket, size_orders
+from .sizing import SizingResult, SymbolMarket, size_orders, validate_symbol_market
 
 if TYPE_CHECKING:  # annotations only: keeps this module independent of the runner
     from .cycle import CycleContext, CycleDeps, CycleState
@@ -101,14 +103,19 @@ def _drop_symbol(signals: LiveSignals, symbol: str,
     return filtered, dropped
 
 
-def _restrict(signals: LiveSignals, symbol: str) -> LiveSignals:
-    """The same signals with everything outside ``symbol`` removed (for one-market dry runs)."""
-    return LiveSignals(
-        tuple(opportunity for opportunity in signals.entries if opportunity.symbol == symbol),
-        tuple(opportunity for opportunity in signals.exits if opportunity.symbol == symbol),
-        signals.skipped,
-        signals.reason_contexts,
-    )
+def _drop_entries(signals: LiveSignals, symbol: str,
+                  reason: str) -> tuple[LiveSignals, list[SkipDecision]]:
+    """Remove only the BUY entries of ``symbol``; its exits stay untouched."""
+    dropped: list[SkipDecision] = []
+    entries = []
+    for opportunity in signals.entries:
+        if opportunity.symbol == symbol:
+            dropped.append(SkipDecision(opportunity.opportunity_id, opportunity.symbol,
+                                        reason, side=opportunity.side))
+        else:
+            entries.append(opportunity)
+    filtered = dataclasses.replace(signals, entries=tuple(entries))
+    return filtered, dropped
 
 
 def _payload(plan, mode_text: str, cycle_text: str, blocks_text: str) -> dict:
@@ -133,6 +140,28 @@ def _payload(plan, mode_text: str, cycle_text: str, blocks_text: str) -> dict:
     }
 
 
+def entry_exit_policies(ledger, held, policy_set) -> dict:
+    """The entry policy of each held position whose digest is not the active one.
+
+    After a promotion the active policy of a symbol changes while an older position is
+    still open.  That position keeps the exit rules it was entered under (Issue #3623
+    §2.6-5); buys stay blocked by ``legacy_position_open`` until it is flat.  A digest the
+    ledger cannot load is left out, so the sell falls back to the active exit rules: the
+    sell still carries the entry digest (the ledger trigger), only the rule set differs.
+    """
+    policies: dict = {}
+    for symbol, position in (held or {}).items():
+        digest = getattr(position, "entry_policy_digest", None)
+        active = policy_set.policies.get(symbol)
+        if not digest or active is None or digest == active.digest:
+            continue
+        try:
+            policies[symbol] = ledger.load_policy(digest)
+        except Exception:
+            continue
+    return policies
+
+
 def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext", *,
                     inputs: CycleInputs | None = None, dedupe: dict | None = None,
                     decision_prefix: str = "live1",
@@ -148,7 +177,8 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
     rules = deps.executor.rules()
     if inputs is None:
         inputs = build_cycle_inputs(deps.ledger, rules=rules, balance=ctx.balance,
-                                    policy_set=deps.policy_set)
+                                    policy_set=deps.policy_set,
+                                    free_digests=deps.ledger.free_policy_digests())
     keys = state.dedupe if dedupe is None else dedupe
 
     def attempts_for(exits):
@@ -157,7 +187,9 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
         return sell_attempts_for(deps.ledger, exits, inputs.held, deps.policy_set,
                                  decision_prefix=decision_prefix)
 
-    signals = scan_live(ctx.frames, inputs.positions, deps.policy_set, now=ctx.now)
+    signals = scan_live(ctx.frames, inputs.positions, deps.policy_set, now=ctx.now,
+                        exit_policies=entry_exit_policies(deps.ledger, inputs.held,
+                                                          deps.policy_set))
 
     skip_decisions: list[SkipDecision] = list(signals.skipped)
 
@@ -166,6 +198,7 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
     books: dict[str, OrderBook] = {}
     symbols = sorted({item.symbol for item in current.entries}
                      | {item.symbol for item in current.exits})
+    fetch_symbols: list[str] = []
     for symbol in symbols:
         has_exit = any(item.symbol == symbol for item in current.exits)
         if not has_exit and deps.clock() - ctx.now > CYCLE_BUDGET_S:
@@ -174,13 +207,34 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
             current, dropped = _drop_symbol(current, symbol, "cycle_budget")
             skip_decisions.extend(dropped)
             continue
+        fetch_symbols.append(symbol)
+
+    def fetch_book(symbol: str):
         try:
-            book = deps.reader.fetch_order_book(symbol, depth=20)
-        except Exception:
+            return symbol, deps.reader.fetch_order_book(symbol, depth=20), deps.clock(), None
+        except Exception as exc:
+            return symbol, None, deps.clock(), exc
+
+    # Book fetches fan out only when the reader explicitly declares a worker
+    # count: the default transport (BitbankLiveTransport) is a single shared
+    # ccxt instance and is not thread-safe, so an undeclared reader stays serial.
+    configured_workers = getattr(
+        deps.reader, "fetch_book_workers", getattr(deps.reader, "max_workers", 1)
+    )
+    try:
+        configured_workers = max(1, min(4, int(configured_workers)))
+    except (TypeError, ValueError):
+        configured_workers = 1
+    if len(fetch_symbols) > 1 and configured_workers > 1:
+        with ThreadPoolExecutor(max_workers=min(configured_workers, len(fetch_symbols))) as pool:
+            fetched = list(pool.map(fetch_book, fetch_symbols))
+    else:
+        fetched = [fetch_book(symbol) for symbol in fetch_symbols]
+    for symbol, book, fetched_at, error in fetched:
+        if error is not None:
             current, dropped = _drop_symbol(current, symbol, "book_unavailable")
             skip_decisions.extend(dropped)
             continue
-        fetched_at = deps.clock()  # the book is read now, not at the cycle start
         problem = book_age_problem(fetched_at, book.exchange_ts_ms)
         if problem is not None:
             current, dropped = _drop_symbol(current, symbol, problem)
@@ -205,6 +259,20 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
             skip_decisions.extend(dropped)
             del books[symbol]
 
+    # ---- liquidity gate: NEW BUYS only ------------------------------------------------
+    # A wide spread or a mostly empty recent history blocks entries, never exits:
+    # closing a position must stay possible even when the market is thin.
+    for symbol in sorted(tuple(books)):
+        if not any(item.symbol == symbol for item in current.entries):
+            continue
+        reason = entry_block(books[symbol], ctx.frames.get(symbol))
+        if reason is None:
+            continue
+        current, dropped = _drop_entries(current, symbol, reason)
+        skip_decisions.extend(dropped)
+        if not any(item.symbol == symbol for item in current.entries + current.exits):
+            del books[symbol]
+
     # ---- markets: rules + a fresh frame + a good book ---------------------------------
     markets: dict[str, SymbolMarket] = {}
     for symbol in sorted(books):
@@ -214,7 +282,7 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
             continue
         markets[symbol] = SymbolMarket(rule, books[symbol], frame.last_price)
 
-    # ---- buys blocked (computed before the dry runs so every call gets the same args) --
+    # ---- buys blocked (computed before sizing so every call gets the same args) --
     causes: set[str] = set()
     if ctx.safety.block_new_buys:
         causes.add("safety")
@@ -225,6 +293,9 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
     mode_text = ctx.mode or ""
     cycle_text = str(state.cycle_number)
     blocks_text = ",".join(block_causes)
+
+    from .execution import read_execution
+    execution = read_execution(getattr(deps, "state_dir", None))
 
     def call_size(signals_for_call: LiveSignals, markets_for_call: dict[str, SymbolMarket],
                   attempts: dict[str, int]):
@@ -242,6 +313,7 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
             ambiguous_position_symbols=inputs.ambiguous_position_symbols,
             sell_attempts=attempts,
             buys_blocked=buys_blocked,
+            settings=execution.sizing_settings(),
             decision_prefix=decision_prefix,
         )
 
@@ -249,8 +321,7 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
     attempts = attempts_for(current.exits)
     for symbol in sorted(tuple(markets)):
         try:
-            # The dry run only validates this symbol's market inputs.  It records nothing.
-            call_size(_restrict(current, symbol), {symbol: markets[symbol]}, attempts)
+            validate_symbol_market(symbol, markets[symbol])
         except ValueError:
             current, dropped = _drop_symbol(current, symbol, "market_invalid")
             skip_decisions.extend(dropped)
@@ -258,7 +329,6 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
 
     # ---- the real sizing call ----------------------------------------------------------
     if current.entries or current.exits:
-        attempts = attempts_for(current.exits)
         result = call_size(current, markets, attempts)
     else:
         result = None
@@ -272,9 +342,8 @@ def build_decisions(deps: "CycleDeps", state: "CycleState", ctx: "CycleContext",
         # Re-size without the buy opportunities: dropping only the plan tuples would leave
         # free_quote_left/headroom_left (and the residual ids) reflecting buys that are not
         # kept.  The sells are the same, and the first result's skips are kept as-is.
-        rerun_attempts = attempts_for(current.exits)
         rerun = call_size(dataclasses.replace(current, entries=()), markets,
-                          rerun_attempts)
+                          attempts)
         result = dataclasses.replace(rerun, skipped=result.skipped)
 
     # ---- dust positions become residual inventory (never for a simulated book) ---------

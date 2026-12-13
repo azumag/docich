@@ -48,10 +48,12 @@ def test_reconciliation_window_is_bounded():
 def test_duplicate_retake_remains_reserved_after_400_observations():
     mem = {
         "chapter": 1, "tick": 1000,
-        "sorties": {"earlier": {
-            "general": "ヴィーナス", "source": "カストーラ",
+        # The wave cap counts in-flight sorties: the target stays reserved
+        # only once RETAKE_WAVE_CONCURRENT_LIMIT are already marching.
+        "sorties": {f"earlier{i}": {
+            "general": f"ヴィーナス{i}", "source": "カストーラ",
             "target": "ジョンリギ", "status": "en_route", "tick": 500,
-        }},
+        } for i in range(3)},
     }
     order = {"step": "I:new", "target": "ジョンリギ", "purpose": "retake"}
     assert _retake_reserved(order, mem)

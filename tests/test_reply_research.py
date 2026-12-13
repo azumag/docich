@@ -225,7 +225,8 @@ assert not any(name in os.environ for name in ("DISCORD_TOKEN", "TYPESAFE_API_KE
 if Path("/tmp/native/docich").is_dir():
     # Exact public modules execute inside the real namespace; HTTP is synthetic.
     sys.path.insert(0, "/tmp/native")
-    from docich import discord_chat as chat, reply_research_api as native
+    from docich import reply_research_api as native
+    from docich.llm import direct_http
     class Response:
         def __enter__(self): return self
         def __exit__(self, *_): pass
@@ -237,7 +238,7 @@ if Path("/tmp/native/docich").is_dir():
             assert request.full_url == native.BASE_URL + "/chat/completions"
             assert json.loads(request.data)["max_tokens"] == 256
             return Response()
-    chat.build_opener = lambda *handlers: Opener()
+    direct_http.build_opener = lambda *handlers: Opener()
     os.environ["OPENCODE_GO_API_KEY"] = "SYNTHETIC_RESEARCH_ONLY"
     os.environ["DOCICH_RESEARCH_PROXY"] = os.environ["HTTPS_PROXY"]
     raw = native.worker("proposal", {"prompt": "synthetic", "timeout": 1, "session": "a" * 32})

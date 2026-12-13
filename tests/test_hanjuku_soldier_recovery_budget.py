@@ -6,6 +6,7 @@ from docich import hanjuku_policy as p
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import month_canvas
 from test_hanjuku_egg_priority import quantity
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def memory(count=17, gold=130, uses=4):
@@ -38,7 +39,7 @@ def test_depleted_egg_is_checked_before_troops_even_with_a_small_army():
     assert shop['reserve'] == 50 and shop['egg_priority']
     assert shop['soldiers'] == 33
     assert p.month_step(parse(month_canvas(130, on='たまごのかいふく')), mem) == [p.pad('a')]
-    assert mem['month_sub']['kind'] == 'egg'
+    assert _flow(mem)['month_sub']['kind'] == 'egg'
     assert not shop.get('soldier_receipt')
 
 

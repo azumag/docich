@@ -157,7 +157,8 @@ def test_a_battle_return_restarts_the_to_camp_budget():
     field = _camp_frame()                            # the tent is back in view
     actions = recall_flow.camp_recall_step(
         Screen([], None, '', kind='map', cursor=(80, 90)), mem, field)
-    assert actions == [recall_flow.pad('left', recall_flow.CAMP_STEP_FRAMES)]
+    assert actions[0]['buttons'] == ['left', 'up']
+    assert any(action['buttons'] == ['left'] for action in actions[1:])
     assert state['steps'] == 1 and state['battle_resets'] == 1
     assert 'battle_return' not in state
     assert any(r['decision'] == 'camp_recall_battle_reset' for r in mem['_records'])

@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+import time
 import unittest
 import urllib.parse
 import wave
@@ -84,6 +85,24 @@ class TestSanitize(SpeechBase):
         self.assertEqual(speech.sanitize_text("半熟ヒーロー", []), "半熟ヒーロー")
         self.assertEqual(speech.sanitize_text("半熟英雄と地政学的", [("地政学的", "ちせいがくてき")]),
                          "半熟ヒーローとちせいがくてき")
+
+    def test_literal_escape_sequences_become_real_line_breaks(self):
+        # LLM出力に混入するリテラルの \n / \r\n / \\n / \t を実改行・空白へ戻す
+        self.assertEqual(speech.sanitize_text("こんにちは\\nよろしく", []),
+                         "こんにちは\nよろしく")
+        self.assertEqual(speech.sanitize_text("一行目\\r\\n二行目", []),
+                         "一行目\n二行目")
+        self.assertEqual(speech.sanitize_text("二重\\\\nテスト", []),
+                         "二重\nテスト")
+        self.assertEqual(speech.sanitize_text("タブ\\tあり", []), "タブ あり")
+        self.assertNotIn("\\n", speech.sanitize_text("a\\nb\\tc", []))
+
+    def test_literal_newline_splits_chunks(self):
+        sanitized = speech.sanitize_text("前半です\\n後半です。", [])
+        chunks = speech.split_chunks(sanitized, 200)
+        self.assertEqual(chunks, ["前半です。後半です。"])
+        for chunk in chunks:
+            self.assertNotIn("\\n", chunk)
 
     def test_word_replace_file_loading(self):
         path = self.root / "config" / "voicevox_word_replace.txt"
@@ -182,6 +201,57 @@ class TestWordReplaceConfig(SpeechBase):
         raw = "custom/dictionary.txt"
         cfg = speech.SpeechConfig.from_env(env={"VOICEVOX_WORD_REPLACE_FILE": raw})
         self.assertEqual(cfg.word_replace_file, Path(raw))
+
+
+class TestTempoDefault(SpeechBase):
+    def test_from_env_defaults_tempo_to_1_15_for_missing_or_empty_value(self):
+        self.assertAlmostEqual(speech.SpeechConfig.from_env(env={}).tempo, 1.15)
+        self.assertAlmostEqual(
+            speech.SpeechConfig.from_env(env={"VOICEVOX_TEMPO": ""}).tempo, 1.15
+        )
+        self.assertAlmostEqual(
+            speech.SpeechConfig.from_env(env={"VOICEVOX_TEMPO": "1.3"}).tempo, 1.3
+        )
+
+    def test_synthesize_uses_default_speed_scale_1_15(self):
+        captured = {}
+
+        def fake_post(url, data, timeout):
+            if "/audio_query" in url:
+                return json.dumps(
+                    {"accent_phrases": [], "pitchScale": 0.0,
+                     "speedScale": 1.0, "intonationScale": 1.0}
+                ).encode()
+            captured["payload"] = json.loads(data)
+            return _wav_bytes()
+
+        cfg = speech.SpeechConfig.from_env(env={})
+        with mock.patch.object(speech, "_http_post_bytes", side_effect=fake_post), mock.patch.object(
+            speech, "_http_get_bytes", return_value=b"[]"
+        ):
+            out = self.root / "out.wav"
+            speech.synthesize("こんにちは。", out, cfg)
+        self.assertAlmostEqual(captured["payload"]["speedScale"], 1.15)
+
+    def test_synthesize_prefers_explicit_tempo_env_value(self):
+        captured = {}
+
+        def fake_post(url, data, timeout):
+            if "/audio_query" in url:
+                return json.dumps(
+                    {"accent_phrases": [], "pitchScale": 0.0,
+                     "speedScale": 1.0, "intonationScale": 1.0}
+                ).encode()
+            captured["payload"] = json.loads(data)
+            return _wav_bytes()
+
+        cfg = speech.SpeechConfig.from_env(env={"VOICEVOX_TEMPO": "1.3"})
+        with mock.patch.object(speech, "_http_post_bytes", side_effect=fake_post), mock.patch.object(
+            speech, "_http_get_bytes", return_value=b"[]"
+        ):
+            out = self.root / "out.wav"
+            speech.synthesize("こんにちは。", out, cfg)
+        self.assertAlmostEqual(captured["payload"]["speedScale"], 1.3)
 
 
 class TestNYPause(SpeechBase):
@@ -638,3 +708,298 @@ class TestEndpointChain(SpeechBase):
         self.assertEqual(rc, 0)
         self.assertIn("disabled", buf.getvalue())
         self.assertTrue(json.loads(state.read_text())["endpoints"]["http://x:1"]["disabled"])
+
+    def test_backoff_delay_huge_failures_is_capped_without_overflow(self):
+        cfg = self._cfg(["http://a"])
+        self.assertEqual(speech.backoff_delay(1025, cfg), 900.0)
+        self.assertEqual(speech.backoff_delay(10**9, cfg), 900.0)
+        mult_one = self._cfg(["http://a"], backoff_mult=1.0)
+        self.assertEqual(speech.backoff_delay(1025, mult_one), 30.0)
+        self.assertEqual(speech.backoff_delay(10**9, mult_one), 30.0)
+        int_mult = self._cfg(["http://a"], backoff_mult=2)
+        self.assertEqual(speech.backoff_delay(10**9, int_mult), 900.0)
+        zero_base = self._cfg(["http://a"], backoff_base_sec=0.0)
+        self.assertEqual(speech.backoff_delay(1025, zero_base), 0.0)
+
+    def test_record_failure_from_1024_writes_capped_finite_backoff(self):
+        cfg = self._cfg(["http://a"])
+        cfg.state_file.parent.mkdir(parents=True, exist_ok=True)
+        before = time.time()
+        cfg.state_file.write_text(json.dumps({
+            "endpoints": {"http://a": {"failures": 1024, "next_retry_at": before - 1}},
+            "events": [],
+        }), encoding="utf-8")
+        self.assertEqual(speech.record_failure(cfg, "http://a", "boom"), 900.0)
+        state = speech.load_endpoint_state(cfg.state_file)
+        ep = state["endpoints"]["http://a"]
+        self.assertEqual(ep["failures"], 1025)
+        self.assertEqual(ep["backoff_sec"], 900.0)
+        self.assertGreater(ep["next_retry_at"], time.time())
+
+    def test_failure_at_1024_still_falls_back_to_second_endpoint(self):
+        cfg = self._cfg(["http://primary:50021", "http://fallback:50021"])
+        cfg.state_file.parent.mkdir(parents=True, exist_ok=True)
+        cfg.state_file.write_text(json.dumps({
+            "endpoints": {"http://primary:50021": {"failures": 1024, "next_retry_at": time.time() - 1}},
+            "events": [],
+        }), encoding="utf-8")
+        get_p, post_p, gets, posts = self._chain_http(down={"http://primary"})
+        out = self.root / "fallback-after-1024.wav"
+        with get_p, post_p:
+            speech.synthesize("こんにちは。", out, cfg)
+        self.assertTrue(out.is_file())
+        self.assertTrue(any(p.startswith("http://fallback") for p in posts))
+        state = speech.load_endpoint_state(cfg.state_file)
+        self.assertEqual(state["endpoints"]["http://primary:50021"]["failures"], 1025)
+        self.assertEqual(state["endpoints"]["http://primary:50021"]["backoff_sec"], 900.0)
+        self.assertEqual(state["active_url"], "http://fallback:50021")
+
+    def test_state_bookkeeping_errors_do_not_stop_fallback_or_success_result(self):
+        cfg = self._cfg(["http://primary:50021", "http://fallback:50021"])
+        get_p, post_p, _, posts = self._chain_http(down={"http://primary"})
+        out = self.root / "state-error-fallback.wav"
+        with get_p, post_p, mock.patch.object(
+            speech, "_update_endpoint_state", side_effect=RuntimeError("state write exploded")
+        ):
+            served = speech.synthesize_chunks(["こんにちは。"], out, cfg)
+        self.assertEqual(served, "http://fallback:50021")
+        self.assertTrue(out.is_file())
+        self.assertTrue(any(p.startswith("http://fallback") for p in posts))
+
+    def test_record_failure_calculation_error_leaves_state_file_unchanged(self):
+        cfg = self._cfg(["http://a"])
+        cfg.state_file.parent.mkdir(parents=True, exist_ok=True)
+        original = json.dumps({
+            "endpoints": {"http://a": {"failures": 3, "next_retry_at": 123.0}},
+            "events": [],
+        })
+        cfg.state_file.write_text(original, encoding="utf-8")
+        with mock.patch.object(speech, "backoff_delay", side_effect=ArithmeticError("boom")):
+            with self.assertRaises(ArithmeticError):
+                speech.record_failure(cfg, "http://a", "failure")
+        self.assertEqual(cfg.state_file.read_text(encoding="utf-8"), original)
+
+
+class TestSentenceSplitting(SpeechBase):
+    """？！ stay as written (no 「？。」) so questions keep their intonation."""
+
+    def test_question_is_not_followed_by_full_stop(self):
+        self.assertEqual(speech.split_chunks("本当？うん。", 200), ["本当？うん。"])
+        self.assertEqual(speech.split_chunks("本当?", 200), ["本当?"])
+
+    def test_repeated_marks_are_kept(self):
+        self.assertEqual(speech.split_chunks("すごい！！本当？", 200), ["すごい！！本当？"])
+
+    def test_unterminated_line_gets_full_stop(self):
+        self.assertEqual(speech.split_chunks("終わり", 200), ["終わり。"])
+
+    def test_bare_marks_are_dropped(self):
+        self.assertEqual(speech.split_chunks("。。\n！\nあ。", 200), ["あ。"])
+
+
+class TestIntonation(SpeechBase):
+    def test_sentence_intonation(self):
+        self.assertEqual(speech.sentence_intonation("元気？", 1.0), 1.12)
+        self.assertEqual(speech.sentence_intonation("すごい!", 1.0), 1.12)
+        self.assertEqual(speech.sentence_intonation("あ" * 39 + "。", 1.0), 0.92)
+        self.assertEqual(speech.sentence_intonation("あ" * 38 + "。", 1.0), 1.0)
+        self.assertEqual(speech.sentence_intonation("「元気？」", 1.0), 1.12)
+        self.assertEqual(speech.sentence_intonation("元気？", 1.3), 1.456)
+
+    def test_groups_split_only_where_the_value_changes(self):
+        self.assertEqual(
+            speech.intonation_groups("こんにちは。元気？", 1.0, True),
+            [("こんにちは。", 1.0), ("元気？", 1.12)],
+        )
+        self.assertEqual(
+            speech.intonation_groups("今日は。明日は。", 1.0, True),
+            [("今日は。明日は。", 1.0)],
+        )
+
+    def test_groups_off(self):
+        chunk = "こんにちは。元気？"
+        self.assertEqual(speech.intonation_groups(chunk, 1.0, False), [(chunk, None)])
+        self.assertEqual(speech.intonation_groups(chunk, 0.0, True), [(chunk, None)])
+
+    def test_env_switch(self):
+        self.assertTrue(speech.SpeechConfig.from_env(env={}).intonation_vary)
+        self.assertFalse(
+            speech.SpeechConfig.from_env(env={"VOICEVOX_INTONATION_VARY": "0"}).intonation_vary
+        )
+
+    def _synth(self, cfg):
+        queries, scales = [], []
+
+        def fake_post(url, data, timeout):
+            if "/audio_query" in url:
+                queries.append(
+                    urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["text"][0]
+                )
+                return json.dumps({"accent_phrases": [], "intonationScale": 1.0}).encode()
+            scales.append(json.loads(data)["intonationScale"])
+            return _wav_bytes()
+
+        out = self.root / "out.wav"
+        with mock.patch.object(speech, "_http_post_bytes", side_effect=fake_post), mock.patch.object(
+            speech, "_http_get_bytes", return_value=b"[]"
+        ):
+            speech.synthesize("こんにちは。元気？", out, cfg)
+        self.assertTrue(out.is_file())
+        self.assertFalse(list(self.root.glob(".voicevox_chunk_*")))
+        with wave.open(str(out), "rb") as wav:
+            frames = wav.getnframes()
+        return queries, scales, frames
+
+    def test_synthesis_varies_intonation_per_group(self):
+        queries, scales, frames = self._synth(self.cfg)
+        self.assertEqual(queries, ["こんにちは。", "元気？"])
+        self.assertEqual(scales, [1.0, 1.12])
+        self.assertEqual(frames, 320)
+
+    def test_synthesis_with_variation_off_is_one_request(self):
+        cfg = speech.SpeechConfig(urls=self.cfg.urls, intonation_vary=False, intonation=0.9)
+        queries, scales, frames = self._synth(cfg)
+        self.assertEqual(queries, ["こんにちは。元気？"])
+        self.assertEqual(scales, [0.9])
+        self.assertEqual(frames, 160)
+
+
+class TestCliKana(SpeechBase):
+    def setUp(self):
+        super().setUp()
+        self.toml = self.root / "docich.toml"
+        self.toml.write_text("", encoding="utf-8")
+        self.state = self.root / "state" / "voicevox_endpoints.json"
+        self.env = {
+            "VOICEVOX_URLS": "http://voicevox.invalid",
+            "VOICEVOX_STATE_FILE": str(self.state),
+        }
+
+    def _run(self, argv, *, post=None, get=None):
+        def default_post(url, data, timeout):
+            self.assertIn("/audio_query", url)  # kana never calls /synthesis
+            text = urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["text"][0]
+            return json.dumps({"kana": f"カナ<{text}>", "accent_phrases": []}).encode()
+
+        out, err = io.StringIO(), io.StringIO()
+        with (
+            mock.patch.dict(os.environ, self.env, clear=True),
+            mock.patch.object(cli, "_repo_root", return_value=self.root),
+            mock.patch.object(speech, "_http_post_bytes", side_effect=post or default_post),
+            mock.patch.object(speech, "_http_get_bytes", side_effect=get or (lambda u, t: b'"1"')),
+            mock.patch.object(
+                speech.urllib.request, "urlopen", side_effect=AssertionError("real HTTP forbidden")
+            ),
+            mock.patch.object(
+                speech.speech_sudachi, "status",
+                return_value={"state": "ok", "reason": "", "version": "sudachipy=1 dict=2"},
+            ),
+            mock.patch.object(
+                speech.speech_sudachi, "patch_misread_kanji",
+                side_effect=lambda text, kana: text.replace("乱高下", "らんこうげ"),
+            ),
+            mock.patch.object(speech, "record_failure") as failed,
+            mock.patch.object(speech, "record_success") as succeeded,
+            redirect_stdout(out),
+            redirect_stderr(err),
+        ):
+            rc = cli.main(["--config", str(self.toml), "voicevox", "kana", *argv])
+        failed.assert_not_called()
+        succeeded.assert_not_called()
+        # kana is read-only: no endpoint state, no logs
+        self.assertFalse(self.state.parent.exists())
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_online_shows_groups_and_kana(self):
+        rc, out, err = self._run(["こんにちは。元気？"])
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("sudachi: ok (sudachipy 1 / dict 2)", out)
+        self.assertIn("endpoint: http://voicevox.invalid (ok ", out)
+        self.assertIn("g1 x1.000 kana: カナ<こんにちは。>", out)
+        self.assertIn("g2 x1.120 kana: カナ<元気？>", out)
+
+    def test_sudachi_patch_shows_both_kana_and_exits_zero(self):
+        rc, out, _ = self._run(["乱高下です。"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("SUDACHI_PATCHED カナ<乱高下です。> → カナ<らんこうげです。>", out)
+
+    def test_leftover_letters_and_symbols_exit_one(self):
+        rc, out, _ = self._run(["lsdと%です。"])
+        self.assertEqual(rc, 1)
+        self.assertIn('READ?:ALPHA "lsd" @0', out)
+        self.assertIn('READ?:SYMBOL "%"', out)
+
+    def test_url_is_reported_as_protected_alpha(self):
+        rc, out, _ = self._run(["--offline", "詳しくは https://example.com/a"])
+        self.assertEqual(rc, 1)
+        self.assertIn("(URL・パス等)", out)
+
+    def test_digits_alone_are_only_a_note(self):
+        rc, out, _ = self._run(["--offline", "札は2枚です。"])
+        self.assertEqual(rc, 0, out)
+        self.assertIn("READ?:DIGIT", out)
+
+    def test_offline_never_connects(self):
+        boom = mock.Mock(side_effect=AssertionError("no HTTP when offline"))
+        rc, out, _ = self._run(["--offline", "こんにちは。"], post=boom, get=boom)
+        self.assertEqual(rc, 0, out)
+        self.assertIn("endpoint: offline", out)
+        self.assertIn("kana: -", out)
+        boom.assert_not_called()
+
+    def test_unreachable_prints_report_then_exits_three(self):
+        def down(url, timeout):
+            raise speech.SpeechError("down")
+
+        rc, out, err = self._run(["毎分90回転です。"], get=down)
+        self.assertEqual(rc, 3)
+        self.assertIn("まいふんきゅうじゅっかいてんです。", out)
+        self.assertIn("接続できません", err)
+
+    def test_query_failure_is_reported(self):
+        def fail(url, data, timeout):
+            raise speech.SpeechError("HTTP 500")
+
+        rc, out, _ = self._run(["こんにちは。"], post=fail)
+        self.assertEqual(rc, 1)
+        self.assertIn("QUERY_FAILED HTTP 500", out)
+
+    def test_input_errors_exit_two(self):
+        text = self.root / "in.txt"
+        text.write_text("こんにちは。", encoding="utf-8")
+        broken = self.root / "broken.json"
+        broken.write_text("{", encoding="utf-8")
+        for argv in (
+            [],
+            ["こんにちは", "-f", str(text)],
+            ["-f", str(self.root / "missing.txt")],
+            ["--json-script", str(broken)],
+        ):
+            with self.subTest(argv=argv):
+                rc, _, err = self._run(["--offline", *argv])
+                self.assertEqual(rc, 2, err)
+                self.assertIn("docich: エラー", err)
+
+    def test_file_input_is_one_entry_per_nonblank_line(self):
+        text = self.root / "in.txt"
+        text.write_text("一行目。\n\n二行目。\n", encoding="utf-8")
+        rc, out, _ = self._run(["--offline", "--json", "-f", str(text)])
+        self.assertEqual(rc, 0, out)
+        data = json.loads(out)
+        self.assertEqual([line["text"] for line in data["lines"]], ["一行目。", "二行目。"])
+        self.assertEqual(data["summary"], {"lines": 2, "warnings": 0, "errors": 0})
+        self.assertIsNone(data["endpoint"])
+        self.assertTrue(data["offline"])
+
+    def test_json_script_flags_mismatched_tts(self):
+        script = self.root / "script.json"
+        script.write_text(
+            json.dumps({"lines": [{"text": "一つ。二つ。", "tts_text": "ひとつ。"}]}),
+            encoding="utf-8",
+        )
+        rc, out, _ = self._run(["--offline", "--json", "--json-script", str(script)])
+        self.assertEqual(rc, 1)
+        line = json.loads(out)["lines"][0]
+        self.assertEqual(line["normalized"], "一つ。二つ。")
+        self.assertEqual(line["warnings"][0]["code"], "TTS_MISMATCH")
+        self.assertEqual(line["warnings"][0]["detail"], "count_mismatch")

@@ -10,9 +10,11 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from docich import config, paper_improve_retry  # noqa: E402
+from docich import config  # noqa: E402
 from docich.trading import paper_improve_slots as slots  # noqa: E402
 from docich.trading.ai_text import AiTextError  # noqa: E402
+from docich.trading.arbitrage import TopOfBook  # noqa: E402
+from docich.trading.depth import DepthBook, DepthLevel  # noqa: E402
 from docich.trading.experiment_control import CONTROL_FILENAME  # noqa: E402
 from docich.trading.ledger import PaperLedger  # noqa: E402
 from docich.trading.market_data import MarketFrame  # noqa: E402
@@ -26,6 +28,14 @@ from docich.trading.strategy_lab import (  # noqa: E402
 from docich.trading.strategy_runtime import set_active_experiment  # noqa: E402
 from docich.trading.symbol_slots import SLOTS_DIRNAME, create_slot, read_slot_layout, slot_dir  # noqa: E402
 from docich.trading.worker import run_worker_cycle  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _taker_entries(monkeypatch):
+    """These tests pin immediate (v3 taker) buy fills; maker entries are covered in
+    tests/test_trading_paper_maker.py (design 2026-12-03 M1)."""
+    from docich.trading import paper as paper_module
+    monkeypatch.setattr(paper_module, "PAPER_ENTRY_EXECUTION", "taker")
 
 D = Decimal
 NOW = 1_800_000_000.0
@@ -42,7 +52,10 @@ def reset_active_experiment():
 
 def _rules(entry_bps=100, hold_minutes=60, *, time_stop=True):
     exits = [{"rule_id": "exit-loss", "combine": "all",
-              "conditions": [{"feature": "pnl_bps", "op": "<=", "threshold": -80}]}]
+              "conditions": [{"feature": "pnl_bps", "op": "<=", "threshold": -80}]},
+             # A take profit above the cost floor (design 2026-12-03 M2).
+             {"rule_id": "exit-take", "combine": "all",
+              "conditions": [{"feature": "pnl_bps", "op": ">=", "threshold": 150}]}]
     if time_stop:
         exits.append({"rule_id": "exit-time", "combine": "all",
                       "conditions": [{"feature": "hold_minutes", "op": ">=", "threshold": hold_minutes}]})
@@ -99,7 +112,11 @@ def _fill(target, oid, side, price, *, symbol, at, experiment_id="active"):
     )
     ledger = PaperLedger(target / "paper.sqlite3")
     try:
-        PaperBroker(ledger).fill(decision, timestamp=at)
+        PaperBroker(ledger).fill(
+            decision, timestamp=at,
+            book=TopOfBook(symbol, price, price, float(at),
+                           bid_amount=decision.amount, ask_amount=decision.amount),
+        )
     finally:
         ledger.close()
 
@@ -304,23 +321,15 @@ def test_run_creates_slots_and_queues_or_starts_each_candidate(tmp_path):
     assert status["completed_at"] == NOW
 
 
-def test_second_run_the_same_day_calls_no_ai(tmp_path):
+def test_second_run_after_staging_has_no_remaining_targets(tmp_path):
     g, target = _environment(tmp_path)
     calls = []
     _run(g, target, llm=_llm(calls))
     again = _run(g, target, llm=_llm(calls), now=NOW + 3600)
-    assert again == {"status": "skipped", "reason_code": "daily-limit"} and len(calls) == 1
+    assert again["status"] == "skipped" and again["reason_code"] == "no-targets" and len(calls) == 1
     next_day = _run(g, target, llm=_llm(calls), now=NOW + DAY)
     assert next_day["status"] == "skipped" and next_day["reason_code"] == "no-targets"
     assert len(calls) == 1
-
-
-def test_emergency_stop_file_blocks_the_slot_phase(tmp_path):
-    g, target = _environment(tmp_path)
-    (target / slots.DISABLED_FILENAME).write_text("", encoding="utf-8")
-    calls = []
-    assert _run(g, target, llm=_llm(calls)) == {"status": "skipped", "reason_code": "disabled"}
-    assert calls == [] and not (target / SLOTS_DIRNAME).exists()
 
 
 def test_one_bad_candidate_does_not_block_the_others(tmp_path):
@@ -421,6 +430,28 @@ class Gateway:
             closes=tuple(D(str(value)) for value in values), volumes=(D("1"),) * count,
         )}
 
+    def fetch_top_books(self, symbols, *, now, limit=20):
+        books = {}
+        for symbol in symbols:
+            price = D(str(self.prices[symbol][-1]))
+            books[symbol] = TopOfBook(
+                symbol, price * D("0.999"), price * D("1.001"), now,
+                bid_amount=D("100000000"), ask_amount=D("100000000"),
+            )
+        return books
+
+    def fetch_depth_books(self, symbols, *, now, limit=20):
+        books = {}
+        for symbol in symbols:
+            price = D(str(self.prices[symbol][-1]))
+            books[symbol] = DepthBook(
+                symbol,
+                (DepthLevel(price * D("0.999"), D("100000000")),),
+                (DepthLevel(price * D("1.001"), D("100000000")),),
+                now,
+            )
+        return books
+
 
 def test_worker_trades_the_symbol_with_the_candidate_from_the_slot_phase(tmp_path):
     g, target = _environment(tmp_path)
@@ -458,34 +489,6 @@ def test_common_improvement_evaluates_only_symbols_without_a_slot(tmp_path):
     assert load_pending_experiment(target).experiment_id == "common-v2"
 
 
-def test_scheduled_run_skips_the_common_call_once_every_symbol_has_a_slot(tmp_path, monkeypatch):
-    g, target = _environment(tmp_path)
-    for symbol in UNIVERSE:
-        directory = create_slot(target, symbol, now=NOW - 10)
-        save_pending_experiment(directory, _spec(symbol.split("/")[0].lower()), proposed_at=NOW - 5)
-    assert slots.common_slot_is_empty(target) is True
-    monkeypatch.setattr(paper_improve_retry, "run_improve_with_validation_retry",
-                        lambda *_a, **_k: pytest.fail("the common improvement must not run"))
-    summary = paper_improve_retry.run_scheduled_improve(g, target, "", False, now=NOW)
-    assert summary["status"] == "skipped" and summary["reason"] == "common-slot-empty"
-    assert summary["slots"]["reason_code"] == "no-targets"
-
-
-def test_scheduled_run_keeps_the_common_result_when_the_slot_phase_breaks(tmp_path, monkeypatch):
-    g, target = _environment(tmp_path)
-    assert slots.common_slot_is_empty(target) is False
-    monkeypatch.setattr(paper_improve_retry, "run_improve_with_validation_retry",
-                        lambda *_a, **_k: {"status": "improved", "changed": True})
-
-    def boom(*_a, **_k):
-        raise RuntimeError("x")
-
-    monkeypatch.setattr(slots, "run_slot_improve", boom)
-    summary = paper_improve_retry.run_scheduled_improve(g, target, "fixture", False, now=NOW)
-    assert summary["status"] == "improved" and summary["scheduled"] is True
-    assert summary["slots"] == {"status": "failed", "reason_code": "slots-error"}
-
-
 def test_busy_improvement_lane_defers_symbols_without_an_ai_call(tmp_path, monkeypatch):
     from contextlib import contextmanager
     from docich import corner_improve
@@ -502,3 +505,13 @@ def test_busy_improvement_lane_defers_symbols_without_an_ai_call(tmp_path, monke
     assert not (target / SLOTS_DIRNAME).exists()
     monkeypatch.undo()
     assert _run(g, target, llm=_llm([]), now=NOW + 600)["status"] == "improved"  # same day retry is allowed
+
+
+def test_a_candidate_aiming_below_the_trading_cost_is_rejected():
+    small = _rules()
+    small["exit_rules"][1]["conditions"][0]["threshold"] = 60
+    accepted, rejected = slots.parse_symbol_candidates(
+        json.dumps({"symbol_experiments": {"AAA/JPY": small, "BBB/JPY": _rules()}}),
+        ["AAA/JPY", "BBB/JPY"], now=NOW, taken=set())
+    assert rejected == {"AAA/JPY": "edge_below_cost:take_profit"}
+    assert list(accepted) == ["BBB/JPY"]

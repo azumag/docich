@@ -16,6 +16,7 @@ from .actions import Action
 from .nethack_exploration import (
     CARDINAL,
     DIRECTIONS,
+    ITEM_GLYPHS,
     MOVE_KEYS,
     OPEN_DOOR_GLYPHS,
     _glyph,
@@ -205,6 +206,16 @@ def assert_production_safe(
         allowed = key == "n" and decline_prompt(obs) == intent
     elif intent in {"explore_step", "retreat_step"}:
         allowed = movement_ready(obs) and visible_safe_step(obs, key, opened_doors)
+    elif intent == "unblock_step":
+        # The last-resort step onto a visible floor item when no passable
+        # neighbor exists. Items are safe to stand on; `+` (closed door and
+        # spellbook share the glyph) stays outside this surface.
+        target = move_target(obs, key)
+        allowed = (
+            movement_ready(obs) and target is not None
+            and _glyph(obs, target) in ITEM_GLYPHS
+            and not _visible_creature_contact(obs)
+        )
     elif intent == "bump_creature":
         target = move_target(obs, key)
         allowed = (
@@ -849,6 +860,26 @@ class NethackProgressResolver:
             return decision
 
         contact = _visible_creature_contact(obs)
+        # A visible floor item can be the only route through a one-tile
+        # corridor. Normal planning never treats items as terrain, so without
+        # this bounded last-resort step a hero with no passable neighbor can
+        # only rest (2026-12-02 live: boulder west, potion east, corridor
+        # beyond; full HP made every wait a no-op). It is still a single
+        # movement key onto an observed item tile, never a prompt answer, and
+        # a visible creature keeps the retreat/bump path instead. Food
+        # emergencies stay excluded through movement_ready.
+        if (
+            not contact
+            and movement_ready(obs)
+            and decision.intent in {"exploration_blocked", "seek_food", "food_acquisition"}
+        ):
+            unblock = explorer.plan_unblock_step(obs)
+            if unblock is not None:
+                return self._action(
+                    "unblock_step",
+                    "the only visible route is a floor item; step onto it",
+                    unblock.key,
+                )
         # Prefer an explicit rest command whenever there is no visible contact
         # and the policy has a reviewed safe hold. Severe status and food
         # emergencies remain fail-closed until a recovery action is reviewed;

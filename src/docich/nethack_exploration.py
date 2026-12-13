@@ -28,6 +28,11 @@ DIRECTIONS = CARDINAL + DIAGONAL
 MOVE_KEYS = frozenset(key for _dx, _dy, key in DIRECTIONS)
 PASSABLE = frozenset({".", "#", "<", ">"})
 OPEN_DOOR_GLYPHS = frozenset({"-", "|", "−"})
+# Floor-item glyphs. An item is not a route and stays out of normal planning,
+# but the hero can safely stand on its tile, so a single item blocking a
+# one-tile corridor must not freeze the run forever. ``+`` is excluded because
+# it is also the closed-door glyph; `` ` `` is a boulder, not an item.
+ITEM_GLYPHS = frozenset({"!", "?", "%", "$", "(", "[", ")", "/", "=", '"', "*"})
 
 
 @dataclass
@@ -240,6 +245,37 @@ class NethackExplorer:
             return stair_step
 
         return self._plan_step(obs, memory, CARDINAL) or self._plan_step(obs, memory, DIRECTIONS)
+
+    def plan_unblock_step(self, obs: NethackObservation) -> ExplorationStep | None:
+        """One adjacent floor-item tile when strict planning has no route.
+
+        Items are deliberately not exploration goals, so ``plan_step`` never
+        targets them. A corridor can still be blocked by a single item with no
+        other passable neighbor: without this bounded step the hero only rests
+        while the screen and turn counter move nowhere useful (live 2026-12-02:
+        boulder west, potion east, corridor beyond). Only a movement key onto a
+        visible item glyph is produced here; the caller still gates prompts,
+        creatures, movement conditions, and the final action assertion.
+        """
+        if obs.prompt != "none" or obs.player is None:
+            return None
+        start = obs.player
+        for dx, dy, key in DIRECTIONS:
+            target = (start[0] + dx, start[1] + dy)
+            if _passable(obs, target, self.opened_doors) and (start, key) not in self.blocked_steps:
+                return None
+        for dx, dy, key in DIRECTIONS:
+            target = (start[0] + dx, start[1] + dy)
+            glyph = _glyph(obs, target)
+            if glyph in ITEM_GLYPHS and (start, key) not in self.blocked_steps:
+                return ExplorationStep(
+                    key=key,
+                    source=start,
+                    target=target,
+                    target_glyph=glyph,
+                    reason="the only visible route is a floor item",
+                )
+        return None
 
     def _plan_step(
         self,

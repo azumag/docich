@@ -13,6 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from docich import hanjuku_policy as policy
+from docich.hanjuku.judgment.battle import _hero_losing_melee
 from docich.hanjuku_screen import Battle, Screen
 
 MASH = [action for _ in range(policy.POWER_TAPS)
@@ -47,6 +48,12 @@ def record_names(mem):
     return [rec.get('decision') for rec in mem.get('_records', [])]
 
 
+def age_command_open(mem):
+    pending = (mem.get('battle') or {}).get('command_open_pending')
+    if pending and type(pending.get('issued_at')) in (int, float):
+        pending['issued_at'] -= policy.COMMAND_OPEN_CONFIRM_SECONDS
+
+
 def test_losing_hero_melee_reopens_the_menu_instead_of_mashing_to_death():
     mem = memory()
     start_battle(mem)
@@ -72,7 +79,10 @@ def test_hero_recheck_is_bounded_per_fight():
     start_battle(mem)
     failed_open_budget(mem)
     assert policy.battle_step(panel(ally_hp=81), mem) == MASH
-    actions = [policy.battle_step(panel(ally_hp=54), mem) for _ in range(50)]
+    actions = []
+    for _ in range(50):
+        actions.append(policy.battle_step(panel(ally_hp=54), mem))
+        age_command_open(mem)
     rechecks = [rec for rec in mem['_records'] if rec.get('decision') == 'battle_hero_survival_recheck']
     assert len(rechecks) == policy.HERO_SURVIVAL_REOPEN_LIMIT
     assert rechecks[0]['observed_metric']['episode'] == 1
@@ -122,6 +132,36 @@ def test_an_ordinary_general_keeps_the_existing_push():
     assert policy.battle_step(panel(ally='アマンディーヌ', ally_hp=81), mem) == MASH
     assert policy.battle_step(panel(ally='アマンディーヌ', ally_hp=54), mem) == MASH
     assert 'battle_hero_survival_recheck' not in record_names(mem)
+
+
+def losing_cur(**overrides):
+    cur = {'ally': 'どうし', 'ally_hp': 31, 'enemy_hp': 39,
+           'start_ally_hp': 62, 'start_enemy_hp': 70}
+    cur.update(overrides)
+    return cur
+
+
+def test_mutual_trade_hero_losing_on_pace_reopens_the_menu():
+    assert _hero_losing_melee(losing_cur()) is True
+    mem = memory()
+    start_battle(mem, enemy='ローズマリー', enemy_hp=70, ally_hp=62)
+    failed_open_budget(mem)
+    assert policy.battle_step(panel(enemy='ローズマリー', enemy_hp=39, ally_hp=31), mem) == [policy.pad('b')]
+    rec = next(r for r in reversed(mem['_records'])
+               if r['decision'] == 'battle_hero_survival_recheck')
+    assert rec['enemy'] == 'ローズマリー'
+    assert rec['ally_hp'] == 31
+    assert rec['enemy_hp'] == 39
+
+
+@pytest.mark.parametrize('cur', [
+    losing_cur(start_enemy_hp=90, enemy_hp=40),  # the hero is ahead on the trade pace
+    losing_cur(enemy_hp=31),                  # not behind in remaining HP
+    losing_cur(ally='アマンディーヌ'),
+    losing_cur(event_duel=True),
+])
+def test_mutual_trade_recheck_does_not_misfire(cur):
+    assert _hero_losing_melee(cur) is False
 
 
 def test_charted_hero_fights_keep_their_chart():

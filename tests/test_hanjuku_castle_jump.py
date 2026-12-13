@@ -9,9 +9,11 @@ The measured list is the right-hand panel of the main menu: names at x=168 on
 """
 
 from docich.hanjuku.flows import map as M
+from docich.hanjuku.os_layer.commands import MENU_NAV_RELEASE_MS
 from docich.hanjuku.os_layer.font import TextLine
 from docich.hanjuku.os_layer.screen import Screen
 from docich.hanjuku.state.regions import plan as _plan_region
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def _line(y, x, text):
@@ -22,6 +24,14 @@ def _screen(kind, rows, *, hand=None, text='', cursor=None):
     lines = [_line(y, x, word) for y, x, word in rows]
     return Screen(lines=lines, hand=hand, text=text or ' '.join(w for _, _, w in rows),
                   kind=kind, cursor=cursor)
+
+
+def _menu_move(button, taps):
+    """``menu_move``'s released vertical batch for ``taps`` same-direction taps."""
+    actions = [M.pad(button)]
+    for _ in range(taps - 1):
+        actions += [{'type': 'wait', 'ms': MENU_NAV_RELEASE_MS}, M.pad(button)]
+    return actions
 
 
 def _main_menu(hand_y=39):
@@ -78,18 +88,38 @@ def test_source_far_away_starts_the_x_menu():
     actions = M._start_castle_jump(mem, order, order['source'])
     assert actions == [M.pad('x')]
     assert mem['castle_jump']['phase'] == 'menu'
+    assert 'order_start_tick' not in mem  # #4622: pressing X is not yet a proven menu start
+
+
+def test_main_menu_observation_marks_the_order_start():
+    mem = _memory()
+    mem['castle_jump'] = {'step': 'J1', 'source': 'アルマムーン', 'phase': 'menu',
+                          'age': 0, 'total': 0, 'tick': 0, 'menu_presses': 1}
+    assert M.castle_jump_step(_main_menu(hand_y=39), mem, None) == _menu_move('down', 2)
+    assert mem['order_start_tick'] == {'J1': 10}
 
 
 def test_main_menu_moves_to_shiro_and_confirms_it():
     mem = _memory()
     mem['castle_jump'] = {'step': 'J1', 'source': 'アルマムーン', 'phase': 'menu',
                           'age': 0, 'total': 0, 'tick': 0, 'menu_presses': 1}
-    # hand on ステータス: one Down reaches しょうぐん, then しろ
+    # hand on ステータス: one released batch of two Downs reaches しろ
     screen = _main_menu(hand_y=39)
-    assert M.castle_jump_step(screen, mem, None) == [M.pad('down')]
+    assert M.castle_jump_step(screen, mem, None) == _menu_move('down', 2)
     screen = _main_menu(hand_y=71)
     assert M.castle_jump_step(screen, mem, None) == [M.pad('a')]
     assert mem['castle_jump']['phase'] == 'list'
+
+
+def test_general_jump_main_menu_moves_to_shogun_in_one_batch():
+    # Xメニューの「しょうぐん」も menu_move のリリース付きバッチで1obs移動する。
+    mem = _memory()
+    mem['general_jump'] = {'general': 'ピスタチオ', 'phase': 'menu', 'age': 0,
+                           'total': 0, 'scrolls': 0, 'menu_presses': 1, 'step': 'S1'}
+    # hand on きりふだ (y=87): two released Ups reach しょうぐん (y=55).
+    assert M.general_jump_step(_main_menu(hand_y=87), mem, None) == _menu_move('up', 2)
+    assert M.general_jump_step(_main_menu(hand_y=55), mem, None) == [M.pad('a')]
+    assert mem['general_jump']['phase'] == 'list'
 
 
 def test_castle_row_sends_select():
@@ -154,7 +184,7 @@ def test_lost_cursor_uses_x_castle_list_without_an_active_order_or_roof(monkeypa
     mem['anchor'] = None
     assert M._start_reanchor_jump(mem) == [M.pad('x')]
     assert mem['castle_jump']['mode'] == 'reanchor'
-    assert M.castle_jump_step(_main_menu(hand_y=39), mem, None) == [M.pad('down')]
+    assert M.castle_jump_step(_main_menu(hand_y=39), mem, None) == _menu_move('down', 2)
     assert M.castle_jump_step(_main_menu(hand_y=71), mem, None) == [M.pad('a')]
     assert M.castle_jump_step(_castle_list(['アルマームン', 'ナキューメラ']), mem, None) == [M.pad('select')]
 
@@ -267,7 +297,7 @@ def test_reanchor_without_ready_order_reports_hold_and_rechecks(monkeypatch):
     M.note_reanchor_followup(screen, mem, [])
     assert len(mem['_records']) == length
     mem['tick'] = 30
-    mem['post_month_status'] = {'stage': 'blocked'}
+    _flow(mem)['post_month_status'] = {'stage': 'blocked'}
     M.note_reanchor_followup(screen, mem, [])
     assert mem['_records'][-1]['observed_metric']['blocked_by'] == 'post_month_status_blocked'
     assert len(mem['_records']) == length + 1
@@ -341,7 +371,7 @@ def _monthly_reanchor(stage, **fields):
                month_sorties={'scope': [mem.get('chapter'), '2-6'],
                               'launches': 1})
     post.arm(mem)
-    state = mem['post_month_status']
+    state = _flow(mem)['post_month_status']
     state.update(stage=stage, **fields)
     screen = _screen('map', [], cursor=(80, 90))
     assert post.step(screen, mem, None) == [M.pad('x')]
@@ -407,7 +437,7 @@ def test_reanchor_discards_old_owner_when_month_scope_changes():
 
 def test_reanchor_sortie_is_not_stolen_by_background_monthly_owner(monkeypatch):
     mem, screen = _confirm_reanchor_with_active_order()
-    mem['post_month_status'] = {'stage': 'blocked'}
+    _flow(mem)['post_month_status'] = {'stage': 'blocked'}
     _allow_interrupted_order(monkeypatch)
     monkeypatch.setattr(M, 'nav_step', lambda *_args, **_kwargs: [M.pad('right')])
     actions = M.resume_reanchored_owner(screen, mem, None)
@@ -463,7 +493,7 @@ def test_blinking_hand_holds_the_main_menu_instead_of_cancelling():
     assert mem['castle_jump']['blind'] == 1
     assert not [r for r in mem['_records'] if r['decision'] == 'castle_jump_failed']
     # The next observation shows the hand: the same trip continues.
-    assert M.castle_jump_step(_main_menu(hand_y=39), mem, None) == [M.pad('down')]
+    assert M.castle_jump_step(_main_menu(hand_y=39), mem, None) == _menu_move('down', 2)
     assert mem['castle_jump']['blind'] == 0
 
 
@@ -500,7 +530,7 @@ def test_fade_frame_before_the_menu_holds_and_continues():
     assert M.castle_jump_step(_screen('unknown', []), mem, None) == []
     assert mem['castle_jump']['phase'] == 'menu'
     assert mem['castle_jump']['fade'] == 1
-    assert M.castle_jump_step(_main_menu(hand_y=39), mem, None) == [M.pad('down')]
+    assert M.castle_jump_step(_main_menu(hand_y=39), mem, None) == _menu_move('down', 2)
     assert mem['castle_jump']['fade'] == 0
 
 
@@ -1046,7 +1076,7 @@ def test_a_slow_menu_draw_is_not_declared_missing():
         assert not [r for r in mem['_records']
                     if r.get('decision') == 'castle_jump_failed']
     # The menu finally draws: the jump keeps navigating instead of failing.
-    assert M.castle_jump_step(_main_menu(hand_y=39), mem, None) == [M.pad('down')]
+    assert M.castle_jump_step(_main_menu(hand_y=39), mem, None) == _menu_move('down', 2)
     assert mem['castle_jump'][ 'phase' ] == 'menu'
 
 
@@ -1068,3 +1098,19 @@ def test_two_menu_failures_route_the_source_through_the_y_jump():
     assert mem.get('castle_jump_y', {}).get('source') == 'アルマムーン'
     assert [r for r in mem['_records']
             if r['decision'] == 'castle_jump_y_fallback']
+
+
+def test_confirm_releases_an_interrupted_attack_message_to_its_owner():
+    # Same preemption class as docich#6706's roster jump: the castle SELECT
+    # cannot land while the game is showing an invasion message, so the jump
+    # must not spend its budget holding that message away from message_step.
+    mem = _memory()
+    mem['castle_jump'] = {'step': 'J1', 'source': 'アルマムーン', 'phase': 'confirm',
+                          'age': 0, 'total': 1, 'tick': 0}
+    screen = _screen('attack_started', [],
+                     text='ガスパチョしょうぐんがアファニアじょうにのりこんだ!!')
+    assert M.castle_jump_step(screen, mem, None) == []
+    assert 'castle_jump' not in mem
+    failed = [r for r in mem['_records'] if r.get('decision') == 'castle_jump_failed']
+    assert failed[-1]['observed_metric']['why'] == 'interrupted:attack_started'
+    assert M.castle_jump_step(screen, mem, None) is None

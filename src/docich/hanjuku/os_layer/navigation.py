@@ -9,10 +9,10 @@ from __future__ import annotations
 from .screen import Screen, castle_roofs
 from ... import hanjuku_chart as chart
 from ..decision_log import _record, _tally
-from .commands import pad
+from .commands import FPS, pad
 from .readers import UNDER_CURSOR_PX, _cursor, world_cursor, world_flags
 from .world import _apply_world_flags, _hero_castle, update_world
-from ..state.regions import plan as _plan_region
+from ..state.regions import flow as _flow, plan as _plan_region
 
 
 MAX_HOLD_FRAMES = 28          # 1 px/frame below 30 frames; beyond it accelerates
@@ -43,6 +43,7 @@ def _nav_stuck(screen, mem, world, s):
         return False
     mem['nav_still'] = 0
     mem['uncertain'] = True
+    mem.pop('castle_verified', None)   # a lost position voids the source check
     mem['nav_search'] = True
     mem.pop('nav_search_leg', None)
     mem.pop('anchor', None)
@@ -84,6 +85,28 @@ def _search_goal(mem):
     ring = (leg - 1) // 4 % SEARCH_RINGS + 1
     ux, uy = ((0, -1), (1, 0), (0, 1), (-1, 0))[(leg - 1) % 4]
     return (cx + ux * ring * SEARCH_RING_PX, cy + uy * ring * SEARCH_RING_PX)
+
+
+
+def _diag_actions(x_btn, fx, y_btn, fy):
+    """Pad actions for a two-axis move: one simultaneous diagonal press for the
+    shared frames, then the residual single-axis press.
+
+    A serial ``[pad(x), pad(y)]`` costs the sum of both holds; the RetroArch
+    adapter accepts combined buttons, so the overlap is pressed once. The
+    per-axis frame totals are identical either way, so cursor integration
+    (``nav_last``/``expected`` and the Y-jump damping) needs no change.
+    """
+    diag = min(fx, fy)
+    actions = []
+    if fx and fy:
+        actions.append({'type': 'pad', 'buttons': [x_btn, y_btn],
+                        'hold_ms': max(16, round(diag * 1000 / FPS))})
+    if fx > diag:
+        actions.append(pad(x_btn, fx - diag))
+    if fy > diag:
+        actions.append(pad(y_btn, fy - diag))
+    return actions
 
 
 def nav_step(screen: Screen, mem, frame, goal, goal_name=None, step=None):
@@ -129,6 +152,7 @@ def nav_step(screen: Screen, mem, frame, goal, goal_name=None, step=None):
         mem['select_used'] = True
         mem['select_tick'] = tick
         mem['nav_last'] = None
+        mem.pop('castle_verified', None)   # SELECT moved the cursor to the hero
         mem['cursor'] = list(chart.castles(mem.get('chapter') or 0)[hero_at])
         mem.pop('nav_search', None)
         mem.pop('nav_search_leg', None)
@@ -149,6 +173,10 @@ def nav_step(screen: Screen, mem, frame, goal, goal_name=None, step=None):
         _note_recovery(mem, step)
         mem['select_used'] = True
         mem['nav_last'] = None
+        # SELECT moved the cursor to the hero's position, not the source: an
+        # earlier しろ-list verification of the source no longer holds (g1546
+        # 2026-12-09: イデ！ was taken for サヌト and its generals sent away).
+        mem.pop('castle_verified', None)
         _record(mem, 'select_to_hero', screen=screen.kind,
                 observed_metric={'cursor': list(world), 'screen_cursor': list(s),
                                  'roofs': mem.get('roofs_seen')},
@@ -193,12 +221,17 @@ def nav_step(screen: Screen, mem, frame, goal, goal_name=None, step=None):
         mem.pop('unverified', None)
         mem['uncertain'] = False
         return 'arrived'
-    actions, expected = [], [0, 0]
+    axis_moves = []
+    expected = [0, 0]
     for axis, d, neg, pos in ((0, dx, 'left', 'right'), (1, dy, 'up', 'down')):
         if abs(d) > ARRIVE_PX:
             frames = min(abs(d), MAX_HOLD_FRAMES)
-            actions.append(pad(pos if d > 0 else neg, frames))
+            axis_moves.append((pos if d > 0 else neg, frames))
             expected[axis] = frames if d > 0 else -frames
+        else:
+            axis_moves.append((None, 0))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    actions = _diag_actions(x_btn, fx, y_btn, fy)
     mem['nav_last'] = {'screen': list(s), 'expected': expected, 'search': search,
                        'tick': int(mem.get('tick') or 0), 'kind': screen.kind}
     mem['nav_pressed'] = bool(actions)
@@ -290,6 +323,45 @@ def _close_target_jump(mem, jump):
 
 
 
+def forget_target_placement(mem, step=None):
+    """Drop a target-marker placement that an interruption made stale.
+
+    The map cursor and a Y-view confirmation are receipts for the screen that
+    produced them. When a battle (or a month menu/event) takes the screen, the
+    destination picker comes back with its marker wherever the game left it,
+    while ``cursor``/``y_jumped`` still name the pre-interruption cell. The
+    resumed picker then reads that old placement as "already arrived" and the
+    sortie goes to a cell offset from the planned one (v664 g1163: a month
+    menu, then a defense; the retained オシロガ cell sent シュゼット to a
+    cliff). Forget both so the target is found again by a fresh Y jump.
+
+    ``step`` bounds the per-order receipts; without it (a battle whose order
+    ownership is already settled) every placement is stale and is dropped.
+    The cursor is always dropped: it is a camera estimate for that screen.
+    """
+    mem.pop('cursor', None)
+    near = mem.get('near_goal')
+    if not isinstance(near, dict) or step is None or near.get('step') == step:
+        mem.pop('near_goal', None)
+    if step is None:
+        mem.pop('y_jumped', None)
+        mem.pop('y_jumped_res', None)
+        mem.pop('y_jump_target_confirmed', None)
+        mem.pop('y_jump_target_closed', None)
+    else:
+        for key in ('y_jumped', 'y_jumped_res'):
+            bucket = mem.get(key)
+            if isinstance(bucket, dict):
+                bucket.pop(step, None)
+        for key in ('y_jump_target_confirmed', 'y_jump_target_closed'):
+            entry = mem.get(key)
+            if isinstance(entry, dict) and entry.get('step') == step:
+                mem.pop(key, None)
+    if mem.get('y_jump_return') == 'target':
+        mem.pop('y_jump_return', None)
+    mem['uncertain'] = True
+
+
 def _forget_failed_jump(mem, step, mode=None):
     """A new attempt of ``step`` may open the view again.
 
@@ -339,6 +411,7 @@ def _drop_stale_y_jump(screen, mem):
         _note_failed_jump(mem, jump, 'view_closed')
         _record(mem, 'y_jump_failed', chart_step=jump.get('step'), target=jump.get('goal'),
                 screen=screen.kind, observed_metric={'moves': jump.get('moves')},
+                resulting_event='view_closed',
                 reason='全体マップが決定前に閉じたためジャンプを中断として扱う')
     return False
 
@@ -349,9 +422,17 @@ def boss_probe_cell(mem, name, step=None):
     The candidate belongs to the order (``mem['boss_step_probe']``), not to the
     chapter: several boss waves march at once, so each one may test a different
     tile instead of the whole chapter waiting for one tile at a time (v404).
+    Once a measured entry fixed a candidate (``boss_probe_confirmed``), every
+    step of the chapter aims at it.
     """
     chapter = mem.get('chapter') or 0
-    index = (mem.get('boss_step_probe') or {}).get(step) or 0
+    index = chart.confirmed_boss_probe(mem)
+    if index is not None and chart.is_boss_castle(name):
+        fixed = chart.confirmed_boss_probe_cell(mem)
+        if fixed is not None:
+            return fixed
+    if index is None:
+        index = (mem.get('boss_step_probe') or {}).get(step) or 0
     cell = chart.boss_probe_cell(chapter, name, index)
     # Owner 2026-11-16: from the last corridor castle (イデ！) the direct march
     # to the moving boss is blocked by the cliffs, so every boss order launched
@@ -373,27 +454,23 @@ def boss_probe_cell(mem, name, step=None):
                 if (isinstance(aim, (list, tuple)) and len(aim) == 2
                         and all(type(v) is int for v in aim)):
                     return (aim[0], aim[1])
+            if step == 'RECALL':
+                # A camp sent at the boss goes to the orbit cell nearest to it,
+                # not to wherever the boss is now (flows/recall).
+                aim = mem.get('recall_orbit_aim')
+                if (isinstance(aim, (list, tuple)) and len(aim) == 2
+                        and all(type(v) is int for v in aim)):
+                    return (aim[0], aim[1])
             lead = mem.get('pursuit_lead') if step == 'PURSUIT' else None
             if (isinstance(lead, (list, tuple)) and len(lead) == 2
                     and all(type(v) is int for v in lead) and cell):
-                return (cell[0] + lead[0], cell[1] + lead[1])
-            return cell
+                return chart.ch9_boss_x_shifted(
+                    chapter, (cell[0] + lead[0], cell[1] + lead[1]))
+            return chart.ch9_boss_x_shifted(chapter, cell)
         corridor = chart.corridor(chapter) or ()
         last = chart.castles(chapter).get(corridor[-1]) if corridor else None
         if last:
             return chart.CH9_BOSS_WAYPOINT
-    # Issue #4922: chapter 10's White House admits a march only through the
-    # south gate's red carpet; the measured boss cell is the roof centre and
-    # a sortie aimed there camps against the ring wall forever. A
-    # castle-origin boss hop (an order step) aims at the south gate instead;
-    # the camp then turns boss_move, whose RECALL jump picks the last leg
-    # (gate -> front door, or an outer corner first) at its start.
-    if chapter == 10 and name and chart.is_boss_castle(name):
-        if step in ('RECALL', 'PURSUIT'):
-            # The RECALL jump routes the hop itself: give it the real boss
-            # cell, never a probe-jittered candidate.
-            return chart.castles(chapter).get(name) or cell
-        return chart.CH10_BOSS_WAYPOINT
     return cell
 
 
@@ -490,6 +567,50 @@ Y_JUMP_UNREACHABLE_TICKS = 1800   # a goal the view cannot align is skipped this
 Y_JUMP_UNREACHABLE_PX = 6         # landings within this per-axis distance are the same spot
 
 
+def _note_recall_y_goal_failure(mem, goal, why):
+    """Count an ordinary camp recall's pre-dispatch Y failure by (camp, castle).
+
+    The destination-switch ledger otherwise sees only failures after the recall
+    A was dispatched. A residual close happens before that A, but it is still
+    measured evidence that this camp could not be sent to this castle by Y.
+    """
+    recall = _flow(mem).get('recall')
+    if not isinstance(recall, dict):
+        return None
+    if (recall.get('hero') or recall.get('fort') or recall.get('boss')
+            or recall.get('boss_move') or recall.get('gather') or recall.get('relay')
+            or recall.get('move_visible')):
+        return None
+    camp = recall.get('target')
+    if not (isinstance(camp, (list, tuple)) and len(camp) == 2):
+        return None
+    if not isinstance(goal, str) or not goal or chart.is_boss_castle(goal):
+        return None
+    failures = _flow(mem).setdefault('recall_goal_failures', {})
+    key = f'{int(camp[0])},{int(camp[1])}'
+    pair = failures.get(key) if isinstance(failures.get(key), dict) else {}
+    pair[goal] = int(pair.get(goal) or 0) + 1
+    failures[key] = pair
+    _record(mem, 'camp_recall_goal_failed',
+            observed_metric={'camp': list(camp), 'goal': goal, 'count': pair[goal],
+                             'y_jump_failure': why},
+            resulting_event='pre_dispatch_y_jump_failed',
+            reason='帰還A送信前の全体マップYジャンプ失敗のため、同じ野営から同じ城への失敗として次回は別の城を試す')
+    return pair[goal]
+
+
+def _ensure_recall_y_goal_failure(mem, goal, why):
+    """Add one ledger entry for failure evidence produced outside this run."""
+    recall = _flow(mem).get('recall')
+    camp = recall.get('target') if isinstance(recall, dict) else None
+    if isinstance(camp, (list, tuple)) and len(camp) == 2 and isinstance(goal, str):
+        pair = ((_flow(mem).get('recall_goal_failures') or {})
+                .get(f'{int(camp[0])},{int(camp[1])}') or {})
+        if int(pair.get(goal) or 0):
+            return int(pair.get(goal) or 0)
+    return _note_recall_y_goal_failure(mem, goal, why)
+
+
 def _note_unreachable_goal(mem, goal, residual, step=None):
     """Remember a goal the Y view cannot put the cursor on.
 
@@ -545,7 +666,7 @@ def y_jump_unreachable(mem, goal):
     return type(tick) is not int or now - tick < Y_JUMP_UNREACHABLE_TICKS
 
 
-def _start_y_jump(mem, order, name, mode):
+def _start_y_jump(mem, order, name, mode, goal_cell=None, *, open_view=True):
     key = f"{order['step']}:{mode}"
     jumps = mem.setdefault('y_jumps', {})
     _tally(mem, f'yjump:{key}')
@@ -554,10 +675,111 @@ def _start_y_jump(mem, order, name, mode):
     jumps[key] = jumps.get(key, 0) + 1
     mem['y_jump'] = {'goal': name, 'mode': mode, 'step': order['step'], 'moves': 0, 'wait': 0,
                      'tick': int(mem.get('tick') or 0)}
+    if (isinstance(goal_cell, (list, tuple)) and len(goal_cell) == 2
+            and all(type(value) is int for value in goal_cell)
+            and not chart.is_boss_castle(name)):
+        # The route's planned aim cell, not necessarily the castle's own cell.
+        mem['y_jump']['goal_cell'] = list(goal_cell)
     _record(mem, 'y_jump_open', chart_step=order['step'], target=name,
             observed_metric={'cursor': mem.get('cursor'), 'mode': mode, 'attempt': jumps[key]},
             reason='全体マップ（Y）で目的の城を直接選ぶ')
-    return [pad('y')]
+    return [pad('y')] if open_view else []
+
+
+def _cell_pair(value):
+    """A (world x, world y) pair of ints, never a marker/None lookalike."""
+    return (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(type(item) is int for item in value))
+
+
+def _jump_goal_cell(mem, jump, chapter):
+    """The measured world cell this jump aims at, or None when unresolvable.
+
+    ``chart.boss_castle`` names a boss that chapter 4 spreads over four sites;
+    that label ('ボス') has no cell there. Callers must treat a missing cell as
+    a closed jump, never unpack it.
+    """
+    if chapter not in Y_JUMP_OFFSET:
+        return None
+    try:
+        cell = boss_probe_cell(mem, jump.get('goal'), jump.get('step'))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if _cell_pair(cell):
+        return (cell[0], cell[1])
+    return None
+
+
+def _ch9_jump_leg(mem, jump, origin, goal):
+    """The single place a chapter-9 boss jump is turned into a detour leg.
+
+    ``origin`` is the Y view's opening cursor. Returns the cell to jump to.
+    """
+    step = jump.get('step')
+    if step == 'RECALL':
+        state = _flow(mem).get('recall')
+        state = state if isinstance(state, dict) else {}
+        name = state.get('general') or state.get('fort_actor')
+        unit = origin
+        camp = state.get('camp_world')
+        # The view opens on the camp; a cursor that is elsewhere says nothing
+        # about where the unit stands.
+        if _cell_pair(camp) and not chart.ch9_near(origin, camp, CH9_CAMP_CURSOR_PX):
+            unit = (camp[0], camp[1])
+        elif not _cell_pair(camp):
+            # Roofless terrain cannot bind the tent to two castle roofs on the
+            # field map. The first Y view opens on the unit itself, so keep that
+            # measured world cell before choosing where its boss redirect goes.
+            state['camp_world'] = list(origin)
+        holder = state
+        if state.get('boss') and not mem.get('recall_orbit_aim'):
+            orbit = chart.ch9_nearest_orbit_cell(mem, unit)
+            if orbit is not None:
+                mem['recall_orbit_aim'] = list(orbit)
+                goal = (orbit[0], orbit[1])
+    else:
+        probe = _flow(mem).get('boss_pursuit')
+        probe = probe if isinstance(probe, dict) else {}
+        name = probe.get('general')
+        unit = probe.get('unit_world')
+        if not _cell_pair(unit) or probe.get('unit_world_from_cache'):
+            unit = origin
+        holder = probe
+    entry = (mem.get('boss_wave_generals') or {}).get(name)
+    entry = entry if isinstance(entry, dict) else {}
+    if not holder.get('side_observed'):
+        chart.ch9_note_cliff_side(entry, unit)
+        holder['side_observed'] = True
+    logic_unit = chart.ch9_latched_position(entry, unit)
+    if step == 'RECALL' and not chart.ch9_boss_approachable(logic_unit):
+        from .world import _owned, sortie_leg
+        recall_castle = chart.ch9_unreachable_recall_castle(
+            logic_unit, _owned(mem),
+            leg=sortie_leg(mem, step=entry.get('step'), general=name))
+        rc_cell = ((chart.castles(9) or {}).get(recall_castle)
+                   if recall_castle else None)
+        if recall_castle and rc_cell:
+            jump['goal'] = recall_castle
+            jump['detour'] = True
+            if holder.get('boss'):
+                holder.pop('boss', None)
+                holder['goal'] = recall_castle
+            _record(mem, 'camp_boss_redirect_recalled_home',
+                    castle=recall_castle,
+                    observed_metric={'origin': list(logic_unit), 'goal': recall_castle},
+                    reason='イデ！より手前の崖の向こう側で野営しているためボス向かいをやめ、最寄りの自軍城へ帰還させる')
+            return rc_cell
+        return goal
+    leg, _ = chart.ch9_route_leg(entry, unit, goal)
+    if leg is None:
+        return goal
+    jump['detour'] = True
+    if step == 'PURSUIT':
+        # The marker check and the ambush record read the aim from here.
+        mem['pursuit_aim'] = list(leg)
+        holder['aim_cell'] = list(leg)
+        mem.pop('pursuit_lead', None)
+    return leg
 
 
 def _y_jump_step(mem, frame):
@@ -583,6 +805,7 @@ def _y_jump_step(mem, frame):
         mem.pop('y_jump', None)
         _note_failed_jump(mem, jump, 'cursor_unreadable')
         _record(mem, 'y_jump_failed', chart_step=jump['step'], target=jump['goal'],
+                resulting_event='cursor_unreadable',
                 reason='全体マップのカーソルを読めないため閉じて通常の移動に戻る')
         return _close_target_jump(mem, jump)
     # The world-map cursor starts on the field view's centre, i.e. the unit
@@ -592,10 +815,35 @@ def _y_jump_step(mem, frame):
     if (not jump.get('moves') and jump.get('step') == 'PURSUIT'
             and 'origin_cursor' not in jump):
         jump['origin_cursor'] = [round(cursor[0], 1), round(cursor[1], 1)]
-        probe = mem.get('boss_pursuit')
+        probe = _flow(mem).get('boss_pursuit')
         if isinstance(probe, dict) and 'origin_cursor' not in probe:
             probe['origin_cursor'] = list(jump['origin_cursor'])
-    gx, gy = boss_probe_cell(mem, jump['goal'], jump.get('step'))
+    goal_cell = _jump_goal_cell(mem, jump, chapter)
+    if goal_cell is None:
+        # docich#5421 (live g1342 2026-11-24 22:14): a chapter-4 boss_move
+        # recall aimed the Y jump at chart.boss_castle(4) == 'ボス', a name
+        # that chapter's CASTLES does not contain. boss_probe_cell returned
+        # None and the unpack raised TypeError on every observation, so the
+        # brain exited code 2 and sent no input: the whole-map G cursor looked
+        # stopped while the run silently held for the whole transition.
+        # An unresolved goal is never decided; close the view and report it.
+        mem.pop('y_jump', None)
+        _note_failed_jump(mem, jump, 'goal_unresolved')
+        _record(mem, 'y_jump_failed', chart_step=jump['step'], target=jump['goal'],
+                observed_metric={'chapter': chapter, 'goal': jump.get('goal')},
+                resulting_event='goal_unresolved',
+                reason='全体マップの目的セルを解決できないため決定せず閉じる')
+        return _close_target_jump(mem, jump)
+    gx, gy = goal_cell
+    # A route can aim at a measured cell that is not the castle's own cell
+    # (chapter 9's サヌト→オシロガ steps one tile north of the cliff). The
+    # caller freezes that planned cell when it opens the jump, so the jump
+    # lands on the same cell the walking path uses; otherwise a battle that
+    # forces a fresh jump would quietly restore the bare castle cell and
+    # shift the planned sortie.
+    planned = jump.get('goal_cell')
+    if not chart.is_boss_castle(jump.get('goal') or '') and _cell_pair(planned):
+        gx, gy = planned
     ox, oy = Y_JUMP_OFFSET[chapter]
     # A moving-boss goal is re-measured while this jump is open (the pursuit
     # keeps calling _apply_skull_boss), so the live probe cell walks away from
@@ -605,31 +853,18 @@ def _y_jump_step(mem, frame):
     # the jump's lifetime; the redirect order is issued at that cell and the
     # next pursuit cycle re-aims, which still beats never issuing the order.
     if chart.is_boss_castle(jump.get('goal') or ''):
-        if 'goal_cell' not in jump:
-            if (jump.get('step') == 'RECALL'
+        if not _cell_pair(jump.get('goal_cell')):
+            jump.pop('detour', None)
+            if (chapter == 9 and jump.get('step') in ('RECALL', 'PURSUIT')
                     and isinstance(gx, int) and isinstance(gy, int)):
                 origin = (int(round((cursor[0] - ox) * 8)),
                           int(round((cursor[1] - oy) * 8)))
-                if chapter == 10:
-                    # Issue #4922: this first cursor read is where the camped
-                    # general actually stands, so the White House boss jump aims
-                    # at the hop he can walk next — straight in from the carpet,
-                    # the south gate, or an outer corner first — not the walled
-                    # roof cell. Each recall recomputes it from the new position.
-                    leg = chart.ch10_whitehouse_leg(origin, (gx, gy))
-                    if leg is not None:
-                        gx, gy = leg
-                elif chapter == 9:
-                    # Issue #4937: ch9 boss redirects west of the central cliff
-                    # line must climb out through the north corridor and east mouth.
-                    leg = chart.ch9_cliff_detour(origin, (gx, gy))
-                    if leg is not None:
-                        gx, gy = leg
+                gx, gy = _ch9_jump_leg(mem, jump, origin, (gx, gy))
             jump['goal_cell'] = [gx, gy]
         gx, gy = jump['goal_cell']
     elif (chapter == 10 and jump.get('step') == 'RECALL'
             and isinstance(gx, int) and isinstance(gy, int)):
-        if 'goal_cell' not in jump:
+        if not _cell_pair(jump.get('goal_cell')):
             origin = (int(round((cursor[0] - ox) * 8)),
                       int(round((cursor[1] - oy) * 8)))
             leg = chart.ch10_whitehouse_recall_leg(origin, (gx, gy))
@@ -664,8 +899,20 @@ def _y_jump_step(mem, frame):
         mem.setdefault('y_jumps', {})[f"{jump['step']}:{jump['mode']}"] = Y_JUMP_LIMIT
         _record(mem, 'y_jump_failed', chart_step=jump['step'], target=jump['goal'],
                 observed_metric={'moves': jump['moves'], 'stationary_reads': jump['still']},
+                resulting_event='cursor_stationary',
                 reason='移動入力後も検出カーソルが動かないため決定せず閉じて通常の移動に戻る')
         return _close_target_jump(mem, jump)
+    # Chapter 9's boss aim is approached from the west, so a landing that stops
+    # inside the tolerance always stops left of it: the x axis is done only on
+    # or right of the aim.
+    one_sided = bool(chapter == 9 and jump.get('step') in ('RECALL', 'PURSUIT')
+                     and not jump.get('detour')
+                     and chart.is_boss_castle(jump.get('goal') or '')
+                     and (gx, gy) not in chart.CH9_DETOUR_POINTS)
+
+    def x_within(tol):
+        return -tol <= dx <= (0 if one_sided else tol)
+
     scales = jump.get('axis_scale')
     if not (isinstance(scales, list) and len(scales) == 2):
         scales = [1.0, 1.0]
@@ -688,22 +935,35 @@ def _y_jump_step(mem, frame):
                     # A 1-frame minimum tap already straddled the goal within
                     # Y_JUMP_FINAL_TOL: no finer step exists (#4859).
                     settled[i] = True
+            if (one_sided and i == 0 and prev_d > 0
+                    and -Y_JUMP_FINAL_TOL <= cur_d < -Y_JUMP_TOL
+                    and isinstance(prev_frames, list) and len(prev_frames) == 2
+                    and prev_frames[i] == 1):
+                # The right tap from just left of the aim cannot stop nearer.
+                settled[i] = True
     jump['axis_scale'] = scales
     jump['min_step_settled'] = settled
     axis_done = [
-        abs(dx) <= Y_JUMP_TOL or (settled[0] and abs(dx) <= Y_JUMP_FINAL_TOL),
+        x_within(Y_JUMP_TOL) or (settled[0] and x_within(Y_JUMP_FINAL_TOL)),
         abs(dy) <= Y_JUMP_TOL or (settled[1] and abs(dy) <= Y_JUMP_FINAL_TOL),
     ]
     limit = BOSS_JUMP_MOVES if chart.is_boss_castle(jump.get('goal') or '') else Y_JUMP_MOVES
-    if jump['moves'] >= limit and not (abs(dx) <= Y_JUMP_FINAL_TOL and abs(dy) <= Y_JUMP_FINAL_TOL):
+    if jump['moves'] >= limit and not (x_within(Y_JUMP_FINAL_TOL) and abs(dy) <= Y_JUMP_FINAL_TOL):
         # Never confirm far from the goal (g419 10:49: 50 px off after a misread).
         mem.pop('y_jump', None)
         _note_failed_jump(mem, jump, 'residual')
         _record(mem, 'y_jump_failed', chart_step=jump['step'], target=jump['goal'],
                 observed_metric={'world_cursor': list(cursor), 'residual': [round(dx, 1), round(dy, 1)],
                                  'moves': jump['moves']},
+                resulting_event='residual',
                 reason='全体マップのカーソルが目的の城に合わないため決定せず閉じる')
-        _note_unreachable_goal(mem, jump['goal'], (dx, dy), step=jump.get('step'))
+        if jump.get('step') == 'RECALL' and jump.get('mode') == 'target':
+            _note_recall_y_goal_failure(mem, jump.get('goal'), 'residual')
+        # Stopping just left of a one-sided aim says nothing about whether the
+        # view can reach the goal: the goal-wide mark would take Y away from
+        # ordinary boss sorties too.
+        if not (abs(dx) <= Y_JUMP_FINAL_TOL and abs(dy) <= Y_JUMP_FINAL_TOL):
+            _note_unreachable_goal(mem, jump['goal'], (dx, dy), step=jump.get('step'))
         return _close_target_jump(mem, jump)
     if all(axis_done) or jump['moves'] >= limit:
         mem.pop('y_jump', None)
@@ -730,12 +990,16 @@ def _y_jump_step(mem, frame):
     jump['moves'] += 1
     jump['last_delta'] = [dx, dy]
     issued_frames = [0, 0]
-    actions = []
+    axis_moves = []
     for i, (d, neg, pos) in enumerate(((dx, 'left', 'right'), (dy, 'up', 'down'))):
         if not axis_done[i]:
             frames = max(1, round(_jump_hold_frames(d) * scales[i]))
             issued_frames[i] = frames
-            actions.append(pad(pos if d > 0 else neg, frames))
+            axis_moves.append((pos if d > 0 else neg, frames))
+        else:
+            axis_moves.append((None, 0))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    actions = _diag_actions(x_btn, fx, y_btn, fy)
     jump['last_frames'] = issued_frames
     if actions:
         mem['_nav_hold_feedback'] = {'kind': 'world_map', 'actions': actions}
@@ -753,8 +1017,10 @@ def _jump_hold_frames(delta):
     the castle; the far approach keeps the fast scale.
     """
     size = abs(delta)
-    if size <= 32:
+    if size <= 12:
         return max(1, min(20, round(size)))
+    if size <= 32:
+        return min(48, max(1, round(size * 1.6)))
     return min(56, max(1, round(size * 2)))
 
 
@@ -762,10 +1028,13 @@ SELECT_AFTER = 2               # unanchored map frames before SELECT re-places t
 SELECT_EVERY = 40              # observations between hero-castle SELECTs
 
 
+CH9_CAMP_CURSOR_PX = 24        # world px a Y view cursor may sit from the camp it opened on
+
 ALIGN_RADIUS = 28              # screen px: a roof this close to the cursor after a Y jump
 ALIGN_TOL = 3                  # cursor-to-roof-target distance that selects the castle
 ALIGN_LIMIT = 2                # aligning steps before the jump is redone
 ALIGN_STALL = 2                # same-place corrections before the servo gives up
+ALIGN_OBSERVED_ROOFS = 8       # roofs kept in the alignment diagnosis, nearest first
 
 
 def _short_roof_actions(cursor, roof, kind='map'):
@@ -778,18 +1047,22 @@ def _short_roof_actions(cursor, roof, kind='map'):
                 or any(type(n) is not int or not 0 <= n < bound
                        for n, bound in zip(point, (256, 224)))):
             return None
-    actions = []
+    axis_moves = []
     for d, neg, pos in ((roof[0] - cursor[0], 'left', 'right'),
                         (roof[1] - cursor[1], 'up', 'down')):
         if abs(d) > ALIGN_RADIUS:
             return None
         if abs(d) > ALIGN_TOL:
-            action = pad(pos if d > 0 else neg,
-                         (abs(d) + pixels_per_frame - 1) // pixels_per_frame)
-            if action['hold_ms'] > 250:
-                return None
-            actions.append(action)
-    return actions or None
+            axis_moves.append((pos if d > 0 else neg,
+                               (abs(d) + pixels_per_frame - 1) // pixels_per_frame))
+        else:
+            axis_moves.append((None, 0))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    # The 250 ms bound is per axis: the diagonal press covers the shared
+    # frames once, so the axis with more frames still decides the budget.
+    if max(fx, fy) * 1000 / FPS > 250:
+        return None
+    return _diag_actions(x_btn, fx, y_btn, fy) or None
 
 
 def map_cursor_feedback(state, actions):
@@ -826,10 +1099,43 @@ def nav_hold_feedback(state, actions):
             or reading['kind'] != state.get('screen_kind')
             or reading.get('actions') != actions):
         return False
+    def buttons_ok(buttons):
+        if not isinstance(buttons, list):
+            return False
+        if buttons in (['left'], ['right'], ['up'], ['down']):
+            return True
+        # One simultaneous diagonal press: exactly one horizontal and one
+        # vertical button, in either order.
+        return (len(buttons) == 2 and len(set(buttons)) == 2
+                and len([b for b in buttons if b in ('left', 'right')]) == 1
+                and len([b for b in buttons if b in ('up', 'down')]) == 1)
     return all(isinstance(a, dict) and a.get('type') == 'pad'
-               and a.get('buttons') in (['left'], ['right'], ['up'], ['down'])
+               and buttons_ok(a.get('buttons'))
                and type(a.get('hold_ms')) is int
                for a in actions)
+
+
+def _align_observation(cursor, kinds, outcome, roofs):
+    """What one alignment saw, so a failed landing can be diagnosed from logs.
+
+    Lists only (the policy memory round-trips through JSON).
+    """
+    seen, near_expected, near_any = [], 0, 0
+    for roof in roofs:
+        target = roof['target']
+        dx, dy = target[0] - cursor[0], target[1] - cursor[1]
+        if abs(dx) <= ALIGN_RADIUS and abs(dy) <= ALIGN_RADIUS:
+            near_any += 1
+            near_expected += roof['kind'] in kinds
+        source = ('sprite' if roof.get('source') == 'sprite'
+                  else 'gold' if roof.get('palette') == 'gold' else 'colour')
+        seen.append({'kind': roof['kind'], 'target': list(target), 'dx': dx, 'dy': dy,
+                     'clipped': roof.get('clipped'), 'source': source})
+    seen.sort(key=lambda r: abs(r['dx']) + abs(r['dy']))
+    return {'cursor': list(cursor) if cursor else None, 'kinds': sorted(kinds),
+            'outcome': outcome, 'roof_count': len(roofs),
+            'near_expected': near_expected, 'near_any': near_any,
+            'roofs': seen[:ALIGN_OBSERVED_ROOFS]}
 
 
 def _align_on_roof(screen, mem, frame, kinds, key):
@@ -840,8 +1146,10 @@ def _align_on_roof(screen, mem, frame, kinds, key):
     (g421 14:45: source_not_under_cursor -> SELECT -> 20+ minutes of
     wandering). The roof in view is the ground truth: steer by its offset.
     Returns 'on', a list of pad actions, or None (no such roof / too long).
+    What it saw is left in ``mem['_align_observation']``.
     """
     mem.pop('_map_cursor_feedback', None)
+    mem.pop('_align_observation', None)
 
     def _clear_align():
         for name in ('align_steps', 'align_offset', 'align_stall'):
@@ -850,7 +1158,13 @@ def _align_on_roof(screen, mem, frame, kinds, key):
                 tracker.pop(key, None)
 
     s = _cursor(screen)
+    roofs = []
+
+    def _observe(outcome):
+        mem['_align_observation'] = _align_observation(s, kinds, outcome, roofs)
+
     if not s or frame is None:
+        _observe('no_cursor')
         return None
     roofs = castle_roofs(frame)
     if not roofs:
@@ -858,17 +1172,20 @@ def _align_on_roof(screen, mem, frame, kinds, key):
         # castle, no roof was read, and the jump was reopened six times).
         # A confirmed jump lands on the castle; nothing on screen contradicts it.
         _clear_align()
+        _observe('winter_on')
         return 'on'
     near = [(abs(r['target'][0] - s[0]) + abs(r['target'][1] - s[1]), r) for r in roofs
             if r['kind'] in kinds and abs(r['target'][0] - s[0]) <= ALIGN_RADIUS
             and abs(r['target'][1] - s[1]) <= ALIGN_RADIUS]
     if not near:
         _clear_align()
+        _observe('no_near')
         return None
     roof = min(near, key=lambda item: item[0])[1]
     dx, dy = roof['target'][0] - s[0], roof['target'][1] - s[1]
     if abs(dx) <= ALIGN_TOL and abs(dy) <= ALIGN_TOL:
         _clear_align()
+        _observe('on')
         return 'on'
     # Owner 2026-11-06: a servo that only paces around the same spot must not
     # keep sending half-offset corrections. A strictly shrinking distance is
@@ -885,6 +1202,7 @@ def _align_on_roof(screen, mem, frame, kinds, key):
     if stalls >= ALIGN_STALL:
         within = abs(dx) <= UNDER_CURSOR_PX and abs(dy) <= UNDER_CURSOR_PX
         _clear_align()
+        _observe('stall_on' if within else 'stall_none')
         return 'on' if within else None
     steps = mem.setdefault('align_steps', {})
     steps[key] = steps.get(key, 0) + 1
@@ -893,8 +1211,10 @@ def _align_on_roof(screen, mem, frame, kinds, key):
         # marker; never reopen the jump for a marker already that close.
         if abs(dx) <= UNDER_CURSOR_PX and abs(dy) <= UNDER_CURSOR_PX:
             _clear_align()
+            _observe('limit_on')
             return 'on'
         _clear_align()
+        _observe('limit_none')
         return None
     # The sortie target marker moved about 2 px
     # per held frame (g1075 2026-10-29 12:25: a 7-frame hold turned the
@@ -903,11 +1223,15 @@ def _align_on_roof(screen, mem, frame, kinds, key):
     # A normal map cursor uses nav_step's 1 px/frame model below 30 frames;
     # halving that hold needlessly splits one correction over two observations.
     pixels_per_frame = 1 if screen.kind == 'map' and screen.cursor and not screen.marker else 2
-    actions = []
+    axis_moves = []
     for d, neg, pos in ((dx, 'left', 'right'), (dy, 'up', 'down')):
         if abs(d) > ALIGN_TOL:
             frames = (abs(d) + pixels_per_frame - 1) // pixels_per_frame
-            actions.append(pad(pos if d > 0 else neg, min(max(1, frames), MAX_HOLD_FRAMES)))
+            axis_moves.append((pos if d > 0 else neg, min(max(1, frames), MAX_HOLD_FRAMES)))
+        else:
+            axis_moves.append((None, 0))
+    (x_btn, fx), (y_btn, fy) = axis_moves
+    actions = _diag_actions(x_btn, fx, y_btn, fy)
     measured_cursor = ((screen.kind == 'map' and screen.cursor and not screen.marker)
                        or (screen.kind == 'map_target' and screen.marker and not screen.cursor))
     feedback_owner = (roof['kind'] == 'own'
@@ -918,4 +1242,5 @@ def _align_on_roof(screen, mem, frame, kinds, key):
             and _short_roof_actions(s, roof['target'], screen.kind) == actions):
         mem['_map_cursor_feedback'] = {'kind': screen.kind, 'cursor': list(s),
                                        'roof': list(roof['target'])}
+    _observe('servo')
     return actions

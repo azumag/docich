@@ -59,6 +59,78 @@ def test_outside_a_battle_a_changing_screen_never_presses():
         assert O.unknown_hold_advance(screen(), mem, [], f'd{i}') == []
 
 
+def test_plain_text_same_line_survives_background_animation():
+    """docich#6441: an animated message box is one held line, not a new screen.
+
+    The full-frame digest changes with the field animation behind the box, so
+    the digest pair never repeats and the generic no-input fallback fired before
+    this owned bounded advance. The line's parsed text is the stable evidence.
+    """
+    mem = {}
+    scr = Screen([], None, 'しろが かんせいした!', kind='text')
+    for i in range(O.UNKNOWN_HOLD_ADVANCE - 1):
+        assert O.unknown_hold_advance(scr, mem, [], f'anim{i}') == []
+    assert O.unknown_hold_advance(scr, mem, [], 'anim-last') == [O.pad('a')]
+    assert mem['_records'][-1]['decision'] == 'unknown_hold_advance'
+
+
+def test_plain_text_typewriter_reveal_is_one_episode():
+    mem = {}
+    parts = ['し', 'しろ', 'しろが', 'しろが かんせいした!']
+    outcomes = []
+    for i, text in enumerate(parts):
+        scr = Screen([], None, text, kind='text')
+        outcomes.append(O.unknown_hold_advance(scr, mem, [], f'typing{i}'))
+    assert outcomes == [[], [], [], [O.pad('a')]]
+    assert mem['_records'][-1]['decision'] == 'unknown_hold_advance'
+
+
+def test_plain_text_new_line_starts_a_new_wait():
+    mem = {}
+    scr = Screen([], None, '一行目', kind='text')
+    for i in range(O.UNKNOWN_HOLD_ADVANCE - 1):
+        assert O.unknown_hold_advance(scr, mem, [], f'first{i}') == []
+    scr = Screen([], None, '二行目', kind='text')
+    for i in range(O.UNKNOWN_HOLD_ADVANCE - 1):
+        assert O.unknown_hold_advance(scr, mem, [], f'second{i}') == []
+    assert O.unknown_hold_advance(scr, mem, [], 'second-last') == [O.pad('a')]
+
+
+def test_plain_text_that_keeps_advancing_is_not_pressed_blindly():
+    mem = {}
+    for i in range(O.UNKNOWN_BATTLE_ADVANCE * 2):
+        scr = Screen([], None, f'進む文{i}', kind='text')
+        assert O.unknown_hold_advance(scr, mem, [], f'line{i}') == []
+
+
+def test_unreadable_established_melee_resumes_as_a_power_burst():
+    mem = {'battle': {
+        'ally': 'ミルフィーユ', 'enemy': 'ミモザ', 'ally_hp': 40, 'enemy_hp': 66,
+        'survival': {'opens': 1, 'pending_opens': 0, 'menu_ticks': 0, 'exhausted': True},
+    }}
+    for i in range(O.UNKNOWN_BATTLE_POWER_ADVANCE - 1):
+        assert O.unknown_hold_advance(screen(), mem, [], f'clash-{i}') == []
+    burst = O.unknown_hold_advance(screen(), mem, [], 'clash-ready')
+    assert len(burst) == 8
+    assert [row['type'] for row in burst] == ['pad', 'wait'] * 4
+    assert all(row.get('buttons') == ['a'] for row in burst if row['type'] == 'pad')
+    record = next(row for row in mem['_records']
+                  if row['decision'] == 'battle_melee'
+                  and row.get('melee_control_mode') == 'unreadable_power_mash')
+    assert record['a_frames_sent'] == 12
+    assert mem['_records'][-1]['decision'] == 'battle_power'
+
+
+def test_unreadable_melee_does_not_override_an_active_rescue_menu():
+    mem = {'battle': {
+        'ally': 'ミルフィーユ', 'enemy': 'ミモザ', 'ally_hp': 40, 'enemy_hp': 66,
+        'power_mash': True,
+        'survival': {'opens': 1, 'pending_opens': 1, 'menu_ticks': 0},
+    }}
+    for i in range(O.UNKNOWN_BATTLE_POWER_ADVANCE + 1):
+        assert O.unknown_hold_advance(screen(), mem, [], f'clash-{i}') == []
+
+
 def test_a_two_frame_blink_still_gets_the_bounded_press():
     """g1163 2026-11-11 19:09-19:15: an unreadable 'event' frame blinked
     between exactly two digests, so a single-digest comparison looked new every
@@ -130,3 +202,28 @@ def test_press_records_carry_hold_diagnostics():
     assert rec['observed_metric']['phase'] == 'event'
     assert rec['observed_metric']['variant'] == 'chart_unavailable'
     assert rec['observed_metric']['digest'] == 'frozen-frame'[:16]
+
+
+def test_legacy_single_a_is_bounded_instead_of_passing_through():
+    """docich#6299: battle_intro's generic confirm must not become a blind streak."""
+    mem = {}
+    action = [O.pad('a')]
+    for _ in range(O.UNKNOWN_HOLD_ADVANCE - 1):
+        assert O.unknown_hold_advance(screen(), mem, action, 'same', 'battle_intro') == []
+    assert O.unknown_hold_advance(screen(), mem, action, 'same', 'battle_intro') == [O.pad('a')]
+
+    outcomes = [O.unknown_hold_advance(screen(), mem, action, 'same', 'battle_intro')
+                for _ in range(O.UNKNOWN_HOLD_ADVANCE * (O.UNKNOWN_HOLD_BURST_MAX + 1))]
+    assert sum(out == [O.pad('a')] for out in outcomes) == O.UNKNOWN_HOLD_BURST_MAX - 1
+    assert outcomes[-1] == []
+
+
+def test_legacy_non_a_actions_still_pass_during_the_hold_and_cap():
+    mem = {}
+    action = [O.pad('b')]
+    for _ in range(O.UNKNOWN_HOLD_ADVANCE - 1):
+        assert O.unknown_hold_advance(screen(), mem, action, 'same', 'battle_intro') == action
+    outcomes = [O.unknown_hold_advance(screen(), mem, action, 'same', 'battle_intro')
+                for _ in range(O.UNKNOWN_HOLD_ADVANCE * (O.UNKNOWN_HOLD_BURST_MAX + 2))]
+    assert sum(out == [O.pad('a')] for out in outcomes) == O.UNKNOWN_HOLD_BURST_MAX
+    assert outcomes[-1] == action

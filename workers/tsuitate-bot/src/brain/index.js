@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v13";
+export const BRAIN_VERSION = "tsuitate-brain-v27";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -7,15 +7,48 @@ const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
 // holds an opponent piece. `age` counts our turns since that observation.
 const KNOWN_ENEMY_LIMIT = 40;
 const RECAPTURE_AGE_LIMIT = 2;
+// A king move onto the freshest capture-evidence square can remove the checker
+// itself. Age 0/1 is the fresh tier visible at the start of our turn; older
+// squares have survived too many opponent-move opportunities for this ordering.
+const KING_EVIDENCE_AGE_LIMIT = 1;
 // A long move crosses squares we cannot see, so it can be blocked and foul.
 // This only lowers the ordering score; it never claims a move is legal or not.
 const PATH_RISK_WEIGHT = 0.25;
-// While checked, a king escape is worth probing only while some way out still
-// looks sheltered. When every escape scores at least this exposure, probing
-// them all spends the foul budget one certain foul at a time; blocks and
-// captures that address the check geometry are tried first instead. Ordering
-// only: neither threshold claims any move is legal.
-const ESCAPE_EXPOSURE_LIMIT = 18;
+// A long move over several unseen squares is not just slightly risky: the
+// first unknown square may already block it. v15 lost a real game retrying
+// long promoted bishop rays (10 blocked fouls); this extra per-square penalty
+// beyond the first unknown keeps such rays below shorter safe moves.
+const DEEP_PATH_PENALTY = 0.6;
+// In the check-response pool a move to a square right next to the king is the
+// most likely block of a hidden checker. The 62-game A/B preferred it over
+// other responses (fouls 341→314, captures 1589→1611, foul-limit ends 17→14).
+const CLOSE_RESPONSE_DISTANCE = 1;
+const CLOSE_RESPONSE_PRIORITY = 2;
+// While checked, a visible king escape is tried before a blind block/capture.
+// The 2026-11-24 50-game replay A/B found that probing even highly exposed
+// escapes first reduced fouls and foul-limit losses versus switching to blocks
+// at 18; the final single attempt still uses the response pool. Ordering only:
+// this threshold never claims any move is legal.
+const ESCAPE_EXPOSURE_LIMIT = 48;
+// Weighted single-checker hypotheses are only ordering evidence. Fresh adjacent
+// capture evidence is strong but not proof that the piece is the checker. Distant
+// hypotheses carry no weight in v20: their large multiplicity was ordering noise,
+// while fresh evidence still has its own response tier outside this coverage score.
+const CHECK_HYPOTHESIS_RESPONSE_WEIGHT = 3;
+const CHECK_HYPOTHESIS_RESPONSE_THRESHOLD = 0.3;
+const CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET = 4;
+const FRESH_EVIDENCE_HYPOTHESIS_WEIGHT = 50;
+const DISTANT_CHECK_HYPOTHESIS_WEIGHT = 0;
+const FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT = 0.1;
+const FRESH_EVIDENCE_ESCAPE_WEIGHT = 5;
+// A failed king probe is only soft evidence: the foul may have come from a
+// second hidden attacker rather than the original checker. These factors
+// re-order hypotheses within the same turn; they never eliminate one.
+const KING_FOUL_HYPOTHESIS_SUPPORT = 4;
+const KING_FOUL_HYPOTHESIS_OPPOSE = 0.5;
+const KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT = 10;
+const PAST_RAY_FOUL_REPEAT_COUNT = 2;
+const PAST_RAY_FOUL_SCORE_PENALTY = 1;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
 const SQUARE = /^[1-9][a-i]$/;
 const USI_MOVE = /^(?:[1-9][a-i][1-9][a-i]\+?|[PLNSGBR]\*[1-9][a-i])$/;
@@ -200,6 +233,7 @@ function checkResponses(observation, candidates) {
   if (kings.length !== 1) return candidates;
   const king = kings[0].square;
   const occupied = new Set(observation.pieces.map((piece) => piece.square));
+  for (const item of observation.knownEnemies) occupied.add(item.square);
   const forward = observation.color === "b" ? -1 : 1;
   return candidates.filter((candidate) => {
     if (candidate.role === "K") return true;
@@ -228,6 +262,7 @@ function checkResponses(observation, candidates) {
  */
 function escapeExposure(observation, king, destination) {
   const own = new Set(observation.pieces.map((piece) => piece.square));
+  const freshEnemy = new Set(observation.knownEnemies.filter((item) => item.age === 0).map((item) => item.square));
   const tf = file(destination);
   const tr = rank(destination);
   const kf = file(king);
@@ -251,6 +286,10 @@ function escapeExposure(observation, king, destination) {
       y += dy;
       if (!inBounds(x, y)) break;
       const key = square(x, y);
+      if (freshEnemy.has(key)) {
+        count += weight(key) * FRESH_EVIDENCE_ESCAPE_WEIGHT;
+        break;
+      }
       if (own.has(key)) break;
       count += weight(key);
     }
@@ -258,7 +297,9 @@ function escapeExposure(observation, king, destination) {
   for (const [dx, dy] of [...ORTHOGONALS, ...DIAGONALS, [-1, -2], [1, -2], [-1, 2], [1, 2]]) {
     const x = tf + dx;
     const y = tr + dy;
-    if (inBounds(x, y) && !own.has(square(x, y))) count += weight(square(x, y));
+    const key = square(x, y);
+    if (inBounds(x, y) && freshEnemy.has(key)) count += weight(key) * FRESH_EVIDENCE_ESCAPE_WEIGHT;
+    else if (inBounds(x, y) && !own.has(key)) count += weight(key);
   }
   return count;
 }
@@ -289,6 +330,125 @@ function shortRayRetries(observation, candidates, rejected, forbidden) {
   }
   return candidates.filter((candidate) => !forbidden.has(candidate.usi)
     && adjacent.has(candidate.usi.replace(/\+$/, "")));
+}
+
+
+// Weighted single-checker hypotheses are built only from own pieces, own-view
+// capture evidence and the public in-check flag. They are ordering evidence,
+// never a claim that a hidden square is occupied or a move is legal. Promoted
+// minor pieces are represented by their gold-like movement rather than tracked
+// as separate hidden roles.
+const HYP_ROLES = ["P", "L", "N", "S", "G", "B", "R", "K", "+B", "+R"];
+const MAX_CHECK_HYPOTHESIS_PRIORS = 128;
+const hf = (s) => Number(s[0]);
+const hr = (s) => s.charCodeAt(1) - 96;
+const hsq = (x, y) => `${x}${String.fromCharCode(96 + y)}`;
+
+function hypAttacks(piece, target, occupied, enemyForward) {
+  const dx = hf(target) - hf(piece.square);
+  const dy = hr(target) - hr(piece.square);
+  const ax = Math.abs(dx); const ay = Math.abs(dy);
+  const forward = dy * enemyForward;
+  if (ax === 0 && ay === 0) return false;
+  switch (piece.role) {
+    case "P": return dx === 0 && forward === 1;
+    case "N": return ax === 1 && forward === 2;
+    case "S": return (forward === 1 && ax <= 1) || (forward === -1 && ax === 1);
+    case "G": return (forward === 1 && ax <= 1) || (dy === 0 && ax === 1) || (dx === 0 && forward === -1);
+    case "K": return Math.max(ax, ay) === 1;
+    case "+B": if (ax + ay === 1) return true; break;
+    case "+R": if (ax === 1 && ay === 1) return true; break;
+    default: break;
+  }
+  const ray = piece.role === "L" ? dx === 0 && forward > 0
+    : piece.role.endsWith("B") ? ax === ay
+      : piece.role.endsWith("R") && (dx === 0 || dy === 0);
+  if (!ray) return false;
+  for (let step = 1; step < Math.max(ax, ay); step += 1) {
+    if (occupied.has(hsq(hf(piece.square) + Math.sign(dx) * step,
+      hr(piece.square) + Math.sign(dy) * step))) return false;
+  }
+  return true;
+}
+
+function hypContext(observation) {
+  const kings = observation.pieces.filter((piece) => piece.role === "K");
+  const own = new Set(observation.pieces.map((piece) => piece.square));
+  const freshEnemies = new Set(observation.knownEnemies.filter((item) => item.age === 0)
+    .map((item) => item.square));
+  const evidenceAge = new Map(observation.knownEnemies.map((item) => [item.square, item.age]));
+  return { king: kings.length === 1 ? kings[0].square : null, own,
+    occupied: new Set([...own, ...freshEnemies]), evidenceAge,
+    enemyForward: observation.color === "b" ? 1 : -1 };
+}
+
+function hypPieces(observation, context) {
+  if (observation.inCheck !== true || !context.king) return [];
+  const hypotheses = [];
+  for (let y = 1; y <= 9; y += 1) for (let x = 1; x <= 9; x += 1) {
+    const origin = hsq(x, y);
+    if (context.own.has(origin)) continue;
+    for (const role of HYP_ROLES) {
+      const piece = { square: origin, role };
+      if (hypAttacks(piece, context.king, context.occupied, context.enemyForward)) hypotheses.push(piece);
+    }
+  }
+  return hypotheses.length > MAX_CHECK_HYPOTHESIS_PRIORS ? [] : hypotheses;
+}
+
+function hypCrosses(from, to, obstacle) {
+  const dx = hf(to) - hf(from); const dy = hr(to) - hr(from);
+  if (dx !== 0 && dy !== 0 && Math.abs(dx) !== Math.abs(dy)) return false;
+  for (let step = 1; step < Math.max(Math.abs(dx), Math.abs(dy)); step += 1) {
+    if (hsq(hf(from) + Math.sign(dx) * step, hr(from) + Math.sign(dy) * step) === obstacle) return true;
+  }
+  return false;
+}
+
+function hypWeight(piece, king, context) {
+  const evidenceWeight = context?.evidenceAge?.get(piece.square) === 0
+    ? FRESH_EVIDENCE_HYPOTHESIS_WEIGHT : 1;
+  const distance = Math.max(Math.abs(hf(piece.square) - hf(king)), Math.abs(hr(piece.square) - hr(king)));
+  const feedbackWeight = context?.hypothesisFeedback?.get(piece) ?? 1;
+  const freshEvidence = context?.evidenceAge?.get(piece.square) === 0;
+  return evidenceWeight * (distance === 1 ? 1 : freshEvidence ? FRESH_EVIDENCE_DISTANT_HYPOTHESIS_WEIGHT : DISTANT_CHECK_HYPOTHESIS_WEIGHT)
+    * feedbackWeight;
+}
+
+function hypCoverage(candidate, context, hypotheses) {
+  if (!context.king || !hypotheses.length) return { covered: 0, total: 0, fraction: null, uncovered: null };
+  const drop = candidate.usi[1] === "*";
+  const from = candidate.usi.slice(0, 2); const to = candidate.usi.slice(2, 4);
+  const king = candidate.role === "K" ? to : context.king;
+  const after = new Set(context.occupied);
+  if (!drop) after.delete(from);
+  after.add(to);
+  let covered = 0;
+  let total = 0;
+  for (const checker of hypotheses) {
+    const weight = hypWeight(checker, context.king, context);
+    total += weight;
+    if (drop && checker.square === to) continue;
+    if (!drop && hypCrosses(from, to, checker.square)) continue;
+    if (!drop && checker.square === to) { covered += weight; continue; }
+    if (!hypAttacks(checker, king, after, context.enemyForward)) covered += weight;
+  }
+  const fraction = total ? covered / total : null;
+  return { covered, total, fraction, uncovered: fraction === null ? null : 1 - fraction };
+}
+
+function hypMoveCovers(candidate, context, checker) {
+  const drop = candidate.usi[1] === "*";
+  const from = candidate.usi.slice(0, 2);
+  const to = candidate.usi.slice(2, 4);
+  const king = candidate.role === "K" ? to : context.king;
+  const after = new Set(context.occupied);
+  if (!drop) after.delete(from);
+  after.add(to);
+  if (drop && checker.square === to) return false;
+  if (!drop && hypCrosses(from, to, checker.square)) return false;
+  if (!drop && checker.square === to) return true;
+  return !hypAttacks(checker, king, after, context.enemyForward);
 }
 
 function validRecentMoves(raw) {
@@ -380,7 +540,7 @@ export function inspectMoveCandidates(rawObservation, options = {}) {
     return {
       usi: candidate.usi, role: candidate.role, features: values,
       score: FEATURE_NAMES.reduce((sum, name) => sum + values[name] * selectedProfile.weights[name], 0)
-        - pathPenalty,
+        - pathPenalty - DEEP_PATH_PENALTY * Math.max(0, pathPenalty / PATH_RISK_WEIGHT - 1),
       unknownPathSquares: pathPenalty / PATH_RISK_WEIGHT,
       // Only geometry-compatible, non-king moves get the v11 check evidence tier.
       evidenceCapture: candidate.usi[1] !== "*" && age !== undefined && age <= RECAPTURE_AGE_LIMIT
@@ -398,16 +558,22 @@ function hash(text) {
  * These candidates satisfy visible own-piece constraints only. Hidden blockers,
  * enemy attacks and pawn-drop mate remain the site's legality responsibility.
  */
-export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = "", recentMoves = [], forbiddenMoves = [], foulMoves = [] } = {}) {
+export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = "", recentMoves = [], forbiddenMoves = [], foulMoves = [], pastFoulMoves = [] } = {}) {
   const observation = normalizeObservation(rawObservation);
   const selectedProfile = validateProfile(profile);
   if (!observation || observation.turn !== observation.color || observation.attemptBudget === 0 || !selectedProfile
       || typeof seed !== "string" || seed.length > 512 || !Array.isArray(forbiddenMoves)
-      || forbiddenMoves.length > 4096 || !Array.isArray(foulMoves) || foulMoves.length > 4096) return null;
+      || forbiddenMoves.length > 4096 || !Array.isArray(foulMoves) || foulMoves.length > 4096
+      || !Array.isArray(pastFoulMoves) || pastFoulMoves.length > 4096) return null;
   const recent = validRecentMoves(recentMoves);
   // Attempts with an unknown/error ACK stay excluded without supplying legality
   // evidence. Only confirmed fouls can rule out sibling moves or shorten rays.
   const rejected = new Set(foulMoves.filter((move) => typeof move === "string" && USI_MOVE.test(move)));
+  const pastFoulCounts = new Map();
+  for (const move of pastFoulMoves.filter((item) => typeof item === "string" && USI_MOVE.test(item))) {
+    const path = move.replace(/\+$/, "");
+    pastFoulCounts.set(path, (pastFoulCounts.get(path) ?? 0) + 1);
+  }
   const forbidden = new Set([...rejected,
     ...forbiddenMoves.filter((move) => typeof move === "string" && USI_MOVE.test(move))]);
   const legacy = selectedProfile.policy === "legacy-v1";
@@ -436,6 +602,37 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   const escapes = prioritizeEscapes ? escapeCandidates : [];
   const responses = observation.inCheck === true ? checkResponses(observation, available) : available;
   const retries = shortRayRetries(observation, generated, rejected, forbidden);
+  const checkContext = observation.inCheck === true ? hypContext(observation) : null;
+  const checkHypotheses = checkContext ? hypPieces(observation, checkContext) : [];
+  if (checkContext && checkHypotheses.length) {
+    const feedback = new Map();
+    for (const move of foulMoves) {
+      const candidate = generated.find((item) => item.usi === move);
+      if (!candidate || candidate.role !== "K" || candidate.usi[1] === "*") continue;
+      const destination = candidate.usi.slice(2, 4);
+      const after = new Set(checkContext.occupied);
+      after.delete(candidate.usi.slice(0, 2));
+      after.add(destination);
+      for (const checker of checkHypotheses) {
+        const consistent = hypAttacks(checker, destination, after, checkContext.enemyForward);
+        feedback.set(checker, (feedback.get(checker) ?? 1)
+          * (consistent ? KING_FOUL_HYPOTHESIS_SUPPORT : KING_FOUL_HYPOTHESIS_OPPOSE));
+      }
+    }
+    if (feedback.size) checkContext.hypothesisFeedback = feedback;
+  }
+  const failedHypotheses = new Set();
+  if (checkContext && checkHypotheses.length) {
+    for (const move of foulMoves) {
+      const candidate = generated.find((item) => item.usi === move);
+      if (!candidate || candidate.usi[1] === "*" || candidate.role === "K"
+          || pathRisk(observation, candidate) !== 0) continue;
+      for (const checker of checkHypotheses) {
+        if (hypMoveCovers(candidate, checkContext, checker)) failedHypotheses.add(checker);
+      }
+    }
+  }
+  const activeCheckHypotheses = checkHypotheses.filter((checker) => !failedHypotheses.has(checker));
   // Capture evidence outranks the ray-shortening heuristic: an own piece that
   // vanished without our move proves an opponent piece on that square, so a
   // move there recaptures it (or reaches an empty square without a foul) while
@@ -455,18 +652,50 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
     const age = recaptureAge.get(candidate.usi.slice(2, 4));
     return age !== undefined && age <= RECAPTURE_AGE_LIMIT;
   }) : [];
+
+  // Only a known sufficient budget — or the two-attempt point after an observed
+  // king-probe foul — may spend an early attempt on a speculative capture/block
+  // instead of a visible escape. Once the response pool is already in use,
+  // hypothesis coverage still orders it; an unknown budget stays on the
+  // conservative escape-first ordering.
+  const kingProbeFailed = foulMoves.some((move) => {
+    const candidate = generated.find((item) => item.usi === move);
+    return candidate && candidate.role === "K";
+  });
+  const hypothesisProbe = observation.inCheck === true && prioritizeEscapes && checkContext
+    && Number.isInteger(observation.attemptBudget)
+    && (observation.attemptBudget >= CHECK_HYPOTHESIS_MIN_ATTEMPT_BUDGET
+      || (kingProbeFailed && observation.attemptBudget === 2));
+  const strongResponses = hypothesisProbe
+    ? responses.filter((candidate) => {
+      if (candidate.role === "K" || candidate.usi[1] === "*") return false;
+      const coverage = hypCoverage(candidate, checkContext, activeCheckHypotheses);
+      const kingPiece = observation.pieces.find((piece) => piece.role === "K");
+      const destination = candidate.usi.slice(2, 4);
+      const close = kingPiece && Math.max(Math.abs(file(destination) - file(kingPiece.square)),
+        Math.abs(rank(destination) - rank(kingPiece.square))) <= 1;
+      return close && coverage.fraction !== null && coverage.fraction >= CHECK_HYPOTHESIS_RESPONSE_THRESHOLD;
+    }) : [];
   // Preserve the existing fallback for incomplete own-king observations or
   // exhausted response candidates; geometry cannot prove mate or legality.
   const candidates = recaptures.length ? recaptures
-    : escapes.length ? [...evidenceResponses, ...escapes]
+    : escapes.length ? [...evidenceResponses, ...strongResponses, ...escapes]
       : retries.length ? retries : responses.length ? responses : available;
   if (!candidates.length) return null;
   const scored = candidates.map((candidate) => {
     const values = features(observation, candidate, recent);
+    const pathPenalty = pathRisk(observation, candidate);
+    const unknownPath = pathPenalty / PATH_RISK_WEIGHT;
     const score = legacy ? 0
       : FEATURE_NAMES.reduce((sum, name) => sum + values[name] * selectedProfile.weights[name], 0)
-        - pathRisk(observation, candidate);
-    return { usi: candidate.usi, role: candidate.role, features: values, score, priority: 0 };
+        - pathPenalty - DEEP_PATH_PENALTY * Math.max(0, unknownPath - 1)
+        - PAST_RAY_FOUL_SCORE_PENALTY * ((observation.inCheck !== true
+          && candidate.role !== "K" && candidate.usi[1] !== "*" && unknownPath >= 1
+          && (pastFoulCounts.get(candidate.usi.replace(/\+$/, "")) ?? 0) >= PAST_RAY_FOUL_REPEAT_COUNT) ? 1 : 0);
+    const coverage = checkContext ? hypCoverage(candidate, checkContext, activeCheckHypotheses) : { fraction: null, uncovered: null };
+    const adjustedScore = observation.inCheck === true && coverage.uncovered !== null
+      ? score - CHECK_HYPOTHESIS_RESPONSE_WEIGHT * coverage.uncovered : score;
+    return { usi: candidate.usi, role: candidate.role, features: values, score: adjustedScore, priority: 0 };
   });
   // A drop needs its destination to be empty, while a path-safe non-king move
   // to the same unknown square can capture a hidden occupant. Defer only that
@@ -502,10 +731,41 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   // 王手中は玉の脱出候補を露出度の低い順に試す。特徴量スコアは前進を
   // 好むため、そのままでは隠れた駒の多い方向へ玉を運び反則になる。
   if (prioritizeEscapes && checkedKing) {
+    const kingEvidenceAge = new Map(observation.knownEnemies.map((item) => [item.square, item.age]));
     scored.filter((candidate) => candidate.role === "K")
-      .map((candidate) => ({ candidate, exposure: escapeExposure(observation, checkedKing.square, candidate.usi.slice(2, 4)) }))
-      .sort((a, b) => a.exposure - b.exposure || b.candidate.score - a.candidate.score)
+      .map((candidate) => ({ candidate, exposure: escapeExposure(observation, checkedKing.square, candidate.usi.slice(2, 4)),
+        hypothesisRisk: hypCoverage(candidate, checkContext, activeCheckHypotheses).uncovered ?? 1,
+        evidenceCapture: (kingEvidenceAge.get(candidate.usi.slice(2, 4)) ?? Infinity) <= KING_EVIDENCE_AGE_LIMIT ? 1 : 0 }))
+      .sort((a, b) => b.evidenceCapture - a.evidenceCapture
+        || ((a.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * a.hypothesisRisk)
+          - (b.exposure + KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT * b.hypothesisRisk))
+        || b.candidate.score - a.candidate.score)
       .forEach((entry, index) => { entry.candidate.priority = -index; });
+  }
+  // When the visible escapes are exhausted we are guessing at the hidden
+  // checker. A non-king move can capture it or block the line; a drop can only
+  // block. The 51-game replay A/B preferred those moves over drops in the
+  // response pool: fouls 298→284, captured value 1273→1311, foul-limit ends
+  // 20→14 versus v14. King moves keep their existing order (the final attempt
+  // must not spend itself on a king probe). Ordering only: no legality claim.
+  if (observation.inCheck === true && !prioritizeEscapes) {
+    for (const candidate of scored) {
+      if (candidate.priority === 0 && candidate.role !== "K" && candidate.usi[1] !== "*") {
+        candidate.priority = 1;
+      }
+    }
+  }
+  if (!legacy && observation.inCheck === true) {
+    const kingPiece = observation.pieces.find((piece) => piece.role === "K");
+    if (kingPiece) for (const candidate of scored) {
+      if (candidate.role === "K" || candidate.usi[1] === "*") continue;
+      const destination = candidate.usi.slice(2, 4);
+      const distance = Math.max(Math.abs(file(destination) - file(kingPiece.square)),
+        Math.abs(rank(destination) - rank(kingPiece.square)));
+      if (distance <= CLOSE_RESPONSE_DISTANCE) {
+        candidate.priority = Math.max(candidate.priority, CLOSE_RESPONSE_PRIORITY);
+      }
+    }
   }
   const topPriority = Math.max(...scored.map((candidate) => candidate.priority));
   const pool = scored.filter((candidate) => candidate.priority === topPriority);
@@ -515,7 +775,16 @@ export function chooseMove(rawObservation, { profile = LINEAR_PROFILE, seed = ""
   } else {
     const maximum = Math.max(...pool.map((candidate) => candidate.score));
     const best = pool.filter((candidate) => candidate.score === maximum);
-    selected = best[hash(seed) % best.length];
+    const tiedDrops = best.filter((candidate) => candidate.usi[1] === "*");
+    const forwardRank = (candidate) => {
+      const destination = candidate.usi.slice(2, 4);
+      return observation.color === "b" ? 10 - rank(destination) : rank(destination);
+    };
+    const minimumForwardRank = tiedDrops.length > 1 && tiedDrops.length === best.length
+      ? Math.min(...tiedDrops.map(forwardRank)) : null;
+    const selectable = minimumForwardRank === null ? best
+      : tiedDrops.filter((candidate) => forwardRank(candidate) === minimumForwardRank);
+    selected = selectable[hash(seed) % selectable.length];
   }
   return {
     usi: selected.usi, features: selected.features, score: selected.score,

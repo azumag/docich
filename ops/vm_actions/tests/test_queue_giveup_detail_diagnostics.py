@@ -83,6 +83,37 @@ class QueueGiveupDetailDiagnosticsTests(unittest.TestCase):
         self.assertNotIn("private_holder", rendered)
         self.assertNotIn("prefix-wait", rendered)
 
+
+    def test_aggregate_components_survive_bounded_recent_event_drop(self):
+        self.write_events(
+            [
+                {
+                    "ts": self.now,
+                    "event": "queue_giveup",
+                    "label": "RADIO:private-route:main",
+                    "agent": "vercel:m1",
+                    "rc": "92",
+                }
+            ]
+        )
+        ai = self.collector._collect_ai(self.soren, self.now)
+        self.assertEqual(ai["queue_giveup_components"]["radio_main"], 1)
+        ai["recent_events"] = []
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {"queue_giveups_15m": 1},
+            "ai": ai,
+            "improvement": {},
+            "corners": {},
+            "storage_artifacts": {},
+            "bundle_storage": {},
+        }
+        _severity, summary = attribution.render(data)
+        self.assertIn("ai_queue_giveup_component_radio_main=1", summary)
+        self.assertIn("ai_queue_giveup_component_unknown=0", summary)
+        self.assertIn("ai_queue_giveup_caller_attribution_exact=1", summary)
+
     def test_holder_summary_is_separate_from_caller_attribution(self):
         data = {
             "status": "warn",

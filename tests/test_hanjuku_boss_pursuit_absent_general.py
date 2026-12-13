@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from docich.hanjuku.flows import boss_pursuit as bp
 from docich.hanjuku.flows import house
+from docich.hanjuku.state.regions import flow as _flow
 
 LIST = ['どうし', 'ココット', 'レモン']
 
@@ -33,7 +34,7 @@ def feed(monkeypatch, names, selected):
 
 def test_end_of_list_with_general_absent_marks_lost(monkeypatch):
     mem = memory()
-    probe = mem['boss_pursuit']
+    probe = _flow(mem)['boss_pursuit']
     screens = feed(monkeypatch, [LIST] * 5,
                    ['どうし', 'ココット', 'レモン', 'レモン', 'レモン'])
     for s in screens:
@@ -46,7 +47,7 @@ def test_end_of_list_with_general_absent_marks_lost(monkeypatch):
 
 def test_scrolling_list_does_not_mark_lost(monkeypatch):
     mem = memory()
-    probe = mem['boss_pursuit']
+    probe = _flow(mem)['boss_pursuit']
     pages = [['どうし', 'ココット'], ['ココット', 'レモン'],
              ['レモン', 'X'], ['X', 'Y']]
     screens = feed(monkeypatch, pages, ['どうし', 'レモン', 'X', 'Y'])
@@ -59,7 +60,7 @@ def test_scrolling_list_does_not_mark_lost(monkeypatch):
 def test_list_opened_mid_way_never_marks_absent(monkeypatch):
     """A list opened below its top cannot prove a general is missing."""
     mem = memory()
-    probe = mem['boss_pursuit']
+    probe = _flow(mem)['boss_pursuit']
     screens = feed(monkeypatch, [['ココット', 'レモン']] * 4, ['レモン'] * 4)
     actions = [bp.step(s, mem, None) for s in screens]
     assert actions == [[bp.pad('up')]] * 4

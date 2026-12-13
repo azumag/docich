@@ -11,7 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from docich import config  # noqa: E402
+from docich import config, presentation  # noqa: E402
 from docich.adapters import AdapterError, make_coordinator_adapter  # noqa: E402
 from docich.adapters import retroarch  # noqa: E402
 from docich.game_switch import ReadinessTimeoutError, RuntimeSpec  # noqa: E402
@@ -143,6 +143,41 @@ class TestPreflight(RetroArchCoordinatorTestBase):
         self.rom.unlink()
         with self.assertRaises(AdapterError):
             self.adapter.preflight(time.monotonic() + 5, None)
+
+
+class TestProjectionSoftwareRender(RetroArchCoordinatorTestBase):
+    def setUp(self):
+        super().setUp()
+        from dataclasses import replace
+        self.adapter.g = replace(self.g,
+            display=replace(self.g.display, viewport_width=960, viewport_height=540))
+
+    def test_default_enables_cpu_renderer_for_projection_only(self):
+        command = self.adapter._game_command()
+        self.assertLess(command.index("--projection-sdl-software-render"), command.index("--"))
+        # --sdl-software-render would also switch RetroArch's own renderer.
+        self.assertNotIn("--sdl-software-render", command)
+        # The real presenter parser accepts the generated command.
+        args = presentation._parser().parse_args(command[command.index("--display"):])
+        self.assertTrue(args.projection_sdl_software_render)
+        self.assertFalse(args.sdl_software_render)
+
+    def test_config_false_removes_the_flag(self):
+        self.adapter.game.raw["retroarch"]["projection_sdl_software_render"] = False
+        command = self.adapter._game_command()
+        self.assertNotIn("--projection-sdl-software-render", command)
+        self.assertNotIn("--sdl-software-render", command)
+
+    def test_non_boolean_is_rejected(self):
+        for value in ("false", "true", 0, 1):
+            with self.subTest(value=value):
+                self.adapter.game.raw["retroarch"]["projection_sdl_software_render"] = value
+                with self.assertRaisesRegex(AdapterError, "projection_sdl_software_render"):
+                    self.adapter._game_command()
+                with mock.patch("docich.adapters.retroarch.procs.which",
+                                return_value="/usr/bin/retroarch"):
+                    with self.assertRaisesRegex(AdapterError, "projection_sdl_software_render"):
+                        self.adapter.preflight(time.monotonic() + 5, None)
 
 
 class TestMaterialize(RetroArchCoordinatorTestBase):

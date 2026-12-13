@@ -41,10 +41,16 @@ function setPnl(id, value, fallback = "-") {
   el.textContent = fmtMoney(n, true);
   el.className = `v ${pnlClass(n)}`.trim();
 }
-function renderBenchmark(perf) {
+function renderBenchmark(perf, liveMode = false) {
   const target = $("benchmark");
   const sub = $("benchmark-sub");
   const benchmark = perf && perf.theoretical_benchmark;
+  if (liveMode) {
+    target.textContent = "LIVE対象外";
+    target.className = "v muted";
+    sub.textContent = "PAPER理論値は表示しません";
+    return;
+  }
   if (!target || !sub || !benchmark || !["ready", "partial"].includes(String(benchmark.status))) {
     if (target) {
       target.textContent = "比較待ち";
@@ -68,6 +74,82 @@ function renderBenchmark(perf) {
   const scope = benchmark.status === "partial" ? "暫定" : "観測済み";
   sub.textContent = `${rateText}・${scope}・${benchmark.best_symbol || "銘柄不明"}`;
 }
+function renderPriorComparison(data) {
+  const target = $("priorcomp");
+  const sub = $("priorcomp-sub");
+  if (!target || !sub) return;
+  const cmp = data && data.prior_comparison;
+  const reasons = {
+    session_unavailable: "セッション未特定", current_missing: "今回データなし",
+    prior_missing: "前回データなし", model_mismatch: "評価/手数料モデル不一致",
+    missing_metrics: "損益データ不足",
+  };
+  if (!cmp || cmp.status !== "ready") {
+    target.textContent = "比較不可";
+    target.className = "v muted";
+    sub.textContent = reasons[String(cmp && cmp.reason)] || "前回データなし";
+    return;
+  }
+  const delta = cmp.delta || {};
+  const pnl = maybeNumber(delta.cumulative_pnl_jpy);
+  const equity = maybeNumber(delta.equity_jpy);
+  target.textContent = pnl === null ? "比較不可" : fmtMoney(pnl, true);
+  target.className = `v ${pnlClass(pnl)}`.trim();
+  sub.textContent = equity === null ? "前回セッション比" : `純資産 ${fmtMoney(equity, true)}`;
+  const cur = cmp.current_session || {}, prior = cmp.prior_session || {};
+  target.title = `前回セッション比較（同一評価/手数料モデルのみ）\n` +
+    `今回累積損益 ${(cur.metrics || {}).cumulative_pnl_jpy || "-"}円 / ` +
+    `前回累積損益 ${(prior.metrics || {}).cumulative_pnl_jpy || "-"}円\n` +
+    `実現損益差 ${delta.realized_total_jpy || "-"}円 / 含み損益差 ${delta.unrealized_pnl_jpy || "-"}円`;
+}
+
+function renderArbitrageProbe(data) {
+  const target = $("arbprobe");
+  const sub = $("arbprobe-sub");
+  if (!target || !sub) return;
+  const probe = data && data.arbitrage_probe;
+  if (data && data.mode === "live") {
+    const perf = data.performance || {};
+    const trips = ((data.decision || {}).safety_trips || []).length;
+    const roundTrips = Number(perf.round_trips ?? 0);
+    const wins = Number(perf.wins ?? 0);
+    target.textContent = trips ? "安全停止中" : `往復 ${wins}/${roundTrips}`;
+    target.className = `v ${trips ? "warn" : "pos"}`;
+    sub.textContent = trips ? "新規買い停止" : "LIVE実績";
+    target.title = "LIVEの往復勝率と安全装置状態";
+    sub.title = target.title;
+    return;
+  }
+  if (!probe || !["complete", "failed"].includes(String(probe.status))) {
+    target.textContent = "観測待ち";
+    target.className = "v muted";
+    sub.textContent = "口座損益に非加算";
+    return;
+  }
+  const edge = maybeNumber(probe.net_edge_bps);
+  const complete = probe.status === "complete";
+  target.textContent = complete
+    ? `成立 ${edge === null ? "" : (edge > 0 ? "+" : "") + edge.toFixed(1) + "bps"}`
+    : "不成立";
+  target.className = `v ${complete ? "pos" : "warn"}`;
+  const principal = fmtMoney(probe.assumed_principal);
+  sub.textContent = complete
+    ? `${principal}・費+板込`
+    : `失敗:${probe.failed_leg_symbol || "-"}`;
+  const legs = Array.isArray(probe.legs) ? probe.legs : [];
+  const legText = legs.map((leg, index) =>
+    `${index + 1}. ${leg.symbol} ${leg.side} ${leg.input_amount}->${leg.output_amount} ` +
+    `板${leg.levels_used}段 fee(base/quote)=${leg.fee_paid_base}/${leg.fee_paid_quote}`
+  ).join("\n");
+  target.title = `独立裁定試算（口座損益・含み損益・純資産へ加算しない）\n` +
+    `経路 ${probe.route_label || probe.route_id || "-"}\n` +
+    `仮定元本 ${probe.assumed_principal || "-"}${probe.start_asset || ""} / ` +
+    `最終 ${probe.final_amount || "-"} / ${probe.cost_model || "費用・板厚込み"}\n` +
+    (complete ? `成立 edge ${probe.net_edge_bps || "-"}bps` : `不成立 失敗脚 ${probe.failed_leg_symbol || "-"} ${probe.failure_reason || ""}`) +
+    (legText ? `\n${legText}` : "");
+  sub.title = target.title;
+}
+
 function esc(v) {
   return String(v ?? "")
     .replaceAll("&", "&amp;")
@@ -91,7 +173,8 @@ function liveForChart(chart, live) {
 function drawChart(chart, live) {
   const c = $("chart");
   const dpr = window.devicePixelRatio || 1;
-  const W = 524, H = 330;
+  const W = Math.max(1, Math.floor(c.clientWidth || 524));
+  const H = Math.max(1, Math.floor(c.clientHeight || 330));
   if (c.width !== W * dpr || c.height !== H * dpr) {
     c.width = W * dpr; c.height = H * dpr;
   }
@@ -169,7 +252,7 @@ function renderPaperFill(data) {
   const fills = data && Array.isArray(data.fills) ? data.fills : [];
   const f = fills[0];
   if (!f) {
-    $("paperfill").textContent = "模擬約定なし";
+    $("paperfill").textContent = data && data.mode === "live" ? "実約定なし" : "模擬約定なし";
     return;
   }
   const side = String(f.side).toLowerCase() === "sell" ? "売" : "買";
@@ -229,9 +312,23 @@ function renderOrders(data) {
 function render(data) {
   if (!data || data.schema_version !== 1) return;
   render.lastData = data;
+  const liveMode = data.mode === "live";
+  const app = $("app");
+  if (app) app.dataset.mode = liveMode ? "live" : "paper";
+  document.body.dataset.mode = liveMode ? "live" : "paper";
+  const modeBadge = $("mode-badge");
+  if (modeBadge) modeBadge.textContent = liveMode ? "LIVE / 実取引" : "PAPER / 模擬";
+  const fillTag = $("fills-mode-tag");
+  if (fillTag) fillTag.textContent = liveMode ? "LIVE" : "PAPER";
+  const freeTag = $("free-mode-tag");
+  if (freeTag) freeTag.textContent = liveMode ? "LIVE連携" : "独立PAPER";
+  const benchmarkLabel = $("benchmark-label");
+  if (benchmarkLabel) benchmarkLabel.textContent = liveMode ? "区間実績 / 理論値" : "区間実績 / 理論値";
+  const arbLabel = $("arb-label");
+  if (arbLabel) arbLabel.innerHTML = liveMode ? "LIVE安全/往復" : '裁定試算 <span class="tiny">独立</span>';
   const h = data.header || {}, p = data.portfolio || {}, perf = data.performance || {};
   const ch = data.chart || {}, dec = data.decision || {};
-  $("title").textContent = h.title || "PAPER 暗号資産コーナー";
+  $("title").textContent = h.title || (liveMode ? "暗号通貨コーナー実取引結果" : "暗号通貨コーナー");
   $("clock").textContent = jst(h.generated_at || (Date.now() / 1000)) + " JST";
   $("state").textContent = "状態:" + (h.worker_state || "unknown") + " #" + (h.snapshot_seq ?? "?");
   const age = h.data_age_sec;
@@ -244,7 +341,9 @@ function render(data) {
   $("equity").className = perf.equity_jpy === null || perf.equity_jpy === undefined ? "v muted" : "v";
   setPnl("totalpnl", perf.cumulative_pnl_jpy, "価格不足");
   setPnl("todaypnl", perf.interval_realized_pnl_jpy, "-");
-  renderBenchmark(perf);
+  renderBenchmark(perf, liveMode);
+  renderPriorComparison(data);
+  renderArbitrageProbe(data);
   setPnl("unrealized", perf.unrealized_pnl_jpy, "価格不足");
   $("positions").textContent = `${p.position_count ?? 0} 銘柄`;
   $("fresh").textContent = `${p.fresh_markets ?? 0}/${p.total_markets ?? 0}`;
@@ -313,9 +412,11 @@ function renderLive(data) {
           `<span class="price">${esc(fmtNum(t.price))}</span><span class="amount">${esc(fmtNum(t.amount))}</span></div>`;
       }).join("")
     : `<div class="muted">市場約定を取得待ち</div>`;
+  const liveMode = render.lastData && render.lastData.mode === "live";
   $("chartnote").textContent = available
     ? "5分足保存値 + bitbank公開現在値（表示専用・約2秒更新）。売買判断周期は変更しません。"
-    : "5分足の保存済み終値。PAPER台帳と公開価格から損益計算。";
+    : (liveMode ? "5分足の保存済み終値。LIVE台帳と公開価格から損益計算。"
+                : "5分足の保存済み終値。PAPER台帳と公開価格から損益計算。");
   if (render.lastData) {
     const ch = render.lastData.chart || {};
     $("range").textContent = ch.count

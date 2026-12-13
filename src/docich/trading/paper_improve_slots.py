@@ -26,6 +26,7 @@ import tempfile
 import time
 from typing import Callable, Mapping, Sequence
 
+from . import backtest_store
 from .ai_text import AiTextError, ai_failure_reason_code, extract_json_object
 from .experiment_control import (
     experiment_key, experiment_lock, stage_candidate, usable_pending_experiment,
@@ -35,6 +36,7 @@ from .models import TradingValidationError
 from .paper import DEFAULT_SLIPPAGE_BPS, DEFAULT_TAKER_FEE_RATE
 from .strategy_lab import (
     MAX_LOOKBACK, MAX_RULES, StrategyExperiment, StrategyLabError, _atomic_json, _evaluate_rule,
+    EDGE_RULES_TEXT, edge_constraint_violation,
     experiment_from_mapping, experiment_to_payload, load_strategy_experiment,
 )
 from .strategy_metrics import read_ledger_rows
@@ -46,7 +48,6 @@ from .symbol_slots import (
 D = Decimal
 STATUS_FILENAME = "paper_improve_slots_status.json"
 STATE_FILENAME = "paper_improve_slots_state.json"
-DISABLED_FILENAME = "paper_improve_scheduled.disabled"
 IMPROVE_MIN_CLOSED_SELLS = 10
 IMPROVE_MAX_AGE_S = 7 * 86400
 ACTIVITY_WINDOW_S = 14 * 86400
@@ -354,6 +355,11 @@ def build_symbol_facts(trading_dir, targets: Sequence[SlotTarget], *, now: float
         }
         if target.active is not None:
             entry["active_experiment"] = experiment_to_payload(target.active)
+        try:
+            entry["backtest"] = backtest_store.backtest_facts_payload(
+                root, scope="symbol", symbol=target.symbol, limit=6)
+        except Exception:
+            pass  # optional evidence; never fails the improvement run
         signal = entry_signal_bars(closes, rules)
         if signal is not None:
             entry["entry_signal"] = signal
@@ -401,11 +407,14 @@ def build_slot_prompt(symbol_facts: Mapping[str, Mapping], *, common_experiment)
         "- recent_round_trips は直近の決済です（pnl_bps は平均取得原価に対する損益率、hold_minutes は保有時間）。\n"
         "- entry_signal は、直近の5分足 bars 本のうち、現行の買い条件が成立した本数 entry_signal_bars です。\n"
         "- market はその銘柄の直近の値動きの大きさです（5分足の騰落率の標準偏差、最大の下落と上昇、値幅）。\n"
+        "- バックテスト結果は過去の IS 期間の丸めた要約。OOS の数値は示していない。表示された差は小さな改善を意味しないため、"
+        "同じ条件の微調整ではなく、費用に勝てる明確な仮説を 1 案だけ作ること。\n"
         "**決済が少なすぎる戦略は、評価も改善も進みません。** exits_per_day_14d が少ない銘柄、"
         "entry_signal_bars が少ない銘柄では、その銘柄の値動きの大きさ（market）に合わせて"
         "買い条件が成立する回数を増やすことを、損益の改善と並ぶ目的にしてください。"
         "ただし cost_model.round_trip_cost_bps は往復あたりの推定執行コストです。"
         "期待エッジがこのコストを明確に上回らない条件は作らないでください。\n"
+        f"{EDGE_RULES_TEXT}"
         "銘柄ごとの違い（値動きの大きさ、勝ち負けの出方、保有時間）を条件に反映してください。"
         "全銘柄に同じ条件を配るのではなく、事実から言える範囲でその銘柄向けに変えてください。"
         "決済が0件の銘柄は、market と entry_signal だけを根拠にしてください。\n"
@@ -490,9 +499,13 @@ def parse_symbol_candidates(text: str, symbols: Sequence[str], *, now: float,
                 rejected[symbol] = "no-time-stop"
                 continue
             payload["experiment_id"] = "pending-id"
-            experiment_from_mapping(payload, activated_at=0.0)
+            spec = experiment_from_mapping(payload, activated_at=0.0)
         except (StrategyLabError, TradingValidationError, TypeError, ValueError):
             rejected[symbol] = "candidate-invalid"
+            continue
+        violation = edge_constraint_violation(spec)
+        if violation is not None:
+            rejected[symbol] = violation
             continue
         payload["experiment_id"] = assign_experiment_id(symbol, now=now, taken=taken)
         accepted[symbol] = experiment_from_mapping(payload, activated_at=0.0)
@@ -553,15 +566,6 @@ def run_slot_improve(
             except Exception:
                 pass
         return summary
-
-    if not dry_run:
-        if (root / DISABLED_FILENAME).exists():
-            return {"status": "skipped", "reason_code": "disabled"}
-        previous = _read_json(root / STATUS_FILENAME)
-        last_start = _finite(previous.get("started_at"))
-        if (previous.get("status") not in _NOT_AN_ATTEMPT and last_start is not None
-                and -DAILY_LIMIT_S < started_at - last_start < DAILY_LIMIT_S):
-            return {"status": "skipped", "reason_code": "daily-limit"}
 
     with _singleflight(g.state_dir) as single:
         if not single:
@@ -655,6 +659,23 @@ def run_slot_improve(
                 candidate = accepted.get(target.symbol)
                 if candidate is None:
                     continue
+                try:
+                    backtest_result = backtest_store.run_candidate_backtest(
+                        root,
+                        candidate,
+                        (target.symbol,),
+                        scope="symbol",
+                        now=clock(),
+                    )
+                except Exception:
+                    # PR4 is record-only/fail-open; an unexpected wiring error
+                    # must not make an otherwise valid candidate impossible to stage.
+                    backtest_result = None
+                if backtest_result is not None:
+                    reject_reason = backtest_store.backtest_rejection_reason(root, backtest_result)
+                    if reject_reason is not None:
+                        results[target.symbol] = reject_reason
+                        continue
                 try:
                     results[target.symbol] = _stage(
                         root, target, candidate, capital_jpy=capital_jpy, now=clock())

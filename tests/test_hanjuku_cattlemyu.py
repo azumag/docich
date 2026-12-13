@@ -6,7 +6,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from docich import hanjuku_policy as policy, hanjuku_chart as chart, hanjuku_chart_adjust as adjust
-from docich.hanjuku_font import TextLine
+from docich.hanjuku_font import TextLine, UNKNOWN
 from docich.hanjuku_screen import Screen, Battle
 from docich.hanjuku.state.regions import plan as _plan_region
 
@@ -40,15 +40,32 @@ def test_measured_inventory_accepts_five_event_cards():
     assert RARE in policy.CARD_NAMES and RARE in adjust.CARD_NAMES
 
 
+def test_measured_inventory_accepts_unknown_in_static_footer():
+    def line(y, x, text):
+        return TextLine(y, tuple((x + i*8, ch) for i, ch in enumerate(text)))
+    screen = Screen(lines=[line(31,136,'きりふだセレクト'),line(31,208,'あと3こ'),
+                           line(55,160,RARE),line(55,232,'5'),
+                           line(127,136,'バトルよ' + UNKNOWN + 'のきりふだです')],
+                    hand=(138,49,156,62), text='')
+    screen.kind = 'card_select'
+    inventory = policy._measured_card_select(screen)
+    assert inventory is not None
+    assert inventory['rows'] == [{'y':55,'card':RARE,'stock':5}]
+
+
 @pytest.mark.parametrize('month', ['1-10', None])
-def test_actual_five_stock_changes_kit_to_one_rare_with_id_below_48(month):
+def test_actual_five_stock_changes_boss_kit_to_three_priority_copies(month):
     order, mem = memory(boss=True)
     mem.pop('rare_card_kit');mem['month']=month
     mem['retry_context']={order['step']:{'strategy_variant':'retry_chart_boss_kit'}}
+    # The measured row is committed after the bounded monthly sweep has closed;
+    # before that, hidden higher-priority boss cards are not ruled out.
+    mem['rare_scan_month'] = month or f"chapter-{mem.get('chapter')}:unknown"
     assert policy._rare_card_inventory(None,mem,order,inventory([(RARE,5)])) == []
     cards = policy._deploy_cards(order,mem)
-    assert cards[0] == RARE and cards.count(RARE) == 1
-    assert sum(policy.CARD_IDS[c] for c in cards) < 48 and len(cards) <= 3
+    # ボス携行は敵卵のID閾値で削らない: rank10の実在庫5枚から3枠を埋める。
+    assert cards == [RARE, RARE, RARE]
+    assert sum(policy.CARD_IDS[c] for c in cards) >= 48
     assert mem['_records'][-1]['strategy_variant'] == 'rare_cattlemyu'
 
 
@@ -145,7 +162,7 @@ def test_egg_menu_returns_once_to_use_rare_instead_of_summoning(monkeypatch, mov
 
 
 def test_survival_prefers_visible_rare_and_event_card_cannot_be_purchased():
-    assert policy._rescue_card(['ミックミー',RARE],{'enemy':'ミント'})==RARE
+    assert policy._rescue_card({}, ['ミックミー',RARE],{'enemy':'ミント'})==RARE
     with pytest.raises(ValueError,match='invalid purchase card'):
         adjust._purchases({'month':[1,10],'cards':[[RARE,5]]})
 
@@ -157,6 +174,7 @@ def test_deploy_discovers_hidden_rare_then_plans_only_measured_selection():
     assert mem['_records'][-1]['decision']=='sortie_input'
     assert mem['picked']==[]
     screen=measured_card_select((RARE,),stock='5')
+    assert policy.deploy_step(screen,mem)==[policy.pad('up')]  # close and rewind the bounded sweep
     assert policy.deploy_step(screen,mem)==[]
     assert mem['picked']==[]
     assert policy.deploy_step(screen,mem)==[policy.pad('a')]
@@ -185,7 +203,7 @@ def test_second_sortie_in_same_month_reuses_measured_cattlemyu_card_stock():
     assert mem['_records'][-1]['observed_metric']['stock_source'] == 'card_stock'
 
 
-def test_cached_cattlemyu_is_not_used_when_panel_short_or_dropped_or_boss():
+def test_cached_cattlemyu_is_not_used_when_panel_short_or_dropped_but_joins_boss_priority():
     top_four = inventory([('イッテツーン', 99), ('ブラッキー', 99), ('フットバース', 99), ('ダンスライン', 99)])
     # Short panel (<4 rows) without キャトルミュー proves it absent.
     order, mem = memory(boss=False)
@@ -198,13 +216,15 @@ def test_cached_cattlemyu_is_not_used_when_panel_short_or_dropped_or_boss():
     mem['card_drop'] = {order['step']: [RARE]}
     assert policy._rare_card_inventory(None, mem, order, top_four) is None
     assert not mem.get('rare_card_kit')
-    # Boss order keeps Balmung/strict boss priority when キャトルミュー is off-screen.
+    # In a boss order the cached card enters the unified priority instead of
+    # the old cattle-first insertion: rank10 キャトルミュー precedes rank12
+    # フットバース here because no rank1-9 card is measured.
     border, bmem = memory(boss=True)
     bmem.pop('rare_card_kit')
     bmem['rare_scan_month'] = bmem['month']
     bmem['card_stock'] = {RARE: 36}
-    assert policy._rare_card_inventory(None, bmem, border, top_four) is None
-    assert not bmem.get('rare_card_kit')
+    assert policy._rare_card_inventory(None, bmem, border, top_four) == []
+    assert bmem['rare_card_kit'][border['step']] == [RARE, RARE, RARE]
 
 
 def test_cached_cattlemyu_does_not_close_rare_scan_month_and_scroll_captures_balmung(monkeypatch):

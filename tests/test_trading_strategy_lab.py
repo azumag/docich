@@ -378,3 +378,48 @@ def test_evaluate_experiment_with_no_closed_sells_is_not_promotable(tmp_path):
     assert evaluation["status"] == "unavailable"
     assert evaluation["closed_sells"] is None
     assert evaluation["promotion_ready"] is False
+
+
+
+# ---- design 2026-12-03 M2: candidates must aim beyond the trading cost --------------------
+def _edge_spec(*exit_conditions):
+    from docich.trading.strategy_lab import experiment_from_mapping
+    return experiment_from_mapping({
+        "experiment_id": "edge_v1", "name": "edge", "thesis": "edge floor",
+        "entry_rules": [{"rule_id": "entry", "combine": "all", "max_notional_fraction": "0.05",
+                         "conditions": [{"feature": "return_bps", "lookback": 3, "op": ">=",
+                                         "threshold": 50}]}],
+        "exit_rules": [{"rule_id": f"exit-{i}", "combine": "all", "conditions": [cond]}
+                       for i, cond in enumerate(exit_conditions)],
+    })
+
+
+def test_edge_constraint_accepts_a_wide_take_profit_and_stop():
+    from docich.trading.strategy_lab import edge_constraint_violation
+    spec = _edge_spec({"feature": "pnl_bps", "op": ">=", "threshold": 100},
+                      {"feature": "pnl_bps", "op": "<=", "threshold": -80},
+                      {"feature": "hold_minutes", "op": ">=", "threshold": 60})
+    assert edge_constraint_violation(spec) is None
+
+
+@pytest.mark.parametrize("condition, reason", [
+    ({"feature": "pnl_bps", "op": ">=", "threshold": 60}, "edge_below_cost:take_profit"),
+    ({"feature": "pnl_bps", "op": "<=", "threshold": -50}, "edge_below_cost:stop_loss"),
+    ({"feature": "hold_minutes", "op": ">=", "threshold": 30}, "edge_below_cost:hold_minutes"),
+])
+def test_edge_constraint_rejects_cost_losing_exits(condition, reason):
+    from docich.trading.strategy_lab import edge_constraint_violation
+    spec = _edge_spec({"feature": "pnl_bps", "op": ">=", "threshold": 150}, condition)
+    assert edge_constraint_violation(spec) == reason
+
+
+def test_edge_constraint_requires_a_take_profit():
+    from docich.trading.strategy_lab import edge_constraint_violation
+    spec = _edge_spec({"feature": "hold_minutes", "op": ">=", "threshold": 120})
+    assert edge_constraint_violation(spec) == "edge_below_cost:no_take_profit"
+
+
+def test_loading_an_existing_experiment_is_not_constrained():
+    # Running experiments and LIVE policies keep loading even with a 60 bps take profit.
+    spec = _edge_spec({"feature": "pnl_bps", "op": ">=", "threshold": 60})
+    assert spec.experiment_id == "edge_v1"

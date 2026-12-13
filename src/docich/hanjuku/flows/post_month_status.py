@@ -9,10 +9,13 @@ from __future__ import annotations
 from .. import decision_log
 from ..os_layer import roster as receipts
 from ..os_layer import status_return
-from ..os_layer.commands import menu_to, pad
+from ..os_layer.commands import menu_move, menu_to, move_actions, pad
 from ..os_layer.readers import MAP_PANEL_RIGHT, world_markers
 from ..os_layer.screen import camp_body_target, castle_roofs, own_camps
 from ..os_layer.world import NAME
+from ..state.camp_policy import BOSS_CAMP_EXEMPT_MONTHS
+from ..state.recall_phases import RecallStage, RecallVerificationStatus
+from ..state.session_phases import PostMonthStage, coerce_post_month_stage
 from ..state.regions import flow as _flow, world as _world, plan as _plan_region
 from . import house, recall as recall_flow, map_registration
 from ..strategy.goals import EGG_REPAIR_DISABLED
@@ -36,6 +39,8 @@ MAIN_MENU_BLIND_UPS = 6
 MAX_SCAN = receipts.MAX_GENERALS
 MENU_RETRIES = 4
 STATUS_RETRIES = 12
+STATUS_OPEN_GRACE = 4  # roster frames (~5s) to wait for an A-opened panel before skipping that general
+ROSTER_OPEN_GRACE = 4  # main-menu frames (~5s) allowed for the roster fade before reopening it
 MARKER_RETRIES = 4  # bounded roster frames before status A; avoids transient sprite misses
 HOUSE_READ_FRESH_TICKS = 300  # a same-month house status read newer than this needs no re-open
 LOCATE_RETRIES = 2  # retry the named SELECT -> actual castle status, never infer a castle
@@ -68,12 +73,6 @@ SORTIE_FLOOR_YIELDS = 48
 # sortie attempt, launch probe or deploy hold on the flow, the scan takes the
 # map back so its recall/repair tasks can unblock the source.
 SORTIE_FLOOR_IDLE_YIELDS = 3
-# docich#3659: the #3505 boss-adjacent camp exemption was indefinite, so a
-# general camped on the boss castle could neither be recalled nor re-ordered
-# toward it (no camp->boss route exists). Bound the exemption: after this many
-# consecutive months the monthly pass queues the recall again, returning him
-# to the planner's garrison pool so a later boss wave can send him.
-BOSS_CAMP_EXEMPT_MONTHS = 3
 MARCH = frozenset({'いまこちらにむかっています', 'しんぐんちゅうです',
                    'いどうしています'})
 # Chapter carry-over queue: after a chapter change only three generals per
@@ -88,19 +87,25 @@ CASTLE = frozenset({'しろのなかにいます'})
 # measured carry rate); the manifest normally replaces this entirely.
 CARRY_RECHECK_BUDGET = 3
 CARRY_OVERDUE_MONTHS = 2
-# A battle/event can take the foreground while the recall's destination
-# picker is open.  ``camp_recheck._defer`` then drops the recall without
-# sending the return A, and the task used to be marked finished, so the
-# general waited for the next month's scan (live g1153 2026-11-08: ポワソン
-# and リースリング were interrupted at 17:00/17:05 and stayed camped).  Retry
-# the same task a bounded number of times within this month; a dispatched
-# recall is never repeated.
+# A battle/event can take the foreground while the recall/boss_move
+# destination picker is open.  ``camp_recheck._defer`` then drops the recall
+# flow without sending the destination A, and the task used to be marked
+# finished, so the general waited for the next month's scan (live g1153
+# 2026-11-08: ポワソン and リースリング were interrupted at 17:00/17:05 and
+# stayed camped). Retry the same task a bounded number of times within this
+# month; a dispatched recall is never repeated.
 CAMP_ROW_STALE_TICKS = 600   # a camp measured longer ago than this is re-read
 RECALL_TASK_RETRIES = 2
-# A battle that took the foreground from an in-progress recall is not the
-# recall's own attempt; it is retried without spending the month's budget for
-# this many ticks after `flow.recall_interrupted` (set by recall.py).
+# A battle that took the foreground from an in-progress recall/boss_move is
+# not the flow's own attempt; it is retried without spending the month's
+# budget for this many ticks after `flow.recall_interrupted` (set by recall.py).
 RECALL_INTERRUPT_GRACE = 240
+# docich#6022: a dispatched recall whose roster-read arrival proof never
+# landed used to complete the task as 'recall_finished_or_deferred' while the
+# general stayed camped for months. WAIT_RECALL now keeps the task and lets
+# camp_recheck's bounded arrival_check_only read confirm the return; the
+# state's month scope still bounds the wait at the rollover.
+RECALL_ARRIVAL_WAIT_TICKS = 480
 
 
 def _log(mem, event, **details):
@@ -145,6 +150,48 @@ def _boss_move_ready(info):
             and maximum > 0 and hp > maximum // 2)
 
 
+def _boss_move_site_down(mem, info, chapter):
+    """The camper's measured 四季王 site is already defeated.
+
+    A closed site is a cleared one: marching the camper onto it again wastes
+    the month and pins the general to a dead site (live g1342 2026-11-25
+    01:12: ヴィーナス/ブカティーニ/キッシュ aimed a boss_move at the killed
+    北西). The Y-view reading is reversible (a skull re-opens the site), so
+    this only skips the current measurement.
+    """
+    if mem is None or (chapter or 0) != 4:
+        return False
+    from ... import hanjuku_chart as chart
+    from ..strategy.orders import _site_king_down
+    marker = info.get('marker')
+    candidate = marker.get('castle_candidate') if isinstance(marker, dict) else None
+    return (isinstance(candidate, str) and candidate in chart.boss_sites(4)
+            and _site_king_down(mem, candidate))
+
+
+def _boss_move_goal(info, chapter, mem=None):
+    """The measured boss site a boss_move job aims at, or None.
+
+    ``chart.boss_castle(4)`` is the shared label 'ボス' and chapter 4 has no
+    such cell: its boss is spread over four 四季王 sites. The roster marker
+    already measured which site this general is camped at/next to, so carry
+    that name instead of the label. Live g1342 2026-11-24 22:14 aimed a
+    chapter-4 boss_move Y jump at 'ボス' and the brain raised on every
+    observation (docich#5421).
+
+    A site whose king is already down is never a goal: the monthly caller
+    turns that camper into a plain recall home instead (see ``_tasks``).
+    """
+    from ... import hanjuku_chart as chart
+    marker = info.get('marker')
+    candidate = marker.get('castle_candidate') if isinstance(marker, dict) else None
+    if isinstance(candidate, str) and chart.castles(chapter or 0).get(candidate):
+        if _boss_move_site_down(mem, info, chapter):
+            return None
+        return candidate
+    return None
+
+
 def _road_skips_checks(mem):
     """Chapter 9 before its boss phase: no monthly locate or camp recall.
 
@@ -167,20 +214,24 @@ def _boss_unlocked(mem):
     captured (``all_captured``); before that, a general camped near ch10's
     central boss enclosure must be recalled home instead of ordered to
     ``boss_move`` into an empty site or exempted from recall.
-    #4922: once chapter 10's White House has spawned — all castles held, or
-    its boss cell measured — a recapture does not lock it again.
+    Chapter 6 の 完熟秘密基地 も全ての通常城を確保すると出現する (owner 2026-11-29 /    #5878/#5865: 12 城中 11 城の時点で 5 人が存在しないボスに野営したまま数か月、
+    ボス出撃もゼロだった)。
+    #4922/#6698: once a chapter-10/11/12 boss castle has spawned — all
+    castles held, or its boss cell measured — a recapture does not lock it again.
     """
-    from ..strategy.orders import _all_normal_captured, _whitehouse_open
+    from ..strategy.orders import _all_normal_captured, _spawned_boss_open, _whitehouse_open
     chapter = mem.get('chapter')
     if chapter == 10:
         return _whitehouse_open(mem)
     if chapter in (11, 12):
+        return _spawned_boss_open(mem)
+    if chapter == 6:
         return _all_normal_captured(mem)
     return True
 
 
 def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
-           boss_unlocked=True):
+           boss_unlocked=True, chapter=None, mem=None):
     """``camp_stays``: a moving-boss chapter never recalls a camp home (owner
     2026-11-09); the camp is re-sent at the boss by the camp flow instead.
     ``road``: chapter 9 before the boss phase keeps only repairs."""
@@ -210,10 +261,31 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
             # boss castle is actually unlocked.
             if (boss_unlocked and _boss_camp_holds_siege(info)
                     and int(months.get(name) or 0) <= BOSS_CAMP_EXEMPT_MONTHS):
+                # g1342 2026-11-25 01:12: the 北西 king was already down, but
+                # the camp site still mapped onto 北西, so the exemption fed a
+                # boss_move Y jump to a cleared site and kept three egg-holders
+                # camping instead of coming home. A closed site is not a siege:
+                # recall the camper and let the next month re-measure.
+                if _boss_move_site_down(mem, info, chapter):
+                    queue.append({'kind': 'recall', 'name': name})
+                    continue
                 # #3505: an intact siege camper marches on to the boss by the
                 # camp menu's いどう instead of idling the exempt months away.
                 if _boss_move_ready(info):
-                    queue.append({'kind': 'boss_move', 'name': name})
+                    # ``chapter=None`` keeps the historical shape for callers
+                    # that did not measure a chapter (unit fixtures); the live
+                    # arm path always passes it, so a chapter-4 site name is
+                    # carried instead of the label 'ボス'.
+                    goal = (_boss_move_goal(info, chapter, mem)
+                            if chapter is not None else None)
+                    if goal:
+                        queue.append({'kind': 'boss_move', 'name': name,
+                                      'goal': goal})
+                    elif chapter is None:
+                        queue.append({'kind': 'boss_move', 'name': name})
+                    # No measured single site (chapter 4 without a roster
+                    # marker): keep the siege exemption. A boss_move aimed at
+                    # the label 'ボス' has no cell and froze the Y jump.
                 continue
             queue.append({'kind': 'recall', 'name': name})
         elif info.get('location') == 'castle':
@@ -242,6 +314,17 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
     first.sort(key=_hp_rank)              # stable: keeps queue order on ties
     return first + [job for job in queue
                     if job['kind'] not in ('recall', 'boss_move')]
+
+
+def _pre_scan_recalls(tasks, statuses):
+    urgent = []
+    for job in tasks:
+        name = job.get('name') if isinstance(job, dict) else None
+        row = statuses.get(name) if isinstance(name, str) else None
+        if (job.get('kind') == 'recall' and isinstance(row, dict)
+                and row.get('location') == 'camp' and row.get('broken') is True):
+            urgent.append({**job, 'pre_scan': True})
+    return urgent
 
 
 def _house_freshly_read(mem):
@@ -277,6 +360,90 @@ def _house_freshly_read(mem):
     return fresh
 
 
+def _count_boss_camps(mem, statuses, scope, boss_unlocked, *, fresh):
+    """Count consecutive months each general is observed camped at a boss site.
+
+    ``arm`` runs before the roster scan and may read a stale or cold row: a
+    battle can leave the cached location as ``field`` while the general is
+    still camped, and the old scope-gated count then dropped every month of
+    the siege (live g1342 2026-11-24/25: boss_camp_exempt 6 at 8-5 became
+    missing at 8-6, so キッシュ was re-ordered at the boss every month instead
+    of being recalled home). Counting is now idempotent per (general, month);
+    only a fresh complete scan may remove a resolved camp. A stale read adds
+    evidence but never erases it.
+    """
+    if not boss_unlocked:
+        mem.pop('boss_camp_exempt', None)
+        mem.pop('boss_camp_counted', None)
+        return
+    camping = {name for name, row in (statuses or {}).items()
+               if isinstance(row, dict) and row.get('location') == 'camp'
+               and _boss_camp_holds_siege(row)}
+    previous = {name: int(value) for name, value in
+                (mem.get('boss_camp_exempt') or {}).items()
+                if isinstance(name, str) and type(value) is int}
+    counted = mem.get('boss_camp_counted') or {}
+    if not isinstance(counted, dict) or counted.get('scope') != list(scope):
+        counted = {'scope': list(scope), 'names': {}}
+    names = counted.get('names') if isinstance(counted.get('names'), dict) else {}
+    if fresh:
+        for name in list(previous):
+            if name not in camping:
+                previous.pop(name, None)
+        for name in list(names):
+            if name not in camping:
+                names.pop(name, None)
+    def _long_camp_months(name):
+        """Months a measured camp has stayed unresolved since its recheck."""
+        queue = _flow(mem).get('retreat_rechecks')
+        row = queue.get(name) if isinstance(queue, dict) else None
+        if not isinstance(row, dict):
+            return 0
+        tick, now = row.get('tick'), mem.get('tick')
+        if (type(tick) is not int
+                or type(now) is not int or now <= tick
+                or row.get('chapter') != mem.get('chapter')
+                or receipts.run_identity(row.get('identity'))
+                != receipts.run_identity(mem.get('_run_identity'))):
+            return 0
+        usable = [int(value) for value in (mem.get('month_durations') or [])[-3:]
+                  if type(value) is int]
+        average = (sum(usable) // len(usable)) if usable else 1000
+        return max(0, (now - tick) // max(1, average))
+
+    hint = mem.get('camp_watch_hint') or {}
+    hint_months = (hint.get('generals') if isinstance(hint, dict) else None)
+    hint_months = hint_months if isinstance(hint_months, dict) else {}
+    month = scope[1] if len(scope) > 1 else None
+    for name in camping:
+        if names.get(name) != month:
+            # A lost counter cannot pin a general forever. The scoped recheck
+            # row and the monthly audit's complete-list count are measured
+            # "this camp is still unresolved" receipts; when either is older
+            # than the exemption window, seed the count so the task becomes a
+            # plain recall home instead of another boss_move (live g1342
+            # 2026-11-25: キッシュ had been camped since 7-11 and had already
+            # accumulated 8 audited months).
+            observed = _long_camp_months(name) if not previous.get(name) else 0
+            audit_months = hint_months.get(name)
+            if type(audit_months) is int and audit_months > observed:
+                observed = audit_months
+            if observed > BOSS_CAMP_EXEMPT_MONTHS:
+                previous[name] = observed
+            else:
+                previous[name] = int(previous.get(name) or 0) + 1
+            names[name] = month
+    if not camping and fresh:
+        mem.pop('boss_camp_exempt', None)
+        mem.pop('boss_camp_counted', None)
+        return
+    if previous:
+        mem['boss_camp_exempt'] = previous
+    else:
+        mem.pop('boss_camp_exempt', None)
+    mem['boss_camp_counted'] = {'scope': list(scope), 'names': names}
+
+
 def arm(mem):
     """The month alone never invalidates a verified per-general reading."""
     scope = [mem.get('chapter'), mem.get('month')]
@@ -286,7 +453,7 @@ def arm(mem):
     if corridor.mechanical(mem):
         # Owner 2026-11-11: chapter 9 before its boss phase does nothing but
         # march; no monthly status reads, repairs, recalls or locates.
-        mem.pop('post_month_status', None)
+        _flow(mem).pop('post_month_status', None)
         return
     if (mem.get('chapter') == 9 and (mem.get('boss_wave_generals') or {})
             and isinstance(mem.get('boss_cell'), dict)):
@@ -296,7 +463,7 @@ def arm(mem):
         # it held the map for minutes every month while the waves camped
         # (live g1288 2026-11-20 08:25-08:50). The scan arms again once the
         # wave list empties.
-        mem.pop('post_month_status', None)
+        _flow(mem).pop('post_month_status', None)
         return
     # docich#4677: three consecutive months where the X menu never opened
     # mean the roster scan cannot run in this state; skip the next arm
@@ -304,12 +471,12 @@ def arm(mem):
     skip = int(mem.get('post_month_skip_arms') or 0)
     if skip > 0:
         mem['post_month_skip_arms'] = skip - 1
-        mem.pop('post_month_status', None)
+        _flow(mem).pop('post_month_status', None)
         return
-    old = mem.get('post_month_status') or {}
+    old = _flow(mem).get('post_month_status') or {}
     if old.get('scope') == scope:
         return
-    mem.pop('post_month_status', None)  # discard an obsolete previous-month owner
+    _flow(mem).pop('post_month_status', None)  # discard an obsolete previous-month owner
     identity = receipts.run_identity(mem.get('_run_identity'))
     cache = receipts._persistent_status(mem)
     statuses = deepcopy(cache['statuses']) if cache is not None else {}
@@ -414,28 +581,22 @@ def arm(mem):
     # the Y map shows our flag; do not wait for another roster SELECT.
     promoted = _promote_pending(mem, statuses)
     # Count each general observed camping on the boss castle once per month.
-    # ``arm`` can also be re-entered inside the same month after ``_finish``
-    # dropped the owner state, so gate the increment on the counted scope —
-    # never on the presence of a live owner.
+    # The count is idempotent per (general, month), so re-entering ``arm`` after
+    # ``_finish`` cannot double-count. A scan is due whenever this cached view is
+    # stale; that read may add a camp but must not erase months of evidence.
     boss_unlocked = _boss_unlocked(mem)
     if mem.get('boss_camp_exempt_scope') != scope:
         mem['boss_camp_exempt_scope'] = list(scope)
-        camping = ({
-            name for name, row in statuses.items()
-            if row.get('location') == 'camp' and _boss_camp_holds_siege(row)}
-            if boss_unlocked else set())
-        previous = mem.get('boss_camp_exempt') or {}
-        counted = {name: int(previous.get(name) or 0) + 1 for name in camping}
-        if counted:
-            mem['boss_camp_exempt'] = counted
-        else:
-            mem.pop('boss_camp_exempt', None)
+    _count_boss_camps(mem, statuses, scope, boss_unlocked,
+                      fresh=not scan and cache is not None)
     tasks = _tasks(statuses, list(statuses), mem.get('boss_camp_exempt'),
                    camp_stays=_camp_stays(mem), road=_road_skips_checks(mem),
-                   boss_unlocked=boss_unlocked)
+                   boss_unlocked=boss_unlocked, chapter=mem.get('chapter'), mem=mem)
+    pre_scan_recalls = (_pre_scan_recalls(tasks, statuses)
+                        if scan and not manifest_due else [])
     if not scan and not manifest_due and not tasks:
         # Common case: zero input and zero roster navigation this month.
-        mem['post_month_status_last'] = {
+        _flow(mem)['post_month_status_last'] = {
             'scope': scope, 'statuses': statuses, 'complete': True,
             'result': 'unchanged_cached', 'carry': carry,
             'tick': int(mem.get('tick') or 0)}
@@ -444,13 +605,18 @@ def arm(mem):
                               'carry': carry},
              reason='月替わりだけでは将軍の確定済み状態を無効化しない')
         return
-    mem['post_month_status'] = {
+    _flow(mem)['post_month_status'] = {
         'scope': scope, 'identity': identity,
-        'stage': ('manifest' if manifest_due
-                  else 'await_map' if scan else 'process'),
+        'stage': (PostMonthStage.MANIFEST if manifest_due
+                  else PostMonthStage.PROCESS if pre_scan_recalls
+                  else PostMonthStage.AWAIT_MAP if scan else PostMonthStage.PROCESS),
         'statuses': statuses,
         'dirty': sorted(stale), 'names': [] if (scan or manifest_due) else list(statuses),
-        'tasks': [] if scan else tasks,
+        # A fresh walk starts with nothing skipped; after a manifest the scan
+        # clears both ledgers through _reset_for_scan.
+        'skipped': [], 'walked': [],
+        'tasks': pre_scan_recalls if pre_scan_recalls else ([] if scan else tasks),
+        'scan_after_tasks': bool(pre_scan_recalls),
         'manifest': ({'castle': hero_castle, 'name': NAME,
                       'scope': list(scope), 'waiting': carry,
                       'then_scan': bool(scan), 'then_process': bool(tasks)}
@@ -465,6 +631,7 @@ def arm(mem):
                           'unknown_location': list(unknown),
                           'promoted': promoted,
                           'carry': carry, 'manifest': bool(manifest_due),
+                          'pre_scan_recalls': [job.get('name') for job in pre_scan_recalls],
                           'count_mismatch': count_mismatch},
          reason=('章またぎ待ちは主人公の城の在籍名簿で確認し、変更があり得る将軍だけ個別ステータスを再取得する'
                  if scan else
@@ -507,16 +674,79 @@ def _open_retry_due(state, kind=None):
 
 
 def _stage(state, name, **fields):
-    if name != 'roster_next':
+    name = coerce_post_month_stage(name)
+    if name != PostMonthStage.ROSTER_NEXT:
         state.pop('close_probe_pending', None)
-    if name not in {'status', 'roster_next'}:
+    if name not in {PostMonthStage.STATUS, PostMonthStage.ROSTER_NEXT}:
         state.pop('status_return', None)
     state.pop('open_tries', None)
     state.update(stage=name, phase_reads=0, **fields)
 
 
+def _main_menu_to_roster_step(screen, state):
+    """Walk the open X menu to しょうぐん and arm one roster read.
+
+    docich#4658/#4683: a blinking hand or a partially unread row label used
+    to leave the scan idle (open_menu never reached roster in the live runs).
+    The hand is not always visible on this menu. In that case the measured
+    deterministic walk is up x6 (top row), down once (しょうぐん), then A.
+    """
+    direction = menu_move(screen, 'しょうぐん', exact=False) if screen.hand else None
+    if direction == 'here':
+        state.pop('menu_blind', None)
+        _stage(state, 'roster')
+        return [pad('a')]
+    if direction:
+        state.pop('menu_blind', None)
+        return move_actions(direction)
+    blind = state.get('menu_blind')
+    blind = blind if type(blind) is int and blind >= 0 else 0
+    state['menu_blind'] = blind + 1
+    if blind < MAIN_MENU_BLIND_UPS:
+        return [pad('up')]
+    if blind == MAIN_MENU_BLIND_UPS:
+        return [pad('down')]
+    state.pop('menu_blind', None)
+    _stage(state, 'roster')
+    return [pad('a')]
+
+
+def _reopen_overclosed_roster(mem, state, screen):
+    reopens = int(state.get('roster_reopens') or 0)
+    if reopens >= MENU_RETRIES:
+        state['failure'] = 'roster_reopen_failed'
+        _log(mem, 'post_month_status_unverified',
+             observed_metric={'reopens': reopens,
+                              'names': len(state.get('names') or ()),
+                              'cached_statuses': len(state.get('statuses') or {})},
+             reason='個別状態を閉じた後の将軍一覧の開き直しが上限に達したため、未確認情報を城の所在地として扱わない')
+        _stage(state, 'blocked')
+        return [pad('b')]
+    reopens += 1
+    state['roster_reopens'] = reopens
+    cached_statuses = len(state.get('statuses') or {})
+    walked = len(state.get('walked') or ())
+    _log(mem, 'post_month_roster_reopen',
+         observed_metric={'reopens': reopens, 'limit': MENU_RETRIES,
+                          'cached_statuses': cached_statuses,
+                          'walked_before_reset': walked,
+                          'previous_stage': state.get('stage')},
+         reason='個別状態を閉じた後に将軍一覧ではなく親メニューへ戻ったため、確認済み状態を残して一覧を開き直す')
+    _reset_for_scan(state)
+    _stage(state, 'open_menu')
+    if screen.kind == 'main_menu':
+        return _main_menu_to_roster_step(screen, state)
+    return []
+
+
 def _open_status(screen, state, frame):
     state['selected'] = screen.selected
+    # Every attempt (read or later skipped) belongs to the walk order; the
+    # roster end proof compares against walked[0], not names[0], once a
+    # general has been skipped.
+    walked = state.setdefault('walked', [])
+    if screen.selected not in walked:
+        walked.append(screen.selected)
     proof = status_return.capture(screen, frame)
     if proof:
         state['status_return'] = proof
@@ -524,6 +754,54 @@ def _open_status(screen, state, frame):
         state.pop('status_return', None)
     _stage(state, 'status')
     return [pad('a')]
+
+
+def _skip_status(mem, state, *, reason, visible=None, close=True):
+    """Leave one unverifiable status page and keep the monthly walk going.
+
+    A single readable-but-foreign name, or one page that stayed unreadable for
+    STATUS_RETRIES, used to set ``stage='blocked'``; the next observation then
+    called ``_finish`` and failed the whole month (``status_unreadable``),
+    throwing away every already-read general.  Record the skip, press B once
+    and let ``roster_next`` step to the next row.  The ``skipped`` ledger keeps
+    the walk from retrying the same general and keeps ``_complete_scan`` from
+    publishing a membership proof or evicting anyone this walk did not read.
+    """
+    target = state.get('selected')
+    if isinstance(target, str) and target:
+        skipped = state.setdefault('skipped', [])
+        if target not in skipped:
+            skipped.append(target)
+        walked = state.setdefault('walked', [])
+        if target not in walked:
+            walked.append(target)
+    state.pop('failure', None)
+    _log(mem, 'post_month_status_unverified', general=target,
+         observed_metric={'visible_general': visible,
+                          'phase_reads': state.get('phase_reads'),
+                          'skipped': True, 'reason': reason},
+         reason='確認できない将軍のステータス画面だけを飛ばし、月次確認の残りを続行する')
+    if not close:
+        # The panel is already gone (the orphan guard closed a foreign page
+        # before this flow ran, or the A never opened one) and the roster is
+        # visible: step to the next row instead of pressing B on the roster.
+        _stage(state, 'roster')
+        state['list_moves'] = int(state.get('list_moves') or 0) + 1
+        return [pad('down')]
+    _stage(state, 'roster_next')
+    return [pad('b')]
+
+
+def _is_status_panel(screen):
+    """The measured status-page text, used only to bound an unreadable read.
+
+    A real panel whose name/egg rows are temporarily unreadable is retried
+    STATUS_RETRIES times and then skipped like a mismatch.  Any other text
+    frame is not evidence that a status page exists at all, so the flow keeps
+    its older fail-fast release for it.
+    """
+    from .battle_menus import _is_general_status_panel_text
+    return _is_general_status_panel_text(screen.text or '')
 
 
 def _location(screen):
@@ -603,6 +881,9 @@ def _apply_manifest(mem, state, names, *, complete, evidence):
     cache = receipts._persistent_status(mem)
     world = _world(mem)
     garrison = world.setdefault('garrison', {})
+    if isinstance(castle, str):
+        from ..strategy.campaign import canonical_castle_name
+        castle = canonical_castle_name(mem, castle)
     if isinstance(castle, str) and listed:
         # A complete sortie list is the resident manifest, but keep the hero
         # entry if the list omitted him (a non-sortie display is not proof he
@@ -696,13 +977,20 @@ def _apply_manifest(mem, state, names, *, complete, evidence):
         'complete': True, 'tick': now}
 
 
+def _merge_persistent_dirty(mem, state):
+    cache = receipts._persistent_status(mem)
+    state['dirty'] = sorted(set(state.get('dirty') or ())
+                            | set((cache or {}).get('dirty') or ()))
+
+
 def _reset_for_scan(state):
     """Start the normal roster walk after the manifest closed the menu."""
     state['names'] = []
     state['complete'] = False
     for key in ('top_confirmed', 'top_seeks', 'list_moves', 'highlight',
                 'selected', 'marker_reads', 'markers', 'end_stall',
-                'end_stall_selected', 'stray_backouts', 'manifest_scan'):
+                'end_stall_selected', 'stray_backouts', 'manifest_scan',
+                'skipped', 'walked'):
         state.pop(key, None)
     state['steps'] = 0
     state['phase_reads'] = 0
@@ -717,13 +1005,13 @@ def _manifest_fail(mem, state, reason):
          reason='主人公の城の在籍名簿を読めないため、待ち将軍の一括確認を翌月へ延期する')
     state.pop('job', None)
     state.pop('manifest_scan', None)
-    _stage(state, 'manifest_close')
+    _stage(state, PostMonthStage.MANIFEST_CLOSE)
     return []
 
 
 def _manifest_step(screen, mem, state):
     stage = state.get('stage')
-    if stage == 'manifest':
+    if stage == PostMonthStage.MANIFEST:
         if screen.kind == 'map':
             manifest = state.get('manifest') or {}
             state['job'] = {'kind': 'manifest',
@@ -739,9 +1027,9 @@ def _manifest_step(screen, mem, state):
         # here with no input for 150 s until the frozen-screen fallback B,
         # then its quantity screen the same way (manifest at 275 steps).
         return None
-    if stage == 'manifest_list':
+    if stage == PostMonthStage.MANIFEST_LIST:
         return _manifest_list_step(screen, mem, state)
-    if stage == 'manifest_close':
+    if stage == PostMonthStage.MANIFEST_CLOSE:
         return _manifest_close_step(screen, mem, state)
     return []
 
@@ -804,7 +1092,7 @@ def _manifest_list_step(screen, mem, state):
         _apply_manifest(mem, state, scan['names'],
                         complete=scan['end'] in ('wrapped', 'stalled'),
                         evidence=scan['end'])
-        _stage(state, 'manifest_close')
+        _stage(state, PostMonthStage.MANIFEST_CLOSE)
         return [pad('b')]
     scan['presses'] += 1
     return [pad('down')]
@@ -941,7 +1229,7 @@ def _marker(mem, frame, general=None):
     if not fresh:
         # The sequence's own camera snapshot still describes the frame: the
         # field camera cannot move while the roster is open over it.
-        anchor = (mem.get('post_month_status') or {}).get('map_anchor')
+        anchor = (_flow(mem).get('post_month_status') or {}).get('map_anchor')
         if (mem.get('uncertain') or not isinstance(anchor, dict)
                 or not isinstance(anchor.get('cell'), list)
                 or len(anchor['cell']) != 2
@@ -968,6 +1256,8 @@ def _marker(mem, frame, general=None):
 def _assign(mem, name, castle, *, evidence):
     """Make an observed residence immediately available to the planner."""
     from ..os_layer.world import _owned
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, castle)
     if castle not in _owned(mem):
         return False
     garrison = _world(mem).setdefault('garrison', {})
@@ -977,9 +1267,11 @@ def _assign(mem, name, castle, *, evidence):
     occupants = garrison.setdefault(castle, [])
     if name not in occupants:
         occupants.append(name)
-    row = (mem.get('post_month_status') or {}).get('statuses', {}).get(name)
+    row = (_flow(mem).get('post_month_status') or {}).get('statuses', {}).get(name)
     if isinstance(row, dict):
         row.update(castle=castle, castle_evidence=evidence)
+    from ..strategy.orders import _continue_transit_sorties
+    _continue_transit_sorties(mem, castle, [name])
     unknown = _world(mem).get('general_location_unknown')
     if isinstance(unknown, list) and name in unknown:
         unknown.remove(name)
@@ -1016,6 +1308,8 @@ def _note_pending_castle(mem, name, castle, *, evidence):
     """
     if not isinstance(name, str) or not isinstance(castle, str):
         return
+    from ..strategy.campaign import canonical_castle_name
+    castle = canonical_castle_name(mem, castle)
     world = _world(mem)
     pending = world.get('castle_location_pending')
     if not isinstance(pending, dict):
@@ -1026,7 +1320,7 @@ def _note_pending_castle(mem, name, castle, *, evidence):
     # He is verifiably in *a* castle, just not one we may place him in yet. An
     # older garrison entry at another castle is no longer his observed station.
     _forget_field_residents(mem, name)
-    row = ((mem.get('post_month_status') or {}).get('statuses') or {}).get(name)
+    row = ((_flow(mem).get('post_month_status') or {}).get('statuses') or {}).get(name)
     if isinstance(row, dict):
         row.update(castle=castle, castle_evidence=evidence, castle_pending=True)
     cached = ((receipts._persistent_status(mem) or {}).get('statuses') or {}).get(name)
@@ -1071,7 +1365,45 @@ def _promote_pending(mem, statuses):
     return promoted
 
 
-def _roster_end_assumable(state):
+def _complete_scan_blocked(state):
+    """Which membership-proof guard still fails, for the failure record.
+
+    ``post_month_status_unverified`` names the guard so a live
+    ``roster_end_unconfirmed`` can be triaged from the decision log alone
+    instead of a frame-by-frame replay (v506's residual problem).
+    """
+    names = list(state.get('names') or ())
+    if not names or not state.get('top_confirmed'):
+        return 'top_unconfirmed'
+    if len(set(names)) != len(names):
+        return 'duplicate_names'
+    statuses = state.get('statuses')
+    if (not isinstance(statuses, dict)
+            or any(not isinstance(statuses.get(name), dict) for name in names)):
+        return 'status_unread'
+    if any(name in state.get('dirty', ()) for name in names):
+        return 'dirty'
+    if any(statuses[name].get('location') == 'unknown' for name in names):
+        return 'location_unknown'
+    return None
+
+
+def _skipped_names(state):
+    """Generals whose status page could not be verified in this walk.
+
+    A skipped general is *not* a read status and must never enter ``names``:
+    the names list is the membership proof that can evict absent generals.
+    Keep the skip order (the roster walk itself is the ordering) and accept
+    only non-empty strings so a corrupt persisted list cannot grow the walk.
+    """
+    skipped = state.get('skipped')
+    if not isinstance(skipped, list):
+        return []
+    return [name for name in dict.fromkeys(skipped)
+            if isinstance(name, str) and name]
+
+
+def _roster_end_assumable(mem, state):
     """The walk listed the game's whole roster, only its end pixels failed.
 
     The roster caps at 32 (``MAX_SCAN``): once a walk that started at the hero
@@ -1081,16 +1413,41 @@ def _roster_end_assumable(state):
     ``names: 32`` and 13 stalled reads). The month then continues into the
     per-general tasks instead of dropping them, and nothing is evicted because
     ``complete`` stays False.
+
+    A shorter roster hits the same dead end: a full last page stalls on its
+    last row, and a wrapped or short page still fails when one membership
+    guard (``location: unknown`` from an unrecognised status sentence, a
+    duplicate OCR name) never passes ``_complete_scan``. The country's own
+    headcount is the game's membership count: an enumeration that matches the
+    verified ``country_general_count`` for this scope, with every collected
+    name's status read and none still dirty, is the same proof the 32-name
+    ceiling gives -- continue into the tasks, still with ``complete`` False.
     """
-    return (bool(state.get('top_confirmed'))
-            and len(list(state.get('names') or ())) >= MAX_SCAN)
+    names = list(state.get('names') or ())
+    skipped = _skipped_names(state)
+    if (not names and not skipped) or not state.get('top_confirmed'):
+        return False
+    if len(names) + len(skipped) >= MAX_SCAN:
+        return True
+    statuses = state.get('statuses')
+    if (not isinstance(statuses, dict)
+            or len(set(names)) != len(names)
+            or any(not isinstance(statuses.get(name), dict) for name in names)
+            or any(name in state.get('dirty', ()) for name in names)):
+        return False
+    country = mem.get('country_general_count')
+    if not isinstance(country, dict):
+        return False
+    count = receipts.country_count(mem, 'generals')
+    return (type(count) is int and count == len(names) + len(skipped)
+            and country.get('scope') == list(state.get('scope') or []))
 
 
 def _recorded_castle(mem, name):
     """The castle this general was last recorded in, when it is known."""
     if not isinstance(name, str) or not name:
         return None
-    row = ((mem.get('post_month_status') or {}).get('statuses') or {}).get(name)
+    row = ((_flow(mem).get('post_month_status') or {}).get('statuses') or {}).get(name)
     if isinstance(row, dict) and isinstance(row.get('castle'), str):
         return row['castle']
     cached = ((mem.get('general_statuses') or {}).get('statuses') or {}).get(name)
@@ -1103,7 +1460,9 @@ def _recorded_castle(mem, name):
 
 
 def _complete_scan(mem, state):
-    if (not state['names'] or len(set(state['names'])) != len(state['names'])
+    skipped = _skipped_names(state)
+    if ((not state['names'] and not skipped)
+            or len(set(state['names'])) != len(state['names'])
             or not state.get('top_confirmed')
             or any(name not in state['statuses'] for name in state['names'])
             or any(name in state.get('dirty', ()) for name in state['names'])
@@ -1114,7 +1473,7 @@ def _complete_scan(mem, state):
     mismatch = (isinstance(country, dict) and country.get('scope') == state['scope']
                 and country.get('identity') == state['identity']
                 and type(country.get('count')) is int
-                and country['count'] != len(state['names']))
+                and country['count'] != len(state['names']) + len(skipped))
     if mismatch:
         # #3751: the walk reached its end (every observed name read, none
         # dirty) but the national headcount drifted mid-visit -- g1153
@@ -1126,13 +1485,28 @@ def _complete_scan(mem, state):
         state['count_mismatch'] = int(country['count'])
         _log(mem, 'roster_count_mismatch',
              observed_metric={'country': country['count'],
-                              'roster': len(state['names']),
+                              'roster': len(state['names']) + len(skipped),
                               'generals': len(state['statuses'])},
              reason='国人数と名簿末尾が一致しない（走査中の死亡・加入の可能性）ため、'
                     '除籍は行わず読めた将軍のタスクだけを実行する')
-    else:
+    if skipped:
+        # A name we could not verify is not a membership proof: never publish
+        # complete and never evict a general this walk merely failed to read.
+        # The read statuses are still usable, so continue into their tasks.
+        state['skipped_count'] = len(skipped)
+        state.pop('count_mismatch', None)
+        state['complete'] = False
+        _log(mem, 'post_month_status_skipped',
+             observed_metric={'skipped': list(skipped),
+                              'read': len(state['names']),
+                              'generals': len(state['statuses'])},
+             reason='ステータスを確認できなかった将軍を飛ばして月次確認を継続し、'
+                    '除籍は行わず読めた将軍のタスクだけを実行する')
+    elif not mismatch:
         state.pop('count_mismatch', None)
         state['complete'] = True
+    else:
+        state['complete'] = False
     state['steps'] = 0
     # A *complete* roster walk proves that missing names have left. A battle
     # defeat by itself never proves death. Exclude absent names and all their
@@ -1186,10 +1560,13 @@ def _complete_scan(mem, state):
                 tracking['remaining'] = len(carry)
         else:
             mem.pop('carry_tracking', None)
+    _count_boss_camps(mem, state['statuses'], list(state['scope']),
+                      _boss_unlocked(mem), fresh=True)
     state['tasks'] = _tasks(state['statuses'], state['names'],
                             mem.get('boss_camp_exempt'), camp_stays=_camp_stays(mem),
                             road=_road_skips_checks(mem),
-                            boss_unlocked=_boss_unlocked(mem))
+                            boss_unlocked=_boss_unlocked(mem),
+                            chapter=mem.get('chapter'), mem=mem)
     mem['general_statuses'] = {
         'scope': list(state['scope']), 'identity': state['identity'],
         'statuses': state['statuses'], 'dirty': {}, 'pending_joins': [],
@@ -1212,8 +1589,11 @@ def _complete_scan(mem, state):
     _stage(state, 'process')
     _log(mem, 'post_month_status_complete',
          observed_metric={'generals': list(state['names']),
+                          'skipped': list(skipped),
                           'carry': carry, 'tasks': list(queue)},
-         reason=('全将軍の個別卵・所在地を確認したため帰還・修理・所在確定を開始'
+         reason=('確認できない将軍を飛ばし、読めた将軍の卵・所在地だけを確定して処理を開始'
+                 if skipped else
+                 '全将軍の個別卵・所在地を確認したため帰還・修理・所在確定を開始'
                  if not carry else
                  '全将軍の個別卵・所在地を確認し、章またぎ待ちは在籍名簿の確認へ委ねる'))
     return True
@@ -1223,15 +1603,16 @@ def _finish(mem, state):
     failure = state.get('failure')
     carry = [name for name, row in (state.get('statuses') or {}).items()
              if row.get('location') == 'carry']
-    mem['post_month_status_last'] = {
+    _flow(mem)['post_month_status_last'] = {
         'scope': list(state['scope']), 'complete': bool(state['complete']),
         'statuses': state['statuses'], 'failed': failure,
+        'skipped': _skipped_names(state),
         'manifest': state.get('manifest'),
         'manifest_done': bool(state.get('manifest_done')),
         'manifest_failed': state.get('manifest_failed'),
         'carry': carry,
         'tick': int(mem.get('tick') or 0)}
-    mem.pop('post_month_status', None)
+    _flow(mem).pop('post_month_status', None)
     _log(mem, 'post_month_sequence_finished',
          observed_metric={'complete': bool(state['complete']), 'failed': failure,
                           # How long the monthly walk took, in ticks: the only
@@ -1309,7 +1690,7 @@ def reenter_after_reanchor(mem, resume):
     or castle was being inspected.  Preserve verified statuses, tasks and the
     pending job, but discard only the menu/cursor phase whose screen vanished.
     """
-    state = mem.get('post_month_status')
+    state = _flow(mem).get('post_month_status')
     if (not isinstance(state, dict)
             or state.get('scope') != resume.get('scope')
             or state.get('scope') != [mem.get('chapter'), mem.get('month')]
@@ -1326,7 +1707,7 @@ def reenter_after_reanchor(mem, resume):
         state['list_moves'] = 0
         state['top_confirmed'] = False
         for key in ('highlight', 'selected', 'marker_reads', 'markers', 'top_seeks',
-                    'end_stall', 'end_stall_selected'):
+                    'end_stall', 'end_stall_selected', 'skipped', 'walked'):
             state.pop(key, None)
         _stage(state, 'open_menu')
         state['phase_reads'] = 2  # next map observation opens X immediately
@@ -1335,16 +1716,16 @@ def reenter_after_reanchor(mem, resume):
         # A task SELECT originally jumped to its general, but the recovery
         # SELECT moved to home.  Re-select the *named* general before A.
         _stage(state, 'task_menu' if state.get('job') else 'process', seeks=0)
-        if state['stage'] == 'task_menu':
+        if state['stage'] == PostMonthStage.TASK_MENU:
             state['phase_reads'] = 2
-    elif previous in {'manifest', 'manifest_list', 'manifest_close'}:
+    elif previous in {PostMonthStage.MANIFEST, PostMonthStage.MANIFEST_LIST, PostMonthStage.MANIFEST_CLOSE}:
         state.pop('manifest_scan', None)
         state.pop('job', None)
-        _stage(state, 'manifest_close' if state.get('manifest_done') else 'manifest')
+        _stage(state, PostMonthStage.MANIFEST_CLOSE if state.get('manifest_done') else PostMonthStage.MANIFEST)
         state['phase_reads'] = 2
-    elif previous == 'open_menu':
+    elif previous == PostMonthStage.OPEN_MENU:
         state['phase_reads'] = 2
-    elif previous not in {'await_map', 'process', 'blocked', 'wait_repair', 'wait_recall'}:
+    elif previous not in {PostMonthStage.AWAIT_MAP, PostMonthStage.PROCESS, PostMonthStage.BLOCKED, PostMonthStage.WAIT_REPAIR, PostMonthStage.WAIT_RECALL}:
         return False
     resume['owner_reentered'] = True
     _log(mem, 'post_month_reanchor_reenter',
@@ -1358,10 +1739,10 @@ def reenter_after_reanchor(mem, resume):
 # A battle can replace the general list/status panel with a map while this
 # monthly owner still expects that now-closed panel. Re-enter the same owner
 # rather than letting an exhausted [] handler or the sortie planner take over.
-_BATTLE_SCAN_STAGES = frozenset({'roster', 'status', 'roster_next'})
+_BATTLE_SCAN_STAGES = frozenset({PostMonthStage.ROSTER, PostMonthStage.STATUS, PostMonthStage.ROSTER_NEXT})
 _BATTLE_TASK_STAGES = frozenset({
-    'task_menu', 'task_select', 'task_jump', 'locate_open', 'locate_info',
-    'locate_reset',
+    PostMonthStage.TASK_MENU, PostMonthStage.TASK_SELECT, PostMonthStage.TASK_JUMP,
+    PostMonthStage.LOCATE_OPEN, PostMonthStage.LOCATE_INFO, PostMonthStage.LOCATE_RESET,
 })
 
 
@@ -1373,7 +1754,7 @@ def resume_after_battle(mem, battle):
     combat cannot prove that an absent general died. A SELECT-based task must
     reopen the named general's menu, not act on the combat camera position.
     """
-    state = mem.get('post_month_status')
+    state = _flow(mem).get('post_month_status')
     if not isinstance(state, dict) or (
             state.get('scope') != [mem.get('chapter'), mem.get('month')]):
         return
@@ -1386,24 +1767,24 @@ def resume_after_battle(mem, battle):
         dirty = set(state.get('dirty') or ())
         dirty.add(actor)
         state['dirty'] = sorted(dirty)
-    if stage in {'manifest', 'manifest_list', 'manifest_close'}:
+    if stage in {PostMonthStage.MANIFEST, PostMonthStage.MANIFEST_LIST, PostMonthStage.MANIFEST_CLOSE}:
         state.pop('manifest_scan', None)
         state.pop('job', None)
         state['steps'] = 0
-        _stage(state, 'manifest_close' if state.get('manifest_done') else 'manifest')
+        _stage(state, PostMonthStage.MANIFEST_CLOSE if state.get('manifest_done') else PostMonthStage.MANIFEST)
         resumed = state['stage']
-    elif stage in _BATTLE_SCAN_STAGES or (stage == 'blocked' and not state.get('job')):
+    elif stage in _BATTLE_SCAN_STAGES or (stage == PostMonthStage.BLOCKED and not state.get('job')):
         state['names'] = []
         state['complete'] = False
         for key in ('top_confirmed', 'top_seeks', 'list_moves', 'highlight',
                     'marker_reads', 'selected', 'markers', 'stray_backouts',
-                    'end_stall', 'end_stall_selected',
+                    'end_stall', 'end_stall_selected', 'skipped', 'walked',
                     'failure'):
             state.pop(key, None)
         state['steps'] = 0
         _stage(state, 'await_map')
         resumed = 'await_map'
-    elif stage in _BATTLE_TASK_STAGES or (stage == 'blocked' and state.get('job')):
+    elif stage in _BATTLE_TASK_STAGES or (stage == PostMonthStage.BLOCKED and state.get('job')):
         # Keep the exact job and remaining queue. The battle invalidated the
         # old SELECT position, so opening the list again is mandatory.
         state['steps'] = 0
@@ -1411,7 +1792,7 @@ def resume_after_battle(mem, battle):
         _stage(state, 'task_menu', seeks=0)
         state['phase_reads'] = 2  # first map frame opens X immediately
         resumed = 'task_menu'
-    elif stage == 'open_menu':
+    elif stage == PostMonthStage.OPEN_MENU:
         # First map frame after the battle may open X without three idle reads.
         state['phase_reads'] = 2
         resumed = 'open_menu'
@@ -1425,14 +1806,50 @@ def resume_after_battle(mem, battle):
          reason='戦闘で中断した月次ステータス処理を優先し、出撃計画ではなく元の確認手順へ戻る')
 
 
-def step(screen, mem, frame):
+def state_is_current(mem, state):
+    """True when ``state`` was armed for this chapter/month and this run.
+
+    ``step`` drops any other state as stale or foreign.  The orchestrator's
+    status-panel guard calls this same predicate: a state that step would drop
+    must never suppress the orphan close on the general status page.
+    """
+    return (isinstance(state, dict)
+            and state.get('scope') == [mem.get('chapter'), mem.get('month')]
+            and state.get('identity') == receipts.run_identity(mem.get('_run_identity')))
+
+
+def _sortie_movement_in_flight(mem):
+    """True while the yielded field map is actively moving a sortie order.
+
+    docich#6034: the FLOW attempt keys (``sortie_attempt`` / ``launch_probe``
+    / ``deploy_holds``) only appear once the sortie flow has committed past
+    the walk, so a yield that handed the map to a cursor walk toward the
+    castle looked idle after three observations and the scan took the map
+    back mid-route (g1373-b4c4126f ch8 21-12..24-5: ``order_launched`` stayed
+    0 for 12.5h). An active plan step plus live movement evidence -- a
+    castle/Y jump, an expected menu, a running nav search, or a fresh map
+    nav step -- is still an in-flight launch. A stale cursor means the yield
+    produces nothing, and the idle cap reclaims the map as before.
+    """
+    if _plan_region(mem).get('active') is None:
+        return False
+    if mem.get('castle_jump') or mem.get('y_jump') or mem.get('expect_menu'):
+        return True
+    if mem.get('nav_search') or mem.get('nav_search_leg'):
+        return True
+    last = mem.get('nav_last') or {}
+    return (last.get('kind') == 'map'
+            and type(mem.get('tick')) is int and type(last.get('tick')) is int
+            and 0 <= mem['tick'] - last['tick'] <= 30)
+
+
+def step(screen, mem, frame, *, boss_dispatch=False):
     """Return actions/[] while owned; None when unrelated foreground wins."""
-    state = mem.get('post_month_status')
+    state = _flow(mem).get('post_month_status')
     if not isinstance(state, dict):
         return None
-    if (state.get('scope') != [mem.get('chapter'), mem.get('month')]
-            or state.get('identity') != receipts.run_identity(mem.get('_run_identity'))):
-        mem.pop('post_month_status', None)
+    if not state_is_current(mem, state):
+        _flow(mem).pop('post_month_status', None)
         return None
     # An already-armed scan (from before the boss waves appeared) must not
     # keep the field for minutes: a boss wave with a measured cell outranks
@@ -1446,7 +1863,7 @@ def step(screen, mem, frame):
              observed_metric={'steps': state.get('steps'), 'stage': state.get('stage'),
                               'waves': len(mem.get('boss_wave_generals') or {})},
              reason='ボス波が飛んでいるため月次確認を打ち切り、フィールドをボス追撃へ明け渡す')
-        mem.pop('post_month_status', None)
+        _flow(mem).pop('post_month_status', None)
         return None
     # docich#4658: a sortie's castle jump owns the field and its menus. The
     # monthly scan used to reopen and close the same main menu while the jump
@@ -1465,15 +1882,25 @@ def step(screen, mem, frame):
     # from ever reaching roster. The menu-navigation stages keep the
     # frame even while month_sub/battle flags are set; real battle
     # screens below still win.
-    menu_nav = (state.get('stage') in ('open_menu', 'task_menu')
+    menu_nav = (state.get('stage') in (PostMonthStage.OPEN_MENU, PostMonthStage.TASK_MENU)
                 and screen.kind == 'main_menu')
-    if (not menu_nav and (mem.get('battle') or mem.get('month_sub'))
+    if (not menu_nav and (mem.get('battle') or _flow(mem).get('month_sub'))
             or screen.kind in {'battle', 'battle_menu', 'egg_battle_menu',
                                'egg_choice_menu', 'monster_menu', 'month_menu',
                                'attack_started', 'defense_started',
                                'boss_attack_started', 'field_encounter_started'}):
         return None
-    if state.get('stage') == 'blocked':
+    if boss_dispatch and screen.kind == 'map':
+        # Only a free field map can be handed to the starved dispatch. On the
+        # scan's own X menu/status close path, yielding cannot start a sortie;
+        # it strands the foreground with no owner input (docich#6749).
+        if not state.get('boss_dispatch_floor_logged'):
+            state['boss_dispatch_floor_logged'] = True
+            _log(mem, 'post_month_boss_dispatch_floor',
+                 observed_metric={'stage': state.get('stage'), 'month': mem.get('month')},
+                 reason='ボスフェーズの出撃指示が月次確認の後ろで枯渇しているため、マップを出撃計画へ明け渡す')
+        return None
+    if state.get('stage') == PostMonthStage.BLOCKED:
         # A failed verification must not hold the field forever. The old
         # state answered [] until a battle or a reanchor happened, so a scan
         # that gave up (observation_budget / status_unreadable / roster end)
@@ -1486,7 +1913,7 @@ def step(screen, mem, frame):
             # a map/text frame is released immediately instead.
             return [pad('b')]
         return None
-    close_probe = (state.get('stage') == 'roster_next'
+    close_probe = (state.get('stage') == PostMonthStage.ROSTER_NEXT
                    and state.get('close_probe_pending') is True)
     # A scripted dialogue/event is not this owner's screen. The menu stages
     # below would answer [] and starve the ordinary A handler: g1133 stalled on
@@ -1495,18 +1922,18 @@ def step(screen, mem, frame):
     # reads a text panel (the individual general status) and the wait_* stages
     # hand the frame to recall/house; everything else releases it.
     if (screen.kind == 'text'
-            and state['stage'] not in {'status', 'wait_repair', 'wait_recall'}
+            and state['stage'] not in {PostMonthStage.STATUS, PostMonthStage.WAIT_REPAIR, PostMonthStage.WAIT_RECALL}
             and house.roster(screen) is None and not close_probe):
         return None
     # The sortie target picker belongs to the sortie that opened it: no stage
     # here reads it, and every stage answered [] on it. g1163 2026-11-11
     # 08:50:57: a battle ended while シャルドネ's target picker was open, the
-    # resumed 'manifest' stage held map_target with no input, and the month
+    # resumed PostMonthStage.MANIFEST stage held map_target with no input, and the month
     # rolled over before the target was ever decided — four times in twenty
     # minutes. Only the wait_* stages hand the frame to a repair/recall that
     # may own the picker.
     if (screen.kind == 'map_target'
-            and state['stage'] not in {'wait_repair', 'wait_recall'}):
+            and state['stage'] not in {PostMonthStage.WAIT_REPAIR, PostMonthStage.WAIT_RECALL}):
         return None
     # docich#4642: the scan's stray-menu backout cancelled sortie menus and
     # its map ownership starved the sortie plan for whole months. While the
@@ -1514,17 +1941,17 @@ def step(screen, mem, frame):
     # charted order can start, release the field map (and never cancel the
     # sortie flow's own menus) so map_step/deploy_step drive that order.
     # docich#4888: the deferral only covered the menu-walk stages, so a month
-    # spent in the per-general task loop never yielded. 'process', 'manifest'
+    # spent in the per-general task loop never yielded. 'process', PostMonthStage.MANIFEST
     # and 'locate_reset' only open the menu or pop the next task on the map --
     # pausing there strands nothing, so they defer while the task queue still
     # holds work. An empty queue means the stage is itself the month's last
     # bounded action (the manifest's X-open, the scan's finish): deferring it
-    # would only stall the release, and 'manifest' must keep opening X on the
+    # would only stall the release, and PostMonthStage.MANIFEST must keep opening X on the
     # field map. Stages already inside a bounded sub-transaction (task_jump,
     # locate_*, wait_repair, wait_recall) keep the field; deferring there
     # would abandon a SELECT or a recall mid-flight.
-    if (state['stage'] in {'await_map', 'open_menu', 'task_menu'}
-            or (state['stage'] in {'process', 'manifest', 'locate_reset'}
+    if (state['stage'] in {PostMonthStage.AWAIT_MAP, PostMonthStage.OPEN_MENU, PostMonthStage.TASK_MENU}
+            or (state['stage'] in {PostMonthStage.PROCESS, PostMonthStage.MANIFEST, PostMonthStage.LOCATE_RESET}
                 and state.get('tasks'))):
         if (screen.kind in STRAY_MENU_KINDS | {'card_select', 'sortie_confirm'}
                 and _plan_region(mem).get('active') is not None):
@@ -1532,6 +1959,13 @@ def step(screen, mem, frame):
         if screen.kind == 'map':
             from . import map as map_flow
             from ..strategy import orders as _orders
+            if boss_dispatch:
+                if not state.get('boss_dispatch_floor_logged'):
+                    state['boss_dispatch_floor_logged'] = True
+                    _log(mem, 'post_month_boss_dispatch_floor',
+                         observed_metric={'stage': state['stage'], 'month': mem.get('month')},
+                         reason='ボスフェーズの出撃指示が月次確認の後ろで枯渇しているため、マップを出撃計画へ明け渡す')
+                return None
             # The moving boss's waves outrank the monthly roster scan: while
             # they are in flight and the cell is measured, yield the map so
             # boss_pursuit/map_step can re-aim them (live g1288 2026-11-20:
@@ -1547,7 +1981,8 @@ def step(screen, mem, frame):
                                           'waves': len(mem.get('boss_wave_generals') or {})},
                          reason='ボス波が飛んでいる間は月次確認を延期し、マップをボス追撃へ明け渡す')
                 return None
-            if (not (map_flow._month_sorties(mem).get('launches') or 0)
+            if (not state.get('scan_after_tasks')
+                    and not (map_flow._month_sorties(mem).get('launches') or 0)
                     and int(state.get('floor_yields') or 0) < SORTIE_FLOOR_YIELDS
                     and _orders.next_order(mem) is not None):
                 # docich#5000: count only the yields that give the planner a
@@ -1557,7 +1992,8 @@ def step(screen, mem, frame):
                 # recruit tasks) can.
                 in_flight = bool(_flow(mem).get('sortie_attempt')
                                  or _flow(mem).get('launch_probe')
-                                 or _flow(mem).get('deploy_holds'))
+                                 or _flow(mem).get('deploy_holds')
+                                 or _sortie_movement_in_flight(mem))
                 idle = 0 if in_flight else int(state.get('floor_idle_yields') or 0)
                 if idle >= SORTIE_FLOOR_IDLE_YIELDS:
                     if not state.get('floor_idle_logged'):
@@ -1574,19 +2010,25 @@ def step(screen, mem, frame):
                         _log(mem, 'post_month_sortie_floor',
                              observed_metric={'stage': state['stage'], 'month': mem.get('month')},
                              reason='当月に成立した出撃がまだ無く開始可能な指示があるため、月次確認を延期してマップを出撃計画へ明け渡す')
+                    _orders.arm_sortie_floor_dispatch(mem)
                     return None
     # The monthly workflow owns this map.  A lost cursor is a temporary
     # navigation interrupt, not a reason to let the sortie planner take over.
     if (screen.kind == 'map' and screen.cursor and not screen.marker
             and mem.get('nav_search')
-            and state.get('stage') not in {'blocked', 'wait_repair', 'wait_recall'}
+            and state.get('stage') not in {PostMonthStage.BLOCKED, PostMonthStage.WAIT_REPAIR, PostMonthStage.WAIT_RECALL}
             and not close_probe):
         from . import map as map_flow
         recovery = map_flow._start_reanchor_jump(mem, owner='post_month_status')
         if recovery is not None:
             return recovery
-    if state['stage'] in {'await_map', 'open_menu', 'task_menu'}:
+    if state['stage'] in {PostMonthStage.AWAIT_MAP, PostMonthStage.OPEN_MENU, PostMonthStage.TASK_MENU}:
         if screen.kind in STRAY_MENU_KINDS and not house.roster(screen):
+            if _plan_region(mem).get('active'):
+                # docich#6386: an order_start may still be inside the castle/list
+                # before ``sortie_attempt`` is armed on the target picker. Those
+                # menus belong to deploy_step; backing out here cancels the sortie.
+                return None
             backouts = state.get('stray_backouts')
             backouts = backouts if type(backouts) is int and backouts >= 0 else 0
             if backouts < STRAY_MENU_BACKOUTS:
@@ -1600,7 +2042,7 @@ def step(screen, mem, frame):
             state.pop('stray_backouts', None)
     state['steps'] += 1
     stage = state['stage']
-    if state['steps'] > MAX_STEPS and stage not in {'wait_repair', 'wait_recall'}:
+    if state['steps'] > MAX_STEPS and stage not in {PostMonthStage.WAIT_REPAIR, PostMonthStage.WAIT_RECALL}:
         state['failure'] = 'observation_budget'
         _log(mem, 'post_month_status_unverified',
              observed_metric={'stage': stage, 'names': list(state['statuses'])},
@@ -1624,9 +2066,9 @@ def step(screen, mem, frame):
             # list or resend B. The next observation uses normal cadence and
             # the existing owner. Battles above retain immediate priority.
             return []
-    if stage in {'manifest', 'manifest_list', 'manifest_close'}:
+    if stage in {PostMonthStage.MANIFEST, PostMonthStage.MANIFEST_LIST, PostMonthStage.MANIFEST_CLOSE}:
         return _manifest_step(screen, mem, state)
-    if stage == 'await_map':
+    if stage == PostMonthStage.AWAIT_MAP:
         if screen.kind == 'map':
             _stage(state, 'open_menu')
             return [pad('x')]
@@ -1639,42 +2081,18 @@ def step(screen, mem, frame):
     # These hops only relabel an already visible roster. Continue on the
     # same observation, with one budget increment and at most one pad. The
     # stable-highlight/marker gate in 'roster' still needs distinct frames.
-    if stage == 'open_menu' and house.roster(screen):
+    if stage == PostMonthStage.OPEN_MENU and house.roster(screen):
+        _merge_persistent_dirty(mem, state)
         _stage(state, 'roster')
-        stage = 'roster'
-    if stage == 'task_menu' and house.roster(screen):
+        stage = PostMonthStage.ROSTER
+    if stage == PostMonthStage.TASK_MENU and house.roster(screen):
         _stage(state, 'task_select', seeks=0)
-        stage = 'task_select'
-    if stage == 'open_menu':
+        stage = PostMonthStage.TASK_SELECT
+    if stage == PostMonthStage.OPEN_MENU:
         if screen.kind == 'main_menu':
-            # docich#4658: reach しょうぐん deterministically. A blinking hand or
-            # a frame whose text misses the label both used to leave the scan
-            # idle on the menu (open_menu never reached roster in the live runs;
-            # phase_reads grew past 30 with no input). up x6 returns to the top
-            # row (ステータス) from anywhere in this menu, one down is しょうぐん,
-            # and A opens it. Bounded per stage entry.
-            # docich#4683: the parsed row word can carry a trailing space or a
-            # suffix; startswith still names the same row, while the exact match
-            # never returned 'here' and the scan pressed down until the give-up
-            # bound (live: main_menu opened 90 times, stage stayed open_menu).
-            direction = menu_to(screen, 'しょうぐん', exact=False) if screen.hand else None
-            if direction == 'here':
-                state.pop('menu_blind', None)
-                _stage(state, 'roster')
-                return [pad('a')]
-            if direction:
-                state.pop('menu_blind', None)
-                return [direction]
-            blind = state.get('menu_blind')
-            blind = blind if type(blind) is int and blind >= 0 else 0
-            state['menu_blind'] = blind + 1
-            if blind < MAIN_MENU_BLIND_UPS:
-                return [pad('up')]
-            if blind == MAIN_MENU_BLIND_UPS:
-                return [pad('down')]
-            state.pop('menu_blind', None)
-            _stage(state, 'roster')
-            return [pad('a')]
+            # docich#4658/#4683: reach しょうぐん deterministically even when
+            # the hand or row label blinks; the helper owns the bounded walk.
+            return _main_menu_to_roster_step(screen, state)
         if screen.kind == 'map':
             if _open_retry_due(state, screen.kind):
                 if int(state.get('phase_reads') or 0) > 6:
@@ -1709,7 +2127,13 @@ def step(screen, mem, frame):
                 _finish(mem, state)
                 return None
         return []
-    if stage == 'roster':
+    if stage == PostMonthStage.ROSTER:
+        if screen.kind == 'main_menu':
+            if int(state.get('phase_reads') or 0) <= ROSTER_OPEN_GRACE:
+                return []
+            return _reopen_overclosed_roster(mem, state, screen)
+        if screen.kind == 'map':
+            return _reopen_overclosed_roster(mem, state, screen)
         names = house.roster(screen)
         if not names or screen.selected not in names:
             return []
@@ -1727,8 +2151,16 @@ def step(screen, mem, frame):
                     return [pad('b')]
                 return [pad('up')]
         selected = screen.selected
-        if selected in state['names']:
-            first = state['names'][0] if state['names'] else None
+        skipped = _skipped_names(state)
+        walked = [name for name in (state.get('walked') or ())
+                  if isinstance(name, str) and name]
+        if selected in state['names'] or selected in skipped:
+            # A skipped first general is absent from names, so the wrap proof
+            # uses the walk order then.  Without a skip the legacy proofs apply
+            # unchanged (names[0], the screen's own last row, len(names)).
+            first = (walked[0] if skipped and walked
+                     else state['names'][0] if state['names'] else None)
+            read_count = len(state['names']) + len(skipped)
             at_end = (house._roster_scroll_end(screen, frame)
                       or (len(names) < receipts.VISIBLE_NAME_ROWS
                           and selected == names[-1]))
@@ -1737,7 +2169,7 @@ def step(screen, mem, frame):
                 state.pop('end_stall', None)
                 state.pop('end_stall_selected', None)
                 return [pad('b')]
-            if (len(state['names']) >= receipts.VISIBLE_NAME_ROWS
+            if (read_count >= receipts.VISIBLE_NAME_ROWS
                     and selected == names[-1]):
                 # Full-page non-wrapping list (live 299x224): down on the last
                 # row never moves and never shows scroll-end pixels. Count the
@@ -1756,7 +2188,7 @@ def step(screen, mem, frame):
                 state.pop('end_stall', None)
                 state.pop('end_stall_selected', None)
             if state['phase_reads'] > STATUS_RETRIES:
-                if _roster_end_assumable(state):
+                if _roster_end_assumable(mem, state):
                     # The whole roster is enumerated; only the end proof is
                     # missing. Continue into the per-general tasks (no eviction)
                     # instead of failing the month and repeating it next month.
@@ -1777,7 +2209,8 @@ def step(screen, mem, frame):
                                       'top_confirmed': bool(state.get('top_confirmed')),
                                       'dirty': list(state.get('dirty') or ()),
                                       'phase_reads': state['phase_reads'],
-                                      'end_stall': int(state.get('end_stall') or 0)},
+                                      'end_stall': int(state.get('end_stall') or 0),
+                                      'blocked': _complete_scan_blocked(state)},
                      reason='将軍一覧の末尾が確認できず、通常の出撃計画を保留')
                 _stage(state, 'blocked')
                 return [pad('b')]
@@ -1787,6 +2220,9 @@ def step(screen, mem, frame):
             # The roster page establishes current membership, but does not
             # require pressing A on a cached, unchanged general.
             state['names'].append(selected)
+            walked = state.setdefault('walked', [])
+            if selected not in walked:
+                walked.append(selected)
             state['list_moves'] = state.get('list_moves', 0) + 1
             state.pop('end_stall', None)
             state.pop('end_stall_selected', None)
@@ -1843,13 +2279,40 @@ def step(screen, mem, frame):
                                   'marker_reason': marker.get('marker_reason')},
                  reason='一覧の選択三角マークから在城候補を観測した')
         return _open_status(screen, state, frame)
-    if stage == 'status':
-        info = house._observe_status(screen, mem)
-        if not info or info.get('general') != state.get('selected'):
+    if stage == PostMonthStage.STATUS:
+        target = state.get('selected')
+        if (house.roster(screen)
+                and int(state.get('phase_reads') or 0) >= STATUS_OPEN_GRACE):
+            # The status page never appeared for this A.  The orphan guard may
+            # also have closed a readable foreign page before this flow ran
+            # (its owner snapshot is false for a different name), leaving the
+            # roster on screen.  Retrying here used to end in
+            # status_unreadable and fail the whole month; skip this general
+            # and continue the walk instead.
+            return _skip_status(mem, state, reason='status_panel_not_open',
+                                close=False)
+        # A readable different name proves this is not the selected general's
+        # page.  Leave before _observe_status can write that person's egg or
+        # location data into this scan's ledger (#5410), but skip only this
+        # general: one foreign panel used to finish the whole monthly scan as
+        # status_unreadable and discard the other generals' reads.
+        visible_general = house.general_status_name(screen, expected=target)
+        if (visible_general is not None and isinstance(target, str) and target
+                and visible_general != target):
+            return _skip_status(mem, state, reason='status_general_mismatch',
+                                visible=visible_general)
+        info = house._observe_status(screen, mem, expected=target)
+        if not info or info.get('general') != target:
             if state['phase_reads'] >= STATUS_RETRIES:
+                if (isinstance(target, str) and target
+                        and _is_status_panel(screen)):
+                    # Bounded by STATUS_RETRIES, same as the mismatch path:
+                    # one unreadable panel must not fail the month.
+                    return _skip_status(mem, state, reason='status_unreadable',
+                                        visible=visible_general)
                 state['failure'] = 'status_unreadable'
                 _log(mem, 'post_month_status_unverified',
-                     general=state.get('selected'),
+                     general=target,
                      reason='将軍個別の状態を読めないため通常の出撃計画を保留')
                 _stage(state, 'blocked')
                 return [pad('b')]
@@ -1894,18 +2357,35 @@ def step(screen, mem, frame):
             state.pop('status_return', None)
         _stage(state, 'roster_next')
         return [pad('b')]
-    if stage == 'roster_next':
-        if house.roster(screen):
+    if stage == PostMonthStage.ROSTER_NEXT:
+        if screen.kind == 'main_menu':
+            if int(state.get('phase_reads') or 0) <= ROSTER_OPEN_GRACE:
+                return []
+            return _reopen_overclosed_roster(mem, state, screen)
+        if screen.kind == 'map':
+            return _reopen_overclosed_roster(mem, state, screen)
+        names = house.roster(screen)
+        if screen.kind in {'castle_menu', 'castle_info'} and not names:
+            return None
+        if names:
             _stage(state, 'roster')
             state['list_moves'] = state.get('list_moves', 0) + 1
             return [pad('down')]
         return []
-    if stage == 'process':
+    if stage == PostMonthStage.PROCESS:
         if screen.kind != 'map':
             if screen.kind in {'main_menu', 'castle_menu', 'castle_info', 'general_list'} or house.roster(screen):
                 return [pad('b')]
             return None
         if not state['tasks']:
+            if state.pop('scan_after_tasks', None):
+                _merge_persistent_dirty(mem, state)
+                _reset_for_scan(state)
+                _stage(state, 'await_map')
+                _log(mem, 'post_month_scan_resumed_after_recall',
+                     observed_metric={'reopen': list(state.get('dirty') or ())},
+                     reason='壊れた野営将軍の先行的な帰還タスクを終えたため、最新の再確認対象を残りの月次確認へ引き継ぐ')
+                return []
             _finish(mem, state)
             return []
         job = state['tasks'].pop(0)
@@ -1915,22 +2395,40 @@ def step(screen, mem, frame):
             return []
         _stage(state, 'task_menu', seeks=0, locate_retries=0)
         return [pad('x')]
-    if stage == 'task_menu':
+    if stage == PostMonthStage.TASK_MENU:
         if screen.kind == 'main_menu' and screen.hand:
-            direction = menu_to(screen, 'しょうぐん', exact=False)
+            direction = menu_move(screen, 'しょうぐん', exact=False)
             if direction == 'here':
                 _stage(state, 'task_select', seeks=0)
                 return [pad('a')]
-            return [direction] if direction else []
-        if screen.kind == 'map' and _open_retry_due(state, screen.kind):
-            if int(state.get('phase_reads') or 0) > 6:
-                _log(mem, 'post_month_open_retry', screen=screen.kind,
-                     observed_metric={'phase_reads': state['phase_reads'],
-                                      'open_tries': state.get('open_tries')},
-                     reason='月次確認のメニューを開くXが所定の読み取り位置を過ぎても済んでいないため、再試行する')
-            return [pad('x')]
+            return move_actions(direction) if direction else []
+        if screen.kind == 'map':
+            if _open_retry_due(state, screen.kind):
+                if int(state.get('phase_reads') or 0) > 6:
+                    _log(mem, 'post_month_open_retry', screen=screen.kind,
+                         observed_metric={'phase_reads': state['phase_reads'],
+                                          'open_tries': state.get('open_tries')},
+                         reason='月次確認のメニューを開くXが所定の読み取り位置を過ぎても済んでいないため、再試行する')
+                return [pad('x')]
+            tries = state.get('open_tries')
+            tries = tries if type(tries) is int and tries >= 0 else 0
+            if (tries >= OPEN_MENU_TRIES
+                    and int(state.get('phase_reads') or 0) > OPEN_MENU_GIVEUP_READS):
+                state['failure'] = 'menu_never_opened'
+                fails = int(mem.get('post_month_open_failures') or 0) + 1
+                if fails >= POST_MONTH_FAILURE_SKIP_AFTER:
+                    mem['post_month_open_failures'] = 0
+                    mem['post_month_skip_arms'] = POST_MONTH_SKIP_ARMS
+                else:
+                    mem['post_month_open_failures'] = fails
+                _log(mem, 'post_month_open_giveup', screen=screen.kind,
+                     observed_metric={'phase_reads': state.get('phase_reads'),
+                                      'open_tries': tries, 'stage': stage},
+                     reason='将軍別タスクのメニューが一度も開かないまま再試行を使い切ったため、当月の月次確認を中止して出撃計画へ返す')
+                _finish(mem, state)
+                return None
         return []
-    if stage == 'task_select':
+    if stage == PostMonthStage.TASK_SELECT:
         names = house.roster(screen)
         if not names:
             return []
@@ -1950,7 +2448,7 @@ def step(screen, mem, frame):
             return [pad('up')]
         direction = menu_to(screen, job['name'])
         return [pad('down')] if direction is None else [pad('a')] if direction == 'here' else [direction]
-    if stage == 'task_jump':
+    if stage == PostMonthStage.TASK_JUMP:
         job = state['job']
         name = job['name']
         if screen.kind == 'world_map':
@@ -2019,17 +2517,36 @@ def step(screen, mem, frame):
                          reason='ピッカーを閉じた直後のrelay帰還フローが残っているため、別将軍の帰還でflow.recallを上書きしない')
                 return []
             state.pop('relay_hold_logged', None)
+            from . import camp_recheck as camp_recheck_flow
+            # A named monthly recall needs time for the camp menu, destination
+            # picker and arrival check. If the month-end scene is inside the
+            # existing safety margin, finish this task without sending input;
+            # the next monthly roster scan will queue the still-camped general.
+            if job['kind'] == 'recall' and recall_flow._month_end_soon(mem):
+                camp_recheck_flow.release_for_task(mem, name)
+                _task_complete(mem, state, result='recall_deferred_month_end')
+                return []
+            # The monthly task is an explicit return instruction for this
+            # general. A stale retreat-recheck row (often from months ago,
+            # attempts already spent) must not adopt this camp menu and close
+            # it with B (live g1342 2026-11-24 23:41: キッシュ's boss_move was
+            # consumed by `retreat_recheck_unconfirmed`). Drop the row and mark
+            # the recall as task-owned; camp_recheck then hands it to recall.py.
+            camp_recheck_flow.release_for_task(mem, name)
             _flow(mem)['recall'] = {
-                'stage': 'to_camp', 'target': list(camp['target']),
+                'stage': RecallStage.TO_CAMP, 'target': list(camp['target']),
                 'last_seen': list(camp['target']), 'steps': 0,
                 'general': name, 'camp_kind': camp.get('kind'),
+                'fort_actor': name,
+                'task_recall': True,
                 # #4901: without the measured body cell the menu stage's
                 # flag->body retry can never arm on a task recall, so a tent
                 # whose flag cell does not open the menu loops
                 # camp_menu_not_opened until it aborts.
                 **({'camp_body': body}
                    if (body := camp_body_target(frame, camp['target'])) else {}),
-                **({'boss_move': True} if job['kind'] == 'boss_move' else {})}
+                **({'boss_move': True} if job['kind'] == 'boss_move' else {}),
+                **({'goal': job['goal']} if job.get('goal') else {})}
             # docich#5105: the visible-camp path binds origin/camp_world at
             # creation; a task recall never did, so _recall_goal could not
             # locate this camp for the いどう→Y route. The SELECT-centred
@@ -2048,7 +2565,7 @@ def step(screen, mem, frame):
             if EGG_REPAIR_DISABLED:
                 _task_complete(mem, state, result='repair_disabled')
                 return []
-            if mem.get('house'):
+            if _flow(mem).get('house'):
                 return []
             source = state['statuses'][name].get('castle')
             if not source:
@@ -2061,7 +2578,7 @@ def step(screen, mem, frame):
             # house castle_verify FSM reads the actual castle name and its
             # resident list (and backs out of a camp/menu mismatch) before
             # any castle_sortie / card / destination / receipt transaction.
-            mem['house'] = {
+            _flow(mem)['house'] = {
                 'phase': 'castle_verify', 'chapter': mem['chapter'],
                 'roster_month': mem.get('month'), 'age': 0, 'total': 0,
                 'seen': [], 'pending': [], 'month_scan': False,
@@ -2070,7 +2587,7 @@ def step(screen, mem, frame):
             return [pad('a')]
         _task_complete(mem, state, result='unknown_task')
         return []
-    if stage == 'locate_open':
+    if stage == PostMonthStage.LOCATE_OPEN:
         job = state.get('job') or {}
         if screen.kind in ('castle_menu', 'castle_info'):
             _stage(state, 'locate_info')
@@ -2084,11 +2601,11 @@ def step(screen, mem, frame):
                 return _manifest_fail(mem, state, 'castle_menu_not_opened')
             return _retry_location(mem, state, screen, 'castle_menu_not_opened')
         return []
-    if stage == 'locate_info':
+    if stage == PostMonthStage.LOCATE_INFO:
         job = state.get('job') or {}
         if job.get('kind') == 'manifest':
             if screen.kind == 'general_list':
-                _stage(state, 'manifest_list')
+                _stage(state, PostMonthStage.MANIFEST_LIST)
                 return []
             manifest = state.get('manifest') or {}
             castle = map_registration._label(screen, mem.get('chapter'))
@@ -2098,7 +2615,7 @@ def step(screen, mem, frame):
             if screen.kind == 'castle_menu' and screen.hand:
                 toward = menu_to(screen, 'しゅつげき')
                 if toward == 'here' and state['phase_reads'] in (1, 4, 8):
-                    _stage(state, 'manifest_list')
+                    _stage(state, PostMonthStage.MANIFEST_LIST)
                     return [pad('a')]
                 if toward and toward != 'here':
                     return [toward]
@@ -2132,20 +2649,29 @@ def step(screen, mem, frame):
         if state['phase_reads'] >= STATUS_RETRIES:
             return _retry_location(mem, state, screen, 'castle_status_not_read')
         return []
-    if stage == 'locate_reset':
+    if stage == PostMonthStage.LOCATE_RESET:
         if screen.kind == 'map':
             _stage(state, 'task_menu', seeks=0)
             return [pad('x')]
         if screen.kind in ('castle_menu', 'castle_info', 'main_menu', 'general_list', 'text'):
             return [pad('b')]
         return []
-    if stage == 'wait_recall':
+    if stage == PostMonthStage.WAIT_RECALL:
         if _flow(mem).get('recall'):
-            recall = recall_flow.camp_recall_step(screen, mem, frame)
-            return recall if recall is not None else []
+            return recall_flow.camp_recall_step(screen, mem, frame)
         job = state.get('job') or {}
         name = job.get('name') if isinstance(job, dict) else None
-        if job.get('kind') == 'recall' and isinstance(name, str) and name:
+        if job.get('kind') in ('recall', 'boss_move') and isinstance(name, str) and name:
+            deferral = _flow(mem).get('recall_deferral')
+            if (isinstance(deferral, dict)
+                    and deferral.get('kind') == 'month_end_fort_sortie'):
+                if deferral.get('chapter') != mem.get('chapter') or deferral.get('month') != mem.get('month'):
+                    _flow(mem).pop('recall_deferral', None)
+                    deferral = None
+                elif deferral.get('general') == name:
+                    _flow(mem).pop('recall_deferral', None)
+                    _task_complete(mem, state, result='recall_deferred_month_end')
+                    return []
             retries = state.get('recall_task_retries')
             retries = retries if isinstance(retries, dict) else {}
             used = retries.get(name)
@@ -2154,7 +2680,7 @@ def step(screen, mem, frame):
             tick = mem.get('tick')
             verification = _flow(mem).get('recall_verification') or {}
             if (type(interrupted_at) is not int and isinstance(verification, dict)
-                    and verification.get('status') == 'dispatch_unconfirmed'
+                    and verification.get('status') == RecallVerificationStatus.DISPATCH_UNCONFIRMED
                     and verification.get('input_sent') is not True
                     and verification.get('interrupted') is True
                     and verification.get('general') == name):
@@ -2170,8 +2696,52 @@ def step(screen, mem, frame):
                     interrupted_at = recorded
             interrupted = (type(interrupted_at) is int and type(tick) is int
                            and 0 <= tick - interrupted_at <= RECALL_INTERRUPT_GRACE)
-            if (interrupted or used < RECALL_TASK_RETRIES) and not _recall_was_dispatched(
-                    mem, name, since=state.get('started_tick') or 0):
+            dispatched = _recall_was_dispatched(
+                mem, name, since=state.get('started_tick') or 0)
+            vstatus = (verification.get('status')
+                       if isinstance(verification, dict) else None)
+            if (dispatched and vstatus in (RecallVerificationStatus.DISPATCHED,
+                                           RecallVerificationStatus.ARRIVAL_UNCONFIRMED)):
+                # docich#6022: the dispatch was accepted but nothing owned the
+                # roster read that proves arrival — release_for_task had
+                # already dropped the recheck row and observe_camp_status
+                # skips a dispatched actor, so the task used to close as
+                # 'recall_finished_or_deferred' with the general still camped.
+                # Keep the task incomplete and drive camp_recall_step so
+                # camp_recheck's bounded arrival_check_only read can confirm
+                # (or keep denying) the return. The wait never resends the
+                # return A; the month rollover still bounds it through the
+                # state's scope.
+                mark = state.get('recall_arrival_since')
+                since = (mark.get('tick')
+                         if isinstance(mark, dict) and mark.get('general') == name
+                         and type(mark.get('tick')) is int else None)
+                if since is None:
+                    since = tick if type(tick) is int else 0
+                    state['recall_arrival_since'] = {'general': name, 'tick': since}
+                if type(tick) is int and tick - since <= RECALL_ARRIVAL_WAIT_TICKS:
+                    from . import camp_recheck as camp_recheck_flow
+                    camp_recheck_flow.track_dispatched_arrival(mem, name, verification)
+                    arrival = recall_flow.camp_recall_step(screen, mem, frame)
+                    if arrival is not None:
+                        return arrival
+                    # docich#6382: once the return A has been dispatched, this
+                    # wait is only bookkeeping for the roster arrival proof.
+                    # It must not consume a sortie foreground opened after the
+                    # recall transaction ended; deploy_step owns those menus.
+                    # camp_recheck still returns []/actions for the roster
+                    # read it actively owns, so releasing only its no-opinion
+                    # frames does not weaken the arrival verification.
+                    return None
+                state.pop('recall_arrival_since', None)
+                _log(mem, 'post_month_recall_arrival_unconfirmed', general=name,
+                     observed_metric={'waited_ticks': tick - since if type(tick) is int else None,
+                                      'verification': vstatus},
+                     reason='帰還の送信は確認できたが名簿の実読みによる到着確認が'
+                            '上限内に終わらなかったため、未確認のまま月次タスクを閉じる')
+                _task_complete(mem, state, result='recall_arrival_unconfirmed')
+                return []
+            if (interrupted or used < RECALL_TASK_RETRIES) and not dispatched:
                 # A battle that took the foreground away before the recall A is
                 # not the recall's own failure: retry it without spending the
                 # month's budget (g1190 2026-11-17: two interruptions in a row
@@ -2188,10 +2758,28 @@ def step(screen, mem, frame):
                             '未送信のため同月内に再試行する')
                 _task_complete(mem, state, result='recall_interrupted_requeued')
                 return []
+            if dispatched and vstatus == RecallVerificationStatus.IN_CASTLE_OBSERVED:
+                state.pop('recall_arrival_since', None)
+                _task_complete(mem, state, result='recall_arrival_observed')
+                return []
+            if dispatched:
+                # DISPATCH_PREEMPTED / DISPATCH_UNCONFIRMED with a send receipt:
+                # the return A may have left, so the task closes without a
+                # resend and the result names the unproven dispatch instead of
+                # the generic 'finished_or_deferred' (docich#6022).
+                state.pop('recall_arrival_since', None)
+                _task_complete(mem, state, result='recall_dispatch_unconfirmed')
+                return []
+            if used >= RECALL_TASK_RETRIES and not interrupted:
+                # docich#6022: the month's retry budget is spent and nothing
+                # was ever dispatched — name the exhaustion instead of the
+                # generic finish so the camp-abandon audit can see it.
+                _task_complete(mem, state, result='recall_retries_exhausted')
+                return []
         _task_complete(mem, state, result='recall_finished_or_deferred')
         return []
-    if stage == 'wait_repair':
-        if mem.get('house'):
+    if stage == PostMonthStage.WAIT_REPAIR:
+        if _flow(mem).get('house'):
             return house.step(screen, mem, frame) or []
         _task_complete(mem, state, result='house_flow_finished')
         return []

@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Issue #2367: no payroll reserve, weakest forced discharge, list-only month."""
 import pytest
 
@@ -10,6 +11,7 @@ from docich.hanjuku_reference import general_weakness, weakest_general
 from test_hanjuku_chart_bot import Canvas, month_canvas
 from test_hanjuku_house import Canvas as HouseCanvas
 from test_hanjuku_house import roster as roster_frame
+from docich.hanjuku.state.regions import flow as _flow
 
 
 # ---------------------------------------------------------------- weakest
@@ -201,7 +203,7 @@ def test_necessary_recruitment_opens_without_an_income_or_payroll_proof(change):
                 soldiers=0, soldiers_done=True)
     actions = p.month_step(parse(month_canvas(300, on='しょうぐんぼしゅう', month=7)), mem)
     assert actions == [p.pad('a')]
-    assert mem['month_sub']['kind'] == 'recruit'
+    assert _flow(mem)['month_sub']['kind'] == 'recruit'
     assert mem['shop']['recruit'] == 'opened'
 
 
@@ -216,7 +218,7 @@ def test_monthly_scan_reads_names_only_and_never_a_status_screen(monkeypatch):
     mem = month_memory()
     state = {'phase': 'open_roster', 'chapter': 1, 'roster_month': '1-7',
              'month_scan': True, 'age': 0, 'total': 0, 'seen': [], 'pending': []}
-    mem['house'] = state
+    _state_flow(mem)['house'] = state
     receipts.begin(mem, state)
     monkeypatch.setattr(house, 'general_status', lambda screen: pytest.fail('status screen read'))
 
@@ -237,7 +239,7 @@ def test_exactly_eight_generals_without_a_native_end_stay_incomplete():
     mem = month_memory()
     state = {'phase': 'open_roster', 'chapter': 1, 'roster_month': '1-7',
              'month_scan': True, 'age': 0, 'total': 0, 'seen': [], 'pending': []}
-    mem['house'] = state
+    _state_flow(mem)['house'] = state
     receipts.begin(mem, state)
     main = _survey_main(7)
     house.step(parse(main), mem, main)
@@ -246,7 +248,7 @@ def test_exactly_eight_generals_without_a_native_end_stay_incomplete():
     assert house.step(parse(page), mem, page) == [p.pad('down')]
     assert house.step(parse(page), mem, page) == [p.pad('down')]
     assert house.step(parse(page), mem, page) == [p.pad('b')]
-    assert not mem['house'].get('roster_end_observed')
+    assert not _state_flow(mem)['house'].get('roster_end_observed')
     assert house.step(parse(main), mem, main) == [p.pad('b')]
     month = month_canvas(250, on='メインメニュー', month=7)
     house.step(parse(month), mem, month)
@@ -263,13 +265,13 @@ def test_native_continuation_page_is_not_treated_as_the_end():
     mem = month_memory()
     state = {'phase': 'roster', 'chapter': 1, 'roster_month': '1-7',
              'month_scan': True, 'age': 0, 'total': 0, 'seen': [], 'pending': []}
-    mem['house'] = state
+    _state_flow(mem)['house'] = state
     receipts.begin(mem, state)
     actions = None
     for _ in range(3):
         actions = house.step(screen, mem, frame)
     assert actions == [p.pad('b')]
-    assert not mem['house'].get('roster_end_observed')
+    assert not _state_flow(mem)['house'].get('roster_end_observed')
     assert 'ビシソワーズ' not in state['seen']
     house.step(parse(month_canvas(250, on='メインメニュー', month=7)), mem,
                None)
@@ -281,7 +283,7 @@ def test_monthly_scan_follows_a_full_page_scroll_and_counts_each_name_once():
     mem = month_memory()
     state = {'phase': 'open_roster', 'chapter': 1, 'roster_month': '1-7',
              'month_scan': True, 'age': 0, 'total': 0, 'seen': [], 'pending': []}
-    mem['house'] = state
+    _state_flow(mem)['house'] = state
     receipts.begin(mem, state)
     main = _survey_main(7)
     house.step(parse(main), mem, main)
@@ -319,6 +321,47 @@ def test_seventh_required_dismissal_continues_then_paid_up_exits():
     assert [r['general'] for r in verified] == ['ヘスティア']
     assert verified[0]['observed_metric']['basis'] == 'balance_nonnegative'
     assert not any(r['decision'] == 'discharge_general' for r in state['_records'])
+
+
+def test_verified_wages_stop_discharge_once_the_measured_debt_is_covered():
+    # ココット1G + ガルバンゾー2G + チコリ2G covers the measured -4G.
+    # The positive sign is still unreadable on the last frame, so the old flow
+    # would have gone on to dismiss セルリアク too.
+    state = {'policy': {'chapter': 1, 'orders': {}, 'picked': []}}
+    records = []
+    for name, gold in [('ココット', 'ー4G'), ('ガルバンゾー', 'ー3G'), ('チコリ', 'ー1G')]:
+        actions, state = decide(discharge_frame([name], gold=gold), state)
+        assert actions == [p.pad('a')]
+        records.extend(state['_records'])
+    actions, state = decide(discharge_frame(['セルリアク']), state)
+    assert actions == [p.pad('b')]
+    records.extend(state['_records'])
+    generals = [r['general'] for r in records
+                if r['decision'] == 'discharge_general']
+    assert generals == ['ココット', 'ガルバンゾー', 'チコリ']
+    exits = [r for r in records if r['decision'] == 'discharge_exit']
+    assert exits[-1]['strategy_variant'] == 'wage_arithmetic_leave_with_b'
+    assert exits[-1]['observed_metric']['initial_negative_gold'] == -4
+    assert exits[-1]['observed_metric']['recovered_wages'] == 5
+    assert exits[-1]['observed_metric']['estimated_balance'] == 1
+
+
+def test_rejected_wage_arithmetic_exit_is_bounded_and_dismissal_resumes():
+    state = {'policy': {'chapter': 1, 'orders': {}, 'picked': [],
+                       'discharge': {'key': '2-8', 'presses': 3, 'exits': 0,
+                                     'pending_target': 'チコリ', 'phase': 'scan',
+                                     'initial_negative_gold': -4,
+                                     'recovered_wages': 3}}}
+    frame = discharge_frame(['セルリアク'])
+    for _ in range(4):
+        actions, state = decide(frame, state)
+        assert actions == [p.pad('b')]
+    actions, state = decide(frame, state)
+    assert actions == [p.pad('a')]
+    assert any(r['decision'] == 'discharge_estimate_rejected' for r in state['_records'])
+    record = state['_records'][-1]
+    assert record['decision'] == 'discharge_general'
+    assert record['general'] == 'セルリアク'
 
 
 def test_full_roster_discharge_budget_is_finite():
@@ -403,7 +446,7 @@ def test_4633_stall_releases_the_owned_check_and_the_fallback_sends_b():
     assert any(r['decision'] == 'discharge_army_count_release'
                for r in state['_records'])
     assert any(r['decision'] == 'no_input_fallback' for r in state['_records'])
-    check = state['policy']['army_count_check']
+    check = _flow(state['policy'])['army_count_check']
     assert check['stage'] == 'unverified'
     assert state['policy']['shop']['soldiers_done'] is True
     assert not state['policy']['shop'].get('soldier_receipt')
@@ -419,7 +462,7 @@ def test_4633_paid_up_balance_releases_the_check_without_a_stall():
     assert actions == []
     assert any(r['decision'] == 'discharge_army_count_release'
                for r in out['_records'])
-    check = out['policy']['army_count_check']
+    check = _flow(out['policy'])['army_count_check']
     assert check['stage'] == 'unverified'
     assert out['policy']['shop']['soldiers_done'] is True
 
@@ -434,3 +477,14 @@ def test_4633_paid_up_discharge_verifies_and_exits_with_b():
     assert [r['general'] for r in verified] == ['ビーツ']
     assert verified[0]['observed_metric']['basis'] == 'balance_nonnegative'
     assert not any(r['decision'] == 'discharge_general' for r in out['_records'])
+
+
+def test_last_known_general_is_never_dismissed():
+    # Local chapter 1/2: the balance turned positive but the header stayed
+    # unreadable; the bot kept firing until one general remained and stalled.
+    state = {'policy': {'chapter': 1, 'orders': {}, 'picked': [],
+                        'recruit_roster': {'names': ['ゼウス'], 'complete': True}}}
+    actions, state = decide(discharge_frame(['ゼウス'], 0), state)
+    assert actions == [p.pad('b')]
+    assert any(r['decision'] == 'discharge_last_general' for r in state['_records'])
+    assert not [r for r in state['_records'] if r['decision'] == 'discharge_general']

@@ -42,7 +42,7 @@ def bound_goal():
 
 def at(monkeypatch, castle, flags=None):
     x, y = p.chart.castles(1)[castle]; ox, oy = p.WORLD_MAP_OFFSET[1]
-    monkeypatch.setattr(p, 'world_cursor', lambda _: (x / 8 + ox, y / 8 + oy))
+    monkeypatch.setattr(p, 'world_cursor', lambda *_: (x / 8 + ox, y / 8 + oy))
     monkeypatch.setattr(p, 'world_flags', lambda *_: flags or {
         'アルマムーン': 'own', 'キカンドン': 'own', 'ジョンリギ': 'own', 'ゴーメン': 'own'})
     monkeypatch.setattr(p, 'world_markers', lambda _: [])
@@ -51,7 +51,8 @@ def at(monkeypatch, castle, flags=None):
 def test_measured_goal_and_camp_world_delegate_to_the_y_route(monkeypatch):
     mem = memory(camp_world=[200, 300], **bound_goal())
     at(monkeypatch, 'アルマムーン')
-    assert p.world_map_step(VIEW, mem, picker()) == [p.pad('y')]
+    actions = p.world_map_step(VIEW, mem, picker())
+    assert actions and all('y' not in action.get('buttons', ()) for action in actions)
     assert mem['y_jump']['step'] == 'RECALL' and mem['y_jump']['mode'] == 'target'
     assert mem['y_jump']['goal'] == 'キカンドン'
     assert mem['y_jumps']['RECALL:target'] == 1

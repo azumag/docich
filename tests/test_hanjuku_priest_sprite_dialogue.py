@@ -10,6 +10,7 @@ from docich.hanjuku.flows.egg_recovery import resume_egg_ritual_step, _egg_recov
 from docich.hanjuku.os_layer.commands import pad
 from test_hanjuku_chart_bot import Canvas
 from test_hanjuku_recovery_list_return import confirmed
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def native():
@@ -34,9 +35,9 @@ def test_original_result_dialogue_uses_the_same_priest_art_without_claiming_quan
     assert s.hand is None and s.priest_ritual_dialogue and resume_egg_ritual_panel(s)
     m = {'resume_egg_ritual': {'month': '1-5', 'readings': 0}}
     assert resume_egg_ritual_step(s, m) == [pad('a')]
-    assert not m.get('egg_uses') and not m.get('month_sub')
+    assert not m.get('egg_uses') and not _flow(m).get('month_sub')
     m = confirmed(); before = deepcopy((m['egg_uses'], m['shop']))
-    assert _egg_recovery_step(s, m, m['month_sub']) == [pad('a')]
+    assert _egg_recovery_step(s, m, _flow(m)['month_sub']) == [pad('a')]
     assert before == (m['egg_uses'], m['shop'])
 
 
@@ -55,7 +56,7 @@ def test_blank_cost_or_confirmation_has_no_dialogue_authority(body):
     m = {'resume_egg_ritual': {'month':'1-5','readings':0}}
     assert resume_egg_ritual_step(s, m) == []
     m = confirmed()
-    assert _egg_recovery_step(s, m, m['month_sub']) == []
+    assert _egg_recovery_step(s, m, _flow(m)['month_sub']) == []
 
 
 @pytest.mark.parametrize('x,y', [(128,151), (232,151), (232,175)])

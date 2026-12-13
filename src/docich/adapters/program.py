@@ -33,7 +33,7 @@ from .cli_game import CliCoordinatorAdapter
 PAPER_VIEW_NAME = "paper-view"
 
 #: Marker the text dashboard renderer always prints; text readiness requires it.
-VIEW_READY_MARKER = "PAPER 暗号資産コーナー"
+VIEW_READY_MARKER = "暗号通貨コーナー"
 
 #: Loopback port for the HTML dashboard server.
 DEFAULT_DASHBOARD_PORT = 8799
@@ -101,7 +101,7 @@ def paper_view_game_config() -> GameConfig:
     """Synthetic game config for the dashboard view (never read from toml)."""
     return GameConfig(
         name=PAPER_VIEW_NAME,
-        title="PAPER 暗号資産コーナー",
+        title="暗号通貨コーナー",
         adapter="program",
         raw={"cli": {"cols": 80, "rows": 24, "font": "monospace", "font_size": 18}},
         agent=GameAgentConfig(enabled=False),
@@ -157,11 +157,11 @@ def _browser_bin() -> str | None:
     return None
 
 
-def _browser_command(port: int) -> list[str]:
+def _browser_command(port: int, *, window_size=(960, 540), window_position=(0, 0)) -> list[str]:
     return broadcast_browser_command(
         f"http://127.0.0.1:{port}/",
-        window_size=(960, 540),
-        window_position=(0, 0),
+        window_size=window_size,
+        window_position=window_position,
         profile_dir=f"/tmp/docich-paper-view-{port}",
         label="PAPER HTML dashboard",
     )
@@ -195,14 +195,32 @@ class ProgramViewAdapter(CliCoordinatorAdapter):
         return base + ["dashboard-watch"]
 
     def _viewer_command(self) -> list[str]:
-        browser = _browser_command(self.dashboard_port)
         d = self.g.display
-        if d.viewport_width > 0 and d.viewport_height > 0:
+        # Like weather, this is a broadcast-native information screen rather
+        # than a game viewport. Use the whole X11 frame when its dimensions
+        # are known, and keep the legacy viewport as the fallback.
+        full_width = int(getattr(d, "width", 0) or 0)
+        full_height = int(getattr(d, "height", 0) or 0)
+        if full_width > 0 and full_height > 0:
+            present_x, present_y = 0, 0
+            present_width, present_height = full_width, full_height
+        else:
+            present_x, present_y = d.viewport_x, d.viewport_y
+            present_width, present_height = d.viewport_width, d.viewport_height
+
+        browser_width = present_width if present_width > 0 else 960
+        browser_height = present_height if present_height > 0 else 540
+        browser = _browser_command(
+            self.dashboard_port,
+            window_size=(browser_width, browser_height),
+            window_position=(0, 0),
+        )
+        if present_width > 0 and present_height > 0:
             return [
                 sys.executable, str(Path(__file__).resolve().parents[1] / "presentation.py"),
                 "--display", d.name, "--title", f"docich-present-{self.spec.runtime_id}",
-                "--x", str(d.viewport_x), "--y", str(d.viewport_y),
-                "--width", str(d.viewport_width), "--height", str(d.viewport_height),
+                "--x", str(present_x), "--y", str(present_y),
+                "--width", str(present_width), "--height", str(present_height),
                 "--", *browser,
             ]
         return browser
@@ -225,7 +243,8 @@ class ProgramViewAdapter(CliCoordinatorAdapter):
                 )
         else:
             self._xterm_bin()
-        if self.g.display.viewport_width > 0:
+        if (self.g.display.viewport_width > 0
+                or int(getattr(self.g.display, "width", 0) or 0) > 0):
             for binary in ("Xvfb", "ffplay", "xdotool"):
                 if not shutil.which(binary):
                     raise AdapterError(f"{binary} が見つかりません")

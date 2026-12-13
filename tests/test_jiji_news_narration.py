@@ -1,0 +1,138 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import threading
+
+from docich import jiji_news_briefing as briefing
+from docich import jiji_news_narration as narration
+
+
+def _payload():
+    records = [
+        {
+            "id": "id1", "ts": "2026-12-10T03:00:00Z", "ts_epoch": 1796871600.0,
+            "headline": "政府が重要政策を発表", "summary": "政策の要点。影響は確認中。",
+            "grounding_excerpt": "第一報の事実。制度背景。今後の発表が焦点。",
+            "urls": ["https://example.com/news/1"], "source_mode": "headline",
+        }
+    ]
+    slides = briefing.build_fallback_slides(records)
+    return {
+        "ok": True, "schema": briefing.SCHEMA, "corner": briefing.CORNER_ID,
+        "generated_at": "2026-12-10T04:00:00Z", "slides": slides,
+        "slide_count": len(slides),
+    }
+
+
+def _g(tmp_path):
+    root = tmp_path / "soren"
+    queue = root / "tmp" / ".comment_queue"
+    queue.mkdir(parents=True)
+    return SimpleNamespace(
+        webui=SimpleNamespace(soren_root=str(root)),
+        repo_root=tmp_path,
+        state_dir=tmp_path / "state",
+    ), queue
+
+
+class FakeClock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += float(seconds)
+
+
+def test_slide_narration_waits_then_advances_and_finishes(tmp_path):
+    g, queue = _g(tmp_path)
+    clock = FakeClock()
+    progress = tmp_path / narration.PROGRESS_FILENAME if hasattr(narration, "PROGRESS_FILENAME") else tmp_path / "jiji_news_progress.json"
+    spoken = []
+
+    def speak(_g, text, **_kwargs):
+        spoken.append(text)
+        (queue / f"comment_{len(spoken):04d}_jiji-news.txt").write_text(text, encoding="utf-8")
+        return "sent"
+
+    original_sleep = clock.sleep
+
+    def sleep(seconds):
+        original_sleep(seconds)
+        for path in queue.glob("*_jiji-news.txt"):
+            path.unlink()
+
+    result = narration.run_slide_narration(
+        g, _payload(), progress, audio_enabled=True, speech_fn=speak,
+        clock=clock, sleep=sleep,
+    )
+
+    payload = _payload()
+    assert result["status"] == "completed"
+    assert result["slides_completed"] == len(payload["slides"])
+    assert len(spoken) == len(payload["slides"])
+    final = json.loads(progress.read_text(encoding="utf-8"))
+    assert final["active_slide_index"] == len(payload["slides"]) - 1
+    assert final["speaking"] is False
+
+
+def test_interruption_cancels_only_unplayed_jiji_news_markers(tmp_path):
+    g, queue = _g(tmp_path)
+    clock = FakeClock()
+    progress = tmp_path / "jiji_news_progress.json"
+    stop = threading.Event()
+
+    def speak(_g, text, **_kwargs):
+        (queue / "comment_queued_jiji-news.txt").write_text(text, encoding="utf-8")
+        (queue / "comment_playing_jiji-news.playing").write_text(text, encoding="utf-8")
+        return "sent"
+
+    def sleep(seconds):
+        clock.sleep(seconds)
+        stop.set()
+
+    result = narration.run_slide_narration(
+        g, _payload(), progress, audio_enabled=True, speech_fn=speak,
+        clock=clock, sleep=sleep, stop_event=stop,
+    )
+
+    assert result["status"] == "interrupted"
+    assert result["slides_completed"] == 0
+    assert result["cancelled"] == 1
+    assert not (queue / "comment_queued_jiji-news.txt").exists()
+    assert (queue / "comment_playing_jiji-news.playing").exists()
+
+
+def test_cancel_pending_ignores_other_contexts_and_missing_queue(tmp_path):
+    g, queue = _g(tmp_path)
+    (queue / "comment_1_jiji-news.txt").write_text("x", encoding="utf-8")
+    (queue / "comment_2_other.txt").write_text("x", encoding="utf-8")
+    (queue / "comment_3_jiji-news.playing").write_text("x", encoding="utf-8")
+
+    assert narration.cancel_pending(g) == 1
+    assert (queue / "comment_2_other.txt").exists()
+    assert (queue / "comment_3_jiji-news.playing").exists()
+    assert narration.cancel_pending(g, queue_dir=tmp_path / "missing") == 0
+
+
+def test_invalid_payload_fails_closed_and_muted_mode_still_completes(tmp_path):
+    g, _queue = _g(tmp_path)
+    clock = FakeClock()
+    progress = tmp_path / "jiji_news_progress.json"
+
+    invalid = narration.run_slide_narration(
+        g, {"ok": True, "slides": []}, progress, clock=clock, sleep=clock.sleep,
+    )
+    assert invalid["status"] == "failed"
+    assert invalid["reason"] == "invalid-payload"
+
+    muted = narration.run_slide_narration(
+        g, _payload(), progress, audio_enabled=False,
+        clock=clock, sleep=clock.sleep,
+    )
+    assert muted["status"] == "completed"
+    assert muted["slides_completed"] == len(_payload()["slides"])

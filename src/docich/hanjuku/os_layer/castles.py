@@ -159,7 +159,10 @@ def merge_roofs(legacy, matched):
     out = []
     for sprite in matched:
         pieces = [r for r in legacy if _overlap(r['box'], sprite['box'])]
-        if (len(pieces) == 1 and pieces[0]['kind'] == sprite['kind']
+        # A gold fallback piece spans the whole sprite with a coarser anchor:
+        # the verified sprite is used as is.
+        if (len(pieces) == 1 and pieces[0].get('palette') != 'gold'
+                and pieces[0]['kind'] == sprite['kind']
                 and abs(pieces[0]['target'][0] - sprite['target'][0]) <= 4
                 and abs(pieces[0]['target'][1] - sprite['target'][1]) <= 8):
             roof = dict(pieces[0])

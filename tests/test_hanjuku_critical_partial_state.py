@@ -3,7 +3,7 @@ import pytest
 
 from docich import hanjuku_policy as p
 from test_hanjuku_egg_timing import memory
-from test_hanjuku_survival import menu
+from test_hanjuku_survival import grey_menu_label, menu
 
 
 @pytest.mark.parametrize('start', [None, 0, -1, False, '90', 'missing'])
@@ -39,7 +39,8 @@ def test_known_positive_egg_precedes_attack_retreat_with_unknown_start(start):
 def test_known_zero_egg_is_unavailable_even_when_start_hp_is_unknown():
     mem = memory(3, 2, uses=0)
     mem['battle'].pop('start_ally_hp')
-    assert p.battle_menu_step(menu(), mem) == [p.pad('down')]
+    greyed = grey_menu_label(menu(), 'たまごをつかう')
+    assert p.battle_menu_step(greyed, mem) == [p.pad('down')]
     assert not mem['battle']['survival']['egg_attempted']
 
 

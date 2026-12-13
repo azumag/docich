@@ -65,17 +65,27 @@ jobs:
           submodules: false
       - name: Install fixed test requirements
         run: python3 -m pip install -r requirements-test.txt
-      - run: python3 -m unittest discover -s ops/vm_actions/tests -v
-      - name: Read-only program admission evidence (bounded synthetic fixtures)
-        run: python3 -m pytest -q ops/vm_actions/tests/test_program_admission_diagnostics.py ops/vm_actions/tests/test_pr2537_independent_dynamic.py
-      - name: Lifecycle pause provenance (sanitized, read-only)
-        run: python3 -m pytest -q ops/vm_actions/tests/test_lifecycle_pause_diagnostics.py
-      - name: Fixed supervisor identity (Linux proc and local Bash only)
+      - name: Fetch soviet_now entrypoint for registry drift check
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/soren-entry"
+          for attempt in 1 2 3; do
+            if curl -fsSL --max-time 60 https://raw.githubusercontent.com/azumag/soviet_now/main/start_all.sh -o "$RUNNER_TEMP/soren-entry/start_all.sh"; then
+              break
+            elif [ "$attempt" = 3 ]; then
+              echo "soviet_now entrypoint unreachable; registry drift tests will skip" >&2
+            else
+              sleep 5
+            fi
+          done
+          echo "SOVIET_START_ALL=$RUNNER_TEMP/soren-entry/start_all.sh" >> "$GITHUB_ENV"
+      - name: VM action contracts (parallel)
         env:
           PYTHONPATH: src
-        run: python3 -m pytest -ra -v ops/vm_actions/tests/test_supervisor_identity_diagnostics.py
-      - name: Common BGM diagnostics and bounded restart scope
-        run: python3 -m pytest -q ops/vm_actions/tests/test_corner_bgm_diagnostics.py ops/vm_actions/tests/test_soren_restart_scope.py
+        run: |
+          SOVIET_START_ALL="$SOVIET_START_ALL" python3 -m pytest -q -n 4 --dist worksteal ops/vm_actions/tests \
+            --ignore=ops/vm_actions/tests/test_storage_reclaim.py \
+            --ignore=ops/vm_actions/tests/test_storage_reclaim_critical_tmp.py
       - name: Validate parent-owned operations brief (tracked source, no private handoff)
         run: |
           python3 ops/vm_actions/ops_brief.py check-artifact
@@ -116,24 +126,10 @@ jobs:
           ops/vm_actions/monitor_silence.py
           ops/vm_actions/corner_health.py
           ops/vm_actions/realign_hanjuku_presentation.py
+          ops/vm_actions/restart_active_hanjuku_agent.py
           ops/vm_actions/runtime_registry.py
           ops/vm_actions/nethack_canary_production_smoke.py
           ops/self_repair/worker.py
-      - name: Fetch soviet_now entrypoint for registry drift check
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/soren-entry"
-          for attempt in 1 2 3; do
-            if curl -fsSL --max-time 60 https://raw.githubusercontent.com/azumag/soviet_now/main/start_all.sh -o "$RUNNER_TEMP/soren-entry/start_all.sh"; then
-              break
-            elif [ "$attempt" = 3 ]; then
-              echo "soviet_now entrypoint unreachable; registry drift tests will skip" >&2
-            else
-              sleep 5
-            fi
-          done
-          echo "SOVIET_START_ALL=$RUNNER_TEMP/soren-entry/start_all.sh" >> "$GITHUB_ENV"
-      - run: SOVIET_START_ALL="$SOVIET_START_ALL" python3 -m unittest ops.vm_actions.tests.test_runtime_registry -v
       - run: >-
           bash -n
           ops/vm_actions/install_vm_gateway.sh
@@ -148,11 +144,34 @@ jobs:
           ops/vm_actions/release_soren_loop_pause.sh
           ops/vm_actions/recover_bgm_mute.sh
           ops/vm_actions/realign_hanjuku_presentation.sh
+          ops/vm_actions/restart_active_hanjuku_agent.sh
           ops/vm_actions/start_weather_corner.sh
           ops/vm_actions/start_tsuitate_corner.sh
           ops/vm_actions/storage_reclaim.sh
           ops/vm_actions/storage_reclaim_staged.sh
+          ops/vm_actions/strategy_archive_compress.sh
+          ops/vm_actions/restart_deadline_monitor.sh
           ops/vm_actions/browser_profile_reclaim_now.sh
           ops/vm_actions/opencode_db_retention_now.sh
           ops/vm_actions/ensure_opencode_retention_timer.sh
+          ops/vm_actions/ensure_soren_deadline_audit_timer.sh
           ops/vm_actions/ensure_twitch_oauth_refresh_timer.sh
+          ops/vm_actions/ensure_shared_overlay_memory_guard_timer.sh
+
+  host-scan-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Install fixed test requirements
+        run: python3 -m pip install -r requirements-test.txt
+      - name: VM action host-scan contracts (serial)
+        env:
+          PYTHONPATH: src
+        run: >-
+          python3 -m pytest -q
+          ops/vm_actions/tests/test_storage_reclaim.py
+          ops/vm_actions/tests/test_storage_reclaim_critical_tmp.py

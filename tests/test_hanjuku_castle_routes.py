@@ -54,6 +54,98 @@ def test_adjusted_order_and_source_override_cannot_bypass_the_route():
     assert not orders._ready(order, mem)
 
 
+def test_an_adopted_attack_with_valid_endpoints_still_obeys_the_live_route_gate():
+    mem = state()
+    invalid = {'step': 'I:attack:unrouted', 'source': 'アルマムーン',
+               'target': 'ドンダム', 'general': 'ミュスカデ',
+               'cards': [], 'after': None, 'purpose': 'attack'}
+
+    # Both endpoints are registered, but this is a cliff-crossing diagonal.
+    assert invalid['source'] in chart.castles(3)
+    assert invalid['target'] in chart.castles(3)
+    assert not routes.order_allowed(mem, invalid, invalid['source'])
+    actions = deploy._hold_unrouted_sortie(mem, invalid)
+    assert actions == [deploy.pad('b'), deploy.pad('b')]
+    assert mem['_records'][-1]['decision'] == 'sortie_route_unverified'
+    assert _plan_region(mem)['active'] is None
+    assert _plan_region(mem)['orders'][invalid['step']] == 'failed'
+
+
+def test_a_route_valid_attack_order_is_not_cancelled_by_the_deploy_gate():
+    mem = state()
+    valid = {'step': 'I:attack:routed', 'source': 'イーピヨル',
+             'target': 'ドンダム', 'general': 'ピオーネ',
+             'cards': [], 'after': None, 'purpose': 'attack'}
+
+    assert routes.order_allowed(mem, valid, valid['source'])
+    assert deploy._hold_unrouted_sortie(mem, valid) is None
+    assert not any(r['decision'] == 'sortie_route_unverified'
+                   for r in mem['_records'])
+
+
+def test_adopted_attack_is_held_if_its_source_is_no_longer_owned():
+    mem = state()
+    order = {'step': 'I:attack:lost-source', 'source': 'イーピヨル',
+             'target': 'ドンダム', 'general': 'ピオーネ',
+             'cards': [], 'after': None, 'purpose': 'attack'}
+    assert routes.order_allowed(mem, order, order['source'])
+
+    mem['captured'].remove('イーピヨル')
+    mem['lost'].append('イーピヨル')
+    _world(mem)['garrison'].pop('イーピヨル', None)
+    assert not routes.order_allowed(mem, order, order['source'])
+    assert deploy._hold_unrouted_sortie(mem, order) == [deploy.pad('b'), deploy.pad('b')]
+    assert mem['_records'][-1]['decision'] == 'sortie_route_unverified'
+
+
+def test_adopted_attack_to_an_owned_target_is_rejected_outside_road_chapters():
+    mem = {'chapter': 1, 'captured': [], 'home_lost': False}
+    target = chart.home_castle(1)  # the home castle is owned without a captured row
+    attack = {'step': 'I:attack:owned-home', 'target': target, 'purpose': 'attack'}
+    assert not routes.order_allowed(mem, attack, target)
+
+    enemy = next(c for c in chart.castles(1) if c != target)
+    unowned_source = {'step': 'I:attack:unowned-source', 'target': enemy, 'purpose': 'attack'}
+    assert not routes.order_allowed(mem, unowned_source, '未所有の城')
+    valid_attack = {'step': 'I:attack:valid-nonroad', 'target': enemy, 'purpose': 'attack'}
+    assert routes.order_allowed(mem, valid_attack, target)
+
+    # Non-road chapters still have no route-geometry restriction for a move.
+    move = {'step': 'I:move:owned-home', 'target': target, 'purpose': 'move'}
+    assert routes.order_allowed(mem, move, '任意の出撃元')
+
+
+def test_adopted_attack_is_settled_done_if_its_target_became_owned():
+    mem = state()
+    order = {'step': 'I:attack:captured-target', 'source': 'イーピヨル',
+             'target': 'ドンダム', 'general': 'ピオーネ',
+             'cards': [], 'after': None, 'purpose': 'attack'}
+    assert routes.order_allowed(mem, order, order['source'])
+
+    mem['captured'].append('ドンダム')
+    assert not routes.order_allowed(mem, order, order['source'])
+    assert deploy._hold_unrouted_sortie(mem, order) == [deploy.pad('b'), deploy.pad('b')]
+    # docich#5623: an owned target settles 'done' — handing the stale attack
+    # back to pending re-armed it at every activation path forever.
+    assert mem['_records'][-1]['decision'] == 'sortie_settled_owned_target'
+    assert _plan_region(mem)['orders'][order['step']] == 'done'
+
+
+def test_a_plan_attack_on_an_owned_target_is_settled_done_not_pending():
+    mem = state()
+    order = {'step': 'A:plan:M1', 'source': 'イーピヨル',
+             'target': 'ドンダム', 'general': 'ピオーネ',
+             'cards': [], 'after': None, 'purpose': 'attack'}
+    mem['captured'].append('ドンダム')
+    assert not routes.order_allowed(mem, order, order['source'])
+    _plan_region(mem)['active'] = order['step']
+    actions = deploy._hold_unrouted_sortie(mem, order)
+    assert actions == [deploy.pad('b'), deploy.pad('b')]
+    assert mem['_records'][-1]['decision'] == 'sortie_settled_owned_target'
+    assert _plan_region(mem)['active'] is None
+    assert _plan_region(mem)['orders'][order['step']] == 'done'
+
+
 def test_a_relay_castle_lost_after_planning_is_not_attacked_as_an_empty_move():
     mem = state()
     order = {'step': 'I:relay:1', 'source': 'アルマムーン', 'target': 'コラダイン',
@@ -723,3 +815,56 @@ def test_a_roster_read_without_status_rows_writes_nothing():
     mem = {'chapter': 9, 'tick': 500, '_records': [], 'garrison': {'マランマ': []}}
     routes.observed_roster(mem, 'マランマ', ['オレガノ'])
     assert not any(r['decision'] == 'roster_resident_confirmed' for r in mem['_records'])
+
+
+def ch2_mem(garrison=None, captured=None):
+    owned = list(captured or [c for c in chart.castles(2) if not chart.is_boss_castle(c)])
+    mem = {'chapter': 2, 'month': '30-1', 'tick': 50000,
+           'captured': list(owned), 'lost': [], 'orders': {},
+           'world': {'sorties': {}, 'garrison': garrison or {}},
+           'house_eggs': {}, 'general_location_unknown': [], '_records': []}
+    return mem
+
+
+def test_chapter2_guron_cannot_attack_the_boss_directly():
+    mem = ch2_mem()
+    assert not routes.allowed(mem, 'グロン', 'ボス')
+    assert not routes.order_allowed(
+        mem, {'target': 'ボス', 'purpose': 'attack'}, 'グロン')
+    assert routes.allowed(mem, 'スペランザ', 'ボス')
+    assert routes.order_allowed(
+        mem, {'target': 'ボス', 'purpose': 'attack'}, 'スペランザ')
+
+
+def test_chapter2_guron_still_uses_non_boss_routes():
+    mem = ch2_mem(captured=['グロン'])
+    for target in ('スペランザ', 'ドミノーラ'):
+        assert routes.allowed(mem, 'グロン', target)
+        assert routes.order_allowed(
+            mem, {'target': target, 'purpose': 'attack'}, 'グロン')
+    owned_move = ch2_mem(captured=['グロン', 'スペランザ'])
+    assert routes.order_allowed(
+        owned_move, {'target': 'スペランザ', 'purpose': 'move'}, 'グロン')
+
+
+def test_chapter2_boss_wave_never_selects_guron_as_source():
+    mem = ch2_mem(garrison={
+        'グロン': ['ゼウス', 'ヴィーナス'],
+        'スペランザ': ['ソーピニヨン', 'シナモン'],
+    })
+    waves = [o for o in replan.interim_candidates(mem).values()
+             if o.get('target') == chart.boss_castle(2)]
+    assert waves
+    assert all(o.get('source') != 'グロン' for o in waves)
+
+
+def test_chapter2_boss_companion_never_falls_back_to_guron():
+    order = {'target': chart.boss_castle(2), 'purpose': 'attack', 'source': 'グロン'}
+    mem = ch2_mem(garrison={
+        'グロン': ['ゼウス', 'ヴィーナス'],
+        'スペランザ': ['ソーピニヨン', 'シナモン'],
+    })
+    assert orders._boss_companion_source(order, mem) == 'スペランザ'
+
+    only_guron = ch2_mem(garrison={'グロン': ['ゼウス', 'ヴィーナス']}, captured=['グロン'])
+    assert orders._boss_companion_source(order, only_guron) is None

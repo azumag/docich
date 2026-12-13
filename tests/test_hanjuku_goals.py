@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 """Deferred-goal ledger: observed needs stay queued until a receipt closes them."""
 import pytest
 
@@ -8,6 +9,7 @@ from docich.hanjuku.strategy.goals import GOAL_LIMIT, STARVE_ATTEMPTS
 # The production default pauses repair goals (EGG_REPAIR_DISABLED); these
 # tests exercise the repair machinery, so they opt back in.
 import pytest as _pytest
+from docich.hanjuku.state.regions import flow as _flow
 
 
 @_pytest.fixture(autouse=True)
@@ -126,7 +128,7 @@ def test_interrupted_unpaid_egg_sub_requeues_for_the_month():
     goals.refresh(m)
     assert month.month_sub_step(Screen([], None, '', kind='battle'), m) is None
     assert m['shop']['egg'] == 'pending'          # retryable this month
-    assert 'month_sub' not in m
+    assert 'month_sub' not in _flow(m)
     assert records(m, 'month_sub_requeued') and records(m, 'month_sub_lost')
     goal = goals._find(m, 'egg_recover')
     assert goal['attempts'] == 1 and goal['outcome'] == 'interrupted'
@@ -136,8 +138,12 @@ def test_interrupted_paid_egg_sub_is_not_silently_requeued():
     m = mem(shop={'key': '1-6', 'egg': 'opened'},
             month_sub={'kind': 'egg', 'key': '1-6', 'stage': 'recovering'})
     assert month.month_sub_step(Screen([], None, '', kind='battle'), m) is None
-    assert m['shop']['egg'] == 'opened'           # payment may have happened
+    # docich#6242 design change: payment may have happened, so the slot closes
+    # 'unverified' (reconciled against later balances / never retried) instead
+    # of staying 'opened' orphaned with no sub left to settle it.
+    assert m['shop']['egg'] == 'unverified'
     assert not records(m, 'month_sub_requeued')
+    assert records(m, 'month_sub_unverified')
     assert records(m, 'month_sub_lost')
 
 
@@ -155,7 +161,7 @@ def test_repair_goal_bypasses_the_field_scan_budget_when_idle():
     goals.refresh(m)
     goals.note_map_idle(m)
     assert house.step(Screen([], None, '', kind='map'), m, None) is not None
-    assert m['house']['phase'] == 'open_roster'
+    assert _state_flow(m)['house']['phase'] == 'open_roster'
     assert records(m, 'house_goal_dispatch')
 
 

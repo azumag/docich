@@ -18,6 +18,14 @@ def _minimap_cells():
     return json.loads(match.group(1))
 
 
+# Static cells whose live value is carried by the per-game 余白城座標 override.
+# The pinned speedrun fork still owns the fallback table; it must not be
+# regenerated or hand-edited for an original-corner chart correction.
+STATIC_FALLBACK_DIVERGENCES = {
+    (6, 'ボス'): [818, 176],
+}
+
+
 class HanjukuMinimapTemplateTest(unittest.TestCase):
     def test_each_chapter_uses_chart_castle_coordinates(self):
         cells = _minimap_cells()
@@ -26,8 +34,19 @@ class HanjukuMinimapTemplateTest(unittest.TestCase):
             with self.subTest(chapter=chapter):
                 expected = chart.CASTLES[int(chapter)]
                 for castle, cell in expected.items():
+                    fallback = STATIC_FALLBACK_DIVERGENCES.get((int(chapter), castle))
+                    if fallback is not None:
+                        self.assertEqual(points[castle], fallback,
+                                         f"chapter {chapter} castle {castle} fallback drifted")
+                        continue
                     self.assertEqual(points[castle], list(cell),
                                      f"chapter {chapter} castle {castle} drifted")
+
+    def test_live_chart_cells_override_the_static_fallback(self):
+        self.assertIn("余白城座標: ", HTML)
+        self.assertIn("castleCells:gapCastleCells", HTML)
+        self.assertIn("const table = overrides ? {...baseTable, ...overrides} : baseTable;", HTML)
+        self.assertIn("castleCells:gap.castleCells", HTML)
 
     def test_house_is_distinct_and_uses_chapter_heart_coordinate(self):
         cells = _minimap_cells()
@@ -64,6 +83,16 @@ class HanjukuMinimapTemplateTest(unittest.TestCase):
         # The old stacked general/name-and-route visual is not used anymore.
         self.assertNotIn("general.textContent = move.general;", HTML)
         self.assertNotIn("flowTitle.textContent = '出撃チャート';", HTML)
+
+    def test_sortie_intent_is_not_duplicated_in_the_gap_chart(self):
+        # #3550: the intent belongs only to the right card's 出撃意図 row.
+        self.assertIn("出撃意図", HTML)
+        self.assertNotIn("function gapPlanInfo", HTML)
+        self.assertNotIn("gapPlanInfo(value)", HTML)
+        self.assertNotIn("out.push([`▸ 処理中 ${value.pending}`, 'plan'])", HTML)
+        self.assertNotIn("tone-plan", HTML)
+        self.assertNotIn("has-plan", HTML)
+        self.assertNotIn("hanjuku-gap-current-plan", HTML)
 
 
 if __name__ == "__main__":

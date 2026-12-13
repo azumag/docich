@@ -16,11 +16,12 @@ import unicodedata
 from ... import hanjuku_chart as chart, hanjuku_map_sources as sources
 from ..decision_log import _record
 from ..os_layer.commands import menu_to, pad
+from ..os_layer.navigation import _diag_actions
 from ..os_layer.font import UNKNOWN
 from ..os_layer.readers import CASTLE_STATUS, STATUS_NAMES
 from ..os_layer.roster import run_identity
 from ..os_layer.screen import castle_roofs
-from ..state.regions import world as _world, flow as _flow, plan as _plan_region
+from ..state.regions import world as _world, flow as _flow, plan as _plan_region, owned_value
 
 SCHEMA = chart.MAP_SCHEMA
 verified_castles = chart.verified_castles
@@ -136,10 +137,17 @@ def _pose(state, roofs, cursor):
     if previous:
         delta = [point[i]-previous[i] for i in (0, 1)]
         if motion:
-            axis, direction, budget = motion
-            if (not -1 <= delta[axis]*direction <= budget+2
-                    or abs(delta[1-axis]) > 1):
-                return None
+            if len(motion) == 3 and all(type(v) is int for v in motion):
+                # Hot-loaded pre-diagonal state: [axis, direction, budget].
+                axis, direction, budget = motion
+                motion = [(1, 0), (1, 0)]
+                motion[axis] = (direction, budget)
+            for axis, (direction, budget) in enumerate(motion):
+                if budget == 0:
+                    if abs(delta[axis]) > 1:
+                        return None
+                elif not -1 <= delta[axis]*direction <= budget+2:
+                    return None
         elif max(map(abs, delta)) > 1:
             return None
     state['camera'] = list(camera)
@@ -178,6 +186,17 @@ def _candidate(mem, state, known):
     preferred = [chart.home_castle(chapter)]
     for order in chart.all_orders(chapter):
         preferred.extend([order['source'], order['target']])
+    unseen = _world(mem).get('chikujou_unseen')
+    unseen_keys = set()
+    if isinstance(unseen, dict):
+        for key, entry in unseen.items():
+            unseen_keys.add(''.join(_fold(str(key)).split()))
+            if isinstance(entry, dict) and isinstance(entry.get('castle'), str):
+                unseen_keys.add(''.join(_fold(entry['castle']).split()))
+    unseen_names = [name for name in names
+                    if ''.join(_fold(STATUS_NAMES.get(name, name)).split()) in unseen_keys
+                    or ''.join(_fold(name).split()) in unseen_keys]
+    preferred.extend(unseen_names)
     preferred.extend(names)
     failed = state.get('failed') or {}
     tick = int(mem.get('tick') or 0)
@@ -274,8 +293,9 @@ def step(screen, mem, frame):
                     'reanchor_stationary'):
             state.pop(key, None)
     state['last_tick'] = tick
-    if (any(mem.get(k) for k in ('battle', 'month_sub', 'house',
+    if (any(owned_value(mem, k) for k in ('battle', 'month_sub', 'house',
                                 'y_jump', 'resume_egg_ritual'))
+            or _flow(mem).get('house')
             # 'active' lives in the plan region (#3193 P2) (#3923).
             or _plan_region(mem).get('active')
             or any(_flow(mem).get(k) for k in ('recall', 'sortie_attempt'))):
@@ -455,11 +475,11 @@ def step(screen, mem, frame):
                     return []
                 target = min(roofs, key=lambda r: sum(abs(r['target'][i] - screen.cursor[i]) for i in (0, 1)))['target']
                 dx, dy = (target[i] - screen.cursor[i] for i in (0, 1))
-                axis = 0 if abs(dx) >= abs(dy) else 1
-                distance = (dx, dy)[axis]
+                fx = min(MAX_HOLD, abs(dx))
+                fy = min(MAX_HOLD, abs(dy))
                 walk['attempts'] = walk.get('attempts', 0) + 1
-                return [pad((('left', 'right') if axis == 0 else ('up', 'down'))[distance > 0],
-                            min(MAX_HOLD, abs(distance)))]
+                return _diag_actions('right' if dx > 0 else 'left', fx,
+                                     'down' if dy > 0 else 'up', fy)
             return []
         return _bootstrap(screen, mem, state, roofs)
     state.setdefault('origin_frame', frame.digest())
@@ -514,8 +534,8 @@ def step(screen, mem, frame):
     if not dx and not dy:
         # A source hint without a visible roof never authorizes A.
         return []
-    axis = 0 if abs(dx) >= abs(dy) else 1
-    state['last_input'] = [axis, 1 if (dx, dy)[axis] > 0 else -1,
-                           min(MAX_HOLD, max(1, max(abs(dx), abs(dy))))]
-    return [pad(('right' if dx > 0 else 'left') if abs(dx) >= abs(dy)
-                else ('down' if dy > 0 else 'up'), min(MAX_HOLD, max(1, max(abs(dx), abs(dy)))))]
+    fx = min(MAX_HOLD, abs(dx))
+    fy = min(MAX_HOLD, abs(dy))
+    state['last_input'] = [(1 if dx > 0 else -1, fx), (1 if dy > 0 else -1, fy)]
+    return _diag_actions('right' if dx > 0 else 'left', fx,
+                         'down' if dy > 0 else 'up', fy)

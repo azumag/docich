@@ -44,6 +44,27 @@ CREATE TABLE IF NOT EXISTS paper_fills (
     signal_context TEXT,
     cost_context TEXT
 );
+CREATE TABLE IF NOT EXISTS paper_nav_history (
+    snapshot_id TEXT PRIMARY KEY,
+    recorded_at REAL NOT NULL,
+    cash TEXT,
+    positions_value TEXT,
+    nav TEXT,
+    fee_model_version TEXT NOT NULL,
+    quote_currency TEXT NOT NULL,
+    complete INTEGER NOT NULL,
+    reason_code TEXT
+);
+CREATE TABLE IF NOT EXISTS paper_cashflows (
+    cashflow_id TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK(kind IN('deposit','withdrawal','adjustment')),
+    currency TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    occurred_at REAL NOT NULL,
+    source TEXT NOT NULL CHECK(source IN('owner_manual','exchange_history','test_fixture')),
+    recorded_at REAL NOT NULL,
+    note TEXT
+);
 CREATE TABLE IF NOT EXISTS paper_multileg_settlements (
     settlement_id TEXT PRIMARY KEY,
     route_id TEXT NOT NULL,
@@ -77,7 +98,41 @@ CREATE TABLE IF NOT EXISTS paper_multileg_residuals (
     amount TEXT NOT NULL,
     PRIMARY KEY (settlement_id, asset)
 );
+CREATE TABLE IF NOT EXISTS paper_resting_orders (
+    order_id TEXT PRIMARY KEY,
+    opportunity_id TEXT NOT NULL UNIQUE,
+    strategy_id TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    side TEXT NOT NULL,
+    quote TEXT NOT NULL,
+    amount TEXT NOT NULL,
+    limit_price TEXT NOT NULL,
+    quote_notional TEXT NOT NULL,
+    reference_notional TEXT NOT NULL,
+    reason_code TEXT NOT NULL,
+    experiment_key TEXT NOT NULL,
+    signal_context TEXT,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    placed_bar_start REAL,
+    status TEXT NOT NULL CHECK(status IN ('open', 'filled', 'expired', 'cancelled')),
+    closed_at REAL,
+    close_reason TEXT
+);
 """
+
+
+@dataclass(frozen=True)
+class RestingOrder:
+    """A PAPER maker order waiting at its limit (design 2026-12-03 M1)."""
+
+    order_id: str
+    decision: AllocationDecision   # price = the limit, amounts as placed
+    experiment_key: str
+    signal_context: dict[str, object] | None
+    created_at: float
+    expires_at: float
+    placed_bar_start: float | None = None
 
 
 @dataclass(frozen=True)
@@ -125,6 +180,12 @@ class PaperLedger:
             self._conn.execute("ALTER TABLE paper_fills ADD COLUMN signal_context TEXT")
         if "cost_context" not in existing:
             self._conn.execute("ALTER TABLE paper_fills ADD COLUMN cost_context TEXT")
+        resting = {
+            str(row[1])
+            for row in self._conn.execute("PRAGMA table_info(paper_resting_orders)").fetchall()
+        }
+        if "placed_bar_start" not in resting:
+            self._conn.execute("ALTER TABLE paper_resting_orders ADD COLUMN placed_bar_start REAL")
 
     @staticmethod
     def _dump_signal_context(value: Mapping[str, object] | None) -> str | None:
@@ -148,6 +209,114 @@ class PaperLedger:
 
     def close(self) -> None:
         self._conn.close()
+
+    def record_cashflow(
+        self,
+        cashflow_id: str,
+        *,
+        kind: str,
+        currency: str,
+        amount: Decimal | str,
+        occurred_at: float,
+        source: str = "owner_manual",
+        note: str | None = None,
+        recorded_at: float | None = None,
+    ) -> None:
+        """Record an external cash movement once; it is never trading P/L."""
+        if kind not in {"deposit", "withdrawal", "adjustment"}:
+            raise ValueError("unsupported cashflow kind")
+        if source not in {"owner_manual", "exchange_history", "test_fixture"}:
+            raise ValueError("unsupported cashflow source")
+        if not str(cashflow_id).strip() or not str(currency).strip():
+            raise ValueError("cashflow id and currency are required")
+        try:
+            value = amount if isinstance(amount, Decimal) else Decimal(str(amount))
+            occurred = float(occurred_at)
+            recorded = float(occurred_at if recorded_at is None else recorded_at)
+        except (TypeError, ValueError, ArithmeticError) as exc:
+            raise ValueError("invalid cashflow amount or timestamp") from exc
+        if not value.is_finite() or not math.isfinite(occurred) or not math.isfinite(recorded):
+            raise ValueError("invalid cashflow amount or timestamp")
+        if value < 0 and kind != "adjustment":
+            raise ValueError("deposit/withdrawal amounts must be non-negative")
+        with self._conn:
+            self._conn.execute(
+                """INSERT OR IGNORE INTO paper_cashflows
+                   (cashflow_id, kind, currency, amount, occurred_at, source, recorded_at, note)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (str(cashflow_id), kind, str(currency).upper(), str(value), occurred,
+                 source, recorded, None if note is None else str(note)[:500]),
+            )
+
+    def cashflow_effect(self, *, currency: str = "JPY") -> Decimal:
+        """Signed cash effect of external flows in one currency (not P/L)."""
+        rows = self._conn.execute(
+            "SELECT kind, amount FROM paper_cashflows WHERE currency = ?",
+            (str(currency).upper(),),
+        ).fetchall()
+        total = Decimal("0")
+        for kind, amount_text in rows:
+            amount = Decimal(amount_text)
+            if kind == "deposit":
+                total += amount
+            elif kind == "withdrawal":
+                total -= amount
+            else:
+                total += amount
+        return total
+
+    def record_nav_snapshot(
+        self,
+        snapshot_id: str,
+        *,
+        recorded_at: float,
+        cash: Decimal | str | None,
+        positions_value: Decimal | str | None,
+        nav: Decimal | str | None,
+        fee_model_version: str,
+        quote_currency: str = "JPY",
+        complete: bool,
+        reason_code: str | None = None,
+    ) -> None:
+        """Append the immutable NAV observation for one public snapshot identity."""
+        if not str(snapshot_id).startswith("paper:"):
+            raise ValueError("invalid paper snapshot id")
+        def text(value: Decimal | str | None) -> str | None:
+            if value is None:
+                return None
+            number = value if isinstance(value, Decimal) else Decimal(str(value))
+            if not number.is_finite():
+                raise ValueError("non-finite NAV value")
+            return str(number)
+        stamp = float(recorded_at)
+        if not math.isfinite(stamp) or stamp < 0:
+            raise ValueError("invalid NAV timestamp")
+        with self._conn:
+            self._conn.execute(
+                """INSERT OR IGNORE INTO paper_nav_history
+                   (snapshot_id, recorded_at, cash, positions_value, nav,
+                    fee_model_version, quote_currency, complete, reason_code)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (str(snapshot_id), stamp, text(cash), text(positions_value), text(nav),
+                 str(fee_model_version)[:80], str(quote_currency).upper()[:12],
+                 int(bool(complete)), None if reason_code is None else str(reason_code)[:80]),
+            )
+
+    def nav_history(self, *, limit: int = 20) -> list[dict[str, object]]:
+        rows = self._conn.execute(
+            """SELECT snapshot_id, recorded_at, cash, positions_value, nav,
+                      fee_model_version, quote_currency, complete, reason_code
+                 FROM paper_nav_history ORDER BY recorded_at DESC, snapshot_id DESC LIMIT ?""",
+            (max(0, int(limit)),),
+        ).fetchall()
+        return [
+            {
+                "snapshot_id": row[0], "recorded_at": float(row[1]), "cash": row[2],
+                "positions_value": row[3], "nav": row[4], "fee_model_version": row[5],
+                "quote_currency": row[6], "complete": bool(row[7]), "reason_code": row[8],
+            }
+            for row in rows
+        ]
 
     @staticmethod
     def _row_to_fill(row: sqlite3.Row | tuple) -> PaperFill:
@@ -226,6 +395,148 @@ class PaperLedger:
         if recorded is None:
             raise RuntimeError("paper fill was not persisted")
         return recorded
+
+    # -- resting maker orders (design 2026-12-03 M1) ------------------------------
+    def place_resting_order(
+        self,
+        decision: AllocationDecision,
+        *,
+        experiment_key: str,
+        signal_context: Mapping[str, object] | None,
+        now: float,
+        expires_at: float,
+        placed_bar_start: float | None = None,
+    ) -> RestingOrder | None:
+        """Persist one open maker order; ``decision.price`` is its limit.
+
+        Returns None when the opportunity is already recorded — a resting
+        order in any status or a fill — so a repeated 5m-bar opportunity is
+        never placed (or counted) twice.
+        """
+        if self.get_fill_for_opportunity(decision.opportunity_id) is not None:
+            return None
+        order_id = f"rest:{decision.opportunity_id}"
+        with self._conn:
+            cursor = self._conn.execute(
+                """INSERT OR IGNORE INTO paper_resting_orders
+                   (order_id, opportunity_id, strategy_id, symbol, side, quote, amount,
+                    limit_price, quote_notional, reference_notional, reason_code,
+                    experiment_key, signal_context, created_at, expires_at, placed_bar_start,
+                    status)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')""",
+                (order_id, decision.opportunity_id, decision.strategy_id, decision.symbol,
+                 decision.side, decision.quote, str(decision.amount), str(decision.price),
+                 str(decision.quote_notional), str(decision.reference_notional),
+                 decision.reason_code, str(experiment_key),
+                 self._dump_signal_context(signal_context), float(now), float(expires_at),
+                 None if placed_bar_start is None else float(placed_bar_start)),
+            )
+        if cursor.rowcount != 1:
+            return None
+        return RestingOrder(order_id, decision, str(experiment_key),
+                            None if signal_context is None else dict(signal_context),
+                            float(now), float(expires_at),
+                            None if placed_bar_start is None else float(placed_bar_start))
+
+    def open_resting_orders(self) -> list[RestingOrder]:
+        rows = self._conn.execute(
+            """SELECT order_id, opportunity_id, strategy_id, symbol, side, quote, amount,
+                      limit_price, quote_notional, reference_notional, reason_code,
+                      experiment_key, signal_context, created_at, expires_at, placed_bar_start
+               FROM paper_resting_orders WHERE status='open' ORDER BY created_at, order_id"""
+        ).fetchall()
+        orders = []
+        for row in rows:
+            decision = AllocationDecision(
+                opportunity_id=row[1], strategy_id=row[2], symbol=row[3], side=row[4],
+                quote=row[5], amount=Decimal(row[6]), price=Decimal(row[7]),
+                quote_notional=Decimal(row[8]), reference_notional=Decimal(row[9]),
+                reason_code=row[10])
+            placed_bar = row[15]
+            orders.append(RestingOrder(row[0], decision, row[11],
+                                       self._load_signal_context(row[12]),
+                                       float(row[13]), float(row[14]),
+                                       None if placed_bar is None else float(placed_bar)))
+        return orders
+
+    def fill_resting_order(
+        self,
+        order_id: str,
+        decision: AllocationDecision,
+        *,
+        timestamp: float,
+        close_reason: str,
+        signal_context: Mapping[str, object] | None = None,
+        cost_context: Mapping[str, object] | None = None,
+    ) -> PaperFill | None:
+        """Close an open resting order as filled and record its fill atomically.
+
+        The status update and the paper_orders/paper_fills inserts share one
+        transaction: a failure leaves the order open instead of recording a
+        fill-less ``filled`` status.  Returns None when the order was not open.
+        """
+        fill_id = f"paper:{decision.opportunity_id}"
+        values = (
+            decision.opportunity_id,
+            decision.strategy_id,
+            decision.symbol,
+            decision.side,
+            decision.quote,
+            str(decision.amount),
+            str(decision.price),
+            str(decision.quote_notional),
+            str(decision.reference_notional),
+            decision.reason_code,
+            float(timestamp),
+        )
+        with self._conn:
+            cursor = self._conn.execute(
+                """UPDATE paper_resting_orders SET status='filled', close_reason=?, closed_at=?
+                   WHERE order_id=? AND status='open'""",
+                (str(close_reason)[:80], float(timestamp), order_id),
+            )
+            if cursor.rowcount != 1:
+                return None
+            self._conn.execute(
+                """INSERT OR IGNORE INTO paper_orders
+                   (opportunity_id, strategy_id, symbol, side, quote, amount, price,
+                    quote_notional, reference_notional, reason_code, created_at)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                values,
+            )
+            self._conn.execute(
+                """INSERT OR IGNORE INTO paper_fills
+                   (fill_id, opportunity_id, strategy_id, symbol, side, quote, amount, price,
+                    quote_notional, reference_notional, reason_code, filled_at, signal_context,
+                    cost_context)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (fill_id, *values, self._dump_signal_context(signal_context),
+                 self._dump_signal_context(cost_context)),
+            )
+        recorded = self.get_fill_for_opportunity(decision.opportunity_id)
+        if recorded is None:
+            raise RuntimeError("paper fill was not persisted")
+        return recorded
+
+    def close_resting_order(self, order_id: str, *, status: str, reason: str, now: float) -> bool:
+        """Close an open order once; returns False when it was not open."""
+        if status not in {"filled", "expired", "cancelled"}:
+            raise ValueError("invalid resting order status")
+        with self._conn:
+            cursor = self._conn.execute(
+                """UPDATE paper_resting_orders SET status=?, close_reason=?, closed_at=?
+                   WHERE order_id=? AND status='open'""",
+                (status, str(reason)[:80], float(now), order_id),
+            )
+        return cursor.rowcount == 1
+
+    def resting_buy_reserved(self) -> Decimal:
+        """Reference notional held by open resting BUY orders (counts as deployed)."""
+        total = Decimal("0")
+        for (value,) in self._conn.execute(
+                "SELECT reference_notional FROM paper_resting_orders WHERE status='open' AND side='buy'"):
+            total += Decimal(value)
+        return total
 
     def recent_fills(self, *, limit: int = 20) -> list[PaperFill]:
         if limit <= 0:

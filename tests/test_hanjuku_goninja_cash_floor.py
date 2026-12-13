@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -16,6 +17,10 @@ from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas, GREEN, MONTH_GRID, _goninja_offer, paid_recruit_screen
 from test_hanjuku_month_foreground import monthly_canvas, monthly_memory
 from docich.hanjuku.state.regions import world as _world
+
+
+def move_confirm(direction):
+    return [policy.pad(direction), {'type': 'wait', 'ms': policy.MENU_NAV_RELEASE_MS}, policy.pad('a')]
 
 
 def offer(gold, *, background=False, cursor='accept', both_choices=True,
@@ -56,7 +61,7 @@ def owned_state(owner):
     mem['shop'] = {'key': '2-11', 'egg': 'done', 'items': [],
                    'merchant_done': True, 'soldiers': 0, 'soldiers_done': True}
     if owner == 'recruit':
-        mem['month_sub'] = {'kind': 'recruit', 'gold_before': 59, 'presses': 0,
+        _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 59, 'presses': 0,
                             'key': '2-11', 'left_menu': True}
     elif owner == 'month_exit':
         mem['month_exit'] = True
@@ -77,13 +82,12 @@ def test_cash_floor_at_policy_boundary(gold, choice, variant, cursor_y):
     actions = policy.yes_no_step(screen, mem)
     selected = 'うむッ!' if cursor_y == 177 else 'いかんッ!'
     expected = 'a' if choice == selected else 'down' if cursor_y == 177 else 'up'
-    assert actions == [policy.pad(expected)]
-    if expected == 'a':
-        record = mem['_records'][-1]
-        assert record['choice'] == choice
-        assert record['strategy_variant'] == variant
-        assert record['observed_metric'] == (
-            {'gold': gold, 'minimum_gold': 300} if gold is not None else None)
+    assert actions == ([policy.pad('a')] if expected == 'a' else move_confirm(expected))
+    record = mem['_records'][-1]
+    assert record['choice'] == choice
+    assert record['strategy_variant'] == variant
+    assert record['observed_metric'] == (
+        {'gold': gold, 'minimum_gold': 300} if gold is not None else None)
 
 
 @pytest.mark.parametrize('gold', [None, True, False, -1, 1000.0, '1000'])
@@ -117,17 +121,14 @@ def test_cash_floor_does_not_depend_on_chart_prices_or_reserves():
 ])
 def test_goninja_floor_overrides_monthly_acceptance_owner(background, owner, gold, choice, variant):
     actions, state = decide(offer(gold, background=background), owned_state(owner))
-    assert actions == [policy.pad('a' if choice == 'うむッ!' else 'down')]
-    if choice == 'いかんッ!':
-        actions, state = decide(offer(gold, background=background, cursor='decline'), state)
-        assert actions == [policy.pad('a')]
+    assert actions == ([policy.pad('a')] if choice == 'うむッ!' else move_confirm('down'))
     records = [row for row in state['_records'] if row['strategy_variant'] == variant]
     assert len(records) == 1 and records[0]['choice'] == choice
     assert not any(row['decision'] == 'month_sub_step' for row in state['_records'])
     # The event answer cannot declare recruitment or monthly exit complete.
     if owner == 'recruit':
-        assert state['policy']['month_sub']['presses'] == 0
-        assert not state['policy']['month_sub'].get('recruit_paid_gold')
+        assert _flow(state['policy'])['month_sub']['presses'] == 0
+        assert not _flow(state['policy'])['month_sub'].get('recruit_paid_gold')
     elif owner == 'month_exit':
         assert state['policy']['month_exit'] is True
 
@@ -146,7 +147,12 @@ def test_unreadable_goninja_cursor_never_falls_back_to_accept(background, owner,
     state['no_input_streak'] = NO_INPUT_HOLD_MAX
     actions, state = decide(frame, state)
     assert actions == [policy.pad('b')]
-    assert any(row['decision'] == 'no_input_fallback' for row in state['_records'])
+    # docich#6053/#6058: an unowned month_menu now leaves through the
+    # bounded month_menu_unowned_escape path instead of the generic
+    # no_input_fallback. Both are a deliberate, recorded B; pin that a
+    # bounded escape decided the input rather than the old single path.
+    decisions = [row['decision'] for row in state['_records']]
+    assert 'no_input_fallback' in decisions or 'month_menu_unowned_escape' in decisions
 
 
 @pytest.mark.parametrize('background', [False, True])
@@ -167,19 +173,19 @@ def test_ordinary_recruitment_is_affordable_below_goninja_floor():
     # under recruitment's own checks, independently of the event override.
     assert policy._recruit_spare_after_necessities(mem, mem['shop'], 999)[0] is True
     assert policy.month_sub_step(screen, mem) == [policy.pad('a')]
-    assert mem['month_sub']['presses'] == 1
+    assert _flow(mem)['month_sub']['presses'] == 1
 
 
 def test_goninja_words_without_both_choices_keep_recruit_owner():
     actions, state = decide(offer(999, both_choices=False), owned_state('recruit'))
     assert actions == [policy.pad('a')]
-    assert state['policy']['month_sub']['presses'] == 1
+    assert _flow(state['policy'])['month_sub']['presses'] == 1
     assert not any('goninja' in row['strategy_variant'] for row in state['_records'])
 
 
 def test_trade_remains_declined_even_above_goninja_floor():
     actions, state = decide(offer(1001, prompt='しょうぐんどうしのトレードだ!'), owned_state('recruit'))
-    assert actions == [policy.pad('down')]
+    assert actions == move_confirm('down')
 
 
 def monthly_return(gold):
@@ -195,15 +201,15 @@ def monthly_return(gold):
 def pending_payment(kind):
     state = owned_state(None)
     mem = state['policy']
-    mem['month_sub'] = {'kind': kind, 'gold_before': 1000, 'presses': 0,
+    _flow(mem)['month_sub'] = {'kind': kind, 'gold_before': 1000, 'presses': 0,
                         'key': '2-11', 'left_menu': True}
     mem['shop'].update({kind: 'opened', 'gold_start': 1000})
     if kind == 'egg':
         mem['egg_uses'] = {'どうし': 0}
         mem['shop']['recruit'] = 'check'
-        mem['month_sub'].update(quoted_cost=50, full_selected=True, stage='recovering')
+        _flow(mem)['month_sub'].update(quoted_cost=50, full_selected=True, stage='recovering')
     elif kind == 'chikujou':
-        mem['month_sub'].update(quoted_cost=50, confirm_gold=1000, confirm_sent=True,
+        _flow(mem)['month_sub'].update(quoted_cost=50, confirm_gold=1000, confirm_sent=True,
                                 upgraded=True, chosen='アルマムーン')
     return state
 
@@ -214,10 +220,10 @@ def test_foreign_event_deduction_never_becomes_a_monthly_payment_receipt(kind, p
     _, state = decide(offer(1000, prompt=prompt), pending_payment(kind))
     mem = state['policy']
     for _ in range(policy.MONTH_SUB_MENU_WAIT + 1):
-        if mem.get('month_sub') is None:
+        if _flow(mem).get('month_sub') is None:
             break
         policy._finish_month_sub(parse(monthly_return(950)), mem, mem['shop'])
-    assert mem.get('month_sub') is None
+    assert _flow(mem).get('month_sub') is None
     assert mem['shop'][kind] == 'unverified'
     if kind == 'egg':
         assert mem['egg_uses'] == {'どうし': 0}
@@ -237,7 +243,7 @@ def test_two_frame_goninja_payment_does_not_unlock_unfinished_recovery_or_recrui
     assert result['deviation_reason'] == 'payment_interrupted'
     if kind == 'egg':
         assert mem['egg_uses'] == {'どうし': 0}
-        assert (mem.get('month_sub') or {}).get('kind') != 'recruit'
+        assert (_flow(mem).get('month_sub') or {}).get('kind') != 'recruit'
 
 
 @pytest.mark.parametrize('kind', ['egg', 'recruit', 'chikujou'])
@@ -245,8 +251,8 @@ def test_interrupted_unpaid_owner_closes_without_resuming_spending(kind):
     _, state = decide(offer(1000), pending_payment(kind))
     mem = state['policy']
     assert policy.month_sub_step(parse(monthly_return(950)), mem) == [policy.pad('b')]
-    assert mem['month_sub']['aborted'] is True
-    assert not mem['month_sub'].get('recruit_paid_gold')
+    assert _flow(mem)['month_sub']['aborted'] is True
+    assert not _flow(mem)['month_sub'].get('recruit_paid_gold')
 
 
 def test_a_candidate_balance_after_an_event_cannot_create_a_new_recruit_fee_receipt():
@@ -254,8 +260,8 @@ def test_a_candidate_balance_after_an_event_cannot_create_a_new_recruit_fee_rece
     mem = state['policy']
     screen = replace(paid_recruit_screen(gold=950), header={'year': 2, 'month': 11, 'gold': 950})
     assert policy.month_sub_step(screen, mem) == [policy.pad('b')]
-    assert not mem['month_sub'].get('recruit_paid_gold')
-    assert not mem['month_sub'].get('paid_candidates')
+    assert not _flow(mem)['month_sub'].get('recruit_paid_gold')
+    assert not _flow(mem)['month_sub'].get('paid_candidates')
 
 
 @pytest.mark.parametrize('kind', ['egg', 'recruit'])
@@ -267,7 +273,7 @@ def test_normal_amount_receipts_without_a_foreign_event_remain_valid(kind):
 
 def test_a_previously_observed_recruit_fee_survives_a_later_goninja_deduction():
     state = pending_payment('recruit')
-    sub = state['policy']['month_sub']
+    sub = _flow(state['policy'])['month_sub']
     sub.update(gold_before=1050, recruit_paid_gold=1000, paid_candidates=True,
                candidate_names=['ゼウス'])
     _, state = decide(offer(1000), state)

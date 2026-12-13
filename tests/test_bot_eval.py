@@ -197,3 +197,28 @@ def test_old_game_over_pattern_would_run_to_the_cap(tmp_path, monkeypatch, game_
         cwd=str(ROOT), cols=80, rows=24, matches=1, **kwargs,
     )
     assert summary["matches"][0]["maxed"] is True
+
+
+def test_bastet_evaluation_passes_colored_capture_as_brain_meta(tmp_path, monkeypatch):
+    colored = '\x1b[47m \x1b[0m xScore:      0 x'
+    frames = [colored, 'Try again! Score: 0']
+    env, bot = _fake_tmux_env(tmp_path, frames)
+    bot.write_text(
+        'import json, os, sys, pathlib\n'
+        'payload=sys.stdin.read()\n'
+        'pathlib.Path(os.environ["FAKE_ROOT"]+"/obs.json").write_text(payload)\n'
+        'print(json.dumps({"actions": []}))\n'
+    )
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    kwargs = {**bot_eval._bot_presets()["bastet"]["run_kwargs"], "boot_sleep_s": 0,
+              "interval_s": 0, "max_turns": 5}
+    summary = bot_eval.run_bot_matches(
+        label="bastet", binary=["true"], bot_cmd=[sys.executable, str(bot)],
+        cwd=str(ROOT), cols=80, rows=24, matches=1, **kwargs,
+    )
+    assert summary["matches"][0]["score"] == 0
+    obs = json.loads((tmp_path / "obs.json").read_text())
+    assert obs["meta"]["bastet_color_text"] == colored + "\n"
+    assert "\x1b" not in obs["text"]
+    assert "Score:" in obs["text"]

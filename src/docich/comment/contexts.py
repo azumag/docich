@@ -32,7 +32,7 @@ class GameContext:
 class GameContextProvider(Protocol):
     """Inject game-owned prompt context without coupling the core to a game."""
 
-    def build(self, *, host_mode: str) -> GameContext:
+    def build(self, *, host_mode: str, comments_text: str = "") -> GameContext:
         """Return the game, operational, and celebration context for a mode."""
 
 
@@ -40,9 +40,18 @@ def normalize_host_mode(mode: str | None) -> str:
     return "soren91" if mode == "soren91" else "main"
 
 
-def build_game_context(provider: GameContextProvider, *, host_mode: str) -> GameContext:
-    """Call the selected provider once for the normalized host mode."""
-    return provider.build(host_mode=normalize_host_mode(host_mode))
+def build_game_context(provider: GameContextProvider, *, host_mode: str,
+                       comments_text: str = "") -> GameContext:
+    """Call the selected provider once for the normalized host mode.
+
+    The comment-text argument is optional so older game providers with the
+    original ``build(host_mode=...)`` signature remain compatible when no
+    comment batch is supplied.
+    """
+    mode = normalize_host_mode(host_mode)
+    if comments_text:
+        return provider.build(host_mode=mode, comments_text=comments_text)
+    return provider.build(host_mode=mode)
 
 
 def format_batch_context(text: str) -> str:
@@ -541,7 +550,8 @@ def past_topics_block(path: str | os.PathLike[str], limit: int = 12) -> str:
         "strategy": "戦略変更の解説をしました",
         "rollback": "戦略の失敗分析をしました",
         "news": "ニュース考察をしました",
-        "jiji": "時事ニュースの考察をしました",
+        "jiji": "時事ニュース速報をお伝えしました",
+        "jiji-news": "時事ニュースのまとめと深掘り解説をしました",
         "theme": "脱線テーマの雑談をしました",
         "soviet": "ソ連史や社会の話をしました",
         "market": "市場や景気の話をしました",

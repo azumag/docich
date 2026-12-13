@@ -31,7 +31,7 @@ brain = "command"
 command = ["python3", "brains/nsnake/brain.py"]
 interval_ms = 500
 
-# レトロコーナーでは wrapper が無人完走できるため、per-move agent なし
+# テキストベースゲームコーナーでは wrapper が無人完走できるため、per-move agent なし
 # でも選択可能。brain を付けても self_play のまま (どちらでも完走する)。
 [corner]
 self_play = true

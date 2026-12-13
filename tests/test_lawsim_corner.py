@@ -44,6 +44,7 @@ from docich.lawsim_corner import (  # noqa: E402
     MAX_DURATION_MINUTES,
     LawSimCornerError,
     LawSimCornerManager,
+    _noop_status_overlay_control,
 )
 from docich.lawsim_sessions import (  # noqa: E402
     SESSION_BANK,
@@ -343,7 +344,7 @@ def test_view_payload_rederives_the_trace_from_the_session(tmp_path):
     assert payload["frames"][0]["kind"] == "start" and payload["frames"][-1]["kind"] == "end"
     assert payload["statusEntry"]["totalFrames"] == 13
     assert payload["caveatFooter"].strip()
-    assert payload["pageSeconds"] == 12
+    assert payload["pageSeconds"] == 16
 
 
 def test_view_payload_fails_closed_on_missing_unreadable_or_tampered_files(tmp_path):
@@ -474,6 +475,42 @@ def test_program_adapter_writes_a_payload_the_view_can_reload(tmp_path):
     assert payload["finalStatus"] == "plan_achieved"
 
 
+def _arg(command, flag):
+    return command[command.index(flag) + 1]
+
+
+def test_program_view_owns_the_full_broadcast_frame(tmp_path, monkeypatch):
+    from docich.adapters import program
+
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    adapter = _program_adapter(tmp_path, generation=1)
+    adapter.g.display.viewport_width = 960
+    adapter.g.display.viewport_height = 540
+
+    viewer = adapter._viewer_command()
+
+    assert (_arg(viewer, "--x"), _arg(viewer, "--y")) == ("0", "0")
+    assert (_arg(viewer, "--width"), _arg(viewer, "--height")) == ("1280", "720")
+    assert "--window-size=1280,720" in viewer
+
+
+def test_program_view_falls_back_to_the_game_viewport_without_a_display_size(tmp_path, monkeypatch):
+    from docich.adapters import program
+
+    monkeypatch.setattr(program, "_browser_bin", lambda: "/usr/bin/chromium")
+    adapter = _program_adapter(tmp_path, generation=1)
+    adapter.g.display.width = 0
+    adapter.g.display.height = 0
+    adapter.g.display.viewport_width = 960
+    adapter.g.display.viewport_height = 540
+
+    viewer = adapter._viewer_command()
+
+    assert (_arg(viewer, "--x"), _arg(viewer, "--y")) == ("0", "90")
+    assert (_arg(viewer, "--width"), _arg(viewer, "--height")) == ("960", "540")
+    assert "--window-size=960,540" in viewer
+
+
 def test_program_adapter_rejects_a_generation_outside_the_engine(tmp_path, monkeypatch):
     adapter = _program_adapter(tmp_path, generation=1)
     monkeypatch.setattr(
@@ -496,9 +533,11 @@ def test_lawsim_view_has_throttled_canvas_scene():
 
     assert '<canvas id="scene">' in HTML
     assert "visibilitychange" in HTML
-    assert "setInterval(sceneTick,250)" in HTML
-    # canvas must sit behind header / #board (contract: never hides them)
-    assert re.search(r"canvas#scene\{[^}]*z-index:-1", HTML)
+    assert "setInterval(sceneTick,100)" in HTML
+    # the isometric city canvas is the main left pane; the side panel is a
+    # separate flex sibling and is never covered by the canvas
+    assert "#city{" in HTML and "#board{" in HTML
+    assert re.search(r"canvas#scene\{[^}]*inset:0", HTML)
 
 
 def test_lawsim_narration_is_bounded_and_covers_session():
@@ -512,6 +551,23 @@ def test_lawsim_narration_is_bounded_and_covers_session():
     })
     assert 0 < len(text) <= MAX_SPEECH
     assert "L" in text
+
+
+def test_lawsim_voice_items_in_flight_counts_only_lawsim_markers(tmp_path):
+    from types import SimpleNamespace
+    from docich.lawsim_narration import CONTEXT, voice_items_in_flight
+
+    soren = tmp_path / "soren"
+    queue = soren / "tmp" / ".comment_queue"
+    queue.mkdir(parents=True)
+    g = SimpleNamespace(repo_root=tmp_path,
+                        webui=SimpleNamespace(soren_root=str(soren)))
+    (queue / f"comment_1_{CONTEXT}.txt").write_text("x", encoding="utf-8")
+    (queue / f"comment_2_{CONTEXT}.playing").write_text("x", encoding="utf-8")
+    (queue / "comment_3_mystery:intro.txt").write_text("x", encoding="utf-8")
+    (queue / "comment_4_viewer.txt").write_text("x", encoding="utf-8")
+
+    assert voice_items_in_flight(g) == 2
 
 
 def test_lawsim_speech_matches_real_enqueue_signature(monkeypatch):
@@ -536,8 +592,60 @@ def test_lawsim_speech_matches_real_enqueue_signature(monkeypatch):
                       "dedup_scope": lawsim_narration.CONTEXT}]
 
 
+def test_lawsim_narration_end_to_end_enqueues_audio(tmp_path, monkeypatch):
+    # Regression: the real announcement() path (lawsim_corner.json +
+    # runtimes/<id>/lawsim_session.json -> _narrate_due -> announce ->
+    # enqueue_audio_text) must not die on a duplicate request_id kwarg and
+    # must scope dedup to the rotation request.
+    import inspect
+    from types import SimpleNamespace
+    from docich import lawsim_narration
+    from docich.trading import soren_output
+
+    run_dir = tmp_path / "run"
+    runtime_id = "g7-abc123def"
+    rt_dir = run_dir / "runtimes" / runtime_id
+    rt_dir.mkdir(parents=True)
+    (rt_dir / "lawsim_session.json").write_bytes(_stored_body(0))
+    (run_dir / "lawsim_corner.json").write_text(json.dumps({
+        "rotation_request_id": "req-abc",
+        "lawsim_runtime_identity": {
+            "game": "lawsim", "runtime_id": runtime_id,
+            "generation": 7, "lease_id": "lease-1",
+        },
+    }), encoding="utf-8")
+
+    g = SimpleNamespace(state_dir=run_dir)
+    real_sig = inspect.signature(soren_output.enqueue_audio_text)
+    calls = []
+
+    def stub(*args, **kwargs):
+        real_sig.bind(*args, **kwargs)
+        calls.append(kwargs)
+
+    monkeypatch.setattr(lawsim_narration, "enqueue_audio_text", stub)
+    manager = LawSimCornerManager(g, audio_enabled=True, clock=lambda: 1000.0)
+    state = {"started_at": 1000.0, "narration_next_at": 1000.0,
+             "narration_next_frame": 0, "narration_frame_count": 0,
+             "rotation_request_id": "req-abc",
+             "lawsim_runtime_identity": {
+                 "game": "lawsim-view", "runtime_id": runtime_id,
+                 "generation": 7, "lease_id": "lease-1",
+             }}
+
+    manager._narrate_due(state)
+
+    assert state["narration"]["enqueued"] > 0
+    assert calls, "enqueue_audio_text was never reached"
+    assert all("lawsim:req-abc" == c["dedup_scope"] for c in calls)
+    assert all("runtime_fence" not in c for c in calls)
+    progress = json.loads((rt_dir / "lawsim_progress.json").read_text(encoding="utf-8"))
+    assert progress == {"frame_index": 0, "speaking": True, "updated_at": 1000.0}
+    assert state["narration_pending"]["speech_text"]
+
+
 def test_lawsim_narration_frame_timing_contract(tmp_path, monkeypatch):
-    # started_at + k*12s schedule; at most one bounded frame per due tick;
+    # speech-estimate completion gates the next frame; at most one bounded frame per due tick;
     # stop at narration_frame_count; nothing enqueued past the end.
     from types import SimpleNamespace
 
@@ -551,7 +659,8 @@ def test_lawsim_narration_frame_timing_contract(tmp_path, monkeypatch):
     def fake_announcement(g, *, audio_enabled=False, frame_index=None, **kwargs):
         frames.append(frame_index)
         return {"overlay": "skipped", "speech": "sent",
-                "frame_index": frame_index, "frame_count": 2}
+                "frame_index": frame_index, "frame_count": 2,
+                "speech_text": "あ" * 12}
 
     monkeypatch.setattr("docich.lawsim_narration.announcement", fake_announcement)
     state = {"started_at": 1000.0, "narration_next_at": 1000.0,
@@ -559,22 +668,152 @@ def test_lawsim_narration_frame_timing_contract(tmp_path, monkeypatch):
 
     manager._narrate_due(state)          # t=1000: frame 0
     assert frames == [0]
-    assert state["narration_next_at"] == 1012.0
+    assert state["narration_next_at"] == 1000.0
+    assert state["narration_pending"]["wait"] == "estimate"
 
-    now[0] = 1005.0                      # not yet due: no enqueue
+    now[0] = 1011.0                      # speech estimate not finished: no enqueue
     manager._narrate_due(state)
     assert frames == [0]
 
-    now[0] = 1012.0                      # t=1012: frame 1, fixed 12s step
+    now[0] = 1012.0                      # 12 chars / 6 chars/s + 10s margin completes frame 0
     manager._narrate_due(state)
     assert frames == [0, 1]
-    assert state["narration_next_at"] == 1024.0
+    assert state["narration_next_at"] == 1012.0
 
-    now[0] = 1024.0                      # frame_count reached: no more enqueues
+    now[0] = 1024.0                      # frame_count reached after frame 1 drains: no more enqueues
     manager._narrate_due(state)
     assert frames == [0, 1]
     assert state["narration_next_frame"] == 2
     assert state["narration"]["enqueued"] == 2
+
+
+def test_lawsim_corner_hides_and_restores_status_overlays(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATUS_OVERLAY_SOURCE", "statsOverlay")
+    monkeypatch.setenv("SHOW_STATUS_OVERLAY_SOURCE", "opsOverlay")
+    g, now, _factory, _store, switch = _setup(tmp_path)
+    calls = []
+
+    def control(action, source):
+        calls.append((action, source))
+        return True
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _lawsim_adapter(g, _corner(duration=1), switch, now, sleep)
+    adapter.manager.status_overlay_control = control
+
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+
+    assert calls == [
+        ("hide", "statsOverlay"), ("hide", "opsOverlay"),
+        ("show", "statsOverlay"), ("show", "opsOverlay"),
+    ]
+    state = json.loads(adapter.state_path.read_text())
+    assert "status_overlay_hidden_sources" not in state
+
+
+def test_lawsim_status_overlay_hide_and_restore_are_per_source(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATUS_OVERLAY_SOURCE", "statsOverlay")
+    monkeypatch.setenv("SHOW_STATUS_OVERLAY_SOURCE", "opsOverlay")
+    from types import SimpleNamespace
+
+    g = SimpleNamespace(state_dir=tmp_path / "run")
+    failures = {("hide", "opsOverlay"), ("show", "statsOverlay")}
+
+    def control(action, source):
+        return (action, source) not in failures
+
+    manager = LawSimCornerManager(g, status_overlay_control=control)
+    state = {}
+    manager._hide_status_overlays(state)
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay"]
+
+    state["status_overlay_hidden_sources"] = ["statsOverlay", "opsOverlay"]
+    manager._release_status_overlays(state)
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay"]
+    failures.remove(("show", "statsOverlay"))
+    manager._release_status_overlays(state)
+    assert "status_overlay_hidden_sources" not in state
+
+
+def test_lawsim_corner_carries_the_pending_restore_across_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATUS_OVERLAY_SOURCE", "statsOverlay")
+    monkeypatch.setenv("SHOW_STATUS_OVERLAY_SOURCE", "opsOverlay")
+    g, now, _factory, _store, switch = _setup(tmp_path)
+    calls = []
+    failures = {("show", "statsOverlay"), ("show", "opsOverlay")}
+
+    def control(action, source):
+        calls.append((action, source))
+        return (action, source) not in failures
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _lawsim_adapter(g, _corner(duration=1), switch, now, sleep)
+    adapter.manager.status_overlay_control = control
+    first = str(uuid.uuid4())
+    assert adapter.manager.run_rotation(first) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay", "opsOverlay"]
+
+    second = str(uuid.uuid4())
+    assert adapter.manager.run_rotation(second) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert state["rotation_request_id"] == second
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay", "opsOverlay"]
+    hides = [call for call in calls if call[0] == "hide"]
+    assert hides == [("hide", "statsOverlay"), ("hide", "opsOverlay")]
+    shows = [call for call in calls if call[0] == "show"]
+    assert len(shows) == 4
+
+    failures.clear()
+    assert adapter.manager.run_rotation(second) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert "status_overlay_hidden_sources" not in state
+    shows = [call for call in calls if call[0] == "show"]
+    assert len(shows) == 6
+
+
+def test_lawsim_corner_carries_only_the_owed_rail_and_hides_the_other(tmp_path, monkeypatch):
+    monkeypatch.setenv("STATUS_OVERLAY_SOURCE", "statsOverlay")
+    monkeypatch.setenv("SHOW_STATUS_OVERLAY_SOURCE", "opsOverlay")
+    g, now, _factory, _store, switch = _setup(tmp_path)
+    calls = []
+    failures = {("hide", "opsOverlay"), ("show", "statsOverlay")}
+
+    def control(action, source):
+        calls.append((action, source))
+        return (action, source) not in failures
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    adapter = _lawsim_adapter(g, _corner(duration=1), switch, now, sleep)
+    adapter.manager.status_overlay_control = control
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay"]
+
+    failures.remove(("hide", "opsOverlay"))
+    assert adapter.manager.run_rotation(str(uuid.uuid4())) == "completed"
+    hides = [call for call in calls if call[0] == "hide"]
+    assert hides == [("hide", "statsOverlay"), ("hide", "opsOverlay"), ("hide", "opsOverlay")]
+    state = json.loads(adapter.state_path.read_text())
+    assert state["status_overlay_hidden_sources"] == ["statsOverlay"]
+
+    failures.clear()
+    request_id = state["rotation_request_id"]
+    assert adapter.manager.run_rotation(request_id) == "completed"
+    state = json.loads(adapter.state_path.read_text())
+    assert "status_overlay_hidden_sources" not in state
+
+
+def test_lawsim_adapter_wires_the_real_status_rail_control(tmp_path):
+    g, _now, _factory, _store, _switch = _setup(tmp_path)
+    adapter = LawSimCornerAdapter(g, _corner(duration=1))
+    assert adapter.manager.status_overlay_control is not _noop_status_overlay_control
 
 
 def test_lawsim_corner_audio_enabled_stored(tmp_path):
@@ -645,7 +884,7 @@ def test_view_html_shows_rules_goal_law_card_and_next_agenda():
     assert "次の議題" in HTML
 
 
-def test_narration_uses_japanese_metric_labels():
+def test_narration_uses_japanese_story_line():
     from docich.lawsim_narration import narration_text
 
     text = narration_text(
@@ -657,6 +896,7 @@ def test_narration_uses_japanese_metric_labels():
                 {"index": 0, "kind": "start", "text": "open"},
                 {"index": 1, "kind": "turn", "text": "x"},
             ],
+            "initialMetrics": {"production": 40, "planProgress": 0},
             "turns": [{
                 "turn": 1,
                 "lawName": "L",
@@ -664,13 +904,170 @@ def test_narration_uses_japanese_metric_labels():
                 "deltas": {"production": 5},
                 "planGain": 4,
                 "events": [],
-                "metricsAfter": {"production": 45},
+                "metricsAfter": {"production": 45, "planProgress": 4},
             }],
         },
         frame_index=1,
     )
-    assert "生産+5" in text
-    assert "計画前倒し+4" in text
+    assert "L" in text
     assert "テスト法律の内容" in text
+    assert "生産" in text
+    assert "計画は" in text and "パーセント" in text
     assert "production" not in text
 
+
+def test_opening_narration_explains_the_corner_and_rules():
+    from docich.lawsim_story import MAX_LINE, frame_story
+
+    text = frame_story(
+        {
+            "title": "第1期最高会議 — 第一次五カ年計画",
+            "republic": "シンセティカ社会主義共和国（架空）",
+            "rules": {
+                "goal": "計画ゲージが100に到達 → 五カ年計画達成",
+                "collapse": "支持・党規律・外貨のいずれかが0、または闇市場が100 → 政権崩壊",
+            },
+            "frames": [{"index": 0, "kind": "start"}],
+            "turns": [{"turn": n} for n in range(1, 12)],
+        },
+        0,
+    )
+
+    assert len(text) <= MAX_LINE
+    assert "合成シミュレーション" in text
+    assert "法案が国家指標と都市へどう効くか" in text
+    assert "計画100" in text
+    assert "崩壊" in text
+
+
+
+def test_lawsim_frame_advance_waits_for_lawsim_audio_queue(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from docich import lawsim_narration
+
+    (tmp_path / "docich.toml").write_text("", encoding="utf-8")
+    g = SimpleNamespace(state_dir=tmp_path / "run")
+    now = [1000.0]
+    manager = LawSimCornerManager(g, audio_enabled=True, clock=lambda: now[0])
+    monkeypatch.setattr(manager, "_voice_queue_observable", lambda: True)
+    in_flight = [1]
+    monkeypatch.setattr(lawsim_narration, "voice_items_in_flight",
+                        lambda _g: in_flight[0])
+
+    frames = []
+
+    def fake_announcement(g, *, audio_enabled=False, frame_index=None, **kwargs):
+        frames.append(frame_index)
+        return {"overlay": "skipped", "speech": "sent", "frame_index": frame_index,
+                "frame_count": 2, "speech_text": "読み上げ本文"}
+
+    monkeypatch.setattr("docich.lawsim_narration.announcement", fake_announcement)
+    runtime_id = "g7-abc123def"
+    state = {"started_at": 1000.0, "narration_next_at": 1000.0,
+             "narration_next_frame": 0, "narration_frame_count": 0,
+             "lawsim_runtime_identity": {
+                 "game": VIEW_NAME, "runtime_id": runtime_id,
+                 "generation": 7, "lease_id": "lease-1",
+             }}
+
+    manager._narrate_due(state)
+    assert frames == [0]
+    assert state["narration_pending"]["wait"] == "queue"
+
+    now[0] = 1001.0
+    manager._narrate_due(state)
+    assert frames == [0]  # still playing after 1s; no fixed 16s timer is involved
+
+    in_flight[0] = 0
+    now[0] = 1002.0
+    manager._narrate_due(state)
+    assert frames == [0, 1]
+    progress = json.loads((g.state_dir / "runtimes" / runtime_id /
+                           "lawsim_progress.json").read_text(encoding="utf-8"))
+    assert progress["frame_index"] == 1 and progress["speaking"] is True
+
+
+def test_lawsim_muted_frames_are_manager_paced_and_bounded(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    (tmp_path / "docich.toml").write_text("", encoding="utf-8")
+    g = SimpleNamespace(state_dir=tmp_path / "run")
+    now = [1000.0]
+    manager = LawSimCornerManager(g, audio_enabled=False, clock=lambda: now[0])
+    frames = []
+    overlays = []
+
+    def fake_announcement(g, *, audio_enabled=False, frame_index=None, **kwargs):
+        frames.append(frame_index)
+        overlays.append(kwargs.get("overlay", "missing"))
+        return {"overlay": "skipped", "speech": "skipped", "frame_index": frame_index,
+                "frame_count": 2, "speech_text": "読み上げ本文"}
+
+    monkeypatch.setattr("docich.lawsim_narration.announcement", fake_announcement)
+    runtime_id = "g7-abc123def"
+    state = {"started_at": 1000.0, "narration_next_at": 1000.0,
+             "narration_next_frame": 0, "narration_frame_count": 0,
+             "lawsim_runtime_identity": {
+                 "game": VIEW_NAME, "runtime_id": runtime_id,
+                 "generation": 7, "lease_id": "lease-1",
+             }}
+
+    manager._narrate_due(state)
+    assert frames == [0] and state["narration_next_frame"] == 1
+    now[0] = 1005.0
+    manager._narrate_due(state)
+    assert frames == [0]
+    now[0] = 1016.0
+    manager._narrate_due(state)
+    assert frames == [0, 1] and state["narration_next_frame"] == 2
+    now[0] = 1032.0
+    manager._narrate_due(state)
+    assert frames == [0, 1]
+    assert overlays == [None, None]
+
+
+def test_view_api_exposes_current_progress_and_reloads_it(tmp_path):
+    path = tmp_path / "lawsim_session.json"
+    path.write_bytes(_stored_body(0))
+    payload = load_payload(path)
+    progress_path = tmp_path / "lawsim_progress.json"
+    progress_path.write_text(json.dumps({
+        "frame_index": 0, "speaking": True, "updated_at": 1000.0,
+    }), encoding="utf-8")
+    lease = str(uuid.uuid4())
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        handler_for(payload, "g4-view", generation=4, lease_id=lease,
+                    progress_file=progress_path),
+    )
+    worker = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05})
+    worker.start()
+    try:
+        status, body = _get(server.server_port, "/api/lawsim")
+        assert status == 200
+        assert json.loads(body)["progress"] == {
+            "frame_index": 0, "speaking": True, "updated_at": 1000.0,
+        }
+        progress_path.write_text(json.dumps({
+            "frame_index": 3, "speaking": False, "updated_at": 1016.0,
+        }), encoding="utf-8")
+        status, body = _get(server.server_port, "/api/lawsim")
+        assert status == 200
+        assert json.loads(body)["progress"]["frame_index"] == 3
+        progress_path.write_text("not json", encoding="utf-8")
+        status, body = _get(server.server_port, "/api/lawsim")
+        assert status == 200 and "progress" not in json.loads(body)
+    finally:
+        server.shutdown()
+        server.server_close()
+        worker.join(5.0)
+
+
+def test_lawsim_view_polls_progress_without_a_fixed_page_timer():
+    assert "page=(page+1)%data.frames.length" not in HTML
+    assert "__PAGE_SECONDS__" not in HTML
+    assert "progress.frame_index" in HTML
+    assert "setInterval(poll,1000)" in HTML
+    # The city canvas animation remains independent and keeps running while the
+    # frame pointer waits for narration completion.
+    assert "setInterval(sceneTick,100)" in HTML

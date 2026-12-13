@@ -56,7 +56,9 @@ def test_chunk_ranges_cover_every_move_with_a_bounded_count():
 def test_fallback_chunk_text_explains_a_turning_point_and_a_comparison():
     text = show.fallback_chunk_text(_kifu(), 1, 5)
 
-    assert "焦点は3手目▲2二角成" in text
+    assert "3手目▲2二角成" in text
+    assert "焦点は" not in text
+    assert "後で打つ選択肢を得ています" not in text
     assert "4手目△同銀で取り返され" in text
     assert "交換の代償" in text and "比較候補" in text
     assert "最善手は判定していません" in text
@@ -82,12 +84,28 @@ def test_build_show_is_bounded_and_carries_the_board_per_move():
     assert payload["done"] is False
     assert payload["moves"][2]["notation"] == "▲2二角成"
     assert all(len(move["board"]) == 162 for move in payload["moves"])
+    assert payload["moves"][2]["hands"] == {"sente": {"B": 1}, "gote": {}}
+    assert payload["moves"][3]["hands"] == {"sente": {"B": 1}, "gote": {"B": 1}}
+    assert payload["moves"][4]["hands"] == {"sente": {}, "gote": {"B": 1}}
     assert payload["runtime_id"] == "g4-a1b2c3d4" and payload["generation"] == 4
     assert payload["result"]["outcome"] == "win"
     with pytest.raises(show.ShowError):
         show.build_show([], color="sente")
     with pytest.raises(show.ShowError):
         show.build_show(_kifu() * (show.MAX_SHOW_MOVES + 1), color="sente")
+
+
+def test_build_show_bounds_each_hand_snapshot():
+    moves = _kifu()
+    moves[0]["hands"] = {
+        "sente": {"B": 2, "X": 9, "P": 19, "S": -1, "G": True},
+        "gote": {"R": "2"},
+        "white": {"B": 99},
+    }
+
+    payload = show.build_show(moves, color="sente")
+
+    assert payload["moves"][0]["hands"] == {"sente": {"B": 2}, "gote": {}}
 
 
 def test_write_and_read_show_are_bounded_and_runtime_pinned(tmp_path):
@@ -125,16 +143,16 @@ def test_write_show_is_atomic_and_never_leaves_a_temp_file(tmp_path):
 
 
 def test_build_show_carries_a_bounded_verified_status_strip():
-    status = {"rating": "1005→1003", "clock": "AI計9秒 / 相手計66秒",
-              "fouls": "AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回",
+    status = {"rating": "1005→1003", "clock": "同志AI計9秒 / 相手計66秒",
+              "fouls": "同志AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回",
               "junk": "x" * 200}
     payload = show.build_show(_kifu(), color="sente", status=status)
 
     # Unknown keys and over-long values never reach the bounded payload.
-    assert payload["status"] == {"rating": "1005→1003", "clock": "AI計9秒 / 相手計66秒",
-                                 "fouls": "AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
+    assert payload["status"] == {"rating": "1005→1003", "clock": "同志AI計9秒 / 相手計66秒",
+                                 "fouls": "同志AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
     assert show.build_show(_kifu(), color="sente")["status"] is None
-    for broken in (None, "AIの勝ち", {"rating": 1005}, {"rating": "x" * (show.STATUS_VALUE_LIMIT + 1)}):
+    for broken in (None, "同志AIの勝ち", {"rating": 1005}, {"rating": "x" * (show.STATUS_VALUE_LIMIT + 1)}):
         assert show.build_show(_kifu(), color="sente", status=broken)["status"] is None
 
 
@@ -228,3 +246,86 @@ def test_view_script_is_valid_javascript(tmp_path):
     path.write_text(body, encoding="utf-8")
     check = subprocess.run([node, "--check", str(path)], capture_output=True, text=True)
     assert check.returncode == 0, check.stderr
+
+
+def _foul(**overrides):
+    card = {"moveNumber": 3, "side": "sente", "usi": "P*5c", "from_sq": None,
+            "to_sq": "5c", "notation": "▲5三歩打", "actor": "同志AI",
+            "reason": "occupied_drop", "reason_label": "駒のあるマスへの駒打ち",
+            "commentary": "3手目の前、同志AIが▲5三歩打としました。",
+            "note": "同志AI ▲5三歩打 — 駒のあるマスへの駒打ち（5三に相手の歩がいた）"}
+    card.update(overrides)
+    return card
+
+
+def _ending(**overrides):
+    ending = {"active": False, "reason": "checkmate", "label": "詰み",
+              "text": "ここで詰みです。", "king_sq": "5a", "attacker_sq": "2b"}
+    ending.update(overrides)
+    return ending
+
+
+def test_show_carries_bounded_foul_cards_and_the_ending_state(tmp_path):
+    payload = show.build_show(_kifu(), color="sente", fouls=[_foul(), _foul(moveNumber=0), "bad"],
+                              ending=_ending())
+
+    assert payload["active_foul"] is None
+    assert isinstance(payload["initial_board"], str) and len(payload["initial_board"]) == 162
+    assert len(payload["fouls"]) == 1
+    assert payload["fouls"][0]["to_sq"] == "5c"
+    assert payload["fouls"][0]["note"].startswith("同志AI ▲5三歩打")
+    assert payload["ending"]["label"] == "詰み" and payload["ending"]["active"] is False
+
+    show.write_show(tmp_path, payload, index=2, active_foul=payload["fouls"][0])
+    loaded = show.read_show(tmp_path)
+    assert loaded["active_foul"]["moveNumber"] == 3
+    ending = dict(payload["ending"], active=True)
+    show.write_show(tmp_path, payload, index=5, ending=ending, done=True)
+    loaded = show.read_show(tmp_path)
+    assert loaded["ending"]["active"] is True and loaded["ending"]["king_sq"] == "5a"
+
+    projection = show.show_view(loaded)
+    assert projection["fouls"][0]["usi"] == "P*5c"
+    assert projection["active_foul"]["reason_label"] == "駒のあるマスへの駒打ち"
+    assert projection["ending"]["text"] == "ここで詰みです。"
+
+
+def test_build_show_marks_moves_that_give_check():
+    moves = sb.annotate([
+        {"usi": "7g7f", "by": "sente"},
+        {"usi": "3c3d", "by": "gote"},
+        {"usi": "8h3c+", "by": "sente"},
+    ])
+
+    payload = show.build_show(moves, color="sente")
+
+    assert [move["check"] for move in payload["moves"]] == [False, False, True]
+    assert "foul.note||" in view.HTML
+    assert "if(move.check)return" in view.HTML
+
+
+def test_foul_note_is_optional_and_bounded():
+    long_note = _foul(note="x" * (show.MAX_FOUL_NOTE + 1))
+    payload = show.build_show(_kifu(), color="sente", fouls=[long_note])
+    assert "note" not in payload["fouls"][0]
+
+    no_note = _foul()
+    no_note.pop("note", None)
+    payload = show.build_show(_kifu(), color="sente", fouls=[no_note])
+    assert "note" not in payload["fouls"][0]
+
+
+def test_foul_and_ending_projection_drop_drifted_fields(tmp_path):
+    payload = show.build_show(
+        _kifu(), color="sente",
+        fouls=[_foul(moveNumber=999, usi="P*5c"), _foul(to_sq="zz", commentary="x" * 300)],
+        ending=_ending(text="x" * 300, king_sq="zz"))
+
+    # Too-long commentary drops the whole card; an unknown square alone is nulled.
+    assert payload["fouls"] == []
+    assert payload["ending"] is None
+
+    valid = _foul(to_sq="zz")
+    payload = show.build_show(_kifu(), color="sente", fouls=[valid], ending=_ending(king_sq="zz"))
+    assert payload["fouls"][0]["to_sq"] is None
+    assert payload["ending"]["king_sq"] is None

@@ -15,11 +15,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from docich import hanjuku_bot
+from docich.hanjuku.flows import battle as battle_flow
 from docich.hanjuku.flows import battle_menus as menus
 from docich.hanjuku.judgment.akematsu import akematsu_assessment
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku.os_layer.pixels import read_png
-from docich.hanjuku.os_layer.screen import parse
+from docich.hanjuku.os_layer.screen import Battle, Screen, parse, _card_picker_rows
+from docich.hanjuku_font import TextLine
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'tests' / 'fixtures' / 'hanjuku'
 PAN_EDGE = FIXTURES / 'g1075-dionysus-command-pan-edge.png'   # 19:16:32, こ/も/た at x248
@@ -44,6 +46,16 @@ def state(ally='デュオニソス', enemy='キャンディー'):
     return {'chapter': 4, 'policy': {'chapter': 4, 'battle': cur}, 'screen_kind': 'text'}
 
 
+def seed_state():
+    st = state('ゼウス', 'クイーン')
+    mem = st['policy']
+    mem.pop('battle', None)
+    st['chapter'] = 1
+    mem['chapter'] = 1
+    battle_flow._boss_entry_seed(mem, 'ゼウス', 'けっかい', '1-B1')
+    return st
+
+
 def run(st, *paths):
     decisions, buttons = [], []
     for path in paths:
@@ -54,16 +66,23 @@ def run(st, *paths):
 
 
 def test_the_fixtures_read_as_measured():
-    assert kind(PAN_EDGE) == 'monster_menu_pending'
-    assert kind(PAN) == 'monster_menu_pending'
+    assert kind(PAN_EDGE) == 'egg_battle_menu_pending'
+    assert kind(PAN) == 'egg_battle_menu_pending'
     assert kind(ATTACK) == 'text'
 
 
 def test_our_generals_box_panning_in_is_not_confirmed():
     st, decisions, buttons = run(state(), PAN_EDGE, PAN)
     assert buttons == [[], []]
-    assert 'monster_menu_drawing' in decisions
+    assert 'egg_battle_menu_drawing' in decisions
     assert st['policy']['battle']['summon_scene'] is True
+
+
+def test_a_static_partial_command_box_is_promoted_after_the_draw_cap():
+    st, decisions, buttons = run(state(), *([PAN] * (menus.EGG_BATTLE_MENU_PENDING_MAX + 2)))
+    assert buttons[:menus.EGG_BATTLE_MENU_PENDING_MAX] == [[]] * menus.EGG_BATTLE_MENU_PENDING_MAX
+    assert buttons[menus.EGG_BATTLE_MENU_PENDING_MAX] != []
+    assert 'egg_battle_menu_incomplete' in decisions
 
 
 def test_a_summon_dialogue_page_is_acknowledged_only_once_it_stays():
@@ -72,6 +91,20 @@ def test_a_summon_dialogue_page_is_acknowledged_only_once_it_stays():
     st, decisions, buttons = run(state(), PAN, KYUU, KYUU, ATTACK, ATTACK, *[KYUU] * 5)
     assert buttons[1:] == [[], [], [], [], [], [], [], ['a'], []]
     assert decisions.count('summon_dialogue_paced') == 1
+    assert decisions.count('summon_dialogue_advanced') == 1
+
+
+def test_a_boss_entry_seed_dialogue_uses_the_paced_a():
+    st = seed_state()
+    panel = Screen([], None, '', battle=Battle('クイーン', 70, 'ゼウス', 74), kind='battle')
+    assert battle_flow.battle_step(panel, st['policy']) == []
+    assert st['policy']['battle']['panel'] == 'boss_entry_seed'
+    st, decisions, buttons = run(st, KYUU, KYUU, KYUU, KYUU)
+    assert buttons == [[], [], [], ['a']]
+    assert decisions.count('summon_dialogue_paced') == 1
+    assert decisions.count('summon_dialogue_advanced') == 1
+    assert st['policy']['battle']['panel'] == 'boss_entry_seed'
+    assert st['policy']['battle']['summon_scene'] is True
 
 
 def test_dialogue_outside_a_summon_battle_keeps_its_immediate_a():
@@ -101,3 +134,98 @@ def test_an_egg_monster_entrance_starts_the_paced_scene():
     st, _, buttons = run(state('リーキ', 'ヴィーナス'), ENTRANCE, KYUU, *[ENTRANCE] * 4)
     assert buttons == [[], [], [], [], [], ['a']]
     assert st['policy']['battle']['summon_scene'] is True
+
+def test_field_phase_summon_dialogue_is_owned_and_paced():
+    # docich#6361: the live classifier can keep a summon battle's text in the
+    # field phase. It is still the same auto-advancing dialogue, so the generic
+    # field/text no-input fallback must not reach it first.
+    screen = Screen([], None, 'あけまつ が あらわれた!', kind='text')
+    mem = {'battle': {'summon_scene': True}, '_records': []}
+    for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
+        assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', [], 'digest') == []
+    assert menus.summon_dialogue_pace(
+        screen, mem, 'field', 'text', [], 'digest') == [menus.pad('a')]
+    assert any(r['decision'] == 'summon_dialogue_paced' for r in mem['_records'])
+    assert any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
+
+
+def test_event_and_concert_phase_boss_entry_dialogue_is_owned_and_paced():
+    # docich#6418: a measured boss entry can keep its pre-combat text in the
+    # event/concert phase. The scripted-scene default otherwise sends A every
+    # observation before the summon menu owner can read the box.
+    screen = Screen([], None, 'ハードマン が あらわれた!', kind='text')
+    for phase in ('event', 'concert'):
+        mem = {'battle': {'summon_scene': True}, '_records': []}
+        for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
+            assert menus.summon_dialogue_pace(screen, mem, phase, 'text', [], 'digest') == []
+        assert menus.summon_dialogue_pace(
+            screen, mem, phase, 'text', [], 'digest') == [menus.pad('a')]
+        assert any(r['decision'] == 'summon_dialogue_paced' for r in mem['_records'])
+        assert any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
+
+
+
+def test_summon_menu_latch_paces_entrance_dialogue_before_a_battle_panel():
+    screen = Screen([], None, '', kind='unknown')
+    mem = {'_records': []}
+    menus._summon_scene(mem)
+    assert mem['summon_scene'] is True
+    for index in range(8):
+        assert menus.summon_dialogue_pace(
+            screen, mem, 'field', 'unknown', [menus.pad('a')], f'changing-{index}') == []
+    assert not any(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records'])
+    for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
+        assert menus.summon_dialogue_pace(screen, mem, 'field', 'unknown', [], 'stalled') == []
+    assert menus.summon_dialogue_pace(
+        screen, mem, 'field', 'unknown', [], 'stalled') == [menus.pad('a')]
+    assert sum(r['decision'] == 'summon_dialogue_paced' for r in mem['_records']) == 1
+    assert sum(r['decision'] == 'summon_dialogue_advanced' for r in mem['_records']) == 1
+
+
+def test_pending_summon_scene_latch_is_transferred_to_the_battle():
+    screen = Screen([], None, ' entrance', kind='text')
+    mem = {'_records': []}
+    menus._summon_scene(mem)
+    assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', [], 'one') == []
+    mem['battle'] = {'ally': 'リーキ'}
+    assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', [], 'two') == []
+    assert mem['battle']['summon_scene'] is True
+    assert mem['battle']['summon_dialogue_paced'] is True
+    assert 'summon_scene' not in mem
+
+
+def test_summon_pacing_does_not_swallow_a_card_picker_selection():
+    # g1639 2026-12-13 11:55/11:56: a text-classified in-battle card picker
+    # returned its selection A, but the summon-dialogue pacer treated that
+    # same-shaped single A as dialogue input and replaced it with no input.
+    # cards_selected had already been mutated, so the unpressed card became
+    # selected-but-unconfirmed and the rescue flow wasted the battle retrying it.
+    row = TextLine(176, tuple((176 + 8 * i, ch) for i, ch in enumerate('ゼンマイン')))
+    screen = Screen([], None, 'ゼンマイン', kind='text')
+    screen.menu_rows = [row]
+    assert _card_picker_rows(screen) is True
+    mem = {'battle': {'summon_scene': True, 'card_flow': {'stage': 'list', 'card': 'ゼンマイン'}}, '_records': []}
+    action = [menus.pad('a')]
+    assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', action, 'digest') is action
+
+
+def test_field_phase_summon_dialogue_does_not_override_another_owner():
+    screen = Screen([], None, 'あけまつ が あらわれた!', kind='text')
+    mem = {'battle': {'summon_scene': True}, '_records': []}
+    other = [menus.pad('b')]
+    assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', other, 'digest') is other
+
+
+def test_paced_summon_dialogue_records_the_measured_battle_step():
+    # Same attribution contract as docich#6703: summon dialogue belongs to the
+    # battle record, not to whichever boss-wave order is active in the plan.
+    screen = Screen([], None, 'あけまつ が あらわれた!', kind='text')
+    mem = {'plan': {'active': 'A:next-order'},
+           'battle': {'summon_scene': True, 'step': 'A:boss-entry'},
+           '_records': []}
+    for _ in range(menus.SUMMON_DIALOGUE_LOOKS - 1):
+        assert menus.summon_dialogue_pace(screen, mem, 'field', 'text', [], 'digest') == []
+    assert menus.summon_dialogue_pace(
+        screen, mem, 'field', 'text', [], 'digest') == [menus.pad('a')]
+    paced = next(r for r in mem['_records'] if r['decision'] == 'summon_dialogue_paced')
+    assert paced['chart_step'] == 'A:boss-entry'

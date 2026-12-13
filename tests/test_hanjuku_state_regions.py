@@ -10,7 +10,7 @@ accessors themselves.
 from docich.hanjuku.state import regions
 from docich.hanjuku.state.regions import (FLOW, JOURNAL, PLAN, WORLD,
                                           KEY_OWNERSHIP, flow, journal, plan, world,
-                                          migrate_legacy_state)
+                                          migrate_legacy_state, peek_owned_value)
 from test_hanjuku_execution_binding import confirm, memory
 
 
@@ -40,6 +40,23 @@ def test_legacy_flat_keys_migrate_into_their_region_once():
     assert 'departure_request' not in mem
     assert 'departure_miss' not in mem
     assert '_departure_input' not in mem
+
+
+def test_peek_owned_value_reads_legacy_flat_state_without_mutating_mem():
+    mem = {'house': {'phase': 'roster'},
+           'army_count_check': {'stage': 'unverified'}}
+    assert peek_owned_value(mem, 'house') == {'phase': 'roster'}
+    assert peek_owned_value(mem, 'army_count_check') == {'stage': 'unverified'}
+    assert mem == {'house': {'phase': 'roster'},
+                   'army_count_check': {'stage': 'unverified'}}
+
+
+def test_peek_owned_value_prefers_a_new_flat_write_over_the_region_copy():
+    mem = {'flow': {'house': {'phase': 'close'}},
+           'house': {'phase': 'roster'}}
+    assert peek_owned_value(mem, 'house') == {'phase': 'roster'}
+    assert mem['flow']['house'] == {'phase': 'close'}
+    assert mem['house'] == {'phase': 'roster'}
 
 
 def test_migration_overwrites_stale_region_value_with_new_flat_output():

@@ -33,6 +33,9 @@ LAYER_RANK = {
     'strategy': 2,
     'judgment': 3,
     'flows': 4, 'reporting': 4, 'month_audit': 4,
+    # Reuses the monthly audit's incident/gh pipeline from outside it; nothing
+    # inside the package imports this module.
+    'fault_issue': 5,
     'orchestrator': 5,
 }
 
@@ -46,6 +49,9 @@ LEGACY_LAYER = {
     # The observer's run/lifecycle module; the month audit only appends its
     # sealed record through the existing bounded append_log writer.
     'hanjuku_run': 'flows',
+    # The month audit lazily reads the durable cleared count for the 30-minute
+    # progress monitor; the progress record is not a chart/data source.
+    'hanjuku_progress': 'flows',
 }
 LEGACY_RANK = {'data': 0, 'os_layer': 1, 'strategy': 2, 'flows': 4}
 # Compatibility names over this package; no layer module may depend on them.

@@ -17,11 +17,12 @@ import time
 from ... import hanjuku_chart as chart
 from ..decision_log import _record
 from ..os_layer import roster as _roster
-from ..os_layer.commands import fort_list_batch, menu_to, pad
+from ..os_layer.commands import fort_list_batch, menu_move, menu_to, move_actions, pad
 from ..os_layer.navigation import Y_JUMP_OFFSET
 from ..os_layer.readers import (
     FORT_MENU_COMMANDS, _current, _options, fort_list_open, is_camp_menu, is_fort_menu)
-from ..state.regions import plan as _plan_region, world as _world
+from ..state.session_phases import BossPursuitPhase
+from ..state.regions import flow as _flow, plan as _plan_region, world as _world
 from . import house
 
 PURSUIT_READ_LIMIT = 90
@@ -56,6 +57,8 @@ PURSUIT_STALE_TICKS = 21600
 # march takes about six). Aim one measured displacement ahead instead, clamped
 # so the lead cell stays on the island.
 PURSUIT_LEAD_TICKS = 360      # march time the lead covers (~6 min)
+PURSUIT_CELL_FRESH_TICKS = 600  # a measured boss cell this fresh licenses a stale re-aim
+CH9_AMBUSH_X_OFFSET = chart.CH9_AMBUSH_X_OFFSET
 PURSUIT_LEAD_MAX = 240        # px, total offset cap
 # A general placed on the orbit must be allowed to wait for the boss to come
 # round: re-aiming it every PURSUIT_COOLDOWN (4 min) would move it before the
@@ -102,6 +105,71 @@ FORT_LIST_SEEK_LIMIT = 8      # list steps spent looking for the boss general in
 CH9_CLIFF_EAST_X = chart.CH9_CLIFF_EAST_X
 CH9_CLIFF_POCKET_Y = chart.CH9_CLIFF_POCKET_Y
 CH9_EAST_MOUTH = chart.CH9_EAST_MOUTH   # the east area's north entrance off the corridor
+FAILED_AIMS_LIMIT = 6
+PURSUIT_STUCK_STREAK = 4
+PURSUIT_STUCK_COOLDOWN = 960
+# How far a held orbit cell may sit from a tracked point and still be "on the
+# track": the track points are deduplicated on a 16 px grid.
+TRACK_HOLD_PX = 24
+
+
+def _pair(value):
+    return (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(type(v) is int for v in value))
+
+
+def _manhattan(a, b):
+    return abs(a[0] - b[0]) + abs(a[1] - b[1])
+
+
+def _track_cells(mem):
+    """The distinct measured boss cells of the track."""
+    return chart.ch9_boss_track_cells(mem)
+
+
+def _orbit_aims(mem):
+    """The tracked boss cells as aims (the ambush x shift applied)."""
+    return chart.ch9_orbit_aims(mem)
+
+
+def on_orbit(mem, world):
+    """True when ``world`` stands on an aim of the orbit, on this side of the wall."""
+    if not (isinstance(world, (list, tuple)) and len(world) == 2):
+        return False
+    points = _orbit_aims(mem)
+    for entry in (mem.get(LIST_KEY) or {}).values():
+        if not (isinstance(entry, dict) and _pair(entry.get('orbit_cell'))):
+            continue
+        points.append(entry['orbit_cell'])
+        if (entry.get('ambush_cell') == entry['orbit_cell']
+                and _pair(entry.get('placed_cell'))):
+            points.append(entry['placed_cell'])
+    return any(chart.ch9_near(world, point) for point in points)
+
+
+def _march_order(spot):
+    """Sort key: cells reachable in a straight march first, then the nearest."""
+    return lambda c: (chart.ch9_wall_crossed(spot, c), _manhattan(spot, c), tuple(c))
+
+
+def nearest_orbit_cell(mem, world):
+    """The aim on the orbit nearest to ``world``; None while the track is thin."""
+    return chart.ch9_nearest_orbit_cell(mem, world)
+
+
+def _latched_unit(entry, unit_world):
+    """``unit_world`` corrected by the general's two-reading cliff-side latch."""
+    if isinstance(entry, dict) and _pair(unit_world):
+        return chart.ch9_latched_position(entry, unit_world)
+    return unit_world
+
+
+def _note_unit_side_once(entry, probe, unit_world):
+    """Count one fresh unit reading toward the cliff-side hysteresis."""
+    if isinstance(entry, dict) and _pair(unit_world) and not probe.get('side_observed'):
+        chart.ch9_note_cliff_side(entry, unit_world)
+        probe['side_observed'] = True
+    return _latched_unit(entry, unit_world)
 
 
 def _drop_probe(mem):
@@ -110,7 +178,7 @@ def _drop_probe(mem):
     A remembered y_jump keeps the map flow steering a view nobody owns; a
     remembered y_jump_return / y_jumped record reads as a finished jump.
     """
-    mem.pop('boss_pursuit', None)
+    _flow(mem).pop('boss_pursuit', None)
     mem.pop('pursuit_lead', None)
     mem.pop('pursuit_aim', None)
     jump = mem.get('y_jump')
@@ -150,6 +218,61 @@ def _mark_lost(mem, general):
     mem.setdefault('generals_lost_at', {})[general] = time.time()
 
 
+def _retire_evicted_orders(mem):
+    """Retire the plan orders of already-evicted wave generals.
+
+    The eviction can happen before the order is retired (or the wave is
+    already empty), and a pending boss order whose general was evicted can
+    never launch, which keeps the イデ！->ボス sortie from being planned.
+    """
+    evicted = mem.get('boss_wave_evicted') or {}
+    if not isinstance(evicted, dict) or not evicted:
+        return
+    orders = mem.setdefault('plan', {}).setdefault('orders', {})
+    if not isinstance(orders, dict):
+        return
+    retired = mem.setdefault('boss_wave_evicted_retired', {})
+    for general, step in list(evicted.items()):
+        if not isinstance(step, str) or not step or retired.get(general) == step:
+            continue
+        if orders.get(step) in ('pending', None):
+            orders[step] = 'failed'
+            retired[general] = step
+            _record(mem, 'boss_order_retired_evicted', general=general, chart_step=step,
+                    reason='追放済み将軍のボス注文は出撃できないため失敗にし、到達可能な城から新しいボス注文を作らせる')
+
+
+def _evict_unreachable_waves(mem, wave):
+    """Owner 2026-11-27: a stale wave general stranded west of the ch9 cliff
+    can never reach the boss area; evict it so a fresh wave launches from a
+    reachable castle (イデ！ and the east). Recall to イデ！ is not assumed --
+    reachable castle. Recall to the last corridor castle is not assumed --
+    the general may not be able to enter it at all."""
+    now = int(mem.get('tick') or 0)
+    for general, entry in list(wave.items()):
+        if not isinstance(entry, dict):
+            continue
+        uw = entry.get('unit_world')
+        launched = entry.get('launched')
+        if (isinstance(uw, (list, tuple)) and len(uw) == 2
+                and type(launched) is int and now - launched >= PURSUIT_STALE_TICKS
+                and not chart.ch9_boss_approachable(uw)):
+            wave.pop(general, None)
+            mem.setdefault('boss_wave_evicted', {})[general] = entry.get('step')
+            # The evicted general's boss order can never launch: retire it so
+            # the planner builds a fresh boss wave from a reachable castle
+            # (live 2026-11-27: the stale pending orders kept the イデ！->ボス
+            # sortie from ever being planned).
+            step = entry.get('step')
+            if isinstance(step, str) and step:
+                orders = mem.setdefault('plan', {}).setdefault('orders', {})
+                if isinstance(orders, dict) and orders.get(step) in ('pending', None):
+                    orders[step] = 'failed'
+            _record(mem, 'boss_wave_unreachable_evicted', general=general,
+                    observed_metric={'unit_world': list(uw), 'step': entry.get('step')},
+                    reason='崖の西に取り残された古いウェーブ将軍は到達不能のため追放し、到達可能な城から新しいウェーブを出す')
+
+
 def track(mem):
     """Merge boss-target sorties into the remembered pursuit list (owner rule).
 
@@ -159,6 +282,10 @@ def track(mem):
     sorties = _world(mem).get('sorties') or {}
     garrison = _world(mem).get('garrison') or {}
     lost = set(mem.get('generals_lost') or ())
+    ch = mem.get('chapter') or 0
+    road = chart.corridor(ch) or ()
+    boss_source = road[-1] if (ch == 9 and road) else None
+    evicted = mem.get('boss_wave_evicted') or {}
     wave = mem.setdefault(LIST_KEY, {})
     for step, s in sorties.items():
         general = (s or {}).get('general')
@@ -166,9 +293,16 @@ def track(mem):
         # stays None until the march is bound): ch9 2026-11-17 main line, two
         # boss launches never reached this list and no pursuit ever started.
         target = (s or {}).get('target') or (s or {}).get('planned_target')
-        if target == chart.boss_castle(mem.get('chapter') or 0) \
+        source = (s or {}).get('source')
+        if boss_source and isinstance(source, str) and source and source != boss_source:
+            continue
+        if isinstance(general, str) and general and evicted.get(general) == step:
+            continue
+        if target == chart.boss_castle(ch) \
                 and isinstance(general, str) and general:
             wave.setdefault(general, {'step': step, 'launched': s.get('tick')})
+    _evict_unreachable_waves(mem, wave)
+    _retire_evicted_orders(mem)
     home = {g for residents in garrison.values()
             if isinstance(residents, list) for g in residents}
     stale = mem.get('generals_lost_garrison') or {}
@@ -265,7 +399,7 @@ def wave_active(mem):
 
 def pursuit_suspended(mem):
     """The roster route failed twice; let the camp recall own the field."""
-    until = mem.get('boss_pursuit_suspended')
+    until = _flow(mem).get('boss_pursuit_suspended')
     return type(until) is int and int(mem.get('tick') or 0) < until
 
 
@@ -301,19 +435,26 @@ def ambush_contact(mem):
         aim = entry.get('ambush_cell')
         if not (isinstance(aim, (list, tuple)) and len(aim) == 2):
             continue
-        if abs(aim[0] - cell[0]) + abs(aim[1] - cell[1]) > 16:
+        shift = CH9_AMBUSH_X_OFFSET if (mem.get('chapter') or 0) == 9 else 0
+        if tuple(aim) in (chart.CH9_BOSS_WAYPOINT, chart.CH9_EAST_MOUTH):
+            shift = 0
+        base_aim = (aim[0] - shift, aim[1])
+        if abs(base_aim[0] - cell[0]) + abs(base_aim[1] - cell[1]) > 16:
             continue
         last = entry.get('contact_tick')
         if type(last) is int and now - last < PURSUIT_COOLDOWN:
             continue
         entry['contact_tick'] = now
-        metric = {'boss_cell': list(cell), 'aim': list(aim)}
+        metric = {'boss_cell': list(cell), 'aim': list(aim), 'aim_base': list(base_aim)}
         if isinstance(unit, (list, tuple)) and len(unit) == 2:
             metric['unit_world'] = list(unit)
             metric['unit_dist'] = [cell[0] - unit[0], cell[1] - unit[1]]
         _record(mem, 'boss_ambush_contact', general=general,
                 observed_metric=metric,
                 reason='ボスが待ち伏せの狙いセルに到達（将軍との接触とは別）')
+
+
+_aim_failed = chart.ch9_aim_failed
 
 
 def _note_redirect_move(mem, entry, probe, metric):
@@ -331,10 +472,54 @@ def _note_redirect_move(mem, entry, probe, metric):
         return
     prior = entry.get('move_from')
     entry['unit_world'] = list(unit)
-    if (isinstance(prior, (list, tuple)) and len(prior) == 2
-            and abs(unit[0] - prior[0]) + abs(unit[1] - prior[1]) < 8
-            and entry.get('ambush_cell')):
+    # A unit standing on its last leg (or where that order's Y jump actually
+    # landed, or on its orbit cell) has arrived: it does not move because it is
+    # already there, so that is no rejected order.
+    points = [entry.get('ambush_cell'), entry.get('orbit_cell')]
+    if entry.get('ambush_cell'):
+        points.append(entry.get('placed_cell'))
+    arrived = any(_pair(point) and chart.ch9_near(unit, point) for point in points)
+    # A march to the east mouth may stop a little short of the wall line.
+    # Reaching the mouth counts as having crossed, or the same leg is re-issued
+    # to a unit that will not move and the general is sent home.
+    at_mouth = (entry.get('ambush_cell') == list(chart.CH9_EAST_MOUTH)
+                and abs(unit[1] - chart.CH9_EAST_MOUTH[1]) <= chart.CH9_SIDE_EAST_MARGIN
+                and unit[0] >= chart.ch9_wall_x(unit[1]) - chart.CH9_SIDE_WEST_MARGIN)
+    if at_mouth or (arrived and unit[0] >= chart.ch9_wall_x(unit[1])):
+        entry['cliff_side'] = 'east'
+        entry.pop('cliff_west_reads', None)
+    arrived = arrived or at_mouth
+    moved = None
+    if isinstance(prior, (list, tuple)) and len(prior) == 2:
+        moved = abs(unit[0] - prior[0]) + abs(unit[1] - prior[1])
+    if moved is not None and moved >= 8:
+        entry.pop('failed_aims', None)
+        entry.pop('ambush_offset', None)
+        entry.pop('no_move_streak', None)
+    if arrived:
+        entry.pop('no_move_streak', None)
+        metric['on_station'] = True
+        _record(mem, 'boss_pursuit_on_station', chart_step=probe.get('step'),
+                general=probe.get('general'),
+                observed_metric={'unit_world': list(unit),
+                                 'aim': list(entry.get('ambush_cell') or ()),
+                                 'orbit_cell': list(entry.get('orbit_cell') or ())},
+                reason='将軍は指示した地点に到着しているため、動かないことを拒否と扱わず照準を保つ')
+    elif moved is not None and moved < 8 and entry.get('ambush_cell'):
+        failed_aim = list(entry['ambush_cell'])
+        failed_aims = entry.setdefault('failed_aims', [])
+        if not any(isinstance(f, (list, tuple)) and len(f) == 2
+                   and abs(f[0] - failed_aim[0]) + abs(f[1] - failed_aim[1]) <= 8
+                   for f in failed_aims):
+            failed_aims.append(failed_aim)
+            if len(failed_aims) > FAILED_AIMS_LIMIT:
+                del failed_aims[:-FAILED_AIMS_LIMIT]
+        entry['ambush_offset'] = int(entry.get('ambush_offset') or 0) + 1
+        entry['no_move_streak'] = int(entry.get('no_move_streak') or 0) + 1
         entry.pop('ambush_cell', None)
+        if _pair(entry.get('orbit_cell')) and _manhattan(failed_aim, entry['orbit_cell']) <= 16:
+            entry.pop('orbit_cell', None)
+            entry.pop('orbit_since', None)
         metric['no_move'] = True
         _record(mem, 'boss_pursuit_no_move', chart_step=probe.get('step'),
                 general=probe.get('general'),
@@ -343,14 +528,17 @@ def _note_redirect_move(mem, entry, probe, metric):
     entry['move_from'] = list(unit)
 
 
-def _ambush(mem, general=None):
+def _ambush(mem, general=None, unit=None):
     """A fixed point on the measured boss track for this general.
 
     Owner 2026-11-20: the boss looks random but orbits a fixed track, so
     generals placed *on* that track meet it as it comes round; chasing the
     current cell only follows it. The wave is spread over the track: each
-    general takes a different tracked cell (its index in the sorted wave),
-    so the orbit is covered instead of every unit marching to one point.
+    general takes the nearest tracked cell nobody else holds (cells behind the
+    cliff wall last), so no unit is marched across the island; while its own
+    position is unknown, its index in the sorted wave picks the cell.
+    A general's confirmed ``orbit_cell`` is kept while it still lies on the
+    track and was not rejected, so a re-aim never moves a placed unit.
     None until the track has a real extent.
     """
     cur = (mem.get('boss_cell') or {}).get('cell')
@@ -367,10 +555,33 @@ def _ambush(mem, general=None):
     if abs(far[0] - cur[0]) + abs(far[1] - cur[1]) < 160:
         return None
     if general is None:
-        return far
-    names = sorted((mem.get(LIST_KEY) or {}).keys())
+        return chart.ch9_boss_x_shifted(mem.get('chapter') or 0, far)
+    wave = mem.get(LIST_KEY) or {}
+    names = sorted(wave.keys())
     index = names.index(general) if general in names else 0
-    return distinct[index % len(distinct)]
+    entry = wave.get(general) or {}
+    offset = int(entry.get('ambush_offset') or 0) if isinstance(entry, dict) else 0
+    orbit = entry.get('orbit_cell') if isinstance(entry, dict) else None
+    if (_pair(orbit) and not _aim_failed(entry, orbit)
+            and any(_manhattan(orbit, chart.ch9_boss_x_shifted(mem.get('chapter') or 0, c))
+                    <= TRACK_HOLD_PX for c in distinct)):
+        return (orbit[0], orbit[1])
+    taken = [e['orbit_cell'] for name, e in wave.items()
+             if name != general and isinstance(e, dict) and _pair(e.get('orbit_cell'))]
+    aims = [chart.ch9_boss_x_shifted(mem.get('chapter') or 0,
+                                     distinct[(index + offset + k) % len(distinct)])
+            for k in range(len(distinct))]
+    spot = unit if _pair(unit) else entry.get('unit_world')
+    if _pair(spot):
+        aims.sort(key=_march_order(chart.ch9_latched_position(entry, spot)))
+    # Cells nobody holds first; when every cell is held, sharing one is fine.
+    for held in (taken, ()):
+        for aim in aims:
+            if not (_aim_failed(entry, aim)
+                    or any(_manhattan(aim, other) <= 16 for other in held)):
+                return aim
+    cand = distinct[(index + offset) % len(distinct)]
+    return chart.ch9_boss_x_shifted(mem.get('chapter') or 0, cand)
 
 
 def _lead(mem, probe):
@@ -411,6 +622,84 @@ def _ch9_cliff_detour(unit_world, aim):
     return chart.ch9_cliff_detour(unit_world, aim)
 
 
+def _detour_exhausted(entry, unit_world, aim):
+    """True when the cliff needs a detour but every leg of it was rejected.
+
+    The leg itself is chosen where the Y jump freezes its cell
+    (navigation); this only decides whether to send the general home instead.
+    """
+    return chart.ch9_route_leg(entry, unit_world, aim)[1]
+
+
+def _same_place(mem, probe, unit):
+    """The orbit aim this pursuit would issue, if ``unit`` already stands on it."""
+    general = probe.get('general')
+    entry = (mem.get(LIST_KEY) or {}).get(general)
+    latched = _latched_unit(entry, unit)
+    if not (isinstance(entry, dict) and _pair(unit)
+            and chart.ch9_boss_approachable(latched)):
+        return None
+    aim = _ambush(mem, general, unit)
+    if aim is None or chart.ch9_route_leg(entry, unit, aim)[0] is not None:
+        return None
+    # ``placed_cell`` is where the last order's Y jump really landed; it only
+    # speaks for the aim that order was issued for.
+    placed = entry.get('placed_cell') if entry.get('ambush_cell') == list(aim) else None
+    # The latch is a route/recall correction for a noisy edge reading, not
+    # evidence that the unit physically crossed the wall. Arrival on an orbit
+    # cell must use the observed coordinate; otherwise a west reading clamped
+    # onto the wall can reserve an east cell the unit never reached.
+    if chart.ch9_near(unit, aim) or chart.ch9_near(unit, placed):
+        return aim
+    return None
+
+
+def _hold_station(mem, probe, unit, aim):
+    """Close the probe with no いどう: the unit is already where it would go."""
+    entry = mem[LIST_KEY][probe['general']]
+    entry['pursuit_tick'] = int(mem.get('tick') or 0)
+    entry['unit_world'] = list(unit)
+    if _pair(aim) and not _aim_failed(entry, aim):
+        entry['orbit_cell'] = list(aim)
+        entry.setdefault('orbit_since', int(mem.get('tick') or 0))
+    if not probe.get('side_observed'):
+        chart.ch9_note_cliff_side(entry, unit)
+        probe['side_observed'] = True
+    _flow(mem)['boss_pursuit_fail_streak'] = 0
+    _flow(mem)['boss_pursuit_suspended'] = None
+    mem.pop('pursuit_aim', None)
+    mem.pop('pursuit_lead', None)
+    jump = mem.get('y_jump')
+    if isinstance(jump, dict) and jump.get('step') == PURSUIT_STEP:
+        mem.pop('y_jump', None)
+    probe['phase'] = BossPursuitPhase.CLOSE
+    probe['outcome'] = 'on_station'
+    _record(mem, 'boss_pursuit_station_held', chart_step=probe.get('step'),
+            general=probe['general'],
+            observed_metric={'unit_world': list(unit), 'aim': list(aim)},
+            reason='将軍は次の照準と同じ地点にいるため、Yジャンプもいどうも出さずに閉じる')
+
+
+def _unreachable_recall_castle(mem, unit_world, step=None):
+    """Nearest owned non-イデ！ castle for a ch9 camp trapped behind the cliff."""
+    from ..os_layer.world import _owned, sortie_leg
+    return chart.ch9_unreachable_recall_castle(unit_world, _owned(mem),
+                                               leg=sortie_leg(mem, step=step))
+
+
+def _exhausted_recall_castle(mem, unit_world, step=None):
+    """Where a unit whose detour legs were all rejected goes home to.
+
+    Such a unit stands in the pocket or the north corridor, where イデ！ is
+    reachable and refills the castle the next wave leaves from.
+    """
+    from ..os_layer.world import _owned
+    road = chart.corridor(9) or ()
+    if road and road[-1] in _owned(mem) and chart.ch9_boss_approachable(unit_world):
+        return road[-1]
+    return _unreachable_recall_castle(mem, unit_world, step)
+
+
 def _note_stale_wave(mem):
     now = int(mem.get('tick') or 0)
     if mem.get('boss_wave_stale_noted') is not None:
@@ -431,6 +720,9 @@ def _candidate(mem):
     """The oldest boss-bound general that has marched long enough to re-aim."""
     now = int(mem.get('tick') or 0)
     wave = mem.get(LIST_KEY) or {}
+    fresh_any = any(isinstance(e, dict) and type(e.get('launched')) is int
+                    and now - e['launched'] < PURSUIT_STALE_TICKS
+                    for e in wave.values())
     best = None
     for general, e in wave.items():
         launched = e.get('launched')
@@ -441,9 +733,24 @@ def _candidate(mem):
         # generals were re-aimed again (live g1288 2026-11-20 15:33: エストラゴン
         # launched, カシス from tick 1475 was still selected first).
         if type(launched) is int and now - launched >= PURSUIT_STALE_TICKS:
-            continue
+            if fresh_any:
+                # A fresh wave always wins; stale entries are only the fallback
+                # when the whole wave is old (owner 2026-11-27).
+                continue
+            _cell = mem.get('boss_cell') or {}
+            _fresh = (type(_cell.get('tick')) is int
+                      and 0 <= now - _cell['tick'] <= PURSUIT_CELL_FRESH_TICKS)
+            if not _fresh:
+                continue
+        unit_world = e.get('unit_world')
+        unreachable = (unit_world is not None
+                       and not chart.ch9_boss_approachable(_latched_unit(e, unit_world)))
+        streak = int(e.get('no_move_streak') or 0)
+        cooldown = (PURSUIT_STUCK_COOLDOWN
+                    if (streak >= PURSUIT_STUCK_STREAK and not unreachable)
+                    else PURSUIT_COOLDOWN)
         last = e.get('pursuit_tick')
-        if type(last) is int and now - last < PURSUIT_COOLDOWN:
+        if type(last) is int and now - last < cooldown:
             continue
         wait = e.get('ambush_until')
         if type(wait) is int and now < wait:
@@ -451,7 +758,9 @@ def _candidate(mem):
         # Round-robin by least-recent pursuit attempt (unpursued generals first,
         # then oldest pursuit_tick, breaking ties by oldest launch) so a few
         # repeatedly failing veterans cannot starve fresh waves (#4857).
-        key = (last if type(last) is int else -1, launched or 0)
+        key = (streak >= PURSUIT_STUCK_STREAK and not unreachable,
+               last if type(last) is int else -1,
+               launched or 0)
         if best is None or key < best[0]:
             best = (key, (general, e))
     return best[1] if best is not None else None
@@ -486,7 +795,7 @@ def _redirect_metric(mem, probe, marker):
 
 
 def _close(mem, probe, reason):
-    probe['phase'] = 'close'
+    probe['phase'] = BossPursuitPhase.CLOSE
     probe['outcome'] = reason
     entry = (mem.get(LIST_KEY) or {}).get(probe.get('general'))
     if entry is not None:
@@ -500,13 +809,13 @@ def _close(mem, probe, reason):
 def _note_failure(mem, probe, reason):
     if reason not in ROSTER_FAILURES:
         return
-    streak = int(mem.get('boss_pursuit_fail_streak') or 0) + 1
-    mem['boss_pursuit_fail_streak'] = streak
+    streak = int(_flow(mem).get('boss_pursuit_fail_streak') or 0) + 1
+    _flow(mem)['boss_pursuit_fail_streak'] = streak
     if streak < PURSUIT_FAIL_SUSPEND:
         return
     now = int(mem.get('tick') or 0)
-    mem['boss_pursuit_suspended'] = now + PURSUIT_SUSPEND_TICKS
-    mem['boss_pursuit_fail_streak'] = 0
+    _flow(mem)['boss_pursuit_suspended'] = now + PURSUIT_SUSPEND_TICKS
+    _flow(mem)['boss_pursuit_fail_streak'] = 0
     _record(mem, 'boss_pursuit_suspended', chart_step=probe.get('step'),
             general=probe.get('general'),
             observed_metric={'reason': reason, 'until': now + PURSUIT_SUSPEND_TICKS},
@@ -529,8 +838,8 @@ def step(screen, mem, frame):
     kind = screen.kind
     shop = mem.get('shop')
     from . import month as _month
-    busy = (mem.get('house') or mem.get('post_month_status')
-            or mem.get('month_sub') or mem.get('month_nav')
+    busy = (_flow(mem).get('house') or _flow(mem).get('post_month_status')
+            or _flow(mem).get('month_sub') or mem.get('month_nav')
             # Only a walk that can still press owns the screen: an exhausted
             # blind month walk once stayed in the policy for a whole chapter
             # and kept this pursuit off the field (see month.blind_nav_active).
@@ -538,7 +847,7 @@ def step(screen, mem, frame):
             # The shop dict survives month end with closed=True for purchase
             # reuse, so presence alone is not screen ownership.
             or (isinstance(shop, dict) and not shop.get('closed')))
-    probe = mem.get('boss_pursuit')
+    probe = _flow(mem).get('boss_pursuit')
     if isinstance(probe, dict):
         # A menu/battle/shop phase owns the screen now: wait it out without
         # spending the read budget, so the probe resumes on the map instead
@@ -546,7 +855,7 @@ def step(screen, mem, frame):
         if busy or kind not in ACTIONABLE:
             return None
         probe['reads'] += 1
-        if probe['reads'] > PURSUIT_READ_LIMIT and probe.get('phase') != 'close':
+        if probe['reads'] > PURSUIT_READ_LIMIT and probe.get('phase') != BossPursuitPhase.CLOSE:
             _close(mem, probe, 'read_limit')
     else:
         # No other order may be running: stealing the field mid-deploy breaks
@@ -560,14 +869,26 @@ def step(screen, mem, frame):
         # _candidate still needs a marched wave general, so non-ch9 phases
         # never reach this code anyway.
         if wave_stale(mem):
-            _note_stale_wave(mem)
-            return None
+            # Owner 2026-11-27: a stale wave with a freshly measured boss cell
+            # must still re-place the camped general on the track; otherwise
+            # the bot measures the skull forever and never pursues.
+            _cell = mem.get('boss_cell') or {}
+            _now = int(mem.get('tick') or 0)
+            _fresh = (type(_cell.get('tick')) is int
+                      and 0 <= _now - _cell['tick'] <= PURSUIT_CELL_FRESH_TICKS)
+            if not _fresh:
+                _note_stale_wave(mem)
+                return None
+            _record(mem, 'boss_wave_stale_fresh_cell',
+                    observed_metric={'cell': list(_cell.get('cell') or ()),
+                                     'cell_tick': _cell.get('tick'), 'tick': _now},
+                    reason='ウェーブは古いがボスセルが新しいため、追撃を再開して軌道へ置き直す')
         mem.pop('boss_wave_stale_noted', None)
         pick = _candidate(mem)
         if pick is None:
             return None
         now = int(mem.get('tick') or 0)
-        last = mem.get('boss_pursuit_start_tick')
+        last = _flow(mem).get('boss_pursuit_start_tick')
         if type(last) is int and 0 <= now - last < PURSUIT_START_GAP:
             # The owner is not this flow for the moment: the map belongs to
             # the camp recall and the sortie plan (see PURSUIT_START_GAP).
@@ -576,10 +897,10 @@ def step(screen, mem, frame):
         # A fresh pursuit gets a fresh jump budget; three spent jumps would
         # otherwise end every later pursuit in boss_jump_failed.
         (mem.get('y_jumps') or {}).pop(f'{PURSUIT_STEP}:target', None)
-        probe = mem['boss_pursuit'] = {
-            'general': general, 'step': entry.get('step'), 'phase': 'open',
+        probe = _flow(mem)['boss_pursuit'] = {
+            'general': general, 'step': entry.get('step'), 'phase': BossPursuitPhase.OPEN,
             'reads': 0, 'seeks': 0, 'x_retries': 0}
-        mem['boss_pursuit_start_tick'] = now
+        _flow(mem)['boss_pursuit_start_tick'] = now
         reading = mem.get('boss_cell') or {}
         probe['boss_cell0'] = {'cell': list(reading.get('cell') or ()),
                                'tick': reading.get('tick')}
@@ -591,18 +912,18 @@ def step(screen, mem, frame):
         return []
 
     phase = probe['phase']
-    if phase == 'open':
+    if phase == BossPursuitPhase.OPEN:
         if kind == 'map':
-            probe['phase'] = 'roster'
+            probe['phase'] = BossPursuitPhase.ROSTER
             return [pad('x')]
         if kind == 'main_menu':
-            probe['phase'] = 'roster'
+            probe['phase'] = BossPursuitPhase.ROSTER
         elif kind in ('general_list', 'castle_menu', 'castle_info', 'map_target', 'card_select'):
             return [pad('b')]
         else:
             return None
 
-    if probe['phase'] == 'roster':
+    if probe['phase'] == BossPursuitPhase.ROSTER:
         if kind == 'map':
             probe['x_retries'] += 1
             if probe['x_retries'] > 2:
@@ -610,12 +931,12 @@ def step(screen, mem, frame):
                 return None
             return [pad('x')]
         if kind == 'main_menu':
-            move = menu_to(screen, 'しょうぐん')
+            move = menu_move(screen, 'しょうぐん')
             if move == 'here':
-                probe['phase'] = 'pick'
+                probe['phase'] = BossPursuitPhase.PICK
                 return [pad('a')]
             if move:
-                return [move]
+                return move_actions(move)
             _close(mem, probe, 'general_menu_missing')
             # A general that stays absent from the 将軍 menu has left the
             # field (defeated or withdrawn); keeping the stale wave record
@@ -623,7 +944,7 @@ def step(screen, mem, frame):
             # (live g1288 2026-11-20 13:0x, ギー/コリアンダー).
             general = probe.get('general')
             if general:
-                misses = mem.setdefault('boss_pursuit_misses', {})
+                misses = _flow(mem).setdefault('boss_pursuit_misses', {})
                 misses[general] = int(misses.get(general) or 0) + 1
                 if misses[general] >= BOSS_GENERAL_MISS_LIMIT:
                     (mem.get(LIST_KEY) or {}).pop(general, None)
@@ -632,7 +953,7 @@ def step(screen, mem, frame):
                             reason='将軍メニューに将軍が現れないためボス波の記録を終了する')
             return [pad('b')]
         if house.roster(screen):
-            probe['phase'] = 'pick'
+            probe['phase'] = BossPursuitPhase.PICK
         else:
             # A valid-looking global roster can still fail the wage/hand
             # checks for a frame or two; waiting forever inside the owner
@@ -645,7 +966,7 @@ def step(screen, mem, frame):
                 return [pad('b')]
             return []
 
-    if probe['phase'] == 'pick':
+    if probe['phase'] == BossPursuitPhase.PICK:
         names = house.roster(screen)
         if names is None:
             if kind == 'world_map':
@@ -687,7 +1008,7 @@ def step(screen, mem, frame):
                 _close(mem, probe, 'general_not_found')
                 return [pad('b')]
             return [pad('down')]
-        move = menu_to(screen, probe['general'])
+        move = menu_move(screen, probe['general'])
         if move == 'here':
             # SELECT on the roster jumps the field view to this general —
             # a field SELECT alone would always focus the hero (house.py).
@@ -704,11 +1025,11 @@ def step(screen, mem, frame):
             (mem.get('y_jumped') or {}).pop(PURSUIT_STEP, None)
             (mem.get('y_jumped_res') or {}).pop(PURSUIT_STEP, None)
             mem.pop('y_jump_return', None)
-            probe['phase'] = 'field_open'
+            probe['phase'] = BossPursuitPhase.FIELD_OPEN
             return [pad('select')]
-        return [move] if move else []
+        return move_actions(move) if move else []
 
-    if probe['phase'] == 'field_open':
+    if probe['phase'] == BossPursuitPhase.FIELD_OPEN:
         if kind == 'map':
             # The SELECT jump centred the view on this general; the map's own
             # anchor estimate at this frame is the general's world cell. Keep
@@ -719,7 +1040,11 @@ def step(screen, mem, frame):
             if (isinstance(cell, (list, tuple)) and len(cell) == 2
                     and all(type(v) is int for v in cell)):
                 probe['unit_world'] = list(cell)
-            probe['phase'] = 'unit_move'
+                aim = _same_place(mem, probe, cell)
+                if aim is not None:
+                    _hold_station(mem, probe, cell, aim)
+                    return []
+            probe['phase'] = BossPursuitPhase.UNIT_MOVE
             return [pad('a')]
         if kind == 'text':
             return [pad('b')] if house.roster(screen) is not None else None
@@ -729,22 +1054,22 @@ def step(screen, mem, frame):
             return [pad('b')]
         return []
 
-    if probe['phase'] == 'unit_move':
+    if probe['phase'] == BossPursuitPhase.UNIT_MOVE:
         if probe.get('fort_stage') or is_fort_menu(screen):
             if kind == 'map_target':
                 # The 砦's しゅつげき ended on the destination picker (a castle
                 # sortie's): the dest phase below takes it from here.
-                probe['phase'] = 'dest'
+                probe['phase'] = BossPursuitPhase.DEST
             else:
                 return _fort_step(screen, mem, probe)
-    if probe['phase'] == 'unit_move':
+    if probe['phase'] == BossPursuitPhase.UNIT_MOVE:
         if is_camp_menu(screen):
-            move = menu_to(screen, 'いどう')
+            move = menu_move(screen, 'いどう')
             if move == 'here':
-                probe['phase'] = 'dest'
+                probe['phase'] = BossPursuitPhase.DEST
                 return [pad('a')]
             if move:
-                return [move]
+                return move_actions(move)
             return []
         if kind in ('castle_menu', 'castle_info'):
             _close(mem, probe, 'unit_menu_unreadable')
@@ -764,7 +1089,7 @@ def step(screen, mem, frame):
             return [pad('y')]
         return []
 
-    if probe['phase'] == 'dest':
+    if probe['phase'] == BossPursuitPhase.DEST:
         if kind != 'map_target':
             if kind == 'world_map':
                 # Our own Y jump opened this view. Closing it with B undid the
@@ -804,22 +1129,58 @@ def step(screen, mem, frame):
                             entry = (mem.get(LIST_KEY) or {}).get(probe.get('general'))
                             if isinstance(entry, dict):
                                 entry['unit_world'] = list(origin_world)
-                            current_aim = (probe.get('pre_detour_aim')
-                                           or mem.get('pursuit_aim')
-                                           or jump.get('goal_cell')
-                                           or (mem.get('boss_cell') or {}).get('cell'))
-                            detour = _ch9_cliff_detour(origin_world, current_aim)
-                            if detour is not None:
-                                mem['pursuit_aim'] = list(detour)
-                                probe['aim_cell'] = list(detour)
-                                mem.pop('pursuit_lead', None)
-                                jump['goal_cell'] = list(detour)
-                            elif probe.get('pre_detour_aim') is not None:
-                                # Cached origin was stale (unit already east of cliff):
-                                # restore the original pre-detour aim.
-                                mem['pursuit_aim'] = list(current_aim)
-                                probe['aim_cell'] = list(current_aim)
-                                jump['goal_cell'] = list(current_aim)
+                            logic_world = _note_unit_side_once(entry, probe, origin_world)
+                            if not chart.ch9_boss_approachable(logic_world):
+                                probe.pop('detour_exhausted', None)
+                                recall_castle = _unreachable_recall_castle(
+                                    mem, logic_world, probe.get('step'))
+                                rc_cell = ((chart.castles(9) or {}).get(recall_castle)
+                                           if recall_castle else None)
+                                if recall_castle and rc_cell:
+                                    probe['recall_castle'] = recall_castle
+                                    jump['goal'] = recall_castle
+                                    jump['goal_cell'] = list(rc_cell)
+                                    mem.pop('pursuit_aim', None)
+                                    mem.pop('pursuit_lead', None)
+                            else:
+                                had_recall_castle = bool(probe.pop('recall_castle', None))
+                                probe.pop('detour_exhausted', None)
+                                current_aim = probe.get('pre_detour_aim') or mem.get('pursuit_aim')
+                                if had_recall_castle:
+                                    # Cached origin was stale (unit already
+                                    # east of the cliff): back to the boss.
+                                    jump['goal'] = chart.boss_castle(9)
+                                    jump.pop('goal_cell', None)
+                                if current_aim is not None and not mem.get('pursuit_lead'):
+                                    # The jump step starts from the aim itself,
+                                    # never from an earlier view's detour leg.
+                                    mem['pursuit_aim'] = list(current_aim)
+                                    probe['aim_cell'] = list(current_aim)
+                                if current_aim is None:
+                                    current_aim = chart.ch9_boss_x_shifted(
+                                        9, (mem.get('boss_cell') or {}).get('cell'))
+                                held = _same_place(mem, probe, origin_world)
+                                if held is not None:
+                                    _hold_station(mem, probe, origin_world, held)
+                                    return [pad('y')]
+                                if _detour_exhausted(entry, logic_world, current_aim):
+                                    home = _exhausted_recall_castle(
+                                        mem, logic_world, probe.get('step'))
+                                    home_cell = ((chart.castles(9) or {}).get(home)
+                                                 if home else None)
+                                    mem.pop('pursuit_aim', None)
+                                    mem.pop('pursuit_lead', None)
+                                    if not home_cell:
+                                        _close(mem, probe, 'detour_exhausted')
+                                        return [pad('b')]
+                                    probe['recall_castle'] = home
+                                    probe['detour_exhausted'] = True
+                                    jump['goal'] = home
+                                    jump['goal_cell'] = list(home_cell)
+                                else:
+                                    # The detour leg is chosen by the jump step
+                                    # from this view's opening cursor.
+                                    jump.pop('goal_cell', None)
                     return _y_jump_step(mem, frame)
                 return [pad('b')]
             if kind == 'map':
@@ -827,9 +1188,10 @@ def step(screen, mem, frame):
                 return [pad('b')]
             return []
         from . import map as _map
-        goal = chart.boss_castle(9)
+        recall_castle = probe.get('recall_castle')
+        goal = recall_castle or chart.boss_castle(9)
         marker = screen.marker
-        if not marker or frame is None or not chart.moving_boss_cell(9):
+        if not marker or frame is None or (not recall_castle and not chart.moving_boss_cell(9)):
             probe['lost'] = int(probe.get('lost') or 0) + 1
             if probe['lost'] < 3:
                 return []
@@ -838,34 +1200,94 @@ def step(screen, mem, frame):
         if probe.get('unit_cell') is None and screen.cursor is not None:
             # The picker opens on the unit that is being re-aimed.
             probe['unit_cell'] = list(screen.cursor)
-        pseudo = {'step': 'PURSUIT', 'target': goal, 'source': None}
-        if _map._target_roof_under_marker(screen, mem, frame, pseudo):
+        pseudo = {'step': PURSUIT_STEP, 'target': goal, 'source': None}
+        if recall_castle:
+            if (mem.get('y_jumped') or {}).get(PURSUIT_STEP) == recall_castle:
+                (mem.get(LIST_KEY) or {}).pop(probe['general'], None)
+                mem.setdefault('boss_wave_evicted', {})[probe['general']] = probe.get('step')
+                _flow(mem)['boss_pursuit_fail_streak'] = 0
+                _flow(mem)['boss_pursuit_suspended'] = None
+                mem.pop('pursuit_lead', None)
+                mem.pop('pursuit_aim', None)
+                recall_metric = {'unit_world': probe.get('unit_world'),
+                                 'recall_castle': recall_castle,
+                                 'target_cell': list(marker)}
+                if probe.get('detour_exhausted'):
+                    _record(mem, 'boss_pursuit_detour_exhausted_recall',
+                            chart_step=probe.get('step'), general=probe['general'],
+                            castle=recall_castle, observed_metric=recall_metric,
+                            reason='崖の迂回路が全て受け付けられないため直進させず、ボス追撃対象から外して自軍城へ帰還させる')
+                else:
+                    _record(mem, 'boss_pursuit_unreachable_recall', chart_step=probe.get('step'),
+                            general=probe['general'], castle=recall_castle,
+                            observed_metric=recall_metric,
+                            reason='イデ！より手前の崖の向こう側で野営しているためボス追撃対象から外し、最寄りの自軍城へ帰還させる')
+                probe['phase'] = BossPursuitPhase.CLOSE
+                probe['outcome'] = 'recalled'
+                return [pad('a')]
+        elif _map._target_roof_under_marker(screen, mem, frame, pseudo):
             entry = (mem.get(LIST_KEY) or {}).get(probe['general'])
             if entry is not None:
                 entry['pursuit_tick'] = int(mem.get('tick') or 0)
-            mem['boss_pursuit_fail_streak'] = 0
-            mem['boss_pursuit_suspended'] = None
+            _flow(mem)['boss_pursuit_fail_streak'] = 0
+            _flow(mem)['boss_pursuit_suspended'] = None
             mem.pop('pursuit_lead', None)
             placed = mem.pop('pursuit_aim', None)
+            metric = _redirect_metric(mem, probe, marker)
+            if placed:
+                metric['aim'] = list(placed)
+            _note_redirect_move(mem, entry, probe, metric)
             if placed:
                 if entry is None:
                     entry = (mem.get(LIST_KEY) or {}).get(probe['general'])
                 if entry is not None:
                     entry['ambush_until'] = int(mem.get('tick') or 0) + AMBUSH_WAIT_TICKS
-                    entry['ambush_cell'] = list(placed)
-            metric = _redirect_metric(mem, probe, marker)
-            if placed:
-                metric['aim'] = list(placed)
-            _note_redirect_move(mem, entry, probe, metric)
+                    if not metric.get('no_move') or not _aim_failed(entry, placed):
+                        entry['ambush_cell'] = list(placed)
+                        residual = (mem.get('y_jumped_res') or {}).get(PURSUIT_STEP)
+                        if isinstance(residual, list) and len(residual) == 2:
+                            # residual is goal - cursor in view pixels.
+                            entry['placed_cell'] = [
+                                placed[0] - int(round(residual[0] * 8)),
+                                placed[1] - int(round(residual[1] * 8))]
+                        else:
+                            entry.pop('placed_cell', None)
+                    # The orbit target is kept apart from the leg just issued
+                    # (which may be a detour point), so later re-aims return to
+                    # it instead of moving the general along the ring.
+                    orbit = probe.get('pre_detour_aim')
+                    if (probe.get('aim_source') == 'orbit' and _pair(orbit)
+                            and not _aim_failed(entry, orbit)
+                            and entry.get('orbit_cell') != list(orbit)):
+                        entry['orbit_cell'] = list(orbit)
+                        entry['orbit_since'] = int(mem.get('tick') or 0)
             _record(mem, 'boss_pursuit_redirected', chart_step=probe.get('step'),
                     general=probe['general'],
                     observed_metric=metric,
                     reason='将軍ジャンプした部隊のいどう先を、実測ボスセルへ合わせて確定する')
-            probe['phase'] = 'close'
+            probe['phase'] = BossPursuitPhase.CLOSE
             probe['outcome'] = 'redirected'
             return [pad('a')]
         from ..os_layer.navigation import _start_y_jump
-        aim = _ambush(mem, probe.get('general'))
+        entry = (mem.get(LIST_KEY) or {}).get(probe.get('general')) or {}
+        unit_world = probe.get('unit_world') or entry.get('unit_world')
+        logic_world = _latched_unit(entry, unit_world)
+        if unit_world is not None and not chart.ch9_boss_approachable(logic_world):
+            rc = _unreachable_recall_castle(mem, logic_world, probe.get('step'))
+            if rc:
+                probe.pop('detour_exhausted', None)
+                probe['recall_castle'] = rc
+                probe['unit_world_from_cache'] = bool(
+                    probe.get('unit_world') is None and entry.get('unit_world') is not None
+                )
+                mem.pop('pursuit_aim', None)
+                mem.pop('pursuit_lead', None)
+                if (mem.get('y_jumps') or {}).get('PURSUIT:target', 0) < 3:
+                    return _start_y_jump(mem, {'step': PURSUIT_STEP, 'target': rc, 'source': None}, rc, 'target')
+                _close(mem, probe, 'boss_jump_failed')
+                return [pad('b')]
+        aim = _ambush(mem, probe.get('general'), unit_world)
+        probe['aim_source'] = 'orbit' if aim is not None else 'lead'
         lead = None
         if aim is None:
             # No measured orbit yet: aim one displacement ahead of the boss.
@@ -874,22 +1296,29 @@ def step(screen, mem, frame):
             lead = _lead(mem, probe)
             cell = (mem.get('boss_cell') or {}).get('cell')
             if lead and isinstance(cell, (list, tuple)) and len(cell) == 2:
-                aim = (cell[0] + lead[0], cell[1] + lead[1])
-        entry = (mem.get(LIST_KEY) or {}).get(probe.get('general')) or {}
-        unit_world = probe.get('unit_world') or entry.get('unit_world')
+                aim = chart.ch9_boss_x_shifted(mem.get('chapter') or 0,
+                                               (cell[0] + lead[0], cell[1] + lead[1]))
         probe['pre_detour_aim'] = list(aim) if aim is not None else None
         probe['unit_world_from_cache'] = bool(
             probe.get('unit_world') is None and entry.get('unit_world') is not None
         )
-        detour = _ch9_cliff_detour(unit_world, aim)
-        if detour is not None:
-            # The unit stands west of the ch9 cliff line and the aim is east
-            # of it: the next leg is the corridor, not the boss (#4861).
-            aim, lead = detour, None
+        if _detour_exhausted(entry, unit_world, aim):
+            # Every leg was rejected: a straight march only walks into the
+            # wall, so the general goes home instead.
+            home = _exhausted_recall_castle(mem, unit_world, probe.get('step'))
+            mem.pop('pursuit_aim', None)
+            mem.pop('pursuit_lead', None)
+            if home and (mem.get('y_jumps') or {}).get('PURSUIT:target', 0) < 3:
+                probe['recall_castle'] = home
+                probe['detour_exhausted'] = True
+                return _start_y_jump(mem, {'step': PURSUIT_STEP, 'target': home, 'source': None},
+                                     home, 'target')
+            _close(mem, probe, 'boss_jump_failed' if home else 'detour_exhausted')
+            return [pad('b')]
         if aim is not None and lead is None:
-            # Fixed placement on the orbit (or the detour leg): the general
-            # waits where the boss will come round instead of following
-            # today's cell.
+            # Fixed placement on the orbit: the general waits where the boss
+            # will come round instead of following today's cell. A detour leg
+            # replaces it when the Y jump knows where the unit stands.
             mem['pursuit_aim'] = list(aim)
             probe['aim_cell'] = list(aim)
             mem.pop('pursuit_lead', None)
@@ -902,7 +1331,7 @@ def step(screen, mem, frame):
         _close(mem, probe, 'boss_jump_failed')
         return [pad('b')]
 
-    if probe['phase'] == 'close':
+    if probe['phase'] == BossPursuitPhase.CLOSE:
         probe['closing'] = int(probe.get('closing') or 0) + 1
         if kind == 'map' or kind == 'world_map' or probe['closing'] > CLOSE_LIMIT:
             # A world map is closed by the map flow (_close_world_map), which
@@ -942,11 +1371,11 @@ def _fort_step(screen, mem, probe):
         if not is_fort_menu(screen):
             return []
         if not fort_list_open(screen):
-            move = menu_to(screen, 'しゅつげき')
+            move = menu_move(screen, 'しゅつげき')
             if move is None:
                 return []
             if move != 'here':
-                return [move]
+                return move_actions(move)
             probe['fort_stage'] = 'list'
             return [pad('a')]
         probe['fort_stage'] = stage = 'list'
@@ -971,19 +1400,34 @@ def _fort_step(screen, mem, probe):
                 _close(mem, probe, 'general_not_in_fort')
                 return [pad('b')]
             return [pad('down')]
-        move = menu_to(screen, wanted)
+        move = menu_move(screen, wanted)
         if move is None:
             return []
         if move != 'here':
-            return fort_list_batch(screen, wanted) or [move]
+            return fort_list_batch(screen, wanted) or move_actions(move)
         probe['fort_stage'] = 'status'
         probe['fort_reads'] = 0
         return [pad('a')]
-    # status card: one A opens the picker, a repeat only while the card stays
+    # status card: one A opens the picker, a repeat only while the card stays.
+    # Only a *readable* different name is another person's page; an unreadable
+    # name stays with this flow and its 40-read bound.  A target name that
+    # itself carries a digit (later chapters) is compared with digits allowed,
+    # so the reader's normal OCR-safety rejection does not turn the pursuit's
+    # own card into a mismatch.
+    target = probe.get('general')
+    visible_general = house.general_status_name(screen, expected=target)
+    if (visible_general is not None and isinstance(target, str) and target
+            and visible_general != target):
+        _close(mem, probe, 'status_general_mismatch')
+        return [pad('b')]
     probe['fort_reads'] = int(probe.get('fort_reads') or 0) + 1
     if probe['fort_reads'] > 40:
         _close(mem, probe, 'fort_picker_missing')
         return [pad('b')]
-    if house.general_status(screen):
+    # The name row plus しょうぐん label is enough to press A: the route only
+    # needs the destination picker, and a temporarily unreadable egg row must
+    # not burn the whole 40-read budget (that ended as fort_picker_missing).
+    if (house.general_status(screen, expected=target) is not None
+            or (visible_general is not None and visible_general == target)):
         return [pad('a')] if probe['fort_reads'] % 6 == 1 else []
     return []

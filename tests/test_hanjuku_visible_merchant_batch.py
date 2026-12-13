@@ -41,12 +41,14 @@ def test_native_paths_have_three_taps_with_releases_and_fresh_feedback(origin, t
     assert commands.menu_navigation_reading(screen)['cursor'] == [128, 39 + 16 * origin]
     actions = commands.merchant_list_batch(screen, NAMES[target])
     assert actions == taps(direction, 3)
-    assert entry.observation_interval_ms(state(screen), actions) == 500
+    assert entry.observation_interval_ms(state(screen), actions) == 250
     assert screen == before
-    assert entry.observation_interval_ms(state(screen), taps(direction, 4)) == 1500
-    assert entry.observation_interval_ms(state(screen), [commands.pad(direction)]*3) == 1500
+    # shop_list polls every transition (moves, select A, exit B) at 250 ms;
+    # over/under-budget batches no longer fall back to the slow interval.
+    assert entry.observation_interval_ms(state(screen), taps(direction, 4)) == 250
+    assert entry.observation_interval_ms(state(screen), [commands.pad(direction)]*3) == 250
     for b in ('a', 'b'):
-        assert entry.observation_interval_ms(state(screen), [commands.pad(b)]) == 1500
+        assert entry.observation_interval_ms(state(screen), [commands.pad(b)]) == 250
 
 
 def test_native_seven_row_trip_needs_three_movement_observations_then_actual_a():
@@ -54,14 +56,14 @@ def test_native_seven_row_trip_needs_three_movement_observations_then_actual_a()
     for index, actions in [(0, taps('down', 3)), (3, taps('down', 3)), (6, [commands.pad('down')])]:
         screen = native(index)
         assert shop_step(screen, mem) == actions
-        assert entry.observation_interval_ms(state(screen), actions) == 500
+        assert entry.observation_interval_ms(state(screen), actions) == 250
         assert mem['shop']['want'] == [NAMES[-1], 1, 22]
         assert mem['shop']['items'] == [[NAMES[-1], 1]]
         assert not mem['shop'].get('bought') and not mem['shop'].get('last_buy')
         assert not mem.get('card_bought_since_read')
     actions = shop_step(native(7), mem)
     assert actions == [commands.pad('a')]
-    assert entry.observation_interval_ms(state(native(7)), actions) == 1500
+    assert entry.observation_interval_ms(state(native(7)), actions) == 250
     assert not mem['shop'].get('bought')  # opens a quantity editor; it is not payment
 
 
@@ -119,7 +121,7 @@ def test_native_quantity_panel_keeps_its_own_digit_cursor_and_never_batches_list
     assert screen.kind == 'shop_quantity'
     assert commands.menu_navigation_reading(screen)['menu'] == 'merchant_quantity'
     assert commands.merchant_list_batch(screen, NAMES[-1]) is None
-    assert entry.observation_interval_ms(state(screen), taps('down', 3)) == 1500
+    assert entry.observation_interval_ms(state(screen), taps('down', 3)) == 250
 
 
 @pytest.mark.parametrize('change', ['reserved_gold', 'wrong_month', 'holding_cap'])
@@ -161,5 +163,5 @@ def test_native_frame_reaches_the_entry_cadence_with_a_fresh_merchant_context():
     assert actions == taps('down', 3)
     assert observed['menu_navigation_reading']['menu'] == 'merchant_list'
     assert observed['menu_navigation_reading']['step'] == observed['step']
-    assert entry.observation_interval_ms(observed, actions) == 500
+    assert entry.observation_interval_ms(observed, actions) == 250
     assert not observed['policy']['shop'].get('bought')

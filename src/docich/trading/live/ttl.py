@@ -98,12 +98,28 @@ def _forget_try_if_closed(deps: "CycleDeps", state: "CycleState", intent: "Inten
         state.dedupe.pop(("cancel_try", intent.intent_id), None)
 
 
-def cancel_expired(deps: "CycleDeps", state: "CycleState", now: float) -> TtlReport:
-    """Cancel up to ``MAX_CANCELS_PER_CYCLE`` open orders older than ``ORDER_TTL_S``."""
+_FROM_OWNER = object()
+
+
+def cancel_expired(deps: "CycleDeps", state: "CycleState", now: float, *,
+                   buy_ttl_s=_FROM_OWNER) -> TtlReport:
+    """Cancel up to ``MAX_CANCELS_PER_CYCLE`` open orders older than their TTL.
+
+    The TTL is ``ORDER_TTL_S``, except for open buys while the owner has chosen maker buys
+    (``execution.py``): those rest at the bid for the maker TTL.  ``buy_ttl_s`` overrides
+    the owner's file (None: the common TTL for buys too).
+    """
     if deps.executor.sender is None:
         return TtlReport(canceled=(), failed=(), deferred=0)
+    if buy_ttl_s is _FROM_OWNER:
+        from .execution import read_execution
+        buy_ttl_s = read_execution(getattr(deps, "state_dir", None)).buy_ttl_s()
+
+    def ttl(intent) -> float:
+        return buy_ttl_s if (buy_ttl_s is not None and intent.side == "buy") else ORDER_TTL_S
+
     expired = [intent for intent in deps.ledger.list_intents(states=("ACKED", "PARTIALLY_FILLED"))
-               if intent.exchange_order_id and now - intent.created_at > ORDER_TTL_S]
+               if intent.exchange_order_id and now - intent.created_at > ttl(intent)]
     # A cancel that stays ACKED must not keep its created_at slot forever: the orders that
     # were never tried go first, then the ones tried longest ago (original order among
     # equals).  With no attempt remembered, this is the plain oldest-first list.

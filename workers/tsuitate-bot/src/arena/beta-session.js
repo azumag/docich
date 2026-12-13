@@ -7,6 +7,12 @@ const SITE = "beta.tsuitate.info";
 const RULES_KEY = "beta-300+3-f10";
 const isoNow = () => new Date().toISOString();
 
+export function confirmedPastFoulMoves(record, moveNumber) {
+  if (!record || !Array.isArray(record.decisions) || !Number.isSafeInteger(moveNumber)) return [];
+  return record.decisions.filter((decision) => decision.feedback === "foul"
+    && decision.moveNumber < moveNumber).map((decision) => decision.usi);
+}
+
 /** One socket lifetime owns one match, including reconnects, never a second match. */
 export class BetaSession {
   constructor({ socket, store, profile, checkpoint = null, resolveResult = fetchPublicResult,
@@ -451,9 +457,10 @@ export class BetaSession {
     const attempted = this.gate.attemptedMoves;
     const foulMoves = this.record.decisions.filter((decision) => decision.feedback === "foul"
       && decision.moveNumber === observation.moveNumber && attempted.has(decision.usi)).map((decision) => decision.usi);
+    const pastFoulMoves = confirmedPastFoulMoves(this.record, observation.moveNumber);
     const choice = chooseMove(observation, {
       profile: this.profile, seed: `${this.gameId}:${observation.moveNumber}`,
-      recentMoves, forbiddenMoves: [...attempted], foulMoves,
+      recentMoves, forbiddenMoves: [...attempted], foulMoves, pastFoulMoves,
     });
     if (!choice) {
       this.resigning = true;

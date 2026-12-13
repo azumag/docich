@@ -14,6 +14,7 @@ from docich.hanjuku.strategy import corridor
 from docich.hanjuku.strategy import orders as O
 
 from test_hanjuku_off_chart import _move_list
+from docich.hanjuku.state.regions import flow as _flow
 
 ROAD = chart.corridor(9)
 HOME, FRONT, NEXT = ROAD[0], ROAD[1], ROAD[2]
@@ -112,7 +113,7 @@ def test_no_monthly_status_pass_is_armed():
     mem = _mem()
     with chart.map_context(mem):
         post.arm(mem)
-    assert 'post_month_status' not in mem
+    assert 'post_month_status' not in _flow(mem)
 
 
 def test_the_live_g1163_memory_starts_a_march_order():

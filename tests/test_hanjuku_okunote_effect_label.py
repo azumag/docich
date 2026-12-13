@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from docich import hanjuku_policy as p
+from docich.hanjuku.flows import okunote
 from docich.hanjuku.flows.okunote import _scope
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku.os_layer.pixels import read_png
@@ -86,6 +87,25 @@ def test_native_choice_then_effect_dialogue_keeps_inputs_and_is_not_an_unread_me
     assert (ret.kind, ret.battle.ally, ret.battle.enemy, ret.battle.enemy_hp) == (
         'battle', 'レモン', 'ビシソワーズ', 0)
     assert p.defender_egg_pending_step(ret, mem) is None
+
+
+def test_summon_preempt_effect_dialogue_does_not_freeze_the_input():
+    # docich#6528: the enemy-summon preempt selected a candidate while
+    # egg_battle was still latched. The egg-preempt-only pending owner then
+    # returned before its effect-text handling and the corner reached the
+    # input-stall terminal.
+    mem = lemon()
+    cur = mem['battle']
+    cur.update(egg_battle=True, enemy_summon_observed=True)
+    cur['okunote_summon_preempt'] = {
+        'opens': 1, 'recorded': True, 'selected': True, 'stage': 'selected'}
+    okunote.selected(mem, cur, candidate=True)
+    text = Screen([], None, '奥の手の効果', kind='text')
+    assert [p.defender_egg_pending_step(text, mem) for _ in range(9)] == [
+        [WAIT]] * 8 + [[p.pad('b')]]
+    assert len(decisions(mem, EFFECT)) == 1 and not decisions(mem, UNREAD)
+    assert cur['okunote_summon_preempt']['close_pending'] is True
+    assert p.defender_egg_pending_step(text, mem) == [p.pad('b')]
 
 
 def kashu_opening():

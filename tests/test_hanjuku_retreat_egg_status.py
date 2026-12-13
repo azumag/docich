@@ -10,6 +10,7 @@ from test_hanjuku_retreat_recheck import memory, focus, MAP, FRAME
 from test_hanjuku_chart_bot import camp_menu
 from test_hanjuku_house import status
 from test_hanjuku_empty_eggs import menu as egg_menu
+from test_hanjuku_survival import grey_menu_label
 from test_hanjuku_egg_timing import memory as battle_memory
 from docich.hanjuku.state.regions import world as _world, sorties as _sorties, flow as _flow, journal as _journal
 
@@ -27,7 +28,8 @@ def critical_contact(mem, actor):
     mem['battle'] = battle_memory(3, 35)['battle']
     mem['battle']['ally'] = actor
     assert p.camp_recall_step(Screen([], None, '', kind='battle'), mem, FRAME) is None
-    assert p.battle_menu_step(egg_menu(cards=False), mem) == [p.pad('b')]
+    greyed = grey_menu_label(egg_menu(cards=False), 'たまごをつかう')
+    assert p.battle_menu_step(greyed, mem) == [p.pad('b')]
     assert p._own_egg_empty(mem, mem['battle'])
     assert not mem['battle']['survival']['egg_attempted']
     assert actor not in (mem.get('egg_recheck') or [])

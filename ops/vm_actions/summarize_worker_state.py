@@ -93,6 +93,21 @@ def summarize_worker_state(data):
         if _flag(record, "stale_pid_file"):
             stale[bucket] += 1
 
+    # ``workers.details`` is large optional evidence and can be omitted by the
+    # diagnostics byte budget.  The collector's tiny fixed aggregate keeps the
+    # same category attribution visible in exactly that incident shape.
+    for aggregate_key, target, names_key in (
+        ("paused_categories", paused, "paused"),
+        ("stale_categories", stale, "stale_pid_files"),
+    ):
+        aggregate = workers.get(aggregate_key)
+        names = workers.get(names_key)
+        if not isinstance(aggregate, dict) or not isinstance(names, list):
+            continue
+        values = {category: _count(aggregate, category) for category in WORKER_CATEGORIES}
+        if sum(values.values()) == len(names):
+            target.update(values)
+
     unregistered_names = workers.get("unregistered")
     if not isinstance(unregistered_names, list):
         unregistered_names = []

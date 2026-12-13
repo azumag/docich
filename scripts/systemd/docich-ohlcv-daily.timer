@@ -1,0 +1,12 @@
+[Unit]
+Description=Collect crypto backtest OHLCV once daily
+
+[Timer]
+# 09:15 JST is 00:15 UTC: the previous UTC day is complete and closed.
+OnCalendar=*-*-* 09:15:00 Asia/Tokyo
+Persistent=true
+AccuracySec=1min
+Unit=docich-ohlcv-daily.service
+
+[Install]
+WantedBy=timers.target

@@ -42,6 +42,7 @@ from __future__ import annotations
 from ... import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust
 from ..os_layer.world import _en_route, _owned, _world
 from ..os_layer.world import NAME, SORTIE_BUSY_TICKS, _hero_castle
+from ..state.lifecycle import MARCHING_STATUSES
 from ..state.regions import flow as _flow_region, plan as _plan_region, sorties as _sorties
 from . import routes
 
@@ -59,7 +60,8 @@ PROBE_BUDGET = 6
 PROBE_REARM_TICKS = 3600
 # A recall's destination read is due only this long; an old entry must not
 # keep minting an unbudgeted probe (the read pops only a complete roster).
-ROSTER_READ_DUE_TTL = 900
+# Shared with the chapter-agnostic due scan in ``routes`` (docich#5127).
+ROSTER_READ_DUE_TTL = routes.ROSTER_READ_DUE_TTL
 # A drained castle just read empty is not re-probed this soon: every tracked
 # arrival already re-opens it (``_drained`` yields to a march that may still be
 # on the road), and an untracked one needs time to walk in. Without the gap a
@@ -77,7 +79,7 @@ SORTIE_ATTEMPT_TTL = 120
 # Ticks a march may take before a dispatched general is treated as unknown
 # rather than still on the road (a march is observed at ~1 tick/second).
 ARRIVAL_RECHECK_TICKS = 120
-MARCHING = ('en_route', 'launched_unconfirmed', 'launched', 'pending')
+MARCHING = MARCHING_STATUSES
 
 
 def mechanical(mem) -> bool:
@@ -94,12 +96,18 @@ def _drained(mem, castle, purpose) -> bool:
         return False
     names = _front_names(mem, castle)
     if isinstance(names, list) and len(names) > 1:
-        # The castle has company again: whatever the mark says, it is not
-        # drained. g1163 2026-11-12 21:1x: オシロガ kept a 'hero' mark from an
-        # older month while its page listed どうし+3, and the ドンドン retake
-        # was skipped on every observation.
-        (mem.get(DRAINED) or {}).pop(castle, None)
-        return False
+        if entry.get('kind') == 'hero' and purpose != 'move' and NAME in names:
+            others = [g for g in names if g != NAME]
+            if len(others) >= 2:
+                (mem.get(DRAINED) or {}).pop(castle, None)
+                return False
+        else:
+            # The castle has company again: whatever the mark says, it is not
+            # drained. g1163 2026-11-12 21:1x: オシロガ kept a 'hero' mark from an
+            # older month while its page listed どうし+3, and the ドンドン retake
+            # was skipped on every observation.
+            (mem.get(DRAINED) or {}).pop(castle, None)
+            return False
     if entry.get('month') != mem.get('month'):
         # A new month alone is not news about this castle. Re-probing every
         # drained castle at each month change cost about a fifth of the run's
@@ -241,7 +249,7 @@ def _attackers_marching(mem, target) -> int:
     return count
 
 
-def _wave(mem, target, front):
+def _wave(mem, target, front, lost=()):
     """The current capture's wave; a new target (a capture) opens a new one."""
     now = int(mem.get('tick') or 0)
     wave = mem.get(WAVE)
@@ -256,14 +264,55 @@ def _wave(mem, target, front):
     # castle (g1163 2026-11-12 20:2x took ドンドン and lost it again). Only a
     # measured list counts, and the list has to be thin after this wave's
     # movers left.
-    thin = _front_thin(mem, front) if front else False
-    if (front and (thin or (drained.get('kind') == 'empty'
-                            and type(drained.get('tick')) is int
-                            and drained['tick'] >= wave['tick']))
-            and _moved(mem, wave, front) >= SQUAD
-            and not _attackers_marching(mem, target)):
-        wave = mem[WAVE] = {'target': target, 'tick': now, 'refill': int(wave.get('refill') or 0) + 1}
+    thin = _front_thin(mem, front, target=target, lost=lost) if front else False
+    front_drained = (drained.get('kind') in ('empty', 'hero')
+                     and type(drained.get('tick')) is int
+                     and drained['tick'] >= wave['tick'])
+    if (front and (thin or front_drained)
+            and not _movers_in_flight(mem, wave, front)
+            and (not _attackers_marching(mem, target) or thin)):
+        refilled = _moved(mem, wave, front) >= SQUAD
+        if refilled or _saturated_relay_hops_idle(mem, wave, target):
+            wave = mem[WAVE] = {'target': target, 'tick': now, 'refill': int(wave.get('refill') or 0) + 1}
     return wave
+
+
+def _saturated_relay_hops_idle(mem, wave, target) -> bool:
+    """A rear hop used up this wave's squad cap and every relay leg is quiet.
+
+    The front can receive fewer than ``SQUAD`` generals when a middle castle is
+    empty: the rear hop behind it stops at its own six-move cap, so the front
+    never reaches the refill count that would reset the wave. One capped rear
+    hop is enough evidence once no move is still marching on any relay hop.
+    """
+    chapter = mem.get('chapter')
+    owned = _owned(mem) & set(chart.castles(chapter))
+    routes_by = {source: routes.path(mem, source, target, owned) for source in sorted(owned)}
+    hops = set()
+    capped = False
+    for source, route in routes_by.items():
+        if not route or len(route) < 3:
+            continue                       # the front itself attacks; rear castles relay
+        hop = route[1]
+        hops.add(hop)
+        if _moved(mem, wave, hop, source) >= SQUAD:
+            capped = True
+    return capped and all(not _movers_in_flight(mem, wave, hop) for hop in hops)
+
+
+def _movers_in_flight(mem, wave, hop) -> int:
+    """Non-hero movers sent into ``hop`` in this wave that are still on the road."""
+    from .orders import _arrival_limit
+    now = int(mem.get('tick') or 0)
+    return sum(
+        1 for _, sortie, _, dst in _march(mem)
+        if dst == hop
+        and sortie['tick'] >= wave['tick']
+        and sortie.get('purpose') == 'move'
+        and sortie.get('general') != NAME
+        and sortie.get('status') in MARCHING
+        and 0 <= now - sortie['tick'] < max(SORTIE_BUSY_TICKS, _arrival_limit(mem, sortie))
+    )
 
 
 def _moved(mem, wave, hop, source=None):
@@ -279,6 +328,49 @@ def _hero_moved(mem, wave) -> bool:
         sortie['tick'] >= wave['tick'] and sortie.get('general') == NAME for _, sortie, _, _ in _march(mem))
 
 
+def _move_supply_count(mem, source) -> int:
+    """Measured non-hero bodies still available for moves out of ``source``.
+
+    A castle roster is not rewritten the instant a sortie is launched. Count
+    the measured list, then remove only departed movers who are still visible
+    in that list; once a fresher roster drops the name it is not subtracted
+    twice.
+    """
+    names = _front_names(mem, source)
+    if not isinstance(names, list):
+        return 0
+    remaining = [general for general in names if general != NAME]
+    departed = {'launched_unconfirmed', 'en_route', 'arrived', 'overdue',
+                'arrived_house', 'redirected_house'}
+    for _, sortie, src, _ in _march(mem):
+        if (src != source or sortie.get('purpose') != 'move'
+                or sortie.get('general') == NAME or sortie.get('status') not in departed):
+            continue
+        general = sortie.get('general')
+        if general in remaining:
+            remaining.remove(general)
+    return len(remaining)
+
+
+def _latest_move_source(mem):
+    """The source and tick of the newest non-hero move sortie, when known."""
+    latest = None
+    latest_tick = -1
+    for _, sortie, src, _ in _march(mem):
+        if sortie.get('purpose') != 'move' or sortie.get('general') == NAME:
+            continue
+        tick = sortie.get('tick')
+        if type(tick) is int and tick >= latest_tick:
+            latest, latest_tick = src, tick
+    return (latest, latest_tick) if latest is not None else (None, None)
+
+
+# The measured same-castle relaunch advantage is tens of observations. After
+# this age the picker is no longer meaningfully "already there", so a stale
+# move must not pin supply behind the front refill contract.
+STICKY_MOVE_MAX_AGE = 60
+
+
 def orders(mem) -> list[dict]:
     if not mechanical(mem):
         return []
@@ -292,7 +384,7 @@ def orders(mem) -> list[dict]:
     # state it would suppress the first attack after the castle is retaken
     # (the same name reuses the old hold): drop it with the ownership.
     for key in ('front_guard_hold', 'front_guard_expired_tick', 'front_mass_hold',
-                'front_mass_expired_tick', 'front_mass_count', 'defense_seen'):
+                'front_mass_expired_tick', 'front_mass_count', 'front_mass_release', 'defense_seen'):
         marks = mem.get(key)
         if isinstance(marks, dict):
             for castle in list(marks):
@@ -312,19 +404,23 @@ def orders(mem) -> list[dict]:
     lost = set(mem.get('lost') or ())
     routes_by = {source: routes.path(mem, source, target, owned) for source in sorted(owned)}
     front = next((s for s, r in routes_by.items() if r and len(r) == 2), None)
-    wave = _wave(mem, target, front)
+    wave = _wave(mem, target, front, lost=lost)
     hero_at = _hero_castle(mem) or _believed_hero(mem)
     attacks, moves, hero = [], [], []
     for source, route in routes_by.items():
         if not route or len(route) < 2:
             continue
         recheck = False
+        mass_expired = False
+        _fresh_roster_probe = False
         if len(route) == 2:
             purpose = 'retake' if target in lost else 'attack'
             hop = target
             if _attackers_marching(mem, target) >= SQUAD:
                 continue                   # the vanguard is full; nobody waits for six
-            _front_names_now = _front_names(mem, source)
+            _front_names_now, _front_roster_is_exact = _front_reading(mem, source)
+            _front_count = (len([g for g in _front_names_now if g != NAME])
+                            if isinstance(_front_names_now, list) else None)
             # A castle we took moments ago must not be emptied by the attack
             # either: the winning general left, the enemy walked back in
             # (g1163 2026-11-12 23:3x: ドンドン won with 66 HP, then lost to a
@@ -352,26 +448,48 @@ def orders(mem) -> list[dict]:
             if isinstance(_front_names_now, list) and not _front_names_now:
                 for key in ('front_guard_hold', 'front_guard_expired_tick',
                             'front_mass_hold', 'front_mass_expired_tick',
-                            'front_mass_count'):
+                            'front_mass_count', 'front_mass_release'):
                     (mem.get(key) or {}).pop(source, None)
             # A clock only belongs to the count that armed it. With more
             # residents than the keep, the one-general hold is not in force;
             # left behind, its old tick would fire the moment the front drops
             # back to one (g1163 2026-11-13 20:3x: guard hold 143007 still set
             # while ドンドン held three).
-            if (isinstance(_front_names_now, list)
-                    and len(_front_names_now) > _keep):
+            if (_front_count is not None and _front_count > _keep):
                 (mem.get('front_guard_hold') or {}).pop(source, None)
                 (mem.get('front_guard_expired_tick') or {}).pop(source, None)
-            _finish = _defender_nearly_dead(mem, target)
-            if (not _finish and _wounded_attack(mem, source)
+            _roster_recheck_needed = (
+                _repelled_alone(mem, target)
+                and isinstance(_front_names_now, list)
+                and _front_count is not None and 0 < _front_count < _keep + 2
+                and ((not _front_roster_is_exact)
+                     or _front_roster_stale(mem, source)))
+            if (isinstance(_front_names_now, list)
+                    and NAME in _front_names_now
+                    and len(_front_names_now) < 4
+                    and len([g for g in _front_names_now if g != NAME]) <= 1
+                    and not _front_roster_stale(mem, source)
+                    and not _roster_recheck_needed):
+                # The hero stands at the front (PR #5255), and deploy refuses
+                # any attack that would leave him alone (_keeps_hero_company).
+                # Skip minting an attack that will immediately close with
+                # drained='hero', so rear supply moves are not starved.
+                _record_only(mem, 'front_guard_held', target=source,
+                             observed_metric={'residents': list(_front_names_now)[:8]},
+                             reason='前線の城に主人公と最後の1人しかいないため、この城から攻撃に出さず増援を優先する')
+                continue
+            if (_wounded_attack(mem, source)
                     and not _front_guard_expired(mem, source)):
                 # A nearly dead general is a lost sortie, not a wave: g1163
                 # 2026-11-12 23:4x sent 15/22-HP generals at オオキク and lost
                 # every one. Bounded by the same wait as the front guard.
                 continue
-            if (not _finish and isinstance(_front_names_now, list)
-                    and 0 < len(_front_names_now) <= _keep
+            if (_front_count is not None
+                    and 0 < _front_count <= _keep
+                    and not (isinstance(_front_names_now, list)
+                             and NAME in _front_names_now
+                             and _front_roster_stale(mem, source))
+                    and not _roster_recheck_needed
                     and not (_front_guard_expired(mem, source)
                              and not _reinforcements_known(mem, source)
                              and not _defended_recently(mem, source))):
@@ -386,6 +504,9 @@ def orders(mem) -> list[dict]:
                 # A castle the enemy just attacked keeps its last defender even
                 # with no known reinforcements: marching him out hands the
                 # castle over (defense_seen ドンドン 141585, 19:3x).
+                # A stale hero-side roster is only a hint: minting the attack
+                # reopens the sortie list, and deploy's hero-company check
+                # decides on that fresh reading instead of starving the probe.
                 _record_only(mem, 'front_guard_held', target=source,
                              observed_metric={'residents': list(_front_names_now)[:8]},
                              reason='前線の城に残る将軍が下限に達するため、この城から攻撃に出さない')
@@ -403,25 +524,45 @@ def orders(mem) -> list[dict]:
             # yields so the attack opens the castle's sortie list and reads
             # the residents again (see ``_front_roster_stale``). The guard
             # above still keeps the last measured resident home.
-            if (not _finish and _repelled_alone(mem, target)
+            _front_count_uncertain = (not _front_roster_is_exact
+                                      and isinstance(_front_names_now, list)
+                                      and _front_count is not None
+                                      and 0 < _front_count < _mass)
+            if (_repelled_alone(mem, target)
                     and isinstance(_front_names_now, list)
-                    and 0 < len(_front_names_now) < _mass
-                    and _front_roster_stale(mem, source)):
-                _record_only(mem, 'front_roster_stale', target=source,
-                             observed_metric={'residents': list(_front_names_now)[:8],
-                                              'read_tick': _front_read_tick(mem, source),
-                                              'tick': int(mem.get('tick') or 0)},
-                             reason='前線の在城一覧が古いため2人待ちをせず出撃を始め、出撃一覧で在城を読み直す')
-                _finish = True
+                    and _front_count is not None and 0 < _front_count < _mass
+                    and (_front_count_uncertain or _front_roster_stale(mem, source))):
+                if _front_count_uncertain:
+                    _record_only(mem, 'front_roster_uncertain', target=source,
+                                 observed_metric={'residents': list(_front_names_now)[:8],
+                                                  'need': _mass,
+                                                  'read_tick': _front_read_tick(mem, source),
+                                                  'tick': int(mem.get('tick') or 0)},
+                                 reason='前線の在城一覧が1ページ分の下限しかなく2人待ちの人数を確定できないため、出撃一覧を最後まで読んで確認する')
+                else:
+                    _record_only(mem, 'front_roster_stale', target=source,
+                                 observed_metric={'residents': list(_front_names_now)[:8],
+                                                  'read_tick': _front_read_tick(mem, source),
+                                                  'tick': int(mem.get('tick') or 0)},
+                                 reason='前線の在城一覧が古いため2人待ちをせず出撃を始め、出撃一覧で在城を読み直す')
+                _fresh_roster_probe = True
                 # The read is what this sortie is for: the deploy re-judges the
                 # pair wait on the fresh list instead of always sending
                 # (#4498: the bypass sent a lone general 290 times, emptied the
                 # front and serialised the supply moves behind it).
                 recheck = True
-            if (not _finish and _repelled_alone(mem, target)
+            mass_released = False
+            if (not _fresh_roster_probe and _repelled_alone(mem, target)
                     and isinstance(_front_names_now, list)
-                    and 0 < len(_front_names_now) < _mass
-                    and not _front_mass_expired(mem, source, len(_front_names_now))):
+                    and _front_count is not None and 0 < _front_count < _mass):
+                mass_released = _front_mass_release_valid(mem, source, _front_count,
+                                                           step=_step(mem, source, hop, ''))
+                if not mass_released:
+                    mass_expired = _front_mass_expired(mem, source, _front_count)
+            if (not _fresh_roster_probe and _repelled_alone(mem, target)
+                    and isinstance(_front_names_now, list)
+                    and _front_count is not None and 0 < _front_count < _mass
+                    and not mass_released and not mass_expired):
                 # A sortie already opened from this front keeps executing even
                 # though the corridor now holds the next one (g1163 2026-11-13
                 # 18:33: front_wait_mass with 1 resident, then マフィン and
@@ -443,10 +584,11 @@ def orders(mem) -> list[dict]:
                                               'need': _mass, 'purpose': purpose},
                              reason='前回の攻撃を元気な守備将軍に退けられたため、2人同時に出せるまで前線に集める')
                 continue
-            if isinstance(_front_names_now, list) and len(_front_names_now) >= _mass:
+            if _front_count is not None and _front_count >= _mass:
                 (mem.get('front_mass_hold') or {}).pop(source, None)
                 (mem.get('front_mass_expired_tick') or {}).pop(source, None)
                 (mem.get('front_mass_count') or {}).pop(source, None)
+                (mem.get('front_mass_release') or {}).pop(source, None)
             # Owner 2026-11-12: 将軍のステータスによらず、どんどん上から順に将軍を
             # 送る（波状攻撃）。HPや戦闘力で出撃を見送ると、守備将軍に1人ずつ
             # 各個撃破されるだけで城は落ちない。待ち合わせ・冷却・強さ判定は
@@ -473,12 +615,44 @@ def orders(mem) -> list[dict]:
         order = _order(mem, source, hop, target, purpose)
         if recheck:
             order['front_roster_recheck'] = True
+        if mass_expired:
+            _note_front_mass_release(mem, source, order['step'], _front_count)
         (moves if purpose == 'move' else attacks).append((len(route), order))
     hero_order = _hero_post_order(mem, routes_by, hero_at, wave)
     if hero_order is not None:
         hero.append((2, hero_order))
     attacks.sort(key=lambda item: item[0])
-    moves.sort(key=lambda item: item[0])      # nearest the front first
+    latest_source, latest_tick = _latest_move_source(mem)
+    current_tick = mem.get('tick')
+    sticky_age = ((current_tick - latest_tick)
+                  if type(current_tick) is int and type(latest_tick) is int else None)
+    sticky = (latest_source if sticky_age is not None and 0 <= sticky_age <= STICKY_MOVE_MAX_AGE
+              else None)
+    supplies = {order['source']: _move_supply_count(mem, order['source'])
+                for _, order in moves}
+    sticky_valid = (sticky in supplies and supplies.get(sticky, 0) > 0)
+
+    def move_order_key(item):
+        distance, order = item
+        source = order['source']
+        supply = supplies.get(source, 0)
+        # Keep draining the castle the last move just left: the picker is
+        # already there, so a remaining surplus can leave in short succession
+        # instead of paying a castle-to-camera round trip after every body.
+        # The stickiness is bounded by that measured surplus. Without it, keep
+        # the castle immediately behind the front responsive first; among the
+        # farther rear castles prefer a concentration with several bodies over
+        # single-body scatter, then fall back to front proximity.
+        sticky_rank = 0 if sticky_valid and source == sticky else 1
+        if distance == 3 and supply > 0:
+            group, concentration = 0, 0
+        elif supply >= 2:
+            group, concentration = 1, -supply
+        else:
+            group, concentration = 2, 0
+        return sticky_rank, group, concentration, distance, source
+
+    moves.sort(key=move_order_key)
     # The hero's post move outranks the staging moves: a hero left in the
     # front castle is where a recruit arrives under the enemy, and the owner
     # 2026-11-15 saw him stay there while the wave kept re-issuing moves
@@ -492,9 +666,10 @@ def orders(mem) -> list[dict]:
                                 {order['source'] for order in out})
     if locate is not None:
         out.insert(len(attacks), locate)
-    # The budget bounds only the preemption: a probe may jump the queue while
-    # real orders wait, not forever. With nothing else to do the tour is the
-    # only thing that can find anybody, and an empty plan leaves the bot
+    # The budget bounds only the preemption: a probe may precede reinforcement
+    # moves while they wait, not forever, and never a ready front attack. With
+    # nothing else to do the tour is the only thing that can find anybody, and
+    # an empty plan leaves the bot
     # standing on the field map (g1163 2026-11-12 13:1x: 169 consecutive
     # no-input map plans, five minutes without a single press).
     if out and _attackers_marching(mem, target) > 0:
@@ -519,9 +694,14 @@ def orders(mem) -> list[dict]:
         # nothing to execute (g1163 2026-11-13 10:24:30: probe counts 1-6 in
         # one tick). Returning the order already minted at this tick keeps the
         # step the executor sees and spends one visit per observation.
-        out.insert(0, minted)
+        out.insert(len(attacks), minted)
         return out
-    due = _due_probe(mem, routes_by, target, lost)
+    front_refill_ready = bool(
+        front and _front_thin(mem, front, target=target, lost=lost)
+        and any(route_len == 3 for route_len, _ in moves)
+    )
+    due = _due_probe(mem, routes_by, target, lost,
+                     max_route_len=3 if front_refill_ready else None)
     if due is not None:
         # An arrival receipt is not the monthly tour: the destination list is
         # the only evidence that a transfer landed (g1163 2026-11-13 12:3x:
@@ -529,7 +709,7 @@ def orders(mem) -> list[dict]:
         # budget was spent and the list was never opened).
         _probe_spend(mem, 'roster_probe_due', budgeted=False)
         _remember_probe(mem, due)
-        out.insert(0, due)
+        out.insert(len(attacks), due)
         return out
     if out and not _probe_budget_left(mem):
         return out
@@ -566,7 +746,8 @@ def orders(mem) -> list[dict]:
     if idle:
         mem[PROBE]['idle_step'] = probe['step']
     _remember_probe(mem, probe)
-    out.insert(0, probe)                # the re-read goes first: the tour is priority
+    # Ready attacks go first; the re-read still precedes reinforcement moves.
+    out.insert(len(attacks), probe)
     return out
 
 
@@ -682,6 +863,10 @@ def _probe_spend(mem, decision, idle=False, budgeted=True):
     """
     state = mem.setdefault(PROBE, {})
     names = _garrison_names(mem)
+    # A persisted probe state from before the budget counter existed (or one
+    # cleared mid-month) must not crash the whole decision: the bot exited 2 on
+    # KeyError('count') and sent no input (live 2026-11-28 04:3x).
+    state.setdefault('count', 0)
     if state.get('month') != mem.get('month'):
         state.clear()
         state.update(month=mem.get('month'), count=0, seen=len(names),
@@ -695,7 +880,7 @@ def _probe_spend(mem, decision, idle=False, budgeted=True):
     state['seen_names'] = sorted(names)
     state.pop('exhausted', None)
     _record_only(mem, decision,
-                 observed_metric={'probe_count': state['count'],
+                 observed_metric={'probe_count': int(state.get('count') or 0),
                                   'probe_budget': PROBE_BUDGET,
                                   'idle': idle,
                                   'budgeted': budgeted,
@@ -708,7 +893,8 @@ def _probe_spend(mem, decision, idle=False, budgeted=True):
 
 
 MINTED_ORDER_KEYS = ('step', 'general', 'source', 'target', 'cards', 'after',
-                     'purpose', 'source_probe', 'corridor', 'corridor_hero', 'note')
+                     'purpose', 'source_probe', 'corridor', 'corridor_hero',
+                     'corridor_strong_kit', 'note')
 # A minted probe that is still pending this long is reused instead of minting
 # (and budgeting) a second visit while the first is still being executed.
 PROBE_MINT_TTL = 120
@@ -788,7 +974,7 @@ def _unaccounted(mem):
     return count['count'] - len(known)
 
 
-def _due_probe(mem, routes_by, target, lost, *, roster_only=False):
+def _due_probe(mem, routes_by, target, lost, *, roster_only=False, max_route_len=None):
     """A castle a transfer/recall was sent into: its list is the receipt.
 
     g1163 2026-11-13 12:3x sent ten generals from オシロガ into ドンドン, the
@@ -805,20 +991,23 @@ def _due_probe(mem, routes_by, target, lost, *, roster_only=False):
     (g1163 2026-11-13 16:5x: roster_read_due still held オシロガ at tick
     110273).
     """
-    now = int(mem.get('tick') or 0)
-    raw = mem.get('roster_read_due') or {}
-    for castle, tick in list(raw.items()):
-        if type(tick) is not int or now - tick > ROSTER_READ_DUE_TTL:
-            raw.pop(castle, None)          # stale past due: drop, never re-read
     # The recall stores a due *time*: its destination is read after the
     # recalled general has had time to walk there, not at the request tick.
-    asked = {castle: tick for castle, tick in raw.items() if tick <= now}
+    # ``routes.roster_read_due`` drops the stale entries and keeps the due
+    # ones — the shared chapter-agnostic due scan (docich#5127).
+    raw = mem.get('roster_read_due') or {}
+    asked = routes.roster_read_due(mem)
     due = {source for source, route in routes_by.items()
            if route and len(route) >= 2
-           and ((not roster_only and routes.probe_due(mem, source)) or source in asked)}
+           and ((not roster_only
+                 and (max_route_len is None or len(route) <= max_route_len)
+                 and routes.probe_due(mem, source))
+                or source in asked)}
     if not due:
         return None
-    source = min(due, key=lambda c: (mem.get('route_probe_read_tick') or {}).get(c, 0))
+    source = min(due, key=lambda c: (len(routes_by[c]),
+                                     (mem.get('route_probe_read_tick') or {}).get(c, 0),
+                                     c))
     if source in asked:
         raw.pop(source, None)              # one probe per recall request
     route = routes_by[source]
@@ -832,9 +1021,10 @@ def _roster_probe(mem, routes_by, target, lost):
     When the country's general count exceeds ``in garrison + unknown +
     marching``, somebody is standing in a castle the plan stopped visiting.
     A drained mark is what stops the visit, so the oldest mark gets one
-    re-read order ahead of the regular sorties; the visit either launches
-    whoever is found or re-marks the castle, and the next cycle picks the
-    next-oldest mark, rotating the tour through the castles (docich#3963).
+    re-read order ahead of reinforcement moves (never ahead of a ready
+    attack); the visit either launches whoever is found or re-marks the
+    castle, and the next cycle picks the next-oldest mark, rotating the tour
+    through the castles (docich#3963).
     ``_drained`` already yields to a march that may still be on the road,
     so a castle expecting an arrival is not probed.
     """
@@ -855,7 +1045,9 @@ def _roster_probe(mem, routes_by, target, lost):
              or now - entry['tick'] >= REPROBE_MIN_TICKS}
     if not stale:
         return None
-    source = min(stale, key=lambda c: (stale[c] or {}).get('tick') or 0)
+    source = min(stale, key=lambda c: (len(routes_by[c]),
+                                       (stale[c] or {}).get('tick') or 0,
+                                       c))
     route = routes_by[source]
     purpose = ('retake' if target in lost else 'attack') if len(route) == 2 else 'move'
     return _order(mem, source, route[1], target, purpose)
@@ -985,6 +1177,39 @@ def _front_guard_expired(mem, castle) -> bool:
     return True
 
 
+def _note_front_mass_release(mem, castle, step, count):
+    """Pin an expired pair wait to the sortie that confirmed it."""
+    mem.setdefault('front_mass_release', {})[castle] = {
+        'step': step, 'count': count, 'tick': int(mem.get('tick') or 0)}
+
+
+def _front_mass_release_valid(mem, castle, count=None, step=None) -> bool:
+    """The pinned timeout is live for this order and resident count.
+
+    The release exists so cursor restoration/selection can span observations:
+    the one-tick expiry receipt alone would otherwise re-arm the wait on the
+    next frame. It applies only while the pinned step is either the active
+    order or the same still-unstarted candidate being judged; a roster probe
+    or move that runs first does not consume it, and a differently numbered
+    attack never inherits it. It dies with the order, with a changed resident
+    count, and is cleared by the pair-ready/ownership cleanup in ``orders``.
+    """
+    releases = mem.get('front_mass_release')
+    row = releases.get(castle) if isinstance(releases, dict) else None
+    if not isinstance(row, dict):
+        return False
+    if count is not None and row.get('count') != count:
+        releases.pop(castle, None)
+        return False
+    pinned = row.get('step')
+    plan = _plan_region(mem)
+    status = (plan.get('orders') or {}).get(pinned)
+    if status not in (None, 'pending', 'launched_unconfirmed'):
+        releases.pop(castle, None)
+        return False
+    return step is None or pinned == step or plan.get('active') == pinned
+
+
 def _front_mass_expired(mem, castle, count=None) -> bool:
     """The repelled front may stop waiting for its second attacker.
 
@@ -1009,6 +1234,7 @@ def _front_mass_expired(mem, castle, count=None) -> bool:
         if previous is not None and previous != count:
             holds.pop(castle, None)
             expired.pop(castle, None)
+            (mem.get('front_mass_release') or {}).pop(castle, None)
         counts[castle] = count
     if expired.get(castle) == now:
         return True
@@ -1027,6 +1253,33 @@ def _front_mass_expired(mem, castle, count=None) -> bool:
 
 
 
+def _front_reading(mem, castle):
+    """The newest resident evidence for ``castle`` and whether it is exact.
+
+    A complete roster is exact. A full page is only a lower bound: it proves
+    the visible names are present, never that the rows below the window are
+    absent. The pair wait needs that distinction; treating the page as the
+    roster undercounts a front whose first rows include the hero.
+    """
+    world = _world(mem)
+    full = (world.get('garrison') or {}).get(castle)
+    partial = (world.get('garrison_partial') or {}).get(castle)
+    if isinstance(full, list) and isinstance(partial, list):
+        tick = (world.get('garrison_tick') or {}).get(castle)
+        ptick = (world.get('garrison_partial_tick') or {}).get(castle)
+        if type(tick) is int and type(ptick) is int:
+            return (partial, False) if ptick > tick else (full, True)
+        if type(tick) is int:
+            return full, True              # the page predates tick tracking
+        names = max(full, partial, key=len)  # legacy/unstamped: keep v700 rule
+        return names, names is full
+    if isinstance(full, list):
+        return full, True
+    if isinstance(partial, list):
+        return partial, False
+    return None, False
+
+
 def _front_names(mem, castle):
     """The measured resident list for ``castle`` (roster or page).
 
@@ -1039,22 +1292,7 @@ def _front_names(mem, castle):
     an older page still listed four names, so ``_front_names`` reported four
     and the pair wait let the attack leave only one defender.
     """
-    world = _world(mem)
-    full = (world.get('garrison') or {}).get(castle)
-    partial = (world.get('garrison_partial') or {}).get(castle)
-    if isinstance(full, list) and isinstance(partial, list):
-        tick = (world.get('garrison_tick') or {}).get(castle)
-        ptick = (world.get('garrison_partial_tick') or {}).get(castle)
-        if type(tick) is int and type(ptick) is int:
-            return partial if ptick > tick else full
-        if type(tick) is int:
-            return full                    # the page predates tick tracking
-        return max(full, partial, key=len)  # legacy/unstamped: keep v700 rule
-    if isinstance(full, list):
-        return full
-    if isinstance(partial, list):
-        return partial
-    return None
+    return _front_reading(mem, castle)[0]
 
 
 FRONT_ROSTER_STALE_TICKS = 600   # observations before a front's resident list is re-read
@@ -1085,65 +1323,25 @@ def _front_roster_stale(mem, castle) -> bool:
     return int(mem.get('tick') or 0) - read > FRONT_ROSTER_STALE_TICKS
 
 
-def _front_thin(mem, castle) -> bool:
-    """The castle the wave leaves from holds fewer than two measured residents."""
-    world = _world(mem)
-    garrison = world.get('garrison') or {}
-    names = garrison.get(castle) if isinstance(garrison, dict) else None
-    if not isinstance(names, list):
-        partial = world.get('garrison_partial') or {}
-        names = partial.get(castle) if isinstance(partial, dict) else None
+def _front_thin(mem, castle, *, target=None, lost=()) -> bool:
+    """True when ``castle`` holds fewer residents than needed to attack."""
+    names = _front_names(mem, castle)
     if not isinstance(names, list):
         return False                       # unread is not thin
-    return len(names) < FRONT_REFILL_MIN
+    need = FRONT_REFILL_MIN
+    if target is not None:
+        purpose = 'retake' if target in lost else 'attack'
+        keep = 2 if ((_flip_prone(mem, target) or _defended_recently(mem, castle))
+                     and purpose != 'retake') else 1
+        need = max(FRONT_REFILL_MIN, keep + 1)
+        if _repelled_alone(mem, target):
+            need = max(need, keep + 2)
+    if NAME in names:
+        return len([g for g in names if g != NAME]) < need
+    return len(names) < need
 
 
 WOUNDED_ATTACK_HP = 20          # a general this spent is not worth a sortie
-FINISHING_HP = 25               # a defender this low may be finished by anyone
-
-
-def finish_pending(mem) -> bool:
-    """A measured near-dead defender is waiting for its finish sortie.
-
-    Used by the optional monthly shopping: an opportunity the defender's
-    heal/replacement can close must not wait behind the card planning
-    (g1163 2026-11-13 22:2x: オオキク's defender sat at 3 HP through the
-    month routine).
-    """
-    if not mechanical(mem):
-        return False
-    owned = _owned(mem) & set(chart.castles(mem.get('chapter') or 0))
-    target = chart.corridor_next(mem.get('chapter') or 0, owned)
-    return bool(target) and _defender_nearly_dead(mem, target)
-
-
-def _defender_nearly_dead(mem, target) -> bool:
-    """The target's last measured defender is one hit from falling.
-
-    g1163 2026-11-13 01:0x: オオキク's defender read 3 HP; the wound guard then
-    held the next attack at home. A finish beats every keep-home rule.
-    g1163 2026-11-13 14:5x-15:1x: ナッテ's defender was left at 16 and then
-    24 HP by the last attacks; the 10-HP bound did not mark either a finish,
-    the pair wait held the next attacker, and the defender recovered. 25 HP
-    is still one good hit.
-    """
-    record = (mem.get('castle_defenders') or {}).get(target) or {}
-    panel_hp = record.get('hp') if isinstance(record, dict) else None
-    if type(panel_hp) is int and panel_hp > 0:
-        # A current panel reading is authoritative, even when it is *high*:
-        # the defender heals or is replaced between battles, and a stale
-        # 3-HP history then made the next attack a pointless finish.
-        # g1163 2026-11-13 21:0x: the last attack left オオキク at 3 HP, the
-        # next one (54 ticks later) faced 60 HP and lost.
-        return panel_hp <= FINISHING_HP
-    for row in reversed(mem.get('sortie_history') or []):
-        if not isinstance(row, dict) or row.get('target') != target:
-            continue
-        value = row.get('enemy_hp')
-        if type(value) is int:
-            return 0 < value <= FINISHING_HP
-    return False
-
 
 def _wounded_attack(mem, castle) -> bool:
     """Nobody at the front is healthy enough to attack."""
@@ -1362,9 +1560,10 @@ def _hero_locate_order(mem, routes_by, target, lost, visited=()):
 
     # The post first (that is where a working rule keeps him), then the front
     # he may have been left in, then the rear castles.
+    post_len = 2 if (mem.get('chapter') or 0) == 9 else HERO_POST_HOPS
     candidates = sorted(
         (source for source in routable if not fresh(source)),
-        key=lambda source: (0 if len(routable[source]) == HERO_POST_HOPS
+        key=lambda source: (0 if len(routable[source]) == post_len
                             else 1 if len(routable[source]) == 2 else 2,
                             len(routable[source]), source))
     if not candidates:
@@ -1400,10 +1599,16 @@ def _hero_post_order(mem, routes_by, hero_at, wave):
     # Owner 2026-11-16: ボスフェーズのみ最前線の「イデ」に主人公をおいてよい —
     # once every road castle is ours the post advances to the front itself,
     # so the hero gathers at イデ！ with the wave instead of staying behind.
-    boss_phase = (bool(chart.corridor(mem.get('chapter') or 0))
-                  and chart.corridor_next(mem.get('chapter') or 0, _owned(mem)) is None)
-    post = (min(dists.values()) if boss_phase
-            else next((d for d in sorted(set(dists.values())) if d >= HERO_POST_HOPS), None))
+    chapter = mem.get('chapter') or 0
+    boss_phase = (bool(chart.corridor(chapter))
+                  and chart.corridor_next(chapter, _owned(mem)) is None)
+    # Owner 2026-11-24: in chapter 9 the hero follows the captured castle to
+    # the front itself, not one castle behind it.
+    if chapter == 9:
+        post = min(dists.values())
+    else:
+        post = (min(dists.values()) if boss_phase
+                else next((d for d in sorted(set(dists.values())) if d >= HERO_POST_HOPS), None))
     if post is None:
         return None                       # only the front and the target: stay
     if here > post:
@@ -1424,11 +1629,23 @@ def _record_only(mem, decision, **fields):
 
 
 def _order(mem, source, hop, target, purpose, hero=False):
+    cards = []
+    strong_kit = False
+    if not hero and purpose in ('attack', 'retake') and mem.get('chapter') == 9:
+        stock = mem.get('card_stock')
+        if isinstance(stock, dict) and stock:
+            from .replan import _strong_stock_kit
+            strong = _strong_stock_kit(mem, stock)
+            if strong:
+                cards = list(strong)
+                strong_kit = True
     order = {'step': _step(mem, source, hop, 'h' if hero else ''), 'general': chart_adjust.PROBE_GENERAL,
-             'source': source, 'target': hop, 'cards': [], 'after': None,
+             'source': source, 'target': hop, 'cards': cards, 'after': None,
              'purpose': purpose, 'source_probe': True, 'corridor': True,
              'note': (f'第9話: {source}から{target}へ最大{SQUAD}人' if hop == target
                       else f'第9話: {target}の手前{hop}へ{source}から最大{SQUAD}人移動')}
+    if strong_kit:
+        order['corridor_strong_kit'] = True
     if hero:
         order.update(corridor_hero=True, note=f'第9話: 城を取ったため主人公を{source}から{hop}へ進める')
     return order

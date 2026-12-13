@@ -7,6 +7,7 @@ from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas
 from test_hanjuku_multi_chikujou import HOME, OTHER, memory, open_build, quote, result, month
 from test_hanjuku_recovery_payroll import ID
+from docich.hanjuku.state.regions import flow as _flow
 
 
 def castle_list(gold=145, selected=HOME, names=(HOME, OTHER), month_number=7):
@@ -27,9 +28,9 @@ def paid_home(gold=150, cost=5):
 
 
 def test_next_castle_is_selected_in_the_same_list_with_distinct_receipts():
-    mem = paid_home(); previous = mem['month_sub']['presses']
+    mem = paid_home(); previous = _flow(mem)['month_sub']['presses']
     assert p.month_sub_step(castle_list(), mem) == [p.pad('down')]
-    sub = mem['month_sub']
+    sub = _flow(mem)['month_sub']
     assert sub['gold_before'] == 145 and sub['presses'] == previous + 1
     assert sub['rows_tried'] == [HOME] and not sub.get('confirm_sent')
     assert mem['shop']['chikujou_upgrades'] == [dict(castle=HOME,cost=5,gold_before=150,gold_after=145)]
@@ -48,7 +49,7 @@ def test_next_castle_is_selected_in_the_same_list_with_distinct_receipts():
 
 @pytest.mark.parametrize('gold', [150, 144])
 def test_stale_or_wrong_debit_never_selects_another_castle(gold):
-    mem = paid_home(); sub = mem['month_sub']
+    mem = paid_home(); sub = _flow(mem)['month_sub']
     for _ in range(p.CHIKUJOU_WAIT_LIMIT - 1):
         assert p.month_sub_step(castle_list(gold), mem) == []
     assert p.month_sub_step(castle_list(gold), mem) == [p.pad('b')]
@@ -71,22 +72,22 @@ def test_ambiguous_or_different_scope_returns_without_a_new_purchase(bad):
     elif bad == 'identity': mem.pop('_run_identity')
     elif bad == 'changed_run': mem['_run_identity']['lease_id']='other'
     elif bad == 'changed_chapter': mem['chapter']=2
-    elif bad == 'unbound_old': mem['month_sub'].pop('chikujou_identity')
+    elif bad == 'unbound_old': _flow(mem)['month_sub'].pop('chikujou_identity')
     elif bad == 'duplicate': screen.lines.append(screen.lines[1])
     else:
         from dataclasses import replace
         screen.lines = [replace(l, cells=tuple((x-8,ch) for x,ch in l.cells)) if l.y==39 else l for l in screen.lines]
     assert p.month_sub_step(screen, mem) == [p.pad('b')]
     assert not mem['shop'].get('chikujou_upgrades')
-    assert mem['month_sub']['chosen'] == HOME
+    assert _flow(mem)['month_sub']['chosen'] == HOME
 
 
 def test_original_total_input_bound_is_not_reset_between_castles():
-    mem = paid_home(); mem['month_sub']['presses'] = p.CHIKUJOU_SUB_LIMIT - 1
+    mem = paid_home(); _flow(mem)['month_sub']['presses'] = p.CHIKUJOU_SUB_LIMIT - 1
     assert p.month_sub_step(castle_list(), mem) == [p.pad('down')]
-    assert mem['month_sub']['presses'] == p.CHIKUJOU_SUB_LIMIT
+    assert _flow(mem)['month_sub']['presses'] == p.CHIKUJOU_SUB_LIMIT
     assert p.month_sub_step(castle_list(selected=OTHER), mem) == [p.pad('b')]
-    assert mem['month_sub']['aborted'] and not mem['month_sub'].get('confirm_sent')
+    assert _flow(mem)['month_sub']['aborted'] and not _flow(mem)['month_sub'].get('confirm_sent')
 
 
 @pytest.mark.parametrize('hold', ['egg', 'repair', 'recruit'])
@@ -118,12 +119,65 @@ def test_old_castle_quote_cannot_confirm_the_new_selection_after_continuation():
     p.month_sub_step(castle_list(), mem)
     assert p.month_sub_step(castle_list(selected=OTHER), mem)==[p.pad('a')]
     assert p.month_sub_step(quote(HOME,145,5),mem)==[]
-    assert not mem['month_sub'].get('confirm_sent')
+    assert not _flow(mem)['month_sub'].get('confirm_sent')
     assert p.month_sub_step(quote(OTHER,145,9),mem)==[p.pad('a')]
 
 
 def test_unobserved_result_cannot_be_replaced_by_a_matching_balance_alone():
-    mem=paid_home(); mem['month_sub']['upgraded']=False
+    mem=paid_home(); _flow(mem)['month_sub']['upgraded']=False
     assert p.month_sub_step(castle_list(),mem)==[p.pad('b')]
     assert not mem['shop'].get('chikujou_upgrades')
-    assert mem['month_sub']['chosen']==HOME
+    assert _flow(mem)['month_sub']['chosen']==HOME
+
+
+def declined_home(gold=45, cost=18, other_tried=False):
+    mem = memory(); mem.update(month='1-7', _run_identity=deepcopy(ID))
+    if other_tried:
+        mem['shop']['chikujou_tried'] = [OTHER]
+    open_build(mem, gold)
+    assert p.month_sub_step(castle_list(gold), mem) == [p.pad('a')]
+    assert p.month_sub_step(quote(HOME, gold, cost, on='いかんッ!'), mem) == [p.pad('a')]
+    sub = _flow(mem)['month_sub']
+    assert sub['cost_declined'] and sub['decline_sent']
+    return mem
+
+
+def test_price_decline_continues_to_the_next_castle_inside_the_same_list():
+    mem = declined_home()
+    assert p.month_sub_step(castle_list(45), mem) == [p.pad('down')]
+    sub = _flow(mem)['month_sub']
+    assert sub['rows_tried'] == [HOME]
+    assert not sub.get('declined') and not sub.get('cost_declined')
+    assert mem['shop']['chikujou_tried'] == [HOME]
+    assert _flow(mem)['month_sub_opens'] == {'month': '1-7', 'count': 1}
+    assert len([r for r in mem['_records'] if r['decision'] == 'month_sub_open']) == 1
+    assert any(r['decision'] == 'chikujou_decline_continue' for r in mem['_records'])
+    receipt = next(r for r in mem['_records'] if r['decision'] == 'chikujou')
+    assert receipt['reason'] == '築城を見送った。未試行の所有城は残金で再判定する'
+    assert p.month_sub_step(castle_list(45, selected=OTHER), mem) == [p.pad('a')]
+
+
+def test_price_decline_exits_when_no_untried_candidate_remains():
+    mem = declined_home(other_tried=True)
+    assert p.month_sub_step(castle_list(45), mem) == [p.pad('b')]
+    assert _flow(mem)['month_sub']['declined'] is True
+    assert _flow(mem)['month_sub_opens']['count'] == 1
+
+
+def test_price_decline_exits_when_the_list_balance_changed():
+    mem = declined_home()
+    assert p.month_sub_step(castle_list(44), mem) == [p.pad('b')]
+    assert _flow(mem)['month_sub']['chosen'] == HOME
+    assert not any(r['decision'] == 'chikujou_decline_continue' for r in mem['_records'])
+
+
+def test_unread_quote_decline_does_not_continue_inside_the_list():
+    mem = memory(); mem.update(month='1-7', _run_identity=deepcopy(ID))
+    open_build(mem, 45)
+    assert p.month_sub_step(castle_list(45), mem) == [p.pad('a')]
+    unread = quote(HOME, 45, 18, on='いかんッ!')
+    unread.header = {}
+    assert p.month_sub_step(unread, mem) == [p.pad('a')]
+    assert _flow(mem)['month_sub']['declined'] and not _flow(mem)['month_sub'].get('cost_declined')
+    assert p.month_sub_step(castle_list(45), mem) == [p.pad('b')]
+    assert not any(r['decision'] == 'chikujou_decline_continue' for r in mem['_records'])

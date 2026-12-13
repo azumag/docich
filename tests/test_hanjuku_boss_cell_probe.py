@@ -1,7 +1,7 @@
 """Boss waves test different entry tiles in parallel (v404).
 
-g1133 2026-11-05: the chapter-6 boss cell (818, 184) is the building centre
-measured from the Y view (v402), yet armies that verifiably left their castle
+g1133 2026-11-05: the chapter-6 boss cell of that time, the building centre
+measured from the Y view (v402), was never reached: armies that verifiably left their castle
 never entered it (v402 record: marching 1634, source_still_has_general false).
 Waiting one tile at a time costs a full march window per candidate, so each new
 boss order now takes the next candidate in rotation and the waves sweep the
@@ -14,6 +14,9 @@ from docich.hanjuku.strategy import replan
 from docich.hanjuku.state.regions import plan as _plan_region
 
 
+BOSS6 = chart.castles(6)['ボス']
+
+
 def plan(*steps):
     return {'source': 'mechanical',
             'orders': [{'step': s, 'general': 'ヘルメス', 'source': 'アルマムーン',
@@ -21,7 +24,7 @@ def plan(*steps):
 
 
 def test_the_first_boss_cell_is_the_measured_chart_cell():
-    assert N.boss_probe_cell({'chapter': 6}, 'ボス', 'A:x:M1') == (818, 184)
+    assert N.boss_probe_cell({'chapter': 6}, 'ボス', 'A:x:M1') == BOSS6
 
 
 def test_each_new_boss_order_takes_the_next_candidate():
@@ -53,9 +56,9 @@ def test_a_step_keeps_its_candidate_when_the_plan_is_rebuilt():
 
 def test_the_aim_follows_the_order_not_the_chapter():
     mem = {'chapter': 6, 'boss_step_probe': {'A:x:M1': 1, 'A:x:M2': 2}}
-    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == (818 + 16, 184)
-    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M2') == (818 - 16, 184)
-    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M9') == (818, 184)
+    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == (BOSS6[0] + 16, BOSS6[1])
+    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M2') == (BOSS6[0] - 16, BOSS6[1])
+    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M9') == BOSS6
 
 
 def test_a_normal_castle_is_never_probed():
@@ -81,12 +84,12 @@ def overdue_boss(index=0, tick=100000):
 
 
 def test_an_unentered_boss_relaunch_advances_the_step_candidate():
-    # g1133 2026-11-05: the step kept re-sending cell (818, 184) for 2500
+    # g1133 2026-11-05: the step kept re-sending the same cell for 2500
     # observations while the wave that entered used candidate 2.
     mem = overdue_boss(index=0)
     O._relaunch_overdue_boss(mem)
     assert mem['boss_step_probe']['A:x:M1'] == 1
-    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == (818 + 16, 184)
+    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == (BOSS6[0] + 16, BOSS6[1])
     assert _plan_region(mem)['orders']['A:x:M1'] == 'pending'
     assert mem['boss_relaunch']['A:x:M1'] == 1
     assert [r for r in mem['_records'] if r['decision'] == 'boss_cell_probe_shift']
@@ -171,20 +174,23 @@ def test_the_corridor_boss_first_leg_steps_to_the_ide_north_house():
     assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == waypoint
 
 
-def test_the_whitehouse_first_leg_steps_to_the_south_gate():
-    # #4922: chapter 10's White House (boss だいとうりょう) is ringed by an
-    # impassable blue-white wall; the only entrance is the south gate's red
-    # carpet. A castle-origin boss hop aims at the gate, never at the roof
-    # cell or a probe-jittered candidate around it — those would camp against
-    # the wall forever. The RECALL jump routes the last leg itself, so it
-    # takes the real boss cell.
+def test_the_whitehouse_boss_orders_aim_directly_at_the_boss_cell():
+    # Owner 2026-12-09: chapter 10's White House has no south-gate two-hop.
+    # Direct entry works from the three legal source castles, so the castle
+    # order keeps the ordinary probe rotation (center first) and the RECALL /
+    # PURSUIT redirects use the same direct boss aim.
     mem = {'chapter': 10}
-    waypoint = chart.CH10_BOSS_WAYPOINT
-    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == waypoint
+    boss = tuple(chart.castles(10)['ボス'])
+    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == boss
     mem['boss_step_probe'] = {'A:x:M1': 1}
-    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == waypoint
-    assert N.boss_probe_cell(mem, 'ボス', 'RECALL') == chart.castles(10)['ボス']
-    assert N.boss_probe_cell(mem, 'ボス', 'PURSUIT') == chart.castles(10)['ボス']
+    assert N.boss_probe_cell(mem, 'ボス', 'A:x:M1') == (boss[0] + 16, boss[1])
+    assert N.boss_probe_cell(mem, 'ボス', 'RECALL') == boss
+    assert N.boss_probe_cell(mem, 'ボス', 'PURSUIT') == boss
+    assert chart.CH10_BOSS_WAYPOINT not in {
+        N.boss_probe_cell(mem, 'ボス', 'A:x:M1'),
+        N.boss_probe_cell(mem, 'ボス', 'RECALL'),
+        N.boss_probe_cell(mem, 'ボス', 'PURSUIT'),
+    }
 
 
 def test_pursuit_pseudo_step_aims_the_boss_like_a_camp_redirect():

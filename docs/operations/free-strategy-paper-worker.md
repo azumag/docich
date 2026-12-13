@@ -144,3 +144,34 @@ sudo systemctl disable --now docich-free-strategy-worker.service
 
 このworkerから実注文へ切り替える設定はありません。`live` / `promote` コマンドもありません。
 本運用を作る場合は別設計・別レビュー・別承認が必要です。
+
+## 決定論的メンテナンスと昇格判定（2026-12-06 更新）
+
+内蔵LLM/DSH生成と systemd タイマーによる定期改善は廃止しました。`docich free-strategy improve`
+（[`improve.py`](../../src/docich/trading/free_strategy/improve.py)）はプロバイダーを呼ばず、次だけを行います。
+
+1. 損失ストップ（`drawdown_limit`）で止まった候補は、期限を今に縮めて次のcycleで清算させ、観測枠を空ける。
+2. 全候補の昇格判定を `free-strategies/promotion.json`（0600）へ書く。
+3. 昇格した候補のLIVEミラー用PAPER experimentを更新する。
+
+新しい候補の生成・登録はdocich内の定期ジョブでは行いません。外部エージェントのオートメーションが候補sourceを作成し、
+`docich free-strategy register` で登録してください。`--symbols` を省略した登録は、その時点でactiveなbitbank JPY現物ペア全体を候補universeとして使います。固定listが必要な検証だけ `--symbols` を指定してください。銘柄をworker envへ恒常設定する必要はありません。メンテナンスが必要な場合も外部オートメーションから次を実行します。
+
+```sh
+bin/docich free-strategy improve --trading-dir /path/to/trading
+```
+
+**昇格判定（ルール `free-v2` = `free-v1` ＋ ルール v5 のホールドアウトとデフレート・シャープ比、2026-12-11）**：候補のPAPER評価額の日次リターン（日本時間の日ごとに、その日の最後の評価額を前日と比べる。
+作成日と当日は使わない）を、通常PAPERのルールv3と同じ e-process に通します（E ≥ 5、日ブロック5以上、1日0.2%の帰無）。
+隔離（quarantined）・評価が古い候補は対象外です。LIVEで自由戦略が動いているときは、同じ日でそのLIVEの日次リターンを上回ることも要ります。
+判定は報告を書くだけで、LIVEへの反映はLIVE側が行います。
+
+既存VMに旧タイマーが残っている場合は、新unit配置前に必ず無効化・削除します。
+
+```sh
+sudo systemctl disable --now docich-free-strategy-improve.timer 2>/dev/null || true
+sudo systemctl disable --now docich-free-strategy-dsh.timer 2>/dev/null || true
+sudo rm -f /etc/systemd/system/docich-free-strategy-improve.{service,timer} \
+           /etc/systemd/system/docich-free-strategy-dsh.{service,timer}
+sudo systemctl daemon-reload
+```

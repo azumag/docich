@@ -84,6 +84,7 @@ def test_goal_anchor_ignores_ambiguous_or_absent_goal_roofs():
 
 
 def test_a_source_that_never_opens_its_menu_falls_back_home_then_fails(monkeypatch):
+    monkeypatch.setattr(policy, 'MENU_OPEN_GRACE_READS', 1)  # fast-forward the bounded open wait
     monkeypatch.setattr(policy, 'Y_JUMP_OFFSET', {})     # exercises roof navigation, not Y jumps
     def arrived(_screen, mem, *_a, **_k):
         mem['anchor'], mem['uncertain'], mem['cursor'] = 'キカンドン', False, [567, 725]
@@ -175,13 +176,20 @@ def test_off_chart_uses_measured_idle_generals_not_the_marching_chart_general():
     candidates = policy.interim_candidates(mem)
     first = candidates['retake_1']
     assert first['source'] == 'カストーラ' and first['general'] != 'どうし'
-    # Recent expeditions reserve their targets, instead of being offered last.
+    # Recent expeditions reserve their targets only at the wave cap
+    # (owner 2026-11-28): one in flight still offers the next wave.
     mem['tick'] = 10
     for sortie in _sorties(mem).values():
         sortie['tick'] = 5
     targets = {c['target'] for c in policy.interim_candidates(mem).values()}
     assert 'ジョンリギ' in targets
-    assert not {'ゴーメン', 'スペンソニア'} & targets
+    assert 'ゴーメン' in targets      # one in flight still offers the next wave
+    # At RETAKE_WAVE_CONCURRENT_LIMIT in flight the target is held again.
+    for i in range(2):
+        _world(mem)['sorties'][f'1-A2w{i}'] = {'general': f'W{i}', 'target': 'ゴーメン',
+                                               'status': 'en_route', 'tick': 5}
+    targets = {c['target'] for c in policy.interim_candidates(mem).values()}
+    assert 'ゴーメン' not in targets
 
 
 def test_interim_without_garrison_reading_keeps_the_source_but_probes_the_actor():
@@ -225,10 +233,51 @@ def test_the_surplus_joins_the_boss_waves_instead_of_a_staging_move():
     # as a pointless sortie while the boss is the only target, so it is gone.
     assert not [c for c in candidates.values() if '空の' in (c.get('note') or '')]
     assert any(c['target'] == 'けっかい' for c in candidates.values())
-    # v305: the hero keeps two others; with only two there nobody leaves him.
+    # owner 2026-12-06: 第1話の本城はボスへ直接行軍できないので、余剰は空城
+    # 埋めではなくボス方面への中継移動（アルマムーン→ジョンリギ）として出る。
     _world(mem)['garrison']['アルマムーン'] = ['どうし', 'ゼウス', 'アルテミス']
-    moves = [c for c in policy.interim_candidates(mem).values() if c['purpose'] == 'move']
-    assert all(c['source'] != 'アルマムーン' for c in moves)
+    candidates = list(policy.interim_candidates(mem).values())
+    moves = [c for c in candidates if c['purpose'] == 'move']
+    assert not [c for c in moves if '空の' in (c.get('note') or '')]
+    relay = [c for c in moves if c.get('interim_relay') is True
+             and c['source'] == 'アルマムーン']
+    assert relay and all(c['target'] != 'アルマムーン' for c in moves)
+
+
+def test_boss_waves_carry_stock_cards_but_never_invent_empty_stock():
+    targets = set(CASTLES) - {'アルマムーン', 'けっかい'}
+    stock = {
+        'ころぼぐんだん': 45, 'グリンボー': 45, 'ピッグローラー': 33,
+        'フットバース': 30, 'ミックミー': 57,
+    }
+
+    def memory(card_stock):
+        # owner 2026-12-06: 第1話のボス波はブロック元（アルマムーン等）からは
+        # 出せない。波のカード積み込みを見るこのテストは、実測 leg を持つ
+        # スペンソニアに波の要員を配置する。
+        return {
+            'chapter': 1, 'captured': sorted(targets), 'orders': {}, '_records': [],
+            'card_stock': dict(card_stock),
+            'garrison': {
+                'アルマムーン': ['どうし'],
+                'スペンソニア': ['ゼウス', 'アルテミス', 'クミン', 'ポセイドン'],
+                'キカンドン': [], 'ゴーメン': ['ココット'],
+            },
+        }
+
+    candidates = policy.interim_candidates(memory(stock))
+    boss_orders = [c for c in candidates.values()
+                   if c.get('target') == 'けっかい' and not c.get('source_probe')]
+    assert len(boss_orders) >= 2  # the initial order and a later wave
+    assert all(c['cards'] for c in boss_orders)
+    assert all(card in stock for c in boss_orders for card in c['cards'])
+
+    empty_stock = {name: 0 for name in stock}
+    empty = policy.interim_candidates(memory(empty_stock))
+    empty_boss_orders = [c for c in empty.values()
+                         if c.get('target') == 'けっかい' and not c.get('source_probe')]
+    assert empty_boss_orders
+    assert all(c['cards'] == [] for c in empty_boss_orders)
 
 
 def test_a_lone_general_is_never_pulled_out_of_the_home_castle():
@@ -328,7 +377,10 @@ def test_a_cell_that_pressing_never_moves_falls_back_to_the_inland_search(monkey
     # fallback still works without trusting the lone roof.
     mem['castle_jump_skip'] = {'mode': 'reanchor', 'tick': int(mem.get('tick') or 0)}
     assert policy.map_step(pinned, mem, FRAME) == [policy.pad('select')]
-    assert {a['buttons'][0] for a in policy.map_step(pinned, mem, FRAME)} == {'left', 'up'}
+    # v1664: the inland search may send both axes as one diagonal press.
+    fallback = policy.map_step(pinned, mem, FRAME)
+    pressed = {b for a in fallback for b in a.get('buttons') or ()}
+    assert pressed == {'left', 'up'}
     assert mem['uncertain'] is True and home != tuple(mem['cursor'])
 
 
@@ -500,14 +552,19 @@ def test_moves_come_before_attacks_and_staff_an_empty_home_castle():
     candidates = policy.interim_candidates(mem)
     purposes = [c['purpose'] for c in candidates.values()]
     assert purposes[0] == 'retake' and purposes[1] == 'move'
-    assert set(purposes[2:]) == {'attack', 'retake'}
-    move = candidates['move_2']
-    # #3266: ゼウス is already booked by the retake and クミン/タルタル by the attacks.
-    assert (move['general'], move['source'], move['target']) == ('ジェラート', 'キカンドン', 'アルマムーン')
-    # With nothing to retake, the move is the first candidate (the fallback).
+    assert candidates['move_2'].get('hero_hub_move') is True
+    assert set(purposes[3:]) == {'attack', 'retake'}
+    move = candidates['move_3']
+    # #3266: ゼウス is already booked by the first retake; the shared
+    # strongest-first combat ordering books the later attack/retake waves.
+    assert (move['general'], move['source'], move['target']) == ('クミン', 'キカンドン', 'アルマムーン')
+    # With nothing to retake, the hero-hub move leads and the staffing move
+    # remains ahead of every attack.
     mem['lost'] = []
-    first_label, first = next(iter(policy.interim_candidates(mem).items()))
-    assert first_label == 'move_1' and first['target'] == 'アルマムーン'
+    staffing_candidates = policy.interim_candidates(mem)
+    first_label, first = next(iter(staffing_candidates.items()))
+    assert first_label == 'move_1' and first.get('hero_hub_move') is True
+    assert staffing_candidates['move_2']['target'] == 'アルマムーン'
 
 
 def test_a_move_already_marching_is_not_offered_again():
@@ -562,6 +619,19 @@ def test_a_plan_of_orders_that_can_never_run_does_not_block_off_chart_sorties():
     mem['tick'] = 10
     mem['world']['sorties']['X'] = {'general': 'ゼウス', 'target': 'キカンドン', 'status': 'en_route', 'tick': 9}
     assert policy._plan_pending(mem) is True
+
+
+def test_a_pending_attack_on_an_owned_castle_does_not_keep_the_plan_live():
+    """docich#5623: ch5 wave attacks on an already-owned バスカビル stayed
+    'pending', kept _plan_pending true and starved the plan rebuild."""
+    mem = {'chapter': 1, '_records': [], 'captured': ['ジョンリギ'],
+           'chart_plan': {'request_id': 'p', 'orders': [
+               {'step': 'A:p:K1', 'general': 'ココット', 'source': 'ジョンリギ',
+                'target': 'アルマムーン', 'purpose': 'attack', 'cards': [], 'after': None}]},
+           'orders': {},
+           'garrison': {'ジョンリギ': ['ココット', 'ゼウス']},
+           'sorties': {}}
+    assert policy._plan_pending(mem) is False
 
 
 def test_a_recruit_makes_the_home_garrison_unknown_again():
@@ -1103,7 +1173,7 @@ def test_after_a_y_jump_the_cursor_is_walked_onto_the_nearest_roof_then_selects(
     roofs = [{'kind': 'own', 'target': (150, 110), 'clipped': False}]
     monkeypatch.setattr(policy, 'castle_roofs', lambda *_a, **_k: roofs)
     moves = policy.map_step(map_screen(140, 120), mem, FRAME)
-    assert {a['buttons'][0] for a in moves} == {'right', 'up'}
+    assert len(moves) == 1 and sorted(moves[0]['buttons']) == ['right', 'up']
     assert policy.map_step(map_screen(149, 111), mem, FRAME) == [policy.pad('a')]
     assert mem['expect_menu'] is True and 'near_goal' not in mem
     # No roof near the landing (only a far one): re-open Y instead of searching.
@@ -1139,7 +1209,8 @@ def test_a_general_far_behind_opens_the_rescue_menu_before_the_melee_decides():
     close = {'ally_hp': 27, 'enemy_hp': 38, 'start_ally_hp': 27, 'enemy': 'コリアンダー', 'ally': 'ビシソワーズ'}
     # HP alone is just above 70%, but combat 3 vs 7 now opens rescue.
     assert policy._survival_needed(close)
-    balanced = {**close, 'ally': 'タピオカ'}  # combat 7 vs 7: keep the HP boundary
+    # タピオカ 36/50 stays above the 70%-of-max wear window: keep the HP boundary.
+    balanced = {**close, 'ally': 'タピオカ', 'ally_hp': 36, 'start_ally_hp': 36}
     assert not policy._survival_needed(balanced)
     close['ally_hp'] = 26                                  # after one clash: 26 <= 70% of 38
     assert policy._survival_needed(close)
@@ -1220,7 +1291,7 @@ def test_the_island_picker_confirms_the_observed_owned_castle_with_a_twice(monke
     mem = {'chapter': 2, 'tick': 50, '_records': [],
            'recall': {'stage': 'dest', 'target': [141, 122], 'steps': 5}}
     view = Screen(lines=[], hand=None, text='', kind='world_map')
-    def owned_cursor(frame):
+    def owned_cursor(frame, *_):
         x, y = chart.castles(mem['chapter'])[chart.home_castle(mem['chapter'])]
         ox, oy = policy.WORLD_MAP_OFFSET[mem['chapter']]
         return x / 8 + ox, y / 8 + oy
@@ -1511,7 +1582,7 @@ def test_monthly_chikujou_raises_a_castle_only_with_money_to_spare(monkeypatch):
                         lambda screen, label: 'here' if label in ('うむッ!', 'いかんッ!', 'アルマムーン')
                         else original(screen, label))
     mem = {'chapter': 2, '_records': [], 'month_sub': {'kind': 'chikujou', 'gold_before': 96, 'presses': 0}}
-    sub = mem['month_sub']
+    sub = _flow(mem)['month_sub']
     ask = S(lines=[], hand=None, kind='text', text='アルマムーン1どのしろをぞうちくなさいますか?',
             header={'chapter': None, 'year': 2, 'month': 6, 'gold': 96})
     assert policy._chikujou_step(ask, mem, sub) == [policy.pad('a')]
@@ -1530,8 +1601,8 @@ def test_monthly_chikujou_raises_a_castle_only_with_money_to_spare(monkeypatch):
     poor = {'chapter': 2, '_records': [], 'month_sub': {'kind': 'chikujou', 'gold_before': 40, 'presses': 0}}
     pricey = S(lines=[line(24, 199, '15Gかかりますが')], hand=None, kind='yes_no', text='うむッ!15Gかかりますがよろしいですかないかんッ!',
                header={'chapter': None, 'year': 2, 'month': 6, 'gold': 40})
-    assert policy._chikujou_step(pricey, poor, poor['month_sub']) == [policy.pad('a')]   # on いかんッ!
-    assert poor['month_sub'].get('declined') and decisions(poor, 'chikujou_declined')
+    assert policy._chikujou_step(pricey, poor, _flow(poor)['month_sub']) == [policy.pad('a')]   # on いかんッ!
+    assert _flow(poor)['month_sub'].get('declined') and decisions(poor, 'chikujou_declined')
 
 
 def test_a_chikujou_sub_stays_tracked_until_the_flow_leaves_the_month_menu():
@@ -1546,15 +1617,15 @@ def test_a_chikujou_sub_stays_tracked_until_the_flow_leaves_the_month_menu():
            'month_sub': {'kind': 'chikujou', 'gold_before': 80, 'presses': 0, 'left_menu': False}}
     for _ in range(policy.MONTH_SUB_MENU_WAIT - 1):
         assert policy._finish_month_sub(menu, mem, {'chikujou': 'opened'}) is False
-        assert mem['month_sub'] and not decisions(mem, 'chikujou')
+        assert _flow(mem)['month_sub'] and not decisions(mem, 'chikujou')
     ask = S(lines=[], hand=None, kind='text', text='アルマムーン1どのしろをぞうちくなさいますか?',
             header={'gold': 80})
     policy.month_sub_step(ask, mem)                       # a non-menu frame: the flow left
-    assert mem['month_sub'].get('left_menu') is True
-    mem['month_sub']['quoted_cost'] = 5
+    assert _flow(mem)['month_sub'].get('left_menu') is True
+    _flow(mem)['month_sub']['quoted_cost'] = 5
     paid = S(lines=[], hand=None, kind='month_menu', text='', header={'gold': 75})
     assert policy._finish_month_sub(paid, mem, {'chikujou': 'opened'}) is True
-    assert 'month_sub' not in mem
+    assert 'month_sub' not in _flow(mem)
     assert decisions(mem, 'chikujou')[0]['observed_metric']['gold_after'] == 75
     assert decisions(mem, 'chikujou')[0]['observed_metric']['payment_verified'] is True
     assert decisions(mem, 'chikujou')[0]['observed_metric']['upgrade_verified'] is False
@@ -1565,7 +1636,7 @@ def test_a_chikujou_sub_stays_tracked_until_the_flow_leaves_the_month_menu():
     for _ in range(policy.MONTH_SUB_MENU_WAIT - 1):
         assert policy._finish_month_sub(menu, stalled, {'chikujou': 'opened'}) is False
     assert policy._finish_month_sub(menu, stalled, {'chikujou': 'opened'}) is True
-    assert 'month_sub' not in stalled
+    assert 'month_sub' not in _flow(stalled)
 
 
 def test_an_untracked_chikujou_screen_is_closed_with_b():
@@ -1578,9 +1649,9 @@ def test_an_untracked_chikujou_screen_is_closed_with_b():
     assert decisions(mem, 'chikujou_leftover')[0]['deviation_reason'] == 'chikujou_state_lost'
     assert policy.chikujou_leftover(stuck, mem) is True
     assert len(decisions(mem, 'chikujou_leftover')) == 1    # recorded once, B keeps going
-    mem['month_sub'] = {'kind': 'chikujou', 'gold_before': 80, 'presses': 0}
+    _flow(mem)['month_sub'] = {'kind': 'chikujou', 'gold_before': 80, 'presses': 0}
     assert policy.chikujou_leftover(stuck, mem) is False     # the tracked flow owns the screen
-    mem.pop('month_sub')
+    _flow(mem).pop('month_sub')
     talk = S(lines=[], hand=None, kind='text', text='てきにんしゃはゼウスしょうぐんですな', header=None)
     assert policy.chikujou_leftover(talk, mem) is False
 
@@ -1639,7 +1710,7 @@ def test_an_adjusted_boss_order_leaves_an_unowned_card_behind_but_the_base_boss_
 def test_recall_picker_never_confirms_enemy_or_unread_flag(monkeypatch):
     mem = {'chapter': 1, '_records': [], 'recall': {'stage': 'dest'}}
     x, y = chart.castles(1)['キカンドン'];ox, oy = policy.WORLD_MAP_OFFSET[1]
-    monkeypatch.setattr(policy, 'world_cursor', lambda frame: (x / 8 + ox, y / 8 + oy))
+    monkeypatch.setattr(policy, 'world_cursor', lambda frame, *_: (x / 8 + ox, y / 8 + oy))
     monkeypatch.setattr(policy, 'world_flags', lambda frame, chapter: {'キカンドン': 'enemy'})
     screen = Screen([], None, '', kind='world_map')
     assert policy.world_map_step(screen, mem, FRAME) == [policy.pad('right')]
@@ -1747,7 +1818,7 @@ def test_an_unverified_target_walks_onto_the_enemy_roof_beside_the_marker(monkey
     monkeypatch.setattr(flow_map, '_order', lambda _m: order)
     off = Screen(lines=[], hand=None, text='', kind='map_target', marker=(232, 161))
     actions = flow_map.target_step(off, mem, FRAME)
-    assert [a['buttons'][0] for a in actions] == ['left', 'up']
+    assert [a['buttons'] for a in actions] == [['left', 'up'], ['left']]
     assert decisions(mem, 'target_roof_align') and not decisions(mem, 'target_not_under_marker')
     on = Screen(lines=[], hand=None, text='', kind='map_target', marker=(222, 157))
     monkeypatch.setattr(flow_map, 'departure_snapshot', lambda *_a: {'source': 'アルマムーン'})
@@ -1839,7 +1910,8 @@ def test_a_map_that_plans_nothing_resumes_within_a_minute():
     # 101 frozen observations (~159 s) before the generic 100-observation
     # backstop pressed a key, so the month's first sortie lost the whole idle.
     # The map bound is the shorter one, and the fallback's key ends the streak.
-    from docich.hanjuku_bot import MAP_HOLD_KINDS, MAP_NO_INPUT_HOLD_MAX, NO_INPUT_HOLD_MAX, pad
+    from docich.hanjuku_bot import (MAP_HOLD_KINDS, MAP_NO_INPUT_HOLD_MAX,
+                                    NO_INPUT_HOLD_MAX, WORLD_MAP_NO_INPUT_CLOSE, pad)
     from docich import hanjuku_bot as bot, hanjuku_screen as screen
     from hanjuku_frame_read_cache import reuse_frame_reads
     from test_hanjuku_no_input_gate import hold
@@ -1848,6 +1920,85 @@ def test_a_map_that_plans_nothing_resumes_within_a_minute():
         actions, state = hold(frame, MAP_NO_INPUT_HOLD_MAX + 1)
     assert state['screen_kind'] in MAP_HOLD_KINDS
     assert MAP_NO_INPUT_HOLD_MAX < NO_INPUT_HOLD_MAX
-    assert not any(actions[:-1])
-    assert actions[-1] == [pad('b')]
+    # 全体マップは旗の点滅で生ダイジェストが毎観測変わり汎用streakが蓄積しない
+    # ため、kind単位の無入力エピソードが WORLD_MAP_NO_INPUT_CLOSE でBを押す。
+    # 1分の契約より早い脱出であり、以降はYと交互に閉じを試みる。
+    assert not any(actions[:WORLD_MAP_NO_INPUT_CLOSE - 1])
+    assert actions[WORLD_MAP_NO_INPUT_CLOSE - 1] == [pad('b')]
+    assert actions[-1] in ([pad('b')], [pad('y')])
     assert state['no_input_streak'] == 0
+
+
+from docich.hanjuku.strategy import replan
+
+
+def test_ch10_juam_targets_only_the_measured_approaches():
+    # Owner 2026-11-25: ジュアム is reachable only from ケントルム/カロナック
+    # (the north-west cliffs stop every other march; アルマムーン→ジュアム
+    # walked into the obstacles every month).
+    mem = {'chapter': 10, 'tick': 100, 'picked': [], '_records': [],
+           'world': {'garrison': {'アルマムーン': ['どうし', 'A', 'B'],
+                                  'ケントルム': ['C', 'D'],
+                                  'カロナック': ['E', 'F']}}}
+    source, _ = replan._interim_source(
+        mem, 'ジュアム', None, {'アルマムーン', 'ケントルム', 'カロナック'}, set())
+    assert source in ('ケントルム', 'カロナック')
+
+
+def test_ch10_boss_is_not_planned_from_juam():
+    mem = {'chapter': 10, 'tick': 100, 'picked': [], '_records': [],
+           'world': {'garrison': {'ジュアム': ['どうし', 'A', 'B']}}}
+    assert replan._interim_source(mem, 'ボス', None, {'ジュアム'}, set()) is None
+
+
+def test_ch10_chart_captures_juam_from_kentorum():
+    order = next(o for o in chart.all_orders(10) if o.get('target') == 'ジュアム')
+    assert order['source'] == 'ケントルム'
+    assert order['after'] == ('captured', 'ケントルム')
+
+
+def test_select_to_hero_voids_an_earlier_source_verification(monkeypatch):
+    """g1546 2026-12-09 9話18-3: the しろ-list jump verified サヌト, a camp detour
+    lost the position, SELECT put the cursor on the hero's イデ！ and A opened
+    イデ！'s menu with the stale mark: its generals were sent off as サヌト's."""
+    monkeypatch.setattr(policy, 'castle_roofs', lambda *_a, **_k: [])
+    mem = {'chapter': 1, 'orders': {}, 'picked': [], '_records': [], 'cursor': [500, 500],
+           'uncertain': True, 'nav_search': True, 'castle_verified': 'A:x:M1'}
+    assert policy.nav_step(map_screen(120, 120), mem, FRAME,
+                           CASTLES['アルマムーン']) == [policy.pad('select')]
+    assert 'castle_verified' not in mem
+    mem = {'chapter': 1, '_records': [], 'cursor': [500, 500], 'uncertain': True,
+           'captured': ['スペンソニア'], 'garrison': {'スペンソニア': ['どうし', 'リーキ']},
+           'castle_verified': 'A:x:M1'}
+    policy.nav_step(map_screen(120, 120), mem, FRAME, CASTLES['ゴーメン'])
+    assert policy.nav_step(map_screen(120, 120), mem, FRAME,
+                           CASTLES['ゴーメン']) == [policy.pad('select')]
+    assert 'castle_verified' not in mem
+
+
+def test_a_missed_castle_menu_voids_the_source_verification(monkeypatch):
+    """A lost position means the next castle menu may be another castle's."""
+    monkeypatch.setattr(policy, 'MENU_OPEN_GRACE_READS', 1)  # fast-forward the bounded open wait
+    mem = {'chapter': 1, 'variant': 'chart', 'active': '1-A1',
+           'orders': {'1-A1': 'pending'}, 'picked': [],
+           'cursor': list(CASTLES['アルマムーン']), 'castle_verified': '1-A1',
+           'expect_menu': True, '_records': [], 'select_used': True}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(200, 160))
+    policy.map_step(screen, mem, FRAME)
+    assert decisions(mem, 'localize') and 'castle_verified' not in mem
+
+
+def test_a_roof_aligned_source_a_never_inherits_the_list_name_check(monkeypatch):
+    """Only the しろ-list SELECT reads the castle name; an A by estimate re-checks it."""
+    order = {'step': 'J3', 'general': 'どうし', 'source': 'スペンソニア', 'target': 'けっかい',
+             'cards': [], 'after': None, 'note': 't'}
+    mem = {'chapter': 1, 'orders': {}, 'picked': [], '_records': [], 'active': 'J3',
+           'captured': list(set(chart.CASTLE_NAMES[1]) - {'アルマムーン', 'けっかい'}),
+           'launched_orders': {'J3': order},
+           'cursor': list(CASTLES['スペンソニア']), 'castle_verified': 'J3',
+           'near_goal': {'step': 'J3', 'goal': 'スペンソニア', 'mode': 'map'}}
+    roofs = [{'kind': 'own', 'target': (150, 110), 'clipped': False}]
+    monkeypatch.setattr(policy, 'castle_roofs', lambda *_a, **_k: roofs)
+    policy.map_step(map_screen(140, 120), mem, FRAME)
+    assert policy.map_step(map_screen(149, 111), mem, FRAME) == [policy.pad('a')]
+    assert 'castle_verified' not in mem

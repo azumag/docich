@@ -10,6 +10,14 @@ class Storage {
   async get(key) { return structuredClone(this.data.get(key)); }
   async put(key, value) { if (this.failPut) throw new Error("fixture_storage_failure"); this.data.set(key, structuredClone(value)); }
   async delete(key) { this.data.delete(key); }
+  async list(options = {}) {
+    const prefix = typeof options.prefix === "string" ? options.prefix : "";
+    let entries = [...this.data.entries()].filter(([key]) => key.startsWith(prefix))
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    if (options.reverse) entries = entries.reverse();
+    if (Number.isSafeInteger(options.limit)) entries = entries.slice(0, options.limit);
+    return new Map(entries.map(([key, value]) => [key, structuredClone(value)]));
+  }
   async setAlarm(value) { this.alarm = value; }
   async deleteAlarm() { this.alarm = null; }
   transaction(operation) {
@@ -549,4 +557,78 @@ test("generation, checkpoint or game-owner changes fence a pending reconciliatio
     await assert.rejects(pending, /terminal_storage_failure|recovery_checkpoint_invalid/);
     assert.deepEqual(c.storage.data, before);
   }
+});
+
+test("owner history lists only verified terminal runs, newest first, without live data", async (t) => {
+  const c = setup(t);
+  const receipt = (runId, extra = {}) => ({ runId, state: "finished", completedGames: 1,
+    gameId: `game-${runId.split("-").at(-1)}`, brainVersion: BRAIN_VERSION, ...extra });
+  const newer = "background-20261123221056000000";
+  const older = "background-20261122221056000000";
+  const playing = "background-20261121221056000000";
+  const orphan = "background-20261120221056000000";
+  await c.storage.put(runKey(newer), receipt(newer));
+  await c.storage.put("beta:game:game-20261123221056000000", newer);
+  await c.storage.put(runKey(older), receipt(older, { brainVersion: undefined }));
+  await c.storage.put("beta:game:game-20261122221056000000", older);
+  await c.storage.put(runKey(playing), receipt(playing, { state: "playing", completedGames: 0 }));
+  await c.storage.put(runKey(orphan), receipt(orphan));
+  const result = await c.controller.records();
+  assert.equal(result.schema, 1);
+  assert.deepEqual(result.records.map((row) => row.runId), [newer, older]);
+  assert.deepEqual(Object.keys(result.records[0]).sort(), ["brainVersion", "gameId", "runId"]);
+  assert.equal(result.records[0].brainVersion, BRAIN_VERSION);
+  assert.equal(result.records[1].brainVersion, BRAIN_VERSION, "missing brain version falls back");
+  assert.equal(result.truncated, false);
+  // The projection never carries an outcome, move, observation or PlayerView.
+  assert.equal(JSON.stringify(result).includes("playerView"), false);
+});
+
+test("owner history is bounded and flags truncation", async (t) => {
+  const c = setup(t);
+  for (let index = 0; index < 60; index += 1) {
+    const runId = `background-20261101000000${String(index).padStart(4, "0")}`;
+    await c.storage.put(runKey(runId), { runId, state: "finished", completedGames: 1,
+      gameId: `game-${index}`, brainVersion: BRAIN_VERSION });
+    await c.storage.put(`beta:game:game-${index}`, runId);
+  }
+  const result = await c.controller.records();
+  assert.equal(result.records.length, 50);
+  assert.equal(result.truncated, true);
+});
+
+test("owner abandon settles a paused run with no game and fences late writers", async (t) => {
+  const c = setup(t);
+  const runId = "paused-run";
+  await c.storage.put(META_KEY, { version: 1, state: "paused", runId, generation: 3,
+    gameId: "game-x", completedGames: 0, reservedGames: 1, stopRequested: false,
+    errorCode: "brain_version_unavailable", settled: false, brainVersion: BRAIN_VERSION,
+    profile: LINEAR_PROFILE });
+  await c.storage.put(CHECKPOINT_KEY, { version: 1, active: { gameId: "game-x" } });
+  await assert.rejects(c.controller.abandon({ runId: "other" }), /run_mismatch/);
+  await assert.rejects(c.controller.abandon({ runId, extra: true }), /invalid_start_options/);
+  const result = await c.controller.abandon({ runId });
+  assert.equal(result.state, "stopped");
+  assert.equal(result.readyForNextRun, true);
+  assert.equal(result.gameId, null);
+  assert.equal(await c.storage.get(recordKey(runId)), undefined);
+  assert.deepEqual(await c.storage.get(CHECKPOINT_KEY), { version: 1, active: null });
+  const after = await c.storage.get(META_KEY);
+  assert.equal(after.generation, 4);
+  assert.equal(after.settled, true);
+  await assert.rejects(c.controller.abandon({ runId }), /recovery_not_available/);
+});
+
+test("abandon refuses active, completed and already-recorded runs", async (t) => {
+  const c = setup(t);
+  await c.storage.put(META_KEY, { version: 1, state: "playing", runId: "r1", generation: 1,
+    completedGames: 0, settled: false });
+  await assert.rejects(c.controller.abandon({ runId: "r1" }), /recovery_not_available/);
+  await c.storage.put(META_KEY, { version: 1, state: "paused", runId: "r1", generation: 1,
+    completedGames: 1, settled: false });
+  await assert.rejects(c.controller.abandon({ runId: "r1" }), /recovery_not_available/);
+  await c.storage.put(META_KEY, { version: 1, state: "paused", runId: "r1", generation: 1,
+    completedGames: 0, settled: false });
+  await c.storage.put(recordKey("r1"), terminal());
+  await assert.rejects(c.controller.abandon({ runId: "r1" }), /terminal_storage_failure/);
 });

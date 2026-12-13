@@ -16,6 +16,44 @@ from ... import hanjuku_chart as chart, hanjuku_reference as reference
 from ..os_layer.world import NAME
 
 
+def _is_hero_general(ally):
+    """The player character's measured/name-entry aliases.
+
+    Missing, unread or unknown general names are deliberately not heroic:
+    retreat permission is fail-closed because choosing it for the wrong actor
+    can lose a general or stall the battle menu.
+    """
+    return ally in (NAME, 'しゅじんこう', 'しじんこう')
+
+
+RETREAT_STRONG_MIN_MAX_HP = 60
+RETREAT_STRONG_MIN_COMBAT = 14
+RETREAT_HIGH_HP_MIN_MAX_HP = 80
+RETREAT_HIGH_HP_MIN_COMBAT = 12
+
+
+def retreat_allowed_general(ally):
+    """Whether the owner permits this actor to use the retreat row.
+
+    The hero always may. Other generals must be strong *and* statically
+    egg-bearing; a consumed or broken egg does not turn a strong general
+    expendable mid-battle. Unread, missing or unlisted names fail closed.
+    """
+    if _is_hero_general(ally):
+        return True
+    if not isinstance(ally, str) or not ally:
+        return False
+    stats = reference.general_strength(ally)
+    if (stats is None or len(stats) < 4
+            or type(stats[0]) is not int or type(stats[1]) is not int
+            or stats[3] == '－'):
+        return False
+    return bool((stats[0] >= RETREAT_STRONG_MIN_MAX_HP
+                 and stats[1] >= RETREAT_STRONG_MIN_COMBAT)
+                or (stats[0] >= RETREAT_HIGH_HP_MIN_MAX_HP
+                    and stats[1] >= RETREAT_HIGH_HP_MIN_COMBAT))
+
+
 STRONG_COMBAT = 10
 STRONG_MAX_HP = 75
 WEAK_COMBAT = 6
@@ -43,7 +81,7 @@ def retreat_profile(cur):
     """Strong status wins over egglessness; missing eggs never mean zero."""
     name = cur.get('ally')
     stats = _strength(name)
-    if name in (NAME, 'しゅじんこう'):
+    if _is_hero_general(name):
         kind, basis = 'hero', 'game_over_protection'
     elif stats is None:
         kind, basis = 'unknown', 'unread_general_strength'
@@ -64,7 +102,7 @@ def _live_melee(cur):
     """Use current bounded HP/troops, never a saved monster or unknown army."""
     if (cur.get('side') != 'attack'
             or (cur.get('hero_retreat') or {}).get('selected')
-            or cur.get('ally') in (None, NAME, 'しゅじんこう')
+            or cur.get('ally') is None or _is_hero_general(cur.get('ally'))
             or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('enemy') in reference.BOSS_GENERALS
             or cur.get('egg_battle') or cur.get('card_summon_observed')
@@ -144,7 +182,7 @@ def _hopeless_attack_melee(cur, balance):
     2x behind, so only a 4x measured gap retreats. Owner 2026-10-30: weak
     generals retreat here too, ahead of the expendable HP-4 tolerance.
     """
-    if (cur.get('side') != 'attack' or cur.get('ally') in (None, NAME, 'しゅじんこう')
+    if (cur.get('side') != 'attack' or cur.get('ally') is None or _is_hero_general(cur.get('ally'))
             or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('enemy') in reference.BOSS_GENERALS
             or cur.get('egg_battle') or cur.get('card_summon_observed')

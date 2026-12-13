@@ -13,33 +13,47 @@ from ... import hanjuku_chart as chart
 from ... import hanjuku_chart_adjust as chart_adjust
 from ... import hanjuku_map_sources as sources
 from ..decision_log import _record, _tally
+from ..state.lifecycle import SortieStatus, transition_sortie_status
 from ..version import BOT_VERSION
 from .deploy import (_cancel_broken_hero_sortie, _deploy_context, _deploy_input, _hold_deploy,
-                            _hold_guarded_sortie, _hold_locked_boss, _hold_unrouted_sortie)
+                            _hold_guarded_sortie, _hold_locked_boss, _hold_unrouted_sortie,
+                            _settle_owned_target)
 from ..strategy.bargains import forget_picked
-from .recall import (MENU_HOLD_LIMIT, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall,
+from ..state.recall_phases import RecallStage
+from .recall import (MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_after_picker, _recall_dispatch_step, _request_recall,
+                     is_awaiting_dispatch,
                     RELAY_MENU_WAIT, _relay_target, _y_route_step,
                     relay_from_picker,
                             camp_recall_step)
-from ..os_layer.commands import (VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_to, pad,
-                                 roster_list_batch)
-from ..os_layer.navigation import (Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump,
-                                   _forget_failed_jump, _want_y_jump, _y_jump_step, boss_probe_cell, nav_step,
-                                   y_jump_unreachable)
-from ..os_layer.readers import (UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options,
+from ..os_layer.commands import (VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_move, menu_to,
+                                 move_actions, pad, roster_list_batch)
+from ..os_layer.navigation import (ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump,
+                                   _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell,
+                                   forget_target_placement, nav_step, y_jump_unreachable)
+from ..os_layer.readers import (STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options,
                                 _roof_under_cursor, season_sites, world_cursor, world_flags,
                                 world_markers)
-from ..os_layer.world import (NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags,
+from ..os_layer.world import (CAPTURE_READ_DELAY, NAME, _apply_season_sites, _apply_skull_boss, _apply_world_flags,
                               _hero_castle, _owned, update_world)
 from ..strategy import goals
 from ..strategy.kit import _deploy_cards, _is_boss_order
 from ..strategy.execution import departure_snapshot
 from ..state.regions import world as _world, flow, journal, flow as _flow, journal as _journal, sorties as _sorties, plan as _plan_region
-from ..strategy.orders import (BOSS_TARGET_CANCEL_LIMIT, SOURCE_MISS_LIMIT, _broken_hero_order,
+from ..strategy.orders import (BOSS_COMPANION_WAIT_TICKS, BOSS_TARGET_CANCEL_LIMIT, SOURCE_MISS_LIMIT,
+                               _boss_companion_wait_expired, _broken_hero_order,
+                               clear_sortie_launch_priority,
                                drop_retired_step_context, _finish_order,
-                               _garrison_move, _give_up_source, _near_goal, _order, _order_for_step, _ready,
-                               _recall_goal, _retire_unentered_sortie, _sortie_general, _source,
-                               next_order, order_dispatch_starved, parked_boss_steps)
+                               _garrison_move, _give_up_source, _launch_probe_matches_live_sortie,
+                               _near_goal, _order, _order_for_step, _ready,
+                               _recall_goal, _retire_unentered_sortie,
+                               _sortie_general, _sortie_resume_arm, _sortie_resume_due,
+                               _sortie_resume_outcome, _sortie_resume_reconcile, _sortie_resume_resumed,
+                               _sortie_resume_target_unverified, _source,
+                               hero_attack_sortie_allowed,
+                               SORTIE_PICKER_RESUME_LIMIT,
+                               next_order, order_dispatch_starved, parked_boss_steps,
+                               active_sortie_floor_dispatch,
+                               arm_sortie_launch_priority)
 from ..strategy.replan import _off_chart
 from .result import FlowResult
 
@@ -53,6 +67,23 @@ SORTIE_INTERRUPTING_BATTLE_KINDS = frozenset({
     'boss_attack_started', 'battle', 'battle_intro'})
 
 
+def _aimed_probe(mem, target, step, exact_cell=None):
+    """The boss candidate a new sortie record was aimed with, as record fields."""
+    chapter = mem.get('chapter') or 0
+    if not chart.BOSS_CELL_PROBES.get(chapter) or not chart.is_boss_castle(target):
+        return {}
+    index = chart.confirmed_boss_probe(mem)
+    if index is None:
+        index = int((mem.get('boss_step_probe') or {}).get(step) or 0)
+    if _cell_pair(exact_cell):
+        cell = (exact_cell[0], exact_cell[1])
+    else:
+        cell = (chart.confirmed_boss_probe_cell(mem)
+                or chart.boss_probe_cell(chapter, target, index))
+    return {'aimed_probe': index,
+            'aimed_probe_cell': (list(cell) if cell is not None else None)}
+
+
 def observe_sortie_transition(screen, mem, previous_kind=None):
     """An interrupted target cursor is a possible departure, never a retry.
 
@@ -61,22 +92,52 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     """
     from .camp_recheck import observe_departure_return
     observe_departure_return(screen, mem)
+    _sortie_resume_reconcile(mem)
     # A recall destination picker belongs to the recall, not to an active
     # chart sortie's interrupted target selection.
-    if (_flow(mem).get('recall') or {}).get('stage') in ('dest', 'await_dispatch'):
+    if ((_flow(mem).get('recall') or {}).get('stage') == RecallStage.DEST
+                                                        or is_awaiting_dispatch(mem)):
         return
     order = _order(mem)
     attempt = _flow(mem).get('sortie_attempt')
     if not attempt and order and previous_kind == 'map_target':
+        resume = (_flow(mem).get('sortie_resume') or {}).get(order['step'])
+        if (isinstance(resume, dict) and resume.get('owed') is True
+                and resume.get('picker_active') is not True):
+            # B intentionally closed a resumed picker after its target miss.
+            # The owed retry is not a fresh interrupted departure: rebuilding
+            # an attempt from stale order_context would re-enter normal cancel
+            # suppression before the remaining resume slot can run.
+            return
         context = (_plan_region(mem).get('order_context') or {}).get(order['step']) or {}
         if context.get('actual_general'):
             attempt = {'step': order['step'], 'target_seen': True}
             _flow(mem)['sortie_attempt'] = attempt
     if not attempt:
         return
-    if (mem.get('y_jump') or {}).get('mode') == 'target' or mem.get('y_jump_return') == 'target':
+    own_target_jump = ((mem.get('y_jump') or {}).get('mode') == 'target'
+                       or mem.get('y_jump_return') == 'target')
+    if (screen.kind in SORTIE_INTERRUPTING_BATTLE_KINDS and order
+            and order.get('step') == attempt.get('step')):
+        # A fight cut the destination selection. The marker the picker restores
+        # afterwards sits wherever the game left it, not the cell our Y jump
+        # put it on, and a pre-battle arrival receipt still names the old cell.
+        # Mark the attempt so the resumed picker re-does the target jump
+        # (``target_step``) instead of confirming the restored marker, and give
+        # that jump a fresh attempt budget: the interrupted one must not eat it.
+        step = attempt.get('step')
+        if not attempt.get('battle_interrupt'):
+            attempt['battle_interrupt'] = True
+            tick = mem.get('tick')
+            attempt['battle_interrupt_tick'] = tick if type(tick) is int else None
+            (mem.get('y_jumps') or {}).pop(f'{step}:target', None)
+            _forget_failed_jump(mem, step, 'target')
+        forget_target_placement(mem, step)
+    if own_target_jump:
         # Our own Y jump for the target (the view and the fade back), not an
-        # interruption.
+        # interruption. Captured before the battle reset above dropped
+        # ``y_jump_return``: the reset is about placement, not about treating
+        # our own view as a closed picker.
         if screen.kind in ('map_target', 'map'):
             mem.pop('y_jump_return', None)      # back on a map: normal tracking resumes
         else:
@@ -93,18 +154,22 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
                 # battle, the marker came back unplaced and the bot idled).
                 (mem.get('y_jumps') or {}).pop(f'{step}:target', None)
                 _forget_failed_jump(mem, step, 'target')
-                (mem.get('y_jumped') or {}).pop(step, None)
-                # The remembered marker cell is from before the interruption
-                # too. g1163 2026-11-11 12:24:03 kept オシロガ's cell after
-                # the month menu, read the resumed marker as arrived, aligned
-                # it on a roof nearby and sent シュゼット to a cliff where she
-                # camped. Forget it so the target is found again by a jump.
-                mem.pop('cursor', None)
-                if (mem.get('near_goal') or {}).get('step') == step:
-                    mem.pop('near_goal', None)
-                mem['uncertain'] = True
+                # The remembered marker cell and the Y-view receipt are from
+                # before the interruption too. g1163 2026-11-11 12:24:03 kept
+                # オシロガ's cell after the month menu, read the resumed
+                # marker as arrived, aligned it on a roof nearby and sent
+                # シュゼット to a cliff where she camped. Forget both so the
+                # target is found again by a fresh jump.
+                forget_target_placement(mem, step)
                 _record(mem, 'sortie_target_resumed', chart_step=step,
                         reason='割り込み後に同じ出撃先マーカーが戻ったため目標選択を再開')
+                # docich#5020: the game's own marker return resolves the
+                # interruption's resume without spending the driven budget.
+                _sortie_resume_resumed(mem, step, driven=False)
+            else:
+                # docich#5020: the re-driven dispatch re-opened the destination
+                # picker -- spend one of this month's two resume re-opens.
+                _sortie_resume_resumed(mem, step, driven=True)
         attempt['target_seen'] = True
         attempt.pop('interrupted', None)
         return
@@ -112,9 +177,23 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
             or not order or order['step'] != attempt['step']):
         return
     step = order['step']
+    # The target picker closed (a battle, event or a plain return): its cursor
+    # and Y-jump receipt no longer describe any marker on screen. A re-armed
+    # attempt must re-place the target instead of confirming the restored
+    # marker at the old cell.
+    forget_target_placement(mem, step)
     request = flow(mem).get('departure_request')
+    departure_input_sent = False
+    request_snapshot = None
     if isinstance(request, dict) and request.get('step') == step:
-        if (_departure_receipt_sent(mem, request) and isinstance(request.get('snapshot'), dict)
+        departure_input_sent = _departure_receipt_sent(mem, request)
+        if isinstance(request.get('snapshot'), dict):
+            # The request owns the exact picker cell fixed when the target
+            # arrival was measured. Rebuilding the snapshot here would lose it
+            # precisely on the interrupted path that needs the unconfirmed
+            # record.
+            request_snapshot = request['snapshot']
+        if (departure_input_sent and isinstance(request.get('snapshot'), dict)
                 and isinstance(request.get('context'), dict)
                 and screen.kind in ('map', 'unknown')):
             if screen.kind == 'unknown' and int(request.get('departure_fades') or 0) < 3:
@@ -134,6 +213,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
             _commit_departure(mem, order, request['context'], request['snapshot'])
             attempt['interrupted'] = True
             mem.pop('expect_menu', None)
+            mem.pop('expect_menu_reads', None)
+            mem.pop('expect_menu_count_tick', None)
             return
         flow(mem).pop('departure_request', None)
         # The picker closed without a recorded send, or into a screen that
@@ -143,7 +224,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     general = context.get('actual_general')
     if not general:
         return
-    snapshot = departure_snapshot(order, mem, general, _source(order, mem))
+    snapshot = request_snapshot or departure_snapshot(order, mem, general, _source(order, mem))
     if snapshot is None:
         return  # a foreign confirmation never becomes departure ownership
     general = snapshot['general']
@@ -151,35 +232,49 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     previous = _sorties(mem).get(step)
     if previous:
         _retire_unentered_sortie(mem, step, previous)
+    (_flow(mem).get('launch_probe') or {}).pop(step, None)
     _world(mem).setdefault('sorties', {})[step] = {
         'general': general, 'source': snapshot['source'], 'target': None,
-        'planned_target': order['target'], 'status': 'launched_unconfirmed',
+        'planned_target': order['target'], 'status': SortieStatus.LAUNCHED_UNCONFIRMED,
         'aimed_cell': (list((chart.castles(mem.get('chapter') or 0) or {}).get(order['target']) or ()) or None),
+        **_aimed_probe(mem, order['target'], step, snapshot.get('aimed_probe_cell')),
         'evidence': deepcopy({k: v for k, v in context.items() if k != 'departure_order'}),
         'tick': int(mem.get('tick') or 0),
+        **({'departure_binding': deepcopy(snapshot['departure_binding'])}
+           if 'departure_binding' in snapshot else {}),
         **({'confirmation_tick': snapshot['departure_binding']['confirm_tick']}
            if 'departure_binding' in snapshot else {})}
     from .house import _sortie_state_sig, _tally_sortie_attempt
     # Issue #3326 (34): no journaled send before the picker closed = a cancel.
     _tally_sortie_attempt(mem, order['target'], order.get('purpose'),
-                          'cancelled_unsent',
+                          'interrupted_after_send' if departure_input_sent else 'cancelled_unsent',
                           _sortie_state_sig(mem, snapshot['source'], general))
     if screen.kind in SORTIE_INTERRUPTING_BATTLE_KINDS:
         # The picker closed into a battle, not into a plain field frame: the
         # generic unconfirmed record below cannot tell the two apart, so the
         # monthly decision breakdown counts this cause on its own (docich#5020).
+        # docich#5020 改善案1・2: arm the same-month picker re-open budget here;
+        # resumed / established / exhausted closes the incident later (#5138).
+        armed, used = _sortie_resume_arm(mem, step)
+        outcome = 'exhausted' if not armed and used >= SORTIE_PICKER_RESUME_LIMIT else None
         _record(mem, 'launch_interrupted_by_battle', chart_step=step,
                 general=general, target=order['target'], screen=screen.kind,
+                resulting_event=outcome,
                 observed_metric={'planned_target': order['target'],
                                  'target': order['target'],
                                  'source': snapshot['source'],
-                                 'screen': screen.kind},
+                                 'screen': screen.kind,
+                                 'resume': {'armed': armed, 'used': used,
+                                            'limit': SORTIE_PICKER_RESUME_LIMIT}},
                 reason='出撃先ピッカーの最中に戦闘が割り込み目標決定前に閉じたため、割り込みからの再開率を測る')
     _finish_order(mem, 'launched_unconfirmed', general=general, target=None,
                   planned_target=order['target'], screen=screen.kind,
+                  observed_metric={'departure_input_sent': departure_input_sent},
                   reason='目標決定前に出撃先選択を離れたため出撃の成否と行先を未確定として記録')
     attempt['interrupted'] = True
     mem.pop('expect_menu', None)
+    mem.pop('expect_menu_reads', None)
+    mem.pop('expect_menu_count_tick', None)
 WORLD_SURVEY_TICKS = 200       # observations between surveys (~5 min at 1.5 s)
 # Owner 2026-11-21: the ch9 boss runs a fixed track; to place generals on it
 # the trace has to be dense. While a boss wave is out, survey the whole-island
@@ -198,6 +293,21 @@ PICKER_LOOP_MIN_STEP = 8       # px a step must move before it counts as a visit
 PICKER_NO_GOAL_LIMIT = 30      # aimless picker observations before confirming where it stands
 SELECT_FOCUS_INTERVAL = 300    # observations between hero re-focuses (~7.5 min)
 MAP_BLIND_ADVANCE = 12         # cursorless/HUD-less map reads before pressing A (#3721)
+# A castle-menu A can stay unobserved while the SELECT camera pan and menu
+# fade are still settling. g1635 ch12 took eight to nine seconds and crossed
+# status-like text frames; treating the next field frame as a miss made the
+# recovery inputs collide with that opening menu. Keep the wait bounded, then
+# retain the old recovery.
+MENU_OPEN_GRACE_READS = 12     # post-A observations before a missing menu counts as a miss
+
+
+def _count_menu_open_read(mem):
+    """Count one castle-menu-open observation per policy tick."""
+    tick = int(mem.get('tick') or 0)
+    if mem.get('expect_menu_count_tick') != tick:
+        mem['expect_menu_count_tick'] = tick
+        mem['expect_menu_reads'] = int(mem.get('expect_menu_reads') or 0) + 1
+    return int(mem.get('expect_menu_reads') or 0)
 
 
 def survey_interval(mem) -> int:
@@ -323,9 +433,10 @@ def _recall_exhausted(mem, recall):
 def _goal_after_failures(mem, flags, recall, goal):
     """A destination that never accepted this camp's recall is replaced.
 
-    ``camp_recall_goal_failed`` counts (camp, castle) pairs whose A was sent and
-    never arrived. Keep the nearest castle that has not failed yet, so a silent
-    failure stops repeating every month (g1190 2026-11-17: リーキ -> アルマムーン
+    ``camp_recall_goal_failed`` counts (camp, castle) pairs whose dispatch
+    never arrived, plus the measured pre-dispatch residual closes of docich#5788.
+    Keep the nearest castle that has not failed yet, so a silent failure stops
+    repeating every month (g1190 2026-11-17: リーキ -> アルマムーン
     three times, the general still camped).
     """
     if not isinstance(goal, str):
@@ -407,7 +518,7 @@ def _recall_picker_cycles(chapter, flags, nearby, goal):
             and all(flags.get(name) in ('own', 'enemy') for name in castles))
 
 
-def _picker_y_route(screen, mem, recall, goal):
+def _picker_y_route(screen, mem, recall, goal, frame=None):
     """Delegate the open recall picker to the whole-map Y route (docich#4755).
 
     DSH 方針(1): when the destination goal and the camp's own world cell are
@@ -443,7 +554,7 @@ def _picker_y_route(screen, mem, recall, goal):
             or mem.get('y_jump') or mem.get('castle_jump')):
         return None
     recall['goal'] = goal
-    stepped = _y_route_step(screen, mem, recall)
+    stepped = _y_route_step(screen, mem, recall, frame)
     if not stepped:
         return None
     _record(mem, 'camp_recall_picker_y_route',
@@ -502,6 +613,27 @@ def _settle_unverified_launches(mem, markers):
     else:
         mem.pop('launch_unverified', None)
 
+def _recall_owner_state(mem):
+    """The active camp-recheck or operational recall session, whichever key owns it.
+
+    Read the two keys without the migration side effect in camp_state: a
+    recheck-owned session can cross DEST→Y_ROUTE and back through world_map in
+    one ownership episode, and this dispatcher must not move it mid-frame.
+    """
+    state = _flow(mem).get('camp_recheck')
+    if (isinstance(state, dict) and state.get('stage') in {
+            RecallStage.MENU, RecallStage.DEST, RecallStage.Y_ROUTE,
+            RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}):
+        return state
+    state = _flow(mem).get('recall')
+    return state if isinstance(state, dict) and state else None
+
+
+def _pop_recall_owner_state(mem, state):
+    from .camp_recheck import _pop_owner_state
+    _pop_owner_state(mem, state)
+
+
 def _map_y_route_give_up(mem, recall, chapter, nearby, reason):
     """docich#5105: a blind いどう→Y view that cannot name its destination.
 
@@ -518,7 +650,7 @@ def _map_y_route_give_up(mem, recall, chapter, nearby, reason):
                              'origin': recall.get('origin'),
                              'nearby': nearby},
             reason=reason)
-    _flow(mem).pop('recall', None)
+    _pop_recall_owner_state(mem, recall)
     mem['uncertain'] = True
     from .recall import _arm_recall_skip as _arm_skip
     _arm_skip(mem, recall)
@@ -543,6 +675,21 @@ def world_map_step(screen, mem, frame):
                 observe_chapter_castle(mem, name)
                 if mem.get('chapter'):
                     break
+    recall = _recall_owner_state(mem)
+    if (isinstance(recall, dict) and recall.get('battle_return')
+            and recall.get('stage') in MOVE_MODE_STAGES):
+        # docich#5452: a whole map after combat cannot be told apart from the
+        # view a dead いどう mode would leave — an A there opens the castle
+        # menu instead of confirming the destination. Drop the recall's own
+        # jump and restart the return from the camp.
+        from .recall import _recall_move_mode_lost
+        own_jump = (mem.get('y_jump') or {}).get('step') == 'RECALL'
+        if own_jump:
+            mem.pop('y_jump', None)
+        actions = _recall_move_mode_lost(mem, recall, screen)
+        # The closing B only belongs on a view the recall itself could own;
+        # a foreign flow's jump keeps its screen.
+        return actions if own_jump or not mem.get('y_jump') else []
     if mem.get('y_jump'):
         order = _order(mem)
         if order is not None and mem['y_jump'].get('step') == order['step']:
@@ -555,11 +702,11 @@ def world_map_step(screen, mem, frame):
             if routed is not None:
                 return routed
         return _y_jump_step(mem, frame)
-    recall = _flow(mem).get('recall')
+    recall = _recall_owner_state(mem)
     if isinstance(recall, dict):
         recall.pop('hold_since', None)      # docich#5108: the view is operable again
     if (isinstance(recall, dict) and recall.get('relay')
-            and recall.get('stage') == 'menu' and screen.kind == 'world_map'):
+            and recall.get('stage') == RecallStage.MENU and screen.kind == 'world_map'):
         # relay_from_picker re-aimed this camp at the relay cell and sent the B
         # that closes the picker. The picker screen stays for an observation or
         # two and this function owns it; without a hold the stage-is-dest
@@ -570,22 +717,25 @@ def world_map_step(screen, mem, frame):
         if waits <= RELAY_MENU_WAIT:
             return []
         recall['relay_menu_waits'] = 0
-    if recall and recall.get('stage') == 'await_dispatch':
+    if recall and is_awaiting_dispatch(mem):
         return _recall_dispatch_step(screen, mem, recall)
-    if recall and recall.get('boss') and recall.get('stage') == 'dest':
+    if recall and recall.get('stage') == RecallStage.Y_ROUTE:
+        return _y_route_step(screen, mem, recall, frame)
+    if recall and recall.get('boss') and recall.get('stage') == RecallStage.DEST:
         # いどう opened a whole-island picker, whose confirmation below sends
         # the unit to an own castle. A boss redirect must never do that: close
         # it and keep the camp where it is. Unmeasured: the event names the screen.
         from .recall import _abort_boss_redirect
         return _abort_boss_redirect(mem, recall, 'boss_picker_is_world_map',
-                                    'いどうが全島ピッカーを開いたため、自軍城へ帰還させず取り消す')
-    if recall and recall.get('stage') == 'dest':
+                                    'いどうが全島ピッカーを開いたため、自軍城へ帰還させず取り消す',
+                                    screen=screen)
+    if recall and recall.get('stage') == RecallStage.DEST:
         # きかん opens a whole-island picker (chapter 1 and 2, isolated probe
         # 2026-09-29): the R ring starts on the home castle, A selects it and a
         # second A confirms; the general then walks back home (measured: the
         # hero turned from キカンドン towards アルマムーン). Y does not close it.
         chapter = mem.get('chapter') or 0
-        cursor = world_cursor(frame) if frame is not None else None
+        cursor = world_cursor(frame, chapter) if frame is not None else None
         flags = world_flags(frame, chapter)
         if flags:
             _apply_world_flags(mem, flags)
@@ -632,7 +782,7 @@ def world_map_step(screen, mem, frame):
             _record(mem, 'camp_recall_aborted',
                     observed_metric={'goal': recall.get('goal'), 'cursor': cursor},
                     reason='帰還先カーソルが有限回で合わず確定せず取り消す')
-            _flow(mem).pop('recall', None)
+            _pop_recall_owner_state(mem, recall)
             mem['uncertain'] = True
             _hold_after_picker(mem, recall)
             return [pad('b')]
@@ -655,7 +805,7 @@ def world_map_step(screen, mem, frame):
                                                       .get(','.join(str(int(v))
                                                                     for v in recall['target'])) or {})},
                     reason='全ての自軍城への帰還が繰り返し未確認のため、この野営への帰還を一定期間見送る')
-            _flow(mem).pop('recall', None)
+            _pop_recall_owner_state(mem, recall)
             _arm_skip(mem, recall)
             return [pad('b')]
         goal = recall.get('gather') or _picker_goal(mem, flags, recall)
@@ -670,18 +820,18 @@ def world_map_step(screen, mem, frame):
             if goal:
                 recall['goal'] = goal
                 recall.pop('map_y_route', None)
-                recall['stage'], recall['steps'] = 'y_route', 0
+                recall['stage'], recall['steps'] = RecallStage.Y_ROUTE, 0
                 _record(mem, 'camp_recall_y_route',
                         observed_metric={'goal': goal},
                         reason='全体マップの自軍城旗で帰還先を確定し、いどう→Yジャンプ経路へ委譲する')
-                return _y_route_step(screen, mem, recall)
+                return _y_route_step(screen, mem, recall, frame)
             # No reachable own castle even with the island survey: never fall
             # back to きかん — reserve a roster read of the capital and back
             # out so the camp can be re-measured (owner 2026-11-19).
             return _map_y_route_give_up(
                 mem, recall, chapter, nearby,
                 '全体マップでも帰還先の自軍城を決められないため、首都在城名簿の再読を予約して帰還を見送る')
-        delegated = _picker_y_route(screen, mem, recall, goal)
+        delegated = _picker_y_route(screen, mem, recall, goal, frame)
         if delegated is not None:
             return delegated
         if goal is None:
@@ -810,7 +960,7 @@ def world_map_step(screen, mem, frame):
                 _record(mem, 'camp_recall_aborted', resulting_event='picker_cursor_stationary',
                         observed_metric={'goal': goal, 'cursor': list(cursor), 'still': still},
                         reason='帰還先カーソルが敵城の上で動かないため、敵城へは確定せず取り消す')
-                _flow(mem).pop('recall', None)
+                _pop_recall_owner_state(mem, recall)
                 mem['uncertain'] = True
                 _flow(mem)['recall_skip'] = {'tick': int(mem.get('tick') or 0)}
                 return [pad('b')]
@@ -848,7 +998,7 @@ def world_map_step(screen, mem, frame):
     # relation the recall picker uses. g1190 2026-11-16: the field roofs could
     # not be read at all, the uncertain flag never cleared and every sortie
     # destination was aimed off-screen until this anchor was taken.
-    y_cursor = world_cursor(frame) if hasattr(frame, 'pixel') else None
+    y_cursor = world_cursor(frame, mem.get('chapter') or 0) if hasattr(frame, 'pixel') else None
     y_offset = WORLD_MAP_OFFSET.get(mem.get('chapter') or 0)
     settled = False
     if y_cursor and y_offset:
@@ -872,10 +1022,12 @@ def world_map_step(screen, mem, frame):
                 observed_metric={'cursor': list(y_cursor),
                                  'world': list(mem['cursor'])},
                 reason='全体マップの自位置カーソルからフィールド位置を再確定する')
-    # The same view draws chapter 4's 四季王 sites: a cleared one keeps a
-    # pennant, a live king keeps the skull.
+    # The same view draws chapter 4's 四季王 sites: a live king keeps the
+    # skull, a defeated one draws none. Pass the richer reading so the writer
+    # can tell a partial/hidden marker from clean terrain (and from a frame
+    # whose other sites no longer read normally).
     if (mem.get('chapter') or 0) == 4 and hasattr(frame, 'pixel'):
-        _apply_season_sites(mem, season_sites(frame, 4, world_cursor(frame)))
+        _apply_season_sites(mem, season_sites(frame, 4, world_cursor(frame, mem.get('chapter') or 0), True))
     if (mem.get('chapter') or 0) != 4 and hasattr(frame, 'pixel'):
         # A single boss skull on the Y view is the boss's measured cell (the
         # moving boss included; chapter 4's four sites use the scan above).
@@ -1052,7 +1204,7 @@ def _hold_off_castle(screen, mem, order) -> bool:
 
 def _measured_goal(mem, order, castle):
     """Last coordinate boundary, including already-issued reconciliation."""
-    goal = chart.castles(mem.get('chapter') or 0).get(castle)
+    goal = chart.aim_cell(mem.get('chapter') or 0, _source(order, mem), castle)
     if goal is None:
         _plan_region(mem)['active'] = None
         forget_picked(mem)
@@ -1095,15 +1247,14 @@ ORDER_START_BACKOFF = 12      # observations (~18 s) before the same order resta
 
 
 def _order_start_due(mem, step):
-    """The same order is not restarted on every observation.
+    """Whether a proven start of this order is still inside its backoff.
 
-    A start that an interruption (defence, event) cut short used to restart at
-    once: g1133 2026-11-05 started the same move 10 times in five minutes, each
-    attempt opening the world map and aborting. The backoff keeps the order
-    pending without paying that cost again.
+    The check itself must not consume the budget: an interruption can cut the
+    attempt before the castle menu is ever reached (g1190 2026-11-19 run 5 —
+    #4622), and stamping here would hold the first real retry for no reason.
     """
     now = int(mem.get('tick') or 0)
-    started = mem.setdefault('order_start_tick', {})
+    started = mem.get('order_start_tick') or {}
     last = started.get(step)
     if last is not None and now - int(last) < ORDER_START_BACKOFF:
         # Counted, not recorded: a held frame that never reaches the plan is
@@ -1111,10 +1262,24 @@ def _order_start_due(mem, step):
         # decision and no order_start — #4622).
         _tally(mem, 'order_start_backoff')
         return False
-    started[step] = now
-    for stale in list(started)[:-40]:      # del on the temporary list is a no-op
-        started.pop(stale, None)
     return True
+
+
+def _mark_order_started(mem, step):
+    """Record that the order reached a concrete castle-opening action."""
+    if not step:
+        return
+    started = mem.setdefault('order_start_tick', {})
+    started[step] = int(mem.get('tick') or 0)
+    status = (_plan_region(mem).get('orders') or {})
+    live = ('launched', 'launched_unconfirmed')
+    for stale in list(started)[:-40]:      # del on the temporary list is a no-op
+        # A launched order needs this tick to age a vanished march record.
+        # Evict only settled/unstarted rows; otherwise forty newer starts can
+        # make the phantom rearm lose the very evidence it needs.
+        if status.get(stale) in live:
+            continue
+        started.pop(stale, None)
 
 
 def _drop_jump_state(mem, step):
@@ -1128,6 +1293,7 @@ def _drop_jump_state(mem, step):
                       if not k.startswith(f'{step}:')}
     _forget_failed_jump(mem, step)
     (mem.get('y_jumped') or {}).pop(step, None)
+    (mem.get('y_jumped_res') or {}).pop(step, None)
     last = mem.get('y_jump_last') or {}
     if last.get('step') == step:
         mem.pop('y_jump_last', None)
@@ -1231,6 +1397,12 @@ def _watch_cursor_still(mem):
     roofs. The legacy nav_search path remains a bounded fallback if the menu
     jump cannot be completed.
     """
+    # A post-A castle-menu wait is intentionally stationary while the game
+    # finishes the SELECT camera pan. That bounded wait is not a frozen
+    # cursor; counting it would open the Y recovery before the menu can draw.
+    if mem.get('expect_menu'):
+        mem.pop('cursor_still', None)
+        return False
     # With no order the map deliberately waits for armies/events. A missing
     # roof anchor during that wait is not evidence of failed navigation.
     # Clear old counts as well, including those left by a hotloaded policy.
@@ -1447,7 +1619,7 @@ def _start_reanchor_jump(mem, *, owner=None):
     # Save the foreground flow and stage before SELECT moves the camera home.
     if owner is None:
         owner = 'sortie_plan' if _plan_region(mem).get('active') else 'map_navigation'
-    monthly = mem.get('post_month_status') if owner == 'post_month_status' else None
+    monthly = _flow(mem).get('post_month_status') if owner == 'post_month_status' else None
     return_to = {'owner': owner, 'chapter': chapter, 'month': mem.get('month'),
                  'active_step': _plan_region(mem).get('active'),
                  'stage': monthly.get('stage') if isinstance(monthly, dict) else None,
@@ -1517,6 +1689,7 @@ def _mark_hero_select_miss(mem, step):
 
 def _start_castle_jump(mem, order, source):
     if _hero_select_jump_allowed(mem, order, source):
+        _mark_order_started(mem, order['step'])
         mem['castle_jump'] = {'step': order['step'], 'source': source,
                               'target': order.get('target'), 'phase': 'confirm',
                               'mode': 'hero_select', 'age': 0, 'total': 0,
@@ -1584,6 +1757,24 @@ def _end_castle_jump(screen, mem, why):
         _record(mem, 'castle_jump_failed', chart_step=jump.get('step'), target=jump.get('source'),
                 screen=screen.kind, observed_metric=metric,
                 reason='Xメニューの「しろ」から出撃元へ飛べないため、通常の移動に戻る')
+        # docich#6006: the source row was not on any page of the しろ list after
+        # a full bounded scroll (why=castle_missing). Falling back to the plain
+        # walk cannot find it either: g1373 ch8 22-6 spent ten castle_jump_scroll
+        # presses on いちじょうだに and then the whole month passed with zero
+        # sorties. The row is provably unlisted within this read, so give the
+        # order up and let the planner rebuild from a source that is visible.
+        if (why == 'castle_missing'
+                and int(jump.get('scrolls') or 0) >= CASTLE_JUMP_SCROLL_LIMIT):
+            step_key = jump.get('step')
+            if isinstance(step_key, str) and step_key:
+                _plan_region(mem).setdefault('orders', {})[step_key] = 'failed'
+                _plan_region(mem)['active'] = None
+                mem['castle_jump_skip'] = {'step': step_key,
+                                           'tick': int(mem.get('tick') or 0)}
+                _record(mem, 'castle_jump_unlisted', chart_step=step_key,
+                        target=jump.get('source'), screen=screen.kind,
+                        observed_metric={'scrolls': jump.get('scrolls'), 'why': why},
+                        reason='出撃元の行が一覧の端まで送っても見つからないため、この注文を諦めて別の城から組み直す')
         # docich#4658: when the X menu itself will not open in this state,
         # retrying X forever never launches the order (g1190 ch1 month 4-10:
         # 106 of 106 trips died in 'menu'), so route the same source through
@@ -1662,20 +1853,66 @@ def _castle_jump_y_fallback(screen, mem, jump, rows):
     budget. The stall is a property of the panel, not of the order: once the
     menu is closed the ordinary map step retries the same source through the
     whole-map Y jump (mode 'map'), and walks only when Y cannot run.
-    """
-    mem.pop('castle_jump', None)
-    mem['castle_jump_skip'] = {'mode': jump.get('mode'), 'step': jump.get('step'),
-                               'tick': int(mem.get('tick') or 0)}
-    mem['castle_jump_y'] = {'step': jump.get('step'), 'source': jump.get('source'),
-                            'tick': int(mem.get('tick') or 0)}
-    _record(mem, 'castle_jump_y_fallback', chart_step=jump.get('step'),
-            target=jump.get('source'), screen=screen.kind,
-            observed_metric={'scrolls': jump.get('scrolls'),
-                             'stalled': jump.get('scroll_stall'),
-                             'rows': [word for _, word in rows]},
-            reason='しろ一覧のページ送りが進まないため一覧を閉じ、全体マップ（Y）で出撃元へ飛ぶ')
-    return [pad('b')]
 
+    Issues #5275 / #5276: that resume bypassed ``_end_castle_jump``, so the
+    menu-failure counter never advanced and open → scroll → stall → fallback
+    → reopen could repeat without bound. Count stalls per step and give the
+    step up at ``CASTLE_JUMP_ABANDON``, the same bound a menu failure uses, so
+    the planner can pick another source. A reanchor owns no step and keeps its
+    bounded list retries (there is nothing to abandon).
+    """
+    step_key = jump.get('step')
+    source = jump.get('source')
+    mem.pop('castle_jump', None)
+    mem['castle_jump_skip'] = {'mode': jump.get('mode'), 'step': step_key,
+                               'tick': int(mem.get('tick') or 0)}
+    mem['castle_jump_y'] = {'step': step_key, 'source': source,
+                            'tick': int(mem.get('tick') or 0)}
+    stalls = None
+    if step_key is not None:
+        stalls = mem.get('castle_jump_stall_failures')
+        stalls = stalls if isinstance(stalls, dict) else {}
+        n = int(stalls.get(step_key) or 0) + 1
+        stalls[step_key] = n
+        mem['castle_jump_stall_failures'] = stalls
+    else:
+        n = 0
+    metric = {'scrolls': jump.get('scrolls'),
+              'stalled': jump.get('scroll_stall'),
+              'rows': [word for _, word in rows]}
+    if stalls is not None:
+        metric['stall_failures'] = n
+    _record(mem, 'castle_jump_y_fallback', chart_step=step_key,
+            target=source, screen=screen.kind, observed_metric=metric,
+            reason='しろ一覧のページ送りが進まないため一覧を閉じ、全体マップ（Y）で出撃元へ飛ぶ')
+    if step_key is not None and n >= CASTLE_JUMP_ABANDON:
+        # Same retirement as _end_castle_jump's abandon path: without this the
+        # same stalled list is re-opened on every resume with no escape.
+        _plan_region(mem).setdefault('orders', {})[step_key] = 'failed'
+        if (_plan_region(mem).get('active') == step_key):
+            _plan_region(mem)['active'] = None
+        stalls.pop(step_key, None)
+        mem['castle_jump_stall_failures'] = stalls
+        mem.pop('castle_jump_y', None)
+        mem['castle_jump_skip'] = {'step': step_key, 'tick': int(mem.get('tick') or 0)}
+        adjust = mem.get('chart_adjust')
+        if isinstance(adjust, dict):
+            interim = adjust.get('interim_order') or {}
+            if isinstance(interim, dict) and interim.get('step') == step_key:
+                adjust.pop('interim_order', None)
+                steps = adjust.get('interim_steps')
+                if isinstance(steps, dict):
+                    for key, value in list(steps.items()):
+                        if value == step_key:
+                            steps.pop(key)
+                _record(mem, 'chart_interim_abandoned', chart_step=step_key,
+                        observed_metric={'stall_failures': n, 'why': 'scroll_stalled'},
+                        reason='暫定注文の城ジャンプがページ送り停滞で上限に達したため破棄して基本計画へ戻す')
+        _record(mem, 'castle_jump_abandoned', chart_step=step_key,
+                target=source, screen=screen.kind,
+                observed_metric={'stall_failures': n, 'why': 'scroll_stalled'},
+                reason='しろ一覧のページ送り停滞が上限に達したため、この出撃元の注文を諦めて別の城から組み直す')
+    return [pad('b')]
 
 def _jump_successor(mem, order, jump=None):
     """The live order that continues a re-planned jump, or None.
@@ -1788,6 +2025,8 @@ def castle_jump_step(screen, mem, frame):
                 return []
             return _end_castle_jump(screen, mem, 'unexpected_menu')
         if screen.kind == 'main_menu':
+            if jump.get('step') and jump.get('mode') != 'reanchor':
+                _mark_order_started(mem, jump['step'])
             jump['fade'] = 0
             if screen.hand is None:
                 # A blind frame says nothing about which row is selected: the
@@ -1798,13 +2037,13 @@ def castle_jump_step(screen, mem, frame):
                     return []
                 return _end_castle_jump(screen, mem, 'hand_hidden')
             jump['blind'] = 0
-            move = menu_to(screen, 'しろ')
+            move = menu_move(screen, 'しろ')
             if move == 'here':
                 jump['phase'] = 'list'
                 jump['age'] = 0
                 return [pad('a')]
             if move:
-                return [move]
+                return move_actions(move)
             return _end_castle_jump(screen, mem, 'shiro_missing')
         return _end_castle_jump(screen, mem, 'unexpected_menu')
 
@@ -1922,6 +2161,8 @@ def castle_jump_step(screen, mem, frame):
                 if actions:
                     return actions
             mem['expect_menu'] = True
+            mem.pop('expect_menu_reads', None)
+            mem.pop('expect_menu_count_tick', None)
             mem.pop('castle_jump', None)
             mem.pop('castle_jump_skip', None)
             # SELECT from the named row (or onto the hero's castle) put the
@@ -1952,6 +2193,12 @@ def castle_jump_step(screen, mem, frame):
                             if hero_select else
                             'しろ一覧で城名を確認したSELECT後のフィールドなので、屋根が隠れてもAで城メニューを開き実ステータスで出撃元を照合する'))
             return [pad('a')]
+        if screen.kind in BATTLE_INTERRUPT_KINDS:
+            # A battle/entry message preempts the SELECT fade. Holding it as a
+            # jump frame starves the real entry owner exactly like the roster
+            # jump did in docich#6706; end this trip and let the sortie restart
+            # after the battle instead of spending the whole jump budget here.
+            return _end_castle_jump(screen, mem, 'interrupted:' + screen.kind)
         if jump.get('mode') == 'hero_select' and screen.kind in ('main_menu', 'castle_info',
                                                                  'castle_menu', 'general_list'):
             # Not the field return SELECT should give: leave this panel and
@@ -2009,14 +2256,70 @@ def castle_jump_step(screen, mem, frame):
     return _end_castle_jump(screen, mem, 'unknown_phase:' + str(phase))
 
 
+BATTLE_INTERRUPT_KINDS = frozenset({
+    'attack_started', 'defense_started', 'boss_attack_started',
+    'field_encounter_started', 'battle', 'battle_menu', 'egg_battle_menu',
+    'egg_choice_menu', 'monster_menu',
+})
+
 GENERAL_JUMP_LIMIT = 96          # observations across the whole roster trip
 GENERAL_JUMP_SCROLL_LIMIT = 40   # the all-general roster outgrows the castle list's 16
+# A roster jump used to re-arm per general as soon as that general's 200-tick
+# skip expired; two or three overdue generals then rotated forever. Bound the
+# starts across generals and the trips per sortie as well.
+GENERAL_JUMP_GLOBAL_GAP = 600          # one jump start per 600 ticks, any general
+GENERAL_JUMP_TRIPS_PER_SORTIE = 3      # successes and failures both count
+# A sortie whose tick/status never changes would keep its spent trips until the
+# chapter ends. Re-arm the counter on a month change or after this many ticks,
+# and keep only the most recent rows so old steps cannot grow the table.
+GENERAL_JUMP_BUDGET_TTL = 3600
+GENERAL_JUMP_BUDGET_STEPS = 8
+# An absent target used to keep the flat 3600-tick skip, which re-armed the
+# same walk every hour for the whole chapter. Escalate the skip per consecutive
+# absence instead: 3600, 7200, then the 14400 ceiling. The window is bounded,
+# so an absence inferred from a partial roster or an OCR miss only delays the
+# next try; it can never lock the general out. A walk that ends without the
+# scroll limit keeps the strike count but uses the plain 200-tick window, and
+# a seen target or a successful confirm resets the count.
+GENERAL_JUMP_ABSENT_SKIP = 3600
+GENERAL_JUMP_ABSENT_SKIP_MAX = 14400
+# The per-sortie trip rows are rebuilt when the month advances, but the start
+# order must survive that rebuild: otherwise the first overdue march in the
+# roster takes every 600-tick slot again. Keep one integer tick per live chart
+# step; no general name is stored or reported. The table is not capped below
+# the live sortie count: dropping a still-live step made it look untried and
+# put it back at the front, so 17+ overdue marches oscillated and the rest
+# never got a turn (F1).
+
+
+def _global_roster_text(screen):
+    """Whether this text screen is the X -> しょうぐん all-generals roster."""
+    if screen.kind != 'text':
+        return False
+    reading = menu_feedback.reading(screen)
+    if isinstance(reading, dict) and reading.get('menu') == 'global_roster':
+        return True
+    return sum(1 for x, _y, _w in _options(screen) if x == 168) >= 3
+
+
+def _absent_skip_window(strikes):
+    """Bounded backoff for consecutive absences: 3600, 7200, then 14400.
+
+    Only a positive integer strike count escalates; malformed or missing
+    values (old saved rows, a fresh row) use the first window. The shift is
+    capped before the multiplication so the result can never exceed
+    ``GENERAL_JUMP_ABSENT_SKIP_MAX``.
+    """
+    n = strikes if type(strikes) is int and strikes >= 1 else 1
+    return min(GENERAL_JUMP_ABSENT_SKIP << min(n - 1, 4),
+               GENERAL_JUMP_ABSENT_SKIP_MAX)
 
 
 def _end_general_jump(screen, mem, why):
     jump = mem.pop('general_jump', None)
     if not isinstance(jump, dict):
         return []
+    mem['general_jump_last'] = {'why': why, 'tick': int(mem.get('tick') or 0)}
     # docich#4752: for general_missing distinguish "target absent from the
     # roster" from "target visible but selected never matched" — record the
     # highlighted name and the visible roster rows (x=168 column).
@@ -2031,13 +2334,37 @@ def _end_general_jump(screen, mem, why):
     # single slot let two absent generals alternate forever (05:21-05:29:
     # トレビス/タルタル ping-pong).
     target_name = _canonical_general(jump.get('general') or '')
+    strikes = 0
+    skip_window = 200
     if target_name:
         skips = mem.get('general_jump_skip')
         if not isinstance(skips, dict) or 'general' in skips:
             skips = {}                       # legacy single-slot shape
+        # Hitting the scroll limit with the target unseen counts as an
+        # absence: a page that never moved is still only bounded by the
+        # backoff, never excluded forever. Any prior strike row (even one
+        # left by a walk that ended early) raises the next absence, so the
+        # escalation survives a menu/list failure; a seen target resets it.
+        previous = skips.get(target_name)
+        if isinstance(previous, dict):
+            prior = previous.get('strikes')
+            if type(prior) is not int or prior < 0:
+                prior = 1 if previous.get('absent') else 0
+        else:
+            prior = 0
+        absent = bool(not target_seen
+                      and jump.get('scrolls', 0) >= GENERAL_JUMP_SCROLL_LIMIT)
+        if absent:
+            strikes = prior + 1
+            skip_window = _absent_skip_window(strikes)
+        elif target_seen:
+            strikes = 0
+        else:
+            strikes = prior
+        strikes = min(strikes, 9)
         skips[target_name] = {'tick': int(mem.get('tick') or 0),
-                              'absent': bool(not target_seen
-                                             and jump.get('scrolls', 0) >= GENERAL_JUMP_SCROLL_LIMIT)}
+                              'absent': absent,
+                              'strikes': strikes}
         mem['general_jump_skip'] = skips
     _record(mem, 'general_jump_failed', target=jump.get('general'),
             screen=screen.kind,
@@ -2048,11 +2375,201 @@ def _end_general_jump(screen, mem, why):
                              'rows': rows,
                              'seen_count': len(seen),
                              'target_seen': target_seen,
+                             'strikes': strikes,
+                             'skip_window': skip_window,
                              'text': (screen.text or '')[:48]},
             reason='しょうぐん一覧から将軍へSELECTで飛べないため、野営探索へ戻る')
+    if screen.kind == 'text' and _global_roster_text(screen):
+        # The all-generals roster is the screen this jump opened. Failing on
+        # it used to return no input, so the field stayed owned until the
+        # ~150 s no-input fallback (5878: 65 s walk + 152 s hold). Close only
+        # the roster; another text panel remains untouched.
+        return [pad('b')]
     if screen.kind in ('main_menu', 'general_list', 'castle_menu'):
         return [pad('b')]
     return []
+
+
+def _general_jump_skip_active(mem, general, tick):
+    """Whether this general's roster jump is still inside its bounded skip.
+
+    An absent row uses the strike backoff (3600/7200/14400); every other row
+    keeps the 200-tick window. There is no lock branch: once the window ends
+    the candidate returns, whatever the saved evidence said.
+    """
+    skips = mem.get('general_jump_skip')
+    if not isinstance(skips, dict) or 'general' in skips:
+        return False
+    name = _canonical_general(general)
+    row = skips.get(name)
+    if not isinstance(row, dict):
+        return False
+    absent = bool(row.get('absent'))
+    limit = _absent_skip_window(row.get('strikes')) if absent else 200
+    since = row.get('tick')
+    return type(since) is int and 0 <= tick - since < limit
+
+
+def _jump_month_ordinal(key):
+    """Month ordinal used only to tell a real advance from header flicker.
+
+    Real memory stores a 'year-month' string, but tests and old saves may carry
+    a plain integer. Both are ordered; an unreadable key has no ordinal.
+    """
+    if type(key) is int:
+        return key
+    from .prompts import _month_ordinal
+    return _month_ordinal(key)
+
+
+def _general_jump_budget(mem):
+    budget = mem.get('general_jump_budget')
+    if not isinstance(budget, dict):
+        budget = {}
+    tick = int(mem.get('tick') or 0)
+    month = mem.get('month')
+    if budget.get('month') != month:
+        # A month lasts about MONTH_DEFAULT_TICKS (~320), shorter than
+        # GENERAL_JUMP_GLOBAL_GAP (600), so re-creating the whole budget on
+        # every month reading released the cross-general start gap and reset
+        # every per-sortie trip count at each month boundary; both limits then
+        # failed to bound a month-spanning loop. Keep last_start across the
+        # boundary and rebuild the per-sortie rows only when the month ordinal
+        # reaches a new high: a backward read or an A/B header flicker must not
+        # re-arm the marches it did not really advance past.
+        last_start = budget.get('last_start')
+        sorties = budget.get('sorties')
+        if not isinstance(sorties, dict):
+            sorties = {}
+        high = budget.get('month_ordinal')
+        if type(high) is not int:
+            high = _jump_month_ordinal(budget.get('month'))
+        after = _jump_month_ordinal(month)
+        if after is not None and (high is None or after > high):
+            sorties = {}
+            high = after
+        budget = {'month': month,
+                  'last_start': last_start if type(last_start) is int else None,
+                  'month_ordinal': high if type(high) is int else None,
+                  'sorties': sorties}
+    sorties = budget.get('sorties')
+    if not isinstance(sorties, dict):
+        sorties = {}
+    live = _sorties(mem)
+    for step, row in list(sorties.items()):
+        if (not isinstance(row, dict) or type(row.get('tick')) is not int
+                or tick - row['tick'] >= GENERAL_JUMP_BUDGET_TTL
+                or not isinstance(live.get(step), dict)):
+            # Expired or orphaned rows hand the same sortie a fresh window;
+            # bounded this way a march whose tick/status never changes cannot
+            # keep the roster jump closed for the rest of the chapter.
+            sorties.pop(step, None)
+    if len(sorties) > GENERAL_JUMP_BUDGET_STEPS:
+        oldest = sorted(sorties, key=lambda step: int(sorties[step].get('tick') or 0))
+        for step in oldest[:len(sorties) - GENERAL_JUMP_BUDGET_STEPS]:
+            sorties.pop(step, None)
+    budget['sorties'] = sorties
+    mem['general_jump_budget'] = budget
+    return budget
+
+
+def _general_jump_last_starts(mem):
+    """Last jump start tick per chart step, kept across month changes.
+
+    ``_general_jump_budget`` rebuilds the per-sortie trip rows when the month
+    advances (a march gets a fresh window). The start order is separate: with
+    a static roster order the first overdue march returned to the candidate
+    list after its 200-tick skip and took every 600-tick slot again, so the
+    other starved marches never got a turn. Keys are chart steps (never a
+    general name), values are plain ticks. The table is bounded by the live
+    sorties: an entry whose sortie is gone is dropped, but a live one is kept
+    even past the old fixed cap (F1: dropping a live step made it look
+    untried, so it jumped the queue again and 17+ marches oscillated).
+    """
+    table = mem.get('general_jump_last_starts')
+    if not isinstance(table, dict):
+        table = {}
+    live = _sorties(mem)
+    cleaned = {}
+    for step, seen in table.items():
+        if (isinstance(step, str) and isinstance(live.get(step), dict)
+                and type(seen) is int and seen >= 0):
+            cleaned[step] = seen
+    mem['general_jump_last_starts'] = cleaned
+    return cleaned
+
+
+def general_jump_candidate(mem):
+    """The next sortie/general a roster jump may start, or None.
+
+    Shared by the map self-arm and the recall camp-revisit arm so both obey
+    the same rules: no jump while another jump or boss_pursuit owns the field,
+    no arming a starved dispatch, the least-recently started non-skipped
+    overdue boss sortie (untried marches first), and a total budget (one start
+    per GENERAL_JUMP_GLOBAL_GAP ticks, at most
+    GENERAL_JUMP_TRIPS_PER_SORTIE starts per sortie until its tick/status
+    changes). Returns ``(step, general)``; callers create the jump state.
+    """
+    if isinstance(mem.get('general_jump'), dict):
+        return None
+    if isinstance(_flow(mem).get('boss_pursuit'), dict):
+        return None
+    if order_dispatch_starved(mem):
+        return None
+    if (mem.get('chapter') or 0) == 9:
+        from . import boss_pursuit as _boss_pursuit
+        if _boss_pursuit.wave_active(mem) and _boss_pursuit._candidate(mem) is not None:
+            return None
+    boss_castle = getattr(chart, 'boss_castle', None)
+    boss_target = boss_castle(mem.get('chapter') or 0) if boss_castle else None
+    if boss_target is None:
+        return None
+    tick = int(mem.get('tick') or 0)
+    candidates = []
+    for step, sortie in _sorties(mem).items():
+        if (not isinstance(sortie, dict) or sortie.get('target') != boss_target
+                or sortie.get('status') != 'overdue' or not sortie.get('general')):
+            continue
+        general = _canonical_general(sortie['general'])
+        if _general_jump_skip_active(mem, general, tick):
+            continue
+        candidates.append((str(step), general, sortie))
+    if not candidates:
+        return None
+    budget = _general_jump_budget(mem)
+    rows = budget['sorties']
+    last_start = budget.get('last_start')
+    if type(last_start) is int and 0 <= tick - last_start < GENERAL_JUMP_GLOBAL_GAP:
+        return None
+    # Untried marches first, then the one whose last start is oldest. Ties
+    # keep the roster order, so a fresh table behaves like before. The order
+    # is recorded per step and survives the month-boundary row rebuild.
+    last_starts = _general_jump_last_starts(mem)
+    candidates.sort(key=lambda candidate: (candidate[0] in last_starts,
+                                           last_starts.get(candidate[0], -1)))
+    for step, general, sortie in candidates:
+        marker_tick = sortie.get('tick')
+        marker_tick = marker_tick if type(marker_tick) is int else None
+        marker_status = sortie.get('status')
+        row = rows.get(step)
+        if (not isinstance(row, dict) or row.get('tick0') != marker_tick
+                or row.get('status') != marker_status):
+            row = {'tick0': marker_tick, 'status': marker_status,
+                   'count': 0, 'reported': False, 'tick': tick}
+            rows[step] = row
+        if int(row.get('count') or 0) >= GENERAL_JUMP_TRIPS_PER_SORTIE:
+            if not row.get('reported'):
+                row['reported'] = True
+                _record(mem, 'general_jump_budget_spent', chart_step=step,
+                        observed_metric={'trips': GENERAL_JUMP_TRIPS_PER_SORTIE,
+                                         'status': row.get('status')},
+                        reason='同じ行軍への名簿ジャンプが上限に達したため、その行軍のtick/statusが変わるまで開始しない')
+            continue
+        row['count'] = int(row.get('count') or 0) + 1
+        budget['last_start'] = tick
+        last_starts[step] = tick
+        return step, general
+    return None
 
 
 def general_jump_step(screen, mem, frame):
@@ -2074,38 +2591,15 @@ def general_jump_step(screen, mem, frame):
         # out of the cursor's reach. The X menu only opens from the field,
         # so a month/menu frame must not arm it: arming there fires
         # 'unexpected_menu' and retries every observation.
-        if screen.kind != 'map' or isinstance(mem.get('boss_pursuit'), dict):
+        if screen.kind != 'map' or isinstance(_flow(mem).get('boss_pursuit'), dict):
             return None
-        if (mem.get('chapter') or 0) == 9:
-            from . import boss_pursuit as _boss_pursuit
-            if _boss_pursuit.wave_active(mem) and _boss_pursuit._candidate(mem) is not None:
-                return None
-        boss_castle = getattr(chart, 'boss_castle', None)
-        boss_target = boss_castle(mem.get('chapter') or 0) if boss_castle else None
-        if boss_target is None:
+        candidate = general_jump_candidate(mem)
+        if candidate is None:
             return None
-        tick = int(mem.get('tick') or 0)
-        skips = mem.get('general_jump_skip')
-        if not isinstance(skips, dict) or 'general' in skips:
-            skips = {}                       # legacy single-slot shape
-
-        def _skipped(name):
-            row = skips.get(_canonical_general(name))
-            if not isinstance(row, dict):
-                return False
-            limit = 3600 if row.get('absent') else 200
-            return tick - int(row.get('tick') or 0) < limit
-
-        general = next((_canonical_general(s['general'])
-                        for s in _sorties(mem).values()
-                        if isinstance(s, dict) and s.get('target') == boss_target
-                        and s.get('status') == 'overdue' and s.get('general')
-                        and not _skipped(s['general'])), None)
-        if general is None:
-            return None
+        step, general = candidate
         mem['general_jump'] = jump = {'general': general, 'phase': 'menu',
                                       'age': 0, 'total': 0, 'scrolls': 0,
-                                      'menu_presses': 0}
+                                      'menu_presses': 0, 'step': step}
         _record(mem, 'general_jump_open', target=general,
                 observed_metric={'cursor': mem.get('cursor')},
                 reason='期限切れボス行軍の将軍がカーソル圏外に野営したため、しょうぐん一覧からSELECTでその野営へ飛ぶ')
@@ -2143,13 +2637,13 @@ def general_jump_step(screen, mem, frame):
                     return []
                 return _end_general_jump(screen, mem, 'hand_hidden')
             jump['blind'] = 0
-            move = menu_to(screen, 'しょうぐん')
+            move = menu_move(screen, 'しょうぐん')
             if move == 'here':
                 jump['phase'] = 'list'
                 jump['age'] = 0
                 return [pad('a')]
             if move:
-                return [move]
+                return move_actions(move)
             return _end_general_jump(screen, mem, 'roster_missing')
         return _end_general_jump(screen, mem, 'unexpected_menu')
 
@@ -2231,6 +2725,8 @@ def general_jump_step(screen, mem, frame):
             # cooldown so the same overdue sortie does not immediately re-arm
             # general_jump on the next map frame (#4857).
             mem.pop('general_jump', None)
+            mem['general_jump_last'] = {'why': 'confirm',
+                                        'tick': int(mem.get('tick') or 0)}
             if target:
                 skips = mem.get('general_jump_skip')
                 if not isinstance(skips, dict) or 'general' in skips:
@@ -2251,6 +2747,14 @@ def general_jump_step(screen, mem, frame):
             # screen_stalled). The SELECT cannot land on this screen, so
             # release it now and let the month flow own the frame.
             return _end_general_jump(screen, mem, 'month_menu')
+        if screen.kind in BATTLE_INTERRUPT_KINDS:
+            # docich#6706: an invasion/battle message can interrupt the SELECT
+            # fade. It is not a jump frame at all, but the confirm stage used
+            # to answer [] until the 48-observation budget expired; the
+            # semantic-stall owner fired first and the invasion message never
+            # reached message_step. Release immediately so the measured entry
+            # owner can advance and bind the battle.
+            return _end_general_jump(screen, mem, 'interrupted:' + screen.kind)
         return []
     return _end_general_jump(screen, mem, 'unknown_phase:' + str(phase))
 
@@ -2281,7 +2785,7 @@ def resume_reanchored_owner(screen, mem, frame):
             mem.pop('reanchor_resume', None)
             return None
         actions = post_month_status.step(screen, mem, frame)
-        if actions or 'post_month_status' not in mem:
+        if actions or 'post_month_status' not in _flow(mem):
             resume['resumed_owner'] = owner
         return actions
     if owner in {'sortie_plan', 'map_navigation'}:
@@ -2320,7 +2824,7 @@ def note_reanchor_followup(screen, mem, actions):
                 observed_metric={'source': resume.get('source'),
                                  'owner': resume.get('resumed_owner') or resume.get('owner'),
                                  'stage_before': resume.get('stage'),
-                                 'stage_after': (mem.get('post_month_status') or {}).get('stage'),
+                                 'stage_after': (_flow(mem).get('post_month_status') or {}).get('stage'),
                                  'active_before': resume.get('active_before'),
                                  'active_after': _plan_region(mem).get('active'),
                                  'actions': actions[:3]},
@@ -2330,7 +2834,7 @@ def note_reanchor_followup(screen, mem, actions):
     if previous is not None and tick - int(previous) < 20:
         return
     resume['wait_report_tick'] = tick
-    status = mem.get('post_month_status') or {}
+    status = _flow(mem).get('post_month_status') or {}
     if isinstance(status, dict) and status.get('stage') == 'blocked':
         blocked_by = 'post_month_status_blocked'
         why = '月次ステータス確認が失敗状態のため安全に再開できない'
@@ -2407,13 +2911,37 @@ def map_step(screen: Screen, mem, frame):
     _release_stale_active(mem)
     if _drop_stale_y_jump(screen, mem):
         return []
-    if mem.pop('expect_menu', False):
+    if mem.get('expect_menu'):
+        # decide() counts every post-A observation, including text/fade frames.
+        # Direct map_step unit tests use the same per-tick counter, so the two
+        # entry points never double-count one orchestrated observation. An
+        # invalid run identity keeps the old immediate-miss path: a menu
+        # transaction adopted from another run must not stall identity cleanup.
+        identity_invalid = '_run_identity' in mem and mem.get('_run_identity') is None
+        reads = (MENU_OPEN_GRACE_READS if identity_invalid
+                 else _count_menu_open_read(mem))
+        if reads < MENU_OPEN_GRACE_READS:
+            _record(mem, 'menu_open_wait', screen=screen.kind,
+                    observed_metric={'reads': reads, 'limit': MENU_OPEN_GRACE_READS,
+                                     'cursor': mem.get('cursor'),
+                                     'screen_cursor': list(_cursor(screen) or ())},
+                    reason='城メニューはSELECT後のカメラ移動で遅れて開くことがあるため、上限つきで表示を待つ')
+            return []
+        mem.pop('expect_menu', None)
+        mem.pop('expect_menu_reads', None)
+        mem.pop('expect_menu_count_tick', None)
         mem['menu_miss'] = int(mem.get('menu_miss', 0)) + 1
         missed = _order(mem)
         if missed is not None:
             misses = mem.setdefault('source_miss', {})
             misses[missed['step']] = misses.get(missed['step'], 0) + 1
         mem['uncertain'] = True
+        # g1546 2026-12-09 9話18-3: the しろ-list jump had marked the source
+        # verified; a camp detour and this menu miss led to select_to_hero,
+        # A opened イデ！(the hero's castle) and, with the stale mark, the
+        # ステータス check was skipped: イデ！'s generals were recorded as
+        # サヌト's and sent to オシロガ. A lost position voids the mark.
+        mem.pop('castle_verified', None)
         _record(mem, 'localize', reason='城で決定したがメニューが出ないため位置を再測定',
                 observed_metric=mem.get('cursor'),
                 expected_metric={'menu_miss': mem['menu_miss']})
@@ -2443,7 +2971,8 @@ def map_step(screen: Screen, mem, frame):
     # sparser than the interval while a chapter throws battles (g1133
     # 2026-11-05: every cluster re-sent SELECT and no order ever drove).
     recentered = _apply_select_centered(mem)
-    if (not recentered
+    floor_dispatch = active_sortie_floor_dispatch(mem)
+    if (not recentered and not floor_dispatch
             and _cursor(screen) and not screen.marker and not mem.get('y_jump')
             and not mem.get('select_used') and not mem.get('near_goal')):
         tick = int(mem.get('tick') or 0)
@@ -2492,7 +3021,7 @@ def map_step(screen: Screen, mem, frame):
         # Before choosing what to do next, read every castle's owner at once —
         # unless a boss-phase order is starved for dispatch (docich#5077):
         # the repeated survey then yields one frame to the block below.
-        if not order_dispatch_starved(mem):
+        if not floor_dispatch and not order_dispatch_starved(mem):
             mem['world_map_tick'] = int(mem.get('tick') or 0)   # bounded even if Y shows nothing
             mem.pop('world_map_due', None)
             _record(mem, 'world_map_open', screen=screen.kind,
@@ -2503,11 +3032,18 @@ def map_step(screen: Screen, mem, frame):
         # Chapter 9's march does not reopen a source list to settle an
         # unconfirmed launch (owner 2026-11-11: それ以外の操作はdisable); the
         # march deadline settles it.
-        order = None if corridor.mechanical(mem) else next(
-                     (_order_for_step(mem, step) for step, sortie in _sorties(mem).items()
-                      if sortie.get('status') == 'launched_unconfirmed'
-                      and not sortie.get('verification_unavailable')
-                      and sortie.get('source') in _owned(mem)), None)
+        if corridor.mechanical(mem):
+            order = None
+        else:
+            candidates = [step for step, sortie in _sorties(mem).items()
+                          if sortie.get('status') == 'launched_unconfirmed'
+                          and not sortie.get('verification_unavailable')
+                          and sortie.get('source') in _owned(mem)]
+            # docich#5020: a battle-interrupted sortie whose same-month picker
+            # re-open is still armed verifies before an ordinary unconfirmed
+            # one, so the re-drive is not starved by other settlements.
+            candidates.sort(key=lambda step: not _sortie_resume_due(mem, step))
+            order = next((_order_for_step(mem, step) for step in candidates), None)
         order = order or next_order(mem)
         if (order is None or (isinstance(order, dict)
                               and (str(order.get('step', '')).startswith(chart_adjust.INTERIM_PREFIX)
@@ -2524,6 +3060,19 @@ def map_step(screen: Screen, mem, frame):
         mem.setdefault('order_dispatch_since', int(mem.get('tick') or 0))
         if not _order_start_due(mem, order['step']):
             _tally(mem, 'map_hold_order_due')
+            # docich#6034: a proven-start backoff is a deliberate cooldown,
+            # not dispatch starvation — mark it so order_dispatch_starved
+            # neither records nor yields for the held order.
+            # docich#6072: hold until the backoff deadline itself
+            # (last_start + ORDER_START_BACKOFF), like sortie_retry_hold's
+            # pending['tick'] + SORTIE_RETRY_DEFER_GAP — stamping from the
+            # current tick could stretch the cooldown to almost 2x.
+            last_start = (mem.get('order_start_tick') or {}).get(order['step'])
+            mem['order_dispatch_hold'] = {
+                'step': order['step'],
+                'until': (int(last_start) + ORDER_START_BACKOFF
+                          if last_start is not None
+                          else int(mem.get('tick') or 0) + ORDER_START_BACKOFF)}
             return []
         # Issue #3326 (34 stage 4): a same-signature retry inside
         # SORTIE_RETRY_DEFER_GAP of a cancel at the same (target, purpose)
@@ -2531,7 +3080,7 @@ def map_step(screen: Screen, mem, frame):
         # order pending — the pick re-runs each observation and passes
         # once the gap outgrows the band or the state signature changes —
         # instead of walking the same menus again with no new evidence.
-        from .house import _sortie_retry_hold, _sortie_state_sig
+        from .house import SORTIE_RETRY_DEFER_GAP, _sortie_retry_hold, _sortie_state_sig
         # Chapter 9's march orders are never deferred: each one sends whoever
         # the list cursor is on (owner 2026-11-11: 機械的に次の城にすべての将軍を).
         held = None if order.get('corridor') is True else _sortie_retry_hold(
@@ -2539,6 +3088,11 @@ def map_step(screen: Screen, mem, frame):
                 _sortie_state_sig(mem, _source(order, mem), _sortie_general(order, mem)))
         if held is not None:
             pending, first = held
+            # docich#6034: the retry band is likewise a deliberate cooldown —
+            # hold the starvation clock until the band outgrows the cancel.
+            mem['order_dispatch_hold'] = {
+                'step': order['step'],
+                'until': int(pending.get('tick') or 0) + SORTIE_RETRY_DEFER_GAP}
             if first:
                 # One record per pending cancel: the hold re-fires every
                 # observation in the band, so recording here unconditionally
@@ -2577,10 +3131,27 @@ def map_step(screen: Screen, mem, frame):
         mem['y_jumps'] = {k: v for k, v in (mem.get('y_jumps') or {}).items()
                           if not k.startswith(f"{order['step']}:")}
         _forget_failed_jump(mem, order['step'])
+        # A restarted attempt gets a fresh destination placement. A receipt
+        # left by the previous attempt would confirm the new picker's marker
+        # on the old cell without a jump (the rearm path after an interrupted
+        # sortie does not pass through the resumed-picker cleanup).
+        for key in ('y_jumped', 'y_jumped_res'):
+            bucket = mem.get(key)
+            if isinstance(bucket, dict):
+                bucket.pop(order['step'], None)
+        if (mem.get('near_goal') or {}).get('step') == order['step']:
+            mem.pop('near_goal', None)
         mem.pop('castle_verified', None)
         if order.get('source_probe') is True:
             mem.setdefault('arrival_probe_tick', {})[_source(order, mem)] = int(mem.get('tick') or 0)
         mem.pop('order_dispatch_since', None)   # docich#5077: the wait ends at dispatch
+        # docich#5702: the priority window starts at dispatch, not only after
+        # the later departure commit. Housekeeping otherwise keeps preempting
+        # the long source/cards/target walk before sortie_departure_requested.
+        arm_sortie_launch_priority(mem, order)
+        # owner 2026-11-28: 月内に一度でも出撃が始まったかを月単位で記録する
+        # （月一メニューの処理が月を食い尽くすのを防ぐ判断に使う）。
+        mem['sortie_started_month'] = mem.get('month')
         _record(mem, 'order_start', chart_step=order['step'], **_deploy_context(order, mem),
                 source=order['source'], target=order['target'], purpose=order.get('purpose'),
                 cards=list(order['cards']),
@@ -2596,12 +3167,20 @@ def map_step(screen: Screen, mem, frame):
             mem.pop('near_goal', None)
             mem['cursor'], mem['uncertain'] = list(goal), False
             mem['expect_menu'] = True
+            mem.pop('expect_menu_reads', None)
+            mem.pop('expect_menu_count_tick', None)
+            # Only the しろ-list SELECT read the castle's name. A cursor placed
+            # by estimate must prove the castle on its ステータス (g1546
+            # 2026-12-09: イデ！'s generals were sent off as サヌト's).
+            mem.pop('castle_verified', None)
+            _mark_order_started(mem, order['step'])
             return _deploy_input(screen, mem, order, [pad('a')], '全体マップで選んだ出撃元の屋根に合わせて城を選択')
         if aligned:
             return _deploy_input(screen, mem, order, aligned, '全体マップで選んだ出撃元の屋根へカーソルを合わせる')
         mem.pop('near_goal', None)
         mem.pop('cursor', None)                  # no roof near: jump again rather than search
         _record(mem, 'align_failed', chart_step=order['step'], target=source, screen=screen.kind,
+                observed_metric=_align_metric(mem, order),
                 reason='全体マップで選んだ出撃元の近くに屋根が無いため全体マップを開き直す')
     if screen.cursor and not screen.marker:
         # Owner 2026-11-19: an own castle is reached with the しろ list's
@@ -2685,6 +3264,12 @@ def map_step(screen: Screen, mem, frame):
         mem.pop('off_castle', None)
         # If no castle menu follows, the cell was wrong: re-localize.
         mem['expect_menu'] = True
+        mem.pop('expect_menu_reads', None)
+        mem.pop('expect_menu_count_tick', None)
+        # An arrival by estimate never inherits the しろ-list name check
+        # (g1546 2026-12-09: イデ！ taken for サヌト after select_to_hero).
+        mem.pop('castle_verified', None)
+        _mark_order_started(mem, order['step'])
         return _deploy_input(screen, mem, order, [pad('a')], '出撃元の城を選択')
     if result is None:
         if _cursor(screen):
@@ -2693,6 +3278,134 @@ def map_step(screen: Screen, mem, frame):
                     reason='マップ位置を屋根アンカーで再特定できないため入力を保留')
         return []
     return _deploy_input(screen, mem, order, result, '出撃元の城へカーソルを移動')
+
+
+def _target_confirm_actions(mem, order):
+    """Confirm the sortie target; chapter 9's オシロガ steps up once first.
+
+    Owner 2026-11-24: the オシロガ sortie still caught the cliff even after
+    the aim was shifted; pressing UP once immediately before the confirming A
+    lands the march on the passable cell above it.
+    """
+    if ((mem.get('chapter') or 0) == 9 and order.get('target') == 'オシロガ'):
+        seen = _flow(mem).setdefault('ch9_oshiroga_confirm', {})
+        if not seen.get(order['step']):
+            seen[order['step']] = True
+            _record(mem, 'ch9_oshiroga_confirm_up', chart_step=order['step'],
+                    target=order['target'],
+                    reason='オシロガの出撃確定直前に↑を1回押して崖を避ける')
+            return [pad('up'), pad('a')]
+    return [pad('a')]
+
+
+# A retake is an attack on a castle recorded as lost. It needs the same
+# owner-mismatch exit: g1635 2026-12-11 ch12 (16:0x JST) moved エピィ into
+# アファニア while it was ours, ヘラ took it, and エピィ's march recaptured it
+# (enemy HP 0). The plan still listed it as lost, so the retake landed on our
+# own unclipped roof (dx -1, dy -3, Y residual -0.5/-1.0) and reopened the Y
+# view 7-8 times per episode because only 'attack' reached this check.
+OWNER_MISMATCH_PURPOSES = frozenset({'attack', 'retake'})
+
+
+def _own_only_roof_near_marker(screen, mem, frame, order, radius):
+    """An attack/retake target visibly has only our unclipped roof by the marker."""
+    if (frame is None or not screen.marker or chart.is_boss_castle(order.get('target'))
+            or order.get('purpose') not in OWNER_MISMATCH_PURPOSES
+            or order.get('target') in _owned(mem)):
+        return False
+    s = _cursor(screen)
+    if not s:
+        return False
+    near = []
+    for roof in castle_roofs(frame):
+        target = roof.get('target') or ()
+        if (roof.get('clipped') or len(target) != 2
+                or abs(target[0] - s[0]) > radius or abs(target[1] - s[1]) > radius):
+            continue
+        near.append(roof)
+    kinds = {roof.get('kind') for roof in near}
+    return 'own' in kinds and 'enemy' not in kinds
+
+
+def _confirm_owned_target_from_independent_reads(mem, order):
+    """Confirm capture when the world-map flag and the field roof independently agree."""
+    target = order.get('target')
+    if not target:
+        return
+    from ..os_layer.roster import owner
+
+    owner(mem, target, 'own')
+    captured = mem.setdefault('captured', [])
+    if target not in captured:
+        captured.append(target)
+    mem['lost'] = [castle for castle in mem.get('lost') or [] if castle != target]
+    flags = mem.get('world_map_flags')
+    if not isinstance(flags, dict):
+        flags = {}
+    flags[target] = 'own'
+    mem['world_map_flags'] = flags
+    mem['world_map_signature'] = [[k, v] for k, v in sorted(flags.items())]
+    pending = mem.get('world_map_pending')
+    if isinstance(pending, dict):
+        pending.pop(target, None)
+    mem.setdefault('roster_read_due', {})[target] = int(mem.get('tick') or 0) + CAPTURE_READ_DELAY
+    (mem.get('castle_income') or {}).pop(STATUS_NAMES.get(target, target), None)
+    _record(mem, 'castle_owned_observed', castle=target,
+            observed_metric={'world_map_pending': 'own', 'roof': 'own'},
+            resulting_event=f'captured:{target}',
+            reason='全体マップの自軍旗保留と出撃先画面の自軍屋根が独立に一致したため占領として確定する')
+
+
+def _target_owner_mismatch_response(screen, mem, order, frame, radius):
+    """Resolve or back out of an attack whose landing is visibly already ours."""
+    if not _own_only_roof_near_marker(screen, mem, frame, order, radius):
+        return None
+    target = order.get('target')
+    pending = mem.get('world_map_pending')
+    if isinstance(pending, dict) and pending.get(target) == 'own':
+        _confirm_owned_target_from_independent_reads(mem, order)
+        return _settle_owned_target(mem, order)
+
+    step = order.get('step')
+    forget_target_placement(mem, step)
+    _forget_failed_jump(mem, step)
+    _flow(mem).pop('sortie_attempt', None)
+    orders = _plan_region(mem).setdefault('orders', {})
+    if orders.get(step) != 'failed':
+        orders[step] = 'pending'
+    _plan_region(mem)['active'] = None
+    forget_picked(mem)
+    _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
+    _plan_region(mem).setdefault('order_context', {}).pop(step, None)
+    mem['world_map_due'] = True
+    _record(mem, 'target_owner_mismatch', chart_step=step, target=target,
+            observed_metric={'marker': list(_cursor(screen) or ()), 'roof': 'own',
+                             'purpose': order.get('purpose')},
+            reason='攻撃・奪還目標の着地点に非クリップの自軍屋根だけが見えるため、Yジャンプを空転させず全体マップで所有を再確認する')
+    return [pad('b')]
+
+
+def _align_metric(mem, order):
+    """The last roof alignment's observation plus the Y jump it followed."""
+    step = order['step']
+    residual = (mem.get('y_jumped_res') or {}).get(step)
+    return {**(mem.get('_align_observation') or {}),
+            'y_jumped': (mem.get('y_jumped') or {}).get(step),
+            'y_jumped_res': list(residual) if residual else None,
+            'chapter': mem.get('chapter')}
+
+
+def _trust_precise_landing(mem, order, observation) -> bool:
+    """A precise Y landing on an attack target with no readable roof around it.
+
+    Any roof within ``ALIGN_RADIUS``, clipped or of the other owner, is
+    evidence the screen can be read there, so the landing still needs it. Our
+    own castles are never trusted blind, and the boss has its own check.
+    """
+    return bool(_precise_y_landing(mem, order)
+                and observation and observation.get('near_any') == 0
+                and order['target'] not in _owned(mem)
+                and not chart.is_boss_castle(order['target']))
 
 
 def target_step(screen: Screen, mem, frame):
@@ -2704,6 +3417,26 @@ def target_step(screen: Screen, mem, frame):
         # A marker we did not request: cancel instead of sending a general.
         _record(mem, 'unexpected_target', reason='指示中でない出撃先選択画面のためBで取消')
         return [pad('b')]
+    attempt = _flow(mem).get('sortie_attempt')
+    if (isinstance(attempt, dict) and attempt.get('step') == order['step']
+            and attempt.get('battle_interrupt')):
+        # The battle that cut the target selection left its marker where the
+        # game restored it. A confirmation receipt from before that fight is
+        # not evidence about this screen: unless a fresh target jump placed the
+        # marker after the interruption, drop the old placement so the jump
+        # below runs again. The jump lands on the measured cell and the marker
+        # is read from that fresh placement.
+        interrupt_tick = attempt.get('battle_interrupt_tick')
+        placed_tick = (mem.get('y_jump_target_confirmed') or {}).get('tick')
+        freshly_placed = (type(interrupt_tick) is int and type(placed_tick) is int
+                          and placed_tick >= interrupt_tick)
+        attempt.pop('battle_interrupt', None)
+        attempt.pop('battle_interrupt_tick', None)
+        if not freshly_placed:
+            forget_target_placement(mem, order['step'])
+            _record(mem, 'sortie_target_rejump', chart_step=order['step'],
+                    target=order['target'], screen=screen.kind,
+                    reason='戦闘割り込みで出撃先マーカーが復元されたため、割り込み前の到達記録を捨ててYジャンプをやり直す')
     locked = _hold_locked_boss(mem, order)
     if locked is not None:
         return locked
@@ -2713,6 +3446,14 @@ def target_step(screen: Screen, mem, frame):
         return _hold_guarded_sortie(mem, order, 'boss_companion_required',
             '未送信の主人公のボス目標を取り消し、十分な戦力の代役を待つ',
             {'general': NAME, 'screen': screen.kind, 'hero_forbidden': True})
+    if (order.get('purpose') != 'move' and _sortie_general(order, mem) == NAME
+            and not hero_attack_sortie_allowed(order, mem)
+            and (_plan_region(mem).get('orders') or {}).get(order['step']) not in {'launched', 'launched_unconfirmed'}):
+        _flow(mem).pop('sortie_attempt', None)
+        return _hold_guarded_sortie(mem, order, 'hero_sortie_forbidden',
+            'この章では主人公の攻撃出撃が禁止されているため未送信の目標確定を取り消す',
+            {'general': NAME, 'screen': screen.kind, 'hero_forbidden': True,
+             'chapter': mem.get('chapter')})
     if _broken_hero_order(order, mem):
         return _cancel_broken_hero_sortie(mem, order)
     if _is_boss_order(order, mem):
@@ -2756,13 +3497,27 @@ def target_step(screen: Screen, mem, frame):
         elif aligned:
             return _deploy_input(screen, mem, order, aligned, '全体マップで選んだ出撃先の屋根へマーカーを合わせる')
         else:
+            mismatch = _target_owner_mismatch_response(screen, mem, order, frame, ALIGN_RADIUS)
+            if mismatch is not None:
+                return mismatch
             mem.pop('near_goal', None)
-            mem.pop('cursor', None)
-            _record(mem, 'align_failed', chart_step=order['step'], target=order['target'],
-                    screen=screen.kind, reason='全体マップで選んだ出撃先の近くに屋根が無いため全体マップを開き直す')
+            if _trust_precise_landing(mem, order, mem.get('_align_observation')):
+                mem['cursor'], mem['uncertain'] = list(goal), False
+                result = 'arrived'
+                _record(mem, 'align_trusted_landing', chart_step=order['step'], target=order['target'],
+                        screen=screen.kind, observed_metric=_align_metric(mem, order),
+                        reason='Yジャンプが出撃先のマスへ精密に着地し、近くに読める屋根が無いため着地を到着とする')
+            else:
+                mem.pop('cursor', None)
+                _record(mem, 'align_failed', chart_step=order['step'], target=order['target'],
+                        screen=screen.kind, observed_metric=_align_metric(mem, order),
+                        reason='全体マップで選んだ出撃先の近くに屋根が無いため全体マップを開き直す')
     if (result is None and screen.marker and not y_jump_unreachable(mem, order['target'])
             and _want_y_jump(mem, order, order['target'], 'target')):
-        return _start_y_jump(mem, order, order['target'], 'target')
+        # Carry the same measured cell the walking path uses (route offsets
+        # included) into the Y view. A fresh jump after a battle must not
+        # silently fall back to the bare castle cell.
+        return _start_y_jump(mem, order, order['target'], 'target', goal_cell=goal)
     if result is None:
         if (chart.is_boss_castle(order['target'])
                 and (mem.get('y_jumped') or {}).get(order['step']) == order['target']):
@@ -2784,6 +3539,7 @@ def target_step(screen: Screen, mem, frame):
             mem.pop('nav_search', None)
             return _unverified_target(screen, mem, order, frame)
     if result == 'arrived' and not _target_roof_under_marker(screen, mem, frame, order):
+        aligned = None
         if screen.marker and not chart.is_boss_castle(order['target']):
             # g1067 09:49-10:19: dead reckoning stopped the marker 10 px right
             # of Grin's roof, and the up/down nudges never corrected x; every
@@ -2797,12 +3553,21 @@ def target_step(screen: Screen, mem, frame):
                         observed_metric={'cursor': mem.get('cursor'), 'marker': list(_cursor(screen) or ())},
                         reason='推定到着点の近くに目的と同じ色の屋根があるため、その屋根へマーカーを合わせる')
                 return _deploy_input(screen, mem, order, aligned, '推定到着点の近くの屋根へ出撃先マーカーを合わせる')
+        if aligned is None:
+            mismatch = _target_owner_mismatch_response(screen, mem, order, frame, UNDER_CURSOR_PX)
+            if mismatch is not None:
+                return mismatch
         return _unverified_target(screen, mem, order, frame)
     if result == 'arrived':
         context = _deploy_context(order, mem, expected_metric='のりこんだ表示で目標城を確認')
         snapshot = departure_snapshot(order, mem, context['general'], _source(order, mem))
         if snapshot is None:
             return []
+        if (chart.BOSS_CELL_PROBES.get(mem.get('chapter') or 0)
+                and chart.is_boss_castle(order['target']) and _cell_pair(goal)):
+            # This is the absolute cell whose target picker the departure A
+            # confirms. Later Y-view boss measurements must not reinterpret it.
+            snapshot['aimed_probe_cell'] = list(goal)
         (mem.get('target_miss') or {}).pop(order['step'], None)
         # The decided A is a reservation, not a fact: the fixed actor, source
         # and carried kit are held while the observed garrison and the order
@@ -2827,7 +3592,7 @@ def target_step(screen: Screen, mem, frame):
                 **context, target=order['target'],
                 resulting_event='planned_not_yet_sent',
                 reason=f"{context['general']}を{order['target']}へ出撃するAを要求。送信・受理・出発は未確認のまま在城事実を消さない")
-        return [pad('a')]
+        return _target_confirm_actions(mem, order)
     return _deploy_input(screen, mem, order, result or [], '出撃先へ目標カーソルを移動')
 
 
@@ -2839,6 +3604,12 @@ def _commit_departure(mem, order, context, snapshot):
     creates are identical to what the pre-#3193 code committed eagerly.
     """
     (mem.get('target_miss') or {}).pop(order['step'], None)
+    # A committed departure proves earlier releases premature: a later retry
+    # of this order must not inherit the old request-miss budget.
+    for key in ('departure_miss', 'departure_sent_miss'):
+        misses = flow(mem).get(key)
+        if isinstance(misses, dict):
+            misses.pop(order['step'], None)
     _finish_order(mem, 'launched', **context, target=order['target'],
                   cursor=mem.get('cursor'), anchor=mem.get('anchor'),
                   reason=f"{context['general']}を{order['target']}へ出撃")
@@ -2859,17 +3630,21 @@ def _commit_departure(mem, order, context, snapshot):
     previous = _sorties(mem).get(order['step'])
     if previous:
         _retire_unentered_sortie(mem, order['step'], previous)
+    (_flow(mem).get('launch_probe') or {}).pop(order['step'], None)
     chapter = mem.get('chapter') or 0
     castles = chart.castles(chapter)
     _world(mem).setdefault('sorties', {})[order['step']] = {
         'general': general, 'source': snapshot['source'],
-        'target': order['target'], 'status': 'en_route',
+        'target': order['target'], 'status': SortieStatus.EN_ROUTE,
         'purpose': snapshot.get('purpose'),
         'aimed_cell': (list(castles[order['target']]) if order['target'] in castles else None),
+        **_aimed_probe(mem, order['target'], order['step'], snapshot.get('aimed_probe_cell')),
         'evidence': deepcopy({k: v for k, v in
             ((_plan_region(mem).get('order_context') or {}).get(order['step']) or {}).items()
             if k != 'departure_order'}),
         'tick': int(mem.get('tick') or 0),
+        **({'departure_binding': deepcopy(snapshot['departure_binding'])}
+           if 'departure_binding' in snapshot else {}),
         **({'confirmation_tick': snapshot['departure_binding']['confirm_tick']}
            if 'departure_binding' in snapshot else {})}
     ((_plan_region(mem).get('order_context') or {}).get(order['step']) or {}).pop('departure_order', None)
@@ -2883,7 +3658,12 @@ def _commit_departure(mem, order, context, snapshot):
             'general': general, 'source': snapshot['source'],
             'target': order['target'], 'reads': 0,
             'baseline': deepcopy(mem.get('_world_units_prev') or []),
-            'tick': int(mem.get('tick') or 0), 'roster_read': False}
+            'tick': int(mem.get('tick') or 0), 'roster_read': False,
+            **({'confirmation_tick': snapshot['departure_binding']['confirm_tick']}
+               if 'departure_binding' in snapshot else {})}
+        # owner 2026-11-27 (#5696/#5702): 出撃を開始したが発射を確認できていない
+        # 間は、築城一覧・家来確認などの割り込みより発射確認を優先する。
+        arm_sortie_launch_priority(mem, order)
         mem['world_map_due'] = True
 
 
@@ -2893,6 +3673,7 @@ TARGET_CANCEL_LIMIT = 2        # cancelled sorties per order before failing it
 DEPARTURE_SENT_HOLD_LIMIT = 4     # sent picker readings before treating the A as unaccepted
 DEPARTURE_RESEND_LIMIT = 2        # journal-proven unsent resends inside one request
 DEPARTURE_REQUEST_LIMIT = 2       # released request cycles per order before failing it
+DEPARTURE_SENT_MISS_LIMIT = 4     # released sent-request cycles before failure evidence suffices
 DEPARTURE_UNKNOWN_HOLD_LIMIT = 3  # unverifiable receipt readings; never a blind resend
 # g1163 2026-11-09 19:00-19:40: 12 of 15 unverified launches were marker misses that
 # fell through to a source-roster trip (a castle jump plus a general list, ~20-30 s
@@ -2965,8 +3746,9 @@ def _probe_launch_markers(mem, markers):
     now = int(mem.get('tick') or 0)
     for step, probe in list(probes.items()):
         sortie = _sorties(mem).get(step)
-        if not sortie or sortie.get('status') not in ('en_route', 'launched_unconfirmed'):
+        if not _launch_probe_matches_live_sortie(probe, sortie):
             probes.pop(step, None)
+            clear_sortie_launch_priority(mem, step)
             continue
         if probe.get('blind'):
             if probe.get('kept'):
@@ -3033,7 +3815,11 @@ def _probe_launch_markers(mem, markers):
             probes.pop(step, None)
             _record(mem, 'sortie_launch_confirmed', chart_step=step,
                     general=probe.get('general'),
-                    observed_metric={'markers': [list(b) for b in markers],
+                    observed_metric={'general': probe.get('general'),
+                                     'source': probe.get('source'),
+                                     'target': probe.get('target'),
+                                     'purpose': sortie.get('purpose'),
+                                     'markers': [list(b) for b in markers],
                                      'new_markers': [list(b) for b in fresh]},
                     reason='出撃コミット後の全体マップに基準に無い部隊▲を確認')
             continue
@@ -3081,6 +3867,79 @@ def _note_sortie_launch(mem, row):
     _month_sorties(mem)['launches'] = int(_month_sorties(mem).get('launches') or 0) + 1
 
 
+def confirm_sortie_launch_from_field(mem, *, general, step=None, evidence=None, enemy=None):
+    """Settle a launch probe from a measured field encounter/battle.
+
+    A field encounter can happen only while the named general is outside his
+    castle.  When exactly one live march of that general exists, the encounter
+    is therefore direct launch evidence even if the destination picker had
+    closed as ``launched_unconfirmed`` before the target was known.  The battle
+    panel alone is accepted only through the same unique-step resolution; a
+    castle attack/defence never reaches this helper because its measured entry
+    message binds a castle and side first.  A boss battle is not field-launch
+    proof: it is the destination battle, and the unconfirmed boss sortie keeps
+    its measured kit until the boss entry logic resolves it.
+    """
+    if enemy is not None and enemy in chart.BOSSES.values():
+        return False
+    live = []
+    for candidate, sortie in _sorties(mem).items():
+        if (isinstance(sortie, dict) and sortie.get('general') == general
+                and sortie.get('status') in ('en_route', 'launched_unconfirmed')):
+            live.append(candidate)
+    if len(live) != 1 or (step is not None and step != live[0]):
+        return False
+    step = live[0]
+    sortie = _sorties(mem).get(step)
+    if not isinstance(sortie, dict):
+        return False
+    probes = _flow(mem).get('launch_probe') or {}
+    probe = probes.get(step) if isinstance(probes.get(step), dict) else {}
+    already = sortie.get('launch_confirmed') is True
+    if sortie.get('status') == 'launched_unconfirmed':
+        transition_sortie_status(sortie, SortieStatus.EN_ROUTE,
+                                 reason='field_battle_launch_confirmed', strict=True)
+    snapshot = (_world(mem).get('launched_orders') or {}).get(step) or {}
+    order = _order_for_step(mem, step) or {}
+    purpose = (sortie.get('purpose')
+               or (snapshot.get('purpose') if isinstance(snapshot, dict) else None)
+               or (order.get('purpose') if isinstance(order, dict) else None))
+    if purpose and sortie.get('purpose') is None:
+        sortie['purpose'] = purpose
+    sortie['launch_confirmed'] = True
+    sortie.pop('launch_kept', None)
+    probes.pop(step, None)
+    (_flow(mem).get('launch_miss') or {}).pop(step, None)
+    # The confirmed launch cannot also be a failed equivalent-order attempt.
+    for key, row in list((mem.get('equivalent_launch_miss') or {}).items()):
+        if isinstance(row, dict) and row.get('step') == step:
+            (mem.get('equivalent_launch_miss') or {}).pop(key, None)
+    clear_sortie_launch_priority(mem, step)
+    if not already:
+        _garrison_move(mem, general, source=sortie.get('source'))
+        from .camp_recheck import observe_departure
+        observe_departure(mem, general, sortie.get('tick'))
+    orders = _plan_region(mem).setdefault('orders', {})
+    if orders.get(step) == 'launched_unconfirmed':
+        orders[step] = 'launched'
+        _sortie_resume_outcome(mem, step, 'established',
+            reason='実フィールド遭遇・戦闘で出撃成立が確認できたため、割り込み再開の帰結を成立として記録')
+    if already:
+        return False
+    _note_sortie_launch(mem, sortie if sortie.get('purpose') else snapshot)
+    _record(mem, 'sortie_launch_confirmed', chart_step=step, general=general,
+            observed_metric={'evidence': evidence, 'enemy': enemy,
+                             'general': general, 'source': sortie.get('source'),
+                             'target': sortie.get('target'),
+                             'purpose': sortie.get('purpose'),
+                             'planned_target': sortie.get('planned_target'),
+                             'probe_blind': bool(probe.get('blind')),
+                             'probe_kept': bool(probe.get('kept')),
+                             'probe_reads': probe.get('reads')},
+            reason='将軍がフィールドで敵と遭遇した実測があるため、出撃未確定のままにせず発射成立を確認')
+    return True
+
+
 def settle_launch_probes_from_roster(mem, castle, generals, *, complete=True):
     """Settle a launch probe with the source castle's own roster.
 
@@ -3097,6 +3956,11 @@ def settle_launch_probes_from_roster(mem, castle, generals, *, complete=True):
         return
     roster = list(generals)
     for step, probe in list(probes.items()):
+        sortie = _sorties(mem).get(step)
+        if not _launch_probe_matches_live_sortie(probe, sortie):
+            probes.pop(step, None)
+            clear_sortie_launch_priority(mem, step)
+            continue
         if probe.get('source') != castle:
             continue
         general = probe.get('general')
@@ -3110,18 +3974,25 @@ def settle_launch_probes_from_roster(mem, castle, generals, *, complete=True):
             # find the unit, a name that merely scrolled off proves nothing.
             continue
         probes.pop(step, None)
-        sortie = _sorties(mem).get(step)
         if isinstance(sortie, dict):
             sortie['launch_confirmed'] = True
             sortie.pop('launch_kept', None)
         _note_sortie_launch(mem, sortie if isinstance(sortie, dict) else probe)
-        # The launch is confirmed: the equivalent-order miss budget it may
-        # have accrued belongs to a failed attempt, not to this one.
+        # The launch is confirmed: the miss budgets it may have accrued belong
+        # to a failed attempt, not to this one (docich#6276: the roster path
+        # used to clear only equivalent_launch_miss, so a launch_miss from an
+        # earlier general's attempt survived a confirmed launch and killed the
+        # next attempt at the limit).
+        (_flow(mem).get('launch_miss') or {}).pop(step, None)
         for key, row in list((mem.get('equivalent_launch_miss') or {}).items()):
             if isinstance(row, dict) and row.get('step') == step:
                 (mem.get('equivalent_launch_miss') or {}).pop(key, None)
         _record(mem, 'sortie_launch_confirmed', chart_step=step, general=general,
-                observed_metric={'castle': castle, 'general': general, 'roster': roster[:12],
+                observed_metric={'castle': castle, 'general': general,
+                                 'source': probe.get('source'),
+                                 'target': probe.get('target'),
+                                 'purpose': (sortie or {}).get('purpose') if isinstance(sortie, dict) else None,
+                                 'roster': roster[:12],
                                  'complete': bool(complete)},
                 reason=('出撃元の将軍一覧に出撃した将軍がいないため出撃成立を確認' if complete
                         else '出撃元の将軍一覧の1ページに出撃した将軍がいないため出撃成立とみなす'))
@@ -3146,6 +4017,7 @@ def _rollback_unverified_launch(mem, step, probe, markers, reason=None):
     _plan_region(mem).setdefault('sortie_general', {}).pop(step, None)
     (_world(mem).get('launched_orders') or {}).pop(step, None)
     _sorties(mem).pop(step, None)
+    clear_sortie_launch_priority(mem, step)
     for target, entry in list((_world(mem).get('launched') or {}).items()):
         if entry.get('step') == step:
             _world(mem)['launched'].pop(target, None)
@@ -3187,6 +4059,40 @@ def _departure_receipt_sent(mem, request):
                 and int(receipt.get('a_inputs') or 0) >= 1)
 
 
+def _sortie_is_current_for_departure_request(mem, step, request):
+    """Whether a sortie record belongs to this exact confirmed departure.
+
+    Transit continuation and overdue relaunches reuse an order step, so an
+    old arrived/overdue record may remain under that step while a new departure
+    request is being retried. Only a receipt-backed execution with the same
+    confirmation tick, actor and source can protect the new request. Untagged
+    active marches remain fail-closed because their provenance is unknown.
+    """
+    sortie = _sorties(mem).get(step)
+    if not isinstance(sortie, dict):
+        return False
+    status = sortie.get('status')
+    if status not in ('en_route', 'arrived', 'launched_unconfirmed', 'overdue'):
+        return False
+
+    snapshot = request.get('snapshot')
+    binding = snapshot.get('departure_binding') if isinstance(snapshot, dict) else None
+    if isinstance(binding, dict):
+        request_tick = binding.get('confirm_tick')
+        sortie_tick = sortie.get('confirmation_tick')
+        if type(request_tick) is int and type(sortie_tick) is int:
+            return (request_tick == sortie_tick
+                    and sortie.get('general') == request.get('general') == binding.get('general')
+                    and sortie.get('source') == request.get('source') == binding.get('source'))
+
+    # Arrived/overdue records are not live marches; without a matching
+    # confirmation binding they may belong to an earlier request.
+    if status in ('arrived', 'overdue'):
+        return False
+    # An untagged active march cannot be attributed safely; preserve the guard.
+    return True
+
+
 def _release_departure_request(mem, order, request, reason):
     """Release the reservation without touching observed facts.
 
@@ -3203,14 +4109,64 @@ def _release_departure_request(mem, order, request, reason):
         'released',
         _sortie_state_sig(mem, request.get('source'), request.get('general')))
     misses = flow(mem).setdefault('departure_miss', {})
-    misses[step] = int(misses.get(step) or 0) + 1
+    orders = _plan_region(mem).get('orders') or {}
+    used = int(misses.get(step) or 0)
+    # A stale release must not consume the retry budget of a different or
+    # already-settled order. Only the request that still owns the active step
+    # is allowed to count as a miss.
+    if (request.get('step') != step or _plan_region(mem).get('active') != step
+            or orders.get(step) in ('launched', 'launched_unconfirmed')):
+        _record(mem, 'sortie_departure_not_accepted', chart_step=step,
+                **(request.get('context') or {}),
+                observed_metric={'request_misses': used,
+                                 'request_step': request.get('step'),
+                                 'active': _plan_region(mem).get('active'),
+                                 'order_state': orders.get(step)},
+                resulting_event='request_released_not_owned',
+                reason='出撃要求が現在の指示・手順の所有に結び付かないため失敗とは記録せず解放する')
+        return FlowResult('departure_request', 'release', [], reason,
+                          retry={'used': used, 'limit': DEPARTURE_REQUEST_LIMIT},
+                          permitted_recovery='reconfirm')
+    misses[step] = used + 1
     if misses[step] >= DEPARTURE_REQUEST_LIMIT:
+        # An untagged live march, or a receipt-backed march for this exact
+        # confirmation, is still evidence that the departure may have landed.
+        if _sortie_is_current_for_departure_request(mem, step, request):
+            misses[step] = DEPARTURE_REQUEST_LIMIT - 1
+            _record(mem, 'sortie_departure_not_accepted', chart_step=step,
+                    **(request.get('context') or {}),
+                    observed_metric={'request_misses': misses[step],
+                                     'request_step': request.get('step'),
+                                     'active': _plan_region(mem).get('active'),
+                                     'order_state': orders.get(step)},
+                    resulting_event='request_released_not_owned',
+                    reason='今回の出撃に結び付く行軍記録が残るため失敗を留保して解放する')
+            return FlowResult('departure_request', 'release', [], reason,
+                              retry={'used': misses[step], 'limit': DEPARTURE_REQUEST_LIMIT},
+                              permitted_recovery='reconfirm')
+        if request.get('status') == 'sent':
+            # A journaled A can be accepted a beat after the last picker read.
+            # Require several released sent cycles before declaring it ignored.
+            sent_misses = flow(mem).setdefault('departure_sent_miss', {})
+            sent_misses[step] = int(sent_misses.get(step) or 0) + 1
+            if sent_misses[step] < DEPARTURE_SENT_MISS_LIMIT:
+                misses[step] = DEPARTURE_REQUEST_LIMIT - 1
+                _record(mem, 'sortie_departure_not_accepted', chart_step=step,
+                        **(request.get('context') or {}),
+                        observed_metric={'request_misses': misses[step],
+                                         'sent_misses': sent_misses[step]},
+                        resulting_event='sent_release_held',
+                        reason='送信記録済みの要求がまだ受理の余地を残すため失敗を留保して解放する')
+                return FlowResult('departure_request', 'release', [], reason,
+                                  retry={'used': sent_misses[step], 'limit': DEPARTURE_SENT_MISS_LIMIT},
+                                  permitted_recovery='reconfirm')
         used = misses.pop(step)
+        sent_used = (flow(mem).get('departure_sent_miss') or {}).pop(step, None)
         context = {k: v for k, v in (request.get('context') or {}).items()
                    if k != 'deviation_reason'}
         _finish_order(mem, 'failed', **context, target=order['target'],
                       deviation_reason='出撃要求が送信・受理されない',
-                      observed_metric={'request_misses': DEPARTURE_REQUEST_LIMIT},
+                      observed_metric={'request_misses': used, 'sent_misses': sent_used},
                       reason='出撃Aが送信・受理されないまま要求の上限に達したため指示を失敗にする')
         return FlowResult('departure_request', 'release', [pad('b')], reason,
                           retry={'used': used, 'limit': DEPARTURE_REQUEST_LIMIT},
@@ -3439,6 +4395,26 @@ def _unverified_target(screen, mem, order, frame=None):
                       if not k.startswith(f'{step}:')}
     _forget_failed_jump(mem, step)
     (mem.get('y_jumped') or {}).pop(step, None)
+    resume_failure = _sortie_resume_target_unverified(mem, step)
+    if resume_failure is not None:
+        # A resumed picker has already been reached after the source was
+        # verified. Its target miss belongs to the separate resume budget,
+        # not the ordinary per-target cancellation counter or arrival probe.
+        _flow(mem).pop('sortie_attempt', None)
+        observed = {'marker': list(_cursor(screen) or ()),
+                    'misses': misses.get(step), 'resume': resume_failure}
+        if resume_failure['outcome'] == 'retry':
+            _finish_order(mem, 'pending', target=order['target'],
+                          deviation_reason='resumed_picker_target_unverified',
+                          observed_metric=observed,
+                          reason='再開した出撃先を確認できないため、通常の目標取消回数を消費せず同月の残り再開枠で再試行する')
+            _plan_region(mem)['active'] = step
+        else:
+            _finish_order(mem, 'launched_unconfirmed', target=order['target'],
+                          deviation_reason='resumed_picker_target_unverified_exhausted',
+                          observed_metric=observed,
+                          reason='再開した出撃先を確認できない状態が上限に達したため、元の出撃未確定状態を保持して追加再駆動を止める')
+        return [pad('b')]
     cancels = mem.setdefault('target_cancel', {})
     boss = chart.is_boss_castle(order['target'])
     if boss:

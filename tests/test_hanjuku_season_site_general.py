@@ -1,10 +1,9 @@
-"""The strongest general with an egg goes to a 四季王 site (#3048, owner 2026-10-30).
+"""Boss-site companions use the shared weak-first ordering.
 
-g1075 08:20-08:27 (v328): each site order went from its chart source because
-that castle held one fit companion, so the lone アルテミス (HP 49 / combat 7),
-カペリーニ (63/7, no egg) and ミュスカデ (57/9, no egg) were sent. The 四季王
-fights as a summoned monster from the first turn with no きりふだ row
-(08:27:56 サマカンテ), and ミュスカデ lost a field summon battle with neither.
+Owner 2026-12-12: eggless and broken-egg generals are no longer excluded from
+boss sorties; they count as the weak (no usable egg) side. Only a measured
+zero-use egg is unfit. Castles still never become empty and the hero never
+goes to a boss site.
 """
 from docich import hanjuku_chart as chart
 from docich.hanjuku.strategy import orders
@@ -35,19 +34,58 @@ def test_g1075_lists_read_the_heros_castle_before_sending_a_weak_lone_general():
     assert orders._ready(site_order(), mem)
 
 
-def test_the_strongest_companion_of_every_read_list_goes():
+def test_the_weakest_companion_of_every_read_list_goes():
     mem = memory(アルカ=['ヴィーナス', 'ブカティーニ'])
     assert orders._boss_companion_source(site_order(), mem) == 'アルカ'
     _world(mem)['garrison'][HOME] = [chart.HERO, 'アポロン', 'ゼウス', 'ココット', 'アテナ']
-    assert orders._boss_companion_source(site_order(), mem) == HOME
-    assert orders._order_hero_alternatives(site_order(), mem, _world(mem)['garrison'][HOME])[:2] == ['ゼウス', 'アポロン']
+    # owner 2026-11-28: 第4話でアルマムーンからボスへは直接行けないため、送れる
+    # 経由城があるうちは home を出撃元にしない（旧設計は home を選んでいた）。
+    assert orders._boss_companion_source(site_order(), mem) == 'アルカ'
+    assert orders._order_hero_alternatives(site_order(), mem, _world(mem)['garrison'][HOME])[:2] == ['ココット', 'アテナ']
+
+
+def test_the_nearest_comparable_source_beats_a_farther_stronger_one():
+    """g1342 2026-11-24: ポセイドン went from アルカ to 南東 (1159 cells)
+    while ネクスドリア (343) held a comparable アポロン."""
+    mem = memory(アルカ=['ヴィーナス', 'ブカティーニ'],
+                 ミヒラギアン=['アポロン', 'ブカティーニ'])
+    target = '四季王城(南西)'
+    assert orders._distance(4, 'ミヒラギアン', target) < orders._distance(4, 'アルカ', target)
+    assert orders._boss_companion_source(site_order(target), mem) == 'ミヒラギアン'
+
+
+def test_the_nearest_fit_source_is_used_when_none_is_comparable():
+    """A far weak stack is not worth the march over a near fit one."""
+    mem = memory(フヌイヌム=['ブカティーニ', 'ココット'],
+                 ミヒラギアン=['リーキ', 'カシュー'])
+    _world(mem)['garrison'][HOME] = [chart.HERO]  # mark home read, no companion there
+    target = '四季王城(南西)'
+    assert orders._distance(4, 'ミヒラギアン', target) < orders._distance(4, 'フヌイヌム', target)
+    assert orders._boss_companion_source(site_order(target), mem) == 'ミヒラギアン'
+
+
+def test_a_far_planned_source_is_redirected_to_the_nearest_eligible_castle():
+    """The plan may pin the castle where its named general stands; a site is
+    not tied to that general, so the source follows the nearest egg-holder."""
+    mem = memory(アルカ=['ポセイドン', 'ブカティーニ'],
+                 ネクスドリア=['アポロン', 'ブカティーニ'])
+    order = dict(site_order('四季王城(南東)'))
+    order['source'] = 'アルカ'
+    order['general'] = 'ポセイドン'
+    orders._follow_general(mem, order, _world(mem)['garrison'], set(chart.castles(4)))
+    assert _plan_region(mem)['source_override'][order['step']] == 'ネクスドリア'
+    record = [r for r in mem['_records'] if r.get('decision') == 'boss_companion_source'][-1]
+    assert record['observed_metric']['companion_at'] == 'ネクスドリア'
+    assert record['observed_metric']['distance'] == orders._distance(4, 'ネクスドリア', order['target'])
 
 
 def test_a_read_heros_castle_may_send_a_spare_leaving_the_hero_alone():
     mem = memory(ミヒラギアン=['アルテミス', 'ブカティーニ'])
     _world(mem)['garrison'][HOME] = [chart.HERO, 'ゼウス', 'ココット']
     # Owner 2026-11-17: the hero alone satisfies the guard, so ゼウス goes.
-    assert orders._boss_companion_source(site_order(), mem) == HOME
+    # owner 2026-11-28: 第4話でアルマムーンからボスへは直接行けないため、
+    # 送れる経由城（ミヒラギアン）が選ばれる。home は候補から外れる。
+    assert orders._boss_companion_source(site_order('四季王城(北西)'), mem) == 'ミヒラギアン'
 
 
 def test_a_lone_general_never_leaves_its_castle_for_a_site():
@@ -55,11 +93,11 @@ def test_a_lone_general_never_leaves_its_castle_for_a_site():
     ミヒラギアン (08:47:06) after their lone generals left for the sites."""
     mem = memory()
     assert orders._order_hero_alternatives(site_order(), mem, ['アルテミス']) == []
-    assert orders._order_hero_alternatives(site_order(), mem, ['アルテミス', 'ブカティーニ'])[0] == 'アルテミス'
+    assert orders._order_hero_alternatives(site_order(), mem, ['アルテミス', 'ブカティーニ'])[0] == 'ブカティーニ'
     # A marching general is no defender.
     _world(mem)['sorties'] = {'x': {'general': 'ブカティーニ', 'status': 'en_route', 'tick': 90, 'target': 'アルカ'}}
     assert orders._order_hero_alternatives(site_order(), mem, ['アルテミス', 'ブカティーニ']) == []
-    # Every read list lone: the strict pool is empty, so a relaxed egg-holder
+    # Every read list lone: the strict pool is empty, so a relaxed companion
     # still goes while the hero keeps one other defender (owner 2026-10-30:
     # 定常的にボス城へ進行).
     mem = memory()
@@ -130,21 +168,19 @@ def test_the_same_site_entry_on_the_next_frame_keeps_its_site_and_step():
     assert 'situation_held' not in [r['decision'] for r in mem['_records']]
 
 
-def test_the_general_kept_behind_holds_an_egg():
-    """Owner 2026-10-30 (卵持ちを残す): g1075 08:27:07 sent ヴィーナス from アルカ
-    ['ヴィーナス', 'キール']. The egg-less キール (HP 65) held it alone until
-    リーキ summoned おーでーん and won at 09:01:32 (キール HP 0, リーキ HP 4)."""
+def test_eggless_companions_are_weak_first_and_never_empty_a_castle():
+    """Owner 2026-12-12: egglessness is ordering evidence, not an exclusion."""
     north_west = site_order('四季王城(北西)')
     mem = memory(アルカ=['ヴィーナス', 'キール'])
-    assert orders._order_hero_alternatives(north_west, mem, ['ヴィーナス', 'キール']) == []
-    assert orders._boss_companion_source(north_west, mem) == HOME      # read the hero's castle instead
-    # An egg holder kept behind lets the stronger one go.
-    assert orders._order_hero_alternatives(north_west, mem, ['ヴィーナス', 'ブカティーニ']) == ['ヴィーナス']
-    # An egg read as used up is none.
+    assert orders._order_hero_alternatives(north_west, mem, ['ヴィーナス', 'キール']) == ['キール', 'ヴィーナス']
+    assert orders._boss_companion_source(north_west, mem) == 'アルカ'
+    # Of two egg holders the weaker one leads; the castle keeps the other.
+    assert orders._order_hero_alternatives(north_west, mem, ['ヴィーナス', 'ブカティーニ']) == ['ブカティーニ', 'ヴィーナス']
+    # A zero-use egg is unfit, while the remaining fit companion may still go.
     mem['egg_uses']['ブカティーニ'] = 0
-    assert orders._order_hero_alternatives(north_west, mem, ['ヴィーナス', 'ブカティーニ']) == []
-    # The hero's castle keeps its two guards as before, with or without eggs.
-    assert orders._order_hero_alternatives(north_west, mem, [chart.HERO, 'ゼウス', 'キール', 'カペリーニ']) == ['ゼウス']
+    assert orders._order_hero_alternatives(north_west, mem, ['ヴィーナス', 'ブカティーニ']) == ['ヴィーナス']
+    # The hero stays behind; eggless generals lead before the egg holder.
+    assert orders._order_hero_alternatives(north_west, mem, [chart.HERO, 'ゼウス', 'キール', 'カペリーニ']) == ['カペリーニ', 'キール', 'ゼウス']
 
 
 def test_an_overdue_site_march_still_binds_its_late_entry():
@@ -172,17 +208,15 @@ def test_an_unmeasured_egg_holder_is_a_valid_attrition_last_seat():
     mem = memory()
     mem['egg_types']['ランダム将軍'] = 'どうし'      # observed egg, no table entry
     mem['egg_uses']['ランダム将軍'] = 3
-    # The site rule still keeps an egg-holder behind: sending ランダム将軍
-    # would leave eggless カペリーニ alone, so nobody goes.
-    assert orders._order_hero_alternatives(order, mem, ['ランダム将軍', 'カペリーニ']) == []
-    # With an egg-holder guard the unmeasured general is the attrition seat
-    # behind the measured (weaker-than-boss) ブカティーニ.
+    # Eggless カペリーニ is the weak measured candidate and leaves one
+    # defender behind; the unmeasured egg holder remains the attrition seat.
+    assert orders._order_hero_alternatives(order, mem, ['ランダム将軍', 'カペリーニ']) == ['カペリーニ', 'ランダム将軍']
     assert orders._order_hero_alternatives(order, mem, ['ランダム将軍', 'ブカティーニ']) == ['ブカティーニ', 'ランダム将軍']
-    # A strong general still leads alone.
-    assert orders._order_hero_alternatives(order, mem, ['ゼウス', 'ランダム将軍']) == ['ゼウス']
-    # A spent egg does not go — and cannot guard either, so nobody leaves.
+    # A measured general still precedes the unknown attrition seat.
+    assert orders._order_hero_alternatives(order, mem, ['ゼウス', 'ランダム将軍']) == ['ゼウス', 'ランダム将軍']
+    # A spent egg itself does not go; it does not make the fit companion unfit.
     mem['egg_uses']['ランダム将軍'] = 0
-    assert orders._order_hero_alternatives(order, mem, ['ランダム将軍', 'ブカティーニ']) == []
+    assert orders._order_hero_alternatives(order, mem, ['ランダム将軍', 'ブカティーニ']) == ['ブカティーニ']
 
 
 def test_an_exhausted_site_step_rearms_after_a_long_stale_wait():

@@ -43,12 +43,45 @@ def test_a_lost_tent_is_not_chased_again_until_the_skip_window_passes(monkeypatc
     assert _flow(mem)['recall']['stage'] == 'to_camp'
 
 
-def test_a_fresh_tent_replaces_the_old_coordinate_before_any_confirmation(monkeypatch):
+def test_a_fresh_tent_replaces_the_old_coordinate_after_a_consistent_shift(monkeypatch):
     monkeypatch.setattr(p, 'own_camps', lambda _frame: [{'target': (150, 100)}])
     mem = memory()
+    assert p.camp_recall_step(MAP, mem, object()) == []
+    assert _flow(mem)['recall']['target'] == [120, 100]
     assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 26)]
     assert _flow(mem)['recall']['target'] == [150, 100]
     assert _flow(mem)['recall']['stage'] == 'to_camp'
+
+
+def test_a_one_observation_target_jump_does_not_reverse_the_servo(monkeypatch):
+    # g1546 2026-12-08 ch9: right/left pad holds alternated for 2.5 minutes
+    # while the measured camp cell jumped between both sides of the cursor.
+    detections = [[{'target': (137, 100)}], [{'target': (102, 100)}],
+                  [{'target': (137, 100)}]]
+    monkeypatch.setattr(p, 'own_camps', lambda _frame: detections.pop(0))
+    mem = {'chapter': 1, 'tick': 100,
+           'recall': {'stage': 'to_camp', 'steps': 0, 'target': [137, 100]}}
+    assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 13)]
+    assert p.camp_recall_step(MAP, mem, object()) == []
+    assert _flow(mem)['recall']['target'] == [137, 100]
+    assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 13)]
+    assert _flow(mem)['recall']['target'] == [137, 100]
+
+
+def test_a_tent_move_uses_diagonal_and_residual_x(monkeypatch):
+    monkeypatch.setattr(p, 'own_camps', lambda _frame: [{'target': (150, 80)}])
+    mem = {'chapter': 1, 'tick': 100,
+           'recall': {'stage': 'to_camp', 'steps': 0, 'target': [150, 80]}}
+    actions = p.camp_recall_step(MAP, mem, object())
+    assert actions[0]['buttons'] == ['right', 'up']
+    assert len(actions) == 2 and actions[1]['buttons'] == ['right']
+
+
+def test_a_tent_move_with_one_axis_offset_stays_single_axis(monkeypatch):
+    monkeypatch.setattr(p, 'own_camps', lambda _frame: [{'target': (150, 100)}])
+    mem = {'chapter': 1, 'tick': 100,
+           'recall': {'stage': 'to_camp', 'steps': 0, 'target': [150, 100]}}
+    assert p.camp_recall_step(MAP, mem, object()) == [p.pad('right', 26)]
 
 
 def test_one_missing_read_can_recover_only_from_a_new_visible_tent(monkeypatch):
@@ -139,7 +172,7 @@ def test_an_off_screen_tent_is_scrolled_back_into_view(monkeypatch):
                       'target': [-1, 9], 'last_seen': [-1, 9]}}
     actions = p.camp_recall_step(MAP, mem, object())
     assert actions and actions[0]['type'] == 'pad'
-    assert actions[0]['buttons'] == ['left']
+    assert actions[0]['buttons'] == ['left', 'up']
     assert _flow(mem)['recall']['edge_scroll'] == 1
     assert any(r['decision'] == 'camp_edge_scroll' for r in mem['_records'])
 

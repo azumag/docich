@@ -68,13 +68,18 @@ from pathlib import Path
 
 path = Path(sys.argv[1])
 if path.is_file():
-    section = False
+    section = ""
     patched = []
     for line in path.read_text(encoding="utf-8").splitlines():
         stripped = line.strip()
         if stripped.startswith("["):
-            section = stripped == "[nethack.presentation]"
-        patched.append('mode = "tty"' if section and stripped.startswith("mode") else line)
+            section = stripped
+        if section == "[nethack.presentation]" and stripped.startswith("mode"):
+            patched.append('mode = "tty"')
+        elif section == "[agent]" and stripped.startswith("enabled"):
+            patched.append("enabled = false")
+        else:
+            patched.append(line)
     path.write_text("\n".join(patched) + "\n", encoding="utf-8")
 PY
 
@@ -116,7 +121,7 @@ log "一時 config = ${CONFIG_PATH} (display :96, audio 無効, stream=file, net
 "${DOCICH}" status
 
 "${DOCICH}" start nethack
-sleep 4
+python3 "${SCRIPT_DIR}/nethack_smoke_startup.py"
 
 OBS_JSON="$("${DOCICH}" obs nethack)"
 echo "${OBS_JSON}" | python3 -c '

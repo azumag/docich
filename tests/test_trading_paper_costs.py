@@ -17,9 +17,13 @@ from docich.trading.paper import (  # noqa: E402
     DEFAULT_SLIPPAGE_BPS,
     DEFAULT_TAKER_FEE_RATE,
     PaperBroker,
+    PaperFillSkipped,
+    paper_book_execution_price,
+    paper_execution_price,
     resolve_fee_rate,
     resolve_slippage_bps,
 )
+from docich.trading.strategy_lab import exit_sell_execution_price  # noqa: E402
 from docich.trading.performance import realized_pnl_for_fill  # noqa: E402
 from docich.trading.risk import CapitalPolicy  # noqa: E402
 from docich.trading.status import build_public_status  # noqa: E402
@@ -104,13 +108,119 @@ class TestPerMarketFees(unittest.TestCase):
             try:
                 broker = PaperBroker(ledger, markets={"BTC/JPY": market()}, books={"BTC/JPY": deep_book()})
                 fill = broker.fill(decision(), timestamp=1000.0)
-                # Deep book: zero slippage, only the (higher) quote taker fee widens the buy.
+                # Deep book: the ask VWAP is the top ask; only the (higher) quote
+                # taker fee widens the buy.
                 self.assertEqual(fill.price, D("1000000") * D("1.001"))
                 assert fill.cost_context is not None
+                self.assertEqual(fill.cost_context["model"], "paper-cost-v3")
+                self.assertEqual(fill.cost_context["price_source"], "book_vwap")
+                self.assertEqual(fill.cost_context["reference_close"], "1000000")
+                self.assertEqual(fill.cost_context["top_bid"], "1000000")
+                self.assertEqual(fill.cost_context["top_ask"], "1000000")
+                self.assertEqual(fill.cost_context["spread_bps"], "0")
                 self.assertEqual(fill.cost_context["fee_source"], "market")
-                self.assertEqual(fill.cost_context["slippage_source"], "depth")
+                self.assertNotIn("slippage_bps", fill.cost_context)
+                self.assertNotIn("slippage_source", fill.cost_context)
             finally:
                 ledger.close()
+
+
+class TestBookVwapExecution(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.ledger = PaperLedger(Path(self.tmp.name) / "paper.sqlite3")
+
+    def tearDown(self):
+        self.ledger.close()
+        self.tmp.cleanup()
+
+    def _book(self, *, bids, asks):
+        return DepthBook(
+            "BTC/JPY",
+            bids=tuple(DepthLevel(D(price), D(amount)) for price, amount in bids),
+            asks=tuple(DepthLevel(D(price), D(amount)) for price, amount in asks),
+            as_of=1000.0,
+        )
+
+    def test_buy_is_asks_vwap_plus_fee_without_slippage(self):
+        book = self._book(bids=(("99", "10"),), asks=(("100", "1"), ("102", "1")))
+        broker = PaperBroker(
+            self.ledger, markets={"BTC/JPY": market()}, books={"BTC/JPY": book},
+        )
+        fill = broker.fill(decision(amount="2"), timestamp=1000.0)
+        # VWAP = (100 * 1 + 102 * 1) / 2 = 101; fee = max(0.0005, 0.001).
+        self.assertEqual(fill.price, D("101") * D("1.001"))
+        assert fill.cost_context is not None
+        self.assertEqual(fill.cost_context["top_bid"], "99")
+        self.assertEqual(fill.cost_context["top_ask"], "100")
+        self.assertEqual(fill.cost_context["reference_close"], "1000000")
+
+    def test_sell_is_bids_vwap_minus_fee_without_slippage(self):
+        book = self._book(bids=(("99", "1"), ("98", "1")), asks=(("100", "10"),))
+        broker = PaperBroker(
+            self.ledger, markets={"BTC/JPY": market()}, books={"BTC/JPY": book},
+        )
+        fill = broker.fill(decision("sell-vwap", side="sell", amount="2"), timestamp=1000.0)
+        self.assertEqual(fill.price, D("98.5") * D("0.999"))
+        assert fill.cost_context is not None
+        self.assertEqual(fill.cost_context["top_bid"], "99")
+        self.assertEqual(fill.cost_context["top_ask"], "100")
+
+    def test_missing_book_does_not_fill(self):
+        broker = PaperBroker(self.ledger)
+        with self.assertRaises(PaperFillSkipped) as caught:
+            broker.fill(decision(), timestamp=1000.0)
+        self.assertEqual(caught.exception.reason_code, "book_unavailable")
+        self.assertEqual(self.ledger.recent_fills(limit=10), [])
+
+    def test_too_shallow_book_does_not_fill(self):
+        book = self._book(bids=(("99", "10"),), asks=(("100", "0.5"),))
+        broker = PaperBroker(self.ledger, books={"BTC/JPY": book})
+        with self.assertRaises(PaperFillSkipped) as caught:
+            broker.fill(decision(amount="1"), timestamp=1000.0)
+        self.assertEqual(caught.exception.reason_code, "depth_insufficient")
+        self.assertEqual(self.ledger.recent_fills(limit=10), [])
+
+    def test_malformed_book_does_not_fill(self):
+        class Broken:
+            bids = [("not-a-price", "1")]
+            asks = [("100", "1")]
+
+        broker = PaperBroker(self.ledger, books={"BTC/JPY": Broken()})
+        with self.assertRaises(PaperFillSkipped) as caught:
+            broker.fill(decision(amount="1"), timestamp=1000.0)
+        self.assertEqual(caught.exception.reason_code, "book_unavailable")
+        self.assertEqual(self.ledger.recent_fills(limit=10), [])
+
+    def test_cost_context_numbers_are_strings(self):
+        broker = PaperBroker(self.ledger, books={"BTC/JPY": deep_book()})
+        fill = broker.fill(decision(amount="0.01"), timestamp=1000.0)
+        assert fill.cost_context is not None
+        for key in ("reference_close", "top_bid", "top_ask", "spread_bps", "fee_rate"):
+            self.assertIsInstance(fill.cost_context[key], str, key)
+        self.assertEqual(fill.cost_context["model"], "paper-cost-v3")
+
+    def test_book_execution_price_walks_full_depth(self):
+        book = self._book(bids=(("99", "1"), ("98", "1")), asks=(("100", "10"),))
+        price = paper_book_execution_price(D("2"), "sell", book=book, market=market())
+        # Bid VWAP = (99 + 98) / 2 = 98.5; sell applies the quote taker fee.
+        self.assertEqual(price, D("98.5") * D("0.999"))
+
+    def test_book_execution_price_rejects_shallow_depth_for_both_sides(self):
+        book = self._book(bids=(("99", "1"), ("98", "1")), asks=(("100", "1"),))
+        # 3 units against 2 visible units: must not fall back to the best quote
+        # (99 for sells / 100 for buys), which would be optimistic.
+        self.assertIsNone(paper_book_execution_price(D("3"), "sell", book=book, market=market()))
+        self.assertIsNone(paper_book_execution_price(D("3"), "buy", book=book, market=market()))
+
+    def test_shallow_book_exit_uses_conservative_fallback_price(self):
+        book = self._book(bids=(("99", "1"),), asks=(("100", "10"),))
+        price = exit_sell_execution_price(
+            "BTC/JPY", D("5"), D("100"),
+            books={"BTC/JPY": book}, markets={"BTC/JPY": market()},
+        )
+        self.assertEqual(price, paper_execution_price(D("100"), "sell"))
+
 
 
 class TestDepthSlippage(unittest.TestCase):
@@ -145,6 +255,16 @@ class TestDepthSlippage(unittest.TestCase):
         self.assertEqual((bps, source), (D("0"), "depth"))
         bps, source = resolve_slippage_bps(amount=D("50"), side="sell", book=top)
         self.assertEqual((bps, source), (DEFAULT_SLIPPAGE_BPS, "fallback"))
+
+    def test_unsorted_book_levels_are_ordered_before_vwap(self):
+        class Unsorted:
+            bids = [(D("98"), D("1")), (D("100"), D("1")), (D("99"), D("1"))]
+            asks = [(D("104"), D("1")), (D("100"), D("1")), (D("102"), D("1"))]
+
+        buy_bps, buy_source = resolve_slippage_bps(amount=D("2"), side="buy", book=Unsorted())
+        sell_bps, sell_source = resolve_slippage_bps(amount=D("2"), side="sell", book=Unsorted())
+        self.assertEqual((buy_bps, buy_source), (D("100"), "depth"))
+        self.assertEqual((sell_bps, sell_source), (D("50"), "depth"))
 
     def test_resolution_is_deterministic(self):
         first = resolve_slippage_bps(amount=D("2"), side="buy", book=deep_book())

@@ -24,12 +24,16 @@ from docich import hanjuku_resume
 from docich.hanjuku_bot import BOT_VERSION, decide
 from docich.hanjuku_pixels import read_png
 from docich.hanjuku.decision_log import _record
-from docich.hanjuku import month_audit, state_budget
+from docich.hanjuku.flows.recall import is_awaiting_dispatch
+from docich.hanjuku.state.recall_phases import RecallStage
+from docich.hanjuku import fault_issue, month_audit, state_budget
+from docich.hanjuku import version as _version_module
 from docich.hanjuku.os_layer.phase import classify
 from docich.hanjuku_run import append_log
 from docich import hanjuku_run
 from docich.hanjuku.os_layer.commands import menu_navigation_feedback, status_panel_feedback
 from docich.hanjuku.os_layer.navigation import map_cursor_feedback, nav_hold_feedback
+from docich.hanjuku.judgment.battle import _unreadable_power_mash_ready
 
 BOT_STATE_LIMIT = 256 * 1024   # the bot's own memory file, not a boundary record
 
@@ -73,7 +77,9 @@ INPUT_CONTEXT_DECISIONS=frozenset({
     'sortie_launch_confirmed','sortie_launch_unverified','sortie_launch_failed',
     'chart_adjust_request','chart_adjust_applied','independent_menu',
     'camp_recall_cursor','camp_menu_unread','camp_recall_requested','camp_recall_unconfirmed',
+    'camp_recall_dispatch_stale','camp_recall_dispatch_resumed','camp_recall_dispatch_resent',
     'camp_recall_picker_step','camp_found','camp_enter','camp_group_screen',
+    'camp_escape_move_requested','camp_escape_move_dispatched','camp_escape_move_unconfirmed',
 })
 
 
@@ -157,7 +163,7 @@ def persist(runtime: Path, state: dict, records: list, obs_meta: dict, *, action
     state['decision_trace']={**identity, 'decision_id': decision_id, 'frame_sha256': frame_sha256}
     policy=state.get('policy') or {}
     recall = (policy.get('flow') or {}).get('recall') or {}
-    if recall.get('stage') == 'await_dispatch' and not recall.get('request_trace'):
+    if recall.get('stage') == RecallStage.AWAIT_DISPATCH and not recall.get('request_trace'):
         recall['request_trace'] = {**state['decision_trace'], 'planned_at': now}
     boundary = policy.get('card_upper_boundary') or {}
     if (boundary.get('await_input') is True and actions == [{'type': 'pad', 'buttons': ['up'], 'hold_ms': 100}]):
@@ -201,7 +207,9 @@ def persist(runtime: Path, state: dict, records: list, obs_meta: dict, *, action
                               'order_launched_unconfirmed','sortie_arrival_confirmed',
                               'sortie_departed_observed','sortie_cancelled_observed',
                               'camp_recall_cursor','camp_menu_unread','camp_recall_requested','camp_recall_unconfirmed',
+                              'camp_recall_dispatch_stale','camp_recall_dispatch_resumed','camp_recall_dispatch_resent',
                               'camp_recall_picker_step','camp_found','camp_enter','camp_group_screen',
+                              'camp_escape_move_requested','camp_escape_move_dispatched','camp_escape_move_unconfirmed',
                               'recall_arrival_status_started','recall_in_castle_observed',
                               'battle_survival_critical_recheck',
                               'house_dispatch_requested','house_arrival_seen',
@@ -338,6 +346,13 @@ def ask_interim(runtime: Path, state: dict, obs_meta: dict, *, settings=None, as
     return answer
 
 
+def _single_pad(actions, button):
+    """One plain pad press of ``button`` (map/menu open-close taps)."""
+    return (isinstance(actions, list) and len(actions) == 1
+            and isinstance(actions[0], dict) and actions[0].get('type') == 'pad'
+            and actions[0].get('buttons') == [button])
+
+
 def observation_interval_ms(state, actions=None):
     """Short feedback for living melee and its in-flight rescue commands.
 
@@ -345,8 +360,10 @@ def observation_interval_ms(state, actions=None):
     summon between the chained B and its next readable command menu.
     Keep the existing allowed 500 ms cycle across card-menu fades too.
     """
-    if (menu_navigation_feedback(state, actions) or status_panel_feedback(state, actions)
+    if (menu_navigation_feedback(state, actions)
             or map_cursor_feedback(state, actions) or nav_hold_feedback(state, actions)):
+        return 250
+    if status_panel_feedback(state, actions):
         return 500
     policy = state.get('policy') or {}
     hold = policy.get('world_map_skull_hold') or {}
@@ -366,12 +383,46 @@ def observation_interval_ms(state, actions=None):
         # and only confirms inside Y_JUMP_TOL, and a survey hold just waits
         # for a readable frame — so re-reading sooner is safe and cuts the
         # post-open wait the user sees.
-        return 500
+        return 250
+    if (isinstance(policy.get('castle_jump'), dict)
+            or isinstance(policy.get('general_jump'), dict)
+            or state.get('screen_kind') in {'world_map', 'main_menu',
+                                             'castle_menu', 'castle_info'}
+            or (state.get('screen_kind') == 'map' and _single_pad(actions, 'a'))
+            or policy.get('expect_menu') is True
+            or _single_pad(actions, 'y') or _single_pad(actions, 'x')):
+        # 全体マップの開閉（world_map 中の A 確定/Y 閉じを含む）、Xメニュー
+        # （main_menu）のカーソル移動・決定・キャンセル、城メニュー/城
+        # ステータス画面の開閉・選択、フィールドからの単発 A/Y/X 押下、
+        # およびフェード中を含む expect_menu も、plan.active の有無に
+        # 関わらず遷移中の再読込を 250ms に短縮する（体感ラグ解消）。
+        return 250
+    plan = policy.get('plan') if isinstance(policy.get('plan'), dict) else {}
+    flow = policy.get('flow') if isinstance(policy.get('flow'), dict) else {}
+    if (isinstance(flow.get('card_census'), dict)
+            or state.get('screen_kind') == 'field_card_list'
+            or state.get('screen_kind') in {'shop_list', 'shop_quantity',
+                                             'shop_quantity_prompt'}):
+        # 全所持の読み (card_census) とフィールドのきりふだ一覧は 40 観測で
+        # 打ち切られるため、戦闘割り込み (card_census_abort) を避けて高速化する。
+        # 商人画面も商品選択 A・数量確定 A・見積確認 A・終了 B のすべてを
+        # 250ms で観測する（在庫既知の一括購入を遅くしない）。
+        return 250
+    if (isinstance(plan.get('active'), str) and plan.get('active')
+            and not flow.get('departure_request')
+            and not policy.get('boss_card_hold')
+            and not policy.get('boss_stock_cancelled')
+            and (state.get('screen_kind') in {'castle_menu', 'general_list', 'card_select',
+                                              'sortie_confirm', 'map_target'}
+                 or policy.get('expect_menu') is True)):
+        return 250
     if state.get('screen_kind') == 'battle' and not battle and policy.get('battle_seen'):
         # g749 Quiche: the first complete HP17 panel still awaits the second
         # name reading. A 1500ms observation gap let HP fall to8 before B,
         # then0 before a menu. Keep the confirmation gate, shorten its wait.
-        return 500
+        # Burst damage now decides inside one or two reads, so melee cadence
+        # is 250 ms (owner 2026-11-30).
+        return 250
     preempt=battle.get('okunote_egg_preempt') or {}
     rescue=battle.get('survival') or {}
     retreat=battle.get('hero_retreat') or {}
@@ -383,6 +434,8 @@ def observation_interval_ms(state, actions=None):
     living=all(type(battle.get(k)) is int and battle[k]>0 for k in ('ally_hp','enemy_hp'))
     if (living and not policy.get('egg_battle')
             and (state.get('screen_kind') == 'battle'
+                 or (_unreadable_power_mash_ready(policy, battle)
+                     and state.get('screen_kind') in {'unknown', 'text'})
                  or (battle.get('card_flow') and state.get('screen_kind') in
                      {'unknown', 'text', 'battle_menu'})
                  or (command_pending and state.get('screen_kind') in
@@ -391,7 +444,7 @@ def observation_interval_ms(state, actions=None):
                        and not preempt.get('exhausted')) or preempt.get('close_pending'))
                      and state.get('screen_kind') in
                      {'unknown', 'text', 'battle_menu', 'battle_menu_pending', 'okunote_menu'}))):
-        return 500
+        return 250
     return 1500
 
 
@@ -409,38 +462,51 @@ def _valid_request_trace(trace, identity):
 def _journal_pad_inputs(runtime, trace, button):
     """Distinct delivered ``button`` presses matching this request trace.
 
-    Reads only a bounded tail of the existing sender journal; never replays.
-    None means the journal could not be read, which is *unknown*, not
-    *unsent* — callers must not treat it as permission to resend.
+    Reads only bounded tails of the existing sender journals; never replays.
+    ``hanjuku_inputs_sent.jsonl`` mirrors every delivered input (docich#5665):
+    the dense events journal can evict the matching row inside a write burst
+    before the recall's bounded check runs, so the sparse input-only mirror is
+    scanned alongside the events tail. ``later_inputs`` reports that the
+    sender journaled other inputs at/after this request — with no matching row
+    that is the sender-side proof this press never left (unsent). None means
+    no journal could be read at all, which is *unknown*, not *unsent* —
+    callers must not treat it as permission to resend.
     """
-    try:
-        path = runtime / 'hanjuku_events.jsonl'
-        if path.is_symlink() or not path.is_file():
-            return None
-        with path.open('rb') as stream:
-            stream.seek(0, 2)
-            offset = max(0, stream.tell() - 65536)
-            stream.seek(offset)
-            tail = stream.read(65536)
-            if offset:
-                tail = tail.partition(b'\n')[2]
-        seen = set()
+    seen, later, readable = set(), False, False
+    for name in ('hanjuku_inputs_sent', 'hanjuku_events'):
+        try:
+            path = runtime / f'{name}.jsonl'
+            if path.is_symlink() or not path.is_file():
+                continue
+            with path.open('rb') as stream:
+                stream.seek(0, 2)
+                offset = max(0, stream.tell() - 65536)
+                stream.seek(offset)
+                tail = stream.read(65536)
+                if offset:
+                    tail = tail.partition(b'\n')[2]
+        except OSError:
+            continue
+        readable = True
         for raw in tail.splitlines():
             try:
                 row = json.loads(raw)
             except (ValueError, UnicodeError):
                 continue
-            if (isinstance(row, dict) and row.get('event') == 'input_sent'
-                    and row.get('decision_id') == trace['decision_id']
+            if (not isinstance(row, dict) or row.get('event') != 'input_sent'
+                    or type(row.get('at')) not in (int, float)
+                    or not (trace['planned_at'] <= row['at'] < 10**12)):
+                continue
+            if (row.get('decision_id') == trace['decision_id']
                     and row.get('decision_frame_sha256') == trace['frame_sha256']
-                    and type(row.get('at')) in (int, float)
-                    and trace['planned_at'] <= row['at'] < 10**12
                     and row.get('type') == 'pad' and row.get('buttons') == [button]
                     and row.get('hold_ms') == 100):
                 seen.add(row['at'])
-    except OSError:
+            else:
+                later = True
+    if not readable:
         return None
-    return min(2, len(seen))
+    return {'count': min(2, len(seen)), 'later_inputs': later}
 
 
 def recall_input_receipts(runtime, state, meta):
@@ -449,15 +515,17 @@ def recall_input_receipts(runtime, state, meta):
     This command process reloads on each observation. No controller restart
     or new controller receipt writer is required for the current live run.
     """
-    recall = ((state.get('policy') or {}).get('flow') or {}).get('recall') or {}
+    policy = state.get('policy') or {}
+    recall = (policy.get('flow') or {}).get('recall') or {}
     trace = recall.get('request_trace') or {}
-    if (recall.get('stage') != 'await_dispatch'
+    if (not is_awaiting_dispatch(policy)
             or not _valid_request_trace(trace, meta.get('hanjuku') or {})):
         return None
-    count = _journal_pad_inputs(runtime, trace, 'a')
-    if count is None:
+    result = _journal_pad_inputs(runtime, trace, 'a')
+    if result is None:
         return None
-    return {'request_trace': trace, 'a_inputs': count}
+    return {'request_trace': trace, 'a_inputs': result['count'],
+            'later_inputs': result['later_inputs']}
 
 
 def card_scroll_receipt(runtime, state, meta):
@@ -467,10 +535,11 @@ def card_scroll_receipt(runtime, state, meta):
     if (boundary.get('await_input') is not True
             or not _valid_request_trace(trace, meta.get('hanjuku') or {})):
         return None
-    count = _journal_pad_inputs(runtime, trace, 'up')
-    if count is None:
+    result = _journal_pad_inputs(runtime, trace, 'up')
+    if result is None:
         return None
-    return {'request_trace': trace, 'up_inputs': count}
+    return {'request_trace': trace, 'up_inputs': result['count'],
+            'later_inputs': result['later_inputs']}
 
 
 def departure_input_receipt(runtime, state, meta):
@@ -484,10 +553,11 @@ def departure_input_receipt(runtime, state, meta):
     if (request.get('status') not in ('requested', 'sent')
             or not _valid_request_trace(trace, meta.get('hanjuku') or {})):
         return None
-    count = _journal_pad_inputs(runtime, trace, 'a')
-    if count is None:
+    result = _journal_pad_inputs(runtime, trace, 'a')
+    if result is None:
         return None
-    return {'request_trace': trace, 'a_inputs': count}
+    return {'request_trace': trace, 'a_inputs': result['count'],
+            'later_inputs': result['later_inputs']}
 
 
 # The agent and the corner monitor both write screenshots/latest.png. A pad A
@@ -588,6 +658,63 @@ def _where(exc):
     return f'{type(exc).__name__}({str(exc)[:80]!r}) at {trail}'
 
 
+def _fault_context(state, meta):
+    """Identity/chapter/month for a recurrence issue; never guesses a game."""
+    identity = (meta.get('hanjuku') if isinstance(meta, dict) else None)
+    if not isinstance(identity, dict):
+        identity = (state.get('decision_trace')
+                    if isinstance(state, dict) else None)
+    policy = (state.get('policy') if isinstance(state, dict) else None)
+    policy = policy if isinstance(policy, dict) else {}
+    chapter = policy.get('chapter') if type(policy.get('chapter')) is int else None
+    month = policy.get('month') if isinstance(policy.get('month'), str) else None
+    return identity, chapter, month
+
+
+def _note_exception_fault(scope, exc, where):
+    """Best-effort recurrence counting for a failed observation.
+
+    Runs after the decision is already lost (the process exits 2), so it must
+    never raise into the handler. A configuration error before the state load
+    is not a gameplay defect and is skipped.
+    """
+    runtime = scope.get('runtime')
+    state = scope.get('state')
+    if not isinstance(runtime, Path) or not isinstance(state, dict):
+        return
+    try:
+        identity, chapter, month = _fault_context(state, scope.get('meta'))
+        fault_issue.note_fault(
+            runtime, signature=fault_issue.exception_signature(exc, where),
+            detail=where, kind=fault_issue.KIND_BRAIN_ERROR, identity=identity,
+            chapter=chapter, month=month, bot_version=BOT_VERSION,
+            now=time.time())
+    except Exception as report_exc:
+        print(f'hanjuku-bot: fault_issue_failed {type(report_exc).__name__}',
+              file=sys.stderr)
+
+
+def _apply_camp_watch_hint(state, runtime, meta):
+    """Attach the monthly audit's bounded camp-month evidence to the policy.
+
+    ``decide`` copies only ``state['policy']`` into the policy memory, so a
+    top-level key was never visible to ``_count_boss_camps`` (live v1477).
+    """
+    policy = state.get('policy')
+    if not isinstance(policy, dict):
+        policy = state['policy'] = {}
+    try:
+        hint = month_audit.camp_watch_hint(
+            runtime, identity=(meta.get('hanjuku') if isinstance(meta, dict) else None))
+    except Exception:
+        hint = None
+    if hint:
+        policy['camp_watch_hint'] = hint
+    else:
+        policy.pop('camp_watch_hint', None)
+    return hint
+
+
 def _unsortable_path(obj, path=''):
     """Path of the first dict whose keys mix types (json sort_keys cannot order them)."""
     if isinstance(obj, dict):
@@ -662,11 +789,18 @@ def _decode_frame(path):
     when it produced almost no text.
     """
     from docich.hanjuku_pixels import Frame
-    from docich.hanjuku_screen import parse
+    from docich.hanjuku.os_layer.font import joined, light, read_lines, row_masks
+
+    def text_len(frame):
+        masks = row_masks(frame, light)
+        return len(joined(read_lines(frame, masks=masks)) or '')
+
     raw = read_png(path)          # module-level binding (tests patch it)
     primary = raw.resized()
+    primary_text_len = 0
     try:
-        if len((parse(primary).text or '')) >= 40:
+        primary_text_len = text_len(primary)
+        if primary_text_len >= 40:
             return primary
     except Exception:
         return primary
@@ -684,18 +818,19 @@ def _decode_frame(path):
             out[di:di + 3] = source.rgb[si:si + 3]
     alternate = Frame(width, height, bytes(out))
     try:
-        better = len((parse(alternate).text or '')) > len((parse(primary).text or ''))
+        better = text_len(alternate) > primary_text_len
     except Exception:
         return primary
     return alternate if better else primary
 
 
-def main():
+def decide_observation(obs):
+    """One observation -> (response payload, exit code, record decision names)."""
     actions=[]
     interval_ms=1500
     code=0
+    decisions=set()
     try:
-        obs=json.load(sys.stdin)
         if not isinstance(obs,dict) or obs.get('game')!='hanjuku-hero':
             raise ValueError('wrong game')
         meta=obs.get('meta') or {}
@@ -718,6 +853,11 @@ def main():
             # under the limit.
             state=state_budget.load_state(runtime/'hanjuku_bot.json',BOT_STATE_LIMIT)
             hanjuku_resume.inherit_running_chapter(runtime,state)
+            # The monthly audit counts the same camps from a complete roster
+            # list. Hand that bounded evidence to the policy so a lost
+            # exemption counter can still expire a months-long camp; it is a
+            # read-only hint, refreshed every observation and never an input.
+            _apply_camp_watch_hint(state, runtime, meta)
             # The previous observation is the closed month's last complete
             # state when this observation crosses the month boundary.
             audit_before=month_audit.capture(state)
@@ -746,6 +886,7 @@ def main():
                     reason='文字画面で決めたAの送信前に最新の画面がコマンド表示へ変わったため、未読の最上段を確定しないよう送らず次の観測で決め直す'))
             interval_ms=observation_interval_ms(state, actions)
             records=state.pop('_records',[])
+            decisions={row.get('decision') for row in records if isinstance(row,dict)}
             updated_experience=state.pop('_experience',None)
             state=_sortable('state',state)
             records=_sortable('records',records)
@@ -757,16 +898,22 @@ def main():
             # silently held every input until the run ended as input_stalled
             # (g1153 2026-11-08 19:26: the v519 carry-manifest set made the
             # bot-state write raise TypeError on every observation).
+            fault_identity, fault_chapter, fault_month = _fault_context(state, meta)
             for label, effect in (
                     ('persist_failed', lambda: persist(
                         runtime, state, records, meta, actions=actions,
                         frame_sha256=frame.digest(), frame=frame)),
                     ('month_audit_failed', lambda: month_audit.observe(
-                        runtime, audit_before, state, records,
+                        runtime, audit_before, state, records, actions=actions, frame=frame,
+                        run=(meta.get('hanjuku') if isinstance(meta, dict) else None),
                         on_sealed=lambda record: month_audit.spawn_issue_filer(
                             runtime, record))),
                     ('adjust_request_failed', lambda: publish_adjust_request(runtime, records, meta)),
                     ('interim_failed', lambda: ask_interim(runtime, state, meta)),
+                    ('fault_issue_failed', lambda: fault_issue.note_decision_faults(
+                        runtime, records, identity=fault_identity,
+                        chapter=fault_chapter, month=fault_month,
+                        bot_version=BOT_VERSION, now=time.time())),
                     ('state_write_failed', lambda: atomic_write_json(
                         runtime/'hanjuku_bot.json',
                         state_budget.compact_state(state, BOT_STATE_LIMIT)))):
@@ -784,16 +931,81 @@ def main():
         code=2
         # g1133 11-05: 400+ "invalid observation" exits with no way to tell which
         # line raised, so decided actions were silently dropped for hours.
-        print(f'hanjuku-bot: invalid observation {_where(exc)}',file=sys.stderr)
+        where=_where(exc)
+        print(f'hanjuku-bot: invalid observation {where}',file=sys.stderr)
+        _note_exception_fault(locals(), exc, where)
     except Exception as exc:
         # A policy defect must not crash the agent loop or send guesses:
         # hold input for this observation and record only the error class.
         code=2
         actions=[]
-        print(f'hanjuku-bot: policy_error {_where(exc)}',file=sys.stderr)
-    print(json.dumps({'actions':actions, 'observation_interval_ms':interval_ms}),flush=True)
+        where=_where(exc)
+        print(f'hanjuku-bot: policy_error {where}',file=sys.stderr)
+        _note_exception_fault(locals(), exc, where)
+    return {'actions':actions, 'observation_interval_ms':interval_ms}, code, decisions
+
+
+def main():
+    payload, code, _decisions = decide_observation(json.load(sys.stdin))
+    # Single-shot parents predating the 250 ms contract only accept
+    # 500/1500; clamp so an old run_agent does not regress to 1500 while a
+    # hot-reload is pending.  serve() keeps 250 for new parents.
+    if payload.get('observation_interval_ms') == 250:
+        payload['observation_interval_ms'] = 500
+    print(json.dumps(payload),flush=True)
     return code
 
 
+# ------------------------------------------------------------- serve (NDJSON)
+# Persistent worker mode: one JSON observation per stdin line, one JSON
+# response per stdout line. The ~426 ms startup+import cost is paid once per
+# worker instead of once per observation. The worker exits cleanly after a
+# boundary response so hot-loaded code and memory are refreshed:
+#   - month boundary records (month_seen / month_done) or chapter_seen,
+#   - the version module file changing on disk (deploy detection),
+#   - the safety caps (SERVE_MAX_OBSERVATIONS / SERVE_MAX_SECONDS).
+SERVE_MAX_OBSERVATIONS = 300
+SERVE_MAX_SECONDS = 600
+RECYCLE_DECISIONS = frozenset({'month_seen', 'month_done', 'chapter_seen'})
+
+
+def _version_file_bytes():
+    try:
+        return Path(_version_module.__file__).read_bytes()
+    except OSError:
+        return None
+
+
+def serve():
+    stamp = _version_file_bytes()
+    started = time.time()
+    count = 0
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obs = json.loads(line)
+        except ValueError:
+            print(json.dumps({'actions': [], 'observation_interval_ms': 1500,
+                              'error': 'invalid_json'}), flush=True)
+            continue
+        try:
+            payload, _code, decisions = decide_observation(obs)
+        except Exception as exc:                    # never wedge the pipe
+            print(f'hanjuku-bot: serve_observation_failed {_where(exc)}', file=sys.stderr)
+            payload = {'actions': [], 'observation_interval_ms': 1500}
+            decisions = set()
+        print(json.dumps(payload), flush=True)
+        count += 1
+        if (decisions & RECYCLE_DECISIONS or count >= SERVE_MAX_OBSERVATIONS
+                or time.time() - started >= SERVE_MAX_SECONDS
+                or _version_file_bytes() != stamp):
+            return 0
+    return 0
+
+
 if __name__=='__main__':
+    if '--serve' in sys.argv[1:]:
+        raise SystemExit(serve())
     raise SystemExit(main())

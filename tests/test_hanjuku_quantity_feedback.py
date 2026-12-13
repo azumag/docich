@@ -44,7 +44,7 @@ def test_native_editor_has_actual_digit_cursor_evidence_and_no_confirmation_feed
         'kind': 'month_menu', 'menu': 'soldier_quantity', 'cursor': [216, 199],
         'directions': ['up', 'down', 'right']}
     for button in ('up', 'down', 'right'):
-        assert entry.observation_interval_ms(state(screen), [pad(button)]) == 500
+        assert entry.observation_interval_ms(state(screen), [pad(button)]) == 250
     for actions in ([], [pad('a')], [pad('b')], [pad('left')]):
         assert entry.observation_interval_ms(state(screen), actions) == 1500
     assert screen == before
@@ -58,7 +58,7 @@ def test_native_frame_runs_through_the_bot_with_a_single_fast_direction():
     actions, observed = decide(frame, {'policy': mem})
     assert actions == [pad('up')]
     assert observed['menu_navigation_reading']['menu'] == 'soldier_quantity'
-    assert entry.observation_interval_ms(observed, actions) == 500
+    assert entry.observation_interval_ms(observed, actions) == 250
     assert not observed['policy']['shop'].get('soldier_receipt')
     assert observed['policy']['soldiers_seen'] == 20
 
@@ -69,7 +69,7 @@ def test_hidden_tens_digit_can_only_get_feedback_for_the_observed_ones_cursor():
     assert reading['cursor'] == [224, 199]
     assert reading['directions'] == ['up', 'down', 'left']
     for button in reading['directions']:
-        assert entry.observation_interval_ms(state(screen), [pad(button)]) == 500
+        assert entry.observation_interval_ms(state(screen), [pad(button)]) == 250
     assert entry.observation_interval_ms(state(screen), [pad('right')]) == 1500
 
 
@@ -82,7 +82,7 @@ def test_digit_changes_and_digit_switch_keep_existing_inputs_and_payment_separat
         actions = quantity_step(screen, mem, soldiers=True)
         assert actions == [pad(button)]
         before = deepcopy(mem)
-        assert entry.observation_interval_ms(state(screen), actions) == 500
+        assert entry.observation_interval_ms(state(screen), actions) == 250
         assert mem == before
         assert not mem['shop'].get('soldier_receipt')
     screen = editor(24, ones=True)
@@ -129,7 +129,7 @@ def test_incomplete_blind_or_foreign_editors_never_enable_fast_feedback(change):
     elif change == 'wrong_x':
         screen.hand = (162, 197, 180, 210)
     elif change == 'wrong_kind':
-        screen.kind = 'shop_quantity'
+        screen.kind = 'text'
     elif change == 'malformed_hand':
         screen.hand = (194, 197)
     elif change == 'wide_hand':
@@ -168,7 +168,11 @@ def test_saved_payment_confirmation_is_not_a_digit_editor(name):
     screen = parse(read_png(FIX / name))
     reading = menu_navigation_reading(screen)
     assert not reading or reading.get('menu') != 'soldier_quantity'
-    assert entry.observation_interval_ms(state(screen), [pad('a')]) == 1500
+    # Payment confirmations on shop_* screens poll at 250 ms now; only a
+    # non-shop kind keeps the slow interval.
+    expected = (250 if screen.kind in {'shop_list', 'shop_quantity',
+                                     'shop_quantity_prompt'} else 1500)
+    assert entry.observation_interval_ms(state(screen), [pad('a')]) == expected
 
 
 def test_next_observation_discards_the_editor_reading_after_exit():
@@ -188,7 +192,7 @@ def test_action_plan_keeps_the_native_frame_and_single_input(tmp_path):
                       frame_sha256=frame.digest(), frame=frame)
     rows = [json.loads(row) for row in (tmp_path / 'hanjuku_decisions.jsonl').read_text().splitlines()]
     plan = next(row for row in rows if row['event'] == 'action_plan')
-    assert plan['observation_interval_ms'] == 500
+    assert plan['observation_interval_ms'] == 250
     assert plan['planned_actions'] == [pad('up')]
     assert plan['dispatch_status'] == 'planned_not_yet_sent'
     assert plan['menu_navigation_feedback']['menu'] == 'soldier_quantity'

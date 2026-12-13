@@ -3,8 +3,8 @@
 The collector's last-resort reductions used to be best-effort: a payload that
 was still over ``HARD_JSON_BYTES`` after all of them was returned unchanged, and
 the gateway then rejected the whole diagnostics operation closed. These checks
-run under ``unittest discover -s ops/vm_actions/tests`` (the VM operations CI
-step), so the guarantee is exercised on every PR that touches ``ops/**``.
+run under the parallel pytest step in ``vm-operations-ci``, so the guarantee
+is exercised on every PR that touches ``ops/**``.
 """
 import importlib.util
 import json

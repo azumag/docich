@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 
 import pytest
+from docich.hanjuku.state.regions import flow as _flow
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 
@@ -14,6 +15,10 @@ from docich.hanjuku_bot import NO_INPUT_HOLD_MAX, classify, decide
 from docich.hanjuku_screen import parse
 from test_hanjuku_chart_bot import Canvas, GREEN, _fewer_generals_than_castles_memory
 from test_hanjuku_month_foreground import monthly_canvas, monthly_memory
+
+
+def move_confirm(direction):
+    return [policy.pad(direction), {'type': 'wait', 'ms': policy.MENU_NAV_RELEASE_MS}, policy.pad('a')]
 
 
 def confirmation(*, background=False, cursor='accept', trade=True, both_choices=True,
@@ -57,7 +62,7 @@ def owned_state(owner):
             income['month'] = mem['month']
         mem.update(observed)
         mem['shop'] = {'key': '2-11', 'egg': 'not_needed'}
-        mem['month_sub'] = {'kind': 'recruit', 'gold_before': 59, 'presses': 0,
+        _flow(mem)['month_sub'] = {'kind': 'recruit', 'gold_before': 60, 'presses': 0,
                             'key': '2-11', 'left_menu': True}
     elif owner == 'month_exit':
         mem['month_exit'] = True
@@ -69,19 +74,17 @@ def owned_state(owner):
 def test_trade_refusal_overrides_monthly_acceptance_owner(background, owner):
     state = owned_state(owner)
     actions, state = decide(confirmation(background=background), state)
-    assert actions == [policy.pad('down')]
+    assert actions == move_confirm('down')
     assert not any(row['decision'] == 'month_sub_step' for row in state['_records'])
 
-    actions, state = decide(confirmation(background=background, cursor='decline'), state)
-    assert actions == [policy.pad('a')]
     refusal = [row for row in state['_records']
                if row['strategy_variant'] == 'decline_general_trade']
     assert len(refusal) == 1 and refusal[0]['choice'] == 'いかんッ!'
     # Refusal cannot declare recruitment, monthly exit or a payment complete.
     assert state['policy']['gold'] == 59
     if owner == 'recruit':
-        assert state['policy']['month_sub']['presses'] == 0
-        assert not state['policy']['month_sub'].get('recruit_paid_gold')
+        assert _flow(state['policy'])['month_sub']['presses'] == 0
+        assert not _flow(state['policy'])['month_sub'].get('recruit_paid_gold')
     elif owner == 'month_exit':
         assert state['policy']['month_exit'] is True
 
@@ -103,7 +106,11 @@ def test_trade_with_unreadable_cursor_never_falls_back_to_accept(background, own
     state['no_input_streak'] = NO_INPUT_HOLD_MAX
     actions, state = decide(frame, state)
     assert actions == [policy.pad('b')]
-    assert any(row['decision'] == 'no_input_fallback' for row in state['_records'])
+    # docich#6053/#6058: an unowned month_menu leaves through the bounded
+    # month_menu_unowned_escape path instead of the generic
+    # no_input_fallback. Both are a deliberate, recorded B.
+    decisions = [row['decision'] for row in state['_records']]
+    assert 'no_input_fallback' in decisions or 'month_menu_unowned_escape' in decisions
 
 
 @pytest.mark.parametrize('background', [False, True])
@@ -121,7 +128,7 @@ def test_nontrade_confirmation_keeps_monthly_acceptance_owner(background, owner,
     gold = 180 if owner == 'recruit' else None
     if owner == 'recruit':
         # An unpaid approval must keep both its 50G fee and 30G wages.
-        state['policy']['month_sub']['gold_before'] = gold
+        _flow(state['policy'])['month_sub']['gold_before'] = gold
     frame = confirmation(background=background, trade=False, prompt=prompt, gold=gold)
     if gold is not None:
         assert parse(frame).header['gold'] == gold
@@ -131,7 +138,7 @@ def test_nontrade_confirmation_keeps_monthly_acceptance_owner(background, owner,
         # choice is unreadable. A recruitment receipt cannot guess it.
         assert policy.menu_to(parse(frame), 'うむッ!') is None
         assert actions == []
-        assert state['policy']['month_sub']['recruit_foreign_screen']
+        assert _flow(state['policy'])['month_sub']['recruit_foreign_screen']
     else:
         assert actions == [policy.pad('a')]
     assert not any(row['strategy_variant'] == 'decline_general_trade'
@@ -142,19 +149,19 @@ def test_trade_words_without_both_choices_do_not_take_over_recruit_dialogue():
     frame = confirmation(both_choices=False)
     actions, state = decide(frame, owned_state('recruit'))
     assert actions == [policy.pad('a')]
-    assert state['policy']['month_sub']['presses'] == 1
+    assert _flow(state['policy'])['month_sub']['presses'] == 1
     assert not any(row['strategy_variant'] == 'decline_general_trade'
                    for row in state['_records'])
 
 
 @pytest.mark.parametrize('background', [False, True])
-@pytest.mark.parametrize('gold', [49, None])
+@pytest.mark.parametrize('gold', [49, 59, 60, None])
 def test_nontrade_unpaid_recruit_confirmation_still_checks_its_balance(background, gold):
     frame = confirmation(background=background, trade=False, gold=gold)
     actions, state = decide(frame, owned_state('recruit'))
     expected = ([] if gold is None and not background else
-                [policy.pad('b')] if gold == 49 else [policy.pad('a')])
+                [policy.pad('b')] if gold in (49, 59) or (gold is None and background) else [policy.pad('a')])
     assert actions == expected
-    assert not state['policy']['month_sub'].get('recruit_paid_gold')
+    assert not _flow(state['policy'])['month_sub'].get('recruit_paid_gold')
     assert not any(row['strategy_variant'] == 'decline_general_trade'
                    for row in state['_records'])

@@ -1,3 +1,4 @@
+from docich.hanjuku.state.regions import flow as _state_flow
 import json
 import os
 import pytest
@@ -285,8 +286,8 @@ def test_real_exit_receipt_reaches_projection_after_house_state_removed(tmp_path
     mem.update(_run_identity=dict(bot['decision_trace']), chapter=2, month='4-5',
                house={'phase': 'house_confirm', 'age': 3, 'total': 12})
     assert house._exit(mem, 'PRIVATE reason', diagnostic_code='position_unread') == []
-    assert mem['house']['phase'] == 'close'
-    mem.pop('house')
+    assert _state_flow(mem)['house']['phase'] == 'close'
+    _state_flow(mem).pop('house')
     mem = json.loads(json.dumps(mem))
     assert d._project_hanjuku_house_deferral(mem, bot['decision_trace']) == {
         'age_ticks': 0, 'code': 'position_unread', 'phase': 'house_confirm'}

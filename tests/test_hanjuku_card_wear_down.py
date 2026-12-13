@@ -66,7 +66,9 @@ def test_a_hit_the_soldiers_fully_absorb_still_removes_them():
 
 
 def test_a_hit_below_one_soldier_with_no_egg_drop_stays_in_hand():
-    mem = memory('ダイチスイム')
+    # 自軍をスコア優勢にして、総合スコア劣勢の押し込み (owner 2026-11-25) を外し、
+    # 兵士を1人も削れない一撃の契約だけを固定する。
+    mem = memory('ダイチスイム', ally_hp=200)
     result = gate(mem, 'ダイチスイム')
     assert not result['egg_drop']['drops']
     assert result['allowed'] is False
@@ -167,11 +169,20 @@ def test_pending_control_chain_does_not_authorize_a_boss_hit():
     assert result['role'] == 'nonlethal_egg_risk'
 
 
-@pytest.mark.parametrize('card', ['デッドガン', 'バグストーム', 'ファバード', 'ブラックホール'])
+@pytest.mark.parametrize('card', ['デッドガン', 'バグストーム', 'ブラックホール'])
 def test_self_harm_cards_are_not_boss_whittle_permissions(card):
     mem = memory(card, enemy='プリンス', enemy_hp=500, ally_hp=37, soldiers=(6, 1))
     result = gate(mem, card)
     assert result['allowed'] is False
+    assert rules._card_wears_down_enemy(result['estimate']) is False
+
+
+def test_fabard_is_allowed_as_a_priority_sacrifice_card_against_a_boss():
+    mem = memory('ファバード', enemy='プリンス', enemy_hp=500, ally_hp=37, soldiers=(6, 1))
+    mem['battle']['entry_evidence'] = 'measured_boss_entry'
+    result = gate(mem, 'ファバード')
+    assert result['allowed'] is True
+    assert result['role'] == 'boss_carry_priority'
     assert rules._card_wears_down_enemy(result['estimate']) is False
 
 

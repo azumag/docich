@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -68,9 +69,269 @@ def test_llm_state_is_omitted_when_the_config_is_unreadable(tmp_path, config):
     assert "ハイブリッド" in text and "いまの状態" not in text
 
 
+def _write_doushi_state(state_dir):
+    runtime_id = "g4-a1b2c3d4"
+    runtime_dir = state_dir / "runtimes" / runtime_id
+    runtime_dir.mkdir(parents=True)
+    (state_dir / "doushi_corner.json").write_text(json.dumps({
+        "doushi_runtime_identity": {"game": "doushi-view", "runtime_id": runtime_id,
+                                    "generation": 4, "lease_id": "l1"}}), encoding="utf-8")
+    (runtime_dir / "doushi_ranking.json").write_text(json.dumps({"payload": {
+        "by_count": [{"username": "アリス", "redemption_count": 42}],
+        "by_points": [{"username": "ボブ", "total_points": 1200}],
+        "popular_cards": [{"card_name": "赤いカード", "actual_count": 30}]}}), encoding="utf-8")
+
+
+def test_doushi_profile_uses_the_run_ranking_and_replaces_soviet_rules(tmp_path):
+    _write_doushi_state(tmp_path)
+    profile = game_profile.build("doushi-view", state_dir=tmp_path)
+    assert profile is not None and profile["game"] == "doushi-view"
+    assert "アリス" in profile["game_state"] and "42枚" in profile["game_state"]
+    assert "ボブ" in profile["game_state"] and "1200ポイント" in profile["game_state"]
+    assert "赤いカード" in profile["game_state"] and "30枚" in profile["game_state"]
+    assert "アリス" in profile["ui_memo"] and "42枚" in profile["ui_memo"]
+    assert "ボブ" in profile["ui_memo"] and "1200ポイント" in profile["ui_memo"]
+    assert "赤いカード" in profile["ui_memo"] and "30枚" in profile["ui_memo"]
+    assert len(profile["ui_memo"]) <= 300
+    assert "There is no separate rules memo" in profile["game_rules"]
+    assert "ソ連ゲーム" not in profile["game_rules_ja"]
+    assert len(profile["game_state"]) <= 600
+
+
+def test_doushi_chitchat_template_receives_the_measured_ranking_memo(tmp_path):
+    _write_doushi_state(tmp_path)
+    profile = game_profile.build("doushi-view", state_dir=tmp_path)
+    from docich.comment import prompt
+    from docich.comment_classifier.heuristic import classify
+    assert classify("viewer", "一番人気のカードどれ") == "chitchat"
+    rendered = prompt.envsubst(
+        prompt.asset("comment_response_chitchat.md"),
+        prompt.CATEGORY_TEMPLATE_VARS,
+        {"_comment_ui_memo": profile["ui_memo"]},
+    )
+    assert "アリス" in rendered and "42枚" in rendered
+    assert "赤いカード" in rendered and "30枚" in rendered
+
+
+def test_doushi_profile_falls_back_when_runtime_payload_is_missing(tmp_path):
+    profile = game_profile.build("doushi-view", state_dir=tmp_path)
+    assert profile is not None
+    assert "アリス" not in profile["game_state"]
+    assert "推測して補わないでください" in profile["game_state"]
+    assert profile["ui_memo"] == ""
+
+
+def test_doushi_launcher_emits_the_same_profile_as_the_live_worker(tmp_path):
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    _write_doushi_state(state_dir)
+    result = _run("doushi-view", cwd=tmp_path, env_extra={"DOCICH_STATE_DIR": str(state_dir)})
+    assert result.returncode == 0, result.stderr
+    profile = json.loads(result.stdout)
+    assert profile["game"] == "doushi-view"
+    assert "アリス" in profile["game_state"] and "42枚" in profile["game_state"]
+    assert "赤いカード" in profile["game_state"]
+    assert "アリス" in profile["ui_memo"] and "42枚" in profile["ui_memo"]
+
+
 @pytest.mark.parametrize("game", ["sorengame", "robots", "nethack", "soren91", "external-video-view", "", "unknown"])
 def test_games_without_a_profile_get_none(game):
     assert game_profile.build(game) is None
+
+
+def _write_hanjuku_runtime(state_dir, *, active_update=None, run_update=None,
+                           bot_update=None, policy_update=None):
+    """Write a coherent fresh original-Hanjuku runtime fixture in ``state_dir``."""
+    identity = {"game": "hanjuku-hero", "runtime_id": "g2-abcdef12",
+                "generation": 2, "lease_id": "lease-1"}
+    active = dict(identity)
+    if active_update:
+        active.update(active_update)
+    now = time.time()
+    policy = {
+        "chapter": 3,
+        "month": "2-11",
+        "gold": 1234,
+        "captured": ["アクス", "ベルン"],
+        "stats": {"wins": 4, "losses": 2},
+        "battle": {"ally": "ヴィーナス", "enemy": "クイーン",
+                   "ally_hp": 82, "enemy_hp": 120},
+        "monster_panel": {"ally": "バルーンフィンチ", "ally_hp": 1800,
+                          "enemy": "ヒュドラ", "enemy_hp": 1000},
+        "monster_menu_choice": "skill1",
+        "monster_menu_key": ["ふくらむ", "シャウト", "たまごにもどれ"],
+    }
+    if policy_update:
+        policy.update(policy_update)
+    run = {**identity, "observed_at": now, "playing": True}
+    if run_update:
+        run.update(run_update)
+    bot = {"decision_trace": dict(identity), "screen_kind": "monster_menu",
+           "policy": policy}
+    if bot_update:
+        bot.update(bot_update)
+    runtime_dir = state_dir / "runtimes" / identity["runtime_id"]
+    runtime_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "game_switch.json").write_text(json.dumps({
+        "phase": "ready", "active": active}, ensure_ascii=False), encoding="utf-8")
+    (runtime_dir / "hanjuku_run.json").write_text(json.dumps(run, ensure_ascii=False),
+                                                  encoding="utf-8")
+    bot_path = runtime_dir / "hanjuku_bot.json"
+    bot_path.write_text(json.dumps(bot, ensure_ascii=False), encoding="utf-8")
+    os.utime(bot_path, (now, now))
+    return identity, now + 0.1
+
+
+def _assert_hanjuku_fallback(profile):
+    fallback = game_profile.build("hanjuku-hero")
+    assert profile["game_state"] == fallback["game_state"]
+    assert profile["ui_memo"] == ""
+    assert "第3話" not in profile["game_state"] and "バルーンフィンチ" not in profile["game_state"]
+
+
+def test_hanjuku_profile_uses_fresh_measured_runtime_facts(tmp_path):
+    _identity, at = _write_hanjuku_runtime(tmp_path)
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+    state = profile["game_state"]
+    ui_memo = profile["ui_memo"]
+    for needle in ("第3話", "2年11月", "資金1234G", "制圧2城", "アクス",
+                   "味方「ヴィーナス」(HP82)", "敵「クイーン」(HP120)",
+                   "召喚獣戦: 味方「バルーンフィンチ」(HP1800) 対 敵「ヒュドラ」(HP1000)",
+                   "選択中の技: ふくらむ", "判定済み4勝2敗"):
+        assert needle in state, needle
+        assert needle in ui_memo, needle
+    assert state.startswith("現在のメイン画面: hanjuku-hero — 半熟英雄(SFCエミュレータ)。")
+    assert state.endswith("このメモにない細かい画面表示や未確認の勝敗・理由は推測して補わないでください。")
+    assert ui_memo.startswith("【現在のメイン画面（半熟英雄の実測状況）】")
+    assert "ゲームに関係ない雑談には無理にゲームの話を混ぜず" in ui_memo
+    assert len(state) <= 1200 and len(ui_memo) <= 700
+    for ch in "$`\\<>\x7f":
+        assert ch not in state and ch not in ui_memo
+
+
+def test_hanjuku_profile_removes_unsafe_characters_from_measured_names(tmp_path):
+    unsafe = "クイーン<$`\\\n\x7f"
+    _identity, at = _write_hanjuku_runtime(
+        tmp_path, policy_update={"battle": {"ally": "ヴィーナス", "enemy": unsafe,
+                                            "ally_hp": 82, "enemy_hp": 120}})
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+    assert "敵「クイーン」(HP120)" in profile["game_state"]
+    for ch in "$`\\<>\x7f\n":
+        assert ch not in profile["game_state"] and ch not in profile["ui_memo"]
+
+
+def test_hanjuku_launcher_emits_the_same_measured_profile(tmp_path):
+    _write_hanjuku_runtime(tmp_path)
+    result = _run("hanjuku-hero", cwd=tmp_path, env_extra={"DOCICH_STATE_DIR": str(tmp_path)})
+    assert result.returncode == 0, result.stderr
+    profile = json.loads(result.stdout)
+    assert profile["game"] == "hanjuku-hero"
+    assert "バルーンフィンチ" in profile["game_state"]
+    assert "選択中の技: ふくらむ" in profile["ui_memo"]
+
+
+def test_hanjuku_profile_fails_closed_when_stale(tmp_path):
+    _identity, at = _write_hanjuku_runtime(tmp_path)
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at + 31))
+
+
+def test_hanjuku_profile_fails_closed_when_only_the_bot_record_is_stale(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    bot_path = tmp_path / "runtimes" / identity["runtime_id"] / "hanjuku_bot.json"
+    stale = at - 31
+    os.utime(bot_path, (stale, stale))
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
+
+
+@pytest.mark.parametrize("other_game", ["sorengame", "hanjuku-speedrun"])
+def test_hanjuku_profile_fails_closed_for_another_active_game(tmp_path, other_game):
+    _identity, at = _write_hanjuku_runtime(tmp_path, active_update={"game": other_game})
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
+
+
+@pytest.mark.parametrize("side", ["run", "bot"])
+@pytest.mark.parametrize(("key", "wrong"), [
+    ("game", "sorengame"),
+    ("runtime_id", "g3-abcdef12"),
+    ("generation", 3),
+    ("lease_id", "other-lease"),
+])
+def test_hanjuku_profile_fails_closed_for_identity_mismatch(tmp_path, side, key, wrong):
+    identity, _at = _write_hanjuku_runtime(tmp_path)
+    name = "hanjuku_run.json" if side == "run" else "hanjuku_bot.json"
+    path = tmp_path / "runtimes" / identity["runtime_id"] / name
+    data = json.loads(path.read_text(encoding="utf-8"))
+    target = data if side == "run" else data["decision_trace"]
+    target[key] = wrong
+    path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=time.time()))
+
+
+@pytest.mark.parametrize("field", ["terminal_reason", "terminal_candidate"])
+def test_hanjuku_profile_fails_closed_while_terminal(tmp_path, field):
+    _identity, at = _write_hanjuku_runtime(tmp_path, run_update={field: "game_over"})
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
+
+
+@pytest.mark.parametrize("playing", [False, None, 1])
+def test_hanjuku_profile_fails_closed_when_not_playing(tmp_path, playing):
+    _identity, at = _write_hanjuku_runtime(tmp_path, run_update={"playing": playing})
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
+
+
+def test_hanjuku_profile_omits_lingering_battle_dict_on_non_combat_screens(tmp_path):
+    _identity, at = _write_hanjuku_runtime(
+        tmp_path,
+        bot_update={"screen_kind": "month_menu"},
+        policy_update={"monster_panel": None})
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+    assert "第3話" in profile["game_state"]
+    assert "月次コマンド画面。" in profile["game_state"]
+    assert "戦闘中" not in profile["game_state"]
+    assert "戦闘中" not in profile["ui_memo"]
+
+
+def test_hanjuku_profile_fails_closed_for_a_symlinked_runtime(tmp_path):
+    identity, at = _write_hanjuku_runtime(tmp_path)
+    runtime_dir = tmp_path / "runtimes" / identity["runtime_id"]
+    real_dir = tmp_path / "real-runtime"
+    runtime_dir.rename(real_dir)
+    runtime_dir.symlink_to(real_dir, target_is_directory=True)
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
+
+
+def test_hanjuku_profile_fails_closed_without_any_measured_fact(tmp_path):
+    _identity, at = _write_hanjuku_runtime(
+        tmp_path,
+        bot_update={"screen_kind": "month_menu"},
+        policy_update={"chapter": None, "month": None, "gold": None, "captured": None,
+                       "stats": None, "battle": None, "monster_panel": None,
+                       "monster_menu_choice": None, "monster_menu_key": None})
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
+
+
+def test_hanjuku_profile_fails_closed_with_screen_phase_but_no_core_fact(tmp_path):
+    _identity, at = _write_hanjuku_runtime(
+        tmp_path,
+        bot_update={"screen_kind": "month_menu"},
+        policy_update={"chapter": None, "battle": None, "monster_panel": None,
+                       "monster_menu_choice": None, "monster_menu_key": None})
+    _assert_hanjuku_fallback(game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at))
+
+
+def test_hanjuku_chitchat_template_receives_the_measured_screen_memo(tmp_path):
+    _identity, at = _write_hanjuku_runtime(tmp_path)
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at)
+    from docich.comment import prompt
+    from docich.comment_classifier.heuristic import classify
+    assert classify("viewer", "バルーンフィンチずっとふくらんでない") == "chitchat"
+    rendered = prompt.envsubst(
+        prompt.asset("comment_response_chitchat.md"),
+        prompt.CATEGORY_TEMPLATE_VARS,
+        {"_comment_ui_memo": profile["ui_memo"]},
+    )
+    assert "バルーンフィンチ" in rendered and "ふくらむ" in rendered
+    assert "ヒュドラ" in rendered and "第3話" in rendered
 
 
 def test_profile_text_has_no_template_or_shell_metacharacters():
@@ -116,16 +377,33 @@ def test_launcher_is_executable():
     assert os.access(LAUNCHER, os.X_OK)
 
 
-def test_hanjuku_rules_slot_does_not_invent_rules_or_reuse_the_soviet_ones():
+def test_hanjuku_rules_slot_has_confirmed_basic_rules_without_soviet_rules():
     profile = game_profile.build("hanjuku-hero")
     en, ja = profile["game_rules"], profile["game_rules_ja"]
-    assert "no rules memo" in en and "Never explain it with the Soviet game's rules" in en
-    assert "基本ルールのメモはありません" in ja and "ソ連ゲームの国・併合・得点のルールで説明しない" in ja
+    for needle in ("realtime simulation RPG", "monthly command phases", "12 chapters",
+                   "capture enemy castles", "defeat each chapter's boss", "eggs to summon egg monsters",
+                   "trump cards", "reinforcements, purchases, and castle construction",
+                   "Never explain it with the Soviet game's rules", "say you do not have that information"):
+        assert needle in en
+    for needle in ("リアルタイム＋月次コマンド制シミュレーションRPG", "全12話構成",
+                   "敵城を制圧", "各話のボス撃破", "エッグモンスター召喚", "切り札",
+                   "補充・購入・築城", "ソ連ゲームの国・併合・得点のルールで説明しない",
+                   "推測せず、分からないと伝える"):
+        assert needle in ja
+    assert "no rules memo" not in en and "基本ルールのメモはありません" not in ja
     for text in (en, ja):
         assert len(text) <= 1500  # the shell keeps at most 1500 characters per field
         assert not any(ch in text for ch in "$`\\<>\x7f")
         assert "16" not in text and "アルメニア" not in text and "Armenia" not in text
     assert all(line.startswith("\t") for line in ja.split("\n"))  # same indentation as the template block
+
+
+def test_speedrun_rules_slot_keeps_the_existing_fail_closed_contract():
+    profile = game_profile.build(game_profile.SPEEDRUN)
+    en, ja = profile["game_rules"], profile["game_rules_ja"]
+    assert "PB is the fastest finished run" in en
+    assert "instead of guessing" in en
+    assert "区間ベスト" in ja and "メモにないことは推測で答えず" in ja
 
 
 def test_default_rules_slots_are_the_template_blocks_the_slots_replaced():
@@ -139,3 +417,70 @@ def test_default_rules_slots_are_the_template_blocks_the_slots_replaced():
         assert "16 countries" not in text and "16種類の国" not in text
     assert prompt.asset("comment_response_game.md").count("${_comment_game_rules}") == 1
     assert prompt.asset("comment_template.md").count("${_comment_game_rules_ja}") == 1
+
+
+def test_hanjuku_profile_adds_the_ugokazaru_confirmed_memo_from_comment_text():
+    profile = game_profile.build(
+        "hanjuku-hero", comments_text="viewer: ウゴカザルって何？")
+    for field, limit in (("game_state", 1200), ("ui_memo", 700)):
+        text = profile[field]
+        assert len(text) <= limit <= 1500
+        assert "【言及された半熟英雄の確定データ】" in text
+        for needle in ("ウゴカザル", "HP120", "威力0", "無力枠", "白兵で対処"):
+            assert needle in text, (field, needle)
+    assert profile["game_state"].endswith("推測して補わないでください。")
+    assert profile["ui_memo"].endswith("メモにない細かい仕様は推測しないこと。")
+
+
+def test_hanjuku_profile_uses_live_monster_panel_names_as_extraction_input(tmp_path):
+    _identity, at = _write_hanjuku_runtime(tmp_path)
+    profile = game_profile.build("hanjuku-hero", state_dir=tmp_path, now=at,
+                                 comments_text="viewer: これ何？")
+    assert "バルーンフィンチ" in profile["game_state"]
+    assert "ふくらむ" in profile["ui_memo"]
+    assert len(profile["game_state"]) <= 1200 and len(profile["ui_memo"]) <= 700
+
+
+def test_hanjuku_profile_does_not_add_a_memo_for_unrelated_chitchat_or_other_games():
+    profile = game_profile.build("hanjuku-hero", comments_text="viewer: 今日は楽しいね")
+    assert "【言及された半熟英雄の確定データ】" not in profile["game_state"]
+    assert profile["ui_memo"] == ""
+    assert game_profile.build("sorengame", comments_text="viewer: ウゴカザルって何？") is None
+
+
+def test_speedrun_profile_accepts_comment_text_for_the_same_glossary():
+    profile = game_profile.build(game_profile.SPEEDRUN,
+                                 comments_text="viewer: ウゴカザルって何？")
+    assert "ウゴカザル" in profile["game_state"]
+    assert "HP120" in profile["ui_memo"]
+    assert len(profile["game_state"]) <= 1200 and len(profile["ui_memo"]) <= 700
+
+
+def test_read_comments_file_is_bounded_and_fail_open(tmp_path):
+    path = tmp_path / "comments.txt"
+    path.write_text("viewer: ウゴカザルって何？\n" + "x" * 70000, encoding="utf-8")
+    text = game_profile.read_comments_file(str(path))
+    assert len(text.encode("utf-8")) <= game_profile.MAX_COMMENTS_FILE_BYTES
+    assert "ウゴカザル" in text
+    assert game_profile.read_comments_file(str(tmp_path / "missing.txt")) == ""
+    assert game_profile.read_comments_file(str(tmp_path)) == ""
+
+
+def test_launcher_accepts_an_optional_comments_file_and_bad_paths_fail_open(tmp_path):
+    comments = tmp_path / "comments.txt"
+    comments.write_text("viewer: ウゴカザルって何？\n", encoding="utf-8")
+    state_dir = tmp_path / "empty-state"
+    state_dir.mkdir()
+    env = {"DOCICH_STATE_DIR": str(state_dir)}
+    result = _run("hanjuku-hero", "--comments-file", str(comments), cwd=tmp_path, env_extra=env)
+    assert result.returncode == 0, result.stderr
+    profile = json.loads(result.stdout)
+    assert "ウゴカザル" in profile["game_state"]
+    assert "HP120" in profile["ui_memo"]
+
+    missing = _run("hanjuku-hero", "--comments-file", str(tmp_path / "missing"),
+                   cwd=tmp_path, env_extra=env)
+    assert missing.returncode == 0, missing.stderr
+    missing_profile = json.loads(missing.stdout)
+    assert "ウゴカザル" not in missing_profile["game_state"]
+    assert missing_profile["ui_memo"] == ""

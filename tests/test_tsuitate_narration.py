@@ -62,15 +62,20 @@ def test_intro_explains_the_corner_and_the_game(env):
     assert "感想戦" in text
     assert len(text) <= tn.MAX_SPEECH
     assert len(tn.INTRO_OVERLAY_BODY) <= OVERLAY_BODY_LIMIT
+    assert tn.CHAT_SOURCE == "tsuitate-corner"
+    assert "https://beta.tsuitate.info/" in tn.INTRO_CHAT_TEXT
+    assert "https://tsuitateviewer.web.app/" in tn.INTRO_CHAT_TEXT
+    assert "時間限定でマッチング" in tn.INTRO_CHAT_TEXT
+    assert "いつでも対戦" in tn.INTRO_CHAT_TEXT
 
 
 def test_facts_text_carries_only_reviewed_facts():
     facts = tn.facts_text(SUMMARY, TERMINAL)
 
-    assert "終局理由: 反則負け" in facts
+    assert "終局理由: 反則回数上限負け" in facts
     assert "総手数: 50手" in facts
-    assert "AIの手番: 先手" in facts
-    assert "AIの反則: 10回 / 相手の反則: 0回" in facts
+    assert "同志AIの手番: 先手" in facts
+    assert "同志AIの反則: 10回 / 相手の反則: 0回" in facts
     assert "合計9秒" in facts and "最長2秒" in facts
     assert "1005から1003" in facts
     assert "対戦相手: kakuren_bot" in facts
@@ -82,7 +87,7 @@ def test_facts_text_carries_only_reviewed_facts():
 def test_facts_text_survives_a_missing_replay():
     facts = tn.facts_text(None, TERMINAL)
 
-    assert "終局理由: 反則負け" in facts and "総手数: 50手" in facts
+    assert "終局理由: 反則回数上限負け" in facts and "総手数: 50手" in facts
     assert "対戦相手" not in facts
 
 
@@ -90,7 +95,7 @@ def test_prompt_uses_the_facts_and_forbids_invention():
     prompt = tn.build_prompt(SUMMARY, TERMINAL)
 
     assert "衝立将棋" in prompt
-    assert "終局理由: 反則負け" in prompt
+    assert "終局理由: 反則回数上限負け" in prompt
     assert "推測して書かない" in prompt
     assert "駒の種類・捕獲・盤面" in prompt
     assert "5g5h" not in prompt
@@ -136,20 +141,20 @@ def test_sanitize_rejects_output_that_is_only_repetition():
 def test_status_facts_project_only_verified_public_facts():
     facts = tn.status_facts(SUMMARY)
 
-    assert facts == {"rating": "1005→1003", "clock": "AI計9秒 / 相手計66秒",
-                     "fouls": "AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
+    assert facts == {"rating": "1005→1003", "clock": "同志AI計9秒 / 相手計66秒",
+                     "fouls": "同志AI10回 / 相手0回", "shapes": "成り8回 / 打ち13回"}
 
     # Without the replay summary there is nothing to add to the result line.
     assert tn.status_facts(None) is None
     assert tn.status_facts({"own": None}) == {
-        "clock": "AI計0秒 / 相手計0秒"}
+        "clock": "同志AI計0秒 / 相手計0秒"}
 
 
 def test_fallback_text_is_bounded_and_names_the_reason():
     text = tn.fallback_text(SUMMARY, TERMINAL)
 
     assert text.startswith("感想戦です。")
-    assert "50手" in text and "反則負け" in text
+    assert "50手" in text and "反則回数上限負け" in text
     assert "kakuren_bot" in text
     assert len(text) <= tn.MAX_SPEECH
 
@@ -210,20 +215,37 @@ def test_review_agents_reads_only_the_tsuitate_section(env):
 
 
 def test_announce_intro_publishes_both_sinks_once(env):
-    overlay, speech = [], []
+    overlay, speech, chat = [], [], []
     result = tn.announce_intro(
         env.g, request_id="req-1", audio_enabled=True,
         overlay=lambda root, event: overlay.append(event),
         speech=lambda g, text, *, context, speaker: speech.append((text, context)),
+        chat=lambda g, text, *, source, delivery_key: chat.append((text, source, delivery_key)),
         now=lambda: 1234.0,
     )
 
     assert result["overlay"] == {"sent": 1, "failed": 0, "skipped": 0}
     assert result["speech"] == {"sent": 1, "failed": 0, "skipped": 0}
+    assert result["chat"] == {"sent": 1, "failed": 0, "skipped": 0}
     assert overlay[0]["category"] == "prediction"
     assert overlay[0]["source_id"] == "tsuitate:intro:req-1"
     assert overlay[0]["title"] == tn.INTRO_TITLE
     assert speech == [(tn.INTRO_TEXT, tn.INTRO_CONTEXT)]
+    assert chat == [(tn.INTRO_CHAT_TEXT, tn.CHAT_SOURCE, "tsuitate:intro:req-1")]
+    assert "https://beta.tsuitate.info/" in chat[0][0]
+    assert "https://tsuitateviewer.web.app/" in chat[0][0]
+
+
+def test_intro_chat_delivery_key_changes_per_corner_request(env):
+    chat = []
+    for request_id in ("req-a", "req-b"):
+        tn.announce_intro(
+            env.g, request_id=request_id, audio_enabled=False,
+            overlay=lambda *_args: None, speech=lambda *_args, **_kwargs: None,
+            chat=lambda g, text, *, source, delivery_key: chat.append(delivery_key),
+        )
+
+    assert chat == ["tsuitate:intro:req-a", "tsuitate:intro:req-b"]
 
 
 def test_announce_review_is_skipped_when_speech_is_off(env):
@@ -248,16 +270,36 @@ def test_announcement_sink_failures_never_raise(env):
         raise RuntimeError("queue down")
 
     result = tn.announce_intro(env.g, request_id="req-3", audio_enabled=True,
-                               overlay=boom, speech=boom)
+                               overlay=boom, speech=boom, chat=boom)
 
     assert result["overlay"] == {"sent": 0, "failed": 1, "skipped": 0}
     assert result["speech"] == {"sent": 0, "failed": 1, "skipped": 0}
+    assert result["chat"] == {"sent": 0, "failed": 1, "skipped": 0}
+
+
+def test_intro_chat_failure_does_not_block_overlay_or_speech(env):
+    overlay, speech = [], []
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("chat queue down")
+
+    result = tn.announce_intro(
+        env.g, request_id="req-4", audio_enabled=True,
+        overlay=lambda root, event: overlay.append(event),
+        speech=lambda g, text, *, context, speaker: speech.append(text),
+        chat=boom,
+    )
+
+    assert result["chat"] == {"sent": 0, "failed": 1, "skipped": 0}
+    assert result["overlay"] == {"sent": 1, "failed": 0, "skipped": 0}
+    assert result["speech"] == {"sent": 1, "failed": 0, "skipped": 0}
+    assert len(overlay) == 1 and speech == [tn.INTRO_TEXT]
 
 
 def test_overlay_body_is_bounded_and_prefixed_with_the_result():
     body = tn.overlay_body("あ" * tn.MAX_SPEECH, TERMINAL)
 
-    assert body.startswith("AIの負け / 反則負け / 50手")
+    assert body.startswith("同志AIの負け / 反則回数上限負け / 50手")
     assert len(body) <= OVERLAY_BODY_LIMIT
 
 

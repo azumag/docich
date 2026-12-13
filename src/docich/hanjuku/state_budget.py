@@ -23,6 +23,7 @@ from __future__ import annotations
 import sys
 
 from ..adapters.base import AdapterError
+from .state.lifecycle import LIVE_ORDER_STATES
 from ..retroarch_boundary import read_record
 
 OVERSIZED_READ_LIMIT = 4 * 1024 * 1024   # one recovery read, never a habit
@@ -52,7 +53,6 @@ REFERENCE_KEYS = ('order_context', 'sortie_general')
 # 誰も引かない (execution.py / orders.py は必ず order['step'] で引く)。
 PLAN_STEP_MAPS = ('order_context', 'card_override', 'general_override',
                   'sortie_general', 'source_override')
-LIVE_ORDER_STATES = ('pending', 'launched', 'launched_unconfirmed')
 
 # #4422: a vanished cache used to be diagnosed only by before/after inference.
 # Both writers that can delete a cached status emit one tagged stderr line, so

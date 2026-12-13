@@ -109,7 +109,7 @@ _ERROR_PATTERNS = [re.compile(p, re.I) for p in (
     r"(?:何も言えません|語ることはできません|控えておくべき|確認させてください|どうすればよい|何を.*すれば)",
     r"(?:tool_call|tool_result|assistant_response|System Context|permission denied|no such file or directory|file not found|read failed|edit failed|write failed)",
     r"(?:unexpected token|syntaxerror|referenceerror|typeerror|could not find oldstring|no changes to apply|rejected permission)",
-    r"(?:invalid bearer token|authentication_error|api error|request_id|invalid token|not logged in|please run /login|rate limit|too many requests|429\b|quota|usage limit)",
+    r"(?:invalid bearer token|authentication_error|api error|request_id|invalid token|not logged in|please run /login|rate limit|too many requests|(?:http(?:\s+status)?|status(?:\s+code)?|error(?:\s+code)?|code)\s*[:=]?\s*429\b|^429\b|quota|usage limit)",
     r"(?:ユーザーからの.*指示がなく|システム設定.*だけが提供|具体的なタスク指示が見当たりません)",
     r"(?:提供いただいた|提供していただいた).*(?:実際の記事本文|本文ではなく|テンプレート|管理情報|テキスト).*?(?:含まれていない|ありません|成立していません)",
     r"(?:検索|WebFetch|インターネット|外部.*アクセス).*(?:できません|ありません|許可|確認できません)",
@@ -134,6 +134,48 @@ def sanitize_context(text: str) -> str:
     kept = [raw.rstrip() for raw in text.splitlines() if not _bad_context_line(raw)]
     joined = "\n".join(line for line in kept if line.strip()).strip()
     return joined if joined else NONE
+
+
+# ソ連定番フレーズの連続使用を抑えるクールダウン。soviet_now
+# ``_build_soviet_catchphrase_note`` のポート: recent_spoken_comment_context
+# の直近数行に定番フレーズがあれば、連続使用を避ける指示文を返す。
+# 検出なし・履歴なしでは空文字を返し、既存プロンプトへ影響しない。
+SOVIET_CATCHPHRASE_LOOKBACK_LINES = 5
+# 長い語を先に並べ、重なり合う短い語(私の国では ⊃ 私の国 等)を二重計上しない。
+SOVIET_CATCHPHRASE_TERMS = (
+    "私の国では", "計画経済", "五か年計画", "五箇年計画",
+    "4か年計画", "４か年計画", "5か年計画", "５か年計画",
+    "配給", "粛清", "資本主義", "西側", "私の国",
+)
+_SOVIET_CATCHPHRASE_RE = re.compile("|".join(re.escape(term) for term in SOVIET_CATCHPHRASE_TERMS))
+
+
+def catchphrase_cooldown_note(text: str, *, lookback_lines: int = SOVIET_CATCHPHRASE_LOOKBACK_LINES) -> str:
+    """抑止注記を返す。定番フレーズ未検出なら空文字。"""
+    lookback = max(1, int(lookback_lines))
+    lines = [line for line in (text or "").splitlines() if line.strip()][-lookback:]
+    hits: list[str] = []
+    for line in lines:
+        for match in _SOVIET_CATCHPHRASE_RE.findall(line):
+            if match not in hits:
+                hits.append(match)
+    if not hits:
+        return ""
+    return ("【頻度注意】直近の返答でソ連定番フレーズ（" + "・".join(hits) + "）を使いました。"
+            "今回はこれらを使わず、コメント内容に即した自然な表現で返してください。"
+            "ただし今回のコメント自体がソ連・共産主義の話題に直接触れている場合は例外です。")
+
+
+def with_catchphrase_cooldown(ctx: dict) -> dict:
+    """``recent_spoken_comment_context`` の直近履歴に定番フレーズがあれば、
+    連続使用を避ける注記を値の末尾へ連結した ctx のコピーを返す。
+    ソ連話題を直接振られた場合の例外は注記文自体が担う。"""
+    out = dict(ctx)
+    spoken = out.get("recent_spoken_comment_context") or ""
+    note = catchphrase_cooldown_note(spoken)
+    if note:
+        out["recent_spoken_comment_context"] = spoken + "\n" + note
+    return out
 
 
 def with_defaults(ctx: dict) -> dict:
@@ -294,6 +336,7 @@ def category_template(category: str) -> str:
 def build_prompt(category: str | None, ctx: dict, *, comments_block: str, classifications: str,
                  gacha_list_file: Path) -> str:
     """The base prompt: category template, or ``comment_template.md`` for mixed/unknown."""
+    ctx = with_catchphrase_cooldown(ctx)
     if category and category != "mixed":
         note = gacha_completion_note(comments_block, gacha_list_file) if category == "card_gacha" else ""
         values = {**ctx, "CATEGORY_COMMENTS": comments_block, "COMMENT_CLASSIFICATIONS": classifications,
@@ -328,7 +371,7 @@ def gacha_list_file(env=None) -> Path:
                 or f"{env.get('TMP_HISTORY_DIR') or 'tmp/history'}/gacha_completed_users.txt")
 
 
-__all__ = ["asset", "build_prompt", "category_template", "dominant_category", "english_count",
-           "envsubst", "format_classifications", "gacha_completion_note", "gacha_list_file",
-           "mode_assets", "retry_prompt", "sanitize_context", "time_period", "with_defaults",
-           "with_reply_contract"]
+__all__ = ["asset", "build_prompt", "catchphrase_cooldown_note", "category_template", "dominant_category",
+           "english_count", "envsubst", "format_classifications", "gacha_completion_note", "gacha_list_file",
+           "mode_assets", "retry_prompt", "sanitize_context", "time_period", "with_catchphrase_cooldown",
+           "with_defaults", "with_reply_contract"]
