@@ -1,5 +1,5 @@
 /** Site-independent, visible-information-only Tsuitate move selection. */
-export const BRAIN_VERSION = "tsuitate-brain-v27";
+export const BRAIN_VERSION = "tsuitate-brain-v28";
 const ROLES = new Set(["P", "L", "N", "S", "G", "B", "R", "K", "+P", "+L", "+N", "+S", "+B", "+R"]);
 const HAND_ROLES = ["P", "L", "N", "S", "G", "B", "R"];
 const HAND_LIMITS = { P: 18, L: 4, N: 4, S: 4, G: 4, B: 2, R: 2 };
@@ -47,6 +47,7 @@ const FRESH_EVIDENCE_ESCAPE_WEIGHT = 5;
 const KING_FOUL_HYPOTHESIS_SUPPORT = 4;
 const KING_FOUL_HYPOTHESIS_OPPOSE = 0.5;
 const KING_ESCAPE_HYPOTHESIS_RISK_WEIGHT = 10;
+const CHECK_STALE_EVIDENCE_AGE_LIMIT = 4;
 const PAST_RAY_FOUL_REPEAT_COUNT = 2;
 const PAST_RAY_FOUL_SCORE_PENALTY = 1;
 const FEATURE_NAMES = ["advance", "centrality", "promotion", "drop", "kingMove", "distance", "repeat"];
@@ -178,6 +179,9 @@ function candidatesFor(observation, legacy) {
   // Capture evidence marks occupied squares: a drop there is a certain foul, so
   // it never enters the candidate set. Moves keep every own-piece candidate.
   const knownEnemy = new Set(observation.knownEnemies.map((item) => item.square));
+  const knownEnemyRay = new Set(observation.knownEnemies
+    .filter((item) => observation.inCheck !== true || item.age <= CHECK_STALE_EVIDENCE_AGE_LIMIT)
+    .map((item) => item.square));
   const forward = observation.color === "b" ? -1 : 1;
   const pieces = [...observation.pieces].sort((a, b) => Math.abs(file(a.square) - 5) - Math.abs(file(b.square) - 5)
     || rank(a.square) - rank(b.square) || file(b.square) - file(a.square));
@@ -206,7 +210,7 @@ function candidatesFor(observation, legacy) {
         append(x, y);
         // 証拠のある相手駒のマスは、その先へは通れない。そのマス自体への
         // 着手は捕獲として成立するので到達してから射線を止める。
-        if (knownEnemy.has(square(x, y))) break;
+        if (knownEnemyRay.has(square(x, y))) break;
       }
     }
   }
@@ -233,7 +237,9 @@ function checkResponses(observation, candidates) {
   if (kings.length !== 1) return candidates;
   const king = kings[0].square;
   const occupied = new Set(observation.pieces.map((piece) => piece.square));
-  for (const item of observation.knownEnemies) occupied.add(item.square);
+  for (const item of observation.knownEnemies) {
+    if (item.age <= CHECK_STALE_EVIDENCE_AGE_LIMIT) occupied.add(item.square);
+  }
   const forward = observation.color === "b" ? -1 : 1;
   return candidates.filter((candidate) => {
     if (candidate.role === "K") return true;
