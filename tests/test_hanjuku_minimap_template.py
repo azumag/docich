@@ -21,8 +21,10 @@ def _minimap_cells():
 # Static cells whose live value is carried by the per-game 余白城座標 override.
 # The pinned speedrun fork still owns the fallback table; it must not be
 # regenerated or hand-edited for an original-corner chart correction.
+# Chapter 6 (secret base) and chapter 10 (White House roof cell, #4922).
 STATIC_FALLBACK_DIVERGENCES = {
     (6, 'ボス'): [818, 176],
+    (10, 'ボス'): [488, 384],
 }
 
 
