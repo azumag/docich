@@ -15,7 +15,8 @@ from ..os_layer.readers import (_canonical_general, _current, _cursor, _options,
                                 fort_list_open, is_camp_menu, is_fort_menu)
 from ..os_layer.world import NAME, _owned
 from ..strategy.orders import (_fort_recall_goal, _recall_goal, _recall_owned,
-                               active_sortie_launch_priority, order_dispatch_starved)
+                               _whitehouse_open, active_sortie_launch_priority,
+                               order_dispatch_starved)
 from ..state.recall_phases import (RECALL_AWAIT_DISPATCH_STAGES, RECALL_MOVE_MODE_STAGES,
                                    RecallStage, RecallVerificationStatus,
                                    coerce_recall_stage, coerce_recall_verification_status)
@@ -1647,6 +1648,46 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                 if near or any(g in actors for g in wave) or (wave and open_field):
                     state['boss'], state['goal'] = True, boss
                     _aim_at_orbit(mem, state)
+        # v1946: while chapter 10's White House is open, a tent sighted inside
+        # CH10_WH_AREA may be a boss-march relay camp resting at a wall
+        # waypoint. The visible-camp path must not drag it home as an ordinary
+        # recall (that cuts the monthly boss_move relay); leave it to the
+        # monthly task, which judges HP/broken itself. Same shape as the
+        # chapter-9 on-orbit keep above. A camp_world bound by two roofs is
+        # judged directly; some relay points (e.g. the south road) show fewer
+        # than two roofs, so there the tent is instead estimated from the
+        # confirmed cursor cell and protected only when it lands on a
+        # recorded relay leg. Anything else keeps the ordinary recall.
+        cw = state.get('camp_world')
+        if mem.get('chapter') == 10 and _whitehouse_open(mem):
+            kept_world = (cw if _camp_target(cw) and chart.in_ch10_wh_area(cw)
+                          else None)
+            estimated = None
+            if (kept_world is None and cw is None
+                    and mem.get('uncertain') is False
+                    and _camp_target(mem.get('cursor'))
+                    and _camp_target(cursor)
+                    and _camp_target(camp.get('target'))):
+                estimated = [mem['cursor'][0] + camp['target'][0] - cursor[0],
+                             mem['cursor'][1] + camp['target'][1] - cursor[1]]
+                legs = _flow(mem).get('ch10_relay_legs')
+                if (chart.in_ch10_wh_area(estimated)
+                        and isinstance(legs, (list, tuple))
+                        and any(_camp_target(leg)
+                                and abs(estimated[0] - leg[0]) <= 48
+                                and abs(estimated[1] - leg[1]) <= 48
+                                for leg in legs)):
+                    kept_world = estimated
+            if kept_world is not None:
+                _arm_recall_skip(mem, state)
+                _flow(mem).pop('recall', None)
+                _record(mem, 'camp_whitehouse_kept',
+                        observed_metric={'camp': list(camp['target']),
+                                         'camp_world': list(kept_world),
+                                         **({'camp_world_estimated': list(kept_world)}
+                                            if kept_world is estimated else {})},
+                        reason='第10話ホワイトハウス領域内の野営は壁迂回リレーの中継点として月次タスクに委ね、即時帰還させない')
+                return None
         if _camp_target(state.get('camp_world')):
             _flow(mem)['camp_last_world'] = list(state['camp_world'])
         elapsed = (int(mem.get('tick') or 0) - mem['month_start_tick']

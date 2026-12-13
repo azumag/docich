@@ -209,11 +209,12 @@ del _chapter, _cells
 # the entry, and a live measurement replaces it.
 # A boss cell that never accepts an army is probed one tile at a time (v403).
 # 1 tile = 8 px = 64 chart units. The first candidate is the chart cell itself.
-# Chapter 6's cell is a Y-view estimate; chapters 7, 8, 10, 11 and 12 use the
+# Chapter 6's cell is a Y-view estimate; chapters 7, 8, 11 and 12 use the
 # source map's boss flag (the same approximation class as their ordinary
 # castles), so a miss there would otherwise re-send the same cell until the
-# chapter can never end. Chapter 5's cell is WRAM-measured and chapter 9's boss
-# moves, so neither carries probes.
+# chapter can never end. Chapter 10's cell is a Y-map measurement that keeps its
+# probes. Chapter 5's cell is WRAM-measured and chapter 9's boss moves, so
+# neither carries probes.
 BOSS_PROBE_CHAPTERS = (6, 7, 8, 10, 11, 12)
 # A source-map estimate can be off by one or two castle tiles, so the first
 # ring is fine (2 tiles) and the coarse 8-tile ring follows. The old order
@@ -261,6 +262,15 @@ def confirmed_boss_probe_cell(mem):
 
 SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}
 for _chapter, _cells in SECRET_BASE_CELLS.items():
+    CASTLES[_chapter].update(_cells)
+del _chapter, _cells
+
+# Chapter 10's White House: (482, 365) is the roof centre measured on the Y map
+# (#4922). Entry has only been confirmed as an いどう from the south gate
+# apron (492, 436). Whether a direct sortie from アルマムーン / トルストリア
+# enters at this cell is still to be measured in production after deploy.
+WHITE_HOUSE_CELLS = {10: {'ボス': (482, 365)}}
+for _chapter, _cells in WHITE_HOUSE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells
 
@@ -557,6 +567,61 @@ CH10_WALL_SE = (598, 452)          # mirrored about the gate axis x=492
 CH10_WALL_NW = (386, 294)          # mirrored about the roof centre y=365
 CH10_WALL_NE = (598, 294)
 CH10_GATE_STRIP_PX = 24            # on the carpet/gate axis: enter straight
+# Outer rectangle around the White House ring (v1946 relay): a camp whose
+# roster marker falls inside it, unbound to any castle above/below, is a
+# wall-surrounds camp the monthly boss_move relay walks out of.
+CH10_WH_AREA = (280, 220, 680, 520)
+# Only the measured south-gate point (492, 436) may enter the boss cell
+# directly; the wider ±24 gate strip is where a bounced direct march camps
+# (v1945-predecessor aim (488, 384) lines land at [472, 424] / [496, 440]).
+CH10_GATE_ENTER_PX = 12
+
+
+def in_ch10_wh_area(cell):
+    """True when ``cell`` is a numeric pair inside ``CH10_WH_AREA``."""
+    if (not isinstance(cell, (list, tuple)) or len(cell) != 2
+            or any(type(axis) not in (int, float) for axis in cell)):
+        return False
+    left, top, right, bottom = CH10_WH_AREA
+    return left <= cell[0] <= right and top <= cell[1] <= bottom
+
+
+def ch10_whitehouse_boss_leg(origin, boss_cell):
+    """Next hop a chapter-10 camp march can reach toward the boss cell.
+
+    Based on the #4922 ``ch10_whitehouse_leg`` relay geometry, with rule 1
+    narrowed to the proven south-gate point: only a unit already within
+    ±12px of (492, 436) goes straight to the boss cell. Every other camp
+    walks one leg that strictly lowers its relay rank (north corners ->
+    side/alcove aprons -> south road / carpet edge -> gate point -> boss),
+    so repeated monthly legs converge in at most four hops from anywhere
+    inside ``CH10_WH_AREA``. Returns ``None`` for an invalid origin/cell.
+    """
+    if (not isinstance(origin, (list, tuple)) or len(origin) != 2
+            or not isinstance(boss_cell, (list, tuple)) or len(boss_cell) != 2):
+        return None
+    try:
+        ox, oy = int(origin[0]), int(origin[1])
+        bx, by = int(boss_cell[0]), int(boss_cell[1])
+    except (TypeError, ValueError):
+        return None
+    gate_x, gate_y = CH10_BOSS_WAYPOINT
+    if (abs(ox - gate_x) <= CH10_GATE_ENTER_PX
+            and abs(oy - gate_y) <= CH10_GATE_ENTER_PX):
+        return (bx, by)                    # at the south gate: enter straight
+    if abs(ox - gate_x) <= CH10_GATE_STRIP_PX and by < oy <= 468:
+        return CH10_BOSS_WAYPOINT          # carpet strip edge: to the gate point
+    if oy >= 444:
+        return CH10_BOSS_WAYPOINT          # south road: open to the gate
+    if oy < 278:
+        return CH10_WALL_NW if ox < gate_x else CH10_WALL_NE
+    if ox <= 420:
+        return CH10_WALL_SW
+    if ox >= 564:
+        return CH10_WALL_SE
+    if oy >= by:
+        return (ox, CH10_WALL_SW[1])       # SW/SE alcove: straight south out
+    return CH10_WALL_NW if ox < gate_x else CH10_WALL_NE
 
 
 def ch10_whitehouse_recall_leg(origin, goal_cell):
@@ -651,7 +716,7 @@ BOSS_CASTLES: dict[int, str] = {
 
 # Chapters 7-12 each have one public boss flag. The same flag->cell anchor as
 # ordinary castles gives an approximate boss cell so the planner has a target
-# at all_captured instead of stopping with next_order() == None. Chapters 5/6
+# at all_captured instead of stopping with next_order() == None. Chapters 5/6/10
 # already carry measured cells above and win here; chapter 4's four sites and
 # chapter 9's moving boss stay special.
 APPROX_BOSS_CELLS: dict[int, tuple[int, int]] = {}

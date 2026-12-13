@@ -13,7 +13,8 @@ from ..os_layer.commands import menu_move, menu_to, move_actions, pad
 from ..os_layer.readers import MAP_PANEL_RIGHT, world_markers
 from ..os_layer.screen import camp_body_target, castle_roofs, own_camps
 from ..os_layer.world import NAME
-from ..state.camp_policy import BOSS_CAMP_EXEMPT_MONTHS
+from ..state.camp_policy import (BOSS_CAMP_EXEMPT_MONTHS,
+                                 CH10_WH_RELAY_EXTRA_MONTHS)
 from ..state.recall_phases import RecallStage, RecallVerificationStatus
 from ..state.session_phases import PostMonthStage, coerce_post_month_stage
 from ..state.regions import flow as _flow, world as _world, plan as _plan_region
@@ -117,7 +118,38 @@ def _camp_stays(mem):
     return camp_stays(mem)
 
 
-def _boss_camp_holds_siege(info):
+def _ch10_whitehouse_relay_camp(info, chapter=None):
+    """A chapter-10 camp inside the White House ring but bound to no castle.
+
+    v1946 relay: the wall corners / south road a boss_move leg lands on do
+    not bind to the boss (or any castle) in the roster marker — only
+    ``marker_field`` remains. Such a camp is part of the boss march, not a
+    straggler: marching it on monthly (``boss_move`` goal ``ボス``) walks it
+    around the wall leg by leg. A camp bound to a normal castle keeps that
+    castle's handling, and an injured/unmeasured one is not a relay camp:
+    it falls through to the ordinary recall home. ``mapping.field`` is
+    deliberately not used — it exists only when something bound.
+    """
+    if (chapter or 0) != 10 or not isinstance(info, dict):
+        return False
+    marker = info.get('marker')
+    if not isinstance(marker, dict) or marker.get('castle_candidate'):
+        return False
+    field = marker.get('marker_field')
+    if (not isinstance(field, (list, tuple)) or len(field) != 2
+            or any(type(axis) not in (int, float) for axis in field)):
+        return False
+    from ... import hanjuku_chart as chart
+    if not chart.in_ch10_wh_area(field):
+        return False
+    if info.get('broken') is True:
+        return False
+    hp, maximum = info.get('hp'), info.get('max_hp')
+    return (type(hp) is int and type(maximum) is int
+            and maximum > 0 and hp > maximum // 2)
+
+
+def _boss_camp_holds_siege(info, chapter=None):
     """Whether a boss-adjacent camp still justifies keeping the general there.
 
     #3505/#3512: a general camped just outside the boss castle is part of an
@@ -128,15 +160,21 @@ def _boss_camp_holds_siege(info):
     broken, camped at けっかい and never recalled). Recall him so the next
     monthly pass can repair him. An unread broken flag keeps the old exemption
     (never recall on unknown evidence).
+
+    v1946: a chapter-10 relay camp inside ``CH10_WH_AREA`` bound to no
+    castle (``_ch10_whitehouse_relay_camp``) also holds the siege — it is a
+    boss march resting at a wall waypoint, not a straggler.
     """
     from ... import hanjuku_chart as chart
     marker = info.get('marker')
     candidate = marker.get('castle_candidate') if isinstance(marker, dict) else None
-    return (isinstance(candidate, str) and chart.is_boss_castle(candidate)
-            and info.get('broken') is not True)
+    if (isinstance(candidate, str) and chart.is_boss_castle(candidate)
+            and info.get('broken') is not True):
+        return True
+    return _ch10_whitehouse_relay_camp(info, chapter)
 
 
-def _boss_move_ready(info):
+def _boss_move_ready(info, chapter=None):
     """A siege-holding camper healthy enough to march on to the boss again.
 
     #3505: the exemption keeps the siege, but an intact general (アルテミス
@@ -145,7 +183,7 @@ def _boss_move_ready(info):
     one keeps the plain exemption (負傷時は従来どおり).
     """
     hp, maximum = info.get('hp'), info.get('max_hp')
-    return (_boss_camp_holds_siege(info)
+    return (_boss_camp_holds_siege(info, chapter)
             and type(hp) is int and type(maximum) is int
             and maximum > 0 and hp > maximum // 2)
 
@@ -189,6 +227,11 @@ def _boss_move_goal(info, chapter, mem=None):
         if _boss_move_site_down(mem, info, chapter):
             return None
         return candidate
+    # v1946: a chapter-10 relay camp binds to no castle, so there is no
+    # candidate to carry; the single boss castle is the goal and the
+    # navigation layer walks it around the wall one leg at a time.
+    if _ch10_whitehouse_relay_camp(info, chapter):
+        return chart.boss_castle(10)
     return None
 
 
@@ -259,8 +302,20 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
             # never holds the siege (docich#3659 follow-up: ヴィーナス).
             # #4912: only apply siege exemption / boss_move once the chapter's
             # boss castle is actually unlocked.
-            if (boss_unlocked and _boss_camp_holds_siege(info)
-                    and int(months.get(name) or 0) <= BOSS_CAMP_EXEMPT_MONTHS):
+            # v1946 relay budget: this branch is entered only for a boss-bound
+            # camp or a chapter-10 relay camp, and the relay can need four
+            # monthly legs, so chapter 10 gets CH10_WH_RELAY_EXTRA_MONTHS more
+            # (5 total). Still finite: past the limit it recalls home through
+            # the non-boss leg as before. The extension is only for a general
+            # who will actually march (``_boss_move_ready``): an injured or
+            # unmeasured camper stays put either way, so his plain exemption
+            # keeps the ordinary three months instead of being stretched.
+            holds_siege = _boss_camp_holds_siege(info, chapter)
+            exempt_limit = BOSS_CAMP_EXEMPT_MONTHS
+            if chapter == 10 and _boss_move_ready(info, chapter):
+                exempt_limit += CH10_WH_RELAY_EXTRA_MONTHS
+            if (boss_unlocked and holds_siege
+                    and int(months.get(name) or 0) <= exempt_limit):
                 # g1342 2026-11-25 01:12: the 北西 king was already down, but
                 # the camp site still mapped onto 北西, so the exemption fed a
                 # boss_move Y jump to a cleared site and kept three egg-holders
@@ -271,7 +326,7 @@ def _tasks(statuses, names, boss_camp_months=None, camp_stays=False, road=False,
                     continue
                 # #3505: an intact siege camper marches on to the boss by the
                 # camp menu's いどう instead of idling the exempt months away.
-                if _boss_move_ready(info):
+                if _boss_move_ready(info, chapter):
                     # ``chapter=None`` keeps the historical shape for callers
                     # that did not measure a chapter (unit fixtures); the live
                     # arm path always passes it, so a chapter-4 site name is
@@ -378,7 +433,7 @@ def _count_boss_camps(mem, statuses, scope, boss_unlocked, *, fresh):
         return
     camping = {name for name, row in (statuses or {}).items()
                if isinstance(row, dict) and row.get('location') == 'camp'
-               and _boss_camp_holds_siege(row)}
+               and _boss_camp_holds_siege(row, mem.get('chapter'))}
     previous = {name: int(value) for name, value in
                 (mem.get('boss_camp_exempt') or {}).items()
                 if isinstance(name, str) and type(value) is int}
