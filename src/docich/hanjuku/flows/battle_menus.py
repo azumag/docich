@@ -5503,6 +5503,19 @@ def _monster_status_tried(mem, battle, ally, enemy) -> dict[str, str]:
             if slot in ('skill1', 'skill2') and isinstance(name, str)}
 
 
+def _monster_status_same_turn(mem, battle, ally, enemy) -> bool:
+    """True while still inside the same-turn redraw window after the first send."""
+    if ally is None or enemy is None:
+        return False
+    store, key = _monster_status_tried_store(mem, battle)
+    state = store.get(key)
+    if not isinstance(state, dict) or state.get('scope') != [ally.name, enemy.name]:
+        return False
+    tick, sent_tick = mem.get('tick'), state.get('tick')
+    return (type(tick) is int and type(sent_tick) is int
+            and 0 <= tick - sent_tick <= MONSTER_STALL_SAME_TURN_TICKS)
+
+
 def _note_monster_status_tried(mem, battle, ally, enemy, action, skill_name):
     """Record one attempted send of a latch-target skill (idempotent)."""
     if ally is None or enemy is None or action not in ('skill1', 'skill2') or not skill_name:
@@ -5513,6 +5526,8 @@ def _note_monster_status_tried(mem, battle, ally, enemy, action, skill_name):
     if (not isinstance(state, dict) or state.get('scope') != scope
             or not isinstance(state.get('tried'), dict)):
         state = store[key] = {'scope': scope, 'tried': {}}
+    if action in state['tried']:
+        return
     state['tried'][action] = skill_name
     state['tick'] = mem.get('tick')
 
@@ -5817,10 +5832,11 @@ def monster_menu_step(screen: Screen, mem):
     # where the latch takes over. One recorded send reaches
     # MONSTER_STATUS_SKILL_TRIES=1, so presence in the tried dict blocks.
     status_tried = _monster_status_tried(mem, cur_battle, ally, enemy)
+    status_same_turn = _monster_status_same_turn(mem, cur_battle, ally, enemy)
     repeat_slots = (tuple(slot for slot in _monster_status_repeat_slots(
                         owner, ally, enemy, lampkin_skills)
                         if slot in status_tried)
-                    if MONSTER_STATUS_SKILL_TRIES <= 1 else ())
+                    if MONSTER_STATUS_SKILL_TRIES <= 1 and not status_same_turn else ())
     # A live deployment can change a rule while the menu HP stays unchanged.
     # Re-evaluate old cached choices on the first new-policy observation.
     special_epoch = ('20261029-omedetori-v1' if omedetori_cycle
