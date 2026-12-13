@@ -71,9 +71,41 @@ BUSY_KEYS = (
 )
 
 
+def _sortie_attempt_busy(mem, attempt):
+    """Whether the departure marker still owns an input procedure.
+
+    A confirmed attempt is launch-time evidence, not a march-length session.
+    The other launch consumers already stop treating it as live after
+    ``SORTIE_ATTEMPT_TTL``; keeping it here starved the post-month census for
+    months in ch9 (every ``card_census_wait`` carried ``sortie_attempt`` after
+    its order and sortie were gone).  An attempt without any tick cannot be
+    aged and remains busy, as does a fresh one.
+    """
+    if not isinstance(attempt, dict):
+        return bool(attempt)
+    if attempt.get('interrupted'):
+        return False
+    stamp = attempt.get('confirmation_tick')
+    if type(stamp) is not int:
+        stamp = attempt.get('tick')
+    now = mem.get('tick')
+    if type(stamp) is not int or type(now) is not int:
+        return True
+    from ..strategy.corridor import SORTIE_ATTEMPT_TTL
+    return 0 <= now - stamp <= SORTIE_ATTEMPT_TTL
+
+
 def _busy(mem):
     """Keys of procedures that are in flight right now."""
-    return [key for key in BUSY_KEYS if owned_value(mem, key)]
+    busy = []
+    for key in BUSY_KEYS:
+        value = owned_value(mem, key)
+        if key == 'sortie_attempt':
+            if _sortie_attempt_busy(mem, value):
+                busy.append(key)
+        elif value:
+            busy.append(key)
+    return busy
 
 
 def _disabled(mem):
