@@ -156,6 +156,9 @@ FULLWIDTH_DIGITS = str.maketrans('０１２３４５６７８９', '0123456789')
 CARD_LIST_SAME_FRAME_LIMIT = 12
 # docich#5981: idle observations allowed while no use receipt is calibrated.
 CARD_UNCLASSIFIED_LIMIT = 20
+# A retry whose visible same-name count dropped may be the next physical copy.
+# Require two distinct agreeing frames, but do not let a static redraw freeze the list.
+CARD_RETRY_COPY_COUNT_WAITS = 4
 # Owner 2026-11-24: 相手（敵が召喚したモンスター）がゾンビなら卵を使わず
 # 白兵で対処する。ゾンビパンチは0ダメージ、ケアルは自己回復で、将軍を倒す
 # 即死・自爆の技能を持たない (hanjuku_reference.MONSTER_SKILLS)。原典チャート
@@ -552,8 +555,10 @@ def _reconcile_empty_selected_cards(mem, cur, source):
                if isinstance(card, str)]
     if not entries:
         return None
+    missing_after = {card for card in (cur.get('cards_missing_after_selection') or ())
+                     if isinstance(card, str)}
     missing = {card for card in (cur.get('cards_missing') or ())
-               if isinstance(card, str)}
+               if isinstance(card, str)} - missing_after
     used_counts = Counter(card for card in (cur.get('cards_used') or ())
                           if isinstance(card, str))
     unclassified_before = Counter(card for card in (cur.get('cards_unclassified') or ())
@@ -562,6 +567,9 @@ def _reconcile_empty_selected_cards(mem, cur, source):
                               if isinstance(card, str))
     booked_counts = used_counts + (unclassified_before - unbooked_before)
     entry_counts = Counter(card for card in entries if card not in missing)
+    pending = cur.get('card_pending_confirm')
+    if isinstance(pending, dict) and pending.get('card') in entry_counts:
+        cur.pop('card_pending_confirm', None)
     additions = []
     for card in entries:
         if card in missing:
@@ -570,8 +578,6 @@ def _reconcile_empty_selected_cards(mem, cur, source):
             used_counts[card] -= 1
         else:
             additions.append(card)
-    if not additions:
-        return None
     unclassified = cur.setdefault('cards_unclassified', [])
     unbooked = cur.get('cards_unbooked_unclassified')
     unbooked = unbooked if isinstance(unbooked, list) else []
@@ -588,6 +594,8 @@ def _reconcile_empty_selected_cards(mem, cur, source):
                 removed[card] += 1
             if card in unbooked:
                 unbooked.remove(card)
+    if not additions and not removed:
+        return None
     cur['card_consumption_complete'] = True
     confirmed = Counter(card for card in (cur.get('cards_used') or ())
                         if isinstance(card, str) and card in entries)
@@ -3086,6 +3094,66 @@ def _card_unclassified_stalled(flow) -> bool:
     return idle >= CARD_UNCLASSIFIED_LIMIT
 
 
+def _retry_copy_count_reading(flow, screen, names, card):
+    """Track distinct-frame agreement for a retried same-name card count."""
+    count = names.count(card)
+    sha = getattr(screen, 'frame_sha256', None)
+    if flow.get('retry_copy_count') != count:
+        readings = 1
+    elif sha is None or sha != flow.get('retry_copy_count_sha'):
+        readings = int(flow.get('retry_copy_count_readings') or 0) + 1
+    else:
+        readings = int(flow.get('retry_copy_count_readings') or 0)
+    flow['retry_copy_count'] = count
+    flow['retry_copy_count_readings'] = readings
+    if sha is not None:
+        flow['retry_copy_count_sha'] = sha
+    return count, readings
+
+
+def _confirm_copy_before_distinct_retry(mem, cur, flow, card, *, select_count, count, readings):
+    """Confirm the prior physical copy proved by a stable same-name count drop.
+
+    The active flow is about to become the next copy's selection.  Confirm only
+    one earlier copy here; the reopened row's own selection remains unconfirmed
+    until its own receipt arrives.
+    """
+    selection_counts = Counter(_card_selection_copy_entries(cur))
+    if selection_counts.get(card, 0) <= 0:
+        return False
+    used_counts = Counter(item for item in (cur.get('cards_used') or ())
+                          if isinstance(item, str))
+    if used_counts.get(card, 0) >= selection_counts.get(card, 0):
+        return False
+    unclassified = cur.get('cards_unclassified')
+    unclassified = unclassified if isinstance(unclassified, list) else []
+    unbooked = cur.get('cards_unbooked_unclassified')
+    unbooked = unbooked if isinstance(unbooked, list) else []
+    unclassified_counts = Counter(item for item in unclassified if isinstance(item, str))
+    unbooked_counts = Counter(item for item in unbooked if isinstance(item, str))
+    booked_counts = used_counts + (unclassified_counts - unbooked_counts)
+    if booked_counts.get(card, 0) < used_counts.get(card, 0) + 1:
+        _book_card_spent(mem, cur, flow, card)
+    if card in unclassified:
+        unclassified.remove(card)
+        if card in unbooked:
+            unbooked.remove(card)
+    pending = cur.get('card_pending_confirm')
+    if isinstance(pending, dict) and pending.get('card') == card:
+        cur.pop('card_pending_confirm', None)
+    _note_card_used(cur, card)
+    observed = {'evidence': 'card_count_drop_before_retry',
+                'count_at_select': select_count, 'count': count,
+                'readings': readings}
+    _record(mem, 'battle_card_effect_confirmed', **_battle_labels(cur), card=card,
+            observed_metric=observed, expected='再開した一覧で同名札の枚数が減っていること',
+            reason='同名札の枚数減少が安定したため、再選択前の現物を消費済みとして確定する')
+    _note_card_flow_event(mem, cur, 'effect_confirmed', card=card,
+                          evidence='card_count_drop_before_retry',
+                          ally_hp=cur.get('ally_hp'), enemy_hp=cur.get('enemy_hp'))
+    return True
+
+
 def card_list_step(screen: Screen, mem):
     """Keep card intention/selection separate from observed consumption."""
     _migrate_card_evidence(mem)
@@ -3177,6 +3245,8 @@ def card_list_step(screen: Screen, mem):
                 _mark_cards_empty(mem, cur, screen, 'card_list')
             else:
                 cur.setdefault('cards_missing', []).append(flow['card'])
+                if flow['card'] in (cur.get('cards_selected') or []):
+                    cur.setdefault('cards_missing_after_selection', []).append(flow['card'])
             cur.pop('card_damage_list_blocked', None)
             if not cur.get('deviation_reason'):
                 cur['strategy_variant'] = 'chart_card_unavailable'
@@ -3218,6 +3288,24 @@ def card_list_step(screen: Screen, mem):
                         resulting_event='replacement_not_yet_selected',
                         reason=('非致死拒否は撤回するが、実一覧では致死・回復など優先度の高い札を先に選ぶ'
                                 if retired else '予定札の致死判定を満たさないため実一覧で根拠を満たす札へ移動'))
+        retry_same_copy = (flow.get('announce_retried') is True
+                           and flow.get('announce_retry_card') == flow.get('card'))
+        retry_is_next_copy = False
+        if retry_same_copy:
+            count, readings = _retry_copy_count_reading(flow, screen, names, flow['card'])
+            at_select = flow.get('names_at_select')
+            select_count = at_select.count(flow['card']) if isinstance(at_select, list) else 0
+            count_dropped = select_count > count
+            if count_dropped and readings < 2:
+                waits = int(flow.get('retry_copy_count_waits') or 0) + 1
+                flow['retry_copy_count_waits'] = waits
+                if waits <= CARD_RETRY_COPY_COUNT_WAITS:
+                    return []
+            retry_is_next_copy = count_dropped and readings >= 2
+            if retry_is_next_copy:
+                _confirm_copy_before_distinct_retry(
+                    mem, cur, flow, flow['card'],
+                    select_count=select_count, count=count, readings=readings)
         # The list may retain its cursor after a failed/partial input. Never
         # assume row zero or send a multi-key selection from an old image.
         move = _menu_move_batch(screen, flow['card'], _battle_menu_to(screen, flow['card']))
@@ -3239,8 +3327,7 @@ def card_list_step(screen: Screen, mem):
         cur['card_damage_rescue_needed'] = False
         cur['card_consumption_complete'] = False
         cur.setdefault('cards_selected', []).append(flow['card'])
-        if (flow.get('announce_retried') is True
-                and flow.get('announce_retry_card') == flow.get('card')):
+        if retry_same_copy and not retry_is_next_copy:
             cur.setdefault('cards_retry_selected', []).append(flow['card'])
         _clear_summon_card_open_count(cur, flow['card'])
         _note_card_flow_event(mem, cur, 'select', card=flow['card'],
@@ -3270,6 +3357,10 @@ def card_list_step(screen: Screen, mem):
         absent_text = _is_empty_card_list_text(screen)
         if absent_text and not names:
             _mark_cards_empty(mem, cur, screen, 'card_announce')
+            flow['stage'] = 'done'
+            cur['card_consumption_complete'] = True
+            cur['card_flow'] = None
+            return [pad('b')]
         sha = getattr(screen, 'frame_sha256', None)
         at_select = flow.get('names_at_select')
         card = flow.get('card')
