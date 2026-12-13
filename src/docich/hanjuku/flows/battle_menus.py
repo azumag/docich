@@ -10,7 +10,7 @@ import time
 from collections import Counter
 from types import SimpleNamespace
 
-from ..os_layer.screen import (OKUNOTE_CHOICES, Screen, _confused_egg_battle_menu_rows,
+from ..os_layer.screen import (OKUNOTE_CHOICES, Screen, _card_picker_rows, _confused_egg_battle_menu_rows,
                                _grey_retreat_row, _retreat_row_grey_or_absent,
                                _status_attack_only_egg_battle_menu_rows,
                                _status_locked_egg_battle_menu_rows)
@@ -1741,6 +1741,13 @@ def summon_dialogue_pace(screen, mem, phase, kind, actions, digest):
         mem.pop('summon_scene', None)
         mem.pop('summon_dialogue_paced_pending', None)
         scene = False
+    if _card_picker_rows(screen) and isinstance(battle, dict) and isinstance(battle.get('card_flow'), dict):
+        # The human card picker can itself classify as text. Its selection is
+        # the same single-A shape as a dialogue advance, but it belongs to the
+        # card flow; replacing it with the paced no-input strands an already
+        # recorded selection as consumption-unconfirmed without ever pressing it.
+        mem.pop('summon_dialogue', None)
+        return actions
     if (actions not in ([], [pad('a')]) or phase not in ('dialogue', 'field', 'event', 'concert')
             or kind not in ('text', 'unknown') or not scene):
         mem.pop('summon_dialogue', None)
