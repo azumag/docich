@@ -493,3 +493,142 @@ def test_real_card_list_parses_as_text_with_readable_picker_rows(fixture, target
     names = [w for _, _, w in _options(screen) if w in ALL_CARD_NAMES]
     assert target in names
     assert _battle_menu_to(screen, target) is not None
+
+
+def test_egg_race_open_retries_once_after_the_critical_early_window(monkeypatch):
+    # docich#6806 (g1639 ch9 10-10): ポワソン 13 HP / アポロン 74 HP で
+    # 開幕ノリウツールのBが開かず、full draw windowの8戦闘フレームを待つ間に
+    # 致死圏へ入った。卵なし・敵卵あり/総合戦力劣勢の札開放は、通常の描画待ちより
+    # 早い bounded retry を1回だけ許し、その後は従来の間隔へ戻す。
+    from docich.hanjuku.judgment import battle as rules
+
+    mem = memory('ノリウツール', enemy='アポロン', enemy_hp=74,
+                 ally='ポワソン', ally_hp=13, soldiers=(1, 6), side='attack')
+    mem['chapter'] = 9
+    cur = mem['battle']
+    cur['ally_soldiers'] = 1
+    cur['enemy_soldiers'] = 6
+    cur['card_soldiers_current'] = True
+    now = [100.0]
+    monkeypatch.setattr(rules.time, 'monotonic', lambda: now[0])
+    rules._begin_card_flow(mem, cur, {'card': 'ノリウツール', 'stage': 'menu',
+                                      'tactic_id': 'issue6806'},
+                           source='test')
+    assert rules._egg_race_pressure(mem, cur) is True
+    assert rules._score_pressure(mem, cur) is True
+
+    for elapsed in (101.0, 102.0, 102.9):
+        now[0] = elapsed
+        assert p.battle_step(panel(mem, soldiers=(1, 6)), mem) == []
+    now[0] = 103.1
+    assert p.battle_step(panel(mem, soldiers=(1, 6)), mem) == [p.pad('b')]
+    retry = next(r for r in reversed(mem['_records'])
+                 if r['decision'] == 'battle_card_menu_open_retry')
+    assert retry['card'] == 'ノリウツール'
+    assert retry['observed_metric']['retry'] == 1
+    assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
+    assert retry['observed_metric']['open_elapsed_s'] >= 3.0
+
+    now[0] = 104.2
+    assert p.battle_step(panel(mem, soldiers=(1, 6)), mem) == []
+    assert cur['card_flow']['menu_open_retries'] == 1
+
+
+def test_higher_hp_pressure_open_keeps_the_full_draw_window(monkeypatch):
+    # The early retry is only for a losing low-HP/burst-danger fight.  An
+    # egg/score-pressure opening with enough remaining HP still waits for the
+    # measured menu draw window because B toggles the command menu.
+    from docich.hanjuku.judgment import battle as rules
+
+    mem = memory('ノリウツール', enemy='アポロン', enemy_hp=74,
+                 ally='ポワソン', ally_hp=36, soldiers=(6, 6), side='attack')
+    mem['chapter'] = 9
+    cur = mem['battle']
+    cur['ally_soldiers'] = 6
+    cur['enemy_soldiers'] = 6
+    cur['card_soldiers_current'] = True
+    now = [100.0]
+    monkeypatch.setattr(rules.time, 'monotonic', lambda: now[0])
+    rules._begin_card_flow(mem, cur, {'card': 'ノリウツール', 'stage': 'menu',
+                                      'tactic_id': 'issue6806-high-hp'},
+                           source='test')
+    assert rules._egg_race_pressure(mem, cur) is True
+    assert rules._score_pressure(mem, cur) is True
+
+    for elapsed in (101.0, 102.0, 103.1):
+        now[0] = elapsed
+        assert p.battle_step(panel(mem, soldiers=(6, 6)), mem) == []
+    now[0] = 104.0
+    for _ in range(4):
+        assert p.battle_step(panel(mem, soldiers=(6, 6)), mem) == []
+    assert p.battle_step(panel(mem, soldiers=(6, 6)), mem) == [p.pad('b')]
+    retry = next(r for r in reversed(mem['_records'])
+                 if r['decision'] == 'battle_card_menu_open_retry')
+    assert retry['observed_metric']['evidence'] == 'confirm_wait_expired'
+
+
+def test_context_mismatch_battle_frames_still_age_the_critical_open(monkeypatch):
+    # #6806 の開戦直後は、battle 分類のまま名前/HPの一時不一致や描画途中へ
+    # 入ると、従来は combatant mismatch の early return で開放待ちが進まなかった。
+    # 未確認の開幕札フローがある限り、その battle 画面も開放途中の所有フレームとして
+    # 同じ bounded retry clock を進める。
+    from docich.hanjuku_screen import Battle, Screen
+    from docich.hanjuku.judgment import battle as rules
+
+    mem = memory('ノリウツール', enemy='アポロン', enemy_hp=74,
+                 ally='ポワソン', ally_hp=13, soldiers=(1, 6), side='attack')
+    mem['chapter'] = 9
+    cur = mem['battle']
+    cur['ally_soldiers'] = 1
+    cur['enemy_soldiers'] = 6
+    cur['card_soldiers_current'] = True
+    now = [100.0]
+    monkeypatch.setattr(rules.time, 'monotonic', lambda: now[0])
+    rules._begin_card_flow(mem, cur, {'card': 'ノリウツール', 'stage': 'menu',
+                                      'tactic_id': 'issue6806-mismatch'},
+                           source='test')
+
+    def mismatched():
+        return Screen([], None, '', kind='battle',
+                      battle=Battle('アポロン', 74, 'ブラウニー', 13),
+                      field_soldiers=(1, 6))
+
+    for elapsed in (101.0, 102.0, 102.9):
+        now[0] = elapsed
+        assert p.battle_step(mismatched(), mem) == []
+    now[0] = 103.1
+    assert p.battle_step(mismatched(), mem) == [p.pad('b')]
+    retry = next(r for r in reversed(mem['_records'])
+                 if r['decision'] == 'battle_card_menu_open_retry')
+    assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
+    assert retry['observed_metric']['transition_screen'] == 'battle_context_mismatch'
+
+
+@pytest.mark.parametrize('retries', [1, 2])
+def test_critical_early_window_applies_only_before_the_first_retry(monkeypatch, retries):
+    # Devin Review on #6807: 3秒窓は最初の開放B専用。通常再送のあとに
+    # 低HPへ落ちても、次の再送・最終確認を3秒へ短縮しない。再送後は
+    # B toggle対策の8戦闘フレーム間隔を守る。
+    from docich.hanjuku.judgment import battle as rules
+
+    mem = memory('ノリウツール', enemy='アポロン', enemy_hp=74,
+                 ally='ポワソン', ally_hp=19, soldiers=(1, 6), side='attack')
+    mem['chapter'] = 9
+    cur = mem['battle']
+    cur['ally_soldiers'] = 1
+    cur['enemy_soldiers'] = 6
+    cur['card_soldiers_current'] = True
+    now = [100.0]
+    monkeypatch.setattr(rules.time, 'monotonic', lambda: now[0])
+    rules._begin_card_flow(mem, cur, {'card': 'ノリウツール', 'stage': 'menu',
+                                      'tactic_id': 'issue6807-review'},
+                           source='test')
+    flow = cur['card_flow']
+    flow['menu_open_retries'] = retries
+    flow['menu_open_last_b_frame'] = 8
+    flow['battle_frames_without_receipt'] = 11
+
+    now[0] = 103.1
+    assert p.battle_step(panel(mem, soldiers=(1, 6)), mem) == []
+    assert cur.get('card_flow') is flow
+    assert flow['menu_open_retries'] == retries

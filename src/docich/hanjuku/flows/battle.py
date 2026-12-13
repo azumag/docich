@@ -35,7 +35,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
                                _card_chain_attempt_count, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
                                _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
-                               _card_melee_ready, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
+                               _card_melee_ready, _card_menu_open_retry_due, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
                                _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
@@ -997,7 +997,7 @@ def _settle_unreadable_command_open(mem, cur, pending):
             reason='開くBの確認が未読可パネルのまま上限を超えたため、未確認の開放待ちを清算して白兵へ戻す')
 
 
-def _unreadable_battle_frame(screen, mem, cur):
+def _unreadable_battle_frame(screen, mem, cur, *, transition_screen='battle_unreadable'):
     """One 'battle'-classified frame whose HP panel cannot be read.
 
     ``_command_open_wait`` sits past this early return, so while the panel
@@ -1017,20 +1017,29 @@ def _unreadable_battle_frame(screen, mem, cur):
         if stage == 'menu' and not flow.get('read_kit'):
             flow['battle_frames_without_receipt'] = int(flow.get('battle_frames_without_receipt') or 0) + 1
             waited = flow['battle_frames_without_receipt']
-            since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
-            if since_b < CARD_MENU_OPEN_DRAW_WAITS:
+            evidence, open_elapsed = _card_menu_open_retry_due(mem, cur, flow)
+            if evidence is None:
                 return []
             retries = int(flow.get('menu_open_retries') or 0)
             if retries < CARD_MENU_OPEN_RETRIES:
                 flow['menu_open_last_b_frame'] = waited
                 flow['menu_open_retries'] = retries + 1
+                flow['menu_open_issued_at'] = time.monotonic()
+                if evidence == 'critical_open_unconfirmed':
+                    flow['critical_open_retry_used'] = True
+                metric = {'retry': retries + 1,
+                          'battle_frames_without_receipt': waited,
+                          'transition_screen': transition_screen,
+                          'evidence': evidence}
+                if open_elapsed is not None:
+                    metric['open_elapsed_s'] = round(open_elapsed, 3)
                 _record(mem, 'battle_card_menu_open_retry', **_battle_labels(cur),
                         card=flow.get('card'),
-                        observed_metric={'retry': retries + 1,
-                                         'battle_frames_without_receipt': waited,
-                                         'transition_screen': 'battle_unreadable'},
+                        observed_metric=metric,
                         resulting_event='menu_open_retry_not_yet_confirmed',
-                        reason='開放Bのあと未読可の戦闘画面が描画待ちを超えて続くため、開き途中の取消しを避けつつ間隔を置いて再送する')
+                        reason=('開放Bのあと未読可の戦闘画面が致死圏の早期窓まで続くため、1回だけ再送する'
+                                if evidence == 'critical_open_unconfirmed' else
+                                '開放Bのあと未読可の戦闘画面が描画待ちを超えて続くため、開き途中の取消しを避けつつ間隔を置いて再送する'))
                 return [pad('b')]
             _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
             if selection_in_flight:
@@ -1158,6 +1167,16 @@ def battle_step(screen: Screen, mem):
                 or _attack_defender_successor(mem, cur, b) or _unlocated_successor(mem, cur, b)):
             if not _finished_record_replaced(mem, cur, b):
                 _card_battle_reading(screen, cur, mem)
+                flow = cur.get('card_flow')
+                if (isinstance(flow, dict) and flow.get('stage') == 'menu'
+                        and not flow.get('read_kit')):
+                    # The opening exchange can make a complete OCR read stale or
+                    # wrong while the command menu is still drawing.  Keep that
+                    # bounded open clock moving; otherwise no retry is ever sent
+                    # even though every foreground frame is battle-classified
+                    # (#6806).  The unchanged retry budget bounds a truly new battle.
+                    return _unreadable_battle_frame(
+                        screen, mem, cur, transition_screen='battle_context_mismatch')
                 return []
         cur = None
     elif cur:
@@ -1559,20 +1578,31 @@ def battle_step(screen: Screen, mem):
                 # 01:42: B,B in the first two seconds, melee frame at the
                 # selection press, death 15 s later with the card unused).
                 # Wait out the draw window after each B before concluding the
-                # press was not received.
-                since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
-                retries = int(flow.get('menu_open_retries') or 0)
-                if since_b < CARD_MENU_OPEN_DRAW_WAITS:
+                # press was not received.  A losing low-HP/burst-danger opening
+                # gets one shorter timed retry first; otherwise the full window
+                # itself consumes the rescue window (#6806).
+                evidence, open_elapsed = _card_menu_open_retry_due(mem, cur, flow)
+                if evidence is None:
                     return []
+                retries = int(flow.get('menu_open_retries') or 0)
                 if retries < CARD_MENU_OPEN_RETRIES:
                     flow['menu_open_last_b_frame'] = waited
                     flow['menu_open_retries'] = retries + 1
+                    flow['menu_open_issued_at'] = time.monotonic()
+                    if evidence == 'critical_open_unconfirmed':
+                        flow['critical_open_retry_used'] = True
+                    metric = {'retry': retries + 1,
+                              'battle_frames_without_receipt': waited,
+                              'evidence': evidence}
+                    if open_elapsed is not None:
+                        metric['open_elapsed_s'] = round(open_elapsed, 3)
                     _record(mem, 'battle_card_menu_open_retry', **_battle_labels(cur),
                             card=flow.get('card'),
-                            observed_metric={'retry': retries + 1,
-                                             'battle_frames_without_receipt': waited},
+                            observed_metric=metric,
                             resulting_event='menu_open_retry_not_yet_confirmed',
-                            reason='開放Bから描画待ちを空けてもメニューが開かないため、開き途中の取消しを避け間隔を置いて再送する')
+                            reason=('開放Bの確認が致死圏の早期窓まで取れないため、1回だけ再送する'
+                                    if evidence == 'critical_open_unconfirmed' else
+                                    '開放Bから描画待ちを空けてもメニューが開かないため、開き途中の取消しを避け間隔を置いて再送する'))
                     return [pad('b')]
                 _card_use_unclassified(mem, cur, '実使用告知を確認できないまま白兵戦へ復帰')
                 return []
