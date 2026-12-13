@@ -119,6 +119,31 @@ def _launched_carried_snapshot(mem, ally):
     return step, snap
 
 
+def _receipt_owned_sortie(mem, step, ally):
+    """The active or retired sortie row owning this actor's receipt."""
+    rows = []
+    current = _sorties(mem).get(step)
+    if isinstance(current, dict):
+        rows.append(current)
+    retired = (_world(mem).get('retired_sorties') or {}).get(step)
+    if isinstance(retired, list):
+        rows.extend(row for row in retired if isinstance(row, dict))
+    matches = []
+    for row in rows:
+        binding = row.get('departure_binding')
+        confirm = row.get('confirmation_tick')
+        if (isinstance(binding, dict) and binding.get('step') == step
+                and binding.get('general') == ally
+                and binding.get('general') == row.get('general')
+                and binding.get('source') == row.get('source')
+                and type(binding.get('confirm_tick')) is int
+                and type(confirm) is int and binding['confirm_tick'] == confirm):
+            matches.append((confirm, len(matches), row))
+    if not matches:
+        return None
+    return max(matches, key=lambda item: (item[0], item[1]))[2]
+
+
 def _boss_tactics_allowed(mem, cur):
     """Gate carried boss cards on entry text or a measured chapter-boss name.
 
@@ -495,6 +520,14 @@ def _book_card_spent(mem, cur, flow, card):
         return
     spent = mem.setdefault('kit_spent', {}).setdefault(step, [])
     spent.append(card)
+    # A step can be re-launched while the earlier unit is still marching.
+    # Keep the same consumption on the exact sortie receipt too; the shared
+    # step ledger is reset for the new launch and cannot separate the two.
+    sortie = _receipt_owned_sortie(mem, step, (cur or {}).get('ally'))
+    if isinstance(sortie, dict):
+        own = sortie.setdefault('kit_spent', [])
+        if isinstance(own, list):
+            own.append(card)
 
 
 def _note_card_used(cur, card):
