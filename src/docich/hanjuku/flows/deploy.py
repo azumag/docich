@@ -4001,12 +4001,12 @@ def deploy_step(screen: Screen, mem, *, frame=None):
                         if unreadable_attempt:
                             row, created = unreadable_card_block.mark(
                                 mem, order, source=_source(order, mem), cards=want,
-                                step=order['step'], screen=screen.kind, attempt=unreadable_attempt)
+                                step=order['step'], attempt=unreadable_attempt)
                             if created:
                                 _record(mem, 'unreadable_card_loop_blocked',
                                         **_deploy_context(order, mem),
                                         observed_metric={'source': row['source'], 'cards': row['cards'],
-                                                         'month': row.get('month'), 'screen': row.get('screen'),
+                                                         'month': row.get('month'), 'screen': screen.kind,
                                                          'attempt': row.get('attempt'), 'strikes': row.get('strikes')},
                                         reason='不可読の切り札一覧から空携行確認へ進んだため、この出撃元の札付き出撃を同じ月内で停止する')
                             card_census_booking.book(mem, 'unreadable_card_loop')

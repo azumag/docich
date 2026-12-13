@@ -197,7 +197,7 @@ def order_blocked(mem, order, *, source=None):
                  order.get('target')) is not None
 
 
-def mark(mem, order, *, source, cards, step, screen=None, attempt=None):
+def mark(mem, order, *, source, cards, step, attempt=None):
     """Block this route for the failure month and return ``(row, created)``.
 
     The block is confined to the month that measured the failure (and to
@@ -228,8 +228,6 @@ def mark(mem, order, *, source, cards, step, screen=None, attempt=None):
         row['purpose'] = purpose
         row['target'] = target
         row['cards'] = list(cards or ())
-    if isinstance(screen, str) and screen:
-        row['screen'] = screen
     if type(attempt) is int and attempt > 0:
         row['attempt'] = attempt
     for field, value in (('purposes', purpose), ('targets', target)):
