@@ -631,6 +631,46 @@ class PaperCornerAdapter(GameCornerAdapter):
         return root / "locks/paper-improve.lock", root / "trading/paper_improve_status.json"
 
 
+class ResearchPaperCornerAdapter:
+    """Production research paper corner through GameSwitch and the common program slot."""
+
+    def __init__(self, g, corner):
+        from .research_paper_corner import ResearchPaperCornerManager, RESEARCH_PAPER_VIEW_NAME
+
+        if corner.game != RESEARCH_PAPER_VIEW_NAME or corner.live_eligible is not False:
+            raise CornerExecutionError("Research paper identity/safety contract mismatch")
+        if corner.duration_minutes is None:
+            raise CornerExecutionError("research paper requires duration_minutes in catalog")
+        self.g, self.corner = g, corner
+        self.manager = ResearchPaperCornerManager(
+            g,
+            duration_minutes=corner.duration_minutes,
+        )
+        self.state_path = self.manager.state_path
+
+    def eligible(self):
+        return self.manager.eligible()
+
+    def observations(self):
+        return iter(self.manager.observations())
+
+    def run(self, request):
+        return self.manager.run_rotation(request["request_id"])
+
+    def reconcile_failed_start(self, request_id, *, state_file=None):
+        if state_file is not None and state_file != self.state_path.name:
+            return False
+        return self.manager.reconcile_failed_start(request_id)
+
+    def resources_released(self):
+        return self.manager.resources_released()
+
+    def recover_failed_restore(self):
+        """Timer-safe restore replay owned by the common scheduler (#2199)."""
+        runner = getattr(self.manager, "recover_failed_restore", None)
+        return runner() if callable(runner) else None
+
+
 class RetiredCornerObserver:
     """Observe a removed catalog entry until its old work is terminal."""
 
