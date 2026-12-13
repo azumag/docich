@@ -326,6 +326,8 @@ class PartialProjectionCase(PartialProjectionFixture):
 
     def test_merge_commit_with_protected_second_parent_holds_merged_independent_only(self):
         self.assertTrue(gw._is_ab_protected_path('twitch_predictions.sh'))
+        self.assertTrue(gw._is_ab_protected_path('lib/bridge_recovery.sh'))
+        self.assertTrue(gw._is_ab_protected_path('lib/mute_flag.py'))
         self.git(self.sub, 'checkout', '-q', '-b', 'side')
         self.sub_commit({P: 'p-v1\n'})
         self.sub_commit({Q: 'q-v1\n'})

@@ -428,8 +428,9 @@ AB_PROTECTED_EXACT_PATHS = frozenset({
     'lib/direct_broadcast_overlay.mjs', 'lib/direct_overlay.mjs',
     'lib/twica_overlay_proxy.mjs', 'lib/twica_legacy_owner.mjs',
     'lib/static_file_server.mjs', 'lib/jev_guarded_drop.mjs',
-    'lib/mute_flag_reader.mjs', 'lib/jev_game_nonce.mjs', 'lib/jev_drop_piece.mjs',
+    'lib/mute_flag_reader.mjs', 'lib/mute_flag.py', 'lib/jev_game_nonce.mjs', 'lib/jev_drop_piece.mjs',
     'lib/chrome_launch_lock.mjs', 'lib/game_observation.mjs',
+    'lib/bridge_recovery.sh',
     # Game and improvement loops.
     'eloop.sh', 'eloop_lib.sh', 'eloop_improve.sh', 'soren_loop.sh',
     'improve_daemon.sh', 'explore.sh', 'set_toggle.sh',
@@ -481,7 +482,7 @@ AB_INDEPENDENT_EVAL_SOURCED = frozenset({
     'broadcast/radio_celebration.sh', 'broadcast/comment.sh',
     'broadcast/comment_runtime_policy.sh', 'broadcast/comment_lib.sh',
     'broadcast/scheduler.sh', 'broadcast/comment_screen_context.sh',
-    'lib/outbound_queue.sh', 'lib/chat_clip_queue.sh', 'lib/bridge_recovery.sh',
+    'lib/outbound_queue.sh', 'lib/chat_clip_queue.sh',
     'soren91_control.sh',
 })
 AB_INDEPENDENT_EXACT_PATHS = frozenset({
@@ -503,7 +504,7 @@ AB_INDEPENDENT_PATH_PREFIXES = (
     'tools/short_video_', 'tools/macos/', 'config/voicevox_', 'overlays/',
     'prompts/radio_', 'prompts/comment_', 'lib/radio_', 'lib/comment_',
     'lib/news_', 'lib/fetch_', 'lib/direct_', 'lib/redacted_diag_',
-    'lib/closed_captions', 'lib/overlay_', 'lib/kick_', 'lib/mute_flag',
+    'lib/closed_captions', 'lib/overlay_', 'lib/kick_',
 )
 AB_INDEPENDENT_GLOBS = (
     'kick_*', 'twitch_*', 'youtube_*', 'voicevox_*', '*_tts.sh', 'direct_stream*.sh',
