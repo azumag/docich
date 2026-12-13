@@ -91,6 +91,17 @@ def _terminate_process_group(process):
         process.wait()
 
 
+def _prune_dead_group(children, process):
+    """Remove a replaced/failed player from children once its pgrp is gone."""
+    try:
+        os.killpg(process.pid, 0)
+    except ProcessLookupError:
+        if process in children:
+            children.remove(process)
+    except PermissionError:
+        pass
+
+
 # SDL2 の ffplay は、窓の framebuffer 用に OpenGL レンダラ(Mesa llvmpipe =
 # CPU のソフトウェア GL)を内部で作る。SDL_RENDER_DRIVER=software だけでは
 # 抑止できず(llvmpipe スレッドが居残る)、SDL_FRAMEBUFFER_ACCELERATION=0 も
@@ -307,6 +318,7 @@ def _ensure_projection_undecorated(title, env, x, y, *, process=None):
     or '' when it never appeared (or on any failure), so callers that must
     require a window can fail closed without extra polling.
     """
+    window_id = ''
     try:
         window_id = _projection_window_id(title, env, process=process)
         if not window_id:
@@ -319,7 +331,7 @@ def _ensure_projection_undecorated(title, env, x, y, *, process=None):
     except Exception as exc:  # noqa: BLE001 - never break the projection
         print(f'undecorate projection window failed: {type(exc).__name__}',
               file=sys.stderr, flush=True)
-        return ''
+        return window_id
 
 
 class ReprojectPolicy:
@@ -630,6 +642,7 @@ def main(argv=None) -> int:
                                    or process.poll() is not None):
                 if process.poll() is None:
                     _terminate_process_group(process)
+                _prune_dead_group(children, process)
                 raise RuntimeError('projection window did not appear')
             return process, width, height
 
@@ -667,12 +680,14 @@ def main(argv=None) -> int:
                     # restart) while the game kept running: re-attach it to the
                     # same owned source window. Bounded, opt-in, no adoption.
                     reproject.attempted(now)
+                    old_player = player
                     try:
                         player, width, height = start_projection(
                             window, require_window=True)
                     except Exception as exc:  # noqa: BLE001 - keep supervising
                         print(f'reproject failed: {exc}', flush=True)
                     else:
+                        _prune_dead_group(children, old_player)
                         player_alive_since = now
                         projection_failed = False
                         projection_failed_at = None
@@ -704,6 +719,7 @@ def main(argv=None) -> int:
                     if current_window != window and can_rebind:
                         if player.poll() is None:
                             _terminate_process_group(player)
+                        _prune_dead_group(children, player)
                         window = current_window
                         player, width, height = start_projection(window)
                         player_alive_since = time.monotonic()
