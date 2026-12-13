@@ -1,8 +1,11 @@
 import hashlib
 import http.client
+import importlib.util
 import json
 import os
+import shlex
 import shutil
+import subprocess
 import sys
 import threading
 from pathlib import Path
@@ -12,6 +15,13 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from docich import config, webui
+from docich.llm.chain_defaults import (
+    CHAIN_DEFAULTS,
+    OWNED_KEYS,
+    chain_default,
+    validate_chain_defaults,
+)
+from docich.llm.policy import parse_agents
 from docich.webui_resources_loader import LIMITS, ResourceError, ResourceLoader
 
 # 実 HTTP fixture の共有ヘルパー (issue #2346)。応答後に書く handler の完了を
@@ -22,6 +32,9 @@ from _webui_http_fixture import (  # noqa: E402
 )
 
 PACKAGED = Path(webui.__file__).with_name("webui_resources")
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CHAIN_LAUNCHER = REPO_ROOT / "bin" / "docich-chain-defaults"
+BUILD_SCRIPT = REPO_ROOT / "ops" / "build_webui_resources.py"
 
 
 def publish(root):
@@ -392,3 +405,241 @@ def test_fixture_teardown_waits_for_a_post_response_writer(resources, tmp_path):
     assert server.post_response_written.is_set(), (
         "post-response write did not complete before cleanup"
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 4a: chain defaults canonical module / build sync / launcher.
+# ---------------------------------------------------------------------------
+
+def _load_build_module():
+    spec = importlib.util.spec_from_file_location(
+        "docich_build_webui_resources", BUILD_SCRIPT
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _tmp_repo_root(tmp_path):
+    root = tmp_path / "repo"
+    resources_dir = root / "src/docich/webui_resources"
+    resources_dir.parent.mkdir(parents=True)
+    shutil.copytree(PACKAGED, resources_dir)
+    return root, resources_dir
+
+
+def _clean_env(extra=None):
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if key != "PYTHONPATH" and key not in OWNED_KEYS
+    }
+    env.update(extra or {})
+    return env
+
+
+def _run_chain_launcher(*args, cwd, env_extra=None, launcher=CHAIN_LAUNCHER):
+    return subprocess.run(
+        [str(launcher), *args],
+        cwd=cwd,
+        env=_clean_env(env_extra),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+
+
+def test_serialize_defaults_is_byte_identical_to_packaged_defaults(tmp_path):
+    build = _load_build_module()
+    current = (PACKAGED / "defaults.json").read_bytes()
+    assert build.serialize_defaults(
+        build.load_defaults(PACKAGED / "defaults.json")
+    ) == current
+    duplicate = tmp_path / "defaults.json"
+    duplicate.write_text('{"AI_COMMON_AGENTS":"a:b","AI_COMMON_AGENTS":"c:d"}\n')
+    with pytest.raises(ValueError):
+        build.load_defaults(duplicate)
+
+
+def test_build_sync_restores_owned_chain_keys_and_preserves_others(tmp_path):
+    build = _load_build_module()
+    root, resources_dir = _tmp_repo_root(tmp_path)
+    original_bytes = (resources_dir / "defaults.json").read_bytes()
+    original_data = json.loads(original_bytes)
+    tampered = build.load_defaults(resources_dir / "defaults.json")
+    tampered["AI_COMMON_AGENTS"] = "opencode:tampered-chain"
+    (resources_dir / "defaults.json").write_bytes(build.serialize_defaults(tampered))
+    assert build.find_chain_mismatches(
+        build.load_defaults(resources_dir / "defaults.json"), CHAIN_DEFAULTS
+    ) == ["AI_COMMON_AGENTS"]
+
+    build.main(root=root)
+
+    assert (resources_dir / "defaults.json").read_bytes() == original_bytes
+    synced = build.load_defaults(resources_dir / "defaults.json")
+    for key, value in original_data.items():
+        if key not in OWNED_KEYS:
+            assert synced[key] == value, key
+
+
+def test_backoff_sec_items_is_not_an_owned_chain_key():
+    build = _load_build_module()
+    assert "AI_BACKOFF_SEC_ITEMS" not in OWNED_KEYS
+    assert "AI_BACKOFF_SEC_ITEMS" not in CHAIN_DEFAULTS
+    data = build.load_defaults(PACKAGED / "defaults.json")
+    data["AI_BACKOFF_SEC_ITEMS"] = "tampered-model:1"
+    assert build.find_chain_mismatches(data, CHAIN_DEFAULTS) == []
+
+
+def test_canonical_chain_defaults_are_valid_and_match_packaged_defaults():
+    validate_chain_defaults()
+    assert OWNED_KEYS == (
+        "AI_COMMON_AGENTS",
+        "MODEL_IMPROVE_LIST",
+        "PEAK_HOURS_AGENT_PREFERENCE",
+    )
+    counts = {}
+    packaged = json.loads((PACKAGED / "defaults.json").read_text(encoding="utf-8"))
+    for key in OWNED_KEYS:
+        value = chain_default(key)
+        assert value == CHAIN_DEFAULTS[key] == packaged[key]
+        specs = parse_agents(value, {})
+        raws = [spec.raw for spec in specs]
+        counts[key] = len(raws)
+        assert len(raws) == len(set(raws)), key
+        assert ",".join(raws) == value, key
+    assert counts == {
+        "AI_COMMON_AGENTS": 13,
+        "MODEL_IMPROVE_LIST": 6,
+        "PEAK_HOURS_AGENT_PREFERENCE": 11,
+    }
+    with pytest.raises(TypeError):
+        CHAIN_DEFAULTS["AI_COMMON_AGENTS"] = "opencode:x"
+    with pytest.raises(ValueError):
+        validate_chain_defaults(
+            {**CHAIN_DEFAULTS, "AI_COMMON_AGENTS": "opencode:x;touch_evil"}
+        )
+    duplicate_chain = CHAIN_DEFAULTS["AI_COMMON_AGENTS"] + ",opencode:muse-spark-1.3-contributor-free"
+    with pytest.raises(ValueError):
+        validate_chain_defaults({**CHAIN_DEFAULTS, "AI_COMMON_AGENTS": duplicate_chain})
+
+
+def test_build_check_passes_on_real_tree(capsys):
+    build = _load_build_module()
+    build.main(["--check"])
+    captured = capsys.readouterr()
+    assert captured.out == "webui resource manifest: ok\n"
+
+
+def test_build_check_fails_on_chain_mismatch_copy(tmp_path, capsys):
+    build = _load_build_module()
+    root, resources_dir = _tmp_repo_root(tmp_path)
+    tampered = build.load_defaults(resources_dir / "defaults.json")
+    tampered["MODEL_IMPROVE_LIST"] = "opencode:tampered-check-value"
+    (resources_dir / "defaults.json").write_bytes(build.serialize_defaults(tampered))
+    with pytest.raises(SystemExit) as excinfo:
+        build.main(["--check"], root=root)
+    assert excinfo.value.code == 2
+    captured = capsys.readouterr()
+    assert "chain defaults out of sync" in captured.err
+    assert "MODEL_IMPROVE_LIST" in captured.err
+    assert "tampered-check-value" not in captured.out + captured.err
+
+
+def test_build_restores_defaults_and_manifest_on_validation_failure(tmp_path):
+    build = _load_build_module()
+    root, resources_dir = _tmp_repo_root(tmp_path)
+    tampered = build.load_defaults(resources_dir / "defaults.json")
+    tampered["AI_COMMON_AGENTS"] = "opencode:tampered-chain"
+    (resources_dir / "defaults.json").write_bytes(build.serialize_defaults(tampered))
+    tampered_bytes = (resources_dir / "defaults.json").read_bytes()
+    previous_manifest = (resources_dir / "manifest.json").read_bytes()
+    (resources_dir / "index.html").write_text(
+        "<!doctype html><html><body>truncated"
+    )
+    with pytest.raises(ResourceError):
+        build.main(root=root)
+    assert (resources_dir / "defaults.json").read_bytes() == tampered_bytes
+    assert (resources_dir / "manifest.json").read_bytes() == previous_manifest
+
+
+def test_chain_launcher_is_executable():
+    assert os.access(CHAIN_LAUNCHER, os.X_OK)
+
+
+def test_chain_launcher_default_sh_output_matches_canonical(tmp_path):
+    expected = "".join(
+        f'{key}="${{{key}:-{CHAIN_DEFAULTS[key]}}}"\n' for key in OWNED_KEYS
+    )
+    result = _run_chain_launcher(cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    assert result.stdout == expected
+
+
+def test_chain_launcher_json_output_matches_canonical(tmp_path):
+    result = _run_chain_launcher("--format", "json", cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+    expected = {key: CHAIN_DEFAULTS[key] for key in OWNED_KEYS}
+    assert result.stdout == json.dumps(expected, separators=(",", ":")) + "\n"
+    parsed = json.loads(result.stdout)
+    assert parsed == expected
+    assert list(parsed) == list(OWNED_KEYS)
+
+
+def test_chain_launcher_rejects_env_format(tmp_path):
+    result = _run_chain_launcher("--format", "env", cwd=tmp_path)
+    assert result.returncode == 2
+    assert result.stdout == ""
+
+
+@pytest.mark.parametrize(
+    "preset,expected",
+    [
+        ("opencode:preset-model", "opencode:preset-model"),
+        ("", CHAIN_DEFAULTS["AI_COMMON_AGENTS"]),
+        (None, CHAIN_DEFAULTS["AI_COMMON_AGENTS"]),
+    ],
+)
+def test_chain_launcher_eval_priority(tmp_path, preset, expected):
+    env_extra = {} if preset is None else {"AI_COMMON_AGENTS": preset}
+    script = (
+        f'eval "$({shlex.quote(str(CHAIN_LAUNCHER))})"; '
+        'printf "%s" "$AI_COMMON_AGENTS"'
+    )
+    result = subprocess.run(
+        ["bash", "-c", script],
+        cwd=tmp_path,
+        env=_clean_env(env_extra),
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == expected
+
+
+def test_chain_launcher_tampered_canonical_fails_closed(tmp_path):
+    tmp_root = tmp_path / "repo"
+    package_dir = tmp_root / "src/docich"
+    shutil.copytree(REPO_ROOT / "src/docich/llm", package_dir / "llm")
+    shutil.copy2(REPO_ROOT / "src/docich/__init__.py", package_dir / "__init__.py")
+    canonical = package_dir / "llm/chain_defaults.py"
+    canonical.write_text(
+        canonical.read_text(encoding="utf-8").replace(
+            "opencode:muse-spark-1.3-contributor-free",
+            "opencode:x;touch_evil",
+            1,
+        ),
+        encoding="utf-8",
+    )
+    launcher = tmp_root / "bin/docich-chain-defaults"
+    launcher.parent.mkdir(parents=True)
+    shutil.copy2(CHAIN_LAUNCHER, launcher)
+    os.chmod(launcher, 0o755)
+
+    result = _run_chain_launcher(cwd=tmp_path, launcher=launcher)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert result.stderr == "docich-chain-defaults: invalid chain defaults\n"

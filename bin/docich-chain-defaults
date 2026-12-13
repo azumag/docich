@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# docich canonical model-chain defaults launcher.
+#
+# Prints the owned chain defaults from src/docich/llm/chain_defaults.py as
+# shell assignments (KEY="${KEY:-value}", suitable for `eval`) or, with
+# --format json, as one JSON object. The caller's cwd (-P: never prepend it
+# to sys.path) nor its PYTHONPATH may shadow the package, mirroring
+# bin/docich-comment-profile. On any validation failure it prints nothing
+# to stdout and exits non-zero; callers must treat that as "no defaults".
+# Usage: docich-chain-defaults [--format sh|json]
+set -euo pipefail
+
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." >/dev/null 2>&1 && pwd)"
+export PYTHONPATH="$ROOT/src"
+exec python3 -P -m docich.llm.chain_defaults "$@"
