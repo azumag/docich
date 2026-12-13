@@ -380,6 +380,39 @@ def test_a_waiting_plan_and_cooldown_guards_do_not_block_the_read():
     assert _flow(mem)['card_census']['stage'] == 'menu'
 
 
+def test_a_stale_confirmed_sortie_attempt_does_not_starve_the_read():
+    # Live g1639 ch9 (issue #6813): the attempt's order and sortie were already
+    # gone, yet every card_census_wait still listed sortie_attempt; the full
+    # read stayed overdue from 12-11 into 14-4 and merchant rows remained only
+    # inferred-full.  The same freshness bound used by the other launch
+    # consumers leaves the map to the census again.
+    mem = {'chapter': 9, 'month': '14-4', 'tick': 141,
+           'shop': {'key': '14-4', 'closed': True}}
+    booking.book(mem, 'holding_limit_refusal', month='12-11')
+    _flow(mem)['sortie_attempt'] = {'step': 'A:live:M1', 'target_seen': True,
+                                    'confirmation_tick': 20}
+    assert census_flow.start_step(map_screen(), mem) == [pad('x')]
+    assert _flow(mem)['card_census']['stage'] == 'menu'
+
+
+def test_a_fresh_confirmed_sortie_attempt_still_blocks_the_read():
+    mem = {'chapter': 9, 'month': '14-4', 'tick': 100,
+           'shop': {'key': '14-4', 'closed': True}}
+    booking.book(mem, 'holding_limit_refusal', month='14-4')
+    _flow(mem)['sortie_attempt'] = {'step': 'A:live:M1', 'target_seen': True,
+                                    'confirmation_tick': 20}
+    assert census_flow.start_step(map_screen(), mem) is None
+
+
+def test_an_interrupted_sortie_attempt_does_not_own_the_read_frame():
+    mem = {'chapter': 9, 'month': '14-4', 'tick': 100,
+           'shop': {'key': '14-4', 'closed': True}}
+    booking.book(mem, 'holding_limit_refusal', month='14-4')
+    _flow(mem)['sortie_attempt'] = {'step': 'A:live:M1', 'target_seen': True,
+                                    'interrupted': True}
+    assert census_flow.start_step(map_screen(), mem) == [pad('x')]
+
+
 def test_a_real_in_flight_sortie_still_blocks_the_read():
     mem = {'chapter': 9, 'month': '9-1', 'tick': 100,
            'shop': {'key': '9-1', 'closed': True}}
