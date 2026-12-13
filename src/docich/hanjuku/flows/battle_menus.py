@@ -6,7 +6,6 @@ selects the option the judgment layer chose.
 from __future__ import annotations
 
 import re
-import time
 from collections import Counter
 from types import SimpleNamespace
 
@@ -23,7 +22,6 @@ from . import egg_bait
 from .battle import (_card_battle_reading, _card_gate_close, _egg_available_unused,
                      _hero_retreat_open, _remember_general_for_summon)
 from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CARD_LIST_CURSOR_LIMIT,
-                               CARD_MENU_OPEN_DRAW_WAITS, CARD_MENU_OPEN_RETRIES,
                                CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_selection_copy_entries,
                                _card_spend_attempts, _note_card_spend_attempt,
                                OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels,
@@ -32,7 +30,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _note_card_flow_event, _note_card_used,
                                _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
                                _card_gate_alternatives, _card_gate_choice,
-                               _card_gate_refused, _card_menu_open_retry_due, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
+                               _card_gate_refused, _card_menu_open_retry_step, _card_menu_open_transition_active, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
                                _release_interrupted_card_flow,
                                DEFENDER_EGG_OPEN_LIMIT, DEFENDER_SUMMON_SCROLL_LIMIT, DEFENSE_MENU_READ_LIMIT,
                                EGG_WALL_DAMAGE, SUMMON_OKUNOTE_LOW_HP_LIMIT, SUMMON_SCROLL_BATCH,
@@ -787,12 +785,7 @@ def card_menu_open_transition_owned(screen, mem):
     flow = cur.get('card_flow')
     if not isinstance(flow, dict) or flow.get('stage') != 'menu' or flow.get('read_kit'):
         return False
-    retries = int(flow.get('menu_open_retries') or 0)
-    if retries < CARD_MENU_OPEN_RETRIES:
-        return True
-    waited = int(flow.get('battle_frames_without_receipt') or 0)
-    since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
-    return since_b < CARD_MENU_OPEN_DRAW_WAITS
+    return _card_menu_open_transition_active(flow)
 
 
 def card_menu_open_transition_step(screen, mem):
@@ -812,32 +805,11 @@ def card_menu_open_transition_step(screen, mem):
     flow = cur.get('card_flow')
     if not isinstance(flow, dict) or flow.get('stage') != 'menu' or flow.get('read_kit'):
         return None
-    flow['battle_frames_without_receipt'] = int(flow.get('battle_frames_without_receipt') or 0) + 1
-    waited = flow['battle_frames_without_receipt']
-    evidence, open_elapsed = _card_menu_open_retry_due(mem, cur, flow)
-    if evidence is None:
+    retry_state = _card_menu_open_retry_step(mem, cur, flow, transition_screen=screen.kind)
+    if retry_state == 'wait':
         return []
-    retries = int(flow.get('menu_open_retries') or 0)
-    if retries >= CARD_MENU_OPEN_RETRIES:
+    if retry_state == 'exhausted':
         return None
-    flow['menu_open_last_b_frame'] = waited
-    flow['menu_open_retries'] = retries + 1
-    flow['menu_open_issued_at'] = time.monotonic()
-    if evidence == 'critical_open_unconfirmed':
-        flow['critical_open_retry_used'] = True
-    metric = {'retry': retries + 1,
-              'battle_frames_without_receipt': waited,
-              'transition_screen': screen.kind,
-              'evidence': evidence}
-    if open_elapsed is not None:
-        metric['open_elapsed_s'] = round(open_elapsed, 3)
-    _record(mem, 'battle_card_menu_open_retry', **_battle_labels(cur),
-            card=flow.get('card'),
-            observed_metric=metric,
-            resulting_event='menu_open_retry_not_yet_confirmed',
-            reason=('開放Bのあと戦闘とメニューの描画途中が致死圏の早期窓まで続くため、1回だけ再送する'
-                    if evidence == 'critical_open_unconfirmed' else
-                    '開放Bのあと戦闘とメニューの描画途中が描画待ちを超えて続くため、開き途中の取消しを避けつつ間隔を置いて再送する'))
     return [pad('b')]
 
 

@@ -1411,6 +1411,27 @@ MELEE_HP_HOLD_DIVISOR = 10
 MELEE_HP_HOLD_FLOOR = 3
 
 
+def _card_menu_open_retry_counters(flow, *, increment=False):
+    """Shared counter arithmetic for card-menu open retries."""
+    waited = int(flow.get('battle_frames_without_receipt') or 0)
+    if increment:
+        waited += 1
+        flow['battle_frames_without_receipt'] = waited
+    since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
+    retries = int(flow.get('menu_open_retries') or 0)
+    return waited, since_b, retries
+
+
+def _card_menu_open_transition_active(flow):
+    """Whether the spaced open transition still owns a draw frame."""
+    if not isinstance(flow, dict) or flow.get('read_kit'):
+        return False
+    _waited, since_b, retries = _card_menu_open_retry_counters(flow)
+    if retries < CARD_MENU_OPEN_RETRIES:
+        return True
+    return since_b < CARD_MENU_OPEN_DRAW_WAITS
+
+
 def _card_menu_open_retry_due(_mem, cur, flow):
     """Whether an unopened card-command menu may retry B now.
 
@@ -1423,8 +1444,7 @@ def _card_menu_open_retry_due(_mem, cur, flow):
     """
     if not isinstance(flow, dict) or flow.get('read_kit'):
         return None, None
-    waited = int(flow.get('battle_frames_without_receipt') or 0)
-    since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
+    waited, since_b, _retries = _card_menu_open_retry_counters(flow)
     issued_at = flow.get('menu_open_issued_at')
     elapsed = (max(0.0, time.monotonic() - float(issued_at))
                if type(issued_at) in (int, float) else None)
@@ -1441,6 +1461,36 @@ def _card_menu_open_retry_due(_mem, cur, flow):
             and elapsed >= CARD_MENU_OPEN_CRITICAL_RETRY_SECONDS):
         return 'critical_open_unconfirmed', elapsed
     return None, elapsed
+
+
+def _card_menu_open_retry_step(mem, cur, flow, *, transition_screen=None):
+    """Advance one card-menu open frame and report the retry state."""
+    waited, _since_b, retries = _card_menu_open_retry_counters(flow, increment=True)
+    evidence, open_elapsed = _card_menu_open_retry_due(mem, cur, flow)
+    if evidence is None:
+        return 'wait'
+    if retries >= CARD_MENU_OPEN_RETRIES:
+        return 'exhausted'
+    flow['menu_open_last_b_frame'] = waited
+    flow['menu_open_retries'] = retries + 1
+    flow['menu_open_issued_at'] = time.monotonic()
+    if evidence == 'critical_open_unconfirmed':
+        flow['critical_open_retry_used'] = True
+    metric = {'retry': retries + 1,
+              'battle_frames_without_receipt': waited,
+              'evidence': evidence}
+    if transition_screen is not None:
+        metric['transition_screen'] = transition_screen
+    if open_elapsed is not None:
+        metric['open_elapsed_s'] = round(open_elapsed, 3)
+    _record(mem, 'battle_card_menu_open_retry', **_battle_labels(cur),
+            card=flow.get('card'),
+            observed_metric=metric,
+            resulting_event='menu_open_retry_not_yet_confirmed',
+            reason=('開放Bの確認が致死圏の早期窓まで取れないため、1回だけ再送する'
+                    if evidence == 'critical_open_unconfirmed' else
+                    '開放Bの確認が描画待ちを超えても取れないため、開き途中の取消しを避けて間隔を置いて再送する'))
+    return 'retry'
 
 
 def _charted_melee(mem, cur) -> bool:
