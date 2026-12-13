@@ -1075,6 +1075,11 @@ def _card_damage_gate(mem, cur, card, *, listed_cards=None):
         # ファバードは自軍半減の犠牲札だが、ownerのボス携行優先順では4位の
         # 100ダメージ札。携行だけして自傷ゲートへ一律拒否される矛盾を防ぐ。
         result.update(allowed=True, role='boss_carry_priority')
+    elif (card == EGG_CAPTURE_CARD and not finished
+            and (capture := _egg_capture_conditions(mem, cur)) is not None):
+        # 卵なし×敵卵ありの奪取: 最大HPで静的に一撃と分かるので、現在HPが
+        # 未読の一覧でも拒否せず (卵落札への差し替えをさせない) 選択する。
+        result.update(allowed=True, role='egg_capture_lethal', egg_capture=capture)
     elif (not finished and cur.get('card_context_unclassified') and not summoned
             and not cur.get('card_combatants_changed') and drop and drop.get('drops')):
         # 卵落 depends on the generals' max HP, not on this panel. g1097 07:11:
@@ -1285,7 +1290,10 @@ def _card_gate_choice(mem, cur, candidates, names):
                          or cur.get('enemy') in chart.BOSSES.values()
                          or cur.get('entry_evidence') == 'measured_boss_entry')
     healing_needed = _card_healing_needed(mem, cur)
-    if 'エンジェリン' in candidates and healing_needed:
+    if (EGG_CAPTURE_CARD in candidates
+            and gates[EGG_CAPTURE_CARD]['role'] == 'egg_capture_lethal'):
+        choice = EGG_CAPTURE_CARD     # 敵を倒せば戦闘が終わるので回復より先
+    elif 'エンジェリン' in candidates and healing_needed:
         choice = 'エンジェリン'
     elif measured_boss:
         # Boss candidates arrive in carry/priority order.  In particular
@@ -1346,7 +1354,8 @@ def _card_damage_recheck_resources(mem, cur):
         for card in names:
             gate = _card_damage_gate(mem, cur, card, listed_cards=names)
             finishing = (gate['allowed'] and (
-                gate['role'] in ('single_card_lethal', 'control_then_melee_not_a_kill')
+                gate['role'] in ('single_card_lethal', 'egg_capture_lethal',
+                                 'control_then_melee_not_a_kill')
                 or (gate['role'] == 'healing_not_a_kill' and _card_healing_needed(mem, cur))))
             if finishing or _card_refusal_retired(gate.get('role'), cur):
                 selectable = True
@@ -1824,6 +1833,7 @@ def _egg_plan(mem, cur):
             'cards': [], 'droppers': [], 'dropper': None, 'charted': [],
             'excluded': excluded,
             'egg_drop': None, 'sortie_dropper': None, 'triggers': asdict(triggers),
+            'capture': None, 'capture_evidence': None,
             'enemy_profile': reference.general_profile(enemy if isinstance(enemy, str) else None),
             'ally_profile': reference.general_profile(
                 'しゅじんこう' if cur.get('ally') == NAME else
@@ -1863,6 +1873,16 @@ def _egg_plan(mem, cur):
             prediction = reference.card_drop_prediction(row['name'], total)
             row['drops'] = prediction['drops']
     plan['cards'] = rows
+    # 卵奪取 (卵なしの将軍×卵持ちの敵×携行ファバード): 卵を落とさせると拾え
+    # ないので、成立中は卵落札を選ばない。携行が判明した戦闘だけここで決める
+    # (kit 不明の戦闘は flows が確認済み携行の残りで判定する)。
+    held = [row['name'] for row in rows
+            if row['name'] == EGG_CAPTURE_CARD and type(row['available']) is int
+            and row['available'] > 0] if kit is not None else []
+    if _egg_capture_card(mem, cur, carried=held) is not None:
+        plan['capture'] = EGG_CAPTURE_CARD
+        plan['capture_evidence'] = _egg_capture_conditions(mem, cur)
+        plan['verdict'] = 'capturable'
     # 携行IDの合計が48以上だと敵が開幕で卵を使う (gcgx ai.html)。不明IDは失敗扱い。
     # 防衛では携行ID合計未知のため確定しない (#4456 レビュー条件2)。
     if kit is not None and defense is not True:
@@ -1891,10 +1911,20 @@ def _egg_plan(mem, cur):
     # 通常の温存/救済判断より優先する。
     free = list(plan['droppers'])
     # 卵落の強い札を先に、同値は将軍へのダメージが小さい札を (主力を温存)。
-    plan['dropper'] = None if not free else min(free, key=lambda card: (
+    preferred = None if not free else min(free, key=lambda card: (
         -reference.egg_drop_value(card),
         reference.CARDS.get(card, {}).get('general_damage') or 0,
         SURVIVAL_RANK.get(card, len(SURVIVAL_CARDS)), CARD_IDS.get(card, 99)))
+    if plan['capture'] is not None:
+        # droppers は表示用に残し、開幕の卵落札だけを止める。条件が外れた
+        # 次の再計算では dropper が自動的に戻る。
+        if preferred is not None and not cur.get('egg_capture_preempt_recorded'):
+            cur['egg_capture_preempt_recorded'] = True
+            _egg_drop_trace(mem, cur, 'preempted_by_capture', card=preferred, plan=plan,
+                            tactic_id=f"eggdrop:{cur.get('step')}:{preferred}")
+        cur['egg_plan'] = plan
+        return plan
+    plan['dropper'] = preferred
     if plan['dropper'] is not None:
         plan['egg_drop'] = _egg_drop_evidence(cur, plan['dropper'])
         plan['verdict'] = 'droppable'
@@ -2011,6 +2041,24 @@ def _egg_drop_tactics(mem, cur, enemy, plan=None):
                       '敵の卵を落として召喚を封じる')}]
 
 
+def _egg_capture_tactics(mem, cur, enemy, plan, *, carried=None, ledger_step=None):
+    """卵奪取の開幕ファバード。kit 不明時は確認済み携行の残り ``carried`` で判定。
+
+    ``_carried_opening_tactics`` を経由しないので、チャートの後続ファバードや
+    他の押し込み札の有無に左右されない。実際の携行は実一覧で再確認する。
+    """
+    card = (plan.get('capture') if plan.get('kit_known')
+            else _egg_capture_card(mem, cur, carried=carried))
+    if not card:
+        return []
+    step = cur.get('step')
+    return [{'enemy': enemy, 'card': card, 'open': True, 'step': step,
+             'tactic_id': f"eggcapture:{ledger_step or step}:{card}", 'egg_capture': True,
+             **({'kit_step': ledger_step} if ledger_step else {}),
+             'note': ('卵なしの将軍が卵持ちの敵をファバードで一撃で倒し、卵を落とさせずに'
+                      '拾うため開幕で使用（卵落札より優先）')}]
+
+
 def _watch_egg_drop(cur, card, hp, evidence):
     """Track an egg-loss candidate only after selecting its measured row."""
     cur.pop('egg_drop_watch', None)
@@ -2071,6 +2119,8 @@ def _rescue_card(mem, candidates, cur):
     """
     if not candidates:
         return None
+    if EGG_CAPTURE_CARD in candidates and _egg_capture_conditions(mem, cur) is not None:
+        return EGG_CAPTURE_CARD
     if 'エンジェリン' in candidates:
         if _card_healing_needed(mem, cur):
             return 'エンジェリン'                 # measured healing need goes first
@@ -2453,6 +2503,87 @@ EGG_RACE_EFFECTS = frozenset({'fixed', 'hp_scaled', 'soldier_clear', 'damage_and
                               'half_enemy_hp'})
 
 
+def _own_egg_absent_for_race(mem, cur):
+    """本人の卵が無いと言える根拠 (owner 2026-11-25 「こっちが卵を持っていなくて」)。
+
+    名前付きで観測した卵0、または初期データが卵なしで正数観測が無い場合だけ。
+    選択で汚れた古い残数 (``egg_recheck``) と未読は「無い」とみなさない。
+    """
+    ally = cur.get('ally')
+    if ally in (mem.get('egg_recheck') or []):
+        return False                     # 選択で古い残数は汚れている
+    if _own_egg_empty(mem, cur):
+        return True
+    meta = GENERAL_EGGS.get('しゅじんこう' if ally == NAME else ally)
+    return meta is not None and meta[0] is False and not _own_egg_positive(mem, cur)
+
+
+EGG_CAPTURE_CARD = 'ファバード'
+
+
+def _egg_capture_conditions(mem, cur):
+    """携行の有無以外の卵奪取条件。成立時は記録用の根拠、他は None。
+
+    こちらが卵なし・相手が卵持ちで、ファバードの計算下限が相手の最大HPを
+    超える (非ボス将軍) 戦闘だけ。最大HPで判定するので現在HPが未読の開幕
+    フレームでも成立する。未知・未読の根拠は不成立にする。
+    ``_egg_plan`` と ``_card_damage_gate`` から呼ばれるため、そのどちらも
+    呼ばない。
+    """
+    if not isinstance(mem, dict) or not isinstance(cur, dict):
+        return None
+    ally, enemy = cur.get('ally'), cur.get('enemy')
+    if not isinstance(ally, str) or not isinstance(enemy, str) or not ally or not enemy:
+        return None
+    if (cur.get('egg_battle') or mem.get('egg_battle') or cur.get('card_summon_observed')
+            or cur.get('enemy_summon_observed') or cur.get('enemy_transform_observed')
+            or cur.get('enemy_egg_drop_expected') is True):
+        return None                      # もう拾える卵が無い、または召喚獣戦
+    if (_boss_battle(cur) or not _card_usable_here(cur) or cur.get('event_duel')
+            or cur.get('card_context_unclassified') or cur.get('card_combatants_changed')):
+        return None
+    if any(type(cur.get(key)) is int and cur[key] <= 0 for key in ('enemy_hp', 'ally_hp')):
+        return None
+    # ファバードは自軍を半減させる。HP1 の半減の挙動は未確認なので使わない。
+    # 未読は除外しない (除外すると開幕の未読フレームで卵落札が先に出る)。
+    if type(cur.get('ally_hp')) is int and cur['ally_hp'] <= 1:
+        return None
+    # ボス注文の道中はボス用の携行を温存する (既定。反転はオーナー判断)。
+    if (_is_boss_order(_order_for_step(mem, cur.get('step')), mem)
+            and not _boss_tactics_allowed(mem, cur)):
+        return None
+    if not _own_egg_absent_for_race(mem, cur):
+        return None
+    if (cur.get('own_egg_positive_observed') or cur.get('egg_white_seen')
+            or cur.get('egg_available_unused') or cur.get('ally_panel_egg_seen') is True):
+        return None                      # 卵を撃てる直接証拠がある
+    if enemy_egg_triggers(enemy, player_castle_defense=False).has_egg is not True:
+        return None
+    max_hp = general_max_hp(enemy)
+    estimate = reference.card_damage_estimate(
+        EGG_CAPTURE_CARD, target_kind=_card_damage_context(mem, cur)['target_kind'],
+        enemy_name=enemy, enemy_hp=max_hp, ally_soldiers=None, enemy_soldiers=None)
+    if estimate['lethal'] is not True:
+        return None
+    return {'has_egg': True,
+            'own_egg': 'observed_zero' if _own_egg_empty(mem, cur) else 'eggless_general',
+            'enemy_max_hp': max_hp, 'lethal': True,
+            'damage_lower_bound': estimate['damage_lower_bound'],
+            'enemy_panel_egg_seen': cur.get('enemy_panel_egg_seen')}
+
+
+def _egg_capture_card(mem, cur, *, carried=None, listed=None):
+    """条件が成立し、ファバードが残りの携行か実一覧にある時だけ札名を返す。"""
+    pool = listed if listed is not None else carried
+    if not pool or EGG_CAPTURE_CARD not in pool:
+        return None
+    if _egg_capture_conditions(mem, cur) is None:
+        return None
+    if listed is None and EGG_CAPTURE_CARD in (cur.get('cards_missing') or ()):
+        return None                      # 実一覧に無いと確認済み
+    return EGG_CAPTURE_CARD
+
+
 def _egg_race_pressure(mem, cur):
     """Our egg is gone and the enemy can still use its egg: press with cards.
 
@@ -2478,12 +2609,8 @@ def _egg_race_pressure(mem, cur):
     hp = cur.get('enemy_hp')
     if type(hp) is not int or hp <= 0 or cur.get('card_hp_unread'):
         return False                     # 部分パネルの古いHPでは押し込まない
-    if ally in (mem.get('egg_recheck') or []):
-        return False                     # 選択で古い残数は汚れている
-    if not _own_egg_empty(mem, cur):
-        meta = GENERAL_EGGS.get('しゅじんこう' if ally == NAME else ally)
-        if not (meta is not None and meta[0] is False) or _own_egg_positive(mem, cur):
-            return False
+    if not _own_egg_absent_for_race(mem, cur):
+        return False
     triggers = enemy_egg_triggers(enemy, player_castle_defense=(
         True if cur.get('side') == 'defense' else False))
     return triggers.has_egg is True and _egg_threat(triggers) is True
@@ -3311,7 +3438,7 @@ def _critical_safe_card(mem, cur, rescue, *, for_retreat=False):
         # hit (test_hanjuku_finish_before_retreat). The immediate-loss
         # floor below only cuts off the speculative spend-before-retreat
         # detour (#4999), never a confirmed kill.
-        if (gate['role'] == 'single_card_lethal'
+        if (gate['role'] in ('single_card_lethal', 'egg_capture_lethal')
                 or (gate['role'] == 'healing_not_a_kill' and _card_healing_needed(mem, cur))):
             return True
         if for_retreat:

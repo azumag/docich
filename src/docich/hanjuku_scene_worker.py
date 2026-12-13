@@ -47,6 +47,7 @@ CARD_ROLE_MEANINGS = {
     'control_has_no_observed_followup': '手持ち一覧に後続の攻撃札を確認できず、準備用の札を許可しなかった判断',
     'halving_not_a_kill': '敵将軍のHPを半減して不利でなくなる札として許可する判断。半減の成功や撃破の結果ではない',
     'summon_already_observed': '既に召喚を観測した後の札評価。今回の札による召喚ではない',
+    'egg_capture_lethal': '敵の卵を拾うため一撃で倒す札として許可する判断。撃破や卵の獲得の結果ではない',
 }
 
 

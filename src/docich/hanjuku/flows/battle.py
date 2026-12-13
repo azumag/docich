@@ -41,6 +41,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
                                _egg_drop_trace, _egg_plan, _hero_marching,
+                               EGG_CAPTURE_CARD, _egg_capture_conditions, _egg_capture_tactics,
                                _egg_race_pressure, _score_pressure,
                                _monster_only_eggless_card_allowed,
                                _release_interrupted_card_flow,
@@ -734,28 +735,14 @@ def _egg_opening_preempt(mem, cur):
     return True
 
 
-def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_reason=None):
-    """Spend otherwise-unused, *confirmed carried* cards at the fight opening.
+def _resolve_opening_kit(mem, cur):
+    """この戦闘で確認できる携行札の (残り, 消費帳簿の step)。確認できなければ None。
 
-    The battle chart still owns the timings of its named cards. An observed
-    sortie kit may contain additional cards that otherwise sit unused until
-    retreat. Never invent cards from the shop stock or an unconfirmed plan.
-
-    Under ``pressure`` (own egg gone / enemy egg still usable, or the
-    戦闘力×残HP×残兵士 score is behind; owner 2026-11-25), the chart's later
-    timing does not hold a carried card back: a card whose charted tactic
-    names another enemy is added here, and the caller opens any charted
-    tactic that has not come due yet.
+    出撃バインド → 第9話回廊の snapshot/order_context → 直近の発進 snapshot →
+    予定・確認済み携行の残り、の順で解決する。確定消費 (``kit_spent``) は差し引く。
     """
     step = cur.get('step')
     ledger_step = step
-    if _egg_opening_preempt(mem, cur):
-        return []
-    # docich#5998/#5987: 自城防衛ではゲーム仕様上きりふだを選べず、一騎打ち
-    # イベントにはコマンドメニューがない。確認済み携行札があっても開幕使用の
-    # 対象にしない（既存の防衛・イベント除外を維持）。
-    if not _card_usable_here(cur) or cur.get('event_duel'):
-        return []
     order = _order_for_step(mem, step)
     bound = bound_fields(order, mem)
     if not bound or bound['general'] != cur.get('ally'):
@@ -790,7 +777,7 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
                 # via _defense_kit_read_window (#4456) instead of inventing
                 # stale attack cards that cause repeated B-menu open/decline loops.
                 if cur.get('side') == 'defense':
-                    return []
+                    return None
                 ally = cur.get('ally')
                 snapshot_step, chosen = _launched_carried_snapshot(mem, ally)
                 if (isinstance(chosen, dict) and isinstance(chosen.get('cards'), list)
@@ -808,14 +795,58 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
             bound = {'general': cur.get('ally'), 'cards': list(remaining)}
             ledger_step = step
     if not bound:
-        return []
-    boss_entry = _boss_tactics_allowed(mem, cur)
-    if _is_boss_order(order, mem) and not boss_entry:
-        return []  # reserve the boss kit on the road to the boss
+        return None
     carried = list(bound['cards'])
     for card in (mem.get('kit_spent') or {}).get(ledger_step) or ():
         if card in carried:
             carried.remove(card)
+    return carried, ledger_step
+
+
+def _opening_capture_tactics(mem, cur, enemy, plan):
+    """卵奪取の開幕ファバード tactic (0件か1件)。"""
+    if _egg_capture_conditions(mem, cur) is None:
+        return []
+    resolved = _resolve_opening_kit(mem, cur)
+    carried, ledger_step = resolved if resolved else ([], None)
+    # 解決した携行は確定消費だけを差し引くので、この戦闘の選択・未確認も引く。
+    spent = max((cur.get('cards_selected') or []).count(EGG_CAPTURE_CARD),
+                [*(cur.get('cards_used') or []),
+                 *(cur.get('cards_unclassified') or [])].count(EGG_CAPTURE_CARD))
+    if carried.count(EGG_CAPTURE_CARD) <= spent:
+        carried = []
+    return _egg_capture_tactics(mem, cur, enemy, plan, carried=carried, ledger_step=ledger_step)
+
+
+def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_reason=None):
+    """Spend otherwise-unused, *confirmed carried* cards at the fight opening.
+
+    The battle chart still owns the timings of its named cards. An observed
+    sortie kit may contain additional cards that otherwise sit unused until
+    retreat. Never invent cards from the shop stock or an unconfirmed plan.
+
+    Under ``pressure`` (own egg gone / enemy egg still usable, or the
+    戦闘力×残HP×残兵士 score is behind; owner 2026-11-25), the chart's later
+    timing does not hold a carried card back: a card whose charted tactic
+    names another enemy is added here, and the caller opens any charted
+    tactic that has not come due yet.
+    """
+    step = cur.get('step')
+    if _egg_opening_preempt(mem, cur):
+        return []
+    # docich#5998/#5987: 自城防衛ではゲーム仕様上きりふだを選べず、一騎打ち
+    # イベントにはコマンドメニューがない。確認済み携行札があっても開幕使用の
+    # 対象にしない（既存の防衛・イベント除外を維持）。
+    if not _card_usable_here(cur) or cur.get('event_duel'):
+        return []
+    resolved = _resolve_opening_kit(mem, cur)
+    if resolved is None:
+        return []
+    carried, ledger_step = resolved
+    order = _order_for_step(mem, step)
+    boss_entry = _boss_tactics_allowed(mem, cur)
+    if _is_boss_order(order, mem) and not boss_entry:
+        return []  # reserve the boss kit on the road to the boss
     added = []
     ledger_tag = ledger_step or step
     indexed = list(enumerate(carried))
@@ -1441,6 +1472,16 @@ def battle_step(screen: Screen, mem):
     _card_damage_recheck_resources(mem, cur)
     egg_bait.observe_melee(screen, mem, cur)
     melee_followup = _card_melee_ready(mem, cur)
+    # 卵奪取は今回の読み (HP未読フラグ・卵の観測) を反映した計画で判定する。
+    capture_tactics = _opening_capture_tactics(mem, cur, b.enemy, _egg_plan(mem, cur))
+    # 未着手の間だけ最優先にする。開いた後や解放後は通常の救済判断へ戻す。
+    capture_due = (bool(capture_tactics) and not cur.get('card_flow')
+                   and capture_tactics[0]['tactic_id'] not in cur.get('tactics_done', []))
+    if capture_due:
+        # 監視ごと終える。ローカル変数だけ落とすと、メニュー描画待ちの次の
+        # 読みで白兵追撃が復活し、開いた奪取フローを未確認扱いで閉じる。
+        cur.pop('card_melee_followup', None)
+        melee_followup = False
     # An eligible carried egg-drop card opens before an easy melee finish:
     # the owner's rule is unconditional once the enemy egg and max-HP
     # remainder are known. A prior selection is not a new opening. At enemy
@@ -1468,7 +1509,7 @@ def battle_step(screen: Screen, mem):
         return opening_wait
     if _egg_rescue_pending(cur):
         return [{'type': 'wait', 'ms': 50}]
-    dropper_due = (bool((cur.get('egg_plan') or {}).get('dropper'))
+    dropper_due = (bool((cur.get('egg_plan') or {}).get('dropper') or capture_due)
                    and not cur.get('card_flow'))
     if not dropper_due and not melee_followup and _general_egg_rescue_recheck(mem, cur):
         return _human_menu_open(cur, 'survival', mem)
@@ -1643,6 +1684,9 @@ def battle_step(screen: Screen, mem):
         *extra, *_tactics(mem, cur.get('step')),
         *_egg_drop_tactics(mem, cur, b.enemy, egg_plan),
         *_strong_card_tactics(mem, cur, b.enemy)]
+    # チャート札の tactic ID (index) を動かさないよう末尾へ足し、順位で先頭にする。
+    if not cur.get('cards_empty_observed'):
+        tactics.extend(capture_tactics)
     tactics.extend(_carried_opening_tactics(mem, cur, tactics, pressure=pressure,
                                             pressure_reason=pressure_reason))
     # Even old chart/override tactics cannot spend a boss-only card on an ordinary foe.
@@ -1657,6 +1701,8 @@ def battle_step(screen: Screen, mem):
     # general (g1133 2026-11-04 16:00:50, キール vs マンゴスチン).
     def _tactic_rank(item):
         index, tactic = item
+        if tactic.get('egg_capture'):
+            return -1                  # 卵を落とさせず拾う一撃が最優先
         if tactic.get('egg_drop_only'):
             return 0                   # any measured carried egg drop opens first
         if index < len(extra):
@@ -1722,7 +1768,8 @@ def battle_step(screen: Screen, mem):
             # finish the enemy, and B is only an inventory inspection.
             refused = (cur.get('card_damage_refusals') or {}).get(tactic['card'])
             signature = _card_damage_key(mem, cur)
-            if refused is not None and (refused == signature
+            # 奪取は最大HPで致死が分かるので、過去の札拒否の記録では止めない。
+            if refused is not None and not tactic.get('egg_capture') and (refused == signature
                     or (cur.get('card_damage_rescue_needed') and cur.get('card_damage_list_blocked')
                         and cur.get('card_damage_recheck_key') != signature)):
                 continue  # both chart and survival retries share the recheck budget
@@ -1743,6 +1790,7 @@ def battle_step(screen: Screen, mem):
                                         'enemy_hp_at_open': b.enemy_hp, 'tactic_id': tid,
                                         'enemy_soldiers_at_open': cur.get('enemy_soldiers'),
                                         'egg_drop_only': bool(tactic.get('egg_drop_only')),
+                                        **({'egg_capture': True} if tactic.get('egg_capture') else {}),
                                         'kit_source': egg_plan.get('kit_source'),
                                         **({'kit_step': tactic['kit_step']} if tactic.get('kit_step') else {})},
                              source='chart_tactic')
@@ -1757,6 +1805,8 @@ def battle_step(screen: Screen, mem):
                     observed_metric={'enemy_hp': b.enemy_hp, 'ally_hp': b.ally_hp,
                                      'card_damage_gate': damage_gate},
                     **({'strong_enemy': strong_evidence} if strong_evidence is not None else {}),
+                    **({'egg_capture': damage_gate.get('egg_capture')}
+                       if tactic.get('egg_capture') else {}),
                     **({'egg_race_pressure': True}
                        if (forced or tactic.get('egg_race')) and pressure_reason == '卵なし・敵に卵あり' else {}),
                     **({'card_pressure': pressure_reason} if pressure else {}),

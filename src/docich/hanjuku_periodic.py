@@ -76,6 +76,7 @@ MACRO_AXES = ('castles', 'stagnation', 'gold', 'generals', 'cards')
 MACRO_HISTORY_LIMIT = 6
 FOCUS_ROLES = {
     'egg_drop_candidate_not_a_kill': '卵を落とす候補として選んだ判断。撃破の実績ではない',
+    'egg_capture_lethal': '敵の卵を拾うため一撃で倒せると見た判断。卵の獲得は未確認',
     'nonlethal_egg_risk': '削りで敵の卵発動に近づく危険を避けた判断',
     'single_card_lethal': '計算下限で将軍を倒せる条件と見た判断。使用成功ではない',
     'no_autonomous_egg_trigger': '敵が自発的に卵を使う条件に当たらないと見た判断',
