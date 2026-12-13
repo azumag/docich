@@ -3537,6 +3537,16 @@ COMMAND_OPEN_CRITICAL_HP_DROP = 8  # g1639#6773: the unrescued burst landed as 9
 COMMAND_OPEN_CRITICAL_RETRY_SECONDS = 3.0
 
 
+def _command_open_dying_egg(mem, cur, pending):
+    if pending.get('owner') != 'survival':
+        return False
+    rescue = cur.get('survival')
+    return bool(isinstance(rescue, dict)
+                and not rescue.get('egg_attempted') and not rescue.get('egg_pending')
+                and _dying_with_egg(mem, cur)
+                and _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur))
+
+
 def _command_open_critical_egg_melee(mem, cur, pending):
     if pending.get('owner') != 'survival':
         return False, 0, 0
@@ -3654,6 +3664,7 @@ def _command_open_wait(mem, cur, screen_kind=None):
                if type(issued_at) in (int, float) else None)
     critical = False
     hp_since_open = critical_hp_drop = 0
+    dying_with_egg = _command_open_dying_egg(mem, cur, pending)
     if screen_kind == 'battle':
         critical, hp_since_open, critical_hp_drop = _command_open_critical_egg_melee(mem, cur, pending)
     if elapsed is not None and elapsed < COMMAND_OPEN_CONFIRM_SECONDS:
@@ -3663,7 +3674,7 @@ def _command_open_wait(mem, cur, screen_kind=None):
     else:
         expired = True
     critical_retry_due = bool(
-        critical and not pending.get('critical_open_retry_used')
+        (critical or dying_with_egg) and not pending.get('critical_open_retry_used')
         and elapsed is not None and elapsed >= COMMAND_OPEN_CRITICAL_RETRY_SECONDS)
     if expired or critical_retry_due:
         evidence = ('critical_open_unconfirmed' if critical_retry_due and not expired

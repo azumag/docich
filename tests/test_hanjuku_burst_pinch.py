@@ -204,6 +204,46 @@ def test_command_open_critical_burst_retries_once_after_the_p90_open_latency():
     assert retry['observed_metric']['evidence'] == 'confirm_wait_expired'
 
 
+def test_unreadable_panel_retries_the_open_for_a_dying_egg_holder():
+    """docich#6803: a dying egg holder can enter the battle already lethal.
+
+    No post-open HP drop is needed to prove the danger: the opening panel
+    itself (9 vs 56) is the lethal reading.  The unreadable slide that follows
+    must not wait for the full anti-toggle budget while the only route to the
+    egg row expires.
+    """
+    cur = {'ally': 'デュオニソス', 'enemy': 'マスカット', 'ally_hp': 9, 'enemy_hp': 56,
+           'survival': {'opens': 1, 'pending_opens': 1, 'menu_ticks': 0,
+                        'cards_checked': 0, 'cards_attempted': [], 'egg_attempted': False},
+           'command_open_pending': {'owner': 'survival', 'waits': 2,
+                                    'issued_at': time.monotonic() - p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS - 0.1,
+                                    'ally_hp': 9, 'enemy_hp': 56}}
+    mem = _wait_mem()
+    mem['egg_uses'] = {'デュオニソス': 1}
+    mem['battle'] = cur
+    assert p._dying_with_egg(mem, cur) is True
+    assert p._unreadable_battle_frame(Screen([], None, '', kind='battle'), mem, cur) == [pad('b')]
+    pending = cur['command_open_pending']
+    assert pending['open_retries'] == 1
+    assert pending['critical_open_retry_used'] is True
+    retry = [r for r in mem['_records'] if r['decision'] == 'battle_command_open_retry'][-1]
+    assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
+
+
+def test_unreadable_panel_keeps_the_full_budget_without_a_dying_egg():
+    cur = {'ally': 'カシュー', 'enemy': 'チコリ', 'ally_hp': 20, 'enemy_hp': 25,
+           'survival': {'opens': 1, 'pending_opens': 1, 'menu_ticks': 0,
+                        'cards_checked': 0, 'cards_attempted': [], 'egg_attempted': False},
+           'command_open_pending': {'owner': 'survival', 'waits': 2,
+                                    'issued_at': time.monotonic() - p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS - 0.1,
+                                    'ally_hp': 20, 'enemy_hp': 25}}
+    mem = _wait_mem()
+    mem['battle'] = cur
+    assert p._unreadable_battle_frame(Screen([], None, '', kind='battle'), mem, cur) == []
+    assert 'open_retries' not in cur['command_open_pending']
+    assert not [r for r in mem['_records'] if r['decision'] == 'battle_command_open_retry']
+
+
 def test_command_open_wait_never_retries_after_a_zero_hp_terminal_panel():
     cur = {'ally': 'デュオニソス', 'enemy': 'マスカット', 'ally_hp': 0, 'enemy_hp': 27,
            'command_open_pending': {'owner': 'survival', 'waits': 3,
