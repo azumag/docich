@@ -218,6 +218,8 @@ def _begin_card_flow(mem, cur, flow, *, source):
     flow.setdefault('ally_hp_at_open', cur.get('ally_hp'))
     flow.setdefault('enemy_hp_at_open', cur.get('enemy_hp'))
     flow.setdefault('enemy_soldiers_at_open', cur.get('enemy_soldiers'))
+    if flow.get('stage') == 'menu':
+        flow.setdefault('menu_open_issued_at', time.monotonic())
     cur['card_flow'] = flow
     tick = mem.get('tick') if isinstance(mem, dict) else None
     opening = {'card': flow.get('card'), 'stage': flow.get('stage'), 'source': source,
@@ -1331,6 +1333,17 @@ CARD_MENU_OPEN_RETRIES = 2    # spaced B retries while the command menu has not 
 # two seconds, the menu never appeared, and the lethal battle's rescue window
 # was spent waiting for a confirmation that could never come).
 CARD_MENU_OPEN_DRAW_WAITS = 8
+# Same measured p90 opening window as the critical command-open retry.  A
+# losing egg race cannot wait for the full latency bound: the first swallowed
+# B otherwise gets its retry only after the lethal blow (#6806).  Use it once,
+# then return to the full spacing above because B toggles the menu.
+CARD_MENU_OPEN_CRITICAL_RETRY_SECONDS = 3.0
+# Same spent-general floor as attack planning.  At this HP a losing general
+# can die while the successfully opened menu is still being navigated; below it
+# the first swallowed open cannot wait for the full draw window.  Higher-HP
+# pressure battles keep conservative spacing because early B can cancel a menu
+# that is merely slow to draw.
+CARD_MENU_OPEN_CRITICAL_HP = 20
 CARD_LIST_OPEN_WAITS = 4      # battle panels tolerated while the card list draws (#4645)
 CARD_LIST_CURSOR_LIMIT = 10  # same finite list budget as survival selections
 CARD_ANNOUNCE_LIMIT = 6      # shared by chart and survival confirmation waits
@@ -1347,6 +1360,38 @@ CARD_MELEE_OBSERVE_LIMIT = (CARD_ANNOUNCE_LIMIT + CARD_LIST_CURSOR_LIMIT
 # small opening HP from tripping on the first scratch.
 MELEE_HP_HOLD_DIVISOR = 10
 MELEE_HP_HOLD_FLOOR = 3
+
+
+def _card_menu_open_retry_due(_mem, cur, flow):
+    """Whether an unopened card-command menu may retry B now.
+
+    The ordinary guard stays frame-based because the menu's draw latency was
+    measured in bot observations.  The critical shortcut is time-based: in the
+    fast lethal battles it protects, waiting eight processed frames already
+    consumes the whole rescue window.  It is limited to one retry per opening
+    flow and to a losing low-HP/burst-danger fight, so higher-HP egg races do
+    not cancel a menu that is still drawing.
+    """
+    if not isinstance(flow, dict) or flow.get('read_kit'):
+        return None, None
+    waited = int(flow.get('battle_frames_without_receipt') or 0)
+    since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
+    issued_at = flow.get('menu_open_issued_at')
+    elapsed = (max(0.0, time.monotonic() - float(issued_at))
+               if type(issued_at) in (int, float) else None)
+    if since_b >= CARD_MENU_OPEN_DRAW_WAITS:
+        return 'confirm_wait_expired', elapsed
+    if flow.get('critical_open_retry_used'):
+        return None, elapsed
+    hp, enemy_hp = cur.get('ally_hp'), cur.get('enemy_hp')
+    losing = (type(hp) is int and type(enemy_hp) is int
+              and 0 < hp < enemy_hp)
+    critical = bool(losing and (hp <= CARD_MENU_OPEN_CRITICAL_HP
+                                or _ally_burst_danger(cur, hp)))
+    if (critical and elapsed is not None
+            and elapsed >= CARD_MENU_OPEN_CRITICAL_RETRY_SECONDS):
+        return 'critical_open_unconfirmed', elapsed
+    return None, elapsed
 
 
 def _charted_melee(mem, cur) -> bool:
