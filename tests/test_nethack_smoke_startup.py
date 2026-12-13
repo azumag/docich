@@ -103,6 +103,38 @@ def test_post_start_pagers_are_advanced_before_the_movement_probe():
     assert [action.text for action in sent] == [" "]
 
 
+def test_full_width_initial_welcome_does_not_block_controlled_startup():
+    module = _module()
+    banner = "Konnichi wa docich, welcome to NetHack!  You are a lawful female human Samurai."
+    assert len(banner) == 79
+    rows = gameplay_frame().splitlines()
+    rows[0] = banner
+    rows[1] = " " * 24 + "---------"
+    frame = "\n".join(rows)
+    obs = module.normalize_tty(frame, cols=80, rows=24)
+    assert obs.prompt == "unknown"
+
+    result = module.drive_startup(
+        lambda: frame,
+        lambda _action: None,
+        timeout_s=2.0,
+        clock=iter([0.0, 0.0, 0.5]).__next__,
+        sleep=lambda _seconds: None,
+    )
+
+    assert result is True
+
+
+def test_other_unknown_gameplay_prompts_are_not_ready():
+    module = _module()
+    rows = gameplay_frame().splitlines()
+    rows[0] = "Unknown question?"
+    obs = module.normalize_tty("\n".join(rows), cols=80, rows=24)
+
+    assert obs.prompt == "unknown"
+    assert module.gameplay_ready(obs) is False
+
+
 def test_controlled_startup_timeout_carries_no_raw_screen_text():
     module = _module()
     secretish = "unknown prompt PRIVATE_SENTINEL"

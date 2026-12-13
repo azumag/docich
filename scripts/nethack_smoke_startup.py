@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -29,16 +30,26 @@ class StartupTimeoutError(RuntimeError):
     """The bounded startup did not reach a complete gameplay frame."""
 
 
+_INITIAL_WELCOME_RE = re.compile(
+    r"^(?:Salutations|Konnichi wa|Aloha|Hello|Velkommen) "
+    r"[A-Za-z0-9_]{1,31}, welcome to NetHack!  You are a"
+)
+
+
 def gameplay_ready(obs: NethackObservation) -> bool:
-    return (
-        obs.prompt == "none"
-        and obs.player is not None
+    complete_frame = (
+        obs.player is not None
         and obs.vitals.dungeon_level is not None
         and obs.vitals.hp is not None
         and obs.vitals.hp > 0
         and obs.vitals.hp_max is not None
         and obs.vitals.hp_max > 0
     )
+    if not complete_frame:
+        return False
+    if obs.prompt == "none":
+        return True
+    return obs.prompt == "unknown" and _INITIAL_WELCOME_RE.match(obs.message) is not None
 
 
 def drive_startup(
