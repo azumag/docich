@@ -168,6 +168,14 @@ WebUIのHTML・inline JS/CSSは `src/docich/webui_resources/index.html`、表示
 `python3 ops/build_webui_resources.py` を実行し、生成された `manifest.json` も
 一緒にレビュー・配布してください。CIでは `--check` で整合性を検証します。
 
+チェーン既定（`AI_COMMON_AGENTS` / `MODEL_IMPROVE_LIST` /
+`PEAK_HOURS_AGENT_PREFERENCE`）の編集口は `src/docich/llm/chain_defaults.py`
+（docich 正本モジュール）であり、`defaults.json` へは直接値を書きません。
+編集後は `python3 ops/build_webui_resources.py` を実行して正本・
+`defaults.json`・`manifest.json` を一緒にコミットしてください
+（`--format sh|json` で同じ正本を出す `bin/docich-chain-defaults` もあります）。
+`--check` は manifest の整合に加え、正本と `defaults.json` の同期も検証します。
+
 初回のloader導入とbackend APIのPythonコード変更はWebUIの再起動が必要です。
 導入後のresource更新は同じプロセスの次のGETで読み込まれ、画面再読込で反映します。
 mtimeに依存せず有界なファイルの内容ハッシュを照合し、内容が同じなら再解析しません。
