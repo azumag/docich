@@ -2777,9 +2777,9 @@ def _camp_recall_dispatched(mem, state, general):
 
 
 def _boss_camp_within_exemption(mem, general, row):
-    from .flows.post_month_status import _boss_camp_holds_siege, _boss_move_ready
     from .state.camp_policy import (BOSS_CAMP_EXEMPT_MONTHS,
-                                    CH10_WH_RELAY_EXTRA_MONTHS)
+                                    CH10_WH_RELAY_EXTRA_MONTHS,
+                                    _boss_camp_holds_siege, _boss_move_ready)
 
     exempt = mem.get('boss_camp_exempt')
     months = exempt.get(general) if isinstance(exempt, dict) else None
