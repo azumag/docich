@@ -28,6 +28,8 @@ SHELL_SOURCE = re.compile(
     r'(?:\$\{?ELOOP_LIB_DIR\}?/|\./)([^"\s;)]+)')
 SHELL_SOURCE_LINE = re.compile(r'\bsource\s+["$./]')
 JS_IMPORT = re.compile(r'''(?:\bfrom|\bimport)\s*\(?\s*['"](\.{1,2}/[^'"]+)['"]''')
+PATH_JOIN = re.compile(r'''path\.join\(\s*__dirname\s*((?:\s*,\s*['"][^'"]+['"])+)\s*\)''')
+PATH_JOIN_PART = re.compile(r'''['"]([^'"]+)['"]''')
 
 
 class ProtectedClosureTest(unittest.TestCase):
@@ -58,8 +60,9 @@ class ProtectedClosureTest(unittest.TestCase):
                 sourced.update(found)
         sourced &= self.tracked
         for known in ('core/config.sh', 'broadcast/radio_state.sh', 'eloop.sh',
-                      'lib/poll_wait.sh', 'soren91_control.sh'):
+                      'lib/poll_wait.sh', 'soren91_control.sh', 'lib/bridge_recovery.sh'):
             self.assertIn(known, sourced)
+        self.assertTrue(gw._is_ab_protected_path('lib/bridge_recovery.sh'))
         self.assert_protected(sourced - gw.AB_INDEPENDENT_EVAL_SOURCED)
         # No stale entry, and no entry that another rule overrides.
         self.assertEqual(sorted(gw.AB_INDEPENDENT_EVAL_SOURCED - sourced), [])
@@ -114,6 +117,16 @@ class ProtectedClosureTest(unittest.TestCase):
                       'lib/chrome_launch_lock.mjs'):
             self.assertIn(known, seen)
         self.assert_protected(seen)
+
+    def test_browser_exec_file_helpers(self):
+        helpers = set()
+        for match in PATH_JOIN.finditer(self.read('soviet_local.mjs')):
+            rel = posixpath.join(*PATH_JOIN_PART.findall(match.group(1)))
+            if rel.startswith('lib/') and rel in self.tracked and rel.endswith(('.py', '.sh', '.mjs')):
+                helpers.add(rel)
+        for known in ('lib/game_lifecycle.py', 'lib/mute_flag.py'):
+            self.assertIn(known, helpers)
+        self.assert_protected(helpers)
 
     def test_helpers_of_the_shared_ai_dispatch(self):
         # lib/ai_generate*.sh is shared with the improve loop, and so is
