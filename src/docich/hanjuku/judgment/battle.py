@@ -2562,8 +2562,11 @@ def _egg_capture_conditions(mem, cur):
     if enemy_egg_triggers(enemy, player_castle_defense=False).has_egg is not True:
         return None
     max_hp = general_max_hp(enemy)
+    target_kind = _card_damage_context(mem, cur)['target_kind']
+    if target_kind == 'unknown' and hp_only_unclassified and max_hp is not None:
+        target_kind = 'general'
     estimate = reference.card_damage_estimate(
-        EGG_CAPTURE_CARD, target_kind=_card_damage_context(mem, cur)['target_kind'],
+        EGG_CAPTURE_CARD, target_kind=target_kind,
         enemy_name=enemy, enemy_hp=max_hp, ally_soldiers=None, enemy_soldiers=None)
     if estimate['lethal'] is not True:
         return None

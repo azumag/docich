@@ -295,9 +295,9 @@ def test_the_rescue_card_prefers_the_capture_over_an_egg_drop(egg, expected):
 
 
 def test_critical_safe_card_defers_retreat_for_egg_capture_lethal():
-    mem = memory(egg=0, ally_hp=3, start_ally_hp=40,
-                 critical_rescue={'listed_cards': [CARD]})
-    assert rules._critical_safe_card(mem, mem['battle'], for_retreat=True) is True
+    mem = memory(egg=0, ally_hp=3, start_ally_hp=40)
+    assert rules._critical_safe_card(
+        mem, mem['battle'], {'listed_cards': [CARD]}, for_retreat=True) is True
 
 
 def test_hp_unread_unclassified_keeps_egg_capture_over_egg_drop():
