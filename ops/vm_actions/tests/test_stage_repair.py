@@ -69,3 +69,20 @@ class StageRepair(unittest.TestCase):
         self.assertIn('--ro-bind',argv)
         self.assertNotIn('--bind',argv)
         self.assertEqual(argv[-1],'/usr/bin/true')
+
+    def test_apply_refuses_while_projection_deferred_or_advanced(self):
+        import stage_repair as s
+        g=s.gw
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {'VMOPS_TESTING':'1'}):
+            root=Path(d); doc=root/'doc'; doc.mkdir(); source=root/'source'; source.mkdir(); live=root/'live'; live.mkdir()
+            cfg={'state':str(root/'state'),'repos':{'docich':{'production':str(doc),'mode':'git','projections':{'games/soviet_now':str(live)}}}}
+            policy={'projection':'games/soviet_now','allowed_paths':['generate_event_overlay.py'],'health_command':['/bin/true'],'test_command':['/bin/true']}
+            sha='1'*40; base='0'*40
+            state_path=g.current_file(cfg,'docich')
+            for extra in (
+                {'projection_deferred':{'reason':'active:active_ab','from':base,'to':sha}},
+                {'projection_advanced':{'schema':1,'to':sha,'files':{'games/soviet_now':{'generate_event_overlay.py':{'sha256':'a'*64,'mode':0o644}}}}},
+            ):
+                g.write_json(state_path,{'mode':'git','sha':sha,**extra})
+                with self.assertRaisesRegex(ValueError,'projection deferred'):
+                    s.apply(cfg,policy,'a'*32,source,base,sha)

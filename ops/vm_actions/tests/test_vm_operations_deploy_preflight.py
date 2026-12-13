@@ -9,6 +9,11 @@ that is not an ancestor of the requested SHA before any bundle exists,
 and name the checkout ref in the abort message.
 """
 
+import json
+import re
+import subprocess
+import sys
+import textwrap
 import unittest
 from pathlib import Path
 
@@ -60,6 +65,47 @@ class DeployPreflightWorkflowTests(unittest.TestCase):
         # rev-parse HEAD, not current/docich.json's sha.
         self.assertIn("live HEAD", self.step)
         self.assertNotIn("記録された sha", self.step)
+
+
+class ProjectionResponseParseTests(unittest.TestCase):
+    """Run the workflow's own deploy-response parser on gateway JSON."""
+
+    def outputs(self, response):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        blocks = [textwrap.dedent(block) for block in re.findall(
+            r'python3 - "\$out" >> "\$GITHUB_OUTPUT" <<\'PY\'\n(.*?)\n\s*PY\n', text, re.S)]
+        self.assertEqual(len(blocks), 2)
+        self.assertEqual(blocks[0], blocks[1])
+        result = subprocess.run([sys.executable, "-c", blocks[0], json.dumps(response)],
+                                capture_output=True, text=True, check=True, timeout=30)
+        return dict(line.split("=", 1) for line in result.stdout.splitlines())
+
+    def test_partial_projection_fields(self):
+        out = self.outputs({"projection": {
+            "status": "deferred", "reason": "active:active_ab", "from": "a" * 40,
+            "advanced": {"status": "refused", "files": 0, "error": "drift"}}})
+        self.assertEqual(out["projection_status"], "deferred")
+        self.assertEqual(out["projection_advanced_status"], "refused")
+        self.assertEqual(out["projection_advanced_files"], "0")
+        self.assertEqual(out["projection_advanced_error"], "drift")
+
+    def test_old_gateway_and_hostile_values_stay_empty(self):
+        for projection in ({"status": "deferred", "reason": "active:active_ab", "from": "a" * 40},
+                           {"status": "deferred", "advanced": {"status": "x\ny=1", "files": "9"}},
+                           {"status": "applied", "advanced": {"status": "applied", "files": 3}}):
+            with self.subTest(projection=projection):
+                out = self.outputs({"projection": projection})
+                self.assertEqual(out["projection_advanced_status"], "")
+                self.assertEqual(out["projection_advanced_files"], "")
+                self.assertEqual(out["projection_advanced_error"], "")
+                self.assertEqual(out["projection_status"], projection["status"])
+
+    def test_refused_partial_projection_fails_the_run(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        step = text.split("- name: Fail on refused partial Soren projection", 1)[1].split("- name:", 1)[0]
+        self.assertIn("== 'refused'", step)
+        self.assertIn("!= 'pending_repair'", step)
+        self.assertIn("exit 1", step)
 
 
 class StatusHeadRefTests(unittest.TestCase):
