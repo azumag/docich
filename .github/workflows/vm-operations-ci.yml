@@ -85,7 +85,8 @@ jobs:
         run: |
           SOVIET_START_ALL="$SOVIET_START_ALL" python3 -m pytest -q -n 4 --dist worksteal ops/vm_actions/tests \
             --ignore=ops/vm_actions/tests/test_storage_reclaim.py \
-            --ignore=ops/vm_actions/tests/test_storage_reclaim_critical_tmp.py
+            --ignore=ops/vm_actions/tests/test_storage_reclaim_critical_tmp.py \
+            --ignore=ops/vm_actions/tests/test_ab_protected_closure.py
       - name: Validate parent-owned operations brief (tracked source, no private handoff)
         run: |
           python3 ops/vm_actions/ops_brief.py check-artifact
@@ -157,6 +158,24 @@ jobs:
           ops/vm_actions/ensure_soren_deadline_audit_timer.sh
           ops/vm_actions/ensure_twitch_oauth_refresh_timer.sh
           ops/vm_actions/ensure_shared_overlay_memory_guard_timer.sh
+
+  # Reads the pinned Soren sources, so it is the only job that checks them out.
+  ab-protected-closure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Check out the pinned soviet_now sources
+        run: git submodule update --init --depth=1 -- games/soviet_now
+      - name: Install fixed test requirements
+        run: python3 -m pip install -r requirements-test.txt
+      - name: A/B protected path closure
+        env:
+          PYTHONPATH: src
+        run: python3 -m pytest -q ops/vm_actions/tests/test_ab_protected_closure.py
 
   host-scan-contracts:
     runs-on: ubuntu-24.04

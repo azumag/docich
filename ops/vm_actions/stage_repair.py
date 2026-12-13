@@ -82,6 +82,8 @@ def apply(cfg,policy,report_id,candidate,base,sha):
     state_path=gw.current_file(cfg,'docich'); state=gw.read_json(state_path)
     if not state or state.get('mode')!='git': raise ValueError('bootstrap required')
     if state.get('deployment_intent'): raise ValueError('deployment recovery required')
+    if state.get('projection_deferred') or state.get('projection_advanced'):
+        raise ValueError('projection deferred; deploy required')
     gw._verify_managed_projections(cfg,'docich',state)
     pending=state.get('pending_repairs',[])
     existing=[r for r in pending if r['id']==report_id]

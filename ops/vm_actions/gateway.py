@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 from __future__ import annotations
-import configparser, fcntl, hashlib, importlib.util, json, os, pwd, re, selectors, shutil, signal, socket, stat, subprocess, sys, tempfile, time, urllib.error, urllib.request, uuid
+import configparser, fcntl, fnmatch, hashlib, importlib.util, json, os, pwd, re, selectors, shutil, signal, socket, stat, subprocess, sys, tempfile, time, urllib.error, urllib.request, uuid
 from pathlib import Path, PurePosixPath
 
 # Load only the sibling installed with this trusted gateway, never candidate code.
@@ -149,6 +149,8 @@ REASON_CODES={
  'presynced reconcile fetch failed':'reconcile_fetch_failed',
  'presynced reconcile refused':'reconcile_refused',
  'ab gate refused':'ab_gate_refused',
+ 'projection state invalid':'projection_state_invalid',
+ 'projection deferred; deploy required':'projection_deferred',
 }
 
 def reason_code(exc):
@@ -413,33 +415,186 @@ def _ab_gate_deferral(cfg, repo, operation):
     return None
 
 
+# #4412 / partial projection: which soviet_now paths the A/B gate protects.
+# Evaluation order (``_is_ab_protected_path``): malformed -> protected, explicit
+# protected, eval-sourced broadcast files, explicit independent, else protected.
+# Unknown paths are therefore always held back together with the game core.
+AB_PROTECTED_EXACT_PATHS = frozenset({
+    # Judgement path and the A/B decide hash (analyze_board is shared by both arms).
+    'strategy_runner.py', 'analyze_board.py', 'extract_decide_hash.py',
+    # Browser side of the game and its (transitive) relative imports.
+    'soviet_local.mjs', 'external_game_audio.mjs', 'browser_frame_limiter.mjs',
+    'lib/unity_canvas_size.mjs', 'lib/docich_broadcast_state_loader.mjs',
+    'lib/direct_broadcast_overlay.mjs', 'lib/direct_overlay.mjs',
+    'lib/twica_overlay_proxy.mjs', 'lib/twica_legacy_owner.mjs',
+    'lib/static_file_server.mjs', 'lib/jev_guarded_drop.mjs',
+    'lib/mute_flag_reader.mjs', 'lib/jev_game_nonce.mjs', 'lib/jev_drop_piece.mjs',
+    'lib/chrome_launch_lock.mjs', 'lib/game_observation.mjs',
+    # Game and improvement loops.
+    'eloop.sh', 'eloop_lib.sh', 'eloop_improve.sh', 'soren_loop.sh',
+    'improve_daemon.sh', 'explore.sh', 'set_toggle.sh',
+    'game_lifecycle_control.sh', 'soviet_watchdog.sh', 'recover_main_loop.sh',
+    # Strategy generation, distribution and evaluation.
+    'wildcard_parallel.py', 'wildcard_perturb.py',
+    'strategy_reactive_pair_migration.py', 'tools/policy_bundle.py',
+    'tools/selfplay_ab.py', 'tools/replay_shadow.py', 'tools/board_capacity.py',
+    'tools/build_simulation.py',
+    # strategy_runner.py imports and game handover.
+    'lib/reason_tags.py', 'lib/country_names.py', 'lib/game_terminal.py',
+    'lib/game_founding_boundary.py', 'lib/founding_marker.py', 'lib/jev_runner.py',
+    'lib/eval_stats.py', 'lib/objective.py', 'lib/soren_stage_ledger.py',
+    'lib/behavior_signature.py', 'lib/strategy_accumulate.py',
+    'lib/strategy_run_journal.py', 'lib/run_journal.sh', 'lib/game_lifecycle.sh',
+    'lib/game_lifecycle.py', 'lib/game_lifecycle.mjs', 'lib/instadeath_monitor.py',
+    # OpenCode helpers that lib/ai_generate.sh (shared with the improve loop)
+    # sources or executes.
+    'lib/opencode_db_retention.sh', 'lib/opencode_db_retention.py',
+    'lib/opencode_rate_limit_guard.py', 'lib/opencode_rotation_gate_exec.sh',
+    # Improve loop and JEV inputs.
+    'prompts/analyze_strategy.md', 'prompts/improve_strategy.md',
+    'prompts/implement_strategy.md', 'prompts/review_strategy.md',
+    'prompts/fix_validation.md', 'prompts/game_theory.md',
+    'prompts/rollback_postmortem.md', 'prompts/jev_sorengame_choice_v1.json',
+    # Read by strategy.py / eloop_improve.sh.
+    'advice.md', 'advice91.md', 'advice_comment.md',
+    # Shares prediction_boundary.lock with strategy/ab_gate.sh to coordinate A/B start.
+    'twitch_predictions.sh',
+})
+AB_PROTECTED_PATH_PREFIXES = (
+    'core/', 'strategy/', 'strategy_helpers/', 'strategy_versions/',
+    'strategy_versions_archive/', 'strategy_backups/', 'sorengame/', 'candidates/',
+    'experiments/', 'tools/ab_', 'tools/simulation/', 'lib/strategy_archive',
+    'lib/jev_', 'native/', 'data/', 'memory/',
+)
+# Globs apply to top-level file names only; they never cross a directory.
+AB_PROTECTED_GLOBS = ('strategy*.py', 'strategy*.sh', 'eloop*.sh', 'analyze_*.py')
+# Files eloop_lib.sh sources into the game loop that carry no game judgement,
+# strategy or improvement logic.  An empty set would mean "everything sourced is
+# protected".  test_ab_protected_closure.py keeps this list exact.
+AB_INDEPENDENT_EVAL_SOURCED = frozenset({
+    'broadcast/radio_state.sh', 'broadcast/radio_engine.sh',
+    'broadcast/comment_quality.sh', 'broadcast/radio_persona.sh',
+    'broadcast/docich_soren91_host_mode.sh', 'broadcast/radio_themes.sh',
+    'broadcast/radio_news.sh', 'broadcast/radio_news_context.sh',
+    'broadcast/radio_news_priority.sh', 'broadcast/radio_quality.sh',
+    'broadcast/radio_factcheck.sh', 'broadcast/radio_corners.sh',
+    'broadcast/radio_celebration.sh', 'broadcast/comment.sh',
+    'broadcast/comment_runtime_policy.sh', 'broadcast/comment_lib.sh',
+    'broadcast/scheduler.sh', 'broadcast/comment_screen_context.sh',
+    'lib/outbound_queue.sh', 'lib/chat_clip_queue.sh', 'lib/bridge_recovery.sh',
+    'soren91_control.sh',
+})
 AB_INDEPENDENT_EXACT_PATHS = frozenset({
-    'kick_chat_daemon.mjs',
-    'lib/kick_daemon_state.py',
-    'kick_chat.sh',
-    'show_status.sh',
-    'README.md',
+    'kick_chat_daemon.mjs', 'lib/kick_daemon_state.py', 'kick_chat.sh',
+    'show_status.sh', 'show_status_g.sh', 'README.md', 'CLAUDE.md', 'AGENTS.md',
+    'say_enqueue.sh', 'enqueue_audio_trigger.sh', 'bilingual_comment_tts.sh',
+    'voicevox_sing.sh', 'bgm_worker.sh', 'wait_soren_bgm_pulse.sh',
+    'update_stream_game.sh', 'update_stream_title_day.sh', 'viewer_chat_monitor.sh',
+    'overlay_notify.sh', 'generate_show_status_overlay.sh',
+    'generate_status_overlay.sh', 'generate_soren_overlay.sh',
+    'generate_event_overlay.py', 'fetch_news.sh', 'fetch_market.sh',
+    'fetch_radio_grounding.py', 'system_progress_report.sh',
+    'codex_work_indicator.sh', 'soren91_control.sh', 'tools/build_ops_brief.sh',
+    'prompts/celebration.md', 'prompts/speech_vocabulary_rule.md',
+    'prompts/viewer_title.md',
 })
 AB_INDEPENDENT_PATH_PREFIXES = (
-    'soren91/',
-    'tests/',
-    'docs/',
-    '.github/',
+    'soren91/', 'tests/', 'docs/', '.github/', 'tools/soren91_', 'tools/podcast_',
+    'tools/short_video_', 'tools/macos/', 'config/voicevox_', 'overlays/',
+    'prompts/radio_', 'prompts/comment_', 'lib/radio_', 'lib/comment_',
+    'lib/news_', 'lib/fetch_', 'lib/direct_', 'lib/redacted_diag_',
+    'lib/closed_captions', 'lib/overlay_', 'lib/kick_', 'lib/mute_flag',
+)
+AB_INDEPENDENT_GLOBS = (
+    'kick_*', 'twitch_*', 'youtube_*', 'voicevox_*', '*_tts.sh', 'direct_stream*.sh',
 )
 
 
+def _is_well_formed_projection_rel(rel) -> bool:
+    return not (not isinstance(rel, str) or not rel or rel.startswith('/')
+                or rel.startswith('./') or '\\' in rel or '\0' in rel
+                or any(part in ('', '.', '..') for part in rel.split('/')))
+
+
+def _matches_top_level(rel: str, globs) -> bool:
+    return '/' not in rel and any(fnmatch.fnmatchcase(rel, pattern) for pattern in globs)
+
+
 def _is_ab_protected_path(rel: str) -> bool:
-    """Fail-closed: True unless a Soren relative path is explicitly A/B-independent."""
-    normalized = rel.lstrip('./')
-    if normalized in AB_INDEPENDENT_EXACT_PATHS:
-        return False
-    if any(normalized.startswith(prefix) for prefix in AB_INDEPENDENT_PATH_PREFIXES):
+    """Fail-closed: True unless rel is a well-formed, explicitly A/B-independent path.
+
+    ``rel`` is used verbatim (git emits no ``./`` prefix), so ``.github/`` is
+    not mangled and any odd spelling stays protected.
+    """
+    if not _is_well_formed_projection_rel(rel):
+        return True
+    if (rel in AB_PROTECTED_EXACT_PATHS or rel.startswith(AB_PROTECTED_PATH_PREFIXES)
+            or _matches_top_level(rel, AB_PROTECTED_GLOBS)):
+        return True
+    if (rel in AB_INDEPENDENT_EVAL_SOURCED or rel in AB_INDEPENDENT_EXACT_PATHS
+            or rel.startswith(AB_INDEPENDENT_PATH_PREFIXES)
+            or _matches_top_level(rel, AB_INDEPENDENT_GLOBS)):
         return False
     return True
 
 
-def _projection_touches_ab_protected_paths(cfg, repo, root, old_parent, new_parent, pending) -> bool:
+# State ledger of independent files projected ahead of projection_base while the
+# A/B gate holds the game core back. It is written only into the final state.
+PROJECTION_ADVANCED_SCHEMA = 1
+PROJECTION_ADVANCED_MAX = 4096
+_META_SHA256_RE = re.compile(r'[0-9a-f]{64}\Z')
+
+
+def _valid_advanced_meta(meta) -> bool:
+    if meta is None:
+        return True
+    return (isinstance(meta, dict) and set(meta) == {'sha256', 'mode'}
+            and isinstance(meta['sha256'], str) and bool(_META_SHA256_RE.fullmatch(meta['sha256']))
+            and type(meta['mode']) is int and 0 <= meta['mode'] <= 0o7777)
+
+
+def _advanced_files(state, projection) -> dict:
+    """Validated {rel: live meta or None} for ``projection``; {} without a ledger.
+
+    A ledger is meaningless (and dangerous) without the deferred markers it
+    refines, so any inconsistency fails closed with ``projection state invalid``.
+    """
+    raw = state.get('projection_advanced')
+    if raw is None:
+        return {}
+    files = raw.get('files') if isinstance(raw, dict) else None
+    if (not isinstance(files, dict)
+            or raw.get('schema') != PROJECTION_ADVANCED_SCHEMA
+            or not SHA_RE.fullmatch(str(raw.get('to') or ''))
+            or not isinstance(state.get('projection_deferred'), dict)
+            or not SHA_RE.fullmatch(str(state.get('projection_base') or ''))
+            or set(files) - {projection}):
+        raise ValueError('projection state invalid')
+    entries = files.get(projection, {})
+    if (not isinstance(entries, dict) or len(entries) > PROJECTION_ADVANCED_MAX
+            or not all(_is_well_formed_projection_rel(rel) and _valid_advanced_meta(meta)
+                       for rel, meta in entries.items())):
+        raise ValueError('projection state invalid')
+    return dict(entries)
+
+
+def _preimage_meta(subrepo, base_sub, advanced, rel):
+    """Expected live meta: the ledger if ``rel`` was advanced, else the base blob."""
+    if rel in advanced:
+        return advanced[rel]
+    return _expected_meta(subrepo, _tree_entry(subrepo, base_sub, rel))
+
+
+def _projection_work_set(subrepo, base_sub, new_sub, advanced) -> list[str]:
+    """Changed paths plus ledger paths (picks up reverts and gitlink rewinds)."""
+    paths = set(_changed_paths(subrepo, base_sub, new_sub)) if base_sub != new_sub else set()
+    return sorted(paths | set(advanced or {}))
+
+
+def _projection_touches_ab_protected_paths(cfg, repo, root, old_parent, new_parent, pending,
+                                           advanced=None) -> bool:
     """Fail-closed check: True if Soren projection may touch A/B-protected paths."""
+    advanced = advanced or {}
     projections = cfg['repos'][repo].get('projections', {})
     if AB_GATE_PROJECTION not in projections:
         return False
@@ -448,7 +603,7 @@ def _projection_touches_ab_protected_paths(cfg, repo, root, old_parent, new_pare
     old_sub = submodule_gitlink_at(root, old_parent, AB_GATE_PROJECTION)
     new_sub = submodule_gitlink_at(root, new_parent, AB_GATE_PROJECTION)
     if old_sub == new_sub:
-        return False
+        return any(_is_ab_protected_path(rel) for rel in advanced)
     if not old_sub or not new_sub:
         return True
     subrepo = root / AB_GATE_PROJECTION
@@ -456,12 +611,12 @@ def _projection_touches_ab_protected_paths(cfg, repo, root, old_parent, new_pare
         changed = _changed_paths(subrepo, old_sub, new_sub)
     except Exception:
         return True
-    return any(_is_ab_protected_path(rel) for rel in changed)
+    return any(_is_ab_protected_path(rel) for rel in set(changed) | set(advanced))
 
 
-def _projection_work_pending(cfg, repo, root, old_parent, new_parent, pending):
+def _projection_work_pending(cfg, repo, root, old_parent, new_parent, pending, advanced=None):
     """Whether old_parent->new_parent can write any live projection byte."""
-    if pending:
+    if pending or advanced:
         return True
     for sub_path in cfg['repos'][repo].get('projections', {}):
         if submodule_gitlink_at(root, old_parent, sub_path) != submodule_gitlink_at(root, new_parent, sub_path):
@@ -478,6 +633,18 @@ def _projection_deferred_status(state):
     return {'reason': reason[:64] if isinstance(reason, str) else None,
             'from': deferred.get('from') if SHA_RE.fullmatch(str(deferred.get('from') or '')) else None,
             'to': deferred.get('to') if SHA_RE.fullmatch(str(deferred.get('to') or '')) else None}
+
+
+def _projection_advanced_status(state):
+    """Bounded view of the partial-projection ledger: no path names."""
+    raw = state.get('projection_advanced')
+    if raw is None:
+        return None
+    try:
+        files = _advanced_files(state, AB_GATE_PROJECTION)
+    except ValueError:
+        return {'to': None, 'ledger': None}
+    return {'to': raw['to'], 'ledger': len(files)}
 
 
 def _projection_live_commit(state, fallback):
@@ -716,8 +883,25 @@ def _plan_projection(subrepo:Path, destination:Path, old_sha:str, new_sha:str):
     return changes
 
 
-def _plan_repaired_projection(subrepo, destination, old_sha, new_sha, pending, excluded=()):
-    """Plan main against recorded live patches; no writes and no silent overwrite."""
+def _read_verified_live(path: Path, meta):
+    """Rollback bytes for a ledger path: the live file, re-verified against meta."""
+    if meta is None:
+        return None
+    data=path.read_bytes()
+    if {'sha256':hashlib.sha256(data).hexdigest(),'mode':stat.S_IMODE(path.stat().st_mode)}!=meta:
+        raise ValueError(f'projection drift detected: {path.name}')
+    return data
+
+
+def _plan_projection_partition(subrepo, destination, old_sha, new_sha, pending, excluded=(),
+                               advanced=None, select=None):
+    """Plan main against recorded live patches; no writes and no silent overwrite.
+
+    Returns (changes, remaining pending repairs, {adopted rel: target meta}).
+    ``select`` filters paths before the live tree is read at all, so a held
+    path's drift can never fail a partial projection.
+    """
+    advanced = advanced or {}
     by_path = {}
     remaining = []
     for repair in pending:
@@ -727,7 +911,7 @@ def _plan_repaired_projection(subrepo, destination, old_sha, new_sha, pending, e
         for rel, meta in repair['files'].items():
             if rel in excluded:
                 raise ValueError('ops brief repair conflict')
-            if rel in by_path:
+            if rel in by_path or rel in advanced:
                 raise ValueError('pending repair overlap')
             by_path[rel] = meta
             if _live_meta(_safe_projection_path(destination, rel)) != meta['after']:
@@ -744,28 +928,131 @@ def _plan_repaired_projection(subrepo, destination, old_sha, new_sha, pending, e
         if keep:
             remaining.append({**repair, 'files': keep})
     changes = []
-    for rel in _changed_paths(subrepo, old_sha, new_sha):
+    adopted = {}
+    for rel in _projection_work_set(subrepo, old_sha, new_sha, advanced):
         if rel in by_path or rel in excluded:
             continue
+        if select is not None and not select(rel):
+            continue
         live = _safe_projection_path(destination, rel)
-        before = _tree_entry(subrepo, old_sha, rel)
+        before_meta = _preimage_meta(subrepo, old_sha, advanced, rel)
         after = _tree_entry(subrepo, new_sha, rel)
-        live_meta = _live_meta(live)
-        before_meta = _expected_meta(subrepo, before)
         after_meta = _expected_meta(subrepo, after)
+        live_meta = _live_meta(live)
         if live_meta == after_meta:
             # A reviewed target may already have been projected by an owner-only
-            # bounded repair. Exact bytes + mode are safe to adopt without a
-            # rewrite; any third state remains fail-closed below.
+            # bounded repair or an earlier partial projection. Exact bytes + mode
+            # are safe to adopt without a rewrite; any third state remains
+            # fail-closed below.
+            adopted[rel] = after_meta
             continue
         if live_meta != before_meta:
             raise ValueError(f'projection drift detected: {rel}')
-        changes.append({'path': live,'_binding':projection_io.ProjectionPath(destination,rel),
-                        'old_data': _blob_bytes(subrepo, before['object']) if before else None,
-                        'old_mode': before['mode'] if before else None,
+        if rel in advanced:
+            old_data = _read_verified_live(live, before_meta)
+        else:
+            before = _tree_entry(subrepo, old_sha, rel)
+            old_data = _blob_bytes(subrepo, before['object']) if before else None
+        changes.append({'path': live,'rel': rel,
+                        '_binding':projection_io.ProjectionPath(destination,rel),
+                        'old_data': old_data,
+                        'old_mode': before_meta['mode'] if before_meta else None,
                         'new_data': _blob_bytes(subrepo, after['object']) if after else None,
                         'new_mode': after['mode'] if after else None})
+    return changes, remaining, adopted
+
+
+def _plan_repaired_projection(subrepo, destination, old_sha, new_sha, pending, excluded=(),
+                              advanced=None):
+    changes, remaining, _adopted = _plan_projection_partition(
+        subrepo, destination, old_sha, new_sha, pending, excluded, advanced)
     return changes, remaining
+
+
+# Partial projection: while the A/B gate refuses the game core, advance only the
+# A/B-independent paths. Every failure here falls back to deferring everything.
+CO_CHANGE_LOG_OUTPUT_MAX = 1024*1024
+CO_CHANGE_LOG_TIMEOUT = 60
+
+
+def _co_changed_holds(subrepo: Path, base_sub: str, new_sub: str) -> set:
+    """Independent paths committed together with a protected path since base.
+
+    Projecting them alone could run against config or library code that is not
+    live yet. Coupling across separate commits is not detected.
+    """
+    if base_sub == new_sub:
+        return set()
+    # A diverged base would hide the base-only commits from the log below.
+    ancestor=subprocess.run(['git','-C',str(subrepo),'-c','core.hooksPath=/dev/null','merge-base','--is-ancestor',base_sub,new_sub],
+                            stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=CO_CHANGE_LOG_TIMEOUT)
+    if ancestor.returncode!=0: raise ValueError('co-change range is not an ancestor')
+    log=_bounded_process(['git','-C',str(subrepo),'-c','core.hooksPath=/dev/null','log','--no-renames',
+                          '--format=%x00%x01%H','-z','--name-only',
+                          # One entry per merge regardless of the VM's git defaults.
+                          '--diff-merges=first-parent',f'{base_sub}..{new_sub}','--'],
+                         timeout=CO_CHANGE_LOG_TIMEOUT,output_max=CO_CHANGE_LOG_OUTPUT_MAX)
+    if log['state']!='ok' or log['returncode']!=0: raise ValueError('co-change log failed')
+    commits=[]
+    first=False
+    for token in log['stdout'].split(b'\0'):
+        if re.fullmatch(rb'\x01[0-9a-f]{40}',token):
+            commits.append([]); first=True; continue
+        if not token: continue
+        if not commits: raise ValueError('co-change log unparsable')
+        if first:
+            token=token.removeprefix(b'\n'); first=False
+        commits[-1].append(token.decode('utf-8','strict'))
+    holds=set()
+    for paths in commits:
+        if any(_is_ab_protected_path(rel) for rel in paths):
+            holds.update(rel for rel in paths if not _is_ab_protected_path(rel))
+    return holds
+
+
+def _partial_preconditions(cfg, repo, root, old_parent, new_parent, pending):
+    """(refusal code or None, held paths) before any partial planning."""
+    if any(r.get('projection') == AB_GATE_PROJECTION for r in pending):
+        return 'pending_repair', set()
+    try:
+        old_sub = submodule_gitlink_at(root, old_parent, AB_GATE_PROJECTION)
+        new_sub = submodule_gitlink_at(root, new_parent, AB_GATE_PROJECTION)
+        if not old_sub or not new_sub:
+            raise ValueError('projected submodule must exist in both parent commits')
+        holds = _co_changed_holds(root / AB_GATE_PROJECTION, old_sub, new_sub)
+    except Exception:
+        return 'unpartitionable', set()
+    return None, holds
+
+
+def _plan_partial(cfg, repo, root, old_parent, new_parent, advanced, holds):
+    """Plan only the independent, un-held soviet_now paths.
+
+    Returns (changes, adopted, projection_base meta per selected rel, held count).
+    The ops brief stays bound to projection_base and other projections are left
+    alone, exactly like a full deferral.
+    """
+    destination = Path(cfg['repos'][repo]['projections'][AB_GATE_PROJECTION])
+    old_sub = submodule_gitlink_at(root, old_parent, AB_GATE_PROJECTION)
+    new_sub = submodule_gitlink_at(root, new_parent, AB_GATE_PROJECTION)
+    subrepo = root / AB_GATE_PROJECTION
+    if git(subrepo, 'rev-parse', 'HEAD') != new_sub:
+        raise ValueError('projected submodule is not at new gitlink')
+    held = sum(1 for rel in _projection_work_set(subrepo, old_sub, new_sub, advanced)
+               if rel in holds and not _is_ab_protected_path(rel))
+    changes, _remaining, adopted = _plan_projection_partition(
+        subrepo, destination, old_sub, new_sub, [], (ops_brief.DESTINATION,), advanced,
+        lambda rel: not _is_ab_protected_path(rel) and rel not in holds)
+    base_meta = {rel: _expected_meta(subrepo, _tree_entry(subrepo, old_sub, rel))
+                 for rel in [change['rel'] for change in changes] + list(adopted)}
+    return changes, adopted, base_meta, held
+
+
+def _verify_partial_convergence(destination: Path, selected: dict):
+    """Only the selected paths must match their target; the core stays at base."""
+    for rel, meta in selected.items():
+        if _live_meta(_safe_projection_path(destination, rel)) != meta:
+            raise ValueError('projection not converged')
 
 
 def _change_meta(change, prefix):
@@ -838,7 +1125,7 @@ def _verify_managed_projections(cfg,repo,state):
     _verify_ops_brief(cfg,repo,state.get('projection_base') or state['sha'])
 
 
-def _verify_projection_convergence(cfg,repo,root:Path,old_parent:str,new_parent:str):
+def _verify_projection_convergence(cfg,repo,root:Path,old_parent:str,new_parent:str,advanced=None):
     """Require every gitlink-advanced projection path to match its postimage.
 
     The apply plan alone is not the deploy postcondition: if a checkout was
@@ -850,11 +1137,12 @@ def _verify_projection_convergence(cfg,repo,root:Path,old_parent:str,new_parent:
     for sub_path,destination in cfg['repos'][repo].get('projections',{}).items():
         old_sub=submodule_gitlink_at(root,old_parent,sub_path)
         new_sub=submodule_gitlink_at(root,new_parent,sub_path)
-        if old_sub==new_sub: continue
+        ledger=advanced if advanced and sub_path==AB_GATE_PROJECTION else {}
+        if old_sub==new_sub and not ledger: continue
         if old_sub is None or new_sub is None: raise ValueError('projected submodule must exist in both parent commits')
         subrepo=root/sub_path
         if git(subrepo,'rev-parse','HEAD')!=new_sub: raise ValueError('projected submodule is not at new gitlink')
-        for rel in _changed_paths(subrepo,old_sub,new_sub):
+        for rel in _projection_work_set(subrepo,old_sub,new_sub,ledger):
             if sub_path==ops_brief.PROJECTION and rel==ops_brief.DESTINATION:
                 # The ops brief is rendered from the parent-owned artifact, not
                 # projected byte-for-byte from the submodule blob.
@@ -948,7 +1236,7 @@ def _verify_pending_health(cfg,pending):
         if result.returncode: raise ValueError('pending repair health failed')
 
 
-def _plan_projections(cfg,repo,root:Path,old_parent:str,new_parent:str, pending=None):
+def _plan_projections(cfg,repo,root:Path,old_parent:str,new_parent:str, pending=None, advanced=None):
     plans=[]
     remaining=[]
     pending=pending or []
@@ -960,12 +1248,13 @@ def _plan_projections(cfg,repo,root:Path,old_parent:str,new_parent:str, pending=
         old_sub=submodule_gitlink_at(root,old_parent,sub_path)
         new_sub=submodule_gitlink_at(root,new_parent,sub_path)
         repairs=[r for r in pending if r['projection']==sub_path]
-        if old_sub==new_sub and not repairs: continue
+        ledger=advanced if advanced and sub_path==AB_GATE_PROJECTION else {}
+        if old_sub==new_sub and not repairs and not ledger: continue
         if old_sub is None or new_sub is None: raise ValueError('projected submodule must exist in both parent commits')
         subrepo=root/sub_path
         if git(subrepo,'rev-parse','HEAD')!=new_sub: raise ValueError('projected submodule is not at new gitlink')
         excluded=(ops_brief.DESTINATION,) if brief_change and sub_path==ops_brief.PROJECTION else ()
-        changes,keep=_plan_repaired_projection(subrepo,Path(destination),old_sub,new_sub,repairs,excluded)
+        changes,keep=_plan_repaired_projection(subrepo,Path(destination),old_sub,new_sub,repairs,excluded,ledger)
         plans.append(changes)
         remaining.extend(keep)
     if brief_change is not None:
@@ -1051,6 +1340,10 @@ def deploy_git(cfg,repo,sha):
     if state is None or state.get('mode')!='git': raise ValueError('bootstrap required')
     if state.get('deployment_intent'): raise ValueError('deployment recovery required')
     _verify_managed_projections(cfg,repo,state)
+    # Partial-projection ledger; an inconsistent one fails before any write.
+    advanced=_advanced_files(state,AB_GATE_PROJECTION)
+    if advanced and AB_GATE_PROJECTION not in cfg['repos'][repo].get('projections',{}):
+        raise ValueError('projection state invalid')
     old=state.get('sha')
     projection_base=state.get('projection_base') or old
     # #2681: a checkout that is not tracked-clean is unknown drift and stays
@@ -1067,14 +1360,20 @@ def deploy_git(cfg,repo,sha):
     if not bundle.is_file(): raise ValueError('bundle missing')
     # #4412 / docich#6588: the A/B gate guards live projection bytes
     # (/home/ubuntu/soren), not the docich checkout. A refusal no longer fails
-    # the deploy: docich advances to ``sha`` while every live projection write
-    # is deferred and ``projection_base`` keeps the live baseline, so the next
-    # deploy after the A/B ends applies projection_base->sha unchanged.
+    # the deploy: docich advances to ``sha``, only the A/B-independent Soren
+    # paths are projected (ledgered in ``projection_advanced``), and
+    # ``projection_base`` keeps the baseline of everything else, so the next
+    # deploy after the A/B ends converges the whole range to ``sha``.
     projection_plans=[]
     applied=[]
     intent_written=False
     rebaselined_from=None
     deferred=None
+    intent=None
+    partial_error=None
+    selected={}
+    base_meta={}
+    held=0
     try:
         # #3344 Phase 4: the bundle verify gate moved into
         # _stage_bundle_objects (staging-side verify doubles as the gate and
@@ -1124,23 +1423,28 @@ def deploy_git(cfg,repo,sha):
             write_json(state_path,state)
             rebaselined_from=old
             old=head
-        write_json(state_path,{**state,'deployment_intent':{
-            'from':projection_base,'to':sha,'predeploy_head':head}})
+        # An interrupted deploy leaves live as a mix of preimage and target;
+        # the snapshot lets the operator recover the preimage of ledger paths.
+        intent={'from':projection_base,'to':sha,'predeploy_head':head}
+        if state.get('projection_advanced') is not None:
+            intent['advanced_snapshot']=state['projection_advanced']
+        write_json(state_path,{**state,'deployment_intent':intent})
         intent_written=True
         subprocess.run(['git','-C',str(root),'-c','core.hooksPath=/dev/null','reset','--hard',sha],
                        stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True,timeout=120)
         sync_owned_submodules(root)
         pending_repairs=state.get('pending_repairs',[])
         # Check before planning: a deferred deploy must not even inspect the
-        # live preimage, so unrelated live drift cannot fail the docich update.
+        # live preimage of protected paths, so unrelated live drift cannot fail
+        # the docich update.
         ab_gate_needed=_projection_touches_ab_protected_paths(
-            cfg,repo,root,projection_base,sha,pending_repairs)
-        if _projection_work_pending(cfg,repo,root,projection_base,sha,pending_repairs) and ab_gate_needed:
+            cfg,repo,root,projection_base,sha,pending_repairs,advanced)
+        if _projection_work_pending(cfg,repo,root,projection_base,sha,pending_repairs,advanced) and ab_gate_needed:
             deferred=_ab_gate_deferral(cfg,repo,'deploy-'+sha[:12])
         remaining=pending_repairs
         if deferred is None:
             projection_plans,remaining=_plan_projections(
-                cfg,repo,root,projection_base,sha,pending_repairs)
+                cfg,repo,root,projection_base,sha,pending_repairs,advanced)
             # #4412: re-check right before the first live byte write. An A/B may
             # have started while the bundle import/checkout/plan was in progress.
             if projection_plans and ab_gate_needed:
@@ -1149,20 +1453,46 @@ def deploy_git(cfg,repo,sha):
                 _close_projection_plans(projection_plans)
                 projection_plans=[]
                 remaining=pending_repairs
-        if deferred is None:
-            for changes in projection_plans:
-                applied.append(changes)
-                _apply_projection(changes)
+        if deferred is not None:
+            # One path for both the first refusal and the apply-time refusal:
+            # project the A/B-independent paths only, or nothing at all.
+            partial_error,holds=_partial_preconditions(cfg,repo,root,projection_base,sha,pending_repairs)
+            if partial_error is None:
+                try:
+                    changes,adopted,base_meta,held=_plan_partial(
+                        cfg,repo,root,projection_base,sha,advanced,holds)
+                    projection_plans=[changes]
+                    selected={**adopted,**{c['rel']:_change_meta(c,'new') for c in changes}}
+                    if len(set(advanced)|set(selected))>PROJECTION_ADVANCED_MAX:
+                        raise ValueError('projection ledger too large')
+                except Exception as error:
+                    partial_error='drift' if 'drift' in str(error) else 'plan_failed'
+                    _close_projection_plans(projection_plans)
+                    projection_plans=[]
+                    selected={}; base_meta={}; held=0
+        if any(projection_plans) and (deferred is not None or 'advanced_snapshot' in intent):
+            # Recorded before the first live write of a partial or ledger-based
+            # projection (#4412 partial projection).
+            intent={**intent,'projection_mode':'full' if deferred is None else 'partial',
+                    'advanced_snapshot':state.get('projection_advanced')}
+            write_json(state_path,{**state,'deployment_intent':intent})
+        for changes in projection_plans:
+            applied.append(changes)
+            _apply_projection(changes)
         if git(root,'rev-parse','HEAD')!=sha or not git_clean(root): raise ValueError('git deployment verification failed')
         managed=json.loads(json.dumps(state.get('managed_projection_files',{})))
         if deferred is None:
             # Preserve the existing pending-repair reason before the broader
             # convergence check sees the same intentionally preserved drift.
             _verify_pending_live(cfg,repo,pending_repairs)
-            _verify_projection_convergence(cfg,repo,root,projection_base,sha)
+            _verify_projection_convergence(cfg,repo,root,projection_base,sha,advanced)
             _verify_pending_health(cfg,pending_repairs)
             for changes in applied: _assert_projection_current(changes,'new')
             _verify_pending_live(cfg,repo,pending_repairs)
+        elif selected:
+            _verify_partial_convergence(
+                Path(cfg['repos'][repo]['projections'][AB_GATE_PROJECTION]),selected)
+            for changes in applied: _assert_projection_current(changes,'new')
         remaining_paths={(repair['projection'],rel) for repair in remaining for rel in repair['files']}
         for projection,destination in (cfg['repos'][repo].get('projections',{}).items() if deferred is None else ()):
             entries=managed.setdefault(projection,{})
@@ -1179,14 +1509,40 @@ def deploy_git(cfg,repo,sha):
                 if repair['projection']==projection:
                     entries.update({rel:meta['after'] for rel,meta in repair['files'].items()
                                     if (projection,rel) not in remaining_paths})
-        final_state={k:v for k,v in state.items() if k not in ('projection_base','projection_deferred')}
+        if deferred is not None:
+            # Partially projected paths that are already monitored must move
+            # with the live bytes, or the next deploy refuses them as drift.
+            entries=managed.get(AB_GATE_PROJECTION,{})
+            for changes in applied:
+                for change in changes:
+                    if change['rel'] in entries:
+                        entries[change['rel']]=_change_meta(change,'new')
+        final_state={k:v for k,v in state.items()
+                     if k not in ('projection_base','projection_deferred','projection_advanced')}
         final_state.update({'mode':'git','sha':sha,'previous_head':old,
                             'pending_repairs':remaining,'managed_projection_files':managed})
+        advanced_report=None
         if deferred is not None:
-            # Live projections (and the rendered ops brief) stay at
-            # projection_base; managed metadata is left untouched.
+            # The core (and the rendered ops brief) stay at projection_base.
             final_state['projection_base']=projection_base
             final_state['projection_deferred']={'reason':deferred,'from':projection_base,'to':sha}
+            previous_to=(state.get('projection_advanced') or {}).get('to') or projection_base
+            # Adopting a path the ledger already records is not a new change.
+            unrecorded=object()
+            changed_now={c['rel'] for changes in applied for c in changes}
+            changed_now|={rel for rel,meta in selected.items() if advanced.get(rel,unrecorded)!=meta}
+            advanced_to=sha if changed_now else previous_to
+            ledger={**advanced,**selected}
+            # Back at the baseline blob means there is nothing left to remember.
+            ledger={rel:meta for rel,meta in ledger.items()
+                    if rel not in base_meta or meta!=base_meta[rel]}
+            if ledger:
+                final_state['projection_advanced']={'schema':PROJECTION_ADVANCED_SCHEMA,'to':advanced_to,
+                                                    'files':{AB_GATE_PROJECTION:ledger}}
+            advanced_report={
+                'status':'refused' if partial_error else ('applied' if changed_now else 'none'),
+                'from':previous_to,'to':advanced_to,'files':len(changed_now),'held':held,
+                'ledger':len(ledger),'error':partial_error}
         brief=_ops_brief_at(root,sha) if deferred is None else None
         if brief is not None:
             entries=managed.setdefault(ops_brief.PROJECTION,{})
@@ -1213,7 +1569,8 @@ def deploy_git(cfg,repo,sha):
         if rollback_errors:
             # A finalized state may already exist if post-commit verification failed.
             write_json(state_path,{**state,'deployment_intent':{
-                'from':projection_base,'to':sha,'predeploy_head':head,
+                **(intent if intent_written else
+                   {'from':projection_base,'to':sha,'predeploy_head':head}),
                 'recovery_required':True}})
             raise ValueError('rollback incomplete; unknown drift preserved; recovery required') from failure
         if intent_written: write_json(state_path,state)
@@ -1229,7 +1586,8 @@ def deploy_git(cfg,repo,sha):
         result['projection']={'status':'applied','from':projection_base,'to':sha}
     else:
         result['projection']={'status':'deferred','reason':deferred,
-                              'from':projection_base,'to':projection_base,'pending_to':sha}
+                              'from':projection_base,'to':projection_base,'pending_to':sha,
+                              'advanced':advanced_report}
     if rebaselined_from is not None: result['rebaselined_from']=rebaselined_from
     # #3344 Phase 4: which payload shape was imported (thin/full, or the
     # (alpha) full_fallback when the bundle failed verification).
@@ -1598,6 +1956,11 @@ def reconcile_presynced(cfg, repo, target, sha):
         raise ValueError('reconcile production only')
     old_root, old_sub, new_sub, attest = _reconcile_payload()
     root = Path(cfg['repos'][repo]['production'])
+    # The helpers reason from status.sha and know nothing about the deferred
+    # baseline or its ledger, so they could overwrite live bytes wrongly.
+    current = read_json(current_file(cfg, repo)) or {}
+    if current.get('projection_advanced') is not None or current.get('projection_deferred'):
+        raise ValueError('projection deferred; deploy required')
     logs = state_root(cfg)/'logs'; logs.mkdir(parents=True, exist_ok=True)
     opid = uuid.uuid4().hex; log = logs/f'{opid}.log'
     fd = os.open(log, os.O_WRONLY|os.O_CREAT|os.O_EXCL, 0o600)
@@ -1883,6 +2246,10 @@ def _projection_review(cfg,repo,root:Path,sha:str):
         mappings=cfg['repos'][repo].get('projections',{})
         if not mappings:
             return {'_notes':{'*':'no_projections_configured'}}
+        try:
+            advanced=_advanced_files(cur,AB_GATE_PROJECTION)
+        except ValueError:
+            advanced={}; notes['*']='projection_state_invalid'
         for sub_path,destination in mappings.items():
             try:
                 old_sub=submodule_gitlink_at(root,live_base,sub_path)
@@ -1891,12 +2258,13 @@ def _projection_review(cfg,repo,root:Path,sha:str):
                 notes[sub_path]='gitlink_lookup_failed'; continue
             if not old_sub or not new_sub:
                 notes[sub_path]='gitlink_missing'; continue
-            if old_sub==new_sub: continue  # nothing to check; not notable
+            ledger=advanced if sub_path==AB_GATE_PROJECTION else {}
+            if old_sub==new_sub and not ledger: continue  # nothing to check; not notable
             subrepo=root/sub_path
             if not subrepo.is_dir():
                 notes[sub_path]='checkout_missing'; continue
             try:
-                changed=_changed_paths(subrepo,old_sub,new_sub)
+                changed=_projection_work_set(subrepo,old_sub,new_sub,ledger)
             except Exception:
                 notes[sub_path]='diff_failed'; continue
             if not changed:
@@ -1910,7 +2278,7 @@ def _projection_review(cfg,repo,root:Path,sha:str):
                     break
                 try:
                     live=_safe_projection_path(Path(destination),rel)
-                    old_meta=_expected_meta(subrepo,_tree_entry(subrepo,old_sub,rel))
+                    old_meta=_preimage_meta(subrepo,old_sub,ledger,rel)
                     new_meta=_expected_meta(subrepo,_tree_entry(subrepo,new_sub,rel))
                     live_meta=_live_meta(live)
                 except Exception:
@@ -1992,6 +2360,8 @@ def diagnostics_result(cfg,repo,target,sha):
     clean['ops_brief_projection']={'status':brief_health}
     deferred_status=_projection_deferred_status(current)
     if deferred_status is not None: clean['projection_deferred']=deferred_status
+    advanced_status=_projection_advanced_status(current)
+    if advanced_status is not None: clean['projection_advanced']=advanced_status
     clean=_apply_ops_brief_health(clean,brief_health)
     if len(json.dumps(clean,separators=(',',':')).encode())>DIAGNOSTICS_JSON_MAX:
         raise ValueError('diagnostics output too large')
@@ -2252,6 +2622,7 @@ def status_result(cfg,repo,target,sha):
             'ops_brief_projection':{'status':_ops_brief_health(cfg,repo,_projection_live_commit(cur,expected))},
             # docich#6588: live projection writes held back by the A/B gate.
             'projection_deferred':_projection_deferred_status(cur),
+            'projection_advanced':_projection_advanced_status(cur),
             'projection_guard_last_event':_projection_guard_event(soren_root),
             'pending_repairs':[{k:r.get(k) for k in ('id','status','candidate_sha','pr_url')} for r in cur.get('pending_repairs',[])]}
 

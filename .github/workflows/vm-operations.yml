@@ -306,12 +306,24 @@ jobs:
           print(f'projection_from={base}')
           reason = re.sub(r'[^a-z0-9_:]', '', str(proj.get('reason') or ''))[:64] if status == 'deferred' else ''
           print(f'projection_reason={reason}')
+          # Partial projection: fixed vocabulary only, empty for old gateways.
+          adv = proj.get('advanced') if status == 'deferred' else None
+          adv = adv if isinstance(adv, dict) else {}
+          adv_status = adv.get('status') if adv.get('status') in ('applied', 'none', 'refused') else ''
+          files = adv.get('files') if adv_status and type(adv.get('files')) is int else ''
+          print(f'projection_advanced_status={adv_status}')
+          print(f'projection_advanced_files={files}')
+          print(f"projection_advanced_error={re.sub(r'[^a-z_]', '', str(adv.get('error') or ''))[:32]}")
           PY
           if grep -qx 'projection_status=deferred' "$GITHUB_OUTPUT"; then
             reason="$(sed -n 's/^projection_reason=//p' "$GITHUB_OUTPUT" | tail -n1)"
-            echo "::warning::Soren projection deferred (${reason}); docich deployed, /home/ubuntu/soren unchanged until the A/B gate clears and the next main deploy applies it"
+            files="$(sed -n 's/^projection_advanced_files=//p' "$GITHUB_OUTPUT" | tail -n1)"
+            echo "::warning::Soren projection deferred (${reason}); docich deployed, A/B-independent Soren files projected: ${files:-0}; sorengame files wait until the A/B gate clears and the next main deploy applies them"
             echo "### Soren projection deferred (${reason})" >> "$GITHUB_STEP_SUMMARY"
-            echo "docich was deployed; live /home/ubuntu/soren bytes and Soren restarts wait for the next main deploy after the A/B ends." >> "$GITHUB_STEP_SUMMARY"
+            echo "docich was deployed. A/B-independent Soren files projected now: ${files:-0}. sorengame files and Soren restarts wait for the next main deploy after the A/B ends." >> "$GITHUB_STEP_SUMMARY"
+            if [[ "${files:-0}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Projected files are not reloaded automatically; to apply Kick changes run restart_chat_kick_workers." >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
       - name: Reconcile reviewed pre-synced Soren checkout
@@ -478,12 +490,24 @@ jobs:
           print(f'projection_from={base}')
           reason = re.sub(r'[^a-z0-9_:]', '', str(proj.get('reason') or ''))[:64] if status == 'deferred' else ''
           print(f'projection_reason={reason}')
+          # Partial projection: fixed vocabulary only, empty for old gateways.
+          adv = proj.get('advanced') if status == 'deferred' else None
+          adv = adv if isinstance(adv, dict) else {}
+          adv_status = adv.get('status') if adv.get('status') in ('applied', 'none', 'refused') else ''
+          files = adv.get('files') if adv_status and type(adv.get('files')) is int else ''
+          print(f'projection_advanced_status={adv_status}')
+          print(f'projection_advanced_files={files}')
+          print(f"projection_advanced_error={re.sub(r'[^a-z_]', '', str(adv.get('error') or ''))[:32]}")
           PY
           if grep -qx 'projection_status=deferred' "$GITHUB_OUTPUT"; then
             reason="$(sed -n 's/^projection_reason=//p' "$GITHUB_OUTPUT" | tail -n1)"
-            echo "::warning::Soren projection deferred (${reason}); docich deployed, /home/ubuntu/soren unchanged until the A/B gate clears and the next main deploy applies it"
+            files="$(sed -n 's/^projection_advanced_files=//p' "$GITHUB_OUTPUT" | tail -n1)"
+            echo "::warning::Soren projection deferred (${reason}); docich deployed, A/B-independent Soren files projected: ${files:-0}; sorengame files wait until the A/B gate clears and the next main deploy applies them"
             echo "### Soren projection deferred (${reason})" >> "$GITHUB_STEP_SUMMARY"
-            echo "docich was deployed; live /home/ubuntu/soren bytes and Soren restarts wait for the next main deploy after the A/B ends." >> "$GITHUB_STEP_SUMMARY"
+            echo "docich was deployed. A/B-independent Soren files projected now: ${files:-0}. sorengame files and Soren restarts wait for the next main deploy after the A/B ends." >> "$GITHUB_STEP_SUMMARY"
+            if [[ "${files:-0}" =~ ^[1-9][0-9]*$ ]]; then
+              echo "Projected files are not reloaded automatically; to apply Kick changes run restart_chat_kick_workers." >> "$GITHUB_STEP_SUMMARY"
+            fi
           fi
 
       - name: Fail on Soren projection deferral not caused by an active A/B
@@ -496,6 +520,18 @@ jobs:
           REASON: ${{ steps.deploy_retry.outputs.projection_reason || steps.deploy_initial.outputs.projection_reason }}
         run: |
           echo "::error::Soren projection deferred for a non-A/B reason (${REASON}); docich was deployed but /home/ubuntu/soren will not update until this is resolved"
+          exit 1
+
+      - name: Fail on refused partial Soren projection
+        # A drifted or unpartitionable live tree needs a person even though
+        # docich itself was deployed. A pending repair is the ordinary full
+        # deferral and stays a warning.
+        if: ${{ !cancelled() && (steps.deploy_retry.outputs.projection_advanced_status || steps.deploy_initial.outputs.projection_advanced_status) == 'refused' && (steps.deploy_retry.outputs.projection_advanced_error || steps.deploy_initial.outputs.projection_advanced_error) != 'pending_repair' }}
+        shell: bash
+        env:
+          ERROR: ${{ steps.deploy_retry.outputs.projection_advanced_error || steps.deploy_initial.outputs.projection_advanced_error }}
+        run: |
+          echo "::error::Partial Soren projection refused (${ERROR}); docich was deployed but no A/B-independent file reached /home/ubuntu/soren"
           exit 1
 
       - name: Fail unresolved deployment
