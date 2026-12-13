@@ -19,7 +19,8 @@ from ..decision_log import _record
 from ..state import egg_memory
 from ..state.regions import plan as _plan_region
 from . import egg_bait
-from .battle import _card_battle_reading, _card_gate_close, _hero_retreat_open, _remember_general_for_summon
+from .battle import (_card_battle_reading, _card_gate_close, _egg_available_unused,
+                     _hero_retreat_open, _remember_general_for_summon)
 from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CARD_LIST_CURSOR_LIMIT,
                                CARD_MENU_OPEN_DRAW_WAITS, CARD_MENU_OPEN_RETRIES,
                                CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_selection_copy_entries,
@@ -1074,6 +1075,25 @@ def _hero_retreat_menu(screen, mem, cur):
             castle=cur.get('castle'), side=cur.get('side'), choice='たいきゃく',
             observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
                              'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally')),
+                             'egg_uses_source': 'ledger',
+                             'egg_selected': int(cur.get('egg_selected') or 0),
+                             'egg_available_unused': _egg_available_unused(mem, cur),
+                             'egg_summon_seen': bool(cur.get('egg_summon_seen')),
+                             'egg_battle': bool(cur.get('egg_summon_seen')
+                                                or cur.get('egg_battle')
+                                                or mem.get('egg_battle')),
+                             'egg_white_seen': bool(cur.get('egg_white_seen')),
+                             'egg_menu_unavailable_seen': bool(cur.get('egg_menu_unavailable_seen')),
+                             'egg_menu_unread_seen': bool(cur.get('egg_menu_unread_seen')),
+                             'resource_menu_observed': bool(cur.get('resource_menu_observed')),
+                             'resource_menu_after_egg': bool(cur.get('resource_menu_after_egg')),
+                             'command_open_pending': isinstance(cur.get('command_open_pending'), dict),
+                             'command_open_owner': ((cur.get('command_open_pending') or {})
+                                                    .get('owner')),
+                             'egg_broken_known': bool(
+                                 (egg_memory.record(mem, cur.get('ally')) or {}).get('broken') is True),
+                             'egg_absent_known': bool(
+                                 (egg_memory.record(mem, cur.get('ally')) or {}).get('present') is False),
                              'cards_selected': cur.get('cards_selected', []),
                              'cards_used': cur.get('cards_used', []),
                              'cards_missing': list(cur.get('cards_missing') or ()),

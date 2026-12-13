@@ -3534,6 +3534,7 @@ COMMAND_OPEN_RETRIES = 2      # spaced re-sends of one unconfirmed menu-open B
 COMMAND_OPEN_RETRY = 'command_open_retry'
 COMMAND_OPEN_CRITICAL_MELEE = 'command_open_critical_melee'
 COMMAND_OPEN_CRITICAL_HP_DROP = 8  # g1639#6773: the unrescued burst landed as 9/9/14
+COMMAND_OPEN_CRITICAL_RETRY_SECONDS = 3.0
 
 
 def _command_open_critical_egg_melee(mem, cur, pending):
@@ -3560,13 +3561,14 @@ def _command_open_critical_egg_melee(mem, cur, pending):
 
 
 def _command_open_retry(mem, cur, pending, screen_kind=None, *, evidence=None):
-    """Re-send one unconfirmed menu-open B after its full draw window.
+    """Re-send one unconfirmed menu-open B after its allowed draw window.
 
     The open press is a transport attempt, not a new survival/retreat decision,
     so the owner flow budgets are not incremented here.  Resetting the draw
-    window keeps each B spaced by the measured menu latency; the small retry
-    count bounds the toggle risk when the menu was in fact opening but stayed
-    unreadable.
+    window keeps later retries spaced by the measured menu latency; the small
+    retry count bounds the toggle risk when the menu was in fact opening but
+    stayed unreadable.  A lethal egg-priority burst may use the shorter p90
+    window once before this full-latency spacing resumes.
     """
     retries = int(pending.get('open_retries') or 0)
     if retries >= COMMAND_OPEN_RETRIES:
@@ -3656,10 +3658,17 @@ def _command_open_wait(mem, cur, screen_kind=None):
         expired = False
     else:
         expired = True
-    if expired:
+    critical_retry_due = bool(
+        critical and not pending.get('critical_open_retry_used')
+        and elapsed is not None and elapsed >= COMMAND_OPEN_CRITICAL_RETRY_SECONDS)
+    if expired or critical_retry_due:
+        evidence = ('critical_open_unconfirmed' if critical_retry_due and not expired
+                    else 'confirm_wait_expired')
         retry = _command_open_retry(mem, cur, pending, screen_kind,
-                                    evidence='confirm_wait_expired')
+                                    evidence=evidence)
         if retry:
+            if critical_retry_due:
+                pending['critical_open_retry_used'] = True
             return COMMAND_OPEN_RETRY
         cur.pop('command_open_pending', None)
         return None
@@ -3675,7 +3684,7 @@ def _command_open_wait(mem, cur, screen_kind=None):
                 metric['open_elapsed_s'] = round(max(0.0, elapsed), 3)
             _record(mem, 'battle_command_open_critical_melee', **_battle_labels(cur),
                     observed_metric=metric,
-                    reason='卵優先の開放待ち中に致死ペースの被弾を実測したため、Bは再送せず白兵入力へ戻す')
+                    reason='卵優先の開放待ち中に致死ペースの被弾を実測したため、開放再送の判定とは別に白兵入力へ戻す')
         return COMMAND_OPEN_CRITICAL_MELEE
     metric = {'owner': pending['owner'], 'waits': pending['waits'],
               'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}
