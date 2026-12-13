@@ -335,6 +335,33 @@ def ch9_boss_x_shifted(chapter, cell):
     return (cell[0] + CH9_AMBUSH_X_OFFSET, cell[1])
 
 
+def ch9_boss_track_cells(mem):
+    """The distinct measured chapter-9 boss cells of the track."""
+    track = mem.get('boss_cell_track') if isinstance(mem, dict) else None
+    if not isinstance(track, list):
+        return []
+    return sorted({tuple(e['cell']) for e in track
+                   if isinstance(e, dict) and isinstance(e.get('cell'), (list, tuple))
+                   and len(e['cell']) == 2
+                   and all(type(v) is int for v in e['cell'])})
+
+
+def ch9_orbit_aims(mem):
+    """The tracked boss cells as aims (the ambush x shift applied)."""
+    return [ch9_boss_x_shifted(mem.get('chapter') or 0, c)
+            for c in ch9_boss_track_cells(mem)]
+
+
+def ch9_nearest_orbit_cell(mem, world):
+    """The aim on the orbit nearest to ``world``; None while the track is thin."""
+    aims = ch9_orbit_aims(mem)
+    if len(aims) < 3 or not (isinstance(world, (list, tuple)) and len(world) == 2):
+        return None
+    return min(aims, key=lambda c: (ch9_wall_crossed(world, c),
+                                    abs(c[0] - world[0]) + abs(c[1] - world[1]),
+                                    tuple(c)))
+
+
 # Measured on g1190-ch9-y-view-flags.png: an unbroken black cliff wall
 # separates the west/central intermediate corridor castles (オシロガ/
 # ドンドン/タオ/オオキク/...) from the イデ！ pocket + north corridor.

@@ -124,17 +124,12 @@ def _manhattan(a, b):
 
 def _track_cells(mem):
     """The distinct measured boss cells of the track."""
-    track = mem.get('boss_cell_track')
-    if not isinstance(track, list):
-        return []
-    return sorted({tuple(e['cell']) for e in track
-                   if isinstance(e, dict) and _pair(e.get('cell'))})
+    return chart.ch9_boss_track_cells(mem)
 
 
 def _orbit_aims(mem):
     """The tracked boss cells as aims (the ambush x shift applied)."""
-    return [chart.ch9_boss_x_shifted(mem.get('chapter') or 0, c)
-            for c in _track_cells(mem)]
+    return chart.ch9_orbit_aims(mem)
 
 
 def on_orbit(mem, world):
@@ -159,10 +154,7 @@ def _march_order(spot):
 
 def nearest_orbit_cell(mem, world):
     """The aim on the orbit nearest to ``world``; None while the track is thin."""
-    aims = _orbit_aims(mem)
-    if len(aims) < 3 or not (isinstance(world, (list, tuple)) and len(world) == 2):
-        return None
-    return min(aims, key=_march_order(world))
+    return chart.ch9_nearest_orbit_cell(mem, world)
 
 
 def _latched_unit(entry, unit_world):

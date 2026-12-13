@@ -733,8 +733,7 @@ def _ch9_jump_leg(mem, jump, origin, goal):
             state['camp_world'] = list(origin)
         holder = state
         if state.get('boss') and not mem.get('recall_orbit_aim'):
-            from ..flows.boss_pursuit import nearest_orbit_cell
-            orbit = nearest_orbit_cell(mem, unit)
+            orbit = chart.ch9_nearest_orbit_cell(mem, unit)
             if orbit is not None:
                 mem['recall_orbit_aim'] = list(orbit)
                 goal = (orbit[0], orbit[1])
