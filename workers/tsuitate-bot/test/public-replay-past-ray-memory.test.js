@@ -38,7 +38,7 @@ const state = {
 const recentMoves = ["4c4d", "4d5e", "5d5e", "S*5b", "2a3c", "B*5d", "3c2e", "2e3g+", "P*5g", "5g5h+"];
 
 test("v27 penalizes a ray only after two earlier fouls on the same path", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v27");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v28");
   for (const pastFoulMoves of [[], ["5d8g+"]]) {
     const choice = chooseMove(state, { profile, seed: "fixture:48", recentMoves, pastFoulMoves });
     assert.equal(choice.usi, "5d8g+");

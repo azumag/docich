@@ -32,13 +32,13 @@ const state = {
     { square: "5h", age: 8 },
     { square: "5d", age: 9 },
     { square: "5g", age: 12 },
-    { square: "5b", age: 13 },
+    { square: "5b", age: 4 },
     { square: "2c", age: 16 },
   ],
 };
 
 test("v27 keeps capture-evidence occupancy consistent in check responses", () => {
-  assert.equal(BRAIN_VERSION, "tsuitate-brain-v27");
+  assert.equal(BRAIN_VERSION, "tsuitate-brain-v28");
   const choice = chooseMove(state, { profile, seed: "fixture:40" });
   assert.equal(choice.usi, "5a6a");
   assert.equal(choice.features.kingMove, 1);
