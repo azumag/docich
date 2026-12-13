@@ -438,6 +438,12 @@ def observed_roster(mem, castle, names):
     # Every chapter: chapter 4 recorded ビクトリア empty, never read it, and
     # sent five moves there (g1075 2026-10-29, #3037).
     mem.setdefault('route_probe_read_tick', {})[castle] = int(mem.get('tick') or 0)
+    settle_listed_arrivals(mem, castle, names)
+    _remember_residents(mem, castle, names)
+
+
+def settle_listed_arrivals(mem, castle, names):
+    """End the transfers into ``castle`` whose general its live list shows."""
     # The busy window bounds "still marching", not arrival evidence: an
     # overdue move's general standing in this list is arrival observed.
     overdue = [(step, sortie) for step, sortie in _moves_into(mem, castle)
@@ -450,7 +456,6 @@ def observed_roster(mem, castle, names):
             _record(mem, 'sortie_move_arrival_observed', chart_step=step,
                     general=sortie['general'], castle=castle,
                     reason='中継城の実一覧で移動した本人を確認し、次の出撃の前提を更新')
-    _remember_residents(mem, castle, names)
 
 
 # ---------------------------------------------------------------------------

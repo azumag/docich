@@ -310,10 +310,10 @@ def test_ch9_cliff_detour_boundary_and_pursuit_avoids_stuck_loop():
 
     # Previously failed detour leg is not forced again.
     entry['failed_aims'] = [list(chart.CH9_BOSS_WAYPOINT)]
-    detour = bp._next_cliff_detour(entry, [588, 516], (810, 645))
-    assert detour == chart.CH9_EAST_MOUTH
+    assert chart.ch9_route_leg(entry, [588, 516], (810, 645)) == (
+        chart.CH9_EAST_MOUTH, False)
     entry['failed_aims'].append(list(chart.CH9_EAST_MOUTH))
-    assert bp._next_cliff_detour(entry, [588, 516], (810, 645)) is None
+    assert chart.ch9_route_leg(entry, [588, 516], (810, 645)) == (None, True)
 
     # Real move resets failure state.
     bp._note_redirect_move(mem, entry, {'step': 'A', 'general': 'コンポート'}, {'unit_world': [710, 484]})

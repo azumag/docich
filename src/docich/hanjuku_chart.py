@@ -335,6 +335,33 @@ def ch9_boss_x_shifted(chapter, cell):
     return (cell[0] + CH9_AMBUSH_X_OFFSET, cell[1])
 
 
+def ch9_boss_track_cells(mem):
+    """The distinct measured chapter-9 boss cells of the track."""
+    track = mem.get('boss_cell_track') if isinstance(mem, dict) else None
+    if not isinstance(track, list):
+        return []
+    return sorted({tuple(e['cell']) for e in track
+                   if isinstance(e, dict) and isinstance(e.get('cell'), (list, tuple))
+                   and len(e['cell']) == 2
+                   and all(type(v) is int for v in e['cell'])})
+
+
+def ch9_orbit_aims(mem):
+    """The tracked boss cells as aims (the ambush x shift applied)."""
+    return [ch9_boss_x_shifted(mem.get('chapter') or 0, c)
+            for c in ch9_boss_track_cells(mem)]
+
+
+def ch9_nearest_orbit_cell(mem, world):
+    """The aim on the orbit nearest to ``world``; None while the track is thin."""
+    aims = ch9_orbit_aims(mem)
+    if len(aims) < 3 or not (isinstance(world, (list, tuple)) and len(world) == 2):
+        return None
+    return min(aims, key=lambda c: (ch9_wall_crossed(world, c),
+                                    abs(c[0] - world[0]) + abs(c[1] - world[1]),
+                                    tuple(c)))
+
+
 # Measured on g1190-ch9-y-view-flags.png: an unbroken black cliff wall
 # separates the west/central intermediate corridor castles (オシロガ/
 # ドンドン/タオ/オオキク/...) from the イデ！ pocket + north corridor.
@@ -364,8 +391,13 @@ def ch9_boss_approachable(unit_world) -> bool:
     return False
 
 
-def ch9_unreachable_recall_castle(unit_world, owned):
-    """Nearest owned non-イデ！ corridor castle for a cliff-isolated ch9 unit."""
+def ch9_unreachable_recall_castle(unit_world, owned, leg=None):
+    """Nearest owned non-イデ！ corridor castle for a cliff-isolated ch9 unit.
+
+    ``leg`` is the unit's last recorded march (source, target): a camp forms on
+    that road leg, so an owned end of it is preferred over a castle that only
+    looks near across the cliff band.
+    """
     if not (isinstance(unit_world, (list, tuple)) and len(unit_world) == 2):
         return None
     road = corridor(9) or ()
@@ -376,27 +408,144 @@ def ch9_unreachable_recall_castle(unit_world, owned):
         pool = [c for c in owned if c in cells and not is_boss_castle(c)]
     if not pool:
         return None
+    pool = [c for c in pool if c in (leg or ())] or pool
     ux, uy = unit_world
     return min(pool, key=lambda c: ((cells[c][0] - ux) ** 2 + (cells[c][1] - uy) ** 2, c))
 
 
-def ch9_cliff_detour(unit_world, aim):
-    """First corridor/mouth leg for a cliff-blocked ch9 unit, or None."""
-    if not (isinstance(unit_world, (list, tuple)) and len(unit_world) == 2
-            and isinstance(aim, (list, tuple)) and len(aim) == 2):
-        return None
+# The two legs a ch9 detour may name; neither is shifted nor landed one-sided.
+CH9_DETOUR_POINTS = (CH9_BOSS_WAYPOINT, CH9_EAST_MOUTH)
+CH9_NEAR_PX = 8                  # one Y-view pixel per axis: "standing on it"
+CH9_SIDE_EAST_MARGIN = 16        # this far past the wall is measured east
+CH9_SIDE_WEST_MARGIN = 24        # this far short of it (twice) is west again
+
+
+def _ch9_pair(value) -> bool:
+    return isinstance(value, (list, tuple)) and len(value) == 2
+
+
+def ch9_wall_x(world_y):
+    """The cliff wall's x at ``world_y``; a cell on the wall counts as east."""
+    return CH9_CLIFF_SOUTH_EAST_X if world_y >= CH9_CLIFF_SOUTH_Y else CH9_CLIFF_EAST_X
+
+
+def ch9_wall_crossed(a, b) -> bool:
+    """True when the straight march a -> b cuts the cliff wall polyline.
+
+    The wall is x=640 from the north corridor's edge down to y=476, the step
+    at y=476 (x 612..640) and x=612 south of it. North of it is open.
+    """
+    if not (_ch9_pair(a) and _ch9_pair(b)):
+        return False
+    (ax, ay), (bx, by) = a, b
+    for x, top, bottom in ((CH9_CLIFF_EAST_X, CH9_CLIFF_POCKET_Y, CH9_CLIFF_SOUTH_Y),
+                           (CH9_CLIFF_SOUTH_EAST_X, CH9_CLIFF_SOUTH_Y, float('inf'))):
+        if (ax < x) != (bx < x):
+            y = ay + (x - ax) * (by - ay) / (bx - ax)
+            if top <= y <= bottom:
+                return True
+    if (ay < CH9_CLIFF_SOUTH_Y) != (by < CH9_CLIFF_SOUTH_Y):
+        x = ax + (CH9_CLIFF_SOUTH_Y - ay) * (bx - ax) / (by - ay)
+        if CH9_CLIFF_SOUTH_EAST_X <= x < CH9_CLIFF_EAST_X:
+            return True
+    return False
+
+
+def ch9_near(a, b, px=CH9_NEAR_PX) -> bool:
+    """Same place: within ``px`` on each axis and no wall in between."""
+    return (_ch9_pair(a) and _ch9_pair(b) and abs(a[0] - b[0]) <= px
+            and abs(a[1] - b[1]) <= px and not ch9_wall_crossed(a, b))
+
+
+def ch9_note_cliff_side(entry, unit_world) -> None:
+    """Remember which side of the wall a general stands on, with hysteresis.
+
+    A reading near the wall can be off by a tile, and one such reading must not
+    march an east general back to the waypoint: east is left only after two
+    consecutive readings clearly west of it.
+    """
+    if not (isinstance(entry, dict) and _ch9_pair(unit_world)):
+        return
     ux, uy = unit_world
-    ax, ay = aim
+    wall = ch9_wall_x(uy)
+    if ux >= wall + CH9_SIDE_EAST_MARGIN:
+        entry['cliff_side'] = 'east'
+        entry.pop('cliff_west_reads', None)
+    elif ux < wall - CH9_SIDE_WEST_MARGIN:
+        if entry.get('cliff_side') == 'east':
+            reads = int(entry.get('cliff_west_reads') or 0) + 1
+            if reads < 2:
+                entry['cliff_west_reads'] = reads
+                return
+        entry['cliff_side'] = 'west'
+        entry.pop('cliff_west_reads', None)
+    else:
+        entry.pop('cliff_west_reads', None)
+
+
+def ch9_latched_position(entry, unit_world):
+    """``unit_world``, held on the east side while the entry is latched east."""
+    if (_ch9_pair(unit_world) and isinstance(entry, dict)
+            and entry.get('cliff_side') == 'east'):
+        wall = ch9_wall_x(unit_world[1])
+        if unit_world[0] < wall:
+            return (wall, unit_world[1])
+    return unit_world
+
+
+def ch9_cliff_detour(unit_world, aim):
+    """The first leg of a march that would cut the cliff wall, or None.
+
+    From the west: the pocket climbs out through the north waypoint and the
+    corridor steps east to the mouth. From the east towards the west: the
+    mouth, then the waypoint. Between two east cells only the y=476 step can be
+    in the way, and it is rounded by walking due east of it first.
+    """
+    if not (_ch9_pair(unit_world) and _ch9_pair(aim)):
+        return None
     if not ch9_boss_approachable(unit_world):
         return None
-    cliff_x = CH9_CLIFF_SOUTH_EAST_X if uy >= CH9_CLIFF_SOUTH_Y else CH9_CLIFF_EAST_X
-    if ux >= cliff_x or ax < CH9_CLIFF_EAST_X:
+    if not ch9_wall_crossed(unit_world, aim):
         return None
-    if uy > CH9_CLIFF_POCKET_Y:
+    ux, uy = unit_world
+    if ux < ch9_wall_x(uy):
+        return CH9_BOSS_WAYPOINT if uy > CH9_CLIFF_POCKET_Y else CH9_EAST_MOUTH
+    step = (CH9_CLIFF_EAST_X + CH9_SIDE_EAST_MARGIN,
+            max(uy, aim[1], CH9_CLIFF_SOUTH_Y + CH9_SIDE_EAST_MARGIN))
+    if aim[0] >= ch9_wall_x(aim[1]) or ch9_wall_crossed(unit_world, CH9_EAST_MOUTH):
+        return step
+    if ch9_near(unit_world, CH9_EAST_MOUTH, CH9_SIDE_EAST_MARGIN):
         return CH9_BOSS_WAYPOINT
-    if ay > CH9_CLIFF_POCKET_Y:
-        return CH9_EAST_MOUTH
-    return None
+    return CH9_EAST_MOUTH
+
+
+def ch9_aim_failed(entry, cell) -> bool:
+    """True when ``cell`` sits within 16 px of an aim that produced no move."""
+    if not (isinstance(entry, dict) and _ch9_pair(cell)):
+        return False
+    for failed in entry.get('failed_aims') or ():
+        if (_ch9_pair(failed)
+                and abs(failed[0] - cell[0]) + abs(failed[1] - cell[1]) <= 16):
+            return True
+    return False
+
+
+def ch9_route_leg(entry, unit_world, aim):
+    """(leg, exhausted) for marching a ch9 unit to ``aim``.
+
+    ``leg`` is None when the unit may march straight. ``exhausted`` means a
+    west unit needs a detour but every leg of it was rejected; an east unit in
+    that case just marches (walking it home would cross the same wall).
+    """
+    spot = ch9_latched_position(entry, unit_world)
+    leg = ch9_cliff_detour(spot, aim)
+    if leg is None or not ch9_aim_failed(entry, leg):
+        return leg, False
+    if leg == CH9_BOSS_WAYPOINT and spot[0] < ch9_wall_x(spot[1]) \
+            and not ch9_aim_failed(entry, CH9_EAST_MOUTH):
+        return CH9_EAST_MOUTH, False
+    return None, spot[0] < ch9_wall_x(spot[1])
+
 
 # Chapter 10's White House ring still blocks ordinary cross-ring recall
 # routes. Boss sorties themselves aim directly at the boss cell: owner rule

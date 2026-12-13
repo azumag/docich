@@ -196,7 +196,10 @@ def test_boss_pursuit_step_recalls_cliff_isolated_general_and_evicts(monkeypatch
     assert bp.step(world_scr, mem2, FRAME) == ['y_step']
     assert 'recall_castle' not in _flow(mem2)['boss_pursuit']
     assert mem2['y_jump']['goal'] == BOSS
-    assert mem2['y_jump']['goal_cell'] == [866, 765]
+    # The jump step picks the cell itself, from the shifted boss aim.
+    assert 'goal_cell' not in mem2['y_jump']
+    assert nav.boss_probe_cell(mem2, BOSS, bp.PURSUIT_STEP) == (
+        866 + chart.CH9_AMBUSH_X_OFFSET, 765)
 
 
 # ------------------------------------------------------------------ 6

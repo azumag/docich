@@ -1719,22 +1719,33 @@ def _move_general_pick(screen, mem, order):
     present = _listed_generals(screen, mem, order)
     if present is None:
         return _hold_deploy(screen, mem, order, '移動元の将軍一覧を読めないため保留')
-    busy = _en_route(mem)[0]
-    spare = sorted((g for g in present if g not in busy), key=lambda g: g == NAME)
     # Chapter 9 may empty a rear castle and walks the hero forward too
     # (owner 2026-11-09 / 2026-11-11). The boss-only consolidation is the
     # separate bounded exception minted by the mechanical plan (#5769).
     road_walk = chart.guard_free(mem.get('chapter'))
+    busy = _en_route(mem)[0]
+    if road_walk:
+        # A chapter-9 leg takes about 200 ticks but counts as marching for
+        # 800: a name standing in the live list has arrived.
+        arrived = [g for g in present if g in busy]
+        if arrived:
+            from ..strategy import routes
+            routes.settle_listed_arrivals(mem, _source(order, mem), arrived)
+            busy = busy - set(arrived)
+    spare = sorted((g for g in present if g not in busy), key=lambda g: g == NAME)
     sole_consolidation = _boss_sole_consolidation_permitted(order, mem)
     if (len(present) < 2 and not road_walk and not sole_consolidation) or not spare:
         # owner 2026-11-27: 同じ移動（例: アルマムーン>スペンソニア）が毎回
         # 新しい step 名で再計画され、月内に何度も失敗していた。失敗した leg を
         # 月単位で覚え、次回の計画から外す。
-        leg = f"{_source(order, mem)}>{order.get('target')}"
-        legs = mem.get('move_leg_failed')
-        legs = legs if isinstance(legs, dict) else {}
-        legs[leg] = mem.get('month')
-        mem['move_leg_failed'] = legs
+        # An empty chapter-9 donor is no broken leg: its recorded [] already
+        # stops the plan, and a probe reopens it when somebody is due there.
+        if present or not road_walk:
+            leg = f"{_source(order, mem)}>{order.get('target')}"
+            legs = mem.get('move_leg_failed')
+            legs = legs if isinstance(legs, dict) else {}
+            legs[leg] = {'month': mem.get('month'), 'tick': int(mem.get('tick') or 0)}
+            mem['move_leg_failed'] = legs
         _finish_order(mem, 'failed', deviation_reason='移動元に残す将軍がいない',
                       observed_metric=present[:8], source=_source(order, mem),
                       reason='移動元の将軍が1人以下のため移動を取り消す（一覧は駐留として記録）')
