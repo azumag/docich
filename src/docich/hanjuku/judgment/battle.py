@@ -3590,10 +3590,13 @@ def _command_open_retry(mem, cur, pending, screen_kind=None, *, evidence=None):
         metric['open_elapsed_s'] = round(elapsed, 3)
     if evidence:
         metric['evidence'] = evidence
+    reason = ('開放Bの確認が致死被弾時の早期窓まで取れないため、開き途中の連打を避けて1回だけ再送する'
+              if evidence == 'critical_open_unconfirmed' else
+              '開放Bの確認が描画待ち上限まで取れないため、開き途中の連打を避けて間隔を置いて再送する')
     _record(mem, 'battle_command_open_retry', **_battle_labels(cur),
             observed_metric=metric,
             resulting_event='command_open_retry_not_yet_confirmed',
-            reason='開放Bの確認が描画待ち上限まで取れないため、開き途中の連打を避けて間隔を置いて再送する')
+            reason=reason)
     return True
 
 
@@ -3643,7 +3646,8 @@ def _command_open_wait(mem, cur, screen_kind=None):
     # A complete HP panel can survive while the command box slides in.
     # Repeated B there can close the menu just requested. Melee damage during
     # the slide is expected too, so it is not evidence that the open was
-    # dropped; only the measured maximum draw latency can end the hold.
+    # dropped; only the measured maximum draw latency can end the ordinary
+    # hold. A lethal egg-priority burst gets one shorter retry instead.
     pending['waits'] = pending.get('waits', 0) + 1
     issued_at = pending.get('issued_at')
     elapsed = (time.monotonic() - float(issued_at)
