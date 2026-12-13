@@ -4873,7 +4873,7 @@ def _ambiguous_boss_departures_unconfirmed(rows, chapter):
         return purpose == 'boss' or target in bosses
 
     requested = set()
-    count = 0
+    unresolved = {}
     for row in rows:
         metric = row.get('observed_metric')
         metric = metric if isinstance(metric, dict) else {}
@@ -4882,10 +4882,22 @@ def _ambiguous_boss_departures_unconfirmed(rows, chapter):
                 requested.add(row['chart_step'])
             continue
         step = row.get('chart_step')
-        if row.get('decision') in ('order_launched', 'order_failed'):
+        decision = row.get('decision')
+        if decision in ('order_launched', 'order_failed', 'sortie_departed_observed',
+                        'sortie_launch_confirmed', 'sortie_launch_unconfirmed_kept'):
             requested.discard(step)
+            if decision in LAUNCH_DECISIONS:
+                unresolved.pop(step, None)
             continue
-        if row.get('decision') != 'order_launched_unconfirmed':
+        if decision == 'sortie_cancelled_observed':
+            requested.discard(step)
+            attempts = unresolved.get(step)
+            if boss_targeted(row, metric) and attempts:
+                attempts.pop()
+                if not attempts:
+                    unresolved.pop(step, None)
+            continue
+        if decision != 'order_launched_unconfirmed':
             continue
         if not boss_targeted(row, metric):
             continue
@@ -4894,9 +4906,8 @@ def _ambiguous_boss_departures_unconfirmed(rows, chapter):
         else:
             ambiguous = step in requested
         requested.discard(step)
-        if ambiguous:
-            count += 1
-    return count
+        unresolved.setdefault(step, []).append(ambiguous)
+    return sum(bool(ambiguous) for attempts in unresolved.values() for ambiguous in attempts)
 
 
 def _no_measured_sortie_source(context):

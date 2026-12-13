@@ -3063,6 +3063,56 @@ def test_boss_zero_with_a_sent_but_unconfirmed_departure_is_not_auto_filed(
     assert ('departure_input_unconfirmed' in record['confidence_reasons']) is (input_sent is not False)
 
 
+def test_boss_zero_ambiguous_departure_input_is_resolved_by_cancellation(runtime_dir):
+    old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100)
+    boundary(runtime_dir, old, boss_state(9, '1-2', 200), 1200)
+    last = None
+    for index in range(100):
+        at = 1200 + index * STEP
+        last = boss_state(9, '1-2', index)
+        audit.observe(runtime_dir, audit.capture(last), last, [], now=at)
+        if index == 80:
+            note(runtime_dir, at, 'sortie_departure_requested', chart_step='A:1:M1',
+                 general='G', target='ボス')
+        elif index == 81:
+            note(runtime_dir, at, 'order_launched_unconfirmed', chart_step='A:1:M1',
+                 general='G', target=None, planned_target='ボス',
+                 observed_metric={'departure_input_sent': True})
+        elif index == 82:
+            note(runtime_dir, at, 'sortie_cancelled_observed', chart_step='A:1:M1',
+                 general='G', source='イソ', target=None,
+                 observed_metric={'target': 'ボス', 'purpose': 'boss'})
+        else:
+            note(runtime_dir, at)
+    boundary(runtime_dir, last, boss_state(9, '1-3', 400), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == 'boss_month_zero_sortie'
+    assert record['confidence'] == 'high'
+    assert record['auto_file'] is True
+    assert record['boss_month']['ambiguous_departure_inputs'] == 0
+    assert 'departure_input_unconfirmed' not in record['confidence_reasons']
+
+
+def test_ambiguous_departure_inputs_are_tracked_per_attempt():
+    rows = []
+    for input_sent in (True, True, False):
+        rows.extend([
+            {'decision': 'sortie_departure_requested', 'chart_step': 'A:1:M1',
+             'observed_metric': {'target': 'ボス', 'purpose': 'boss'}},
+            {'decision': 'order_launched_unconfirmed', 'chart_step': 'A:1:M1',
+             'observed_metric': {'departure_input_sent': input_sent, 'target': 'ボス'}},
+        ])
+    rows.append({'decision': 'sortie_cancelled_observed', 'chart_step': 'A:1:M1',
+                 'observed_metric': {'target': 'ボス', 'purpose': 'boss'}})
+    assert audit._ambiguous_boss_departures_unconfirmed(rows, 9) == 2
+    rows.append({'decision': 'sortie_cancelled_observed', 'chart_step': 'A:1:M1',
+                 'observed_metric': {'target': 'ボス', 'purpose': 'boss'}})
+    assert audit._ambiguous_boss_departures_unconfirmed(rows, 9) == 1
+    rows.append({'decision': 'sortie_cancelled_observed', 'chart_step': 'A:1:M1',
+                 'observed_metric': {'target': 'ボス', 'purpose': 'boss'}})
+    assert audit._ambiguous_boss_departures_unconfirmed(rows, 9) == 0
+
+
 def test_boss_phase_month_with_a_boss_sortie_is_not_flagged(runtime_dir):
     old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100)
     boundary(runtime_dir, old, boss_state(9, '1-2', 200), 1200)

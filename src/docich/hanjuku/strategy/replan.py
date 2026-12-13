@@ -3296,6 +3296,14 @@ def _grant_stored_corridor_hero_permission(mem, stored):
     return changed
 
 
+def _restore_stored_mechanical_permissions(mem):
+    """Migrate internal permissions on an already stored mechanical plan."""
+    stored_plan = _plan_region(mem).get('chart_plan') or {}
+    if _grant_stored_hero_permission(mem, stored_plan):
+        _note_hero_hub_move(mem)    # the month's hero move already lives in the stored plan
+    _grant_stored_corridor_hero_permission(mem, stored_plan)
+
+
 def _mechanical_plan_order(order):
     copied = {**order, 'cards': list(order.get('cards') or ()),
               'after': order.get('after')}
@@ -3683,10 +3691,7 @@ def _note_boss_candidate_gap(mem, candidates):
 
 def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     """Construct and adopt a full chart mechanically (no LLM answer)."""
-    stored_plan = _plan_region(mem).get('chart_plan') or {}
-    if _grant_stored_hero_permission(mem, stored_plan):
-        _note_hero_hub_move(mem)    # the month's hero move already lives in the stored plan
-    _grant_stored_corridor_hero_permission(mem, stored_plan)
+    _restore_stored_mechanical_permissions(mem)
     if _plan_pending(mem) and not force_boss_replan:
         return
     allow_sole = False   # no castle is ever emptied (owner 2026-11-06)
@@ -4351,6 +4356,7 @@ def _off_chart(mem):
     # Before any path below can drop the stored plan, keep its failed retake
     # steps: a castle whose retake keeps failing stops gating the boss wave.
     _failed_retakes(mem, record=True)
+    _restore_stored_mechanical_permissions(mem)
     # A deliberate recovery wait is not an exhausted chart. Do not ask the
     # planner to replace the boss order or send an interim sortie while the
     # next normal month advances. Other ready orders were considered first.
