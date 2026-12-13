@@ -1,14 +1,16 @@
 """OpenCode Go の無料枠 2 種の扱いを固定する。
 
-`longcat-2.5-preview-free` と `space-bunny-free` は models.dev / `opencode models opencode-go`
-で cost.input=cost.output=0 の実在モデル。無料枠なので 429 時に 1 日 backoff を行う。
-docich のコーナー用 TOML チェーンでは無料枠の並び（先頭付近・有料より前）に置く。
+`longcat-2.5-preview-free` と `space-bunny-free` は、シェル系の共通チェーンに入れず
+（オーナー決定 2026-12-12）、docich の TOML チェーンにも入れない（オーナー決定 2026-12-14）。
+WebUI の表示用既定 (`defaults.json`) は `config.sh` の既定に合わせ、mimo-v2.6 の 2 種と
+あわせて含めない。
 
-シェル系の共通チェーンには入れない（オーナー決定 2026-12-12）。WebUI の表示用既定
-(`defaults.json`) は `config.sh` の既定に合わせ、mimo-v2.6 の 2 種とあわせて含めない。
+組み込みの 1 日 backoff は、生成物の `config/games/hanjuku-speedrun.toml` がこの 2 種を
+持っている間だけ残す。
 """
 from pathlib import Path
 import sys
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -30,11 +32,20 @@ def _raws(chain: str) -> list[str]:
     return [spec.raw for spec in parse_agents(webui.DEFAULTS[chain])]
 
 
-def _toml_agents(rel: str) -> list[str]:
-    import tomllib
-
+def _load_toml(rel: str) -> dict:
     with (ROOT / rel).open("rb") as fp:
         return tomllib.load(fp)
+
+
+def _strings(value):
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
 
 
 SHELL_EXCLUDED = FREE_GO + ("opencode:mimo-v2.6-flash-free", "opencode-go:mimo-v2.6-flash")
@@ -52,6 +63,8 @@ def test_webui_chain_defaults_exclude_models_kept_out_of_shell_chain():
 
 
 def test_free_go_models_have_daily_backoff_in_defaults():
+    # TOML チェーンから外した後も、生成物の hanjuku-speedrun.toml が再生成されるまで
+    # この 2 種は呼ばれ得るので、1 日 backoff を維持する。
     env = {"AI_BACKOFF_SEC_ITEMS": webui.DEFAULTS["AI_BACKOFF_SEC_ITEMS"]}
     for agent in FREE_GO:
         spec = parse_agents(agent, env)[0]
@@ -85,20 +98,39 @@ def test_dotenv_values_override_webui_defaults():
     ) == 300
 
 
-def test_live_profile_chains_include_free_go_models():
-    profile = _toml_agents("config/docich.soren-live.toml")
+def test_live_profile_chains_exclude_free_go_models():
+    profile = _load_toml("config/docich.soren-live.toml")
     assert profile["retro_corner"]["improve_agents"] == ""
+    # 読み手のない retro 側は削除した。PAPER 側は DOCICH_PAPER_IMPROVE_DIRECT_ENABLED=1
+    # のとき空だと例外になるので残す。
+    assert "improve_direct_agents" not in profile["retro_corner"]
+    assert "improve_direct_agents" in profile["paper_corner"]
     chains = {
         "paper_corner.script_agents": profile["paper_corner"]["script_agents"],
         "paper_corner.improve_agents": profile["paper_corner"]["improve_agents"],
+        "tsuitate_corner.review_agents": profile["tsuitate_corner"]["review_agents"],
+        "jiji_news_corner.script_agents": profile["jiji_news_corner"]["script_agents"],
     }
-    game = _toml_agents("config/games/hanjuku-hero.toml")
+    game = _load_toml("config/games/hanjuku-hero.toml")
     chains["hanjuku.chart_adjust.agents"] = game["hanjuku"]["chart_adjust"]["agents"]
 
-    paid = "opencode-go:deepseek-v4.1-flash"
     for name, raw in chains.items():
         raws = [spec.raw for spec in parse_agents(raw)]
+        assert raws, f"{name} が空"
+        assert len(raws) == len(set(raws)), f"{name} に重複がある"
         for agent in FREE_GO:
-            assert agent in raws, f"{name} に {agent} が無い"
-        assert paid in raws, f"{name} に {paid} が無い"
-        assert max(raws.index(agent) for agent in FREE_GO) < raws.index(paid), name
+            assert agent not in raws, f"{name} に {agent} がある"
+
+
+def test_config_toml_values_do_not_reintroduce_free_go_models():
+    # 生成物（手編集禁止）で、再生成されるまで旧チェーンが残る。
+    pending_regeneration = {"config/games/hanjuku-speedrun.toml"}
+    paths = sorted((ROOT / "config").rglob("*.toml"))
+    assert paths
+    for path in paths:
+        rel = path.relative_to(ROOT).as_posix()
+        if rel in pending_regeneration:
+            continue
+        for value in _strings(_load_toml(rel)):
+            for name in ("longcat", "space-bunny"):
+                assert name not in value, f"{rel} に {name} がある"

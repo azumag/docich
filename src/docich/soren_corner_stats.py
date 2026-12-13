@@ -722,7 +722,8 @@ def _hanjuku_duel(battle):
         return None
     verdict = plan.get('verdict')
     verdict = verdict if verdict in {'excluded', 'no_egg', 'unknown', 'used', 'dropped',
-                                     'not_threat', 'not_droppable', 'droppable'} else 'unknown'
+                                     'not_threat', 'not_droppable', 'droppable',
+                                     'capturable'} else 'unknown'
     egg_state = plan.get('egg_state')
     egg_state = egg_state if egg_state in {'available', 'none', 'unknown', 'used',
                                            'dropped_unconfirmed'} else 'unknown'

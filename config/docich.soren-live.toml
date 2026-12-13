@@ -194,9 +194,6 @@ start_window_minutes = 30
 # 平均スコアの高い腕を採用する。
 # improve_agents はゲーム一覧ではなく既存のAI委任先チェーン。
 improve_agents = ""
-# DOCICH_PAPER_IMPROVE_DIRECT_ENABLED=1 のときだけ使うdirect-only候補。
-# 未設定/0では従来improve_agentsを維持。本番flagはこのPRでは変更しない。
-improve_direct_agents = ""
 improve_matches = 2
 improve_margin_pct = 10.0
 
@@ -212,13 +209,13 @@ dashboard_port = 8799
 # 開始ナレーションのAI委任先チェーン。非空にすると課金LLM実行の合意とみなす
 # (tick 内で DOCICH_ALLOW_REAL_AI=1 を付与して実実行する)。失敗時は
 # 決定論的フォールバック文面を読み上げるためコーナーは止まらない。
-script_agents = "opencode:muse-spark-1.3-contributor-free,opencode-go:longcat-2.5-preview-free,opencode-go:space-bunny-free,opencode-go:muse-spark-1.3-contributor,opencode:mimo-v2.6-flash-free,opencode-go:mimo-v2.6-flash,amd:DeepSeek-V4-Flash,opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash"
+script_agents = "opencode:muse-spark-1.3-contributor-free,opencode-go:muse-spark-1.3-contributor,opencode:mimo-v2.6-flash-free,opencode-go:mimo-v2.6-flash,amd:DeepSeek-V4-Flash,opencode-go:deepseek-v4.1-flash,opencode-go:deepseek-v4-flash"
 # DOCICH_PAPER_SCRIPT_DIRECT_ENABLED=1 のときだけ使うdirect-only候補。
 # 未設定/0では上の既存script_agentsを維持する。本番flagはこのPRでは変更しない。
 direct_script_agents = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
 script_timeout_s = 240
 # 終了後の戦略パラメータ改善の委任先。非空で改善ジョブを切り離し起動する。
-improve_agents = "opencode-go:longcat-2.5-preview-free,opencode-go:space-bunny-free,opencode-go:deepseek-v4.1-flash,amd:DeepSeek-V4-Flash,opencode-go:deepseek-v4-flash,opencode-go:muse-spark-1.3-contributor,opencode:mimo-v2.6-flash-free,opencode-go:mimo-v2.6-flash"
+improve_agents = "opencode-go:deepseek-v4.1-flash,amd:DeepSeek-V4-Flash,opencode-go:deepseek-v4-flash,opencode-go:muse-spark-1.3-contributor,opencode:mimo-v2.6-flash-free,opencode-go:mimo-v2.6-flash"
 # DOCICH_PAPER_IMPROVE_DIRECT_ENABLED=1 のときだけ使うdirect-only候補。
 # 未設定/0では従来improve_agentsを維持。本番flagはこのPRでは変更しない。
 improve_direct_agents = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
@@ -236,7 +233,7 @@ timezone = "Asia/Tokyo"
 # 非空のchainが課金LLM実行の合意（呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。
 # 入力は公開リプレイから検証済みの事実だけで、盤面・駒種・捕獲は渡さない。
 [tsuitate_corner]
-review_agents = "opencode:muse-spark-1.3-contributor-free,opencode-go:longcat-2.5-preview-free,opencode-go:space-bunny-free,amd:DeepSeek-V4-Flash"
+review_agents = "opencode:muse-spark-1.3-contributor-free,amd:DeepSeek-V4-Flash"
 
 # 分野横断の論文紹介コーナー (#1706)。manual_only = true の間は手動予約のみ。
 # discovery_queries で候補検索クエリを上書き可能。script_agents で原稿生成chainを指定。
@@ -255,7 +252,7 @@ discovery_queries = [
 # （呼び出し側が DOCICH_ALLOW_REAL_AI=1 を付与する）。失敗時は速報アーカイブだけの
 # 決定論的スライドへ fail-closed で落ちる。入力は保存済み速報と検証済み公開材料だけ。
 [jiji_news_corner]
-script_agents = "opencode:muse-spark-1.3-contributor-free,opencode-go:longcat-2.5-preview-free,opencode-go:space-bunny-free,amd:DeepSeek-V4-Flash"
+script_agents = "opencode:muse-spark-1.3-contributor-free,amd:DeepSeek-V4-Flash"
 
 # AI探偵ミステリーのナレーション。空（既定）なら決定論テンプレートだけを読む
 # （課金LLM実行なし）。非空のchainは課金LLM実行の合意（DOCICH_ALLOW_REAL_AI=1）。

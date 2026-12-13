@@ -36,6 +36,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                EGG_WALL_DAMAGE, SUMMON_OKUNOTE_LOW_HP_LIMIT, SUMMON_SCROLL_BATCH,
                                _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt,
                                _defender_summon_last_resort, _defense_kit_read_unread, _egg_drop_trace,
+                               EGG_CAPTURE_CARD, _egg_capture_card,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _hero_retreat_needed, _is_hero_general, _hold_melee_egg, _melee_balance,
                                _retreat_cards_to_spend, _retreat_immediate_loss, _retreat_remaining_cards,
                                _healthy_melee_margin_evidence, _melee_continuation_evidence,
@@ -3162,6 +3163,21 @@ def card_list_step(screen: Screen, mem):
     if flow['stage'] == 'list' and flow.get('survival'):
         return _survival_card_list(screen, mem, cur, flow, names)
     if flow['stage'] == 'list':
+        # 別の札のフローが開いた後で卵奪取が成立した場合は、予定札の不在処理より
+        # 先に、選択前に限り実一覧のファバードへ差し替える (1フロー1回)。
+        if (flow['card'] != EGG_CAPTURE_CARD and not flow.get('egg_capture_replanned')
+                and not flow.get('announce_retried') and not flow.get('summon_reconcile')
+                and flow['card'] not in (cur.get('cards_selected') or [])
+                and EGG_CAPTURE_CARD not in (cur.get('cards_selected') or [])
+                and _egg_capture_card(mem, cur, listed=names)):
+            replaced = flow['card']
+            flow.update(card=EGG_CAPTURE_CARD, egg_capture=True, egg_capture_replanned=True,
+                        egg_drop_only=False,
+                        note='卵を落とさせず拾うためファバードへ変更')
+            _record(mem, 'battle_card_damage_replan', **_battle_labels(cur), card=EGG_CAPTURE_CARD,
+                    observed_metric={'rejected_card': replaced, 'listed_cards': names},
+                    resulting_event='replacement_not_yet_selected',
+                    reason='卵奪取のためファバードへ変更')
         if flow['card'] not in names:
             # A 500-ms observation can catch the opening text before the
             # carried names draw (g490: two confirmed イッテツーン, then an

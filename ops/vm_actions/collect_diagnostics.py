@@ -8891,6 +8891,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1940-card-census-stale-sortie",
             "hanjuku-chart-v1941-ch9-boss-orbit-wall-relay",
             "hanjuku-chart-v1942-sortie-card-return-ledger",
+            "hanjuku-chart-v1943-favard-egg-capture",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
@@ -15240,7 +15241,7 @@ HANJUKU_DAMAGE_REASONS = frozenset({
     'egg_drop_candidate_not_a_kill', 'observed_control_chain_not_a_kill',
     'summon_already_observed', 'inspect_live_inventory_before_selection',
     'control_has_no_observed_followup', 'nonlethal_egg_risk',
-    'damage_or_egg_risk_unclassified',
+    'damage_or_egg_risk_unclassified', 'egg_capture_lethal',
 })
 
 

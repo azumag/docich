@@ -537,7 +537,9 @@ def render_hanjuku_status(value):
                 parts = [f"敵最大HP {enemy_max} + 味方最大HP {ally_max} = {total}",
                          f"余り {remainder}", f"条件 卵落>{remainder}"]
                 threat = duel.get('threat')
-                if verdict == 'droppable':
+                if verdict == 'capturable':
+                    parts.append("予測 保留（卵を拾うためファバードで倒す）")
+                elif verdict == 'droppable':
                     dropper = text(duel.get('dropper'), '不明', 24)
                     row = next((card for card in duel.get('cards') or []
                                 if isinstance(card, dict) and card.get('name') == dropper), {})
