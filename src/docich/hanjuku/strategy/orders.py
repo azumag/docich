@@ -1646,7 +1646,10 @@ def _relaunch_overdue_boss(mem):
         probes = chart.BOSS_CELL_PROBES.get(mem.get('chapter') or 0) or ()
         assigned = mem.setdefault('boss_step_probe', {})
         index = int(assigned.get(step) or 0)
-        if not entered and probes and index + 1 < len(probes):
+        # A candidate fixed by a measured entry is not abandoned: no shift and
+        # no budget reset, so BOSS_RELAUNCH_LIMIT applies as usual.
+        if (not entered and probes and index + 1 < len(probes)
+                and chart.confirmed_boss_probe(mem) is None):
             assigned[step] = index + 1
             relaunches[step] = 0
             _record(mem, 'boss_cell_probe_shift', chart_step=step, general=sortie.get('general'),

@@ -3164,6 +3164,25 @@ def _prepare_boss_seed_handoff(mem, cur, b):
     return None
 
 
+def _confirm_boss_probe(mem, step, boss_cell, general):
+    """Fix the chapter's boss candidate on the one a measured entry used.
+
+    Read after ``_bind_sortie``: it may have promoted a retired attempt, whose
+    candidate is the one this general actually marched on.
+    """
+    sortie = _sorties(mem).get(step)
+    if not isinstance(sortie, dict) or sortie.get('general') != general:
+        return
+    index = sortie.get('aimed_probe')
+    if not isinstance(index, int) or isinstance(index, bool):
+        return
+    mem['boss_probe_confirmed'] = index
+    cell = chart.boss_probe_cell(mem.get('chapter') or 0, boss_cell, index)
+    _record(mem, 'boss_probe_confirmed', chart_step=step, general=general,
+            observed_metric={'probe_index': index, 'cell': list(cell or ())},
+            reason='実測の突入文と一致した出撃の候補セルを、この章のボス行き先に固定する')
+
+
 def message_step(screen: Screen, mem):
     text = screen.text
     encounter = re.fullmatch(r'([^\ufffd\s]+)しょうぐんがてきとそうぐうしました!!', text)
@@ -3230,6 +3249,8 @@ def message_step(screen: Screen, mem):
             _remember_boss_entry(mem, general, boss_cell, step)
             return [pad('a')]
         _bind_sortie(mem, step, boss_cell, general)
+        if match == 'matched':
+            _confirm_boss_probe(mem, step, boss_cell, general)
         _plan_region(mem)['attack'] = {'general': general, 'castle': boss_cell, 'side': 'attack', 'step': step,
                          'entry_evidence': 'measured_boss_entry'}
         _remember_boss_entry(mem, general, boss_cell, step)

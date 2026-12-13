@@ -4118,8 +4118,13 @@ def _adopt_plan(mem, doc, rid):
         # ``rotation.get(6)`` missed the stored "6" every time, and all sixteen
         # boss steps kept probe index 0 — every wave aimed at the same cell.
         chapter = str(mem.get('chapter') or 0)
+        confirmed = chart.confirmed_boss_probe(mem)
         for order in orders:
             if not chart.is_boss_castle(order['target']) or order['step'] in assigned:
+                continue
+            if confirmed is not None:
+                # A measured entry fixed the candidate: no more rotation.
+                assigned[order['step']] = confirmed
                 continue
             assigned[order['step']] = int(rotation.get(chapter) or 0) % len(probes)
             rotation[chapter] = (int(rotation.get(chapter) or 0) + 1) % len(probes)

@@ -67,6 +67,17 @@ SORTIE_INTERRUPTING_BATTLE_KINDS = frozenset({
     'boss_attack_started', 'battle', 'battle_intro'})
 
 
+def _aimed_probe(mem, target, step):
+    """The boss candidate a new sortie record was aimed with, as record fields."""
+    chapter = mem.get('chapter') or 0
+    if not chart.BOSS_CELL_PROBES.get(chapter) or not chart.is_boss_castle(target):
+        return {}
+    index = chart.confirmed_boss_probe(mem)
+    if index is None:
+        index = int((mem.get('boss_step_probe') or {}).get(step) or 0)
+    return {'aimed_probe': index}
+
+
 def observe_sortie_transition(screen, mem, previous_kind=None):
     """An interrupted target cursor is a possible departure, never a retry.
 
@@ -211,6 +222,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         'general': general, 'source': snapshot['source'], 'target': None,
         'planned_target': order['target'], 'status': SortieStatus.LAUNCHED_UNCONFIRMED,
         'aimed_cell': (list((chart.castles(mem.get('chapter') or 0) or {}).get(order['target']) or ()) or None),
+        **_aimed_probe(mem, order['target'], step),
         'evidence': deepcopy({k: v for k, v in context.items() if k != 'departure_order'}),
         'tick': int(mem.get('tick') or 0),
         **({'confirmation_tick': snapshot['departure_binding']['confirm_tick']}
@@ -3603,6 +3615,7 @@ def _commit_departure(mem, order, context, snapshot):
         'target': order['target'], 'status': SortieStatus.EN_ROUTE,
         'purpose': snapshot.get('purpose'),
         'aimed_cell': (list(castles[order['target']]) if order['target'] in castles else None),
+        **_aimed_probe(mem, order['target'], order['step']),
         'evidence': deepcopy({k: v for k, v in
             ((_plan_region(mem).get('order_context') or {}).get(order['step']) or {}).items()
             if k != 'departure_order'}),
