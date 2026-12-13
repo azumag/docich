@@ -1381,7 +1381,7 @@ def _card_menu_open_retry_due(_mem, cur, flow):
                if type(issued_at) in (int, float) else None)
     if since_b >= CARD_MENU_OPEN_DRAW_WAITS:
         return 'confirm_wait_expired', elapsed
-    if flow.get('critical_open_retry_used'):
+    if flow.get('menu_open_retries') or flow.get('critical_open_retry_used'):
         return None, elapsed
     hp, enemy_hp = cur.get('ally_hp'), cur.get('enemy_hp')
     losing = (type(hp) is int and type(enemy_hp) is int

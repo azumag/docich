@@ -602,3 +602,33 @@ def test_context_mismatch_battle_frames_still_age_the_critical_open(monkeypatch)
                  if r['decision'] == 'battle_card_menu_open_retry')
     assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
     assert retry['observed_metric']['transition_screen'] == 'battle_context_mismatch'
+
+
+@pytest.mark.parametrize('retries', [1, 2])
+def test_critical_early_window_applies_only_before_the_first_retry(monkeypatch, retries):
+    # Devin Review on #6807: 3秒窓は最初の開放B専用。通常再送のあとに
+    # 低HPへ落ちても、次の再送・最終確認を3秒へ短縮しない。再送後は
+    # B toggle対策の8戦闘フレーム間隔を守る。
+    from docich.hanjuku.judgment import battle as rules
+
+    mem = memory('ノリウツール', enemy='アポロン', enemy_hp=74,
+                 ally='ポワソン', ally_hp=19, soldiers=(1, 6), side='attack')
+    mem['chapter'] = 9
+    cur = mem['battle']
+    cur['ally_soldiers'] = 1
+    cur['enemy_soldiers'] = 6
+    cur['card_soldiers_current'] = True
+    now = [100.0]
+    monkeypatch.setattr(rules.time, 'monotonic', lambda: now[0])
+    rules._begin_card_flow(mem, cur, {'card': 'ノリウツール', 'stage': 'menu',
+                                      'tactic_id': 'issue6807-review'},
+                           source='test')
+    flow = cur['card_flow']
+    flow['menu_open_retries'] = retries
+    flow['menu_open_last_b_frame'] = 8
+    flow['battle_frames_without_receipt'] = 11
+
+    now[0] = 103.1
+    assert p.battle_step(panel(mem, soldiers=(1, 6)), mem) == []
+    assert cur.get('card_flow') is flow
+    assert flow['menu_open_retries'] == retries
