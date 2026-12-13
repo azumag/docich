@@ -47,7 +47,7 @@ WORKERS = (
 # Live lanes are discovered by scanning tmp/state/.ai_generation_locks, so new
 # lanes never need a registry edit to be observed; this list only guarantees
 # the historic lanes keep working.
-KNOWN_LANES = ("radio", "comment", "local")
+KNOWN_LANES = ("radio", "comment", "corner", "improve", "local")
 
 # Scheduler metadata directory suffixes that are not execution lanes. This
 # includes owner guards and the priority scheduler's pending-request container.

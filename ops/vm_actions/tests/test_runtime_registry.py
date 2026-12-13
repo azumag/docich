@@ -66,6 +66,8 @@ class RegistrySchemaTests(unittest.TestCase):
         self.assertLessEqual(MAX_JSON_BYTES, 65536)
         self.assertIn("radio", KNOWN_LANES)
         self.assertIn("comment", KNOWN_LANES)
+        self.assertIn("corner", KNOWN_LANES)
+        self.assertIn("improve", KNOWN_LANES)
 
     def test_hanjuku_oneshot_manifest_matches_the_producer_contract(self):
         import sys

@@ -7,6 +7,7 @@ DB_FAMILIES = ("opencode_default", "opencode_worker")
 OPENCODE_CALLER_BUCKETS = (
     "radio_prepass",
     "radio_main",
+    "corner",
     "comment",
     "improvement",
     "soren91",
