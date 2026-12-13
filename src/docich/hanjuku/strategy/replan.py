@@ -74,8 +74,9 @@ def _too_hurt_to_attack(mem, general):
 # Chapter 10 (owner 2026-11-25): the map's cliffs only allow these approaches.
 # ジュアム is reachable only from ケントルム/カロナック, ケントルム only from
 # ファルゲ/コッカーニュ, カロナック only from カルカル/トルストリア, and the
-# boss may only be entered from トルストリア/アルマムーン (owner 2026-12-10:
-# ファルゲ cannot march there directly either).
+# boss may only be entered from アルマムーン (owner 2026-12-10:
+# ファルゲ cannot march there directly either; owner 2026-12-14:
+# トルストリアも除外しアルマムーンのみ).
 CH10_APPROACH = {
     'ジュアム': ('ケントルム', 'カロナック'),
     'ケントルム': ('ファルゲ', 'コッカーニュ'),
@@ -914,13 +915,14 @@ def _ch10_boss_gather_target(mem, donor, owned):
 
 
 def _ch10_boss_gather_moves(mem, owned, garrison, busy):
-    """Collect chapter-10's rear spares at the two legal boss sources.
+    """Collect chapter-10's rear spares at the legal boss source.
 
-    Only アルマムーン/トルストリア may march directly at the White House. In
-    the boss-only endgame, every measured spare left in the other eight
-    castles walks one hop toward the closest of those two (relaying through
-    owned castles); the move keeps one resident behind, and the hero moves
-    only while another resident stays.
+    Only アルマムーン may march directly at the White House (owner
+    2026-12-14: トルストリアも除外). In the boss-only endgame, every
+    measured spare left in the other nine castles walks one hop toward
+    アルマムーン (relaying through owned castles — e.g. トルストリア
+    generals gather via ピランドリア); the move keeps one resident
+    behind, and the hero moves only while another resident stays.
     """
     chapter = mem.get('chapter') or 0
     if chapter != 10 or not boss_only_phase(mem):

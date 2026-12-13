@@ -2,10 +2,12 @@
 
 Owner rule 2026-12-09: the boss castle is entered directly — there is no
 south-gate two-hop. Owner report 2026-12-10: only アルマムーン/トルストリア
-may launch that direct boss sortie (ファルゲ cannot). Generals left in the
-other eight castles walk there one gather leg at a time through owned
-castles. The measured White House wall geometry remains only for ordinary
-non-boss recalls that cross the ring.
+may launch that direct boss sortie (ファルゲ cannot). Owner 2026-12-14:
+トルストリア is excluded as well, so only アルマムーン may launch it.
+Generals left in the other nine castles walk there one gather leg at a
+time through owned castles (トルストリア via ピランドリア to
+アルマムーン). The measured White House wall geometry remains only for
+ordinary non-boss recalls that cross the ring.
 
 v1946 relay: castle sorties keep the direct boss cell, but a camp marching
 on the boss from inside the ring (a monthly ``boss_move`` whose roster
@@ -26,22 +28,23 @@ from docich.hanjuku.strategy import orders, replan, routes
 
 BOSS = chart.boss_castle(10)
 BOSS_CELL = tuple(chart.castles(10)[BOSS])
-ALLOWED = ('アルマムーン', 'トルストリア')
+ALLOWED = ('アルマムーン',)
 BLOCKED = ('マカリア', 'ピランドリア', 'コッカーニュ', 'カルカル',
-           'カロナック', 'ケントルム', 'ジュアム', 'ファルゲ')
+           'カロナック', 'ケントルム', 'ジュアム', 'ファルゲ', 'トルストリア')
 NORMAL = sorted(set(chart.CASTLE_NAMES[10])
                 - {chart.home_castle(10), BOSS})
 OWNED = set(chart.castles(10)) - {BOSS}
 # donor -> next hop while every normal castle is ours.
 NEXT_HOP = {
-    'ジュアム': 'カロナック',
+    'ジュアム': 'ケントルム',
     'ケントルム': 'ファルゲ',
     'コッカーニュ': 'マカリア',
     'カロナック': 'トルストリア',
     'カルカル': 'トルストリア',
-    'ピランドリア': 'トルストリア',
+    'ピランドリア': 'アルマムーン',
     'マカリア': 'アルマムーン',
     'ファルゲ': 'アルマムーン',
+    'トルストリア': 'ピランドリア',
 }
 
 
@@ -81,17 +84,19 @@ def _patch_view(monkeypatch, world_cell):
     monkeypatch.setattr(nav, 'world_flags', lambda f, ch, c: {})
 
 
-def boss_order(source='トルストリア', step='10-B1-test'):
+def boss_order(source='アルマムーン', step='10-B1-test'):
     return {'step': step, 'general': chart.HERO, 'source': source,
             'target': BOSS, 'purpose': 'attack', 'cards': [], 'after': None}
 
 
 def test_10b1_starts_from_an_allowed_castle():
     b1 = next(o for o in chart.all_orders(10) if o['step'] == '10-B1')
-    assert b1['source'] == 'トルストリア'
+    assert b1['source'] == 'アルマムーン'
     assert b1['source'] in ALLOWED
-    assert replan.CH10_APPROACH['ボス'] == ('トルストリア', 'アルマムーン')
+    assert replan.CH10_APPROACH['ボス'] == ('アルマムーン',)
+    assert routes.CHAPTER10_BOSS_SOURCES == ALLOWED
     assert routes.CHAPTER10_BOSS_BLOCKED_SOURCES == frozenset(BLOCKED)
+    assert 'トルストリア' in routes.CHAPTER10_BOSS_BLOCKED_SOURCES
 
 
 @pytest.mark.parametrize('step', ('10-B1', 'RECALL', 'PURSUIT'))
@@ -209,20 +214,24 @@ def test_allowed_castles_may_launch_a_direct_boss_sortie(source):
     assert routes.order_allowed(m, attack, source) is True
 
 
-def test_companion_source_never_falls_back_to_the_blocked_eight():
+def test_companion_source_never_falls_back_to_the_blocked_castles():
     garrison = {c: ['守り' + c, '予備' + c] for c in BLOCKED}
     garrison.update({c: [] for c in ALLOWED})
     m = mem(garrison=garrison)
+    assert orders._boss_companion_source(boss_order(), m) is None
+
+    # トルストリア (owner 2026-12-14) is blocked too: its spare pair never
+    # becomes the companion source.
+    garrison['トルストリア'] = ['ゼウス', 'ポセイドン']
     assert orders._boss_companion_source(boss_order(), m) is None
 
     garrison['アルマムーン'] = ['ゼウス', 'ポセイドン']
     assert orders._boss_companion_source(boss_order(), m) == 'アルマムーン'
 
 
-def test_boss_waves_use_only_the_allowed_two_sources():
+def test_boss_waves_use_only_the_allowed_source():
     garrison = {c: ['守り' + c, '予備' + c, '余剰' + c] for c in BLOCKED}
-    garrison.update({'アルマムーン': [],
-                     'トルストリア': ['シフォン', 'エピィ', 'リースリング']})
+    garrison.update({'アルマムーン': ['シフォン', 'エピィ', 'リースリング']})
     cands = list(replan.interim_candidates(mem(garrison=garrison)).values())
     waves = [c for c in cands if c.get('target') == BOSS and c.get('purpose') == 'attack']
     assert waves
@@ -256,18 +265,22 @@ def test_boss_phase_gathers_surplus_generals_one_hop_toward_a_source():
 
     cands = list(replan.interim_candidates(m).values())
     assert any(o.get('boss_gather') is True and o.get('source') == 'ジュアム'
-               and o.get('target') == 'カロナック' for o in cands)
+               and o.get('target') == 'ケントルム' for o in cands)
 
 
 @pytest.mark.parametrize('lost, donor, hop', [
-    ((), 'ジュアム', 'カロナック'),
+    ((), 'ジュアム', 'ケントルム'),
     (('カロナック',), 'ジュアム', 'ケントルム'),
     (('ファルゲ',), 'ケントルム', 'コッカーニュ'),
     (('カロナック', 'ケントルム'), 'ジュアム', None),
     (('マカリア',), 'コッカーニュ', 'ケントルム'),
     (ALLOWED, 'ジュアム', None),
     ((), 'アルマムーン', None),
-    ((), 'トルストリア', None),
+    # owner 2026-12-14: トルストリア gathers via ピランドリア to
+    # アルマムーン (CH10_GATHER_LEGS), detouring via カロナック when
+    # ピランドリア is lost.
+    ((), 'トルストリア', 'ピランドリア'),
+    (('ピランドリア',), 'トルストリア', 'カロナック'),
 ])
 def test_boss_gather_detours_around_lost_relays_or_stays_put(lost, donor, hop):
     owned = OWNED - set(lost)
@@ -324,7 +337,7 @@ def test_boss_phase_moves_the_hero_out_of_a_blocked_castle_without_emptying_it()
     moves = replan._ch10_boss_gather_moves(m, OWNED, m['garrison'], set())
     hero_moves = [o for o in moves if o.get('general') == chart.HERO]
     assert len(hero_moves) == 1
-    assert (hero_moves[0]['source'], hero_moves[0]['target']) == ('ジュアム', 'カロナック')
+    assert (hero_moves[0]['source'], hero_moves[0]['target']) == ('ジュアム', 'ケントルム')
 
     garrison['ジュアム'] = [chart.HERO]
     assert replan._ch10_boss_gather_moves(m, OWNED, garrison, set()) == []
@@ -341,7 +354,7 @@ def test_mechanical_boss_plan_queues_the_ch10_gather_moves():
     assert (gathers[0]['general'], gathers[0]['source'], gathers[0]['target']) == (
         'マカリア余剰', 'マカリア', 'アルマムーン')
     assert (gathers[1]['general'], gathers[1]['source'], gathers[1]['target']) == (
-        chart.HERO, 'ジュアム', 'カロナック')
+        chart.HERO, 'ジュアム', 'ケントルム')
     assert not [o for o in planned if o.get('purpose') == 'move'
                 and o.get('boss_gather') is not True]
 
@@ -354,10 +367,10 @@ def test_sole_starved_consolidation_never_marches_straight_from_a_far_castle():
                                'since': 1000 - replan.BOSS_SOLE_STARVED_TICKS})
     assert replan._boss_source_consolidation(m, 'rid', 10, OWNED, [boss_order()]) is None
 
-    garrison['カロナック'] = ['ココット']
+    garrison['ピランドリア'] = ['ココット']
     order = replan._boss_source_consolidation(m, 'rid', 10, OWNED, [boss_order()])
     assert (order['general'], order['source'], order['target']) == (
-        'ココット', 'カロナック', 'トルストリア')
+        'ココット', 'ピランドリア', 'アルマムーン')
     assert order['boss_sole_consolidation'] is True
 
 

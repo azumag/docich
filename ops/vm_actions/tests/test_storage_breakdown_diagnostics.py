@@ -151,6 +151,94 @@ class OpenCodeSessionAttributionTests(unittest.TestCase):
             0,
         )
 
+    def test_caller_buckets_match_between_collector_and_summarizer(self):
+        self.assertEqual(
+            collector.OPENCODE_CALLER_BUCKETS,
+            summary.OPENCODE_CALLER_BUCKETS,
+        )
+        self.assertEqual(
+            collector.OPENCODE_CALLER_BUCKETS,
+            (
+                "radio_prepass",
+                "radio_main",
+                "corner",
+                "comment",
+                "improvement",
+                "soren91",
+                "probe",
+                "other",
+            ),
+        )
+
+    def test_docich_corner_session_is_attributed_to_corner_bucket(self):
+        # Independent DB so the existing fixture counts stay untouched: a
+        # fresh docich:corner session must land in buckets["corner"] and
+        # count as attributed, never as unattributed.
+        corner_db = Path(self.tmp.name) / "corner.db"
+        con = sqlite3.connect(corner_db)
+        con.executescript(
+            """
+            create table session(
+                id text primary key,
+                title text not null,
+                time_created integer not null
+            );
+            create table message(
+                id text primary key,
+                session_id text not null,
+                data text not null
+            );
+            create table part(
+                id text primary key,
+                session_id text not null,
+                data text not null
+            );
+            create table event(
+                id text primary key,
+                aggregate_id text not null,
+                data text not null
+            );
+            """
+        )
+        fresh = int((self.now - 60) * 1000)
+        con.execute(
+            "insert into session values (?,?,?)",
+            ("s-corner", "docich:corner", fresh),
+        )
+        con.execute(
+            "insert into message values (?,?,?)",
+            ("m-corner", "s-corner", "c" * 11),
+        )
+        con.execute(
+            "insert into part values (?,?,?)",
+            ("p-corner", "s-corner", "p" * 7),
+        )
+        con.execute(
+            "insert into event values (?,?,?)",
+            ("e-corner", "s-corner", "e" * 13),
+        )
+        con.commit()
+        con.close()
+
+        result = collector._collect_opencode_session_attribution(corner_db, self.now)
+
+        self.assertTrue(result["scan_complete"])
+        self.assertTrue(result["schema_supported"])
+        corner = result["buckets"]["corner"]
+        self.assertEqual(corner["sessions"], 1)
+        self.assertEqual(corner["messages"], 1)
+        self.assertEqual(corner["message_data_chars"], 11)
+        self.assertEqual(corner["parts"], 1)
+        self.assertEqual(corner["part_data_chars"], 7)
+        self.assertEqual(corner["events"], 1)
+        self.assertEqual(corner["event_data_chars"], 13)
+
+        coverage = result["coverage"]
+        self.assertTrue(coverage["scan_complete"])
+        self.assertEqual(coverage["all_sessions"], 1)
+        self.assertEqual(coverage["attributed_sessions"], 1)
+        self.assertEqual(coverage["unattributed_sessions"], 0)
+
 
 class StorageBreakdownTests(unittest.TestCase):
     def setUp(self):
@@ -897,6 +985,74 @@ class StorageSummaryTests(unittest.TestCase):
         self.assertIn("opencode_attr_unattributed_15m_sessions=1", context)
         self.assertIn("opencode_attr_unattributed_2h_sessions=3", context)
         self.assertNotIn("SECRET_DYNAMIC_BUCKET", context)
+
+    def test_corner_attribution_renders_and_old_payload_falls_back_to_zero(self):
+        def build_data(buckets):
+            leaf = {"present": True, "scan_complete": True, "count": 0, "allocated_bytes": 0}
+            family = {
+                "scan_complete": True,
+                "present_count": 1,
+                "allocated_bytes": 0,
+                "db": leaf,
+                "wal": leaf,
+                "shm": leaf,
+            }
+            return {
+                "storage_breakdown": {
+                    "version": 1,
+                    "opencode_default": family,
+                    "opencode_worker": family,
+                },
+                "opencode_session_attribution": {
+                    "version": 1,
+                    "scan_complete": True,
+                    "schema_supported": True,
+                    "window_sec": 86400,
+                    "buckets": buckets,
+                    "coverage": {
+                        "scan_complete": True,
+                        "all_sessions": 2,
+                        "attributed_sessions": 2,
+                        "unattributed_sessions": 0,
+                    },
+                },
+            }
+
+        def empty_bucket():
+            return {metric: 0 for metric in summary.OPENCODE_ATTRIBUTION_METRICS}
+
+        # New payload: the corner bucket is rendered like every other fixed
+        # bucket, for every attribution metric.
+        new_buckets = {
+            bucket: empty_bucket() for bucket in summary.OPENCODE_CALLER_BUCKETS
+        }
+        new_buckets["corner"].update(
+            sessions=2,
+            messages=3,
+            message_data_chars=42,
+        )
+        available, _incomplete, context = summary.render(build_data(new_buckets))
+        self.assertEqual(available, 1)
+        self.assertIn("opencode_attr_corner_sessions=2", context)
+        self.assertIn("opencode_attr_corner_messages=3", context)
+        self.assertIn("opencode_attr_corner_message_data_chars=42", context)
+        for metric in summary.OPENCODE_ATTRIBUTION_METRICS:
+            self.assertIn(f"opencode_attr_corner_{metric}=", context)
+
+        # Old payload (collector before the corner bucket existed): there is
+        # no "corner" key at all, and every corner metric falls back to 0
+        # instead of disappearing or erroring.
+        old_buckets = {
+            bucket: empty_bucket()
+            for bucket in summary.OPENCODE_CALLER_BUCKETS
+            if bucket != "corner"
+        }
+        self.assertNotIn("corner", old_buckets)
+        available, _incomplete, context = summary.render(build_data(old_buckets))
+        self.assertEqual(available, 1)
+        self.assertIn("opencode_attr_corner_sessions=0", context)
+        for metric in summary.OPENCODE_ATTRIBUTION_METRICS:
+            self.assertIn(f"opencode_attr_corner_{metric}=0", context)
 
     def test_renders_fixed_numeric_context_only(self):
         leaf = {"present": True, "scan_complete": True, "count": 1, "allocated_bytes": 123}

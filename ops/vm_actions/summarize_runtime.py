@@ -54,9 +54,16 @@ BACKEND_FAMILIES = (
 STALE_LOCK_LANES = (
     "radio",
     "comment",
+    "corner",
+    "improve",
     "local",
     "other",
 )
+
+# Named lanes that keep their own bucket in ``_stale_lock_counts``; every
+# other stale lane collapses into "other". Derived from STALE_LOCK_LANES so
+# the output lanes and the allowlist cannot drift apart.
+STALE_LOCK_NAMED_LANES = frozenset(STALE_LOCK_LANES) - {"other"}
 
 # Keep in sync with ``collect_diagnostics.SEVERITY_TRIGGERS`` (#3658). Each
 # fixed name is projected as ``severity_trigger_<name>=0/1`` so a WARN runtime
@@ -163,7 +170,7 @@ def _stale_lock_counts(queues):
         if state.get("stale_suspected") is not True:
             continue
         normalized = name.strip().lower()
-        bucket = normalized if normalized in {"radio", "comment", "local"} else "other"
+        bucket = normalized if normalized in STALE_LOCK_NAMED_LANES else "other"
         counts[bucket] += 1
     return counts
 
