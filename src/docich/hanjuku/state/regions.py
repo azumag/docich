@@ -92,9 +92,9 @@ KEY_OWNERSHIP = {
     'plan_step_rearm':  {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'source_override':  {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
     'card_override':    {'region': PLAN, 'lifetime': 'chapter', 'migrated': True},
-    # docich#6072: the unreadable-card block module is unwired from production
-    # but kept pending removal; its keys stay declared so the flat-write
-    # inventory keeps covering the file until the gate deletes it.
+    # docich#6789: the unreadable-card source block is wired again so a
+    # card-expecting sortie cancelled for an empty kit cannot be re-issued
+    # unchanged inside the same month/window.
     'unreadable_card_block': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 切り札一覧を読めない出撃元の停止 (v1592)
     'unreadable_card_strikes': {'region': PLAN, 'lifetime': 'chapter', 'migrated': False},  # 不可読カード窓の連続回数 (docich#6044)
     'sortie_launch_screen': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # launch 不可画面の連続観測 (docich#6058)
@@ -362,6 +362,7 @@ KEY_OWNERSHIP = {
     'battle_ally_hp_verified': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     # docich#6757: 攻撃側の連続守備戦で前戦の卵選択/使用不可証拠を次の戦闘の終了レシートへ一度だけ渡す handoff (flows.battle.py が書き、次レコード作成時に pop で消費)。章寿命は連戦をまたぐため。
     'attack_successor_egg_evidence': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    'attack_successor_cards_empty': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     'phase_a_escape': {'region': FLOW, 'lifetime': 'procedure', 'migrated': False},  # 既定Aが効かない同一文面の有限エスケープ  # 戦闘メニュー停滞監視の自己消去型カウンタ
     'battle_menu_pending_ticks': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 戦闘メニューpending手順の待機tick
     'egg_battle_menu_pending_ticks': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},  # 卵戦コマンドpending手順の待機tick

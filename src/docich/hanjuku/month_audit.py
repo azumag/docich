@@ -1631,7 +1631,12 @@ def _battle_resources(record):
     pending = record.get('card')
     if not isinstance(pending, str):
         pending = metric.get('card_pending') if isinstance(metric.get('card_pending'), str) else None
-    remaining = _remaining_cards(selected, used)
+    from .judgment.battle import _card_selection_copy_entries
+    # cards_selected records selection actions. A bounded retry is another
+    # action against the same unconfirmed copy, so collapse that lineage before
+    # treating duplicate entries as separate remaining resources (#6777).
+    remaining = _remaining_cards(_card_selection_copy_entries(
+        metric, legacy_retry_attempts=True), used)
     if pending and pending not in remaining and pending not in used:
         remaining.append(pending)
     # owner 2026-11-26: a battle that never opened the card list carries no
@@ -1672,6 +1677,8 @@ def _battle_resources(record):
         'card_pending': pending,
         'cards_attempted': sorted(attempted)[:12],
         'cards_spend_retry': sorted(retried)[:12],
+        'cards_retry_selected': sorted(card for card in (metric.get('cards_retry_selected') or ())
+                                       if isinstance(card, str))[:12],
         'cards_unconfirmed_egg_drop': _egg_drop_cards(remaining)[:12],
         # docich#5158: selections whose announce receipt never calibrated are
         # the same structural gap as egg-drop cards — the audit cannot tell a
@@ -1802,9 +1809,10 @@ def _battle_resource_event(record):
         # docich#5198: a remaining card the survival list already tried is the
         # same unconfirmed signature even when the settle never reached the
         # cards_unclassified ledger (e.g. the flow was dropped or the battle
-        # ended mid-attempt). docich#5676: an announce retry's re-selection
-        # leaves the same detection-limit remnant when measured use confirms
-        # only one of the intentional duplicate selected entries.
+        # ended mid-attempt). docich#6777: an announce retry's re-selection is
+        # collapsed back into the same physical-copy lineage before this check;
+        # the retry receipt therefore downgrades that one ambiguous copy instead
+        # of minting extra high-confidence remaining copies.
         'cards_unconfirmed_only': _remaining_cards_are_unconfirmed(
             resources['cards_remaining'], resources['cards_unconfirmed_egg_drop'],
             resources['cards_unclassified'], resources['cards_attempted'],
@@ -1812,6 +1820,7 @@ def _battle_resource_event(record):
         'cards_unclassified': resources['cards_unclassified'],
         'cards_attempted': resources['cards_attempted'],
         'cards_spend_retry': resources['cards_spend_retry'],
+        'cards_retry_selected': resources.get('cards_retry_selected') or [],
         'card_pending': resources['card_pending'],
         'general': general,
         'enemy': _bounded_text(record.get('enemy') or metric.get('enemy'), 48),
@@ -4852,6 +4861,55 @@ def _boss_held_for_hero_only(rows):
     return hero_only
 
 
+def _ambiguous_boss_departures_unconfirmed(rows, chapter):
+    """Boss-targeted picker closes whose departure A may already have landed."""
+    from .. import hanjuku_chart as chart
+    bosses = set(chart.boss_sites(chapter) or ())
+
+    def boss_targeted(row, metric):
+        target = (row.get('target') or row.get('planned_target')
+                  or metric.get('target') or metric.get('planned_target'))
+        purpose = row.get('purpose') or metric.get('purpose')
+        return purpose == 'boss' or target in bosses
+
+    requested = set()
+    unresolved = {}
+    for row in rows:
+        metric = row.get('observed_metric')
+        metric = metric if isinstance(metric, dict) else {}
+        if row.get('decision') == 'sortie_departure_requested':
+            if boss_targeted(row, metric) and isinstance(row.get('chart_step'), str):
+                requested.add(row['chart_step'])
+            continue
+        step = row.get('chart_step')
+        decision = row.get('decision')
+        if decision in ('order_launched', 'order_failed', 'sortie_departed_observed',
+                        'sortie_launch_confirmed', 'sortie_launch_unconfirmed_kept'):
+            requested.discard(step)
+            if decision in LAUNCH_DECISIONS:
+                unresolved.pop(step, None)
+            continue
+        if decision == 'sortie_cancelled_observed':
+            requested.discard(step)
+            attempts = unresolved.get(step)
+            if boss_targeted(row, metric) and attempts:
+                attempts.pop()
+                if not attempts:
+                    unresolved.pop(step, None)
+            continue
+        if decision != 'order_launched_unconfirmed':
+            continue
+        if not boss_targeted(row, metric):
+            continue
+        if 'departure_input_sent' in metric:
+            ambiguous = metric.get('departure_input_sent') is True
+        else:
+            ambiguous = step in requested
+        requested.discard(step)
+        unresolved.setdefault(step, []).append(ambiguous)
+    return sum(bool(ambiguous) for attempts in unresolved.values() for ambiguous in attempts)
+
+
 def _no_measured_sortie_source(context):
     """No measured castle can legally launch while keeping a defender.
 
@@ -5681,13 +5739,18 @@ def _progress_advance(state, mem, chapter):
     """Record observed progress in ``state``; return its kind or None.
 
     Only a larger chapter, a newly cleared chapter, a castle name never held
-    in this chapter, a chart order that just became launched, or a new
-    attack-side battle win counts. A road win by a unique marching attack /
-    retake sortie is attack-side evidence even when the entry message did not
-    establish the battle location. Attack wins are forward evidence: a castle
-    siege can need several defender defeats before the capture itself. Counts,
-    losses, defensive wins, the chart step visited and the home castle are not
-    progress by themselves.
+    in this chapter, a chart order that just became launched, a new
+    attack-side battle win, or a measured chapter-end transition milestone
+    counts. A road win by a unique marching attack / retake sortie is
+    attack-side evidence even when the entry message did not establish the
+    battle location. Attack wins are forward evidence: a castle siege can
+    need several defender defeats before the capture itself. Boss defeat,
+    the measured chapter-end save and the completed starter-party departure
+    are likewise one-shot end-of-chapter outcomes: the concert/starter
+    sequence can take many minutes before the next chapter number is
+    measured, but it is not stalled play. Counts, losses, defensive wins,
+    the chart step visited and the home castle are not progress by
+    themselves.
     """
     kind = None
     cleared = _progress_cleared(mem)
@@ -5726,6 +5789,24 @@ def _progress_advance(state, mem, chapter):
         # not evidence that the run moved forward during this audit.
         row = {'castles': [], 'orders': []}
         chapters[str(chapter)] = row
+    save = mem.get('chapter_end_save')
+    transition_milestones = (
+        ('boss_defeated', mem.get('boss_defeated') == chapter),
+        ('chapter_end_save', isinstance(save, dict) and save.get('chapter') == chapter),
+        ('chapter_transition', mem.get('chapter_transition_pending') is True),
+    )
+    for milestone, present in transition_milestones:
+        if not present:
+            continue
+        seen_key = f'{milestone}_progress'
+        if row.get(seen_key) is True:
+            continue
+        row[seen_key] = True
+        # Unlike the initial castle/order inventory these markers exist only
+        # while the current chapter is ending. Even when the audit first sees
+        # the chapter in that state, the marker is fresh transition evidence
+        # and must not be treated as pre-existing inventory.
+        kind = kind or milestone
     castles = row.get('castles') if isinstance(row.get('castles'), list) else []
     row['castles'] = castles
     chart = _progress_chart()
@@ -6088,7 +6169,8 @@ def _progress_stall_incident(runtime, mem, after, key, accum, now, last_progress
     identity = _identity(after, mem)
     last = last_progress if isinstance(last_progress, dict) else {}
     last_kind = (last.get('kind')
-                 if last.get('kind') in {'cleared', 'chapter', 'castle', 'chart_step', 'attack_win'}
+                 if last.get('kind') in {'cleared', 'chapter', 'castle', 'chart_step', 'attack_win',
+                                         'boss_defeated', 'chapter_end_save', 'chapter_transition'}
                  else None)
     last_at = last.get('at') if type(last.get('at')) in (int, float) else None
     plan = mem.get('plan') if isinstance(mem.get('plan'), dict) else {}
@@ -6391,6 +6473,7 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
             'observations': tracker.get('observations'),
         }
         boss_month.update(_boss_month_coverage(state, boss_phase, observed, close_at))
+        boss_month['ambiguous_departure_inputs'] = _ambiguous_boss_departures_unconfirmed(rows, chapter)
     duration_s = max(0.0, until - since)
     confidence, reasons = _confidence(observed, context, ledger_ok, chapter_changed,
                                       irregular, coverage, duration_s)
@@ -6415,6 +6498,11 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
         confidence = 'medium'
         if 'no_source' not in reasons:
             reasons.append('no_source')
+    if (boss_month is not None and boss_departures == 0 and confidence == 'high'
+            and boss_month.get('ambiguous_departure_inputs')):
+        confidence = 'medium'
+        if 'departure_input_unconfirmed' not in reasons:
+            reasons.append('departure_input_unconfirmed')
     if (departures == 0 and confirmed == 0 and confidence == 'high'
             and _live_march_wave(context)):
         # A wave launched in earlier months can still be marching when the

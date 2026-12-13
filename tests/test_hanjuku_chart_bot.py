@@ -4631,7 +4631,12 @@ def test_measured_boss_two_line_command_uses_live_card_row_instead_of_egg(y):
     for yy in range(y-8,y+4):
         for xx in range(152,164): c.put(xx,yy,(230,105,74))
     s = parse(c.frame()); assert s.kind == 'battle_menu' and s.menu_cursor == y
-    mem = {'chapter':1,'battle':{'ally':'ゼウス','enemy':'クイーン','ally_hp':35,
+    # docich#6782 design change: a white egg row on a dying general now
+    # preempts the in-flight card flow for the egg (the original measurement
+    # ran at 35 vs 70, exactly the dying boundary).  This navigation
+    # regression keeps its card-row walk at a non-dying HP, where the live
+    # card row still wins over the egg row.
+    mem = {'chapter':1,'battle':{'ally':'ゼウス','enemy':'クイーン','ally_hp':60,
         'enemy_hp':70,'cards_used':[], 'card_flow':{'card':'イッテツーン','stage':'menu'}}}
     actions,state=decide(c.frame(), {'policy':mem})
     assert actions == [policy.pad('down')]

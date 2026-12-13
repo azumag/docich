@@ -177,8 +177,10 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     # marker at the old cell.
     forget_target_placement(mem, step)
     request = flow(mem).get('departure_request')
+    departure_input_sent = False
     if isinstance(request, dict) and request.get('step') == step:
-        if (_departure_receipt_sent(mem, request) and isinstance(request.get('snapshot'), dict)
+        departure_input_sent = _departure_receipt_sent(mem, request)
+        if (departure_input_sent and isinstance(request.get('snapshot'), dict)
                 and isinstance(request.get('context'), dict)
                 and screen.kind in ('map', 'unknown')):
             if screen.kind == 'unknown' and int(request.get('departure_fades') or 0) < 3:
@@ -230,7 +232,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     from .house import _sortie_state_sig, _tally_sortie_attempt
     # Issue #3326 (34): no journaled send before the picker closed = a cancel.
     _tally_sortie_attempt(mem, order['target'], order.get('purpose'),
-                          'cancelled_unsent',
+                          'interrupted_after_send' if departure_input_sent else 'cancelled_unsent',
                           _sortie_state_sig(mem, snapshot['source'], general))
     if screen.kind in SORTIE_INTERRUPTING_BATTLE_KINDS:
         # The picker closed into a battle, not into a plain field frame: the
@@ -252,6 +254,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
                 reason='出撃先ピッカーの最中に戦闘が割り込み目標決定前に閉じたため、割り込みからの再開率を測る')
     _finish_order(mem, 'launched_unconfirmed', general=general, target=None,
                   planned_target=order['target'], screen=screen.kind,
+                  observed_metric={'departure_input_sent': departure_input_sent},
                   reason='目標決定前に出撃先選択を離れたため出撃の成否と行先を未確定として記録')
     attempt['interrupted'] = True
     mem.pop('expect_menu', None)

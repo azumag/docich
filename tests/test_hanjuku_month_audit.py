@@ -1056,8 +1056,9 @@ def test_unclassified_card_beside_a_plain_card_stays_high(runtime_dir):
 
 def test_one_survival_attempt_does_not_cover_duplicate_remaining_cards(runtime_dir):
     # docich#5198: one attempted copy plus its overlapping unclassified receipt
-    # cannot account for five identical remaining copies. Keep the loss high
-    # confidence because four copies have no attempt evidence.
+    # cannot account for the other identical selection-copy episodes. Even after
+    # collapsing the one retry lineage, several copies have no attempt evidence,
+    # so keep the loss high confidence.
     value = state(9, '1-1', 0)
     record = _battle_record('battle_result', outcome='loss',
                             metric={'cards_selected': ['ノリウツール'] * 5,
@@ -1070,6 +1071,29 @@ def test_one_survival_attempt_does_not_cover_duplicate_remaining_cards(runtime_d
     audit.observe(runtime_dir, audit.capture(value), value, [record], now=1000)
     incident = audit.load_incidents(runtime_dir)[0]
     assert incident['confidence'] == 'high'
+
+
+def test_announce_retry_duplicate_selection_is_one_unconfirmed_copy(runtime_dir):
+    # docich#6777: cards_selected is an action ledger. Two entries plus one
+    # bounded announce retry are the same unconfirmed physical card being
+    # re-selected, not high-confidence proof that two copies were left unused.
+    value = state(6, '6-2', 0)
+    record = _battle_record('battle_result', outcome='loss',
+                            metric={'cards_selected': ['ノリウツール', 'ノリウツール'],
+                                    'cards_used': [],
+                                    'cards_attempted': [],
+                                    'cards_spend_retry': ['ノリウツール'],
+                                    'cards_spend_attempts': {'ノリウツール': 1},
+                                    'cards_unclassified': ['ノリウツール'],
+                                    'ally_hp': 0, 'enemy_hp': 43}, general='ラズベリー')
+    audit.observe(runtime_dir, audit.capture(value), value, [record], now=1000)
+    incident = audit.load_incidents(runtime_dir)[0]
+    battle = incident['battle_event']
+    assert battle['cards_remaining'] == ['ノリウツール']
+    assert incident['confidence'] == 'medium'
+    assert incident['confidence_reasons'] == ['cards_unconfirmed_signature']
+    assert audit.file_issue(runtime_dir, gh=FakeGh(),
+                            scanner=lambda path: True)['status'] == 'no_incident'
 
 
 def test_all_survival_attempted_duplicate_cards_are_unconfirmed(runtime_dir):
@@ -1195,6 +1219,20 @@ def test_a_ledger_egg_count_counts_only_when_no_egg_battle_was_entered():
         metric={'egg_uses': 2, 'ally_hp': 0, 'enemy_hp': 40}, general='バゲット'))
     assert legacy['kind'] == 'battle_loss_with_resources'
     assert legacy['resources'] == ['egg']
+
+
+def test_retreat_ledger_egg_with_unavailable_menu_is_not_a_resource():
+    # docich#6795: the retreat selection happens after battle_menu_step has
+    # already measured the ordinary menu.  A positive egg count there is only
+    # the stale ledger; the grey/absent egg row is negative evidence, not an
+    # egg left behind.
+    event = audit._battle_resource_event(_battle_record(
+        'battle_hero_retreat_select', choice='たいきゃく',
+        metric={'egg_uses': 1, 'egg_uses_source': 'ledger',
+                'egg_menu_unavailable_seen': True,
+                'egg_white_seen': False, 'egg_selected': 0,
+                'ally_hp': 8, 'enemy_hp': 66}, general='チキータ'))
+    assert event is None
 
 
 def test_battle_resource_events_are_classified():
@@ -2990,6 +3028,89 @@ def test_boss_zero_held_with_another_general_listed_is_still_filed(runtime_dir):
     assert record['kind'] == 'boss_month_zero_sortie'
     assert record['confidence'] == 'high'
     assert record['auto_file'] is True
+
+
+@pytest.mark.parametrize('input_sent,expected_kind,expected_confidence,auto_file', [
+    (True, 'boss_month_zero_unverified', 'medium', False),
+    (False, 'boss_month_zero_sortie', 'high', True),
+    (None, 'boss_month_zero_unverified', 'medium', False),
+])
+def test_boss_zero_with_a_sent_but_unconfirmed_departure_is_not_auto_filed(
+        runtime_dir, input_sent, expected_kind, expected_confidence, auto_file):
+    old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100)
+    boundary(runtime_dir, old, boss_state(9, '1-2', 200), 1200)
+    last = None
+    for index in range(100):
+        at = 1200 + index * STEP
+        last = boss_state(9, '1-2', index)
+        audit.observe(runtime_dir, audit.capture(last), last, [], now=at)
+        if index == 80:
+            note(runtime_dir, at, 'sortie_departure_requested', chart_step='A:1:M1',
+                 general='G', target='ボス')
+        elif index == 81:
+            note(runtime_dir, at, 'order_launched_unconfirmed', chart_step='A:1:M1',
+                 general='G', target=None, planned_target='ボス',
+                 observed_metric=({} if input_sent is None
+                                  else {'departure_input_sent': input_sent}))
+        else:
+            note(runtime_dir, at)
+    boundary(runtime_dir, last, boss_state(9, '1-3', 400), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == expected_kind
+    assert record['confidence'] == expected_confidence
+    assert record['auto_file'] is auto_file
+    assert record['boss_month']['ambiguous_departure_inputs'] == (0 if input_sent is False else 1)
+    assert ('departure_input_unconfirmed' in record['confidence_reasons']) is (input_sent is not False)
+
+
+def test_boss_zero_ambiguous_departure_input_is_resolved_by_cancellation(runtime_dir):
+    old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100)
+    boundary(runtime_dir, old, boss_state(9, '1-2', 200), 1200)
+    last = None
+    for index in range(100):
+        at = 1200 + index * STEP
+        last = boss_state(9, '1-2', index)
+        audit.observe(runtime_dir, audit.capture(last), last, [], now=at)
+        if index == 80:
+            note(runtime_dir, at, 'sortie_departure_requested', chart_step='A:1:M1',
+                 general='G', target='ボス')
+        elif index == 81:
+            note(runtime_dir, at, 'order_launched_unconfirmed', chart_step='A:1:M1',
+                 general='G', target=None, planned_target='ボス',
+                 observed_metric={'departure_input_sent': True})
+        elif index == 82:
+            note(runtime_dir, at, 'sortie_cancelled_observed', chart_step='A:1:M1',
+                 general='G', source='イソ', target=None,
+                 observed_metric={'target': 'ボス', 'purpose': 'boss'})
+        else:
+            note(runtime_dir, at)
+    boundary(runtime_dir, last, boss_state(9, '1-3', 400), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == 'boss_month_zero_sortie'
+    assert record['confidence'] == 'high'
+    assert record['auto_file'] is True
+    assert record['boss_month']['ambiguous_departure_inputs'] == 0
+    assert 'departure_input_unconfirmed' not in record['confidence_reasons']
+
+
+def test_ambiguous_departure_inputs_are_tracked_per_attempt():
+    rows = []
+    for input_sent in (True, True, False):
+        rows.extend([
+            {'decision': 'sortie_departure_requested', 'chart_step': 'A:1:M1',
+             'observed_metric': {'target': 'ボス', 'purpose': 'boss'}},
+            {'decision': 'order_launched_unconfirmed', 'chart_step': 'A:1:M1',
+             'observed_metric': {'departure_input_sent': input_sent, 'target': 'ボス'}},
+        ])
+    rows.append({'decision': 'sortie_cancelled_observed', 'chart_step': 'A:1:M1',
+                 'observed_metric': {'target': 'ボス', 'purpose': 'boss'}})
+    assert audit._ambiguous_boss_departures_unconfirmed(rows, 9) == 2
+    rows.append({'decision': 'sortie_cancelled_observed', 'chart_step': 'A:1:M1',
+                 'observed_metric': {'target': 'ボス', 'purpose': 'boss'}})
+    assert audit._ambiguous_boss_departures_unconfirmed(rows, 9) == 1
+    rows.append({'decision': 'sortie_cancelled_observed', 'chart_step': 'A:1:M1',
+                 'observed_metric': {'target': 'ボス', 'purpose': 'boss'}})
+    assert audit._ambiguous_boss_departures_unconfirmed(rows, 9) == 0
 
 
 def test_boss_phase_month_with_a_boss_sortie_is_not_flagged(runtime_dir):

@@ -64,6 +64,37 @@ def test_picker_closed_without_a_send_is_an_unconfirmed_departure():
     assert _world(mem)['garrison']['カストーラ'] == ['ゼウス', 'ヴィーナス']
 
 
+def test_sent_picker_closed_by_an_event_keeps_the_input_evidence():
+    mem = memory(); confirm(mem); req = request(mem)
+    req['request_trace'] = dict(TRACE)
+    sent(mem, 1)
+    p.observe_sortie_transition(Screen([], None, '', kind='text'), mem, 'map_target')
+    assert _plan_region(mem)['orders']['1-A3'] == 'launched_unconfirmed'
+    row = [r for r in mem['_records'] if r['decision'] == 'order_launched_unconfirmed'][0]
+    assert row['observed_metric']['departure_input_sent'] is True
+    assert mem['obs_cost']['sortie_retry']['by_key']['スペンソニア|None']['interrupted_after_send'] == 1
+
+
+
+def test_interrupted_after_send_is_not_a_blind_cancel_retry():
+    from docich.hanjuku.flows import house
+    mem = {'tick': 20, 'world': {'garrison': {'カストーラ': ['ゼウス']}}}
+    sig = [100, 'カストーラ', 1000, 1]
+    house._tally_sortie_attempt(mem, 'スペンソニア', None, 'interrupted_after_send', sig)
+    row = mem['obs_cost']['sortie_retry']['by_key']['スペンソニア|None']
+    assert row['interrupted_after_send'] == 1
+    assert 'cancel_pending' not in row
+    assert house._sortie_retry_hold(mem, 'スペンソニア', None, sig) is None
+
+
+def test_unsent_picker_close_records_no_input_evidence():
+    mem = memory(); confirm(mem); request(mem)
+    p.observe_sortie_transition(FIELD, mem, 'map_target')
+    row = [r for r in mem['_records'] if r['decision'] == 'order_launched_unconfirmed'][0]
+    assert row['observed_metric']['departure_input_sent'] is False
+    assert mem['obs_cost']['sortie_retry']['by_key']['スペンソニア|None']['cancelled_unsent'] == 1
+
+
 def test_orchestrator_entry_forgets_the_carried_kinds_when_the_picker_closes_unsent():
     """The production entry (orchestrator.decide), not just the flow hook.
 

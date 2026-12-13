@@ -177,6 +177,64 @@ def shop_listing(gold=9999):
     return c.frame()
 
 
+def random_shop_listing(gold=1036, month=7):
+    """The ch9 merchant's non-priority rows from docich#6798."""
+    c = Canvas()
+    c.text(48, 15, f'1ねん {month}のつき {gold}G')
+    for y, name, price in ((143, 'ダンスライン', 5), (175, 'カルゲンジー', 8),
+                           (191, 'ダイチスイム', 2)):
+        c.text(120, y, name); c.text(216, y, f'{price}G')
+    c.hand(98, 169)
+    return c.frame()
+
+
+def test_a_deferred_listing_pass_is_replanned_after_the_necessity_settles():
+    """docich#6798: a rich month must return to the merchant after egg recovery.
+
+    Production 9-5 planned the rich merchant pass, entered the shop while egg
+    recovery still owned the menu, and dropped every provisional row as
+    not-listed.  The game then reported egg recovery unnecessary, but the
+    listing pass stayed deferred behind ``bargain_planned`` and the month closed
+    with 1019G and no purchase.  A deferred transient plan is not final: once
+    the necessity settles, the month menu must re-evaluate it and reopen the
+    merchant.
+    """
+    frame = month_canvas(1036, on='しょうにん', month=7)
+    mem = month_memory(egg='done', gold=1036)
+    actions, state = decide(frame, {'policy': mem}, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert actions == [policy.pad('a')]
+    assert shop['items'] and shop['bargain_planned'] is True
+
+    # The actual listing is observed while egg recovery is pending.  None of
+    # the provisional priority rows is sold here, so the first visit exits
+    # empty; the deferred listing pass must remain re-plannable.
+    shop.update(egg='pending', egg_priority=True, reserve=50)
+    actions, state = decide(random_shop_listing(), state, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert actions == [policy.pad('b')]
+    assert shop['items'] == []
+    assert shop['bargain_deferred'] == 'necessities_pending'
+    assert shop['bargain_planned'] is True
+
+    finish_egg(shop)
+    actions, state = decide(frame, state, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert shop['items'], 'the settled month must replan the deferred merchant pass'
+    assert not shop.get('bargain_deferred')
+    assert actions == [policy.pad('a')]
+    assert state['policy'].get('month_merchant_confirm') is True
+
+    # Re-entering the same observed listing replaces the provisional priority
+    # rows with the rows the rich merchant actually sells, so the month can buy
+    # instead of closing with cash in hand.
+    actions, state = decide(random_shop_listing(), state, run_identity=dict(IDENTITY))
+    shop = state['policy']['shop']
+    assert shop['items'] == [['ダンスライン', 8], ['カルゲンジー', 8], ['ダイチスイム', 8]]
+    assert shop['want'] == ['ダンスライン', 8, 5]
+    assert not shop.get('bargain_deferred')
+
+
 def merchant_confirm(gold=9999, qty=99, price=18):
     """The measured merchant quote: NこでNGになりまんな! + よろしいでっか?"""
     c = Canvas()

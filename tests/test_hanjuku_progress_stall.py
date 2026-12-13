@@ -156,6 +156,54 @@ def test_a_new_chapter_resets_even_without_cleared_evidence(tmp_path):
     assert state['last_progress']['kind'] == 'chapter'
 
 
+def test_a_defeated_chapter_boss_resets_the_timer(tmp_path):
+    # ボス撃破は城名・章番号より先に確定する章末の前進証拠である。
+    mem = _mem(chapter=6)
+    _sample(tmp_path, mem, now=1000.0)
+    for step in range(1, 14):
+        _sample(tmp_path, mem, now=1000.0 + step * 120)
+    mem['boss_defeated'] = 6
+    assert _sample(tmp_path, mem, now=1000.0 + 14 * 120) is None
+    state = _state(tmp_path)
+    assert state['last_progress']['kind'] == 'boss_defeated'
+    progressed_at = state['last_progress']['at']
+    assert _sample(tmp_path, mem, now=1000.0 + 15 * 120) is None
+    assert _state(tmp_path)['last_progress']['at'] == progressed_at  # 一度だけ数える
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_a_measured_chapter_end_save_resets_the_timer(tmp_path):
+    # 「セーブをしゅうりょうして…」は実画面で読んだ章末確認であり、
+    # 次章番号の実測を待たなくても前進証拠である。
+    mem = _mem(chapter=6)
+    mem['tick'] = 100
+    _sample(tmp_path, mem, now=1000.0)
+    for step in range(1, 14):
+        _sample(tmp_path, mem, now=1000.0 + step * 120)
+    mem['chapter_end_save'] = {'chapter': 6, 'tick': 100}
+    assert _sample(tmp_path, mem, now=1000.0 + 14 * 120) is None
+    assert _state(tmp_path)['last_progress']['kind'] == 'chapter_end_save'
+    assert not audit.load_incidents(tmp_path)
+
+
+def test_a_starter_party_chapter_transition_resets_the_timer(tmp_path):
+    # docich#6775 / g1639 ch5: ボス撃破後の演奏会・先発隊選択は章を進める
+    # 正常な forward work だったが、章番号の実測前に transition 完了だけが
+    # 観測され、30分停滞として誤起票された。
+    mem = _mem(chapter=5)
+    mem['battle'] = {'enemy': 'だいまおう', 'ally': 'カシス', 'enemy_hp': 1, 'ally_hp': 20}
+    for step in range(16):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert not audit.load_incidents(tmp_path)       # 戦闘中は結果を待つ
+    mem.pop('battle')
+    mem['chapter_transition_pending'] = True
+    assert _sample(tmp_path, mem, now=1000.0 + 16 * 120 + 2) is None
+    state = _state(tmp_path)
+    assert state['last_progress']['kind'] == 'chapter_transition'
+    assert _sample(tmp_path, mem, now=1000.0 + 17 * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+
 def test_unknown_cleared_is_baselined_when_it_becomes_readable(tmp_path):
     mem = _mem(chapter=2)                          # cleared はまだ None
     _sample(tmp_path, mem, now=1000.0)

@@ -407,3 +407,78 @@ def test_moving_boss_late_entry_matches_up_to_pursuit_stale_ticks():
     # Non-ch9 chapter keeps LONG_MARCH_TICKS bound.
     mem_ch6 = dict(mem_ch9, chapter=6, tick=launched_tick + orders.LONG_MARCH_TICKS)
     assert orders._match_sortie(mem_ch6, 'ボス', 'シュガー') == (None, 'none')
+
+
+def test_mechanical_boss_gather_plan_preserves_corridor_hero_permission(monkeypatch):
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    road = chart.corridor(9)
+    garrison = {c: [] for c in road}
+    garrison['イソ'] = [NAME]
+    garrison['イデ！'] = ['シフォン']
+    mem = {
+        'chapter': 9,
+        'tick': 140000,
+        'month': '15-12',
+        'captured': list(road[1:]),
+        '_records': [],
+        'world': {
+            'garrison': garrison,
+            'garrison_tick': {c: 140000 for c in road},
+            'sorties': {},
+        },
+        'plan': {'orders': {}},
+    }
+    state = mem.setdefault('chart_adjust', {})
+    with chart.map_context(mem):
+        replan._mechanical_chart(mem, state, 'a' * 16, 'b' * 64)
+    planned = [o for o in _plan_region(mem)['chart_plan']['orders']
+               if o.get('general') == NAME and o.get('purpose') == 'move']
+    assert planned
+    assert any(o.get('corridor_hero') is True for o in planned)
+
+
+def test_stored_boss_gather_hero_move_regains_corridor_permission():
+    road = chart.corridor(9)
+    mem = {'chapter': 9, 'captured': list(road[1:])}
+    stored = {'source': 'mechanical', 'orders': [
+        {'general': NAME, 'purpose': 'move', 'source': 'イソ', 'target': 'イデ！'},
+        {'general': 'シフォン', 'purpose': 'move', 'source': 'カラ', 'target': 'イソ'},
+        {'general': NAME, 'purpose': 'move', 'source': 'イデ！', 'target': 'イソ'}]}
+    assert replan._grant_stored_corridor_hero_permission(mem, stored) is True
+    assert stored['orders'][0]['corridor_hero'] is True
+    assert 'corridor_hero' not in stored['orders'][1]
+    assert 'corridor_hero' not in stored['orders'][2]
+
+    mem['captured'] = list(road[1:-1])
+    stored['orders'][0].pop('corridor_hero')
+    assert replan._grant_stored_corridor_hero_permission(mem, stored) is False
+    assert 'corridor_hero' not in stored['orders'][0]
+
+
+def test_pending_stored_boss_gather_plan_regains_permission_before_reuse(monkeypatch):
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    road = chart.corridor(9)
+    rid = 'a' * 16
+    step = replan.chart_adjust.execution_step(rid, 'Mhero')
+    stored = {'source': 'mechanical', 'request_id': rid, 'orders': [
+        {'step': step, 'local_step': 'Mhero', 'general': NAME, 'purpose': 'move',
+         'source': 'イソ', 'target': 'イデ！', 'after': None, 'cards': []}]}
+    mem = {
+        'chapter': 9,
+        'tick': 140000,
+        'month': '15-12',
+        'captured': list(road[1:]),
+        '_records': [],
+        'world': {'garrison': {'イソ': [NAME, 'ライム']}, 'garrison_tick': {}, 'sorties': {}},
+        'plan': {'orders': {}, 'chart_plan': stored},
+    }
+    monkeypatch.setattr(replan, '_plan_pending', lambda _mem: True)
+    monkeypatch.setattr(replan, '_boss_no_start_replan_due', lambda _mem: False)
+    monkeypatch.setattr(replan.chart_adjust, 'request_id', lambda _mem: rid)
+    monkeypatch.setattr(replan.chart_adjust, 'request_digest', lambda _fields: 'b' * 64)
+    mem['chart_adjust'] = {'request_id': rid, 'request_digest': 'b' * 64}
+    with chart.map_context(mem):
+        replan._off_chart(mem)
+        order = orders.next_order(mem)
+    assert order is stored['orders'][0]
+    assert order['corridor_hero'] is True

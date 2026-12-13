@@ -10,6 +10,7 @@ from ..state import egg_memory
 from ..state.regions import world as _world, sorties as _sorties, plan as _plan_region
 
 import time
+from collections import Counter
 from dataclasses import asdict
 
 from ...hanjuku_egg_reference import GENERAL_EGGS, enemy_egg_triggers, general_max_hp
@@ -217,6 +218,8 @@ def _begin_card_flow(mem, cur, flow, *, source):
     flow.setdefault('ally_hp_at_open', cur.get('ally_hp'))
     flow.setdefault('enemy_hp_at_open', cur.get('enemy_hp'))
     flow.setdefault('enemy_soldiers_at_open', cur.get('enemy_soldiers'))
+    if flow.get('stage') == 'menu':
+        flow.setdefault('menu_open_issued_at', time.monotonic())
     cur['card_flow'] = flow
     tick = mem.get('tick') if isinstance(mem, dict) else None
     opening = {'card': flow.get('card'), 'stage': flow.get('stage'), 'source': source,
@@ -494,6 +497,13 @@ def _book_card_spent(mem, cur, flow, card):
     spent.append(card)
 
 
+def _note_card_used(cur, card):
+    """Append one confirmed physical card-use copy to the evidence multiset."""
+    if not isinstance(card, str) or not card:
+        return
+    cur.setdefault('cards_used', []).append(card)
+
+
 def _confirm_card_effect(mem, cur, flow, *, observed, expected, reason):
     """Book a selected card as used from measured post-selection effects."""
     flow = flow if isinstance(flow, dict) else {}
@@ -502,9 +512,7 @@ def _confirm_card_effect(mem, cur, flow, *, observed, expected, reason):
         return False
     cur['card_consumption_complete'] = True
     _book_card_spent(mem, cur, flow, card)
-    used = cur.setdefault('cards_used', [])
-    if card not in used:
-        used.append(card)
+    _note_card_used(cur, card)
     _record(mem, 'battle_card_effect_confirmed', **_battle_labels(cur),
             card=card, observed_metric=observed, expected_metric=expected,
             reason=reason)
@@ -555,7 +563,12 @@ def _card_use_unclassified(mem, cur, reason, *, selected_interrupted=False):
                               selection_planned=False, attempts=count, cause=reason)
         cur['card_flow'] = None
         return
-    if card:
+    selection_counts = Counter(_card_selection_copy_entries(cur))
+    used_counts = Counter(item for item in (cur.get('cards_used') or ())
+                          if isinstance(item, str))
+    already_confirmed = bool(card and selection_counts.get(card, 0) > 0
+                             and used_counts.get(card, 0) >= selection_counts.get(card, 0))
+    if card and not already_confirmed:
         cur.setdefault('cards_unclassified', []).append(card)
         # The banner hides the HP panel, so the drop is only visible once the
         # menu closes; leave a pending confirmation for battle_step.
@@ -569,19 +582,25 @@ def _card_use_unclassified(mem, cur, reason, *, selected_interrupted=False):
         # use the launch-snapshot key carried by the card flow (or the same
         # actor's newest launched snapshot) instead of dropping the ledger.
         _book_card_spent(mem, cur, flow, card)
-    cur['card_consumption_complete'] = False
-    if not cur.get('deviation_reason'):
+    if not already_confirmed:
+        cur['card_consumption_complete'] = False
+    if not already_confirmed and not cur.get('deviation_reason'):
         cur['strategy_variant'] = 'card_use_unclassified'
         cur['deviation_reason'] = reason
+    confirmation = 'already_confirmed' if already_confirmed else 'unclassified'
     _record(mem, 'battle_card_unclassified', **_battle_labels(cur), card=card,
             expected_metric='選択した切り札の実使用告知',
-            observed_metric={'confirmation': 'unclassified',
+            observed_metric={'confirmation': confirmation,
                              **({'selected_interrupted': True,
                                  'stage': flow.get('stage')} if selected_interrupted else {})},
             reason=reason)
-    _note_card_flow_event(mem, cur, 'use_unclassified', card=card,
-                          selection_planned=True, cause=reason)
-    if flow.get('egg_drop_only'):
+    if already_confirmed:
+        _note_card_flow_event(mem, cur, 'release_confirmed', card=card,
+                              selection_planned=True, cause=reason)
+    else:
+        _note_card_flow_event(mem, cur, 'use_unclassified', card=card,
+                              selection_planned=True, cause=reason)
+    if not already_confirmed and flow.get('egg_drop_only'):
         _egg_drop_trace(mem, cur, 'unclassified', card=card,
                         tactic_id=flow.get('tactic_id'), reason=reason)
     cur['card_flow'] = None
@@ -1330,6 +1349,17 @@ CARD_MENU_OPEN_RETRIES = 2    # spaced B retries while the command menu has not 
 # two seconds, the menu never appeared, and the lethal battle's rescue window
 # was spent waiting for a confirmation that could never come).
 CARD_MENU_OPEN_DRAW_WAITS = 8
+# Same measured p90 opening window as the critical command-open retry.  A
+# losing egg race cannot wait for the full latency bound: the first swallowed
+# B otherwise gets its retry only after the lethal blow (#6806).  Use it once,
+# then return to the full spacing above because B toggles the menu.
+CARD_MENU_OPEN_CRITICAL_RETRY_SECONDS = 3.0
+# Same spent-general floor as attack planning.  At this HP a losing general
+# can die while the successfully opened menu is still being navigated; below it
+# the first swallowed open cannot wait for the full draw window.  Higher-HP
+# pressure battles keep conservative spacing because early B can cancel a menu
+# that is merely slow to draw.
+CARD_MENU_OPEN_CRITICAL_HP = 20
 CARD_LIST_OPEN_WAITS = 4      # battle panels tolerated while the card list draws (#4645)
 CARD_LIST_CURSOR_LIMIT = 10  # same finite list budget as survival selections
 CARD_ANNOUNCE_LIMIT = 6      # shared by chart and survival confirmation waits
@@ -1346,6 +1376,38 @@ CARD_MELEE_OBSERVE_LIMIT = (CARD_ANNOUNCE_LIMIT + CARD_LIST_CURSOR_LIMIT
 # small opening HP from tripping on the first scratch.
 MELEE_HP_HOLD_DIVISOR = 10
 MELEE_HP_HOLD_FLOOR = 3
+
+
+def _card_menu_open_retry_due(_mem, cur, flow):
+    """Whether an unopened card-command menu may retry B now.
+
+    The ordinary guard stays frame-based because the menu's draw latency was
+    measured in bot observations.  The critical shortcut is time-based: in the
+    fast lethal battles it protects, waiting eight processed frames already
+    consumes the whole rescue window.  It is limited to one retry per opening
+    flow and to a losing low-HP/burst-danger fight, so higher-HP egg races do
+    not cancel a menu that is still drawing.
+    """
+    if not isinstance(flow, dict) or flow.get('read_kit'):
+        return None, None
+    waited = int(flow.get('battle_frames_without_receipt') or 0)
+    since_b = waited - int(flow.get('menu_open_last_b_frame') or 0)
+    issued_at = flow.get('menu_open_issued_at')
+    elapsed = (max(0.0, time.monotonic() - float(issued_at))
+               if type(issued_at) in (int, float) else None)
+    if since_b >= CARD_MENU_OPEN_DRAW_WAITS:
+        return 'confirm_wait_expired', elapsed
+    if flow.get('menu_open_retries') or flow.get('critical_open_retry_used'):
+        return None, elapsed
+    hp, enemy_hp = cur.get('ally_hp'), cur.get('enemy_hp')
+    losing = (type(hp) is int and type(enemy_hp) is int
+              and 0 < hp < enemy_hp)
+    critical = bool(losing and (hp <= CARD_MENU_OPEN_CRITICAL_HP
+                                or _ally_burst_danger(cur, hp)))
+    if (critical and elapsed is not None
+            and elapsed >= CARD_MENU_OPEN_CRITICAL_RETRY_SECONDS):
+        return 'critical_open_unconfirmed', elapsed
+    return None, elapsed
 
 
 def _charted_melee(mem, cur) -> bool:
@@ -1446,7 +1508,7 @@ def _unreadable_power_mash_ready(mem, cur):
             or preempt.get('close_pending')):
         return False
     return bool(cur.get('event_duel') or cur.get('power_mash') or cur.get('melee_forced')
-                or rescue.get('exhausted'))
+                or rescue.get('exhausted') or cur.get('card_unreadable_released'))
 
 
 def _summon_pair_behind(cur: dict):
@@ -2270,6 +2332,7 @@ def _opening_resource_menu(mem, cur):
     if not isinstance(mem, dict) or not isinstance(cur, dict):
         return None
     if (cur.get('event_duel') or cur.get('egg_battle') or mem.get('egg_battle')
+            or cur.get('cards_empty_observed')
             or cur.get('card_summon_observed') or cur.get('enemy_summon_observed')
             or cur.get('enemy_transform_observed')
             or cur.get('card_flow') or cur.get('command_open_pending')
@@ -3101,9 +3164,7 @@ def _retreat_remaining_cards(cur):
                if isinstance(card, str)}
     used = [card for card in (cur.get('cards_used') or ()) if isinstance(card, str)]
     remaining = []
-    for card in cur.get('cards_selected') or ():
-        if not isinstance(card, str):
-            continue
+    for card in _card_selection_copy_entries(cur):
         if card in used:
             used.remove(card)
         elif card not in missing:
@@ -3140,6 +3201,41 @@ def _note_card_spend_attempt(cur, card):
     legacy = cur.setdefault('cards_spend_retry', [])
     if card not in legacy:
         legacy.append(card)
+
+
+def _card_selection_copy_entries(cur, *, legacy_retry_attempts=False):
+    """Selection actions collapsed to the distinct-copy episodes they prove.
+
+    ``cards_selected`` is an action ledger, not an inventory count. A bounded
+    retry deliberately selects the same unconfirmed physical card again, so
+    that repeated action must not mint another remaining copy. New states mark
+    the exact re-selection in ``cards_retry_selected``. The legacy spend-attempt
+    count is only for post-battle audit compatibility: during live play it can
+    precede the re-selection input, so it must not consume an untouched copy.
+    At least one selection for a name always remains: a retry count can
+    collapse duplicate actions but cannot erase the first copy.
+    """
+    cur = cur if isinstance(cur, dict) else {}
+    selected = [card for card in (cur.get('cards_selected') or ())
+                if isinstance(card, str)]
+    counts = Counter(selected)
+    retry_counts = Counter(card for card in (cur.get('cards_retry_selected') or ())
+                           if isinstance(card, str))
+    if legacy_retry_attempts:
+        for card, count in _card_spend_attempts(cur).items():
+            if count > 0:
+                retry_counts[card] = max(retry_counts.get(card, 0), count)
+    keep = {}
+    for card, count in counts.items():
+        retries = min(retry_counts.get(card, 0), max(0, count - 1))
+        keep[card] = count - retries
+    emitted = Counter()
+    entries = []
+    for card in selected:
+        if emitted[card] < keep.get(card, 0):
+            entries.append(card)
+            emitted[card] += 1
+    return entries
 
 
 def _retreat_cards_to_spend(cur):
@@ -3499,6 +3595,17 @@ COMMAND_OPEN_RETRIES = 2      # spaced re-sends of one unconfirmed menu-open B
 COMMAND_OPEN_RETRY = 'command_open_retry'
 COMMAND_OPEN_CRITICAL_MELEE = 'command_open_critical_melee'
 COMMAND_OPEN_CRITICAL_HP_DROP = 8  # g1639#6773: the unrescued burst landed as 9/9/14
+COMMAND_OPEN_CRITICAL_RETRY_SECONDS = 3.0
+
+
+def _command_open_dying_egg(mem, cur, pending):
+    if pending.get('owner') != 'survival':
+        return False
+    rescue = cur.get('survival')
+    return bool(isinstance(rescue, dict)
+                and not rescue.get('egg_attempted') and not rescue.get('egg_pending')
+                and _dying_with_egg(mem, cur)
+                and _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur))
 
 
 def _command_open_critical_egg_melee(mem, cur, pending):
@@ -3525,13 +3632,14 @@ def _command_open_critical_egg_melee(mem, cur, pending):
 
 
 def _command_open_retry(mem, cur, pending, screen_kind=None, *, evidence=None):
-    """Re-send one unconfirmed menu-open B after its full draw window.
+    """Re-send one unconfirmed menu-open B after its allowed draw window.
 
     The open press is a transport attempt, not a new survival/retreat decision,
     so the owner flow budgets are not incremented here.  Resetting the draw
-    window keeps each B spaced by the measured menu latency; the small retry
-    count bounds the toggle risk when the menu was in fact opening but stayed
-    unreadable.
+    window keeps later retries spaced by the measured menu latency; the small
+    retry count bounds the toggle risk when the menu was in fact opening but
+    stayed unreadable.  A lethal egg-priority burst may use the shorter p90
+    window once before this full-latency spacing resumes.
     """
     retries = int(pending.get('open_retries') or 0)
     if retries >= COMMAND_OPEN_RETRIES:
@@ -3553,10 +3661,13 @@ def _command_open_retry(mem, cur, pending, screen_kind=None, *, evidence=None):
         metric['open_elapsed_s'] = round(elapsed, 3)
     if evidence:
         metric['evidence'] = evidence
+    reason = ('開放Bの確認が致死被弾時の早期窓まで取れないため、開き途中の連打を避けて1回だけ再送する'
+              if evidence == 'critical_open_unconfirmed' else
+              '開放Bの確認が描画待ち上限まで取れないため、開き途中の連打を避けて間隔を置いて再送する')
     _record(mem, 'battle_command_open_retry', **_battle_labels(cur),
             observed_metric=metric,
             resulting_event='command_open_retry_not_yet_confirmed',
-            reason='開放Bの確認が描画待ち上限まで取れないため、開き途中の連打を避けて間隔を置いて再送する')
+            reason=reason)
     return True
 
 
@@ -3606,13 +3717,15 @@ def _command_open_wait(mem, cur, screen_kind=None):
     # A complete HP panel can survive while the command box slides in.
     # Repeated B there can close the menu just requested. Melee damage during
     # the slide is expected too, so it is not evidence that the open was
-    # dropped; only the measured maximum draw latency can end the hold.
+    # dropped; only the measured maximum draw latency can end the ordinary
+    # hold. A lethal egg-priority burst gets one shorter retry instead.
     pending['waits'] = pending.get('waits', 0) + 1
     issued_at = pending.get('issued_at')
     elapsed = (time.monotonic() - float(issued_at)
                if type(issued_at) in (int, float) else None)
     critical = False
     hp_since_open = critical_hp_drop = 0
+    dying_with_egg = _command_open_dying_egg(mem, cur, pending)
     if screen_kind == 'battle':
         critical, hp_since_open, critical_hp_drop = _command_open_critical_egg_melee(mem, cur, pending)
     if elapsed is not None and elapsed < COMMAND_OPEN_CONFIRM_SECONDS:
@@ -3621,10 +3734,17 @@ def _command_open_wait(mem, cur, screen_kind=None):
         expired = False
     else:
         expired = True
-    if expired:
+    critical_retry_due = bool(
+        (critical or dying_with_egg) and not pending.get('critical_open_retry_used')
+        and elapsed is not None and elapsed >= COMMAND_OPEN_CRITICAL_RETRY_SECONDS)
+    if expired or critical_retry_due:
+        evidence = ('critical_open_unconfirmed' if critical_retry_due and not expired
+                    else 'confirm_wait_expired')
         retry = _command_open_retry(mem, cur, pending, screen_kind,
-                                    evidence='confirm_wait_expired')
+                                    evidence=evidence)
         if retry:
+            if critical_retry_due:
+                pending['critical_open_retry_used'] = True
             return COMMAND_OPEN_RETRY
         cur.pop('command_open_pending', None)
         return None
@@ -3640,7 +3760,7 @@ def _command_open_wait(mem, cur, screen_kind=None):
                 metric['open_elapsed_s'] = round(max(0.0, elapsed), 3)
             _record(mem, 'battle_command_open_critical_melee', **_battle_labels(cur),
                     observed_metric=metric,
-                    reason='卵優先の開放待ち中に致死ペースの被弾を実測したため、Bは再送せず白兵入力へ戻す')
+                    reason='卵優先の開放待ち中に致死ペースの被弾を実測したため、開放再送の判定とは別に白兵入力へ戻す')
         return COMMAND_OPEN_CRITICAL_MELEE
     metric = {'owner': pending['owner'], 'waits': pending['waits'],
               'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp')}

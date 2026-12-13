@@ -1861,6 +1861,20 @@ def decide(frame: Frame, state: dict, *, adjusted: dict | None = None,
         for key in ('orphan_battle_menu', 'resume_battle_menu',
                     'battle_menu_hold', 'battle_draw_hold'):
             memory.pop(key, None)
+        # docich#6789: the deleted cardless escalation (docich#6044) forced a
+        # repeatedly unreadable source into a cardless sortie by writing an
+        # empty ``card_override`` for its steps. A hot-loaded run can still
+        # carry that override, and an empty plan would read as "no cards
+        # wanted", silently defeating the empty-kit cancel. No current writer
+        # needs a persisted empty kit — the chapter-9 cursor picker rewrites
+        # its override on every pick and a mechanical order names no cards —
+        # so a version change drops the stale empties once.
+        from .state.regions import plan as _plan_region
+        overrides = _plan_region(memory).get('card_override')
+        if isinstance(overrides, dict):
+            for step, cards in list(overrides.items()):
+                if cards == []:
+                    overrides.pop(step, None)
     # A location mark from an overdue march expires here rather than in the
     # corridor planner: g1163 2026-11-11 23:15-00:05 spent an hour in battles
     # and the month menu without ever planning a sortie, so the planner-only
@@ -2605,6 +2619,15 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         actions = battle_menus_flow.defender_egg_pending_step(screen, mem)
     if actions is None:
         actions = battle_menus_flow.command_open_pending_step(screen, mem)
+    if actions is None and not card_list:
+        # A live opening-card flow owns the battle/menu transition even when
+        # the foreground is typed text rather than a fully classified battle
+        # panel.  This must run before field/house/month housekeeping: those
+        # owners may hold text/unknown frames for a sortie, but they must not
+        # starve the lethal battle's bounded card-menu retry clock (#6786).
+        # A text/unknown frame that already carries card-list evidence stays
+        # with card_list_step instead: it is the menu receipt, not dead time.
+        actions = battle_menus_flow.card_menu_open_transition_step(screen, mem)
     trade_guard_hold = False
     if actions is None:
         actions = prompts_flow.trade_guard_step(screen, mem, phase=phase)
@@ -2752,8 +2775,6 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
                 mem['cursor']=list(castles[home])
     elif card_list:
         actions=battle_menus_flow.card_list_step(screen,mem)
-    elif kind=='unknown':
-        actions=battle_menus_flow.card_menu_open_transition_step(screen,mem)
     elif kind=='battle':
         actions=battle_flow.battle_step(screen,mem)
     elif kind=='egg_choice_menu':
@@ -3264,6 +3285,7 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
             # fallback fires much sooner and presses A through the evidence
             # collection before that owner can finish.
             and not card_list
+            and not battle_menus_flow.card_menu_open_transition_owned(screen, mem)
             and not (kind == 'gift_request' and mem.get('bijin_gift_hold') is True)
             and not (kind == 'gift_request' and bool(mem.get('gift_selection_pending')))
             and not (kind == 'shop_list' and _shop_list_plan_pending(mem))
