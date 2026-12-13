@@ -2223,6 +2223,35 @@ def test_camp_abandon_reports_a_boss_camp_after_the_exemption(runtime_dir):
     assert records[0]['kind'] == 'camp_abandoned'
 
 
+def _ch10_relay_camp_state(exempt_months, *, boss_bound=False):
+    value = _camp_state('1-1', 1000, 1100, first_tick=850, chapter=10)
+    mem = value['policy']
+    row = mem['general_statuses']['statuses']['カシュー']
+    row['marker'] = ({'castle_candidate': chart.boss_castle(10)} if boss_bound
+                     else {'marker_field': list(chart.CH10_WALL_SE)})
+    mem['boss_camp_exempt'] = {'カシュー': exempt_months}
+    return value
+
+
+@pytest.mark.parametrize('boss_bound', [False, True])
+@pytest.mark.parametrize('exempt_months', [3, 4, 5])
+def test_camp_abandon_ignores_a_ch10_relay_camp_inside_the_extended_exemption(
+        runtime_dir, exempt_months, boss_bound):
+    value = _ch10_relay_camp_state(exempt_months, boss_bound=boss_bound)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1100)
+    assert audit.load_incidents(runtime_dir) == []
+
+
+@pytest.mark.parametrize('boss_bound', [False, True])
+def test_camp_abandon_reports_a_ch10_relay_camp_after_the_extended_exemption(
+        runtime_dir, boss_bound):
+    value = _ch10_relay_camp_state(6, boss_bound=boss_bound)
+    audit.observe(runtime_dir, audit.capture(value), value, [], now=1100)
+    records = audit.load_incidents(runtime_dir)
+    assert len(records) == 1
+    assert records[0]['kind'] == 'camp_abandoned'
+
+
 def _chikujou_state(month='1-1', gold=1000, *, staffed=True, candidates=True):
     value = state(10, month, 0)
     mem = value['policy']
