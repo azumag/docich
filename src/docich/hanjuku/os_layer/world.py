@@ -876,6 +876,21 @@ def _apply_skull_boss(mem, frame):
 _apply_moving_boss = _apply_skull_boss
 
 
+def sortie_leg(mem, step=None, general=None):
+    """(source, target) of a recorded march, by step or a general's latest one."""
+    rows = _sorties(mem)
+    row = rows.get(step) if step else None
+    if not isinstance(row, dict):
+        mine = [r for r in rows.values()
+                if isinstance(r, dict) and general and r.get('general') == general]
+        row = max(mine, key=lambda r: r['tick'] if type(r.get('tick')) is int else -1,
+                  default=None)
+    if row is None:
+        return None
+    leg = (row.get('source'), row.get('target') or row.get('planned_target'))
+    return leg if all(isinstance(end, str) and end for end in leg) else None
+
+
 def _owned(mem):
     """Captured castles plus the home castle, unless the Y map showed it taken (g407 03:53)."""
     home = set() if mem.get('home_lost') else {chart.home_castle(mem.get('chapter') or 0)}

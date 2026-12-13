@@ -1397,6 +1397,10 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
     steering.
     """
     state = _flow(mem).get('recall')
+    if not (isinstance(state, dict) and state.get('boss')):
+        # Recalls end on many paths; an orbit aim without its boss redirect
+        # must never steer a later one.
+        mem.pop('recall_orbit_aim', None)
     if not state:
         camp_arrival_check(mem)
     if screen.kind in {'battle', 'battle_menu', 'egg_battle_menu', 'monster_menu',
@@ -1579,6 +1583,19 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
             ch9_blocked = (chapter == 9 and isinstance(cw, (list, tuple)) and len(cw) == 2
                            and not chart.ch9_boss_approachable(cw))
             if not ch9_blocked:
+                if chapter == 9:
+                    from .boss_pursuit import on_orbit
+                    if on_orbit(mem, cw):
+                        # The camp already waits where the boss comes round.
+                        # Hold it (or the next map frame re-detects the tent)
+                        # and hand the field back without any recall.
+                        _arm_recall_skip(mem, state)
+                        _flow(mem).pop('recall', None)
+                        _record(mem, 'camp_on_orbit_kept',
+                                observed_metric={'camp': list(camp['target']),
+                                                 'camp_world': list(cw)},
+                                reason='野営はボスの軌道上にあるため動かさず、ボスが来るのを待たせる')
+                        return None
                 near = (isinstance(cw, (list, tuple)) and len(cw) == 2
                         and abs(cw[0] - chart.CH9_BOSS_WAYPOINT[0]) <= 320
                         and abs(cw[1] - chart.CH9_BOSS_WAYPOINT[1]) <= 320)
@@ -1590,6 +1607,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                 open_field = isinstance(frame, Frame) and not castle_roofs(frame)
                 if near or any(g in actors for g in wave) or (wave and open_field):
                     state['boss'], state['goal'] = True, boss
+                    _aim_at_orbit(mem, state)
         if _camp_target(state.get('camp_world')):
             _flow(mem)['camp_last_world'] = list(state['camp_world'])
         elapsed = (int(mem.get('tick') or 0) - mem['month_start_tick']
@@ -2321,6 +2339,8 @@ def _boss_redirect_dest_step(screen, mem, frame, state, marker):
         return transition
     goal = chart.boss_castle(mem.get('chapter') or 0)
     state['goal'] = goal
+    if not mem.get('recall_orbit_aim'):
+        _aim_at_orbit(mem, state)        # a mid-recall jump reset dropped it
     if not marker or frame is None or not chart.moving_boss_cell(mem.get('chapter')):
         # The measurement aged out or the picker shows nothing: never confirm blind.
         state['boss_lost'] = int(state.get('boss_lost') or 0) + 1
@@ -2427,6 +2447,20 @@ def _boss_move_dest_step(screen, mem, frame, state, marker):
                                 screen=screen, marker=marker)
 
 
+def _aim_at_orbit(mem, state):
+    """Point a chapter-9 boss redirect at the orbit cell nearest to its camp.
+
+    With a thin track nothing is set and the redirect keeps aiming at the
+    boss's current cell.
+    """
+    if mem.get('chapter') != 9:
+        return
+    from .boss_pursuit import nearest_orbit_cell
+    aim = nearest_orbit_cell(mem, state.get('camp_world'))
+    if aim:
+        mem['recall_orbit_aim'] = list(aim)
+
+
 def _reset_boss_jump(mem):
     """Forget the previous redirect's Y-jump receipt and attempt count.
 
@@ -2435,6 +2469,7 @@ def _reset_boss_jump(mem):
     """
     (mem.get('y_jumps') or {}).pop('RECALL:target', None)
     (mem.get('y_jumped') or {}).pop('RECALL', None)
+    mem.pop('recall_orbit_aim', None)
 
 
 def _boss_redirect_boss_cell(mem, goal):

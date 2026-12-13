@@ -14,7 +14,7 @@ from ..decision_log import _record, _tally
 from ..os_layer.world import (NAME, SORTIE_BUSY_TICKS, _en_route, _owned,
                               BOSS_ARRIVAL_LIMIT, MARCH_TICKS_PER_CELL,
                               LONG_MARCH_TICKS, MARCH_ARRIVAL_CAP,
-                              march_arrival_limit)
+                              march_arrival_limit, sortie_leg)
 from .kit import _deploy_cards, _is_boss_order
 from . import edition
 from . import routes
@@ -4182,6 +4182,26 @@ def _recall_owned(mem, chapter, owned, origin=None):
     return reachable or owned
 
 
+def _ch9_leg_ends(mem, state, owned):
+    """Keep a cliff-west ch9 camper on the road leg it was marching.
+
+    Only when the camper is named and an end of its last march is a candidate
+    that has not already refused a camp twice; otherwise ``owned`` is kept.
+    """
+    if mem.get('chapter') != 9:
+        return owned
+    spot = state.get('origin') or state.get('camp_world')
+    if not (isinstance(spot, (list, tuple)) and len(spot) == 2) \
+            or chart.ch9_boss_approachable(spot):
+        return owned
+    leg = sortie_leg(mem, general=state.get('general') or state.get('fort_actor')) or ()
+    road = chart.corridor(9) or ()
+    blocked = _flow(mem).get('camp_recall_blocked') or {}
+    ends = [c for c in owned if c in leg and c not in road[-1:]
+            and int(blocked.get(c) or 0) < 2]
+    return ends or owned
+
+
 def _recall_goal(mem, flags=None):
     """Nearest owned castle to the recalled unit's own position.
 
@@ -4197,6 +4217,7 @@ def _recall_goal(mem, flags=None):
     owned = _recall_owned(mem, chapter, sorted(c for c in _owned(mem) if c in cells
                                              and (flags is None or flags.get(c) == 'own')),
                           origin=state.get('origin'))
+    owned = _ch9_leg_ends(mem, state, owned)
     # Owner 2026-11-18 02:3x: a general who sortied into the back half must
     # come back through the shared hub, always and first. The two-leg plan is
     # dropped: what looked like a cliff problem was mostly the castle sprite

@@ -4,6 +4,7 @@ The roster/SELECT/status route reuses the measured broken-egg repair UI.
 No game/provider I/O lives here. Only the existing recall sender owns dispatch.
 """
 from ..os_layer import roster as roster_receipts
+from ... import hanjuku_chart as chart
 from ...hanjuku_egg_stock import observed_uses
 from ..state import egg_memory
 from ..state.recall_phases import (CampRecheckStage, RecallStage,
@@ -1089,7 +1090,24 @@ def _step_flow(screen, mem, frame, existing):
     # boss pursuit can send him at the boss. Hero/boss/retry recalls keep
     # their own routes.
     from .boss_pursuit import wave_active
+    # A camp west of the cliff can never be a boss-wave general: nobody else
+    # serves it while the wave flies, so it is recalled instead of deferred.
+    camp_world = state.get('camp_world')
+    cliff_straggler = (mem.get('chapter') == 9
+                       and isinstance(camp_world, (list, tuple)) and len(camp_world) == 2
+                       and not chart.ch9_boss_approachable(camp_world))
     if (mem.get('chapter') == 9 and wave_active(mem)
+            and isinstance(mem.get('boss_cell'), dict)
+            and state and not named and not state.get('boss') and not state.get('hero')
+            and cliff_straggler):
+        if not state.get('relay_straggler_noted'):
+            from ..decision_log import _record
+            state['relay_straggler_noted'] = True
+            _record(mem, 'camp_recall_relay_straggler',
+                    observed_metric={'camp': state.get('target'),
+                                     'camp_world': list(camp_world)},
+                    reason='崖の西の野営はボス波の将軍ではないため、ボス波の飛行中も帰還を続ける')
+    elif (mem.get('chapter') == 9 and wave_active(mem)
             and isinstance(mem.get('boss_cell'), dict)
             and state and not named and not state.get('boss') and not state.get('hero')):
         from ..decision_log import _record

@@ -123,11 +123,51 @@ def _filter_failed_move_legs(mem, moves):
     raw = mem.get('move_leg_failed')
     if not isinstance(raw, dict):
         return list(moves)
-    failed = {leg for leg, month in raw.items() if month == mem.get('month')}
+    failed = {leg for leg, row in raw.items() if _move_leg_still_failed(mem, leg, row)}
     if not failed:
         return list(moves)
     return [m for m in moves
             if f"{m.get('source')}>{m.get('target')}" not in failed]
+
+
+def _move_leg_still_failed(mem, leg, row):
+    """Whether this month's failure of ``leg`` still stands.
+
+    Older records hold only the month. On chapter 9 evidence recorded after the
+    failure that somebody is at the donor again reopens the leg.
+    """
+    if not isinstance(row, dict):
+        return row == mem.get('month')
+    if row.get('month') != mem.get('month'):
+        return False
+    since = row.get('tick')
+    if type(since) is not int or not chart.guard_free(mem.get('chapter')):
+        return True
+    donor = str(leg).split('>')[0]
+    world = _world(mem)
+
+    def later(tick):
+        return type(tick) is int and tick > since
+
+    for names, ticks in (('garrison', 'garrison_tick'),
+                         ('garrison_partial', 'garrison_partial_tick')):
+        if later((world.get(ticks) or {}).get(donor)) and (world.get(names) or {}).get(donor):
+            return False
+    if later(routes.roster_read_due(mem).get(donor)):
+        return False
+    return not any(later(sortie.get('tick'))
+                   for _, sortie in routes._moves_into(mem, donor))
+
+
+def _status_resident_unlisted(mem, castle):
+    """A status row newer than ``castle``'s last full list puts someone there."""
+    read = (_world(mem).get('garrison_tick') or {}).get(castle)
+    rows = (mem.get('general_statuses') or {}).get('statuses')
+    return any(isinstance(row, dict) and row.get('location') == 'castle'
+               and row.get('location_observed') is True and row.get('castle') == castle
+               and type(row.get('tick')) is int
+               and (type(read) is not int or row['tick'] > read)
+               for row in (rows.values() if isinstance(rows, dict) else ()))
 
 
 def _interim_source(mem, target, chart_order, owned, busy, allow_sole=False):
@@ -594,6 +634,18 @@ def _corridor_forward_moves(mem, owned, garrison, busy, road_next, nearest_first
                 'general': MOVE_ANY_GENERAL, 'source': donor, 'target': route[1], 'cards': [],
                 'after': None, 'purpose': 'move', 'source_probe': True,
                 'note': f'暫定: {road_next}への中継として{route[1]}へ移動'})
+            continue
+        if not names:
+            # Recorded empty, yet somebody was sent or recalled there: only a
+            # read-only look at its list can notice him.
+            if (donor in routes.roster_read_due(mem)
+                    or _status_resident_unlisted(mem, donor)
+                    or routes.probe_due(mem, donor)):
+                (rest if lead else lead).append({
+                    'general': MOVE_ANY_GENERAL, 'source': donor, 'target': route[1],
+                    'cards': [], 'after': None, 'purpose': 'move',
+                    'source_probe': True, 'roster_probe': True,
+                    'note': f'暫定: {donor}の将軍一覧を読んで到着を確認する'})
             continue
         free = [g for g in names if g not in busy and g not in unknown and g not in staged]
         others = _strongest_first(mem, [g for g in free if g != NAME])
@@ -1941,6 +1993,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     garrison = _world(mem).get('garrison') or {}
     moves = []
     stage_more = []
+    gather_rest = []
     ch10_gather = _ch10_boss_gather_moves(mem, owned, garrison, busy)
     moves.extend(ch10_gather)
     busy = busy | {o['general'] for o in ch10_gather if isinstance(o.get('general'), str)}
@@ -1967,9 +2020,15 @@ def interim_candidates(mem, allow_sole=False) -> dict:
         road = chart.corridor(chapter) or ()
         gather = road[-1] if road else None
         if gather in owned:
-            lead_moves, stage_more, staged = _corridor_forward_moves(
+            lead_moves, rest, staged = _corridor_forward_moves(
                 mem, owned, garrison, busy, gather, nearest_first=True)
             moves.extend(lead_moves)
+            if chapter == 9:
+                # The rear generals are what the boss waves are waiting for:
+                # their moves follow the waves, not the whole plan's tail.
+                gather_rest = _filter_failed_move_legs(mem, rest)
+            else:
+                stage_more = rest
             busy = busy | staged
     elif routes.legs_constrained(chapter):
         # Stage spare generals along chart legs rather than aiming a distant
@@ -2301,7 +2360,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     # Any order out of the due castle already opens its list, which consumes
     # the due at the read — a second probe for the same source is noise.
     opened = {o.get('source') for o in (*sorties['retake'], *sorties['attack'],
-                                      *moves, *staffing, *rotation,
+                                      *moves, *gather_rest, *staffing, *rotation,
                                       *boss_wave_orders, *wave_orders)}
     due_orders = []
     due_sources = sorted((c for c in routes.roster_read_due(mem)
@@ -2372,7 +2431,7 @@ def interim_candidates(mem, allow_sole=False) -> dict:
     else:
         front, tail = lead[:1], lead[1:]
     for order in (*due_orders, *front, *staffing, *waves, *boss_wave_orders,
-                  *boss_gather_moves, *boss_relay_moves, *defense_moves,
+                  *gather_rest, *boss_gather_moves, *boss_relay_moves, *defense_moves,
                   *tail, *attacks, *stage_more, *rotation, *wave_orders):
         if order.get('purpose') == 'move':
             leg = (order.get('source'), order.get('target'))
@@ -2547,8 +2606,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             # (Devin follow-up on #5182, 2026-11-23).
             already_sources = {
                 order.get('source')
-                for order in (*front, *staffing, *waves, *boss_wave_orders, *tail,
-                              *attacks, *stage_more, *rotation, *wave_orders)
+                for order in (*front, *staffing, *waves, *boss_wave_orders,
+                              *gather_rest, *tail, *attacks, *stage_more, *rotation, *wave_orders)
                 if isinstance(order.get('source'), str)
             }
             for candidate_source in owned:
