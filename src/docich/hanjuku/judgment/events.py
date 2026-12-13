@@ -347,6 +347,17 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
     s2 = _score_monster_attack(data['skill2'], opponent_kind, multiple)
 
     def _decide(choice, rule):
+        # Against a general, a positively scored choice is locked in: the
+        # behind fallback, experience exploration and the stall switch must
+        # not escape to a zero-damage (status) row. The zero slots are the
+        # rows scoring == 0 (excluding self-damage rows at -1) against this
+        # general, so the stall switch blocks status rows while still allowing
+        # damaging or self-destruct stall escapes.
+        general_locked = (opponent_kind == 'general'
+                          and choice in ('skill1', 'skill2')
+                          and (s1 if choice == 'skill1' else s2) > 0)
+        zero_slots = ([slot for slot, s in (('skill1', s1), ('skill2', s2)) if s == 0]
+                      if opponent_kind == 'general' else [])
         if isinstance(evidence, dict):
             evidence.update({
                 'monster': ally.name,
@@ -356,8 +367,9 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
                 'multiple': multiple,
                 'has_all_attack': has_all_attack,
                 'has_multi_hit_attack': has_multi_hit_attack,
-                'use_policy_while_behind': (has_all_attack or
-                                            (opponent_kind == 'general' and has_multi_hit_attack)),
+                'general_attack_lock': general_locked,
+                'general_zero_slots': zero_slots,
+                'use_policy_while_behind': (has_all_attack or general_locked),
                 'skill1': expected_first,
                 'skill2': expected_second,
                 'score1': s1,

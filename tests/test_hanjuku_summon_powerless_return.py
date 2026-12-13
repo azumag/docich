@@ -61,21 +61,26 @@ def test_the_two_zero_rows_are_read_from_the_opponent_column():
     assert not _monster_menu_attackless('ally', ally, None, list(TOUMEI))
 
 
-def test_incident_sequence_tries_each_skill_once_then_returns():
+def test_incident_sequence_tries_the_locked_instant_skill_once_then_returns():
+    # とうめいにんげん's イタズラがき is an instant-death row against a lone
+    # general (score 10**6), so the general attack lock pins skill1 even
+    # while behind and the stall switch is blocked from the zero-damage
+    # skill2. The attackless return judgment itself is unchanged: it fires
+    # after that one locked attempt while behind and losing HP.
     mem = memory()
     choice, buttons, records = decide(mem, menu(44))
-    assert choice == 'skill2'                      # behind: effect skill first
+    assert choice == 'skill1'                      # locked instant-death skill
     assert ('monster_skill_stall', 'monster_stall_skill1') not in records
     choice, _, records = decide(mem, menu(31))
-    assert choice == 'skill1'                      # the other skill gets its turn
-    assert ('monster_skill_stall', 'monster_stall_skill1') in records
+    assert choice == 'retreat'
+    assert ('monster_skill_stall', 'monster_stall_general_zero_blocked') in records
+    assert ('monster_skill_stall', 'monster_stall_return') in records
+    record = next(r for r in mem['_records']
+                  if r.get('strategy_variant') == 'monster_stall_return')
     choice, _, records = decide(mem, menu(21))
     assert choice == 'retreat'
-    assert ('monster_skill_stall', 'monster_stall_return') in records
-    record = next(r for r in mem['_records'] if r.get('decision') == 'monster_skill_stall')
     assert record['observed_metric']['attackless'] is True
-    assert mem['monster_stall']['turns'] == {'skill1': MONSTER_ATTACKLESS_TURNS,
-                                             'skill2': MONSTER_ATTACKLESS_TURNS}
+    assert mem['monster_stall']['turns'] == {'skill1': MONSTER_ATTACKLESS_TURNS}
 
 
 def test_return_reaches_the_egg_row_and_repeats_without_recounting():
@@ -177,21 +182,29 @@ def variants(records):
 
 
 def test_an_advantaged_zero_row_summon_does_not_return():
+    # The instant-death skill1 is general-locked, so every turn stays on
+    # skill1; the not-behind keep is recorded once (on the second turn)
+    # instead of after trying the blocked zero-damage skill2.
     outcomes, mem = decide_hps((120, 110, 100))
-    assert [choice for choice, _, _ in outcomes] == ['skill1', 'skill2', 'skill1']
+    assert [choice for choice, _, _ in outcomes] == ['skill1', 'skill1', 'skill1']
     assert 'retreat' not in [choice for choice, _, _ in outcomes]
-    assert 'monster_stall_not_behind_keep' in variants(outcomes[-1][2])
+    assert [v for _, _, recs in outcomes for v in variants(recs)].count(
+        'monster_stall_not_behind_keep') == 1
     assert not mem['monster_stall'].get('returned')
 
 
 def test_a_finishable_enemy_is_pressed_when_ahead_but_disadvantaged_attackless_returns():
+    # As above, the locked instant skill1 is pressed every turn; the
+    # finishing keep is recorded on the second turn, and the disadvantaged
+    # attackless return fires right after the single locked attempt.
     outcomes, mem = decide_hps((100, 90, 80), enemy=('ゼウス', 25))
     assert 'retreat' not in [choice for choice, _, _ in outcomes]
-    assert 'monster_stall_finishing_keep' in variants(outcomes[-1][2])
+    assert [v for _, _, recs in outcomes for v in variants(recs)].count(
+        'monster_stall_finishing_keep') == 1
     assert not mem['monster_stall'].get('returned')
 
     losing, losing_mem = decide_hps((20, 15, 10), enemy=('ゼウス', 25))
-    assert [choice for choice, _, _ in losing] == ['skill2', 'skill1', 'retreat']
+    assert [choice for choice, _, _ in losing] == ['skill1', 'retreat', 'retreat']
     assert losing_mem['monster_stall'].get('returned') is True
 
 

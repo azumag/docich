@@ -8895,6 +8895,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1944-egg-capture-boss-route-cattlemu",
             "hanjuku-chart-v1945-ch10-whitehouse-boss-cell",
             "hanjuku-chart-v1946-ch10-whitehouse-camp-relay",
+            "hanjuku-chart-v1947-monster-general-attack-lock",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

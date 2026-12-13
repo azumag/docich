@@ -5289,7 +5289,7 @@ MONSTER_FINISH_HP_RATIO = 3
 
 
 def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attackless=False,
-                          return_risk=None, enemy_soldiers=None):
+                          return_risk=None, enemy_soldiers=None, blocked=()):
     """Try the other skill once the chosen one has not moved the enemy's HP.
 
     Counts our own decided turns per skill while the enemy panel HP stays the
@@ -5345,8 +5345,19 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
         return stall['last']                  # the same turn, redrawn: keep its choice
     needed = MONSTER_ATTACKLESS_TURNS if attackless else MONSTER_STALL_TURNS
     other = 'skill2' if action == 'skill1' else 'skill1'
+    blocked = tuple(blocked or ())
     if turns.get(action, 0) >= needed:
-        if turns.get(other, 0) < needed:
+        if (other in blocked and turns.get(other, 0) < needed
+                and not stall.get('zero_blocked')):
+            stall['zero_blocked'] = True
+            _record(mem, 'monster_skill_stall',
+                    strategy_variant='monster_stall_general_zero_blocked',
+                    observed_metric={'ally': ally.name, 'enemy': enemy.name, 'enemy_hp': enemy.hp,
+                                     'enemy_soldiers': enemy_soldiers,
+                                     'turns': dict(turns), 'from': action, 'to': other,
+                                     'blocked': other, 'attackless': attackless},
+                    reason='対将軍で状態異常（対将0）の技へは切り替えない')
+        if turns.get(other, 0) < needed and other not in blocked:
             if not turns.get(other):
                 _record(mem, 'monster_skill_stall', strategy_variant=f'monster_stall_{other}',
                         observed_metric={'ally': ally.name, 'enemy': enemy.name, 'enemy_hp': enemy.hp,
@@ -5834,6 +5845,11 @@ def monster_menu_step(screen: Screen, mem):
                 default = policy_default
             if not policy_evidence:
                 policy_evidence = None
+        # Against a general, a positively scored policy choice is locked:
+        # experience exploration must not escape to its zero-damage partner.
+        # The situation key and the win/loss recording below stay unchanged.
+        general_lock = bool(policy_evidence and policy_evidence.get('general_attack_lock')
+                            and default == policy_evidence.get('choice'))
         # Owner 2026-11-03: ランプキンは自分のHPが一桁になったら、倒される
         # 前に「たまごにもどる」で帰還する。攻撃継続より卵へ戻す判断を優先し、
         # ボス/HP1の強制スキル選択より先に適用する。
@@ -5851,7 +5867,8 @@ def monster_menu_step(screen: Screen, mem):
                   'retreat' if lampkin_return else
                   default if special_cycle else
                   'retreat' if powerless else 'skill1' if damage_first else 'skill2' if damage_second
-                  else chikyu or lampkin or experience.preferred(exp, key, default=default, kind='monster_menu'))
+                  else chikyu or lampkin or (default if general_lock else
+                                             experience.preferred(exp, key, default=default, kind='monster_menu')))
         # HP pools alone do not establish that this monster cannot win: a
         # living summon can attack, heal or disable the opponent. Returning
         # also exposes its general. Discard saved/learned HP-only retreats;
@@ -5867,7 +5884,9 @@ def monster_menu_step(screen: Screen, mem):
                 and not damage_second and not chikyu and not lampkin):
             action = _monster_stall_switch(mem, owner, ally, enemy, action, len(skill_lines),
                                            attackless=attackless, return_risk=return_risk,
-                                           enemy_soldiers=enemy_soldiers)
+                                           enemy_soldiers=enemy_soldiers,
+                                           blocked=(tuple(policy_evidence.get('general_zero_slots') or ())
+                                                    if general_lock else ()))
         # Keep the existing telemetry shape. The general's exposure risk is
         # still reported, but useful summons no longer request a return that
         # needs to be blocked by that separate guard.
@@ -6024,6 +6043,7 @@ def monster_menu_step(screen: Screen, mem):
                                  'general_return_blocked': protected_return,
                                  'general_return_risk': return_risk,
                                  'monster_attack_policy': policy_evidence,
+                                 'general_attack_lock': general_lock,
                                  'boss_card_return': False,
                                  'boss_cards_pending': [],
                                  'experience_key': key},
