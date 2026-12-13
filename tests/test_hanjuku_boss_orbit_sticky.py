@@ -350,6 +350,28 @@ def test_a_new_east_camp_is_still_deferred_during_the_wave(monkeypatch):
     assert camp_recheck._step_flow(screen, mem, FRAME, lambda *a, **k: ['recall']) is None
 
 
+def test_the_wave_exception_selects_only_the_west_camp(monkeypatch):
+    mem = _recall_mem()
+    _world(mem)['garrison'] = {'タオ': ['ギー', 'カシス']}
+    mem[bp.LIST_KEY] = {'ミント': {'step': 'A', 'launched': 90}}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(160, 60))
+    camps = [{'target': [180, 60]}, {'target': [60, 60]}]   # east is nearer the cursor
+    from docich.hanjuku.os_layer import readers
+    monkeypatch.setattr(readers, 'own_camps', lambda _f: [dict(c) for c in camps])
+    monkeypatch.setattr(world, 'observed_cursor_cell', lambda _s, _m, _f: (500, 500))
+    monkeypatch.setattr(recall, 'castle_roofs', lambda _f: [])
+    seen = {}
+
+    def existing(screen_, mem_, frame_, observed_camps=None):
+        seen['targets'] = [list(c['target']) for c in observed_camps or []]
+        return recall._camp_recall_step(screen_, mem_, frame_, observed_camps=observed_camps)
+
+    camp_recheck._step_flow(screen, mem, FRAME, existing)
+    assert seen['targets'] == [[60, 60]]
+    assert _flow(mem)['recall']['target'] == [60, 60]
+    assert _flow(mem)['recall']['camp_world'] == [400, 500]
+
+
 def test_a_roofless_camp_uses_the_y_opening_cell_to_pick_the_orbit(monkeypatch):
     mem = _recall_mem()
     state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS, 'target': [60, 60]}

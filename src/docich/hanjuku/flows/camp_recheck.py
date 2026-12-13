@@ -1069,8 +1069,8 @@ def step(screen, mem, frame, existing):
     return camp_hp_probe_step(screen, mem, frame)
 
 
-def _visible_cliff_straggler(mem, screen, frame):
-    """A visible chapter-9 camp measurably west of the cliff wall.
+def _visible_cliff_straggler_camps(mem, screen, frame):
+    """Visible chapter-9 camps measurably west of the cliff wall.
 
     The boss-wave deferral must not run before the tent detector: a west-side
     straggler is precisely the camp nobody in the wave will serve. Reuse the
@@ -1078,21 +1078,22 @@ def _visible_cliff_straggler(mem, screen, frame):
     unavailable the safe old deferral remains.
     """
     if screen.kind != 'map' or frame is None:
-        return False
+        return []
     from ..os_layer.readers import _cursor, own_camps
     from ..os_layer.world import observed_cursor_cell
     from .recall import _camp_world_cell, _filter_recall_skip
     cursor = _cursor(screen)
     origin = observed_cursor_cell(screen, mem, frame)
     if cursor is None or origin is None:
-        return False
+        return []
     camps = _filter_recall_skip(mem, own_camps(frame))
+    stragglers = []
     for camp in camps:
         camp_world = _camp_world_cell(cursor, origin, camp.get('target'))
         if (isinstance(camp_world, (list, tuple)) and len(camp_world) == 2
                 and not chart.ch9_boss_approachable(camp_world)):
-            return True
-    return False
+            stragglers.append(camp)
+    return stragglers
 
 
 def _step_flow(screen, mem, frame, existing):
@@ -1116,16 +1117,18 @@ def _step_flow(screen, mem, frame, existing):
     # boss pursuit can send him at the boss. Hero/boss/retry recalls keep
     # their own routes.
     from .boss_pursuit import wave_active
+    wave_in_flight = (mem.get('chapter') == 9 and wave_active(mem)
+                      and isinstance(mem.get('boss_cell'), dict))
+    straggler_camps = (_visible_cliff_straggler_camps(mem, screen, frame)
+                       if wave_in_flight and not state else [])
     # A camp west of the cliff can never be a boss-wave general: nobody else
     # serves it while the wave flies, so it is recalled instead of deferred.
     camp_world = state.get('camp_world')
     cliff_straggler = (mem.get('chapter') == 9
                        and isinstance(camp_world, (list, tuple)) and len(camp_world) == 2
                        and not chart.ch9_boss_approachable(camp_world))
-    if (mem.get('chapter') == 9 and wave_active(mem)
-            and isinstance(mem.get('boss_cell'), dict)
-            and state and not named and not state.get('boss') and not state.get('hero')
-            and cliff_straggler):
+    if (wave_in_flight and state and not named and not state.get('boss')
+            and not state.get('hero') and cliff_straggler):
         if not state.get('relay_straggler_noted'):
             from ..decision_log import _record
             state['relay_straggler_noted'] = True
@@ -1133,9 +1136,8 @@ def _step_flow(screen, mem, frame, existing):
                     observed_metric={'camp': state.get('target'),
                                      'camp_world': list(camp_world)},
                     reason='崖の西の野営はボス波の将軍ではないため、ボス波の飛行中も帰還を続ける')
-    elif (mem.get('chapter') == 9 and wave_active(mem)
-            and isinstance(mem.get('boss_cell'), dict)
-            and state and not named and not state.get('boss') and not state.get('hero')):
+    elif (wave_in_flight and state and not named and not state.get('boss')
+          and not state.get('hero')):
         from ..decision_log import _record
         from .recall import _arm_recall_skip
         # Arm the ordinary failed-camp hold; without it the next map frame
@@ -1148,10 +1150,7 @@ def _step_flow(screen, mem, frame, existing):
                 reason='ボス波が飛んでいるため野営帰還を保留し、フィールドをボス追撃へ明け渡す')
         return [pad('b')] if (is_camp_menu(screen) or is_fort_menu(screen)
                               or screen.kind in ('world_map', 'map_target')) else None
-    if (not state and mem.get('chapter') == 9
-            and wave_active(mem)
-            and isinstance(mem.get('boss_cell'), dict)
-            and not _visible_cliff_straggler(mem, screen, frame)):
+    if not state and wave_in_flight and not straggler_camps:
         # Do not start a new field-camp recall while boss waves are in flight:
         # the tent detector would re-create the state the gate above just
         # deferred (live g1288 2026-11-20 10:0x: camp_found/deferred repeated
@@ -1235,8 +1234,19 @@ def _step_flow(screen, mem, frame, existing):
             if (screen.kind == 'unknown'
                     and state['stage'] not in {RecallStage.AWAIT_DISPATCH, RecallStage.AWAIT_DISPATCH_STALE}):
                 return _wait(mem, state, '未知前景では帰還menuを選択しない')
+        visible_camps = _visible_camps(mem, frame, queue)
+        if straggler_camps:
+            # The west-side exception licenses only the west-side camps. Pass
+            # those candidates through the same queue/view suppression as an
+            # ordinary recall; an east camp must not ride the exception merely
+            # because it is closer to the cursor.
+            allowed = {tuple(camp.get('target') or ()) for camp in straggler_camps
+                       if camp.get('target')}
+            source = visible_camps if visible_camps is not None else straggler_camps
+            visible_camps = [camp for camp in source
+                             if tuple(camp.get('target') or ()) in allowed]
         actions = (world_map_step(screen, mem, frame) if screen.kind == 'world_map'
-                   else existing(screen, mem, frame, observed_camps=_visible_camps(mem, frame, queue)))
+                   else existing(screen, mem, frame, observed_camps=visible_camps))
         current = _flow(mem).get('recall') or {}
         if queue and current.get('stage') == RecallStage.MENU and screen.kind == 'map' and actions == [pad('a')]:
             current['camp_episode'] = _new_episode(mem)

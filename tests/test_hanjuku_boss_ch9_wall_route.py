@@ -291,6 +291,16 @@ def test_a_fresh_edge_reading_uses_the_latch_before_recalling(monkeypatch):
     assert entry['cliff_west_reads'] == 1
 
 
+def test_a_latched_edge_reading_is_not_an_orbit_arrival(monkeypatch):
+    entry = {'step': 'A', 'launched': 9500, 'cliff_side': 'east'}
+    mem = memory(**{bp.LIST_KEY: {'ミント': entry}})
+    probe = {'general': 'ミント'}
+    orbit = (644, 480)
+    monkeypatch.setattr(bp, '_ambush', lambda m, g, u=None: orbit)
+    assert bp._same_place(mem, probe, (620, 472)) is None
+    assert bp._same_place(mem, probe, orbit) == orbit
+
+
 # ------------------------------------------------------------------ leftover generals
 
 def _road():

@@ -645,7 +645,11 @@ def _same_place(mem, probe, unit):
     # ``placed_cell`` is where the last order's Y jump really landed; it only
     # speaks for the aim that order was issued for.
     placed = entry.get('placed_cell') if entry.get('ambush_cell') == list(aim) else None
-    if chart.ch9_near(latched, aim) or chart.ch9_near(latched, placed):
+    # The latch is a route/recall correction for a noisy edge reading, not
+    # evidence that the unit physically crossed the wall. Arrival on an orbit
+    # cell must use the observed coordinate; otherwise a west reading clamped
+    # onto the wall can reserve an east cell the unit never reached.
+    if chart.ch9_near(unit, aim) or chart.ch9_near(unit, placed):
         return aim
     return None
 
