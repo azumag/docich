@@ -308,6 +308,11 @@ def _attack_defender_successor(mem, cur, b):
             'evidence': egg_evidence}
     else:
         mem.pop('attack_successor_egg_evidence', None)
+    if cur.get('cards_empty_observed') is True:
+        mem['attack_successor_cards_empty'] = {
+            'ally': cur.get('ally'), 'enemy': b.enemy, 'castle': cur.get('castle')}
+    else:
+        mem.pop('attack_successor_cards_empty', None)
     battle_end(mem, 'attack_defender_successor', attack_continues=True)
     reset_battle_controls(mem)
     _plan_region(mem)['attack'] = context
@@ -1198,6 +1203,12 @@ def battle_step(screen: Screen, mem):
             # battle controls. It is terminal-receipt evidence for the same
             # continuous attack, not proof that this defender's menu was opened.
             cur['predecessor_egg_evidence'] = dict(successor_egg.get('evidence') or {})
+        successor_cards_empty = mem.pop('attack_successor_cards_empty', None)
+        if (isinstance(successor_cards_empty, dict)
+                and successor_cards_empty.get('ally') == b.ally
+                and successor_cards_empty.get('enemy') == b.enemy
+                and successor_cards_empty.get('castle') == cur.get('castle')):
+            cur['cards_empty_observed'] = True
         if seed_handoff is not None:
             cur['panel'] = 'boss_entry_measured'
             cur['precombat'] = False

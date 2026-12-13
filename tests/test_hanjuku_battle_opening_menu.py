@@ -129,6 +129,13 @@ def test_opening_menu_still_offers_cards_first_when_held():
     assert p.battle_menu_step(menu(('たまごをつかう', 'きりふだ', 'たいきゃく'), selected=0), mem) == [p.pad('down')]
 
 
+def test_measured_empty_cards_do_not_open_the_resource_menu():
+    mem = memory(hp=13, egg_uses=0, planned_cards=['エンジェリン'],
+                 cards_empty_observed=True)
+    actions = p.battle_step(battle(mem), mem)
+    assert actions != [p.pad('b')]
+    assert not mem['battle'].get('card_flow')
+    assert 'battle_opening_resource_menu' not in decisions(mem)
 
 
 def test_dying_egg_holder_suppresses_the_opening_card_flow():

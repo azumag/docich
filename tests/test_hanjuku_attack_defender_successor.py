@@ -100,6 +100,22 @@ def test_attack_successor_carries_an_already_selected_egg():
     assert metric['egg_summon_seen'] is True
 
 
+def test_attack_successor_carries_the_measured_empty_card_list():
+    mem = memory()
+    mem['battle']['cards_empty_observed'] = True
+    for screen in screens() * 2:
+        policy.battle_step(screen, mem)
+        mem['tick'] += 1
+    assert decisions(mem, 'attack_defender_successor')
+    assert mem['battle']['cards_empty_observed'] is True
+    assert 'attack_successor_cards_empty' not in mem
+    mem['battle']['planned_cards'] = ['ノリウツール']
+    for _ in range(2):
+        policy.battle_end(mem, 'map')
+    metric = decisions(mem, 'battle_result')[-1]['observed_metric']
+    assert metric['cards_left_unused'] == []
+
+
 def test_attack_defender_successor_keeps_monthly_status_waiting_for_the_live_battle():
     mem = memory()
     mem.update(month='11-2', gold=250, _records=[],

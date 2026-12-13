@@ -2271,6 +2271,7 @@ def _opening_resource_menu(mem, cur):
     if not isinstance(mem, dict) or not isinstance(cur, dict):
         return None
     if (cur.get('event_duel') or cur.get('egg_battle') or mem.get('egg_battle')
+            or cur.get('cards_empty_observed')
             or cur.get('card_summon_observed') or cur.get('enemy_summon_observed')
             or cur.get('enemy_transform_observed')
             or cur.get('card_flow') or cur.get('command_open_pending')
