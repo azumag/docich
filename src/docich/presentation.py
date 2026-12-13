@@ -75,6 +75,22 @@ def _groups_stopped(children):
     return True
 
 
+def _terminate_process_group(process):
+    """Terminate a launched child's whole process group, escalating to SIGKILL."""
+    try:
+        os.killpg(process.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
+    try:
+        process.wait(timeout=2)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        process.wait()
+
+
 # SDL2 の ffplay は、窓の framebuffer 用に OpenGL レンダラ(Mesa llvmpipe =
 # CPU のソフトウェア GL)を内部で作る。SDL_RENDER_DRIVER=software だけでは
 # 抑止できず(llvmpipe スレッドが居残る)、SDL_FRAMEBUFFER_ACCELERATION=0 も
@@ -218,10 +234,12 @@ UNDECORATE_WAIT_S = 2.0
 UNDECORATE_POLL_S = 0.1
 
 
-def _projection_window_id(title, env, *, wait_s=UNDECORATE_WAIT_S):
+def _projection_window_id(title, env, *, wait_s=UNDECORATE_WAIT_S, process=None):
     """Return the visible projection window id, or '' when it never appears."""
     deadline = time.monotonic() + wait_s
     while True:
+        if process is not None and process.poll() is not None:
+            return ''
         try:
             found = subprocess.run(
                 ['xdotool', 'search', '--onlyvisible', '--name',
@@ -280,24 +298,28 @@ def _undecorate_window(window_id, env, x, y):
               file=sys.stderr, flush=True)
 
 
-def _ensure_projection_undecorated(title, env, x, y):
+def _ensure_projection_undecorated(title, env, x, y, *, process=None):
     """Remove WM decoration from the just-started projection window (#4051).
 
     Best effort: a missing window, missing tools, or a failed hint change
     must never stop the projection itself; the post-deploy realign still
-    fails closed on a real geometry mismatch.
+    fails closed on a real geometry mismatch. Returns the visible window id,
+    or '' when it never appeared (or on any failure), so callers that must
+    require a window can fail closed without extra polling.
     """
     try:
-        window_id = _projection_window_id(title, env)
+        window_id = _projection_window_id(title, env, process=process)
         if not window_id:
-            return
+            return ''
         extents = _frame_extents(window_id, env)
         if not extents or not any(extents):
-            return
+            return window_id
         _undecorate_window(window_id, env, x, y)
+        return window_id
     except Exception as exc:  # noqa: BLE001 - never break the projection
         print(f'undecorate projection window failed: {type(exc).__name__}',
               file=sys.stderr, flush=True)
+        return ''
 
 
 class ReprojectPolicy:
@@ -554,7 +576,7 @@ def main(argv=None) -> int:
 
         projection = {}
 
-        def start_projection(window_id):
+        def start_projection(window_id, *, require_window=False):
             nonlocal projection
             geometry = subprocess.check_output(
                 ['xdotool', 'getwindowgeometry', '--shell', window_id],
@@ -602,8 +624,13 @@ def main(argv=None) -> int:
             ], env=output_env)
             # -noborder alone does not stop the window manager decorating
             # the projection after an output-display recreation (#4051).
-            _ensure_projection_undecorated(args.title, output_env,
-                                           player_left, args.y)
+            projection_window_id = _ensure_projection_undecorated(
+                args.title, output_env, player_left, args.y, process=process)
+            if require_window and (not projection_window_id
+                                   or process.poll() is not None):
+                if process.poll() is None:
+                    _terminate_process_group(process)
+                raise RuntimeError('projection window did not appear')
             return process, width, height
 
         player, width, height = start_projection(window)
@@ -641,7 +668,8 @@ def main(argv=None) -> int:
                     # same owned source window. Bounded, opt-in, no adoption.
                     reproject.attempted(now)
                     try:
-                        player, width, height = start_projection(window)
+                        player, width, height = start_projection(
+                            window, require_window=True)
                     except Exception as exc:  # noqa: BLE001 - keep supervising
                         print(f'reproject failed: {exc}', flush=True)
                     else:
@@ -675,18 +703,7 @@ def main(argv=None) -> int:
                                   or now - projection_failed_at >= 0.75)
                     if current_window != window and can_rebind:
                         if player.poll() is None:
-                            try:
-                                os.killpg(player.pid, signal.SIGTERM)
-                            except ProcessLookupError:
-                                pass
-                            try:
-                                player.wait(timeout=2)
-                            except subprocess.TimeoutExpired:
-                                try:
-                                    os.killpg(player.pid, signal.SIGKILL)
-                                except ProcessLookupError:
-                                    pass
-                                player.wait()
+                            _terminate_process_group(player)
                         window = current_window
                         player, width, height = start_projection(window)
                         player_alive_since = time.monotonic()
