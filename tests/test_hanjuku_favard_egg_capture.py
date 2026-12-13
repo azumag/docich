@@ -95,18 +95,18 @@ def test_boss_defense_summon_and_unknown_fights_are_left_alone(extra):
     assert conditions(memory(**extra)) is None
 
 
-@pytest.mark.parametrize('ally_hp,expected', [(1, False), (2, True), (None, True)])
-def test_only_a_known_hp_of_one_blocks_the_self_harm(ally_hp, expected):
-    assert (conditions(memory(ally_hp=ally_hp)) is not None) is expected
+@pytest.mark.parametrize('ally_hp', [1, 2, None])
+def test_favard_is_allowed_at_hp1_and_unread(ally_hp):
+    assert conditions(memory(ally_hp=ally_hp)) is not None
 
 
 def test_unread_current_hp_still_captures_from_the_maximum_hp():
     assert conditions(memory(enemy_hp=None, card_hp_unread=True)) is not None
 
 
-def test_the_boss_road_keeps_the_boss_kit(monkeypatch):
+def test_the_boss_road_still_allows_egg_capture(monkeypatch):
     monkeypatch.setattr(rules, '_is_boss_order', lambda order, mem: True)
-    assert conditions(memory()) is None
+    assert conditions(memory()) is not None
 
 
 # ---- _egg_plan -----------------------------------------------------------
@@ -310,6 +310,34 @@ def test_hp_unread_unclassified_keeps_egg_capture_over_egg_drop():
 
 def test_missing_planned_card_redirects_to_visible_favard_before_closing():
     mem = listing('イッテツーン')
+    assert p.card_list_step(cards([CARD]), mem) == [p.pad('a')]
+    assert mem['battle']['card_flow']['card'] == CARD
+    assert records(mem, 'battle_card_damage_replan')[0]['card'] == CARD
+    assert not records(mem, 'battle_card_missing')
+
+
+def test_cattlemu_captures_even_at_hp1_and_beats_favard(monkeypatch):
+    mem = memory(ally_hp=1)
+    assert rules._egg_capture_conditions(mem, mem['battle'], card='キャトルミュー') is not None
+    assert rules._egg_capture_conditions(mem, mem['battle'], card=CARD) is not None
+    assert rules._egg_capture_card(mem, mem['battle'], carried=[CARD, 'キャトルミュー']) == 'キャトルミュー'
+
+    mem2 = memory(ally_hp=24)
+    kit(monkeypatch, 'ブラッキー', CARD, 'キャトルミュー')
+    plan = rules._egg_plan(mem2, mem2['battle'])
+    assert plan['capture'] == 'キャトルミュー' and plan['dropper'] is None
+    assert plan['verdict'] == 'capturable'
+
+
+def test_cattlemu_redirects_in_card_list():
+    mem = listing('イッテツーン')
+    assert p.card_list_step(cards(['キャトルミュー']), mem) == [p.pad('a')]
+    assert mem['battle']['card_flow']['card'] == 'キャトルミュー'
+    assert records(mem, 'battle_card_damage_replan')[0]['card'] == 'キャトルミュー'
+
+
+def test_missing_cattlemu_redirects_to_visible_favard_in_card_list():
+    mem = listing('キャトルミュー')
     assert p.card_list_step(cards([CARD]), mem) == [p.pad('a')]
     assert mem['battle']['card_flow']['card'] == CARD
     assert records(mem, 'battle_card_damage_replan')[0]['card'] == CARD

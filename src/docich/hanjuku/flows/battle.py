@@ -41,7 +41,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _defender_summon_preempt, _defense_kit_read_unread, _defense_kit_read_window,
                                _egg_attempt_spent, _egg_before_retreat, _egg_rescue_pending, _egg_drop_evidence, _egg_drop_tactics,
                                _egg_drop_trace, _egg_plan, _hero_marching,
-                               EGG_CAPTURE_CARD, _egg_capture_conditions, _egg_capture_tactics,
+                               EGG_CAPTURE_CARDS, _egg_capture_conditions, _egg_capture_tactics,
                                _egg_race_pressure, _score_pressure,
                                _monster_only_eggless_card_allowed,
                                _release_interrupted_card_flow,
@@ -804,18 +804,20 @@ def _resolve_opening_kit(mem, cur):
 
 
 def _opening_capture_tactics(mem, cur, enemy, plan):
-    """卵奪取の開幕ファバード tactic (0件か1件)。"""
-    if _egg_capture_conditions(mem, cur) is None:
+    """卵奪取の開幕 tactic (0件か1件)。"""
+    if not any(_egg_capture_conditions(mem, cur, card=c) is not None for c in EGG_CAPTURE_CARDS):
         return []
     resolved = _resolve_opening_kit(mem, cur)
     carried, ledger_step = resolved if resolved else ([], None)
     # 解決した携行は確定消費だけを差し引くので、この戦闘の選択・未確認も引く。
-    spent = max((cur.get('cards_selected') or []).count(EGG_CAPTURE_CARD),
-                [*(cur.get('cards_used') or []),
-                 *(cur.get('cards_unclassified') or [])].count(EGG_CAPTURE_CARD))
-    if carried.count(EGG_CAPTURE_CARD) <= spent:
-        carried = []
-    return _egg_capture_tactics(mem, cur, enemy, plan, carried=carried, ledger_step=ledger_step)
+    available = []
+    for cap in EGG_CAPTURE_CARDS:
+        spent = max((cur.get('cards_selected') or []).count(cap),
+                    [*(cur.get('cards_used') or []),
+                     *(cur.get('cards_unclassified') or [])].count(cap))
+        if carried.count(cap) > spent:
+            available.append(cap)
+    return _egg_capture_tactics(mem, cur, enemy, plan, carried=available, ledger_step=ledger_step)
 
 
 def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_reason=None):
