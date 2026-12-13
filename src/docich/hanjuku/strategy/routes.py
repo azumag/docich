@@ -68,7 +68,10 @@ CHAPTER1_BOSS_BLOCKED_SOURCES = frozenset({'アルマムーン', 'ナキュー�
 # owner 2026-12-09: 第10話のボスへ直接出撃できる城は限られる。
 # owner 2026-12-10: ファルゲも直接は行けないので除外し、
 # アルマムーン・トルストリアの2城だけ。
-CHAPTER10_BOSS_SOURCES = ('トルストリア', 'アルマムーン')
+# owner 2026-12-14: トルストリアも除外し、アルマムーンのみから出撃する
+# （トルストリアは CHAPTER10_BOSS_BLOCKED_SOURCES に入り、集結経路で
+# ピランドリア経由アルマムーンへ集まる）。
+CHAPTER10_BOSS_SOURCES = ('アルマムーン',)
 CHAPTER10_BOSS_BLOCKED_SOURCES = frozenset(
     castle for castle in chart.CASTLE_NAMES[10]
     if castle not in CHAPTER10_BOSS_SOURCES and not chart.is_boss_castle(castle)

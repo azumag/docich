@@ -267,8 +267,9 @@ del _chapter, _cells
 
 # Chapter 10's White House: (482, 365) is the roof centre measured on the Y map
 # (#4922). Entry has only been confirmed as an いどう from the south gate
-# apron (492, 436). Whether a direct sortie from アルマムーン / トルストリア
-# enters at this cell is still to be measured in production after deploy.
+# apron (492, 436). Whether a direct sortie from アルマムーン (owner
+# 2026-12-14: the only chapter-10 boss source) enters at this cell is still
+# to be measured in production after deploy.
 WHITE_HOUSE_CELLS = {10: {'ボス': (482, 365)}}
 for _chapter, _cells in WHITE_HOUSE_CELLS.items():
     CASTLES[_chapter].update(_cells)
@@ -559,7 +560,8 @@ def ch9_route_leg(entry, unit_world, aim):
 
 # Chapter 10's White House ring still blocks ordinary cross-ring recall
 # routes. Boss sorties themselves aim directly at the boss cell: owner rule
-# 2026-12-10 permits direct entry only from アルマムーン/トルストリア.
+# 2026-12-10 permits direct entry only from アルマムーン/トルストリア, and
+# owner 2026-12-14 narrows it to アルマムーン only.
 # The measured wall corners below exist for those non-boss recall detours.
 CH10_BOSS_WAYPOINT = (492, 436)    # 南門前のx軸（通常帰還の壁回避判定に使用）
 CH10_WALL_SW = (386, 452)          # west outer road meets the south road below bastion (measured)
@@ -1256,7 +1258,9 @@ CHAPTER_10_ORDERS = (
     # owner 2026-12-10: ボスへ直接出撃できるのは
     # アルマムーン・トルストリアの2城だけ。基本チャートは
     # トルストリアを出撃元にし、他城の将軍はこの2城へ中継して集めてから送る。
-    {'step': '10-B1', 'general': HERO, 'source': 'トルストリア',
+    # owner 2026-12-14: トルストリアも除外しアルマムーンのみを出撃元にする。
+    # 他城の将軍は集結経路でアルマムーンへ中継して集めてから送る。
+    {'step': '10-B1', 'general': HERO, 'source': 'アルマムーン',
      'cards': ('エンジェリン', 'マグネガキン', 'ファバード'),
      'target': 'ボス', 'after': ('all_captured',),
      'note': 'だいとうりょう 将軍全員で攻略'},
