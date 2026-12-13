@@ -396,7 +396,8 @@ def plan_bargains(mem, shop, header, *, listed=None):
     purchase receipt. The listing pass replaces only our provisional extras,
     so a cart selling a different strong card is not skipped just because an
     earlier provisional candidate was unavailable. Neither pass is rearmed
-    after a rejected quote, a purchase, or JSON save/hotload.
+    after a rejected quote, a purchase, or JSON save/hotload. A deferred pass
+    is not final: it is re-evaluated until its prerequisite settles.
     """
     if (isinstance(shop, dict) and isinstance(header, dict)
             and type(header.get('gold')) is int and header['gold'] >= RICH_MERCHANT_GOLD):
@@ -406,11 +407,13 @@ def plan_bargains(mem, shop, header, *, listed=None):
                   and shop.get('cheap_vendor_planned') is not True
                   and (shop.get('merchant_done') or shop.get('closed'))
                   and bool(cheap_listing(listed)))
+    replan_deferred = bool(isinstance(shop, dict) and shop.get('bargain_deferred'))
     if (not isinstance(shop, dict) or shop.get('want') or _flow(mem).get('month_sub')
             or not isinstance(header, dict)
             or any(type(header.get(k)) is not int for k in ('year', 'month', 'gold'))
             or (not cheap_pass and (shop.get('merchant_done') or shop.get('closed')
-                                    or (listed is None and shop.get('bargain_planned'))
+                                    or (listed is None and shop.get('bargain_planned')
+                                        and not replan_deferred)
                                     or (listed is not None and shop.get('bargain_listing_planned'))))):
         return shop
     receipt = shop.get('soldier_receipt')
