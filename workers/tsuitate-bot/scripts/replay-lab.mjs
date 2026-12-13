@@ -455,6 +455,7 @@ export function evaluateReplay({ positions, moves, foulAttempts, color, brain, p
   const turns = buildTurns(positions, moves, foulAttempts, color);
   const report = { color, turns: turns.length, accepted: 0, fouls: 0, exhausted: 0,
     noCandidate: 0, capturedValue: 0, byReason: {}, details: [] };
+  const pastFouls = [];
   for (const turn of turns) {
     let budget = 10 - turn.priorFouls;
     let evidence = [...turn.knownEnemies];
@@ -471,6 +472,7 @@ export function evaluateReplay({ positions, moves, foulAttempts, color, brain, p
         recentMoves: turn.recentMoves,
         forbiddenMoves: [...forbidden],
         foulMoves: [...foulsThisTurn],
+        pastFoulMoves: [...pastFouls],
       });
       if (!choice) { outcome = "no_candidate"; break; }
       attempts += 1;
@@ -499,6 +501,7 @@ export function evaluateReplay({ positions, moves, foulAttempts, color, brain, p
       foulsThisTurn.push(choice.usi);
       if (choice.usi[1] === "*") evidence = mergeEvidence(evidence, choice.usi.slice(2, 4), 0);
     }
+    pastFouls.push(...foulsThisTurn);
     if (outcome === "foul" && budget === 0) { report.exhausted += 1; outcome = "exhausted"; }
     if (outcome === "no_candidate") report.noCandidate += 1;
     report.details.push({ n: turn.moveNumber, outcome, usi: chosen, fouls: turnFouls, attempts,

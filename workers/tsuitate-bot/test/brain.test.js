@@ -78,6 +78,8 @@ test("invalid observation and profile values fail closed", () => {
     assert.equal(chooseMove(valid, { profile: invalid }), null);
   }
   assert.deepEqual(validateProfile({ ...LINEAR_PROFILE, token: "excluded", weights: { ...LINEAR_PROFILE.weights, hidden: 99 } }), LINEAR_PROFILE);
+  assert.equal(chooseMove(valid, { pastFoulMoves: "5g5f" }), null);
+  assert.equal(chooseMove(valid, { pastFoulMoves: Array(4097).fill("5g5f") }), null);
 });
 
 test("webhook adapter strips opposing pieces and opposing hand from mixed SFEN", () => {

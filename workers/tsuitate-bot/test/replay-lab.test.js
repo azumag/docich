@@ -187,6 +187,32 @@ function publicPayload(moves, finalSfen, gameId = "fixture-game", senteName = "D
   return { type: "data", nodes: [{ type: "data", data: table }] };
 }
 
+test("evaluateReplay passes only confirmed fouls from earlier turns as cross-turn memory", () => {
+  const payload = {
+    gameId: "fixture",
+    color: "sente",
+    moves: MOVES_A.map(([usi, by]) => ({ usi, by })),
+    foulAttempts: [],
+    finalSfen: FINAL_A,
+  };
+  const replayData = normalizeReplay(payload);
+  const positions = replay(replayData.moves, replayData.finalSfen);
+  const calls = [];
+  const brain = {
+    BRAIN_VERSION: "stub",
+    chooseMove(observation, options) {
+      calls.push({ moveNumber: observation.moveNumber, pastFoulMoves: [...options.pastFoulMoves] });
+      const probe = observation.moveNumber === 1 && !options.forbiddenMoves.includes("2h2b");
+      return { usi: probe ? "2h2b" : "5g5f" };
+    },
+  };
+  evaluateReplay({ ...replayData, positions, color: "sente", brain,
+    profile: {}, gameId: "fixture" });
+  const firstTurn = calls.filter((call) => call.moveNumber === 1);
+  assert.deepEqual(firstTurn.map((call) => call.pastFoulMoves), [[], []]);
+  assert.deepEqual(calls.find((call) => call.moveNumber === 3).pastFoulMoves, ["2h2b"]);
+});
+
 test("archiveGame backfills a historical run from the public replay alone", async () => {
   const directory = await mkdtemp(join(tmpdir(), "replay-lab-backfill-"));
   const first = await archiveGame({
