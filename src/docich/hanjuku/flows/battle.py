@@ -45,7 +45,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _release_interrupted_card_flow,
                                _hero_losing_melee, _hero_retreat_needed, _is_hero_general, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
                                _measured_boss_entry_context,
-                               _launched_carried_snapshot,
+                               _launched_carried_snapshot, _note_card_used,
                                _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal,
                                _hp1_resource_hold, _opening_resource_menu,
                                _early_resource_rescue_needed, _own_egg_empty, _own_egg_positive, _strong_card_tactics, _strong_enemy, _survival_needed,
@@ -1149,10 +1149,11 @@ def battle_step(screen: Screen, mem):
             opening = pending.get('hp')
             tick = int(mem.get('tick') or 0)
             if type(opening) is int and type(b.enemy_hp) is int and b.enemy_hp < opening:
-                used = cur.setdefault('cards_used', [])
                 card = pending.get('card')
-                if card and card not in used:
-                    used.append(card)
+                _note_card_used(cur, card)
+                unclassified = cur.get('cards_unclassified')
+                if isinstance(unclassified, list) and card in unclassified:
+                    unclassified.remove(card)
                 cur['card_consumption_complete'] = True
                 _record(mem, 'battle_card_effect_confirmed',
                         **_battle_labels(cur), card=card,

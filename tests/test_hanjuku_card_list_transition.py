@@ -632,3 +632,272 @@ def test_critical_early_window_applies_only_before_the_first_retry(monkeypatch, 
     assert p.battle_step(panel(mem, soldiers=(1, 6)), mem) == []
     assert cur.get('card_flow') is flow
     assert flow['menu_open_retries'] == retries
+
+
+def test_confirmed_duplicate_card_uses_keep_copy_multiplicity():
+    # docich#6806 occurrence 85fa1f3e: one sortie can carry several identical
+    # イッテツーン.  cards_used is the audit's consumption multiset, so two
+    # independently confirmed uses of the same name are two copies, not one
+    # deduplicated card name.
+    from docich.hanjuku.judgment import battle as rules
+
+    mem = memory('イッテツーン', soldiers=(0, 0))
+    cur = mem['battle']
+    for _ in range(2):
+        flow = {'card': 'イッテツーン', 'stage': 'announce', 'selection_planned': True}
+        cur['card_flow'] = flow
+        assert rules._confirm_card_effect(
+            mem, cur, flow, observed={'evidence': 'damage_text'},
+            expected='切り札効果のダメージ表示', reason='test confirmation') is True
+    assert cur['cards_used'] == ['イッテツーン', 'イッテツーン']
+
+
+def test_empty_card_list_reconciles_duplicate_unconfirmed_uses(tmp_path):
+    # 85fa1f3e reproduction: three carried copies, four selection actions with
+    # one bounded retry, three unconfirmed episodes and one already-confirmed
+    # copy.  The later explicit empty list proves every selected copy is gone;
+    # it must reconcile the unresolved copies instead of reporting two left.
+    from docich.hanjuku import month_audit as audit
+    from test_hanjuku_month_audit import state as audit_state
+
+    card = 'イッテツーン'
+    mem = memory(card, soldiers=(0, 0))
+    cur = mem['battle']
+    cur.update(cards_selected=[card] * 4,
+               cards_retry_selected=[card],
+               cards_spend_retry=[card],
+               cards_spend_attempts={card: 1},
+               cards_unclassified=[card] * 3,
+               cards_used=[card])
+    screen = Screen([], None, 'なにももってない', kind='text')
+    battle_menus._mark_cards_empty(mem, cur, screen, 'test_empty_reconcile')
+
+    assert cur['cards_used'] == [card] * 3
+    assert cur['cards_unclassified'] == []
+    assert cur['card_consumption_complete'] is True
+    reconcile = next(r for r in mem['_records']
+                     if r['decision'] == 'battle_card_empty_reconcile')
+    assert reconcile['observed_metric']['confirmed_copies'] == {card: 3}
+
+    cur.update(ally_hp=0, enemy_hp=14)
+    p.battle_end(mem, 'map')
+    p.battle_end(mem, 'map')
+    result = next(r for r in reversed(mem['_records']) if r['decision'] == 'battle_result')
+    assert result['observed_metric']['cards_used'] == [card] * 3
+
+    value = audit_state(9, '10-10', 0)
+    audit.observe(tmp_path, audit.capture(value), value, [result], now=1000)
+    assert audit.load_incidents(tmp_path) == []
+
+
+def test_empty_reconcile_survives_the_interrupted_survival_flow_release():
+    # The empty row is first seen by the survival-list owner.  Releasing that
+    # owner must not recreate an unconfirmed copy it just reconciled merely
+    # because the same card name had selected entries earlier in the battle.
+    card = 'イッテツーン'
+    mem = memory(card, soldiers=(0, 0))
+    cur = mem['battle']
+    cur.update(cards_selected=[card] * 4,
+               cards_retry_selected=[card],
+               cards_spend_retry=[card],
+               cards_spend_attempts={card: 1},
+               cards_unclassified=[card] * 3,
+               cards_used=[card],
+               card_flow={'card': card, 'stage': 'list', 'survival': True})
+    screen = Screen([], None, 'なにももってない', kind='text')
+    battle_menus._mark_cards_empty(mem, cur, screen, 'test_empty_reconcile')
+    battle_menus._release_interrupted_card_flow(mem, cur, 'test release')
+    assert cur['cards_used'] == [card] * 3
+    assert cur['cards_unclassified'] == []
+    assert cur['card_flow'] is None
+    assert not any(row.get('event') == 'use_unclassified'
+                   for row in cur.get('card_flow_history') or [])
+
+
+def test_pending_hp_confirmation_reclassifies_the_unconfirmed_copy():
+    # card_pending_confirm is created by the exact unclassified episode it
+    # later confirms.  Once the post-menu battle panel confirms that episode,
+    # the copy is used rather than simultaneously used and unconfirmed.
+    card = 'クースカン'
+    mem = memory(card, enemy='バゲット', enemy_hp=19, ally='ブカティーニ', ally_hp=32)
+    cur = mem['battle']
+    cur.update(cards_selected=[card], cards_unclassified=[card],
+               card_pending_confirm={'card': card, 'hp': 37, 'tick': 12},
+               card_flow=None)
+    mem['tick'] = 13
+    p.battle_step(transition_panel(mem), mem)
+    assert cur['cards_used'] == [card]
+    assert cur['cards_unclassified'] == []
+    assert cur['card_consumption_complete'] is True
+
+
+def test_empty_reconcile_books_a_previously_unsettled_selected_copy():
+    # Empty-list evidence can arrive while the selecting flow is still open.
+    # That copy has no unclassified/confirmed booking yet; reconciling it as
+    # used must still spend the sortie kit for any continuous next battle.
+    card = 'イッテツーン'
+    mem = memory(card, soldiers=(0, 0))
+    cur = mem['battle']
+    cur['step'] = 'A:1:M1'
+    cur.update(cards_selected=[card], cards_unclassified=[], cards_used=[],
+               card_flow={'card': card, 'stage': 'list', 'survival': True})
+    screen = Screen([], None, 'なにももってない', kind='text')
+    battle_menus._mark_cards_empty(mem, cur, screen, 'test_empty_reconcile')
+    assert cur['cards_used'] == [card]
+    assert mem['kit_spent']['A:1:M1'] == [card]
+
+
+def test_empty_reconcile_does_not_collapse_copies_from_a_pending_legacy_retry():
+    # cards_spend_attempts is incremented before the retry input.  Live
+    # reconciliation may collapse only the exact re-selection receipt;
+    # otherwise one still-unselected copy would be confirmed prematurely.
+    card = 'イッテツーン'
+    mem = memory(card, soldiers=(0, 0))
+    cur = mem['battle']
+    cur.update(cards_selected=[card, card], cards_retry_selected=[],
+               cards_spend_attempts={card: 1}, cards_unclassified=[], cards_used=[])
+    screen = Screen([], None, 'なにももってない', kind='text')
+    battle_menus._mark_cards_empty(mem, cur, screen, 'test_empty_reconcile')
+    assert cur['cards_used'] == [card, card]
+
+
+def test_empty_reconcile_books_an_unbooked_unconfirmed_copy():
+    # The survival list can record an unchanged-count selection as
+    # unclassified without spending the sortie kit.  If the later explicit
+    # empty list proves that copy is gone, reconciliation must spend it then.
+    card = 'イッテツーン'
+    mem = memory(card, soldiers=(0, 0))
+    cur = mem['battle']
+    cur['step'] = 'A:1:M1'
+    cur.update(cards_selected=[card], cards_unclassified=[card],
+               cards_unbooked_unclassified=[card], cards_used=[])
+    screen = Screen([], None, 'なにももってない', kind='text')
+    battle_menus._mark_cards_empty(mem, cur, screen, 'test_empty_reconcile')
+    assert cur['cards_used'] == [card]
+    assert mem['kit_spent']['A:1:M1'] == [card]
+    assert cur['cards_unbooked_unclassified'] == []
+
+
+def test_empty_list_during_announce_closes_the_flow_without_double_counting():
+    # PR6808 review: once the explicit empty list is the receipt, the same
+    # announce wait must not stay alive to book the same copy again later.
+    card = 'ゼンマイン'
+    mem = memory(card, soldiers=(0, 0))
+    cur = mem['battle']
+    cur['step'] = 'A:1:M1'
+    assert p.card_list_step(cards([card]), mem) == [p.pad('a')]
+    first = Screen([], None, 'なにももってない', kind='text')
+    first.frame_sha256 = 'empty-1'
+    assert p.card_list_step(first, mem) == [p.pad('b')]
+    assert cur['card_flow'] is None
+    assert cur['card_consumption_complete'] is True
+    second = Screen([], None, 'なにももってない', kind='text')
+    second.frame_sha256 = 'empty-2'
+    p.card_list_step(second, mem)
+    assert cur['cards_used'] == [card]
+    assert mem['kit_spent']['A:1:M1'] == [card]
+
+
+def test_retry_reselection_after_a_stable_count_drop_is_the_next_copy():
+    # Two identical rows were visible at the first selection.  When the
+    # reopened list stably has only one row, the first copy is already gone;
+    # selecting that row is the next physical copy, not a same-copy retry.
+    card = 'ゼンマイン'
+    mem = memory(card, soldiers=(0, 0))
+    cur = mem['battle']
+    cur['step'] = 'A:1:M1'
+    cur.update(cards_selected=[card], cards_retry_selected=[],
+               cards_spend_attempts={card: 1}, cards_used=[], cards_unclassified=[])
+    cur['card_flow'] = {'card': card, 'stage': 'list', 'selection_planned': False,
+                        'announce_retried': True, 'announce_retry_card': card,
+                        'names_at_select': [card, card], 'tactic_id': 'test-card'}
+    first = cards([card])
+    first.frame_sha256 = 'retry-list-1'
+    assert p.card_list_step(first, mem) == []
+    second = cards([card])
+    second.frame_sha256 = 'retry-list-2'
+    assert p.card_list_step(second, mem) == [p.pad('a')]
+    assert cur['cards_selected'] == [card, card]
+    assert cur['cards_retry_selected'] == []
+    assert cur['cards_used'] == [card]
+    assert mem['kit_spent']['A:1:M1'] == [card]
+    empty = Screen([], None, 'なにももってない', kind='text')
+    battle_menus._mark_cards_empty(mem, cur, empty, 'test_empty_reconcile')
+    assert cur['cards_used'] == [card, card]
+    assert mem['kit_spent']['A:1:M1'] == [card, card]
+
+
+def test_missing_after_selection_is_reconciled_by_the_later_empty_list():
+    # A row that disappeared only after its selection is consumption evidence,
+    # not a never-carried card.  The terminal empty list must still reconcile it.
+    card = 'ゼンマイン'
+    mem = memory(card, soldiers=(0, 0))
+    cur = mem['battle']
+    cur['step'] = 'A:1:M1'
+    cur.update(cards_selected=[card], cards_missing=[card],
+               cards_missing_after_selection=[card], cards_used=[],
+               cards_unclassified=[])
+    screen = Screen([], None, 'なにももってない', kind='text')
+    battle_menus._mark_cards_empty(mem, cur, screen, 'test_empty_reconcile')
+    assert cur['cards_used'] == [card]
+    assert mem['kit_spent']['A:1:M1'] == [card]
+
+
+def test_empty_reconcile_cancels_the_pending_hp_confirmation_for_that_copy():
+    card = 'クースカン'
+    mem = memory(card, enemy='バゲット', enemy_hp=37, ally='ブカティーニ', ally_hp=32)
+    cur = mem['battle']
+    cur['step'] = 'A:1:M1'
+    cur.update(cards_selected=[card], cards_unclassified=[card],
+               card_pending_confirm={'card': card, 'hp': 37, 'tick': 12},
+               card_flow=None)
+    mem['kit_spent'] = {'A:1:M1': [card]}
+    screen = Screen([], None, 'なにももってない', kind='text')
+    battle_menus._mark_cards_empty(mem, cur, screen, 'test_empty_reconcile')
+    assert cur['cards_used'] == [card]
+    assert cur.get('card_pending_confirm') is None
+    cur['enemy_hp'] = 19
+    mem['tick'] = 13
+    p.battle_step(transition_panel(mem), mem)
+    assert cur['cards_used'] == [card]
+    assert mem['kit_spent']['A:1:M1'] == [card]
+
+
+def test_retry_reselection_without_a_count_drop_stays_a_same_copy_retry():
+    card = 'ゼンマイン'
+    mem = memory(card, soldiers=(0, 0))
+    cur = mem['battle']
+    cur.update(cards_selected=[card], cards_retry_selected=[],
+               cards_spend_attempts={card: 1}, cards_used=[], cards_unclassified=[])
+    cur['card_flow'] = {'card': card, 'stage': 'list', 'selection_planned': False,
+                        'announce_retried': True, 'announce_retry_card': card,
+                        'names_at_select': [card, card], 'tactic_id': 'test-card'}
+    assert p.card_list_step(cards([card, card]), mem) == [p.pad('a')]
+    assert cur['cards_retry_selected'] == [card]
+
+
+def test_missing_row_after_a_selection_is_marked_as_post_selection_evidence():
+    mem = memory('ゼンマイン', soldiers=(0, 0))
+    cur = mem['battle']
+    cur.update(cards_selected=['ゼンマイン'])
+    cur['card_flow'] = {'card': 'ゼンマイン', 'stage': 'list', 'selection_planned': False,
+                        'announce_retried': True, 'announce_retry_card': 'ゼンマイン',
+                        'names_at_select': ['ゼンマイン'], 'tactic_id': 'test-card',
+                        'list_observations': 4, 'missing_list_names': ['イッテツーン']}
+    assert p.card_list_step(cards(['イッテツーン']), mem) == [p.pad('b'), p.pad('b')]
+    assert cur['cards_missing'] == ['ゼンマイン']
+    assert cur['cards_missing_after_selection'] == ['ゼンマイン']
+
+
+def test_empty_reconcile_clears_overlapping_unconfirmed_evidence_without_rebooking():
+    card = 'ゼンマイン'
+    mem = memory(card, soldiers=(0, 0))
+    cur = mem['battle']
+    cur['step'] = 'A:1:M1'
+    mem['kit_spent'] = {'A:1:M1': [card]}
+    cur.update(cards_selected=[card], cards_used=[card], cards_unclassified=[card])
+    screen = Screen([], None, 'なにももってない', kind='text')
+    battle_menus._mark_cards_empty(mem, cur, screen, 'test_empty_reconcile')
+    assert cur['cards_used'] == [card]
+    assert cur['cards_unclassified'] == []
+    assert mem['kit_spent']['A:1:M1'] == [card]
