@@ -5694,6 +5694,7 @@ def monster_menu_step(screen: Screen, mem):
     prev_enemy_soldiers = mem.get('monster_menu_choice_enemy_soldiers')
     soldier_pair = (type(prev_enemy_soldiers) is int, type(enemy_soldiers) is int)
     soldiers_changed = all(soldier_pair) and enemy_soldiers != prev_enemy_soldiers
+    soldiers_newly_read = (not soldier_pair[0]) and soldier_pair[1]
     soldiers_decreased = all(soldier_pair) and enemy_soldiers < prev_enemy_soldiers
     soldiers_unread_transition = soldier_pair[0] != soldier_pair[1]
     if (owner == 'ally' and prev_choice in ('skill1', 'skill2')
@@ -5760,7 +5761,7 @@ def monster_menu_step(screen: Screen, mem):
                      else '20261208-balloon-inflate-cap-v1' if balloon_cycle
                      else '20261016-balloon-akematsu-v2')
     if (not mem.get('monster_menu_choice') or mem.get('monster_menu_choice_hp') != hp_state
-            or soldiers_changed
+            or soldiers_changed or soldiers_newly_read
             or (special_cycle and mem.get('monster_menu_choice_policy_epoch') != special_epoch)
             or (balloon_cycle and mem.get('monster_menu_choice') != balloon['action'])
             or (akematsu_cycle and mem.get('monster_menu_choice') != akematsu['action'])

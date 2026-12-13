@@ -352,10 +352,19 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
         # not escape to a zero-damage (status) row. The zero slots are the
         # rows scoring == 0 (excluding self-damage rows at -1) against this
         # general, so the stall switch blocks status rows while still allowing
-        # damaging or self-destruct stall escapes.
+        # damaging or self-destruct stall escapes. An instant-death row (with
+        # vs_general == 0) only locks when enemy soldiers are measured at 0,
+        # never when the soldier count is unread (soldiers is None).
+        chosen_row = data[choice] if choice in ('skill1', 'skill2') else None
+        chosen_is_instant_death = bool(
+            chosen_row
+            and _fold_skill(chosen_row[0]) in _MONSTER_INSTANT_DEATH
+            and chosen_row[2] <= 0
+        )
         general_locked = (opponent_kind == 'general'
                           and choice in ('skill1', 'skill2')
-                          and (s1 if choice == 'skill1' else s2) > 0)
+                          and (s1 if choice == 'skill1' else s2) > 0
+                          and (not chosen_is_instant_death or soldiers == 0))
         zero_slots = ([slot for slot, s in (('skill1', s1), ('skill2', s2)) if s == 0]
                       if opponent_kind == 'general' else [])
         if isinstance(evidence, dict):

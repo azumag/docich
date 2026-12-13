@@ -214,3 +214,37 @@ def test_woodball_self_destruct_is_not_blocked_by_general_zero_slots_on_stall():
         actions.append(choice)
     assert actions[:MONSTER_STALL_TURNS] == ['skill1'] * MONSTER_STALL_TURNS
     assert actions[-1] == 'skill2'
+
+
+def test_unread_soldiers_does_not_lock_instant_death_and_reevaluates_when_measured():
+    # 敵兵数が未読 (None) のときは即死技 (タマシイヌキ、対将0) にロックしない。
+    ev = {}
+    choice = _monster_attack_policy_default(
+        'ally', SimpleNamespace(name='デス', hp=60),
+        SimpleNamespace(name='ラズベリー', hp=100),
+        ['しにがみのカマ', 'タマシイヌキ'], 'しにがみのカマ', 'タマシイヌキ',
+        60, 100, {}, evidence=ev)
+    assert choice == 'skill2'
+    assert ev['general_attack_lock'] is False
+
+    # 実測で敵兵 0 のときは即死技でロックする。
+    ev_zero = {}
+    choice_zero = _monster_attack_policy_default(
+        'ally', SimpleNamespace(name='デス', hp=60),
+        SimpleNamespace(name='ラズベリー', hp=100),
+        ['しにがみのカマ', 'タマシイヌキ'], 'しにがみのカマ', 'タマシイヌキ',
+        60, 100, {'battle': {'enemy_soldiers': 0}}, evidence=ev_zero)
+    assert choice_zero == 'skill2'
+    assert ev_zero['general_attack_lock'] is True
+
+    # 最初の観測で敵兵数が未読のままキャッシュされても、確定前に敵兵6体が読めれば再評価される。
+    sc_unread = view('デス', 'ラズベリー', ('しにがみのカマ', 'タマシイヌキ'),
+                     ally_hp=200, enemy_hp=100, soldiers=None)
+    sc_six = view('デス', 'ラズベリー', ('しにがみのカマ', 'タマシイヌキ'),
+                  ally_hp=200, enemy_hp=100, soldiers=6)
+    mem = {'chapter': 3, 'tick': 20}
+    menus.monster_menu_step(sc_unread, mem)
+    assert mem['monster_menu_choice'] == 'skill2'
+    mem['tick'] = 40
+    menus.monster_menu_step(sc_six, mem)
+    assert mem['monster_menu_choice'] == 'skill1'
