@@ -438,6 +438,8 @@ def _confirm_recall_input_sent(mem, state, trace):
     """Persist a matching send receipt and record its projection once."""
     state['input_sent'] = True
     state['input_receipt_confirmed'] = True
+    if state.get('picker_close_observed'):
+        state['picker_closed'] = True
     if state.get('input_receipt_recorded'):
         return
     state['input_receipt_recorded'] = True
@@ -2783,6 +2785,7 @@ def _request_recall(mem, state, goal, actions, **fields):
     state.pop('input_receipt_confirmed', None)
     state.pop('input_receipt_recorded', None)
     state.pop('picker_closed', None)
+    state.pop('picker_close_observed', None)
     state.pop('scene_covered', None)
     state.pop('scene_covered_tick', None)
     state.pop('scene_pending', None)
@@ -2973,10 +2976,16 @@ def _recall_dispatch_step(screen, mem, state):
             and type(requested_tick) is int and interrupted_tick >= requested_tick):
         state['scene_covered'] = True
         state.setdefault('scene_covered_tick', interrupted_tick)
-    if (state.get('input_sent') and screen.kind == 'map'
+    interruption_pending = (type(interrupted_tick) is int
+                            and (type(requested_tick) is not int
+                                 or interrupted_tick >= requested_tick))
+    if (screen.kind == 'map'
             and not state.get('scene_covered')
+            and not interruption_pending
             and not state.get('coverage_preempt_timeout')):
-        state['picker_closed'] = True
+        state['picker_close_observed'] = True
+        if state.get('input_sent'):
+            state['picker_closed'] = True
     # docich#5665: exhausting the six-observation proof window without a send
     # receipt is not yet a defect — the window counts only screens this wait
     # owned, so a foreign sortie or journal eviction can starve it while the
@@ -3036,7 +3045,8 @@ def _recall_dispatch_step(screen, mem, state):
                                  resends=resends + 1)
                     for key in ('request_trace', 'input_sent', 'input_receipt_confirmed',
                                 'input_receipt_recorded', 'picker_closed',
-                                'scene_covered', 'scene_covered_tick', 'scene_pending'):
+                                'picker_close_observed', 'scene_covered',
+                                'scene_covered_tick', 'scene_pending'):
                         state.pop(key, None)
                     _flow(mem).pop('recall_interrupted', None)
                     _record(mem, 'camp_recall_dispatch_resent', chart_step=None,
@@ -3068,8 +3078,10 @@ def _recall_dispatch_step(screen, mem, state):
         # incident per recall (g1190 2026-11-21 16:59:45: input_sent and
         # unconfirmed in one second) while also forcing a map re-anchor
         # (mem['uncertain']) that the accepted dispatch never needed.
+        closure_before_scene = state.get('picker_close_observed') is True
         accepted = (bool(state.get('input_sent')) and bool(state.get('picker_closed'))
-                    and not interrupted and not state.get('scene_covered'))
+                    and (closure_before_scene
+                         or (not interrupted and not state.get('scene_covered'))))
         # docich#5086: while a departure request or a live sortie confirmation
         # owns the field, map frames belong to that procedure instead, so a
         # picker that died under it is preemption evidence — not the recall's
@@ -3148,7 +3160,7 @@ def _recall_dispatch_step(screen, mem, state):
         _arm_recall_skip(mem, state,
                          BOSS_RETRY_TICKS if state.get('boss')
                          else FORT_RETRY_TICKS if (state.get('fort') or interrupted or preempted
-                                                   or state.get('scene_covered')
+                                                   or (state.get('scene_covered') and not accepted)
                                                    or mode_lost) else None)
         camp_target = state.get('target')
         if isinstance(camp_target, tuple):
