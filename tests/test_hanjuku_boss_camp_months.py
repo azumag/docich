@@ -139,6 +139,13 @@ def test_a_task_recall_without_a_position_falls_back_to_an_owned_castle():
     # The old tail returned None with several owned castles and no measured
     # position; the picker fallback then confirmed the camp itself.
     assert _recall_goal(memory) == chart.home_castle(4)
+    # Retreat/anonymous rechecks are also explicit return instructions (g1639
+    # ch10 キッシュ: goal=None confirmed the camp itself and looped).
+    for flag in ('retreat_recheck', 'anonymous_recheck'):
+        recheck_mem = {'chapter': 10, 'captured': ['アルマムーン', 'トルストリア', 'マカリア'],
+                       '_run_identity': dict(IDENTITY),
+                       'flow': {'recall': {flag: True}}}
+        assert _recall_goal(recheck_mem) == chart.home_castle(10)
     # An ordinary camp recall keeps the conservative unresolved result.
     memory['flow']['recall'].pop('task_recall')
     assert _recall_goal(memory) is None
