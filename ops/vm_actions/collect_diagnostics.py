@@ -8892,6 +8892,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1941-ch9-boss-orbit-wall-relay",
             "hanjuku-chart-v1942-sortie-card-return-ledger",
             "hanjuku-chart-v1943-favard-egg-capture",
+            "hanjuku-chart-v1944-egg-capture-boss-route-cattlemu",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
