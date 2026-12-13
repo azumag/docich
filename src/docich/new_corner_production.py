@@ -8,7 +8,7 @@ one ``corner_id`` resolves to its ``CORNER_SPECS`` entry and the same code path
 2. collects verified public-Web material through the shared
    :mod:`docich.web_material` adapter (no corner-specific search HTTP, no
    OpenCode research prepass — the #1767 contract),
-3. generates only the content fields through one bounded ``RADIO:*``
+3. generates only the content fields through one bounded ``CORNER:*``
    direct-API chain, and
 4. assembles a record the runtime layer validates with the same contract
    functions a synthetic fixture passes (``build_draft`` / ``render_overlay``
@@ -49,7 +49,7 @@ from .web_material import (
 )
 
 ENABLE_ENV = "DOCICH_NEW_CORNER_ENABLED"
-LABEL = "RADIO:new-corner-draft"
+LABEL = "CORNER:new-corner-draft"
 MAX_DIRECT_REQUEST_BYTES = 32768
 REQUEST_METADATA_RESERVE = 1024
 MAX_AGENTS = 8

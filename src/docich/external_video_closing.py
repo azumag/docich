@@ -126,7 +126,7 @@ def _generate(g, agents: str, minutes: int, *, settings: dict | None = None) -> 
 
     env = {**os.environ, "DOCICH_ALLOW_REAL_AI": "1"}
     prompt = build_prompt(minutes, settings if settings is not None else corner_settings(g))
-    result = run_prompt(g, label="RADIO:flyhome-closing", agents=agents, prompt_text=prompt,
+    result = run_prompt(g, label="CORNER:flyhome-closing", agents=agents, prompt_text=prompt,
                         timeout=GENERATE_TIMEOUT_S, timeout_sec=float(GENERATE_TIMEOUT_S + 30), env=env)
     if result.returncode != 0:
         return None

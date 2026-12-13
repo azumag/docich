@@ -218,7 +218,9 @@ def test_radio_improve_gate_holds_radio_only(tmp_path):
 
     assert gate("RADIO:x") is False
     for label in ("IMPROVE:paper-improve", "IMPROVE:nethack-improve",
-                  "IMPROVE:retro-improve", "CORNER:mystery"):
+                  "IMPROVE:retro-improve", "CORNER:mystery",
+                  "CORNER:paper-script", "CORNER:tsuitate-review",
+                  "IMPROVE:market-stocks-selector"):
         assert gate(label) is True
 
 
@@ -257,6 +259,36 @@ def test_improve_callers_use_improve_prefix():
     assert paper_improve.IMPROVE_LABEL == "IMPROVE:paper-improve"
     assert 'label="IMPROVE:retro-improve"' in (ROOT / "src/docich/corner_improve.py").read_text(encoding="utf-8")
     assert 'label="IMPROVE:nethack-improve"' in (ROOT / "src/docich/nethack_daily_improve.py").read_text(encoding="utf-8")
+
+
+def test_phase3_migrated_labels_are_pinned():
+    """Phase 3: corner callers moved to CORNER:, market labs to IMPROVE:."""
+    from docich import (mystery_narration, new_corner_production,
+                        research_paper_draft, trpg_generation, trpg_narration,
+                        tsuitate_narration)
+    from docich.trading import corner_script, paper_ai_canary
+
+    assert mystery_narration.NARRATION_LABEL == "CORNER:mystery-narration"
+    assert new_corner_production.LABEL == "CORNER:new-corner-draft"
+    assert research_paper_draft.LABEL == "CORNER:paper-corner-draft"
+    assert corner_script.SCRIPT_LABEL == "CORNER:paper-script"
+    assert corner_script.NEXT_SCRIPT_LABEL == "CORNER:paper-next"
+    assert paper_ai_canary.CANARY_LABEL == "CORNER:paper-canary"
+    assert trpg_generation.GENERATION_LABEL == "CORNER:trpg-scenario"
+    assert trpg_narration.NARRATION_LABEL == "CORNER:trpg-narration"
+    assert tsuitate_narration.REVIEW_LABEL == "CORNER:tsuitate-review"
+    assert tsuitate_narration.CHUNK_LABEL == tsuitate_narration.REVIEW_LABEL
+
+    # Inline labels (no exported constant) are pinned at their call sites.
+    def source(*parts):
+        return (ROOT / "src/docich").joinpath(*parts).read_text(encoding="utf-8")
+
+    assert 'label="CORNER:flyhome-closing"' in source("external_video_closing.py")
+    assert 'label="CORNER:jiji-news-briefing"' in source("jiji_news_briefing.py")
+    assert 'label=f"IMPROVE:market-{book.market}"' in source(
+        "trading/markets/lab.py")
+    assert 'label="IMPROVE:market-stocks-selector"' in source(
+        "trading/markets/selector_lab.py")
 
 
 def test_webui_chain_hint_knows_new_lanes():

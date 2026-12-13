@@ -12,7 +12,7 @@ record before the switch committed) and never talks to Twitch.
 All rows share the single state file ``new_corner.json``; ``state["game"]``
 records which view owns it, so a second row can never start while the first
 still holds a non-terminal state. The production path (real material
-collection + ``RADIO:*`` generation) stays behind
+collection + ``CORNER:*`` generation) stays behind
 ``DOCICH_NEW_CORNER_ENABLED`` — while that flag is off the manager reports
 ineligible and rotation behaviour is unchanged.
 """

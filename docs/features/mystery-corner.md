@@ -153,7 +153,7 @@ src/docich/
 - catalog 行: `{ id = "mystery", adapter = "mystery", game = "mystery-view",
   enabled = true, duration_minutes = 30, audio_enabled = true }`（#684 2026-10-18 承認）。
 - ナレーション: `[mystery_corner].narration_agents`（空 = 定型文のみ・課金実行なし）。
-  LLM は `RADIO:mystery-narration` ラベルで共有 dispatch され、出力は sanitize 後にのみ
+  LLM は `CORNER:mystery-narration` ラベルで共有 dispatch され、出力は sanitize 後にのみ
   読み上げられる。reveal フェーズは常に定型文。
 - view は `mystery_view.json`（0600・256KiB上限・atomic）だけを読む。書くのは corner のみ。
   runtime generation 束縛（tsuitate_show と同じ規則）で、別世代の配信には出ない。

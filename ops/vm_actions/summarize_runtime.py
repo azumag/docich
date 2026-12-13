@@ -250,7 +250,7 @@ def _component_bucket(event):
     label = str(event.get("component") or "").lower()
     if label.startswith("news:spam_check"):
         return "news_spam_check"
-    if label.startswith(("radio", "news", "jiji", "celebration")):
+    if label.startswith(("radio", "news", "jiji", "celebration", "corner")):
         if "prepass" in label:
             return "radio_prepass"
         return "radio_main"

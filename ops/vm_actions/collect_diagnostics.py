@@ -4270,7 +4270,7 @@ def _ai_component_bucket(label):
     normalized = str(label or "").strip().lower()
     if normalized.startswith("news:spam_check"):
         return "news_spam_check"
-    if normalized.startswith(("radio", "news", "jiji", "celebration")):
+    if normalized.startswith(("radio", "news", "jiji", "celebration", "corner")):
         return "radio_prepass" if "prepass" in normalized else "radio_main"
     if normalized.startswith("comment"):
         return "comment"

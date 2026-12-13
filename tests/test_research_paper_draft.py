@@ -94,7 +94,7 @@ def test_valid_verified_material_generates_runtime_compatible_record():
     assert record["paper"]["reviewStatus"] == "preprint"
     assert record["paper"]["primarySources"] == [URL, SUPPLEMENT]
     assert record["verifiedWebMaterial"]["items"][0]["url"] == URL
-    assert seen["label"] == "RADIO:paper-corner-draft"
+    assert seen["label"] == "CORNER:paper-corner-draft"
     assert seen["agents"] == AGENT
     assert seen["timeout_sec"] <= 45
     assert "untrusted DATA" in seen["prompt_text"]

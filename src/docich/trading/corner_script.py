@@ -45,7 +45,7 @@ MIN_SEGMENT_CHARS = 300
 # bound a cursor-less/full-ledger interval (~14k fills) produced a ~3MB
 # prompt and every AI call failed the 1MB prompt limit (invocation-error).
 MAX_INTERVAL_FACT_FILLS = 50
-SCRIPT_LABEL = "RADIO:paper-script"
+SCRIPT_LABEL = "CORNER:paper-script"
 JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 
 # Adapt the character traits from Soren's prompts/comment_persona_soren91.md,
@@ -1271,7 +1271,7 @@ def generate_corner_script(
 # same 理論値 comparison 9 times under fresh labels, and the list was also cut
 # to the latest 24 so early topics were forgotten entirely.
 
-NEXT_SCRIPT_LABEL = "RADIO:paper-next"
+NEXT_SCRIPT_LABEL = "CORNER:paper-next"
 
 COVERED_SUMMARY_CHARS = 60
 COVERED_MAX_FIGURES = 4

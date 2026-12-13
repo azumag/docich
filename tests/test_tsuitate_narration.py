@@ -304,7 +304,7 @@ def test_overlay_body_is_bounded_and_prefixed_with_the_result():
 
 
 def test_review_label_is_a_dispatch_legal_identifier():
-    """The shared dispatcher only accepts COMMENT/RADIO labels.
+    """The shared dispatcher accepts the CORNER lane label.
 
     A label that fails `validate_label` would make every 感想戦 fall back to the
     fixed text, so the contract is pinned here.
@@ -312,7 +312,7 @@ def test_review_label_is_a_dispatch_legal_identifier():
     from docich.llm.policy import validate_label
 
     assert validate_label(tn.REVIEW_LABEL) == tn.REVIEW_LABEL
-    assert tn.REVIEW_LABEL.startswith("RADIO")
+    assert tn.REVIEW_LABEL.startswith("CORNER")
 
 
 # --- 感想戦前のオーディオ境界待ち -----------------------------------------

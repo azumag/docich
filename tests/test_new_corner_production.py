@@ -309,7 +309,7 @@ AGENTS = "openrouter-api:openai/gpt-4.1-nano,sarashina-api:sarashina3-nano"
 
 def _generator(output=None):
     def run(_g, *, label, agents, prompt_text, timeout_sec=None, env=None):
-        assert label.startswith("RADIO:")
+        assert label.startswith("CORNER:")
         assert "openrouter-api" in agents
         return DispatchResult(
             returncode=0,

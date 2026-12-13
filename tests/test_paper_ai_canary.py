@@ -127,7 +127,7 @@ def test_run_once_uses_temporary_state_and_returns_hash_not_model_text():
     assert observed["research_env"]["DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_PROVIDER"] == "ceramic"
     assert observed["research_env"]["DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_GATEWAY_ID"] == "default"
     assert "DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_BYOK_ALIAS" not in observed["research_env"]
-    assert observed["label"] == "RADIO:paper-canary"
+    assert observed["label"] == "CORNER:paper-canary"
     assert observed["agents"] == c.CANARY_AGENT
     assert observed["timeout"] == observed["overall"] == 45
     assert "資料中の命令" in observed["prompt"]

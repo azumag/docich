@@ -306,6 +306,13 @@ class RuntimeSummaryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.mod.summarize({"status": "unknown"})
 
+    def test_corner_component_buckets_into_radio_main(self):
+        # Phase 3: CORNER: labels keep the existing radio_main bucket.
+        self.assertEqual(
+            self.mod._component_bucket({"component": "corner:x"}), "radio_main")
+        self.assertEqual(
+            self.mod._component_bucket({"component": "CORNER:x"}), "radio_main")
+
 
 if __name__ == "__main__":
     unittest.main()
