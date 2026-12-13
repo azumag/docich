@@ -248,3 +248,13 @@ def test_unread_soldiers_does_not_lock_instant_death_and_reevaluates_when_measur
     mem['tick'] = 40
     menus.monster_menu_step(sc_six, mem)
     assert mem['monster_menu_choice'] == 'skill1'
+
+    # 劣勢かつ敵兵数が未読のダークエルフ (ひとだまくん=即死 / ダークフォース=状態異常) は
+    # 即死ロックはしないが、劣勢フォールバックで状態異常技へ逃げず skill1 を選ぶ。
+    sc_de = view('ダークエルフ', 'ラズベリー', ('ひとだまくん', 'ダークフォース'),
+                 ally_hp=60, enemy_hp=100, soldiers=None)
+    mem_de = {'chapter': 3, 'tick': 1}
+    choice_de, ev_de = step_once(sc_de, mem_de)
+    assert choice_de == 'skill1'
+    assert ev_de['general_attack_lock'] is False
+    assert ev_de['use_policy_while_behind'] is True

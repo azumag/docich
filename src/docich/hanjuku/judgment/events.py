@@ -361,9 +361,10 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
             and _fold_skill(chosen_row[0]) in _MONSTER_INSTANT_DEATH
             and chosen_row[2] <= 0
         )
-        general_locked = (opponent_kind == 'general'
-                          and choice in ('skill1', 'skill2')
-                          and (s1 if choice == 'skill1' else s2) > 0
+        positive_general = (opponent_kind == 'general'
+                            and choice in ('skill1', 'skill2')
+                            and (s1 if choice == 'skill1' else s2) > 0)
+        general_locked = (positive_general
                           and (not chosen_is_instant_death or soldiers == 0))
         zero_slots = ([slot for slot, s in (('skill1', s1), ('skill2', s2)) if s == 0]
                       if opponent_kind == 'general' else [])
@@ -378,7 +379,7 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
                 'has_multi_hit_attack': has_multi_hit_attack,
                 'general_attack_lock': general_locked,
                 'general_zero_slots': zero_slots,
-                'use_policy_while_behind': (has_all_attack or general_locked),
+                'use_policy_while_behind': (has_all_attack or positive_general),
                 'skill1': expected_first,
                 'skill2': expected_second,
                 'score1': s1,
