@@ -34,6 +34,7 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                MELEE_HP_HOLD_FLOOR, _battle_context, _battle_labels, _begin_card_flow, _bind_battle_strategy,
                                _bind_event_duel, _bind_substitute_defender, _boss_tactics_allowed,
                                _card_chain_attempt_count, _card_damage_gate, _card_damage_key, _card_damage_recheck_resources,
+                               _card_selection_copy_entries,
                                _card_healing_needed, _card_miss_evidence, _confirm_card_effect,
                                _card_melee_ready, _card_menu_open_retry_due, _card_use_unclassified, _card_usable_here, _charted_melee, _command_open_critical_egg_melee, _command_open_dying_egg, _command_open_retry, _command_open_wait,
                                _critical_safe_card, _critical_survival_needed, _defender_egg_window, _defender_last_resort,
@@ -59,6 +60,7 @@ from ..os_layer.readers import STATUS_NAMES
 from ..os_layer.world import NAME, CAPTURE_READ_DELAY, garrison_lost
 from ..strategy.campaign import _castle_label, observe_chapter_castle, observe_chapter_general
 from ..strategy.kit import _is_boss_order
+from ..strategy.bargains import note_cards_returned
 from ..strategy.execution import bound_fields
 from ..strategy.orders import (LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie,
                                 clear_sortie_launch_priority,
@@ -2431,19 +2433,28 @@ def _launched_kit_cards(mem, step):
 
 
 def _launch_spent_counts(mem, cur, step):
-    """Per-sortie consumption without double-counting this battle's ledger rows."""
-    ledger = Counter(card for card in ((mem.get('kit_spent') or {}).get(step) or ())
-                     if isinstance(card, str))
-    selected = Counter(card for card in (cur.get('cards_selected') or ())
+    """Per-sortie consumption without double-counting this battle's copy episodes."""
+    sortie = _sorties(mem).get(step)
+    own = sortie.get('kit_spent') if isinstance(sortie, dict) else None
+    ledger_rows = own if isinstance(own, list) else ((mem.get('kit_spent') or {}).get(step) or ())
+    ledger = Counter(card for card in ledger_rows if isinstance(card, str))
+    selected = Counter(card for card in _card_selection_copy_entries(cur)
                        if isinstance(card, str))
-    settled = Counter(card for card in [*(cur.get('cards_used') or ()),
-                                        *(cur.get('cards_unclassified') or ())]
-                      if isinstance(card, str))
-    counts = Counter()
-    for card in set(ledger) | set(selected) | set(settled):
-        credited = min(settled[card], ledger[card])
-        current = max(selected[card], settled[card]) - credited
-        counts[card] = ledger[card] + max(current, 0)
+    used = Counter(card for card in (cur.get('cards_used') or ())
+                   if isinstance(card, str))
+    unclassified = Counter(card for card in (cur.get('cards_unclassified') or ())
+                           if isinstance(card, str))
+    unbooked = Counter(card for card in (cur.get('cards_unbooked_unclassified') or ())
+                       if isinstance(card, str))
+    booked_here = used + (unclassified - unbooked)
+    before_this_battle = ledger - booked_here
+    settled = used + unclassified
+    counts = Counter(before_this_battle)
+    for card in set(selected) | set(settled):
+        # A collapsed selection entry is the distinct physical copy episode.
+        # Confirmed/unconfirmed rows describe that same episode; only a
+        # selection-less legacy row adds consumption of its own.
+        counts[card] += selected[card] or settled[card]
     return counts
 
 
@@ -2463,6 +2474,63 @@ def _launched_leftover_cards(mem, cur):
             continue
         if _card_usable_in_battle(mem, cur, card):
             remaining.append(card)
+    return remaining
+
+
+def _sortie_return_binding(mem, cur, step):
+    """The departure receipt owned by this exact sortie attempt, if consistent.
+
+    A step can be re-launched while an earlier unit is still marching.  The
+    step's ``launched_orders`` snapshot then belongs to the newer unit, while
+    the arriving battle may belong to the older one.  New sortie records carry
+    their own receipt so retirement/promotion keeps the correct kit; legacy
+    records may fall back to the step snapshot only when its actor, source and
+    confirmation serial still match the sortie being closed.
+    """
+    sortie = _sorties(mem).get(step)
+    if not isinstance(sortie, dict):
+        return None
+    binding = sortie.get('departure_binding')
+    if not isinstance(binding, dict):
+        snapshot = (_world(mem).get('launched_orders') or {}).get(step)
+        binding = snapshot.get('departure_binding') if isinstance(snapshot, dict) else None
+    if not isinstance(binding, dict):
+        return None
+    confirm = sortie.get('confirmation_tick')
+    if (binding.get('step') != step or binding.get('general') != cur.get('ally')
+            or binding.get('general') != sortie.get('general')
+            or binding.get('source') != sortie.get('source')
+            or type(binding.get('confirm_tick')) is not int
+            or type(confirm) is not int or binding['confirm_tick'] != confirm):
+        return None
+    return binding
+
+
+def _launched_returning_cards(mem, cur, step):
+    """The physical unused card multiset a finished launch can return.
+
+    Unlike ``_launched_leftover_cards`` this is not battle-tactic evidence, so
+    a card unusable in this battle still counts. Only the receipt-backed
+    departure binding owned by this exact sortie attempt is authoritative
+    enough to credit back; a planned card list can include copies that were
+    never taken. Uncertain selected or unclassified copies stay spent: failing
+    to credit a copy is safe, while crediting a used copy makes the merchant
+    ask past the per-kind cap again.
+    """
+    binding = _sortie_return_binding(mem, cur, step)
+    cards = binding.get('cards') if isinstance(binding, dict) else None
+    if not isinstance(cards, list):
+        return []
+    missing = {card for card in (cur.get('cards_missing') or ()) if isinstance(card, str)}
+    spent = _launch_spent_counts(mem, cur, step)
+    remaining = []
+    for card in cards:
+        if not isinstance(card, str) or card in missing:
+            continue
+        if spent.get(card, 0) > 0:
+            spent[card] -= 1
+            continue
+        remaining.append(card)
     return remaining
 
 
@@ -2962,8 +3030,14 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         retreat = bool((cur.get('hero_retreat') or {}).get('selected'))
         lost_battle = outcome == 'loss' or retreat
         won_battle = outcome == 'win' and (enemy_hp == 0)
-        if castle and target and castle == target and (won_battle or lost_battle):
+        if (castle and target and castle == target and (won_battle or lost_battle)
+                and not attack_continues and cur.get('ally') == sortie.get('general')):
             result = 'won' if won_battle else ('retreated' if retreat else 'lost')
+            returned = []
+            credited = {}
+            if result == 'won':
+                returned = _launched_returning_cards(mem, cur, step)
+                credited = note_cards_returned(mem, returned)
             _sorties(mem).pop(step, None)
             clear_sortie_launch_priority(mem, step)
             history = mem.setdefault('sortie_history', [])
@@ -2972,10 +3046,16 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                             'outcome': result, 'tick': int(mem.get('tick') or 0),
                             'castle': castle, 'ally_hp': ally_hp, 'enemy_hp': enemy_hp})
             del history[:-40]
+            stock = mem.get('card_stock') if isinstance(mem.get('card_stock'), dict) else {}
             _record(mem, 'sortie_outcome', chart_step=step, general=sortie.get('general'),
                     castle=castle,
                     observed_metric={'outcome': result, 'ally_hp': ally_hp,
-                                     'enemy_hp': enemy_hp},
+                                     'enemy_hp': enemy_hp,
+                                     **({'cards_returned': list(returned),
+                                         'card_stock_credit': dict(credited),
+                                         'card_stock_after': {name: stock.get(name)
+                                                              for name in sorted(set(returned))}}
+                                        if returned else {})},
                     reason='戦闘結果で出撃の終了を差分記録し、行軍中の表示から外す')
     # g1163 2026-11-10 23:24: キール fell to 0 HP in a field encounter on the
     # way to おかざき (side None, castle None: a road battle bound to his

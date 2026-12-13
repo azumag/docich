@@ -240,6 +240,8 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         **_aimed_probe(mem, order['target'], step, snapshot.get('aimed_probe_cell')),
         'evidence': deepcopy({k: v for k, v in context.items() if k != 'departure_order'}),
         'tick': int(mem.get('tick') or 0),
+        **({'departure_binding': deepcopy(snapshot['departure_binding'])}
+           if 'departure_binding' in snapshot else {}),
         **({'confirmation_tick': snapshot['departure_binding']['confirm_tick']}
            if 'departure_binding' in snapshot else {})}
     from .house import _sortie_state_sig, _tally_sortie_attempt
@@ -3641,6 +3643,8 @@ def _commit_departure(mem, order, context, snapshot):
             ((_plan_region(mem).get('order_context') or {}).get(order['step']) or {}).items()
             if k != 'departure_order'}),
         'tick': int(mem.get('tick') or 0),
+        **({'departure_binding': deepcopy(snapshot['departure_binding'])}
+           if 'departure_binding' in snapshot else {}),
         **({'confirmation_tick': snapshot['departure_binding']['confirm_tick']}
            if 'departure_binding' in snapshot else {})}
     ((_plan_region(mem).get('order_context') or {}).get(order['step']) or {}).pop('departure_order', None)

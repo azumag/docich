@@ -6,6 +6,7 @@ last-castle guard. Returns plans and records; never pad input.
 """
 from __future__ import annotations
 
+from collections import Counter
 from copy import deepcopy
 
 from ... import hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust, hanjuku_reference as reference
@@ -3986,6 +3987,16 @@ def _finish_order(mem, state, **fields):
                 reason='出撃の発射が確定したため、割り込み再開の帰結を成立として記録')
             # A new sortie carries a fresh kit: attempted uses from the
             # previous one must not shrink it (``kit_spent`` is per sortie).
+            # Move the old multiset onto that sortie first; a re-launched boss
+            # step can still belong to the earlier unit when it enters late.
+            previous = _sorties(mem).get(step)
+            prior_spent = [card for card in ((mem.get('kit_spent') or {}).get(step) or ())
+                           if isinstance(card, str)]
+            if isinstance(previous, dict) and prior_spent:
+                own = previous.setdefault('kit_spent', [])
+                if isinstance(own, list):
+                    missing = Counter(prior_spent) - Counter(own)
+                    own.extend(missing.elements())
             (mem.get('kit_spent') or {}).pop(step, None)
             (mem.get('sortie_confirm_miss') or {}).pop(step, None)
         _record(mem, 'order_' + state, chart_step=step, **fields)

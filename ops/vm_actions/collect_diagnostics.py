@@ -8890,6 +8890,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1939-ch6-boss-entry-cell",
             "hanjuku-chart-v1940-card-census-stale-sortie",
             "hanjuku-chart-v1941-ch9-boss-orbit-wall-relay",
+            "hanjuku-chart-v1942-sortie-card-return-ledger",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

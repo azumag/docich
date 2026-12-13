@@ -209,3 +209,29 @@ def test_a_committed_departure_drops_the_miss_counters():
     assert _flow(mem)['departure_sent_miss'] == {}
     assert _plan_region(mem)['orders'][STEP] == 'launched'
     assert _sorties(mem)[STEP]['status'] == 'en_route'
+
+
+def test_a_committed_departure_sortie_carries_its_own_departure_receipt():
+    mem = order_mem()
+    binding = {'step': STEP, 'general': 'ゼウス', 'source': 'ハヤク',
+               'confirm_tick': 450, 'cards': ['ファバード']}
+    _commit_departure(mem, dict(ORDER), {'general': 'ゼウス'},
+                      {'source': 'ハヤク', 'purpose': 'move',
+                       'departure_binding': binding})
+    sortie = _sorties(mem)[STEP]
+    assert sortie['confirmation_tick'] == 450
+    assert sortie['departure_binding'] == binding
+    assert sortie['departure_binding'] is not binding
+
+
+def test_a_relaunch_preserves_the_previous_sorties_spent_multiset_before_reset():
+    mem = order_mem()
+    previous = {'general': 'ヴィーナス', 'source': 'ハヤク', 'target': 'タオ',
+                'status': 'en_route', 'tick': 400}
+    _world(mem).setdefault('sorties', {})[STEP] = previous
+    mem['kit_spent'] = {STEP: ['ファバード']}
+    _commit_departure(mem, dict(ORDER), {'general': 'ゼウス'},
+                      {'source': 'ハヤク', 'purpose': 'move'})
+    assert previous['kit_spent'] == ['ファバード']
+    assert mem['kit_spent'] == {}
+    assert 'kit_spent' not in _sorties(mem)[STEP]
