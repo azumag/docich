@@ -136,6 +136,34 @@ def note_card_carried(mem, name, shown, taken):
         inferred.pop(name, None)
 
 
+def note_cards_returned(mem, names):
+    """Credit unused carried cards that re-enter the field inventory.
+
+    The live ch10 measurement (2026-12-13) showed a won target sortie's unused
+    ファバード back in the next sortie panel. Only a known ledger entry can be
+    incremented exactly; an unknown kind stays unknown rather than inventing
+    the returned count as its whole stock. Returns the per-kind credited counts.
+    """
+    stock = mem.get('card_stock')
+    if not isinstance(stock, dict) or not isinstance(names, (list, tuple)):
+        return {}
+    quantities = {}
+    for name in names:
+        if isinstance(name, str) and name:
+            quantities[name] = quantities.get(name, 0) + 1
+    credited = {}
+    for name, qty in quantities.items():
+        count = held(mem, name)
+        if count is None:
+            continue
+        stock[name] = min(count + qty, HOLD_CAP)
+        credited[name] = stock[name] - count
+        inferred = mem.get('card_stock_inferred_full')
+        if isinstance(inferred, dict):
+            inferred.pop(name, None)
+    return credited
+
+
 def forget_held(mem, names):
     """Make ``names`` unknown in the ledger (a cancelled sortie's carried cards)."""
     stock = mem.get('card_stock')

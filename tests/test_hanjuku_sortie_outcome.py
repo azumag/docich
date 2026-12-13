@@ -63,6 +63,58 @@ def test_a_win_at_the_target_closes_the_sortie_as_won():
     assert mem['sortie_history'][-1]['outcome'] == 'won'
 
 
+def test_a_win_returns_only_the_unused_launched_cards_to_field_stock():
+    mem = memory(30, 0)
+    step = 'A:x:M1'
+    mem['card_stock'] = {'ファバード': 94, 'ゼンマイン': 83, 'イッテツーン': 97}
+    mem['kit_spent'] = {step: ['ゼンマイン', 'イッテツーン']}
+    mem['world']['launched_orders'] = {
+        step: {'general': 'ペコリーノ', 'cards': ['ファバード', 'ゼンマイン', 'イッテツーン'], 'departure_binding': {'cards': ['ファバード', 'ゼンマイン', 'イッテツーン']}}}
+    mem['battle']['cards_used'] = ['ゼンマイン', 'イッテツーン']
+    mem['battle']['cards_selected'] = ['ゼンマイン', 'イッテツーン']
+    battle.battle_end(mem, 'field')
+    assert mem['card_stock'] == {'ファバード': 95, 'ゼンマイン': 83, 'イッテツーン': 97}
+    metric = outcomes(mem)[-1]['observed_metric']
+    assert metric['cards_returned'] == ['ファバード']
+    assert metric['card_stock_credit'] == {'ファバード': 1}
+    assert metric['card_stock_after'] == {'ファバード': 95}
+
+
+def test_a_win_returns_duplicate_unused_copies_as_a_multiset():
+    mem = memory(30, 0)
+    step = 'A:x:M1'
+    mem['card_stock'] = {'ファバード': 97}
+    mem['kit_spent'] = {step: ['ファバード']}
+    mem['world']['launched_orders'] = {
+        step: {'general': 'ペコリーノ', 'cards': ['ファバード', 'ファバード', 'ゼンマイン'], 'departure_binding': {'cards': ['ファバード', 'ファバード', 'ゼンマイン']}}}
+    battle.battle_end(mem, 'field')
+    assert mem['card_stock']['ファバード'] == 98
+    assert 'ゼンマイン' not in mem['card_stock']
+    assert outcomes(mem)[-1]['observed_metric']['cards_returned'] == ['ファバード', 'ゼンマイン']
+
+
+def test_a_loss_does_not_book_unmeasured_card_returns():
+    mem = memory(0, 500)
+    step = 'A:x:M1'
+    mem['card_stock'] = {'ファバード': 94}
+    mem['world']['launched_orders'] = {
+        step: {'general': 'ペコリーノ', 'cards': ['ファバード'], 'departure_binding': {'cards': ['ファバード']}}}
+    battle.battle_end(mem, 'field')
+    assert mem['card_stock'] == {'ファバード': 94}
+    assert 'cards_returned' not in outcomes(mem)[-1]['observed_metric']
+
+
+def test_a_win_without_a_departure_receipt_does_not_credit_planned_cards():
+    mem = memory(30, 0)
+    step = 'A:x:M1'
+    mem['card_stock'] = {'ファバード': 94}
+    mem['world']['launched_orders'] = {
+        step: {'general': 'ペコリーノ', 'cards': ['ファバード']}}
+    battle.battle_end(mem, 'field')
+    assert mem['card_stock'] == {'ファバード': 94}
+    assert 'cards_returned' not in outcomes(mem)[-1]['observed_metric']
+
+
 def test_a_road_battle_leaves_the_march_running():
     # A field encounter at another castle is not the end of the sortie.
     mem = memory(0, 500, castle='トウトウ')

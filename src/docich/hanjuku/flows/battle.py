@@ -59,6 +59,7 @@ from ..os_layer.readers import STATUS_NAMES
 from ..os_layer.world import NAME, CAPTURE_READ_DELAY, garrison_lost
 from ..strategy.campaign import _castle_label, observe_chapter_castle, observe_chapter_general
 from ..strategy.kit import _is_boss_order
+from ..strategy.bargains import note_cards_returned
 from ..strategy.execution import bound_fields
 from ..strategy.orders import (LONG_MARCH_TICKS, SITE_LATE_ENTRY_TICKS, _bind_sortie,
                                 clear_sortie_launch_priority,
@@ -2466,6 +2467,34 @@ def _launched_leftover_cards(mem, cur):
     return remaining
 
 
+def _launched_returning_cards(mem, cur, step):
+    """The physical unused card multiset a finished launch can return.
+
+    Unlike ``_launched_leftover_cards`` this is not battle-tactic evidence, so
+    a card unusable in this battle still counts. Only the receipt-backed
+    departure binding is authoritative enough to credit back; a planned card
+    list can include copies that were never taken. Uncertain selected or
+    unclassified copies stay spent: failing to credit a copy is safe, while
+    crediting a used copy makes the merchant ask past the per-kind cap again.
+    """
+    snapshot = (_world(mem).get('launched_orders') or {}).get(step)
+    binding = snapshot.get('departure_binding') if isinstance(snapshot, dict) else None
+    cards = binding.get('cards') if isinstance(binding, dict) else None
+    if not isinstance(cards, list):
+        return []
+    missing = {card for card in (cur.get('cards_missing') or ()) if isinstance(card, str)}
+    spent = _launch_spent_counts(mem, cur, step)
+    remaining = []
+    for card in cards:
+        if not isinstance(card, str) or card in missing:
+            continue
+        if spent.get(card, 0) > 0:
+            spent[card] -= 1
+            continue
+        remaining.append(card)
+    return remaining
+
+
 def _leftover_cards(mem, cur):
     """owner 2026-11-26: 携行していて未使用の切り札（実測の携行元から）。
 
@@ -2964,6 +2993,11 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
         won_battle = outcome == 'win' and (enemy_hp == 0)
         if castle and target and castle == target and (won_battle or lost_battle):
             result = 'won' if won_battle else ('retreated' if retreat else 'lost')
+            returned = []
+            credited = {}
+            if result == 'won':
+                returned = _launched_returning_cards(mem, cur, step)
+                credited = note_cards_returned(mem, returned)
             _sorties(mem).pop(step, None)
             clear_sortie_launch_priority(mem, step)
             history = mem.setdefault('sortie_history', [])
@@ -2972,10 +3006,16 @@ def battle_end(mem, next_kind, *, defense_continues=False, actor_continues=False
                             'outcome': result, 'tick': int(mem.get('tick') or 0),
                             'castle': castle, 'ally_hp': ally_hp, 'enemy_hp': enemy_hp})
             del history[:-40]
+            stock = mem.get('card_stock') if isinstance(mem.get('card_stock'), dict) else {}
             _record(mem, 'sortie_outcome', chart_step=step, general=sortie.get('general'),
                     castle=castle,
                     observed_metric={'outcome': result, 'ally_hp': ally_hp,
-                                     'enemy_hp': enemy_hp},
+                                     'enemy_hp': enemy_hp,
+                                     **({'cards_returned': list(returned),
+                                         'card_stock_credit': dict(credited),
+                                         'card_stock_after': {name: stock.get(name)
+                                                              for name in sorted(set(returned))}}
+                                        if returned else {})},
                     reason='戦闘結果で出撃の終了を差分記録し、行軍中の表示から外す')
     # g1163 2026-11-10 23:24: キール fell to 0 HP in a field encounter on the
     # way to おかざき (side None, castle None: a road battle bound to his
