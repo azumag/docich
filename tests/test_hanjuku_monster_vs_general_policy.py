@@ -216,16 +216,19 @@ def test_woodball_self_destruct_is_not_blocked_by_general_zero_slots_on_stall():
     assert actions[-1] == 'skill2'
 
 
-def test_unread_soldiers_does_not_lock_instant_death_and_reevaluates_when_measured():
-    # 敵兵数が未読 (None) のときは即死技 (タマシイヌキ、対将0) にロックしない。
+def test_unread_soldiers_do_not_promote_instant_death_and_reevaluate_when_measured():
+    # 敵兵数が未読 (None) では即死技 (タマシイヌキ、対将0) を正ダメージ技より上にせず、
+    # 選ばれた通常攻撃のほうは従来どおりロックする。
     ev = {}
     choice = _monster_attack_policy_default(
         'ally', SimpleNamespace(name='デス', hp=60),
         SimpleNamespace(name='ラズベリー', hp=100),
         ['しにがみのカマ', 'タマシイヌキ'], 'しにがみのカマ', 'タマシイヌキ',
         60, 100, {}, evidence=ev)
-    assert choice == 'skill2'
-    assert ev['general_attack_lock'] is False
+    assert choice == 'skill1'
+    assert ev['general_attack_lock'] is True
+    assert ev['multiple'] is None
+    assert ev['score2'] == 0.5     # 未読時は撃破候補だが確定扱いしない
 
     # 実測で敵兵 0 のときは即死技でロックする。
     ev_zero = {}
@@ -238,14 +241,15 @@ def test_unread_soldiers_does_not_lock_instant_death_and_reevaluates_when_measur
     assert ev_zero['general_attack_lock'] is True
 
     # 最初の観測で敵兵数が未読のままキャッシュされても、確定前に敵兵6体が読めれば再評価される。
-    sc_unread = view('デス', 'ラズベリー', ('しにがみのカマ', 'タマシイヌキ'),
+    # 未読では単体ダメージ技、実測で兵士がいれば全体攻撃へ変わる行で確認する。
+    sc_unread = view('レッドドラゴン', 'ラズベリー', ('ウイング', 'マグマふんしゃ'),
                      ally_hp=200, enemy_hp=100, soldiers=None)
-    sc_six = view('デス', 'ラズベリー', ('しにがみのカマ', 'タマシイヌキ'),
+    sc_six = view('レッドドラゴン', 'ラズベリー', ('ウイング', 'マグマふんしゃ'),
                   ally_hp=200, enemy_hp=100, soldiers=6)
     mem = {'chapter': 3, 'tick': 20}
     menus.monster_menu_step(sc_unread, mem)
     assert mem['monster_menu_choice'] == 'skill2'
-    mem['tick'] = 40
+    mem['tick'] = 21       # 同一ターン保持の窓内でも、確定前の実測で再評価する
     menus.monster_menu_step(sc_six, mem)
     assert mem['monster_menu_choice'] == 'skill1'
 
@@ -258,3 +262,17 @@ def test_unread_soldiers_does_not_lock_instant_death_and_reevaluates_when_measur
     assert choice_de == 'skill1'
     assert ev_de['general_attack_lock'] is False
     assert ev_de['use_policy_while_behind'] is True
+
+
+def test_same_turn_stall_latch_does_not_resurrect_a_blocked_zero_skill():
+    mem = {'tick': 10}
+    ally = SimpleNamespace(name='なると', hp=300)
+    enemy = SimpleNamespace(name='ラズベリー', hp=45)
+    assert menus._monster_stall_switch(
+        mem, 'ally', ally, enemy, 'skill2', 2, enemy_soldiers=6) == 'skill2'
+
+    mem['tick'] = 11
+    assert menus._monster_stall_switch(
+        mem, 'ally', ally, enemy, 'skill1', 2, enemy_soldiers=6,
+        blocked=('skill2',)) == 'skill1'
+    assert mem['monster_stall']['turns'] == {'skill2': 1}

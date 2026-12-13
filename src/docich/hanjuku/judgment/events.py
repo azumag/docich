@@ -265,12 +265,17 @@ def _score_monster_attack(entry, opponent_kind, multiple):
     self_damage = entry[5] if len(entry) > 5 else False
     if self_damage:
         return -1
-    # 即死 is guaranteed against a lone general, so it outranks any damage
-    # total; against monsters/bosses it stays an unquantified low chance and
-    # must not displace a damaging skill (existing Excalibur/Unicorn policy).
-    if (opponent_kind == 'general' and not multiple
-            and _fold_skill(_name) in _MONSTER_INSTANT_DEATH):
-        return 10 ** 6
+    # 即死 is guaranteed against a measured lone general, so it outranks any
+    # damage total there. While the soldier line is unread it remains only an
+    # unproven candidate: keep it above a zero-effect/status row but below every
+    # positive damage row, and never treat None as measured zero. Against
+    # monsters/bosses it stays an unquantified low chance and must not displace
+    # a damaging skill (existing Excalibur/Unicorn policy).
+    if opponent_kind == 'general' and _fold_skill(_name) in _MONSTER_INSTANT_DEATH:
+        if multiple is False:
+            return 10 ** 6
+        if multiple is None:
+            return 0.5
     base = vs_monster if opponent_kind == 'monster' else vs_general
     h = hits if isinstance(hits, int) and hits > 0 else 1
     dmg = base * h
@@ -282,7 +287,7 @@ def _score_monster_attack(entry, opponent_kind, multiple):
     if dmg <= 0:
         return 0
     if is_all:
-        return (200000 + dmg) if opponent_kind == 'general' and multiple else dmg
+        return (200000 + dmg) if opponent_kind == 'general' and multiple is True else dmg
     if opponent_kind == 'general':
         return 100000 + h * 1000 + dmg
     return 100000 + dmg
@@ -336,7 +341,10 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
         battle = mem.get('battle') if isinstance(mem, dict) else None
         if isinstance(battle, dict) and type(battle.get('enemy_soldiers')) is int:
             soldiers = battle['enemy_soldiers']
-    multiple = type(soldiers) is int and soldiers > 0
+    # ``multiple`` is tri-state: True/False only when the soldier line was
+    # measured, None while unread. Instant death is guaranteed only for a
+    # measured lone general; an unread line must not be treated as zero.
+    multiple = (soldiers > 0) if type(soldiers) is int else None
     has_all_attack = any(len(row) > 4 and row[4] is True
                          for row in (data['skill1'], data['skill2']))
     has_multi_hit_attack = any(len(row) > 3 and type(row[3]) is int and row[3] > 1

@@ -47,14 +47,30 @@ def test_effect_only_skill_never_beats_a_damaging_skill():
     assert choose('デス', 'エッグスライム', 'しにがみのカマ', 'タマシイヌキ') == 'skill1'
 
 
-def test_instant_death_wins_on_a_lone_general_turn():
-    # 即死 is guaranteed against a general but a low chance against a monster.
-    assert choose('エクスカリバー', 'カシュー', 'エクスカリバる', 'マサムネる') == 'skill1'
-    assert choose('ユニコーン', 'カシュー', 'つのでつく', 'うしろあしキック') == 'skill1'
-    assert choose('デス', 'カシュー', 'しにがみのカマ', 'タマシイヌキ') == 'skill2'
+def test_instant_death_wins_on_a_measured_lone_general_turn():
+    # 即死 is guaranteed only when the soldier line was measured as zero;
+    # an unread line is not evidence that the general is alone.
+    lone = {'enemy_soldiers': 0}
+    assert choose('エクスカリバー', 'カシュー', 'エクスカリバる', 'マサムネる',
+                  battle=lone) == 'skill1'
+    assert choose('ユニコーン', 'カシュー', 'つのでつく', 'うしろあしキック',
+                  battle=lone) == 'skill1'
+    assert choose('デス', 'カシュー', 'しにがみのカマ', 'タマシイヌキ',
+                  battle=lone) == 'skill2'
     # A general's soldiers keep the existing ALL/damage ranking instead.
     assert choose('エクスカリバー', 'カシュー', 'エクスカリバる', 'マサムネる',
                   battle={'enemy_soldiers': 3}) == 'skill2'
+
+
+def test_unread_enemy_soldiers_keep_instant_death_below_positive_damage():
+    evidence = {}
+    assert choose('デス', 'カシュー', 'しにがみのカマ', 'タマシイヌキ',
+                  evidence=evidence) == 'skill1'
+    assert evidence['enemy_soldiers'] is None
+    assert evidence['multiple'] is None
+    assert evidence['choice'] == 'skill1'
+    assert evidence['score2'] == 0.5
+    assert evidence['general_attack_lock'] is True   # 選ばれた正ダメージ技のほうは固定する
 
 
 def test_unregistered_monster_and_unverified_menu_fail_closed():
