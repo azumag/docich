@@ -8900,6 +8900,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1948-monster-instant-death-measured-zero",
             "hanjuku-chart-v1949-monster-status-repeat-latch",
             "hanjuku-chart-v1950-ch10-boss-armamoon-only",
+            "hanjuku-chart-v1951-ch10-relay-camp-audit-exemption",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

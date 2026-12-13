@@ -2777,16 +2777,18 @@ def _camp_recall_dispatched(mem, state, general):
 
 
 def _boss_camp_within_exemption(mem, general, row):
-    from .. import hanjuku_chart as chart
-    from .state.camp_policy import BOSS_CAMP_EXEMPT_MONTHS
+    from .state.camp_policy import (BOSS_CAMP_EXEMPT_MONTHS,
+                                    CH10_WH_RELAY_EXTRA_MONTHS,
+                                    _boss_camp_holds_siege, _boss_move_ready)
 
-    marker = row.get('marker') if isinstance(row, dict) else None
-    candidate = marker.get('castle_candidate') if isinstance(marker, dict) else None
     exempt = mem.get('boss_camp_exempt')
     months = exempt.get(general) if isinstance(exempt, dict) else None
-    return (isinstance(candidate, str) and chart.is_boss_castle(candidate)
-            and row.get('broken') is not True
-            and type(months) is int and months <= BOSS_CAMP_EXEMPT_MONTHS)
+    chapter = mem.get('chapter')
+    limit = BOSS_CAMP_EXEMPT_MONTHS
+    if chapter == 10 and _boss_move_ready(row, chapter):
+        limit += CH10_WH_RELAY_EXTRA_MONTHS
+    return (_boss_camp_holds_siege(row, chapter)
+            and type(months) is int and months <= limit)
 
 
 def _build_camp_abandon_incident(runtime, state, after, stay, now):
