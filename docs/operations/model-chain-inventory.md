@@ -179,6 +179,9 @@ longcat / space-bunny は、シェル系の共通チェーンに加えて TOML �
 - 段階案: (1) `defaults.json` を実際のチェーンに合わせ、WebUI が `.env` に既定値を固定する経路（§5）を止める。
   (2) docich 側のチェーン正本から、シェルへ env で渡す。(3) 旧シェル既定を撤去する。
   (1) は #6731 / #6737 で完了済み。
+  Phase 4a（docich 正本モジュール `src/docich/llm/chain_defaults.py` ＋
+  `build_webui_resources.py` の同期/CI 検証＋ `bin/docich-chain-defaults` launcher 整備）は完了し、
+  残るは Phase 4b（`soviet_now` 側での接続）である。
 - 制約: `config.sh` は別リポジトリ（`azumag/soviet_now`）なので、変更はそちらの PR と docich の gitlink 更新が要る。
   既定値の変更は worker の完全再起動まで効かず、A/B 稼働中は Soren の反映が保留される。
 - ドリフトを防ぐテストは、submodule の本文に完全一致する基準を置かない（gitlink の更新のたびに docich の CI が赤くなる）。
