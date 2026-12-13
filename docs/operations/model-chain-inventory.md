@@ -1,10 +1,11 @@
-# モデルチェーン棚卸し（2026-12-12、挙動変更なし）
+# モデルチェーン棚卸し（2026-12-14 更新、TOML 整理反映済み）
 
 AI 呼び出しの整理（#6721 まで）の後、「モデルチェーンの定義はどこにあり、どれが実際に使われるか」を
-リポジトリだけで実測した記録。**この文書は値も挙動も変えない。** 統合の設計は §7 に案として置くだけで、
-実装していない。
+リポジトリだけで実測した記録。2026-12-14 に、docich 側の TOML チェーンから longcat / space-bunny を外し、
+読み手のない `[retro_corner] improve_direct_agents` を削除した状態へ更新した（§8）。
 
-- 基準: docich `main` `4d03621a0e`（2026-12-12 実測）
+- 基準: docich `main` `28f620593c` ＋上記の TOML 整理（2026-12-14 更新）。§2 の解決順序、§3 の解消前の表、
+  §6 の WebUI 実測は 2026-12-11〜12 の記録のままで、再実測していない。
 - 範囲: リポジトリで読める定義（`games/soviet_now/core/config.sh`、`src/docich/webui_resources/defaults.json`、
   `config/*.toml`、`src/docich/` の読み手）。
 - 範囲外: 本番 VM の `.env` と稼働状態。ここは §6 に「未確認」としてまとめる。この文書は `.env` の中身も VM 固有の値も
@@ -19,9 +20,10 @@ AI 呼び出しの整理（#6721 まで）の後、「モデルチェーンの�
 
 `docich.llm` 側のレーンは COMMENT / RADIO / CORNER / IMPROVE / RESEARCH。直接 API を許すのは
 COMMENT / RADIO / CORNER / IMPROVE だけで、RESEARCH・PREPASS を含むラベルは CLI のみ
-（`direct_label_allowed()`、`src/docich/llm/policy.py`）。チェーン文字列の検証は `direct_chain()` に集約済みだが、
-次のファイルにはまだ個別の検証が残る: `paper_corner.py`、`hanjuku_chart_adjust.py`（と `hanjuku_speedrun/` の複製）、
-`nethack_daily_improve.py`、`trading/cli.py`、`trading/markets/__main__.py`。
+（`direct_label_allowed()`、`src/docich/llm/policy.py`）。チェーン文字列の検証は `direct_chain()` に集約済みで、
+以前は個別の検証が残っていた `paper_corner.py`、`hanjuku_chart_adjust.py`、`hanjuku_speedrun/` の複製、
+`nethack_daily_improve.py`、`trading/cli.py`、`trading/markets/__main__.py` の 6 ファイルもすべて
+`direct_chain()` を使う（#6732 / #6736）。
 
 ## 2. シェル系の解決順序
 
@@ -59,7 +61,7 @@ COMMENT / RADIO / CORNER / IMPROVE だけで、RESEARCH・PREPASS を含むラ�
 
 ## 3. ドリフト: `config.sh` と WebUI の `defaults.json`
 
-> **2026-12-12 解消**: オーナー決定（§8）に従い、`defaults.json` の 3 キーを `config.sh` の既定（Vercel A+B 展開後）に
+> **2026-12-12 解消（#6731）**: オーナー決定（§8）に従い、`defaults.json` の 3 キーを `config.sh` の既定（Vercel A+B 展開後）に
 > 合わせた。下表は解消前の記録。4 件が既定に戻らないことは `tests/test_opencode_go_free_chain.py` で固定している。
 
 `defaults.json` は手で保守している「表示用の既定値」で、`config.sh` と同期する仕組みが無い。
@@ -82,8 +84,8 @@ laguna は 2026-09-05 に「本番から同期」として `config.sh` に入っ
 
 `_effective_value`（`webui.py`）は §2 の 1・3 だけを再実装している。
 
-- `.env` に値が無ければ `config.sh` ではなく **`defaults.json` を返す**。実際に動くチェーンと、画面に出る「実効値」が
-  §3 の差の分だけ違う。
+- `.env` に値が無ければ `config.sh` ではなく **`defaults.json` を返す**。§3 の表の差は #6731 で解消したが、
+  同期する仕組みは無いので、今後 `config.sh` だけを変えると画面の「実効値」と実際がずれる。
 - `VERCEL_FREE_AGENTS` の空文字による停止を扱わない（`defaults.json` に Vercel の項目が固定で入っている）。
 - ピーク帯の並べ替え（§2-5）と退役 MiniMax の除去（§2-4）は反映しない（これは「基底」の表示としては妥当）。
 - 画面の「実効値」・ピーク状態・バックオフの既知エージェント一覧は、いずれも `defaults.json` を元にしている。
@@ -100,10 +102,11 @@ laguna は 2026-09-05 に「本番から同期」として `config.sh` に入っ
 | `[paper_corner] script_agents` | `paper_corner.py` `_script_agents_for_dispatch` | 自動。ただし `DOCICH_PAPER_SCRIPT_DIRECT_ENABLED=0`（既定）のときだけ使う |
 | `[paper_corner] direct_script_agents` | 同上 | 上の env が `1` のときだけ使う。env の本番値は未確認 |
 | `[paper_corner] improve_agents` | 市場 PAPER の `trading/markets/__main__.py` `_improvement_agents`（TOML を直読み） | 読み手あり（間接）。`[ai] agents` が空で `DOCICH_MARKET_PAPER_DIRECT_ENABLED=0`（既定）のときのフォールバックに使う。市場 PAPER の AI 改善が本番で起動するかは未確認。なお `PaperCornerManager.improve_agents`（`paper_corner.py:112`）への代入は、`src/` に読み手がない（テストだけが読む） |
-| `[paper_corner] improve_direct_agents` | `_paper_corner_improve_agents`（`DOCICH_PAPER_IMPROVE_DIRECT_ENABLED=1` のときだけ） | 実質の読み手なし。結果は上記の未使用属性に入るだけ。検証は構築時に走り、env が `1` で値が空だと例外になる。市場 PAPER は自前の `[ai] direct_agents` を使うので、このキーは読まない |
+| `[paper_corner] improve_direct_agents` | `_paper_corner_improve_agents`（`DOCICH_PAPER_IMPROVE_DIRECT_ENABLED=1` のときだけ） | 実質の読み手なし。結果は上記の未使用属性に入るだけ。検証は構築時に走り、env が `1` で値が空だと例外になる。市場 PAPER は自前の `[ai] direct_agents` を使うので、このキーは読まない。それでも、削除すると `DOCICH_PAPER_IMPROVE_DIRECT_ENABLED=1` の環境で初期化例外となり、rotation 全体が失敗するため残す（`CornerRotationManager` は構築時に catalog の全 adapter を作り、PAPER の adapter がこの検証を通る） |
 | `[retro_corner] improve_agents` | `retro_corner.py` `improve_once` | 手動のみ（終了時の自動起動は撤去済み。`retro-corner improve-once`） |
-| `[retro_corner] improve_direct_agents` | 見つからない | 検索範囲（`src/`・`ops`・`scripts`・`.github`・`docs`）では参照なし。キー名を組み立てて読む書き方も `direct_agents` の全文検索で探したが該当なし。TOML の注記は PAPER 用の env（`DOCICH_PAPER_IMPROVE_DIRECT_ENABLED`）を指している |
+| `[retro_corner] improve_direct_agents`（削除済み） | 見つからない | 2026-12-14 に `config/docich.soren-live.toml` から削除した。削除前の検索範囲（`src/`・`ops`・`scripts`・`.github`・`docs`・`tests`）では参照なし |
 | `[nethack_corner] daily_improvement_direct_agents` | `nethack_daily_improve.py` | 手動のみ（日次 timer は撤去済み。`docich nethack-daily-improve`） |
+| `[research_paper_corner] script_agents` | `research_paper_corner.py` `_run_discovery_primary_draft` → `research_paper_draft.generate_record` | 読み手あり。キーが無いか空なら `cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8`（現在の TOML 値と同じ）を使う。`direct_chain()` で検証する。`corner_adapters.py` の `ADAPTERS` と `[corner_rotation] corners` に登録が無く、自動起動の経路は見つからない |
 | `[tsuitate_corner] review_agents` | `tsuitate_narration.py` | 自動。非空であること自体が課金実行の同意になる |
 | `[jiji_news_corner] script_agents` | `adapters/jiji_news_program.py` | 自動 |
 | `[mystery_corner] narration_agents`（空） | `mystery_narration.py` | 経路は生きているが、空なので機能オフ（opt-in） |
@@ -112,14 +115,20 @@ laguna は 2026-09-05 に「本番から同期」として `config.sh` に入っ
 | `[hanjuku.periodic_commentary] agents` | `hanjuku_periodic_worker.py` → env → `hanjuku_scene_generate.sh` | 自動（§2 末尾） |
 | `config/market-paper.toml` `[ai] agents`（空）/ `direct_agents` | `trading/markets/__main__.py` `_improvement_agents` | `DOCICH_MARKET_PAPER_DIRECT_ENABLED` が `0`（既定）なら `agents`、空なら上の `[paper_corner] improve_agents` へフォールバック。`1` なら `direct_agents` だけを使い、フォールバックしない |
 
-longcat / space-bunny が現役で残っているのは TOML 側（`soren-live.toml` の PAPER・時事・追立て、半熟の
-chart_adjust）。シェル系の共通チェーンには入っていないので、**同じモデルが片方の系統にだけ載っている**。
+longcat / space-bunny は、シェル系の共通チェーンに加えて TOML 側からも除去済み（2026-12-14）。残るのは
+生成物の `config/games/hanjuku-speedrun.toml` の chart_adjust チェーン、`src/docich/llm/backoff.py` の組み込み
+86400 秒、`defaults.json` の `AI_BACKOFF_SEC_ITEMS`（いずれも speedrun の再生成待ち）。
 
 ## 5. WebUI から `defaults.json` の値が `.env` に書き込まれる経路
 
 `PUT /api/config`（`webui.py` の `_handle_put_config`）は、許可リスト内のキーを `.env` に書く。値が非空なら
-そのまま `KEY=値` になり、空文字なら行を削除して既定へ戻す（`PEAK_HOURS_WINDOWS` だけ例外）。フロントは
-次の 2 経路で、`defaults.json` 由来の値を送り得る。**どちらも静的なコード読みで確認した経路で、画面操作での再現はしていない。**
+そのまま `KEY=値` になり、空文字なら行を削除して既定へ戻す（`PEAK_HOURS_WINDOWS` だけ例外）。
+
+> **修正済み（#6737）**: 未変更の `config.sh` 既定値を、保存時に `.env` へ固定しないようにした。`.env` に無いキーは、
+> 値が空か、表示中の既定値・実効値と同じなら送らない。編集した値と、すでに `.env` にあるキーは今までどおり送る。
+
+以下は修正前の記録。フロントは次の 2 経路で、`defaults.json` 由来の値を送り得た。
+**どちらも静的なコード読みで確認した経路で、画面操作での再現はしていない。**
 
 - **(A) ピーク設定の「保存」（`#peak-save` → `savePeak()`）**。`PEAK_HOURS_AGENT_PREFERENCE` を**常に**送る。
   初期値は `pr.value || pr.effective || pr.default` で、`.env` に当該キーが無ければ `effective` が
@@ -143,7 +152,7 @@ chart_adjust）。シェル系の共通チェーンには入っていないの�
   すべて `.env` で上書きされている（画面のバッジは「`.envあり`」）。**本番では `config.sh` のチェーン既定はほぼ使われない。**
 - どの上書き値にも、longcat / space-bunny / mimo-v2.6 の 4 件は含まれない。
 - §5 の 2 経路で `defaults.json` の古い一覧が `.env` に固定された跡は無い（上書き値は `defaults.json` と一致しない）。
-  ただし、`.env` に値が無いキーでは、今後も同じ経路が起こり得る。
+  この実測は #6737 より前のもので、#6737 後の画面操作は確認していない。
 
 ### 未確認
 
@@ -153,23 +162,31 @@ chart_adjust）。シェル系の共通チェーンには入っていないの�
   再計算するかは今回確認していない（WebUI は保存後に「10 秒以内に反映」と表示する）。
 - `DOCICH_PAPER_SCRIPT_DIRECT_ENABLED` / `DOCICH_PAPER_IMPROVE_DIRECT_ENABLED` /
   `DOCICH_MARKET_PAPER_DIRECT_ENABLED` の本番値。
+- 本番に `~/.config/docich/paper-ai.env` があるか。`ops/vm_actions/enable_paper_ai.sh` はこのファイルに
+  `DOCICH_PAPER_SCRIPT_DIRECT_ENABLED=1` と `DOCICH_PAPER_IMPROVE_DIRECT_ENABLED=1` を書き、
+  `docich-corner-rotation.service` はこれを読む。ある場合、rotation の PAPER の台本は TOML の `script_agents`
+  ではなく `direct_script_agents` を使う。
 - `new_corner` とチャート調整が、本番で実際に起動する構成か。
 
-## 7. 統合の方向（案・未実装）
+## 7. 統合の方向（案。(2)(3) は未実装）
 
 - **正本は docich に置き、シェルは env か launcher で受け取る。受け取れなければ従来値に戻す（fail-open）。**
   リポジトリで実測した前例は §2 末尾の `HANJUKU_PERIODIC_AGENTS`（TOML → env → シェル）。コメント profile の切り出し
   （docich が正本、シェルは launcher を呼ぶだけ）も同じ形だが、今回は再確認していない。
 - 段階案: (1) `defaults.json` を実際のチェーンに合わせ、WebUI が `.env` に既定値を固定する経路（§5）を止める。
   (2) docich 側のチェーン正本から、シェルへ env で渡す。(3) 旧シェル既定を撤去する。
+  (1) は #6731 / #6737 で完了済み。
 - 制約: `config.sh` は別リポジトリ（`azumag/soviet_now`）なので、変更はそちらの PR と docich の gitlink 更新が要る。
   既定値の変更は worker の完全再起動まで効かず、A/B 稼働中は Soren の反映が保留される。
 - ドリフトを防ぐテストは、submodule の本文に完全一致する基準を置かない（gitlink の更新のたびに docich の CI が赤くなる）。
   docich 内で完結する不変条件（重複なし・エージェント名の書式など）に限る。
 
-## 8. オーナー判断（2026-12-12）
+## 8. オーナー判断（2026-12-12、2026-12-14）
 
 1. 本番 `.env` は `AI_COMMON_AGENTS` / `MODEL_IMPROVE_LIST` を上書きしているか → **している**（§6 で実測）。
 2. longcat / space-bunny / mimo-v2.6 をシェル系の共通チェーンに入れるか → **入れない**。
    これに従い `defaults.json` を `config.sh` に合わせた（§3）。docich 側の TOML チェーン（PAPER・時事・追立て・半熟）に
-   残る longcat / space-bunny は、この決定の対象外で、変えていない。
+   残る longcat / space-bunny は、この決定の対象外で、この時点では変えなかった（下の 3 で扱う）。
+3. （2026-12-14）TOML チェーンからも longcat / space-bunny を外すか → **外す**。2 はシェル系の共通チェーンについての
+   決定で、3 はその対象外だった docich 側の TOML チェーンにも同じ扱いを広げる。生成物の
+   `hanjuku-speedrun.toml` は手編集せず、再生成で反映する。
