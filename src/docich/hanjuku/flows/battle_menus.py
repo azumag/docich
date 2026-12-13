@@ -5317,6 +5317,9 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
         return action
     scope = [ally.name, enemy.name]
     stall = mem.get('monster_stall')
+    soldiers_newly_read = (isinstance(stall, dict)
+                           and type(stall.get('enemy_soldiers')) is not int
+                           and type(enemy_soldiers) is int)
     soldiers_changed = (isinstance(stall, dict) and type(stall.get('enemy_soldiers')) is int
                         and type(enemy_soldiers) is int
                         and enemy_soldiers != stall['enemy_soldiers'])
@@ -5349,11 +5352,16 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
         stall['last'], stall['tick'] = 'retreat', tick
         return 'retreat'
     blocked = tuple(blocked or ())
-    if (type(tick) is int and type(stall.get('tick')) is int
-            and stall.get('last') in ('skill1', 'skill2')
-            and stall.get('last') not in blocked
+    if (type(tick) is int and type(stall.get('tick')) is int and stall.get('last') in ('skill1', 'skill2')
             and 0 <= tick - stall['tick'] <= MONSTER_STALL_SAME_TURN_TICKS):
-        return stall['last']                  # the same turn, redrawn: keep its choice
+        # A redraw normally keeps its pending choice, but newly measured
+        # soldiers can change the policy before confirmation, and a row that
+        # became forbidden must never be resurrected by the latch. In either
+        # case replace the pending action without counting the same turn twice.
+        if not soldiers_newly_read and stall['last'] not in blocked:
+            return stall['last']              # the same turn, redrawn: keep its choice
+        stall['last'], stall['tick'] = action, tick
+        return action
     needed = MONSTER_ATTACKLESS_TURNS if attackless else MONSTER_STALL_TURNS
     other = 'skill2' if action == 'skill1' else 'skill1'
     if turns.get(action, 0) >= needed:
