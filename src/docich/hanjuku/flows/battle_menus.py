@@ -20,7 +20,8 @@ from ..state import egg_memory
 from ..state.regions import plan as _plan_region
 from . import egg_bait
 from .battle import (_card_battle_reading, _card_gate_close, _egg_available_unused,
-                     _hero_retreat_open, _remember_general_for_summon)
+                     _hero_retreat_open, _remember_general_for_summon,
+                     consume_boss_entry_hold)
 from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CARD_LIST_CURSOR_LIMIT,
                                CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_selection_copy_entries,
                                _card_spend_attempts, _note_card_spend_attempt,
@@ -31,7 +32,7 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
                                _card_gate_alternatives, _card_gate_choice,
                                _card_gate_refused, _card_menu_open_retry_step, _card_menu_open_transition_active, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
-                               _release_interrupted_card_flow,
+                               _release_interrupted_card_flow, _measured_boss_kit,
                                DEFENDER_EGG_OPEN_LIMIT, DEFENDER_SUMMON_SCROLL_LIMIT, DEFENSE_MENU_READ_LIMIT,
                                EGG_WALL_DAMAGE, SUMMON_OKUNOTE_LOW_HP_LIMIT, SUMMON_SCROLL_BATCH,
                                _critical_survival_needed, _defender_egg_window, _defender_last_resort, _defender_summon_preempt,
@@ -2270,12 +2271,18 @@ def battle_menu_step(screen: Screen, mem):
         if walk is not None:
             return walk
         if flow['command_menu_ticks'] > CARD_MENU_TICK_LIMIT:
-            _defense_kit_read_unread(mem, cur, '切り札行へ到達できず上限')
+            if flow.get('boss_kit_probe'):
+                _boss_kit_probe_failed(mem, cur, '切り札行へ到達できず上限')
+            else:
+                _defense_kit_read_unread(mem, cur, '切り札行へ到達できず上限')
             return [pad('b')]
         move = _battle_menu_move(screen, mem, 'きりふだ')
         if move != 'here':
             if isinstance(move, dict) and move.get('buttons') == ['b']:
-                _defense_kit_read_unread(mem, cur, '切り札行へ動かないため一覧を開かない')
+                if flow.get('boss_kit_probe'):
+                    _boss_kit_probe_failed(mem, cur, '切り札行へ動かないため一覧を開かない')
+                else:
+                    _defense_kit_read_unread(mem, cur, '切り札行へ動かないため一覧を開かない')
             return [move] if move else []
         flow['stage'] = 'list'
         return [pad('a')]
@@ -3018,6 +3025,73 @@ def okunote_step(screen, mem):
     return [pad('a')]
 
 
+def _boss_kit_probe_failed(mem, cur, reason):
+    """Close the bounded boss-kit probe as failed and return to attack (D2)."""
+    if not isinstance(cur, dict):
+        return
+    probe = cur.get('boss_kit_probe') if isinstance(cur.get('boss_kit_probe'), dict) else None
+    if probe is not None:
+        probe['done'] = True
+    cur['summon_card_reveal_failed'] = True
+    cur['card_flow'] = None
+    if probe is not None and probe.get('failed_recorded'):
+        return
+    if probe is not None:
+        probe['failed_recorded'] = True
+    _record(mem, 'battle_boss_kit_probe_failed', **_battle_labels(cur),
+            observed_metric={'scope': probe.get('scope') if probe else None,
+                             'opens': probe.get('opens', 0) if probe else 0,
+                             'move_ticks': (int(probe.get('move_ticks') or 0)
+                                            if probe else 0),
+                             'scrolls': probe.get('scrolls', 0) if probe else 0,
+                             'reason': reason},
+            reason='ボス戦の携行札を有界プローブでも読めなかったため、切り札不使用の起票ではなくプローブ失敗の証拠として記録して攻撃へ戻る')
+
+
+def _boss_kit_read(screen, mem, cur, flow, names):
+    """Read the real きりふだ names for a boss kit probe; never select (D2).
+
+    Two agreeing readable lists within ``DEFENSE_MENU_READ_LIMIT`` set
+    ``planned_cards``; an explicit empty list marks the battle's cards empty.
+    Mirrors ``_defense_card_kit_read``'s bounded, read-only contract.
+    """
+    flow['list_ticks'] = int(flow.get('list_ticks') or 0) + 1
+    if flow['list_ticks'] > DEFENSE_MENU_READ_LIMIT:
+        _boss_kit_probe_failed(mem, cur, '読取上限までに一致する実一覧を確認できない')
+        return [pad('b'), pad('b')]
+    if not names:
+        if _is_empty_card_list_text(screen):
+            _mark_cards_empty(mem, cur, screen, 'boss_kit_probe')
+            probe = cur.get('boss_kit_probe')
+            if isinstance(probe, dict):
+                probe['done'] = True
+            cur['card_flow'] = None
+            _record(mem, 'battle_boss_kit_read', **_battle_labels(cur),
+                    observed_metric={'cards': [], 'observations': flow['list_ticks']},
+                    resulting_event='kit_read_no_selection',
+                    reason='ボス戦の実切り札一覧が空表示のため、携行札なしとして戻る')
+            return [pad('b'), pad('b')]
+        flow.pop('kit_names', None)
+        return []
+    # Keep duplicate copies (e.g. three ファバード): the real list's
+    # multiplicity is the carried kit, unlike a set of distinct options.
+    cards = [name for name in names if isinstance(name, str)]
+    previous = flow.get('kit_names')
+    flow['kit_names'] = cards
+    if previous != cards:
+        return []          # require two consecutive agreeing readable lists
+    cur['planned_cards'] = list(cards)
+    probe = cur.get('boss_kit_probe')
+    if isinstance(probe, dict):
+        probe['done'] = True
+    cur['card_flow'] = None
+    _record(mem, 'battle_boss_kit_read', **_battle_labels(cur),
+            observed_metric={'cards': list(cards), 'observations': flow['list_ticks']},
+            resulting_event='kit_read_no_selection',
+            reason='ボスの実切り札一覧から札名だけを読み、選択・消費せず携行として扱う')
+    return [pad('b'), pad('b')]
+
+
 def _defense_card_kit_read(screen, mem, cur, flow, names):
     """#4456: read the real きりふだ names only; never select or consume a card.
 
@@ -3156,6 +3230,8 @@ def card_list_step(screen: Screen, mem):
     if not flow:
         return [pad('b')]
     if flow.get('read_kit'):
+        if flow.get('boss_kit_probe'):
+            return _boss_kit_read(screen, mem, cur, flow, names)
         return _defense_card_kit_read(screen, mem, cur, flow, names)
     if flow.get('stage') in ('menu', 'down') and names:
         # 実の札行が読めるのに帳簿が移動途中のまま残る開きずれがある。可視の
@@ -4076,6 +4152,143 @@ EGG_MENU_ESCAPE_HOLD = 8      # consecutive identical egg-menu frames
 EGG_MENU_ESCAPE_SENDS = 3     # bounded forced attack-row presses per episode
 
 
+def _boss_kit_ally(screen, battle):
+    """The own general uniquely readable for a boss-kit recovery, or None."""
+    names = []
+    if isinstance(battle, dict) and isinstance(battle.get('ally'), str) and battle['ally']:
+        names.append(battle['ally'])
+    panel = getattr(screen, 'battle', None)
+    panel_ally = getattr(panel, 'ally', None) if panel is not None else None
+    if isinstance(panel_ally, str) and panel_ally and panel_ally not in names:
+        names.append(panel_ally)
+    for row in getattr(screen, 'egg_rows', None) or ():
+        if getattr(row, 'side', None) != 'ally':
+            continue
+        name = getattr(row, 'name', None)
+        if not isinstance(name, str) or not name:
+            continue
+        mapped = 'しゅじんこう' if name == NAME else name
+        if general_max_hp(mapped) is not None and name not in names:
+            names.append(name)
+    return names[0] if len(names) == 1 else None
+
+
+def _boss_kit_unknown_probe(screen, mem, battle, *, cards_left, empty_egg,
+                            melee_only, boss_fight, enemy_rows=()):
+    """D1 台帳回復 / D2 有界実画面プローブ。``(pads|None, cards_left)``。
+
+    共通ゲート (ボス戦・非防衛・卵使用不可・キット不明・非 melee_only・自軍将軍が
+    一意に読める) を満たすときだけ動く。台帳で札が非空なら欠落フィールドと
+    ``planned_cards`` を補修して戻り値の ``cards_left`` を再計算する。台帳が
+    不明 ``(None, None)`` のときだけ、1戦闘1回の有界プローブ (スクロール最大
+    ``SUMMON_CARD_SCROLL_LIMIT`` 回・rearm なし) で実画面を読む。
+    """
+    if (not boss_fight or not isinstance(battle, dict) or melee_only
+            or not _card_usable_here(battle)):
+        return None, cards_left
+    if not (empty_egg or 'たまごをつかう' not in (screen.text or '')):
+        return None, cards_left
+    if (cards_left or battle.get('planned_cards') or battle.get('card_flow')
+            or battle.get('cards_empty_observed')):
+        return None, cards_left
+    if _confirmed_carried_kit(mem, battle) is not None:
+        return None, cards_left
+    ally = _boss_kit_ally(screen, battle)
+    if not ally:
+        return None, cards_left
+    castle = (battle.get('castle')
+              or (_plan_region(mem).get('attack') or {}).get('castle')
+              or chart.boss_castle(mem.get('chapter') or 0))
+    step, kit = _measured_boss_kit(mem, ally, castle)
+    if step is not None and kit:
+        if not battle.get('ally'):
+            battle['ally'] = ally
+        if not battle.get('step'):
+            battle['step'] = step
+        if not battle.get('castle') and castle:
+            battle['castle'] = castle
+        if not battle.get('side'):
+            battle['side'] = 'attack'
+        # entry_evidence は捏造しない: 実測の突入証拠がある場合だけ既存の値が残る。
+        battle['planned_cards'] = list(kit)
+        _record(mem, 'battle_boss_kit_recovered', **_battle_labels(battle),
+                ally=ally, castle=battle.get('castle'),
+                observed_metric={'step': step, 'kit_step': step,
+                                 'cards': list(kit), 'general': ally,
+                                 'castle': castle},
+                reason='ボス戦で携行札の文脈が失われていたため、出撃台帳から携行札を回復して切り札行を開く')
+        return None, _summon_card_open_candidates(
+            battle, _carried_cards_with_reconcile(mem, battle))
+    if step is not None:
+        return None, cards_left  # (step, []) 確定で空: プローブしない
+    # D2: 台帳不明のときだけ、1戦闘1回の有界プローブ。
+    enemy = battle.get('enemy')
+    if not (isinstance(enemy, str) and enemy):
+        enemy_names = []
+        for row in enemy_rows or ():
+            name = getattr(row, 'name', None)
+            if isinstance(name, str) and name and name not in enemy_names:
+                enemy_names.append(name)
+        enemy = enemy_names[0] if len(enemy_names) == 1 else None
+    scope = [ally, enemy]
+    probe = battle.get('boss_kit_probe')
+    if not isinstance(probe, dict) or probe.get('scope') != scope:
+        probe = battle['boss_kit_probe'] = {'scope': scope, 'opens': 0,
+                                            'move_ticks': 0, 'done': False}
+    elif type(probe.get('move_ticks')) is not int:
+        probe['move_ticks'] = 0
+    if probe.get('done') or battle.get('summon_card_reveal_failed'):
+        return None, cards_left
+    if not battle.get('ally'):
+        battle['ally'] = ally
+    text = screen.text or ''
+    if 'きりふだ' in text:
+        target = _battle_menu_to(screen, 'きりふだ')
+        move = _menu_move_batch(screen, 'きりふだ', target) if target is not None else None
+        if move == 'here':
+            if int(probe.get('opens') or 0) >= 1:
+                _boss_kit_probe_failed(mem, battle, 'プローブのオープン上限に達したため')
+                return None, cards_left
+            probe['opens'] = int(probe.get('opens') or 0) + 1
+            _begin_card_flow(mem, battle,
+                             {'card': None, 'stage': 'list', 'read_kit': True,
+                              'boss_kit_probe': True,
+                              'enemy_hp_at_open': battle.get('enemy_hp')},
+                             source='boss_kit_probe')
+            _record(mem, 'battle_boss_kit_probe_open', **_battle_labels(battle),
+                    observed_metric={'scope': scope, 'opens': probe['opens'],
+                                     'scrolls': int(probe.get('scrolls') or 0)},
+                    reason='台帳で携行札が読めないボス戦のため、実切り札一覧を読み取り専用で有界に開く')
+            return [pad('a')], cards_left
+        if move is not None:
+            # Bounded cursor travel: a screen whose cursor never moves must
+            # not loop the probe forever. Each emitted move batch spends
+            # one tick; at the budget the probe fails closed to attack.
+            if int(probe.get('move_ticks') or 0) >= DEFENSE_MENU_READ_LIMIT:
+                _boss_kit_probe_failed(
+                    mem, battle, 'きりふだ行へのカーソル移動の上限に達したため')
+                return None, cards_left
+            probe['move_ticks'] = int(probe.get('move_ticks') or 0) + 1
+            return _emit_moves(move), cards_left
+        unread = int(probe.get('row_unread') or 0) + 1
+        probe['row_unread'] = unread
+        if unread > DEFENSE_MENU_READ_LIMIT:
+            _boss_kit_probe_failed(mem, battle, 'きりふだ行が見えたがカーソルを解決できない')
+            return None, cards_left
+        return [], cards_left
+    scrolls = int(probe.get('scrolls') or 0)
+    if scrolls < SUMMON_CARD_SCROLL_LIMIT:
+        probe['scrolls'] = scrolls + 1
+        _record(mem, 'battle_boss_kit_probe_scroll', **_battle_labels(battle),
+                observed_metric={'scope': scope, 'scrolls': scrolls + 1,
+                                 'limit': SUMMON_CARD_SCROLL_LIMIT,
+                                 'text': text[:60]},
+                reason='携行札が台帳で読めないボス戦のため、切り札行を探して有界にスクロールする')
+        return [pad('down')], cards_left
+    _boss_kit_probe_failed(mem, battle, '有界スクロール上限まで切り札行が読めない')
+    return None, cards_left
+
+
 def _summon_card_owned_wait(screen, mem, battle):
     """True only while egg_battle_step owns a bounded carried-card wait."""
     if not isinstance(battle, dict) or not _card_usable_here(battle):
@@ -4293,6 +4506,9 @@ def egg_battle_step(screen: Screen, mem):
         mem.pop('enemy_general_menu', None)
         mem.pop('enemy_general_menu_pending', None)
         return [pad('a')]
+    # U4: right after the kind check, a held boss entry for the general on
+    # this summon menu releases its seed/attack context before any command.
+    consume_boss_entry_hold(mem, screen)
     _labels = {word for _, _, word in _options(screen)}
     _battle_ctx = mem.get('battle') if isinstance(mem.get('battle'), dict) else {}
     if _confused_egg_battle_menu_rows(screen, screen.egg_rows):
@@ -4701,8 +4917,12 @@ def egg_battle_step(screen: Screen, mem):
             # egg drop.  Once the enemy summon menu owns the turn that window
             # has passed, and this flow cannot advance here; close it instead
             # of letting its truthy value suppress the carried-card reveal.
-            _defense_kit_read_unread(
-                mem, battle, '敵召喚メニューへ置き換わり実切り札一覧の読み取りを継続できない')
+            if interrupted_flow.get('boss_kit_probe'):
+                _boss_kit_probe_failed(
+                    mem, battle, '敵召喚メニューへ置き換わり実切り札一覧の読み取りを継続できない')
+            else:
+                _defense_kit_read_unread(
+                    mem, battle, '敵召喚メニューへ置き換わり実切り札一覧の読み取りを継続できない')
         elif (isinstance(interrupted_flow, dict)
                 and interrupted_flow.get('stage') in ('menu', 'down', 'list')
                 and not interrupted_flow.get('selection_planned')
@@ -4795,6 +5015,12 @@ def egg_battle_step(screen: Screen, mem):
                         reason='退却禁止のため切り札一覧の再オープンが空転する。札は使えないものとして攻撃へ切り替える')
         cards_left = _summon_card_open_candidates(
             battle, _carried_cards_with_reconcile(mem, battle))
+        # D1/D2: 台帳回復と有界プローブはスクロールゲートの前に行う。
+        _probe_pads, cards_left = _boss_kit_unknown_probe(
+            screen, mem, battle, cards_left=cards_left, empty_egg=empty_egg,
+            melee_only=melee_only, boss_fight=boss_fight, enemy_rows=enemy_rows)
+        if _probe_pads is not None:
+            return _probe_pads
         resume_pending = battle.get('summon_card_resume')
         reconcile_card = (resume_pending.get('card')
                           if isinstance(resume_pending, dict)

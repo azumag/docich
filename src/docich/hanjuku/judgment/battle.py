@@ -18,10 +18,11 @@ from ... import hanjuku_chart as chart, hanjuku_reference as reference
 from ...hanjuku_egg_stock import observed_uses
 from ..decision_log import _record
 from ..os_layer.readers import ALL_CARD_NAMES, CARD_NAMES
-from ..os_layer.world import NAME, SORTIE_BUSY_TICKS
+from ..os_layer.world import LONG_MARCH_TICKS, NAME, SORTIE_BUSY_TICKS
 from .retreat import _is_hero_general
 from ..strategy.kit import CARD_IDS, ENEMY_EGG_CARD_ID_SUM, _deploy_cards, _is_boss_order
-from ..strategy.orders import _order_for_step, _sortie_step_for, _tactics
+from ..strategy.orders import (MOVING_BOSS_LATE_ENTRY_TICKS, SITE_LATE_ENTRY_TICKS,
+                               _order_for_step, _sortie_step_for, _tactics)
 
 
 ENTRY_RETURN_KINDS = frozenset({'main_menu', 'castle_info', 'castle_menu',
@@ -117,6 +118,175 @@ def _launched_carried_snapshot(mem, ally):
         return None, None
     _, _, step, snap = max(recent, key=lambda item: (item[0], item[1]))
     return step, snap
+
+
+def _boss_late_entry_ticks(mem, castle):
+    """Late-entry window for a boss castle: 四季王サイト / 第9話 / その他ボス。"""
+    if isinstance(castle, str) and castle in chart.boss_sites(4):
+        return SITE_LATE_ENTRY_TICKS
+    if (mem.get('chapter') or 0) == getattr(chart, 'MOVING_BOSS_CHAPTER', 9):
+        return MOVING_BOSS_LATE_ENTRY_TICKS
+    return LONG_MARCH_TICKS
+
+
+def _measured_kit_result(mem, step, cards):
+    """``kit_spent[step]`` を差し引いた携行札。カード一覧が無ければ不明。"""
+    if not isinstance(cards, (list, tuple)):
+        return None, None
+    remaining = [card for card in cards if isinstance(card, str)]
+    for card in (mem.get('kit_spent') or {}).get(step) or ():
+        if card in remaining:
+            remaining.remove(card)
+    return step, remaining
+
+
+def _measured_boss_kit(mem, general, castle=None):
+    """実測のボス出撃携行札を将軍・ボス城から引く (U1)。
+
+    返り値は ``(step, cards)`` (`kit_spent[step]` 差引済み) / ``(None, None)``
+    (不明) / ``(step, [])`` (確定で空) で、「不明」と「確定で空」を区別する。
+
+    ``world.launched_orders`` から ``general`` 一致かつ ``_is_boss_order`` な
+    候補を ``confirm_tick`` (なければ sortie tick) 降順で選ぶ。
+    ``departure_binding`` 付きは ``_valid_departure`` を満たすものだけを採用し
+    (fail-closed)、時間窓は既存定数 (四季王サイト / 第9話 / その他ボス) を使う。
+    tick 無しのレガシー候補は一意な場合のみ採用する。``launched_orders`` が空
+    の場合のみ ``sorties`` / ``retired_sorties`` から
+    ``evidence.actual_general`` 一致＋``cards`` を一意に引くが、その場合も
+    行の ``target``/``planned_target`` が当章のボス城であることと、行に tick
+    がある場合は遅延窓内であることを fail-closed で必須とする。注文ライフ
+    サイクルには触れない (読み取り専用)。
+    """
+    if not isinstance(mem, dict) or not isinstance(general, str) or not general:
+        return None, None
+    from ..strategy.execution import _valid_departure
+    now = mem.get('tick') if type(mem.get('tick')) is int else None
+    launched = _world(mem).get('launched_orders')
+    if isinstance(launched, dict) and launched:
+        candidates = []
+        for key, snap in launched.items():
+            if not isinstance(snap, dict) or snap.get('general') != general:
+                continue
+            if not _is_boss_order(snap, mem):
+                continue
+            step = key if isinstance(key, str) and key else snap.get('step')
+            if not isinstance(step, str) or not step:
+                continue
+            binding = snap.get('departure_binding')
+            tick = None
+            if binding is not None:
+                if not _valid_departure(snap, mem):
+                    continue  # fail-closed: バインド付き候補は検証を通るものだけ
+                if isinstance(binding, dict) and type(binding.get('confirm_tick')) is int:
+                    tick = binding['confirm_tick']
+            if tick is None:
+                for value in (snap.get('confirmation_tick'), snap.get('confirm_tick'),
+                              snap.get('tick')):
+                    if type(value) is int:
+                        tick = value
+                        break
+            if tick is None:
+                sortie = _sorties(mem).get(step)
+                if isinstance(sortie, dict) and type(sortie.get('tick')) is int:
+                    tick = sortie['tick']
+            target = snap.get('target') or snap.get('planned_target')
+            candidates.append({'step': step, 'snap': snap, 'tick': tick,
+                               'target': target, 'seq': len(candidates)})
+        if castle and candidates:
+            matched = [c for c in candidates if c['target'] == castle]
+            if matched:
+                candidates = matched
+            elif castle != chart.boss_castle(mem.get('chapter') or 0):
+                return None, None
+        ticked, tickless = [], []
+        for candidate in candidates:
+            tick = candidate['tick']
+            if type(tick) is not int:
+                tickless.append(candidate)
+                continue
+            if now is None:
+                ticked.append(candidate)
+                continue
+            limit = _boss_late_entry_ticks(mem, candidate['target'] or castle)
+            if 0 <= now - tick < limit:
+                ticked.append(candidate)
+        if ticked:
+            chosen = max(ticked, key=lambda c: (c['tick'], c['seq']))
+            return _measured_kit_result(mem, chosen['step'],
+                                        chosen['snap'].get('cards'))
+        if tickless and len(candidates) == 1:
+            chosen = tickless[0]
+            return _measured_kit_result(mem, chosen['step'],
+                                        chosen['snap'].get('cards'))
+        return None, None
+    # launched_orders が空の場合のみ: sortie evidence の実測出撃者＋札から一意に引く。
+    rows = []
+    pools = []
+    sorties = _sorties(mem)
+    if isinstance(sorties, dict):
+        pools.extend(sorties.items())
+    retired = _world(mem).get('retired_sorties')
+    if isinstance(retired, dict):
+        for key, group in retired.items():
+            if isinstance(group, list):
+                pools.extend((key, row) for row in group)
+            elif isinstance(group, dict):
+                pools.append((key, group))
+    for step, row in pools:
+        if not isinstance(row, dict) or not isinstance(step, str) or not step:
+            continue
+        evidence = row.get('evidence') if isinstance(row.get('evidence'), dict) else {}
+        if evidence.get('actual_general') != general:
+            continue
+        cards = None
+        for source in (row.get('cards'), evidence.get('cards'),
+                       (evidence.get('observed_metric') or {}).get('cards')
+                       if isinstance(evidence.get('observed_metric'), dict) else None):
+            if isinstance(source, (list, tuple)):
+                cards = source
+                break
+        if cards is None:
+            continue
+        target = row.get('target') or row.get('planned_target')
+        # Fail-closed: a fallback sortie row counts only when its target is
+        # this chapter's boss castle (_is_boss_order equivalent).
+        if not _is_boss_order({'target': target}, mem):
+            continue
+        tick = None
+        for value in (row.get('tick'), row.get('confirmation_tick'),
+                      row.get('confirm_tick')):
+            if type(value) is int:
+                tick = value
+                break
+        if tick is None and isinstance(evidence.get('observed_metric'), dict):
+            for value in (evidence['observed_metric'].get('tick'),
+                          evidence['observed_metric'].get('confirm_tick'),
+                          evidence['observed_metric'].get('confirmation_tick')):
+                if type(value) is int:
+                    tick = value
+                    break
+        # When the row carries a tick, the boss late-entry window applies:
+        # evidence outside the window is dropped rather than adopted.
+        if type(tick) is int and now is not None:
+            limit = _boss_late_entry_ticks(mem, target)
+            if not 0 <= now - tick < limit:
+                continue
+        rows.append({'step': step, 'cards': cards, 'target': target, 'tick': tick})
+    if castle and rows:
+        matched = [r for r in rows if r['target'] == castle]
+        if matched:
+            rows = matched
+        elif castle != chart.boss_castle(mem.get('chapter') or 0) and any(
+                r['target'] for r in rows):
+            return None, None
+    unique = {}
+    for row in rows:
+        key = (row['step'], tuple(c for c in row['cards'] if isinstance(c, str)))
+        unique.setdefault(key, row)
+    if len(unique) != 1:
+        return None, None
+    row = next(iter(unique.values()))
+    return _measured_kit_result(mem, row['step'], row['cards'])
 
 
 def _receipt_owned_sortie(mem, step, ally):

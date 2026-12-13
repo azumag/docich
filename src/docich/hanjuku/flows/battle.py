@@ -46,7 +46,8 @@ from ..judgment.battle import (EGG_WALL_DAMAGE, DEFENDER_SUMMON_OPEN_LIMIT, CARD
                                _monster_only_eggless_card_allowed,
                                _release_interrupted_card_flow,
                                _hero_losing_melee, _hero_retreat_needed, _is_hero_general, _hold_general_loss_metric, _hold_melee_egg, _melee_balance,
-                               _measured_boss_entry_context,
+                               _measured_boss_entry_context, _measured_boss_kit,
+                               _boss_late_entry_ticks,
                                _launched_carried_snapshot, _note_card_used,
                                _dying_with_egg, _migrate_card_evidence, _observe_egg_drop_candidate, _one_hit_lethal,
                                _hp1_resource_hold, _opening_resource_menu,
@@ -1149,6 +1150,9 @@ def battle_step(screen: Screen, mem):
     for key in ('expect_menu', 'expect_menu_reads', 'expect_menu_count_tick'):
         mem.pop(key, None)
     _migrate_card_evidence(mem)
+    # U4: a held boss entry whose general now has a complete panel releases
+    # here (after complete-panel verification, before the seed handoff).
+    consume_boss_entry_hold(mem, screen)
     cur = mem.get('battle')
     seed_handoff = _prepare_boss_seed_handoff(mem, cur, b)
     if seed_handoff is not None or _is_boss_entry_seed(cur):
@@ -1260,6 +1264,12 @@ def battle_step(screen: Screen, mem):
             cur['summon_scene'] = True
             cur['enemy_expected'] = seed_handoff.get('enemy_expected')
             cur['seed_panel'] = seed_handoff.get('panel')
+            # U5: a seed resolved through the hold (U1) carries the step the
+            # standard context could not see; inherit it before binding.
+            if cur.get('step') is None and seed_handoff.get('step'):
+                cur['step'] = seed_handoff['step']
+            if seed_handoff.get('kit_source'):
+                cur['kit_source'] = seed_handoff['kit_source']
         if (identity is not None and isinstance(previous_candidate, list)
                 and len(previous_candidate) == 3
                 and run_identity(previous_candidate[0]) == identity
@@ -1293,6 +1303,12 @@ def battle_step(screen: Screen, mem):
         _bind_event_duel(mem, cur)
         planned = [] if cur.get('event_duel') is True else _planned_battle_cards(mem, cur, b.enemy)
         cur['planned_cards'] = list(planned)
+        if (seed_handoff is not None and not planned
+                and seed_handoff.get('planned_cards')):
+            # U5: the recalculated plan came up empty, but the seed measured
+            # the carried kit at entry; keep the seed's cards for this fight.
+            planned = list(seed_handoff['planned_cards'])
+            cur['planned_cards'] = list(planned)
         if isinstance(b.ally, str) and type(b.ally_hp) is int:
             # The HP this general brought into the fight is the only measured
             # strength the plan can see: g1163 2026-11-12 16:4x attacked オオキク
@@ -2623,12 +2639,45 @@ def _boss_card_left_unused(mem, cur):
     return carried[0] if carried else None
 
 
+def _boss_entry_hold_general(mem):
+    """The general named by the live boss-entry hold, if any."""
+    held = mem.get('boss_entry_hold') if isinstance(mem, dict) else None
+    if not isinstance(held, dict):
+        return None
+    general = held.get('general') or held.get('ally')
+    if isinstance(general, str) and general:
+        return general
+    text = held.get('text')
+    if isinstance(text, str):
+        found = re.search(r'([^\ufffd\s]+)しょうぐんがボスじょうにせめこんだ', text)
+        if found:
+            return found.group(1)
+    return None
+
+
+def _pop_boss_entry_hold_for(mem, general):
+    """Drop the held boss entry only when it names this same general."""
+    if general and _boss_entry_hold_general(mem) == general:
+        mem.pop('boss_entry_hold', None)
+        return True
+    return False
+
+
 def _close_boss_entry_seed(mem, cur, screen_kind, reason, *, preserve_attack=False):
+    # A boss_attack_started frame while this general's entry hold is still
+    # alive must not close the pre-seed created for that hold (U3): the same
+    # entry text is still being held, and the seed is the context the later
+    # panel/egg menu will consume.
+    if (screen_kind == 'boss_attack_started' and isinstance(cur, dict)
+            and cur.get('ally')
+            and _boss_entry_hold_general(mem) == cur.get('ally')):
+        return
     mem['battle_seen'] = None
     mem.pop('melee_opening_candidate', None)
     mem.pop('boss_seed_handoff', None)
     mem.pop('battle', None)
     if screen_kind in ENTRY_RETURN_KINDS:
+        _pop_boss_entry_hold_for(mem, cur.get('ally'))
         _forget_boss_entry(mem, cur.get('ally'))
     if not preserve_attack:
         _plan_region(mem)['attack'] = None
@@ -3286,12 +3335,27 @@ def _boss_entry_seed(mem, general, castle, step):
         return current
     if (isinstance(current, dict) and current.get('panel') == 'boss_entry_seed'
             and current.get('ally') == general and current.get('castle') == castle):
+        if current.get('step') is None:
+            # A hold pre-seed created before the launch snapshot was readable
+            # may only gain its kit context now (U2 resolution, idempotent).
+            resolved_step, resolved_cards = _measured_boss_kit(mem, general, castle)
+            if resolved_step is not None:
+                current['step'] = resolved_step
+                current['kit_source'] = 'measured_boss_kit'
+                if not current.get('planned_cards') and resolved_cards:
+                    current['planned_cards'] = list(resolved_cards)
         return current
     if isinstance(current, dict) and current.get('panel') == 'boss_entry_seed':
         _close_boss_entry_seed(
             mem, current, 'boss_attack_started',
             '連続したボス突入文で戦闘前記録を置き換えるため、旧seedを未実測のまま閉じる',
             preserve_attack=True)
+    kit_step, kit_cards, kit_source = None, None, None
+    if step is None:
+        kit_step, kit_cards = _measured_boss_kit(mem, general, castle)
+        if kit_step is not None:
+            step = kit_step
+            kit_source = 'measured_boss_kit'
     enemy_expected = chart.BOSSES.get(mem.get('chapter') or 0)
     cur = mem['battle'] = {
         'enemy': None, 'enemy_expected': enemy_expected, 'ally': general,
@@ -3304,13 +3368,19 @@ def _boss_entry_seed(mem, general, castle, step):
         'castle': castle, 'side': 'attack', 'step': step,
         'entry_evidence': 'measured_boss_entry',
     }
+    if kit_source is not None:
+        cur['kit_source'] = kit_source
     _bind_battle_strategy(mem, cur)
     cur['planned_cards'] = list(_planned_battle_cards(mem, cur, enemy_expected))
+    if not cur['planned_cards'] and kit_cards:
+        cur['planned_cards'] = list(kit_cards)
     _record(mem, 'boss_battle_seeded', **_battle_labels(cur), ally=general,
             enemy_expected=enemy_expected, castle=castle, side='attack',
             planned_cards=list(cur.get('planned_cards') or []),
             observed_metric={'general': general, 'castle': castle,
                              'enemy_expected': enemy_expected,
+                             'kit_step': kit_step if kit_source is not None else step,
+                             'kit_source': kit_source,
                              'start_ally_hp': None, 'start_enemy_hp': None},
             reason='実測ボス突入文から戦闘前記録を作り、HPと敵名は実測パネルまで空のまま保持')
     return cur
@@ -3359,6 +3429,129 @@ def _prepare_boss_seed_handoff(mem, cur, b):
             mem.pop('boss_seed_handoff', None)
             return dict(seed)
     return None
+
+
+def _screen_own_general(screen):
+    """The own general uniquely readable on this screen, or None."""
+    names = []
+    panel = getattr(screen, 'battle', None)
+    ally = getattr(panel, 'ally', None) if panel is not None else None
+    if isinstance(ally, str) and ally and UNKNOWN not in ally:
+        names.append(ally)
+    for row in getattr(screen, 'egg_rows', None) or ():
+        if getattr(row, 'side', None) != 'ally':
+            continue
+        name = getattr(row, 'name', None)
+        if not isinstance(name, str) or not name or UNKNOWN in name:
+            continue
+        mapped = 'しゅじんこう' if name == NAME else name
+        if general_max_hp(mapped) is not None and name not in names:
+            names.append(name)
+    return names[0] if len(names) == 1 else None
+
+
+def consume_boss_entry_hold(mem, screen):
+    """Release a held boss entry when this same general's fight is measured (U4).
+
+    Called after ``battle_step``'s complete-panel verification (before
+    ``_prepare_boss_seed_handoff``) and right after ``egg_battle_step``'s kind
+    check — never from ``observe_entry_return``.  A management-screen return
+    discards the hold.  A matching general with a live real battle keeps the
+    hold; inside the late-entry window the seed is ensured, the hold popped,
+    ``plan.attack``/``_remember_boss_entry`` restored and the release recorded;
+    past the window no seed is made and ``situation_held`` is recorded.
+    A live real (non-seed) battle releases only when it is this boss
+    castle's attack; defense/other battles keep the hold untouched. A
+    legacy hold without an integer ``tick`` never releases: it is treated
+    as expired and discarded fail-closed.
+    """
+    held = mem.get('boss_entry_hold') if isinstance(mem, dict) else None
+    if not isinstance(held, dict) or not held:
+        return False
+    kind = getattr(screen, 'kind', None)
+    if kind in ENTRY_RETURN_KINDS:
+        mem.pop('boss_entry_hold', None)
+        return False
+    general = _boss_entry_hold_general(mem)
+    if not general or _screen_own_general(screen) != general:
+        return False
+    cur = mem.get('battle')
+    if (isinstance(cur, dict) and cur.get('ally') and cur.get('ally') != general
+            and not _is_boss_entry_seed(cur)):
+        return False  # another general's real battle is still alive
+    if isinstance(cur, dict) and cur and not _is_boss_entry_seed(cur):
+        # A live real battle is released only for this general's own boss-
+        # castle attack; a defense (or another castle's) fight must never
+        # have plan.attack overwritten by the held boss entry. Keep the
+        # hold intact while that fight is alive.
+        if not (cur.get('side') == 'attack'
+                and chart.is_boss_castle(cur.get('castle') or '')):
+            return False
+    castle = held.get('castle')
+    if not (isinstance(castle, str) and castle):
+        castle = _boss_entry_cell(mem, general)
+    if not (isinstance(castle, str) and castle):
+        castle = chart.boss_castle(mem.get('chapter') or 0)
+    hold_tick, now = held.get('tick'), mem.get('tick')
+    limit = _boss_late_entry_ticks(mem, castle)
+    # Fail-closed for the legacy tick-less hold: without an integer tick the
+    # late-entry window cannot be verified, so treat it as expired instead
+    # of releasing it without bound.
+    expired = type(hold_tick) is not int or (
+        type(now) is int and not 0 <= now - hold_tick < limit)
+    if expired:
+        mem.pop('boss_entry_hold', None)
+        if _is_boss_entry_seed(cur) and cur.get('ally') == general:
+            _close_boss_entry_seed(
+                mem, cur, kind or 'battle',
+                'ボス突入保留の遅延窓を超えたため、保留中seedを閉じる')
+        _record(mem, 'situation_held', screen=kind,
+                observed_metric={'general': general, 'castle': castle,
+                                 'message': held.get('text'),
+                                 'hold_tick': hold_tick, 'tick': now,
+                                 'window_ticks': limit,
+                                 'release_trigger': kind},
+                reason=('整数tickの無い旧形式のボス突入保留のため期限切れとして破棄'
+                        if type(hold_tick) is not int else
+                        '実測ボス突入文の保留が遅延窓を超えたため、seedを作らず保留を破棄'))
+        return False
+    seed = _boss_entry_seed(mem, general, castle, None)
+    if not isinstance(seed, dict) or seed.get('ally') != general:
+        return False
+    step = seed.get('step')
+    if step is None:
+        kit_step, kit_cards = _measured_boss_kit(mem, general, castle)
+        if kit_step is not None:
+            step = kit_step
+            seed['step'] = step
+            seed['kit_source'] = 'measured_boss_kit'
+            if not seed.get('planned_cards') and kit_cards:
+                seed['planned_cards'] = list(kit_cards)
+    if step is None:
+        matched_step, match, _matched = _match_sortie_record(mem, castle, general)
+        if (match == 'matched' and matched_step
+                and _is_boss_order(_order_for_step(mem, matched_step), mem)):
+            step = matched_step
+            if seed.get('step') is None:
+                seed['step'] = step
+            if not seed.get('planned_cards'):
+                planned = _planned_battle_cards(
+                    mem, seed, seed.get('enemy_expected')
+                    or chart.BOSSES.get(mem.get('chapter') or 0))
+                if planned:
+                    seed['planned_cards'] = list(planned)
+    mem.pop('boss_entry_hold', None)
+    _plan_region(mem)['attack'] = {'general': general, 'castle': castle, 'side': 'attack',
+                                   'step': step, 'entry_evidence': 'measured_boss_entry'}
+    _remember_boss_entry(mem, general, castle, step)
+    _record(mem, 'attack_observed', chart_step=step, general=general, castle=castle,
+            expected_metric=None, release_trigger=kind,
+            observed_metric={'general': general, 'message': held.get('text'),
+                             'release_trigger': kind, 'screen_kind': kind,
+                             'kit_step': step},
+            deviation_reason='boss_entry_hold_released',
+            reason='保留した実測ボス突入文と同一将軍の戦闘画面が一致したため保留を解放する')
+    return True
 
 
 def _confirm_boss_probe(mem, step, boss_cell, general):
@@ -3412,6 +3605,7 @@ def message_step(screen: Screen, mem):
         if (match != 'matched' and current.get('castle') == boss_cell
                 and current.get('general') == general
                 and current.get('entry_evidence') == 'measured_boss_entry'):
+            _pop_boss_entry_hold_for(mem, general)
             return [pad('a')]              # same entry text still on screen
         # Base boss order or an adjusted/interim boss order (generation-scoped id):
         # the launched order itself must target this chapter's boss castle.
@@ -3430,14 +3624,25 @@ def message_step(screen: Screen, mem):
                 _plan_region(mem)['attack'] = {'general': general, 'castle': boss_cell, 'side': 'attack',
                                  'step': None, 'entry_evidence': 'measured_boss_entry'}
                 _remember_boss_entry(mem, general, boss_cell, None)
+                _pop_boss_entry_hold_for(mem, general)
                 return [pad('a')]
             held = mem.get('boss_entry_hold') or {}
-            misses = held.get('n') + 1 if held.get('text') == text else 1
+            same_text = held.get('text') == text
+            held_n = held.get('n')
+            misses = (held_n + 1 if type(held_n) is int else 1) if same_text else 1
+            hold_tick = int(mem.get('tick') or 0)
             if misses < BOSS_ENTRY_HOLD_LIMIT:
-                mem['boss_entry_hold'] = {'text': text, 'n': misses}
+                mem['boss_entry_hold'] = {'text': text, 'n': misses, 'tick': hold_tick}
+                chapter = mem.get('chapter')
+                if (type(chapter) is int and 1 <= chapter <= 12
+                        and chart.is_boss_castle(boss_cell)):
+                    # U3: 先行 seed を保留中から作る (冪等)。画面は閉じず
+                    # plan.attack は立てないまま、後の完全パネル/卵メニューで
+                    # consume_boss_entry_hold が文脈を引き継ぐ。
+                    _boss_entry_seed(mem, general, boss_cell, None)
                 _record(mem, 'situation_held', screen='boss_attack_started',
                         observed_metric={'message': text, 'sortie_match': match,
-                                         'hold_count': misses},
+                                         'hold_count': misses, 'tick': hold_tick},
                         reason='実測ボス突入文を読んだが出撃注文と一致しないため保留')
                 return []
             # Unmatched for the whole limit: the game already committed this
@@ -3463,6 +3668,7 @@ def message_step(screen: Screen, mem):
                          'entry_evidence': 'measured_boss_entry'}
         _remember_boss_entry(mem, general, boss_cell, step)
         _boss_entry_seed(mem, general, boss_cell, step)
+        _pop_boss_entry_hold_for(mem, general)
         _record(mem, 'attack_observed', chart_step=step, general=general, castle=boss_cell,
                 expected_metric={'general': general}, observed_metric={'general': general, 'message': text},
                 reason='実測済みのボス城突入文と出撃将軍が一致')
