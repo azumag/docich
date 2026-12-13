@@ -98,6 +98,16 @@ def test_new_orders_and_relaunches_keep_the_fixed_candidate():
     assert _plan_region(mem)['orders'][STEP] == 'launched'
 
 
+def test_the_fixed_boss_cell_does_not_redirect_a_camp_recall_home():
+    fixed = chart.boss_probe_cell(6, 'ボス', 2)
+    home = chart.castles(6)['アルマムーン']
+    mem = {'chapter': 6, 'tick': 1, '_records': [], 'boss_probe_confirmed': 2,
+           'boss_probe_confirmed_cell': list(fixed)}
+    assert fixed != home
+    assert N.boss_probe_cell(mem, 'ボス', 'RECALL') == fixed
+    assert N.boss_probe_cell(mem, 'アルマムーン', 'RECALL') == home
+
+
 def test_an_ambiguous_entry_fixes_nothing():
     second = 'A:x:M2'
     mem = memory(sorties={STEP: sortie(2), second: sortie(3)})

@@ -427,7 +427,7 @@ def boss_probe_cell(mem, name, step=None):
     """
     chapter = mem.get('chapter') or 0
     index = chart.confirmed_boss_probe(mem)
-    if index is not None:
+    if index is not None and chart.is_boss_castle(name):
         fixed = chart.confirmed_boss_probe_cell(mem)
         if fixed is not None:
             return fixed
