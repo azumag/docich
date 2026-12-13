@@ -347,6 +347,7 @@ OPENCODE_ATTRIBUTION_QUERY_TIMEOUT_SEC = 2.0
 OPENCODE_CALLER_BUCKETS = (
     "radio_prepass",
     "radio_main",
+    "corner",
     "comment",
     "improvement",
     "soren91",

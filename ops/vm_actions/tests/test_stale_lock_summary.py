@@ -49,6 +49,26 @@ class StaleLockSummaryTests(unittest.TestCase):
         self.assertNotIn("SECRET_OWNER", summary)
         self.assertNotIn("owner_pid", summary)
 
+    def test_corner_and_improve_stale_locks_use_their_own_buckets(self):
+        data = {
+            "status": "warn",
+            "workers": {},
+            "queues": {
+                "stale_locks": 2,
+                "lanes": {
+                    "corner": {"stale_suspected": True, "owner_pid": 201},
+                    "improve": {"stale_suspected": True, "owner_pid": 202},
+                },
+            },
+            "ai": {},
+            "improvement": {},
+        }
+        severity, summary = self.mod.summarize(data)
+        self.assertEqual(severity, "warn")
+        self.assertIn("stale_lock_corner=1", summary)
+        self.assertIn("stale_lock_improve=1", summary)
+        self.assertIn("stale_lock_other=0", summary)
+
     def test_malformed_lane_state_fails_closed_without_dynamic_name_leak(self):
         data = {
             "status": "warn",
