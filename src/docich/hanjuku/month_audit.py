@@ -4861,6 +4861,55 @@ def _boss_held_for_hero_only(rows):
     return hero_only
 
 
+def _ambiguous_boss_departures_unconfirmed(rows, chapter):
+    """Boss-targeted picker closes whose departure A may already have landed."""
+    from .. import hanjuku_chart as chart
+    bosses = set(chart.boss_sites(chapter) or ())
+
+    def boss_targeted(row, metric):
+        target = (row.get('target') or row.get('planned_target')
+                  or metric.get('target') or metric.get('planned_target'))
+        purpose = row.get('purpose') or metric.get('purpose')
+        return purpose == 'boss' or target in bosses
+
+    requested = set()
+    unresolved = {}
+    for row in rows:
+        metric = row.get('observed_metric')
+        metric = metric if isinstance(metric, dict) else {}
+        if row.get('decision') == 'sortie_departure_requested':
+            if boss_targeted(row, metric) and isinstance(row.get('chart_step'), str):
+                requested.add(row['chart_step'])
+            continue
+        step = row.get('chart_step')
+        decision = row.get('decision')
+        if decision in ('order_launched', 'order_failed', 'sortie_departed_observed',
+                        'sortie_launch_confirmed', 'sortie_launch_unconfirmed_kept'):
+            requested.discard(step)
+            if decision in LAUNCH_DECISIONS:
+                unresolved.pop(step, None)
+            continue
+        if decision == 'sortie_cancelled_observed':
+            requested.discard(step)
+            attempts = unresolved.get(step)
+            if boss_targeted(row, metric) and attempts:
+                attempts.pop()
+                if not attempts:
+                    unresolved.pop(step, None)
+            continue
+        if decision != 'order_launched_unconfirmed':
+            continue
+        if not boss_targeted(row, metric):
+            continue
+        if 'departure_input_sent' in metric:
+            ambiguous = metric.get('departure_input_sent') is True
+        else:
+            ambiguous = step in requested
+        requested.discard(step)
+        unresolved.setdefault(step, []).append(ambiguous)
+    return sum(bool(ambiguous) for attempts in unresolved.values() for ambiguous in attempts)
+
+
 def _no_measured_sortie_source(context):
     """No measured castle can legally launch while keeping a defender.
 
@@ -6424,6 +6473,7 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
             'observations': tracker.get('observations'),
         }
         boss_month.update(_boss_month_coverage(state, boss_phase, observed, close_at))
+        boss_month['ambiguous_departure_inputs'] = _ambiguous_boss_departures_unconfirmed(rows, chapter)
     duration_s = max(0.0, until - since)
     confidence, reasons = _confidence(observed, context, ledger_ok, chapter_changed,
                                       irregular, coverage, duration_s)
@@ -6448,6 +6498,11 @@ def _close_month(runtime, state, before, after, now, on_sealed=None):
         confidence = 'medium'
         if 'no_source' not in reasons:
             reasons.append('no_source')
+    if (boss_month is not None and boss_departures == 0 and confidence == 'high'
+            and boss_month.get('ambiguous_departure_inputs')):
+        confidence = 'medium'
+        if 'departure_input_unconfirmed' not in reasons:
+            reasons.append('departure_input_unconfirmed')
     if (departures == 0 and confirmed == 0 and confidence == 'high'
             and _live_march_wave(context)):
         # A wave launched in earlier months can still be marching when the

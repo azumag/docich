@@ -3223,14 +3223,15 @@ def _carry_hero_permission(stored, orders):
     ``_move_general_pick`` refused the hero, sending ロックフォール instead —
     the hub never got its recruiting base, #4546).
     """
-    granted = {o.get('local_step') or o.get('step') for o in orders
-               if o.get('hero_hub_move') is True}
     changed = False
-    for row in stored.get('orders') or ():
-        if (isinstance(row, dict) and row.get('local_step') in granted
-                and row.get('hero_hub_move') is not True):
-            row['hero_hub_move'] = True
-            changed = True
+    for flag in ('hero_hub_move', 'corridor_hero'):
+        granted = {o.get('local_step') or o.get('step') for o in orders
+                   if o.get(flag) is True}
+        for row in stored.get('orders') or ():
+            if (isinstance(row, dict) and row.get('local_step') in granted
+                    and row.get(flag) is not True):
+                row[flag] = True
+                changed = True
     return changed
 
 
@@ -3261,6 +3262,46 @@ def _grant_stored_hero_permission(mem, stored):
         row['hero_hub_move'] = True
         changed = True
     return changed
+
+
+def _grant_stored_corridor_hero_permission(mem, stored):
+    """Restore the chapter-9 gather permission on an already adopted plan.
+
+    The boss gather rebuild marks its trusted forward hero move
+    ``corridor_hero`` so deploy deliberately picks the hero instead of treating
+    him as the general who must never leave. Validation and older adopted plans
+    do not carry that internal marker; without this migration the same pending
+    order is retried, refused, and reissued while the boss wave never starts
+    (docich#6809).
+    """
+    if not isinstance(stored, dict) or stored.get('source') != 'mechanical':
+        return False
+    road = tuple(chart.corridor(mem.get('chapter') or 0) or ())
+    if not road or any(castle not in _owned(mem) for castle in road):
+        return False
+    changed = False
+    for row in stored.get('orders') or ():
+        if not (isinstance(row, dict) and row.get('general') == NAME
+                and row.get('purpose') == 'move'
+                and row.get('corridor_hero') is not True):
+            continue
+        try:
+            forward = road.index(row.get('target')) > road.index(row.get('source'))
+        except ValueError:
+            forward = False
+        if not forward:
+            continue
+        row['corridor_hero'] = True
+        changed = True
+    return changed
+
+
+def _restore_stored_mechanical_permissions(mem):
+    """Migrate internal permissions on an already stored mechanical plan."""
+    stored_plan = _plan_region(mem).get('chart_plan') or {}
+    if _grant_stored_hero_permission(mem, stored_plan):
+        _note_hero_hub_move(mem)    # the month's hero move already lives in the stored plan
+    _grant_stored_corridor_hero_permission(mem, stored_plan)
 
 
 def _mechanical_plan_order(order):
@@ -3650,8 +3691,7 @@ def _note_boss_candidate_gap(mem, candidates):
 
 def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     """Construct and adopt a full chart mechanically (no LLM answer)."""
-    if _grant_stored_hero_permission(mem, _plan_region(mem).get('chart_plan') or {}):
-        _note_hero_hub_move(mem)    # the month's hero move already lives in the stored plan
+    _restore_stored_mechanical_permissions(mem)
     if _plan_pending(mem) and not force_boss_replan:
         return
     allow_sole = False   # no castle is ever emptied (owner 2026-11-06)
@@ -3729,6 +3769,10 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
             # The promoted hub reinforcement keeps its flag so a later replan
             # does not mint a second promoted move while this one is queued.
             **({'hub_first': True} if order.get('hub_first') is True else {}),
+            # The chapter-9 boss gather's trusted hero move has to reach deploy
+            # as such; otherwise the generic picker refuses the named hero and
+            # the same move is reissued without ever starting the boss wave.
+            **({'corridor_hero': True} if order.get('corridor_hero') is True else {}),
         })
     _suppress_recent_failures(mem, orders)
     # Owner 2026-12-09: 計画後にチェックして棄却するのは無駄、停滞の原因になる.
@@ -3809,10 +3853,12 @@ def _mechanical_chart(mem, state, rid, digest, *, force_boss_replan=False):
     # trusted mechanical permission by local step, never from external plans.
     hero_steps = {o['step'] for o in orders if o.get('hero_hub_move') is True}
     hub_first_steps = {o['step'] for o in orders if o.get('hub_first') is True}
+    corridor_hero_steps = {o['step'] for o in orders if o.get('corridor_hero') is True}
     validated = dict(validated, request_digest=digest, orders=[
         {**o,
          **({'hero_hub_move': True} if o['step'] in hero_steps else {}),
-         **({'hub_first': True} if o['step'] in hub_first_steps else {})}
+         **({'hub_first': True} if o['step'] in hub_first_steps else {}),
+         **({'corridor_hero': True} if o['step'] in corridor_hero_steps else {})}
         for o in validated['orders']])
     _adopt_plan(mem, validated, rid)
     if hero_steps:
@@ -4310,6 +4356,7 @@ def _off_chart(mem):
     # Before any path below can drop the stored plan, keep its failed retake
     # steps: a castle whose retake keeps failing stops gating the boss wave.
     _failed_retakes(mem, record=True)
+    _restore_stored_mechanical_permissions(mem)
     # A deliberate recovery wait is not an exhausted chart. Do not ask the
     # planner to replace the boss order or send an interim sortie while the
     # next normal month advances. Other ready orders were considered first.
