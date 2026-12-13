@@ -4307,13 +4307,14 @@ def _recall_goal(mem, flags=None):
             c, sum(sum((cells[c][a] - o[a]) ** 2 for a in (0, 1)) for o in positions))) if owned else None
     if hero_castle:
         return hero_castle
-    if state.get('task_recall'):
-        # A monthly task is an explicit return instruction: never leave the
-        # destination unresolved. With no measured position and no unique
-        # hero castle the old tail returned None, the picker fallback then
-        # confirmed the camp itself and recorded a non-move as dispatched
-        # (live g1342 2026-11-25 01:11, キッシュ). Any owned castle is a
-        # better destination than staying camped; prefer the chapter's home.
+    if state.get('task_recall') or state.get('retreat_recheck') or state.get('anonymous_recheck'):
+        # A monthly task or retreat/anonymous recheck is an explicit return
+        # instruction: never leave the destination unresolved. With no measured
+        # position and no unique hero castle the old tail returned None, the
+        # picker fallback then confirmed the camp itself and recorded a non-move
+        # as dispatched (live g1342 2026-11-25 01:11 and g1639 2026-12-14,
+        # キッシュ). Any owned castle is a better destination than staying
+        # camped; prefer the chapter's home.
         home = chart.home_castle(chapter)
         if home in owned:
             return home
