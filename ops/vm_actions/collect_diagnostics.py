@@ -8885,6 +8885,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1934-dying-egg-open-retry",
             "hanjuku-chart-v1935-critical-card-open-retry",
             "hanjuku-chart-v1936-card-copy-reconcile",
+            "hanjuku-chart-v1937-corridor-hero-restore",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

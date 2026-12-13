@@ -3030,6 +3030,39 @@ def test_boss_zero_held_with_another_general_listed_is_still_filed(runtime_dir):
     assert record['auto_file'] is True
 
 
+@pytest.mark.parametrize('input_sent,expected_kind,expected_confidence,auto_file', [
+    (True, 'boss_month_zero_unverified', 'medium', False),
+    (False, 'boss_month_zero_sortie', 'high', True),
+    (None, 'boss_month_zero_unverified', 'medium', False),
+])
+def test_boss_zero_with_a_sent_but_unconfirmed_departure_is_not_auto_filed(
+        runtime_dir, input_sent, expected_kind, expected_confidence, auto_file):
+    old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100)
+    boundary(runtime_dir, old, boss_state(9, '1-2', 200), 1200)
+    last = None
+    for index in range(100):
+        at = 1200 + index * STEP
+        last = boss_state(9, '1-2', index)
+        audit.observe(runtime_dir, audit.capture(last), last, [], now=at)
+        if index == 80:
+            note(runtime_dir, at, 'sortie_departure_requested', chart_step='A:1:M1',
+                 general='G', target='ボス')
+        elif index == 81:
+            note(runtime_dir, at, 'order_launched_unconfirmed', chart_step='A:1:M1',
+                 general='G', target=None, planned_target='ボス',
+                 observed_metric=({} if input_sent is None
+                                  else {'departure_input_sent': input_sent}))
+        else:
+            note(runtime_dir, at)
+    boundary(runtime_dir, last, boss_state(9, '1-3', 400), 1380)
+    record = json.loads((runtime_dir / audit.AUDIT_FILE).read_text())['pending']['incident']
+    assert record['kind'] == expected_kind
+    assert record['confidence'] == expected_confidence
+    assert record['auto_file'] is auto_file
+    assert record['boss_month']['ambiguous_departure_inputs'] == (0 if input_sent is False else 1)
+    assert ('departure_input_unconfirmed' in record['confidence_reasons']) is (input_sent is not False)
+
+
 def test_boss_phase_month_with_a_boss_sortie_is_not_flagged(runtime_dir):
     old = run_boss_month(runtime_dir, 9, '1-1', 1000, 100)
     boundary(runtime_dir, old, boss_state(9, '1-2', 200), 1200)
