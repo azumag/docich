@@ -61,6 +61,19 @@ def test_instant_death_is_guaranteed_only_against_a_lone_general():
     )
 
 
+def test_unread_general_soldiers_make_instant_death_only_a_low_candidate():
+    death = ('エクスカリバる', 0, 0, 1, False, False)
+    hits = ('マサムネる', 4, 3, 4, False, False)
+
+    weak_hit = ('weak', 0, 1, 1, False, False)
+    unread_death = _score_monster_attack(death, 'general', None)
+    assert unread_death == 0.5
+    assert unread_death < _score_monster_attack(hits, 'general', None)
+    assert unread_death < _score_monster_attack(weak_hit, 'general', None)
+    assert _score_monster_attack(death, 'general', False) == 10 ** 6
+    assert _score_monster_attack(death, 'general', True) == 0
+
+
 def test_a_monster_opponent_prefers_the_single_target_damage_attack():
     """Owner 2026-12-12: 兵士のいない相手では通常攻撃を選ぶ。"""
     single = ('single', 20, 40, 1, False, False)
