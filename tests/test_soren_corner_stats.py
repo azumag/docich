@@ -1231,6 +1231,25 @@ class HanjukuStatusTest(unittest.TestCase):
         self.assertIn('種別 house', text)
         self.assertIn('卵修理', text)
 
+    def test_gap_castle_cells_follow_the_active_hanjuku_family(self):
+        self._ready_gap()
+        self._policy(chapter=6)
+        result = self.snapshot()['hanjuku']
+        self.assertEqual(result['gap']['castle_cells']['ボス'], [882, 184])
+        self.assertEqual(result['gap']['castle_cells']['あたしの家'], [370, 748])
+        text = '\n'.join(sd.fit_dashboard_lines(sd.render_hanjuku_status(result), width=20))
+        self.assertIn('余白城座標: ', text)
+        self.assertIn('"ボス":[882,184]', text)
+
+        identity = dict(self.identity, game='hanjuku-speedrun')
+        self.identity = identity
+        self.state = dict(self.state, game='hanjuku-speedrun', bot_identity=identity)
+        self.write()
+        self._ready_gap()
+        self._policy(chapter=6)
+        result = self.snapshot()['hanjuku']
+        self.assertEqual(result['gap']['castle_cells']['ボス'], [818, 176])
+
     def test_roof_grounded_recall_route_is_displayed_but_unverified_origin_is_not(self):
         self._ready_gap()
         self._policy(tick=5000, month='46-9',
