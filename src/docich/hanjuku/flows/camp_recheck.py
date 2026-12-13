@@ -241,13 +241,13 @@ def _valid_status(mem, state):
             and mem['tick'] - proof['tick'] <= RECALL_LIMIT)
 
 
-def _scope(mem):
+def _valid_scope(mem, *, include_paused_wave=False):
     identity = roster_receipts.run_identity(mem.get('_run_identity'))
     queue, valid = _flow(mem).get('retreat_rechecks'), {}
     chapter, now = mem.get('chapter'), mem.get('tick')
     statuses = {RecallVerificationStatus.NEEDS_OBSERVATION, RecallVerificationStatus.DISPATCH_UNCONFIRMED, RecallVerificationStatus.ARRIVAL_UNCONFIRMED,
                 RecallVerificationStatus.ANONYMOUS_RECHECK_EXHAUSTED}
-    if chapter == 9 and (mem.get('boss_wave_generals') or {}):
+    if chapter == 9 and (mem.get('boss_wave_generals') or {}) and not include_paused_wave:
         # While boss waves are in flight the field belongs to the boss plan:
         # the 30-camp recheck queue kept the active boss step waiting for
         # minutes (live g1288 2026-11-20 08:09-08:25). Leave the queue intact
@@ -280,6 +280,13 @@ def _scope(mem):
             if observed is not None and not _camp_shape(observed):
                 clean.pop('camp_observation', None)  # discard malformed suppression, never restore facts
             valid[name] = clean
+    return valid
+
+
+def _scope(mem):
+    if mem.get('chapter') == 9 and (mem.get('boss_wave_generals') or {}):
+        return {}
+    valid = _valid_scope(mem)
     if valid:
         _flow(mem)['retreat_rechecks'] = valid
     else:
@@ -973,7 +980,7 @@ def interrupt(screen, mem):
     return False
 
 
-def _visible_camps(mem, frame, queue):
+def _visible_camps(mem, frame, queue, *, suppress_ready=False):
     from .recall import RECALL_ARRIVE_PX
     from ..os_layer.readers import castle_roofs, own_camps
     if not queue:
@@ -989,7 +996,7 @@ def _visible_camps(mem, frame, queue):
         # only the same unchanged image or a view with two unchanged roofs.
         same_view = (observed.get('frame_sha256') == frame.digest()
                      or bool(observed.get('roofs')) and observed['roofs'] == roofs)
-        if target and same_view and (_arrival_request(mem, actor, row) is not None
+        if target and same_view and (suppress_ready or _arrival_request(mem, actor, row) is not None
                                      or mem['tick'] < row['retry_after'] or row['attempts'] >= ATTEMPT_LIMIT):
             camps = [camp for camp in camps if any(
                 abs(camp['target'][axis] - target[axis]) > RECALL_ARRIVE_PX for axis in (0, 1))]
@@ -1069,7 +1076,7 @@ def step(screen, mem, frame, existing):
     return camp_hp_probe_step(screen, mem, frame)
 
 
-def _visible_cliff_straggler_camps(mem, screen, frame):
+def _visible_cliff_straggler_camps(mem, screen, frame, camps=None):
     """Visible chapter-9 camps measurably west of the cliff wall.
 
     The boss-wave deferral must not run before the tent detector: a west-side
@@ -1079,14 +1086,20 @@ def _visible_cliff_straggler_camps(mem, screen, frame):
     """
     if screen.kind != 'map' or frame is None:
         return []
-    from ..os_layer.readers import _cursor, own_camps
+    from ..os_layer.readers import _cursor, castle_roofs, own_camps
+    from ..os_layer.screen import Frame
     from ..os_layer.world import observed_cursor_cell
-    from .recall import _camp_world_cell, _filter_recall_skip
+    from .recall import _camp_inside_roof, _camp_world_cell, _filter_recall_skip
     cursor = _cursor(screen)
     origin = observed_cursor_cell(screen, mem, frame)
     if cursor is None or origin is None:
         return []
-    camps = _filter_recall_skip(mem, own_camps(frame))
+    if camps is None:
+        camps = own_camps(frame)
+    camps = _filter_recall_skip(mem, camps)
+    if isinstance(frame, Frame):
+        roofs = castle_roofs(frame)
+        camps = [camp for camp in camps if not _camp_inside_roof(camp, roofs)]
     stragglers = []
     for camp in camps:
         camp_world = _camp_world_cell(cursor, origin, camp.get('target'))
@@ -1119,8 +1132,18 @@ def _step_flow(screen, mem, frame, existing):
     from .boss_pursuit import wave_active
     wave_in_flight = (mem.get('chapter') == 9 and wave_active(mem)
                       and isinstance(mem.get('boss_cell'), dict))
-    straggler_camps = (_visible_cliff_straggler_camps(mem, screen, frame)
-                       if wave_in_flight and not state else [])
+    straggler_camps = []
+    straggler_targets = set()
+    if wave_in_flight and not state:
+        # The wave pauses the named recheck queue without deleting it. Use
+        # that paused queue only to suppress the west-side exception; it must
+        # not start named work while boss pursuit owns the field.
+        paused_queue = _valid_scope(mem, include_paused_wave=True)
+        suppressed_camps = _visible_camps(mem, frame, paused_queue, suppress_ready=True)
+        straggler_camps = _visible_cliff_straggler_camps(
+            mem, screen, frame, suppressed_camps)
+        straggler_targets = {tuple(camp.get('target') or ()) for camp in straggler_camps
+                             if camp.get('target')}
     # A camp west of the cliff can never be a boss-wave general: nobody else
     # serves it while the wave flies, so it is recalled instead of deferred.
     camp_world = state.get('camp_world')
@@ -1129,6 +1152,7 @@ def _step_flow(screen, mem, frame, existing):
                        and not chart.ch9_boss_approachable(camp_world))
     if (wave_in_flight and state and not named and not state.get('boss')
             and not state.get('hero') and cliff_straggler):
+        state['cliff_straggler_recall'] = True
         if not state.get('relay_straggler_noted'):
             from ..decision_log import _record
             state['relay_straggler_noted'] = True
@@ -1240,14 +1264,14 @@ def _step_flow(screen, mem, frame, existing):
             # those candidates through the same queue/view suppression as an
             # ordinary recall; an east camp must not ride the exception merely
             # because it is closer to the cursor.
-            allowed = {tuple(camp.get('target') or ()) for camp in straggler_camps
-                       if camp.get('target')}
             source = visible_camps if visible_camps is not None else straggler_camps
             visible_camps = [camp for camp in source
-                             if tuple(camp.get('target') or ()) in allowed]
+                             if tuple(camp.get('target') or ()) in straggler_targets]
         actions = (world_map_step(screen, mem, frame) if screen.kind == 'world_map'
                    else existing(screen, mem, frame, observed_camps=visible_camps))
         current = _flow(mem).get('recall') or {}
+        if straggler_targets and tuple(current.get('target') or ()) in straggler_targets:
+            current['cliff_straggler_recall'] = True
         if queue and current.get('stage') == RecallStage.MENU and screen.kind == 'map' and actions == [pad('a')]:
             current['camp_episode'] = _new_episode(mem)
             current['camp_observation'] = _observe_camp(screen, mem, frame, current, 'anonymous_map_open')

@@ -1385,6 +1385,32 @@ def camp_arrival_check(mem):
     return None
 
 
+def _cliff_straggler_tracking_camps(screen, mem, frame, state, camps):
+    """Visible candidates for a recall that began on the cliff-west exception.
+
+    The mark is a physical-camp constraint, not permission to open whichever
+    tent is nearest. If the west tent is hidden and only an east-side tent is
+    measurable, return no candidates so the ordinary occluded/missing-camp
+    path owns the frame instead of retargeting across the wall.
+    """
+    if not state.get('cliff_straggler_recall'):
+        return camps
+    cursor = _cursor(screen)
+    if cursor is None or frame is None:
+        return []
+    from ..os_layer.world import observed_cursor_cell
+    origin = observed_cursor_cell(screen, mem, frame)
+    if origin is None:
+        return []
+    kept = []
+    for camp in camps or ():
+        camp_world = _camp_world_cell(cursor, origin, camp.get('target'))
+        if (isinstance(camp_world, (list, tuple)) and len(camp_world) == 2
+                and not chart.ch9_boss_approachable(camp_world)):
+            kept.append(camp)
+    return kept
+
+
 def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
     """Owner rule (2026-09-28): a camp (野営) seen on screen is recalled.
 
@@ -1801,6 +1827,7 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         # failed-camp cooldown applied here too, not only at initial selection.
         camps = (own_camps(frame) if frame is not None else []) if observed_camps is None else observed_camps
         camps = _filter_recall_skip(mem, camps)
+        camps = _cliff_straggler_tracking_camps(screen, mem, frame, state, camps)
         if not camps:
             # Owner 2026-11-04: キャンプにカーソルが重なると野営画像を失い、
             # 帰還が中断していた。直前の実測でカーソル位置にあると確認できた

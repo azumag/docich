@@ -16,6 +16,7 @@ from docich.hanjuku.os_layer import navigation as nav
 from docich.hanjuku.os_layer import world
 from docich.hanjuku.os_layer.commands import pad
 from docich.hanjuku.os_layer.screen import Frame, Screen
+from docich.hanjuku.state.recall_phases import RecallVerificationStatus
 from docich.hanjuku.state.regions import flow as _flow, world as _world
 from docich.hanjuku.strategy import orders, replan
 
@@ -318,6 +319,7 @@ def _deferral(spot):
 def test_a_cliff_west_camp_is_not_deferred_for_the_wave():
     mem = _deferral((324, 461))
     assert 'recall' in _flow(mem) and 'recall_skip' not in _flow(mem)
+    assert _flow(mem)['recall']['cliff_straggler_recall'] is True
     assert 'camp_recall_deferred_for_boss' not in decisions(mem)
     assert decisions(mem).count('camp_recall_relay_straggler') == 1
 
@@ -370,6 +372,79 @@ def test_the_wave_exception_selects_only_the_west_camp(monkeypatch):
     assert seen['targets'] == [[60, 60]]
     assert _flow(mem)['recall']['target'] == [60, 60]
     assert _flow(mem)['recall']['camp_world'] == [400, 500]
+    assert _flow(mem)['recall']['cliff_straggler_recall'] is True
+
+
+def test_the_wave_exception_ignores_a_castle_roof_false_positive(monkeypatch):
+    mem = _recall_mem()
+    _world(mem)['garrison'] = {'タオ': ['ギー', 'カシス']}
+    mem[bp.LIST_KEY] = {'ミント': {'step': 'A', 'launched': 90}}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(60, 60))
+    from docich.hanjuku.os_layer import readers
+    monkeypatch.setattr(readers, 'own_camps', lambda _f: [
+        {'target': [60, 60]}, {'target': [240, 60]}])
+    monkeypatch.setattr(readers, 'castle_roofs', lambda _f: [
+        {'kind': 'castle', 'target': [60, 60], 'box': [54, 54, 66, 66]}])
+    monkeypatch.setattr(world, 'observed_cursor_cell', lambda _s, _m, _f: (324, 461))
+    assert camp_recheck._step_flow(screen, mem, FRAME, lambda *a, **k: ['recall']) is None
+    assert 'recall' not in _flow(mem)
+
+
+def test_the_wave_exception_ignores_a_camp_awaiting_recheck(monkeypatch):
+    identity = {'game': 'hanjuku-hero', 'runtime_id': 'test-runtime',
+                'generation': 1, 'lease_id': 'test-lease'}
+    mem = _recall_mem(_run_identity=identity)
+    _world(mem)['garrison'] = {'タオ': ['ギー', 'カシス']}
+    mem[bp.LIST_KEY] = {'ミント': {'step': 'A', 'launched': 90}}
+    _flow(mem)['retreat_rechecks'] = {'カシス': {
+        'identity': identity, 'chapter': 9, 'tick': 90, 'retry_after': 100,
+        'attempts': 0, 'status': RecallVerificationStatus.NEEDS_OBSERVATION,
+        'camp_observation': {'schema': 1, 'identity': identity, 'chapter': 9,
+                             'episode': 1, 'episode_tick': 90, 'observed_tick': 90,
+                             'origin': 'anonymous_map_open', 'target': [60, 60],
+                             'frame_sha256': FRAME.digest(), 'roofs': []}}}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(60, 60))
+    from docich.hanjuku.os_layer import readers
+    monkeypatch.setattr(readers, 'own_camps', lambda _f: [{'target': [60, 60]}])
+    monkeypatch.setattr(readers, 'castle_roofs', lambda _f: [])
+    monkeypatch.setattr(world, 'observed_cursor_cell', lambda _s, _m, _f: (324, 461))
+    assert camp_recheck._step_flow(screen, mem, FRAME, lambda *a, **k: ['recall']) is None
+    assert 'recall' not in _flow(mem)
+    assert 'retreat_rechecks' in _flow(mem)
+
+
+def test_a_cliff_straggler_recall_opens_the_occluded_west_camp(monkeypatch):
+    mem = _recall_mem()
+    state = {'stage': 'to_camp', 'steps': 0, 'target': [60, 60],
+             'last_seen': [60, 60], 'origin': [404, 500],
+             'camp_world': [400, 500], 'cliff_straggler_recall': True}
+    _flow(mem)['recall'] = state
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(66, 60))
+    monkeypatch.setattr(world, 'observed_cursor_cell', lambda _s, _m, _f: (406, 500))
+    actions = recall._camp_recall_step(screen, mem, FRAME,
+                                       observed_camps=[{'target': [180, 60]}])
+    assert actions == [pad('a')]
+    assert state['target'][0] <= 64
+    assert state['target'] != [180, 60]
+    assert state['occluded_enter'] is True
+
+
+def test_a_cliff_straggler_recall_times_out_instead_of_switching_east(monkeypatch):
+    mem = _recall_mem()
+    state = {'stage': 'to_camp', 'steps': 0, 'target': [60, 60],
+             'last_seen': [60, 60], 'origin': [460, 500],
+             'camp_world': [400, 500], 'cliff_straggler_recall': True}
+    _flow(mem)['recall'] = state
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(120, 60))
+    monkeypatch.setattr(world, 'observed_cursor_cell', lambda _s, _m, _f: (460, 500))
+    for _ in range(3):
+        actions = recall._camp_recall_step(screen, mem, FRAME,
+                                           observed_camps=[{'target': [180, 60]}])
+        assert actions == []
+    assert 'recall' not in _flow(mem)
+    verification = _flow(mem)['recall_verification']
+    assert verification['status'] == RecallVerificationStatus.CAMP_UNOBSERVED
+    assert verification['target'] != [180, 60]
 
 
 def test_a_roofless_camp_uses_the_y_opening_cell_to_pick_the_orbit(monkeypatch):
