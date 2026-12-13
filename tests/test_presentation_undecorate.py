@@ -97,8 +97,26 @@ class EnsureProjectionUndecoratedTests(unittest.TestCase):
         with patch.object(mod, "_projection_window_id",
                           side_effect=OSError("xdotool missing")), \
              patch.object(mod, "_undecorate_window") as undecorate:
-            mod._ensure_projection_undecorated("title", ENV, 239, 90)
+            result = mod._ensure_projection_undecorated("title", ENV, 239, 90)
+        self.assertEqual(result, "")
         undecorate.assert_not_called()
+
+    def test_returns_found_window_id_even_if_extents_raises(self):
+        with patch.object(mod, "_projection_window_id", return_value="4242"), \
+             patch.object(mod, "_frame_extents",
+                          side_effect=RuntimeError("boom")), \
+             patch.object(mod, "_undecorate_window") as undecorate:
+            result = mod._ensure_projection_undecorated("title", ENV, 239, 90)
+        self.assertEqual(result, "4242")
+        undecorate.assert_not_called()
+
+    def test_returns_found_window_id_even_if_hint_change_raises(self):
+        with patch.object(mod, "_projection_window_id", return_value="4242"), \
+             patch.object(mod, "_frame_extents", return_value=(1, 1, 1, 1)), \
+             patch.object(mod, "_undecorate_window",
+                          side_effect=RuntimeError("boom")):
+            result = mod._ensure_projection_undecorated("title", ENV, 239, 90)
+        self.assertEqual(result, "4242")
 
 
 class ProjectionWindowIdTests(unittest.TestCase):
@@ -120,6 +138,18 @@ class ProjectionWindowIdTests(unittest.TestCase):
         with patch("subprocess.run", side_effect=OSError("xdotool missing")):
             self.assertEqual(
                 mod._projection_window_id("title", ENV, wait_s=0.0), "")
+
+    def test_returns_empty_immediately_when_process_exits(self):
+        class DeadProc:
+            def poll(self):
+                return 1
+
+        with patch("subprocess.run") as run_mock:
+            self.assertEqual(
+                mod._projection_window_id(
+                    "title", ENV, wait_s=2.0, process=DeadProc()),
+                "")
+        run_mock.assert_not_called()
 
 
 if __name__ == "__main__":

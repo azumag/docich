@@ -371,7 +371,11 @@ class PresentationReprojectScript(unittest.TestCase):
                         'the recovered player must be the live spawn')
         time.sleep(1.0)
         self.assertEqual(spawns.read_text(), '3', 'no further re-projection while healthy')
-        self.assertEqual(json.loads(state.read_text()).get('status'), 'ready')
+        record = json.loads(state.read_text())
+        self.assertEqual(record.get('status'), 'ready')
+        self.assertEqual(len(record.get('groups', [])), 3,
+                         'dead/replaced players must be pruned so groups stays at 3')
+        self.assertEqual(record['groups'][2], pids[2])
         self.assertIsNone(proc.poll(), 'the presenter must keep supervising')
 
     def test_reproject_without_window_stays_failed_without_orphans(self):
