@@ -28,7 +28,7 @@ from .recall import (MENU_HOLD_LIMIT, MOVE_MODE_STAGES, RECALL_LIMIT, _hold_afte
 from ..os_layer.commands import (VISIBLE_LIST_RELEASE_MS, castle_list_batch, menu_move, menu_to,
                                  move_actions, pad, roster_list_batch)
 from ..os_layer.navigation import (ALIGN_RADIUS, Y_JUMP_LIMIT, Y_JUMP_OFFSET, Y_JUMP_TOL, _align_on_roof, _drop_stale_y_jump, _start_y_jump,
-                                   _forget_failed_jump, _want_y_jump, _y_jump_step, boss_probe_cell,
+                                   _forget_failed_jump, _want_y_jump, _y_jump_step, _cell_pair, boss_probe_cell,
                                    forget_target_placement, nav_step, y_jump_unreachable)
 from ..os_layer.readers import (STATUS_NAMES, UNDER_CURSOR_PX, WORLD_MAP_OFFSET, _canonical_general, _cursor, _options,
                                 _roof_under_cursor, season_sites, world_cursor, world_flags,
@@ -65,6 +65,23 @@ from .result import FlowResult
 SORTIE_INTERRUPTING_BATTLE_KINDS = frozenset({
     'attack_started', 'defense_started', 'field_encounter_started',
     'boss_attack_started', 'battle', 'battle_intro'})
+
+
+def _aimed_probe(mem, target, step, exact_cell=None):
+    """The boss candidate a new sortie record was aimed with, as record fields."""
+    chapter = mem.get('chapter') or 0
+    if not chart.BOSS_CELL_PROBES.get(chapter) or not chart.is_boss_castle(target):
+        return {}
+    index = chart.confirmed_boss_probe(mem)
+    if index is None:
+        index = int((mem.get('boss_step_probe') or {}).get(step) or 0)
+    if _cell_pair(exact_cell):
+        cell = (exact_cell[0], exact_cell[1])
+    else:
+        cell = (chart.confirmed_boss_probe_cell(mem)
+                or chart.boss_probe_cell(chapter, target, index))
+    return {'aimed_probe': index,
+            'aimed_probe_cell': (list(cell) if cell is not None else None)}
 
 
 def observe_sortie_transition(screen, mem, previous_kind=None):
@@ -167,8 +184,15 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     forget_target_placement(mem, step)
     request = flow(mem).get('departure_request')
     departure_input_sent = False
+    request_snapshot = None
     if isinstance(request, dict) and request.get('step') == step:
         departure_input_sent = _departure_receipt_sent(mem, request)
+        if isinstance(request.get('snapshot'), dict):
+            # The request owns the exact picker cell fixed when the target
+            # arrival was measured. Rebuilding the snapshot here would lose it
+            # precisely on the interrupted path that needs the unconfirmed
+            # record.
+            request_snapshot = request['snapshot']
         if (departure_input_sent and isinstance(request.get('snapshot'), dict)
                 and isinstance(request.get('context'), dict)
                 and screen.kind in ('map', 'unknown')):
@@ -200,7 +224,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
     general = context.get('actual_general')
     if not general:
         return
-    snapshot = departure_snapshot(order, mem, general, _source(order, mem))
+    snapshot = request_snapshot or departure_snapshot(order, mem, general, _source(order, mem))
     if snapshot is None:
         return  # a foreign confirmation never becomes departure ownership
     general = snapshot['general']
@@ -213,6 +237,7 @@ def observe_sortie_transition(screen, mem, previous_kind=None):
         'general': general, 'source': snapshot['source'], 'target': None,
         'planned_target': order['target'], 'status': SortieStatus.LAUNCHED_UNCONFIRMED,
         'aimed_cell': (list((chart.castles(mem.get('chapter') or 0) or {}).get(order['target']) or ()) or None),
+        **_aimed_probe(mem, order['target'], step, snapshot.get('aimed_probe_cell')),
         'evidence': deepcopy({k: v for k, v in context.items() if k != 'departure_order'}),
         'tick': int(mem.get('tick') or 0),
         **({'confirmation_tick': snapshot['departure_binding']['confirm_tick']}
@@ -3536,6 +3561,11 @@ def target_step(screen: Screen, mem, frame):
         snapshot = departure_snapshot(order, mem, context['general'], _source(order, mem))
         if snapshot is None:
             return []
+        if (chart.BOSS_CELL_PROBES.get(mem.get('chapter') or 0)
+                and chart.is_boss_castle(order['target']) and _cell_pair(goal)):
+            # This is the absolute cell whose target picker the departure A
+            # confirms. Later Y-view boss measurements must not reinterpret it.
+            snapshot['aimed_probe_cell'] = list(goal)
         (mem.get('target_miss') or {}).pop(order['step'], None)
         # The decided A is a reservation, not a fact: the fixed actor, source
         # and carried kit are held while the observed garrison and the order
@@ -3606,6 +3636,7 @@ def _commit_departure(mem, order, context, snapshot):
         'target': order['target'], 'status': SortieStatus.EN_ROUTE,
         'purpose': snapshot.get('purpose'),
         'aimed_cell': (list(castles[order['target']]) if order['target'] in castles else None),
+        **_aimed_probe(mem, order['target'], order['step'], snapshot.get('aimed_probe_cell')),
         'evidence': deepcopy({k: v for k, v in
             ((_plan_region(mem).get('order_context') or {}).get(order['step']) or {}).items()
             if k != 'departure_order'}),

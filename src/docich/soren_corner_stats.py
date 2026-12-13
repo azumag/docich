@@ -22,7 +22,7 @@ import stat
 from pathlib import Path
 from typing import Mapping
 
-from .hanjuku_family import is_hanjuku
+from .hanjuku_family import is_hanjuku, module as hanjuku_family_module
 from .hanjuku.state.regions import peek_owned_value
 
 
@@ -1274,6 +1274,48 @@ def _hanjuku_decision_history(runtime, identity, limit=48):
 
 
 
+def _hanjuku_gap_castle_cells(policy, identity):
+    """The active Hanjuku flavour's current chapter cells for the gap minimap.
+
+    The overlay's static table is also read by the pinned speedrun fork tests,
+    so it cannot move whenever only the original corner's chart is corrected.
+    The dashboard bridge therefore sends the small current-chapter table from
+    the module family that owns the active runtime.  This is display data only;
+    navigation remains in the bot.
+    """
+    if not isinstance(identity, Mapping):
+        return None
+    game = identity.get('game')
+    chapter = policy.get('chapter')
+    if type(chapter) is not int or not 1 <= chapter <= 12:
+        return None
+    try:
+        chart = hanjuku_family_module(game, 'hanjuku_chart')
+    except (KeyError, ModuleNotFoundError):
+        return None
+    try:
+        raw_cells = chart.castles(chapter)
+    except (AttributeError, KeyError, TypeError):
+        return None
+    cells = {}
+    if isinstance(raw_cells, Mapping):
+        for raw_name, raw_cell in list(raw_cells.items())[:16]:
+            name = _hanjuku_name(raw_name, each=24)
+            if (not name or not isinstance(raw_cell, (list, tuple)) or len(raw_cell) != 2
+                    or not all(type(n) is int and abs(n) <= 4096 for n in raw_cell)):
+                continue
+            cells[name] = [raw_cell[0], raw_cell[1]]
+    try:
+        vx, vy = chart.HOUSE_VIEW[chapter]
+        ox, oy = chart.WORLD_MAP_OFFSET[chapter]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return cells or None
+    house = [round(8 * (vx - ox)), round(8 * (vy - oy))]
+    if all(type(n) is int and abs(n) <= 4096 for n in house):
+        cells['あたしの家'] = house
+    return cells or None
+
+
 def _hanjuku_gap(runtime, policy, now, screen=None, identity=None):
     """Only a measured edge projection of this fenced runtime may expose cards."""
     try:
@@ -1362,8 +1404,10 @@ def _hanjuku_gap(runtime, policy, now, screen=None, identity=None):
         recall_route = {'origin': list(origin), 'target': goal,
                         'stage': _hanjuku_text(recall.get('stage'), 24) or ''}
 
+    castle_cells = _hanjuku_gap_castle_cells(policy, identity)
     gap_left = w if align == 'left' else 0
     return {'width': 960-w, 'left': gap_left, 'side': 'right' if align == 'left' else 'left',
+            'castle_cells': castle_cells,
             'captured_names': _hanjuku_names(policy.get('captured'), limit=24, each=24),
             'garrison': garrison, 'marching': _hanjuku_marching(policy, policy.get('tick'), limit=24, each=24),
             'moves': moves[:8], 'march_count': march_count, 'recall_route': recall_route,

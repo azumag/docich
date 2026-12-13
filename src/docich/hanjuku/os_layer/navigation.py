@@ -422,9 +422,17 @@ def boss_probe_cell(mem, name, step=None):
     The candidate belongs to the order (``mem['boss_step_probe']``), not to the
     chapter: several boss waves march at once, so each one may test a different
     tile instead of the whole chapter waiting for one tile at a time (v404).
+    Once a measured entry fixed a candidate (``boss_probe_confirmed``), every
+    step of the chapter aims at it.
     """
     chapter = mem.get('chapter') or 0
-    index = (mem.get('boss_step_probe') or {}).get(step) or 0
+    index = chart.confirmed_boss_probe(mem)
+    if index is not None and chart.is_boss_castle(name):
+        fixed = chart.confirmed_boss_probe_cell(mem)
+        if fixed is not None:
+            return fixed
+    if index is None:
+        index = (mem.get('boss_step_probe') or {}).get(step) or 0
     cell = chart.boss_probe_cell(chapter, name, index)
     # Owner 2026-11-16: from the last corridor castle (イデ！) the direct march
     # to the moving boss is blocked by the cliffs, so every boss order launched

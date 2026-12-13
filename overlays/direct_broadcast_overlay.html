@@ -2189,9 +2189,26 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
         return {origin:p, target:route.target, stage:route.stage};
       } catch { return null; }
     }).find(Boolean) || null;
+    const gapCastleCells = lines.filter(line => line.startsWith('余白城座標: ')).map(line => {
+      try {
+        const rows = JSON.parse(line.slice('余白城座標: '.length));
+        if (!rows || typeof rows !== 'object' || Array.isArray(rows)) return null;
+        const entries = Object.entries(rows);
+        if (!entries.length || entries.length > 16) return null;
+        const out = {};
+        for (const [name, pt] of entries) {
+          if (!name || name.length > 24) return null;
+          if (!Array.isArray(pt) || pt.length !== 2
+              || !pt.every(n => Number.isInteger(n) && Math.abs(n) <= 4096)) return null;
+          out[name] = pt;
+        }
+        return out;
+      } catch { return null; }
+    }).find(Boolean) || null;
     const gap = fresh && gapGeometryOk && now <= gapUntil && gapUntil-now <= 30
       ? {left:gapLeft, width:gapWidth, side:gapSide,
-         moves:gapMoves, marchCount, recallRoute:gapRecall, flows:gapFlows, decisions:gapDecisions,
+         moves:gapMoves, marchCount, recallRoute:gapRecall, castleCells:gapCastleCells,
+         flows:gapFlows, decisions:gapDecisions,
          captured:pick(/^余白占領記録: (.{1,1200})$/)?.[1] || null,
          garrison:timedRows('余白駐留: '),
          marching:lines.filter(s=>s.startsWith('余白行軍: ')).map(s=>s.slice(6)),
@@ -2464,8 +2481,13 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
     return 'sortie';
   }
   function gapMinimap(value, moves, owned, lost, recallRoute) {
-    const table = HANJUKU_MINIMAP_COORDS[value.chapter];
-    if (!table) return null;
+    const baseTable = HANJUKU_MINIMAP_COORDS[value.chapter];
+    if (!baseTable) return null;
+    // The static table stays compatible with the pinned speedrun fork.  The
+    // active runtime's own chart cells arrive in the gap projection, so the
+    // original corner and the fork can diverge without regenerating either.
+    const overrides = value.gap?.castleCells;
+    const table = overrides ? {...baseTable, ...overrides} : baseTable;
     const all = Object.entries(table).filter(([name]) => name !== 'あたしの家');
     const routes = moves.map(move => ({...move, kind:gapRouteKind(move)}));
     const observedReturn = recallRoute && table[recallRoute.target] ? recallRoute : null;
@@ -2667,7 +2689,8 @@ html[data-prediction-active="1"][data-next-corner="1"] #feed { height: 568px; }
     const moveCount = Number.isInteger(gap.marchCount) && gap.marchCount >= 0
       ? String(gap.marchCount) : moves.length >= 8 ? '8+' : String(moves.length);
     const sig = JSON.stringify({chapter:value.chapter, moves, owned:[...owned].sort(),
-      lost:[...lost].sort(), battleLine, moveCount, recallRoute:gap.recallRoute});
+      lost:[...lost].sort(), battleLine, moveCount, recallRoute:gap.recallRoute,
+      castleCells:gap.castleCells});
     if (sig === gapDom.flowSig) return;
     gapDom.flowSig = sig;
     const flow = gapDom.flow;

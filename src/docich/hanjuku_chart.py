@@ -199,16 +199,14 @@ del _chapter, _cells
 # it at the centre of the upper-right forest). Without a cell the mechanical
 # planner has no boss target at chapter end and next_order() returns None
 # forever (g1133 simulation 2026-11-05: all twelve castles ours -> {}).
-# The 22:23 g1133 Y view measures that forest centre at (166.5, 68.0) with
-# the chapter offset (64.3, 45.0), so the cell is (818, 184). v556 moved it one
-# tile up (818, 120) on a viewer report, but the armies then stopped short and
-# camped beside the base instead of entering (owner 2026-11-09 15:00), so the
-# measured centre is back. owner 2026-11-29: the minimap still shows the boss
-# cell slightly below the march dot (the same one-step offset as chapter 5), so
-# Y moves 184 -> 176 (8 chart units, 1/8 tile). A full tile (818, 120) overshot
-# before, so only this step is taken.
-# This is an approximate position: the roof checks and
-# the inland search guard the entry, and a live measurement replaces it.
+# The 22:23 g1133 Y view measures that forest centre at (166.5, 68.0) with the
+# chapter offset (64.3, 45.0), which is the chart cell (818, 184). The cell is
+# not the forest centre any more: the only march measured to enter (v449,
+# 2026-11-05, ブリオッシュ) aimed one tile east of it, at the (+64, 0)
+# candidate, so the cell is (882, 184). That is a single measurement, not yet
+# confirmed. The 2026-11-29 change to Y=176 came from eyeballing the minimap.
+# This is an approximate position: the roof checks and the inland search guard
+# the entry, and a live measurement replaces it.
 # A boss cell that never accepts an army is probed one tile at a time (v403).
 # 1 tile = 8 px = 64 chart units. The first candidate is the chart cell itself.
 # Chapter 6's cell is a Y-view estimate; chapters 7, 8, 10, 11 and 12 use the
@@ -238,7 +236,30 @@ def boss_probe_cell(chapter, name, index=0):
     return (cell[0] + dx, cell[1] + dy)
 
 
-SECRET_BASE_CELLS = {6: {'ボス': (818, 176)}}
+def confirmed_boss_probe(mem):
+    """The probe index a measured boss entry fixed for this chapter, or None.
+
+    Index 0 is a valid confirmation, so callers must compare with ``None``.
+    """
+    value = mem.get('boss_probe_confirmed')
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def confirmed_boss_probe_cell(mem):
+    """The absolute entry cell fixed with ``boss_probe_confirmed``, or None.
+
+    The boss's Y-view base cell can be measured again after a sortie starts.
+    The confirmed entry therefore carries its own absolute cell instead of
+    reinterpreting the probe index against whichever base is current later.
+    """
+    value = mem.get('boss_probe_confirmed_cell')
+    if (isinstance(value, (list, tuple)) and len(value) == 2
+            and all(type(item) is int for item in value)):
+        return (value[0], value[1])
+    return None
+
+
+SECRET_BASE_CELLS = {6: {'ボス': (882, 184)}}
 for _chapter, _cells in SECRET_BASE_CELLS.items():
     CASTLES[_chapter].update(_cells)
 del _chapter, _cells
