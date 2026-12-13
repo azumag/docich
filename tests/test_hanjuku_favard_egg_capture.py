@@ -334,3 +334,11 @@ def test_cattlemu_redirects_in_card_list():
     assert p.card_list_step(cards(['キャトルミュー']), mem) == [p.pad('a')]
     assert mem['battle']['card_flow']['card'] == 'キャトルミュー'
     assert records(mem, 'battle_card_damage_replan')[0]['card'] == 'キャトルミュー'
+
+
+def test_missing_cattlemu_redirects_to_visible_favard_in_card_list():
+    mem = listing('キャトルミュー')
+    assert p.card_list_step(cards([CARD]), mem) == [p.pad('a')]
+    assert mem['battle']['card_flow']['card'] == CARD
+    assert records(mem, 'battle_card_damage_replan')[0]['card'] == CARD
+    assert not records(mem, 'battle_card_missing')

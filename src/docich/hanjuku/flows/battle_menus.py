@@ -3165,11 +3165,12 @@ def card_list_step(screen: Screen, mem):
     if flow['stage'] == 'list':
         # 別の札のフローが開いた後で卵奪取が成立した場合は、予定札の不在処理より
         # 先に、選択前に限り実一覧のファバードへ差し替える (1フロー1回)。
-        if (flow['card'] not in EGG_CAPTURE_CARDS and not flow.get('egg_capture_replanned')
+        if (not flow.get('egg_capture_replanned')
                 and not flow.get('announce_retried') and not flow.get('summon_reconcile')
                 and flow['card'] not in (cur.get('cards_selected') or [])
                 and not any(c in (cur.get('cards_selected') or []) for c in EGG_CAPTURE_CARDS)
-                and (cap := _egg_capture_card(mem, cur, listed=names))):
+                and (cap := _egg_capture_card(mem, cur, listed=names))
+                and cap != flow['card']):
             replaced = flow['card']
             flow.update(card=cap, egg_capture=True, egg_capture_replanned=True,
                         egg_drop_only=False,
