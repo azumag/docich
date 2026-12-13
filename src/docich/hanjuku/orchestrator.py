@@ -1861,6 +1861,20 @@ def decide(frame: Frame, state: dict, *, adjusted: dict | None = None,
         for key in ('orphan_battle_menu', 'resume_battle_menu',
                     'battle_menu_hold', 'battle_draw_hold'):
             memory.pop(key, None)
+        # docich#6789: the deleted cardless escalation (docich#6044) forced a
+        # repeatedly unreadable source into a cardless sortie by writing an
+        # empty ``card_override`` for its steps. A hot-loaded run can still
+        # carry that override, and an empty plan would read as "no cards
+        # wanted", silently defeating the empty-kit cancel. No current writer
+        # needs a persisted empty kit — the chapter-9 cursor picker rewrites
+        # its override on every pick and a mechanical order names no cards —
+        # so a version change drops the stale empties once.
+        from .state.regions import plan as _plan_region
+        overrides = _plan_region(memory).get('card_override')
+        if isinstance(overrides, dict):
+            for step, cards in list(overrides.items()):
+                if cards == []:
+                    overrides.pop(step, None)
     # A location mark from an overdue march expires here rather than in the
     # corridor planner: g1163 2026-11-11 23:15-00:05 spent an hour in battles
     # and the month menu without ever planning a sortie, so the planner-only

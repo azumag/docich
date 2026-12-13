@@ -16,6 +16,7 @@ from ... import (hanjuku_chart as chart, hanjuku_chart_adjust as chart_adjust,
 from ..decision_log import _record, _tally
 from ..os_layer.world import NAME, SORTIE_BUSY_TICKS, _en_route, _owned
 from . import routes
+from . import unreadable_card_block
 from .orders import (RETIRED_ORDER_STATES, BOSS_SOLE_CONSOLIDATION_LIMIT,
                                ORDER_DISPATCH_STARVE_TICKS,
                                _arrival_castle, _boss_companion_source, _boss_consolidation_book,
@@ -2422,6 +2423,8 @@ def interim_candidates(mem, allow_sole=False) -> dict:
             # docich#4681: an attack with the army under the floor loses the
             # castle it marched from; refill first.
             continue
+        if unreadable_card_block.order_blocked(mem, order):
+            continue            # a fresh interim order must not bypass the source's monthly block
         if chart_adjust.startable(order, situation) is not None:
             continue
         out[f"{order['purpose']}_{len(out) + 1}"] = order
@@ -3151,6 +3154,8 @@ def _release_stale_failures(mem, orders, rid):
     for order in orders:
         if chart.is_boss_castle(order.get('target')):
             continue          # the boss keeps its own bounded re-arm below
+        if unreadable_card_block.order_blocked(mem, order):
+            continue          # a cancelled unreadable-kit attempt stays blocked for its window
         step = chart_adjust.execution_step(rid, order['step'])
         if status.get(step) != 'failed':
             continue
@@ -4295,6 +4300,13 @@ def _off_chart(mem):
     from .orders import _rescue_transit_boss_arrivals
     normalize_castle_names(mem)
     _rescue_transit_boss_arrivals(mem)
+    # Monthly/block-window expiry runs here because this entry point is reached
+    # exactly when no ready order remains (the blocked chart order included).
+    for row in unreadable_card_block.expire(mem):
+        _record(mem, 'unreadable_card_block_expired', chart_step=None,
+                observed_metric={'source': row.get('source'), 'cards': list(row.get('cards') or ()),
+                                 'month': row.get('month'), 'steps': list(row.get('steps') or ())},
+                reason='月または停止上限が進んだため、不可読切り札一覧による出撃元停止を解除して再計画する')
     # Before any path below can drop the stored plan, keep its failed retake
     # steps: a castle whose retake keeps failing stops gating the boss wave.
     _failed_retakes(mem, record=True)

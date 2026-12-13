@@ -1,4 +1,4 @@
-"""docich#6044: a never-readable card panel must stop repeating the same cancel."""
+"""Repeated unreadable-card windows stay diagnostic and never force a cardless wave."""
 from docich.hanjuku.strategy import unreadable_card_block as U
 
 
@@ -21,15 +21,16 @@ def _cycle(mem, month):
     return U.expire(mem)
 
 
-def test_three_windows_make_the_wave_cardless():
+def test_repeated_windows_never_make_the_wave_cardless():
     mem = _mem('21-12')
-    for month in ('21-12', '22-1', '22-2'):
+    for month in ('21-12', '22-1', '22-2', '22-3'):
         _cycle(mem, month)
-    # The third window's release (seen by the next mark) forces cards off.
-    _cycle(mem, '22-3')
 
-    assert mem['plan']['card_override']['A:x'] == []
-    assert U._strikes(mem)['ながはま']['count'] >= U.CARDLESS_STRIKE_LIMIT
+    # docich#6789: repetition is diagnostic evidence only. Forcing the wave
+    # cardless recreates the very inventory-positive cardless sortie that the
+    # guard exists to prevent, so no automatic empty override is written.
+    assert 'card_override' not in mem['plan']
+    assert U._strikes(mem)['ながはま']['count'] >= 3
 
 
 def test_two_windows_keep_the_planned_kit():

@@ -8876,6 +8876,8 @@ def _project_corner_state(data):
             "hanjuku-chart-v1927-speedrun-unreadable-card-flow-melee",
             "hanjuku-chart-v1928-entry-launch-card-open",
             "hanjuku-chart-v1928-speedrun-entry-launch-card-open",
+            "hanjuku-chart-v1929-unreadable-card-block",
+            "hanjuku-chart-v1929-speedrun-unreadable-card-block",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
