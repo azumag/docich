@@ -45,6 +45,26 @@ def test_hero_selects_retreat_on_the_normal_command_menu():
     assert any(r['decision'] == 'battle_hero_retreat_select' for r in mem['_records'])
 
 
+def test_retreat_select_carries_ledger_provenance_and_menu_unavailability():
+    mem = hero_memory()
+    cur = mem['battle']
+    mem['egg_uses'] = {p.NAME: 1}
+    screen = menu(('きりふだ', 'たいきゃく'), selected=1)
+    assert p.battle_menu_step(screen, mem) == [p.pad('a')]
+    row = [r for r in mem['_records'] if r['decision'] == 'battle_hero_retreat_select'][-1]
+    metric = row['observed_metric']
+    assert metric['egg_uses'] == 1
+    assert metric['egg_uses_source'] == 'ledger'
+    assert metric['egg_menu_unavailable_seen'] is True
+    assert metric['egg_white_seen'] is False
+    assert metric['egg_selected'] == 0
+    assert metric['egg_available_unused'] is False
+    assert metric['egg_broken_known'] is False
+    assert metric['egg_absent_known'] is False
+    assert metric['command_open_pending'] is False
+    assert metric['resource_menu_observed'] is True
+
+
 def test_egg_battle_step_returns_to_normal_menu_and_hero_retreat_is_selected():
     mem = g514_hero_egg_memory()
     assert p.egg_battle_step(hero_egg_screen(), mem) == [p.pad('b')]

@@ -181,11 +181,25 @@ def test_command_open_critical_melee_is_limited_to_readable_battle_panels():
     assert p._command_open_wait(mem, cur, 'unknown') == [{'type': 'wait', 'ms': 50}]
 
 
-def test_command_open_critical_melee_never_shortens_the_b_retry_window():
-    mem, cur = _egg_priority_open(35, 44, 9, elapsed=2.5)
-    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
-    cur['command_open_pending']['issued_at'] = time.monotonic() - p.COMMAND_OPEN_CONFIRM_SECONDS
+def test_command_open_critical_burst_retries_once_after_the_p90_open_latency():
+    # docich#6794: at lethal HP the full max-latency budget outlives the
+    # battle.  After the measured p90 open latency, one early transport retry
+    # is safer than surrendering the only route to the egg row; later retries
+    # return to the full anti-toggle window.
+    mem, cur = _egg_priority_open(8, 17, 9, elapsed=p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS + 0.1)
     assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_RETRY
+    pending = cur['command_open_pending']
+    assert pending['open_retries'] == 1
+    assert pending['critical_open_retry_used'] is True
+    retry = [r for r in mem['_records'] if r['decision'] == 'battle_command_open_retry'][-1]
+    assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
+
+    pending['issued_at'] = time.monotonic() - p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_CRITICAL_MELEE
+    assert pending['open_retries'] == 1
+    pending['issued_at'] = time.monotonic() - p.COMMAND_OPEN_CONFIRM_SECONDS
+    assert p._command_open_wait(mem, cur, 'battle') == p.COMMAND_OPEN_RETRY
+    assert pending['open_retries'] == 2
     retry = [r for r in mem['_records'] if r['decision'] == 'battle_command_open_retry'][-1]
     assert retry['observed_metric']['evidence'] == 'confirm_wait_expired'
 

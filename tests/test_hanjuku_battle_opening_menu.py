@@ -93,8 +93,9 @@ def test_opening_menu_b_is_not_repressed_while_the_box_may_be_sliding_in():
 def test_opening_menu_mashes_after_a_single_lethal_hit_during_the_slide():
     # docich#6773/g1639 デュオニソス vs マスカット: the first open press was
     # followed by a fresh 44->35-class hit. Waiting inputless for the whole
-    # measured 5.5 s slide consumed the remaining HP. The egg-priority open
-    # keeps its no-double-B guard but resumes melee instead of retrying early.
+    # measured 5.5 s slide consumed the remaining HP. Before the p90 open
+    # latency, the egg-priority open keeps its no-double-B guard and resumes
+    # melee instead of retrying early.
     mem = memory(hp=24, enemy_hp=49, egg_uses=4)
     screen = battle(mem)
     assert p.battle_step(screen, mem) == [p.pad('b')]
@@ -113,6 +114,25 @@ def test_opening_menu_mashes_after_a_single_lethal_hit_during_the_slide():
     # the egg selection after the intervening melee burst.
     assert p.battle_menu_step(menu(), mem) == [p.pad('a')]
     assert mem['battle']['survival']['egg_attempted'] is True
+
+
+def test_opening_menu_retries_b_once_after_p90_during_a_lethal_burst():
+    # docich#6794/g1639 キッシュ vs カペリーニ: the lethal burst reached the
+    # open wait at 17->8 and the battle ended inside the full 5.5 s budget.
+    # Past the measured p90 latency, one bounded B re-send is the remaining
+    # chance to reach the egg row; later retries keep the full latency guard.
+    mem = memory(hp=24, enemy_hp=49, egg_uses=4)
+    screen = battle(mem)
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    mem['battle']['command_open_pending']['issued_at'] -= p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS + 0.1
+    screen.battle.ally_hp = 15
+    assert p.battle_step(screen, mem) == [p.pad('b')]
+    pending = mem['battle']['command_open_pending']
+    assert pending['open_retries'] == 1
+    assert pending['critical_open_retry_used'] is True
+    retry = [r for r in mem.get('_records', [])
+             if r.get('decision') == 'battle_command_open_retry'][-1]
+    assert retry['observed_metric']['evidence'] == 'critical_open_unconfirmed'
 
 
 def test_opening_menu_still_offers_cards_first_when_held():

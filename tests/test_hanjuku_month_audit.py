@@ -1221,6 +1221,20 @@ def test_a_ledger_egg_count_counts_only_when_no_egg_battle_was_entered():
     assert legacy['resources'] == ['egg']
 
 
+def test_retreat_ledger_egg_with_unavailable_menu_is_not_a_resource():
+    # docich#6795: the retreat selection happens after battle_menu_step has
+    # already measured the ordinary menu.  A positive egg count there is only
+    # the stale ledger; the grey/absent egg row is negative evidence, not an
+    # egg left behind.
+    event = audit._battle_resource_event(_battle_record(
+        'battle_hero_retreat_select', choice='たいきゃく',
+        metric={'egg_uses': 1, 'egg_uses_source': 'ledger',
+                'egg_menu_unavailable_seen': True,
+                'egg_white_seen': False, 'egg_selected': 0,
+                'ally_hp': 8, 'enemy_hp': 66}, general='チキータ'))
+    assert event is None
+
+
 def test_battle_resource_events_are_classified():
     loss_egg = audit._battle_resource_event(_battle_record(
         'battle_result', outcome='loss',
