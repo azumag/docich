@@ -298,3 +298,19 @@ def test_critical_safe_card_defers_retreat_for_egg_capture_lethal():
     mem = memory(egg=0, ally_hp=3, start_ally_hp=40,
                  critical_rescue={'listed_cards': [CARD]})
     assert rules._critical_safe_card(mem, mem['battle'], for_retreat=True) is True
+
+
+def test_hp_unread_unclassified_keeps_egg_capture_over_egg_drop():
+    mem = listing(CARD, card_hp_unread=True, card_context_unclassified=True,
+                  card_combatants_changed=False)
+    assert p.card_list_step(cards(['ブラッキー', CARD]), mem) == [p.pad('down')]
+    assert mem['battle']['card_flow']['card'] == CARD
+    assert not records(mem, 'battle_card_damage_replan')
+
+
+def test_missing_planned_card_redirects_to_visible_favard_before_closing():
+    mem = listing('イッテツーン')
+    assert p.card_list_step(cards([CARD]), mem) == [p.pad('a')]
+    assert mem['battle']['card_flow']['card'] == CARD
+    assert records(mem, 'battle_card_damage_replan')[0]['card'] == CARD
+    assert not records(mem, 'battle_card_missing')

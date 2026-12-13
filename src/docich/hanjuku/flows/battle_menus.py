@@ -3191,6 +3191,21 @@ def card_list_step(screen: Screen, mem):
     if flow['stage'] == 'list' and flow.get('survival'):
         return _survival_card_list(screen, mem, cur, flow, names)
     if flow['stage'] == 'list':
+        # 別の札のフローが開いた後で卵奪取が成立した場合は、予定札の不在処理より
+        # 先に、選択前に限り実一覧のファバードへ差し替える (1フロー1回)。
+        if (flow['card'] != EGG_CAPTURE_CARD and not flow.get('egg_capture_replanned')
+                and not flow.get('announce_retried') and not flow.get('summon_reconcile')
+                and flow['card'] not in (cur.get('cards_selected') or [])
+                and EGG_CAPTURE_CARD not in (cur.get('cards_selected') or [])
+                and _egg_capture_card(mem, cur, listed=names)):
+            replaced = flow['card']
+            flow.update(card=EGG_CAPTURE_CARD, egg_capture=True, egg_capture_replanned=True,
+                        egg_drop_only=False,
+                        note='卵を落とさせず拾うためファバードへ変更')
+            _record(mem, 'battle_card_damage_replan', **_battle_labels(cur), card=EGG_CAPTURE_CARD,
+                    observed_metric={'rejected_card': replaced, 'listed_cards': names},
+                    resulting_event='replacement_not_yet_selected',
+                    reason='卵奪取のためファバードへ変更')
         if flow['card'] not in names:
             # A 500-ms observation can catch the opening text before the
             # carried names draw (g490: two confirmed イッテツーン, then an
@@ -3264,21 +3279,6 @@ def card_list_step(screen: Screen, mem):
                     resulting_event='card_not_selected', reason='切り札を携行していないため白兵を継続')
             cur['card_flow'] = None
             return [pad('b'), pad('b')]
-        # 別の札のフローが開いた後で卵奪取が成立した場合は、選択前に限り
-        # 実一覧のファバードへ差し替える (1フロー1回)。
-        if (flow['card'] != EGG_CAPTURE_CARD and not flow.get('egg_capture_replanned')
-                and not flow.get('announce_retried') and not flow.get('summon_reconcile')
-                and flow['card'] not in (cur.get('cards_selected') or [])
-                and EGG_CAPTURE_CARD not in (cur.get('cards_selected') or [])
-                and _egg_capture_card(mem, cur, listed=names)):
-            replaced = flow['card']
-            flow.update(card=EGG_CAPTURE_CARD, egg_capture=True, egg_capture_replanned=True,
-                        egg_drop_only=False,
-                        note='卵を落とさせず拾うためファバードへ変更')
-            _record(mem, 'battle_card_damage_replan', **_battle_labels(cur), card=EGG_CAPTURE_CARD,
-                    observed_metric={'rejected_card': replaced, 'listed_cards': names},
-                    resulting_event='replacement_not_yet_selected',
-                    reason='卵奪取のためファバードへ変更')
         gate = _card_damage_gate(mem, cur, flow['card'], listed_cards=names)
         if not gate['allowed']:
             rejected = flow['card']

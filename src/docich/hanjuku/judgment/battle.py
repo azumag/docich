@@ -2539,8 +2539,10 @@ def _egg_capture_conditions(mem, cur):
             or cur.get('enemy_summon_observed') or cur.get('enemy_transform_observed')
             or cur.get('enemy_egg_drop_expected') is True):
         return None                      # もう拾える卵が無い、または召喚獣戦
+    hp_only_unclassified = bool(cur.get('card_hp_unread') and not cur.get('card_combatants_changed'))
     if (_boss_battle(cur) or not _card_usable_here(cur) or cur.get('event_duel')
-            or cur.get('card_context_unclassified') or cur.get('card_combatants_changed')):
+            or (cur.get('card_context_unclassified') and not hp_only_unclassified)
+            or cur.get('card_combatants_changed')):
         return None
     if any(type(cur.get(key)) is int and cur[key] <= 0 for key in ('enemy_hp', 'ally_hp')):
         return None
