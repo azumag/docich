@@ -45,6 +45,8 @@ KEY_OWNERSHIP = {
     'balloon_finch_survival_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     # 召喚戦（通常battle記録なし）でのモンスターメニュー選択回数上限カウンタ
     'monster_menu_choices_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
+    # 召喚戦（通常battle記録なし）でのモンスター状態異常技の試行ラッチ(v1948)
+    'monster_status_tried_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     # 召喚戦（通常battle記録なし）での再召喚抑止と停滞帰還後の再召喚回数
     'egg_resummon_blocked_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},
     'monster_stall_resummons_menu': {'region': FLOW, 'lifetime': 'chapter', 'migrated': False},

@@ -101,6 +101,50 @@ def _monster_menu_attackless(owner, ally, enemy, skills) -> bool:
     return all(row[column] == 0 for row in rows)
 
 
+def _monster_status_repeat_slots(owner, ally, enemy, skills) -> tuple[str, ...]:
+    """Slots whose zero-damage effect skill must not be retried on this monster.
+
+    v1948 attempt latch (design docs/hanjuku-monster-status-repeat-design.md
+    §2.2): against a known monster opponent, a skill that deals no 対モ
+    damage, carries an effect (``_MONSTER_EFFECTS``), is not a heal, and has
+    a positively damaging partner may be tried only once per battle — the
+    caller records the send and blocks repeats without reading whether the
+    effect landed. Every guard fails closed to ``()`` (existing policy):
+    general/unknown opponents keep the v1947 general lock, both-zero menus
+    keep the attackless budget, damaging effect skills (マリオネット等,
+    score > 0) and self-damage rows (score -1) stay repeatable.
+    """
+    if owner != 'ally' or ally is None or enemy is None or len(skills) != 2:
+        return ()
+    if not _is_monster_opponent(enemy):
+        return ()
+    attack_data = getattr(reference, 'MONSTER_ATTACK_DATA', None)
+    if not isinstance(attack_data, dict):
+        return ()
+    data = attack_data.get(ally.name) or attack_data.get(_monster_display_name(ally.name))
+    if not (isinstance(data, dict) and 'skill1' in data and 'skill2' in data):
+        return ()
+    rows = (data['skill1'], data['skill2'])
+    if not all(isinstance(row, (tuple, list)) and len(row) >= 4 for row in rows):
+        return ()
+    if [_fold_skill(s) for s in skills] != [_fold_skill(row[0]) for row in rows]:
+        return ()
+    scores = tuple(_score_monster_attack(row, 'monster', multiple=False) for row in rows)
+    if not any(score > 0 for score in scores):
+        return ()
+    slots = []
+    for index, (slot, row, score) in enumerate(
+            zip(('skill1', 'skill2'), rows, scores)):
+        if score != 0:
+            continue
+        folded = _fold_skill(row[0])
+        if folded not in _MONSTER_EFFECTS or folded in _MONSTER_HEALS:
+            continue
+        if scores[1 - index] > 0:
+            slots.append(slot)
+    return tuple(slots)
+
+
 def _monster_effectful(skill: str) -> bool:
     return _fold_skill(skill) in _MONSTER_EFFECTS
 

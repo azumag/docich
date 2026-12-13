@@ -51,7 +51,8 @@ from ..judgment.retreat import retreat_allowed_general
 from ..judgment.events import (BALLOON_FINCH_MAX_HP, _MONSTER_DISPLAY_ALIASES, _MONSTER_SKILLS, _monster_effectful, _monster_heal,
                                _monster_owner, _monster_damage_second, _monster_damage_first,
                                _monster_chikyu_choice, _monster_lampkin_choice, _lampkin_menu, _lampkin_forced_kind,
-                               _monster_attack_policy_default, _monster_menu_attackless)
+                               _monster_attack_policy_default, _monster_menu_attackless,
+                               _monster_status_repeat_slots)
 from ..judgment.balloon import balloon_assessment, balloon_command_selected
 from ..judgment.akematsu import akematsu_assessment, akematsu_command_selected
 from ..judgment.omedetori import omedetori_assessment, omedetori_command_selected
@@ -5243,6 +5244,11 @@ MONSTER_MENU_TOTAL_CHOICES = 40
 # With 4 turns (v289) the switch came at 14:13, ~10 minutes and 190 HP later,
 # and one あたためる took ラズベリー from 45 to 0.
 MONSTER_STALL_TURNS = 2
+# v1948 (design §2.2): sends allowed per battle for a zero-damage effect
+# skill against a monster opponent before the attempt latch blocks repeats.
+# The latch records one send per slot (idempotent), so raising this past 1
+# also requires storing a per-slot count in the tried dict.
+MONSTER_STATUS_SKILL_TRIES = 1
 # A summon whose two verified skills cannot damage this opponent gets one own
 # turn per skill instead of the comparison budget. The attack table already
 # rules out a damage difference, so a second turn of either skill only spends
@@ -5289,7 +5295,9 @@ MONSTER_FINISH_HP_RATIO = 3
 
 
 def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attackless=False,
-                          return_risk=None, enemy_soldiers=None, blocked=()):
+                          return_risk=None, enemy_soldiers=None, blocked=(),
+                          blocked_variant='monster_stall_general_zero_blocked',
+                          blocked_reason='対将軍で状態異常（対将0）の技へは切り替えない'):
     """Try the other skill once the chosen one has not moved the enemy's HP.
 
     Counts our own decided turns per skill while the enemy panel HP stays the
@@ -5361,12 +5369,12 @@ def _monster_stall_switch(mem, owner, ally, enemy, action, skill_count, *, attac
                 and not stall.get('zero_blocked')):
             stall['zero_blocked'] = True
             _record(mem, 'monster_skill_stall',
-                    strategy_variant='monster_stall_general_zero_blocked',
+                    strategy_variant=blocked_variant,
                     observed_metric={'ally': ally.name, 'enemy': enemy.name, 'enemy_hp': enemy.hp,
                                      'enemy_soldiers': enemy_soldiers,
                                      'turns': dict(turns), 'from': action, 'to': other,
                                      'blocked': other, 'attackless': attackless},
-                    reason='対将軍で状態異常（対将0）の技へは切り替えない')
+                    reason=blocked_reason)
         if turns.get(other, 0) < needed and other not in blocked:
             if not turns.get(other):
                 _record(mem, 'monster_skill_stall', strategy_variant=f'monster_stall_{other}',
@@ -5469,6 +5477,67 @@ def lampkin_command_selected(mem, enemy, action):
             and cyc.get('latched') == action):
         return                                    # the same confirm, seen again
     cyc.update(n=int(cyc.get('n') or 0) + 1, sent_tick=tick, latched=action)
+
+
+def _monster_status_tried_store(mem, battle):
+    """(store dict, key) for the v1948 attempt latch (design §2.3).
+
+    With a battle record the latch lives (and dies) in the battle dict;
+    summon-only fights without one keep it flat on ``mem`` under a
+    regions-declared chapter-lifetime key.
+    """
+    battle = _battle_scope(mem, battle)
+    if battle is not None:
+        return battle, 'monster_status_tried'
+    return mem, 'monster_status_tried_menu'
+
+
+def _monster_status_tried(mem, battle, ally, enemy) -> dict[str, str]:
+    """slot -> skill-name sends already attempted against this pair.
+
+    A scope mismatch (ally/enemy replaced or transformed) reads as empty;
+    the next write recreates the latch for the new pair.
+    """
+    if ally is None or enemy is None:
+        return {}
+    store, key = _monster_status_tried_store(mem, battle)
+    state = store.get(key)
+    if not isinstance(state, dict) or state.get('scope') != [ally.name, enemy.name]:
+        return {}
+    tried = state.get('tried')
+    if not isinstance(tried, dict):
+        return {}
+    return {slot: name for slot, name in tried.items()
+            if slot in ('skill1', 'skill2') and isinstance(name, str)}
+
+
+def _monster_status_same_turn(mem, battle, ally, enemy) -> bool:
+    """True while still inside the same-turn redraw window after the first send."""
+    if ally is None or enemy is None:
+        return False
+    store, key = _monster_status_tried_store(mem, battle)
+    state = store.get(key)
+    if not isinstance(state, dict) or state.get('scope') != [ally.name, enemy.name]:
+        return False
+    tick, sent_tick = mem.get('tick'), state.get('tick')
+    return (type(tick) is int and type(sent_tick) is int
+            and 0 <= tick - sent_tick <= MONSTER_STALL_SAME_TURN_TICKS)
+
+
+def _note_monster_status_tried(mem, battle, ally, enemy, action, skill_name):
+    """Record one attempted send of a latch-target skill (idempotent)."""
+    if ally is None or enemy is None or action not in ('skill1', 'skill2') or not skill_name:
+        return
+    store, key = _monster_status_tried_store(mem, battle)
+    scope = [ally.name, enemy.name]
+    state = store.get(key)
+    if (not isinstance(state, dict) or state.get('scope') != scope
+            or not isinstance(state.get('tried'), dict)):
+        state = store[key] = {'scope': scope, 'tried': {}}
+    if action in state['tried']:
+        return
+    state['tried'][action] = skill_name
+    state['tick'] = mem.get('tick')
 
 
 def monster_menu_step(screen: Screen, mem):
@@ -5765,6 +5834,17 @@ def monster_menu_step(screen: Screen, mem):
     # after a closed turn cannot hide the consecutive-inflate cap.
     balloon = balloon_assessment(mem, ally, enemy, BALLOON_FINCH_MAX_HP) if balloon_cycle else None
     special_cycle = balloon_cycle or akematsu_cycle or omedetori_cycle
+    # v1948 attempt latch (design §3.1): zero-damage effect skills already
+    # sent once against this monster. Dedicated rules above keep priority;
+    # the guards below (behind fallback, final guard, stall blocked) are
+    # where the latch takes over. One recorded send reaches
+    # MONSTER_STATUS_SKILL_TRIES=1, so presence in the tried dict blocks.
+    status_tried = _monster_status_tried(mem, cur_battle, ally, enemy)
+    status_same_turn = _monster_status_same_turn(mem, cur_battle, ally, enemy)
+    repeat_slots = (tuple(slot for slot in _monster_status_repeat_slots(
+                        owner, ally, enemy, lampkin_skills)
+                        if slot in status_tried)
+                    if MONSTER_STATUS_SKILL_TRIES <= 1 and not status_same_turn else ())
     # A live deployment can change a rule while the menu HP stays unchanged.
     # Re-evaluate old cached choices on the first new-policy observation.
     special_epoch = ('20261029-omedetori-v1' if omedetori_cycle
@@ -5782,6 +5862,7 @@ def monster_menu_step(screen: Screen, mem):
             or (damage_first and mem.get('monster_menu_choice') not in ('skill1', 'retreat'))
             or (chikyu and mem.get('monster_menu_choice') not in (chikyu, 'retreat'))
             or (lampkin and mem.get('monster_menu_choice') not in (lampkin, 'retreat'))
+            or (repeat_slots and mem.get('monster_menu_choice') in repeat_slots)
             or int(no_damage.get(mem.get('monster_menu_choice')) or 0) >= 2):
         ally_hp = ally.hp if ally else None
         enemy_hp = enemy.hp if enemy else None
@@ -5832,7 +5913,8 @@ def monster_menu_step(screen: Screen, mem):
                 default = 'skill2'
             if type(ally_hp) is int:
                 mem['monster_ally_max_hp'] = max(int(seen or 0), ally_hp)
-        elif behind and len(skill_lines) >= 2 and _monster_effectful(second):
+        elif (behind and len(skill_lines) >= 2 and _monster_effectful(second)
+                and 'skill2' not in repeat_slots):
             default = 'skill2'
         # Issue #2835: opponent-aware attack command selection.
         # Gate rationale:
@@ -5890,14 +5972,36 @@ def monster_menu_step(screen: Screen, mem):
         if action == 'retreat' and not (powerless or lampkin_return
                                         or total_cap_reached):
             action = default
+        # v1948 final guard (design §3.4): experience may still return a
+        # latched status skill; swap it for the damaging partner. Dedicated
+        # rules (special/damage/chikyu/lampkin) keep their priority.
+        status_repeat_replaced = False
+        if (action in repeat_slots and not special_cycle and not damage_first
+                and not damage_second and not chikyu and not lampkin):
+            action = 'skill2' if action == 'skill1' else 'skill1'
+            status_repeat_replaced = True
+        # The stall switch must not escape back into a latched slot either
+        # (design §3.4): link repeat_slots into its blocked set, reusing the
+        # v1947 general-zero recording with a status-repeat variant. The two
+        # blocked sets are mutually exclusive (monster vs general opponent).
+        general_blocked = (tuple(policy_evidence.get('general_zero_slots') or ())
+                           if general_lock else ())
+        stall_blocked = general_blocked + tuple(
+            slot for slot in repeat_slots if slot not in general_blocked)
+        stall_blocked_variant = ('monster_stall_status_repeat_blocked' if repeat_slots
+                                 else 'monster_stall_general_zero_blocked')
+        stall_blocked_reason = ('状態異常技はこの敵モンスターに試行済みのため、'
+                                '停滞切替でも再試行しない' if repeat_slots
+                                else '対将軍で状態異常（対将0）の技へは切り替えない')
         if (not total_cap_reached and not special_cycle
                 and not damage_first
                 and not damage_second and not chikyu and not lampkin):
             action = _monster_stall_switch(mem, owner, ally, enemy, action, len(skill_lines),
                                            attackless=attackless, return_risk=return_risk,
                                            enemy_soldiers=enemy_soldiers,
-                                           blocked=(tuple(policy_evidence.get('general_zero_slots') or ())
-                                                    if general_lock else ()))
+                                           blocked=stall_blocked,
+                                           blocked_variant=stall_blocked_variant,
+                                           blocked_reason=stall_blocked_reason)
         # Keep the existing telemetry shape. The general's exposure risk is
         # still reported, but useful summons no longer request a return that
         # needs to be blocked by that separate guard.
@@ -6029,7 +6133,10 @@ def monster_menu_step(screen: Screen, mem):
             label, why = first, ('敵召喚獣には混乱技の反復より実ダメージの1技目を優先する'
                                  if damage_first else '先手を取れる1技目を続ける')
         stalled = (mem.get('monster_stall') or {}).get('turns') or {}
-        if (not special_cycle and action != default and action != 'retreat'
+        if status_repeat_replaced and not special_cycle and action != 'retreat':
+            label = first if action == 'skill1' else second
+            why = '状態異常技はこの敵モンスターに1回試行済みのため、再試行せずダメージ技へ切り替える'
+        elif (not special_cycle and action != default and action != 'retreat'
                 and stalled.get(default, 0) >= MONSTER_STALL_TURNS):
             label = first if action == 'skill1' else second
             why = f'{MONSTER_STALL_TURNS}ターン使っても敵のHPが変わらない技の代わりに試す（既定 {default}）'
@@ -6055,6 +6162,8 @@ def monster_menu_step(screen: Screen, mem):
                                  'general_return_risk': return_risk,
                                  'monster_attack_policy': policy_evidence,
                                  'general_attack_lock': general_lock,
+                                 'monster_status_tried': status_tried,
+                                 'monster_status_repeat_blocked': list(repeat_slots),
                                  'boss_card_return': False,
                                  'boss_cards_pending': [],
                                  'experience_key': key},
@@ -6113,4 +6222,10 @@ def monster_menu_step(screen: Screen, mem):
             cursor_confirmed=(screen.menu_cursor == target))
     if lampkin_cycle and action in ('skill1', 'skill2'):
         lampkin_command_selected(mem, enemy, action)
+    # v1948 attempt latch (design §2.3): record the send itself, like the
+    # akematsu one-shot above — a predicted-cursor press still counts as the
+    # one try, and recording the same slot again is idempotent.
+    if action in _monster_status_repeat_slots(owner, ally, enemy, lampkin_skills):
+        _note_monster_status_tried(mem, cur_battle, ally, enemy, action,
+                                   lampkin_skills[1] if action == 'skill2' else lampkin_skills[0])
     return [pad('a')]
