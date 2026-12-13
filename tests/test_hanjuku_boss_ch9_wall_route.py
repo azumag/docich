@@ -11,6 +11,7 @@ from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import boss_pursuit as bp
 from docich.hanjuku.flows import deploy
 from docich.hanjuku.os_layer import navigation as nav
+from docich.hanjuku.os_layer import world
 from docich.hanjuku.os_layer.commands import pad
 from docich.hanjuku.state.regions import flow as _flow, world as _world
 from docich.hanjuku.strategy import replan, routes
@@ -22,6 +23,10 @@ OX, OY = nav.Y_JUMP_OFFSET[9]
 BOSS_CELL = (800, 500)
 AIM = (BOSS_CELL[0] + SHIFT, BOSS_CELL[1])
 TRACK = ((700, 300), BOSS_CELL, (900, 700), (750, 850))
+
+
+def aim(cell):
+    return [cell[0] + SHIFT, cell[1]]
 
 
 @pytest.fixture(autouse=True)
@@ -224,6 +229,66 @@ def test_generals_take_the_nearest_free_orbit_cell():
     assert bp._ambush(mem, 'ギー') == (700 + SHIFT, 300)
     wave['ギー']['orbit_cell'] = [900 + SHIFT, 700]
     assert bp._ambush(mem, 'ミント') == (800 + SHIFT, 500)
+
+
+def _dest_probe(**extra):
+    probe = {'general': 'ミント', 'step': 'A', 'phase': 'dest', 'reads': 5,
+             'seeks': 0, 'x_retries': 0,
+             'boss_cell0': {'cell': list(BOSS_CELL), 'tick': 9990}}
+    probe.update(extra)
+    return probe
+
+
+def test_an_on_station_general_reserves_its_orbit_cell():
+    entry = {'step': 'A', 'launched': 9500}
+    mem = _field_open(entry)
+    spot = aim(TRACK[0])
+    assert _map_step(mem, tuple(spot)) == []
+    entry = mem[bp.LIST_KEY]['ミント']
+    assert entry['orbit_cell'] == list(spot)
+    mem[bp.LIST_KEY]['ギー'] = {'step': 'B', 'launched': 9500}
+    assert bp._ambush(mem, 'ギー', tuple(spot)) != tuple(spot)
+
+
+def test_an_east_latched_unit_is_not_recalled_by_one_edge_reading(monkeypatch):
+    jumps = []
+    entry = {'step': 'A', 'launched': 9500, 'cliff_side': 'east',
+             'unit_world': [608, 600]}
+    mem = memory(**{bp.LIST_KEY: {'ミント': entry},
+                    'boss_pursuit': _dest_probe(unit_world=[608, 600])})
+    monkeypatch.setattr(bp.chart, 'moving_boss_cell', lambda ch: BOSS_CELL)
+    import docich.hanjuku.flows.map as m
+    monkeypatch.setattr(m, '_target_roof_under_marker', lambda *a, **k: False)
+    monkeypatch.setattr(nav, '_start_y_jump',
+                        lambda m_, o, g, mode: (jumps.append(g)) or ['jump'])
+    picker = SimpleNamespace(kind='map_target', marker=(132, 113), cursor=None,
+                             text='', hand=None, selected=None)
+    assert bp.step(picker, mem, object()) == ['jump']
+    assert jumps == [BOSS]
+    assert 'recall_castle' not in _flow(mem)['boss_pursuit']
+
+
+def test_a_fresh_edge_reading_uses_the_latch_before_recalling(monkeypatch):
+    from docich.hanjuku.os_layer import readers
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    entry = {'step': 'A', 'launched': 9500, 'cliff_side': 'east'}
+    spot = (580, 600)                       # clearly west, but only one reading
+    mem = memory(**{bp.LIST_KEY: {'ミント': entry},
+                    'boss_pursuit': _dest_probe(pre_detour_aim=list(AIM)),
+                    'pursuit_aim': list(AIM),
+                    'y_jump': {'goal': BOSS, 'mode': 'target', 'step': bp.PURSUIT_STEP,
+                               'moves': 0, 'wait': 0}})
+    monkeypatch.setattr(world, '_apply_skull_boss', lambda m, f: None)
+    monkeypatch.setattr(readers, 'world_cursor',
+                        lambda f, ch=None: (spot[0] / 8 + ox, spot[1] / 8 + oy))
+    monkeypatch.setattr(nav, '_y_jump_step', lambda m, f: ['y_step'])
+    screen = SimpleNamespace(kind='world_map', marker=None, cursor=None,
+                             text='', hand=None, selected=None)
+    assert bp.step(screen, mem, SimpleNamespace(pixel=lambda x, y: (0, 0, 0))) == ['y_step']
+    probe = _flow(mem)['boss_pursuit']
+    assert 'recall_castle' not in probe
+    assert entry['cliff_side'] == 'east'
+    assert entry['cliff_west_reads'] == 1
 
 
 # ------------------------------------------------------------------ leftover generals

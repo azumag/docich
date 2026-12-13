@@ -328,6 +328,45 @@ def test_a_reachable_camp_is_still_deferred_and_held():
     assert 'camp_recall_deferred_for_boss' in decisions(mem)
 
 
+def test_a_new_cliff_west_camp_may_start_during_the_wave(monkeypatch):
+    mem = _recall_mem()
+    _world(mem)['garrison'] = {'タオ': ['ギー', 'カシス']}
+    mem[bp.LIST_KEY] = {'ミント': {'step': 'A', 'launched': 90}}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(60, 60))
+    from docich.hanjuku.os_layer import readers
+    monkeypatch.setattr(readers, 'own_camps', lambda _f: [{'target': [60, 60]}])
+    monkeypatch.setattr(world, 'observed_cursor_cell', lambda _s, _m, _f: (324, 461))
+    assert camp_recheck._step_flow(screen, mem, FRAME, lambda *a, **k: ['recall']) == ['recall']
+
+
+def test_a_new_east_camp_is_still_deferred_during_the_wave(monkeypatch):
+    mem = _recall_mem()
+    _world(mem)['garrison'] = {'タオ': ['ギー', 'カシス']}
+    mem[bp.LIST_KEY] = {'ミント': {'step': 'A', 'launched': 90}}
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(60, 60))
+    from docich.hanjuku.os_layer import readers
+    monkeypatch.setattr(readers, 'own_camps', lambda _f: [{'target': [60, 60]}])
+    monkeypatch.setattr(world, 'observed_cursor_cell', lambda _s, _m, _f: (700, 300))
+    assert camp_recheck._step_flow(screen, mem, FRAME, lambda *a, **k: ['recall']) is None
+
+
+def test_a_roofless_camp_uses_the_y_opening_cell_to_pick_the_orbit(monkeypatch):
+    mem = _recall_mem()
+    state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS, 'target': [60, 60]}
+    _flow(mem)['recall'] = state
+    mem['y_jump'] = {'goal': BOSS, 'mode': 'target', 'step': 'RECALL',
+                     'moves': 0, 'wait': 0}
+    spot = C
+    ox, oy = nav.Y_JUMP_OFFSET[9]
+    monkeypatch.setattr(nav, 'world_cursor', lambda f, ch=None: (spot[0] / 8 + ox,
+                                                                  spot[1] / 8 + oy))
+    monkeypatch.setattr(nav, 'world_flags', lambda *a, **k: {})
+    nav._y_jump_step(mem, object())
+    assert state['camp_world'] == list(spot)
+    assert mem['recall_orbit_aim'] == aim(C)
+    assert mem['y_jump']['goal_cell'] == aim(C)
+
+
 # ------------------------------------------------------------------ gather order
 
 def test_the_rear_gather_moves_follow_the_boss_wave(monkeypatch):

@@ -726,7 +726,18 @@ def _ch9_jump_leg(mem, jump, origin, goal):
         # about where the unit stands.
         if _cell_pair(camp) and not chart.ch9_near(origin, camp, CH9_CAMP_CURSOR_PX):
             unit = (camp[0], camp[1])
+        elif not _cell_pair(camp):
+            # Roofless terrain cannot bind the tent to two castle roofs on the
+            # field map. The first Y view opens on the unit itself, so keep that
+            # measured world cell before choosing where its boss redirect goes.
+            state['camp_world'] = list(origin)
         holder = state
+        if state.get('boss') and not mem.get('recall_orbit_aim'):
+            from ..flows.boss_pursuit import nearest_orbit_cell
+            orbit = nearest_orbit_cell(mem, unit)
+            if orbit is not None:
+                mem['recall_orbit_aim'] = list(orbit)
+                goal = (orbit[0], orbit[1])
     else:
         probe = _flow(mem).get('boss_pursuit')
         probe = probe if isinstance(probe, dict) else {}
@@ -737,10 +748,14 @@ def _ch9_jump_leg(mem, jump, origin, goal):
         holder = probe
     entry = (mem.get('boss_wave_generals') or {}).get(name)
     entry = entry if isinstance(entry, dict) else {}
-    if step == 'RECALL' and not chart.ch9_boss_approachable(unit):
+    if not holder.get('side_observed'):
+        chart.ch9_note_cliff_side(entry, unit)
+        holder['side_observed'] = True
+    logic_unit = chart.ch9_latched_position(entry, unit)
+    if step == 'RECALL' and not chart.ch9_boss_approachable(logic_unit):
         from .world import _owned, sortie_leg
         recall_castle = chart.ch9_unreachable_recall_castle(
-            unit, _owned(mem),
+            logic_unit, _owned(mem),
             leg=sortie_leg(mem, step=entry.get('step'), general=name))
         rc_cell = ((chart.castles(9) or {}).get(recall_castle)
                    if recall_castle else None)
@@ -752,13 +767,10 @@ def _ch9_jump_leg(mem, jump, origin, goal):
                 holder['goal'] = recall_castle
             _record(mem, 'camp_boss_redirect_recalled_home',
                     castle=recall_castle,
-                    observed_metric={'origin': list(unit), 'goal': recall_castle},
+                    observed_metric={'origin': list(logic_unit), 'goal': recall_castle},
                     reason='イデ！より手前の崖の向こう側で野営しているためボス向かいをやめ、最寄りの自軍城へ帰還させる')
             return rc_cell
         return goal
-    if not holder.get('side_observed'):
-        chart.ch9_note_cliff_side(entry, unit)
-        holder['side_observed'] = True
     leg, _ = chart.ch9_route_leg(entry, unit, goal)
     if leg is None:
         return goal

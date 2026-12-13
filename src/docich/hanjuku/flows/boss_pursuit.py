@@ -165,6 +165,21 @@ def nearest_orbit_cell(mem, world):
     return min(aims, key=_march_order(world))
 
 
+def _latched_unit(entry, unit_world):
+    """``unit_world`` corrected by the general's two-reading cliff-side latch."""
+    if isinstance(entry, dict) and _pair(unit_world):
+        return chart.ch9_latched_position(entry, unit_world)
+    return unit_world
+
+
+def _note_unit_side_once(entry, probe, unit_world):
+    """Count one fresh unit reading toward the cliff-side hysteresis."""
+    if isinstance(entry, dict) and _pair(unit_world) and not probe.get('side_observed'):
+        chart.ch9_note_cliff_side(entry, unit_world)
+        probe['side_observed'] = True
+    return _latched_unit(entry, unit_world)
+
+
 def _drop_probe(mem):
     """End the probe and leave no half-finished PURSUIT Y jump behind.
 
@@ -628,8 +643,9 @@ def _same_place(mem, probe, unit):
     """The orbit aim this pursuit would issue, if ``unit`` already stands on it."""
     general = probe.get('general')
     entry = (mem.get(LIST_KEY) or {}).get(general)
+    latched = _latched_unit(entry, unit)
     if not (isinstance(entry, dict) and _pair(unit)
-            and chart.ch9_boss_approachable(unit)):
+            and chart.ch9_boss_approachable(latched)):
         return None
     aim = _ambush(mem, general, unit)
     if aim is None or chart.ch9_route_leg(entry, unit, aim)[0] is not None:
@@ -637,7 +653,7 @@ def _same_place(mem, probe, unit):
     # ``placed_cell`` is where the last order's Y jump really landed; it only
     # speaks for the aim that order was issued for.
     placed = entry.get('placed_cell') if entry.get('ambush_cell') == list(aim) else None
-    if chart.ch9_near(unit, aim) or chart.ch9_near(unit, placed):
+    if chart.ch9_near(latched, aim) or chart.ch9_near(latched, placed):
         return aim
     return None
 
@@ -647,6 +663,9 @@ def _hold_station(mem, probe, unit, aim):
     entry = mem[LIST_KEY][probe['general']]
     entry['pursuit_tick'] = int(mem.get('tick') or 0)
     entry['unit_world'] = list(unit)
+    if _pair(aim) and not _aim_failed(entry, aim):
+        entry['orbit_cell'] = list(aim)
+        entry.setdefault('orbit_since', int(mem.get('tick') or 0))
     if not probe.get('side_observed'):
         chart.ch9_note_cliff_side(entry, unit)
         probe['side_observed'] = True
@@ -728,7 +747,8 @@ def _candidate(mem):
             if not _fresh:
                 continue
         unit_world = e.get('unit_world')
-        unreachable = (unit_world is not None and not chart.ch9_boss_approachable(unit_world))
+        unreachable = (unit_world is not None
+                       and not chart.ch9_boss_approachable(_latched_unit(e, unit_world)))
         streak = int(e.get('no_move_streak') or 0)
         cooldown = (PURSUIT_STUCK_COOLDOWN
                     if (streak >= PURSUIT_STUCK_STREAK and not unreachable)
@@ -1113,10 +1133,11 @@ def step(screen, mem, frame):
                             entry = (mem.get(LIST_KEY) or {}).get(probe.get('general'))
                             if isinstance(entry, dict):
                                 entry['unit_world'] = list(origin_world)
-                            if not chart.ch9_boss_approachable(origin_world):
+                            logic_world = _note_unit_side_once(entry, probe, origin_world)
+                            if not chart.ch9_boss_approachable(logic_world):
                                 probe.pop('detour_exhausted', None)
                                 recall_castle = _unreachable_recall_castle(
-                                    mem, origin_world, probe.get('step'))
+                                    mem, logic_world, probe.get('step'))
                                 rc_cell = ((chart.castles(9) or {}).get(recall_castle)
                                            if recall_castle else None)
                                 if recall_castle and rc_cell:
@@ -1146,9 +1167,9 @@ def step(screen, mem, frame):
                                 if held is not None:
                                     _hold_station(mem, probe, origin_world, held)
                                     return [pad('y')]
-                                if _detour_exhausted(entry, origin_world, current_aim):
+                                if _detour_exhausted(entry, logic_world, current_aim):
                                     home = _exhausted_recall_castle(
-                                        mem, origin_world, probe.get('step'))
+                                        mem, logic_world, probe.get('step'))
                                     home_cell = ((chart.castles(9) or {}).get(home)
                                                  if home else None)
                                     mem.pop('pursuit_aim', None)
@@ -1254,8 +1275,9 @@ def step(screen, mem, frame):
         from ..os_layer.navigation import _start_y_jump
         entry = (mem.get(LIST_KEY) or {}).get(probe.get('general')) or {}
         unit_world = probe.get('unit_world') or entry.get('unit_world')
-        if unit_world is not None and not chart.ch9_boss_approachable(unit_world):
-            rc = _unreachable_recall_castle(mem, unit_world, probe.get('step'))
+        logic_world = _latched_unit(entry, unit_world)
+        if unit_world is not None and not chart.ch9_boss_approachable(logic_world):
+            rc = _unreachable_recall_castle(mem, logic_world, probe.get('step'))
             if rc:
                 probe.pop('detour_exhausted', None)
                 probe['recall_castle'] = rc

@@ -1069,6 +1069,32 @@ def step(screen, mem, frame, existing):
     return camp_hp_probe_step(screen, mem, frame)
 
 
+def _visible_cliff_straggler(mem, screen, frame):
+    """A visible chapter-9 camp measurably west of the cliff wall.
+
+    The boss-wave deferral must not run before the tent detector: a west-side
+    straggler is precisely the camp nobody in the wave will serve. Reuse the
+    recall flow's fresh two-roof cursor measurement; when that measurement is
+    unavailable the safe old deferral remains.
+    """
+    if screen.kind != 'map' or frame is None:
+        return False
+    from ..os_layer.readers import _cursor, own_camps
+    from ..os_layer.world import observed_cursor_cell
+    from .recall import _camp_world_cell, _filter_recall_skip
+    cursor = _cursor(screen)
+    origin = observed_cursor_cell(screen, mem, frame)
+    if cursor is None or origin is None:
+        return False
+    camps = _filter_recall_skip(mem, own_camps(frame))
+    for camp in camps:
+        camp_world = _camp_world_cell(cursor, origin, camp.get('target'))
+        if (isinstance(camp_world, (list, tuple)) and len(camp_world) == 2
+                and not chart.ch9_boss_approachable(camp_world)):
+            return True
+    return False
+
+
 def _step_flow(screen, mem, frame, existing):
     """Keep named observation retries separate from the anonymous camp cooldown."""
     from .map import world_map_step
@@ -1124,11 +1150,14 @@ def _step_flow(screen, mem, frame, existing):
                               or screen.kind in ('world_map', 'map_target')) else None
     if (not state and mem.get('chapter') == 9
             and wave_active(mem)
-            and isinstance(mem.get('boss_cell'), dict)):
+            and isinstance(mem.get('boss_cell'), dict)
+            and not _visible_cliff_straggler(mem, screen, frame)):
         # Do not start a new field-camp recall while boss waves are in flight:
         # the tent detector would re-create the state the gate above just
         # deferred (live g1288 2026-11-20 10:0x: camp_found/deferred repeated
-        # on every map frame, so boss_pursuit never owned the field).
+        # on every map frame, so boss_pursuit never owned the field). A camp
+        # already measurable west of the cliff is the exception: it is not a
+        # wave general, so recall detection gets this frame instead.
         return None
     if (not state and screen.kind == 'map' and frame is not None
             and not any(owned_value(mem, key) for key in ('battle', 'month_sub', 'house', 'y_jump'))
