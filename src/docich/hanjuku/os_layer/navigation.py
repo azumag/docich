@@ -860,6 +860,47 @@ def _y_jump_step(mem, frame):
                 origin = (int(round((cursor[0] - ox) * 8)),
                           int(round((cursor[1] - oy) * 8)))
                 gx, gy = _ch9_jump_leg(mem, jump, origin, (gx, gy))
+            elif (chapter == 10 and jump.get('step') == 'RECALL'
+                    and isinstance(gx, int) and isinstance(gy, int)):
+                # v1946 relay: a camp marching on the boss through the
+                # White House ring takes one wall-avoiding leg per month.
+                # A castle sortie (step != 'RECALL': 10-B1, boss waves,
+                # PURSUIT) keeps the direct boss cell (owner rule).
+                origin = (int(round((cursor[0] - ox) * 8)),
+                          int(round((cursor[1] - oy) * 8)))
+                # Same shape as _ch9_jump_leg: the first view opens on the
+                # camp itself, but a second view (the first jump closed on
+                # a residual) opens where that jump stopped. Trust the
+                # measured camp cell over a cursor that has drifted from
+                # it: the leg boundaries are sharp measured lines (the
+                # south road starts at oy >= 444, between a camp at 440
+                # and a stale stop at 446), so even a few px of drift
+                # would send the leg straight to the south gate through
+                # the wall. CH10_CAMP_CURSOR_PX stays far tighter than
+                # chapter 9's 24px for exactly that reason.
+                recall_state = _flow(mem).get('recall')
+                recall_state = (recall_state if isinstance(recall_state, dict)
+                                else {})
+                camp = recall_state.get('camp_world')
+                unit = origin
+                if (_cell_pair(camp)
+                        and (abs(camp[0] - origin[0]) > CH10_CAMP_CURSOR_PX
+                             or abs(camp[1] - origin[1]) > CH10_CAMP_CURSOR_PX)):
+                    unit = (camp[0], camp[1])
+                boss_cell = (gx, gy)
+                leg = chart.ch10_whitehouse_boss_leg(unit, boss_cell)
+                if leg is not None and tuple(leg) != boss_cell:
+                    jump['ch10_leg'] = True
+                    gx, gy = leg
+                    _record(mem, 'ch10_whitehouse_boss_leg',
+                            chart_step=jump.get('step'), target=jump.get('goal'),
+                            observed_metric={'origin': list(origin),
+                                             'unit': list(unit),
+                                             'leg': list(leg),
+                                             'boss_cell': list(boss_cell),
+                                             **({'camp_world': list(camp)}
+                                                if _cell_pair(camp) else {})},
+                            reason='第10話の壁外キャンプからのボス宛いどうは壁を迂回する中継点へ向ける')
             jump['goal_cell'] = [gx, gy]
         gx, gy = jump['goal_cell']
     elif (chapter == 10 and jump.get('step') == 'RECALL'
@@ -961,8 +1002,12 @@ def _y_jump_step(mem, frame):
             _note_recall_y_goal_failure(mem, jump.get('goal'), 'residual')
         # Stopping just left of a one-sided aim says nothing about whether the
         # view can reach the goal: the goal-wide mark would take Y away from
-        # ordinary boss sorties too.
-        if not (abs(dx) <= Y_JUMP_FINAL_TOL and abs(dy) <= Y_JUMP_FINAL_TOL):
+        # ordinary boss sorties too. A chapter-10 relay leg (ch10_leg) aimed
+        # at an intermediate waypoint, not the boss cell: its residual says
+        # nothing about the boss goal either, so never record 'ボス' for it
+        # (the mark is keyed by goal name and would suspend direct sorties).
+        if (not jump.get('ch10_leg')
+                and not (abs(dx) <= Y_JUMP_FINAL_TOL and abs(dy) <= Y_JUMP_FINAL_TOL)):
             _note_unreachable_goal(mem, jump['goal'], (dx, dy), step=jump.get('step'))
         return _close_target_jump(mem, jump)
     if all(axis_done) or jump['moves'] >= limit:
@@ -1029,6 +1074,7 @@ SELECT_EVERY = 40              # observations between hero-castle SELECTs
 
 
 CH9_CAMP_CURSOR_PX = 24        # world px a Y view cursor may sit from the camp it opened on
+CH10_CAMP_CURSOR_PX = 4        # past this from camp_world the cursor is a stale previous stop (see _y_jump_step)
 
 ALIGN_RADIUS = 28              # screen px: a roof this close to the cursor after a Y jump
 ALIGN_TOL = 3                  # cursor-to-roof-target distance that selects the castle

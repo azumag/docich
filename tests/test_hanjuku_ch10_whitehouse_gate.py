@@ -6,6 +6,10 @@ may launch that direct boss sortie (ファルゲ cannot). Generals left in the
 other eight castles walk there one gather leg at a time through owned
 castles. The measured White House wall geometry remains only for ordinary
 non-boss recalls that cross the ring.
+
+v1946 relay: castle sorties keep the direct boss cell, but a camp marching
+on the boss from inside the ring (a monthly ``boss_move`` whose roster
+marker binds to no castle) walks around the wall one leg at a time.
 """
 import pytest
 
@@ -13,7 +17,9 @@ from docich import hanjuku_chart as chart
 from docich.hanjuku.flows import post_month_status as post
 from docich.hanjuku.flows import recall as recall_flow
 from docich.hanjuku.os_layer import navigation as nav
-from docich.hanjuku.os_layer.screen import Screen
+from docich.hanjuku.os_layer import world as world_layer
+from docich.hanjuku.os_layer.screen import Frame, Screen
+from docich.hanjuku.state.regions import flow as _flow_region
 from docich.hanjuku.state.regions import plan as _plan_region
 from docich.hanjuku.strategy import orders, replan, routes
 
@@ -98,19 +104,65 @@ def test_boss_probe_cell_keeps_nonboss_cells_unchanged():
     assert nav.boss_probe_cell(m, 'トルストリア', '10-A1') == chart.castles(10)['トルストリア']
 
 
-def test_order_jump_freezes_the_boss_cell(monkeypatch):
-    m = _jump_mem('10-B1')
-    _patch_view(monkeypatch, (392, 656))          # standing at トルストリア
-    nav._y_jump_step(m, _Frame())
-    assert m['y_jump']['goal_cell'] == list(BOSS_CELL)
-
-
-@pytest.mark.parametrize('origin', [chart.CH10_BOSS_WAYPOINT, (300, 400), (400, 250)])
-def test_recall_boss_jump_does_not_relay_through_the_whitehouse_wall(monkeypatch, origin):
-    m = _jump_mem('RECALL')
+@pytest.mark.parametrize('step', ('10-B1', 'PURSUIT'))
+@pytest.mark.parametrize('origin', [(392, 656), (300, 400), (400, 250),
+                                    (536, 384), (472, 424)])
+def test_order_jump_freezes_the_boss_cell(monkeypatch, step, origin):
+    # A castle sortie (10-B1, boss wave, PURSUIT) keeps the direct boss
+    # cell from any standing cell: the v1946 relay only applies to a camp
+    # boss_move (RECALL), never to a sortie out of a castle.
+    m = _jump_mem(step)
     _patch_view(monkeypatch, origin)
     nav._y_jump_step(m, _Frame())
     assert m['y_jump']['goal_cell'] == list(BOSS_CELL)
+    assert not m['y_jump'].get('ch10_leg')
+
+
+@pytest.mark.parametrize('origin, expected', [
+    (chart.CH10_BOSS_WAYPOINT, BOSS_CELL),
+    ((496, 440), BOSS_CELL),
+    ((472, 424), chart.CH10_BOSS_WAYPOINT),
+    ((300, 400), chart.CH10_WALL_SW),
+    ((400, 250), chart.CH10_WALL_NW),
+    ((536, 384), (536, 452)),
+    ((584, 440), chart.CH10_WALL_SE),
+])
+def test_recall_boss_jump_relays_around_the_whitehouse_wall(monkeypatch, origin, expected):
+    m = _jump_mem('RECALL')
+    _patch_view(monkeypatch, origin)
+    nav._y_jump_step(m, _Frame())
+    assert m['y_jump']['goal_cell'] == list(expected)
+    if tuple(expected) != BOSS_CELL:
+        assert m['y_jump']['ch10_leg'] is True
+    else:
+        assert not m['y_jump'].get('ch10_leg')
+
+
+@pytest.mark.parametrize('camp_world, cursor, expected', [
+    ((584, 440), (590, 446), chart.CH10_WALL_SE),
+    ((300, 400), (380, 445), chart.CH10_WALL_SW),
+])
+def test_second_relay_jump_uses_camp_world_not_the_stale_cursor(
+        monkeypatch, camp_world, cursor, expected):
+    # The first Y jump closed on a residual, so the second view opens at
+    # the previous stop (``cursor``), not on the camp. The leg must be
+    # measured from ``camp_world``: from the stale cursor both cases fall
+    # on the south road (oy >= 444) and would head straight for the south
+    # gate point, through the wall, instead of the camp's own corner.
+    assert chart.ch10_whitehouse_boss_leg(cursor, BOSS_CELL) == chart.CH10_BOSS_WAYPOINT
+    assert chart.ch10_whitehouse_boss_leg(camp_world, BOSS_CELL) == expected
+    m = _jump_mem('RECALL')
+    jump = m['y_jump']
+    _flow_region(m)['recall'] = {'camp_world': list(camp_world)}
+    _patch_view(monkeypatch, cursor)
+    nav._y_jump_step(m, _Frame())
+    # Both stale cursors sit within Y_JUMP_TOL of the camp's corner, so the
+    # jump may confirm and pop ``y_jump`` from mem on this very step; the
+    # frozen goal_cell lives on the jump dict either way.
+    assert jump['goal_cell'] == list(expected)
+    assert jump['goal_cell'] != list(chart.CH10_BOSS_WAYPOINT)
+    assert jump['goal_cell'] != list(BOSS_CELL)
+    assert jump['ch10_leg'] is True
 
 
 @pytest.mark.parametrize('source', BLOCKED)
@@ -359,3 +411,209 @@ def test_recall_jump_for_north_camp_detours_via_whitehouse_corners(monkeypatch):
     _patch_view(monkeypatch, (492, 520))
     nav._y_jump_step(m2, _Frame())
     assert m2['y_jump']['goal_cell'] == list(chart.castles(10)[home_name])
+
+
+# ------------------------------------------------------------------ v1946 relay
+
+RELAY_STARTS = [(496, 440), (472, 424), (536, 384), (432, 440), (584, 440),
+                chart.CH10_BOSS_WAYPOINT, (450, 250), (550, 250), (300, 400),
+                (700, 350)]
+
+
+def _relay_rank(cell):
+    """north(4) -> side/alcove(3) -> south road/carpet edge(2) -> gate(1) -> boss(0)."""
+    x, y = cell
+    if tuple(cell) == BOSS_CELL:
+        return 0
+    gate_x, gate_y = chart.CH10_BOSS_WAYPOINT
+    if abs(x - gate_x) <= 12 and abs(y - gate_y) <= 12:
+        return 1
+    if y >= 444 or (abs(x - gate_x) <= 24 and BOSS_CELL[1] < y <= 468):
+        return 2
+    if y < 278:
+        return 4
+    return 3
+
+
+def _relay_path(start):
+    path = [tuple(start)]
+    while path[-1] != BOSS_CELL and len(path) <= 6:
+        leg = chart.ch10_whitehouse_boss_leg(path[-1], BOSS_CELL)
+        assert leg is not None
+        path.append(tuple(leg))
+    return path
+
+
+def test_boss_leg_converges_within_four_legs_from_every_measured_camp():
+    for start in RELAY_STARTS:
+        path = _relay_path(start)
+        assert path[-1] == BOSS_CELL, path
+        assert len(path) - 1 <= 4, path
+        ranks = [_relay_rank(cell) for cell in path]
+        assert all(hi > lo for hi, lo in zip(ranks, ranks[1:])), path
+        for cell in path[1:-1]:            # relay waypoints stay inside the ring area
+            assert chart.in_ch10_wh_area(cell), path
+
+
+def test_boss_leg_next_hop_is_stable_under_8px_landing_noise():
+    for start in RELAY_STARTS:
+        for cell in _relay_path(start)[1:-1]:
+            expected = chart.ch10_whitehouse_boss_leg(cell, BOSS_CELL)
+            for dx in (-8, 0, 8):
+                for dy in (-8, 0, 8):
+                    shifted = (cell[0] + dx, cell[1] + dy)
+                    assert chart.ch10_whitehouse_boss_leg(shifted, BOSS_CELL) == expected, shifted
+
+
+def test_boss_leg_rejects_invalid_input():
+    assert chart.ch10_whitehouse_boss_leg(None, BOSS_CELL) is None
+    assert chart.ch10_whitehouse_boss_leg((492, 436), None) is None
+    assert chart.ch10_whitehouse_boss_leg((492,), BOSS_CELL) is None
+
+
+def test_in_ch10_wh_area_bounds_and_invalid_cells():
+    assert chart.in_ch10_wh_area(chart.CH10_WALL_SE)
+    assert chart.in_ch10_wh_area([280, 220])          # corners inclusive
+    assert chart.in_ch10_wh_area((680, 520))
+    assert not chart.in_ch10_wh_area((279, 220))
+    assert not chart.in_ch10_wh_area((680, 521))
+    assert not chart.in_ch10_wh_area(None)
+    assert not chart.in_ch10_wh_area((492,))
+    assert not chart.in_ch10_wh_area(('492', 436))
+
+
+def _relay_camp_row(field, **fields):
+    row = {'location': 'camp', 'hp': 49, 'max_hp': 49, 'broken': False,
+           'marker': {'marker_field': list(field)}}
+    row.update(fields)
+    return row
+
+
+def _tasks_for(row, months=None, boss_unlocked=True, chapter=10):
+    return post._tasks({'将軍': row}, ['将軍'], months or {},
+                       boss_unlocked=boss_unlocked, chapter=chapter, mem=mem())
+
+
+@pytest.mark.parametrize('cell', [chart.CH10_BOSS_WAYPOINT, chart.CH10_WALL_SW,
+                                  chart.CH10_WALL_SE, chart.CH10_WALL_NW,
+                                  chart.CH10_WALL_NE, (536, 452), (432, 452)])
+def test_next_month_relay_camp_inside_the_area_gets_a_boss_move(cell):
+    assert _tasks_for(_relay_camp_row(cell)) == [
+        {'kind': 'boss_move', 'name': '将軍', 'goal': 'ボス'}]
+
+
+@pytest.mark.parametrize('row, kwargs', [
+    (_relay_camp_row((900, 900)), {}),                                   # outside the area
+    (_relay_camp_row(chart.CH10_WALL_SE, broken=True), {}),              # broken egg
+    (_relay_camp_row(chart.CH10_WALL_SE, hp=10), {}),                    # HP at/below half
+    (_relay_camp_row(chart.CH10_WALL_SE, hp=None, max_hp=None), {}),     # HP unmeasured
+    (_relay_camp_row(chart.CH10_WALL_SE,
+                     marker={'marker_field': list(chart.CH10_WALL_SE),
+                             'castle_candidate': 'ジュアム'}), {}),        # bound to a normal castle
+    (_relay_camp_row(chart.CH10_WALL_SE), {'boss_unlocked': False}),     # White House closed
+    (_relay_camp_row(chart.CH10_WALL_SE), {'chapter': 9}),               # another chapter
+])
+def test_non_relay_camps_still_get_an_ordinary_recall(row, kwargs):
+    assert _tasks_for(row, **kwargs) == [{'kind': 'recall', 'name': '将軍'}]
+
+
+def test_relay_exemption_limit_is_five_months_in_chapter_10():
+    row = _relay_camp_row(chart.CH10_WALL_SE)
+    assert _tasks_for(row, {'将軍': 5})[0]['kind'] == 'boss_move'
+    assert _tasks_for(row, {'将軍': 6}) == [{'kind': 'recall', 'name': '将軍'}]
+    # A boss-bound chapter-10 camp gets the same relay budget.
+    boss_bound = _relay_camp_row(chart.CH10_BOSS_WAYPOINT,
+                                 marker={'castle_candidate': 'ボス'})
+    assert _tasks_for(boss_bound, {'将軍': 5})[0]['kind'] == 'boss_move'
+    assert _tasks_for(boss_bound, {'将軍': 6}) == [{'kind': 'recall', 'name': '将軍'}]
+
+
+def test_injured_boss_bound_camp_keeps_the_three_month_limit_in_chapter_10():
+    # The relay extension (3 -> 5 months) is only for a general who will
+    # actually march (``_boss_move_ready``). An injured or unmeasured
+    # boss-bound camper never leaves the camp, so extending his exemption
+    # would only pin him there longer: he keeps the plain three months.
+    boss_marker = {'castle_candidate': 'ボス'}
+    injured = _relay_camp_row(chart.CH10_BOSS_WAYPOINT, hp=10,
+                              marker=boss_marker)
+    unmeasured = _relay_camp_row(chart.CH10_BOSS_WAYPOINT, hp=None,
+                                 max_hp=None, marker=boss_marker)
+    for row in (injured, unmeasured):
+        assert _tasks_for(row, {'将軍': 3}) == []
+        assert _tasks_for(row, {'将軍': 4}) == [{'kind': 'recall', 'name': '将軍'}]
+        assert _tasks_for(row, {'将軍': 5}) == [{'kind': 'recall', 'name': '将軍'}]
+
+
+def test_other_chapters_keep_the_three_month_exemption():
+    # Chapter 2: a plain boss-bound camp on a chapter whose boss castle has
+    # a measured cell (chapter 9's moving boss has none to aim at).
+    row = _relay_camp_row((482, 365), marker={'castle_candidate': 'ボス'})
+    assert _tasks_for(row, {'将軍': 3}, chapter=2)[0]['kind'] == 'boss_move'
+    assert _tasks_for(row, {'将軍': 4}, chapter=2) == [
+        {'kind': 'recall', 'name': '将軍'}]
+
+
+def test_boss_camp_count_includes_relay_camps():
+    m = mem()
+    statuses = {'将軍': _relay_camp_row(chart.CH10_WALL_SE)}
+    post._count_boss_camps(m, statuses, [10, '42-6'], True, fresh=True)
+    assert m['boss_camp_exempt'] == {'将軍': 1}
+    post._count_boss_camps(m, statuses, [10, '42-7'], True, fresh=True)
+    assert m['boss_camp_exempt'] == {'将軍': 2}
+
+
+def _residual_jump(monkeypatch, origin, goal_cell, ch10_leg):
+    jump = {'goal': BOSS, 'mode': 'target', 'step': 'RECALL',
+            'moves': nav.BOSS_JUMP_MOVES, 'wait': 0, 'tick': 100,
+            'goal_cell': list(goal_cell)}
+    if ch10_leg:
+        jump['ch10_leg'] = True
+    m = mem(y_jump=jump)
+    _patch_view(monkeypatch, origin)
+    nav._y_jump_step(m, _Frame())
+    return m
+
+
+def test_relay_leg_residual_failure_does_not_pollute_the_boss_goal(monkeypatch):
+    m = _residual_jump(monkeypatch, (300, 400), chart.CH10_WALL_SW, ch10_leg=True)
+    assert 'ボス' not in (m.get('y_jump_unreachable') or {})
+
+    m2 = _residual_jump(monkeypatch, (300, 400), BOSS_CELL, ch10_leg=False)
+    assert m2['y_jump_unreachable']['ボス']['count'] == 1
+
+
+_VISIBLE_FRAME = Frame(256, 224, b'\x00' * (256 * 224 * 3))
+
+
+def _visible_camp(mem_, monkeypatch, spot):
+    monkeypatch.setattr(recall_flow, 'castle_roofs', lambda _f: [])
+    monkeypatch.setattr(world_layer, 'observed_cursor_cell',
+                        lambda _s, _m, _f: tuple(spot))
+    screen = Screen(lines=[], hand=None, text='', kind='map', cursor=(60, 60))
+    return recall_flow._camp_recall_step(screen, mem_, _VISIBLE_FRAME,
+                                         observed_camps=[{'target': [60, 60]}])
+
+
+def _decisions(mem_):
+    return [r['decision'] for r in mem_['_records']]
+
+
+def test_visible_relay_camp_is_kept_for_the_monthly_boss_move(monkeypatch):
+    m = mem(boss_cell={'chapter': 10, 'cell': [482, 365], 'tick': 90})
+    assert _visible_camp(m, monkeypatch, chart.CH10_WALL_SE) is None
+    assert 'recall' not in _flow_region(m)
+    assert _flow_region(m).get('recall_skip')
+    assert 'camp_whitehouse_kept' in _decisions(m)
+    assert 'camp_found' not in _decisions(m)
+
+
+@pytest.mark.parametrize('spot, extra', [
+    (chart.CH10_WALL_SE, {'captured': ['マカリア']}),   # White House not open yet
+    ((900, 900), {'boss_cell': {'chapter': 10, 'cell': [482, 365], 'tick': 90}}),
+])
+def test_visible_camp_outside_the_relay_conditions_still_recalls(monkeypatch, spot, extra):
+    m = mem(**extra)
+    _visible_camp(m, monkeypatch, spot)
+    assert 'recall' in _flow_region(m)
+    assert 'camp_found' in _decisions(m)
+    assert 'camp_whitehouse_kept' not in _decisions(m)

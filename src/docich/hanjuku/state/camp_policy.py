@@ -7,3 +7,9 @@ from __future__ import annotations
 # consecutive months the monthly pass queues the recall again, returning him
 # to the planner's garrison pool so a later boss wave can send him.
 BOSS_CAMP_EXEMPT_MONTHS = 3
+
+# v1946 relay budget: a chapter-10 White House wall-surrounds camp needs up
+# to four monthly boss_move legs (north corner -> alcove/side -> south road
+# -> gate -> boss), which the three-month exemption cannot cover. Chapter
+# 10 boss/relay sieges get two extra months (max 5), other chapters keep 3.
+CH10_WH_RELAY_EXTRA_MONTHS = 2

@@ -15,7 +15,8 @@ from ..os_layer.readers import (_canonical_general, _current, _cursor, _options,
                                 fort_list_open, is_camp_menu, is_fort_menu)
 from ..os_layer.world import NAME, _owned
 from ..strategy.orders import (_fort_recall_goal, _recall_goal, _recall_owned,
-                               active_sortie_launch_priority, order_dispatch_starved)
+                               _whitehouse_open, active_sortie_launch_priority,
+                               order_dispatch_starved)
 from ..state.recall_phases import (RECALL_AWAIT_DISPATCH_STAGES, RECALL_MOVE_MODE_STAGES,
                                    RecallStage, RecallVerificationStatus,
                                    coerce_recall_stage, coerce_recall_verification_status)
@@ -1647,6 +1648,24 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
                 if near or any(g in actors for g in wave) or (wave and open_field):
                     state['boss'], state['goal'] = True, boss
                     _aim_at_orbit(mem, state)
+        # v1946: while chapter 10's White House is open, a tent sighted inside
+        # CH10_WH_AREA may be a boss-march relay camp resting at a wall
+        # waypoint. The visible-camp path must not drag it home as an ordinary
+        # recall (that cuts the monthly boss_move relay); leave it to the
+        # monthly task, which judges HP/broken itself. Same shape as the
+        # chapter-9 on-orbit keep above. An unresolved camp_world keeps the
+        # ordinary recall.
+        cw = state.get('camp_world')
+        if (mem.get('chapter') == 10 and _camp_target(cw)
+                and _whitehouse_open(mem)):
+            if chart.in_ch10_wh_area(cw):
+                _arm_recall_skip(mem, state)
+                _flow(mem).pop('recall', None)
+                _record(mem, 'camp_whitehouse_kept',
+                        observed_metric={'camp': list(camp['target']),
+                                         'camp_world': list(cw)},
+                        reason='第10話ホワイトハウス領域内の野営は壁迂回リレーの中継点として月次タスクに委ね、即時帰還させない')
+                return None
         if _camp_target(state.get('camp_world')):
             _flow(mem)['camp_last_world'] = list(state['camp_world'])
         elapsed = (int(mem.get('tick') or 0) - mem['month_start_tick']
