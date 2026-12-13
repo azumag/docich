@@ -447,6 +447,33 @@ def test_a_cliff_straggler_recall_times_out_instead_of_switching_east(monkeypatc
     assert verification['target'] != [180, 60]
 
 
+def test_a_cliff_straggler_tracks_continuously_when_a_roof_leaves(monkeypatch):
+    mem = _recall_mem()
+    state = {'stage': 'to_camp', 'steps': 0, 'target': [100, 214],
+             'last_seen': [100, 214], 'origin': [400, 500],
+             'camp_world': [400, 523], 'cliff_straggler_recall': True}
+    _flow(mem)['recall'] = state
+    origins = iter([(400, 500), None, None])
+    monkeypatch.setattr(world, 'observed_cursor_cell',
+                        lambda _s, _m, _f: next(origins, None))
+    first = Screen(lines=[], hand=None, text='', kind='map', cursor=(100, 191))
+    recall._camp_recall_step(first, mem, FRAME,
+                             observed_camps=[{'target': [100, 214]}])
+    second = Screen(lines=[], hand=None, text='', kind='map', cursor=(100, 200))
+    actions = recall._camp_recall_step(second, mem, FRAME,
+                                       observed_camps=[{'target': [100, 204]},
+                                                       {'target': [180, 204]}])
+    assert actions == []
+    assert 'camp_missing_reads' not in state
+    third = Screen(lines=[], hand=None, text='', kind='map', cursor=(100, 200))
+    actions = recall._camp_recall_step(third, mem, FRAME,
+                                       observed_camps=[{'target': [100, 200]},
+                                                       {'target': [180, 200]}])
+    assert actions == [pad('a')]
+    assert state['target'] == [100, 200]
+    assert 'recall_verification' not in _flow(mem)
+
+
 def test_a_roofless_camp_uses_the_y_opening_cell_to_pick_the_orbit(monkeypatch):
     mem = _recall_mem()
     state = {'stage': 'dest', 'steps': 0, 'boss': True, 'goal': BOSS, 'target': [60, 60]}

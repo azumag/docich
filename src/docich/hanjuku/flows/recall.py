@@ -1401,7 +1401,20 @@ def _cliff_straggler_tracking_camps(screen, mem, frame, state, camps):
     from ..os_layer.world import observed_cursor_cell
     origin = observed_cursor_cell(screen, mem, frame)
     if origin is None:
-        return []
+        # A roof can leave the frame while the already-confirmed west tent is
+        # still visible. Without a fresh camera origin no candidate can be
+        # reclassified, so dead-reckon only a detection continuous with the
+        # last real west-camp sighting; the shift confirmation below decides
+        # whether a large move is camera evidence. Farther candidates (in
+        # particular the east tent) are not an associated continuation.
+        reference = (state.get('last_seen') if _camp_target(state.get('last_seen'))
+                     else state.get('target'))
+        if not _camp_target(reference):
+            return []
+        return [camp for camp in camps or ()
+                if _camp_target(camp.get('target'))
+                and (abs(camp['target'][0] - reference[0])
+                     + abs(camp['target'][1] - reference[1])) <= RECALL_SKIP_RADIUS]
     kept = []
     for camp in camps or ():
         camp_world = _camp_world_cell(cursor, origin, camp.get('target'))
