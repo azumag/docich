@@ -497,6 +497,13 @@ def _book_card_spent(mem, cur, flow, card):
     spent.append(card)
 
 
+def _note_card_used(cur, card):
+    """Append one confirmed physical card-use copy to the evidence multiset."""
+    if not isinstance(card, str) or not card:
+        return
+    cur.setdefault('cards_used', []).append(card)
+
+
 def _confirm_card_effect(mem, cur, flow, *, observed, expected, reason):
     """Book a selected card as used from measured post-selection effects."""
     flow = flow if isinstance(flow, dict) else {}
@@ -505,9 +512,7 @@ def _confirm_card_effect(mem, cur, flow, *, observed, expected, reason):
         return False
     cur['card_consumption_complete'] = True
     _book_card_spent(mem, cur, flow, card)
-    used = cur.setdefault('cards_used', [])
-    if card not in used:
-        used.append(card)
+    _note_card_used(cur, card)
     _record(mem, 'battle_card_effect_confirmed', **_battle_labels(cur),
             card=card, observed_metric=observed, expected_metric=expected,
             reason=reason)
@@ -558,7 +563,12 @@ def _card_use_unclassified(mem, cur, reason, *, selected_interrupted=False):
                               selection_planned=False, attempts=count, cause=reason)
         cur['card_flow'] = None
         return
-    if card:
+    selection_counts = Counter(_card_selection_copy_entries(cur))
+    used_counts = Counter(item for item in (cur.get('cards_used') or ())
+                          if isinstance(item, str))
+    already_confirmed = bool(card and selection_counts.get(card, 0) > 0
+                             and used_counts.get(card, 0) >= selection_counts.get(card, 0))
+    if card and not already_confirmed:
         cur.setdefault('cards_unclassified', []).append(card)
         # The banner hides the HP panel, so the drop is only visible once the
         # menu closes; leave a pending confirmation for battle_step.
@@ -572,19 +582,25 @@ def _card_use_unclassified(mem, cur, reason, *, selected_interrupted=False):
         # use the launch-snapshot key carried by the card flow (or the same
         # actor's newest launched snapshot) instead of dropping the ledger.
         _book_card_spent(mem, cur, flow, card)
-    cur['card_consumption_complete'] = False
-    if not cur.get('deviation_reason'):
+    if not already_confirmed:
+        cur['card_consumption_complete'] = False
+    if not already_confirmed and not cur.get('deviation_reason'):
         cur['strategy_variant'] = 'card_use_unclassified'
         cur['deviation_reason'] = reason
+    confirmation = 'already_confirmed' if already_confirmed else 'unclassified'
     _record(mem, 'battle_card_unclassified', **_battle_labels(cur), card=card,
             expected_metric='選択した切り札の実使用告知',
-            observed_metric={'confirmation': 'unclassified',
+            observed_metric={'confirmation': confirmation,
                              **({'selected_interrupted': True,
                                  'stage': flow.get('stage')} if selected_interrupted else {})},
             reason=reason)
-    _note_card_flow_event(mem, cur, 'use_unclassified', card=card,
-                          selection_planned=True, cause=reason)
-    if flow.get('egg_drop_only'):
+    if already_confirmed:
+        _note_card_flow_event(mem, cur, 'release_confirmed', card=card,
+                              selection_planned=True, cause=reason)
+    else:
+        _note_card_flow_event(mem, cur, 'use_unclassified', card=card,
+                              selection_planned=True, cause=reason)
+    if not already_confirmed and flow.get('egg_drop_only'):
         _egg_drop_trace(mem, cur, 'unclassified', card=card,
                         tactic_id=flow.get('tactic_id'), reason=reason)
     cur['card_flow'] = None

@@ -27,9 +27,9 @@ from ..judgment.battle import (BEHIND_EGG_RATIO_TENTHS, CARD_ANNOUNCE_LIMIT, CAR
                                CARD_SPEND_ATTEMPT_LIMIT, _card_refusal_retired, _card_selection_copy_entries,
                                _card_spend_attempts, _note_card_spend_attempt,
                                OKUNOTE_MAX_SELF_DAMAGE, SURVIVAL_CARDS, _available_rare_tactic, _battle_labels,
-                               _begin_card_flow, _card_damage_context, _card_miss_evidence, _card_usable_here,
+                               _begin_card_flow, _book_card_spent, _card_damage_context, _card_miss_evidence, _card_usable_here,
                                _confirm_card_effect,
-                               _note_card_flow_event,
+                               _note_card_flow_event, _note_card_used,
                                _behind, _boss_battle, _boss_tactics_allowed, _card_damage_gate,
                                _card_gate_alternatives, _card_gate_choice,
                                _card_gate_refused, _card_menu_open_retry_due, _card_use_unclassified, _command_open_wait, COMMAND_OPEN_RETRY, _confirmed_carried_kit, _critical_safe_card,
@@ -539,6 +539,71 @@ def _is_empty_card_list_text(screen: Screen) -> bool:
     return any(token in compact for token in EMPTY_CARD_LIST_TEXTS)
 
 
+def _reconcile_empty_selected_cards(mem, cur, source):
+    """Use the explicit empty list as the terminal row-absence receipt.
+
+    Duplicate carried names make single-row disappearance ambiguous while any
+    copy remains visible.  Once the real battle list explicitly says it is
+    empty, every distinct selected copy in this battle is gone.  Convert those
+    unresolved episodes to confirmed copy uses; an already confirmed copy is
+    consumed from the count first so a retry lineage is not double-counted.
+    """
+    entries = [card for card in _card_selection_copy_entries(cur)
+               if isinstance(card, str)]
+    if not entries:
+        return None
+    missing = {card for card in (cur.get('cards_missing') or ())
+               if isinstance(card, str)}
+    used_counts = Counter(card for card in (cur.get('cards_used') or ())
+                          if isinstance(card, str))
+    unclassified_before = Counter(card for card in (cur.get('cards_unclassified') or ())
+                                  if isinstance(card, str))
+    unbooked_before = Counter(card for card in (cur.get('cards_unbooked_unclassified') or ())
+                              if isinstance(card, str))
+    booked_counts = used_counts + (unclassified_before - unbooked_before)
+    entry_counts = Counter(card for card in entries if card not in missing)
+    additions = []
+    for card in entries:
+        if card in missing:
+            continue
+        if used_counts.get(card, 0) > 0:
+            used_counts[card] -= 1
+        else:
+            additions.append(card)
+    if not additions:
+        return None
+    unclassified = cur.setdefault('cards_unclassified', [])
+    unbooked = cur.get('cards_unbooked_unclassified')
+    unbooked = unbooked if isinstance(unbooked, list) else []
+    removed = Counter()
+    for card in additions:
+        if booked_counts.get(card, 0) < entry_counts.get(card, 0):
+            _book_card_spent(mem, cur, cur.get('card_flow'), card)
+            booked_counts[card] += 1
+        _note_card_used(cur, card)
+    for card, count in entry_counts.items():
+        for _ in range(count):
+            if card in unclassified:
+                unclassified.remove(card)
+                removed[card] += 1
+            if card in unbooked:
+                unbooked.remove(card)
+    cur['card_consumption_complete'] = True
+    confirmed = Counter(card for card in (cur.get('cards_used') or ())
+                        if isinstance(card, str) and card in entries)
+    metric = {'source': source,
+              'confirmed_copies': dict(sorted(confirmed.items())),
+              'newly_confirmed': dict(sorted(Counter(additions).items())),
+              'selection_copy_entries': entries[:12]}
+    if removed:
+        metric['removed_unclassified'] = dict(sorted(removed.items()))
+    _record(mem, 'battle_card_empty_reconcile', **_battle_labels(cur),
+            observed_metric=metric,
+            expected='選択した全コピーが戦闘中の切り札一覧から消えていること',
+            reason='明示的な空の切り札一覧で同名複数札を含む選択済みコピーの消費を確認した')
+    return metric
+
+
 def _mark_cards_empty(mem, cur, screen, source):
     """Latch this battle's measured empty card list and close every reopen path."""
     first = not cur.get('cards_empty_observed')
@@ -549,6 +614,7 @@ def _mark_cards_empty(mem, cur, screen, source):
     rescue.pop('cards_exhausted_kit', None)
     cur.pop('card_damage_list_blocked', None)
     if first:
+        _reconcile_empty_selected_cards(mem, cur, source)
         _record(mem, 'battle_cards_empty_observed', **_battle_labels(cur),
                 observed_metric={'screen': getattr(screen, 'kind', None), 'source': source},
                 resulting_event='cards_unavailable_for_this_battle',
@@ -1423,7 +1489,11 @@ def _survival_card_list(screen, mem, cur, flow, names):
             # untouched: the unchanged live count says the card is most
             # likely still carried, so it remains plannable for this sortie.
             unclassified = cur.setdefault('cards_unclassified', [])
-            unclassified += [card for card in uncertain if card not in unclassified]
+            unbooked = cur.setdefault('cards_unbooked_unclassified', [])
+            for card in uncertain:
+                if card not in unclassified:
+                    unclassified.append(card)
+                    unbooked.append(card)
             cur['card_consumption_complete'] = False
             _record(mem, 'battle_card_remaining_unconfirmed', **_battle_labels(cur),
                     observed_metric={'listed_counts': counts,
@@ -3244,14 +3314,8 @@ def card_list_step(screen: Screen, mem):
                 reason = '選択後に敵の兵士数が減ったため、使用告知の代わりに実測で切り札の使用を確定する'
             if observed is not None:
                 flow['stage'] = 'done'
-                cur['card_consumption_complete'] = True
-                used = cur.setdefault('cards_used', [])
-                if flow.get('card') and flow['card'] not in used:
-                    used.append(flow['card'])
-                _record(mem, 'battle_card_effect_confirmed', **_battle_labels(cur),
-                        card=flow.get('card'), observed_metric=observed,
-                        expected_metric=expected, reason=reason)
-                cur['card_flow'] = None
+                _confirm_card_effect(mem, cur, flow, observed=observed,
+                                     expected=expected, reason=reason)
                 # docich#6556: the confirmation frame is still the open card
                 # list. Dropping the owner with no input left that list to
                 # the unreadable-screen A burst; close it with its exit key.
@@ -4636,6 +4700,7 @@ def egg_battle_step(screen: Screen, mem):
                          if c not in (battle.get('cards_unclassified') or [])]
             if abandoned:
                 battle.setdefault('cards_unclassified', []).extend(abandoned)
+                battle.setdefault('cards_unbooked_unclassified', []).extend(abandoned)
                 _record(mem, 'battle_summon_card_abandoned', **_battle_labels(battle),
                         observed_metric={'cancels': battle.get('card_retreat_cancels'),
                                          'abandoned': abandoned},
