@@ -4,7 +4,7 @@ One data-driven program adapter serves every corner registered in
 ``CORNER_SPECS``: ``spec.game`` is ``<corner_id>-view`` and selects the spec.
 The adapter produces the corner record fail-closed through
 :mod:`docich.new_corner_production` — theme selection, verified Web material
-collection and the bounded ``RADIO:*`` direct-API draft all happen here,
+collection and the bounded ``CORNER:*`` direct-API draft all happen here,
 before the switch commits — then hands the validated record to the view
 process as a transient runtime file. It never talks to Twitch and never
 touches the stream encoder; the corner manager owns when this runtime exists.

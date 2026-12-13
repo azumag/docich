@@ -146,7 +146,7 @@ def propose_selector(root: Path, g, *, agents: str, report_id: str, report: dict
     if generate is None:
         from ..ai_text import generate_text
         generate = lambda text: generate_text(
-            g, label="RADIO:market-stocks-selector", agents=agents,
+            g, label="IMPROVE:market-stocks-selector", agents=agents,
             prompt_text=text, timeout=120,
         )
     try:

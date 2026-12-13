@@ -32,7 +32,7 @@ TITLE = "AI探偵ミステリー"
 INTRO_TITLE = "AI探偵ミステリー コーナー紹介"
 MAX_SPEECH = 300
 GENERATE_TIMEOUT_S = 20
-NARRATION_LABEL = "RADIO:mystery-narration"
+NARRATION_LABEL = "CORNER:mystery-narration"
 CONTEXTS = {
     "intro": "mystery:intro",
     "investigate": "mystery:investigate",

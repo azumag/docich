@@ -24,7 +24,7 @@ from .ai_text import generate_text
 from .corner_research import prepare_research_context
 
 CANARY_AGENT = "cloudflare-api:cf/meta/llama-3.1-8b-instruct-fp8-fast"
-CANARY_LABEL = "RADIO:paper-canary"
+CANARY_LABEL = "CORNER:paper-canary"
 CANARY_PROMPT_MAX_BYTES = 16384
 _ACCOUNT_RE = re.compile(r"^[A-Fa-f0-9]{32}$")
 _SEARCH_SECRET_KEY = "DOCICH_REPLY_WEB_SEARCH_CLOUDFLARE_API_TOKEN"

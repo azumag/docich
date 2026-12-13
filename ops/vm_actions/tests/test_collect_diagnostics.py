@@ -7633,3 +7633,10 @@ def test_retained_corner_reason_matches_text_game_subgame(tmp_path):
     output = {}
     module._collect_corner_files(tmp_path, output, 100)
     assert output["retro_corner"]["retained_reason"] == "base-game-unrestored"
+
+
+def test_corner_ai_label_buckets_into_radio_main():
+    """Phase 3: CORNER: labels keep the existing radio_main bucket."""
+    module = load_collector()
+    assert module._ai_component_bucket("CORNER:x") == "radio_main"
+    assert module._ai_component_bucket("corner:paper-script") == "radio_main"

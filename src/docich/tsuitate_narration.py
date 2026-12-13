@@ -23,9 +23,9 @@ board and is instructed not to invent pieces, captures or hidden information.
 The per-stretch show uses deterministic board analysis instead of free prose.
 Its model call may only select a supplied focal point; even provider outages
 retain the explanation and comparison (see ``tsuitate_analysis``).
-The shared dispatch label starts with ``RADIO`` like every other corner closing,
-so a busy improvement lane can make the shared gate wait; the wait is bounded by
-this module's overall budget and then falls back to the fixed text.
+The shared dispatch label is on the ``CORNER`` lane, so it never waits for the
+improvement gate; the call runs within the queue and this module's overall
+budget, and any failure falls back to the fixed text.
 
 Both sinks are best-effort: a failure is reported as a fixed count and never
 fails the corner or the game switch.
@@ -52,7 +52,7 @@ REVIEW_CONTEXT = "tsuitate:review"
 MAX_SPEECH = 300
 MIN_REVIEW_CHARS = 40
 GENERATE_TIMEOUT_S = 20
-REVIEW_LABEL = "RADIO:tsuitate-review"
+REVIEW_LABEL = "CORNER:tsuitate-review"
 SITE_NAME = "王様のかくれんぼ"
 CHAT_SOURCE = "tsuitate-corner"
 

@@ -334,7 +334,7 @@ def build_parser() -> argparse.ArgumentParser:
         "game", nargs="?", default=None,
         help="旧CLI互換のゲーム名 (native backendでは参照しない)",
     )
-    p_ai.add_argument("--label", required=True, help="ラベル (COMMENT または RADIO で始まる識別子)")
+    p_ai.add_argument("--label", required=True, help="ラベル (COMMENT / RADIO / CORNER / IMPROVE / RESEARCH のいずれかで始まる識別子)")
     p_ai.add_argument("--agents", required=True, metavar="AGENTS", help="カンマ区切りエージェントリスト (優先度順)")
     p_ai.add_argument("--prompt-file", required=True, metavar="PROMPT_FILE", help="生成プロンプトファイル")
     p_ai.add_argument("--timeout", type=int, default=None, metavar="SEC", help="codex タイムアウト (省略時はラベル既定)")

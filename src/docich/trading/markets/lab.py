@@ -64,7 +64,7 @@ def propose(book: PaperBook, root: Path, g, *, agents: str, news: list[dict], no
               + json.dumps(facts, ensure_ascii=False))
     if generate is None:
         from ..ai_text import generate_text
-        generate = lambda text: generate_text(g, label=f"RADIO:market-{book.market}", agents=agents,
+        generate = lambda text: generate_text(g, label=f"IMPROVE:market-{book.market}", agents=agents,
                                                prompt_text=text, timeout=120)
     try:
         raw = generate(prompt)

@@ -18,7 +18,7 @@ caller が所有する trusted metadata:
 
 `DOCICH_RESEARCH_PAPER_DIRECT_ENABLED=1` かつ `DOCICH_ALLOW_REAL_AI=1` のときだけ生成する。agent chain は explicit `openrouter-api` / `vercel-api` / `cloudflare-api` のdirect providerだけを許可し、OpenCode / CLI / local providerを混在させない。
 
-label は `RADIO:paper-corner-draft`。モデルには検索・tool実行・URL選択を許可しない。verified excerptにない外部事実を補わず、review status、研究デザイン/データ強度、相関/因果の留保を保持するよう要求する。
+label は `CORNER:paper-corner-draft`。モデルには検索・tool実行・URL選択を許可しない。verified excerptにない外部事実を補わず、review status、研究デザイン/データ強度、相関/因果の留保を保持するよう要求する。
 
 モデル出力はJSON 1個だけで、次の固定field setを受理する。
 

@@ -3,7 +3,7 @@
 This module consumes already verified public-Web material and an explicit,
 trusted paper metadata record. It never discovers papers, fetches URLs, starts
 OpenCode, publishes output, or changes production state. The only model path is
-an explicitly configured native ``*-api:`` RADIO generation chain.
+an explicitly configured native ``*-api:`` CORNER generation chain.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from .reply_research_web import canonical_url
 from .web_material import VerifiedWebBundle, VerifiedWebMaterial
 
 ENABLE_ENV = "DOCICH_RESEARCH_PAPER_DIRECT_ENABLED"
-LABEL = "RADIO:paper-corner-draft"
+LABEL = "CORNER:paper-corner-draft"
 MAX_DIRECT_REQUEST_BYTES = 32768
 REQUEST_METADATA_RESERVE = 1024
 MAX_AGENTS = 8

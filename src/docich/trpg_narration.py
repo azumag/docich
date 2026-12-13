@@ -22,7 +22,7 @@ from .trading.soren_output import enqueue_audio_text, resolve_soren_root
 TITLE = "TRPG / マーダーミステリー"
 INTRO_TITLE = "TRPG / マーダーミステリー コーナー紹介"
 MAX_SPEECH = 300
-NARRATION_LABEL = "RADIO:trpg-narration"
+NARRATION_LABEL = "CORNER:trpg-narration"
 CONTEXTS = {
     "intro": "trpg:intro",
     "scene": "trpg:scene",

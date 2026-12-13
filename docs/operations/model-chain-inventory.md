@@ -18,7 +18,10 @@ AI 呼び出しの整理（#6721 まで）の後、「モデルチェーンの�
 | シェル系 | `config.sh` の `AI_COMMON_AGENTS` ほか（`.env` が上書き） | `opencode:` / `opencode-go:` / `vercel:` / `amd:` などのプレフィックス。直接 HTTP の `*-api` は使わない | Soren 本体のラジオ・コメント・改善ループ |
 | `docich.llm` 系 | `config/*.toml` の各コーナー節（`*_agents` / `*_direct_agents`） | CLI 系、または直接 HTTP の `*-api`。**1 つのチェーンに混在させると `invalid_config`** | docich のコーナー（PAPER・時事・追立て・半熟など） |
 
-`docich.llm` 側のレーンは COMMENT / RADIO / CORNER / IMPROVE / RESEARCH。直接 API を許すのは
+`docich.llm` 側のレーンは COMMENT / RADIO / CORNER / IMPROVE / RESEARCH。Phase 3 のラベル移行が
+完了し、コーナー系は `CORNER:`、市場改善系は `IMPROVE:` になった。`RADIO:` が残るのは
+`native-script`、シェル経由の `hanjuku-commentary`、見送り中の `hanjuku-chart-adjust` だけである。
+直接 API を許すのは
 COMMENT / RADIO / CORNER / IMPROVE だけで、RESEARCH・PREPASS を含むラベルは CLI のみ
 （`direct_label_allowed()`、`src/docich/llm/policy.py`）。チェーン文字列の検証は `direct_chain()` に集約済みで、
 以前は個別の検証が残っていた `paper_corner.py`、`hanjuku_chart_adjust.py`、`hanjuku_speedrun/` の複製、

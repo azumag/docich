@@ -222,7 +222,7 @@ def _improve_job_active(env: dict[str, str]) -> bool:
 def _radio_improve_gate(request: DispatchRequest, env: dict[str, str], deadline: float | None) -> bool:
     """Keep the legacy radio/improvement exclusion without blocking self-improve."""
 
-    if not request.label.startswith("RADIO") or "retro-improve" in request.label.lower():
+    if not request.label.startswith("RADIO"):
         return True
     if env.get("AI_GENERATION_QUEUE_ENABLED", "1") != "1":
         return True

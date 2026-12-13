@@ -1292,7 +1292,7 @@ class NewCornerAdapter:
 
     One data-driven adapter for every corner registered in ``CORNER_SPECS``:
     the catalog row's ``id`` selects the runtime spec and ``<id>-view`` the
-    program view. Real-material collection and ``RADIO:*`` generation happen
+    program view. Real-material collection and ``CORNER:*`` generation happen
     in the program adapter's preflight (fail-closed) behind
     ``DOCICH_NEW_CORNER_ENABLED`` — while the flag is off this adapter stays
     ineligible and existing rotation behaviour is unchanged.

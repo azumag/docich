@@ -20,7 +20,7 @@ from typing import Any, Mapping
 from . import trpg_corner as core
 from .ai_generate import AiError, run_prompt
 
-GENERATION_LABEL = "RADIO:trpg-scenario"
+GENERATION_LABEL = "CORNER:trpg-scenario"
 GENERATION_TIMEOUT_S = 15
 GENERATION_OVERALL_TIMEOUT_S = 20.0
 MAX_PATH_SCENES = 4
