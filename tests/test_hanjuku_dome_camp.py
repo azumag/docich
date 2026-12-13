@@ -100,6 +100,30 @@ def test_a_small_tent_holds_an_unrelated_text_screen_without_spending_steps(monk
 
 
 
+def test_dome_battle_interruption_does_not_close_post_battle_text_as_unclassified():
+    mem = {'chapter': 10, 'tick': 100, '_records': []}
+    state = {
+        'stage': 'menu', 'steps': 0, 'camp_kind': 'dome',
+        'target': [131, 113],
+    }
+    _flow(mem)['recall'] = state
+
+    battle = Screen([], None, '', kind='boss_attack_started')
+    assert p.camp_recall_step(battle, mem, object()) is None
+    assert state['battle_return'] is True
+
+    # g1639 ch10 15-9: a boss attack started immediately after A on the dome.
+    # The post-battle text/status frames are battle aftermath, not an
+    # unmeasured dome menu, so the recall must not close them with B.
+    post_battle = Screen([], None, 'Aボタンでステータスひょうじ', kind='text')
+    for tick in range(101, 101 + DOME_SCREEN_WAIT + 2):
+        mem['tick'] = tick
+        assert p.camp_recall_step(post_battle, mem, object()) is None
+    assert 'recall' in _flow(mem)
+    assert state.get('menu_other') in (None, 0)
+    assert not [r for r in mem['_records'] if r['decision'] == 'camp_group_screen']
+
+
 def test_dome_unclassified_text_is_held_then_closed_after_bounded_wait():
     mem = {'chapter': 10, 'tick': 100, '_records': []}
     _flow(mem)['recall'] = {
