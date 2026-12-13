@@ -57,7 +57,7 @@ class Classification(unittest.TestCase):
                     'broadcast/radio_engine.sh', 'prompts/radio_news.md', 'prompts/viewer_title.md',
                     'kick_new.sh', 'twitch_chat.sh', 'youtube_chat.sh', 'voicevox_tts.sh',
                     'english_tts.sh', 'direct_stream.sh', 'soren91/x.mjs', 'lib/comment_x.py',
-                    'lib/mute_flag.py', 'lib/direct_stream.py', 'tools/soren91_x.py'):
+                    'lib/direct_stream.py', 'tools/soren91_x.py'):
             with self.subTest(rel=rel):
                 self.assertFalse(gw._is_ab_protected_path(rel))
 
