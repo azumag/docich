@@ -2604,11 +2604,6 @@ def _egg_capture_conditions(mem, cur, card=EGG_CAPTURE_CARD):
         return None
     if any(type(cur.get(key)) is int and cur[key] <= 0 for key in ('enemy_hp', 'ally_hp')):
         return None
-    # ファバードは自軍を半減させる。HP1 の半減の挙動は未確認なので使わない。
-    # 未読は除外しない (除外すると開幕の未読フレームで卵落札が先に出る)。
-    # キャトルミューは自傷がないため HP1 でも使える。
-    if card == 'ファバード' and type(cur.get('ally_hp')) is int and cur['ally_hp'] <= 1:
-        return None
     if not _own_egg_absent_for_race(mem, cur):
         return None
     if (cur.get('own_egg_positive_observed') or cur.get('egg_white_seen')

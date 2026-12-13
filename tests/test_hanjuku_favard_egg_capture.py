@@ -95,9 +95,9 @@ def test_boss_defense_summon_and_unknown_fights_are_left_alone(extra):
     assert conditions(memory(**extra)) is None
 
 
-@pytest.mark.parametrize('ally_hp,expected', [(1, False), (2, True), (None, True)])
-def test_only_a_known_hp_of_one_blocks_the_self_harm(ally_hp, expected):
-    assert (conditions(memory(ally_hp=ally_hp)) is not None) is expected
+@pytest.mark.parametrize('ally_hp', [1, 2, None])
+def test_favard_is_allowed_at_hp1_and_unread(ally_hp):
+    assert conditions(memory(ally_hp=ally_hp)) is not None
 
 
 def test_unread_current_hp_still_captures_from_the_maximum_hp():
@@ -319,7 +319,7 @@ def test_missing_planned_card_redirects_to_visible_favard_before_closing():
 def test_cattlemu_captures_even_at_hp1_and_beats_favard(monkeypatch):
     mem = memory(ally_hp=1)
     assert rules._egg_capture_conditions(mem, mem['battle'], card='キャトルミュー') is not None
-    assert rules._egg_capture_conditions(mem, mem['battle'], card=CARD) is None
+    assert rules._egg_capture_conditions(mem, mem['battle'], card=CARD) is not None
     assert rules._egg_capture_card(mem, mem['battle'], carried=[CARD, 'キャトルミュー']) == 'キャトルミュー'
 
     mem2 = memory(ally_hp=24)
