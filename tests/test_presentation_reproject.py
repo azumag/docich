@@ -26,13 +26,21 @@ from docich.presentation import ReprojectPolicy  # noqa: E402
 SCRIPT = Path(__file__).resolve().parents[1] / 'src' / 'docich' / 'presentation.py'
 
 
-def _ffplay_stub(spawns: Path, fail_first: int) -> str:
+def _ffplay_stub(spawns: Path, fail_first: int, pids: Path | None = None) -> str:
     """Stub ffplay: counts its own spawns.
 
     The counter is published with ``os.replace`` so a concurrent reader never
     observes the truncated slice -- a plain ``write_text`` truncates before it
-    writes and made the whole-CI run fail with ``int('')`` (#2305).
+    writes and made the whole-CI run fail with ``int('')`` (#2305). When
+    ``pids`` is given, every spawn also appends its pid there so a test can
+    prove a killed player was not left behind as an orphan process.
     """
+    record_pids = ''
+    if pids is not None:
+        record_pids = (
+            f"        with open({str(pids)!r}, 'a') as stream:\n"
+            "            stream.write(str(os.getpid()) + '\\n')\n"
+        )
     return textwrap.dedent(f'''\
         #!/usr/bin/env python3
         import os
@@ -43,9 +51,41 @@ def _ffplay_stub(spawns: Path, fail_first: int) -> str:
         tmp = counter.with_name('%s.%d.tmp' % (counter.name, os.getpid()))
         tmp.write_text(str(count))
         os.replace(tmp, counter)
-        if count <= {fail_first}:
+{record_pids}        if count <= {fail_first}:
             raise SystemExit(1)
         time.sleep(120)
+    ''')
+
+
+def _xdotool_stub_projection_visibility(spawns: Path,
+                                        appear_from_spawn: int | None) -> str:
+    """Stub xdotool whose *output-display* window appears only from a spawn on.
+
+    The projection search (``search --onlyvisible --name`` for this presenter's
+    title, on the output ``DISPLAY``) returns nothing until the ffplay spawn
+    count reaches ``appear_from_spawn`` -- modelling a player that is alive but
+    whose window never shows up on the recreated output display. ``None``
+    means the window never appears. Source-display searches (the viewer's own
+    ``--pid`` / ``^RetroArch`` lookups) always return the source window.
+    """
+    threshold = appear_from_spawn if appear_from_spawn is not None else 10 ** 9
+    return textwrap.dedent(f'''\
+        #!/usr/bin/env python3
+        import sys
+        from pathlib import Path
+        if sys.argv[1] == 'search':
+            if '--name' in sys.argv and any('docich' in arg for arg in sys.argv):
+                counter = Path({str(spawns)!r})
+                try:
+                    count = int(counter.read_text())
+                except (OSError, ValueError):
+                    count = 0
+                if count >= {threshold}:
+                    print('4242')
+            else:
+                print('4242')
+        else:
+            print('WINDOW=4242'); print('WIDTH=256'); print('HEIGHT=224')
     ''')
 
 XVFB = '''#!/usr/bin/env python3
@@ -99,19 +139,34 @@ class PresentationReprojectScript(unittest.TestCase):
     """Run the real script with stub X/ffplay binaries."""
 
     def _run(self, *, fail_first: int, flag: bool, window: float | None = None,
-             interval: float | None = None):
+             interval: float | None = None,
+             projection_appear_from_spawn: int | None = 0,
+             record_pids: bool = False):
+        """Run the presenter with stub binaries.
+
+        ``projection_appear_from_spawn`` controls the output-display window:
+        the default ``0`` keeps the historical always-visible stub, a positive
+        count makes the window appear only from that ffplay spawn on, and
+        ``None`` makes it never appear. ``record_pids`` makes every ffplay
+        spawn append its pid to ``ffplay-pids`` next to the spawn counter.
+        """
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         bin_dir = root / 'bin'
         bin_dir.mkdir()
         spawns = root / 'ffplay-count'
-        for name, body in (('Xvfb', XVFB), ('xdotool', XDOTOOL)):
+        xdotool_body = XDOTOOL
+        if projection_appear_from_spawn != 0:
+            xdotool_body = _xdotool_stub_projection_visibility(
+                spawns, projection_appear_from_spawn)
+        for name, body in (('Xvfb', XVFB), ('xdotool', xdotool_body)):
             path = bin_dir / name
             path.write_text(body)
             path.chmod(0o755)
         ffplay = bin_dir / 'ffplay'
-        ffplay.write_text(_ffplay_stub(spawns, fail_first))
+        ffplay.write_text(_ffplay_stub(
+            spawns, fail_first, root / 'ffplay-pids' if record_pids else None))
         ffplay.chmod(0o755)
         env = dict(os.environ, PATH=f'{bin_dir}{os.pathsep}{os.environ["PATH"]}')
         state = root / 'presentation.json'
@@ -220,6 +275,44 @@ class PresentationReprojectScript(unittest.TestCase):
             time.sleep(0.05)
         return seen
 
+    @staticmethod
+    def _read_ffplay_pids(spawns: Path) -> list[int]:
+        """Pids recorded by the ffplay stub, in spawn order."""
+        path = spawns.with_name('ffplay-pids')
+        if not path.exists():
+            return []
+        return [int(line) for line in path.read_text().splitlines() if line.strip()]
+
+    def _wait_ffplay_pids(self, spawns: Path, count: int,
+                          timeout: float) -> list[int]:
+        """Wait until the ffplay stub has recorded `count` spawn pids."""
+        limit = time.monotonic() + timeout
+        pids: list[int] = []
+        while time.monotonic() < limit:
+            pids = self._read_ffplay_pids(spawns)
+            if len(pids) >= count:
+                return pids
+            time.sleep(0.05)
+        return pids
+
+    @staticmethod
+    def _pid_alive(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
+
+    def _wait_pid_dead(self, pid: int, timeout: float) -> bool:
+        limit = time.monotonic() + timeout
+        while time.monotonic() < limit:
+            if not self._pid_alive(pid):
+                return True
+            time.sleep(0.05)
+        return not self._pid_alive(pid)
+
     def test_reproject_reattaches_the_owned_player_after_the_display_dies(self):
         proc, state, spawns = self._run(fail_first=1, flag=True)
         # The first player dies immediately (display restart); the presenter must
@@ -255,6 +348,60 @@ class PresentationReprojectScript(unittest.TestCase):
         self.assertEqual(self._read_spawn_count(spawns), settled, 'attempts stop at the window')
         self.assertEqual(json.loads(state.read_text()).get('status'), 'presentation_failed')
         self.assertIsNone(proc.poll())
+
+    def test_reproject_kills_windowless_player_then_recovers_on_retry(self):
+        # Spawn 1 (initial) dies with the output display. Spawn 2, the first
+        # re-projected player, stays alive but its window never appears on the
+        # output display: the presenter must terminate it instead of adopting
+        # or orphaning it. Spawn 3 shows a window and must restore `ready`.
+        proc, state, spawns = self._run(
+            fail_first=1, flag=True, interval=0.3,
+            projection_appear_from_spawn=3, record_pids=True)
+        self.assertEqual(self._wait_spawns(spawns, 3, timeout=20), 3,
+                         'initial player plus two re-projection attempts')
+        status = self._wait_status(state, {'ready'}, timeout=10)
+        stderr = '' if proc.poll() is None else proc.communicate(timeout=5)[1]
+        self.assertEqual(status, 'ready', stderr[-800:])
+        pids = self._wait_ffplay_pids(spawns, 3, timeout=5)
+        self.assertEqual(len(pids), 3)
+        self.assertTrue(self._wait_pid_dead(pids[1], timeout=5),
+                        'the windowless first re-projection must be killed, '
+                        'not left running')
+        self.assertTrue(self._pid_alive(pids[2]),
+                        'the recovered player must be the live spawn')
+        time.sleep(1.0)
+        self.assertEqual(spawns.read_text(), '3', 'no further re-projection while healthy')
+        self.assertEqual(json.loads(state.read_text()).get('status'), 'ready')
+        self.assertIsNone(proc.poll(), 'the presenter must keep supervising')
+
+    def test_reproject_without_window_stays_failed_without_orphans(self):
+        # Every re-projected player stays alive but no window ever appears on
+        # the output display. Each attempt must be terminated by the presenter
+        # itself; once the budget expires the failed state is kept and no
+        # ffplay may survive as an orphan while the presenter runs on.
+        proc, state, spawns = self._run(
+            fail_first=1, flag=True, window=5.0, interval=0.3,
+            projection_appear_from_spawn=None, record_pids=True)
+        # stable_for must exceed one attempt's ~2s window wait, otherwise a
+        # single in-flight (still window-polling) attempt looks settled.
+        settled = self._wait_settled_spawns(spawns, timeout=30, stable_for=4.0)
+        self.assertGreaterEqual(settled, 3,
+                                'initial player plus retried re-projections')
+        self.assertEqual(self._wait_status(state, {'presentation_failed'}, timeout=10),
+                         'presentation_failed')
+        self.assertEqual(self._read_spawn_count(spawns), settled,
+                         'attempts stop at the window')
+        pids = self._wait_ffplay_pids(spawns, settled, timeout=5)
+        self.assertEqual(len(pids), settled)
+        for pid in pids:
+            self.assertTrue(self._wait_pid_dead(pid, timeout=5),
+                            f'ffplay pid {pid} must not survive as an orphan')
+        self.assertEqual(json.loads(state.read_text()).get('status'),
+                         'presentation_failed')
+        time.sleep(1.0)
+        self.assertEqual(self._read_spawn_count(spawns), settled,
+                         'no spawn after the budget expired')
+        self.assertIsNone(proc.poll(), 'the presenter must keep running')
 
 
 class SpawnCounterGuardTests(unittest.TestCase):
