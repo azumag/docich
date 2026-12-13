@@ -1754,6 +1754,17 @@ def _camp_recall_step(screen: Screen, mem, frame, *, observed_camps=None):
         if held is not None:
             return held
         return []
+    if (state.get('battle_return') and state.get('camp_kind') == 'dome'
+            and state.get('stage') in {RecallStage.TO_CAMP, RecallStage.MENU}
+            and screen.kind != 'map'):
+        # Combat killed the camp menu/field foreground. Text, status panels and
+        # fades before the first post-battle map are battle aftermath, not an
+        # unmeasured dome menu; leave them to their real owner instead of
+        # counting DOME_SCREEN_WAIT and closing them with B (docich#6839).
+        held = _recall_hold_or_abort(mem, state, screen)
+        if held is not None:
+            return held
+        return None
     state.pop('hold_since', None)
     if state.get('battle_return'):
         stage = state.get('stage')
