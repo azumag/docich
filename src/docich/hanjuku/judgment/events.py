@@ -347,6 +347,27 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
     s2 = _score_monster_attack(data['skill2'], opponent_kind, multiple)
 
     def _decide(choice, rule):
+        # Against a general, a positively scored choice is locked in: the
+        # behind fallback, experience exploration and the stall switch must
+        # not escape to a zero-damage (status) row. The zero slots are the
+        # rows scoring == 0 (excluding self-damage rows at -1) against this
+        # general, so the stall switch blocks status rows while still allowing
+        # damaging or self-destruct stall escapes. An instant-death row (with
+        # vs_general == 0) only locks when enemy soldiers are measured at 0,
+        # never when the soldier count is unread (soldiers is None).
+        chosen_row = data[choice] if choice in ('skill1', 'skill2') else None
+        chosen_is_instant_death = bool(
+            chosen_row
+            and _fold_skill(chosen_row[0]) in _MONSTER_INSTANT_DEATH
+            and chosen_row[2] <= 0
+        )
+        positive_general = (opponent_kind == 'general'
+                            and choice in ('skill1', 'skill2')
+                            and (s1 if choice == 'skill1' else s2) > 0)
+        general_locked = (positive_general
+                          and (not chosen_is_instant_death or soldiers == 0))
+        zero_slots = ([slot for slot, s in (('skill1', s1), ('skill2', s2)) if s == 0]
+                      if opponent_kind == 'general' else [])
         if isinstance(evidence, dict):
             evidence.update({
                 'monster': ally.name,
@@ -356,8 +377,9 @@ def _monster_attack_policy_default(owner, ally, enemy, skill_lines, first, secon
                 'multiple': multiple,
                 'has_all_attack': has_all_attack,
                 'has_multi_hit_attack': has_multi_hit_attack,
-                'use_policy_while_behind': (has_all_attack or
-                                            (opponent_kind == 'general' and has_multi_hit_attack)),
+                'general_attack_lock': general_locked,
+                'general_zero_slots': zero_slots,
+                'use_policy_while_behind': (has_all_attack or positive_general),
                 'skill1': expected_first,
                 'skill2': expected_second,
                 'score1': s1,
