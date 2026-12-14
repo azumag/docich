@@ -486,11 +486,12 @@ def test_runtime_world_map_renders_terrain_structures_and_living_agents():
     # agent-2 is dead and must not overwrite the hill tile.
     assert lines[3][3] == "^"
 
-    draft = mod.build_diary_draft(
-        data, mod.diff_observation(data, data["previous"]), (), ()
-    )
-    assert draft["worldMap"] == world_map
-    assert mod.render_overlay(draft)["worldMap"] == world_map
+    diff = mod.diff_observation(data, data["previous"])
+    topics = mod.select_topics(diff)
+    draft = mod.build_diary_draft(data, diff, topics, ())
+    assert draft["worldMap"] == mod.render_world_map(data["snapshot"], topics)
+    assert draft["worldMap"].splitlines()[3] == "~AC3"
+    assert mod.render_overlay(draft)["worldMap"] == draft["worldMap"]
 
 
 def test_runtime_world_map_rejects_uncovered_or_out_of_bounds_coordinates():
@@ -508,3 +509,14 @@ def test_runtime_world_map_rejects_uncovered_or_out_of_bounds_coordinates():
     data = copy.deepcopy(load_fixture())
     data["snapshot"]["tiles"][0]["terrain"] = "unknown-future-terrain"
     assert mod.render_world_map(data["snapshot"]).splitlines()[1][0] == "?"
+
+    data = copy.deepcopy(load_fixture())
+    topic = {"eventId": "missing-event", "kind": "agent_conversation", "title": "missing"}
+    with pytest.raises(ValueError):
+        mod.render_world_map(data["snapshot"], [topic])
+
+    data = copy.deepcopy(load_fixture())
+    data["snapshot"]["events"][0]["position"] = {"x": 0, "y": 4}
+    topic = {"eventId": "evt-1", "kind": "agent_conversation", "title": "invalid position"}
+    with pytest.raises(ValueError):
+        mod.render_world_map(data["snapshot"], [topic])

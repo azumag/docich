@@ -42,8 +42,8 @@
       {"id": "structure-camp-1", "factionId": "faction-a", "type": "camp", "position": {"x": 2, "y": 2}, "status": "active", "progress": 6, "requiredProgress": 6}
     ],
     "events": [
-      {"id": "evt-1", "tick": 35, "kind": "agent_conversation", "message": "食料不足を起点に西部から大規模な移住", "agentId": "agent-7"},
-      {"id": "evt-2", "tick": 40, "kind": "resource_gathered", "message": "初めて3世代目の個体が誕生", "agentId": "agent-9"}
+      {"id": "evt-1", "tick": 35, "kind": "agent_conversation", "message": "食料不足を起点に西部から大規模な移住", "agentId": "agent-7", "position": {"x": 3, "y": 2}},
+      {"id": "evt-2", "tick": 40, "kind": "resource_gathered", "message": "初めて3世代目の個体が誕生", "agentId": "agent-9", "position": {"x": 1, "y": 1}}
     ],
     "processedCommandIds": []
   },
@@ -67,7 +67,7 @@
     "livingAgentIds": ["agent-0", "agent-1", "agent-2"]
   },
   "events": [
-    {"id": "evt-1", "tick": 35, "kind": "agent_conversation", "message": "食料不足を起点に西部から大規模な移住", "agentId": "agent-7"},
-    {"id": "evt-2", "tick": 40, "kind": "resource_gathered", "message": "初めて3世代目の個体が誕生", "agentId": "agent-9"}
+    {"id": "evt-1", "tick": 35, "kind": "agent_conversation", "message": "食料不足を起点に西部から大規模な移住", "agentId": "agent-7", "position": {"x": 3, "y": 2}},
+    {"id": "evt-2", "tick": 40, "kind": "resource_gathered", "message": "初めて3世代目の個体が誕生", "agentId": "agent-9", "position": {"x": 1, "y": 1}}
   ]
 }

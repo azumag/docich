@@ -17,6 +17,7 @@ record の `production.narrationStatus` に結果を残す。
 直近最大12点のコンパクトな text graph（sparkline）を出す。LLM narration にも同じ順序付き人口履歴だけを入力する。
 同日追記2: snapshot の tiles / structures / living agents から bounded ASCII 地図（最大64x32）を決定論的に描画し、
 `worldMap` frame として表示する。地形を基底、構造物、living agent の順に重ね、座標不正や tile 欠損では fail-closed。
+同日追記3: 位置を持つ今回の topic event を `1`-`3` で同じ地図へ重ね、topics frame の順序と対応づける。position のない event は描画しない。
 未実装/残件: 週次総集編、production manual slot での実表示/復帰観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
