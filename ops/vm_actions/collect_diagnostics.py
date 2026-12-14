@@ -8929,6 +8929,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1978-align-progress-limit",
             "hanjuku-chart-v1979-periodic-war-story",
             "hanjuku-chart-v1980-survival-cumulative-latch",
+            "hanjuku-chart-v1981-card-combat-return",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",

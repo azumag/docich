@@ -562,20 +562,37 @@ def observe_card_announce_text(screen: Screen, mem) -> bool:
     if flow.get('stage') != 'announce' or flow.get('selection_planned') is not True:
         return False
     card = flow.get('card')
+    if not isinstance(card, str) or not card:
+        return False
     points = _card_damage_text_points(getattr(screen, 'text', ''))
-    if not isinstance(card, str) or points is None:
-        return False
-    estimate = reference.card_damage_estimate(card, **_card_damage_context(mem, cur))
-    damages = any(type(estimate.get(key)) is int and estimate[key] > 0
-                  for key in ('raw_damage_min', 'damage_lower_bound'))
-    if not damages:
-        return False
-    return _confirm_card_effect(
-        mem, cur, flow,
-        observed={'evidence': 'damage_text', 'damage_points': points,
-                  'target_kind': estimate.get('target_kind')},
-        expected='切り札効果のダメージ表示',
-        reason='選択後の効果ダメージ表示を読んだため、切り札の使用を確定する')
+    if points is not None:
+        estimate = reference.card_damage_estimate(card, **_card_damage_context(mem, cur))
+        damages = any(type(estimate.get(key)) is int and estimate[key] > 0
+                      for key in ('raw_damage_min', 'damage_lower_bound'))
+        if damages:
+            return _confirm_card_effect(
+                mem, cur, flow,
+                observed={'evidence': 'damage_text', 'damage_points': points,
+                          'target_kind': estimate.get('target_kind')},
+                expected='切り札効果のダメージ表示',
+                reason='選択後の効果ダメージ表示を読んだため、切り札の使用を確定する')
+    # Non-damage cards (heal/status/support) have no damage-text receipt, and
+    # a damage text can slip between observations.  The effect ending on the
+    # same live battle panel is the receipt both miss: the card list closed
+    # behind the effect, so the selection landed and the copy is spent
+    # (loss corpus 2026-12-14: non-damage carries always ran to the announce
+    # limit, retried, and booked unclassified while the general took hits).
+    panel = getattr(screen, 'battle', None)
+    if (screen.kind == 'battle' and panel is not None
+            and (panel.ally, panel.enemy) == (cur.get('ally'), cur.get('enemy'))
+            and type(panel.ally_hp) is int and type(panel.enemy_hp) is int
+            and panel.ally_hp > 0 and panel.enemy_hp > 0):
+        return _confirm_card_effect(
+            mem, cur, flow,
+            observed={'evidence': 'combat_return_after_announce'},
+            expected='切り札効果の後に戦闘パネルへ復帰すること',
+            reason='切り札選択後に効果を経て同じ戦闘パネルへ復帰したため、告知表示の代わりにパネル復帰で使用を確定する')
+    return False
 
 
 def _is_empty_card_list_text(screen: Screen) -> bool:
