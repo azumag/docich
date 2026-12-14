@@ -40,6 +40,8 @@ LLM narration へも同じ集計値だけを渡す（個体名・家族名を捏
 `metrics.factions` に faction ごとの観測内人口・稼働/建設中構造物・利用可能なら resources/credits を保持する。
 前回と今回の両方に複数 faction census がある場合は、勢力間の再配分・観測内からの消失・0からの再入を
 `faction_growth` / `faction_decline` topic として選出する。既存 faction の一方的な増減だけなら人口 topic と重複するため追加しない。単一 faction でも差分 topic は作らない。
+同日追記9: 集合差分の新規/消失件数は人口整合の正本として残しつつ、補助的な `demographicFlow` で
+出生・流入・死亡確認・流出または未観測死亡を切り分ける。窓内 `birthTick` を持つ newcomer だけを出生、窓内 `agent_died` event で確認できる消失だけを死亡確認とし、利用可能な upstream `data.cause` も固定 enum の集計ラベルで示す。証拠が無い移動を移住と断定しない。集計 topic に畳み込んだ `agent_died` event は `seenEventIds` にも記録し、後続観測で未紹介の単独 event として二重紹介しない。窓内にだけ生まれて消えた個体など、集合差分に現れない death event は単独 topic として残す。
 未実装/残件: production manual slot での実表示/復帰観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -116,13 +118,13 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - `tick`: int, `>= 0`（上流 `WorldState.tick`）
 - `regionId`: bounded string（上流 `WorldState.regionId`）
 - `population.living`: **観測側で導出**。`agents.filter(a => a.hp > 0).length`。上流 precedent: `src/settlement-migration.ts:646` が同式を使用。
-- `births`: **観測側で導出**。前回観測との agent-id 集合差分で、今回に新規出現した agent id の数（migration による流入も含まれる window 増分）。上流に累積カウンタはないため「観測窓ごとの増分」であり、前回 stored 値との累積解釈はしない。
-- `deaths`: **観測側で導出**。前回観測の agent-id 集合に含まれ今回欠落、または `hp <= 0` になった agent の数（window 増分）。
+- `births`: **観測側で導出**。前回観測との agent-id 集合差分で、今回に新規出現した agent id の数（migration による流入も含まれる window 増分）。上流に累積カウンタはないため「観測窓ごとの増分」であり、前回 stored 値との累積解釈はしない。補助的には、窓内 `birthTick` を持つ newcomer を出生、それ以外の newcomer を流入として topic/draft に内訳表示するが、人口整合の births 件数そのものは変えない。
+- `deaths`: **観測側で導出**。前回観測の agent-id 集合に含まれ今回欠落、または `hp <= 0` になった agent の数（window 増分）。補助的には、窓内 `agent_died` event で確認できる消失だけを死亡確認とし、present な `data.cause` は固定 enum（寿命・食料不足・飢餓）として集計表示する。残りは流出または event log 欠損による未観測として扱う。証拠が無い流出を移住と断定せず、人口整合の deaths 件数そのものは変えない。
 - `metrics.lineage`: 上流 `Agent` の optional demographic/lineage fields から観測側で導出する。`lineage.generation` の最大値を `maxGeneration`、同一 `parents` pair を共有する living agent 群から `familyGroups` / `largestSiblingGroup`、living agent の `pregnancy` 件数、固定 enum の `lifeStage` 分布を集計する。個体名、親 ID、祖父母 ID、social memory は保存・表示しない。optional field が無い場合は未観測として扱い、存在する場合は型・bounded 上限・必須関係を検証して不正なら fail-closed とする。
 - `metrics.factions`: 上流 `factions` と living agent / structure の `factionId` から観測側で導出する。faction ごとの観測内人口、active/building 構造物数、利用可能なら `resources` / `credits` を bounded に保持する。living agent や構造物が未知 faction を参照する場合、faction id/name が不正な場合、present な resources/credits/status が malformed な場合は fail-closed とする。`factions` が空なら勢力情報は未観測であり、空 census から勢力 topic を捏造しない。
 - `regionPopulation`: MVP では `{<observed regionId>: living}` の **単一 entry のみ**。複数 region 横断マップは上流 snapshot 1 回からは取得できない。将来 `/api/world/halo`（`occupants` / `occupantsByFaction`）を read-only bounded 対象に追加した上で、`OBSERVATION_MAX_REGIONS` と上限を再定義して拡張する。
 - `events`: **上流 `WorldState.events`（`WorldEvent[]`）を正規化**。上流の実フィールドは `id` / `tick` / `kind` / `message` / `agentId?` / `factionId?` / `position?` / `data?`。ローカル storage にも上流名をそのまま使う（`type`/`summary`/`actorId`/`location` という別名は使わない）。`recentEvents` は WorldState のフィールドではなく、`/api/agents/:id/perception` 応答のフィールドであるため MVP 入力には使わない（perception 全 agent fan-out は bounded 範囲外）。
-- `EventKind`（`src/protocol.ts:174-189`）に **birth/death 種別は存在しない**。出生・死亡トピックは agent 集合差分から導出する旨を明記する（kind による検出を実装しない）。
+- 上流 `EventKind` には出生 event kind は無い一方、`agent_died` / `pregnancy_lost` は存在する。出生は agent 集合差分と `birthTick` から導出する。死亡も event だけでは event log truncation と移住を区別できないため、人口整合の件数は agent 集合差分を正本とし、`agent_died` は死亡確認と二重紹介防止の補助証拠に使う。
 
 取得に失敗または validation 失敗した observation は **部分公開しない**。前回公開 snapshot は再表示しない（weather と同様の fail-closed）。
 
@@ -180,7 +182,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       "populationDelta": 4,
       "births": 4,
       "deaths": 1,
-      "topics": [{"kind": "births", "title": "観測窓で新たに 4 体が現れた（出生または移住）"}]
+      "topics": [{"kind": "births", "title": "観測窓で4体出現（出生4・流入0）"}]
     }
   ],
   "chronicle": [
@@ -193,7 +195,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       "populationEnd": 100,
       "births": 5,
       "deaths": 1,
-      "topics": [{"kind": "births", "title": "観測窓で新たに 4 体が現れた（出生または移住）", "count": 1}]
+      "topics": [{"kind": "births", "title": "観測窓で4体出現（出生4・流入0）", "count": 1}]
     }
   ],
   "livingAgentIds": ["agent-..."],

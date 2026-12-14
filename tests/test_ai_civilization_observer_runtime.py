@@ -54,6 +54,15 @@ def test_runtime_derives_exact_window_births_and_deaths():
     assert expected["living"] == (
         data["previous"]["metrics"]["populationLiving"] + diff["births"] - diff["deaths"]
     )
+    assert diff["demographicFlow"] == {
+        "classificationPresent": True,
+        "newborns": 2,
+        "arrivals": 0,
+        "confirmedDeaths": 0,
+        "unattributedDepartures": 2,
+        "deathCauses": {},
+        "coveredEventIds": (),
+    }
 
 
 def test_runtime_reports_unavailable_diff_without_a_complete_previous_set():
@@ -63,6 +72,7 @@ def test_runtime_reports_unavailable_diff_without_a_complete_previous_set():
     assert diff["hasDiffBasis"] is False
     assert diff["births"] is None and diff["deaths"] is None
     assert diff["populationDelta"] is None
+    assert diff["demographicFlow"]["classificationPresent"] is False
 
 
 def test_runtime_rejects_an_incomplete_previous_evidence_set():
@@ -101,6 +111,143 @@ def test_runtime_selects_topics_deterministically_within_the_corner_bound():
     # deep links to the upstream events are preserved verbatim
     assert topics[2]["eventId"] == "evt-1"
     assert topics[2]["title"] == data["events"][0]["message"]
+
+
+def test_runtime_demographic_flow_classifies_birth_migration_and_confirmed_death():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    for agent in data["snapshot"]["agents"]:
+        if agent["id"] == "agent-4":
+            agent["birthTick"] = 20
+    data["events"].insert(0, {
+        "id": "evt-death-0",
+        "tick": 42,
+        "kind": "agent_died",
+        "message": "agent-0 died",
+        "agentId": "agent-0",
+        "data": {"cause": "starvation"},
+    })
+
+    diff = mod.diff_observation(data, data["previous"])
+    assert diff["demographicFlow"] == {
+        "classificationPresent": True,
+        "newborns": 1,
+        "arrivals": 1,
+        "confirmedDeaths": 1,
+        "unattributedDepartures": 1,
+        "deathCauses": {"starvation": 1},
+        "coveredEventIds": ("evt-death-0",),
+    }
+    topics = mod.select_topics(diff)
+    assert topics[0]["title"] == "観測窓で2体出現（出生1・流入1）"
+    assert topics[1]["title"] == "観測窓で2体消失（死亡確認1（飢餓1）・原因不明1）"
+    assert all(topic["kind"] != "agent_died" for topic in topics)
+
+
+def test_runtime_covered_death_event_ids_are_persisted_without_duplicate_topics():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    death_event = {
+        "id": "evt-death-covered",
+        "tick": 42,
+        "kind": "agent_died",
+        "message": "agent-0 died",
+        "agentId": "agent-0",
+    }
+    data["events"] = [death_event]
+    data["snapshot"]["events"] = [death_event]
+
+    diff = mod.diff_observation(data, data["previous"])
+    topics = mod.select_topics(diff)
+    assert all(topic["kind"] != "agent_died" for topic in topics)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-14T01:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=topics,
+    )
+    assert "evt-death-covered" in record["seenEventIds"]
+
+    same_tick_diff = mod.diff_observation(data, record, record["seenEventIds"])
+    assert all(event["id"] != "evt-death-covered" for event in same_tick_diff["unseenEvents"])
+    assert mod.should_persist(data, record) is False
+
+
+def test_runtime_demographic_flow_keeps_transient_death_events_visible():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"].insert(0, {
+        "id": "evt-death-transient",
+        "tick": 41,
+        "kind": "agent_died",
+        "message": "a short-lived resident died",
+        "agentId": "agent-transient",
+    })
+
+    diff = mod.diff_observation(data, data["previous"])
+    assert diff["demographicFlow"]["confirmedDeaths"] == 0
+    topics = mod.select_topics(diff)
+    assert [topic["kind"] for topic in topics] == ["births", "deaths", "agent_died"]
+    assert topics[2]["eventId"] == "evt-death-transient"
+
+
+def test_runtime_out_of_window_death_event_is_not_treated_as_window_evidence():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    data["events"] = [{
+        "id": "evt-death-before-window",
+        "tick": 30,
+        "kind": "agent_died",
+        "message": "an earlier death",
+        "agentId": "agent-0",
+    }]
+
+    diff = mod.diff_observation(data, data["previous"])
+    assert diff["demographicFlow"]["confirmedDeaths"] == 0
+    assert diff["demographicFlow"]["coveredEventIds"] == ()
+    topics = mod.select_topics(diff)
+    assert any(topic["eventId"] == "evt-death-before-window" for topic in topics)
+
+
+def test_runtime_demographic_flow_fails_closed_on_inconsistent_evidence():
+    mod = runtime()
+
+    duplicated = copy.deepcopy(load_fixture())
+    duplicated["snapshot"]["agents"].append(copy.deepcopy(duplicated["snapshot"]["agents"][2]))
+    with pytest.raises(ValueError, match="newcomers must be unique"):
+        mod.diff_observation(duplicated, duplicated["previous"])
+
+    future_birth = copy.deepcopy(load_fixture())
+    for agent in future_birth["snapshot"]["agents"]:
+        if agent["id"] == "agent-3":
+            agent["birthTick"] = 43
+    with pytest.raises(ValueError, match="birth tick is inconsistent"):
+        mod.diff_observation(future_birth, future_birth["previous"])
+
+    duplicated_death = copy.deepcopy(load_fixture())
+    for index in range(2):
+        duplicated_death["events"].append({
+            "id": f"evt-death-duplicate-{index}",
+            "tick": 42,
+            "kind": "agent_died",
+            "message": "agent-0 died",
+            "agentId": "agent-0",
+        })
+    with pytest.raises(ValueError, match="must not duplicate"):
+        mod.diff_observation(duplicated_death, duplicated_death["previous"])
+
+    invalid_cause = copy.deepcopy(load_fixture())
+    invalid_cause["events"] = [{
+        "id": "evt-death-invalid-cause",
+        "tick": 42,
+        "kind": "agent_died",
+        "message": "agent-0 died",
+        "agentId": "agent-0",
+        "data": {"cause": "mystery"},
+    }]
+    with pytest.raises(ValueError, match="death cause is invalid"):
+        mod.diff_observation(invalid_cause, invalid_cause["previous"])
 
 
 def test_runtime_topic_order_is_by_importance_not_input_order():
@@ -153,6 +300,8 @@ def test_runtime_reintroduced_topic_event_ids_are_appended_to_seen():
     assert "evt-old" in updated
     assert "evt-1" in updated
     assert len(updated) == len(set(updated))
+    covered = mod.update_seen_event_ids(("evt-old",), topics, covered_event_ids=("evt-covered",))
+    assert covered.index("evt-covered") < covered.index("evt-1")
 
     # The cap keeps the newest ids and drops the oldest (FIFO).
     capped = mod.update_seen_event_ids((f"evt-{i}" for i in range(600)), (), cap=500)
@@ -978,8 +1127,8 @@ def test_runtime_chronicle_rolls_observations_into_bounded_iso_weeks():
 
     lines = mod.chronicle_summary(third_record["chronicle"])
     assert lines == (
-        "2026-W51: 人口3→4（+1）/ 観測2件 / 新規1・消失0 / 観測窓で新たに 2 体が現れた（出生または移住）、観測窓で 2 体が観測から消えた（死亡または移住）。",
-        "2026-W52: 人口5→5（+0）/ 観測1件 / 観測窓で新たに 1 体が現れた（出生または移住）、garden-1 の人口が前回比 1 体増加。",
+        "2026-W51: 人口3→4（+1）/ 観測2件 / 新規1・消失0 / 観測窓で2体出現（出生2・流入0）、観測窓で2体消失（死亡確認0・原因不明2）。",
+        "2026-W52: 人口5→5（+0）/ 観測1件 / 観測窓で1体出現（出生1・流入0）、garden-1 の人口が前回比 1 体増加。",
     )
 
 

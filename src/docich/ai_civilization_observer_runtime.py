@@ -98,9 +98,9 @@ OBSERVATION_REQUIRED = (
     "events",
 )
 
-# Where a topic came from.  Births/deaths are derived from the agent-id set
-# difference and faction shifts from census diffs because MoYoGarden's
-# EventKind has no birth/death/faction-power kind.
+# Where a topic came from.  Births are derived from the agent-id set
+# difference, deaths also need migration/truncation-aware set differences,
+# and faction shifts come from census diffs rather than upstream EventKinds.
 DERIVED_TOPIC_KINDS = (
     "births",
     "deaths",
@@ -114,8 +114,10 @@ DERIVED_TOPIC_KINDS = (
 # kinds fall back to DEFAULT_EVENT_WEIGHT so the selection stays total.
 EVENT_KIND_WEIGHTS = {
     "world_started": 60,
+    "pregnancy_lost": 45,
     "construction_completed": 40,
     "trade_completed": 35,
+    "agent_died": 35,
     "trade_failed": 30,
     "resource_depleted": 30,
     "command_rejected": 25,
@@ -136,6 +138,12 @@ DERIVED_TOPIC_WEIGHTS = {
     "faction_growth": 45,
     "faction_decline": 45,
     "population_delta": 30,
+}
+DEATH_CAUSE_LABELS = {
+    "natural_lifespan": "寿命",
+    "basal_food_deficit": "食料不足",
+    "starvation": "飢餓",
+    "unknown": "原因不明",
 }
 
 TERRAIN_SYMBOLS = {
@@ -1348,6 +1356,116 @@ def prediction_seeds(diff: dict, topics=()) -> tuple:
     return validate_prediction_seeds(seeds[:OBSERVER_PREDICTION_SEED_CAP])
 
 
+def demographic_flow(
+    snapshot: dict,
+    *,
+    previous_tick: int | None,
+    current_tick: int,
+    birth_agent_ids,
+    departed_agent_ids,
+    events,
+) -> dict:
+    """Classify window appearances/disappearances without changing population accounting.
+
+    ``births`` / ``deaths`` in the diff remain exact set-difference counts so
+    the population identity keeps holding.  This supplementary classification
+    uses only authoritative evidence: a living newcomer's ``birthTick`` inside
+    the window means a newborn, while an in-window upstream ``agent_died``
+    event confirms that a departed resident died.  Missing evidence is not a
+    migration proof, so the remainder stays explicitly unattributed.
+    """
+
+    empty = {
+        "classificationPresent": False,
+        "newborns": 0,
+        "arrivals": 0,
+        "confirmedDeaths": 0,
+        "unattributedDepartures": 0,
+        "deathCauses": {},
+        "coveredEventIds": (),
+    }
+    if previous_tick is None:
+        return empty
+
+    agents = snapshot.get("agents", [])
+    if not isinstance(agents, list):
+        raise ObserverRuntimeError("snapshot agents must be a list")
+    newborns = 0
+    arrivals = 0
+    for agent_id in birth_agent_ids:
+        matches = [
+            agent for agent in agents
+            if isinstance(agent, dict) and agent.get("id") == agent_id
+        ]
+        if len(matches) != 1:
+            raise ObserverRuntimeError("snapshot agents for window newcomers must be unique")
+        agent = matches[0]
+        birth_tick = agent.get("birthTick")
+        if birth_tick is None:
+            arrivals += 1
+            continue
+        birth_tick = _as_int(birth_tick)
+        if birth_tick is None or birth_tick > current_tick:
+            raise ObserverRuntimeError("snapshot newcomer birth tick is inconsistent with the window")
+        if previous_tick < birth_tick <= current_tick:
+            newborns += 1
+        else:
+            arrivals += 1
+
+    death_events = {}
+    for event in events:
+        if not isinstance(event, dict) or event.get("kind") != "agent_died":
+            continue
+        event_tick = _as_int(event.get("tick"))
+        if event_tick is None or event_tick < 0:
+            raise ObserverRuntimeError("agent death event tick is invalid")
+        if not previous_tick < event_tick <= current_tick:
+            continue
+        agent_id = event.get("agentId")
+        if not isinstance(agent_id, str) or not agent_id:
+            raise ObserverRuntimeError("agent death event must identify its agent")
+        if agent_id in death_events:
+            raise ObserverRuntimeError("agent death events must not duplicate an agent")
+        event_id = event.get("id")
+        if not isinstance(event_id, str) or not event_id:
+            raise ObserverRuntimeError("agent death event must carry its event id")
+        death_events[agent_id] = event
+
+    confirmed_deaths = sum(1 for agent_id in departed_agent_ids if agent_id in death_events)
+    covered_event_ids = tuple(sorted(
+        death_events[agent_id]["id"] for agent_id in departed_agent_ids if agent_id in death_events
+    ))
+    death_cause_counts = {}
+    for agent_id in departed_agent_ids:
+        event = death_events.get(agent_id)
+        if event is None:
+            continue
+        data = event.get("data")
+        if data is None:
+            cause = "unknown"
+        else:
+            if not isinstance(data, dict):
+                raise ObserverRuntimeError("agent death event data is invalid")
+            cause = data.get("cause", "unknown")
+            if cause not in DEATH_CAUSE_LABELS:
+                raise ObserverRuntimeError("agent death cause is invalid")
+        death_cause_counts[cause] = death_cause_counts.get(cause, 0) + 1
+    death_causes = {
+        cause: death_cause_counts.get(cause, 0)
+        for cause in DEATH_CAUSE_LABELS
+        if death_cause_counts.get(cause, 0)
+    }
+    return {
+        "classificationPresent": True,
+        "newborns": newborns,
+        "arrivals": arrivals,
+        "confirmedDeaths": confirmed_deaths,
+        "unattributedDepartures": len(departed_agent_ids) - confirmed_deaths,
+        "deathCauses": death_causes,
+        "coveredEventIds": covered_event_ids,
+    }
+
+
 def diff_observation(
     observation: dict,
     previous: dict | None = None,
@@ -1397,6 +1515,14 @@ def diff_observation(
         )
         faction_delta_rows = faction_deltas(previous["metrics"], current["metrics"])
         prediction_reviews = review_predictions(previous.get("predictionSeeds"), current)
+        flow = demographic_flow(
+            observation["snapshot"],
+            previous_tick=previous_tick,
+            current_tick=current["tick"],
+            birth_agent_ids=birth_agent_ids,
+            departed_agent_ids=departed_agent_ids,
+            events=current["events"],
+        )
     else:
         birth_agent_ids = ()
         departed_agent_ids = ()
@@ -1406,6 +1532,14 @@ def diff_observation(
         population_delta = None
         faction_delta_rows = ()
         prediction_reviews = ()
+        flow = demographic_flow(
+            observation["snapshot"],
+            previous_tick=None,
+            current_tick=current["tick"],
+            birth_agent_ids=(),
+            departed_agent_ids=(),
+            events=(),
+        )
 
     return {
         "tick": current["tick"],
@@ -1418,6 +1552,7 @@ def diff_observation(
         "deaths": deaths,
         "birthAgentIds": birth_agent_ids,
         "departedAgentIds": departed_agent_ids,
+        "demographicFlow": flow,
         "predictionReviews": prediction_reviews,
         "hasDiffBasis": basis,
         "metricsHistory": metrics_history,
@@ -1432,6 +1567,29 @@ def _topic_sort_key(topic: dict):
     return (-topic["score"], topic["tick"], topic["eventId"] or "")
 
 
+def _death_cause_text(flow: dict) -> str:
+    causes = flow.get("deathCauses") if isinstance(flow.get("deathCauses"), dict) else {}
+    cause_parts = [
+        f"{DEATH_CAUSE_LABELS[cause]}{causes[cause]}"
+        for cause in DEATH_CAUSE_LABELS
+        if cause in causes
+    ]
+    return f"（{'・'.join(cause_parts)}）" if cause_parts else ""
+
+
+def _demographic_flow_texts(diff: dict) -> tuple[str, str, bool]:
+    flow = diff.get("demographicFlow")
+    if not isinstance(flow, dict) or flow.get("classificationPresent") is not True:
+        return "出生または移住", "死亡または移住", False
+    arrivals_text = f"出生{flow['newborns']}・流入{flow['arrivals']}"
+    cause_text = _death_cause_text(flow)
+    departures_text = (
+        f"死亡確認{flow['confirmedDeaths']}{cause_text}・"
+        f"原因不明{flow['unattributedDepartures']}"
+    )
+    return arrivals_text, departures_text, True
+
+
 def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
     """Deterministic importance ranking: score desc, tick asc, eventId asc."""
 
@@ -1439,6 +1597,13 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
         raise ObserverRuntimeError("topic limit must stay within the corner bound")
     tick = diff["tick"] if _as_int(diff["tick"]) is not None else 0
     candidates = []
+    arrivals_text, departures_text, flow_classified = _demographic_flow_texts(diff)
+    if flow_classified:
+        births_title = f"観測窓で{diff['births']}体出現（{arrivals_text}）"
+        deaths_title = f"観測窓で{diff['deaths']}体消失（{departures_text}）"
+    else:
+        births_title = f"観測窓で新たに {diff['births']} 体が現れた（{arrivals_text}）"
+        deaths_title = f"観測窓で {diff['deaths']} 体が観測から消えた（{departures_text}）"
 
     if diff["births"]:
         candidates.append(
@@ -1447,7 +1612,7 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
                 "eventId": None,
                 "score": DERIVED_TOPIC_WEIGHTS["births"],
                 "tick": tick,
-                "title": f"観測窓で新たに {diff['births']} 体が現れた（出生または移住）",
+                "title": births_title,
             }
         )
     if diff["deaths"]:
@@ -1457,7 +1622,7 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
                 "eventId": None,
                 "score": DERIVED_TOPIC_WEIGHTS["deaths"],
                 "tick": tick,
-                "title": f"観測窓で {diff['deaths']} 体が観測から消えた（死亡または移住）",
+                "title": deaths_title,
             }
         )
     for faction in newsworthy_faction_deltas(diff.get("factionDeltas", ())):
@@ -1489,8 +1654,15 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
                 ),
             }
         )
+    covered_event_ids = set(_covered_event_ids(diff))
     for event in diff["unseenEvents"]:
         kind = event["kind"]
+        # Confirmed resident deaths are already represented by the aggregate
+        # deaths topic.  Keep unmatched/transient death events visible because
+        # they may be the only evidence of a life that began and ended inside
+        # the observation window.
+        if kind == "agent_died" and event.get("id") in covered_event_ids:
+            continue
         candidates.append(
             {
                 "kind": kind,
@@ -1505,14 +1677,27 @@ def select_topics(diff: dict, limit: int = OBSERVER_TOPIC_COUNT) -> tuple:
     return tuple(candidates[:limit])
 
 
+def _covered_event_ids(diff: dict) -> tuple:
+    flow = diff.get("demographicFlow")
+    if not isinstance(flow, dict):
+        return ()
+    event_ids = flow.get("coveredEventIds")
+    if not isinstance(event_ids, (list, tuple)):
+        return ()
+    return tuple(event_id for event_id in event_ids if isinstance(event_id, str) and event_id)
+
+
 def update_seen_event_ids(
-    seen_event_ids, topics, cap: int = OBSERVER_SEEN_EVENT_CAP
+    seen_event_ids, topics, cap: int = OBSERVER_SEEN_EVENT_CAP, covered_event_ids=()
 ) -> tuple:
-    """Add the topics introduced this run; drop the oldest past the cap."""
+    """Add event ids introduced or deterministically covered this run."""
 
     if cap <= 0:
         raise ObserverRuntimeError("seen event cap must be positive")
     ordered = [event_id for event_id in seen_event_ids if isinstance(event_id, str) and event_id]
+    for event_id in covered_event_ids:
+        if isinstance(event_id, str) and event_id and event_id not in ordered:
+            ordered.append(event_id)
     for topic in topics:
         event_id = topic.get("eventId")
         if isinstance(event_id, str) and event_id and event_id not in ordered:
@@ -1574,6 +1759,13 @@ def build_diary_draft(observation: dict, diff: dict, topics=(), focus=()) -> dic
             f"人口は {diff['populationLiving']} 体（前回比 {diff['populationDelta']:+d}）、"
             f"新規 {diff['births']} 体 / 消失 {diff['deaths']} 体。"
         )
+        flow = diff.get("demographicFlow")
+        if isinstance(flow, dict) and flow.get("classificationPresent") is True:
+            lines.append(
+                f"内訳は出生{flow['newborns']}・流入{flow['arrivals']} / "
+                f"死亡確認{flow['confirmedDeaths']}{_death_cause_text(flow)}・"
+                f"流出または未観測死亡{flow['unattributedDepartures']}。"
+            )
     else:
         lines.append(
             f"tick {diff['tick']} の初回観測。前回の完全な living agent id 集合が無いため、"
@@ -1694,7 +1886,11 @@ def build_record(
         "livingAgentIds": list(current["livingAgentIds"]),
         "topicSeeds": list(topic_seeds(topics)),
         "predictionSeeds": [dict(seed) for seed in prediction_seeds(diff, topics)],
-        "seenEventIds": list(update_seen_event_ids(seen_event_ids, topics)),
+        "seenEventIds": list(update_seen_event_ids(
+            seen_event_ids,
+            topics,
+            covered_event_ids=_covered_event_ids(diff),
+        )),
     }
 
 
@@ -1730,7 +1926,11 @@ def should_persist(observation: dict, previous: dict | None) -> bool:
         topics = select_topics(diff)
     except (ObserverRuntimeError, ValueError, TypeError, KeyError):
         return False
-    new_seen = update_seen_event_ids(seen, topics)
+    new_seen = update_seen_event_ids(
+        seen,
+        topics,
+        covered_event_ids=_covered_event_ids(diff),
+    )
     return tuple(new_seen) != tuple(seen)
 
 
