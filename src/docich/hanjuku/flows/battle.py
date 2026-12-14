@@ -821,6 +821,26 @@ def _opening_capture_tactics(mem, cur, enemy, plan):
     return _egg_capture_tactics(mem, cur, enemy, plan, carried=available, ledger_step=ledger_step)
 
 
+def _reserved_dropper_useless_here(mem, cur, card, ledger_step=None):
+    """Targeted egg-dropper reserved for another defender, against an eggless foe.
+
+    The card is not an unspecified spare in that fight: it was carried for the
+    measured castle defender, and the current enemy has no egg it can drop.
+    Keep the reservation out of the generic opening/pressure use.  Survival
+    rescue and a mismatch against an egg-carrying enemy are deliberately not
+    narrowed here.
+    """
+    step = ledger_step or cur.get('step')
+    kit = (mem.get('dropper_card_kit') or {}).get(step)
+    if not isinstance(kit, dict) or kit.get('card') != card:
+        return False
+    defender = kit.get('defender')
+    enemy = cur.get('enemy')
+    if defender in (None, enemy):
+        return False
+    return enemy_egg_triggers(enemy).has_egg is False
+
+
 def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_reason=None):
     """Spend otherwise-unused, *confirmed carried* cards at the fight opening.
 
@@ -863,6 +883,8 @@ def _carried_opening_tactics(mem, cur, existing, *, pressure=False, pressure_rea
         if card in reference.BOSS_ONLY_CARDS and not boss_entry:
             continue
         if card == 'エンジェリン' and not healing_needed:
+            continue
+        if _reserved_dropper_useless_here(mem, cur, card, ledger_step):
             continue
         if not _monster_only_eggless_card_allowed(mem, cur, card):
             continue

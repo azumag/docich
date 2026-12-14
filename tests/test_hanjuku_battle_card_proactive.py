@@ -44,6 +44,28 @@ def test_confirmed_carried_cards_open_at_the_fight_start(monkeypatch):
     assert all(t['open'] is True for t in tactics)
 
 
+def test_a_reserved_dropper_is_not_spent_on_an_eggless_mismatch(monkeypatch):
+    # g1639/#6856: トリフェ守備のマリボー向けに予約したころぼぐんだんを、
+    # 途中遭遇した卵なしラズベリーへ開幕消費し、本番の城戦で卵を落とせなかった。
+    _bound(monkeypatch, ['ゼンマイン', 'ころぼぐんだん'])
+    mem = memory(ally='トレビス', enemy='ラズベリー', enemy_hp=45, ally_hp=60)
+    mem['dropper_card_kit'] = {'S1': {'card': 'ころぼぐんだん', 'defender': 'マリボー'}}
+    tactics = flow._carried_opening_tactics(mem, mem['battle'], [])
+    assert [t['card'] for t in tactics] == ['ゼンマイン']
+    forced = flow._carried_opening_tactics(mem, mem['battle'], [], pressure=True)
+    assert [t['card'] for t in forced] == ['ゼンマイン']
+
+
+def test_a_reserved_dropper_can_open_against_another_enemy_with_an_egg(monkeypatch):
+    # 卵なしへの温存だけを固定する。卵持ちの途中遭遇では卵落としての価値が
+    # 残るため、従来の開幕使用を狭めない。
+    _bound(monkeypatch, ['ころぼぐんだん'])
+    mem = memory(ally='トレビス', enemy='ピオーネ', enemy_hp=46, ally_hp=60)
+    mem['dropper_card_kit'] = {'S1': {'card': 'ころぼぐんだん', 'defender': 'マリボー'}}
+    tactics = flow._carried_opening_tactics(mem, mem['battle'], [])
+    assert [t['card'] for t in tactics] == ['ころぼぐんだん']
+
+
 def test_half_control_setup_opens_before_fixed_damage(monkeypatch):
     # docich#6525: the carried kit kept クースカン behind fixed-damage cards;
     # the direct hits were selected first and the halving setup was never
