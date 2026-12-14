@@ -171,6 +171,12 @@ worker（radio/chat/improve_daemon）は起動時に `core/config.sh` の `VAR="
 
 production deployment は owner-only control plane（`ops/vm_actions/` + `.github/workflows/vm-operations.yml`）を維持する。ただし protected main への push による固定 production deploy に限り、owner の Devin GitHub App（`devin-ai-integration[bot]`）が merge した commit も owner の push と同じく自動 deploy する（2026-12-05 owner 決定: bot merge で本番反映が止まる事案の解消）。手動の workflow_dispatch operation は従来どおり owner-only で、bot identity では実行できない。soviet_now の開発・merge は soviet_now 側で行い、VM 反映は docich 経路を正本とする。
 
+#### A/B ゲートの範囲と部分投影（2026-12-15 オーナー明言）
+
+A/B 実験が判定するのは **sorengame の戦略の腕（root/代替）だけ** であり、放送・コメント・ニュース等の配信系ファイルは関係しない。gateway（`ops/vm_actions/gateway.py`）もその前提で、保護対象は `AB_PROTECTED_*`（strategy/判定系・`core/`・`sorengame/` 等）に限られ、`broadcast/radio_engine.sh` 等の eval-sourced ファイルは `AB_INDEPENDENT_EVAL_SOURCED` として明示的に A/B 非依存に分類されている。ゲート有効時も docich 本体はデプロイされ、非依存パスだけが部分投影される（`projection_advanced` 台帳）。「A/B 中だから soren 全体が止まる」と扱わないこと。
+
+ただし非依存パスでも、保護パスと同一コミットに同居すると共変保持（co-change hold）で部分投影から外れる（eval-sourced ファイルはこの保持の対象外）。非依存ファイルだけの変更は、保護パス（`core/`・`strategy/` 等）の変更と別コミット（できれば別PR）に分けること。混ぜるとゲートが開くまで投影されず、#1018 のような「main と gitlink は一致するのに VM の soren ファイルだけ古い」状態になる。
+
 ## 10. Runtime diagnostics contract
 
 通常の運用診断の正規経路は、owner-only VM gateway の read-only `diagnostics` operation とする。Desktop Commander / 対話 SSH は補助手段。

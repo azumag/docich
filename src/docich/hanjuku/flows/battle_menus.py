@@ -174,6 +174,13 @@ def _note_egg_selected(mem):
     if isinstance(battle, dict):
         battle['egg_selected'] = int(battle.get('egg_selected') or 0) + 1
         battle['egg_white_seen'] = False
+        ally = battle.get('ally')
+        if isinstance(ally, str) and ally:
+            bounds = mem.setdefault('egg_selection_upper_bounds', {})
+            if type(bounds.get(ally)) is int:
+                bounds[ally] += 1
+            elif ally in (mem.get('egg_recheck') or []):
+                bounds[ally] = None
         if battle.get('egg_resummon_last_resort_armed'):
             battle.pop('egg_resummon_last_resort_armed', None)
             battle['egg_resummon_last_resort_used'] = True
@@ -1080,7 +1087,8 @@ def _hero_retreat_menu(screen, mem, cur):
     if ('きりふだ' in labels
             and _critical_safe_card(mem, cur, cur.get('survival') or {}, for_retreat=True)):
         return _survival_menu(screen, mem, cur)
-    if _egg_before_retreat(mem, cur, menu=True) and 'たまごをつかう' in labels:
+    if (_egg_before_retreat(mem, cur, menu=True)
+            and ('たまごをつかう' in labels or _white_egg_available(screen))):
         if (cur.get('card_flow') or {}).get('stage') == 'announce':
             _card_use_unclassified(mem, cur, '本人の未試行の卵を優先し、切り札の使用告知は未確認として保持')
         else:

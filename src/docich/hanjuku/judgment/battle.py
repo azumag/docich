@@ -4779,12 +4779,20 @@ def _own_egg_positive(mem, battle):
     same named observation ledger as the zero-count guard and never alters it.
     """
     ally = battle.get('ally') if isinstance(battle, dict) else None
-    if ally in (mem.get('egg_recheck') or []):
-        return False  # a selection dirties the old count until this owner is read
+    uses = observed_uses((mem.get('egg_uses') or {}).get(ally)) if ally else None
     rec = egg_memory.record(mem, ally) if ally else None
+    if ally in (mem.get('egg_recheck') or []):
+        if isinstance(battle, dict) and battle.get('egg_white_seen') is True:
+            return True
+        if (rec is not None and (rec.get('broken') is True or rec.get('present') is False)):
+            return False
+        if uses == 0 or ally in (mem.get('egg_zero_owners') or []):
+            return False
+        selected = (mem.get('egg_selection_upper_bounds') or {}).get(ally)
+        return bool(type(uses) is int and type(selected) is int
+                    and selected >= 0 and uses > selected)
     if rec is not None and rec.get('broken') is True:
         return False
-    uses = observed_uses((mem.get('egg_uses') or {}).get(ally)) if ally else None
     if uses == 0 or ally in (mem.get('egg_zero_owners') or []):
         return False  # an observed zero is narrower evidence than the possession icon
     if isinstance(battle, dict) and battle.get('ally_panel_egg_seen') is True:

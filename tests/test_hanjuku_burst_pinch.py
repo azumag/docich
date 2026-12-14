@@ -380,3 +380,24 @@ def test_battle_observation_interval_is_250():
     assert entry.observation_interval_ms(pending) == 250
     # 非戦闘は従来どおり
     assert entry.observation_interval_ms({'policy': {}}, []) == 1500
+
+
+def test_unreadable_panel_retries_for_a_dirty_count_with_bounded_positive_remainder():
+    # docich#6882: リディア 9 vs カシス 73。前戦闘での選択上限1を引いても
+    # 台帳3の残りが正数なら、未読パネルで退却ではなく卵救済openを再送する。
+    cur = {'ally': 'リディア', 'enemy': 'カシス', 'ally_hp': 9, 'enemy_hp': 73,
+           'survival': {'opens': 1, 'pending_opens': 1, 'menu_ticks': 0,
+                        'cards_checked': 0, 'cards_attempted': [], 'egg_attempted': False},
+           'command_open_pending': {'owner': 'survival', 'waits': 2,
+                                    'issued_at': time.monotonic() - p.COMMAND_OPEN_CRITICAL_RETRY_SECONDS - 0.1,
+                                    'ally_hp': 9, 'enemy_hp': 73}}
+    mem = _wait_mem()
+    mem['egg_uses'] = {'リディア': 3}
+    mem['egg_recheck'] = ['リディア']
+    mem['egg_selection_upper_bounds'] = {'リディア': 1}
+    mem['battle'] = cur
+    assert p._dying_with_egg(mem, cur) is True
+    assert p._unreadable_battle_frame(Screen([], None, '', kind='battle'), mem, cur) == [pad('b')]
+    pending = cur['command_open_pending']
+    assert pending['open_retries'] == 1
+    assert pending['critical_open_retry_used'] is True

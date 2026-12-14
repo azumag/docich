@@ -8917,6 +8917,7 @@ def _project_corner_state(data):
             "hanjuku-chart-v1966-monster-soldier-pool",
             "hanjuku-chart-v1967-normal-sortie-kit",
             "hanjuku-chart-v1968-ch12-front-push",
+            "hanjuku-chart-v1969-egg-recheck-remainder",
 
             "hanjuku-chart-v1828-corridor-boss-source-audit",
             "hanjuku-chart-v1828-speedrun-corridor-boss-source-audit",
@@ -16615,6 +16616,7 @@ PROGRAM_ADMISSION_OWNERS = {
     'information_engineering': 'new_corner',
     'mega-infrastructure': 'new_corner',
     'world-history': 'new_corner',
+    'research-paper': 'new_corner',
 }
 PROGRAM_ADMISSION_QUEUE_STATUSES = frozenset({
     'waiting', 'waiting_turn', 'waiting_boundary', 'running', 'done', 'error',

@@ -41,6 +41,7 @@ PORTS = {
     "information_engineering": 8819,
     "mega-infrastructure": 8820,
     "world-history": 8821,
+    "research-paper": 8822,
 }
 DEFAULT_PORT = 8811
 PAGE_SECONDS = 12
