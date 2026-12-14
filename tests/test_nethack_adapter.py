@@ -226,6 +226,7 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
         self.assertIn(adapter.spec.runtime_id, command)
         self.assertIn("--adapter-session", command)
         self.assertIn(adapter.spec.adapter_session, command)
+        self.assertEqual(command[command.index("--board-style") + 1], "3d")
         self.assertEqual(command[command.index("--title") + 1],
                          f"docich-present-{adapter.spec.runtime_id}")
         self.assertEqual(
@@ -237,6 +238,33 @@ class TestNethackCoordinatorAdapter(unittest.TestCase):
             command[command.index("--viewer-wait-sec") + 1],
             str(int(PRESENTATION_WINDOW_WAIT_S)),
         )
+
+    def test_board_setting_switches_back_to_the_2d_tiles(self):
+        root = _root(self.save_dir, presentation_mode="tiles")
+        path = root / "config" / "games" / "nethack.toml"
+        path.write_text(path.read_text(encoding="utf-8") + 'board = "2d"\n', encoding="utf-8")
+        g = config.load_global(root)
+        g.display.viewport_width = 960
+        g.display.viewport_height = 540
+        adapter = nethack_adapter.NethackCoordinatorAdapter(
+            g, config.load_game(g, "nethack"), _spec(root)
+        )
+        command = adapter._xterm_command()
+        self.assertEqual(command[command.index("--board-style") + 1], "2d")
+
+    def test_unknown_board_setting_is_rejected(self):
+        for value in ('"4d"', "3"):
+            with self.subTest(value=value):
+                root = _root(self.save_dir, presentation_mode="tiles")
+                path = root / "config" / "games" / "nethack.toml"
+                path.write_text(
+                    path.read_text(encoding="utf-8") + f"board = {value}\n", encoding="utf-8"
+                )
+                g = config.load_global(root)
+                with self.assertRaises(AdapterError):
+                    nethack_adapter.NethackCoordinatorAdapter(
+                        g, config.load_game(g, "nethack"), _spec(root)
+                    )
 
     def test_tiles_mode_requires_configured_viewport(self):
         root = _root(self.save_dir, presentation_mode="tiles")

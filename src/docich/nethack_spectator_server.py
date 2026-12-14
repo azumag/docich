@@ -41,6 +41,7 @@ class NethackSpectatorFrameServer:
         poll_interval_ms: int = 500,
         stale_after_ms: int = 3000,
         now_monotonic=None,
+        board_style: str = "2d",
     ) -> None:
         if not isinstance(presentation_epoch, str) or not re.fullmatch(
             r"[A-Za-z0-9._-]{1,96}", presentation_epoch
@@ -62,6 +63,7 @@ class NethackSpectatorFrameServer:
             window_title=window_title,
             poll_interval_ms=poll_interval_ms,
             stale_after_ms=stale_after_ms,
+            board_style=board_style,
         ).encode("utf-8")
         if len(self._html) > MAX_HTML_BYTES:
             raise ValueError("NetHack frame shell exceeds its size bound")
