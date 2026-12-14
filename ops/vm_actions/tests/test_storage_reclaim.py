@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 HELPER = ROOT / "ops" / "vm_actions" / "storage_reclaim.sh"
 
 OLD = time.time() - 60 * 86400
-RECENT = time.time() - 1 * 86400
+RECENT = time.time() - 12 * 3600
 
 
 def passwordless_sudo():
@@ -192,7 +192,7 @@ class StorageReclaimTests(unittest.TestCase):
         result = self.run_helper(apply=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((old / "data.bin").exists(), result.stdout)
-        self.assertIn(f"KEEP {old} (entries modified within 3d)", result.stdout)
+        self.assertIn(f"KEEP {old} (entries modified within 1d)", result.stdout)
 
     def test_verify_recent_nested_directory_blocks_apply_even_with_old_files(self):
         old = self.make("verify/old-with-recent-subdir", OLD)
@@ -204,7 +204,7 @@ class StorageReclaimTests(unittest.TestCase):
         result = self.run_helper(apply=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue((nested / "data.bin").exists(), result.stdout)
-        self.assertIn(f"KEEP {old} (entries modified within 3d)", result.stdout)
+        self.assertIn(f"KEEP {old} (entries modified within 1d)", result.stdout)
 
     @unittest.skipUnless(os.path.isdir("/proc"), "cwd reference test requires Linux")
     def test_verify_old_directory_in_use_as_cwd_is_kept(self):
@@ -775,10 +775,10 @@ class ControlPlaneWiringTests(unittest.TestCase):
         self.assertIn("AIVIS_ENGINE: ${{ inputs.aivis_engine }}", workflow)
 
     def test_verify_sweep_uses_its_own_age_gate(self):
-        # #4172: deletion is enabled only behind the dedicated 3d gate, the
+        # #4172/#6848: deletion is enabled only behind the dedicated 1d gate, the
         # deep freshness scan and the fail-closed reference check.
         text = HELPER.read_text()
-        self.assertIn("verify_min_age_days=3", text)
+        self.assertIn("verify_min_age_days=1", text)
         self.assertIn("--verify-min-age-days", text)
         self.assertIn('verify_dir="$tmp/verify"', text)
         self.assertIn('is_older_than "$path" "$verify_min_age_days"', text)
