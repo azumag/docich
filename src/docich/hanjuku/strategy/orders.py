@@ -2971,9 +2971,14 @@ def order_dispatch_starved(mem) -> bool:
     that never reached dispatch" from "no startable order". docich#6034:
     outside the boss phase the True return now also arms — bounded to
     ``ORDER_DISPATCH_STARVE_YIELD_LIMIT`` yielded observations per episode
-    and only while a staffed source and a startable pending order exist —
-    so the repeated foreground work yields to the dispatch block in
-    contested months too, without parking recall/repair/survey forever.
+    and only while a startable pending order exists — so the repeated
+    foreground work yields to the dispatch block in contested months too,
+    without parking recall/repair/survey forever.  The staffed-source
+    count stays in the diagnostic record only: measured garrisons go
+    thin/stale exactly in the contested months that need the yield, and
+    ``startable`` already accounts for probe orders whose roster read is
+    the work the freed frames exist to do (boss-entry corpus 2026-12-14:
+    #6837/#6761 sat 600s with every castle measured at one general).
     """
     pending = _dispatch_pending(mem)
     if not pending:
@@ -3030,17 +3035,20 @@ def order_dispatch_starved(mem) -> bool:
         return True
     # docich#6034: a contested month records the same starvation once per
     # episode and — unlike #5125 — now also yields the repeated foreground
-    # work, but only while a launch is actually possible (a staffed source
-    # AND a pending order that passes every start gate) and only for a
-    # bounded burst per episode, so recall, repair and survey are never
-    # parked.
+    # work, but only while a launch is actually possible (a pending order
+    # that passes every start gate; probe orders pass via the roster-read
+    # exceptions in _source_spare_missing) and only for a bounded burst per
+    # episode, so recall, repair and survey are never parked.  The staffed
+    # count no longer gates the yield: it double-gates on the same stale
+    # garrison measurement that keeps startable at zero, so a contested
+    # month with thin rosters never yielded at all (#6837/#6761).
     if mem.get('order_dispatch_noted_at') != since:
         mem['order_dispatch_noted_at'] = since
         _record(mem, 'order_dispatch_starved',
                 observed_metric={**diag, 'boss_phase': False},
                 reason='通常フェーズで pending 指示が order_start に届かないまま上限を超えたため、'
                        '開始可能な出撃がある間は前景ワークを有限枠で出撃へ譲る')
-    if sources == 0 or startable == 0:
+    if startable == 0:
         return False
     row = mem.get('order_dispatch_yield')
     if not (isinstance(row, dict) and row.get('since') == since):
