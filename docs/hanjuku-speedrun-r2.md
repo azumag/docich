@@ -197,22 +197,19 @@ PYTHONPATH=src python3 -m docich.hanjuku_speedrun.rta.trend \
 
 ## 6. ライフサイクル規則と保持
 
-R2 のバケット → **Settings** → **Object lifecycle rules** で次を作る。
+**削除のライフサイクル規則は作らない（無期限保持。2026-12-14 オーナー決定）。**
+過去の試走も含めて全試走のログ（spool・manifest・segments）を R2 に残し続ける。
+期間で消すと古いランの詳細再分析（区間要約・トレースからのレポート再生成）が
+できなくなるためである。
 
-1. `hanjuku-speedrun/attempts/` を **90 日**で削除する。
-   - プレフィックス: `hanjuku-speedrun/attempts/`
-   - アクション: Delete objects
-   - 日数: 90
-2. `keep/` は消さない。`keep/` を対象にする削除規則を作らない。
-3. バケット直下の `hanjuku-speedrun/records.json` と
-   `hanjuku-speedrun/attempts.jsonl`（PB・履歴スナップショット）は削除規則の対象にしない。
-   どちらも `attempts/` プレフィックスの外にあるため規則 1 の影響を受けない。
-   ルート側に削除規則を作ると PB と履歴の唯一のオフVMコピーが消えるので注意。
+- `hanjuku-speedrun/attempts/`、`keep/`、バケット直下の `records.json` /
+  `attempts.jsonl`（PB・履歴スナップショット）のいずれにも Delete objects 規則を付けない。
+- 容量はダッシュボードの使用量で見張る。1 試走は約 1 週間で数百 MB 以内が目安で、
+  無料枠を超えても超過料金は小さい（§7）。将来容量が問題になったら、その時点で
+  保持方針を見直す（規則は後から追加できる）。
 
-**R2 側の「直近 20 試走だけ残す」整理は実装していない。** R2 に残る `attempts/` の
-保持を決めるのは上のライフサイクル規則（90 日）だけである。`keep/` は PB・区間ベストの
-コピー置き場として無期限に残す（ライフサイクル規則の対象にしない）。VM 側の
-「直近 3 試走の manifest / segments だけ残す」整理は別物で、R2 の削除には影響しない。
+**R2 側の「直近 20 試走だけ残す」整理も実装していないし、行わない。**
+VM 側の「直近 3 試走の manifest / segments だけ残す」整理は別物で、R2 の保持には影響しない。
 
 VM に残るのは `records.json`、`attempts.jsonl`、直近 3 試走の `manifest.json` と
 `segments.json` だけ。送信済みの古い試走の manifest / segments はローカルから消える
@@ -237,8 +234,8 @@ Class A / Class B オペレーションに無料枠。最新の条件は必ず�
 
 - https://developers.cloudflare.com/r2/pricing/
 
-1 試走（約 1 週間）で数百 MB 以内を目安にする。`attempts/` を 90 日で消し、
-`keep/` だけを残す前提でも、無料枠を超えそうなら `status` とダッシュボードの使用量を見る。
+1 試走（約 1 週間）で数百 MB 以内を目安にする。無期限保持（§6）が前提でも、
+無料枠を超えそうなら `status` とダッシュボードの使用量を見る。
 
 ## 8. トラブルシュート（固定コード）
 
@@ -272,7 +269,7 @@ Class A / Class B オペレーションに無料枠。最新の条件は必ず�
 | コード | 意味 | 対処 |
 |---|---|---|
 | `invalid_attempt_name` | 引数が `<attempt_no>-<attempt_id>` の形でない | `list` の出力をそのまま渡す |
-| `not_found` | オブジェクトが無い（ライフサイクル規則で削除済みなど） | `list` で確認する |
+| `not_found` | オブジェクトが無い | `list` で確認する |
 | `http_403` など `http_<番号>` | R2 が要求を拒否した | トークンの権限・バケット名・時計を確認 |
 | `network` / `incomplete_body` / `invalid_content_length` | 通信が失敗・中断した | やり直す |
 | `invalid_listing` | 一覧の応答が想定の形でない | やり直す。続くならエンドポイントを確認 |
