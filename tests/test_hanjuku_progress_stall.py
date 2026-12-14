@@ -445,6 +445,67 @@ def test_a_move_march_does_not_defer_the_progress_incident(tmp_path):
     assert fires == [15]
 
 
+def _attack_staging_move_mem():
+    mem = _mem(chapter=11)
+    mem['tick'] = 1000
+    mem['order_start_tick'] = {'A:move:M1': 990}
+    mem['plan'] = {
+        'active': 'A:move:M1',
+        'orders': {'A:move:M1': 'pending', 'A:attack:M2': 'pending'},
+        'chart_plan': {'orders': [
+            {'step': 'A:move:M1', 'general': 'グレイ', 'source': 'アルマムーン',
+             'target': 'タタール', 'purpose': 'move'},
+            {'step': 'A:attack:M2', 'general': 'ショコラ', 'source': 'タタール',
+             'target': 'クラボニア', 'purpose': 'attack'},
+        ]},
+    }
+    mem['world'] = {'sorties': {}, 'launched_orders': {}}
+    return mem
+
+
+def test_an_attack_staging_move_defers_the_alarm_once_without_restarting_grace(tmp_path):
+    # docich#6850 / g1639 ch11: the adjusted chart sent several bounded
+    # アルマムーン→タタール transfers immediately before the トリフェ/
+    # クラボニア/ジャンセニア attack rows.  Such a transfer is not progress,
+    # but it is the measured staging work for a pending attack; the alarm gets
+    # one bounded grace window instead of firing in the middle of it.
+    mem = _attack_staging_move_mem()
+    for step in range(15):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert 'move_prep_grace' not in _state(tmp_path)      # only armed at the alarm boundary
+    assert _sample(tmp_path, mem, now=1000.0 + 15 * 120) is None
+    assert not audit.load_incidents(tmp_path)
+    grace = _state(tmp_path)['move_prep_grace']
+    assert grace['tick'] == 1000
+    assert grace['step'] == 'A:move:M1'
+    assert _sample(tmp_path, mem, now=1000.0 + 16 * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+    # A fresh-looking next transfer must not restart the grace.  When the one
+    # window expires, the accumulated no-progress clock files normally.
+    mem['tick'] = 1801
+    mem['order_start_tick']['A:move:M1'] = 1790
+    assert _sample(tmp_path, mem, now=1000.0 + 17 * 120) is not None
+    incidents = audit.load_incidents(tmp_path)
+    assert len(incidents) == 1
+    assert incidents[0]['signature'] == 'progress_stalled_30m:ch11'
+
+
+def test_the_staging_grace_covers_the_handoff_to_a_pending_attack(tmp_path):
+    mem = _attack_staging_move_mem()
+    for step in range(16):
+        assert _sample(tmp_path, mem, now=1000.0 + step * 120) is None
+    assert not audit.load_incidents(tmp_path)
+
+    # Launch/menu handoff can leave a few observations with no active move row.
+    # The already-armed bounded grace still covers that transition while the
+    # chart's attack row is pending; it does not become an unbounded suppression.
+    mem['plan'].pop('active')
+    mem['order_start_tick'].pop('A:move:M1')
+    assert _sample(tmp_path, mem, now=1000.0 + 16 * 120 + 2) is None
+    assert not audit.load_incidents(tmp_path)
+
+
 def test_a_battle_win_that_captures_before_the_outcome_resets_the_clock(tmp_path):
     mem = _mem()
     for step in range(15):

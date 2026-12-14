@@ -5641,8 +5641,11 @@ PROGRESS_STALL_ORDER_LIMIT = 96
 # A launch attempt walks source castle, cards and target picker before the
 # departure commit. Keep it distinct from the march itself: 800 observations
 # (~12 minutes at the measured g1635 ch12 cadence) covers the long preparation
-# path without making a vanished attempt unbounded.
+# path without making a vanished attempt unbounded. Attack-enabling transfers
+# use the same bounded grace once the 30-minute alarm becomes due; the grace
+# starts once per no-progress window rather than restarting with each transfer.
 PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS = 800
+PROGRESS_MOVE_PREP_GRACE_TICKS = PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS
 PROGRESS_STALL_RECEIPT = 'hanjuku_resume.json'
 # Same shape as naming.RUNTIME_ID_PATTERN; the audit validates it itself so a
 # receipt cannot name a directory outside the runtimes root.
@@ -5857,8 +5860,8 @@ def _progress_advance(state, mem, chapter):
     return kind
 
 
-def _progress_live_attack_sortie(mem):
-    """Return the live attack/retake launch suppressing a progress alert.
+def _progress_live_attack_sortie(mem, state=None, move_grace=False):
+    """Return live forward sortie work suppressing a progress alert.
 
     A progress incident exists to find waves that are not moving. An attack or
     retake already on the map is the opposite: the game is resolving exactly
@@ -5873,6 +5876,15 @@ def _progress_live_attack_sortie(mem):
     the 30-minute alarm fired in the middle of that preparation. Preparation
     is therefore evidence only while it is fresh; once the bounded preparation
     window expires, the normal stall incident is allowed to fire.
+
+    A transfer into an owned castle is still not progress by itself. Chapter
+    charts can nevertheless front-load several bounded transfers that stage
+    generals for the next attack rows (docich#6850: seven アルマムーン→タタール
+    transfers immediately preceded the トリフェ/クラボニア/ジャンセニア waves).
+    When the 30-minute alarm becomes due in the middle of such a transfer, the
+    audit gets one bounded grace window. The window starts only at the alarm
+    boundary and is not reset by each transfer, so an endless shuffle still
+    files; a pure move without a later pending attack never qualifies.
     """
     if not isinstance(mem, dict) or type(mem.get('tick')) is not int:
         return None
@@ -5892,6 +5904,14 @@ def _progress_live_attack_sortie(mem):
         owned = _owned(mem)
     except Exception:  # noqa: BLE001 - unknown ownership must not suppress
         owned = set()
+    order_states = plan.get('orders') if isinstance(plan.get('orders'), dict) else {}
+    order_starts = (mem.get('order_start_tick')
+                    if isinstance(mem.get('order_start_tick'), dict) else {})
+    chart_plan = plan.get('chart_plan') if isinstance(plan.get('chart_plan'), dict) else {}
+    rows = [row for row in (chart_plan.get('orders') or [])
+            if isinstance(row, dict) and isinstance(row.get('step'), str)]
+    planned = {row.get('step'): row for row in rows}
+    row_index = {row.get('step'): index for index, row in enumerate(rows)}
 
     def attack_purpose(purpose, *probes):
         if purpose:
@@ -5911,6 +5931,32 @@ def _progress_live_attack_sortie(mem):
                     return 'attack'
         return None
 
+    def move_purpose(purpose, *probes):
+        if purpose == 'move':
+            return 'move'
+        if purpose:
+            return None
+        for probe in probes:
+            if not isinstance(probe, dict):
+                continue
+            target = probe.get('target')
+            if isinstance(target, str) and target and target in owned:
+                return 'move'
+        return None
+
+    def pending_attack_after(index):
+        for row in rows[index:]:
+            step = row.get('step')
+            if order_states.get(step) not in (None, 'pending'):
+                continue
+            if attack_purpose(row.get('purpose'), row) in ('attack', 'retake'):
+                return True
+        return False
+
+    def supports_later_attack(step):
+        index = row_index.get(step)
+        return index is not None and pending_attack_after(index + 1)
+
     def bounded(step, probe, start_tick, purpose, evidence, fixed_limit=None):
         if type(start_tick) is not int:
             return None
@@ -5929,6 +5975,7 @@ def _progress_live_attack_sortie(mem):
         return {'step': step, 'age_ticks': age, 'limit_ticks': limit,
                 'purpose': purpose, 'evidence': evidence}
 
+    move_candidate = None
     for step, sortie in sorties.items():
         if not isinstance(sortie, dict):
             continue
@@ -5936,18 +5983,16 @@ def _progress_live_attack_sortie(mem):
             continue
         order = launched.get(step) if isinstance(launched.get(step), dict) else {}
         purpose = attack_purpose(sortie.get('purpose') or order.get('purpose'), order, sortie)
-        if purpose not in ('attack', 'retake'):
+        if purpose in ('attack', 'retake'):
+            live = bounded(step, sortie, sortie.get('tick'), purpose, 'world_sortie')
+            if live is not None:
+                return live
             continue
-        live = bounded(step, sortie, sortie.get('tick'), purpose, 'world_sortie')
-        if live is not None:
-            return live
+        purpose = move_purpose(sortie.get('purpose') or order.get('purpose'), order, sortie)
+        if purpose == 'move' and supports_later_attack(step) and move_candidate is None:
+            move_candidate = bounded(step, sortie, sortie.get('tick'), purpose,
+                                     'world_move_sortie')
 
-    order_states = plan.get('orders') if isinstance(plan.get('orders'), dict) else {}
-    order_starts = (mem.get('order_start_tick')
-                    if isinstance(mem.get('order_start_tick'), dict) else {})
-    chart_plan = plan.get('chart_plan') if isinstance(plan.get('chart_plan'), dict) else {}
-    planned = {row.get('step'): row for row in (chart_plan.get('orders') or [])
-               if isinstance(row, dict) and isinstance(row.get('step'), str)}
     flow_state = _flow(mem)
     preparation = []
     attempt = flow_state.get('sortie_attempt') if isinstance(flow_state.get('sortie_attempt'), dict) else {}
@@ -5969,18 +6014,47 @@ def _progress_live_attack_sortie(mem):
             continue
         order = planned.get(step) or {}
         snapshot = request.get('snapshot') if step == request.get('step') else {}
-        purpose = order.get('purpose') or (snapshot.get('purpose') if isinstance(snapshot, dict) else None)
-        purpose = attack_purpose(purpose, order, snapshot)
-        if purpose not in ('attack', 'retake'):
-            continue
+        planned_purpose = order.get('purpose') or (snapshot.get('purpose') if isinstance(snapshot, dict) else None)
+        purpose = attack_purpose(planned_purpose, order, snapshot)
+        probe = order or (snapshot if isinstance(snapshot, dict) else {})
         if type(start_tick) is not int:
             start_tick = order_starts.get(step)
-        probe = order or (snapshot if isinstance(snapshot, dict) else {})
-        live = bounded(step, probe, start_tick, purpose,
-                       evidence, PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS)
-        if live is not None:
-            return live
-    return None
+        if purpose in ('attack', 'retake'):
+            live = bounded(step, probe, start_tick, purpose,
+                           evidence, PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS)
+            if live is not None:
+                return live
+            continue
+        purpose = move_purpose(planned_purpose, order, snapshot)
+        if purpose == 'move' and supports_later_attack(step) and move_candidate is None:
+            move_candidate = bounded(step, probe, start_tick, purpose,
+                                     evidence, PROGRESS_LAUNCH_PREP_MAX_AGE_TICKS)
+
+    if not move_grace or not isinstance(state, dict):
+        return None
+    chapter = mem.get('chapter')
+    grace = state.get('move_prep_grace')
+    grace = grace if isinstance(grace, dict) else None
+    if move_candidate is not None:
+        if (grace is None or grace.get('chapter') != chapter
+                or type(grace.get('tick')) is not int):
+            grace = {'chapter': chapter, 'tick': now, 'step': move_candidate['step']}
+            state['move_prep_grace'] = grace
+        start = grace.get('tick')
+        age = now - start if type(start) is int else -1
+        if 0 <= age < PROGRESS_MOVE_PREP_GRACE_TICKS:
+            move_candidate['grace_age_ticks'] = age
+            move_candidate['grace_limit_ticks'] = PROGRESS_MOVE_PREP_GRACE_TICKS
+            return move_candidate
+        return None
+    if grace is None or grace.get('chapter') != chapter or type(grace.get('tick')) is not int:
+        return None
+    age = now - grace['tick']
+    if age < 0 or age >= PROGRESS_MOVE_PREP_GRACE_TICKS or not pending_attack_after(0):
+        return None
+    return {'step': grace.get('step'), 'age_ticks': age,
+            'limit_ticks': PROGRESS_MOVE_PREP_GRACE_TICKS,
+            'purpose': 'move', 'evidence': 'move_prep_grace'}
 
 
 def _carry_progress_state(runtime, identity):
@@ -6088,6 +6162,7 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
         state['last_progress'] = {'kind': advanced, 'at': float(now)}
         state['last_at'] = float(now)
         state['started_month'] = mem.get('month')
+        state.pop('move_prep_grace', None)
     else:
         if not isinstance(state.get('started_month'), str):
             # First observation of a fresh window (no progress baseline yet):
@@ -6116,11 +6191,15 @@ def _progress_stall_observe(runtime, mem, after, now, on_sealed, run=None):
         # battle remains the battle/screen watchdogs' responsibility.
         _write_json(path, state)
         return None
-    if _progress_live_attack_sortie(mem) is not None:
+    if _progress_live_attack_sortie(
+            mem, state=state, move_grace=accum >= PROGRESS_STALL_ALERT_SECONDS) is not None:
         # Same boundary as an active battle, one level up: a long attack or
         # retake march is already bounded by the march-overdue watchdog.  Keep
         # the accumulated clock, but do not file while that wave can still
-        # produce the attack win/castle progress it was sent to make.
+        # produce the attack win/castle progress it was sent to make.  A
+        # transfer only joins this boundary after the alarm is due, only when
+        # the chart says it stages a later attack, and only inside the single
+        # bounded grace window recorded in the state file.
         _write_json(path, state)
         return None
     if accum < PROGRESS_STALL_ALERT_SECONDS or cooling:
