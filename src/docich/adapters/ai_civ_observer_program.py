@@ -39,6 +39,7 @@ from ..ai_civilization_observer_runtime import (
     save_record,
     select_topics,
     should_persist,
+    weekly_summary,
 )
 from ..game_switch import atomic_write_json
 from ..new_corner_production import validate_record
@@ -223,6 +224,10 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         (review["text"] for review in draft.get("predictionReviews") or []),
         fallback="前回の自動観測条件に対応する結果はまだない。",
     )
+    weekly_lines = _list(
+        draft.get("weeklySummary") or [],
+        fallback="直近7日の観測履歴はまだない。",
+    )
 
     urls = []
     for response in responses:
@@ -238,6 +243,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "currentMetrics": _list(current_metrics, fallback="主要指標を取得できない。"),
         "worldMap": draft["worldMap"],
         "predictionReview": prediction_reviews,
+        "weeklySummary": weekly_lines,
         "whatChanged": _list(what_changed_source, fallback="前回からの変化を計算できない。"),
         "topics": _topic_texts(draft.get("topics") or []),
         "whyItMatters": _clip(why_source, 800),
@@ -439,6 +445,8 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             # The narration and overlay must see the same bounded trend that is
             # about to be persisted, including the current observation point.
             draft["metricsHistory"] = [dict(entry) for entry in observer_record["metricsHistory"]]
+            draft["journal"] = [dict(entry) for entry in observer_record["journal"]]
+            draft["weeklySummary"] = list(weekly_summary(observer_record["journal"], observed_at))
             narration_status = "deterministic-disabled"
             agents = str(config.get("narration_agents") or "").strip()
             if agents:
