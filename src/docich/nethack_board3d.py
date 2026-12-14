@@ -15,8 +15,23 @@ from __future__ import annotations
 
 from .nethack_figures3d import FIGURES3D_JS
 
+# The 3D page dresses the shared message/status/menu boxes as dark iron and
+# bronze panels.  These rules come after the base CSS, so they win only on the
+# 3D page; the 2D page never includes them.
 BOARD3D_CSS = (
-    ".board3d { position:absolute; inset:0; width:100%; height:100%; display:block; }"
+    ".board3d { position:absolute; inset:0; width:100%; height:100%; display:block; background:#050403; }"
+    ".shell { background:#050403; }"
+    ".message,.status,.notice { color:#e3d4b0; background:linear-gradient(180deg,#1b150f 0%,#0e0b08 100%);"
+    " border:1px solid #5c4630; border-radius:2px;"
+    " box-shadow:inset 0 0 0 1px #000,inset 0 1px 0 rgba(214,170,110,.16),0 3px 10px rgba(0,0,0,.8); }"
+    ".status { color:#d2c099; }"
+    ".tty,.menu { color:#e3d4b0; background:linear-gradient(180deg,#17120d 0%,#0b0907 100%);"
+    " border:1px solid #5c4630; border-radius:3px; box-shadow:inset 0 0 0 1px #000,0 4px 14px rgba(0,0,0,.8); }"
+    ".menu-title { color:#ead9b2; border-bottom-color:#3d3022; }"
+    ".menu-row.header { color:#c9a25e; }"
+    ".menu-row.item { color:#e3d4b0; }"
+    ".menu-row.text { color:#bfae8a; }"
+    ".menu-letter { background:#2a2016; color:#f2c96a; }"
 )
 
 _BOARD_JS = r"""(() => {
@@ -30,10 +45,18 @@ _BOARD_JS = r"""(() => {
   const ITEMS = ')[(="/%!?$*';
   const MONSTER = /^[A-Za-z&;:']$/;
 
+  // Colour lit by the torch: bright light also turns warmer (less blue).
   function rgb(hex, light) {
-    const n = parseInt(hex.slice(1), 16);
-    const c = (shift) => Math.round(Math.min(255, ((n >> shift) & 255) * light));
-    return 'rgb(' + c(16) + ',' + c(8) + ',' + c(0) + ')';
+    const n = parseInt(hex.slice(1), 16), warm = clamp((light - 0.6) * 0.5, 0, 0.22);
+    const c = (shift, k) => Math.round(Math.min(255, ((n >> shift) & 255) * light * k));
+    return 'rgb(' + c(16, 1) + ',' + c(8, 1 - warm * 0.4) + ',' + c(0, 1 - warm) + ')';
+  }
+
+  // Stable per-tile variation (never random: the board redraws while gliding).
+  function hash(x, y) {
+    let h = Math.imul(x + 101, 73856093) ^ Math.imul(y + 37, 19349663);
+    h = Math.imul(h ^ (h >>> 13), 1274126177);
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
   }
 
   function buildGrid(payload) {
@@ -121,9 +144,46 @@ _BOARD_JS = r"""(() => {
     return clamp(player, min, max);
   }
 
+  // Ordered dither: a 4x4 Bayer matrix centred on zero, in colour steps.
+  const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16 - 0.5);
+  const STEP = 24;
+
+  function dither(target, w, h) {
+    const image = target.getImageData(0, 0, w, h), d = image.data;
+    for (let y = 0; y < h; y += 1) {
+      const row = (y & 3) * 4;
+      for (let x = 0, i = y * w * 4; x < w; x += 1, i += 4) {
+        const t = BAYER[row + (x & 3)] * STEP;
+        d[i] = Math.round((d[i] + t) / STEP) * STEP;
+        d[i + 1] = Math.round((d[i + 1] + t) / STEP) * STEP;
+        d[i + 2] = Math.round((d[i + 2] + t) / STEP) * STEP;
+      }
+    }
+    target.putImageData(image, 0, 0);
+  }
+
+  // Film grain, made once: a small tile of dark and light specks.
+  function grainTile() {
+    const tile = document.createElement('canvas');
+    tile.width = tile.height = 64;
+    const g = tile.getContext('2d'), image = g.createImageData(64, 64);
+    for (let i = 0; i < 64 * 64; i += 1) {
+      const v = hash(i % 64, i >> 6);
+      image.data[i * 4] = image.data[i * 4 + 1] = image.data[i * 4 + 2] = v > 0.5 ? 255 : 0;
+      image.data[i * 4 + 3] = Math.round(Math.abs(v - 0.5) * 2 * 22);
+    }
+    g.putImageData(image, 0, 0);
+    return tile;
+  }
+
   window.DocichBoard3D = function (canvas, options) {
     const overview = Boolean(options && options.overview);
-    const ctx = canvas.getContext('2d');
+    // Dot look: the scene is drawn at half resolution with an ordered dither
+    // and enlarged without smoothing; letters and the map stay sharp.
+    const pixel = !(options && options.pixel === false);
+    const screen = canvas.getContext('2d');
+    const low = pixel ? document.createElement('canvas') : null;
+    let ctx = screen, grain = null;
     const figures = window.DocichFigures;
     let grid = null, view = null, timer = null;
     let role = '', heroFacing = 1, lastPlayerX = null;
@@ -148,8 +208,19 @@ _BOARD_JS = r"""(() => {
         canvas.width = Math.round(width * dpr);
         canvas.height = Math.round(height * dpr);
       }
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      ctx.fillStyle = '#05070b';
+      screen.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const lw = Math.ceil(width / 2), lh = Math.ceil(height / 2);
+      if (pixel) {
+        if (low.width !== lw || low.height !== lh) {
+          low.width = lw;
+          low.height = lh;
+        }
+        ctx = low.getContext('2d', {willReadFrequently: true});
+        ctx.setTransform(0.5, 0, 0, 0.5, 0, 0);
+      } else {
+        ctx = screen;
+      }
+      ctx.fillStyle = '#050403';
       ctx.fillRect(0, 0, width, height);
 
       const distance = v.w * 1.15 + 8;
@@ -175,11 +246,12 @@ _BOARD_JS = r"""(() => {
       oy = (area.top + area.bottom) / 2 - focal * (minY + maxY) / 2;
 
       const player = grid.player;
-      // Torch light: cells fade with the distance from the player.
+      // Torch light: bright and warm next to the player, deep shade further
+      // away, but never black so that remembered rooms stay readable.
       const light = (x, y) => {
-        if (!player) return 0.9;
-        const d = Math.hypot(x - player.x, (y - player.y) * 1.4);
-        return clamp(1.14 - Math.max(0, d - 3) * 0.028, 0.55, 1.14);
+        if (!player) return 0.8;
+        const d = Math.hypot(x - player.x, (y - player.y) * 1.2);
+        return overview ? clamp(1.15 - d * 0.03, 0.5, 1.15) : clamp(1.3 - d * 0.075, 0.34, 1.3);
       };
 
       function poly(points, fill, stroke) {
@@ -198,48 +270,73 @@ _BOARD_JS = r"""(() => {
       function quad(x0, y0, x1, y1, z, fill, stroke) {
         poly([p(x0, y0, z), p(x1, y0, z), p(x1, y1, z), p(x0, y1, z)], fill, stroke);
       }
+      function lines(segments, color, width) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width || 1;
+        ctx.beginPath();
+        for (const [a, b] of segments) {
+          ctx.moveTo(a[0], a[1]);
+          ctx.lineTo(b[0], b[1]);
+        }
+        ctx.stroke();
+      }
+      // A stone block: dark sides, coursed masonry on the face towards the
+      // camera and a lighter worn top edge so walls stand out from the floor.
       function block(x0, y0, x1, y1, z0, z1, color, l, bricks) {
         if (cam.x < x0) {
-          poly([p(x0, y0, z1), p(x0, y1, z1), p(x0, y1, z0), p(x0, y0, z0)], rgb(color, l * 0.5));
+          poly([p(x0, y0, z1), p(x0, y1, z1), p(x0, y1, z0), p(x0, y0, z0)], rgb(color, l * 0.42));
         }
         if (cam.x > x1) {
-          poly([p(x1, y0, z1), p(x1, y1, z1), p(x1, y1, z0), p(x1, y0, z0)], rgb(color, l * 0.5));
+          poly([p(x1, y0, z1), p(x1, y1, z1), p(x1, y1, z0), p(x1, y0, z0)], rgb(color, l * 0.42));
         }
-        poly([p(x0, y1, z1), p(x1, y1, z1), p(x1, y1, z0), p(x0, y1, z0)], rgb(color, l * 0.68));
+        poly([p(x0, y1, z1), p(x1, y1, z1), p(x1, y1, z0), p(x0, y1, z0)], rgb(color, l * 0.6));
         if (bricks) {
-          const mid = (z0 + z1) / 2;
-          ctx.strokeStyle = rgb(color, l * 0.42);
-          ctx.lineWidth = 1;
-          ctx.beginPath();
-          for (const [ax, az, bx, bz] of [[x0, mid, x1, mid], [(x0 + x1) / 2, mid, (x0 + x1) / 2, z1],
-            [x0 + 0.2, z0, x0 + 0.2, mid], [x0 + 0.75, z0, x0 + 0.75, mid]]) {
-            const a = p(ax, y1, az), b = p(bx, y1, bz);
-            ctx.moveTo(a[0], a[1]);
-            ctx.lineTo(b[0], b[1]);
-          }
-          ctx.stroke();
+          const a = z0 + (z1 - z0) / 3, b = z0 + (z1 - z0) * 2 / 3, shift = hash(x0, y0) * 0.3;
+          const seg = (ax, az, bx, bz) => [p(ax, y1, az), p(bx, y1, bz)];
+          lines([seg(x0, a, x1, a), seg(x0, b, x1, b),
+            seg(x0 + 0.2 + shift, z0, x0 + 0.2 + shift, a), seg(x0 + 0.7 + shift, z0, x0 + 0.7 + shift, a),
+            seg(x0 + 0.45 + shift, a, x0 + 0.45 + shift, b), seg(x0 + 0.1 + shift, b, x0 + 0.1 + shift, z1),
+            seg(x0 + 0.6 + shift, b, x0 + 0.6 + shift, z1)], rgb('#120d09', l), 1);
         }
-        quad(x0, y0, x1, y1, z1, rgb(color, l), rgb(color, l * 1.14));
+        const r = hash(x0, y0);
+        quad(x0, y0, x1, y1, z1, rgb(color, l * (0.84 + r * 0.22)), rgb('#16110c', l));
+        if (bricks) {
+          const k = 0.3 + r * 0.4;
+          lines([[p(x0 + k, y0, z1), p(x0 + k, y1, z1)]], rgb('#2a2219', l), 1);
+        }
+        lines([[p(x0, y1, z1), p(x1, y1, z1)]], rgb(color, l * 1.5), 1);
       }
 
       const types = grid.types, cols = grid.cols;
       const x0 = Math.max(0, Math.floor(v.x - v.w / 2) - 4), x1 = Math.min(cols, Math.ceil(v.x + v.w / 2) + 4);
       const y0 = Math.max(0, Math.floor(v.y - v.h / 2) - 3), y1 = Math.min(grid.rows, Math.ceil(v.y + v.h / 2) + 3);
 
+      // Standing figures face the camera; u is the on-screen size of one tile.
+      function standing(x, y) {
+        const base = p(x + 0.5, y + 0.56, 0);
+        return {bx: base[0], by: base[1], u: focal / depthOf(y + 0.56, 0)};
+      }
+
       // Pass 1: the ground. Flat quads never hide anything.
       for (let y = y0; y < y1; y += 1) {
         for (let x = x0; x < x1; x += 1) {
           const t = types[y * cols + x];
           if (t === 'void' || t === 'wall') continue;
-          const l = light(x, y);
+          const l = light(x, y), r = hash(x, y);
           if (t.startsWith('door') || t.startsWith('opendoor')) {
-            quad(x, y, x + 1, y + 1, 0, rgb('#4a3a2c', l));
+            quad(x, y, x + 1, y + 1, 0, rgb('#2b2119', l));
           } else if (grid.ground(x, y) === 'corridor') {
-            quad(x, y, x + 1, y + 1, 0, rgb('#4b443d', l), rgb('#2a2622', l));
-            quad(x + 0.25, y + 0.3, x + 0.5, y + 0.5, 0, rgb('#5c544b', l));
-            quad(x + 0.6, y + 0.62, x + 0.75, y + 0.76, 0, rgb('#5c544b', l));
+            // Packed earth and rubble.
+            quad(x, y, x + 1, y + 1, 0, rgb('#2c2620', l * (0.9 + r * 0.2)));
+            const q = hash(y, x);
+            quad(x + 0.1 + r * 0.5, y + 0.1 + q * 0.4, x + 0.3 + r * 0.5, y + 0.26 + q * 0.4, 0, rgb('#463d33', l));
+            quad(x + 0.7 - q * 0.6, y + 0.82 - r * 0.5, x + 0.82 - q * 0.6, y + 0.94 - r * 0.5, 0, rgb('#151210', l));
           } else {
-            quad(x, y, x + 1, y + 1, 0, rgb((x + y) % 2 ? '#8a7458' : '#80694f', l), rgb('#5b4a37', l));
+            // Worn flagstones: uneven shades, dark mortar, a crack now and then.
+            quad(x, y, x + 1, y + 1, 0, rgb('#4f4336', l * (0.86 + r * 0.24)), rgb('#1a1510', l));
+            const j = (y & 1) ? 0.5 : 0.3 + r * 0.2;
+            lines([[p(x + j, y, 0), p(x + j, y + 1, 0)]], rgb('#211b15', l), 1);
+            if (r > 0.72) lines([[p(x + 0.15, y + 0.3 + r * 0.3, 0), p(x + 0.45, y + 0.55, 0)]], rgb('#2a221a', l), 1);
           }
         }
       }
@@ -257,33 +354,53 @@ _BOARD_JS = r"""(() => {
           ctx.stroke();
         }
       }
-      // Standing figures face the camera; u is the on-screen size of one tile.
-      function standing(x, y) {
-        const base = p(x + 0.5, y + 0.56, 0);
-        return {bx: base[0], by: base[1], u: focal / depthOf(y + 0.56, 0)};
+
+      // Deep shade on the ground towards the screen edges. Walls are shaded by
+      // light() alone and figures not at all, so distant monsters stay clear.
+      const hero0 = player ? standing(player.x, player.y) : null;
+      const cx = hero0 ? hero0.bx : width / 2, cy = hero0 ? hero0.by : height / 2;
+      const shade = ctx.createRadialGradient(cx, cy, Math.min(width, height) * 0.2, cx, cy, Math.hypot(width, height) * 0.6);
+      shade.addColorStop(0, 'rgba(3,2,1,0)');
+      shade.addColorStop(1, overview ? 'rgba(3,2,1,.3)' : 'rgba(3,2,1,.55)');
+      ctx.fillStyle = shade;
+      ctx.fillRect(0, 0, width, height);
+
+      // The torch the player carries: a warm pool of light on the ground. It
+      // is the brightest spot of the board, so it also marks the player.
+      if (hero0) {
+        const r = hero0.u * (overview ? 2.2 : 3.2);
+        const glow = ctx.createRadialGradient(hero0.bx, hero0.by, 0, hero0.bx, hero0.by, r);
+        glow.addColorStop(0, 'rgba(255,176,92,.34)');
+        glow.addColorStop(0.45, 'rgba(255,140,60,.13)');
+        glow.addColorStop(1, 'rgba(255,120,40,0)');
+        ctx.save();
+        ctx.translate(hero0.bx, hero0.by);
+        ctx.scale(1, 0.62);
+        ctx.translate(-hero0.bx, -hero0.by);
+        ctx.fillStyle = glow;
+        ctx.fillRect(hero0.bx - r, hero0.by - r, r * 2, r * 2);
+        ctx.restore();
       }
-      function shadow(s, r) {
-        ellipse(s.bx, s.by, s.u * r, s.u * r * 0.42, 'rgba(0,0,0,.45)');
-      }
-      function letter(ch, cx, cy, size) {
+
+      function letter(ch, cx, cy, size, color) {
         ctx.font = '900 ' + size.toFixed(1) + 'px ui-monospace,Menlo,Consolas,monospace';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
-        ctx.lineWidth = Math.max(2, size * 0.18);
-        ctx.strokeStyle = 'rgba(0,0,0,.82)';
+        ctx.lineWidth = Math.max(2, size * 0.2);
+        ctx.strokeStyle = 'rgba(0,0,0,.88)';
         ctx.strokeText(ch, cx, cy);
-        ctx.fillStyle = '#fff';
+        ctx.fillStyle = color || '#eadfc4';
         ctx.fillText(ch, cx, cy);
       }
 
       const labels = [];
-      // A figurine on a ring-shaped base; the sprite is baked once per model.
+      // A figurine with a soft contact shadow; the sprite is baked once per model.
       function figure(key, x, y, facing) {
         const s = standing(x, y), info = figures.describe(key);
         if (!info) return false;
-        const r = s.u * 0.4 * info.scale;
-        ellipse(s.bx, s.by, r, r * 0.45, 'rgba(0,0,0,.42)', info.color, Math.max(1.2, s.u * 0.05));
+        const r = s.u * 0.38 * info.scale;
+        ellipse(s.bx, s.by, r, r * 0.42, 'rgba(0,0,0,.55)');
         const image = figures.peek(key, facing);
         if (image) {
           const k = s.u * FIG * info.scale / figures.unit;
@@ -294,14 +411,6 @@ _BOARD_JS = r"""(() => {
         }
         return true;
       }
-      // The class letter stays readable next to every monster.
-      function badge(x, y, ch) {
-        const s = standing(x, y), size = Math.max(10, s.u * 0.42);
-        const cx = s.bx + s.u * 0.36, cy = s.by + s.u * 0.02;
-        ctx.fillStyle = 'rgba(4,6,10,.82)';
-        ctx.fillRect(cx - size * 0.45, cy - size * 0.55, size * 0.9, size * 1.1);
-        letter(ch, cx, cy, size);
-      }
       function monster(x, y, ch) {
         const facing = player && x > player.x ? -1 : 1;
         if (!figure('m:' + ch, x, y, facing)) {
@@ -311,8 +420,6 @@ _BOARD_JS = r"""(() => {
         labels.push([x, y, ch]);
       }
       function hero(x, y) {
-        const s = standing(x, y);
-        ellipse(s.bx, s.by, s.u * 0.72, s.u * 0.34, 'rgba(250,204,21,.24)', '#facc15', Math.max(1.5, s.u * 0.07));
         figure('h:' + role, x, y, heroFacing);
       }
       function item(x, y, ch) {
@@ -323,59 +430,65 @@ _BOARD_JS = r"""(() => {
       function feature(t, x, y, ch) {
         const l = light(x, y);
         if (t === 'wall') {
-          block(x, y, x + 1, y + 1, 0, WALL_H, '#8d94ab', l, true);
-        } else if (t === 'door-x') {
-          block(x, y + 0.34, x + 1, y + 0.66, 0, WALL_H * 0.95, '#b7793f', l, false);
-          const knob = p(x + 0.74, y + 0.66, WALL_H * 0.45);
-          ellipse(knob[0], knob[1], 2, 2, '#fde68a');
-        } else if (t === 'door-y') {
-          block(x + 0.34, y, x + 0.66, y + 1, 0, WALL_H * 0.95, '#b7793f', l, false);
+          block(x, y, x + 1, y + 1, 0, WALL_H, '#655849', l, true);
+        } else if (t === 'door-x' || t === 'door-y') {
+          // Planked oak with iron bands.
+          const along = t === 'door-x';
+          const bx0 = along ? x : x + 0.34, by0 = along ? y + 0.34 : y, bx1 = along ? x + 1 : x + 0.66, by1 = along ? y + 0.66 : y + 1;
+          block(bx0, by0, bx1, by1, 0, WALL_H * 0.95, '#4a3221', l, false);
+          if (along) {
+            const band = (z) => [p(x, by1, z), p(x + 1, by1, z)];
+            lines([band(WALL_H * 0.25), band(WALL_H * 0.7)], rgb('#15110e', l), Math.max(1, focal / depthOf(y, 0) * 0.05));
+            const knob = p(x + 0.74, by1, WALL_H * 0.45);
+            ellipse(knob[0], knob[1], 1.6, 1.6, rgb('#8c8068', l));
+          }
         } else if (t === 'opendoor-x') {
-          block(x, y + 0.36, x + 0.16, y + 0.64, 0, WALL_H, '#b7793f', l, false);
-          block(x + 0.84, y + 0.36, x + 1, y + 0.64, 0, WALL_H, '#b7793f', l, false);
+          block(x, y + 0.36, x + 0.16, y + 0.64, 0, WALL_H, '#4a3221', l, false);
+          block(x + 0.84, y + 0.36, x + 1, y + 0.64, 0, WALL_H, '#4a3221', l, false);
         } else if (t === 'opendoor-y') {
-          block(x + 0.36, y, x + 0.64, y + 0.16, 0, WALL_H, '#b7793f', l, false);
-          block(x + 0.36, y + 0.84, x + 0.64, y + 1, 0, WALL_H, '#b7793f', l, false);
+          block(x + 0.36, y, x + 0.64, y + 0.16, 0, WALL_H, '#4a3221', l, false);
+          block(x + 0.36, y + 0.84, x + 0.64, y + 1, 0, WALL_H, '#4a3221', l, false);
         } else if (t === 'up') {
           for (let i = 0; i < 4; i += 1) {
-            block(x + 0.08, y + 0.7 - i * 0.2, x + 0.92, y + 0.9 - i * 0.2, 0, 0.14 * (i + 1), '#93c5fd', l, false);
+            block(x + 0.08, y + 0.7 - i * 0.2, x + 0.92, y + 0.9 - i * 0.2, 0, 0.14 * (i + 1), '#7a6c58', l, false);
           }
           const at = p(x + 0.5, y + 0.4, 1.1);
           letter('<', at[0], at[1], focal / depthOf(y, 0) * 0.8);
         } else if (t === 'down') {
-          quad(x + 0.06, y + 0.06, x + 0.94, y + 0.94, 0, '#000', '#67e8f9');
+          // Steps sinking into the dark.
+          quad(x + 0.06, y + 0.06, x + 0.94, y + 0.94, 0, '#000', rgb('#8a7a62', l));
           for (let i = 0; i < 4; i += 1) {
-            quad(x + 0.14, y + 0.74 - i * 0.18, x + 0.86, y + 0.88 - i * 0.18, 0, rgb('#67e8f9', 0.85 - i * 0.2));
+            quad(x + 0.14, y + 0.74 - i * 0.18, x + 0.86, y + 0.88 - i * 0.18, 0, rgb('#6e6150', l * (0.95 - i * 0.22)));
           }
           const at = p(x + 0.5, y + 0.4, 0.9);
           letter('>', at[0], at[1], focal / depthOf(y, 0) * 0.8);
         } else if (t === 'trap') {
           for (const dx of [0.2, 0.5, 0.8]) {
             poly([p(x + dx - 0.13, y + 0.62, 0), p(x + dx, y + 0.5, 0.45), p(x + dx + 0.13, y + 0.62, 0)],
-              '#c084fc', '#f3e8ff');
+              rgb('#7a4a2c', l), rgb('#b08a62', l));
           }
         } else if (t === 'altar') {
-          block(x + 0.14, y + 0.24, x + 0.86, y + 0.76, 0, 0.4, '#d4d4d8', l, false);
+          block(x + 0.14, y + 0.24, x + 0.86, y + 0.76, 0, 0.4, '#77706a', l, false);
         } else if (t === 'throne') {
-          block(x + 0.2, y + 0.1, x + 0.8, y + 0.3, 0, 0.9, '#eab308', l, false);
-          block(x + 0.2, y + 0.3, x + 0.8, y + 0.75, 0, 0.35, '#eab308', l, false);
+          block(x + 0.2, y + 0.1, x + 0.8, y + 0.3, 0, 0.9, '#7a5c24', l, false);
+          block(x + 0.2, y + 0.3, x + 0.8, y + 0.75, 0, 0.35, '#5a2a22', l, false);
         } else if (t === 'fountain' || t === 'pool') {
           const s = standing(x, y);
           if (t === 'pool') {
-            quad(x, y, x + 1, y + 1, 0, rgb('#1d4ed8', l), rgb('#60a5fa', l));
+            quad(x, y, x + 1, y + 1, 0, rgb('#0f2430', l), rgb('#2e5262', l));
             return;
           }
-          ellipse(s.bx, s.by - s.u * 0.16, s.u * 0.46, s.u * 0.26, '#94a3b8', '#e2e8f0');
-          ellipse(s.bx, s.by - s.u * 0.2, s.u * 0.33, s.u * 0.17, '#2563eb', '#93c5fd');
-          ctx.strokeStyle = '#bae6fd';
-          ctx.lineWidth = Math.max(1.5, s.u * 0.08);
+          ellipse(s.bx, s.by - s.u * 0.16, s.u * 0.46, s.u * 0.26, rgb('#5f574b', l), rgb('#9a8e78', l));
+          ellipse(s.bx, s.by - s.u * 0.2, s.u * 0.33, s.u * 0.17, rgb('#16303c', l), rgb('#4e7282', l));
+          ctx.strokeStyle = rgb('#8fb0b8', l);
+          ctx.lineWidth = Math.max(1.2, s.u * 0.06);
           ctx.beginPath();
           ctx.moveTo(s.bx, s.by - s.u * 0.2);
-          ctx.lineTo(s.bx, s.by - s.u * 0.72);
-          ctx.moveTo(s.bx, s.by - s.u * 0.72);
-          ctx.quadraticCurveTo(s.bx + s.u * 0.28, s.by - s.u * 0.7, s.bx + s.u * 0.26, s.by - s.u * 0.34);
-          ctx.moveTo(s.bx, s.by - s.u * 0.72);
-          ctx.quadraticCurveTo(s.bx - s.u * 0.28, s.by - s.u * 0.7, s.bx - s.u * 0.26, s.by - s.u * 0.34);
+          ctx.lineTo(s.bx, s.by - s.u * 0.7);
+          ctx.moveTo(s.bx, s.by - s.u * 0.7);
+          ctx.quadraticCurveTo(s.bx + s.u * 0.28, s.by - s.u * 0.68, s.bx + s.u * 0.26, s.by - s.u * 0.34);
+          ctx.moveTo(s.bx, s.by - s.u * 0.7);
+          ctx.quadraticCurveTo(s.bx - s.u * 0.28, s.by - s.u * 0.68, s.bx - s.u * 0.26, s.by - s.u * 0.34);
           ctx.stroke();
         } else if (t === 'boulder') {
           figure('i:boulder', x, y, 1);
@@ -407,46 +520,67 @@ _BOARD_JS = r"""(() => {
         }
       }
 
-      for (const [x, y, ch] of labels) badge(x, y, ch);
-
-      // The marker is drawn last so a crowd can never hide the player.
-      let playerAt = null;
-      if (player) {
-        const s = standing(player.x, player.y), tip = s.by - s.u * FIG * 1.66, half = s.u * 0.24;
-        poly([[s.bx - half, tip - half * 1.3], [s.bx + half, tip - half * 1.3], [s.bx, tip]], '#facc15', '#422006');
-        playerAt = s.bx;
+      if (pixel) {
+        dither(ctx, lw, lh);
+        screen.imageSmoothingEnabled = false;
+        screen.drawImage(low, 0, 0, width, height);
+        screen.imageSmoothingEnabled = true;
+        ctx = screen;
+      } else {
+        grain = grain || ctx.createPattern(grainTile(), 'repeat');
+        ctx.fillStyle = grain;
+        ctx.fillRect(0, 0, width, height);
       }
+
+      // Letters are drawn sharp on top: every monster keeps its class letter
+      // on a small iron plate, and the player gets a gilded '@'.
+      function badge(x, y, ch, color) {
+        const s = standing(x, y), size = Math.max(10, s.u * 0.42);
+        const bx = s.bx + s.u * 0.36, by = s.by + s.u * 0.02;
+        ctx.fillStyle = 'rgba(10,7,5,.86)';
+        ctx.fillRect(bx - size * 0.45, by - size * 0.55, size * 0.9, size * 1.1);
+        ctx.strokeStyle = 'rgba(120,92,56,.9)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(bx - size * 0.45 + 0.5, by - size * 0.55 + 0.5, size * 0.9 - 1, size * 1.1 - 1);
+        letter(ch, bx, by, size, color);
+      }
+      for (const [x, y, ch] of labels) badge(x, y, ch);
+      if (player) badge(player.x, player.y, '@', '#f2c96a');
 
       const box = grid.box;
       const clipped = box.minX < v.x - v.w / 2 || box.maxX > v.x + v.w / 2 ||
         box.minY < v.y - v.h / 2 || box.maxY > v.y + v.h / 2;
-      if (clipped) minimap(width, height, v, playerAt !== null && playerAt > width / 2);
+      if (clipped) minimap(width, height, v, hero0 !== null && hero0.bx > width / 2);
     }
 
+    // A small parchment-dark map of the whole level in a bronze frame.
     function minimap(width, height, v, onLeft) {
       const cell = Math.max(1.5, Math.min(width * 0.22 / grid.cols, 4));
       const w = cell * grid.cols, h = cell * 1.6 * grid.rows;
       const left = onLeft ? width * 0.015 : width - w - width * 0.015, top = height * 0.12;
-      ctx.fillStyle = 'rgba(8,12,18,.82)';
+      ctx.fillStyle = 'rgba(12,9,6,.88)';
       ctx.fillRect(left - 5, top - 5, w + 10, h + 10);
-      const colors = {wall: '#aab2c5', floor: '#6b5a46', corridor: '#5a524a', monster: '#fb7185', item: '#facc15',
-        up: '#67e8f9', down: '#67e8f9', player: '#fff'};
+      ctx.strokeStyle = '#5c4630';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(left - 4.5, top - 4.5, w + 9, h + 9);
+      const colors = {wall: '#8a7a62', floor: '#4a3d2f', corridor: '#3a3229', monster: '#c0503a', item: '#b8954a',
+        up: '#d8c7a0', down: '#d8c7a0', player: '#ffe2a0'};
       for (let y = 0; y < grid.rows; y += 1) {
         for (let x = 0; x < grid.cols; x += 1) {
           const t = grid.types[y * grid.cols + x];
           if (t === 'void') continue;
-          ctx.fillStyle = colors[t] || '#b7793f';
+          ctx.fillStyle = colors[t] || '#6e4a2e';
           ctx.fillRect(left + x * cell, top + y * cell * 1.6, cell, cell * 1.6);
         }
       }
       if (grid.player) {
-        ctx.strokeStyle = '#fff';
+        ctx.strokeStyle = '#ffe2a0';
         ctx.lineWidth = 1.5;
         ctx.strokeRect(left + grid.player.x * cell - 3, top + grid.player.y * cell * 1.6 - 3, cell + 6, cell * 1.6 + 6);
       }
       const x0 = clamp(v.x - v.w / 2, 0, grid.cols), x1 = clamp(v.x + v.w / 2, 0, grid.cols);
       const y0 = clamp(v.y - v.h / 2, 0, grid.rows), y1 = clamp(v.y + v.h / 2, 0, grid.rows);
-      ctx.strokeStyle = 'rgba(250,204,21,.8)';
+      ctx.strokeStyle = 'rgba(200,160,96,.7)';
       ctx.lineWidth = 1;
       ctx.strokeRect(left + x0 * cell, top + y0 * cell * 1.6, (x1 - x0) * cell, (y1 - y0) * cell * 1.6);
     }
@@ -484,7 +618,7 @@ _BOARD_JS = r"""(() => {
       draw(payload) {
         grid = buildGrid(payload);
         if (!grid) {
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
+          screen.clearRect(0, 0, canvas.width, canvas.height);
           return;
         }
         role = figures.roleOf(payload.status_lines) || role;
