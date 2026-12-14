@@ -230,3 +230,72 @@ def test_adopted_full_chart_preserves_hero_permission_and_month(monkeypatch):
     # (v1984): the stale planned mark is re-synced and the move replans.
     _plan_region(mem).pop('chart_plan')
     assert len(hero_moves(mem)) == 1
+
+
+def test_a_settled_hero_order_in_the_plan_does_not_spend_the_month(monkeypatch):
+    """A failed hero order row is not 'already planned' (v1985).
+
+    Ch12 19-4 production: the stored plan carried the hero move, its step
+    settled without the hero marching, and ``planned: true`` plus the
+    status-blind pending check held ``計画競合`` for the rest of the month.
+    Only a live order counts as carrying the month's move.
+    """
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    mem = memory({'アルマムーン': ['どうし', 'g1', 'g2'], HUB: ['h1', 'h2']})
+    _plan_region(mem)['chart_plan'] = {'orders': [
+        {'step': 'A:x:M1', 'local_step': 'M1', 'general': 'どうし',
+         'source': 'アルマムーン', 'target': HUB, 'purpose': 'move',
+         'hero_hub_move': True}]}
+    _plan_region(mem)['orders'] = {'A:x:M1': 'failed'}
+    replan._note_hero_hub_move(mem)
+    [move] = hero_moves(mem)
+    assert move['hero_hub_move'] is True
+    assert not skipped(mem)
+
+
+def _pending_plan_mem():
+    mem = memory({'アルマムーン': ['どうし'] + [f'g{i}' for i in range(13)],
+                  HUB: [f'h{i}' for i in range(6)]})
+    # 先行将軍は卵持ちだけが選ばれるため、g* を卵持ちとして記録する。
+    mem['egg_types'] = {f'g{i}': 'まねっこ' for i in range(13)}
+    mem['egg_uses'] = {f'g{i}': 4 for i in range(13)}
+    return mem
+
+
+def test_a_pending_plan_without_the_hero_move_replans_for_it(monkeypatch):
+    """A pending stored plan must not hide a due hero move all month (v1985).
+
+    The pending plan was built before the move became due; while it stays
+    pending (and the situation digest is frozen by a long battle) the
+    mechanical entry point used to return before evaluating candidates at
+    all. The rebuild now drops it when today's candidates carry the move.
+    """
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    mem = _pending_plan_mem()
+    _plan_region(mem)['chart_plan'] = {
+        'source': 'adjusted', 'request_id': 'a' * 16,
+        'orders': [{'step': 'A:x:M1', 'local_step': 'M1', 'general': 'g0',
+                    'source': 'アルマムーン', 'target': HUB, 'purpose': 'move',
+                    'after': None, 'cards': [], 'note': 'housekeeping'}]}
+    _plan_region(mem)['orders'] = {'A:x:M1': 'pending'}
+    state = mem.setdefault('chart_adjust', {})
+    replan._off_chart_mechanical(mem, state, 'a' * 16, None)
+    plan = _plan_region(mem)['chart_plan']
+    [hero] = [o for o in plan['orders'] if o.get('hero_hub_move') is True]
+    assert (hero['general'], hero['source'], hero['target']) == ('どうし', 'アルマムーン', HUB)
+    assert mem['hero_hub_move_eval']['planned'] is True
+
+
+def test_a_pending_plan_already_carrying_the_hero_move_is_kept(monkeypatch):
+    """A live hero order in the pending plan needs no forced rebuild."""
+    monkeypatch.delenv(chart.SPEEDRUN_CHART_ENV, raising=False)
+    mem = _pending_plan_mem()
+    stored = {'source': 'adjusted', 'request_id': 'a' * 16,
+              'orders': [{'step': 'A:x:M1', 'local_step': 'M1', 'general': 'どうし',
+                          'source': 'アルマムーン', 'target': HUB, 'purpose': 'move',
+                          'after': None, 'cards': [], 'hero_hub_move': True}]}
+    _plan_region(mem)['chart_plan'] = stored
+    _plan_region(mem)['orders'] = {'A:x:M1': 'pending'}
+    state = mem.setdefault('chart_adjust', {})
+    replan._off_chart_mechanical(mem, state, 'a' * 16, None)
+    assert _plan_region(mem)['chart_plan'] is stored
