@@ -22,6 +22,8 @@ DEFAULT_COLS = 80
 DEFAULT_ROWS = 24
 VISUAL_MODES = frozenset({"tiles", "ascii"})
 BOARD_STYLES = frozenset({"2d", "3d"})
+# The broadcast uses the 3D board; "2d" is the switch back to the tile view.
+DEFAULT_BOARD_STYLE = "3d"
 
 
 @dataclass(frozen=True)
@@ -346,10 +348,28 @@ def render_live_shell(
   const menuTitle = document.getElementById('menu-title');
   const menuRows = document.getElementById('menu-rows');
   const status = document.getElementById('status');
-  const board3d = typeof window.DocichBoard3D === 'function' ? window.DocichBoard3D(board) : null;
   let lastCaptureSeq = -1;
   let lastContentSeq = -1;
   let lastFrameAt = null;
+  let board3d = null;
+  let board3dBroken = false;
+
+  // A broken 3D board must not leave a frozen picture on the stream: fall back
+  // to the plain NetHack screen and redraw the current frame with it.
+  function dropBoard3d(error) {
+    console.error('NetHack 3D board disabled: ' + (error && error.message));
+    board3d = null;
+    board3dBroken = true;
+    lastContentSeq = -1;
+  }
+
+  if (board.tagName === 'CANVAS') {
+    try {
+      board3d = window.DocichBoard3D(board, {onError: dropBoard3d});
+    } catch (error) {
+      dropBoard3d(error);
+    }
+  }
 
   function clearFrame(text) {
     board.replaceChildren();
@@ -568,7 +588,7 @@ def render_live_shell(
         fitMenu();
         return;
       }
-      if (!board3d) {
+      if (!board3d && !board3dBroken) {
         board.replaceChildren();
         board.style.gridTemplateColumns = 'repeat(' + payload.cols + ', minmax(0, 1fr))';
         board.style.aspectRatio = payload.cols + ' / ' + Math.max(payload.rows, 1);
@@ -578,7 +598,18 @@ def render_live_shell(
       tty.textContent = '';
       menu.hidden = true;
       board.hidden = false;
-      if (board3d) board3d.draw(payload);
+      if (board3d) {
+        try {
+          board3d.draw(payload);
+        } catch (error) {
+          dropBoard3d(error);
+        }
+      }
+      if (board3dBroken) {
+        const statusLines = Array.isArray(payload.status_lines) ? payload.status_lines : [];
+        draw({frame_kind: 'text', tty_lines: [...mapLines, ...statusLines], status_lines: statusLines});
+        return;
+      }
       message.textContent = typeof payload.message === 'string' ? payload.message : '';
       message.hidden = false;
       status.replaceChildren();

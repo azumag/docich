@@ -14,6 +14,8 @@ font_size = 18
 # Restore to native tty by changing this single line to mode = "tty".
 [nethack.presentation]
 mode = "tiles"
+# 盤面は見下ろし型3D。2Dのタイル表示へ戻すにはこの1行を board = "2d" にする。
+board = "3d"
 
 # 長期攻略コーナーでは通常の NetHack save/restore を使う。
 # persistent_run=true のときだけ coordinator lifecycle をNetHack専用にする。

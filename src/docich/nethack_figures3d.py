@@ -607,7 +607,12 @@ FIGURES3D_JS = r"""(() => {
   function work() {
     timer = null;
     const next = queue.shift();
-    if (next) sprite(next[0], next[1]);
+    try {
+      if (next) sprite(next[0], next[1]);
+    } catch (error) {
+      // One model that fails to bake must not stop the rest of the queue.
+      console.error('NetHack figurine failed: ' + next[0]);
+    }
     if (queue.length) timer = window.setTimeout(work, 0);
     else listeners.forEach((done) => done());
   }

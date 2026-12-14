@@ -179,7 +179,18 @@ _BOARD_JS = r"""(() => {
       };
     }
 
+    // The camera glide and late figurine bakes paint from timers, so errors are
+    // reported from here rather than only to the caller of draw().
     function render(v) {
+      try {
+        paint(v);
+      } catch (error) {
+        if (!(options && options.onError)) throw error;
+        options.onError(error);
+      }
+    }
+
+    function paint(v) {
       const width = canvas.clientWidth, height = canvas.clientHeight;
       if (!grid || width < 10 || height < 10) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);

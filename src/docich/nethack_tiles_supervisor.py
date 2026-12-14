@@ -24,6 +24,7 @@ from uuid import uuid4
 if __package__:
     from .broadcast_view import BROADCAST_TRANSLATE_ARGS
     from .game_switch import GameSwitchStore, atomic_write_json
+    from .nethack_spectator import BOARD_STYLES, DEFAULT_BOARD_STYLE
     from .nethack_spectator_live import (
         ActiveRuntime,
         NethackFrameReader,
@@ -35,6 +36,7 @@ else:  # production invokes this file as a script through presentation.py
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from docich.broadcast_view import BROADCAST_TRANSLATE_ARGS
     from docich.game_switch import GameSwitchStore, atomic_write_json
+    from docich.nethack_spectator import BOARD_STYLES, DEFAULT_BOARD_STYLE
     from docich.nethack_spectator_live import (
         ActiveRuntime,
         NethackFrameReader,
@@ -338,6 +340,7 @@ class NethackTilesSupervisor:
         font: str = "monospace",
         font_size: int = 18,
         window_title: str | None = None,
+        board_style: str = DEFAULT_BOARD_STYLE,
         which: Callable[[str], str | None] = shutil.which,
         popen: Callable[..., subprocess.Popen] = subprocess.Popen,
         clock: Callable[[], float] = time.monotonic,
@@ -374,6 +377,9 @@ class NethackTilesSupervisor:
         self.window_title = window_title or f"docich-present-{runtime.runtime_id}"
         if not _RUNTIME_TOKEN_RE.fullmatch(self.window_title):
             raise ValueError("window_title is invalid")
+        if board_style not in BOARD_STYLES:
+            raise ValueError("board_style is invalid")
+        self.board_style = board_style
         self._which = which
         self._popen = popen
         self._clock = clock
@@ -570,6 +576,7 @@ class NethackTilesSupervisor:
             snapshots=self._snapshots,
             presentation_epoch=self._presentation_epoch,
             window_title=self.window_title,
+            board_style=self.board_style,
         )
         self._server_thread = threading.Thread(
             target=self._server.serve_forever,
@@ -983,6 +990,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--font", required=True)
     parser.add_argument("--font-size", required=True, type=int)
     parser.add_argument("--window-title", required=True)
+    # Optional: a coordinator started before this option existed omits it.
+    parser.add_argument("--board-style", choices=sorted(BOARD_STYLES), default=DEFAULT_BOARD_STYLE)
     return parser
 
 
@@ -1005,6 +1014,7 @@ def main(argv: list[str] | None = None) -> int:
         font=args.font,
         font_size=args.font_size,
         window_title=args.window_title,
+        board_style=args.board_style,
     )
     for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
         signal.signal(sig, lambda _signum, _frame: supervisor.stop())
