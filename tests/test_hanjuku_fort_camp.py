@@ -160,6 +160,23 @@ def test_a_fort_list_reappearing_instead_of_status_rewinds_and_reselects():
     assert recovery['observed_metric']['recoveries'] == 1
 
 
+def test_transition_frames_do_not_count_toward_fort_status_menu_recovery():
+    mem = memory(recall=fort_recall(stage='fort_status', general='ヴィーナス', task_recall=True))
+    frame = object()
+    unknown = Screen([], None, '', kind='unknown')
+    fort_list = screen('g1097-probe-fort-list.png')
+    assert p.camp_recall_step(unknown, mem, frame) == []
+    assert p.camp_recall_step(unknown, mem, frame) == []
+    assert p.camp_recall_step(fort_list, mem, frame) == []
+    assert p.camp_recall_step(unknown, mem, frame) == []
+    assert p.camp_recall_step(fort_list, mem, frame) == []
+    assert p.camp_recall_step(fort_list, mem, frame) == []
+    assert not decisions(mem, 'camp_fort_status_menu_return')
+    assert p.camp_recall_step(fort_list, mem, frame) == [p.pad('a')]
+    recovery = decisions(mem, 'camp_fort_status_menu_return')[-1]
+    assert recovery['observed_metric']['observations'] == recall.FORT_STATUS_MENU_RECOVER_OBSERVATIONS
+
+
 def test_a_fort_menu_reappearing_instead_of_status_rewinds_to_the_menu():
     mem = memory(recall=fort_recall(stage='fort_status', general='ヴィーナス', task_recall=True))
     frame = object()

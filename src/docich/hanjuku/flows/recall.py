@@ -2775,6 +2775,7 @@ def enter_fort(mem, state):
         state.pop(f'{stage}_observations', None)
     state.pop('fort_status_reads', None)
     state.pop('fort_status_recoveries', None)
+    state.pop('fort_status_menu_observations', None)
     state.pop('fort_picker_requested', None)
     state.pop('fort_picker_requested_tick', None)
     (mem.get('y_jumps') or {}).pop('RECALL:target', None)
@@ -2840,21 +2841,25 @@ def _fort_step(screen, mem, state):
     if stage != 'fort_status' and screen.kind == 'map':
         return _leave_fort(mem, state, '砦のメニューが閉じてマップへ戻ったためこのしゅつげきを見送る', [])
     if stage == RecallStage.FORT_STATUS and is_fort_menu(screen):
-        observations = int(state.get('fort_status_observations') or 0)
+        menu_observations = int(state.get('fort_status_menu_observations') or 0) + 1
+        state['fort_status_menu_observations'] = menu_observations
         recoveries = int(state.get('fort_status_recoveries') or 0)
-        if (observations >= FORT_STATUS_MENU_RECOVER_OBSERVATIONS
+        if (menu_observations >= FORT_STATUS_MENU_RECOVER_OBSERVATIONS
                 and recoveries < FORT_STATUS_RESELECT_MAX):
             state['fort_status_recoveries'] = recoveries + 1
+            state.pop('fort_status_menu_observations', None)
             stage = RecallStage.FORT_LIST if fort_list_open(screen) else RecallStage.FORT_MENU
             _set_stage(state, stage)
             _record(mem, 'camp_fort_status_menu_return', chart_step=None,
                     general=state.get('general'),
                     observed_metric={'camp': state.get('target'),
                                      'returned_to': stage.value,
-                                     'observations': observations,
+                                     'observations': menu_observations,
                                      'recoveries': recoveries + 1,
                                      'screen_text': (screen.text or '')[:80]},
                     reason='砦の将軍選択後にステータスではなく砦メニュー/一覧へ戻ったため、有界に選択をやり直す')
+    elif stage == RecallStage.FORT_STATUS:
+        state.pop('fort_status_menu_observations', None)
     if stage == 'fort_menu':
         if not is_fort_menu(screen):
             return []                  # the window is still fading in
@@ -2889,6 +2894,7 @@ def _fort_step(screen, mem, state):
         state['fort_members'] = list(members)
         _set_stage(state, 'fort_status', steps=0, general=current[2])
         state.pop('fort_status_observations', None)
+        state.pop('fort_status_menu_observations', None)
         state['fort_status_reads'] = 0
         state.pop('fort_picker_requested', None)
         state.pop('fort_picker_requested_tick', None)
