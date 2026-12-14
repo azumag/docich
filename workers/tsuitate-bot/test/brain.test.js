@@ -189,7 +189,7 @@ test("check probes every visible escape first and answers the check once they ar
     ["3b", "P"], ["6d", "P"], ["8g", "P"], ["3i", "P"]];
   for (const [color, first, second, quiet, lastAttempt] of [
     ["b", "6h7i", "6h6i", "6d6c+", "7h7g"],
-    ["w", "6h7i", "6h6i", "5g5h+", "5g5h+"],
+    ["w", "6h7i", "6h6i", "5g5h+", "7h7i+"],
   ]) {
     const options = { profile: { ...LINEAR_PROFILE, exploration: 0 }, seed: "exposure" };
     const checked = observation(pieces, { color, turn: color, inCheck: true });
