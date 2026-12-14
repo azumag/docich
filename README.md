@@ -408,7 +408,7 @@ GitHub wiki のページ原稿は `wiki/` ディレクトリでバージョン�
 - [`docs/architecture.md`](docs/architecture.md): adapter・runtime・ownershipの一次情報
 - [`docs/multi_repo_plan.md`](docs/multi_repo_plan.md): マルチリポジトリ構成 (submodule 化・共通部品化ロードマップ)
 - [`docs/hanjuku_brain.md`](docs/hanjuku_brain.md): 半熟英雄 brain (LLM バックエンド・知識注入・検証)
-- [`docs/games/hanjuku-hero.md`](docs/games/hanjuku-hero.md) / [`docs/games/nethack.md`](docs/games/nethack.md) / [`docs/games/robots.md`](docs/games/robots.md): ゲーム別セットアップ
+- [`docs/games/hanjuku-hero.md`](docs/games/hanjuku-hero.md) / [`docs/games/nethack.md`](docs/games/nethack.md) / [`docs/games/robots.md`](docs/games/robots.md) / [`docs/games/lightweight-free-games.md`](docs/games/lightweight-free-games.md): ゲーム別セットアップ
 - [`docs/games/sorengame.md`](docs/games/sorengame.md): Soren productionとの統合境界
 - [`docs/games/fly-me-to-the-home.md`](docs/games/fly-me-to-the-home.md): Steam「Fly Me To The Home!」の調査と Windows ローカル用ランナー (`python -m docich.flyhome`)
 - [`docs/oracle_arm_setup_guide.md`](docs/oracle_arm_setup_guide.md): Oracle A1 setup
