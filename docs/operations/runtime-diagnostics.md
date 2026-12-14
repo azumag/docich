@@ -770,6 +770,7 @@ cooldown付き guard（`ops/vm_actions/shared_overlay_memory_guard.py`）が担�
   tactical の古い配列末尾、host metrics の古い点だけを落とす。`scan_complete`・最新点・
   boot 境界点・boss/active order は落とさない。`decision_plans` を hard ceiling より前に
   畳むのはこの headroom compaction だけで、通常 envelope では全量を保持する。
+  section 別予算・各 cap 帯域の整合仕様は `docs/operations/diagnostics-envelope-budget.md`（#3328）を参照。
   残る最大要素が `cpu_profile` なので、
   ゲーム証拠より**前**に `components`/`spawns` を先頭10行へ縮める
   （producerはbusiest順に並べるので先頭が重い行）。さらに5行へ縮める
@@ -1705,7 +1706,7 @@ incomplete フラグにも影響しません。
   headroom compaction 適用時だけ、欠損と 0/false が同義な既定欄（`present=false`、
   `count=0`、`allocated_bytes=0`、symlink/hardlink 異常ゼロなど）は省略されることがある。
   `scan_complete` は省略しないため、完全 scan の欠損カテゴリは bytes/count 0 として
-  従来どおり描画できる。`/tmp` extension histogram は上位 6 件 + `other_extensions` 集計へ
+  従来どおり描画できる。`/tmp` extension histogram は上位 4 件（`SYS_TMP_EXTENSION_KEEP`） + `other_extensions` 集計へ
   畳まれる。
 - `opencode_default_other`: `opencode_default_total` から上記 4 サブパスと db family を引いた残差。
   未知サブパスの検知用ですが、**減算指標のため truncate 時は数値が意味を持ちません**。
