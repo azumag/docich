@@ -114,6 +114,32 @@ def test_research_paper_catalog_row_is_fail_closed(tmp_path):
                  f"duration_minutes={duration}" + "}")
 
 
+def test_run_rotation_gate_matches_research_paper_eligibility_without_generic_flag(tmp_path, monkeypatch):
+    monkeypatch.delenv("DOCICH_NEW_CORNER_ENABLED", raising=False)
+    g = _global(tmp_path)
+    corner = Corner(
+        CORNER_ID,
+        "research_paper",
+        VIEW_NAME,
+        duration_minutes=6,
+        audio_enabled=False,
+    )
+    adapter = ResearchPaperCornerAdapter(g, corner)
+    request_id = str(uuid.uuid4())
+
+    class FakeCoordinator:
+        def start(self, game, *, request_id):
+            assert game == VIEW_NAME
+            return SimpleNamespace(status="queued")
+
+    adapter.manager.coordinator = FakeCoordinator()
+    assert adapter.eligible() is True
+    assert adapter.run({"request_id": request_id}) == "queued"
+    state = json.loads(adapter.state_path.read_text(encoding="utf-8"))
+    assert state["status"] == "starting"
+    assert state["rotation_request_id"] == request_id
+
+
 def test_adapter_uses_shared_newcorner_lifecycle_and_config_gate(tmp_path):
     g = _global(tmp_path)
     corner = Corner(

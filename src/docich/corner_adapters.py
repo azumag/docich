@@ -658,6 +658,7 @@ class ResearchPaperCornerAdapter:
                               if corner.duration_minutes is not None
                               else DEFAULT_DURATION_MINUTES),
             audio_enabled=self.audio_enabled,
+            require_production_flag=False,
         )
         self.state_path = self.manager.state_path
 
@@ -723,21 +724,73 @@ class AiCivObserverCornerAdapter:
     def observations(self):
         return iter(self.manager.observations())
 
+    def _completed_broadcast_identity(self, request_id):
+        from .new_corner_manager import RUNTIME_IDENTITY_KEY
+
+        try:
+            states = list(self.manager.observations())
+        except Exception:
+            return None
+        if len(states) != 1:
+            return None
+        state = states[0]
+        if (state.get("status") != "completed"
+                or state.get("game") != self.manager.view_name
+                or state.get("rotation_request_id") != request_id):
+            return None
+        identity = state.get(RUNTIME_IDENTITY_KEY)
+        return identity if isinstance(identity, dict) else None
+
     def run(self, request):
         result = self.manager.run_rotation(request["request_id"])
         if result == "completed":
-            from .adapters.ai_civ_observer_program import finalize_pending
+            from .adapters.ai_civ_observer_program import finalize_pending, pending_path
 
-            finalize_pending(self.g.state_dir)
+            request_id = request["request_id"]
+            identity = self._completed_broadcast_identity(request_id)
+            path = pending_path(self.g.state_dir)
+            if identity is not None and path.exists():
+                if not finalize_pending(self.g.state_dir, runtime_identity=identity):
+                    raise CornerExecutionError(
+                        "ai-civilization observer pending record does not match the completed broadcast"
+                    )
         return result
+
+    def _discard_pending_for_failed_request(self, request_id):
+        from .adapters.ai_civ_observer_program import discard_pending_for_attempt
+
+        try:
+            receipt = self.manager.store.receipts.load(request_id)
+        except Exception:
+            return False
+        if not isinstance(receipt, dict):
+            return False
+        game = receipt.get("target")
+        runtime_id = receipt.get("runtime_id")
+        generation = receipt.get("generation")
+        if (not isinstance(game, str) or not isinstance(runtime_id, str)
+                or type(generation) is not int or isinstance(generation, bool)):
+            return False
+        return discard_pending_for_attempt(
+            self.g.state_dir,
+            game=game,
+            runtime_id=runtime_id,
+            generation=generation,
+        )
 
     def reconcile_failed_start(self, request_id, *, state_file=None):
         if state_file is not None and state_file != self.state_path.name:
             return False
-        return self.manager.reconcile_failed_start(request_id)
+        settled = self.manager.reconcile_failed_start(request_id)
+        if settled:
+            self._discard_pending_for_failed_request(request_id)
+        return settled
 
     def settle_released_failure(self, request_id):
-        return self.manager.settle_released_failure(request_id)
+        settled = self.manager.settle_released_failure(request_id)
+        if settled:
+            self._discard_pending_for_failed_request(request_id)
+        return settled
 
     def resources_released(self):
         return self.manager.resources_released()

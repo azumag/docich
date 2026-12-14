@@ -1,5 +1,6 @@
 import json
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from docich.adapters.ai_civ_observer_program import (  # noqa: E402
     VIEW_NAME,
     finalize_pending,
     pending_path,
+    write_pending,
 )
 from docich.ai_civ_observer_narration import NarrationResult  # noqa: E402
 from docich.ai_civ_observer_client import (  # noqa: E402
@@ -22,9 +24,14 @@ from docich.ai_civ_observer_client import (  # noqa: E402
     validate_base_url,
 )
 from docich.config import load_global  # noqa: E402
-from docich.corner_adapters import AiCivObserverCornerAdapter  # noqa: E402
+from docich.corner_adapters import AiCivObserverCornerAdapter, CornerExecutionError  # noqa: E402
 from docich.corner_catalog import Corner, CornerCatalogError, load_catalog  # noqa: E402
-from docich.game_switch import RuntimeSpec  # noqa: E402
+from docich.game_switch import (  # noqa: E402
+    GameSwitchCoordinator,
+    GameSwitchStore,
+    RuntimeSpec,
+    StepTimeouts,
+)
 from docich.naming import runtime_names  # noqa: E402
 from docich.new_corner_manager import NewCornerManager  # noqa: E402
 from docich.new_corner_view import PORTS, load_payload, port_for  # noqa: E402
@@ -239,7 +246,8 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
 
     monkeypatch.setattr(program, "generate_narration", fake_narration)
     g = _global(tmp_path)
-    adapter = AiCivObserverProgramViewAdapter(g, _spec(tmp_path, generation=7, runtime_id="g7-b2c3d4e5"))
+    spec = _spec(tmp_path, generation=7, runtime_id="g7-b2c3d4e5")
+    adapter = AiCivObserverProgramViewAdapter(g, spec)
     payload = adapter.write_session_payload()
 
     assert [call["url"].split("?")[0] for call in calls] == [
@@ -270,8 +278,22 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     assert loaded["citationUrls"]
     assert loaded["statusEntry"]["totalFrames"] == len(loaded["frames"])
     assert pending_path(g.state_dir).is_file()
+    pending = json.loads(pending_path(g.state_dir).read_text(encoding="utf-8"))
+    assert pending["schemaVersion"] == 2
+    assert pending["runtimeIdentity"] == {
+        "game": VIEW_NAME,
+        "runtime_id": spec.runtime_id,
+        "generation": spec.generation,
+        "lease_id": spec.lease_id,
+    }
 
-    assert finalize_pending(g.state_dir) is True
+    mismatched = dict(pending["runtimeIdentity"])
+    mismatched["lease_id"] = str(uuid.uuid4())
+    assert finalize_pending(g.state_dir, runtime_identity=mismatched) is False
+    assert pending_path(g.state_dir).is_file()
+    assert not (Path(g.state_dir) / "ai_civ_observer_last.json").exists()
+
+    assert finalize_pending(g.state_dir, runtime_identity=pending["runtimeIdentity"]) is True
     stored = json.loads((Path(g.state_dir) / "ai_civ_observer_last.json").read_text(encoding="utf-8"))
     assert stored["regionId"] == "garden-1"
     assert stored["tick"] == _snapshot()["tick"]
@@ -339,3 +361,251 @@ def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, m
     with pytest.raises(Exception, match="disabled"):
         disabled_adapter.build_session_payload()
     assert not disabled_adapter.payload_path.exists()
+
+def _runtime_identity(*, generation=9, runtime_id="g9-a1b2c3d4", lease_id=None):
+    return {
+        "game": VIEW_NAME,
+        "runtime_id": runtime_id,
+        "generation": generation,
+        "lease_id": lease_id or str(uuid.uuid4()),
+    }
+
+
+def _corner_adapter_for_pending_test(tmp_path, monkeypatch, state):
+    g = _global(tmp_path)
+    Path(g.state_dir).mkdir(parents=True, exist_ok=True)
+    corner = Corner(
+        CORNER_ID,
+        "ai_civ_observer",
+        VIEW_NAME,
+        duration_minutes=5,
+        audio_enabled=False,
+    )
+    adapter = AiCivObserverCornerAdapter(g, corner)
+    adapter.manager.run_rotation = lambda request_id: "completed"
+    adapter.state_path.write_text(json.dumps(state), encoding="utf-8")
+    return adapter
+
+
+def test_interrupted_rotation_completion_does_not_promote_pending_record(tmp_path, monkeypatch):
+    request_id = str(uuid.uuid4())
+    identity = _runtime_identity()
+    adapter = _corner_adapter_for_pending_test(tmp_path, monkeypatch, {
+        "schema_version": 1,
+        "game": VIEW_NAME,
+        "corner": CORNER_ID,
+        "status": "interrupted",
+        "rotation_request_id": request_id,
+        "end_reason": "operator-stopped-before-start",
+    })
+    write_pending(
+        adapter.g.state_dir,
+        {"marker": "must-not-promote"},
+        persist=True,
+        runtime_identity=identity,
+    )
+
+    assert adapter.run({"request_id": request_id}) == "completed"
+    assert pending_path(adapter.g.state_dir).is_file()
+    assert not (Path(adapter.g.state_dir) / "ai_civ_observer_last.json").exists()
+
+
+def test_completed_rotation_promotes_only_the_matching_pending_identity(tmp_path, monkeypatch):
+    request_id = str(uuid.uuid4())
+    identity = _runtime_identity()
+    adapter = _corner_adapter_for_pending_test(tmp_path, monkeypatch, {
+        "schema_version": 1,
+        "game": VIEW_NAME,
+        "corner": CORNER_ID,
+        "status": "completed",
+        "rotation_request_id": request_id,
+        "end_reason": "manual",
+        "new_corner_runtime_identity": identity,
+    })
+    write_pending(
+        adapter.g.state_dir,
+        {"marker": "broadcast-completed"},
+        persist=True,
+        runtime_identity=identity,
+    )
+
+    assert adapter.run({"request_id": request_id}) == "completed"
+    assert not pending_path(adapter.g.state_dir).exists()
+    stored = json.loads((Path(adapter.g.state_dir) / "ai_civ_observer_last.json").read_text(encoding="utf-8"))
+    assert stored == {"marker": "broadcast-completed"}
+
+
+def test_completed_rotation_rejects_a_stale_pending_identity_without_promoting(tmp_path, monkeypatch):
+    request_id = str(uuid.uuid4())
+    completed_identity = _runtime_identity()
+    stale_identity = _runtime_identity(lease_id=str(uuid.uuid4()))
+    adapter = _corner_adapter_for_pending_test(tmp_path, monkeypatch, {
+        "schema_version": 1,
+        "game": VIEW_NAME,
+        "corner": CORNER_ID,
+        "status": "completed",
+        "rotation_request_id": request_id,
+        "end_reason": "duration",
+        "new_corner_runtime_identity": completed_identity,
+    })
+    write_pending(
+        adapter.g.state_dir,
+        {"marker": "stale"},
+        persist=True,
+        runtime_identity=stale_identity,
+    )
+
+    with pytest.raises(CornerExecutionError, match="pending record"):
+        adapter.run({"request_id": request_id})
+    assert pending_path(adapter.g.state_dir).is_file()
+    assert not (Path(adapter.g.state_dir) / "ai_civ_observer_last.json").exists()
+
+
+def test_discard_pending_for_attempt_requires_the_same_failed_runtime_attempt(tmp_path):
+    from docich.adapters.ai_civ_observer_program import discard_pending_for_attempt
+
+    g = _global(tmp_path)
+    Path(g.state_dir).mkdir(parents=True, exist_ok=True)
+    identity = _runtime_identity(generation=11, runtime_id="g11-a1b2c3d4")
+    write_pending(g.state_dir, {"marker": "failed"}, persist=True, runtime_identity=identity)
+
+    assert discard_pending_for_attempt(
+        g.state_dir,
+        game=VIEW_NAME,
+        runtime_id=identity["runtime_id"],
+        generation=12,
+    ) is False
+    assert pending_path(g.state_dir).is_file()
+    assert discard_pending_for_attempt(
+        g.state_dir,
+        game=VIEW_NAME,
+        runtime_id=identity["runtime_id"],
+        generation=11,
+    ) is True
+    assert not pending_path(g.state_dir).exists()
+
+def test_reconciled_failed_start_discards_only_that_attempts_pending_record(tmp_path, monkeypatch):
+    request_id = str(uuid.uuid4())
+    identity = _runtime_identity(generation=12, runtime_id="g12-a1b2c3d4")
+    adapter = _corner_adapter_for_pending_test(tmp_path, monkeypatch, {
+        "schema_version": 1,
+        "game": VIEW_NAME,
+        "corner": CORNER_ID,
+        "status": "interrupted",
+        "rotation_request_id": request_id,
+        "end_reason": "switch-terminal-before-corner-active",
+    })
+    write_pending(adapter.g.state_dir, {"marker": "failed-start"}, persist=True, runtime_identity=identity)
+    monkeypatch.setattr(adapter.manager, "reconcile_failed_start", lambda value: True)
+    monkeypatch.setattr(
+        adapter.manager.store.receipts,
+        "load",
+        lambda value: {
+            "target": VIEW_NAME,
+            "runtime_id": identity["runtime_id"],
+            "generation": identity["generation"],
+        },
+    )
+
+    assert adapter.reconcile_failed_start(request_id) is True
+    assert not pending_path(adapter.g.state_dir).exists()
+
+class FakeRuntimeAdapter:
+    agent_enabled = False
+
+    def __init__(self, spec):
+        self.spec = spec
+        self.name = "program" if spec.game == VIEW_NAME else "cli"
+        self.requires_round_boundary = False
+        self.live = False
+
+    def preflight(self, deadline, cancel):
+        if self.spec.game == VIEW_NAME:
+            from docich.adapters.ai_civ_observer_program import runtime_identity_from_spec
+
+            write_pending(
+                Path(self.spec.runtime_dir).parents[1],
+                {"marker": "integration-broadcast"},
+                persist=True,
+                runtime_identity=runtime_identity_from_spec(self.spec),
+            )
+
+    def materialize_runtime(self, deadline, cancel):
+        self.live = True
+
+    def readiness(self, deadline, cancel):
+        pass
+
+    def alive(self, deadline, cancel):
+        return self.live
+
+    def cleanup_runtime(self, deadline, cancel):
+        self.live = False
+
+    def start_agent(self, deadline, cancel):
+        return None
+
+    def stop_agent(self, deadline, cancel):
+        pass
+
+
+def test_full_shared_lifecycle_promotes_pending_only_after_matching_broadcast(tmp_path, monkeypatch):
+    monkeypatch.setenv("DOCICH_NEW_CORNER_ENABLED", "1")
+    g = _global(tmp_path, narration=False)
+    Path(g.state_dir).mkdir(parents=True, exist_ok=True)
+    now = [time.time()]
+    adapters = {}
+
+    def factory(spec):
+        if spec.runtime_id not in adapters:
+            adapters[spec.runtime_id] = FakeRuntimeAdapter(spec)
+        return adapters[spec.runtime_id]
+
+    store = GameSwitchStore(g.state_dir)
+    switch = GameSwitchCoordinator(
+        store,
+        factory,
+        default_timeout_s=4.0,
+        quiesce_verify_timeout_s=0.3,
+        poll_interval_s=0.01,
+        round_reacquire_timeout_s=0.3,
+        step_timeouts=StepTimeouts(
+            preflight_s=1.0,
+            round_boundary_s=3.0,
+            stop_agent_s=1.0,
+            start_s=1.0,
+            agent_start_s=1.0,
+            cleanup_s=1.0,
+            probe_s=0.3,
+        ),
+    )
+    assert switch.start("robots").status == "succeeded"
+
+    def sleep(seconds):
+        now[0] += seconds
+
+    corner = Corner(
+        CORNER_ID,
+        "ai_civ_observer",
+        VIEW_NAME,
+        duration_minutes=1,
+        audio_enabled=False,
+    )
+    adapter = AiCivObserverCornerAdapter(g, corner)
+    adapter.manager.coordinator = switch
+    adapter.manager.clock = lambda: now[0]
+    adapter.manager.sleep = sleep
+    adapter.manager.poll_s = 1.0
+    request_id = str(uuid.uuid4())
+
+    assert adapter.run({"request_id": request_id}) == "completed"
+
+    state = json.loads(adapter.state_path.read_text(encoding="utf-8"))
+    assert state["status"] == "completed"
+    assert state["rotation_request_id"] == request_id
+    assert state["new_corner_runtime_identity"]["game"] == VIEW_NAME
+    assert not pending_path(g.state_dir).exists()
+    stored = json.loads((Path(g.state_dir) / "ai_civ_observer_last.json").read_text(encoding="utf-8"))
+    assert stored == {"marker": "integration-broadcast"}
+    canonical, _missing = store.canonical.load()
+    assert canonical["phase"] == "ready" and canonical["active"]["game"] == "robots"

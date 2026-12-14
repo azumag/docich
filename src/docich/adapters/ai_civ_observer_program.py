@@ -2,9 +2,10 @@
 
 The preflight performs the passive MoYoGarden read, derives the bounded diff,
 and writes a generic ``new_corner_runtime`` payload before the switch can
-commit.  The persistent observation record is promoted only after the shared
-lifecycle completes a broadcast slot; a failed pre-start switch therefore
-cannot suppress events that were never introduced.
+commit.  The persistent observation record is promoted only when the shared
+lifecycle completes a broadcast slot for the same runtime identity; a failed
+or interrupted pre-start switch therefore cannot suppress events that were
+never introduced.
 """
 from __future__ import annotations
 
@@ -46,6 +47,7 @@ from .new_corner_program import NewCornerProgramViewAdapter
 
 VIEW_NAME = "ai-civilization-observer-view"
 PENDING_FILENAME = "ai_civ_observer_pending.json"
+RUNTIME_IDENTITY_KEYS = ("game", "runtime_id", "generation", "lease_id")
 SOURCE_PRIORITY = ["moyogarden-passive-snapshot", "moyogarden-health", "moyogarden-meta"]
 SOURCE_ACCESS_NOTE = (
     "Read-only passive GET observation. /api/events is intentionally not "
@@ -234,31 +236,90 @@ def pending_path(state_dir) -> Path:
     return Path(state_dir) / PENDING_FILENAME
 
 
-def write_pending(state_dir, record: dict, *, persist: bool) -> Path:
+def _valid_runtime_identity(value) -> dict | None:
+    if not isinstance(value, dict) or set(value) != set(RUNTIME_IDENTITY_KEYS):
+        return None
+    if (not all(isinstance(value.get(key), str) and value[key]
+                for key in ("game", "runtime_id", "lease_id"))
+            or type(value.get("generation")) is not int
+            or isinstance(value.get("generation"), bool)
+            or value["generation"] < 1):
+        return None
+    return dict(value)
+
+
+def runtime_identity_from_spec(spec) -> dict:
+    identity = _valid_runtime_identity({
+        "game": getattr(spec, "game", None),
+        "runtime_id": getattr(spec, "runtime_id", None),
+        "generation": getattr(spec, "generation", None),
+        "lease_id": getattr(spec, "lease_id", None),
+    })
+    if identity is None:
+        raise AdapterError("ai-civilization observer runtime identity is invalid")
+    return identity
+
+
+def _read_pending(state_dir):
+    path = pending_path(state_dir)
+    try:
+        pending = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    return pending if isinstance(pending, dict) else None
+
+
+def write_pending(state_dir, record: dict, *, persist: bool, runtime_identity: dict) -> Path:
+    identity = _valid_runtime_identity(runtime_identity)
+    if identity is None:
+        raise AdapterError("ai-civilization observer pending runtime identity is invalid")
     path = pending_path(state_dir)
     payload = {
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "pendingId": str(uuid.uuid4()),
         "persist": persist is True,
+        "runtimeIdentity": identity,
         "record": record,
     }
     atomic_write_json(path, payload)
     return path
 
 
-def finalize_pending(state_dir) -> bool:
-    path = pending_path(state_dir)
-    try:
-        pending = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeError):
+def finalize_pending(state_dir, *, runtime_identity: dict) -> bool:
+    """Promote only the pending record tied to this exact broadcast runtime."""
+
+    expected = _valid_runtime_identity(runtime_identity)
+    if expected is None:
         return False
-    if (not isinstance(pending, dict) or pending.get("schemaVersion") != 1
+    path = pending_path(state_dir)
+    pending = _read_pending(state_dir)
+    if (not isinstance(pending, dict) or pending.get("schemaVersion") != 2
             or not isinstance(pending.get("record"), dict)):
+        return False
+    if _valid_runtime_identity(pending.get("runtimeIdentity")) != expected:
         return False
     try:
         if pending.get("persist") is True:
             save_record(state_dir, pending["record"])
         path.unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
+
+
+def discard_pending_for_attempt(state_dir, *, game: str, runtime_id: str, generation: int) -> bool:
+    """Discard a pending record after its own start attempt failed terminally."""
+
+    pending = _read_pending(state_dir)
+    if not isinstance(pending, dict):
+        return False
+    identity = _valid_runtime_identity(pending.get("runtimeIdentity"))
+    if (identity is None or identity["game"] != game
+            or identity["runtime_id"] != runtime_id
+            or identity["generation"] != generation):
+        return False
+    try:
+        pending_path(state_dir).unlink(missing_ok=True)
     except OSError:
         return False
     return True
@@ -365,6 +426,7 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             self.g.state_dir,
             self._pending_observer_record,
             persist=self._pending_persist,
+            runtime_identity=runtime_identity_from_spec(self.spec),
         )
         return payload
 
