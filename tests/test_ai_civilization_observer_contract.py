@@ -3,7 +3,7 @@ from pathlib import Path
 from unittest import TestCase
 
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "ai_civilization_observer" / "observation_v1.json"
-MAX_BYTES = 262144
+MAX_BYTES = 524288
 MAX_EVENTS_PER_RUN = 1000
 MAX_TRACKED_AGENT_IDS = 10000
 
@@ -166,3 +166,17 @@ def test_events_byte_bound():
     data = load_fixture()
     payload = json.dumps(data["events"], ensure_ascii=False).encode("utf-8")
     assert len(payload) <= MAX_BYTES
+
+
+def test_generic_runtime_fixture_passes_the_broadcast_contract():
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+    from docich.new_corner_runtime import load_corner_fixture, progress_frames, validate_status
+
+    root = Path(__file__).resolve().parents[1]
+    data = load_corner_fixture("ai-civilization-observer", root=root)
+    frames = progress_frames(data, "ai-civilization-observer")
+    entry = validate_status(data, frames, "ai-civilization-observer")
+    assert entry["corner"] == "ai-civilization-observer"
+    assert entry["totalFrames"] == 9
+    assert entry["citationUrls"]

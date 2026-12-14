@@ -1,0 +1,329 @@
+"""GameSwitch-owned production pipeline for the AI civilization observer.
+
+The preflight performs the passive MoYoGarden read, derives the bounded diff,
+and writes a generic ``new_corner_runtime`` payload before the switch can
+commit.  The persistent observation record is promoted only after the shared
+lifecycle completes a broadcast slot; a failed pre-start switch therefore
+cannot suppress events that were never introduced.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+import uuid
+
+from ..ai_civ_observer_config import (
+    AiCivObserverConfigError,
+    load_ai_civ_observer_config,
+)
+from ..ai_civ_observer_client import (
+    AiCivObserverFetchError,
+    fetch_observation,
+)
+from ..ai_civilization_observer_runtime import (
+    CORNER_ID,
+    OBSERVATION_MAX_BYTES,
+    build_diary_draft,
+    build_record,
+    diff_observation,
+    load_record,
+    next_focus,
+    save_record,
+    select_topics,
+    should_persist,
+)
+from ..game_switch import atomic_write_json
+from ..new_corner_production import validate_record
+from ..new_corner_runtime import CornerRuntimeError
+from .base import AdapterError
+from .new_corner_program import NewCornerProgramViewAdapter
+
+VIEW_NAME = "ai-civilization-observer-view"
+PENDING_FILENAME = "ai_civ_observer_pending.json"
+SOURCE_PRIORITY = ["moyogarden-passive-snapshot", "moyogarden-health", "moyogarden-meta"]
+SOURCE_ACCESS_NOTE = (
+    "Read-only passive GET observation. /api/events is intentionally not "
+    "called because upstream currently marks activity there; events are "
+    "filtered from the passive snapshot instead."
+)
+MATERIAL_CONTRACT = {
+    "observerContract": "ai-civ-observer-v1",
+    "maxResponseBytes": OBSERVATION_MAX_BYTES,
+    "passiveSnapshotHeader": "x-moyo-prefetch: 1",
+    "eventsEndpointUsed": False,
+}
+LABELS_POLICY = "Every generated segment must be labeled fact, analysis, forecast, or caveat."
+MAX_TEXT_CHARS = 260
+MAX_LIST_ITEMS = 8
+
+
+def _clip(value, limit=MAX_TEXT_CHARS) -> str:
+    text = " ".join(str(value or "").split())
+    if len(text) > limit:
+        text = text[: limit - 1].rstrip() + "…"
+    return text or "不明"
+
+
+def _list(values, *, fallback: str) -> list[str]:
+    result = []
+    for value in values:
+        text = _clip(value, 180)
+        if text not in result:
+            result.append(text)
+        if len(result) >= MAX_LIST_ITEMS:
+            break
+    return result or [fallback]
+
+
+def _signed(value) -> str:
+    if type(value) is not int or isinstance(value, bool):
+        return "不明"
+    return f"{value:+d}"
+
+
+def _count(value) -> str:
+    if type(value) is not int or isinstance(value, bool):
+        return "不明"
+    return str(value)
+
+
+def _material_item(response) -> dict:
+    raw = response.text.encode("utf-8")
+    excerpt = _clip(response.text, 512)
+    return {
+        "url": response.url,
+        "body_sha256": hashlib.sha256(raw).hexdigest(),
+        "text_sha256": hashlib.sha256(raw).hexdigest(),
+        "excerpt_sha256": hashlib.sha256(excerpt.encode("utf-8")).hexdigest(),
+        "excerpt": excerpt,
+        "query_indexes": [0],
+    }
+
+
+def _topic_texts(topics) -> list[str]:
+    return _list(
+        (f"{topic['title']}（{topic['kind']}）" for topic in topics),
+        fallback="今回は紹介すべき変化なし。",
+    )
+
+
+def _why_it_matters(topics) -> str:
+    kinds = {topic.get("kind") for topic in topics}
+    if kinds & {"births", "deaths", "population_delta"}:
+        return (
+            "個体数や居住者集合の増減は、文明の成長・衰退・移住を追ううえで最も基本的な変化です。"
+            "今後の定着や衰退を判断する基線になります。"
+        )
+    if kinds & {"construction_completed", "construction_started", "trade_completed", "trade_failed", "resource_depleted"}:
+        return (
+            "建設・交易・資源のイベントは、世界の中で何が作られ、何が不足し、"
+            "どこへ活動が移りつつあるかを示します。"
+        )
+    if topics:
+        return "公開イベントの積み重ねから、世界の状態が静かに変化しているかを追跡できます。"
+    return "変化が少ない観測窓も、文明が安定しているか停滞しているかを判断する材料になります。"
+
+
+def observer_record_payload(draft: dict, responses) -> dict:
+    """Convert the observer draft into the generic bounded corner record."""
+
+    metrics = draft["metrics"]
+    population = metrics.get("populationLiving")
+    population_text = str(population) if type(population) is int else "不明"
+    delta = draft.get("populationDelta")
+    births = draft.get("births")
+    deaths = draft.get("deaths")
+    if draft.get("previousTick") is None:
+        changed = [
+            f"tick {draft['tick']} の初回観測。前回の完全な living agent id 集合が無いため、出生・死亡の窓増分は計算不能。",
+            "今回の観測を次回差分の基線として保存する。",
+        ]
+    else:
+        changed = [
+            f"観測窓: tick {draft['previousTick']} → {draft['tick']}",
+            f"人口は {population_text} 体（前回比 {_signed(delta)}）、新規 {_count(births)} 体 / 消失 {_count(deaths)} 体。",
+        ]
+    if draft.get("topics"):
+        changed.append(f"未紹介イベントから重要度順に {len(draft['topics'])} 件を選出。")
+    else:
+        changed.append("今回は紹介すべき変化なし。")
+
+    health = draft.get("health") if isinstance(draft.get("health"), dict) else {}
+    paused = health.get("paused")
+    paused_text = "停止中" if paused is True else "進行中" if paused is False else "不明"
+    current_metrics = [
+        f"観測リージョン: {draft['regionId']} / tick {draft['tick']}",
+        f"人口: {population_text} 体",
+        f"前回比: {_signed(delta)} / 新規 {_count(births)} / 消失 {_count(deaths)}",
+        f"simulation: {health.get('tickMode', '不明')} / {paused_text}",
+    ]
+    urls = []
+    for response in responses:
+        if response.url not in urls:
+            urls.append(response.url)
+    snapshot_url = next((url for url in urls if "/api/world/snapshot" in url), urls[0])
+    items = [_material_item(response) for response in responses]
+    observation = {
+        "title": "AI文明観察日記",
+        "topicId": f"ai-civ-{draft['regionId']}-{draft['tick']}",
+        "question": f"{draft['regionId']} のAI社会で前回から何が変わったか",
+        "summary": _clip(" ".join(draft.get("lines") or changed), 300),
+        "currentMetrics": _list(current_metrics, fallback="主要指標を取得できない。"),
+        "whatChanged": _list(changed, fallback="前回からの変化を計算できない。"),
+        "topics": _topic_texts(draft.get("topics") or []),
+        "whyItMatters": _why_it_matters(draft.get("topics") or []),
+        "nextFocus": _list(draft.get("nextFocus") or [], fallback="大きな変化がないか、次回も同じ指標を定点観測する。"),
+        "limitations": (
+            "1リージョンの公開スナップショットだけを使う。agent id 集合差分では出生と移入、"
+            "死亡と移出を区別できない。"
+        ),
+        "uncertainty": (
+            "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"
+            "原因候補は断定ではなく追跡対象として扱う。"
+        ),
+        "labelsPolicy": LABELS_POLICY,
+        "segmentLabels": ["fact", "analysis", "forecast", "caveat"],
+        "primarySources": urls,
+        "sourcePriority": list(SOURCE_PRIORITY),
+        "citationKeepUrl": True,
+        "url": snapshot_url,
+        "materialContract": dict(MATERIAL_CONTRACT),
+        "sourceAccessNote": SOURCE_ACCESS_NOTE,
+    }
+    return {
+        "schemaVersion": 1,
+        "corner": CORNER_ID,
+        "isSyntheticFixture": False,
+        "production": {
+            "adapter": "ai_civ_observer",
+            "regionId": draft["regionId"],
+            "tick": draft["tick"],
+            "passiveEventsFilter": True,
+        },
+        "verifiedWebMaterial": {
+            "status": "ok",
+            "items": items,
+            "queries_used": ["meta", "health", "passive-snapshot"],
+        },
+        "observation": observation,
+    }
+
+
+def pending_path(state_dir) -> Path:
+    return Path(state_dir) / PENDING_FILENAME
+
+
+def write_pending(state_dir, record: dict, *, persist: bool) -> Path:
+    path = pending_path(state_dir)
+    payload = {
+        "schemaVersion": 1,
+        "pendingId": str(uuid.uuid4()),
+        "persist": persist is True,
+        "record": record,
+    }
+    atomic_write_json(path, payload)
+    return path
+
+
+def finalize_pending(state_dir) -> bool:
+    path = pending_path(state_dir)
+    try:
+        pending = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return False
+    if (not isinstance(pending, dict) or pending.get("schemaVersion") != 1
+            or not isinstance(pending.get("record"), dict)):
+        return False
+    try:
+        if pending.get("persist") is True:
+            save_record(state_dir, pending["record"])
+        path.unlink(missing_ok=True)
+    except OSError:
+        return False
+    return True
+
+
+class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
+    """A generation-bound local server showing one passive civilization observation."""
+
+    def __init__(self, g, spec):
+        super().__init__(g, spec)
+        self._pending_observer_record = None
+        self._pending_persist = False
+
+    def build_session_payload(self) -> dict:
+        try:
+            config = load_ai_civ_observer_config(self.g)
+        except AiCivObserverConfigError:
+            raise AdapterError("ai-civilization observer is not configured") from None
+        if config["enabled"] is not True:
+            raise AdapterError("ai-civilization observer is disabled")
+
+        try:
+            previous = load_record(self.g.state_dir)
+        except (OSError, ValueError, UnicodeError):
+            raise AdapterError("ai-civilization observer previous record is invalid") from None
+        try:
+            fetched = fetch_observation(
+                str(config["base_url"]),
+                region_id=str(config.get("region_id") or ""),
+                previous=previous,
+            )
+        except (AiCivObserverFetchError, ValueError, TypeError, KeyError) as exc:
+            raise AdapterError("ai-civilization passive observation unavailable") from exc
+
+        observation = fetched.observation
+        seen_event_ids = []
+        if isinstance(previous, dict):
+            raw_seen = previous.get("seenEventIds")
+            if not isinstance(raw_seen, list) or any(not isinstance(x, str) or not x for x in raw_seen):
+                raise AdapterError("ai-civilization observer seen-event state is invalid")
+            seen_event_ids = raw_seen
+        try:
+            diff = diff_observation(observation, previous, seen_event_ids)
+            topics = select_topics(diff)
+            focus = next_focus(diff, topics)
+            draft = build_diary_draft(observation, diff, topics, focus)
+            # Attach the health fields needed by the broadcast transform without
+            # changing the persisted observer record contract.
+            draft["health"] = dict(observation["health"])
+            # Upstream timestamps are milliseconds since epoch, not ISO text. The
+            # persisted schema requires a readable bounded observation time, so use
+            # the adapter clock only here; the simulation tick remains authoritative.
+            from datetime import datetime, timezone, timedelta
+
+            observed_at = datetime.now(timezone(timedelta(hours=9))).isoformat(timespec="seconds")
+            observer_record = build_record(
+                observation,
+                observed_at=observed_at,
+                source_base_url=str(config["base_url"]),
+                diff=diff,
+                topics=topics,
+                seen_event_ids=seen_event_ids,
+            )
+            record = observer_record_payload(draft, fetched.responses)
+            validate_record(record, CORNER_ID)
+        except (CornerRuntimeError, TypeError, ValueError, KeyError, OSError):
+            raise AdapterError("ai-civilization observer record failed the runtime contract") from None
+
+        self._pending_observer_record = observer_record
+        self._pending_persist = should_persist(observation, previous)
+        return {"corner": CORNER_ID, "record": record}
+
+    def write_session_payload(self):
+        payload = super().write_session_payload()
+        if self._pending_observer_record is None:
+            raise AdapterError("ai-civilization observer pending record missing")
+        write_pending(
+            self.g.state_dir,
+            self._pending_observer_record,
+            persist=self._pending_persist,
+        )
+        return payload
+
+
+def make_ai_civ_observer_view_adapter(g, spec):
+    if spec.game != VIEW_NAME:
+        raise AdapterError(f"ai-civilization observer view is not registered for {spec.game}")
+    return AiCivObserverProgramViewAdapter(g, spec)
