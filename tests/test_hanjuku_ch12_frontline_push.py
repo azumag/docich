@@ -79,8 +79,11 @@ def test_scenario_b6_sends_three_then_front_attacks_after_arrival():
                 **{c: [f'守り{c}'] for c in CAP6}}
     first = candidates(state(garrison, CAP6))
     sent = [o for o in first if o.get('source') == HOME and o.get('purpose') == 'move']
-    assert len(sent) == 3, first          # 本城6名 - keep3
-    assert len({o['general'] for o in sent}) == 3
+    # ヘリオポリスはハブ移動としてボス開放前に発火する（主人公1件を含む）。
+    assert any(o.get('hero_hub_move') is True and o['general'] == HERO for o in sent), sent
+    relay_sent = [o for o in sent if o['general'] != HERO]
+    assert len(relay_sent) == 3, first          # 本城6名 - keep3（中継分）
+    assert len({o['general'] for o in relay_sent}) == 3
     # 到着後の世界状態で組み直すと前線から攻撃が出る。
     arrived = {c: list(names) for c, names in garrison.items()}
     for order in sent:
