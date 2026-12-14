@@ -178,6 +178,10 @@ def test_chained_attacker_opens_resources_even_when_a_card_remains():
     assert policy._survival_needed(ordinary) is False
     assert policy._continuous_attack_resource_check(cur) is True
     assert policy._survival_needed(cur) is True
+    mem = {'egg_uses': {'リディア': 1}, 'egg_spent': {}, 'step': 'A:continuous',
+           'chapter': 12, 'sorties': {}, 'captured': []}
+    assert policy._egg_before_retreat(mem, dict(cur, step='A:continuous')) is True
+    assert policy._egg_before_retreat(mem, dict(ordinary, step='A:continuous')) is False
 
 
 def test_continuous_attack_resource_check_stays_off_a_clear_melee_finish():
@@ -188,3 +192,18 @@ def test_continuous_attack_resource_check_stays_off_a_clear_melee_finish():
            'card_evidence_version': 1}
     assert policy._melee_balance(cur)['ally_melee_score'] > policy._melee_balance(cur)['enemy_melee_score']
     assert policy._continuous_attack_resource_check(cur) is False
+
+
+def test_continuous_attack_resource_check_excludes_non_castle_and_proven_empty_cases():
+    base = {'ally': 'リディア', 'enemy': 'ジン', 'ally_hp': 72, 'enemy_hp': 89,
+            'start_ally_hp': 72, 'start_enemy_hp': 89, 'side': 'attack',
+            'continuous_attack': True, 'castle': 'ヘリオポリス',
+            'planned_cards': ['ノリウツール'], 'cards_used': [],
+            'card_evidence_version': 1}
+    for patch in ({'side': 'defense'}, {'event_duel': True}, {'egg_battle': True},
+                  {'card_summon_observed': True}, {'enemy_summon_observed': True},
+                  {'enemy': 'クーモン'}):
+        assert policy._continuous_attack_resource_check(dict(base, **patch)) is False
+    empty = dict(base, start_ally_hp=90, planned_cards=[], own_egg_zero_observed=True)
+    assert policy._worn_resource_possible(empty) is False
+    assert policy._survival_needed(empty) is False
