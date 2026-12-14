@@ -9,14 +9,16 @@ apply="${APPLY:-0}"
 snap_cache_root="/var/lib/snapd/cache"
 snap_cache_explicit=0
 stage_filter="all"
+sys_tmp="/tmp"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --stage|--only) stage_filter="$2"; shift 2 ;;
     --snap-cache-root) snap_cache_root="$2"; snap_cache_explicit=1; shift 2 ;;
-    --root|--home-root|--sys-tmp) shift 2 ;;
+    --sys-tmp) sys_tmp="$2"; shift 2 ;;
+    --root|--home-root) shift 2 ;;
     *)
-      if [[ "$stage_filter" == "all" && "$1" =~ ^(journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run)$ ]]; then
+      if [[ "$stage_filter" == "all" && "$1" =~ ^(journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run|sys_tmp_test_artifacts)$ ]]; then
         stage_filter="$1"; shift
       else
         echo "unknown option: $1" >&2; exit 2
@@ -37,10 +39,20 @@ if [[ "$apply" == 1 && "$snap_cache_root" != "/var/lib/snapd/cache" ]]; then
   fi
 fi
 
+if [[ "$apply" == 1 && "$sys_tmp" != "/tmp" ]]; then
+  if [[ "${STORAGE_RECLAIM_TEST_ALLOW_CUSTOM_SYS_TMP:-0}" != "1" ]]; then
+    echo "refusing non-default sys-tmp root in APPLY mode: $sys_tmp" >&2
+    exit 2
+  fi
+fi
+
 case "$stage_filter" in
-  all|journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run) ;;
+  all|journal_vacuum|apt_clean|snap_disabled|snapd_cache|docker_prune|logrotate_install|logrotate_run|sys_tmp_test_artifacts) ;;
   *) echo "invalid stage: $stage_filter" >&2; exit 2 ;;
 esac
+
+canonical_sys_tmp="$(readlink -f "$sys_tmp" 2>/dev/null || true)"
+[[ -n "$canonical_sys_tmp" ]] && sys_tmp="$canonical_sys_tmp"
 
 say() { printf '%s\n' "$*"; }
 stage_line() { printf 'stage=%s result=%s reason=%s\n' "$1" "$2" "$3"; }
@@ -58,6 +70,65 @@ is_older_than() {
   now="$(date +%s)"
   mtime="$(mtime_of "$path")" || return 1
   (( now - mtime > days * 86400 ))
+}
+
+artifact_refs() {
+  local ps_out line proc_out path
+  if ! ps_out="$(ps -eww -o args= 2>/dev/null)"; then
+    return 1
+  fi
+  while IFS= read -r line; do
+    [[ "$line" == *storage_reclaim_staged* ]] && continue
+    for path in "$@"; do
+      if [[ "$line" == *"$path"* ]]; then printf '%s\n' "$path"; fi
+    done
+  done <<< "$ps_out"
+  if [[ -d /proc ]]; then
+    if ! proc_out="$(sudo -n python3 -c 'import os
+for pid in os.listdir("/proc"):
+    if not pid.isdigit():
+        continue
+    proc = "/proc/" + pid
+    try:
+        print(os.readlink(proc + "/cwd"))
+    except FileNotFoundError:
+        pass
+    try:
+        fds = os.listdir(proc + "/fd")
+    except FileNotFoundError:
+        continue
+    for fd in fds:
+        try:
+            print(os.readlink(proc + "/fd/" + fd))
+        except FileNotFoundError:
+            pass' 2>/dev/null)"; then
+      return 1
+    fi
+    while IFS= read -r line; do
+      [[ -n "$line" ]] || continue
+      for path in "$@"; do
+        if [[ "$line" == "$path" || "$line" == "$path"/* ]]; then printf '%s\n' "$path"; fi
+      done
+    done <<< "$proc_out"
+  fi
+}
+
+ref_listed() {
+  local needle="$1" refs="$2" line
+  while IFS= read -r line; do
+    [[ "$line" == "$needle" ]] && return 0
+  done <<< "$refs"
+  return 1
+}
+
+sys_tmp_candidate_idle() {
+  local path="$1" recent
+  [[ -d "$path" && ! -L "$path" && -O "$path" ]] || return 1
+  is_older_than "$path" 1 || return 1
+  if ! recent="$(find "$path" -mindepth 1 -mtime -1 -print -quit 2>/dev/null)"; then
+    return 2
+  fi
+  [[ -z "$recent" ]]
 }
 
 should_run() {
@@ -269,6 +340,48 @@ if should_run logrotate_run; then
     if [[ $rc -eq 0 ]]; then stage_line logrotate_run ok none
     elif [[ "$err" == *"password is required"* || "$err" == *"a password is required"* || "$err" == *"sudo:"* ]]; then stage_line logrotate_run failed sudo_denied
     else stage_line logrotate_run failed command_failed; fi
+  fi
+fi
+
+if should_run sys_tmp_test_artifacts; then
+  rc_all=0; reason="none"; found=0; targeted=0
+  candidates=()
+  for path in "$sys_tmp"/vmops-gw-* "$sys_tmp"/vmops-config-* "$sys_tmp"/playwright_chromiumdev_profile-*; do
+    [[ -e "$path" || -L "$path" ]] || continue
+    found=1
+    base="$(basename "$path")"
+    [[ "$base" =~ ^(vmops-gw|vmops-config|playwright_chromiumdev_profile)-[A-Za-z0-9_.=-]+$ ]] || continue
+    sys_tmp_candidate_idle "$path"; idle_rc=$?
+    if [[ $idle_rc -eq 0 ]]; then
+      candidates+=("$path")
+    elif [[ $idle_rc -eq 2 ]]; then
+      rc_all=1; reason="command_failed"
+    fi
+  done
+  if [[ ${#candidates[@]} -gt 0 && $rc_all -eq 0 ]]; then
+    if ! refs="$(artifact_refs "${candidates[@]}")"; then
+      rc_all=1; reason="command_failed"
+    else
+      for path in "${candidates[@]}"; do
+        ref_listed "$path" "$refs" && continue
+        sys_tmp_candidate_idle "$path"; idle_rc=$?
+        if [[ $idle_rc -eq 2 ]]; then
+          rc_all=1; reason="command_failed"; continue
+        fi
+        [[ $idle_rc -eq 0 ]] || continue
+        targeted=$(( targeted + 1 ))
+        if [[ "$apply" == 1 ]] && ! rm -rf -- "$path" 2>/dev/null; then
+          rc_all=1; reason="command_failed"
+        fi
+      done
+    fi
+  fi
+  if [[ $rc_all -ne 0 ]]; then
+    stage_line sys_tmp_test_artifacts failed "$reason"
+  elif [[ $found -eq 0 || $targeted -eq 0 ]]; then
+    stage_line sys_tmp_test_artifacts ok skipped
+  else
+    stage_line sys_tmp_test_artifacts ok none
   fi
 fi
 
