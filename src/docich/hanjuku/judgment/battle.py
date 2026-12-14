@@ -3943,7 +3943,7 @@ def _egg_before_retreat(mem, cur, *, menu=False):
             # wait behind another probe of the same unreliable command box.
             and not _summon_class_enemy(cur)
             and (_critical_survival_needed(cur) or _ally_burst_danger(cur, hp)
-                 or not cur.get('planned_cards'))
+                 or _dying_with_egg(mem, cur) or not cur.get('planned_cards'))
             and _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur)
             and not spent and not rescue.get('exhausted')
             and (menu or (int(rescue.get('opens') or 0) < 12
