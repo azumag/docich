@@ -162,6 +162,8 @@ _BOARD_JS = r"""(() => {
     for (let y = 0; y < h; y += 1) {
       const row = (y & 3) * 4;
       for (let x = 0, i = y * w * 4; x < w; x += 1, i += 4) {
+        // Near black stays flat, so the void does not turn into a grey grid.
+        if (d[i] + d[i + 1] + d[i + 2] < 40) continue;
         const t = BAYER[row + (x & 3)] * STEP;
         d[i] = Math.round((d[i] + t) / STEP) * STEP;
         d[i + 1] = Math.round((d[i + 1] + t) / STEP) * STEP;
@@ -366,10 +368,12 @@ _BOARD_JS = r"""(() => {
       if (hero0) {
         const r = hero0.u * (overview ? 2.2 : 3.2);
         const glow = ctx.createRadialGradient(hero0.bx, hero0.by, 0, hero0.bx, hero0.by, r);
-        glow.addColorStop(0, 'rgba(255,176,92,.34)');
-        glow.addColorStop(0.45, 'rgba(255,140,60,.13)');
+        glow.addColorStop(0, 'rgba(255,200,140,.75)');
+        glow.addColorStop(0.45, 'rgba(255,170,100,.3)');
         glow.addColorStop(1, 'rgba(255,120,40,0)');
         ctx.save();
+        // Overlay brightens the lit ground but leaves the black void black.
+        ctx.globalCompositeOperation = 'overlay';
         ctx.translate(hero0.bx, hero0.by);
         ctx.scale(1, 0.62);
         ctx.translate(-hero0.bx, -hero0.by);
@@ -390,7 +394,8 @@ _BOARD_JS = r"""(() => {
         ctx.fillText(ch, cx, cy);
       }
 
-      const labels = [];
+      // Letters are kept for the sharp pass after the (possibly pixelated) scene.
+      const labels = [], signs = [];
       // A figurine with a soft contact shadow; the sprite is baked once per model.
       function figure(key, x, y, facing) {
         const s = standing(x, y), info = figures.describe(key);
@@ -448,16 +453,14 @@ _BOARD_JS = r"""(() => {
           for (let i = 0; i < 4; i += 1) {
             block(x + 0.08, y + 0.7 - i * 0.2, x + 0.92, y + 0.9 - i * 0.2, 0, 0.14 * (i + 1), '#7a6c58', l, false);
           }
-          const at = p(x + 0.5, y + 0.4, 1.1);
-          letter('<', at[0], at[1], focal / depthOf(y, 0) * 0.8);
+          signs.push(['<', p(x + 0.5, y + 0.4, 1.1), focal / depthOf(y, 0) * 0.8]);
         } else if (t === 'down') {
           // Steps sinking into the dark.
           quad(x + 0.06, y + 0.06, x + 0.94, y + 0.94, 0, '#000', rgb('#8a7a62', l));
           for (let i = 0; i < 4; i += 1) {
             quad(x + 0.14, y + 0.74 - i * 0.18, x + 0.86, y + 0.88 - i * 0.18, 0, rgb('#6e6150', l * (0.95 - i * 0.22)));
           }
-          const at = p(x + 0.5, y + 0.4, 0.9);
-          letter('>', at[0], at[1], focal / depthOf(y, 0) * 0.8);
+          signs.push(['>', p(x + 0.5, y + 0.4, 0.9), focal / depthOf(y, 0) * 0.8]);
         } else if (t === 'trap') {
           for (const dx of [0.2, 0.5, 0.8]) {
             poly([p(x + dx - 0.13, y + 0.62, 0), p(x + dx, y + 0.5, 0.45), p(x + dx + 0.13, y + 0.62, 0)],
@@ -496,7 +499,7 @@ _BOARD_JS = r"""(() => {
           item(x, y, ch);
         } else if (t === 'other') {
           const s = standing(x, y);
-          letter(ch, s.bx, s.by - s.u * 0.4, s.u * 0.8);
+          signs.push([ch, [s.bx, s.by - s.u * 0.4], s.u * 0.8]);
         }
       }
 
@@ -536,6 +539,7 @@ _BOARD_JS = r"""(() => {
         ctx.strokeRect(bx - size * 0.45 + 0.5, by - size * 0.55 + 0.5, size * 0.9 - 1, size * 1.1 - 1);
         letter(ch, bx, by, size, color);
       }
+      for (const [ch, at, size] of signs) letter(ch, at[0], at[1], size);
       for (const [x, y, ch] of labels) badge(x, y, ch);
       if (player) badge(player.x, player.y, '@', '#f2c96a');
 
