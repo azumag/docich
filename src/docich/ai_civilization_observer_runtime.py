@@ -62,6 +62,12 @@ OBSERVER_FACTION_CAP = 8
 OBSERVER_FACTION_NAME_MAX_CHARS = 80
 OBSERVER_FACTION_COUNT_MAX = 1_000_000
 OBSERVER_RESOURCE_KINDS = ("wood", "stone", "food")
+OBSERVER_FLOW_HISTORY_KEYS = (
+    "newborns",
+    "arrivals",
+    "confirmedDeaths",
+    "unattributedDepartures",
+)
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -184,7 +190,8 @@ def _metrics_history_entry(value) -> dict:
         raise ObserverRuntimeError("metrics history entries must be objects")
     if not {"tick", "observedAt", "populationLiving"} <= set(value):
         raise ObserverRuntimeError("metrics history entries are missing required fields")
-    if not set(value) <= {"tick", "observedAt", "populationLiving", "births", "deaths"}:
+    allowed = {"tick", "observedAt", "populationLiving", "births", "deaths"} | set(OBSERVER_FLOW_HISTORY_KEYS)
+    if not set(value) <= allowed:
         raise ObserverRuntimeError("metrics history entries carry unknown fields")
     tick = _as_int(value.get("tick"))
     population = _as_int(value.get("populationLiving"))
@@ -197,12 +204,20 @@ def _metrics_history_entry(value) -> dict:
         "observedAt": value["observedAt"],
         "populationLiving": population,
     }
-    for key in ("births", "deaths"):
+    for key in ("births", "deaths") + OBSERVER_FLOW_HISTORY_KEYS:
         if key in value:
             count = _as_int(value.get(key))
             if count is None or not 0 <= count <= OBSERVER_MAX_TRACKED_AGENT_IDS:
                 raise ObserverRuntimeError("metrics history birth/death count is invalid")
             entry[key] = count
+    flow_present = [key in value for key in OBSERVER_FLOW_HISTORY_KEYS]
+    if any(flow_present):
+        if not all(flow_present) or "births" not in entry or "deaths" not in entry:
+            raise ObserverRuntimeError("metrics history demographic flow is incomplete")
+        if entry["births"] != entry["newborns"] + entry["arrivals"]:
+            raise ObserverRuntimeError("metrics history arrivals do not match its window births")
+        if entry["deaths"] != entry["confirmedDeaths"] + entry["unattributedDepartures"]:
+            raise ObserverRuntimeError("metrics history departures do not match its window deaths")
     return entry
 
 
@@ -1825,6 +1840,12 @@ def build_record(
     if diff["births"] is not None and diff["deaths"] is not None:
         current_point["births"] = diff["births"]
         current_point["deaths"] = diff["deaths"]
+    flow = diff.get("demographicFlow")
+    if isinstance(flow, dict) and flow.get("classificationPresent") is True:
+        for key in OBSERVER_FLOW_HISTORY_KEYS:
+            if key not in flow:
+                raise ObserverRuntimeError("demographic flow history fields are incomplete")
+            current_point[key] = flow[key]
     current_point = _metrics_history_entry(current_point)
     if not history or current["tick"] > history[-1]["tick"]:
         history.append(current_point)

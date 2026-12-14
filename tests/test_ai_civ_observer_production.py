@@ -16,6 +16,7 @@ from docich.adapters.ai_civ_observer_program import (  # noqa: E402
     finalize_pending,
     pending_path,
     write_pending,
+    observer_record_payload,
 )
 from docich.ai_civ_observer_narration import NarrationResult  # noqa: E402
 from docich.ai_civ_observer_client import (  # noqa: E402
@@ -375,6 +376,93 @@ def test_previous_record_filters_events_and_marks_introduced_events_pending(tmp_
     assert set(pending["record"]["seenEventIds"]) == {"evt-1", "evt-2"}
     assert [entry["tick"] for entry in pending["record"]["metricsHistory"]] == [30, 42]
     assert [entry["tick"] for entry in pending["record"]["journal"]] == [30, 42]
+
+
+def test_population_trend_includes_classified_flow_sparklines():
+    from docich.adapters.ai_civ_observer_program import _population_trend_text
+
+    text = _population_trend_text([
+        {
+            "tick": 1,
+            "populationLiving": 10,
+            "births": 2,
+            "deaths": 1,
+            "newborns": 1,
+            "arrivals": 1,
+            "confirmedDeaths": 1,
+            "unattributedDepartures": 0,
+        },
+        {
+            "tick": 2,
+            "populationLiving": 11,
+            "births": 1,
+            "deaths": 0,
+            "newborns": 1,
+            "arrivals": 0,
+            "confirmedDeaths": 0,
+            "unattributedDepartures": 0,
+        },
+    ])
+    assert text is not None
+    assert "人口推移:" in text
+    assert "窓内訳(最大1) 出生" in text
+    assert "流入" in text
+    assert "死亡確認" in text
+
+    legacy = _population_trend_text([
+        {"tick": 1, "populationLiving": 10},
+        {"tick": 2, "populationLiving": 11},
+    ])
+    assert legacy is not None
+    assert "窓内訳" not in legacy
+
+
+def test_record_payload_places_the_flow_trend_in_current_metrics():
+    class Response:
+        url = f"{BASE_URL}/api/world/snapshot?region=garden-1"
+        text = "{}"
+
+    history = [
+        {
+            "tick": 1,
+            "observedAt": "2026-12-15T00:00:00+09:00",
+            "populationLiving": 10,
+            "births": 2,
+            "deaths": 1,
+            "newborns": 1,
+            "arrivals": 1,
+            "confirmedDeaths": 1,
+            "unattributedDepartures": 0,
+        },
+        {
+            "tick": 2,
+            "observedAt": "2026-12-15T00:05:00+09:00",
+            "populationLiving": 11,
+            "births": 1,
+            "deaths": 0,
+            "newborns": 1,
+            "arrivals": 0,
+            "confirmedDeaths": 0,
+            "unattributedDepartures": 0,
+        },
+    ]
+    draft = {
+        "regionId": "garden-1",
+        "tick": 2,
+        "previousTick": 1,
+        "populationDelta": 1,
+        "births": 1,
+        "deaths": 0,
+        "metrics": {},
+        "metricsHistory": history,
+        "worldMap": "地図:",
+        "topics": [],
+        "lines": [],
+        "nextFocus": [],
+        "health": {},
+    }
+    payload = observer_record_payload(draft, [Response()])
+    assert any("窓内訳(最大1) 出生" in item for item in payload["observation"]["currentMetrics"])
 
 
 def test_fetch_error_or_disabled_config_fails_closed_without_payload(tmp_path, monkeypatch):

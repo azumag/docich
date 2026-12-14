@@ -138,8 +138,59 @@ def _why_it_matters(topics) -> str:
 _SPARKLINE_BLOCKS = "▁▂▃▄▅▆▇█"
 
 
+def _sparkline(values) -> str:
+    low, high = min(values), max(values)
+    if high == low:
+        return _SPARKLINE_BLOCKS[0] * len(values)
+    return "".join(
+        _SPARKLINE_BLOCKS[round((value - low) * 7 / (high - low))]
+        for value in values
+    )
+
+
+def _count_sparkline(values, maximum: int) -> str:
+    """Zero-based count sparkline on one shared scale for all flow series."""
+
+    if maximum <= 0:
+        return _SPARKLINE_BLOCKS[0] * len(values)
+    return "".join(
+        _SPARKLINE_BLOCKS[round(value * 7 / maximum)]
+        for value in values
+    )
+
+
+def _flow_sparkline_text(history) -> str | None:
+    """Compact per-window demographic-flow trends on a shared count scale."""
+
+    series = []
+    for key, label in (
+        ("newborns", "出生"),
+        ("arrivals", "流入"),
+        ("confirmedDeaths", "死亡確認"),
+        ("unattributedDepartures", "未確認消失"),
+    ):
+        values = []
+        for entry in history:
+            if key not in entry:
+                continue
+            count = entry.get(key)
+            if (type(count) is not int or isinstance(count, bool) or count < 0):
+                return None
+            values.append(count)
+        if len(values) >= 2:
+            series.append((label, values[-12:]))
+    if not series:
+        return None
+    maximum = max(value for _, values in series for value in values)
+    rendered = " ".join(
+        f"{label}{_count_sparkline(values, maximum)}"
+        for label, values in series
+    )
+    return f"窓内訳(最大{maximum}) {rendered}"
+
+
 def _population_trend_text(history) -> str | None:
-    """Render the bounded stored population history as a compact text graph."""
+    """Render bounded stored population and demographic-flow text graphs."""
 
     if not isinstance(history, list) or len(history) < 2 or len(history) > OBSERVER_METRICS_HISTORY_CAP:
         return None
@@ -159,16 +210,12 @@ def _population_trend_text(history) -> str | None:
 
     shown = points[-12:]
     values = [population for _, population in shown]
-    low, high = min(values), max(values)
-    if high == low:
-        graph = _SPARKLINE_BLOCKS[0] * len(values)
-    else:
-        graph = "".join(
-            _SPARKLINE_BLOCKS[round((population - low) * 7 / (high - low))]
-            for population in values
-        )
     sequence = "→".join(str(population) for population in values)
-    return f"人口推移: {graph}（{sequence}、直近{len(values)}観測）"
+    text = f"人口推移: {_sparkline(values)}（{sequence}、直近{len(values)}観測）"
+    flow_text = _flow_sparkline_text(history)
+    if flow_text is not None:
+        text += f" / {flow_text}"
+    return text
 
 
 def _faction_metrics_text(metrics) -> str | None:
@@ -314,8 +361,9 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "whyItMatters": _clip(why_source, 800),
         "nextFocus": _list(focus_source, fallback="大きな変化がないか、次回も同じ指標を定点観測する。"),
         "limitations": (
-            "1リージョンの公開スナップショットだけを使う。agent id 集合差分では出生と移入、"
-            "死亡と移出を区別できない。"
+            "1リージョンの公開スナップショットだけを使う。人口件数は agent id 集合差分が正本で、"
+            "birthTick と agent_died event がある範囲だけ出生・死亡確認へ分類する。"
+            "証拠のない移動は移住と断定せず、原因不明のまま残す。"
         ),
         "uncertainty": (
             "公開イベントは世界の全部ではなく、観測窓の外やイベント化されない変化は残る。"

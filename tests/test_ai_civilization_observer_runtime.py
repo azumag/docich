@@ -566,6 +566,12 @@ def test_runtime_metrics_history_is_seeded_appended_and_not_duplicated():
     assert [entry["tick"] for entry in record["metricsHistory"]] == [30, 42]
     assert record["metricsHistory"][-1]["populationLiving"] == record["metrics"]["populationLiving"]
     assert record["metricsHistory"][-1]["births"] == diff["births"]
+    assert {key: record["metricsHistory"][-1][key] for key in mod.OBSERVER_FLOW_HISTORY_KEYS} == {
+        "newborns": 2,
+        "arrivals": 0,
+        "confirmedDeaths": 0,
+        "unattributedDepartures": 2,
+    }
 
     same_tick_diff = mod.diff_observation(data, record)
     same_tick_record = mod.build_record(
@@ -619,6 +625,54 @@ def test_runtime_metrics_history_is_bounded_and_fail_closed():
     ]
     with pytest.raises(ValueError):
         mod.diff_observation(data, inconsistent)
+
+    partial_flow = copy.deepcopy(previous)
+    partial_flow["metricsHistory"] = [
+        {
+            "tick": 1,
+            "observedAt": "2026-10-16T00:00:00+09:00",
+            "populationLiving": 3,
+            "births": 1,
+            "deaths": 1,
+            "newborns": 1,
+            "arrivals": 0,
+        },
+    ]
+    with pytest.raises(ValueError, match="demographic flow is incomplete"):
+        mod.diff_observation(data, partial_flow)
+
+    inconsistent_flow = copy.deepcopy(previous)
+    inconsistent_flow["metricsHistory"] = [
+        {
+            "tick": 1,
+            "observedAt": "2026-10-16T00:00:00+09:00",
+            "populationLiving": 3,
+            "births": 1,
+            "deaths": 1,
+            "newborns": 0,
+            "arrivals": 0,
+            "confirmedDeaths": 1,
+            "unattributedDepartures": 0,
+        },
+    ]
+    with pytest.raises(ValueError, match="arrivals do not match"):
+        mod.diff_observation(data, inconsistent_flow)
+
+    valid_flow = copy.deepcopy(previous)
+    valid_flow["metricsHistory"] = [
+        {
+            "tick": 1,
+            "observedAt": "2026-10-16T00:00:00+09:00",
+            "populationLiving": 3,
+            "births": 1,
+            "deaths": 1,
+            "newborns": 1,
+            "arrivals": 0,
+            "confirmedDeaths": 1,
+            "unattributedDepartures": 0,
+        },
+    ]
+    assert mod.diff_observation(data, valid_flow)["metricsHistory"]
 
     regressed = copy.deepcopy(data)
     regressed["snapshot"]["tick"] = 1
