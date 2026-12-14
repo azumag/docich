@@ -1163,20 +1163,26 @@ def _hero_retreat_menu(screen, mem, cur):
     cur['card_flow'] = None
     flow['selected'] = flow.get('selected', 0) + 1
     flow['wait'] = 0
+    predecessor_egg = (cur.get('predecessor_egg_evidence')
+                       if isinstance(cur.get('predecessor_egg_evidence'), dict) else {})
     _record(mem, 'battle_hero_retreat_select', **_battle_labels(cur),
             general=cur.get('ally'), enemy=cur.get('enemy'),
             castle=cur.get('castle'), side=cur.get('side'), choice='たいきゃく',
             observed_metric={'ally_hp': cur.get('ally_hp'), 'enemy_hp': cur.get('enemy_hp'),
                              'egg_uses': (mem.get('egg_uses') or {}).get(cur.get('ally')),
                              'egg_uses_source': 'ledger',
-                             'egg_selected': int(cur.get('egg_selected') or 0),
+                             'egg_selected': max(int(cur.get('egg_selected') or 0),
+                                                 int(predecessor_egg.get('egg_selected') or 0)),
                              'egg_available_unused': _egg_available_unused(mem, cur),
-                             'egg_summon_seen': bool(cur.get('egg_summon_seen')),
+                             'egg_summon_seen': bool(cur.get('egg_summon_seen')
+                                                     or predecessor_egg.get('egg_summon_seen')),
                              'egg_battle': bool(cur.get('egg_summon_seen')
                                                 or cur.get('egg_battle')
-                                                or mem.get('egg_battle')),
+                                                or mem.get('egg_battle')
+                                                or predecessor_egg.get('egg_battle')),
                              'egg_white_seen': bool(cur.get('egg_white_seen')),
-                             'egg_menu_unavailable_seen': bool(cur.get('egg_menu_unavailable_seen')),
+                             'egg_menu_unavailable_seen': bool(cur.get('egg_menu_unavailable_seen')
+                                                               or predecessor_egg.get('egg_menu_unavailable_seen')),
                              'egg_menu_unread_seen': bool(cur.get('egg_menu_unread_seen')),
                              'resource_menu_observed': bool(cur.get('resource_menu_observed')),
                              'resource_menu_after_egg': bool(cur.get('resource_menu_after_egg')),

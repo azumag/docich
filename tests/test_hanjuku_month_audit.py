@@ -1235,6 +1235,16 @@ def test_retreat_ledger_egg_with_unavailable_menu_is_not_a_resource():
     assert event is None
 
 
+def test_retreat_predecessor_egg_battle_is_not_a_leftover_resource():
+    event = audit._battle_resource_event(_battle_record(
+        'battle_hero_retreat_select', choice='たいきゃく',
+        metric={'egg_uses': 4, 'egg_uses_source': 'ledger',
+                'egg_selected': 1, 'egg_summon_seen': True, 'egg_battle': True,
+                'egg_white_seen': False, 'egg_menu_unavailable_seen': False,
+                'ally_hp': 5, 'enemy_hp': 37}, general='オレガノ'))
+    assert event is None
+
+
 def test_battle_resource_events_are_classified():
     loss_egg = audit._battle_resource_event(_battle_record(
         'battle_result', outcome='loss',

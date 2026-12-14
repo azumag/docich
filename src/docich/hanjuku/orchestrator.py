@@ -1064,6 +1064,11 @@ def _sortie_owns_the_field(mem) -> bool:
     return recall_flow._dispatch_owner_foreign(mem)
 
 
+def _recall_menu_stray_kind(recall, kind) -> bool:
+    return (isinstance(recall, dict) and recall.get('stage') == RecallStage.MENU
+            and kind == 'castle_menu')
+
+
 def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
     """Whether the in-flight camp recall owns this screen.
 
@@ -1092,6 +1097,7 @@ def _recall_dialog_wanted(recall, screen, phase, mem) -> bool:
             and (not _flow(mem).get('month_sub')
                  or (recall.get('stage') == RecallStage.DEST and kind == 'map_target'))
             and (kind in ('map', 'map_target', 'text')
+                 or _recall_menu_stray_kind(recall, kind)
                  or (recall_flow.is_awaiting_dispatch(mem, recall)
                      and kind in ('world_map', 'unknown', 'yes_no'))
                  # docich#5452: a castle menu during destination steering is
@@ -2571,7 +2577,8 @@ def _decide_impl(frame: Frame, state: dict, *, adjusted=None, interim=None,
         stage = recall_in_flight.get('stage')
         camp_menu = (stage == RecallStage.MENU
                      and (recall_flow.is_camp_menu(screen)
-                          or recall_flow.is_fort_menu(screen)))
+                          or recall_flow.is_fort_menu(screen)
+                          or _recall_menu_stray_kind(recall_in_flight, kind)))
         fort_route = (recall_flow.in_fort_route(recall_in_flight)
                       and kind in ('text', 'unknown') and phase != 'concert')
         # A fort's A on the selected general status panel opens its own
