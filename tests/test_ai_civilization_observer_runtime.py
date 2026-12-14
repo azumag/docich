@@ -763,3 +763,118 @@ def test_runtime_lineage_metrics_fail_closed_on_malformed_present_fields():
     broken(lambda agent: agent.update({"pregnancy": {
         "partnerId": "agent-3", "conceivedAtTick": 45, "dueAtTick": 44,
     }}))
+
+
+def _next_fixture_observation(data, *, tick, add_agent_id):
+    next_data = copy.deepcopy(data)
+    next_data["health"]["tick"] = tick
+    next_data["snapshot"]["tick"] = tick
+    next_data["events"] = []
+    next_data["snapshot"]["events"] = []
+    next_data["snapshot"]["agents"].append({
+        "id": add_agent_id,
+        "hp": 6,
+        "factionId": "faction-a",
+        "birthTick": tick,
+        "position": {"x": 2, "y": 2},
+    })
+    return next_data
+
+
+def test_runtime_chronicle_rolls_observations_into_bounded_iso_weeks():
+    mod = runtime()
+    data = mod.load_observation(FIXTURE)
+    diff = mod.diff_observation(data, data["previous"])
+    topics = mod.select_topics(diff)
+    record = mod.build_record(
+        data,
+        observed_at="2026-12-14T01:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=diff,
+        topics=topics,
+    )
+    assert len(record["chronicle"]) == 1
+    first_week = record["chronicle"][0]
+    assert first_week["week"] == "2026-W51"
+    assert first_week["observations"] == 1
+    assert first_week["populationStart"] == first_week["populationEnd"] == 3
+    assert "births" not in first_week and "deaths" not in first_week
+    assert [topic["count"] for topic in first_week["topics"]] == [1, 1, 1]
+
+    same_tick_diff = mod.diff_observation(data, record)
+    same_tick_record = mod.build_record(
+        data,
+        observed_at="2026-12-14T02:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=same_tick_diff,
+    )
+    assert same_tick_record["chronicle"][0]["observations"] == 1
+    assert [topic["count"] for topic in same_tick_record["chronicle"][0]["topics"]] == [1, 1, 1]
+
+    second = _next_fixture_observation(data, tick=43, add_agent_id="agent-5")
+    second_diff = mod.diff_observation(second, record)
+    second_record = mod.build_record(
+        second,
+        observed_at="2026-12-15T01:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=second_diff,
+        topics=mod.select_topics(second_diff),
+    )
+    assert len(second_record["chronicle"]) == 1
+    week = second_record["chronicle"][0]
+    assert week["observations"] == 2
+    assert week["firstTick"] == 42 and week["lastTick"] == 43
+    assert week["populationStart"] == 3 and week["populationEnd"] == 4
+    assert week["births"] == 1 and week["deaths"] == 0
+
+    third = _next_fixture_observation(second, tick=44, add_agent_id="agent-6")
+    third_diff = mod.diff_observation(third, second_record)
+    third_record = mod.build_record(
+        third,
+        observed_at="2026-12-21T01:00:00+09:00",
+        source_base_url="https://example.org/moyogarden",
+        diff=third_diff,
+        topics=mod.select_topics(third_diff),
+    )
+    assert [entry["week"] for entry in third_record["chronicle"]] == ["2026-W51", "2026-W52"]
+    new_week = third_record["chronicle"][1]
+    assert new_week["observations"] == 1
+    assert new_week["populationStart"] == new_week["populationEnd"] == 5
+    assert "births" not in new_week and "deaths" not in new_week
+
+    lines = mod.chronicle_summary(third_record["chronicle"])
+    assert lines == (
+        "2026-W51: 人口3→4（+1）/ 観測2件 / 新規1・消失0 / 観測窓で新たに 2 体が現れた（出生または移住）、観測窓で 2 体が観測から消えた（死亡または移住）。",
+        "2026-W52: 人口5→5（+0）/ 観測1件 / 観測窓で新たに 1 体が現れた（出生または移住）、garden-1 の人口が前回比 1 体増加。",
+    )
+
+
+def test_runtime_chronicle_is_capped_and_fail_closed_on_inconsistent_state():
+    mod = runtime()
+    entries = []
+    for index in range(mod.OBSERVER_CHRONICLE_CAP + 1):
+        tick = index * 10 + 1
+        entries.append({
+            "week": f"2026-W{index + 1:02d}",
+            "firstTick": tick,
+            "lastTick": tick,
+            "observations": 1,
+            "populationStart": 3,
+            "populationEnd": 3,
+            "topics": [],
+        })
+    with pytest.raises(ValueError):
+        mod.validate_chronicle(entries)
+    assert len(mod.validate_chronicle(entries[:-1])) == mod.OBSERVER_CHRONICLE_CAP
+
+    inconsistent = copy.deepcopy(entries[:-1])
+    inconsistent[0]["births"] = 2
+    inconsistent[0]["deaths"] = 0
+    with pytest.raises(ValueError, match="population"):
+        mod.validate_chronicle(inconsistent)
+
+    data = mod.load_observation(FIXTURE)
+    previous = copy.deepcopy(data["previous"])
+    previous["chronicle"] = [dict(entries[0], lastTick=100)]
+    with pytest.raises(ValueError, match="chronicle"):
+        mod.diff_observation(data, previous)

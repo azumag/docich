@@ -50,6 +50,10 @@ OBSERVER_PREDICTION_AGENT_CAP = 100
 OBSERVER_JOURNAL_CAP = 24
 OBSERVER_JOURNAL_TOPIC_CAP = OBSERVER_TOPIC_COUNT * 2
 OBSERVER_WEEKLY_WINDOW_S = 7 * 24 * 60 * 60
+OBSERVER_CHRONICLE_CAP = 12
+OBSERVER_CHRONICLE_TOPIC_CAP = 6
+OBSERVER_CHRONICLE_OBSERVATION_CAP = 5000
+OBSERVER_CHRONICLE_DISPLAY_WEEKS = 5
 OBSERVER_LINEAGE_MAX_GENERATION = 1024
 OBSERVER_LINEAGE_ID_MAX_CHARS = 160
 OBSERVER_LIFE_STAGES = ("infant", "juvenile", "adult", "elder")
@@ -338,6 +342,220 @@ def weekly_summary(journal, observed_at: str) -> tuple:
     return tuple(lines)
 
 
+def _chronicle_text(value, *, maximum: int, owner: str) -> str:
+    if (not isinstance(value, str) or not 1 <= len(value) <= maximum
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        raise ObserverRuntimeError(f"{owner} text is invalid")
+    return value
+
+
+def _chronicle_int(value, *, minimum: int, maximum: int, owner: str) -> int:
+    number = _as_int(value)
+    if number is None or not minimum <= number <= maximum:
+        raise ObserverRuntimeError(f"{owner} count is invalid")
+    return number
+
+
+def _chronicle_topic(value) -> dict:
+    if not isinstance(value, dict) or set(value) != {"kind", "title", "count"}:
+        raise ObserverRuntimeError("chronicle topic fields are invalid")
+    return {
+        "kind": _chronicle_text(value.get("kind"), maximum=64, owner="chronicle topic kind"),
+        "title": _chronicle_text(value.get("title"), maximum=160, owner="chronicle topic title"),
+        "count": _chronicle_int(
+            value.get("count"), minimum=1, maximum=OBSERVER_CHRONICLE_OBSERVATION_CAP,
+            owner="chronicle topic count",
+        ),
+    }
+
+
+def _valid_chronicle_week(value) -> str:
+    if (not isinstance(value, str) or len(value) != 8
+            or not value[:4].isdigit() or value[4] != "-" or value[5] != "W"
+            or not value[6:].isdigit() or not 1 <= int(value[6:]) <= 53):
+        raise ObserverRuntimeError("chronicle week is invalid")
+    return value
+
+
+def _chronicle_entry(value) -> dict:
+    required = {
+        "week", "firstTick", "lastTick", "observations",
+        "populationStart", "populationEnd", "topics",
+    }
+    if not isinstance(value, dict) or not required <= set(value):
+        raise ObserverRuntimeError("chronicle entry is missing required fields")
+    if not set(value) <= required | {"births", "deaths"}:
+        raise ObserverRuntimeError("chronicle entry carries unknown fields")
+    if not isinstance(value.get("topics"), list):
+        raise ObserverRuntimeError("chronicle topics must be a list")
+    entry = {
+        "week": _valid_chronicle_week(value.get("week")),
+        "firstTick": _chronicle_int(
+            value.get("firstTick"), minimum=0, maximum=1_000_000_000,
+            owner="chronicle first tick",
+        ),
+        "lastTick": _chronicle_int(
+            value.get("lastTick"), minimum=0, maximum=1_000_000_000,
+            owner="chronicle last tick",
+        ),
+        "observations": _chronicle_int(
+            value.get("observations"), minimum=1, maximum=OBSERVER_CHRONICLE_OBSERVATION_CAP,
+            owner="chronicle observations",
+        ),
+        "populationStart": _chronicle_int(
+            value.get("populationStart"), minimum=0, maximum=OBSERVER_MAX_TRACKED_AGENT_IDS,
+            owner="chronicle population start",
+        ),
+        "populationEnd": _chronicle_int(
+            value.get("populationEnd"), minimum=0, maximum=OBSERVER_MAX_TRACKED_AGENT_IDS,
+            owner="chronicle population end",
+        ),
+        "topics": [_chronicle_topic(topic) for topic in value.get("topics", [])],
+    }
+    if entry["firstTick"] > entry["lastTick"]:
+        raise ObserverRuntimeError("chronicle ticks are inverted")
+    if len(entry["topics"]) > OBSERVER_CHRONICLE_TOPIC_CAP:
+        raise ObserverRuntimeError("chronicle topics exceed the bounded cap")
+    keys = [(topic["kind"], topic["title"]) for topic in entry["topics"]]
+    if len(keys) != len(set(keys)):
+        raise ObserverRuntimeError("chronicle topics must be unique")
+    if ("births" in value) != ("deaths" in value):
+        raise ObserverRuntimeError("chronicle birth/death counts must appear together")
+    if "births" in value:
+        entry["births"] = _chronicle_int(
+            value.get("births"), minimum=0, maximum=1_000_000, owner="chronicle births",
+        )
+        entry["deaths"] = _chronicle_int(
+            value.get("deaths"), minimum=0, maximum=1_000_000, owner="chronicle deaths",
+        )
+        if entry["populationEnd"] - entry["populationStart"] != entry["births"] - entry["deaths"]:
+            raise ObserverRuntimeError("chronicle population does not match its window counts")
+    return entry
+
+
+def validate_chronicle(value) -> tuple:
+    """Bounded oldest-to-newest ISO-week civilization chronicle."""
+
+    if value is None:
+        return ()
+    if not isinstance(value, (list, tuple)) or len(value) > OBSERVER_CHRONICLE_CAP:
+        raise ObserverRuntimeError("chronicle exceeds the bounded cap")
+    entries = tuple(_chronicle_entry(entry) for entry in value)
+    weeks = [entry["week"] for entry in entries]
+    if weeks != sorted(set(weeks)):
+        raise ObserverRuntimeError("chronicle weeks must be unique and ordered")
+    for previous_entry, entry in zip(entries, entries[1:]):
+        if entry["firstTick"] <= previous_entry["lastTick"]:
+            raise ObserverRuntimeError("chronicle ticks must not overlap across weeks")
+    return entries
+
+
+def _chronicle_week_key(observed_at: str) -> str:
+    observed = _parse_journal_time(observed_at).date().isocalendar()
+    return f"{observed.year:04d}-W{observed.week:02d}"
+
+
+def _topic_counts(topics) -> list:
+    counts = []
+    indexes = {}
+    for topic in topics:
+        item = _chronicle_topic({"kind": topic["kind"], "title": topic["title"], "count": 1})
+        key = (item["kind"], item["title"])
+        if key in indexes:
+            counts[indexes[key]]["count"] += 1
+        elif len(counts) < OBSERVER_CHRONICLE_TOPIC_CAP:
+            indexes[key] = len(counts)
+            counts.append(item)
+    return counts
+
+
+def _merge_chronicle_topics(existing, additions) -> list:
+    merged = [dict(topic) for topic in existing]
+    indexes = {(topic["kind"], topic["title"]): index for index, topic in enumerate(merged)}
+    for topic in additions:
+        key = (topic["kind"], topic["title"])
+        if key in indexes:
+            merged[indexes[key]]["count"] += topic["count"]
+            if merged[indexes[key]]["count"] > OBSERVER_CHRONICLE_OBSERVATION_CAP:
+                raise ObserverRuntimeError("chronicle topic count exceeds the bounded cap")
+        elif len(merged) < OBSERVER_CHRONICLE_TOPIC_CAP:
+            indexes[key] = len(merged)
+            merged.append(dict(topic))
+    return merged
+
+
+def update_chronicle(chronicle, journal_entry) -> tuple:
+    """Fold one journal entry into the rolling ISO-week chronicle.
+
+    The first observation visible in a week is the baseline for that week. Its
+    own birth/death diff belongs to the preceding interval and is therefore not
+    counted as an intra-week change, matching the rolling weekly summary.
+    """
+
+    entries = list(validate_chronicle(chronicle))
+    journal_entry = _journal_entry(journal_entry)
+    week = _chronicle_week_key(journal_entry["observedAt"])
+    additions = _topic_counts(journal_entry["topics"])
+    tick = journal_entry["tick"]
+    population = journal_entry["populationLiving"]
+
+    if entries and entries[-1]["week"] == week:
+        current = dict(entries[-1])
+        if tick < current["lastTick"]:
+            raise ObserverRuntimeError("chronicle tick regressed inside the week")
+        if tick == current["lastTick"]:
+            if current["populationEnd"] != population:
+                raise ObserverRuntimeError("same-tick chronicle population changed inconsistently")
+            current["topics"] = _merge_chronicle_topics(current["topics"], additions)
+        else:
+            current["observations"] += 1
+            if current["observations"] > OBSERVER_CHRONICLE_OBSERVATION_CAP:
+                raise ObserverRuntimeError("chronicle observations exceed the bounded cap")
+            current["lastTick"] = tick
+            current["populationEnd"] = population
+            if "births" in journal_entry and "deaths" in journal_entry:
+                current["births"] = current.get("births", 0) + journal_entry["births"]
+                current["deaths"] = current.get("deaths", 0) + journal_entry["deaths"]
+            current["topics"] = _merge_chronicle_topics(current["topics"], additions)
+        entries[-1] = current
+    elif entries and week < entries[-1]["week"]:
+        raise ObserverRuntimeError("chronicle week regressed")
+    else:
+        entries.append({
+            "week": week,
+            "firstTick": tick,
+            "lastTick": tick,
+            "observations": 1,
+            "populationStart": population,
+            "populationEnd": population,
+            "topics": additions,
+        })
+    return validate_chronicle(entries[-OBSERVER_CHRONICLE_CAP:])
+
+
+def chronicle_summary(chronicle) -> tuple:
+    """Compact display lines for the newest few ISO-week entries."""
+
+    entries = validate_chronicle(chronicle)
+    lines = []
+    for entry in entries[-OBSERVER_CHRONICLE_DISPLAY_WEEKS:]:
+        delta = entry["populationEnd"] - entry["populationStart"]
+        line = (
+            f"{entry['week']}: 人口{entry['populationStart']}→{entry['populationEnd']}"
+            f"（{delta:+d}）/ 観測{entry['observations']}件"
+        )
+        if "births" in entry and "deaths" in entry:
+            line += f" / 新規{entry['births']}・消失{entry['deaths']}"
+        if entry["topics"]:
+            ranked = sorted(
+                enumerate(entry["topics"]),
+                key=lambda item: (-item[1]["count"], item[0], item[1]["kind"], item[1]["title"]),
+            )
+            line += " / " + "、".join(_summary_clip(item["title"], 28) for _, item in ranked[:2])
+        lines.append(line + "。")
+    return tuple(lines)
+
+
 def _prediction_text(value, *, maximum: int) -> str:
     if (not isinstance(value, str) or not 1 <= len(value) <= maximum
             or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
@@ -471,6 +689,12 @@ def validate_previous(previous: dict, region_id: str) -> None:
         journal = validate_journal(previous["journal"])
         if not journal or journal[-1]["tick"] != _as_int(previous.get("tick")):
             raise ObserverRuntimeError("previous journal must end at the previous observation tick")
+    if "chronicle" in previous:
+        if previous["chronicle"] is None:
+            raise ObserverRuntimeError("previous chronicle must be a bounded list")
+        chronicle = validate_chronicle(previous["chronicle"])
+        if chronicle and chronicle[-1]["lastTick"] > _as_int(previous.get("tick")):
+            raise ObserverRuntimeError("previous chronicle must not extend beyond the previous tick")
     if "predictionSeeds" in previous:
         if previous["predictionSeeds"] is None:
             raise ObserverRuntimeError("previous prediction seeds must be a bounded list")
@@ -937,6 +1161,7 @@ def diff_observation(
     basis = previous is not None
     metrics_history = ()
     journal = ()
+    chronicle = ()
     if basis:
         validate_previous(previous, current["regionId"])
         metrics_history = validate_metrics_history(previous.get("metricsHistory"))
@@ -945,10 +1170,13 @@ def diff_observation(
         journal = validate_journal(previous.get("journal"))
         if not journal:
             journal = _seed_journal(previous)
+        chronicle = validate_chronicle(previous.get("chronicle"))
         if metrics_history and current["tick"] < metrics_history[-1]["tick"]:
             raise ObserverRuntimeError("observation tick regressed across the metrics history")
         if journal and current["tick"] < journal[-1]["tick"]:
             raise ObserverRuntimeError("observation tick regressed across the journal")
+        if chronicle and current["tick"] < chronicle[-1]["lastTick"]:
+            raise ObserverRuntimeError("observation tick regressed across the chronicle")
 
     if basis:
         previous_living = set(previous["livingAgentIds"])
@@ -985,6 +1213,7 @@ def diff_observation(
         "hasDiffBasis": basis,
         "metricsHistory": metrics_history,
         "journal": journal,
+        "chronicle": chronicle,
         "unseenEvents": unseen,
         "seenEventIds": tuple(seen_event_ids),
     }
@@ -1220,6 +1449,11 @@ def build_record(
     else:
         raise ObserverRuntimeError("observation tick regressed across the journal")
     journal = list(validate_journal(journal[-OBSERVER_JOURNAL_CAP:]))
+    chronicle_input = dict(journal[-1])
+    # The merged journal entry carries all topics ever shown at this tick, but
+    # the chronicle must count only topics introduced by this observation run.
+    chronicle_input["topics"] = journal_entry["topics"]
+    chronicle = list(update_chronicle(diff.get("chronicle"), chronicle_input))
 
     return {
         "schemaVersion": RECORD_SCHEMA_VERSION,
@@ -1230,6 +1464,7 @@ def build_record(
         "metrics": metrics,
         "metricsHistory": history,
         "journal": journal,
+        "chronicle": chronicle,
         "livingAgentIds": list(current["livingAgentIds"]),
         "topicSeeds": list(topic_seeds(topics)),
         "predictionSeeds": [dict(seed) for seed in prediction_seeds(diff, topics)],

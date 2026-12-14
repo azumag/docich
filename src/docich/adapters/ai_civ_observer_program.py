@@ -33,6 +33,7 @@ from ..ai_civilization_observer_runtime import (
     OBSERVER_METRICS_HISTORY_CAP,
     build_diary_draft,
     build_record,
+    chronicle_summary,
     diff_observation,
     load_record,
     next_focus,
@@ -245,6 +246,10 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         draft.get("weeklySummary") or [],
         fallback="直近7日の観測履歴はまだない。",
     )
+    chronicle_lines = _list(
+        draft.get("longTermChronicle") or [],
+        fallback="長期文明史年表はまだない。",
+    )
 
     urls = []
     for response in responses:
@@ -261,6 +266,7 @@ def observer_record_payload(draft: dict, responses, *, narration_status="determi
         "worldMap": draft["worldMap"],
         "predictionReview": prediction_reviews,
         "weeklySummary": weekly_lines,
+        "longTermChronicle": chronicle_lines,
         "whatChanged": _list(what_changed_source, fallback="前回からの変化を計算できない。"),
         "topics": _topic_texts(draft.get("topics") or []),
         "whyItMatters": _clip(why_source, 800),
@@ -464,6 +470,8 @@ class AiCivObserverProgramViewAdapter(NewCornerProgramViewAdapter):
             draft["metricsHistory"] = [dict(entry) for entry in observer_record["metricsHistory"]]
             draft["journal"] = [dict(entry) for entry in observer_record["journal"]]
             draft["weeklySummary"] = list(weekly_summary(observer_record["journal"], observed_at))
+            draft["chronicle"] = [dict(entry) for entry in observer_record["chronicle"]]
+            draft["longTermChronicle"] = list(chronicle_summary(observer_record["chronicle"]))
             narration_status = "deterministic-disabled"
             agents = str(config.get("narration_agents") or "").strip()
             if agents:

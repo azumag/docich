@@ -31,6 +31,11 @@ population / topicSeeds だけを使って先頭 entry を導出する。窓内�
 `metrics.lineage` には系譜 record 数、両親記録数、最大世代深度、父母ペア数、最大兄弟グループ、妊娠件数、
 固定4区分の年齢構成を保持し、主要指標へ2行表示する。 malformed な optional field は捨てず fail-closed とし、
 LLM narration へも同じ集計値だけを渡す（個体名・家族名を捏造させない）。
+同日追記7: journal entry を ISO week ごとの bounded `chronicle`（最大12週）へ折り畳み、
+週ごとの観測件数・人口開始/終了・集計可能な新規/消失・代表 topic を `longTermChronicle` frame へ表示する。
+これは永続的な無限年表ではなく、fail-closed storage の範囲で保持する直近12週の圧縮年表である。
+週内最初の観測を baseline とし、その観測自身が持つ前週からの birth/death は週内集計へ混入させない。
+同一tickの再観測では観測数や既存 topic の件数を増やさず、その run で新たに紹介した topic だけを畳み込む。
 未実装/残件: production manual slot での実表示/復帰観測。manual slot の本番受入までは
 `manual_only` を維持する。
 
@@ -95,6 +100,7 @@ MoYoGarden の AI エージェント社会を定点観測し、前回との差�
 - `OBSERVER_MAP_MAX_WIDTH = 64` / `OBSERVER_MAP_MAX_HEIGHT = 32`（ASCII map frame の入力上限。tile は `width * height` を exact cover し、座標は重複なし）
 - `OBSERVER_PREDICTION_SEED_CAP = 3` / `OBSERVER_PREDICTION_AGENT_CAP = 100`（次回答え合わせ用 seed の永続上限）
 - `OBSERVER_JOURNAL_CAP = 24` / `OBSERVER_JOURNAL_TOPIC_CAP = 6` / `OBSERVER_WEEKLY_WINDOW_S = 604800`（週次総集編の rolling journal と表示窓）
+- `OBSERVER_CHRONICLE_CAP = 12` / `OBSERVER_CHRONICLE_TOPIC_CAP = 6` / `OBSERVER_CHRONICLE_OBSERVATION_CAP = 5000`（直近12週の圧縮年表）
 - redirect は拒否、固定 host/region allowlist を使う。
 
 ### 入力の正規化（MVP が依存する上流フィールド）
@@ -157,6 +163,19 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
       "topics": [{"kind": "births", "title": "観測窓で新たに 4 体が現れた（出生または移住）"}]
     }
   ],
+  "chronicle": [
+    {
+      "week": "2026-W51",
+      "firstTick": 120,
+      "lastTick": 123,
+      "observations": 3,
+      "populationStart": 96,
+      "populationEnd": 100,
+      "births": 5,
+      "deaths": 1,
+      "topics": [{"kind": "births", "title": "観測窓で新たに 4 体が現れた（出生または移住）", "count": 1}]
+    }
+  ],
   "livingAgentIds": ["agent-..."],
   "topicSeeds": [
     {"eventId": "evt-...", "kind": "agent_conversation", "title": "食料不足を起点に西部から大規模な移住", "firstSeenTick": 123}
@@ -171,6 +190,7 @@ WorldState から抽出するのは以下のみで、それ以外は保存しな
 - 前回 diff は `observedAt` / `tick` / `metrics` / `livingAgentIds` / `seenEventIds` を使う。`births` / `deaths` はこの保存レコードの `livingAgentIds` と今回 snapshot の `agents[]` から観測側で導出する（前回 id 集合を持てない場合は `births`/`deaths` を計算できない旨を明記して MVP 対象外とする）。LLM 文言は保存しない。
 - `metricsHistory` は人口時系列だけを保持する bounded rolling log で、上限 `OBSERVER_METRICS_HISTORY_CAP = 24`、古い順、tick 重複なし。既存の legacy record に履歴が無い場合は、その record の `observedAt` / `tick` / `populationLiving` から最初の1点を導出する。同じ tick の再観測では点を複製せず、tick が履歴より後退した場合は時系列を捏造できないため fail-closed とする。
 - `journal` は週次総集編用の bounded rolling log で、上限 `OBSERVER_JOURNAL_CAP = 24`、古い順、tick 重複なし。各 entry はその観測時の人口・前回比・新規/消失（計算可能な場合）と紹介 topic（最大 `OBSERVER_JOURNAL_TOPIC_CAP = 6`）を持つ。legacy record に journal が無い場合は、その record の `tick` / `observedAt` / `populationLiving` / `topicSeeds` から先頭 entry だけを導出する。同じ tick の再観測では entry を複製せず、新たに紹介した topic だけを bounded に merge する。`observedAt` は timezone 付き ISO8601、tick/時刻が後退する保存状態では fail-closed とする。
+- `chronicle` は長期年表用の bounded rolling log で、上限 `OBSERVER_CHRONICLE_CAP = 12` の ISO week 圧縮 entry を古い順に持つ。各 entry は週内最初の観測を `populationStart` の baseline とし、後続観測の人口終端、観測件数、集計可能な新規/消失、代表 topic（最大 `OBSERVER_CHRONICLE_TOPIC_CAP = 6`）を保持する。週内最初の観測が持つ前週からの birth/death は週内集計へ入れない。同じ tick の再観測では観測数を増やさず、その run で新たに紹介した topic だけを畳み込む。week/tick/人口整合が後退・重複・矛盾する保存状態では fail-closed とする。legacy record に `chronicle` が無い場合は過去 journal から年表を捏造せず、現在観測から蓄積を始める。
 - 保存契約では `livingAgentIds`（前回観測時の完全な living agent id 集合）を保持する。上限 `OBSERVER_MAX_TRACKED_AGENT_IDS`（MVP では 10000）以内の完全な集合がある場合に限り、`births = |currentAlive \\ previousLivingAgentIds|`、`deaths = |previousLivingAgentIds \\ currentAlive|` を same run で再計算できる。上限超過で完全な前回集合を保持できない場合は、前項の fallback に従い `births` / `deaths` は計算不能として MVP 対象外とする。ID を FIFO で削除した不完全な集合から正確な差分を報告しない。
 - 保存失敗時は observation を `draft` にとどめ、公開しない。
 - 同一 tick の再観測でも `observedAt` を更新しない（idempotent）。差分が 0 なら「変化なし」として topic 0 件で終端。
@@ -211,9 +231,8 @@ migration による流入・流出も集合差分に含むため、この件数�
 ## 後続カード
 
 - production manual slot での実表示・復帰観測と auto rotation 移行判断
-- 系譜・長期文明史年表などの将来拡張
 
-これらは follow-up tasks として分離する。
+これは follow-up task として分離する。
 
 ## 検証記録（計画段階）
 
