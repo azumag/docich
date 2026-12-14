@@ -52,9 +52,12 @@ def test_the_hero_move_leads_the_plan_on_complete_rosters(monkeypatch):
     mem = memory({'アルマムーン': ['どうし'] + [f'g{i}' for i in range(13)],
                   HUB: [f'h{i}' for i in range(6)]})
     found = orders(mem)
-    assert found and found[0].get('hero_hub_move') is True
-    assert (found[0]['general'], found[0]['source'], found[0]['target'],
-            found[0]['purpose']) == ('どうし', 'アルマムーン', HUB, 'move')
+    # 先行2名の移動指示が主人公移動より前に並ぶ。
+    assert found[0].get('hero_escort_move') is True
+    assert found[1].get('hero_escort_move') is True
+    assert found[2].get('hero_hub_move') is True
+    assert (found[2]['general'], found[2]['source'], found[2]['target'],
+            found[2]['purpose']) == ('どうし', 'アルマムーン', HUB, 'move')
     assert len(hero_moves(mem)) == 1
     assert not skipped(mem)
 
