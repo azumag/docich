@@ -703,3 +703,63 @@ def test_runtime_prediction_seeds_fail_closed_on_invalid_previous_state():
 
     first_diff = mod.diff_observation(data, None)
     assert mod.prediction_seeds(first_diff, mod.select_topics(first_diff)) == ()
+
+
+def test_runtime_lineage_metrics_are_bounded_demographic_counts():
+    mod = runtime()
+    data = copy.deepcopy(load_fixture())
+    agents = {agent["id"]: agent for agent in data["snapshot"]["agents"]}
+    agents["agent-1"].update({
+        "lifeStage": "juvenile",
+        "reproductiveRole": "gestational",
+        "parents": ["parent-1", "parent-2"],
+        "lineage": {"generation": 1, "grandparents": ["gp-1", "gp-2"]},
+        "pregnancy": {"partnerId": "agent-3", "conceivedAtTick": 40, "dueAtTick": 44},
+    })
+    agents["agent-3"].update({
+        "lifeStage": "infant",
+        "reproductiveRole": "partner",
+        "parents": ["parent-1", "parent-2"],
+        "lineage": {"generation": 1, "grandparents": ["gp-1", "gp-2"]},
+    })
+    agents["agent-4"].update({
+        "parents": ["parent-3", "parent-4"],
+        "lineage": {"generation": 2, "grandparents": ["gp-1", "gp-2", "gp-3", "gp-4"]},
+    })
+    agents["agent-2"].update({
+        "lifeStage": "elder",
+        "parents": ["dead-parent-1", "dead-parent-2"],
+        "lineage": {"generation": 9, "grandparents": []},
+    })
+
+    lineage = mod.normalize_observation(data)["metrics"]["lineage"]
+    assert lineage == {
+        "demographicsPresent": True,
+        "lineageRecords": 3,
+        "parented": 3,
+        "maxGeneration": 2,
+        "familyGroups": 2,
+        "largestSiblingGroup": 2,
+        "pregnancies": 1,
+        "lifeStages": {"infant": 1, "juvenile": 1, "adult": 1, "elder": 0},
+    }
+
+
+def test_runtime_lineage_metrics_fail_closed_on_malformed_present_fields():
+    mod = runtime()
+
+    def broken(mutate):
+        data = copy.deepcopy(load_fixture())
+        agent = next(agent for agent in data["snapshot"]["agents"] if agent["id"] == "agent-1")
+        mutate(agent)
+        with pytest.raises(ValueError):
+            mod.normalize_observation(data)
+
+    broken(lambda agent: agent.update({"lifeStage": "unknown"}))
+    broken(lambda agent: agent.update({"parents": ["parent-1"]}))
+    broken(lambda agent: agent.update({"parents": ["parent-1", "parent-1"]}))
+    broken(lambda agent: agent.update({"lineage": {"generation": 1, "grandparents": ["gp", "gp"]}}))
+    broken(lambda agent: agent.update({"lineage": {"generation": 1, "grandparents": [], "extra": True}}))
+    broken(lambda agent: agent.update({"pregnancy": {
+        "partnerId": "agent-3", "conceivedAtTick": 45, "dueAtTick": 44,
+    }}))

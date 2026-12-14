@@ -269,6 +269,14 @@ def test_preflight_uses_passive_snapshot_and_writes_contract_payload(tmp_path, m
     assert record["observation"]["whatChanged"] == ["人口増加を短く説明しました。"]
     assert record["observation"]["whyItMatters"] == "増加の定着を追う必要があります。"
     assert record["observation"]["nextFocus"] == ["新規個体が残るか"]
+    assert any(
+        item == "系譜: 記録0体 / 両親0体 / 最大世代深度0 / 父母ペア0組 / 妊娠0件"
+        for item in record["observation"]["currentMetrics"]
+    )
+    assert any(
+        item == "年齢構成: 幼0 / 若0 / 成3 / 老0、最大兄弟グループ0体"
+        for item in record["observation"]["currentMetrics"]
+    )
     assert record["observation"]["citationKeepUrl"] is True
     assert any("/api/world/snapshot" in url for url in record["observation"]["primarySources"])
 

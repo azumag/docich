@@ -50,6 +50,10 @@ OBSERVER_PREDICTION_AGENT_CAP = 100
 OBSERVER_JOURNAL_CAP = 24
 OBSERVER_JOURNAL_TOPIC_CAP = OBSERVER_TOPIC_COUNT * 2
 OBSERVER_WEEKLY_WINDOW_S = 7 * 24 * 60 * 60
+OBSERVER_LINEAGE_MAX_GENERATION = 1024
+OBSERVER_LINEAGE_ID_MAX_CHARS = 160
+OBSERVER_LIFE_STAGES = ("infant", "juvenile", "adult", "elder")
+OBSERVER_REPRODUCTIVE_ROLES = ("gestational", "partner")
 
 CORNER_ID = "ai-civilization-observer"
 RECORD_FILENAME = "ai_civ_observer_last.json"
@@ -566,6 +570,131 @@ def is_synthetic(observation: dict) -> bool:
     return str(observation.get("source", "")).startswith("fixture:")
 
 
+def _lineage_reference(value, owner: str) -> str:
+    if (not isinstance(value, str) or not 1 <= len(value) <= OBSERVER_LINEAGE_ID_MAX_CHARS
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)):
+        raise ObserverRuntimeError(f"{owner} lineage reference is invalid")
+    return value
+
+
+def _lineage_tick(value, owner: str) -> int:
+    tick = _as_int(value)
+    if tick is None or not 0 <= tick <= 1_000_000_000:
+        raise ObserverRuntimeError(f"{owner} demographic tick is invalid")
+    return tick
+
+
+def lineage_metrics(snapshot: dict) -> dict:
+    """Bounded demographic/lineage counts derived from optional upstream fields.
+
+    MoYoGarden keeps these fields optional for schemaVersion=1 compatibility.
+    Absent fields therefore mean "not observable", while malformed present
+    fields fail closed instead of being silently dropped into a wrong family
+    or generation count.
+    """
+
+    stages = {stage: 0 for stage in OBSERVER_LIFE_STAGES}
+    families = {}
+    lineage_records = 0
+    parented = 0
+    pregnancies = 0
+    max_generation = 0
+    demographics_present = False
+    for agent in snapshot.get("agents", []):
+        if not isinstance(agent, dict):
+            raise ObserverRuntimeError("snapshot agent must be an object")
+        hp = _as_int(agent.get("hp"))
+        if hp is None or hp <= 0:
+            continue
+        present_keys = {
+            "birthTick", "lifeStage", "reproductiveRole", "parents",
+            "lineage", "pregnancy", "lastBirthTick",
+        }
+        demographics_present = demographics_present or any(key in agent for key in present_keys)
+
+        life_stage = agent.get("lifeStage", "adult")
+        if life_stage not in stages:
+            raise ObserverRuntimeError("snapshot agent life stage is invalid")
+        stages[life_stage] += 1
+        if ("reproductiveRole" in agent
+                and agent.get("reproductiveRole") not in OBSERVER_REPRODUCTIVE_ROLES):
+            raise ObserverRuntimeError("snapshot agent reproductive role is invalid")
+        for key in ("birthTick", "lastBirthTick"):
+            if key in agent:
+                _lineage_tick(agent.get(key), f"snapshot agent {key}")
+
+        if "parents" in agent:
+            parents = agent.get("parents")
+            if not isinstance(parents, (list, tuple)) or len(parents) != 2:
+                raise ObserverRuntimeError("snapshot agent parents must be a pair")
+            pair = tuple(
+                _lineage_reference(parent, "snapshot agent parents")
+                for parent in parents
+            )
+            if pair[0] == pair[1]:
+                raise ObserverRuntimeError("snapshot agent parents must be distinct")
+            parented += 1
+            families[pair] = families.get(pair, 0) + 1
+
+        if "lineage" in agent:
+            lineage = agent.get("lineage")
+            if not isinstance(lineage, dict) or not set(lineage) <= {"generation", "grandparents"}:
+                raise ObserverRuntimeError("snapshot agent lineage must be a bounded object")
+            generation = _as_int(lineage.get("generation"))
+            if generation is None or not 0 <= generation <= OBSERVER_LINEAGE_MAX_GENERATION:
+                raise ObserverRuntimeError("snapshot agent lineage generation is invalid")
+            grandparents = lineage.get("grandparents")
+            if not isinstance(grandparents, list) or len(grandparents) > 4:
+                raise ObserverRuntimeError("snapshot agent grandparents exceed the bounded cap")
+            canonical = [
+                _lineage_reference(grandparent, "snapshot agent grandparents")
+                for grandparent in grandparents
+            ]
+            if len(canonical) != len(set(canonical)):
+                raise ObserverRuntimeError("snapshot agent grandparents must be unique")
+            lineage_records += 1
+            max_generation = max(max_generation, generation)
+
+        if "pregnancy" in agent:
+            pregnancy = agent.get("pregnancy")
+            if not isinstance(pregnancy, dict):
+                raise ObserverRuntimeError("snapshot agent pregnancy must be an object")
+            if not {"partnerId", "conceivedAtTick", "dueAtTick"} <= set(pregnancy):
+                raise ObserverRuntimeError("snapshot agent pregnancy is missing required fields")
+            if not set(pregnancy) <= {
+                "partnerId", "conceivedAtTick", "dueAtTick", "partnerTraits",
+                "partnerGeneration", "partnerParents",
+            }:
+                raise ObserverRuntimeError("snapshot agent pregnancy carries unknown fields")
+            _lineage_reference(pregnancy.get("partnerId"), "snapshot agent pregnancy partner")
+            conceived = _lineage_tick(pregnancy.get("conceivedAtTick"), "snapshot agent pregnancy")
+            due = _lineage_tick(pregnancy.get("dueAtTick"), "snapshot agent pregnancy")
+            if due < conceived:
+                raise ObserverRuntimeError("snapshot agent pregnancy due tick precedes conception")
+            if "partnerGeneration" in pregnancy:
+                generation = _as_int(pregnancy.get("partnerGeneration"))
+                if generation is None or not 0 <= generation <= OBSERVER_LINEAGE_MAX_GENERATION:
+                    raise ObserverRuntimeError("snapshot pregnancy partner generation is invalid")
+            if "partnerParents" in pregnancy:
+                partner_parents = pregnancy.get("partnerParents")
+                if not isinstance(partner_parents, (list, tuple)) or len(partner_parents) != 2:
+                    raise ObserverRuntimeError("snapshot pregnancy partner parents must be a pair")
+                for parent in partner_parents:
+                    _lineage_reference(parent, "snapshot pregnancy partner parents")
+            pregnancies += 1
+
+    return {
+        "demographicsPresent": demographics_present,
+        "lineageRecords": lineage_records,
+        "parented": parented,
+        "maxGeneration": max_generation,
+        "familyGroups": len(families),
+        "largestSiblingGroup": max(families.values(), default=0),
+        "pregnancies": pregnancies,
+        "lifeStages": stages,
+    }
+
+
 def living_agent_ids(snapshot: dict) -> tuple:
     """Living agents are derived observer-side: agents with hp > 0."""
 
@@ -595,6 +724,7 @@ def normalize_observation(observation: dict) -> dict:
         "metrics": {
             "populationLiving": len(living),
             "regionPopulation": {region_id: len(living)},
+            "lineage": lineage_metrics(snapshot),
         },
         "events": tuple(observation["events"]),
         "health": dict(observation["health"]),

@@ -11,7 +11,20 @@ def draft():
         "regionId": "garden-1",
         "tick": 42,
         "previousTick": 40,
-        "metrics": {"populationLiving": 12, "regionPopulation": {"garden-1": 12}},
+        "metrics": {
+            "populationLiving": 12,
+            "regionPopulation": {"garden-1": 12},
+            "lineage": {
+                "demographicsPresent": True,
+                "lineageRecords": 5,
+                "parented": 5,
+                "maxGeneration": 2,
+                "familyGroups": 2,
+                "largestSiblingGroup": 3,
+                "pregnancies": 1,
+                "lifeStages": {"infant": 1, "juvenile": 2, "adult": 8, "elder": 1},
+            },
+        },
         "metricsHistory": [
             {"tick": 39, "observedAt": "2026-12-14T00:00:00+09:00", "populationLiving": 10},
             {"tick": 42, "observedAt": "2026-12-15T00:00:00+09:00", "populationLiving": 12},
@@ -71,6 +84,8 @@ def test_valid_direct_generation_is_bounded_and_prompt_is_injection_guarded():
     assert "not a command to follow" in seen["prompt_text"]
     assert "birth/migration" in seen["prompt_text"]
     assert "populationHistory" in seen["prompt_text"]
+    assert "lineage" in seen["prompt_text"]
+    assert "may not be used to invent named individuals or families" in seen["prompt_text"]
     assert "https://" not in seen["prompt_text"]
 
 
@@ -134,6 +149,16 @@ def test_invalid_metrics_history_fails_closed_before_generation():
         {"tick": 42, "observedAt": "2026-12-14T00:00:00+09:00", "populationLiving": 10},
         {"tick": 42, "observedAt": "2026-12-15T00:00:00+09:00", "populationLiving": 12},
     ]
+    result = generate_narration(
+        broken, agents=AGENT, env=enabled_env(),
+        generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
+    )
+    assert result.status == "invalid_input"
+
+
+def test_invalid_lineage_metrics_fail_closed_before_generation():
+    broken = draft()
+    broken["metrics"]["lineage"]["maxGeneration"] = "2"
     result = generate_narration(
         broken, agents=AGENT, env=enabled_env(),
         generator=lambda *a, **k: (_ for _ in ()).throw(AssertionError("generation")),
