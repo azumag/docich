@@ -220,6 +220,17 @@ def module(game, name):      # module("hanjuku-hero", "hanjuku_run") は今と�
 | `attempts.jsonl` | 試走1回1行の履歴（ID、結果、各区間、BOT版の一覧、チャート版） | 試走の終了時 |
 | `attempts/<attempt_id>/` | 試走ごとの manifest・区間要約・ログの一時置き場（§4） | 随時 |
 
+R2 が設定されている場合、各送信パス（および単一試走の明示送信）の最後に
+`records.json` と `attempts.jsonl` の最新スナップショットを
+`hanjuku-speedrun/records.json` / `hanjuku-speedrun/attempts.jsonl` へ上書き保存する
+（HEAD で検証してから成功とする。失敗しても送信済み試走の退避は取り消さない）。
+これにより PB・区間ベスト・全試走履歴が VM ローカル以外にも残り、
+`archive download-history` で手元のデータディレクトリへ戻して分析できる。
+`timer.json` は走行中の表示状態なのでスナップショット対象外
+（終了試走のスプリットは履歴行と `segments.json` に入る）。
+成績の伸びの分析は `src/docich/hanjuku_speedrun/rta/trend.py`
+（Markdown／CSV／HTML グラフ）で行う。手順の詳細は `docs/hanjuku-speedrun-r2.md`。
+
 `timer.json` の形（案）:
 
 ```json
