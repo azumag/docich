@@ -275,11 +275,13 @@ review_agents = "amd:DeepSeek-V4-Flash"
 
 # 分野横断の論文紹介コーナー (#1706)。manual_only = true の間は手動予約のみ。
 # discovery_queries で候補検索クエリを上書き可能。script_agents で原稿生成chainを指定。
+# direct chain は allowlist 済みの concrete model のみ。deprecated な qwen3-30b-a3b-fp8 ではなく
+# Workers AI 推奨 replacement の glm-4.7-flash を使う。
 # 実配信発火観測・overlay目視確認までは manual_only = true で自動抽選から除外。
 [research_paper_corner]
 enabled = true
 duration_minutes = 6
-script_agents = "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8"
+script_agents = "cloudflare-api:cf/zai-org/glm-4.7-flash"
 discovery_queries = [
   "arXiv new preprint surprising result 2026",
   "openreview.net recent paper novel method 2026",

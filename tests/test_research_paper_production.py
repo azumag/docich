@@ -33,7 +33,7 @@ from docich.new_corner_manager import NewCornerManager  # noqa: E402
 from docich.new_corner_view import PORTS, load_payload, port_for  # noqa: E402
 
 CORNER_ID = "research-paper"
-AGENTS = "cloudflare-api:cf/qwen/qwen3-30b-a3b-fp8"
+AGENTS = "cloudflare-api:cf/zai-org/glm-4.7-flash"
 
 
 def _config_text(*, enabled=True):
@@ -78,6 +78,11 @@ def _fixture_record():
 def test_production_catalog_registers_research_paper_manual_only():
     g = load_global(ROOT, ROOT / "config/docich.soren-live.toml")
     row = next(c for c in load_catalog(g) if c.id == CORNER_ID)
+    from docich.llm.policy import direct_chain
+    from docich.research_paper_config import load_research_paper_config
+
+    paper_config = load_research_paper_config(g)
+    assert direct_chain(paper_config["script_agents"], {}, max_agents=8) == AGENTS
     assert (row.adapter, row.game) == ("research_paper", VIEW_NAME)
     assert row.enabled is True and row.manual_only is True
     assert row.live_eligible is False and row.paused is False

@@ -83,6 +83,7 @@ _DIRECT_CHAT_MODEL_TABLE = {
     ),
     "cloudflare": (
         "@cf/meta/llama-3.1-8b-instruct-fp8-fast",
+        "@cf/zai-org/glm-4.7-flash",
     ),
     "sarashina": (
         "sarashina3-nano",
