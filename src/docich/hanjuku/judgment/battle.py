@@ -2417,6 +2417,9 @@ def _rescue_card(mem, candidates, cur):
 
 BEHIND_EGG_RATIO_TENTHS = 7    # ally HP at or below 70% of the enemy's: rescue (egg) now
 GENERAL_CRITICAL_RETREAT_HP = 12
+SINGLE_DIGIT_ENEMY_HP_MAX = 9
+SINGLE_DIGIT_MELEE_MIN_HP_LEAD = 15
+SINGLE_DIGIT_MELEE_MIN_HP_RATIO = 3
 # docich#4999 (owner 2026-11-22): spend the remaining egg/cards before the
 # retreat row. A committed card selection keeps its bounded announce
 # lifecycle instead of an instant preemption, and a listed leftover card
@@ -2689,6 +2692,8 @@ def _opening_resource_menu(mem, cur):
     戻り値は観測メトリクス用の dict。開くかどうかの最終判断は実メニュー側。
     """
     if not isinstance(mem, dict) or not isinstance(cur, dict):
+        return None
+    if _single_digit_eggless_melee_finish(mem, cur) is not None:
         return None
     if (cur.get('event_duel') or cur.get('egg_battle') or mem.get('egg_battle')
             or cur.get('cards_empty_observed')
@@ -3568,6 +3573,77 @@ def _melee_not_losing_for_okunote(mem, cur):
             'melee_balance': balance}
 
 
+def _single_digit_eggless_melee_finish(mem, cur):
+    """Measured ordinary-general melee finish against an eggless one-digit enemy.
+
+    The panel egg silhouette is the primary evidence: a measured missing egg
+    means the enemy cannot transform (unused, spent or broken).  When that
+    row is unread, only static ``has_egg is False`` is safe enough.  Enemy
+    soldiers either must already be gone, or the current army-inclusive force
+    comparison must preserve the same HP lead and ratio.  Every unknown stays
+    fail-closed.
+    """
+    if not isinstance(mem, dict) or not isinstance(cur, dict):
+        return None
+    enemy = cur.get('enemy')
+    if (not isinstance(enemy, str) or not enemy
+            or _boss_battle(cur)
+            or enemy in chart.BOSSES.values()
+            or enemy in reference.BOSS_GENERALS
+            or cur.get('egg_battle') or mem.get('egg_battle')
+            or cur.get('event_duel') or cur.get('card_summon_observed')
+            or cur.get('enemy_summon_observed') or _enemy_transformed(mem, cur)
+            or cur.get('card_hp_unread') or cur.get('card_context_unclassified')
+            or _critical_survival_needed(cur)):
+        return None
+    ally_hp, enemy_hp = cur.get('ally_hp'), cur.get('enemy_hp')
+    if not (type(enemy_hp) is int and 1 <= enemy_hp <= SINGLE_DIGIT_ENEMY_HP_MAX):
+        return None
+    panel_egg = cur.get('enemy_panel_egg_seen')
+    if panel_egg is True:
+        return None
+    egg_basis = 'panel_absent'
+    if panel_egg is not False:
+        if enemy_egg_triggers(enemy).has_egg is not False:
+            return None
+        egg_basis = 'static_eggless'
+    if not (type(ally_hp) is int and ally_hp > GENERAL_CRITICAL_RETREAT_HP):
+        return None
+    if (cur.get('ally') in (NAME, 'しゅじんこう') and _hero_losing_melee(cur)):
+        return None
+    hp_margin = {'ally_hp_lead': ally_hp - enemy_hp,
+                 'ally_hp_ratio': [ally_hp, enemy_hp]}
+    if not (ally_hp - enemy_hp >= SINGLE_DIGIT_MELEE_MIN_HP_LEAD
+            and ally_hp >= enemy_hp * SINGLE_DIGIT_MELEE_MIN_HP_RATIO):
+        return None
+    ally_soldiers, enemy_soldiers = cur.get('ally_soldiers'), cur.get('enemy_soldiers')
+    army_basis = 'enemy_soldiers_zero'
+    ally_force, enemy_force = ally_hp, enemy_hp
+    if enemy_soldiers is None:
+        return None
+    if type(enemy_soldiers) is not int or not 0 <= enemy_soldiers <= 6:
+        return None
+    if enemy_soldiers:
+        if (cur.get('card_soldiers_current') is not True
+                or type(ally_soldiers) is not int or not 0 <= ally_soldiers <= 6):
+            return None
+        ally_force = ally_hp + 10 * ally_soldiers
+        enemy_force = enemy_hp + 10 * enemy_soldiers
+        if not (ally_force - enemy_force >= SINGLE_DIGIT_MELEE_MIN_HP_LEAD
+                and ally_force >= enemy_force * SINGLE_DIGIT_MELEE_MIN_HP_RATIO):
+            return None
+        army_basis = 'current_force_with_soldiers'
+    return {'rule': 'single_digit_eggless_melee_finish',
+            'ally_hp': ally_hp, 'enemy_hp': enemy_hp,
+            'enemy_egg_basis': egg_basis,
+            'ally_soldiers': ally_soldiers, 'enemy_soldiers': enemy_soldiers,
+            'ally_force': ally_force, 'enemy_force': enemy_force,
+            'force_lead': ally_force - enemy_force,
+            'min_hp_lead': SINGLE_DIGIT_MELEE_MIN_HP_LEAD,
+            'min_hp_ratio': SINGLE_DIGIT_MELEE_MIN_HP_RATIO,
+            'army_basis': army_basis, **hp_margin}
+
+
 def _hold_melee_egg(mem, cur, labels):
     """Preserve a healthy advantage or a scoped, overwhelming ordinary melee.
 
@@ -3582,6 +3658,8 @@ def _hold_melee_egg(mem, cur, labels):
             or cur.get('enemy') in chart.BOSSES.values()
             or cur.get('enemy') in reference.BOSS_GENERALS):
         return False
+    if _single_digit_eggless_melee_finish(mem, cur) is not None:
+        return True
     if (cur.get('card_soldiers_current') is not True
             or cur.get('card_hp_unread') or cur.get('card_context_unclassified')):
         # The live panel is covered: the last observed counts are upper

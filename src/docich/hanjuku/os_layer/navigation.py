@@ -257,6 +257,7 @@ Y_JUMP_LIMIT = 6               # jumps per order and screen mode (reset when the
 Y_JUMP_TOTAL_LIMIT = 18        # jumps per order and mode for the whole run (never reset).
                                # 2 ran out mid-order and left roof walking (g421 15:25: SELECT loops)
 Y_JUMP_MOVES = 8               # D-pad steps inside one jump before confirming anyway
+Y_JUMP_PROGRESS_GRACE = 4      # extra moves allowed while the residual keeps falling
 # A moving-boss cell can sit farther from the jump origin than a castle, and
 # an orbit ambush point can be on the far side of the island. The Y cursor
 # moves about one view pixel per press, so a jump across the island needs tens
@@ -999,7 +1000,23 @@ def _y_jump_step(mem, frame):
         x_within(Y_JUMP_TOL) or (settled[0] and x_within(final_tol)),
         abs(dy) <= Y_JUMP_TOL or (settled[1] and abs(dy) <= final_tol),
     ]
+    # A jump still closing in must not be cut off at the move limit and
+    # reopened from scratch (each retry costs the open + re-approach ticks
+    # and owns the foreground meanwhile).  While the residual has fallen
+    # within the last Y_JUMP_PROGRESS_GRACE moves, extend the limit by that
+    # grace; an oscillating cursor (#4853 limit cycle) stops improving the
+    # best residual, the grace lapses, and the ordinary limit fails it.
+    residual = abs(dx) + abs(dy)
+    best_residual = jump.get('best_residual')
+    best_known = type(best_residual) in (int, float)
+    if not best_known or residual < best_residual:
+        jump['best_residual'] = residual
+        jump['moves_at_best'] = jump['moves']
     limit = BOSS_JUMP_MOVES if chart.is_boss_castle(jump.get('goal') or '') else Y_JUMP_MOVES
+    moves_at_best = jump.get('moves_at_best')
+    if (best_known and type(moves_at_best) in (int, float)
+            and jump['moves'] - moves_at_best <= Y_JUMP_PROGRESS_GRACE):
+        limit += Y_JUMP_PROGRESS_GRACE
     if jump['moves'] >= limit and not (x_within(final_tol) and abs(dy) <= final_tol):
         # Never confirm far from the goal (g419 10:49: 50 px off after a misread).
         mem.pop('y_jump', None)

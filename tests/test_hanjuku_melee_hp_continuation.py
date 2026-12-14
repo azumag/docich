@@ -32,9 +32,18 @@ def opened():
     return mem
 
 
+def egg_holder_panel(mem, *, soldiers):
+    # The continuation tests are about preserving an egg against an enemy whose
+    # egg is still present.  Their synthetic HP55/5 panel must carry that same
+    # premise explicitly now that a measured absent enemy egg has its own rule.
+    screen = panel(mem, soldiers=soldiers)
+    screen.battle.enemy_egg = True
+    return screen
+
+
 def continuing():
     mem=opened();cur=mem['battle'];cur.update(ally_hp=55,enemy_hp=5)
-    p.battle_step(panel(mem,soldiers=(5,0)),mem)
+    p.battle_step(egg_holder_panel(mem,soldiers=(5,0)),mem)
     assert cur['clashed'] is True
     return mem
 
@@ -111,7 +120,7 @@ def test_later_critical_hp_or_enemy_summon_reopens_real_rescue():
 
 def test_no_new_receipt_is_created_when_hotloading_an_existing_battle():
     mem=continuing();mem['battle'].pop('melee_opening_scope')
-    p.battle_step(panel(mem,soldiers=(5,0)),mem)
+    p.battle_step(egg_holder_panel(mem,soldiers=(5,0)),mem)
     assert 'melee_opening_scope' not in mem['battle']
     assert not p._hold_melee_egg(mem,mem['battle'],{'たまごをつかう'})
 
