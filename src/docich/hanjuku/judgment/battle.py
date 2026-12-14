@@ -68,8 +68,11 @@ def _battle_context(mem, ally):
         step = attack.get('step')
         if step is None and side == 'attack':
             step = _sortie_step_for(mem, ally, attack.get('castle'))
-        return {'castle': attack.get('castle'), 'side': side, 'step': step,
-                'entry_evidence': attack.get('entry_evidence')}
+        context = {'castle': attack.get('castle'), 'side': side, 'step': step,
+                   'entry_evidence': attack.get('entry_evidence')}
+        if attack.get('continuous_attack') is True:
+            context['continuous_attack'] = True
+        return context
     captured = set(mem.get('captured', []))
     en_route = [step for step, sortie in _sorties(mem).items()
                 if sortie.get('general') == ally
@@ -2485,6 +2488,33 @@ def _worn_resource_possible(cur):
     return cur.get('own_egg_zero_observed') is not True
 
 
+def _continuous_attack_resource_check(cur):
+    """An attacker chained into the castle's next defender needs an early look.
+
+    In a continuous castle attack there is no recovery or controlled rescue
+    window between defenders: the next fresh defender appears in the same
+    foreground immediately after the previous one falls (docich#6937).  A
+    remaining planned card must not suppress that inspection either.  This is
+    only a menu-inspection trigger; the live menu still proves and chooses the
+    egg/card.  A clearly ahead melee stays on the ordinary finish path.
+    """
+    if not isinstance(cur, dict) or cur.get('continuous_attack') is not True:
+        return False
+    if (cur.get('side') != 'attack' or cur.get('event_duel') or cur.get('egg_battle')
+            or cur.get('card_summon_observed') or cur.get('enemy_summon_observed')
+            or _boss_battle(cur) or cur.get('enemy') in chart.BOSSES.values()
+            or cur.get('enemy') in reference.BOSS_GENERALS):
+        return False
+    hp, enemy = cur.get('ally_hp'), cur.get('enemy_hp')
+    if any(type(n) is not int or n <= 0 for n in (hp, enemy)):
+        return False
+    balance = _melee_balance(cur)
+    ours, theirs = balance['ally_melee_score'], balance['enemy_melee_score']
+    if ours is not None and theirs is not None:
+        return ours <= theirs
+    return hp < enemy
+
+
 # Low-max-HP egg holders can die before the absolute HP12 rescue floor even
 # when their high combat stat makes the hp*combat heuristic look favorable.
 FRAGILE_EGG_MAX_HP = 30
@@ -2549,6 +2579,10 @@ def _survival_needed(cur):
         cur['survival_needed_observed'] = True
         return True
     if _fragile_low_max_hp_egg_risk(cur):
+        cur['survival_needed_observed'] = True
+        return True
+    if (_continuous_attack_resource_check(cur) and _worn_resource_possible(cur)
+            and not _one_hit_lethal(cur) and not _hp1_resource_hold(cur)):
         cur['survival_needed_observed'] = True
         return True
     if type(start) is not int or start <= 0:
@@ -4021,7 +4055,8 @@ def _egg_before_retreat(mem, cur, *, menu=False):
             # wait behind another probe of the same unreliable command box.
             and not _summon_class_enemy(cur)
             and (_critical_survival_needed(cur) or _ally_burst_danger(cur, hp)
-                 or _dying_with_egg(mem, cur) or not cur.get('planned_cards'))
+                 or _dying_with_egg(mem, cur) or _continuous_attack_resource_check(cur)
+                 or not cur.get('planned_cards'))
             and _own_egg_positive(mem, cur) and not _own_egg_empty(mem, cur)
             and not spent and not rescue.get('exhausted')
             and (menu or (int(rescue.get('opens') or 0) < 12
