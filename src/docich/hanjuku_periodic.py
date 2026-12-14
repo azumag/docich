@@ -471,7 +471,14 @@ def _recent_events(runtime_dir, start, end):
 
     kept = []
     counts = {}
-    ranked = sorted(records, key=lambda item: (priority(item[2]), -item[0], -item[1]))
+    def purchase_cost(fact):
+        if fact['kind'] != 'buy':
+            return 0
+        qty, price = fact.get('qty'), fact.get('price')
+        return qty * price if type(qty) is int and type(price) is int else 0
+
+    ranked = sorted(records, key=lambda item: (
+        priority(item[2]), -purchase_cost(item[2]), -item[0], -item[1]))
     for at, _step, fact in ranked:
         kind = fact['kind']
         if kind == 'battle_start' and (fact.get('ally'), fact.get('enemy')) in results:
@@ -1713,6 +1720,25 @@ def _macro_claims_match(text, facts):
     return True
 
 
+def _castle_grounding_facts(facts):
+    """Expose macro castle-name aggregates as ownership evidence."""
+    expanded = list(facts)
+    seen = {(fact.get('kind'), fact.get('castle')) for fact in expanded}
+    for fact in facts:
+        if fact.get('kind') != 'macro':
+            continue
+        for key, kind in (('captured_castles', 'castle_owned_observed'),
+                          ('lost_castles', 'castle_lost_observed')):
+            value = fact.get(key)
+            if not isinstance(value, list):
+                continue
+            for castle in value[:4]:
+                if _name(castle) and (kind, castle) not in seen:
+                    expanded.append({'kind': kind, 'castle': castle})
+                    seen.add((kind, castle))
+    return expanded
+
+
 def valid_text(text, facts):
     """Ground a candidate line in the snapshot's names, numbers and results."""
     from .hanjuku_scene_grounding import castle_results_match, outcomes_match
@@ -1795,7 +1821,7 @@ def valid_text(text, facts):
             r'(?:占領|奪取|奪還|制圧)(?:を)?(?:です|だ)?(?=[。、]|$)', '', castle_text)
         castle_text = re.sub(
             r'(?:占領|奪取|奪還|制圧)(?:を)?へ(?!成功|失敗|至|到達)', '', castle_text)
-    if not castle_results_match(castle_text, facts, allow_unnamed=True):
+    if not castle_results_match(castle_text, _castle_grounding_facts(facts), allow_unnamed=True):
         return False
     if re.search(r'出撃(?:した|しました|完了)', normalized) and not any(
             fact.get('kind') == 'order_launched' for fact in facts):

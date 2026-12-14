@@ -554,6 +554,20 @@ def test_recent_events_keeps_six_and_prioritizes_castles_and_month_plan(tmp_path
     assert 'buy' not in kinds
 
 
+def test_recent_events_prefers_costlier_purchases_within_the_buy_cap(tmp_path):
+    runtime = _runtime(tmp_path)
+    now = time.time()
+    _decision(runtime / 'hanjuku_decisions.jsonl',
+              {'decision': 'buy', 'card': 'イッテツーン', 'qty': 1, 'price': 1,
+               'at': now - 300, 'step': 1},
+              {'decision': 'buy', 'card': 'ゼンマイン', 'qty': 3, 'price': 32,
+               'at': now - 200, 'step': 2},
+              {'decision': 'buy', 'card': 'ダンスライン', 'qty': 1, 'price': 5,
+               'at': now - 100, 'step': 3})
+    events = periodic._recent_events(runtime, now - 400, now)
+    assert [event['card'] for event in events] == ['ゼンマイン', 'ダンスライン']
+
+
 def test_focus_candidates_attach_a_later_battle_outcome(tmp_path):
     runtime = tmp_path / 'runtimes' / IDENTITY['runtime_id']
     runtime.mkdir(parents=True)
@@ -669,6 +683,15 @@ def test_valid_text_grounds_names_numbers_and_claims(live, text, expected):
         facts.append({'kind': 'current_battle', 'ally': 'トレビス', 'enemy': 'ブラッキー',
                       'ally_hp': 66, 'enemy_hp': 55, 'castle': 'いちじょうだに'})
     assert periodic.valid_text(text, facts) is expected
+
+
+def test_valid_text_accepts_macro_castle_lists_as_ownership_evidence():
+    facts = [{'kind': 'macro', 'captured_castles': ['ながはま'],
+              'lost_castles': ['おかざき']}]
+    assert periodic.valid_text('ながはま城を占領しました。', facts) is True
+    assert periodic.valid_text('おかざき城を失いました。', facts) is True
+    assert periodic.valid_text('しらかわ城を占領しました。', facts) is False
+    assert periodic.valid_text('ひめじ城を失いました。', facts) is False
 
 
 def test_valid_text_allows_general_katakana_but_grounds_proper_nouns(live):
